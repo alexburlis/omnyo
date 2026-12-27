@@ -9,55 +9,48 @@ import {
   type WorkflowSettings,
 } from "./settings.js";
 
+const expectedDefaults = {
+  maxActiveRuns: 4,
+  maxConcurrentAgents: 8,
+  maxAgentCalls: 100,
+  totalRunTimeoutMs: 86_400_000,
+  retentionDays: 7,
+  maxNotificationBytes: 16_384,
+} satisfies WorkflowSettings;
+
 function rawSettings(overrides: Partial<WorkflowSettings> = {}) {
-  return {
-    maxActiveRuns: 4,
-    maxConcurrentAgents: 8,
-    maxAgentCalls: 100,
-    totalRunTimeoutMs: 86_400_000,
-    retentionDays: 30,
-    maxNotificationBytes: 16_384,
-    ...overrides,
-  };
+  return { ...expectedDefaults, retentionDays: 30, ...overrides };
 }
 
 describe("workflow settings policy", () => {
   it("keeps descriptor defaults and immutable internal defaults aligned", () => {
-    const descriptorDefaults = {
-      maxActiveRuns: WORKFLOW_SETTING_DESCRIPTORS.maxActiveRuns.default,
-      maxConcurrentAgents:
-        WORKFLOW_SETTING_DESCRIPTORS.maxConcurrentAgents.default,
-      maxAgentCalls: WORKFLOW_SETTING_DESCRIPTORS.maxAgentCalls.default,
-      totalRunTimeoutMs: WORKFLOW_SETTING_DESCRIPTORS.totalRunTimeoutMs.default,
-      retentionDays: WORKFLOW_SETTING_DESCRIPTORS.retentionDays.default,
-      maxNotificationBytes:
-        WORKFLOW_SETTING_DESCRIPTORS.maxNotificationBytes.default,
-    };
-
-    expect(validateWorkflowSettings(descriptorDefaults)).toEqual(
-      DEFAULT_WORKFLOW_SETTINGS,
+    const descriptorDefaults = Object.fromEntries(
+      Object.entries(WORKFLOW_SETTING_DESCRIPTORS).map(([key, field]) => [
+        key,
+        field.default,
+      ]),
     );
+
+    expect(descriptorDefaults).toEqual(expectedDefaults);
+    expect(validateWorkflowSettings(expectedDefaults)).toEqual(
+      expectedDefaults,
+    );
+    expect(DEFAULT_WORKFLOW_SETTINGS).toEqual(expectedDefaults);
     expect(Object.isFrozen(DEFAULT_WORKFLOW_SETTINGS)).toBe(true);
   });
 
   it("accepts typed custom values without parsing strings", () => {
-    const parsed = validateWorkflowSettings({
+    const custom = {
       maxActiveRuns: 12,
       maxConcurrentAgents: 16,
       maxAgentCalls: 750,
       totalRunTimeoutMs: 172_800_000,
       retentionDays: 90,
       maxNotificationBytes: 65_536,
-    });
+    };
 
-    expect(parsed).toEqual({
-      maxActiveRuns: 12,
-      maxConcurrentAgents: 16,
-      maxAgentCalls: 750,
-      totalRunTimeoutMs: 172_800_000,
-      retentionDays: 90,
-      maxNotificationBytes: 65_536,
-    });
+    const parsed = validateWorkflowSettings({ ...custom });
+    expect(parsed).toEqual(custom);
     expect(Object.isFrozen(parsed)).toBe(true);
   });
 

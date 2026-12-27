@@ -13,6 +13,7 @@ import type {
   AccountSummary,
   PoolStatus,
 } from "./src/contracts.js";
+import type { RequestTrace } from "./src/traces.js";
 
 let app: Awaited<ReturnType<typeof loadPluginApp>>;
 
@@ -313,6 +314,118 @@ describe("Account Pool parent banner", () => {
     expect(
       await slot.findByText(/has no accounts available right now/),
     ).toBeTruthy();
+  });
+});
+
+describe("Account Pool request traces", () => {
+  it("only loads on demand and separates request attempts from reviews", async () => {
+    const startedAt = Date.UTC(2026, 11, 26);
+
+    const traces: RequestTrace[] = [
+      {
+        id: "retry",
+        startedAt,
+        kind: "request",
+        events: [
+          { kind: "attempt", elapsedMs: 0, attempt: 1 },
+          { kind: "headers", elapsedMs: 5, attempt: 1, httpStatus: 429 },
+          { kind: "pool-discard", elapsedMs: 6, attempt: 1 },
+          { kind: "pool-retry", elapsedMs: 7, attempt: 2 },
+          { kind: "headers", elapsedMs: 8, attempt: 2, httpStatus: 200 },
+          { kind: "client-abort", elapsedMs: 35, attempt: 2 },
+        ],
+      },
+      {
+        id: "reader",
+        startedAt,
+        kind: "request",
+        events: [{ kind: "client-cancel", elapsedMs: 2, attempt: 1 }],
+      },
+      {
+        id: "timeout",
+        startedAt,
+        kind: "review",
+        events: [
+          { kind: "review-start", elapsedMs: 0, attempt: 0 },
+          { kind: "timed-out", elapsedMs: 30_000, attempt: 0 },
+        ],
+      },
+      {
+        id: "complete",
+        startedAt,
+        kind: "request",
+        events: [{ kind: "stream-end", elapsedMs: 12, attempt: 1 }],
+      },
+    ];
+
+    const list = vi.fn().mockResolvedValue({ traces, storageErrors: 0 });
+    const slot = render([], { "traces.list": list });
+
+    const panel = within(
+      await slot.findByRole("region", { name: "Request traces" }),
+    );
+
+    expect(list).not.toHaveBeenCalled();
+    fireEvent.click(panel.getByRole("button", { name: "Request traces" }));
+    const rows = await panel.findByRole("list", { name: "Recent traces" });
+    expect(slot.rpcCalls).toContainEqual({
+      method: "traces.list",
+      input: null,
+    });
+    expect(rows.children).toHaveLength(3);
+    expect(rows.children[0]?.textContent).toMatch(
+      /HTTP 429.*Pool discarded the response.*Pool retried.*Attempt 2.*\+35 ms.*Client request aborted/,
+    );
+    expect(rows.children[1]?.textContent).toContain(
+      "Response reader cancelled",
+    );
+    expect(rows.children[2]?.textContent).toContain("+30000 ms");
+    expect(rows.children[2]?.textContent).not.toContain("Attempt");
+    expect(panel.queryByText("Stream ended")).toBeNull();
+
+    fireEvent.click(panel.getByRole("radio", { name: "Reviews" }));
+    expect(panel.getByText("Review timed out")).toBeTruthy();
+    expect(panel.queryByText("Client request aborted")).toBeNull();
+    fireEvent.click(panel.getByRole("radio", { name: "All" }));
+    expect(panel.getByText("Stream ended")).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(1);
+
+    list.mockResolvedValueOnce({ traces: [], storageErrors: 1 });
+    fireEvent.click(panel.getByRole("button", { name: "Refresh" }));
+    expect(await panel.findByText(/Some traces may be missing/)).toBeTruthy();
+    expect(panel.getByText(/No recent traces/)).toBeTruthy();
+    expect(panel.queryByText("Stream ended")).toBeNull();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps RPC errors out of the timeline and lets the owner retry", async () => {
+    const list = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("private diagnostic detail"))
+      .mockResolvedValueOnce({ traces: [], storageErrors: 0 });
+
+    const slot = render([], { "traces.list": list });
+    fireEvent.click(
+      await slot.findByRole("button", { name: "Request traces" }),
+    );
+    expect(await slot.findByText(/Couldn’t load traces/)).toBeTruthy();
+    expect(slot.queryByText(/private diagnostic detail/)).toBeNull();
+    fireEvent.click(slot.getByRole("button", { name: "Refresh" }));
+    expect(await slot.findByText(/No recent traces/)).toBeTruthy();
+  });
+
+  it("hides traces when the owner check fails", async () => {
+    const slot = render([], {
+      "config.get": () => {
+        throw new Error("Owner access required");
+      },
+    });
+
+    expect(await slot.findByText("Owner access required")).toBeTruthy();
+    expect(slot.queryByText("Request traces")).toBeNull();
+    expect(slot.rpcCalls.some((call) => call.method === "traces.list")).toBe(
+      false,
+    );
   });
 });
 

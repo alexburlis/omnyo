@@ -138,34 +138,17 @@ function isRunActive(run: WorkflowRunView): boolean {
 function runTerminalState(
   run: WorkflowRunView,
 ): "completed" | "failed" | "cancelled" | undefined {
-  switch (run.status) {
-    case "succeeded":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "cancelled":
-      return "cancelled";
-    case "queued":
-    case "running":
-      return undefined;
-  }
+  const state = runPillState(run.status);
+
+  return state === null || state === "queued" ? undefined : state;
 }
 
 function runPillState(
   status: WorkflowRunView["status"],
 ): WorkflowStatusPillState | null {
-  switch (status) {
-    case "queued":
-      return "queued";
-    case "running":
-      return null;
-    case "succeeded":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "cancelled":
-      return "cancelled";
-  }
+  if (status === "running") return null;
+
+  return status === "succeeded" ? "completed" : status;
 }
 
 function runActivityState(run: WorkflowRunView): ActivityRowState {
@@ -304,18 +287,7 @@ function shortModelName(model: string): string {
 function workflowAgentState(
   status: WorkflowCallView["status"],
 ): WorkflowProgressAgentState {
-  switch (status) {
-    case "queued":
-      return "queued";
-    case "running":
-      return "running";
-    case "succeeded":
-      return "done";
-    case "failed":
-      return "failed";
-    case "cancelled":
-      return "cancelled";
-  }
+  return status === "succeeded" ? "done" : status;
 }
 
 function buildSharedWorkflowView(run: WorkflowRunView): SharedWorkflowView {
@@ -392,6 +364,34 @@ function activateWorkflowAgent(
       : (callsById.get(agent.id)?.childThreadId ?? null);
 
   if (childThreadId !== null) toThread(childThreadId);
+}
+
+function RunProgress({
+  run,
+  shared,
+}: {
+  run: WorkflowRunView;
+  shared: SharedWorkflowView;
+}) {
+  const navigate = experimental_useAppNavigate();
+
+  return (
+    <WorkflowProgress
+      progress={shared.progress}
+      settled={!isRunActive(run)}
+      error={run.error}
+      collapsiblePhases
+      currentPhaseIndex={shared.currentPhaseIndex}
+      terminalState={runTerminalState(run)}
+      onAgentActivate={(agent) =>
+        activateWorkflowAgent(agent, shared.callsById, (threadId) =>
+          navigate.toThread(threadId, {
+            experimental_userInitiated: true,
+          }),
+        )
+      }
+    />
+  );
 }
 
 const WORKFLOW_RESOURCE_CACHE_TTL_MS = 60_000;
@@ -1121,21 +1121,7 @@ function WorkflowPreviewLoaded({
             data-detail-scroll-area="base"
             className="max-h-[288px] overflow-y-auto px-2.5 py-2"
           >
-            <WorkflowProgress
-              progress={shared.progress}
-              settled={!isRunActive(run)}
-              error={run.error}
-              collapsiblePhases
-              currentPhaseIndex={shared.currentPhaseIndex}
-              terminalState={runTerminalState(run)}
-              onAgentActivate={(agent) =>
-                activateWorkflowAgent(agent, shared.callsById, (threadId) =>
-                  navigate.toThread(threadId, {
-                    experimental_userInitiated: true,
-                  }),
-                )
-              }
-            />
+            <RunProgress run={run} shared={shared} />
           </div>
         </div>
       </section>
@@ -1261,7 +1247,6 @@ function WorkflowRunPanelLoaded({
   threadId: string;
   runId: string | null;
 }) {
-  const navigate = experimental_useAppNavigate();
   const rpc = useRpc<typeof workflowUiRpcContract>();
   const { state, refresh } = useWorkflowRun(threadId, runId);
   const [stopping, setStopping] = useState(false);
@@ -1379,21 +1364,7 @@ function WorkflowRunPanelLoaded({
           Phases
         </h3>
         <div className="-mx-2">
-          <WorkflowProgress
-            progress={shared.progress}
-            settled={!isRunActive(run)}
-            error={run.error}
-            collapsiblePhases
-            currentPhaseIndex={shared.currentPhaseIndex}
-            terminalState={runTerminalState(run)}
-            onAgentActivate={(agent) =>
-              activateWorkflowAgent(agent, shared.callsById, (threadId) =>
-                navigate.toThread(threadId, {
-                  experimental_userInitiated: true,
-                }),
-              )
-            }
-          />
+          <RunProgress run={run} shared={shared} />
         </div>
         <div className="my-4 h-px bg-border-seam" />
         <h3 className="mb-2 text-xs font-medium text-muted-foreground">

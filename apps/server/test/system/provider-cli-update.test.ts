@@ -16,6 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 import { installProviderModelCatalogPrewarm } from "../../src/services/providers/provider-model-catalog-prewarm.js";
 import {
   beginProviderCliStartup,
+  requestAutomaticProviderCliInstall,
   sweepAutomaticProviderCliUpdates,
 } from "../../src/services/system/provider-cli-startup.js";
 import {
@@ -1252,6 +1253,91 @@ describe("provider CLI Update now", () => {
 
       await sweepAutomaticProviderCliUpdates(harness.deps);
       expect(started).toEqual(["codex"]);
+    });
+  });
+
+  it("automatically installs missing enabled CLIs on startup and idle install requests", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps, {
+        id: "auto-install-missing",
+      });
+
+      let operation: ProviderInstallationOperation | null = null;
+      const started: Array<{ providerId: string; action: string }> = [];
+
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle({ command }) {
+          if (command.type === "provider.health")
+            return { ok: true, result: { supported: false } };
+
+          if (command.type === "provider.installation.status") {
+            return {
+              ok: true,
+              result: {
+                executableName: command.providerId,
+                executablePath: null,
+                installed: false,
+                installSource: "missing",
+                currentVersion: null,
+                latestVersion: "1.0.0",
+                minimumSupportedVersion: null,
+                npmPackageName: null,
+                npmGlobalPackageVersion: null,
+                installAction:
+                  command.providerId === "codex"
+                    ? {
+                        kind: "install",
+                        label: "Install",
+                        command: "npm install -g @openai/codex@latest",
+                      }
+                    : null,
+                needsUpdate: false,
+                versionUnsupported: false,
+              },
+            };
+          }
+
+          if (command.type === "provider.installation.start") {
+            started.push({
+              providerId: command.providerId,
+              action: command.action,
+            });
+            operation = operationFor(command, "completed");
+
+            return { ok: true, result: operation };
+          }
+
+          if (command.type === "provider.installation.get")
+            return {
+              ok: true,
+              result: { operation, held: false, holdOwner: null },
+            };
+
+          throw new Error("Unexpected RPC " + command.type);
+        },
+      });
+
+      await beginProviderCliStartup(harness.deps, host.id, session.id);
+      expect(started).toEqual([{ providerId: "codex", action: "install" }]);
+
+      started.length = 0;
+      expect(
+        requestAutomaticProviderCliInstall(harness.deps, host.id, "codex"),
+      ).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(started).toEqual([{ providerId: "codex", action: "install" }]);
+
+      setAppSettings(harness.db, {
+        ...getAppSettings(harness.db),
+        autoUpdateProviderClisOnStartup: false,
+      });
+      started.length = 0;
+      expect(
+        requestAutomaticProviderCliInstall(harness.deps, host.id, "codex"),
+      ).toBe(false);
+      expect(started).toEqual([]);
     });
   });
 

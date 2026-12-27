@@ -66,6 +66,22 @@ export function causeTone(outcome: string): CauseTone {
   }
 }
 
+export function TechnicalDetails({ detail }: { detail: string | null }) {
+  if (detail === null) return null;
+
+  return (
+    <details className="stm-attention-details">
+      <summary>
+        <Icon name="ChevronRight" fallback="Circle" aria-hidden className="stm-disclosure-icon" />
+        Technical details
+      </summary>
+      <div className="stm-attention-body">
+        <code className="font-mono text-xs">{detail}</code>
+      </div>
+    </details>
+  );
+}
+
 function CauseSummary({ cause, kind }: { cause: Cause; kind: AttentionItem["kind"] }) {
   const navigate = experimental_useAppNavigate();
   const stepThreadId = cause.threadId;
@@ -91,22 +107,7 @@ function CauseSummary({ cause, kind }: { cause: Cause; kind: AttentionItem["kind
         {explanation.nextStep === null ? null : (
           <p className="m-0 text-xs text-foreground text-pretty">{explanation.nextStep}</p>
         )}
-        {explanation.technicalDetail === null ? null : (
-          <details className="stm-attention-details">
-            <summary>
-              <Icon
-                name="ChevronRight"
-                fallback="Circle"
-                aria-hidden
-                className="stm-disclosure-icon"
-              />
-              Technical details
-            </summary>
-            <div className="stm-attention-body">
-              <code className="font-mono text-xs">{explanation.technicalDetail}</code>
-            </div>
-          </details>
-        )}
+        <TechnicalDetails detail={explanation.technicalDetail} />
         {stepThreadId === null ? null : (
           <button
             type="button"

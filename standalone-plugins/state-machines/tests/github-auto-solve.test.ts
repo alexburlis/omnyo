@@ -12,6 +12,27 @@ import type { ActionInvocation } from "../src/runtime/adapter.js";
 import { createGithubAutoSolveDraft, createGithubWatcherDraft } from "../templates/index.js";
 import { ControlledAdapter, setup as runtime, signal } from "./runtime-fixtures.js";
 
+function githubStepDriver(f: ReturnType<typeof setup>) {
+  return async (
+    expectedStateId: string,
+    outcome: string,
+    payload: Record<string, string | number | boolean> = {},
+  ) => {
+    await f.service.tick();
+    const inv = f.adapter.starts.at(-1);
+    expect(inv?.state.id).toBe(expectedStateId);
+    f.adapter.settle(inv!, {
+      status: "quiescent",
+      confirmedLive: false,
+      result: { type: "result", outcome, payload },
+      retrySafe: false,
+    });
+    f.advance(35_000);
+    await f.service.tick();
+    await f.service.tick();
+  };
+}
+
 it("obtains one launch permission before a preloaded Auto Solve home, even after losing its reply", async () => {
   class LosingHome extends ControlledAdapter {
     requests = new Set<string>();
@@ -327,24 +348,7 @@ describe("GitHub Watcher & Auto-Solve templates", () => {
   it("runs watcher check -> dispatch -> watch and manual check-now signal", async () => {
     const f = setup();
 
-    const completeStep = async (
-      expectedStateId: string,
-      outcome: string,
-      payload: Record<string, string | number | boolean> = {},
-    ) => {
-      await f.service.tick();
-      const inv = f.adapter.starts.at(-1);
-      expect(inv?.state.id).toBe(expectedStateId);
-      f.adapter.settle(inv!, {
-        status: "quiescent",
-        confirmedLive: false,
-        result: { type: "result", outcome, payload },
-        retrySafe: false,
-      });
-      f.advance(35_000);
-      await f.service.tick();
-      await f.service.tick();
-    };
+    const completeStep = githubStepDriver(f);
 
     const machine = f.service.createMachine({
       projectId: "project",
@@ -410,24 +414,7 @@ describe("GitHub Watcher & Auto-Solve templates", () => {
   it("preserves ciSuggestions across solve-code, skips triage when markNotificationRead=never, and ends cleanly in single-event mode", async () => {
     const f = setup();
 
-    const completeStep = async (
-      expectedStateId: string,
-      outcome: string,
-      payload: Record<string, string | number | boolean> = {},
-    ) => {
-      await f.service.tick();
-      const inv = f.adapter.starts.at(-1);
-      expect(inv?.state.id).toBe(expectedStateId);
-      f.adapter.settle(inv!, {
-        status: "quiescent",
-        confirmedLive: false,
-        result: { type: "result", outcome, payload },
-        retrySafe: false,
-      });
-      f.advance(35_000);
-      await f.service.tick();
-      await f.service.tick();
-    };
+    const completeStep = githubStepDriver(f);
 
     const machine = f.service.createMachine({
       projectId: "project",
@@ -516,24 +503,7 @@ describe("GitHub Watcher & Auto-Solve templates", () => {
   it("never auto-merges ci-config-defect even when deliveryMode=pr-auto-merge, and routes suggest-only to record-report", async () => {
     const f = setup();
 
-    const completeStep = async (
-      expectedStateId: string,
-      outcome: string,
-      payload: Record<string, string | number | boolean> = {},
-    ) => {
-      await f.service.tick();
-      const inv = f.adapter.starts.at(-1);
-      expect(inv?.state.id).toBe(expectedStateId);
-      f.adapter.settle(inv!, {
-        status: "quiescent",
-        confirmedLive: false,
-        result: { type: "result", outcome, payload },
-        retrySafe: false,
-      });
-      f.advance(35_000);
-      await f.service.tick();
-      await f.service.tick();
-    };
+    const completeStep = githubStepDriver(f);
 
     const machine = f.service.createMachine({
       projectId: "project",

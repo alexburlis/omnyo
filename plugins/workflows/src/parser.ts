@@ -3,6 +3,7 @@ import {
   type Expression,
   type ObjectExpression,
   type Program,
+  type Property,
 } from "acorn";
 import { ancestor } from "acorn-walk";
 import type { JsonObject, JsonValue, ParsedWorkflow } from "./types.js";
@@ -11,6 +12,7 @@ import {
   assertValidJsonSchema,
   assertValidWorkflowSourceText,
 } from "./validation.js";
+import { FORBIDDEN_JSON_KEYS } from "./json-value.js";
 import { canonicalizeJson } from "./cache.js";
 
 export interface LiteralAgentSelection {
@@ -90,11 +92,7 @@ function literalValue(node: Expression, path: string): JsonValue {
 
         seen.add(key);
 
-        if (
-          key === "__proto__" ||
-          key === "constructor" ||
-          key === "prototype"
-        ) {
+        if (FORBIDDEN_JSON_KEYS.has(key)) {
           throw new Error(
             `${path} contains forbidden key ${JSON.stringify(key)}`,
           );
@@ -124,11 +122,7 @@ function literalValue(node: Expression, path: string): JsonValue {
   }
 }
 
-function propertyName(
-  property: ObjectExpression["properties"][number],
-): string | null {
-  if (property.type !== "Property" || property.computed) return null;
-
+function propertyName(property: Property): string | null {
   if (property.key.type === "Identifier") return property.key.name;
 
   return property.key.type === "Literal" &&
@@ -282,9 +276,7 @@ function inspectAgentOptions(
 
   if (
     title?.type === "Literal" &&
-    typeof title.value === "string" &&
     label?.type === "Literal" &&
-    typeof label.value === "string" &&
     title.value !== label.value
   ) {
     throw new Error(

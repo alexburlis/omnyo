@@ -596,28 +596,23 @@ describe("workflow QuickJS runtime", () => {
       limits: { maxAgentCalls: 2, maxConcurrentAgents: 2 },
     });
 
+    const budget = {
+      agentCalls: 3,
+      activeAgents: 0,
+      queuedAgents: 0,
+      maxAgentCalls: 2,
+      maxConcurrentAgents: 2,
+      totalTokens: null,
+    };
+
     expect(result).toEqual({
       parent: "parent-first",
       child: {
         first: "child-first",
         limited: true,
-        budget: {
-          agentCalls: 3,
-          activeAgents: 0,
-          queuedAgents: 0,
-          maxAgentCalls: 2,
-          maxConcurrentAgents: 2,
-          totalTokens: null,
-        },
+        budget,
       },
-      budget: {
-        agentCalls: 3,
-        activeAgents: 0,
-        queuedAgents: 0,
-        maxAgentCalls: 2,
-        maxConcurrentAgents: 2,
-        totalTokens: null,
-      },
+      budget,
     });
   });
 
@@ -724,13 +719,15 @@ describe("workflow QuickJS runtime", () => {
       },
     });
 
+    const valid = [
+      "named",
+      { name: "named-object" },
+      { script: "return 1;" },
+      { scriptPath: "workflows/child.js" },
+    ];
+
     expect(result).toEqual({
-      valid: [
-        "named",
-        { name: "named-object" },
-        { script: "return 1;" },
-        { scriptPath: "workflows/child.js" },
-      ],
+      valid,
       errors: [
         "workflow nameOrRef string must not be empty",
         "workflow reference must contain exactly one of name, script, or scriptPath",
@@ -744,12 +741,7 @@ describe("workflow QuickJS runtime", () => {
         "workflow reference must not contain symbol properties",
       ],
     });
-    expect(references).toEqual([
-      "named",
-      { name: "named-object" },
-      { script: "return 1;" },
-      { scriptPath: "workflows/child.js" },
-    ]);
+    expect(references).toEqual(valid);
   });
 
   it("gives an actionable error when nested workflows are not configured", async () => {

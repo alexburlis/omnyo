@@ -50,14 +50,6 @@ export function isReservedTestDomain(hostname: string): boolean {
   );
 }
 
-const PROXY_PROTOCOL_ONLY = [
-  "RELAY_PROXY_CIDR",
-  "ACME_DIRECTORY_URL",
-  "ACME_ACCOUNT_EMAIL",
-  "CLOUDFLARE_DNS_TOKEN",
-  "CLOUDFLARE_ZONE_ID",
-] as const;
-
 export interface Cidr {
   address: string;
   prefix: number;
@@ -158,7 +150,7 @@ const port = requiredText
       .max(65535, { error: "must be between 0 and 65535" }),
   );
 
-function positiveNumber(defaultValue: number) {
+function byteLimit(defaultValue: number, unit: number) {
   return z
     .string()
     .trim()
@@ -170,17 +162,15 @@ function positiveNumber(defaultValue: number) {
       z
         .number({ error: "must be a positive number" })
         .positive({ error: "must be a positive number" }),
+    )
+    .transform((value) => Math.floor(value * unit))
+    .pipe(
+      z.number().int().positive({ error: "must provide at least one byte" }),
     );
 }
 
 const httpsUrl = requiredText.refine(
-  (value) => {
-    try {
-      return new URL(value).protocol === "https:";
-    } catch {
-      return false;
-    }
-  },
+  (value) => URL.parse(value)?.protocol === "https:",
   { error: "must be an https URL" },
 );
 
@@ -188,12 +178,15 @@ const cloudflareZoneId = requiredText.regex(/^[0-9a-f]{32}$/u, {
   error: "must be a 32-character lowercase hexadecimal Cloudflare zone id",
 });
 
-const optionalEmail = z
+const optionalText = z
   .string()
   .trim()
   .optional()
-  .transform((value) => (value === undefined || value === "" ? null : value))
-  .pipe(z.email({ error: "must be an email address" }).nullable());
+  .transform((value) => (value === undefined || value === "" ? null : value));
+
+const optionalEmail = optionalText.pipe(
+  z.email({ error: "must be an email address" }).nullable(),
+);
 
 function isTailnetIpv4(hostname: string): boolean {
   if (isIP(hostname) !== 4) return false;
@@ -208,13 +201,9 @@ function isTailnetIpv4(hostname: string): boolean {
 }
 
 function isBackupPushUrl(value: string): boolean {
-  let url: URL;
+  const url = URL.parse(value);
 
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
+  if (!url) return false;
 
   return (
     url.protocol === "https:" ||
@@ -287,31 +276,29 @@ const sharedSchema = z.object({
   DATABASE_PATH: requiredText,
   PORT: port,
   HEALTH_PORT: port,
-  RELAY_SIGNUP: z
-    .string()
-    .trim()
-    .optional()
-    .transform((value) => (value === undefined || value === "" ? null : value))
-    .pipe(
-      z
-        .enum(SIGN_UP_MODES, {
-          error: `must be one of ${SIGN_UP_MODES.join(", ")}`,
-        })
-        .nullable(),
-    ),
+  RELAY_SIGNUP: optionalText.pipe(
+    z
+      .enum(SIGN_UP_MODES, {
+        error: `must be one of ${SIGN_UP_MODES.join(", ")}`,
+      })
+      .nullable(),
+  ),
   RELAY_CLIENT_IP_SOURCE: z.enum(CLIENT_IP_SOURCES, {
     error: `must be one of ${CLIENT_IP_SOURCES.join(", ")}`,
   }),
   RELAY_EGRESS_ADMIN_USER_ID: z.string().trim().optional(),
-  RELAY_USER_EGRESS_GB_PER_MONTH: positiveNumber(
+  RELAY_USER_EGRESS_GB_PER_MONTH: byteLimit(
     DEFAULT_USER_EGRESS_GB_PER_MONTH,
+    BYTES_PER_GB,
   ),
-  RELAY_MAX_BUFFERED_MB: positiveNumber(DEFAULT_MAX_BUFFERED_MB),
-  RELAY_INSTALLER_MB_PER_LABEL_PER_DAY: positiveNumber(
+  RELAY_MAX_BUFFERED_MB: byteLimit(DEFAULT_MAX_BUFFERED_MB, BYTES_PER_MB),
+  RELAY_INSTALLER_MB_PER_LABEL_PER_DAY: byteLimit(
     DEFAULT_INSTALLER_MB_PER_LABEL_PER_DAY,
+    BYTES_PER_MB,
   ),
-  RELAY_PREVIEW_MB_PER_LABEL_PER_DAY: positiveNumber(
+  RELAY_PREVIEW_MB_PER_LABEL_PER_DAY: byteLimit(
     DEFAULT_PREVIEW_MB_PER_LABEL_PER_DAY,
+    BYTES_PER_MB,
   ),
   RELAY_ALLOWED_GITHUB_IDS: z
     .string()
@@ -341,20 +328,10 @@ const sharedSchema = z.object({
     .transform((value, context) => {
       if (value === undefined || value === "") return null;
 
-      let url: URL;
-
-      try {
-        url = new URL(value);
-      } catch {
-        context.addIssue({
-          code: "custom",
-          message: "must be an https origin without a path, query or fragment",
-        });
-
-        return z.NEVER;
-      }
+      const url = URL.parse(value);
 
       if (
+        !url ||
         url.protocol !== "https:" ||
         url.username !== "" ||
         url.password !== "" ||
@@ -372,19 +349,14 @@ const sharedSchema = z.object({
 
       return url.origin;
     }),
-  PUBLIC_ASSET_UPLOAD_TOKEN: z
-    .string()
-    .trim()
-    .optional()
-    .transform((value) => (value === undefined || value === "" ? null : value))
-    .pipe(
-      z
-        .string()
-        .min(MIN_AUTH_SECRET_LENGTH, {
-          error: `must be at least ${MIN_AUTH_SECRET_LENGTH} characters`,
-        })
-        .nullable(),
-    ),
+  PUBLIC_ASSET_UPLOAD_TOKEN: optionalText.pipe(
+    z
+      .string()
+      .min(MIN_AUTH_SECRET_LENGTH, {
+        error: `must be at least ${MIN_AUTH_SECRET_LENGTH} characters`,
+      })
+      .nullable(),
+  ),
 });
 
 const proxyProtocolSchema = z.object({
@@ -394,6 +366,8 @@ const proxyProtocolSchema = z.object({
   CLOUDFLARE_DNS_TOKEN: requiredText,
   CLOUDFLARE_ZONE_ID: cloudflareZoneId,
 });
+
+const PROXY_PROTOCOL_ONLY = Object.keys(proxyProtocolSchema.shape);
 
 const READ_VARIABLES = [
   ...Object.keys(sharedSchema.shape),
@@ -418,13 +392,9 @@ function problemsFrom(error: z.ZodError): string[] {
 }
 
 function appUrlProblems(appUrl: string, domain: string): string[] {
-  let url: URL;
+  const url = URL.parse(appUrl);
 
-  try {
-    url = new URL(appUrl);
-  } catch {
-    return ["APP_URL must be an absolute URL"];
-  }
+  if (!url) return ["APP_URL must be an absolute URL"];
 
   const problems: string[] = [];
   const local = isLocalDevelopmentHost(url.hostname);
@@ -591,16 +561,10 @@ export function parseRelayConfig(
     healthPort: values.HEALTH_PORT,
     edge,
     egressAdminUserId: values.RELAY_EGRESS_ADMIN_USER_ID || null,
-    userEgressBytesPerMonth: Math.floor(
-      values.RELAY_USER_EGRESS_GB_PER_MONTH * BYTES_PER_GB,
-    ),
-    maxBufferedBytes: Math.floor(values.RELAY_MAX_BUFFERED_MB * BYTES_PER_MB),
-    installerBytesPerLabelPerDay: Math.floor(
-      values.RELAY_INSTALLER_MB_PER_LABEL_PER_DAY * BYTES_PER_MB,
-    ),
-    previewBytesPerLabelPerDay: Math.floor(
-      values.RELAY_PREVIEW_MB_PER_LABEL_PER_DAY * BYTES_PER_MB,
-    ),
+    userEgressBytesPerMonth: values.RELAY_USER_EGRESS_GB_PER_MONTH,
+    maxBufferedBytes: values.RELAY_MAX_BUFFERED_MB,
+    installerBytesPerLabelPerDay: values.RELAY_INSTALLER_MB_PER_LABEL_PER_DAY,
+    previewBytesPerLabelPerDay: values.RELAY_PREVIEW_MB_PER_LABEL_PER_DAY,
     backupPushUrl: values.RELAY_BACKUP_PUSH_URL,
     securityContact:
       values.RELAY_SECURITY_CONTACT ?? `abuse@${values.BASE_DOMAIN}`,

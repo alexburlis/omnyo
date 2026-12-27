@@ -38,26 +38,15 @@ describe("workflow source resolution", () => {
   });
   it("requires exactly one native source mode and treats source as an alias", async () => {
     const deps = dependencies();
+    const context = { projectId: "project-1", threadId: "thread-1" };
+    await expect(resolveWorkflowSource({}, context, deps)).rejects.toThrow(
+      "Exactly one",
+    );
     await expect(
-      resolveWorkflowSource(
-        {},
-        { projectId: "project-1", threadId: "thread-1" },
-        deps,
-      ),
-    ).rejects.toThrow("Exactly one");
-    await expect(
-      resolveWorkflowSource(
-        { script: "x", source: "x" },
-        { projectId: "project-1", threadId: "thread-1" },
-        deps,
-      ),
+      resolveWorkflowSource({ script: "x", source: "x" }, context, deps),
     ).rejects.toThrow("aliases");
     await expect(
-      resolveWorkflowSource(
-        { source: "inline" },
-        { projectId: "project-1", threadId: "thread-1" },
-        deps,
-      ),
+      resolveWorkflowSource({ source: "inline" }, context, deps),
     ).resolves.toMatchObject({ source: "inline", origin: { kind: "script" } });
   });
 

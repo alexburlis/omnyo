@@ -72,6 +72,7 @@ import {
   getFollowUpPromptPlaceholder,
   getCompactFollowUpPromptPlaceholder,
 } from "@/components/promptbox/follow-up-placeholder";
+import { reconcileServiceTier } from "@omnyo/domain";
 import type {
   PermissionMode,
   ServiceTier,
@@ -161,11 +162,13 @@ import type { ClaudeProfileSelection } from "@/hooks/useClaudeAccounts";
 import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
 import {
   buildInlineDraftComposer,
+  inlineMessageExecutionControls,
   useDraftAttachmentUploads,
   useComposerTypeahead,
   useFollowUpComposerController,
   useFollowUpInlineQueuedEditor,
   useQueuedMessageActions,
+  type InlineMessageExecutionPatch,
 } from "@/components/thread/embedded-chat";
 import {
   useCreateThread,
@@ -244,8 +247,11 @@ import {
 
 const ignoreToastedCreateThreadError = () => {};
 
+export type SentMessageEditExecutionOverrides = InlineMessageExecutionPatch;
+
 export interface ThreadDetailSentMessageEdit {
   draft: PromptDraftState;
+  execution?: SentMessageEditExecutionOverrides;
   hostElement: HTMLDivElement | null;
   isSubmitting: boolean;
   operationId: string;
@@ -256,6 +262,11 @@ export interface ThreadDetailSentMessageEdit {
   }) => void;
   updateDraft: (
     update: (current: PromptDraftState) => PromptDraftState,
+  ) => void;
+  updateExecution?: (
+    update: (
+      current: SentMessageEditExecutionOverrides,
+    ) => SentMessageEditExecutionOverrides,
   ) => void;
 }
 
@@ -1983,16 +1994,101 @@ export function ThreadDetailPromptArea({
     [canSubmitSentMessageEdit, sentMessageEditEmpty, submitMode],
   );
 
+  const sentMessageExecutionOverrides = sentMessageEdit?.execution;
+
+  const hasSentMessageExecutionOverride =
+    sentMessageExecutionOverrides !== undefined &&
+    (sentMessageExecutionOverrides.model !== undefined ||
+      sentMessageExecutionOverrides.reasoningLevel !== undefined ||
+      sentMessageExecutionOverrides.serviceTier !== undefined ||
+      sentMessageExecutionOverrides.permissionMode !== undefined);
+
+  const sentMessageModel =
+    sentMessageExecutionOverrides?.model ?? effectiveSelectedModel;
+
+  const sentMessageReasoningLevel =
+    sentMessageExecutionOverrides?.reasoningLevel ?? reasoningLevel;
+
+  const sentMessagePermissionMode =
+    sentMessageExecutionOverrides?.permissionMode ?? permissionMode;
+
+  const sentMessageModelOption = useMemo(
+    () =>
+      [...modelOptions, ...moreModelOptions, ...catalogModelOptions].find(
+        (option) =>
+          option.value === sentMessageModel &&
+          (option.routeProviderId === undefined ||
+            option.routeProviderId === thread.providerId),
+      ),
+    [
+      catalogModelOptions,
+      modelOptions,
+      moreModelOptions,
+      sentMessageModel,
+      thread.providerId,
+    ],
+  );
+
+  const rawSentMessageServiceTier =
+    sentMessageExecutionOverrides?.serviceTier ?? serviceTier;
+
+  const sentMessageServiceTier = !supportsServiceTier
+    ? undefined
+    : sentMessageModelOption !== undefined &&
+        rawSentMessageServiceTier !== undefined
+      ? reconcileServiceTier(
+          rawSentMessageServiceTier,
+          sentMessageModelOption.serviceTierOptions,
+        )
+      : rawSentMessageServiceTier;
+
+  const sentMessageExecutionSelection =
+    useMemo<FollowUpExecutionSelection>(() => {
+      if (sentMessageModel.length === 0) {
+        return null;
+      }
+
+      return {
+        model: sentMessageModel,
+        supportsServiceTier,
+        serviceTier: sentMessageServiceTier,
+        reasoningLevel: sentMessageReasoningLevel,
+        permissionMode: sentMessagePermissionMode,
+        executionInputSources: hasSentMessageExecutionOverride
+          ? {
+              model: "explicit" as const,
+              reasoningLevel: "explicit" as const,
+              permissionMode: "explicit" as const,
+              ...(supportsServiceTier && sentMessageServiceTier !== undefined
+                ? { serviceTier: "explicit" as const }
+                : {}),
+            }
+          : executionInputSources,
+      };
+    }, [
+      executionInputSources,
+      hasSentMessageExecutionOverride,
+      sentMessageModel,
+      sentMessagePermissionMode,
+      sentMessageReasoningLevel,
+      sentMessageServiceTier,
+      supportsServiceTier,
+    ]);
+
   const handleSentMessageEditSubmit = useCallback(() => {
     if (!sentMessageEdit || !canSubmitSentMessageEdit) {
       return;
     }
 
     sentMessageEdit.onSubmit({
-      execution: followUpExecutionSelection,
+      execution: sentMessageExecutionSelection,
       input: promptDraftToInput(sentMessageEdit.draft),
     });
-  }, [canSubmitSentMessageEdit, followUpExecutionSelection, sentMessageEdit]);
+  }, [
+    canSubmitSentMessageEdit,
+    sentMessageEdit,
+    sentMessageExecutionSelection,
+  ]);
 
   const bottomExecutionConfig = useMemo(
     () =>
@@ -2158,17 +2254,17 @@ export function ThreadDetailPromptArea({
     () =>
       readExecutionSelection({
         selectedProviderId: thread.providerId,
-        selectedThreadModel: effectiveSelectedModel,
-        reasoningLevel,
-        serviceTier,
+        selectedThreadModel: sentMessageModel,
+        reasoningLevel: sentMessageReasoningLevel,
+        serviceTier: sentMessageServiceTier,
         supportsServiceTier,
-        permissionMode,
+        permissionMode: sentMessagePermissionMode,
       }),
     [
-      effectiveSelectedModel,
-      permissionMode,
-      reasoningLevel,
-      serviceTier,
+      sentMessageModel,
+      sentMessagePermissionMode,
+      sentMessageReasoningLevel,
+      sentMessageServiceTier,
       supportsServiceTier,
       thread.providerId,
     ],
@@ -2218,12 +2314,55 @@ export function ThreadDetailPromptArea({
       thread.id,
     ]);
 
+  const sentMessageControls = useMemo(
+    () =>
+      sentMessageEdit
+        ? inlineMessageExecutionControls({
+            current: {
+              model: sentMessageModel,
+              permissionMode: hasConcreteDefaultExecutionOptions
+                ? sentMessagePermissionMode
+                : undefined,
+              reasoningLevel: sentMessageReasoningLevel,
+              serviceTier: sentMessageServiceTier,
+            },
+            execution: bottomExecutionConfig,
+            permission: bottomPermissionConfig,
+            permissionLocked: !hasConcreteDefaultExecutionOptions,
+            providerId: thread.providerId,
+            onPatch: (next) =>
+              sentMessageEdit.updateExecution?.((current) => ({
+                ...current,
+                ...next,
+              })),
+          })
+        : null,
+    [
+      bottomExecutionConfig,
+      bottomPermissionConfig,
+      hasConcreteDefaultExecutionOptions,
+      sentMessageEdit,
+      sentMessageModel,
+      sentMessagePermissionMode,
+      sentMessageReasoningLevel,
+      sentMessageServiceTier,
+      thread.providerId,
+    ],
+  );
+
   const sentMessageEditorPortal = useMemo(() => {
-    if (!sentMessageEdit?.hostElement || !sentMessagePluginComposerHost) {
+    if (
+      !sentMessageEdit?.hostElement ||
+      !sentMessagePluginComposerHost ||
+      !sentMessageControls
+    ) {
       return null;
     }
 
     const { draft, hostElement, operationId } = sentMessageEdit;
+
+    const isSentMessageCrossProviderHandoff =
+      bottomExecutionConfig.provider.selectedId !== thread.providerId;
 
     return createPortal(
       <InlineMessageEditorFrame
@@ -2253,7 +2392,8 @@ export function ThreadDetailPromptArea({
           composerId: `${THREAD_DETAIL_COMPOSER_TEXTAREA_ID}-sent-${operationId}`,
           draft,
           editFocusNonce,
-          execution: compactExecutionConfig,
+          execution: sentMessageControls.execution,
+          executionReadOnly: isSentMessageCrossProviderHandoff,
           focusSessionKey: operationId,
           historyResetKey: `${thread.id}:${operationId}`,
           isSubmitting: sentMessageEdit.isSubmitting,
@@ -2268,7 +2408,10 @@ export function ThreadDetailPromptArea({
             createCoreComposerActions(
               sentMessagePluginComposerHost,
             ).restoreDraft(nextDraft),
-          permission: bottomPermissionConfig,
+          permission: sentMessageControls.permission,
+          permissionReadOnly:
+            !hasConcreteDefaultExecutionOptions ||
+            isSentMessageCrossProviderHandoff,
           pluginComposerHost: sentMessagePluginComposerHost,
           promptActions: inlinePromptActions,
           promptPlaceholder: "Edit message",
@@ -2285,13 +2428,13 @@ export function ThreadDetailPromptArea({
       hostElement,
     );
   }, [
-    bottomPermissionConfig,
+    bottomExecutionConfig.provider.selectedId,
     canSubmitSentMessageEdit,
     environmentHostId,
-    compactExecutionConfig,
     editFocusNonce,
     handleAttachSentMessageFiles,
     handleSentMessageEditSubmit,
+    hasConcreteDefaultExecutionOptions,
     isAttachingSentMessageFiles,
     sentMessagePendingUploads,
     projectId,
@@ -2299,10 +2442,12 @@ export function ThreadDetailPromptArea({
     runtimeDisplayStatus,
     sentMessageAttachmentError,
     sentMessageComposerTextEffects,
+    sentMessageControls,
     sentMessageEdit,
     sentMessageEditSubmitMode,
     sentMessagePluginComposerHost,
     thread.id,
+    thread.providerId,
     inlineTypeaheadConfig,
   ]);
 

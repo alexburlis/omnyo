@@ -26,15 +26,8 @@ export async function prepareWorkflowSource(
 
       return thread.environmentId;
     },
-    async getEnvironment(environmentId) {
-      const environment = await api.sdk.environments.get({ environmentId });
-
-      return {
-        id: environment.id,
-        projectId: environment.projectId,
-        hostId: environment.hostId,
-        path: environment.path,
-      };
+    getEnvironment(environmentId) {
+      return api.sdk.environments.get({ environmentId });
     },
     readFile(input) {
       return api.sdk.files.read(input);

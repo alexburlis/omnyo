@@ -1,5 +1,6 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { chunks } from "./chunks.js";
 
 export const notificationLevelSchema = z.enum(["all", "input-only", "muted"]);
 
@@ -137,16 +138,6 @@ function isUnset(inputs: ThreadNotificationInputs): boolean {
 
 const SDK_THREAD_BATCH_MAX_IDS = 200;
 
-function chunk<T>(items: readonly T[]): T[][] {
-  const chunks: T[][] = [];
-
-  for (let start = 0; start < items.length; start += SDK_THREAD_BATCH_MAX_IDS) {
-    chunks.push(items.slice(start, start + SDK_THREAD_BATCH_MAX_IDS));
-  }
-
-  return chunks;
-}
-
 const NOTIFICATIONS_METADATA_KEY = "notifications";
 
 const storedNotificationsMetadataSchema = z.object({
@@ -200,7 +191,7 @@ export function createNotificationPreferences(args: {
   ): Promise<Map<string, NotificationLevel>> {
     const levels = new Map<string, NotificationLevel>();
 
-    for (const batch of chunk(threadIds)) {
+    for (const batch of chunks(threadIds, SDK_THREAD_BATCH_MAX_IDS)) {
       const { threads } = await api.sdk.threads.experimental_listPluginMetadata(
         {
           threadIds: batch,
@@ -222,7 +213,7 @@ export function createNotificationPreferences(args: {
   ): Promise<Map<string, ResolvedThreadInputs>> {
     const ancestry: { threadId: string; ancestorIds: string[] }[] = [];
 
-    for (const batch of chunk(threadIds)) {
+    for (const batch of chunks(threadIds, SDK_THREAD_BATCH_MAX_IDS)) {
       const { threads } = await api.sdk.threads.experimental_listAncestors({
         threadIds: batch,
       });
@@ -290,7 +281,7 @@ export function createNotificationPreferences(args: {
       const recipientUserId =
         api.experimental_team?.getThreadOwnerUserId(threadId) ?? undefined;
 
-      for (const batch of chunk([...resolved])) {
+      for (const batch of chunks([...resolved], SDK_THREAD_BATCH_MAX_IDS)) {
         publish(
           Object.fromEntries(batch.map(([id, { inputs }]) => [id, inputs])),
           recipientUserId,

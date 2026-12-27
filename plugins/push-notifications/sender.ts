@@ -3,6 +3,7 @@ import type { PluginApi, PluginThreadEventPayloads } from "@omnyo/plugin-sdk";
 import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 import type { Dispatcher } from "undici";
 import { z } from "zod";
+import { chunks } from "./chunks.js";
 import {
   notificationSoundSchema,
   type ClientNotification,
@@ -149,15 +150,17 @@ const PUSH_KIND_PRIORITY: readonly PushNotificationKind[] = [
   "turn-finished",
 ];
 
+const expoItemDetailsSchema = z
+  .object({ error: z.string().optional() })
+  .passthrough()
+  .optional();
+
 const expoPushTicketSchema = z.union([
   z.object({ status: z.literal("ok"), id: z.string().optional() }),
   z.object({
     status: z.literal("error"),
     message: z.string().optional(),
-    details: z
-      .object({ error: z.string().optional() })
-      .passthrough()
-      .optional(),
+    details: expoItemDetailsSchema,
   }),
 ]);
 
@@ -180,10 +183,7 @@ const expoPushReceiptSchema = z.union([
   z.object({ status: z.literal("ok") }),
   z.object({
     status: z.literal("error"),
-    details: z
-      .object({ error: z.string().optional() })
-      .passthrough()
-      .optional(),
+    details: expoItemDetailsSchema,
   }),
 ]);
 
@@ -356,7 +356,6 @@ export interface PushThreadChangedEvent {
 export interface PushSender {
   getHeldCount(): number;
   getLastOutcome(): LastSendOutcome;
-  onAttentionChanged(threadId: string): void;
   onThreadChanged(event: PushThreadChangedEvent): void;
   onInteractionPending(
     payload: PluginThreadEventPayloads["interaction.pending"],
@@ -540,16 +539,6 @@ function pickKind(
   }
 
   return null;
-}
-
-function chunks<T>(items: readonly T[], size: number): T[][] {
-  const result: T[][] = [];
-
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
-
-  return result;
 }
 
 function splitBatchByExperience(
@@ -878,11 +867,10 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   }
 
   async function isWorkFinished(thread: ThreadResponse): Promise<boolean> {
-    let found = false;
-
-    for (let offset = 0; !found; offset += THREAD_ACTIVITY_PAGE_SIZE) {
+    for (let offset = 0; ; offset += THREAD_ACTIVITY_PAGE_SIZE) {
       const query: Parameters<PluginApi["sdk"]["threads"]["list"]>[0] = {
         projectId: thread.projectId,
+        hasParent: false,
         includeHidden: true,
         limit: THREAD_ACTIVITY_PAGE_SIZE,
         offset,
@@ -891,22 +879,17 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       if (thread.environmentId !== null)
         query.environmentId = thread.environmentId;
 
-      if (thread.parentThreadId === null) query.hasParent = false;
-      else query.parentThreadId = thread.parentThreadId;
       const threads = await api.sdk.threads.list(query);
       const current = threads.find((candidate) => candidate.id === thread.id);
 
-      if (current !== undefined) {
-        if (hasOpenWork(current)) return false;
-        found = true;
-      } else if (threads.length < THREAD_ACTIVITY_PAGE_SIZE) {
+      if (current !== undefined) return !hasOpenWork(current);
+
+      if (threads.length < THREAD_ACTIVITY_PAGE_SIZE) {
         api.log.warn(`Completion activity unavailable for thread ${thread.id}`);
 
         return false;
       }
     }
-
-    return true;
   }
 
   async function resolvePush(
@@ -962,10 +945,11 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
           approval = interaction.payload.kind === "approval";
         }
       } else {
-        const freshCandidates: Array<{
-          interaction: PendingInteraction;
-          signature: string;
-        }> = [];
+        let chosen:
+          | { interaction: PendingInteraction; signature: string }
+          | undefined;
+
+        const ids = new Set<string>();
 
         for (const candidate of pendingList) {
           const signature = interactionPromptSignature(candidate);
@@ -976,10 +960,10 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
             continue;
           }
 
-          freshCandidates.push({ interaction: candidate, signature });
-        }
+          chosen ??= { interaction: candidate, signature };
 
-        const chosen = freshCandidates[0];
+          if (signature === chosen.signature) ids.add(candidate.id);
+        }
 
         if (chosen) {
           waitingFor = describePendingInteraction(chosen.interaction);
@@ -988,14 +972,6 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
           if (!activeForThread) {
             activeNotifiedSignatures.set(thread.id, map);
-          }
-
-          const ids = new Set<string>();
-
-          for (const candidate of pendingList) {
-            if (interactionPromptSignature(candidate) === chosen.signature) {
-              ids.add(candidate.id);
-            }
           }
 
           map.set(chosen.signature, ids);
@@ -1201,14 +1177,12 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       }
     }
 
-    if (ready.length > 0) {
-      for (const [threadId, entry] of ready) {
-        held.delete(threadId);
-        track(
-          releaseThread(threadId, entry),
-          `Held push notification release failed for thread ${threadId}`,
-        );
-      }
+    for (const [threadId, entry] of ready) {
+      held.delete(threadId);
+      track(
+        releaseThread(threadId, entry),
+        `Held push notification release failed for thread ${threadId}`,
+      );
     }
 
     if (earliestPendingUntil === null) {
@@ -1243,14 +1217,18 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     };
   }
 
+  function saveHeld(threadId: string, entry: ThreadPush) {
+    return api.storage.kv.set(`${HELD_PUSH_KEY_PREFIX}${threadId}`, {
+      kinds: [...entry.kinds],
+      bodies: [...entry.bodies],
+      questionIds: [...entry.questionIds],
+    } satisfies z.infer<typeof heldPushSchema>);
+  }
+
   async function hold(threadId: string, entry: ThreadPush): Promise<void> {
     const merged = mergePush(held.get(threadId), entry);
     held.set(threadId, merged);
-    await api.storage.kv.set(`${HELD_PUSH_KEY_PREFIX}${threadId}`, {
-      kinds: [...merged.kinds],
-      bodies: [...merged.bodies],
-      questionIds: [...merged.questionIds],
-    } satisfies z.infer<typeof heldPushSchema>);
+    await saveHeld(threadId, merged);
     scheduleHeldCheck();
   }
 
@@ -1577,17 +1555,24 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
     if (!running || snapshot.status === "unknown") return;
 
+    function pruneStale(entry: ThreadPush, since?: number) {
+      const previous = entry.kinds.size;
+
+      for (const kind of entry.kinds) {
+        if (!isThreadNotificationStale(snapshot, kind, since)) continue;
+        entry.kinds.delete(kind);
+        entry.bodies.delete(kind);
+
+        if (kind === "pending-interaction") entry.questionIds.clear();
+      }
+
+      return entry.kinds.size !== previous;
+    }
+
     const pendingEntry = pending.get(threadId);
 
     if (pendingEntry) {
-      for (const kind of [...pendingEntry.kinds]) {
-        if (isThreadNotificationStale(snapshot, kind, pendingEntry.eventAt)) {
-          pendingEntry.kinds.delete(kind);
-          pendingEntry.bodies.delete(kind);
-
-          if (kind === "pending-interaction") pendingEntry.questionIds.clear();
-        }
-      }
+      pruneStale(pendingEntry, pendingEntry.eventAt);
 
       if (pendingEntry.kinds.size === 0) cancel(threadId);
     }
@@ -1595,28 +1580,14 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     const heldEntry = held.get(threadId);
 
     if (heldEntry) {
-      let changedHeld = false;
-
-      for (const kind of [...heldEntry.kinds]) {
-        if (isThreadNotificationStale(snapshot, kind)) {
-          heldEntry.kinds.delete(kind);
-          heldEntry.bodies.delete(kind);
-
-          if (kind === "pending-interaction") heldEntry.questionIds.clear();
-          changedHeld = true;
-        }
-      }
+      const changedHeld = pruneStale(heldEntry);
 
       if (heldEntry.kinds.size === 0) {
         held.delete(threadId);
         await api.storage.kv.delete(`${HELD_PUSH_KEY_PREFIX}${threadId}`);
         scheduleHeldCheck();
       } else if (changedHeld) {
-        await api.storage.kv.set(`${HELD_PUSH_KEY_PREFIX}${threadId}`, {
-          kinds: [...heldEntry.kinds],
-          bodies: [...heldEntry.bodies],
-          questionIds: [...heldEntry.questionIds],
-        } satisfies z.infer<typeof heldPushSchema>);
+        await saveHeld(threadId, heldEntry);
         scheduleHeldCheck();
       }
     }
@@ -2164,13 +2135,6 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   return {
     getHeldCount: () => held.size,
     getLastOutcome: () => lastOutcome,
-    onAttentionChanged(threadId) {
-      if (!running) return;
-      track(
-        scanQuestions(threadId).then(() => undefined),
-        `Question notification scan failed for thread ${threadId}`,
-      );
-    },
     onThreadChanged(event) {
       if (!running || !event.id) return;
       const threadId = event.id;

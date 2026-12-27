@@ -24,7 +24,6 @@ import {
   parseGitContainsTarget,
   parseHostTarget,
   parseHttpTarget,
-  type HostTarget,
   type Parsed,
 } from "./sources.js";
 
@@ -155,20 +154,52 @@ export function createWaitSourcesPlugin(
       };
     }
 
-    async function onMachine(
-      target: string,
-      parsed: HostTarget,
-      machineOf: (hostId: string) => Promise<MachineState>,
-      run: () => Promise<Outcome | null>,
-    ): Promise<Outcome | null> {
-      const state = await machineOf(parsed.hostId);
+    function machinePoll<T extends { hostId: string }>(
+      everyMs: number,
+      parse: (target: string) => Parsed<T>,
+      operation: string,
+      run: (
+        target: string,
+        input: T,
+        signal: AbortSignal,
+      ) => Promise<Outcome | null>,
+    ) {
+      return {
+        everyMs,
+        async check(
+          targets: readonly string[],
+          { signal }: { signal: AbortSignal },
+        ) {
+          const machineOf = machines(signal);
 
-      if (state === "unknown")
-        return { target, problem: `no machine ${parsed.hostId}` };
+          const outcomes = await bounded(targets, async (target) => {
+            const parsed = parse(target);
 
-      if (state === "disconnected") return null;
+            if (!parsed.ok) return { target, problem: parsed.error };
+            const { hostId } = parsed.value;
 
-      return run();
+            try {
+              const state = await machineOf(hostId);
+
+              if (state === "unknown")
+                return { target, problem: `no machine ${hostId}` };
+
+              if (state === "disconnected") return null;
+
+              return await run(target, parsed.value, signal);
+            } catch (error) {
+              if (signal.aborted) throw error;
+
+              return {
+                target,
+                problem: `${hostId} could not ${operation}: ${errorMessage(error)}`,
+              };
+            }
+          });
+
+          return outcomes.filter((outcome) => outcome !== null);
+        },
+      };
     }
 
     async function checkHttp(
@@ -383,41 +414,22 @@ export function createWaitSourcesPlugin(
           ? `${lastSegment(parsed.value.value)} exists on ${parsed.value.hostId}`
           : target;
       },
-      poll: {
-        everyMs: POLL_MS,
-        async check(targets, { signal }) {
-          const machineOf = machines(signal);
+      poll: machinePoll(
+        POLL_MS,
+        parseFileTarget,
+        "check",
+        async (target, input, signal) => {
+          const facts = await host.call(
+            "stat",
+            { path: input.value },
+            { hostId: input.hostId, signal, timeoutMs: 15_000 },
+          );
 
-          const outcomes = await bounded(targets, async (target) => {
-            const parsed = parseFileTarget(target);
+          const result = fileResult(input, facts);
 
-            if (!parsed.ok) return { target, problem: parsed.error };
-
-            return onMachine(target, parsed.value, machineOf, async () => {
-              try {
-                const facts = await host.call(
-                  "stat",
-                  { path: parsed.value.value },
-                  { hostId: parsed.value.hostId, signal, timeoutMs: 15_000 },
-                );
-
-                const result = fileResult(parsed.value, facts);
-
-                return result === null ? null : { target, result };
-              } catch (error) {
-                if (signal.aborted) throw error;
-
-                return {
-                  target,
-                  problem: `${parsed.value.hostId} could not check: ${errorMessage(error)}`,
-                };
-              }
-            });
-          });
-
-          return outcomes.filter((outcome) => outcome !== null);
+          return result === null ? null : { target, result };
         },
-      },
+      ),
       proof: null,
     });
 
@@ -440,63 +452,37 @@ export function createWaitSourcesPlugin(
               parsed.value.hostId
           : target;
       },
-      poll: {
-        everyMs: POLL_MS,
-        async check(targets, { signal }) {
-          const machineOf = machines(signal);
+      poll: machinePoll(
+        POLL_MS,
+        parseCapacityTarget,
+        "measure capacity",
+        async (target, input, signal) => {
+          const { hostId, value: path, percent } = input;
 
-          const outcomes = await bounded(targets, async (target) => {
-            const parsed = parseCapacityTarget(target);
+          const { pressure, availableBytes, totalBytes } = await host.call(
+            "macCapacity",
+            { path },
+            { hostId, signal, timeoutMs: 15000 },
+          );
 
-            if (!parsed.ok) return { target, problem: parsed.error };
-            const { hostId, value: path, percent } = parsed.value;
+          if (
+            pressure !== "normal" ||
+            !hasFreePercent(BigInt(availableBytes), BigInt(totalBytes), percent)
+          )
+            return null;
 
-            return onMachine(target, parsed.value, machineOf, async () => {
-              try {
-                const { pressure, availableBytes, totalBytes } =
-                  await host.call(
-                    "macCapacity",
-                    { path },
-                    { hostId, signal, timeoutMs: 15000 },
-                  );
-
-                if (
-                  pressure !== "normal" ||
-                  !hasFreePercent(
-                    BigInt(availableBytes),
-                    BigInt(totalBytes),
-                    percent,
-                  )
-                )
-                  return null;
-
-                return {
-                  target,
-                  result:
-                    hostId +
-                    " reported normal memory pressure and " +
-                    availableBytes +
-                    " of " +
-                    totalBytes +
-                    " bytes available. Recheck admission before starting work.",
-                };
-              } catch (error) {
-                if (signal.aborted) throw error;
-
-                return {
-                  target,
-                  problem:
-                    hostId +
-                    " could not measure capacity: " +
-                    errorMessage(error),
-                };
-              }
-            });
-          });
-
-          return outcomes.filter((outcome) => outcome !== null);
+          return {
+            target,
+            result:
+              hostId +
+              " reported normal memory pressure and " +
+              availableBytes +
+              " of " +
+              totalBytes +
+              " bytes available. Recheck admission before starting work.",
+          };
         },
-      },
+      ),
       proof: null,
     });
 
@@ -514,50 +500,31 @@ export function createWaitSourcesPlugin(
           ? `\`${parsed.value.value}\` succeeds on ${parsed.value.hostId}`
           : target;
       },
-      poll: {
-        everyMs: COMMAND_POLL_MS,
-        async check(targets, { signal }) {
-          const machineOf = machines(signal);
+      poll: machinePoll(
+        COMMAND_POLL_MS,
+        (target) => parseHostTarget(target, "command"),
+        "run it",
+        async (target, input, signal) => {
+          const run = await host.call(
+            "runCheck",
+            { command: input.value },
+            {
+              hostId: input.hostId,
+              signal,
+              timeoutMs: COMMAND_TIMEOUT_MS + HOST_CALL_SLACK_MS,
+            },
+          );
 
-          const outcomes = await bounded(targets, async (target) => {
-            const parsed = parseHostTarget(target, "command");
+          const outcome = commandOutcome(input, run);
 
-            if (!parsed.ok) return { target, problem: parsed.error };
+          if (outcome.kind === "fired")
+            return { target, result: outcome.result };
 
-            return onMachine(target, parsed.value, machineOf, async () => {
-              try {
-                const run = await host.call(
-                  "runCheck",
-                  { command: parsed.value.value },
-                  {
-                    hostId: parsed.value.hostId,
-                    signal,
-                    timeoutMs: COMMAND_TIMEOUT_MS + HOST_CALL_SLACK_MS,
-                  },
-                );
-
-                const outcome = commandOutcome(parsed.value, run);
-
-                if (outcome.kind === "fired")
-                  return { target, result: outcome.result };
-
-                return outcome.kind === "problem"
-                  ? { target, problem: outcome.problem }
-                  : null;
-              } catch (error) {
-                if (signal.aborted) throw error;
-
-                return {
-                  target,
-                  problem: `${parsed.value.hostId} could not run it: ${errorMessage(error)}`,
-                };
-              }
-            });
-          });
-
-          return outcomes.filter((outcome) => outcome !== null);
+          return outcome.kind === "problem"
+            ? { target, problem: outcome.problem }
+            : null;
         },
-      },
+      ),
       proof: null,
     });
 
@@ -578,63 +545,39 @@ export function createWaitSourcesPlugin(
           ? `${parsed.value.ref} on ${parsed.value.hostId} contains ${parsed.value.commit.slice(0, 12)}`
           : target;
       },
-      poll: {
-        everyMs: POLL_MS,
-        async check(targets, { signal }) {
-          const machineOf = machines(signal);
+      poll: machinePoll(
+        POLL_MS,
+        parseGitContainsTarget,
+        "check git ancestry",
+        async (target, input, signal) => {
+          const res = await host.call(
+            "gitContains",
+            {
+              repoPath: input.repoPath,
+              ref: input.ref,
+              commit: input.commit,
+            },
+            {
+              hostId: input.hostId,
+              signal,
+              timeoutMs: COMMAND_TIMEOUT_MS + HOST_CALL_SLACK_MS,
+            },
+          );
 
-          const outcomes = await bounded(targets, async (target) => {
-            const parsed = parseGitContainsTarget(target);
+          if (res.status === "contained") {
+            return { target, result: res.detail };
+          }
 
-            if (!parsed.ok) return { target, problem: parsed.error };
-
-            return onMachine(
+          if (res.status === "problem") {
+            return {
               target,
-              { hostId: parsed.value.hostId, value: parsed.value.repoPath },
-              machineOf,
-              async () => {
-                try {
-                  const res = await host.call(
-                    "gitContains",
-                    {
-                      repoPath: parsed.value.repoPath,
-                      ref: parsed.value.ref,
-                      commit: parsed.value.commit,
-                    },
-                    {
-                      hostId: parsed.value.hostId,
-                      signal,
-                      timeoutMs: COMMAND_TIMEOUT_MS + HOST_CALL_SLACK_MS,
-                    },
-                  );
+              problem: `${input.hostId} could not check git ancestry: ${res.detail}`,
+            };
+          }
 
-                  if (res.status === "contained") {
-                    return { target, result: res.detail };
-                  }
-
-                  if (res.status === "problem") {
-                    return {
-                      target,
-                      problem: `${parsed.value.hostId} could not check git ancestry: ${res.detail}`,
-                    };
-                  }
-
-                  return null;
-                } catch (error) {
-                  if (signal.aborted) throw error;
-
-                  return {
-                    target,
-                    problem: `${parsed.value.hostId} could not check git ancestry: ${errorMessage(error)}`,
-                  };
-                }
-              },
-            );
-          });
-
-          return outcomes.filter((outcome) => outcome !== null);
+          return null;
         },
-      },
+      ),
       proof: null,
     });
   };

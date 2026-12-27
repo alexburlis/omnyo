@@ -50,7 +50,7 @@ import {
   makeThreadWithRuntime as makeThreadWithRuntimeFixture,
   makeThreadWorkSummary,
 } from "@omnyo/test-helpers/domain-fixtures";
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import {
   afterEach,
   beforeAll,
@@ -78,6 +78,7 @@ import {
 import type { ChildThreadPendingAttention } from "@/hooks/queries/child-thread-pending-interactions";
 import {
   ThreadDetailPromptArea,
+  type SentMessageEditExecutionOverrides,
   type ThreadDetailSentMessageEdit,
 } from "./ThreadDetailPromptArea";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
@@ -232,6 +233,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
         providerRouting: { environmentId?: string; hostId?: string };
         model: {
           active?: { model: string } | null;
+          onChange?: (value: string) => void;
         };
         provider: {
           selectedId: string;
@@ -250,8 +252,8 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
           onStart: () => void;
           onExit: () => void;
         };
-        reasoning: { value: string };
-        serviceTier?: { value?: string };
+        reasoning: { value: string; onChange?: (value: string) => void };
+        serviceTier?: { value?: string; onChange?: (value: string) => void };
         agentOptions?: {
           sections: readonly {
             id: string;
@@ -265,7 +267,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       executionReadOnly?: boolean;
       pendingInteraction?: ReactNode;
       mobileActionRow?: ReactNode;
-      permission: { value?: string };
+      permission: { value?: string; onChange?: (value: string) => void };
       permissionReadOnly?: boolean;
       pluginComposerHost?: PluginComposerHost | null;
       sessionOptionsControl?: ReactNode;
@@ -466,6 +468,35 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
             }
           >
             Select same provider model
+          </button>
+        ) : null}
+        {!executionReadOnly && execution.model.onChange ? (
+          <button
+            type="button"
+            onClick={() => execution.model.onChange?.("gpt-5-mini")}
+          >
+            Select model gpt-5-mini
+          </button>
+        ) : null}
+        {!executionReadOnly && execution.reasoning.onChange ? (
+          <button
+            type="button"
+            onClick={() => execution.reasoning.onChange?.("high")}
+          >
+            Change reasoning to high
+          </button>
+        ) : null}
+        {!executionReadOnly && execution.serviceTier?.onChange ? (
+          <button
+            type="button"
+            onClick={() => execution.serviceTier?.onChange?.("fast")}
+          >
+            Change service tier to fast
+          </button>
+        ) : null}
+        {!permissionReadOnly && permission.onChange ? (
+          <button type="button" onClick={() => permission.onChange?.("full")}>
+            Change permission to full
           </button>
         ) : null}
         {execution.provider.onChange ? (
@@ -1858,6 +1889,208 @@ describe("ThreadDetailPromptArea", () => {
       expect(mocks.sendMessageMutateAsync).not.toHaveBeenCalled();
     },
   );
+
+  it("allows changing thinking effort, model, speed, and permission during a sent-message edit without mutating the bottom composer", () => {
+    mocks.defaultExecutionOptions = {
+      model: "gpt-5",
+      permissionMode: "auto",
+      reasoningLevel: "medium",
+      serviceTier: "default",
+      source: "client/turn/requested",
+    };
+    mocks.supportsServiceTier = true;
+    mocks.serviceTier = "default";
+
+    const hostElement = document.createElement("div");
+    hostElement.dataset.sentMessageEditorTestHost = "";
+    document.body.append(hostElement);
+
+    const onSubmit = vi.fn();
+    const onCancel = vi.fn();
+
+    function StatefulSentMessageEditHarness() {
+      const [execution, setExecution] =
+        useState<SentMessageEditExecutionOverrides>({});
+
+      return buildPromptAreaElement({
+        sentMessageEdit: {
+          draft: { text: "Edited request", mentions: [], attachments: [] },
+          execution,
+          hostElement,
+          isSubmitting: false,
+          operationId: "edit-operation-effort",
+          onCancel,
+          onSubmit,
+          updateDraft: vi.fn(),
+          updateExecution: (update) => setExecution(update),
+        },
+      });
+    }
+
+    renderWithProviders(<StatefulSentMessageEditHarness />, {
+      queryClient: testQueryClient,
+    });
+
+    const inlineEditor = within(hostElement);
+
+    const bottomComposer = within(
+      screen
+        .getAllByTestId("follow-up-prompt-box")
+        .find((element) => !hostElement.contains(element))!,
+    );
+
+    expect(inlineEditor.getByTestId("execution-read-only").textContent).toBe(
+      "false",
+    );
+    expect(inlineEditor.getByTestId("permission-read-only").textContent).toBe(
+      "false",
+    );
+
+    fireEvent.click(
+      inlineEditor.getByRole("button", { name: "Change reasoning to high" }),
+    );
+    fireEvent.click(
+      inlineEditor.getByRole("button", { name: "Select model gpt-5-mini" }),
+    );
+    fireEvent.click(
+      inlineEditor.getByRole("button", {
+        name: "Change service tier to fast",
+      }),
+    );
+    fireEvent.click(
+      inlineEditor.getByRole("button", { name: "Change permission to full" }),
+    );
+
+    expect(inlineEditor.getByTestId("selected-model").textContent).toBe(
+      "gpt-5-mini",
+    );
+    expect(inlineEditor.getByTestId("selected-reasoning").textContent).toBe(
+      "high",
+    );
+    expect(inlineEditor.getByTestId("selected-service-tier").textContent).toBe(
+      "fast",
+    );
+    expect(inlineEditor.getByTestId("selected-permission").textContent).toBe(
+      "full",
+    );
+
+    expect(bottomComposer.getByTestId("selected-model").textContent).toBe(
+      "gpt-5",
+    );
+    expect(bottomComposer.getByTestId("selected-reasoning").textContent).toBe(
+      "medium",
+    );
+    expect(
+      bottomComposer.getByTestId("selected-service-tier").textContent,
+    ).toBe("default");
+    expect(bottomComposer.getByTestId("selected-permission").textContent).toBe(
+      "auto",
+    );
+
+    fireEvent.click(
+      inlineEditor.getByRole("button", { name: "Capture plugin host" }),
+    );
+    expect(mocks.pluginComposerHost?.getSelection?.()).toEqual({
+      providerId: "codex",
+      model: "gpt-5-mini",
+      reasoningLevel: "high",
+      serviceTier: "fast",
+      permissionMode: "full",
+    });
+
+    fireEvent.click(
+      inlineEditor.getByRole("button", { name: "Submit composer" }),
+    );
+    expect(onSubmit).toHaveBeenCalledWith({
+      execution: {
+        model: "gpt-5-mini",
+        permissionMode: "full",
+        reasoningLevel: "high",
+        serviceTier: "fast",
+        supportsServiceTier: true,
+        executionInputSources: {
+          model: "explicit",
+          reasoningLevel: "explicit",
+          permissionMode: "explicit",
+          serviceTier: "explicit",
+        },
+      },
+      input: [{ type: "text", text: "Edited request", mentions: [] }],
+    });
+
+    fireEvent.click(
+      inlineEditor.getByRole("button", {
+        name: "Stop editing sent message",
+      }),
+    );
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(mocks.setReasoningLevel).not.toHaveBeenCalled();
+    expect(mocks.setServiceTier).not.toHaveBeenCalled();
+    expect(mocks.setPermissionMode).not.toHaveBeenCalled();
+  });
+
+  it("allows changing thinking effort on a non-handoff queued-message inline edit and saves it", async () => {
+    mocks.defaultExecutionOptions = {
+      model: "gpt-5",
+      permissionMode: "auto",
+      reasoningLevel: "medium",
+      serviceTier: "default",
+      source: "client/turn/requested",
+    };
+    mocks.queuedMessages = [
+      makeQueuedMessage({
+        model: "gpt-5",
+        permissionMode: "auto",
+        reasoningLevel: "medium",
+        serviceTier: "default",
+      }),
+    ];
+
+    renderPromptArea();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit queued message 1" }),
+    );
+
+    const inlineHost = screen.getByTestId("inline-queued-message-editor");
+    const inlineEditor = within(inlineHost);
+
+    expect(inlineEditor.getByTestId("execution-read-only").textContent).toBe(
+      "false",
+    );
+    expect(inlineEditor.getByTestId("permission-read-only").textContent).toBe(
+      "false",
+    );
+
+    fireEvent.click(
+      inlineEditor.getByRole("button", { name: "Change reasoning to high" }),
+    );
+    expect(inlineEditor.getByTestId("selected-reasoning").textContent).toBe(
+      "high",
+    );
+    expect(
+      screen
+        .getAllByTestId("selected-reasoning")
+        .filter((element) => !inlineHost.contains(element))
+        .map((element) => element.textContent),
+    ).toEqual(["medium"]);
+
+    fireEvent.click(
+      inlineEditor.getByRole("button", { name: "Submit composer" }),
+    );
+    await waitFor(() =>
+      expect(mocks.updateQueuedMessageMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "thr_1",
+          queuedMessageId: "qmsg_1",
+          model: "gpt-5",
+          permissionMode: "auto",
+          reasoningLevel: "high",
+          serviceTier: "default",
+        }),
+      ),
+    );
+    expect(mocks.setReasoningLevel).not.toHaveBeenCalled();
+  });
 
   it("keeps the queued drawer adjacent to the bottom composer", () => {
     mocks.queuedMessages = [makeQueuedMessage()];

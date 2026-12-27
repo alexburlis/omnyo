@@ -13,68 +13,43 @@ export type CancelReason = "stop" | "cancel" | "timeout" | "grace";
 
 export type TerminalInvocationStatus = "succeeded" | "failed" | "timed-out" | "cancelled";
 
+interface DispatchedAttempt {
+  dispatchedAt: number;
+  deadlineAt: number;
+  dueAt: number;
+  authority: InvocationAuthority | null;
+  threadId: string | null;
+  confirmedLive: boolean;
+  retrySafe: boolean;
+}
+
 export type InvocationPhase =
   | { kind: "queued"; admissionReason: string | null; dueAt: number }
   | { kind: "retry-wait"; nextRetryAt: number; dueAt: number }
-  | {
+  | (DispatchedAttempt & {
       kind: "dispatching";
-      dispatchedAt: number;
-      deadlineAt: number;
-      dueAt: number;
-      authority: InvocationAuthority | null;
-      threadId: string | null;
-      confirmedLive: boolean;
-      retrySafe: boolean;
-    }
-  | {
+    })
+  | (DispatchedAttempt & {
       kind: "running";
-      dispatchedAt: number;
-      deadlineAt: number;
-      dueAt: number;
-      authority: InvocationAuthority | null;
-      threadId: string | null;
-      confirmedLive: boolean;
-      retrySafe: boolean;
-    }
-  | {
+    })
+  | (DispatchedAttempt & {
       kind: "result-ready";
-      dispatchedAt: number;
-      deadlineAt: number;
-      dueAt: number;
-      authority: InvocationAuthority | null;
-      threadId: string | null;
-      confirmedLive: boolean;
-      retrySafe: boolean;
       candidate: InvocationResult;
       receivedAt: number;
-    }
-  | {
+    })
+  | (DispatchedAttempt & {
       kind: "cancelling";
-      dispatchedAt: number;
-      deadlineAt: number;
-      dueAt: number;
-      authority: InvocationAuthority | null;
-      threadId: string | null;
-      confirmedLive: boolean;
-      retrySafe: boolean;
       cancelReason: CancelReason;
       candidate: InvocationResult | null;
       receivedAt: number | null;
-    }
-  | {
+    })
+  | (DispatchedAttempt & {
       kind: "uncertain";
-      dispatchedAt: number;
-      deadlineAt: number;
-      dueAt: number;
-      authority: InvocationAuthority | null;
-      threadId: string | null;
-      confirmedLive: boolean;
-      retrySafe: boolean;
       cancelReason: CancelReason | null;
       candidate: InvocationResult | null;
       receivedAt: number | null;
       unknownAcknowledged: boolean;
-    }
+    })
   | {
       kind: "terminal";
       status: TerminalInvocationStatus;
@@ -222,6 +197,16 @@ export function decodeInvocation(record: Invocation): InvocationModel {
     dismissedAt: record.dismissedAt ?? null,
   };
 
+  const dispatched: DispatchedAttempt = {
+    dispatchedAt: record.dispatchedAt,
+    deadlineAt: record.deadlineAt,
+    dueAt: record.dueAt,
+    authority: record.authority,
+    threadId: record.threadId,
+    confirmedLive: record.confirmedLive,
+    retrySafe: record.retrySafe,
+  };
+
   let phase: InvocationPhase;
 
   switch (record.status) {
@@ -232,65 +217,27 @@ export function decodeInvocation(record: Invocation): InvocationModel {
           : { kind: "queued", admissionReason: record.admissionReason, dueAt: record.dueAt };
       break;
     case "dispatching":
-      phase = {
-        kind: "dispatching",
-        dispatchedAt: record.dispatchedAt,
-        deadlineAt: record.deadlineAt,
-        dueAt: record.dueAt,
-        authority: record.authority,
-        threadId: record.threadId,
-        confirmedLive: record.confirmedLive,
-        retrySafe: record.retrySafe,
-      };
-      break;
     case "running":
-      phase = {
-        kind: "running",
-        dispatchedAt: record.dispatchedAt,
-        deadlineAt: record.deadlineAt,
-        dueAt: record.dueAt,
-        authority: record.authority,
-        threadId: record.threadId,
-        confirmedLive: record.confirmedLive,
-        retrySafe: record.retrySafe,
-      };
+      phase = { kind: record.status, ...dispatched };
       break;
     case "result-ready":
       phase =
         record.candidate !== null
           ? {
               kind: "result-ready",
-              dispatchedAt: record.dispatchedAt,
-              deadlineAt: record.deadlineAt,
-              dueAt: record.dueAt,
-              authority: record.authority,
-              threadId: record.threadId,
-              confirmedLive: record.confirmedLive,
-              retrySafe: record.retrySafe,
+              ...dispatched,
               candidate: record.candidate,
               receivedAt: record.receivedAt ?? record.dispatchedAt,
             }
           : {
               kind: "running",
-              dispatchedAt: record.dispatchedAt,
-              deadlineAt: record.deadlineAt,
-              dueAt: record.dueAt,
-              authority: record.authority,
-              threadId: record.threadId,
-              confirmedLive: record.confirmedLive,
-              retrySafe: record.retrySafe,
+              ...dispatched,
             };
       break;
     case "cancel-requested":
       phase = {
         kind: "cancelling",
-        dispatchedAt: record.dispatchedAt,
-        deadlineAt: record.deadlineAt,
-        dueAt: record.dueAt,
-        authority: record.authority,
-        threadId: record.threadId,
-        confirmedLive: record.confirmedLive,
-        retrySafe: record.retrySafe,
+        ...dispatched,
         cancelReason: record.cancelReason ?? "cancel",
         candidate: record.candidate,
         receivedAt: record.receivedAt,
@@ -299,13 +246,7 @@ export function decodeInvocation(record: Invocation): InvocationModel {
     case "uncertain":
       phase = {
         kind: "uncertain",
-        dispatchedAt: record.dispatchedAt,
-        deadlineAt: record.deadlineAt,
-        dueAt: record.dueAt,
-        authority: record.authority,
-        threadId: record.threadId,
-        confirmedLive: record.confirmedLive,
-        retrySafe: record.retrySafe,
+        ...dispatched,
         cancelReason: record.cancelReason,
         candidate: record.candidate,
         receivedAt: record.receivedAt,
@@ -366,25 +307,6 @@ export function encodeInvocation(model: InvocationModel): Invocation {
 
   switch (phase.kind) {
     case "queued":
-      return {
-        ...base,
-        status: "pending",
-        dispatchedAt: 0,
-        deadlineAt: 0,
-        threadId: null,
-        retired: false,
-        confirmedLive: false,
-        nextRetryAt: null,
-        admissionReason: phase.admissionReason,
-        candidate: null,
-        receivedAt: null,
-        quiescentAt: null,
-        cancelReason: null,
-        unknownAcknowledged: false,
-        authority: null,
-        retrySafe: false,
-        dueAt: phase.dueAt,
-      };
     case "retry-wait":
       return {
         ...base,
@@ -394,8 +316,8 @@ export function encodeInvocation(model: InvocationModel): Invocation {
         threadId: null,
         retired: false,
         confirmedLive: false,
-        nextRetryAt: phase.nextRetryAt,
-        admissionReason: null,
+        nextRetryAt: phase.kind === "retry-wait" ? phase.nextRetryAt : null,
+        admissionReason: phase.kind === "queued" ? phase.admissionReason : null,
         candidate: null,
         receivedAt: null,
         quiescentAt: null,
@@ -406,29 +328,10 @@ export function encodeInvocation(model: InvocationModel): Invocation {
         dueAt: phase.dueAt,
       };
     case "dispatching":
-      return {
-        ...base,
-        status: "dispatching",
-        dispatchedAt: phase.dispatchedAt,
-        deadlineAt: phase.deadlineAt,
-        threadId: phase.threadId,
-        retired: false,
-        confirmedLive: phase.confirmedLive,
-        nextRetryAt: null,
-        admissionReason: null,
-        candidate: null,
-        receivedAt: null,
-        quiescentAt: null,
-        cancelReason: null,
-        unknownAcknowledged: false,
-        authority: phase.authority,
-        retrySafe: phase.retrySafe,
-        dueAt: phase.dueAt,
-      };
     case "running":
       return {
         ...base,
-        status: "running",
+        status: phase.kind,
         dispatchedAt: phase.dispatchedAt,
         deadlineAt: phase.deadlineAt,
         threadId: phase.threadId,
@@ -641,21 +544,18 @@ export function transitionInvocation(
     case "running":
     case "result-ready":
     case "cancelling":
-    case "uncertain":
+    case "uncertain": {
+      const prior =
+        phase.kind === "result-ready" || phase.kind === "cancelling" || phase.kind === "uncertain"
+          ? phase
+          : null;
+
+      const existingCandidate = prior?.candidate ?? null;
+      const existingReceivedAt = prior?.receivedAt ?? null;
+
       switch (event.kind) {
         case "submit-result":
-          if (phase.kind === "cancelling")
-            return {
-              ...model,
-              phase: {
-                ...phase,
-                candidate: event.candidate,
-                receivedAt: event.receivedAt,
-                dueAt: event.dueAt,
-              },
-            };
-
-          if (phase.kind === "uncertain")
+          if (phase.kind === "cancelling" || phase.kind === "uncertain")
             return {
               ...model,
               phase: {
@@ -683,20 +583,6 @@ export function transitionInvocation(
           };
 
         case "request-cancel": {
-          const candidate =
-            phase.kind === "result-ready" ||
-            phase.kind === "cancelling" ||
-            phase.kind === "uncertain"
-              ? phase.candidate
-              : null;
-
-          const receivedAt =
-            phase.kind === "result-ready" ||
-            phase.kind === "cancelling" ||
-            phase.kind === "uncertain"
-              ? phase.receivedAt
-              : null;
-
           const nextReason =
             event.preserveExistingReason && phase.kind === "cancelling"
               ? phase.cancelReason
@@ -716,27 +602,13 @@ export function transitionInvocation(
               confirmedLive: phase.confirmedLive,
               retrySafe: phase.retrySafe,
               cancelReason: nextReason,
-              candidate,
-              receivedAt,
+              candidate: existingCandidate,
+              receivedAt: existingReceivedAt,
             },
           };
         }
 
         case "mark-unknown": {
-          const candidate =
-            phase.kind === "result-ready" ||
-            phase.kind === "cancelling" ||
-            phase.kind === "uncertain"
-              ? phase.candidate
-              : null;
-
-          const receivedAt =
-            phase.kind === "result-ready" ||
-            phase.kind === "cancelling" ||
-            phase.kind === "uncertain"
-              ? phase.receivedAt
-              : null;
-
           const cancelReason =
             phase.kind === "cancelling" || phase.kind === "uncertain" ? phase.cancelReason : null;
 
@@ -754,28 +626,14 @@ export function transitionInvocation(
               confirmedLive: phase.confirmedLive,
               retrySafe: phase.retrySafe,
               cancelReason,
-              candidate,
-              receivedAt,
+              candidate: existingCandidate,
+              receivedAt: existingReceivedAt,
               unknownAcknowledged: event.acknowledge ? true : priorAck,
             },
           };
         }
 
         case "observe-uncertain": {
-          const candidate =
-            phase.kind === "result-ready" ||
-            phase.kind === "cancelling" ||
-            phase.kind === "uncertain"
-              ? phase.candidate
-              : null;
-
-          const receivedAt =
-            phase.kind === "result-ready" ||
-            phase.kind === "cancelling" ||
-            phase.kind === "uncertain"
-              ? phase.receivedAt
-              : null;
-
           const cancelReason =
             phase.kind === "cancelling" || phase.kind === "uncertain" ? phase.cancelReason : null;
 
@@ -795,28 +653,14 @@ export function transitionInvocation(
               confirmedLive: event.confirmedLive,
               retrySafe: event.retrySafe,
               cancelReason,
-              candidate,
-              receivedAt,
+              candidate: existingCandidate,
+              receivedAt: existingReceivedAt,
               unknownAcknowledged,
             },
           };
         }
 
         case "observe-running": {
-          const existingCandidate =
-            phase.kind === "result-ready" ||
-            phase.kind === "cancelling" ||
-            phase.kind === "uncertain"
-              ? phase.candidate
-              : null;
-
-          const existingReceivedAt =
-            phase.kind === "result-ready" ||
-            phase.kind === "cancelling" ||
-            phase.kind === "uncertain"
-              ? phase.receivedAt
-              : null;
-
           const candidate = existingCandidate ?? event.candidate;
           const receivedAt = existingReceivedAt ?? event.receivedAt;
 
@@ -914,6 +758,7 @@ export function transitionInvocation(
         default:
           return assertNever(event);
       }
+    }
 
     case "terminal":
       switch (event.kind) {

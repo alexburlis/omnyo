@@ -130,26 +130,21 @@ export function WorkerHistoryPanel({
       className="h-full min-w-0 overflow-auto bg-background p-3 text-xs leading-5 text-foreground [overflow-wrap:anywhere]"
       aria-label="Worker history"
       onKeyDown={(e) => {
-        if (
-          e.key === "Escape" &&
-          (e.target instanceof HTMLInputElement ||
-            e.target instanceof HTMLSelectElement)
-        )
-          e.stopPropagation();
+        if (e.key !== "Escape") return;
 
         if (
-          e.key === "Escape" &&
-          review &&
-          !minimized &&
-          !(
-            e.target instanceof HTMLInputElement ||
-            e.target instanceof HTMLSelectElement
-          )
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLSelectElement
         ) {
-          e.preventDefault();
           e.stopPropagation();
-          close(true);
+
+          return;
         }
+
+        if (!review || minimized) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close(true);
       }}
     >
       <h2 tabIndex={-1} ref={heading} className="font-semibold">

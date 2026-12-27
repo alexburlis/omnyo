@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { assertNever } from "../../assert-never.js";
-import { compileDraft } from "../../definition/draft.js";
+import { compileDraft, draftProblems } from "../../definition/draft.js";
 import {
   errorFromCatch,
   newRequestId,
@@ -52,29 +52,8 @@ export interface DraftEditorController {
 
 const DEBOUNCE_MS = 600;
 
-function toProblem(
-  problem: { code: string; path: string; message: string; severity: "error" | "warning" | "info" },
-  draft: EditorDraft,
-): Problem {
-  const stateMatch = /^\/states\/(\d+)/.exec(problem.path);
-  const transitionMatch = /^\/transitions\/(\d+)/.exec(problem.path);
-  const state = stateMatch?.[1] === undefined ? undefined : draft.states[Number(stateMatch[1])];
-
-  const edge =
-    transitionMatch?.[1] === undefined ? undefined : draft.transitions[Number(transitionMatch[1])];
-
-  return {
-    code: problem.code,
-    path: problem.path,
-    message: problem.message,
-    severity: problem.severity,
-    stateId: state?.id ?? null,
-    transitionId: edge?.id ?? null,
-  };
-}
-
 export function localProblems(draft: EditorDraft): Problem[] {
-  return compileDraft(draft).problems.map((problem) => toProblem(problem, draft));
+  return draftProblems(draft, compileDraft(draft).problems);
 }
 
 function buildSaveRequest(
@@ -253,78 +232,55 @@ export function useDraftEditor(initial: DraftView): DraftEditorController {
     setState((current) => applyOperation(current, operation));
   }, []);
 
-  const reapplyMine = useCallback(async () => {
-    dispatchSync({ kind: "reload-started" });
-    const reloadEpoch = syncRef.current.epoch;
+  const reload = useCallback(
+    async (mode: "reapply" | "replace"): Promise<string[]> => {
+      dispatchSync({ kind: "reload-started" });
+      const reloadEpoch = syncRef.current.epoch;
 
-    try {
-      const latest = await client.call("sm_machine_draft_get", { machineId: initial.machineId });
+      try {
+        const latest = await client.call("sm_machine_draft_get", { machineId: initial.machineId });
 
-      if (syncRef.current.kind === "disposed" || syncRef.current.epoch !== reloadEpoch) return [];
+        if (syncRef.current.kind === "disposed" || syncRef.current.epoch !== reloadEpoch) return [];
 
-      const result = reapply(latest.document, stateRef.current.pending);
+        const result =
+          mode === "reapply" ? reapply(latest.document, stateRef.current.pending) : null;
 
-      const nextState: EditorState = {
-        draft: result.draft,
-        undo: [],
-        redo: [],
-        pending: result.applied,
-      };
+        const nextState: EditorState = result
+          ? { draft: result.draft, undo: [], redo: [], pending: result.applied }
+          : createEditorState(latest.document);
 
-      stateRef.current = nextState;
-      setState(nextState);
+        stateRef.current = nextState;
+        setState(nextState);
 
-      dispatchSync({
-        kind: "reload-succeeded",
-        epoch: reloadEpoch,
-        view: latest,
-        request: buildSaveRequest(nextState, latest.draftRevision),
-      });
+        if (mode === "replace") store.set(`draft:${initial.machineId}`, latest);
 
-      return result.failed.map((operation) => operation.label);
-    } catch (caught) {
-      if (syncRef.current.kind !== "disposed" && syncRef.current.epoch === reloadEpoch)
         dispatchSync({
-          kind: "reload-failed",
+          kind: "reload-succeeded",
           epoch: reloadEpoch,
-          error: errorFromCatch(caught instanceof Error ? caught : null),
+          view: latest,
+          request: buildSaveRequest(nextState, latest.draftRevision),
         });
 
-      throw caught;
-    }
-  }, [client, dispatchSync, initial.machineId]);
+        return result?.failed.map((operation) => operation.label) ?? [];
+      } catch (caught) {
+        if (syncRef.current.kind !== "disposed" && syncRef.current.epoch === reloadEpoch)
+          dispatchSync({
+            kind: "reload-failed",
+            epoch: reloadEpoch,
+            error: errorFromCatch(caught instanceof Error ? caught : null),
+          });
+
+        throw caught;
+      }
+    },
+    [client, dispatchSync, initial.machineId, store],
+  );
+
+  const reapplyMine = useCallback(() => reload("reapply"), [reload]);
 
   const loadLatest = useCallback(async () => {
-    dispatchSync({ kind: "reload-started" });
-    const reloadEpoch = syncRef.current.epoch;
-
-    try {
-      const latest = await client.call("sm_machine_draft_get", { machineId: initial.machineId });
-
-      if (syncRef.current.kind === "disposed" || syncRef.current.epoch !== reloadEpoch) return;
-
-      const nextState = createEditorState(latest.document);
-      stateRef.current = nextState;
-      setState(nextState);
-      store.set(`draft:${initial.machineId}`, latest);
-
-      dispatchSync({
-        kind: "reload-succeeded",
-        epoch: reloadEpoch,
-        view: latest,
-        request: null,
-      });
-    } catch (caught) {
-      if (syncRef.current.kind !== "disposed" && syncRef.current.epoch === reloadEpoch)
-        dispatchSync({
-          kind: "reload-failed",
-          epoch: reloadEpoch,
-          error: errorFromCatch(caught instanceof Error ? caught : null),
-        });
-
-      throw caught;
-    }
-  }, [client, dispatchSync, initial.machineId, store]);
+    await reload("replace");
+  }, [reload]);
 
   const getRevision = useCallback(() => syncRef.current.serverView.draftRevision, []);
 

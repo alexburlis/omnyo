@@ -7,10 +7,100 @@ type PromptCommandLike = Pick<
   "name" | "source"
 >;
 
+export type PromptMentionPillVariant = "default" | "command" | "skill";
+
+export interface PromptMentionPillParts {
+  trigger: string | null;
+  label: string;
+  kindTag: string | null;
+}
+
+const CURATED_SKILL_PLUGIN_ID = "skill-discovery";
+
+const CURATED_SKILL_ITEM_PREFIX = "curated-skill:";
+
+const CURATED_SKILL_USE_ONCE_PREFIX = "Use once: ";
+
 export const PROMPT_MENTION_PILL_CLASS = cn(
   "prompt-mention-pill inline-flex max-w-full items-baseline gap-0.5 rounded-full border py-0.5 pl-1 pr-1.5 text-xs leading-4",
   "align-baseline",
 );
+
+export function isCuratedSkillMentionResource(
+  resource: PromptMentionResource,
+): boolean {
+  return (
+    resource.kind === "plugin" &&
+    resource.pluginId === CURATED_SKILL_PLUGIN_ID &&
+    resource.itemId.startsWith(CURATED_SKILL_ITEM_PREFIX)
+  );
+}
+
+export function promptMentionPillVariant(
+  resource: PromptMentionResource,
+): PromptMentionPillVariant {
+  if (resource.kind === "command") {
+    return resource.source === "skill" ? "skill" : "command";
+  }
+
+  if (isCuratedSkillMentionResource(resource)) {
+    return "skill";
+  }
+
+  return "default";
+}
+
+export function promptMentionPillClassName(
+  resource: PromptMentionResource,
+  ...extra: Parameters<typeof cn>
+): string {
+  const variant = promptMentionPillVariant(resource);
+
+  return cn(
+    PROMPT_MENTION_PILL_CLASS,
+    variant === "command" &&
+      "prompt-mention-pill--command gap-1 rounded-md px-1.5 font-mono font-medium tracking-[-0.01em]",
+    variant === "skill" &&
+      "prompt-mention-pill--skill gap-1 rounded-md px-1.5 font-mono font-medium tracking-[-0.01em]",
+    ...extra,
+  );
+}
+
+export function promptMentionPillParts(
+  resource: PromptMentionResource,
+): PromptMentionPillParts {
+  if (resource.kind === "command") {
+    return {
+      trigger: resource.label.startsWith(resource.trigger)
+        ? null
+        : resource.trigger,
+      label: resource.label,
+      kindTag: resource.source === "skill" ? "Skill" : "Command",
+    };
+  }
+
+  if (isCuratedSkillMentionResource(resource)) {
+    if (resource.label.startsWith(CURATED_SKILL_USE_ONCE_PREFIX)) {
+      return {
+        trigger: null,
+        label: resource.label.slice(CURATED_SKILL_USE_ONCE_PREFIX.length),
+        kindTag: "Skill · once",
+      };
+    }
+
+    return {
+      trigger: null,
+      label: resource.label,
+      kindTag: "Skill",
+    };
+  }
+
+  return {
+    trigger: null,
+    label: resource.label,
+    kindTag: null,
+  };
+}
 
 function promptMentionIconLabel(resource: PromptMentionResource): string {
   if (resource.kind === "thread") {

@@ -114,7 +114,57 @@ describe.each(SURFACES)("panel browser on the $name", (surface) => {
     );
 
     if (surface.available) {
-      expect(openTab.mock.calls.length + external.mock.calls.length).toBe(1);
+      expect(openTab).toHaveBeenCalledWith({
+        kind: "browser",
+        url: "https://a.test",
+        reuseExisting: false,
+      });
+      expect(external).not.toHaveBeenCalled();
+    } else {
+      expect(openTab).not.toHaveBeenCalled();
+      expect(external).toHaveBeenCalledWith("https://a.test");
+    }
+  });
+
+  it("reuses existing tabs for open and openUrl when available", () => {
+    const { openTab, result, reveal } = renderSurface(surface);
+
+    act(() => {
+      result.current.open?.("https://a.test");
+      result.current.openUrl("https://b.test");
+    });
+
+    if (surface.available) {
+      expect(openTab).toHaveBeenNthCalledWith(1, {
+        kind: "browser",
+        url: "https://a.test",
+      });
+      expect(openTab).toHaveBeenNthCalledWith(2, {
+        kind: "browser",
+        url: "https://b.test",
+      });
+      expect(reveal).toHaveBeenCalledTimes(2);
+    } else {
+      expect(openTab).not.toHaveBeenCalled();
+      expect(external).toHaveBeenCalledWith("https://b.test");
+    }
+  });
+
+  it("opens unscoped desktop new-tab requests as fresh tabs when focused", () => {
+    desktop.scoped = false;
+    const { openTab } = renderSurface(surface, true);
+
+    act(() => {
+      desktop.openTab?.({ url: "https://a.test" });
+    });
+
+    if (surface.available) {
+      expect(openTab).toHaveBeenCalledWith({
+        kind: "browser",
+        url: "https://a.test",
+        reuseExisting: false,
+      });
+      expect(external).not.toHaveBeenCalled();
     } else {
       expect(openTab).not.toHaveBeenCalled();
       expect(external).toHaveBeenCalledWith("https://a.test");

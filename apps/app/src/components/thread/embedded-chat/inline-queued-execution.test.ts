@@ -4,7 +4,10 @@ import type {
   ExecutionPermissionConfig,
 } from "@/components/promptbox/ExecutionControls";
 import type { ModelPickerOption } from "@/components/pickers/model-picker-option";
-import { inlineQueuedExecutionControls } from "./inline-queued-execution";
+import {
+  inlineMessageExecutionControls,
+  inlineQueuedExecutionControls,
+} from "./inline-queued-execution";
 import type { InlineQueuedMessageEditState } from "./useInlineQueuedMessageEditing";
 
 const ignore = () => {};
@@ -13,6 +16,7 @@ function modelOption(
   value: string,
   reasoning: readonly string[],
   defaultReasoningLevel: string,
+  serviceTierIds: readonly string[] = [],
 ): ModelPickerOption {
   return {
     value,
@@ -22,7 +26,10 @@ function modelOption(
       label: level,
     })),
     defaultReasoningLevel,
-    serviceTierOptions: [],
+    serviceTierOptions: serviceTierIds.map((id) => ({
+      id,
+      label: id,
+    })),
   };
 }
 
@@ -153,5 +160,57 @@ describe("inlineQueuedExecutionControls", () => {
     expect(current()?.model).toBe("gpt-5");
     expect(execution.provider.onChange).toBeUndefined();
     expect(execution.handoff).toBeUndefined();
+  });
+});
+
+describe("inlineMessageExecutionControls", () => {
+  it("uses the edited model's serviceTierOptions and forwards patches", () => {
+    const patches: unknown[] = [];
+
+    const executionWithModelTiers: ExecutionControlsProps = {
+      ...composerExecution,
+      model: {
+        ...composerExecution.model,
+        options: [
+          modelOption("gpt-5", ["low", "medium", "high"], "medium", ["fast"]),
+          modelOption("gpt-5-mini", ["minimal", "low"], "low", []),
+        ],
+      },
+      serviceTier: {
+        value: "default",
+        onChange: ignore,
+        supported: true,
+        options: [{ id: "ultrafast", label: "Ultrafast" }],
+      },
+    };
+
+    const controls = inlineMessageExecutionControls({
+      current: {
+        model: "gpt-5",
+        permissionMode: "auto",
+        reasoningLevel: "medium",
+        serviceTier: "default",
+      },
+      execution: executionWithModelTiers,
+      permission: composerPermission,
+      permissionLocked: false,
+      providerId: "codex",
+      onPatch: (patch) => patches.push(patch),
+    });
+
+    expect(controls.execution.serviceTier?.options).toEqual([
+      { id: "fast", label: "fast" },
+    ]);
+    controls.execution.reasoning.onChange("high");
+    controls.execution.serviceTier?.onChange("fast");
+    controls.permission.onChange("full");
+    controls.execution.model.onChange("gpt-5-mini");
+
+    expect(patches).toEqual([
+      { reasoningLevel: "high" },
+      { serviceTier: "fast" },
+      { permissionMode: "full" },
+      { model: "gpt-5-mini", reasoningLevel: "low" },
+    ]);
   });
 });

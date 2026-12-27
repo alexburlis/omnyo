@@ -356,17 +356,9 @@ export const controlOperationSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-const cycleStepOverviewSchema = z.strictObject({
-  invocationId: id,
+const cycleStepOverviewSchema = sidebarStepSchema.extend({
   threadId: id.nullable(),
-  stateId: id,
-  stateTitle: z.string(),
-  status: attemptStatusSchema,
-  attempt: z.int().positive(),
-  dispatchedAt: timestamp.nullable(),
   completedAt: timestamp.nullable(),
-  failureReason: z.string().nullable(),
-  dismissedAt: timestamp.nullable(),
   skipped: z.boolean(),
 });
 

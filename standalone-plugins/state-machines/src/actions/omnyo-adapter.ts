@@ -20,12 +20,7 @@ import type {
   InvocationObservation,
   StateMachineAdapter,
 } from "../runtime/adapter.js";
-import {
-  githubAutoSolveRequest,
-  githubWorkflowAuthorizationSchema,
-  githubWorkflowLogSchema,
-  githubWorkflowObservationSchema,
-} from "./github-workflow.js";
+import { githubAutoSolveRequest } from "./github-workflow.js";
 import {
   sentryAutoSolveRequest,
   sentryWorkflowAuthorizationSchema,
@@ -252,6 +247,65 @@ function readArgument(path: string, context: ActionInvocation["context"]): strin
   return String(scalar);
 }
 
+const remoteMethods = {
+  workflow: {
+    pluginId: "sentry",
+    label: "Sentry workflow",
+    authorize: "workflow.authorize",
+    start: "workflow.start",
+    inspect: "workflow.inspect",
+    cancel: "workflow.cancel",
+    log: "workflow.log",
+  },
+  sentryAutoSolve: {
+    pluginId: "sentry",
+    label: "Sentry auto-solve",
+    authorize: "autoSolve.authorize",
+    start: "autoSolve.start",
+    inspect: "autoSolve.inspect",
+    cancel: "autoSolve.cancel",
+    log: "autoSolve.log",
+  },
+  githubAutoSolve: {
+    pluginId: "workspace-github",
+    label: "GitHub auto-solve",
+    authorize: "autoSolveAuthorize",
+    start: "autoSolveStart",
+    inspect: "autoSolveInspect",
+    cancel: "autoSolveCancel",
+    log: "autoSolveLog",
+  },
+} as const;
+
+function resolveAction(invocation: ActionInvocation) {
+  const { state } = invocation;
+
+  if (state.kind === "agent") return { kind: "agent", action: state.action } as const;
+
+  const argv = state.action.argv.map((part) =>
+    "literal" in part ? part.literal : readArgument(part.contextPath, invocation.context),
+  );
+
+  const workflow = sentryWorkflowRequest(invocation, argv);
+
+  if (workflow)
+    return { kind: "remote", methods: remoteMethods.workflow, input: workflow } as const;
+
+  const sentry = sentryAutoSolveRequest(invocation, argv);
+
+  if (sentry)
+    return { kind: "remote", methods: remoteMethods.sentryAutoSolve, input: sentry } as const;
+
+  const github = githubAutoSolveRequest(invocation, argv);
+
+  if (github)
+    return { kind: "remote", methods: remoteMethods.githubAutoSolve, input: github } as const;
+
+  return { kind: "command", argv, cwd: state.action.cwd } as const;
+}
+
+type RemoteAction = Extract<ReturnType<typeof resolveAction>, { kind: "remote" }>;
+
 export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdapter {
   function requireOwnerSdk(input: { principal?: ExecutionPrincipal }): void {
     if (!isLocalOwner(input.principal ?? legacyOwnerPrincipal))
@@ -270,63 +324,24 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     environment_id: z.string(),
   });
 
-  function workflow(invocation: ActionInvocation) {
-    if (invocation.state.kind !== "command") return null;
-
-    return sentryWorkflowRequest(
-      invocation,
-      invocation.state.action.argv.map((part) =>
-        "literal" in part ? part.literal : readArgument(part.contextPath, invocation.context),
-      ),
-    );
-  }
-
-  function autoSolve(invocation: ActionInvocation) {
-    if (invocation.state.kind !== "command") return null;
-
-    return sentryAutoSolveRequest(
-      invocation,
-      invocation.state.action.argv.map((part) =>
-        "literal" in part ? part.literal : readArgument(part.contextPath, invocation.context),
-      ),
-    );
-  }
-
-  function githubAutoSolve(invocation: ActionInvocation) {
-    if (invocation.state.kind !== "command") return null;
-
-    return githubAutoSolveRequest(
-      invocation,
-      invocation.state.action.argv.map((part) =>
-        "literal" in part ? part.literal : readArgument(part.contextPath, invocation.context),
-      ),
-    );
-  }
-
-  function authorizeWorkflow(input: NonNullable<ReturnType<typeof workflow>>) {
+  function authorizeRemote({ methods, input }: RemoteAction) {
     return api.sdk.plugins.callRpc({
-      pluginId: "sentry",
-      method: "workflow.authorize",
+      pluginId: methods.pluginId,
+      method: methods.authorize,
       input,
       outputSchema: sentryWorkflowAuthorizationSchema,
     });
   }
 
-  function authorizeAutoSolve(input: NonNullable<ReturnType<typeof autoSolve>>) {
+  function observeRemote(
+    { methods, input }: RemoteAction,
+    operation: "start" | "inspect" | "cancel",
+  ) {
     return api.sdk.plugins.callRpc({
-      pluginId: "sentry",
-      method: "autoSolve.authorize",
+      pluginId: methods.pluginId,
+      method: methods[operation],
       input,
-      outputSchema: sentryWorkflowAuthorizationSchema,
-    });
-  }
-
-  function authorizeGithubAutoSolve(input: NonNullable<ReturnType<typeof githubAutoSolve>>) {
-    return api.sdk.plugins.callRpc({
-      pluginId: "workspace-github",
-      method: "autoSolveAuthorize",
-      input,
-      outputSchema: githubWorkflowAuthorizationSchema,
+      outputSchema: sentryWorkflowObservationSchema,
     });
   }
 
@@ -350,14 +365,14 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     return target;
   }
 
-  function binding(invocation: ActionInvocation) {
-    const target = bindingSchema.parse(
-      db
-        .prepare(
-          "SELECT host_id,root_path,environment_id FROM sm_action_bindings WHERE attempt_id=?",
-        )
-        .get(invocation.attemptId),
-    );
+  function bindingRow(invocation: ActionInvocation) {
+    return db
+      .prepare("SELECT host_id,root_path,environment_id FROM sm_action_bindings WHERE attempt_id=?")
+      .get(invocation.attemptId);
+  }
+
+  function binding(invocation: ActionInvocation, row = bindingRow(invocation)) {
+    const target = bindingSchema.parse(row);
 
     if (target.environment_id !== invocation.environmentId)
       throw new Error("SCOPE_MISMATCH: invocation host binding differs");
@@ -730,80 +745,27 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     },
     async authorize(input) {
       requireOwnerSdk(input);
-      const request = workflow(input);
+      const resolved = resolveAction(input);
 
-      if (request) return authorizeWorkflow(request);
-
-      const autoRequest = autoSolve(input);
-
-      if (autoRequest) return authorizeAutoSolve(autoRequest);
-
-      const githubRequest = githubAutoSolve(input);
-
-      if (githubRequest) return authorizeGithubAutoSolve(githubRequest);
+      if (resolved.kind === "remote") return authorizeRemote(resolved);
 
       return { allowed: input.state.effect !== "external-write" };
     },
     async start(invocation) {
       const target = await environment(invocation);
-      const request = workflow(invocation);
+      const resolved = resolveAction(invocation);
 
-      if (request) {
-        const authority = await authorizeWorkflow(request);
-
-        if (
-          !authority.allowed ||
-          (invocation.state.effect === "external-write" &&
-            (!authority.reference || !authority.scope))
-        )
-          throw new Error("AUTHORITY_REQUIRED: Sentry workflow authority is unavailable");
-
-        return api.sdk.plugins.callRpc({
-          pluginId: "sentry",
-          method: "workflow.start",
-          input: request,
-          outputSchema: sentryWorkflowObservationSchema,
-        });
-      }
-
-      const autoRequest = autoSolve(invocation);
-
-      if (autoRequest) {
-        const authority = await authorizeAutoSolve(autoRequest);
+      if (resolved.kind === "remote") {
+        const authority = await authorizeRemote(resolved);
 
         if (
           !authority.allowed ||
           (invocation.state.effect === "external-write" &&
             (!authority.reference || !authority.scope))
         )
-          throw new Error("AUTHORITY_REQUIRED: Sentry auto-solve authority is unavailable");
+          throw new Error(`AUTHORITY_REQUIRED: ${resolved.methods.label} authority is unavailable`);
 
-        return api.sdk.plugins.callRpc({
-          pluginId: "sentry",
-          method: "autoSolve.start",
-          input: autoRequest,
-          outputSchema: sentryWorkflowObservationSchema,
-        });
-      }
-
-      const githubRequest = githubAutoSolve(invocation);
-
-      if (githubRequest) {
-        const authority = await authorizeGithubAutoSolve(githubRequest);
-
-        if (
-          !authority.allowed ||
-          (invocation.state.effect === "external-write" &&
-            (!authority.reference || !authority.scope))
-        )
-          throw new Error("AUTHORITY_REQUIRED: GitHub auto-solve authority is unavailable");
-
-        return api.sdk.plugins.callRpc({
-          pluginId: "workspace-github",
-          method: "autoSolveStart",
-          input: githubRequest,
-          outputSchema: githubWorkflowObservationSchema,
-        });
+        return observeRemote(resolved, "start");
       }
 
       db.prepare(
@@ -817,19 +779,15 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       if (invocation.state.effect === "external-write")
         throw new Error("AUTHORITY_REQUIRED: this plugin cannot create outward-effect grants");
 
-      if (invocation.state.kind === "command") {
-        const argv = invocation.state.action.argv.map((part) =>
-          "literal" in part ? part.literal : readArgument(part.contextPath, invocation.context),
-        );
-
+      if (resolved.kind === "command") {
         const receipt = await host.call(
           "submitInvocation",
           {
             attemptId: invocation.attemptId,
             specHash: invocation.specHash,
             rootPath: target.path ?? "",
-            cwd: invocation.state.action.cwd,
-            argv,
+            cwd: resolved.cwd,
+            argv: resolved.argv,
             deadlineAt: invocation.deadlineAt,
             outputBytes: 1048576,
           },
@@ -839,7 +797,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
         return commandObservation(receipt, invocation);
       }
 
-      const action = invocation.state.action;
+      const { action } = resolved;
       const { providerId, model, reasoningLevel, serviceTier } = action.execution;
 
       if (serviceTier && serviceTier !== "default")
@@ -959,35 +917,9 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     },
     async inspect(invocation) {
       requireOwnerSdk(invocation);
-      const request = workflow(invocation);
+      const resolved = resolveAction(invocation);
 
-      if (request)
-        return api.sdk.plugins.callRpc({
-          pluginId: "sentry",
-          method: "workflow.inspect",
-          input: request,
-          outputSchema: sentryWorkflowObservationSchema,
-        });
-
-      const autoRequest = autoSolve(invocation);
-
-      if (autoRequest)
-        return api.sdk.plugins.callRpc({
-          pluginId: "sentry",
-          method: "autoSolve.inspect",
-          input: autoRequest,
-          outputSchema: sentryWorkflowObservationSchema,
-        });
-
-      const githubRequest = githubAutoSolve(invocation);
-
-      if (githubRequest)
-        return api.sdk.plugins.callRpc({
-          pluginId: "workspace-github",
-          method: "autoSolveInspect",
-          input: githubRequest,
-          outputSchema: githubWorkflowObservationSchema,
-        });
+      if (resolved.kind === "remote") return observeRemote(resolved, "inspect");
 
       if (invocation.state.kind === "agent") return inspectAgent(invocation);
       const target = binding(invocation);
@@ -1003,7 +935,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     async retire(invocation) {
       requireOwnerSdk(invocation);
 
-      if (workflow(invocation) || autoSolve(invocation) || githubAutoSolve(invocation)) return;
+      if (resolveAction(invocation).kind === "remote") return;
 
       if (invocation.state.kind === "agent") {
         const threadId = await discover(invocation);
@@ -1027,14 +959,11 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
           if (invocation.homeThreadId === null) await api.sdk.threads.archive({ threadId });
         }
       } else {
-        const retained = db
-          .prepare(
-            "SELECT host_id,root_path,environment_id FROM sm_action_bindings WHERE attempt_id=?",
-          )
-          .get(invocation.attemptId);
+        const retained = bindingRow(invocation);
 
         if (!retained) return;
-        const target = binding(invocation);
+
+        const target = binding(invocation, retained);
 
         const result = await host.call(
           "ackInvocation",
@@ -1049,35 +978,9 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     },
     async cancel(invocation) {
       requireOwnerSdk(invocation);
-      const request = workflow(invocation);
+      const resolved = resolveAction(invocation);
 
-      if (request)
-        return api.sdk.plugins.callRpc({
-          pluginId: "sentry",
-          method: "workflow.cancel",
-          input: request,
-          outputSchema: sentryWorkflowObservationSchema,
-        });
-
-      const autoRequest = autoSolve(invocation);
-
-      if (autoRequest)
-        return api.sdk.plugins.callRpc({
-          pluginId: "sentry",
-          method: "autoSolve.cancel",
-          input: autoRequest,
-          outputSchema: sentryWorkflowObservationSchema,
-        });
-
-      const githubRequest = githubAutoSolve(invocation);
-
-      if (githubRequest)
-        return api.sdk.plugins.callRpc({
-          pluginId: "workspace-github",
-          method: "autoSolveCancel",
-          input: githubRequest,
-          outputSchema: githubWorkflowObservationSchema,
-        });
+      if (resolved.kind === "remote") return observeRemote(resolved, "cancel");
 
       if (invocation.state.kind === "agent") {
         const threadId = await discover(invocation);
@@ -1124,34 +1027,14 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     },
     async readLog(input) {
       requireOwnerSdk(input.invocation);
-      const request = workflow(input.invocation);
+      const resolved = resolveAction(input.invocation);
 
-      if (request)
+      if (resolved.kind === "remote")
         return api.sdk.plugins.callRpc({
-          pluginId: "sentry",
-          method: "workflow.log",
-          input: { ...request, cursor: input.cursor, limit: input.limit },
+          pluginId: resolved.methods.pluginId,
+          method: resolved.methods.log,
+          input: { ...resolved.input, cursor: input.cursor, limit: input.limit },
           outputSchema: sentryWorkflowLogSchema,
-        });
-
-      const autoRequest = autoSolve(input.invocation);
-
-      if (autoRequest)
-        return api.sdk.plugins.callRpc({
-          pluginId: "sentry",
-          method: "autoSolve.log",
-          input: { ...autoRequest, cursor: input.cursor, limit: input.limit },
-          outputSchema: sentryWorkflowLogSchema,
-        });
-
-      const githubRequest = githubAutoSolve(input.invocation);
-
-      if (githubRequest)
-        return api.sdk.plugins.callRpc({
-          pluginId: "workspace-github",
-          method: "autoSolveLog",
-          input: { ...githubRequest, cursor: input.cursor, limit: input.limit },
-          outputSchema: githubWorkflowLogSchema,
         });
 
       if (input.invocation.state.kind === "agent")

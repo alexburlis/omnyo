@@ -72,15 +72,7 @@ export function triggerLabel(trigger: Trigger): string {
   }
 }
 
-export function triggerValue(trigger: Trigger): string {
-  if (trigger.kind === "event") return `event:${trigger.eventType}`;
-
-  if (trigger.kind === "result") return `result:${trigger.outcome}`;
-
-  if (trigger.kind === "decision") return `decision:${trigger.decisionId}`;
-
-  return trigger.kind;
-}
+export { triggerKey as triggerValue } from "../../contracts/events.js";
 
 export function parseTriggerValue(value: string): Trigger | null {
   const [head, rest] = value.split(":", 2);

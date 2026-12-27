@@ -16,12 +16,8 @@ import type { InstanceView, StepView } from "../data/contract.js";
 import { displayStepStatus, formatRelativeDuration, stepStatusText } from "../data/projection.js";
 import { IconButton, KvGrid, KvRow } from "../inspector/fields.js";
 import { Button, Dialog, ErrorAlert, formatAbsolute } from "../primitives.js";
-import { activeSteps } from "./RunControls.js";
+import { activeSteps, stateTitle } from "./RunControls.js";
 import type { ControlState } from "./useControl.js";
-
-function stateTitle(instance: InstanceView, stateId: string): string {
-  return instance.definition.states.find((state) => state.id === stateId)?.title ?? stateId;
-}
 
 type StepDialog =
   | { kind: "none" }

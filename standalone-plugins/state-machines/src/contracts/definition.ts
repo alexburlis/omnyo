@@ -137,13 +137,7 @@ export const valueSchemaSchema: z.ZodType<ValueSchema> = z.lazy(() =>
       maxItems: z.int().min(0).max(1000),
       ...readonlyField,
     }),
-    z.strictObject({
-      type: z.literal("object"),
-      properties: z.record(safeKeySchema, valueSchemaSchema),
-      required: z.array(safeKeySchema).max(100),
-      additionalProperties: z.literal(false),
-      ...readonlyField,
-    }),
+    contextSchemaSchema,
   ]),
 );
 
@@ -351,11 +345,7 @@ export type CommandState = Extract<StateDefinition, { kind: "command" }>;
 
 export type AgentAction = AgentState["action"];
 
-export type CommandAction = CommandState["action"];
-
 export type WaitTrigger = z.infer<typeof waitTriggerSchema>;
-
-export type Decision = z.infer<typeof decisionSchema>;
 
 export const transitionDefinitionSchema = z.strictObject({
   id: z.string().regex(/^tr_[a-zA-Z0-9_-]{1,100}$/),
@@ -420,7 +410,5 @@ export const machineDefinitionSchema = z.strictObject({
   limits: machineLimitsSchema,
   layout: graphLayoutSchema,
 });
-
-export const definitionSchema = machineDefinitionSchema;
 
 export type MachineDefinition = z.infer<typeof machineDefinitionSchema>;

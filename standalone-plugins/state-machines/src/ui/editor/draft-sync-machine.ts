@@ -101,6 +101,29 @@ export interface DraftSyncTransition {
   effects: DraftSyncEffect[];
 }
 
+function startSave(
+  epoch: number,
+  serverView: DraftView,
+  request: DraftSaveRequest | null,
+  failures = 0,
+  error: SmError | null = null,
+): DraftSyncTransition {
+  if (request === null)
+    return {
+      state: { kind: "saved", epoch, serverView },
+      effects: [{ kind: "clear-timers" }],
+    };
+
+  return {
+    state: { kind: "saving", epoch, serverView, request, failures, error },
+    effects: [{ kind: "clear-timers" }, { kind: "start-save", request, epoch }],
+  };
+}
+
+function retrySave(state: Extract<DraftSyncState, { kind: "retrying" }>): DraftSyncTransition {
+  return startSave(state.epoch, state.serverView, state.request, state.failures, state.error);
+}
+
 export function transitionDraftSync(
   state: DraftSyncState,
   event: DraftSyncEvent,
@@ -149,68 +172,17 @@ export function transitionDraftSync(
     case "debounce-fired":
       if (state.kind !== "debouncing" || event.epoch !== state.epoch) return { state, effects: [] };
 
-      if (event.request === null)
-        return {
-          state: { kind: "saved", epoch: state.epoch, serverView: state.serverView },
-          effects: [{ kind: "clear-timers" }],
-        };
-
-      return {
-        state: {
-          kind: "saving",
-          epoch: state.epoch,
-          serverView: state.serverView,
-          request: event.request,
-          failures: 0,
-          error: null,
-        },
-        effects: [
-          { kind: "clear-timers" },
-          { kind: "start-save", request: event.request, epoch: state.epoch },
-        ],
-      };
+      return startSave(state.epoch, state.serverView, event.request);
 
     case "flush-requested":
       switch (state.kind) {
         case "saved":
         case "debouncing":
         case "rejected":
-          if (event.request === null)
-            return {
-              state: { kind: "saved", epoch: state.epoch, serverView: state.serverView },
-              effects: [{ kind: "clear-timers" }],
-            };
-
-          return {
-            state: {
-              kind: "saving",
-              epoch: state.epoch,
-              serverView: state.serverView,
-              request: event.request,
-              failures: 0,
-              error: null,
-            },
-            effects: [
-              { kind: "clear-timers" },
-              { kind: "start-save", request: event.request, epoch: state.epoch },
-            ],
-          };
+          return startSave(state.epoch, state.serverView, event.request);
 
         case "retrying":
-          return {
-            state: {
-              kind: "saving",
-              epoch: state.epoch,
-              serverView: state.serverView,
-              request: state.request,
-              failures: state.failures,
-              error: state.error,
-            },
-            effects: [
-              { kind: "clear-timers" },
-              { kind: "start-save", request: state.request, epoch: state.epoch },
-            ],
-          };
+          return retrySave(state);
 
         case "saving":
         case "conflict":
@@ -224,20 +196,7 @@ export function transitionDraftSync(
     case "retry-fired":
       if (state.kind !== "retrying" || event.epoch !== state.epoch) return { state, effects: [] };
 
-      return {
-        state: {
-          kind: "saving",
-          epoch: state.epoch,
-          serverView: state.serverView,
-          request: state.request,
-          failures: state.failures,
-          error: state.error,
-        },
-        effects: [
-          { kind: "clear-timers" },
-          { kind: "start-save", request: state.request, epoch: state.epoch },
-        ],
-      };
+      return retrySave(state);
 
     case "save-succeeded":
       if (state.kind !== "saving" || event.epoch !== state.epoch) return { state, effects: [] };
@@ -301,26 +260,7 @@ export function transitionDraftSync(
     case "reload-succeeded":
       if (state.kind !== "reloading" || event.epoch !== state.epoch) return { state, effects: [] };
 
-      if (event.request !== null)
-        return {
-          state: {
-            kind: "saving",
-            epoch: state.epoch,
-            serverView: event.view,
-            request: event.request,
-            failures: 0,
-            error: null,
-          },
-          effects: [
-            { kind: "clear-timers" },
-            { kind: "start-save", request: event.request, epoch: state.epoch },
-          ],
-        };
-
-      return {
-        state: { kind: "saved", epoch: state.epoch, serverView: event.view },
-        effects: [{ kind: "clear-timers" }],
-      };
+      return startSave(state.epoch, event.view, event.request);
 
     case "reload-failed":
       if (state.kind !== "reloading" || event.epoch !== state.epoch) return { state, effects: [] };

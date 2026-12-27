@@ -80,7 +80,7 @@ export function MachineList() {
       {machines.data !== undefined && machines.data.length === 0 ? (
         <EmptyState
           title="No state machines yet"
-          body="Build a loop of steps, checks and approvals that keeps running."
+          description="Build a loop of steps, checks and approvals that keeps running."
           actions={
             <>
               <Button variant="primary" onClick={() => go({ screen: "new" })}>

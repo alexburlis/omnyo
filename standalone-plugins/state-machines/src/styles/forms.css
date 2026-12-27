@@ -236,7 +236,8 @@ select.stm-input {
   min-width: 0;
 }
 
-.stm-option-hint {
+.stm-option-hint,
+.stm-edit-item-meta {
   font-size: var(--text-xs);
   line-height: var(--text-xs--line-height);
   color: var(--muted-foreground);
@@ -286,12 +287,6 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
   gap: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.stm-edit-item-meta {
-  font-size: var(--text-xs);
-  line-height: var(--text-xs--line-height);
-  color: var(--muted-foreground);
 }
 
 .stm-add-row {

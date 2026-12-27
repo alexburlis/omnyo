@@ -87,9 +87,16 @@ interface SharpPipeline {
 }
 
 export interface SharpFactory {
-  (input: Buffer, options?: { limitInputPixels?: number | false }): SharpPipeline;
+  (
+    input: Buffer,
+    options?: { limitInputPixels?: number | false },
+  ): SharpPipeline;
   concurrency?(concurrency?: number): number;
-  cache?(options?: { memory?: number; files?: number; items?: number }): unknown;
+  cache?(options?: {
+    memory?: number;
+    files?: number;
+    items?: number;
+  }): unknown;
 }
 
 type CachedThumbnailEntry =
@@ -260,7 +267,12 @@ async function readEntireHandleVerified(
   let offset = 0;
 
   while (offset < sizeBytes) {
-    const { bytesRead } = await file.read(bytes, offset, sizeBytes - offset, offset);
+    const { bytesRead } = await file.read(
+      bytes,
+      offset,
+      sizeBytes - offset,
+      offset,
+    );
 
     if (bytesRead === 0) break;
     offset += bytesRead;
@@ -337,7 +349,10 @@ async function deriveWebp(
         return null;
       }
 
-      if (!needsResize && (image.format === "webp" || input.length <= 4 * 1024)) {
+      if (
+        !needsResize &&
+        (image.format === "webp" || input.length <= 4 * 1024)
+      ) {
         return null;
       }
     }
@@ -400,8 +415,10 @@ async function deriveWebp(
   }
 }
 
-export interface ReadHostImageThumbnailArgs
-  extends Omit<ReadFileForTransportArgs, "ifNoneMatch"> {
+export interface ReadHostImageThumbnailArgs extends Omit<
+  ReadFileForTransportArgs,
+  "ifNoneMatch"
+> {
   width: number;
   mode: HostImageThumbnailMode;
   ifNoneMatchRevision?: string;
@@ -442,16 +459,17 @@ export async function readHostImageThumbnailForTransport(
     const modifiedAtMs = Number(stat.mtimeNs) / 1_000_000;
     const mimeType = mimeTypes.lookup(args.resultPath) || null;
 
-    if (
-      args.ifNoneMatchRevision !== undefined &&
-      args.ifNoneMatchRevision === revision
-    ) {
+    const metadata = {
+      path: args.resultPath,
+      sizeBytes,
+      modifiedAtMs,
+      mimeType,
+      revision,
+    };
+
+    if (args.ifNoneMatchRevision === revision) {
       return {
-        path: args.resultPath,
-        sizeBytes,
-        modifiedAtMs,
-        mimeType,
-        revision,
+        ...metadata,
         outcome: "not_modified" as const,
         content: new Uint8Array(0),
       };
@@ -469,22 +487,14 @@ export async function readHostImageThumbnailForTransport(
           (await readEntireHandleVerified(file, sizeBytes, revision));
 
         return {
-          path: args.resultPath,
-          sizeBytes,
-          modifiedAtMs,
-          mimeType,
-          revision,
+          ...metadata,
           outcome: "original_inline" as const,
           content: new Uint8Array(bytes),
         };
       }
 
       return {
-        path: args.resultPath,
-        sizeBytes,
-        modifiedAtMs,
-        mimeType,
-        revision,
+        ...metadata,
         outcome: "original_stream" as const,
         content: new Uint8Array(0),
       };
@@ -499,75 +509,62 @@ export async function readHostImageThumbnailForTransport(
     }
 
     const cacheKey = `${readablePath}\u0000${revision}\u0000${args.width}\u0000${args.mode}`;
-    const cached = getCachedThumbnail(cacheKey);
+    let outcome = getCachedThumbnail(cacheKey);
+    let preloadedInput: Buffer | undefined;
 
-    if (cached !== undefined) {
-      if (cached.kind === "thumbnail") {
+    if (!outcome) {
+      const sharp = await (options?.loadSharp ?? defaultLoadSharp)();
+
+      if (sharp === null) {
         return {
-          path: args.resultPath,
-          sizeBytes,
-          modifiedAtMs,
-          mimeType,
-          revision,
-          outcome: "thumbnail" as const,
-          thumbnailMimeType: "image/webp" as const,
-          content: cached.content,
+          ...metadata,
+          outcome: "unsupported" as const,
+          content: new Uint8Array(0),
         };
       }
 
-      return await inlineFallback();
-    }
+      outcome = getCachedThumbnail(cacheKey);
 
-    const sharp = await (options?.loadSharp ?? defaultLoadSharp)();
+      if (!outcome) {
+        let pending = inflightDerivations.get(cacheKey);
 
-    if (sharp === null) {
-      return {
-        path: args.resultPath,
-        sizeBytes,
-        modifiedAtMs,
-        mimeType,
-        revision,
-        outcome: "unsupported" as const,
-        content: new Uint8Array(0),
-      };
-    }
+        if (!pending) {
+          pending = (async (): Promise<CachedThumbnailEntry> => {
+            preloadedInput = await readEntireHandleVerified(
+              file,
+              sizeBytes,
+              revision,
+            );
 
-    let preloadedInput: Buffer | undefined;
-    let pending = inflightDerivations.get(cacheKey);
+            const content = await deriveWebp(
+              sharp,
+              preloadedInput,
+              args.width,
+              args.mode,
+            );
 
-    if (pending === undefined) {
-      preloadedInput = await readEntireHandleVerified(file, sizeBytes, revision);
-      const sourceInput = preloadedInput;
+            const entry: CachedThumbnailEntry =
+              content === null
+                ? { kind: "original" }
+                : { kind: "thumbnail", content };
 
-      pending = (async (): Promise<CachedThumbnailEntry> => {
-        const webp = await deriveWebp(sharp, sourceInput, args.width, args.mode);
+            rememberThumbnail(cacheKey, entry);
 
-        const entry: CachedThumbnailEntry =
-          webp !== null
-            ? { kind: "thumbnail", content: webp }
-            : { kind: "original" };
-
-        rememberThumbnail(cacheKey, entry);
-
-        return entry;
-      })().finally(() => {
-        if (inflightDerivations.get(cacheKey) === pending) {
-          inflightDerivations.delete(cacheKey);
+            return entry;
+          })().finally(() => {
+            if (inflightDerivations.get(cacheKey) === pending)
+              inflightDerivations.delete(cacheKey);
+          });
+          inflightDerivations.set(cacheKey, pending);
         }
-      });
 
-      inflightDerivations.set(cacheKey, pending);
+        outcome = await pending;
+      }
     }
-
-    const outcome = await pending;
 
     if (outcome.kind === "thumbnail") {
       return {
-        path: args.resultPath,
-        sizeBytes,
-        modifiedAtMs,
-        mimeType,
-        revision,
+        ...metadata,
         outcome: "thumbnail" as const,
         thumbnailMimeType: "image/webp" as const,
         content: outcome.content,

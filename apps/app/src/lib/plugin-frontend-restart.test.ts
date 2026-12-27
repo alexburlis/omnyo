@@ -145,6 +145,49 @@ describe("plugin frontends across a server restart", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("finishes discovery from a slow initial inventory without a second request", async () => {
+    vi.useFakeTimers();
+    const harness = makeHarness();
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(
+            () => resolve(Response.json({ plugins: [running] })),
+            6_200,
+          );
+        }),
+    );
+
+    const discovery = harness.reconcile();
+    await Promise.all([discovery, vi.advanceTimersByTimeAsync(6_200)]);
+
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(getPluginFrontendDiscoverySnapshot().inventoryLoaded).toBe(true);
+    expect(harness.state.activeGenerations.has(running.id)).toBe(true);
+  });
+
+  it.each([true, false])(
+    "bounds a stalled inventory at ten seconds (initial=%s)",
+    async (initial) => {
+      vi.useFakeTimers();
+      const harness = makeHarness();
+
+      if (!initial) await harness.reconcile();
+      vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>(() => {}));
+
+      await Promise.all([
+        expect(harness.reconcile()).rejects.toMatchObject({
+          code: "timeout",
+          message: "Plugin inventory timed out after 10 seconds.",
+        }),
+        vi.advanceTimersByTimeAsync(10_000),
+      ]);
+      expect(getPluginFrontendDiscoverySnapshot().inventoryLoaded).toBe(
+        !initial,
+      );
+    },
+  );
+
   it("keeps discovery pending across a failed inventory refresh", async () => {
     const harness = makeHarness();
     harness.list([starting]);

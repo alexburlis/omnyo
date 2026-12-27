@@ -9,8 +9,6 @@ const graphemeSegmenter = new Intl.Segmenter("en", {
 });
 
 function graphemeWidth(grapheme: string): number {
-  if (grapheme.length === 0) return 0;
-
   if (EMOJI_PATTERN.test(grapheme)) return 2;
 
   return WIDE_SCRIPT_PATTERN.test(grapheme) ? 2 : 1;

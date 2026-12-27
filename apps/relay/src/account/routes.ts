@@ -580,6 +580,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
         message,
         issued,
         googleEnabled: auth.googleEnabled === true,
+        emailEnabled: auth.emailSender !== undefined,
       }),
       200,
       session.setCookies,

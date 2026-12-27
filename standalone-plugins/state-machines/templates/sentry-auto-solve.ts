@@ -98,6 +98,24 @@ export const SENTRY_AUTO_SOLVE_CONFIG_META: Record<
   },
 };
 
+function resetIssueProgress(): PatchOperation[] {
+  return [
+    { op: "set", path: ["reproEnvironment"], value: "" },
+    { op: "set", path: ["reproCommand"], value: "" },
+    { op: "set", path: ["rootCause"], value: "" },
+    { op: "set", path: ["commitSha"], value: "" },
+    { op: "set", path: ["fixSummary"], value: "" },
+    { op: "set", path: ["verificationReport"], value: "" },
+    { op: "set", path: ["reviewSummary"], value: "" },
+    { op: "set", path: ["reviewFeedback"], value: "" },
+    { op: "set", path: ["reviewAttempted"], value: false },
+    { op: "set", path: ["prNumber"], value: 0 },
+    { op: "set", path: ["prUrl"], value: "" },
+    { op: "set", path: ["headSha"], value: "" },
+    { op: "set", path: ["mergeCommit"], value: "" },
+  ];
+}
+
 function clearIssuePatches(): PatchOperation[] {
   return [
     { op: "set", path: ["runId"], value: "" },
@@ -113,19 +131,7 @@ function clearIssuePatches(): PatchOperation[] {
     { op: "set", path: ["baseBranch"], value: "" },
     { op: "set", path: ["baseSha"], value: "" },
     { op: "set", path: ["githubRepository"], value: "" },
-    { op: "set", path: ["reproEnvironment"], value: "" },
-    { op: "set", path: ["reproCommand"], value: "" },
-    { op: "set", path: ["rootCause"], value: "" },
-    { op: "set", path: ["commitSha"], value: "" },
-    { op: "set", path: ["fixSummary"], value: "" },
-    { op: "set", path: ["verificationReport"], value: "" },
-    { op: "set", path: ["reviewSummary"], value: "" },
-    { op: "set", path: ["reviewFeedback"], value: "" },
-    { op: "set", path: ["reviewAttempted"], value: false },
-    { op: "set", path: ["prNumber"], value: 0 },
-    { op: "set", path: ["prUrl"], value: "" },
-    { op: "set", path: ["headSha"], value: "" },
-    { op: "set", path: ["mergeCommit"], value: "" },
+    ...resetIssueProgress(),
     { op: "set", path: ["lastOutcome"], value: "" },
   ];
 }
@@ -151,19 +157,7 @@ function issueFoundPatches(): PatchOperation[] {
     fromResult("baseBranch"),
     fromResult("baseSha"),
     fromResult("githubRepository"),
-    { op: "set", path: ["reproEnvironment"], value: "" },
-    { op: "set", path: ["reproCommand"], value: "" },
-    { op: "set", path: ["rootCause"], value: "" },
-    { op: "set", path: ["commitSha"], value: "" },
-    { op: "set", path: ["fixSummary"], value: "" },
-    { op: "set", path: ["verificationReport"], value: "" },
-    { op: "set", path: ["reviewSummary"], value: "" },
-    { op: "set", path: ["reviewFeedback"], value: "" },
-    { op: "set", path: ["reviewAttempted"], value: false },
-    { op: "set", path: ["prNumber"], value: 0 },
-    { op: "set", path: ["prUrl"], value: "" },
-    { op: "set", path: ["headSha"], value: "" },
-    { op: "set", path: ["mergeCommit"], value: "" },
+    ...resetIssueProgress(),
     { op: "set", path: ["lastOutcome"], value: "investigating" },
   ];
 }

@@ -27,6 +27,22 @@ export const contentDigest = <T>(value: T): string =>
 
 type ReviewOperation = "admit" | "lookup" | "execute" | "export" | "reconcile";
 
+function admissionOf(input: z.infer<typeof admitInputSchema>): z.infer<typeof admitInputSchema> {
+  const fields = {
+    projectId: input.projectId,
+    importId: input.importId,
+    graphId: input.graphId,
+    graphVersion: input.graphVersion,
+    executionDigest: input.executionDigest,
+    occurrenceKey: input.occurrenceKey,
+    bindingRevision: input.bindingRevision,
+    binding: input.binding,
+    assets: input.assets,
+  };
+
+  return input.bot === undefined ? fields : { bot: input.bot, ...fields };
+}
+
 export interface WorkflowTextRunner {
   verify?(admission: z.infer<typeof admitInputSchema>, operation: ReviewOperation): Promise<void>;
   preflight?(
@@ -237,34 +253,7 @@ export class ImportedWorkflowService {
 
     if (!saved) throw new Error("Missing reviewed admission.");
 
-    const {
-      bot,
-      projectId,
-      importId,
-      graphId,
-      graphVersion,
-      executionDigest,
-      occurrenceKey,
-      bindingRevision,
-      binding,
-      assets,
-    } = saved;
-
-    await this.runner.verify(
-      {
-        bot,
-        projectId,
-        importId,
-        graphId,
-        graphVersion,
-        executionDigest,
-        occurrenceKey,
-        bindingRevision,
-        binding,
-        assets,
-      },
-      operation,
-    );
+    await this.runner.verify(admissionOf(saved), operation);
   }
   admit(raw: z.input<typeof admitInputSchema>): ImportedRun {
     const input = admitInputSchema.parse(raw);
@@ -280,18 +269,7 @@ export class ImportedWorkflowService {
       });
 
       if (existing?.run) {
-        const {
-          runId: _runId,
-          status: _status,
-          cursor: _cursor,
-          accepted: _accepted,
-          outputs: _outputs,
-          pending: _pending,
-          error: _error,
-          ...saved
-        } = existing.run;
-
-        if (canonicalJson(saved) !== canonicalJson(input))
+        if (canonicalJson(admissionOf(existing.run)) !== canonicalJson(input))
           throw new Error("Occurrence identity conflict");
 
         return existing.run;
@@ -628,6 +606,10 @@ export class ImportedWorkflowService {
 
     if (previous?.receipt_id) return { receiptId: previous.receipt_id };
 
+    const recordReceipt = this.db.prepare(
+      "UPDATE sm_imported_handoffs SET receipt_id=?,pending=0 WHERE effect_key=?",
+    );
+
     if (previous?.pending) {
       const found = await destination.lookup(key);
 
@@ -635,18 +617,14 @@ export class ImportedWorkflowService {
         throw new Error(
           "Publishing outcome is unknown; reconcile the exact effect before retrying",
         );
-      this.db
-        .prepare("UPDATE sm_imported_handoffs SET receipt_id=?,pending=0 WHERE effect_key=?")
-        .run(found.receiptId, key);
+      recordReceipt.run(found.receiptId, key);
 
       return found;
     }
 
     this.db.prepare("INSERT INTO sm_imported_handoffs VALUES(?,NULL,1)").run(key);
     const receipt = await destination.publish(key, manifest);
-    this.db
-      .prepare("UPDATE sm_imported_handoffs SET receipt_id=?,pending=0 WHERE effect_key=?")
-      .run(receipt.receiptId, key);
+    recordReceipt.run(receipt.receiptId, key);
 
     return receipt;
   }

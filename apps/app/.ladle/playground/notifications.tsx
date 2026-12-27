@@ -9,7 +9,12 @@ import {
 import { whenToasterSettled } from "@/components/ui/app-toast-runtime";
 import { PreferredThemeOverride } from "@/hooks/useTheme";
 
-export type NotificationDemo = AppToastTone | "stack" | "needs" | "clear";
+export type NotificationDemo =
+  | AppToastTone
+  | "burst"
+  | "stack"
+  | "needs"
+  | "clear";
 
 type NotificationsProps = {
   demo: NotificationDemo;
@@ -82,6 +87,28 @@ export function Notifications({
             onClick: () => answer("Trains only"),
           },
         });
+
+      if (demo === "burst") {
+        show(
+          "success",
+          "Imported the regional timetable for Basel SBB, Strasbourg and München Hauptbahnhof",
+          {
+            description: "18 station reports · 3 connections still need review",
+          },
+        );
+        show("warning", "Two trains now leave from different platforms", {
+          description:
+            "Your saved connections still show the previous timetable. Check the transfer at Frankfurt Flughafen before you leave.",
+        });
+        show("error", "Couldn’t refresh the offline station directory", {
+          description:
+            "The connection dropped while downloading Strasbourg-Central-Kehl-border-crossing-platform-accessibility.json.",
+          action: {
+            label: "Retry download",
+            onClick: () => show("success", "Station directory updated"),
+          },
+        });
+      }
 
       if (demo === "loading") show("loading", "Building Atlas preview…");
 

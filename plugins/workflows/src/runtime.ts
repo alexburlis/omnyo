@@ -12,7 +12,6 @@ import {
   assertJsonValue,
   FORBIDDEN_JSON_KEYS,
   VALUE_LIMITS,
-  type JsonStructureLimits,
 } from "./json-value.js";
 import type {
   ExecuteWorkflowScriptArgs,
@@ -206,25 +205,20 @@ function extractVmError(
     if (type === "string") {
       message = vm.getString(errorHandle);
     } else if (type === "object" && !vm.sameValue(errorHandle, vm.null)) {
-      const msgHandle = vm.getProp(errorHandle, "message");
+      const readString = (key: string, fallback: string) => {
+        const handle = vm.getProp(errorHandle, key);
 
-      try {
-        if (vm.typeof(msgHandle) === "string") {
-          message = vm.getString(msgHandle);
+        try {
+          return vm.typeof(handle) === "string"
+            ? vm.getString(handle)
+            : fallback;
+        } finally {
+          disposeIfAlive(handle);
         }
-      } finally {
-        disposeIfAlive(msgHandle);
-      }
+      };
 
-      const nameHandle = vm.getProp(errorHandle, "name");
-
-      try {
-        if (vm.typeof(nameHandle) === "string") {
-          name = vm.getString(nameHandle);
-        }
-      } finally {
-        disposeIfAlive(nameHandle);
-      }
+      message = readString("message", message);
+      name = readString("name", name);
     } else {
       const rendered = vm.getString(errorHandle);
 
@@ -278,16 +272,12 @@ function parseWorkflowReference(value: JsonValue): WorkflowReference {
   }
 
   const keys = Object.keys(value);
-
-  if (keys.length !== 1) {
-    throw new Error(
-      "workflow reference must contain exactly one of name, script, or scriptPath",
-    );
-  }
-
   const key = keys[0];
 
-  if (key !== "name" && key !== "script" && key !== "scriptPath") {
+  if (
+    keys.length !== 1 ||
+    (key !== "name" && key !== "script" && key !== "scriptPath")
+  ) {
     throw new Error(
       "workflow reference must contain exactly one of name, script, or scriptPath",
     );
@@ -373,61 +363,62 @@ function jsonToHandle(vm: QuickJSContext, value: JsonValue): QuickJSHandle {
 
   if (typeof value === "boolean") return value ? vm.true : vm.false;
 
-  if (Array.isArray(value)) {
-    const array = vm.newArray();
+  const container = Array.isArray(value) ? vm.newArray() : vm.newObject();
+
+  function installChild(key: string | number, childValue: JsonValue) {
+    const child = jsonToHandle(vm, childValue);
 
     try {
-      for (let index = 0; index < value.length; index += 1) {
-        const child = jsonToHandle(vm, value[index]!);
-
-        try {
-          vm.setProp(array, index, child);
-        } finally {
-          disposeIfAlive(child);
-        }
-      }
-
-      return array;
-    } catch (error) {
-      disposeIfAlive(array);
-      throw error;
+      vm.setProp(container, key, child);
+    } finally {
+      disposeIfAlive(child);
     }
   }
 
-  const object = vm.newObject();
-
   try {
-    for (const [key, childValue] of Object.entries(value)) {
-      const child = jsonToHandle(vm, childValue);
-
-      try {
-        vm.setProp(object, key, child);
-      } finally {
-        disposeIfAlive(child);
+    if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index += 1) {
+        installChild(index, value[index]!);
+      }
+    } else {
+      for (const [key, childValue] of Object.entries(value)) {
+        installChild(key, childValue);
       }
     }
 
-    return object;
+    return container;
   } catch (error) {
-    disposeIfAlive(object);
+    disposeIfAlive(container);
     throw error;
   }
 }
 
 function dumpBoundedJson(
-  vm: QuickJSContext,
-  runtime: QuickJSRuntime,
-  limits: Readonly<WorkflowRuntimeLimits>,
-  restoreInterrupt: () => void,
-  intrinsics: VmIntrinsics,
+  {
+    vm,
+    runtime,
+    limits,
+    restoreInterrupt,
+    intrinsics,
+    isTimedOut,
+  }: BridgeContext,
   handle: QuickJSHandle,
   rootPath: string,
-  isTimedOut: () => boolean,
-  jsonLimits: JsonStructureLimits = VALUE_LIMITS,
 ): JsonValue {
+  const jsonLimits = VALUE_LIMITS;
   let nodes = 0;
   let bytes = 0;
   const ancestors: QuickJSHandle[] = [];
+
+  function readLength(target: QuickJSHandle) {
+    const length = vm.getProp(target, "length");
+
+    try {
+      return vm.getNumber(length);
+    } finally {
+      disposeIfAlive(length);
+    }
+  }
 
   const accountBytes = (added: number) => {
     bytes += added;
@@ -561,14 +552,8 @@ function dumpBoundedJson(
       );
 
       try {
-        const symLenHandle = vm.getProp(symbolsHandle, "length");
-
-        try {
-          if (vm.getNumber(symLenHandle) > 0) {
-            throw new Error(`${path} contains a symbol property`);
-          }
-        } finally {
-          disposeIfAlive(symLenHandle);
+        if (readLength(symbolsHandle) > 0) {
+          throw new Error(`${path} contains a symbol property`);
         }
       } finally {
         disposeIfAlive(symbolsHandle);
@@ -587,14 +572,7 @@ function dumpBoundedJson(
       const keys: string[] = [];
 
       try {
-        const namesLenHandle = vm.getProp(namesHandle, "length");
-        let namesLen = 0;
-
-        try {
-          namesLen = vm.getNumber(namesLenHandle);
-        } finally {
-          disposeIfAlive(namesLenHandle);
-        }
+        const namesLen = readLength(namesHandle);
 
         if (nodes + namesLen > jsonLimits.nodes + 1) {
           throw new Error(
@@ -616,14 +594,7 @@ function dumpBoundedJson(
       }
 
       if (isArr) {
-        const lenHandle = vm.getProp(current, "length");
-        let length = 0;
-
-        try {
-          length = vm.getNumber(lenHandle);
-        } finally {
-          disposeIfAlive(lenHandle);
-        }
+        const length = readLength(current);
 
         if (length > jsonLimits.nodes) {
           throw new Error(
@@ -953,17 +924,32 @@ interface PendingHostCall {
   deferred: QuickJSDeferredPromise;
 }
 
-function createHostCallBridge(
-  vm: QuickJSContext,
-  runtime: QuickJSRuntime,
-  limits: Readonly<WorkflowRuntimeLimits>,
-  restoreInterrupt: () => void,
-  enterVm: () => void,
-  isTimedOut: () => boolean,
-  signal: AbortSignal | undefined,
-  onFatalError: (error: unknown) => void,
-  isHalted: () => boolean,
-): {
+interface BridgeContext {
+  vm: QuickJSContext;
+  runtime: QuickJSRuntime;
+  limits: Readonly<WorkflowRuntimeLimits>;
+  restoreInterrupt: () => void;
+  enterVm: () => void;
+  isTimedOut: () => boolean;
+  signal: AbortSignal | undefined;
+  onFatalError: (error: unknown) => void;
+  isHalted: () => boolean;
+  intrinsics: VmIntrinsics;
+  capabilities: ExecuteWorkflowScriptArgs["capabilities"];
+  scheduler: SharedWorkflowScheduler;
+}
+
+function createHostCallBridge({
+  vm,
+  runtime,
+  limits,
+  restoreInterrupt,
+  enterVm,
+  isTimedOut,
+  signal,
+  onFatalError,
+  isHalted,
+}: BridgeContext): {
   isClosed(): boolean;
   rejectImmediately(message: string): QuickJSHandle;
   launch(
@@ -1007,22 +993,16 @@ function createHostCallBridge(
     enterVm();
 
     try {
-      if ("value" in settlement) {
-        const handle = jsonToHandle(vm, settlement.value);
+      const handle =
+        "value" in settlement
+          ? jsonToHandle(vm, settlement.value)
+          : vm.newError(errorMessage(settlement.error));
 
-        try {
-          call.deferred.resolve(handle);
-        } finally {
-          disposeIfAlive(handle);
-        }
-      } else {
-        const handle = vm.newError(errorMessage(settlement.error));
-
-        try {
-          call.deferred.reject(handle);
-        } finally {
-          disposeIfAlive(handle);
-        }
+      try {
+        if ("value" in settlement) call.deferred.resolve(handle);
+        else call.deferred.reject(handle);
+      } finally {
+        disposeIfAlive(handle);
       }
     } catch (error) {
       disposeIfAlive(call.deferred);
@@ -1143,31 +1123,11 @@ function createHostCallBridge(
 }
 
 function installAgentFunction(
-  vm: QuickJSContext,
-  runtime: QuickJSRuntime,
-  limits: Readonly<WorkflowRuntimeLimits>,
-  restoreInterrupt: () => void,
-  intrinsics: VmIntrinsics,
-  capabilities: ExecuteWorkflowScriptArgs["capabilities"],
-  scheduler: SharedWorkflowScheduler,
-  enterVm: () => void,
-  isTimedOut: () => boolean,
-  signal: AbortSignal | undefined,
+  context: BridgeContext,
   currentPhase: () => string | null,
-  onFatalError: (error: unknown) => void,
-  isHalted: () => boolean,
 ): { close(reason?: string): void } {
-  const bridge = createHostCallBridge(
-    vm,
-    runtime,
-    limits,
-    restoreInterrupt,
-    enterVm,
-    isTimedOut,
-    signal,
-    onFatalError,
-    isHalted,
-  );
+  const { vm, capabilities, scheduler } = context;
+  const bridge = createHostCallBridge(context);
 
   const fn = vm.newFunction("agent", (...handles) => {
     if (bridge.isClosed()) {
@@ -1184,16 +1144,7 @@ function installAgentFunction(
 
     const parsedOptions = parseAgentOptions(
       handles[1] !== undefined && vm.typeof(handles[1]) !== "undefined"
-        ? dumpBoundedJson(
-            vm,
-            runtime,
-            limits,
-            restoreInterrupt,
-            intrinsics,
-            handles[1],
-            "agent options",
-            isTimedOut,
-          )
+        ? dumpBoundedJson(context, handles[1], "agent options")
         : undefined,
     );
 
@@ -1220,31 +1171,11 @@ function installAgentFunction(
 }
 
 function installWorkflowFunction(
-  vm: QuickJSContext,
-  runtime: QuickJSRuntime,
-  limits: Readonly<WorkflowRuntimeLimits>,
-  restoreInterrupt: () => void,
-  intrinsics: VmIntrinsics,
-  capabilities: ExecuteWorkflowScriptArgs["capabilities"],
-  scheduler: SharedWorkflowScheduler,
+  context: BridgeContext,
   depth: 0 | 1,
-  enterVm: () => void,
-  isTimedOut: () => boolean,
-  signal: AbortSignal | undefined,
-  onFatalError: (error: unknown) => void,
-  isHalted: () => boolean,
 ): { close(reason?: string): void } {
-  const bridge = createHostCallBridge(
-    vm,
-    runtime,
-    limits,
-    restoreInterrupt,
-    enterVm,
-    isTimedOut,
-    signal,
-    onFatalError,
-    isHalted,
-  );
+  const { vm, capabilities, scheduler, limits } = context;
+  const bridge = createHostCallBridge(context);
 
   const fn = vm.newFunction("__omnyoWorkflow", (...handles) => {
     if (bridge.isClosed()) {
@@ -1263,35 +1194,16 @@ function installWorkflowFunction(
       );
     }
 
-    const referenceValue =
-      handles[0] !== undefined && vm.typeof(handles[0]) !== "undefined"
-        ? dumpBoundedJson(
-            vm,
-            runtime,
-            limits,
-            restoreInterrupt,
-            intrinsics,
-            handles[0],
-            "workflow reference",
-            isTimedOut,
-          )
-        : null;
+    const readOptional = (handle: QuickJSHandle | undefined, label: string) =>
+      handle === undefined || vm.typeof(handle) === "undefined"
+        ? null
+        : dumpBoundedJson(context, handle, label);
 
-    const reference = parseWorkflowReference(referenceValue);
+    const reference = parseWorkflowReference(
+      readOptional(handles[0], "workflow reference"),
+    );
 
-    const childArgs =
-      handles[1] !== undefined && vm.typeof(handles[1]) !== "undefined"
-        ? dumpBoundedJson(
-            vm,
-            runtime,
-            limits,
-            restoreInterrupt,
-            intrinsics,
-            handles[1],
-            "workflow args",
-            isTimedOut,
-          )
-        : null;
+    const childArgs = readOptional(handles[1], "workflow args");
 
     return bridge.launch("nested workflow result", (callSignal) =>
       Promise.resolve().then(() =>
@@ -1419,11 +1331,9 @@ const DSL_SOURCE = `
       throw new TypeError("workflow reference " + keys[0] + " must be a non-empty string");
     }
   };
-  const workflow = function(nameOrRef, ...childArgs) {
+  const workflow = function(nameOrRef, childArgs = undefined) {
     validateWorkflowReference(nameOrRef);
-    return childArgs.length === 0
-      ? callWorkflow(nameOrRef)
-      : callWorkflow(nameOrRef, childArgs[0]);
+    return callWorkflow(nameOrRef, childArgs);
   };
   const parallel = async (tasks) => {
     if (!Array.isArray(tasks)) throw new TypeError("parallel thunks must be an array");
@@ -1563,24 +1473,20 @@ export async function executeWorkflowScript({
     rejectFatal(error);
   };
 
+  const decodeVmError = (handle: QuickJSHandle): Error => {
+    const error = extractVmError(vm, runtime, limits, restoreInterrupt, handle);
+
+    if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
+      runtimeUnsafeToFree = true;
+    }
+
+    return error;
+  };
+
   const unwrapVm = (
     result: DisposableResult<QuickJSHandle, QuickJSHandle>,
   ): QuickJSHandle => {
-    if (result.error) {
-      const error = extractVmError(
-        vm,
-        runtime,
-        limits,
-        restoreInterrupt,
-        result.error,
-      );
-
-      if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
-        runtimeUnsafeToFree = true;
-      }
-
-      throw error;
-    }
+    if (result.error) throw decodeVmError(result.error);
 
     return result.value;
   };
@@ -1614,7 +1520,7 @@ export async function executeWorkflowScript({
       disposeIfAlive(reportFatalFunction);
     }
 
-    agentBridge = installAgentFunction(
+    const bridgeContext: BridgeContext = {
       vm,
       runtime,
       limits,
@@ -1625,10 +1531,11 @@ export async function executeWorkflowScript({
       enterVm,
       isTimedOut,
       signal,
-      () => currentPhase,
-      failRuntime,
-      () => executionPhase !== "running",
-    );
+      onFatalError: failRuntime,
+      isHalted: () => executionPhase !== "running",
+    };
+
+    agentBridge = installAgentFunction(bridgeContext, () => currentPhase);
 
     const budgetFunction = vm.newFunction("__omnyoWorkflowBudget", () =>
       jsonToHandle(vm, scheduler.budget()),
@@ -1640,21 +1547,7 @@ export async function executeWorkflowScript({
       disposeIfAlive(budgetFunction);
     }
 
-    workflowBridge = installWorkflowFunction(
-      vm,
-      runtime,
-      limits,
-      restoreInterrupt,
-      intrinsics,
-      capabilities,
-      scheduler,
-      depth,
-      enterVm,
-      isTimedOut,
-      signal,
-      failRuntime,
-      () => executionPhase !== "running",
-    );
+    workflowBridge = installWorkflowFunction(bridgeContext, depth);
     installHostVoidFunction(vm, "log", (handles) => {
       capabilities.log(
         dumpBoundedString(
@@ -1714,21 +1607,15 @@ export async function executeWorkflowScript({
       });
 
       try {
-        const onResolve = vm.newFunction("resolve", (value) => {
+        const record = (ok: boolean) => (value?: QuickJSHandle) => {
           if (executionPhase === "disposing") return;
-          const dup = value ? value.dup() : vm.undefined;
-          const result = { ok: true, handle: dup };
+          const result = { ok, handle: value ? value.dup() : vm.undefined };
           settlementBox.current = result;
           settleNative(result);
-        });
+        };
 
-        const onReject = vm.newFunction("reject", (error) => {
-          if (executionPhase === "disposing") return;
-          const dup = error ? error.dup() : vm.undefined;
-          const result = { ok: false, handle: dup };
-          settlementBox.current = result;
-          settleNative(result);
-        });
+        const onResolve = vm.newFunction("resolve", record(true));
+        const onReject = vm.newFunction("reject", record(false));
 
         try {
           const chained = callIntrinsic(
@@ -1754,21 +1641,7 @@ export async function executeWorkflowScript({
       enterVm();
       const initialJobs = runtime.executePendingJobs();
 
-      if (initialJobs.error) {
-        const error = extractVmError(
-          vm,
-          runtime,
-          limits,
-          restoreInterrupt,
-          initialJobs.error,
-        );
-
-        if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
-          runtimeUnsafeToFree = true;
-        }
-
-        throw error;
-      }
+      if (initialJobs.error) throw decodeVmError(initialJobs.error);
 
       if (executionPhase === "running" && isTimedOut()) {
         runtimeUnsafeToFree = true;
@@ -1782,37 +1655,14 @@ export async function executeWorkflowScript({
       const settled = await Promise.race([nativeSettlement, fatalPromise]);
       settlementBox.current = null;
 
-      if (!settled.ok) {
-        const error = extractVmError(
-          vm,
-          runtime,
-          limits,
-          restoreInterrupt,
-          settled.handle,
-        );
-
-        if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
-          runtimeUnsafeToFree = true;
-        }
-
-        throw error;
-      }
+      if (!settled.ok) throw decodeVmError(settled.handle);
 
       const value = settled.handle;
 
       try {
         enterVm();
 
-        return dumpBoundedJson(
-          vm,
-          runtime,
-          limits,
-          restoreInterrupt,
-          intrinsics,
-          value,
-          "workflow result",
-          isTimedOut,
-        );
+        return dumpBoundedJson(bridgeContext, value, "workflow result");
       } finally {
         disposeIfAlive(value);
       }

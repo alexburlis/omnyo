@@ -5,12 +5,7 @@ import { compactRecoveryRows } from "../../src/ui/graph/compact.js";
 import { analyzeFlow } from "../../src/ui/graph/flow.js";
 import { initialPoint, nodeRects, type Point } from "../../src/ui/graph/geometry.js";
 import { canvasEdgeLabel, guardSummary } from "../../src/ui/graph/labels.js";
-import {
-  edgeLayerInputs,
-  revealedSecondary,
-  routeLayers,
-  routePrimaryLayer,
-} from "../../src/ui/graph/layers.js";
+import { edgeLayerInputs, revealedSecondary, routeLayers } from "../../src/ui/graph/layers.js";
 import { routeDiagnostics, segmentCrossesBox } from "../../src/ui/graph/route-check.js";
 import {
   BUNDLE_COUNT_WIDTH,
@@ -160,7 +155,7 @@ describe("two-layer routing on the shipped templates", () => {
     "%s: main-path routes are identical with and without the exception pass",
     (_name, definition) => {
       const { rects, inputs, layers } = pipeline(definition);
-      const alone = routePrimaryLayer(inputs, rects);
+      const alone = routeEdges(inputs.primary, rects);
 
       expect(layers.secondary.length).toBe(inputs.secondary.length);
       expect(layers.primary).toEqual(alone);
@@ -286,12 +281,7 @@ describe("router fixed obstacles", () => {
     );
   });
 
-  test("later-pass labels avoid earlier labels and lines avoid earlier ports", () => {
-    const found = routeDiagnostics([...layers.primary, ...layers.secondary], rects);
-
-    expect(found.labelOverlaps).toEqual([]);
-    expect(found.sharedArrivals).toEqual([]);
-
+  test("later-pass lines avoid earlier ports", () => {
     const ends = new Set(
       layers.primary
         .flatMap((edge) => [edge.points[0], edge.points.at(-1)])

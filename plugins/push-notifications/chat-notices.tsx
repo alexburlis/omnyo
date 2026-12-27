@@ -362,6 +362,7 @@ function ChatNoticeCard({
   const tone = TONES[phase.tone];
   const countdown = phase.kind === "card" ? phase.countdown : null;
   const loaded = content.status === "ready" ? content.value : null;
+  const question = loaded?.tone === "needs-you" ? loaded.question : null;
 
   const hold = (source: ChatNoticeHold, held: boolean) =>
     send({ type: "hold", noticeId: notice.id, source, held });
@@ -435,7 +436,6 @@ function ChatNoticeCard({
           {hidden > 0 ? (
             <button
               type="button"
-              disabled={phase.kind !== "card"}
               aria-label={`+${hidden} more waiting`}
               onClick={() => send({ type: "cycle" })}
               className={`${HEADER_CONTROL} w-auto min-w-7 bg-foreground/5 px-1.5 text-xs font-medium tabular-nums`}
@@ -458,11 +458,11 @@ function ChatNoticeCard({
       </div>
       <div className="relative min-h-0 cursor-pointer overflow-y-auto overscroll-contain">
         {phase.tone === "needs-you" ? (
-          <NeedsYouBody
-            entry={entry}
-            question={loaded?.tone === "needs-you" ? loaded.question : null}
-            send={send}
-          />
+          question === null ? (
+            <NoticeText>{notice.body}</NoticeText>
+          ) : (
+            <QuestionBody entry={entry} question={question} send={send} />
+          )
         ) : (
           <FailedBody
             entry={entry}
@@ -473,20 +473,6 @@ function ChatNoticeCard({
       </div>
     </GlassToast>
   );
-}
-
-function NeedsYouBody({
-  entry,
-  question,
-  send,
-}: {
-  entry: ShownChatNotice;
-  question: NativeQuestion | null;
-  send: Send;
-}) {
-  if (question === null) return <NoticeText>{entry.notice.body}</NoticeText>;
-
-  return <QuestionBody entry={entry} question={question} send={send} />;
 }
 
 function QuestionBody({
@@ -940,7 +926,7 @@ function measureLayout(): {
               width: window.innerWidth,
               height: window.innerHeight,
             }
-          : plainRect(shell.getBoundingClientRect()),
+          : shell.getBoundingClientRect(),
       column: column?.rect ?? null,
       viewportTop:
         viewport === null ? null : viewport.getBoundingClientRect().top,
@@ -964,14 +950,10 @@ function leftmost(
     if (rect.width <= 0 || rect.height <= 0) continue;
 
     if (found === null || rect.left < found.rect.left)
-      found = { element, rect: plainRect(rect) };
+      found = { element, rect };
   }
 
   return found;
-}
-
-function plainRect({ left, top, width, height }: DOMRect): PlacementRect {
-  return { left, top, width, height };
 }
 
 function samePlacement(

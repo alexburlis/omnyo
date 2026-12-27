@@ -157,6 +157,26 @@ function matchAttentionCycleKey(
   return cycles[0]?.key ?? null;
 }
 
+function projectStep<ThreadId extends string | null>(
+  inv: Invocation,
+  threadId: ThreadId,
+  skippedIds: ReadonlySet<string>,
+) {
+  return {
+    invocationId: inv.invocationId,
+    threadId,
+    stateId: inv.state.id,
+    stateTitle: inv.state.title,
+    status: inv.status,
+    attempt: inv.attempt,
+    dispatchedAt: inv.dispatchedAt || null,
+    completedAt: inv.quiescentAt ?? inv.receivedAt ?? null,
+    failureReason: inv.failureReason ?? null,
+    dismissedAt: inv.dismissedAt ?? null,
+    skipped: skippedIds.has(inv.invocationId),
+  };
+}
+
 export function projectSidebarInstance(input: {
   instance: InstanceView;
   threadInvocations: readonly Invocation[];
@@ -183,19 +203,7 @@ export function projectSidebarInstance(input: {
     const timestamp = inv.quiescentAt ?? inv.receivedAt ?? (inv.dispatchedAt || instance.updatedAt);
     const existing = cycleMap.get(subject.key);
 
-    const step: SidebarCycleProjection["steps"][number] = {
-      invocationId: inv.invocationId,
-      threadId: inv.threadId,
-      stateId: inv.state.id,
-      stateTitle: inv.state.title,
-      status: inv.status,
-      attempt: inv.attempt,
-      dispatchedAt: inv.dispatchedAt || null,
-      completedAt: inv.quiescentAt ?? inv.receivedAt ?? null,
-      failureReason: inv.failureReason ?? null,
-      dismissedAt: inv.dismissedAt ?? null,
-      skipped: skippedIds.has(inv.invocationId),
-    };
+    const step = projectStep(inv, inv.threadId, skippedIds);
 
     if (existing) {
       existing.steps.push(step);
@@ -265,14 +273,9 @@ export function projectSidebarInstance(input: {
 
     const isDone = attentionKind === null && !hasRunningStep && !isActiveCycle;
 
-    const latestStepAt = cycle.steps.reduce(
-      (max, step) => Math.max(max, step.completedAt ?? step.dispatchedAt ?? 0),
-      cycle.updatedAt,
-    );
-
     return {
       ...cycle,
-      completedAt: isDone ? latestStepAt : null,
+      completedAt: isDone ? cycle.updatedAt : null,
       attentionKind,
     };
   });
@@ -358,13 +361,6 @@ function resolveReproductionStatus(
   return hasActiveWork ? "pending" : "skipped";
 }
 
-function sameIssueKey(left: JsonObject, right: JsonObject): string | null {
-  return (
-    readString(left, "issueKey", "shortId", "eventKey", "issueUrl", "eventUrl") ??
-    readString(right, "issueKey", "shortId", "eventKey", "issueUrl", "eventUrl")
-  );
-}
-
 function matchesIssueContext(candidate: JsonObject, target: JsonObject): boolean {
   for (const field of ["issueKey", "shortId", "eventKey", "issueUrl", "eventUrl"] as const) {
     const a = nonEmptyString(target[field]);
@@ -419,9 +415,7 @@ function mergeCycleContext(input: {
 
     const matchesIdentity =
       payloadSubject?.key === input.cycleKey ||
-      (payloadObj !== null &&
-        sameIssueKey(targetIdentity, payloadObj) !== null &&
-        matchesIssueContext(payloadObj, targetIdentity));
+      (payloadObj !== null && matchesIssueContext(payloadObj, targetIdentity));
 
     if (!matchesInvOrEntry && !matchesIdentity) continue;
     mergeJsonObject(merged, evt.payload);
@@ -439,7 +433,6 @@ function buildRegressionHistory(input: {
   machineId: string;
   cycleKey: string;
   targetContext: JsonObject;
-  targetLabel: string;
   actor?: Actor;
 }): RpcCycleOverview["history"] {
   const instances = input.service.listInstances(
@@ -550,19 +543,9 @@ export function buildCycleOverview(input: {
 
   const pendingAttention = openAttentionRaw.map(formatAttention);
 
-  const steps: RpcCycleOverview["steps"] = matchingInvocations.map((inv) => ({
-    invocationId: inv.invocationId,
-    threadId: inv.threadId ?? null,
-    stateId: inv.state.id,
-    stateTitle: inv.state.title,
-    status: inv.status,
-    attempt: inv.attempt,
-    dispatchedAt: inv.dispatchedAt || null,
-    completedAt: inv.quiescentAt ?? inv.receivedAt ?? null,
-    failureReason: inv.failureReason ?? null,
-    dismissedAt: inv.dismissedAt ?? null,
-    skipped: skippedIds.has(inv.invocationId),
-  }));
+  const steps = matchingInvocations.map((inv) =>
+    projectStep(inv, inv.threadId ?? null, skippedIds),
+  );
 
   const currentEntryInvocationIds = new Set(
     matchingInvocations
@@ -649,7 +632,6 @@ export function buildCycleOverview(input: {
     machineId: instance.machineId,
     cycleKey,
     targetContext: mergedContext,
-    targetLabel: subjectFromInv.label,
     actor,
   });
 

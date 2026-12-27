@@ -14,6 +14,23 @@ return agent("review", {
   reasoningLevel: "medium",
 });`;
 
+function model(
+  id: string,
+  defaultReasoningEffort: string,
+  levels: string[],
+  reasoningDiscovery?: "known" | "unknown",
+) {
+  return {
+    id,
+    model: id,
+    defaultReasoningEffort,
+    supportedReasoningEfforts: levels.map((reasoningEffort) => ({
+      reasoningEffort,
+    })),
+    ...(reasoningDiscovery === undefined ? {} : { reasoningDiscovery }),
+  };
+}
+
 function catalog(
   overrides: Partial<WorkflowCatalogDependencies> = {},
 ): WorkflowCatalogDependencies {
@@ -23,14 +40,7 @@ function catalog(
     loadModels: async () => ({
       modelLoadError: null,
       selectedOnlyModels: [],
-      models: [
-        {
-          id: "gpt-test",
-          model: "gpt-test",
-          defaultReasoningEffort: "medium",
-          supportedReasoningEfforts: [{ reasoningEffort: "medium" }],
-        },
-      ],
+      models: [model("gpt-test", "medium", ["medium"])],
     }),
     ...overrides,
   };
@@ -53,14 +63,7 @@ describe("workflow validation", () => {
           loadModels: async () => ({
             modelLoadError: null,
             selectedOnlyModels: [],
-            models: [
-              {
-                id: "gpt-test",
-                model: "gpt-test",
-                supportedReasoningEfforts: [],
-                defaultReasoningEffort: "medium",
-              },
-            ],
+            models: [model("gpt-test", "medium", [])],
           }),
         }),
       );
@@ -91,23 +94,8 @@ describe("workflow validation", () => {
               selectedOnlyModels: [],
               models: [
                 selectedModel === "gpt-test"
-                  ? {
-                      id: "gpt-test",
-                      model: "gpt-test",
-                      reasoningDiscovery: "known",
-                      defaultReasoningEffort: "medium",
-                      supportedReasoningEfforts: [
-                        { reasoningEffort: "medium" },
-                        { reasoningEffort: "high" },
-                      ],
-                    }
-                  : {
-                      id: "gpt-test",
-                      model: "gpt-test",
-                      reasoningDiscovery: "unknown",
-                      defaultReasoningEffort: "medium",
-                      supportedReasoningEfforts: [],
-                    },
+                  ? model("gpt-test", "medium", ["medium", "high"], "known")
+                  : model("gpt-test", "medium", [], "unknown"),
               ],
             };
           },
@@ -210,14 +198,7 @@ describe("workflow validation", () => {
           loadModels: async () => ({
             selectedOnlyModels: [],
             modelLoadError: null,
-            models: [
-              {
-                id: "gpt-test",
-                model: "gpt-test",
-                defaultReasoningEffort: "high",
-                supportedReasoningEfforts: [{ reasoningEffort: "high" }],
-              },
-            ],
+            models: [model("gpt-test", "high", ["high"])],
           }),
         }),
       ),
@@ -232,14 +213,7 @@ describe("workflow validation", () => {
         catalog({
           loadModels: async () => ({
             models: [],
-            selectedOnlyModels: [
-              {
-                id: "gpt-test",
-                model: "gpt-test",
-                defaultReasoningEffort: "medium",
-                supportedReasoningEfforts: [{ reasoningEffort: "medium" }],
-              },
-            ],
+            selectedOnlyModels: [model("gpt-test", "medium", ["medium"])],
             modelLoadError: null,
           }),
         }),
@@ -271,12 +245,9 @@ it("validates literal model selections against their target environments without
         },
         loadModels: async (id) => ({
           models: [
-            {
-              id: id === "env-target" ? "target-model" : "gpt-test",
-              model: id === "env-target" ? "target-model" : "gpt-test",
-              defaultReasoningEffort: "medium",
-              supportedReasoningEfforts: [{ reasoningEffort: "medium" }],
-            },
+            model(id === "env-target" ? "target-model" : "gpt-test", "medium", [
+              "medium",
+            ]),
           ],
           selectedOnlyModels: [],
           modelLoadError: null,

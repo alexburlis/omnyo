@@ -5,7 +5,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { useMemo, useState } from "react";
 
-import { AttentionContext } from "../attention/CauseSummary.js";
+import { AttentionContext, TechnicalDetails } from "../attention/CauseSummary.js";
 import { DecisionActions } from "../attention/DecisionActions.js";
 import { explainFailureText } from "../attention/plain-copy.js";
 import { errorFromCatch, newRequestId, useSmClient } from "../data/client.js";
@@ -18,16 +18,7 @@ import {
 import { useCycleOverview } from "../data/hooks.js";
 import { formatRelativeDuration } from "../data/projection.js";
 import { useQueryStore } from "../data/query.js";
-import {
-  Button,
-  Chip,
-  EmptyState,
-  ErrorAlert,
-  Pill,
-  Skeleton,
-  type Tone,
-  useNow,
-} from "../primitives.js";
+import { Button, Chip, ErrorAlert, Pill, Skeleton, type Tone, useNow } from "../primitives.js";
 import { Page, useAnnounce, useGo, useMachineCrumbs } from "../shell.js";
 import { refreshSidebarStore } from "../sidebar/project-sidebar.js";
 
@@ -314,15 +305,8 @@ export function RunOverviewScreen({
   if (overview === undefined) {
     return (
       <Page crumbs={crumbs} title="Run overview">
-        {overviewQuery.error ? (
+        {overviewQuery.error !== null && (
           <ErrorAlert error={overviewQuery.error} onRetry={overviewQuery.refetch} />
-        ) : (
-          <EmptyState
-            title="Run details unavailable"
-            actions={
-              <Button onClick={() => go({ screen: "machine", machineId })}>Back to triage</Button>
-            }
-          />
         )}
       </Page>
     );
@@ -485,22 +469,7 @@ export function RunOverviewScreen({
                 {explained.nextStep === null ? null : (
                   <p className="m-0 text-xs text-foreground">{explained.nextStep}</p>
                 )}
-                {explained.technicalDetail === null ? null : (
-                  <details className="stm-attention-details">
-                    <summary>
-                      <Icon
-                        name="ChevronRight"
-                        fallback="Circle"
-                        aria-hidden
-                        className="stm-disclosure-icon"
-                      />
-                      Technical details
-                    </summary>
-                    <div className="stm-attention-body">
-                      <code className="font-mono text-xs">{explained.technicalDetail}</code>
-                    </div>
-                  </details>
-                )}
+                <TechnicalDetails detail={explained.technicalDetail} />
                 <div className="stm-brief-action-row">
                   <Button
                     variant="primary"
