@@ -28,7 +28,10 @@ describe("managed allocation conservation", () => {
         ),
         "{",
       );
-      await expect(fixture.host.managedList()).rejects.toThrow();
+      expect(await fixture.host.managedList()).toEqual([item]);
+      expect(fixture.host.managedListErrors()).toMatchObject([
+        { id: brokenId },
+      ]);
       expect(await fixture.host.managedList({ id: item.id })).toEqual([item]);
       expect(
         await fixture.host.managedList({
@@ -102,10 +105,7 @@ describe("managed allocation conservation", () => {
         ),
       );
 
-      const probes =
-        process.platform === "darwin"
-          ? vi.spyOn(fs, "lstat")
-          : vi.spyOn(fs, "readFile");
+      const probes = vi.spyOn(fs, "lstat");
 
       const clock = vi
         .spyOn(Date, "now")
@@ -120,20 +120,18 @@ describe("managed allocation conservation", () => {
         probes.mockClear();
         clock.mockImplementation(() => probes.mock.calls.length * 100);
 
-        const warmReads =
-          process.platform === "darwin" ? vi.spyOn(fs, "readFile") : null;
+        const warmReads = vi.spyOn(fs, "readFile");
 
         try {
           expect(await fixture.host.managedList()).toHaveLength(65);
 
-          if (warmReads)
-            expect(
-              warmReads.mock.calls.filter(([file]) =>
-                String(file).startsWith(directory + path.sep),
-              ),
-            ).toHaveLength(0);
+          expect(
+            warmReads.mock.calls.filter(([file]) =>
+              String(file).startsWith(directory + path.sep),
+            ),
+          ).toHaveLength(0);
         } finally {
-          warmReads?.mockRestore();
+          warmReads.mockRestore();
         }
 
         probes.mockClear();
@@ -163,11 +161,15 @@ describe("managed allocation conservation", () => {
       await expect(fixture.host.managedList({ id: first.id })).rejects.toThrow(
         "manifest identity changed",
       );
-      await expect(fixture.host.managedList()).rejects.toThrow(
-        "manifest identity changed",
-      );
+      expect(await fixture.host.managedList()).toHaveLength(64);
+      expect(fixture.host.managedListErrors()).toMatchObject([
+        { id: first.id, message: expect.stringContaining("identity changed") },
+      ]);
       await fs.writeFile(path.join(directory, `${first.id}.json`), "{");
-      await expect(fixture.host.managedList()).rejects.toThrow();
+      expect(await fixture.host.managedList()).toHaveLength(64);
+      expect(fixture.host.managedListErrors()).toMatchObject([
+        { id: first.id },
+      ]);
     } finally {
       await fixture.cleanup();
     }
@@ -206,21 +208,21 @@ describe("managed allocation conservation", () => {
           parsed.mock.calls.filter(([raw]) => raw === source),
         ).toHaveLength(1);
 
-        if (process.platform === "darwin")
-          expect(
-            reads.mock.calls.filter(([name]) => name === file),
-          ).toHaveLength(1);
+        expect(reads.mock.calls.filter(([name]) => name === file)).toHaveLength(
+          1,
+        );
       } finally {
         reads.mockRestore();
         parsed.mockRestore();
       }
 
-      const changed = source.replace('"kind":"file"', '"kind":"oops"');
+      const changed = source.replace('"kind":"quarantined"', '"kind":"oops"');
       expect(changed).not.toBe(source);
       const original = await fs.stat(file);
       await fs.writeFile(file, changed);
       await fs.utimes(file, original.atime, original.mtime);
-      await expect(f.host.managedList()).rejects.toThrow();
+      expect(await f.host.managedList()).toEqual([]);
+      expect(f.host.managedListErrors()).toMatchObject([{ id: q.id }]);
       await fs.writeFile(file, source);
       expect(await f.host.managedList()).toEqual([q]);
     } finally {
@@ -1324,4 +1326,253 @@ it("does not persist a hold when inspection is aborted and persists deterministi
   } finally {
     await f.cleanup();
   }
+});
+
+describe("WP-8B compact manifests, auto-pruning, isolation, and admin override", () => {
+  it("compacts legacy v1 manifests with capture.entries[] into compact v2 on read", async () => {
+    const f = await managedFixture();
+
+    try {
+      const item = await f.allocate();
+      await fs.writeFile(path.join(item.path, "data.bin"), "hello");
+      const inspected = await f.host.managedInspect({ id: item.id });
+
+      const file = path.join(
+        f.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+        `${item.id}.json`,
+      );
+
+      const compact = JSON.parse(await fs.readFile(file, "utf8"));
+      expect(compact.version).toBe(2);
+      expect(compact.phase.capture.entries).toBeUndefined();
+
+      const fakeEntries = Array.from({ length: 500 }, (_, i) => ({
+        relative: i === 0 ? "" : `file-${i}`,
+        kind: i === 0 ? "directory" : "file",
+        dev: "1",
+        ino: String(i + 1),
+        mode: "33188",
+        nlink: "1",
+        size: "10",
+        mtimeNs: "100",
+        ctimeNs: "100",
+        link: null,
+      }));
+
+      const legacy = {
+        ...compact,
+        version: 1,
+        phase: {
+          ...compact.phase,
+          capture: {
+            snapshot: inspected.snapshot,
+            entries: fakeEntries,
+          },
+        },
+      };
+
+      await fs.writeFile(file, JSON.stringify(legacy));
+      const beforeBytes = (await fs.stat(file)).size;
+      expect(beforeBytes).toBeGreaterThan(50_000);
+
+      const [loaded] = await f.host.managedList();
+      expect(loaded?.id).toBe(item.id);
+      expect(loaded?.snapshot).toEqual({
+        ...inspected.snapshot!,
+        entryCount: 500,
+      });
+
+      const afterRaw = await fs.readFile(file, "utf8");
+      const after = JSON.parse(afterRaw);
+      expect(after.version).toBe(2);
+      expect(after.phase.capture.entries).toBeUndefined();
+      expect(Buffer.byteLength(afterRaw)).toBeLessThan(1500);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("auto-prunes removed and missing-payload manifests while keeping healthy siblings", async () => {
+    const f = await managedFixture();
+
+    try {
+      const removedItem = await f.allocate("removed-one");
+      const missingItem = await f.allocate("missing-one");
+      const keptMissing = await f.allocate("kept-missing-one");
+      const keeperMissing = await f.allocate("keeper-missing-one");
+      const healthyItem = await f.allocate("healthy-one");
+
+      const dir = path.join(
+        f.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+      );
+
+      const removedManifest = JSON.parse(
+        await fs.readFile(path.join(dir, `${removedItem.id}.json`), "utf8"),
+      );
+
+      await fs.writeFile(
+        path.join(dir, `${removedItem.id}.json`),
+        JSON.stringify({
+          ...removedManifest,
+          phase: {
+            kind: "removed",
+            removedLogicalBytes: 42,
+            removedAt: Date.now(),
+          },
+        }),
+      );
+
+      const approvedMissing = await f.approve(missingItem);
+
+      const missingManifest = JSON.parse(
+        await fs.readFile(path.join(dir, `${approvedMissing.id}.json`), "utf8"),
+      );
+
+      await fs.rm(approvedMissing.path, { recursive: true, force: true });
+      await fs.writeFile(
+        path.join(dir, `${approvedMissing.id}.json`),
+        JSON.stringify({
+          ...missingManifest,
+          hold: { code: "path-missing", message: "gone", at: Date.now() },
+        }),
+      );
+
+      const keptManifest = JSON.parse(
+        await fs.readFile(path.join(dir, `${keptMissing.id}.json`), "utf8"),
+      );
+
+      await fs.rm(keptMissing.path, { recursive: true, force: true });
+      await fs.writeFile(
+        path.join(dir, `${keptMissing.id}.json`),
+        JSON.stringify({
+          ...keptManifest,
+          phase: { kind: "kept", capture: null },
+          hold: { code: "path-missing", message: "gone", at: Date.now() },
+        }),
+      );
+
+      const approvedWithKeeper = await f.approve(keeperMissing);
+
+      const keeperManifest = JSON.parse(
+        await fs.readFile(
+          path.join(dir, `${approvedWithKeeper.id}.json`),
+          "utf8",
+        ),
+      );
+
+      await fs.rm(approvedWithKeeper.path, { recursive: true, force: true });
+      await fs.writeFile(
+        path.join(dir, `${approvedWithKeeper.id}.json`),
+        JSON.stringify({
+          ...keeperManifest,
+          storage: {
+            ...keeperManifest.storage,
+            expectedOutputs: ["/tmp/some-keeper"],
+          },
+          hold: { code: "path-missing", message: "gone", at: Date.now() },
+        }),
+      );
+
+      const listed = await f.host.managedList();
+      expect(listed.map((item) => item.id).sort()).toEqual(
+        [healthyItem.id, keptMissing.id, keeperMissing.id].sort(),
+      );
+      await expect(
+        fs.stat(path.join(dir, `${removedItem.id}.json`)),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(
+        fs.stat(path.join(dir, `${missingItem.id}.json`)),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(
+        fs.stat(path.join(dir, `${keptMissing.id}.json`)),
+      ).resolves.toBeDefined();
+      await expect(
+        fs.stat(path.join(dir, `${keeperMissing.id}.json`)),
+      ).resolves.toBeDefined();
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("supports admin override to purge a stuck held/revoked item while still enforcing .git and retention-receipt safety", async () => {
+    const f = await managedFixture();
+
+    try {
+      const stuck = await f.allocate("stuck-item");
+      await fs.writeFile(path.join(stuck.path, "scratch.tmp"), "temp");
+
+      const kept = await f.host.managedOwnerDecision({
+        ...managedExact(await f.host.managedInspect({ id: stuck.id })),
+        actorThreadId: TEST_OWNER,
+        decision: { action: "keep", reason: "held" },
+      });
+
+      expect(kept.grant).toBeNull();
+
+      const approved = await f.host.managedReview({
+        ...managedExact(kept),
+        override: true,
+      });
+
+      expect(approved.phase).toBe("approved");
+      expect(approved.grant?.kind).toBe("admin-override");
+
+      const quarantined = await f.host.managedTransition({
+        ...managedExact(approved),
+        action: "quarantine",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+        override: true,
+      });
+
+      expect(quarantined.phase).toBe("quarantined");
+
+      const purged = await f.host.managedTransition({
+        ...managedExact(quarantined),
+        action: "purge",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+        override: true,
+      });
+
+      expect(purged.phase).toBe("removed");
+      expect(await f.host.managedList()).toEqual([]);
+
+      const withReceipt = await f.allocate("receipt-protected");
+      await fs.writeFile(
+        path.join(withReceipt.path, "storage-retention.json"),
+        "{}",
+      );
+
+      const inspectedReceipt = await f.host.managedInspect({
+        id: withReceipt.id,
+      });
+
+      const heldReceipt = await f.host.managedReview({
+        ...managedExact(inspectedReceipt),
+        override: true,
+      });
+
+      expect(heldReceipt.phase).not.toBe("approved");
+      expect(heldReceipt.hold?.code).toBe("retention-receipt");
+
+      const withGit = await f.allocate("git-protected");
+      await fs.mkdir(path.join(withGit.path, ".git"));
+      const inspectedGit = await f.host.managedInspect({ id: withGit.id });
+
+      const heldGit = await f.host.managedReview({
+        ...managedExact(inspectedGit),
+        override: true,
+      });
+
+      expect(heldGit.phase).not.toBe("approved");
+      expect(heldGit.hold?.code).toBe("repository");
+    } finally {
+      await f.cleanup();
+    }
+  });
 });
