@@ -263,6 +263,11 @@ export function createAccountPoolPlugin(
           route.routeId.startsWith("team/")
         );
       },
+      onHandoffTiming:
+        env.OMNYO_CODEX_HANDOFF_TRACE === "1"
+          ? (sample) =>
+              api.log.info(`Codex handoff pool ${JSON.stringify(sample)}`)
+          : undefined,
       onUpstreamError: (provider, error) =>
         api.log.warn(
           `Account Pooler ${provider} transport failed: ${transportErrorCode(error)}.`,

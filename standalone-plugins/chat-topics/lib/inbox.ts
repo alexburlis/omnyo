@@ -884,9 +884,20 @@ export function readyToArchive(entry: InboxEntry): boolean {
   return entry.state === "finished" && entry.archiveReady;
 }
 
-/** Only Finished rows (not Ready to archive) draw a second line under the title. */
-export function finishedNotReady(entry: InboxEntry): boolean {
-  return entry.state === "finished" && !entry.archiveReady;
+export function inboxAssessment(entry: InboxEntry) {
+  if (entry.state !== "finished" || entry.reason.kind === "ask" || entry.card?.kind === "question")
+    return null;
+
+  const label =
+    entry.reason.kind === "unassessed"
+      ? "Unassessed"
+      : entry.archiveReady
+        ? "Ready to archive"
+        : "Open";
+
+  const reason = entry.reason.text.trim();
+
+  return { label, reason, text: reason ? `${label} · ${reason}` : label };
 }
 
 export type RowMark = "failed" | "need" | "blk" | "run" | "stop" | "wait" | "done" | "ready";

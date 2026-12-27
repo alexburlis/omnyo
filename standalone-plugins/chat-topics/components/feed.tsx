@@ -50,7 +50,6 @@ import {
   type InboxMemberLayout,
   type InboxGroupKey,
 } from "../lib/inbox-groups.ts";
-import { cleanNeedsYouSubtitle } from "../lib/subtitle.ts";
 import {
   answerModel,
   modelQuestions,
@@ -127,7 +126,7 @@ import {
   type InboxRun,
   type KeyResult,
   type WaitChoice,
-  finishedNotReady,
+  inboxAssessment,
   inboxSection,
   readyToArchive,
   rowMark,
@@ -1156,12 +1155,17 @@ function CardOverlay({
   return <WaitMenu step={overlay.step} item={item} card={card} context={context} />;
 }
 
-function InboxReason({ entry, context }: { entry: InboxEntry; context: FeedContext }) {
-  if (!finishedNotReady(entry) || cleanNeedsYouSubtitle(entry.reason.text, entry.title) === null)
-    return null;
-
+function InboxReason({
+  entry,
+  context,
+  text,
+}: {
+  entry: InboxEntry;
+  context: FeedContext;
+  text: string;
+}) {
   return (
-    <p className="ctf-row-detail" data-inbox-reason={entry.state}>
+    <p className="ctf-row-detail" data-inbox-reason={entry.state} title={text}>
       {entry.reason.kind === "recap" && entry.reason.threadId !== entry.threadId ? (
         <a
           className="ctf-row-detail-text underline decoration-dotted"
@@ -1175,10 +1179,10 @@ function InboxReason({ entry, context }: { entry: InboxEntry; context: FeedConte
             );
           }}
         >
-          {entry.reason.text}
+          {text}
         </a>
       ) : (
-        <span className="ctf-row-detail-text">{entry.reason.text}</span>
+        <span className="ctf-row-detail-text">{text}</span>
       )}
     </p>
   );
@@ -1455,6 +1459,9 @@ function FeedRow({
   const waitCopy = isPeekWait ? waitingRowCopy(entry, context.now) : null;
   const displayTitle = waitCopy !== null ? waitCopy.primary : title;
 
+  const assessment =
+    item.section === "inbox" && entry.threadId === threadId ? inboxAssessment(entry) : null;
+
   const detail =
     waitCopy !== null
       ? waitCopy.secondary
@@ -1553,8 +1560,10 @@ function FeedRow({
               unread={unread}
               editing={titleEdit.isEditing}
               splitProps={splitProps}
-              label={[displayTitle, dotLabel, description].filter(Boolean).join(". ")}
-              summary={summary}
+              label={[displayTitle, dotLabel, description, assessment?.text]
+                .filter(Boolean)
+                .join(". ")}
+              summary={assessment?.text ?? summary}
               context={context}
             >
               <RowProject entry={entry} mark={mark} context={context} />
@@ -1651,8 +1660,8 @@ function FeedRow({
           ) : null}
           {progress === null ? null : <RunProgress progress={progress} />}
           {showRunContext ? <RunContext thread={thread} /> : null}
-          {card !== null || (item.family === null && item.section !== "shelf") ? (
-            <InboxReason entry={entry} context={context} />
+          {assessment !== null ? (
+            <InboxReason entry={entry} context={context} text={assessment.text} />
           ) : null}
           <ThreadUsage usage={context.usage} threadId={threadId} status={thread?.status} />
           {overlay}
@@ -1704,9 +1713,7 @@ function FeedMember(props: FeedMemberProps) {
             ? null
             : item.section === "running"
               ? context.stepOf(item.entry)
-              : finishedNotReady(item.entry)
-                ? cleanNeedsYouSubtitle(item.entry.running?.label, item.entry.title)
-                : null
+              : null
       }
       action={
         waitId === null || isInlinePeekWaitItem(item) ? null : (
@@ -2026,9 +2033,35 @@ export function InboxFeed({
   useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    let timer: ReturnType<typeof setInterval> | null = null;
 
-    return () => clearInterval(timer);
+    const start = () => {
+      if (timer !== null) return;
+      timer = setInterval(() => setNow(Date.now()), 60_000);
+    };
+
+    const stop = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+
+    const syncVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        setNow(Date.now());
+        start();
+      }
+    };
+
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", syncVisibility);
+    };
   }, []);
 
   const undoMoveRef = useRef<(shown: ToastState) => boolean>(() => false);

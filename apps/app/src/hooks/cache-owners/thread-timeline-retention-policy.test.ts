@@ -11,7 +11,7 @@ function timelines(sizesMiB: Record<string, number>) {
 }
 
 describe("complete timeline retention", () => {
-  it.each([95, 96])("retains %i MiB without probing query activity", (size) => {
+  it.each([47, 48])("retains %i MiB without probing query activity", (size) => {
     const active = vi.fn(() => false);
     expect(
       selectTimelineCacheEvictions(
@@ -27,7 +27,7 @@ describe("complete timeline retention", () => {
     const active = vi.fn(() => false);
     expect(
       selectTimelineCacheEvictions(
-        timelines({ oldest: 1, current: 96 }),
+        timelines({ oldest: 1, current: 48 }),
         new Set(["oldest", "current"]),
         active,
       ),
@@ -38,7 +38,7 @@ describe("complete timeline retention", () => {
   it("releases archived timelines before older unarchived conversations", () => {
     expect(
       selectTimelineCacheEvictions(
-        timelines({ unarchived: 80, archived: 24 }),
+        timelines({ unarchived: 40, archived: 16 }),
         new Set(["unarchived"]),
         () => false,
       ),
@@ -48,7 +48,7 @@ describe("complete timeline retention", () => {
   it("counts foreground data while protecting its active conversation", () => {
     expect(
       selectTimelineCacheEvictions(
-        timelines({ foreground: 80, inactive: 40 }),
+        timelines({ foreground: 40, inactive: 20 }),
         undefined,
         (id) => id === "foreground",
       ),
@@ -58,7 +58,7 @@ describe("complete timeline retention", () => {
   it("does not discard a foreground response that alone exceeds the ceiling", () => {
     expect(
       selectTimelineCacheEvictions(
-        timelines({ foreground: 97 }),
+        timelines({ foreground: 49 }),
         new Set(["foreground"]),
         () => true,
       ),

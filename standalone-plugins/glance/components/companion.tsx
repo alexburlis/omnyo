@@ -64,6 +64,7 @@ export function ArchiveRow({
       aria-label={readyLabel}
       className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-xs"
     >
+      <span className="font-medium">{readyLabel}</span>
       {hasOverview ? (
         <span
           className="line-clamp-2 min-w-0 flex-[1_1_10rem] leading-snug"
@@ -79,9 +80,7 @@ export function ArchiveRow({
             <span className="text-muted-foreground">{overview.reason}</span>
           ) : null}
         </span>
-      ) : (
-        <span className="font-medium">{readyLabel}</span>
-      )}
+      ) : null}
       <div className="ml-auto flex items-center gap-1">
         <NotReadyButton thread={thread} quiet />
         <ArchiveButton thread={thread} quiet />

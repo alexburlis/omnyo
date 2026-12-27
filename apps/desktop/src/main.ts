@@ -1,4 +1,8 @@
 import { desktopWindowIsFocused } from "./desktop-window-chrome-state.js";
+import {
+  DESKTOP_STARTUP_BACKGROUND,
+  TRANSPARENT_WINDOW_BACKGROUND,
+} from "./desktop-document-theme.js";
 import { registerDesktopNativeMenuIpc } from "./desktop-native-menu-ipc.js";
 import { createSettingsOpener } from "./desktop-open-settings.js";
 import {
@@ -130,6 +134,7 @@ import {
   omnyoDesktopBrowserImportCookiesRequestSchema,
   omnyoDesktopInstallUpdateOptionsSchema,
   omnyoDesktopThemeSchema,
+  omnyoDesktopWindowVibrancySchema,
   omnyoDesktopMenuStateSchema,
   omnyoDesktopVersionSummarySchema,
   OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
@@ -307,6 +312,7 @@ import {
   OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL,
   OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
   OMNYO_DESKTOP_SET_THEME_CHANNEL,
+  OMNYO_DESKTOP_SET_WINDOW_VIBRANCY_CHANNEL,
   OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL,
 } from "./desktop-update-ipc.js";
 import {
@@ -3509,6 +3515,35 @@ function registerDesktopUpdateIpc(): void {
       }
 
       nativeTheme.themeSource = parsed.data;
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_SET_WINDOW_VIBRANCY_CHANNEL,
+    (event, payload: unknown) => {
+      if (process.platform !== "darwin") return;
+
+      const parsed = omnyoDesktopWindowVibrancySchema.safeParse(payload);
+
+      if (!parsed.success) {
+        return;
+      }
+
+      const targetWindow = resolveApplicationWindow(event.sender);
+
+      if (targetWindow === null) return;
+
+      if (parsed.data.enabled) {
+        targetWindow.setVibrancy?.("sidebar");
+        targetWindow.setBackgroundColor(TRANSPARENT_WINDOW_BACKGROUND);
+      } else {
+        targetWindow.setVibrancy?.(null);
+        targetWindow.setBackgroundColor(
+          parsed.data.backgroundColor ??
+            (nativeTheme.shouldUseDarkColors
+              ? DESKTOP_STARTUP_BACKGROUND.dark
+              : DESKTOP_STARTUP_BACKGROUND.light),
+        );
+      }
     },
   );
   ipcMain.on(STARTUP_ACTION_CHANNEL, (event, ...payload: unknown[]) => {

@@ -146,9 +146,11 @@ interface TimedStatementOperationArgs<TValue> {
 
 const DEFAULT_SLOW_DB_QUERY_LOG_THRESHOLD_MS = 100;
 
-export const SQLITE_CACHE_SIZE_KIB = 131_072;
+export const SQLITE_CACHE_SIZE_KIB = 32_768;
 
-export const SQLITE_MMAP_SIZE_BYTES = 536_870_912;
+export const SQLITE_MMAP_SIZE_BYTES = 134_217_728;
+
+export const SQLITE_JOURNAL_SIZE_LIMIT_BYTES = 67_108_864;
 
 export const SQLITE_BUSY_TIMEOUT_MS = 5_000;
 
@@ -659,6 +661,7 @@ export function createConnection(
     sqlite.pragma("auto_vacuum = INCREMENTAL");
     sqlite.pragma("journal_mode = WAL");
     sqlite.pragma("synchronous = NORMAL");
+    sqlite.pragma(`journal_size_limit = ${SQLITE_JOURNAL_SIZE_LIMIT_BYTES}`);
   }
 
   sqlite.pragma("foreign_keys = ON");

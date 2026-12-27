@@ -17,6 +17,8 @@ const FULL_READ_MS = 5 * 60_000;
 
 const MAX_ENTRIES = 100;
 
+const MAX_WORKSPACE_READS = 4;
+
 const TIDY_CHANGED = "tidy-changed";
 
 const caveatSchema = z.object({ code: z.string(), text: z.string() });
@@ -112,10 +114,10 @@ export const rpcContract = defineRpcContract({
 
 const COMPLETION_INSTRUCTIONS = [
   "Before every final response, assess whether the whole requested outcome is delivered with proportionate evidence and no material obligation from that request remains. Include earlier commitments, corrections and explicit user-approved scope changes. Only the user can accept a narrower finish line; do not silently substitute a substep, local trial or handoff for the requested outcome.",
-  "Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.",
+  "Answers, investigations, reviews, recommendations, plans and drafts are informational. Either informational work or an action can be ready to archive when the user has received everything requested.",
   "A plan, audit, draft, preparation step or handoff is complete only when that bounded deliverable is the user's requested outcome or the user explicitly accepts the changed scope. Once that request is verified, optional polish, speculative follow-up and unrequested later stages do not keep it open.",
   "A provider refusal, partial trial, failed attempt, stopped run or delegated handoff leaves a larger requested outcome unfinished. Report completed parts as progress while the requested outcome remains unmet.",
-  "Anything your final response reports as still open, unfixed, unresolved or remaining keeps the chat open, including a defect or stale state you found during this chat's work. Fix it within existing authority before responding, or report the remaining obligation.",
+  "Would archiving abandon something the user already asked for? Match each requested outcome to its evidence. A side question or a suggested reply does not change scope. A known gap, including missing required verification, stays open. Name the unmet result and who acts next. If you cannot judge delivery, name the missing evidence and leave it unassessed. Respect an explicit request to keep a completed chat open.",
   "Continue recoverable work within existing authority. When a required action cannot proceed safely because authority, access, essential information or an external condition is unavailable, preserve progress and report the exact gate and next actor. Do not retry indefinitely or invent a blocker for optional work.",
   "An approval or outside event matters only when required for the requested finish line. Waiting for the user to install an update you already delivered does not by itself block completion. Foreign workspace changes are not this chat's work.",
   "A missing screenshot, timed-out test or disclosed limit blocks only if it leaves the requested result unestablished. A bare claim of completion cannot close missing core verification or a lost requested deliverable. Finish necessary work within existing authority before responding.",
@@ -693,14 +695,8 @@ export default async function plugin(api: PluginApi) {
     return wasReady;
   }
 
-  async function environmentCaveats(
-    environmentId: string | null,
-    cache: Map<string, Caveat[]>,
-  ): Promise<Caveat[]> {
+  async function environmentCaveats(environmentId: string | null): Promise<Caveat[]> {
     if (environmentId === null) return [];
-    const cached = cache.get(environmentId);
-
-    if (cached !== undefined) return cached;
     let found: Caveat[] = [];
 
     try {
@@ -742,9 +738,20 @@ export default async function plugin(api: PluginApi) {
       ];
     }
 
-    cache.set(environmentId, found);
-
     return found;
+  }
+
+  function archiveLabel(work: Thread["work"], hidden: boolean): string {
+    if (hidden) return "Open";
+
+    if (!work) return "Unassessed";
+
+    if (work.archive.recommended) return "Ready to archive";
+
+    if (work.primary.label !== "open") return "Not ready to archive";
+    const { code } = work.primary.reason;
+
+    return code.startsWith("assessment-") || code === "unverified-work" ? "Unassessed" : "Open";
   }
 
   function workCaveats(thread: Thread): Caveat[] {
@@ -801,14 +808,33 @@ export default async function plugin(api: PluginApi) {
 
     const omitted = Math.max(0, matches.length - MAX_ENTRIES);
     const error = problem;
-    const entries: Entry[] = [];
-    const names = details && matches.length ? await projectNames() : new Map<string, string>();
-    const cache = new Map<string, Caveat[]>();
+    const threads = matches.slice(0, MAX_ENTRIES);
+    const notes = new Map<string | null, Caveat[]>();
+    let names = new Map<string, string>();
 
-    for (const thread of matches.slice(0, MAX_ENTRIES)) {
-      const notes = details ? await environmentCaveats(thread.environmentId, cache) : [];
-      entries.push(entry(thread, names, notes));
+    if (details && threads.length > 0) {
+      const ids = new Set(threads.map((thread) => thread.environmentId));
+      ids.delete(null);
+      const pending = ids.values();
+
+      async function readWorkspaces() {
+        for (const id of pending) notes.set(id, await environmentCaveats(id));
+      }
+
+      try {
+        [names] = await Promise.all([
+          projectNames(),
+          ...Array.from({ length: Math.min(MAX_WORKSPACE_READS, ids.size) }, readWorkspaces),
+        ]);
+      } finally {
+        // Stop dispatching workspace reads if the project lookup failed.
+        ids.clear();
+      }
     }
+
+    const entries = threads.map((thread) =>
+      entry(thread, names, notes.get(thread.environmentId) ?? []),
+    );
 
     return { entries, omitted, error };
   }
@@ -825,7 +851,7 @@ export default async function plugin(api: PluginApi) {
 
     const [names, notes] = await Promise.all([
       projectNames(),
-      environmentCaveats(thread.environmentId, new Map()),
+      environmentCaveats(thread.environmentId),
     ]);
 
     return entry(thread, names, notes);
@@ -1137,7 +1163,7 @@ export default async function plugin(api: PluginApi) {
           const thread = await api.sdk.threads.get({ threadId });
           const work = thread.work;
           const workNotes = workCaveats(thread);
-          const workspaceNotes = await environmentCaveats(thread.environmentId, new Map());
+          const workspaceNotes = await environmentCaveats(thread.environmentId);
           const notes = [...workNotes, ...workspaceNotes];
           const hidden = await dismissed(threadId);
           const ready = !hidden && (work?.archive.recommended ?? false);
@@ -1149,7 +1175,7 @@ export default async function plugin(api: PluginApi) {
           const verdict =
             work?.assessment.availability === "available"
               ? {
-                  ready: work.archive.recommended,
+                  ready,
                   reason,
                   waitingOn: work.waits[0]?.reason ?? null,
                 }
@@ -1157,6 +1183,8 @@ export default async function plugin(api: PluginApi) {
 
           const headline =
             hidden || work === null || work.archive.eligible ? reason : work.primary.reason.text;
+
+          const label = archiveLabel(work, hidden);
 
           const ownTurn =
             threadId === ctx.threadId &&
@@ -1173,7 +1201,7 @@ export default async function plugin(api: PluginApi) {
             },
             [
               `${threadTitle(thread)} [${threadId}]`,
-              `  ${ready ? "Ready to archive" : "Not ready to archive"}: ${headline}`,
+              `  ${label}: ${headline}`,
               ...workNotes
                 .filter((note) => note.text !== headline && note.code !== "archive-ineligible")
                 .map((note) => `  - ${note.text}`),

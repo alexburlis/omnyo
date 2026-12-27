@@ -886,9 +886,13 @@ function GlanceStatusBar({
               ? ""
               : undefined
           }
-          title={display.line}
+          title={describeStatus(display.statusWord, display.line)}
           className="min-w-0 flex-1 overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)] motion-safe:animate-[glance-text-in_var(--motion-duration-base)_var(--motion-ease-out)] motion-reduce:animate-none text-foreground data-[quiet]:text-muted-foreground"
         >
+          {(status === "open" || status === "unassessed" || display.kind === "ready-to-archive") &&
+          display.line !== display.statusWord ? (
+            <span className="font-medium">{display.statusWord} · </span>
+          ) : null}
           {display.line}
         </span>
       </button>

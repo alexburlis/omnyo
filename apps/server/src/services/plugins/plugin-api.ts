@@ -466,6 +466,7 @@ function createPluginIdentifiedSdk(args: {
   sdk: OmnyoSdk;
   baseUrl: string;
   localAuthToken?: string;
+  inProcessFetch?: typeof fetch;
   callerToken: string;
   pluginId: string;
   getCaller(): PluginSdkCallerContext | undefined;
@@ -478,12 +479,20 @@ function createPluginIdentifiedSdk(args: {
   const timeoutFetch = diagnosticRunningReadFetch(
     createRequestTimeoutFetch({
       timeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
+      ...(args.inProcessFetch === undefined
+        ? {}
+        : { fetch: args.inProcessFetch }),
     }),
     () => isPerformanceDiagnosticsEnabled(args.db),
     args.logger,
   );
 
-  const rpcFetch = createRequestTimeoutFetch({ timeoutMs: 5 * 60_000 });
+  const rpcFetch = createRequestTimeoutFetch({
+    timeoutMs: 5 * 60_000,
+    ...(args.inProcessFetch === undefined
+      ? {}
+      : { fetch: args.inProcessFetch }),
+  });
 
   const identified = createNodeOmnyoSdk({
     baseUrl: args.baseUrl,
@@ -839,6 +848,7 @@ export function createPluginApi(options: {
   getAppUrl: () => string | null;
   getLoopbackBaseUrl: () => string | undefined;
   getLocalAuthToken?: () => string | undefined;
+  getInProcessFetch?: () => typeof fetch | undefined;
 
   rpcCaller: PluginRpcCallerCredential;
   issueSdkCaller(
@@ -908,6 +918,7 @@ export function createPluginApi(options: {
     getAppUrl,
     getLoopbackBaseUrl,
     getLocalAuthToken,
+    getInProcessFetch,
     rpcCaller,
     publishSignal,
     settingsChanged,
@@ -996,6 +1007,7 @@ export function createPluginApi(options: {
     const sdk = getSdk();
     const baseUrl = getLoopbackBaseUrl();
     const localAuthToken = getLocalAuthToken?.();
+    const inProcessFetch = getInProcessFetch?.();
 
     if (!sdk || baseUrl === undefined) {
       throw new Error(
@@ -1010,6 +1022,7 @@ export function createPluginApi(options: {
         sdk,
         baseUrl,
         ...(localAuthToken === undefined ? {} : { localAuthToken }),
+        ...(inProcessFetch === undefined ? {} : { inProcessFetch }),
         pluginId,
         callerToken: rpcCaller.token,
         db,
@@ -1262,6 +1275,10 @@ export function createPluginApi(options: {
       const database = new Database(join(dir, "data.db"));
       database.pragma("auto_vacuum = INCREMENTAL");
       database.pragma("journal_mode = WAL");
+      database.pragma("synchronous = NORMAL");
+      database.pragma("cache_size = -2048");
+      database.pragma("mmap_size = 0");
+      database.pragma("journal_size_limit = 67108864");
       database.pragma("busy_timeout = 5000");
       databaseHandle = database;
       databaseHandles.push(database);

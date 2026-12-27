@@ -1526,6 +1526,32 @@ export class NotificationHub implements DbNotifier {
     );
   }
 
+  private hasThreadListOrDetailSubscriber(
+    threadId: string,
+    audience: NotificationAudience,
+  ): boolean {
+    if (audience.kind === "users" && audience.userIds.length === 0) {
+      return false;
+    }
+
+    for (const key of [
+      subscriptionKey({ kind: "thread-list" }),
+      subscriptionKey({ kind: "thread-detail", threadId }),
+    ]) {
+      const sockets = this.clientSocketsByKey.get(key);
+
+      if (!sockets) continue;
+
+      for (const socket of sockets) {
+        if (this.socketMatchesAudience(socket, audience)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
   private deliverThreadChange(
     threadId: string,
     changes: ThreadChangeKind[],
@@ -1540,11 +1566,15 @@ export class NotificationHub implements DbNotifier {
     if (changes.includes("events-appended"))
       emitPluginThreadEvents(threadId, metadata);
 
-    const listEntry =
+    const needsListEntry =
       this.threadListEntryResolver !== null &&
-      carriesThreadListEntry(changes, metadata)
-        ? this.threadListEntryResolver(threadId)
-        : null;
+      carriesThreadListEntry(changes, metadata) &&
+      (this.changedMessageListeners.size > 0 ||
+        this.hasThreadListOrDetailSubscriber(threadId, audience));
+
+    const listEntry = needsListEntry
+      ? this.threadListEntryResolver!(threadId)
+      : null;
 
     const messageMetadata =
       listEntry === null ? metadata : { ...metadata, listEntry };
@@ -2036,6 +2066,12 @@ export class NotificationHub implements DbNotifier {
       }
     }
 
+    if (sockets.size === 0) {
+      this.notifyChangedMessageListeners(message);
+
+      return;
+    }
+
     const payload = serializeServerMessage(message);
 
     if (payload === null) {
@@ -2051,28 +2087,39 @@ export class NotificationHub implements DbNotifier {
     payload: string,
     message?: ServerChangedMessage,
   ): void {
-    for (const socket of sockets) {
-      const listEntry =
-        message?.entity === "thread" ? message.metadata?.listEntry : undefined;
+    const isThreadWithMetadata =
+      message?.entity === "thread" && message.metadata !== undefined;
 
+    const listEntry =
+      message?.entity === "thread" ? message.metadata?.listEntry : undefined;
+
+    const threadOwnerId =
+      isThreadWithMetadata && this.threadOwnerResolver
+        ? this.threadOwnerResolver(message.id)
+        : undefined;
+
+    let strippedPayload: string | undefined;
+    let redactedPayload: string | null | undefined;
+
+    for (const socket of sockets) {
       const principal = this.clientPrincipalsBySocket.get(socket);
 
       if (
-        message?.entity === "thread" &&
-        message.metadata &&
+        isThreadWithMetadata &&
         principal &&
-        this.threadOwnerResolver &&
-        this.threadOwnerResolver(message.id) !== principal.userId
+        threadOwnerId !== undefined &&
+        threadOwnerId !== principal.userId
       ) {
-        this.sendClientPayload(
-          socket,
-          JSON.stringify({
+        if (strippedPayload === undefined) {
+          strippedPayload = JSON.stringify({
             type: "changed",
             entity: "thread",
             id: message.id,
             changes: message.changes,
-          }),
-        );
+          });
+        }
+
+        this.sendClientPayload(socket, strippedPayload);
         continue;
       }
 
@@ -2087,24 +2134,28 @@ export class NotificationHub implements DbNotifier {
           listEntry.environmentId,
         )
       ) {
-        const redacted = serializeServerMessage({
-          ...message,
-          metadata: {
-            ...message.metadata,
-            listEntry: {
-              ...listEntry,
-              environmentHostId: null,
-              environmentName: null,
-              environmentBranchName: null,
-              environmentPath: null,
-              environmentProviderId: null,
-              environmentIsWorktree: null,
-              environmentWorkspaceDisplayKind: "other",
+        if (redactedPayload === undefined) {
+          redactedPayload = JSON.stringify({
+            ...message,
+            metadata: {
+              ...message.metadata,
+              listEntry: {
+                ...listEntry,
+                environmentHostId: null,
+                environmentName: null,
+                environmentBranchName: null,
+                environmentPath: null,
+                environmentProviderId: null,
+                environmentIsWorktree: null,
+                environmentWorkspaceDisplayKind: "other",
+              },
             },
-          },
-        });
+          });
+        }
 
-        if (redacted !== null) this.sendClientPayload(socket, redacted);
+        if (redactedPayload !== null) {
+          this.sendClientPayload(socket, redactedPayload);
+        }
       } else {
         this.sendClientPayload(socket, payload);
       }

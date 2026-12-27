@@ -37,7 +37,7 @@ const VERSION_BY_POLICY: Record<ThreadPruningPolicy, number> = {
   "rate-limits": 1,
   usage: 1,
   "turn-diffs": 1,
-  "resolved-items": 1,
+  "resolved-items": 2,
   "superseded-starts": 1,
 };
 
@@ -55,6 +55,7 @@ export function getNextThreadPruningPolicy(
   const rows = db
     .select({
       policy: threadPruningCursors.policy,
+      version: threadPruningCursors.version,
       currentThreadId: threadPruningCursors.currentThreadId,
       updatedAt: threadPruningCursors.updatedAt,
     })
@@ -75,6 +76,10 @@ export function getNextThreadPruningPolicy(
       .limit(1)
       .get() !== undefined;
 
+  const hasAnyThread =
+    scope === "" &&
+    db.select({ id: threads.id }).from(threads).limit(1).get() !== undefined;
+
   const pending =
     scope === ""
       ? new Set(
@@ -92,8 +97,17 @@ export function getNextThreadPruningPolicy(
               ) ||
               (policy === "superseded-starts" &&
                 !rows.some((row) => row.policy === "superseded-starts") &&
-                db.select({ id: threads.id }).from(threads).limit(1).get() !==
-                  undefined),
+                hasAnyThread) ||
+              (policy === "resolved-items" &&
+                hasAnyThread &&
+                (() => {
+                  const row = rows.find((r) => r.policy === "resolved-items");
+
+                  return (
+                    row === undefined ||
+                    row.version !== VERSION_BY_POLICY["resolved-items"]
+                  );
+                })()),
           ),
         )
       : new Set(THREAD_PRUNING_POLICIES);
@@ -172,6 +186,17 @@ function advanceThreadPruningTransaction(
         .get();
 
       if (!cursor) throw new Error("Missing thread pruning cursor");
+
+      if (
+        policy === "resolved-items" &&
+        threadScope === undefined &&
+        (insertedCursor.changes === 1 ||
+          cursor.version !== VERSION_BY_POLICY[policy])
+      ) {
+        tx.run(
+          sql`INSERT OR IGNORE INTO thread_pruning_work (policy, thread_id) SELECT 'resolved-items', id FROM threads`,
+        );
+      }
 
       if (cursor.version !== VERSION_BY_POLICY[policy]) {
         cursor = {

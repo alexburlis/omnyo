@@ -319,6 +319,34 @@ describe("owner-only bot access", () => {
       ).toBe(200);
     }));
 
+  it("asks the native owner for a matching script decision without granting bot administration", () => {
+    const opened = vi.fn();
+
+    return withTestHarness(
+      {
+        botOwnerDialog: async (challenge) => {
+          opened(challenge);
+
+          return false;
+        },
+      },
+      async (h) => {
+        const actor = client(h, "local");
+        await actor.send({ token: h.localAuthToken }, "/_omnyo/auth/local");
+
+        const res = await actor.send(
+          { action: "approve", review: "abcd1234".repeat(8), id: "req" },
+          "/api/v1/plugins/automations/rpc/automation_approval_decide",
+        );
+
+        expect(res.status).toBe(403);
+        expect(opened).toHaveBeenCalledWith(
+          expect.objectContaining({ scriptAction: "approve", id: "abcd1234" }),
+        );
+        expect((await actor.act(status)).current).toBeNull();
+      },
+    );
+  });
   it("requires an independent desktop decision after local sign-in and cancels outstanding requests on logout", () =>
     withTestHarness({ botOwnerDialog: dialog }, async (h) => {
       const a = client(h, "local"),
@@ -706,6 +734,32 @@ it("enforces owner tiers on the installed Automations RPC and reloads a personal
       name: string,
       input: unknown,
     ) => actor.send(input, "/api/v1/plugins/automations/rpc/" + name);
+
+    const approvals = "automation_approvals";
+    const path = "/api/v1/plugins/automations/rpc/" + approvals;
+
+    for (const actor of [a, client(h, "desktop")]) {
+      const result = await rpc(actor, approvals, {});
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({
+        ok: true,
+        result: { requests: [] },
+      });
+      expect((await actor.act(status)).current).toBeNull();
+      expect(
+        (await rpc(actor, "bot_profiles_list", { projectId: null })).ok,
+      ).toBe(false);
+    }
+
+    expect((await rpc(b, approvals, {})).status).toBe(403);
+
+    for (const extra of [
+      { "x-omnyo-caller-thread-id": "agent" },
+      { "x-omnyo-gate-app-binding": "" },
+      { "content-type": "text/plain" },
+    ] as Record<string, string>[]) {
+      expect((await a.send({}, path, extra)).ok).toBe(false);
+    }
 
     await a.act(admin);
     const id = (await b.act(request)).current!.id;

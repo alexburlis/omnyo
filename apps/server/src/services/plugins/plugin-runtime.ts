@@ -40,6 +40,7 @@ import {
   parseNamespacedGlyph,
   PLUGIN_SDK_MAJOR,
   PLUGIN_SDK_VERSION,
+  type ChangedMessage,
   type Thread,
   type ThreadQueuedMessage,
 } from "@omnyo/domain";
@@ -491,6 +492,124 @@ export interface PluginLoadHold {
   isActive(): Promise<boolean>;
 }
 
+export function createHubRealtimeSubscribe(
+  onChangedMessage: (listener: (message: ChangedMessage) => void) => () => void,
+  onError?: (error: unknown, event: string) => void,
+): OmnyoSdk["subscribe"] {
+  type AnyRealtimeArgs = Parameters<OmnyoSdk["subscribe"]>[0];
+
+  const listeners = new Set<AnyRealtimeArgs>();
+  let detach: (() => void) | null = null;
+
+  const dispatch = (message: ChangedMessage): void => {
+    for (const entry of [...listeners]) {
+      if (!listeners.has(entry)) continue;
+
+      try {
+        switch (entry.event) {
+          case "thread:changed":
+            if (
+              message.entity === "thread" &&
+              (entry.threadId === undefined || message.id === entry.threadId)
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "project:changed":
+            if (
+              message.entity === "project" &&
+              (entry.projectId === undefined || message.id === entry.projectId)
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "environment:changed":
+            if (
+              message.entity === "environment" &&
+              (entry.environmentId === undefined ||
+                message.id === entry.environmentId)
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "host:changed":
+            if (
+              message.entity === "host" &&
+              (entry.hostId === undefined || message.id === entry.hostId)
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "system:changed":
+            if (message.entity === "system") {
+              entry.callback(message);
+            }
+
+            break;
+          case "system:config-changed":
+            if (
+              message.entity === "system" &&
+              message.changes.includes("config-changed")
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "realtime:connection":
+            break;
+        }
+      } catch (error) {
+        onError?.(error, entry.event);
+      }
+    }
+  };
+
+  return (input) => {
+    const entry: AnyRealtimeArgs = input;
+
+    if (entry.event === "realtime:connection") {
+      let active = true;
+      queueMicrotask(() => {
+        if (!active) return;
+
+        try {
+          entry.callback({
+            state: "connected",
+            reconnected: false,
+            reconnectDelayMs: null,
+          });
+        } catch (error) {
+          onError?.(error, entry.event);
+        }
+      });
+
+      return () => {
+        active = false;
+      };
+    }
+
+    if (detach === null) {
+      detach = onChangedMessage(dispatch);
+    }
+
+    listeners.add(entry);
+
+    return () => {
+      listeners.delete(entry);
+
+      if (listeners.size === 0 && detach !== null) {
+        const stop = detach;
+        detach = null;
+        stop();
+      }
+    };
+  };
+}
+
 export function createPluginRuntime(context: PluginRuntimeContext) {
   const { deps } = context;
   const settingsChanged = context.settingsChanged ?? (() => {});
@@ -771,6 +890,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   let boundSdk: OmnyoSdk | undefined;
   let boundLoopbackBaseUrl: string | undefined;
   let boundLocalAuthToken: string | undefined;
+  let boundInProcessFetch: typeof fetch | undefined;
   const rpcCallers = createPluginRpcCallerRegistry();
 
   const delegatedCallers = new Map<
@@ -1876,6 +1996,36 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       if (subscriptions.every(({ handlers }) => handlers.length === 0)) return;
 
       if (appended !== undefined) {
+        let tickPayloadComputed = false;
+        let tickPayload: PluginThreadEventPayloads[E] | null = null;
+        let tickPayloadError: unknown;
+        let tickPayloadFailed = false;
+
+        const buildInitialTickPayload: typeof buildPayload = (
+          effectiveBatch,
+        ) => {
+          if (effectiveBatch !== appended.batch) {
+            return buildPayload(effectiveBatch);
+          }
+
+          if (!tickPayloadComputed) {
+            tickPayloadComputed = true;
+
+            try {
+              tickPayload = buildPayload(effectiveBatch);
+            } catch (error) {
+              tickPayloadFailed = true;
+              tickPayloadError = error;
+            }
+          }
+
+          if (tickPayloadFailed) {
+            throw tickPayloadError;
+          }
+
+          return tickPayload;
+        };
+
         for (const { plugin, handlers } of subscriptions) {
           for (const handler of handlers) {
             const slot = getOrCreateThreadEventsSlot(
@@ -1919,7 +2069,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
                 slot,
                 {
                   batch: appended.batch,
-                  buildPayload,
+                  buildPayload: buildInitialTickPayload,
                 },
               );
             }
@@ -3111,6 +3261,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       getAppUrl: deps.getAppUrl ?? (() => null),
       getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
       getLocalAuthToken: () => boundLocalAuthToken,
+      getInProcessFetch: () => boundInProcessFetch,
       rpcCaller: rpcCallers.issue(row.id),
       issueSdkCaller: (user, membershipGeneration, launchingThreadId) => {
         const credential = rpcCallers.issue(row.id);
@@ -3759,18 +3910,43 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return { outcome: "found", value, owner: plugin };
   }
 
-  function bindSdk(args: { baseUrl: string; localAuthToken?: string }): void {
+  function bindSdk(args: {
+    baseUrl: string;
+    localAuthToken?: string;
+    inProcessFetch?: typeof fetch;
+  }): void {
     const localAuthToken = args.localAuthToken ?? deps.localAuthToken;
     boundLocalAuthToken =
       localAuthToken === undefined
         ? undefined
         : deriveLocalCliAuthToken(localAuthToken);
-    boundSdk = createNodeOmnyoSdk({
+    boundInProcessFetch = args.inProcessFetch;
+
+    const sdk = createNodeOmnyoSdk({
       baseUrl: args.baseUrl,
       ...(boundLocalAuthToken === undefined
         ? {}
         : { localAuthToken: boundLocalAuthToken }),
+      ...(boundInProcessFetch === undefined
+        ? {}
+        : { fetch: boundInProcessFetch }),
     });
+
+    boundSdk =
+      deps.hub.onChangedMessage === undefined
+        ? sdk
+        : {
+            ...sdk,
+            subscribe: createHubRealtimeSubscribe(
+              deps.hub.onChangedMessage.bind(deps.hub),
+              (error, event) => {
+                deps.logger.warn(
+                  { error, event },
+                  "In-process plugin realtime listener failed",
+                );
+              },
+            ),
+          };
     boundLoopbackBaseUrl = args.baseUrl;
   }
 

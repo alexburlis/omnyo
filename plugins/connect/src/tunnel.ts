@@ -41,6 +41,8 @@ const TUNNEL_REPLACED_RETRY_MS = 5 * 60_000;
 
 const NETWORK_WATCH_INTERVAL_MS = 5_000;
 
+const NETWORK_WATCH_CONNECTED_INTERVAL_MS = 20_000;
+
 export function computeNetworkFingerprint(
   interfaces: Record<
     string,
@@ -146,6 +148,7 @@ export class ConnectTunnel {
   private remoteClients = 0;
   private shareRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private shareActivationEpoch = 0;
+  private networkWatchIntervalMs: number | null = null;
   private networkWatchTimer: ReturnType<typeof setInterval> | undefined;
   private lastNetworkFingerprint: string | null = null;
 
@@ -162,7 +165,7 @@ export class ConnectTunnel {
       this.tunnelState = { kind: "idle" };
     }
 
-    this.startNetworkWatcher();
+    this.syncNetworkWatcher();
     this.openTunnel();
     this.startShareActivation();
     this.publish();
@@ -180,6 +183,7 @@ export class ConnectTunnel {
     this.lastError = null;
 
     if (running) {
+      this.syncNetworkWatcher();
       this.openTunnel();
       this.startShareActivation();
     }
@@ -197,6 +201,7 @@ export class ConnectTunnel {
     this.lastError = null;
 
     if (running) {
+      this.syncNetworkWatcher();
       this.openTunnel();
       this.startShareActivation();
     }
@@ -378,12 +383,44 @@ export class ConnectTunnel {
     return (this.options.getNetworkFingerprint ?? computeNetworkFingerprint)();
   }
 
-  private startNetworkWatcher(): void {
-    if (this.networkWatchTimer !== undefined) return;
-    this.lastNetworkFingerprint = this.readNetworkFingerprint();
+  private desiredNetworkWatchIntervalMs(): number {
+    if (this.options.networkCheckIntervalMs !== undefined) {
+      return this.options.networkCheckIntervalMs;
+    }
 
-    const intervalMs =
-      this.options.networkCheckIntervalMs ?? NETWORK_WATCH_INTERVAL_MS;
+    return this.tunnelState.kind === "connected"
+      ? NETWORK_WATCH_CONNECTED_INTERVAL_MS
+      : NETWORK_WATCH_INTERVAL_MS;
+  }
+
+  private syncNetworkWatcher(): void {
+    if (
+      this.tunnelState.kind === "stopped" ||
+      this.identity === null ||
+      !this.enabled
+    ) {
+      this.stopNetworkWatcher();
+
+      return;
+    }
+
+    const intervalMs = this.desiredNetworkWatchIntervalMs();
+
+    if (
+      this.networkWatchTimer !== undefined &&
+      this.networkWatchIntervalMs === intervalMs
+    ) {
+      return;
+    }
+
+    if (this.networkWatchTimer !== undefined) {
+      clearInterval(this.networkWatchTimer);
+      this.networkWatchTimer = undefined;
+    }
+
+    if (this.lastNetworkFingerprint === null) {
+      this.lastNetworkFingerprint = this.readNetworkFingerprint();
+    }
 
     const timer = setInterval(() => {
       this.checkNetworkChange();
@@ -391,6 +428,7 @@ export class ConnectTunnel {
 
     timer.unref?.();
     this.networkWatchTimer = timer;
+    this.networkWatchIntervalMs = intervalMs;
   }
 
   private stopNetworkWatcher(): void {
@@ -399,18 +437,23 @@ export class ConnectTunnel {
       this.networkWatchTimer = undefined;
     }
 
+    this.networkWatchIntervalMs = null;
     this.lastNetworkFingerprint = null;
   }
 
   private checkNetworkChange(): void {
-    if (this.tunnelState.kind === "stopped") return;
+    if (
+      this.tunnelState.kind === "stopped" ||
+      this.identity === null ||
+      !this.enabled
+    ) {
+      return;
+    }
 
     const next = this.readNetworkFingerprint();
 
     if (next === this.lastNetworkFingerprint) return;
     this.lastNetworkFingerprint = next;
-
-    if (this.identity === null || !this.enabled) return;
 
     if (this.tunnelState.kind === "connected") {
       this.options.log.info(
@@ -742,6 +785,7 @@ export class ConnectTunnel {
       });
 
       this.tunnelState = { kind: "connected", epoch, tunnel, session };
+      this.syncNetworkWatcher();
       session.start();
       this.publish();
     });

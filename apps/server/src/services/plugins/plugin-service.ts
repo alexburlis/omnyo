@@ -291,7 +291,11 @@ export interface PluginService {
   serverAccessProviders: ServerAccessBridge;
   eventSources: PluginEventSourceBridge;
 
-  bindSdk(args: { baseUrl: string; localAuthToken?: string }): void;
+  bindSdk(args: {
+    baseUrl: string;
+    localAuthToken?: string;
+    inProcessFetch?: typeof fetch;
+  }): void;
   reconcileFrozenBoot(): void;
   start(options?: PluginStartOptions): Promise<void>;
   stop(): Promise<void>;
@@ -1006,22 +1010,24 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     };
   }
 
-  function collectAgentTools(): Array<{
-    pluginId: string;
-    record: PluginAgentToolRecord;
-  }> {
+  function snapshotAgentTools() {
     const seen = new Set<string>(RESERVED_AGENT_TOOL_NAMES);
-    const out: Array<{ pluginId: string; record: PluginAgentToolRecord }> = [];
 
-    for (const [id, plugin] of sortedLoadedPlugins()) {
-      for (const record of plugin.handle.agentTools) {
-        if (seen.has(record.name)) continue;
-        seen.add(record.name);
-        out.push({ pluginId: id, record });
-      }
-    }
+    return sortedLoadedPlugins().map(([pluginId, plugin]) => {
+      const records = plugin.handle.agentTools.filter(({ name }) => {
+        if (seen.has(name)) return false;
+        seen.add(name);
 
-    return out;
+        return true;
+      });
+
+      return {
+        pluginId,
+        plugin,
+        provider: plugin.handle.agentConfigurationProvider,
+        records,
+      };
+    });
   }
 
   function cliContributions(): PluginCliContribution[] {
@@ -2894,22 +2900,22 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     listAgentTools() {
-      return collectAgentTools().map(({ pluginId, record }) =>
-        toToolContribution(pluginId, record),
-      );
+      const tools: PluginAgentToolContribution[] = [];
+
+      for (const { pluginId, records } of snapshotAgentTools()) {
+        for (const record of records) {
+          tools.push(toToolContribution(pluginId, record));
+        }
+      }
+
+      return tools;
     },
 
     async resolveAgentConfiguration({ context, skillIdsByPlugin }) {
-      const allTools = collectAgentTools();
+      const plugins = snapshotAgentTools();
       const tools: PluginAgentToolContribution[] = [];
       const selectedSkillIdsByPlugin = new Map<string, ReadonlySet<string>>();
       const dynamicInstructions: Array<{ pluginId: string; text: string }> = [];
-
-      const plugins = sortedLoadedPlugins().map(([pluginId, plugin]) => ({
-        pluginId,
-        plugin,
-        provider: plugin.handle.agentConfigurationProvider,
-      }));
 
       const configuringPluginIds = plugins
         .filter(({ provider }) => provider !== null)
@@ -2933,25 +2939,17 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         metadataByPluginId.set(row.pluginId, metadata ?? {});
       }
 
-      for (const { pluginId, plugin, provider } of plugins) {
-        const pluginTools = allTools.filter(
-          (entry) => entry.pluginId === pluginId,
-        );
-
+      for (const { pluginId, plugin, provider, records } of plugins) {
         if (provider === null) {
-          tools.push(
-            ...pluginTools.map(({ record }) =>
-              toToolContribution(pluginId, record),
-            ),
-          );
+          for (const record of records) {
+            tools.push(toToolContribution(pluginId, record));
+          }
+
           continue;
         }
 
         const knownSkillIds = new Set(skillIdsByPlugin.get(pluginId) ?? []);
-
-        const knownToolIds = new Set(
-          pluginTools.map(({ record }) => record.name),
-        );
+        const knownToolIds = new Set(records.map((record) => record.name));
 
         const outcome = await invokeWrapped(plugin, "agent configure", () =>
           runWithPluginSdkCaller(threadCallerContext(context.thread.id), () =>
@@ -2976,17 +2974,18 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
         const selectedTools = new Set(outcome.value.toolIds);
         const parameterOverrides = outcome.value.toolParameterOverrides;
-        tools.push(
-          ...pluginTools
-            .filter(({ record }) => selectedTools.has(record.name))
-            .map(({ record }) =>
-              toToolContribution(
-                pluginId,
-                record,
-                parameterOverrides.get(record.name) ?? record.inputSchema,
-              ),
+
+        for (const record of records) {
+          if (!selectedTools.has(record.name)) continue;
+          tools.push(
+            toToolContribution(
+              pluginId,
+              record,
+              parameterOverrides.get(record.name),
             ),
-        );
+          );
+        }
+
         selectedSkillIdsByPlugin.set(pluginId, new Set(outcome.value.skillIds));
 
         if (outcome.value.instructions !== null) {
@@ -3147,7 +3146,17 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     findAgentTool(name) {
-      return collectAgentTools().find((entry) => entry.record.name === name);
+      if (RESERVED_AGENT_TOOL_NAMES.includes(name)) return undefined;
+
+      for (const [pluginId, plugin] of sortedLoadedPlugins()) {
+        const record = plugin.handle.agentTools.find(
+          (tool) => tool.name === name,
+        );
+
+        if (record !== undefined) return { pluginId, record };
+      }
+
+      return undefined;
     },
 
     async invokeAgentTool({ pluginId, record, input, ctx }) {

@@ -218,6 +218,8 @@ type ContainerIdentity = Pick<
 >;
 
 type InventoryRecord = {
+  identity: string | null;
+  digest: string;
   parents: ContainerIdentity;
   allocation: ManagedAllocation;
 };
@@ -515,10 +517,14 @@ export function createManagedHost(options: ManagedHostOptions) {
     await validateContainer(manifest, installation);
   }
 
-  function readManifest(id: string) {
+  function manifestPath(id: string) {
     managedIdSchema.parse(id);
 
-    return fs.readFile(path.join(manifestsRoot, `${id}.json`));
+    return path.join(manifestsRoot, `${id}.json`);
+  }
+
+  function readManifest(id: string) {
+    return fs.readFile(manifestPath(id));
   }
 
   function validateEntriesStrict(raw: unknown): Entry[] {
@@ -607,6 +613,8 @@ export function createManagedHost(options: ManagedHostOptions) {
       path.join(manifestsRoot, `${manifest.id}.json`),
       manifest,
     );
+
+    inventoryCache.delete(manifest.id);
 
     if (
       manifest.phase.kind === "quarantined" ||
@@ -1399,7 +1407,24 @@ export function createManagedHost(options: ManagedHostOptions) {
     });
   }
 
-  let inventoryCache = new Map<string, InventoryRecord>();
+  const inventoryCache = new Map<string, InventoryRecord>();
+
+  /** Only bulk inventory can reuse a stable local file. Decisions and transitions load the full manifest. */
+  async function inventoryIdentity(id: string) {
+    const stat = await fs.lstat(manifestPath(id), { bigint: true });
+
+    if (!stat.isFile() || stat.nlink !== 1n)
+      throw new Error("Expected a physical allocation manifest.");
+
+    return [
+      stat.dev,
+      stat.ino,
+      stat.birthtimeNs,
+      stat.size,
+      stat.mtimeNs,
+      stat.ctimeNs,
+    ].join(":");
+  }
 
   async function list(input: { id: string } | null, signal?: AbortSignal) {
     const installation = await initialize();
@@ -1410,22 +1435,36 @@ export function createManagedHost(options: ManagedHostOptions) {
     const seenKeys = new Set<string>();
 
     async function inventory(id: string) {
-      const raw = await readManifest(id);
-      signal?.throwIfAborted();
-      const key = createHash("sha256").update(raw).digest("hex");
-      let record = inventoryCache.get(key);
+      const identity =
+        input === null && process.platform === "darwin"
+          ? await inventoryIdentity(id)
+          : null;
 
-      if (record === undefined || record.parents.id !== id) {
-        const manifest = parseManifest(id, raw);
-        const { ownerThreadId, ownerIdentity, containerIdentity } = manifest;
-        record = {
-          parents: { id, ownerThreadId, ownerIdentity, containerIdentity },
-          allocation: project(manifest, installation),
-        };
-        inventoryCache.set(key, record);
+      signal?.throwIfAborted();
+      let record = inventoryCache.get(id);
+
+      if (!record || identity === null || record.identity !== identity) {
+        const raw = await readManifest(id);
+        signal?.throwIfAborted();
+
+        if (identity !== null && (await inventoryIdentity(id)) !== identity)
+          throw new Error("The allocation manifest changed during inventory.");
+        const digest = createHash("sha256").update(raw).digest("hex");
+
+        if (record?.digest !== digest) {
+          const manifest = parseManifest(id, raw);
+          const { ownerThreadId, ownerIdentity, containerIdentity } = manifest;
+          record = {
+            identity,
+            digest,
+            parents: { id, ownerThreadId, ownerIdentity, containerIdentity },
+            allocation: project(manifest, installation),
+          };
+        } else if (identity !== null) record.identity = identity;
+        inventoryCache.set(id, record);
       }
 
-      seenKeys.add(key);
+      seenKeys.add(id);
       const manifest = record.parents;
       const item = structuredClone(record.allocation);
 

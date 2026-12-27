@@ -195,6 +195,17 @@ describe("Omnyo app process", () => {
     expect(aborted).toHaveBeenCalledOnce();
     expect(decisions).toHaveBeenCalledTimes(4);
     expect(decisions).toHaveBeenNthCalledWith(
+      4,
+      expect.objectContaining({
+        buttons: ["Cancel", "Allow & start"],
+        defaultId: 0,
+        cancelId: 0,
+        detail: expect.stringMatching(
+          /retry123[\s\S]+only to the matching automation/u,
+        ),
+      }),
+    );
+    expect(decisions).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
         buttons: ["Decline", "Allow bot administration"],

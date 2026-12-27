@@ -605,11 +605,33 @@ export async function resolveThreadRuntimeCommandConfig(
     );
   });
 
+  const targetHostId = host.id;
+  const threadId = args.thread.id;
+
+  const shouldRefreshDeviceSkills =
+    args.input?.some(
+      (chunk) =>
+        chunk.type === "text" &&
+        (chunk.mentions.length > 0 ||
+          /(?:^|[\s(])[/$][a-z0-9][a-z0-9-]*(?=[\s.,;:!?)]|$)/u.test(
+            chunk.text,
+          )),
+    ) ?? false;
+
+  const deviceSkillsPromise = resolveDeviceSkills(
+    deps,
+    targetHostId,
+    actorUserId,
+    [],
+    shouldRefreshDeviceSkills,
+  );
+
   const [
     workspaceAgentContext,
     conditionalConfiguration,
     contributedEnv,
     threadStoragePath,
+    allDeviceSkills,
   ] = await Promise.all([
     workspaceAgentContextPromise,
     conditionalConfigurationPromise,
@@ -618,6 +640,7 @@ export async function resolveThreadRuntimeCommandConfig(
       hostId: args.environment.hostId,
       threadId: args.thread.id,
     }),
+    deviceSkillsPromise,
   ]);
 
   const skillCatalogEntries = resolveSkillCatalog(deps, {
@@ -630,20 +653,12 @@ export async function resolveThreadRuntimeCommandConfig(
     (entry) => entry.runtimeSource,
   );
 
-  const targetHostId = host.id;
-  const threadId = args.thread.id;
-
-  const sources = await resolveDeviceSkills(
-    deps,
-    targetHostId,
-    actorUserId,
+  const occupiedSkillNames = new Set(
     injectedSkillSources.map((skill) => skill.name),
-    args.input?.some(
-      (chunk) =>
-        chunk.type === "text" &&
-        (chunk.mentions.length > 0 ||
-          /(?:^|[\s(])[/$][a-z0-9]/u.test(chunk.text)),
-    ) ?? false,
+  );
+
+  const sources = allDeviceSkills.filter(
+    (skill) => !occupiedSkillNames.has(skill.name),
   );
 
   const deviceSkills: DeviceSkillReference[] = sources.map((skill) => ({

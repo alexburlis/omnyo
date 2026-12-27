@@ -2281,7 +2281,12 @@ function ThreadDetailViewContent(
         });
 
         if (response.action !== payload.action) {
-          throw new Error(`Expected ${payload.action} action response.`);
+          appToast.error(errorTitle, {
+            ...(toastId !== undefined ? { id: toastId } : {}),
+            description: `Expected ${payload.action} action response.`,
+          });
+
+          return;
         }
 
         if (toastId !== undefined) {

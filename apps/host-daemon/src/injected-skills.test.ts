@@ -22,6 +22,7 @@ import type {
 } from "@omnyo/host-daemon-contract";
 import {
   cleanupInjectedSkillStagingDirs,
+  collectLocalSkillSource,
   ensureDataDirSkillsRootPath,
   MAX_SKILL_STORE_TREES,
   stageInjectedSkillSources,
@@ -1291,5 +1292,58 @@ describe("cleanupInjectedSkillStagingDirs", () => {
 
     expect(deferredOnly.skillRoots).toEqual([]);
     expect(deferredOnly.stagedSkillsPath).toContain(deferredOnly.catalogHash);
+  });
+
+  it("memoizes custom collectLocalTree calls when useLocalSkillTreeMemo is enabled", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "omnyo-skill-memo-"));
+
+    try {
+      const skillRootPath = await writeSkill({
+        rootPath: path.join(dataDir, "skills"),
+        name: "memo-skill",
+      });
+
+      const source = createDataDirSource({
+        dataDir,
+        skillName: "memo-skill",
+        skillRootPath,
+      });
+
+      const collectLocalTree = vi.fn(collectLocalSkillSource);
+
+      const first = await stageInjectedSkillSources({
+        dataDir,
+        collectLocalTree,
+        useLocalSkillTreeMemo: true,
+        injectedSkillSources: [source],
+      });
+
+      const second = await stageInjectedSkillSources({
+        dataDir,
+        collectLocalTree,
+        useLocalSkillTreeMemo: true,
+        injectedSkillSources: [source],
+      });
+
+      expect(collectLocalTree).toHaveBeenCalledTimes(1);
+      expect(second.catalogHash).toBe(first.catalogHash);
+
+      await writeFile(
+        path.join(skillRootPath, "SKILL.md"),
+        "---\nname: memo-skill\ndescription: Updated memo test skill\n---\n\nUpdated body.\n",
+        "utf8",
+      );
+
+      await stageInjectedSkillSources({
+        dataDir,
+        collectLocalTree,
+        useLocalSkillTreeMemo: true,
+        injectedSkillSources: [source],
+      });
+
+      expect(collectLocalTree).toHaveBeenCalledTimes(2);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
   });
 });

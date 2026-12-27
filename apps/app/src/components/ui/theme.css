@@ -940,6 +940,7 @@ html[data-native-platform="ios"]
     var(--popover) 60%,
     transparent
   );
+  --material-composer-frost: blur(var(--glass-composer-blur)) saturate(180%);
   --material-composer-filter: blur(var(--glass-composer-blur))
     var(--glass-edge-filter,) saturate(180%);
   --material-composer-face:
@@ -1766,6 +1767,7 @@ html[data-native-platform="ios"]
 
 /* The live Onyx composer is glass. Only an explicit comparison disables it. */
 :root:where(.dark:not([data-app-palette])[data-material-finish="matte"]) {
+  --material-composer-frost: none;
   --material-composer-filter: none;
   --composer-rim: none;
   --material-composer-glass: var(--material-composer);
@@ -2119,6 +2121,12 @@ html[data-window-focused="false"] {
   .light {
     --material-raised: var(--popover);
     --material-raised-filter: none;
+    --material-header-filter: none;
+    --material-composer-filter: none;
+    --material-composer-frost: none;
+    --footer-fade-filter: none;
+    --glass-edge-filter: none;
+    --new-chat-lens: none;
     --material-drawer-surface: var(--sidebar);
   }
 
@@ -2131,8 +2139,40 @@ html[data-window-focused="false"] {
     --material-chrome-solid: var(--sidebar);
     --material-raised: var(--popover);
     --material-raised-filter: none;
+    --material-header-filter: none;
+    --material-composer-filter: none;
+    --material-composer-frost: none;
+    --footer-fade-filter: none;
+    --glass-edge-filter: none;
+    --new-chat-lens: none;
     --material-drawer-surface: var(--sidebar);
   }
+}
+
+html[data-reduced-transparency="true"] {
+  --ambient-1: transparent;
+  --ambient-2: transparent;
+  --ambient-3: transparent;
+  --material-chrome: var(--sidebar);
+  --material-smoke: var(--popover);
+  --material-chrome-solid: var(--sidebar);
+  --material-raised: var(--popover);
+  --material-raised-filter: none;
+  --material-header-filter: none;
+  --material-composer-filter: none;
+  --material-composer-frost: none;
+  --footer-fade-filter: none;
+  --glass-edge-filter: none;
+  --new-chat-lens: none;
+  --material-drawer-surface: var(--sidebar);
+}
+
+html.dark[data-reduced-transparency="true"]:not([data-app-palette]) {
+  --composer-rim: none;
+  --material-composer-glass: var(--material-composer);
+  --material-composer-face: none;
+  --material-composer-shadow: var(--material-shadow-raised);
+  --material-composer-button: none;
 }
 
 @media (prefers-contrast: more) {

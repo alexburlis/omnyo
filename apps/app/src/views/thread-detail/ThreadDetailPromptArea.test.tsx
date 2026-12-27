@@ -149,6 +149,20 @@ vi.mock(
   }),
 );
 
+vi.mock("@/components/approvals/AutomationApprovals", () => ({
+  AutomationApprovals: ({
+    surface,
+    threadId,
+  }: {
+    surface: string;
+    threadId: string;
+  }) => (
+    <div data-testid="automation-approvals">
+      {surface}/{threadId}
+    </div>
+  ),
+}));
+
 vi.mock("react-router-dom", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router-dom")>();
 
@@ -2890,6 +2904,25 @@ describe("ThreadDetailPromptArea", () => {
 
     expect(mocks.cancelThreadPlanMutate).toHaveBeenCalledWith("thr_plan");
   });
+
+  it.each([true, false])(
+    "shows thread approvals without blocking the composer (compact %s)",
+    (compact) => {
+      mocks.compactViewport = compact;
+      const thread = makeThread({ id: "thr_approval" });
+      const { rerender } = renderPromptArea({ thread });
+      expect(
+        within(screen.getByTestId("prompt-stack")).getByTestId(
+          "automation-approvals",
+        ).textContent,
+      ).toBe("chat/thr_approval");
+      expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
+      rerender(
+        buildPromptAreaElement({ thread: { ...thread, archivedAt: 1 } }),
+      );
+      expect(screen.queryByTestId("automation-approvals")).toBeNull();
+    },
+  );
 
   it("keeps Plan above a pending interaction without a Goal card in the prompt stack", () => {
     renderPromptArea({

@@ -157,16 +157,16 @@ test("uses Glance summaries, filters plumbing boilerplate, and preserves real fa
   });
 
   const unreadContent = decisionCardContent({ section: "finished", entry: unread }, glance);
-  assert.equal(unreadContent.badgeLabel, "Unread result");
+  assert.equal(unreadContent.badgeLabel, "Open");
   assert.equal(unreadContent.badgeTone, "unread");
   assert.equal(unreadContent.eyebrow, "Knock Twice pilot production");
   assert.equal(
     unreadContent.headline,
     "The reader and compositor can stay. Test scene continuity first.",
   );
-  assert.equal(unreadContent.detail, "Mapped reusable production tools.");
+  assert.equal(unreadContent.detail, "Finished the work.");
   assert.equal(unreadContent.facts.length, 3);
-  assert.equal(unreadContent.sidebarSubtitle, "Webtoon reuse plan defined");
+  assert.equal(unreadContent.sidebarSubtitle, "Open · Finished the work.");
   assert.deepEqual(unreadContent.extraCauses, []);
 
   const staleContent = decisionCardContent(
@@ -203,6 +203,26 @@ test("uses Glance summaries, filters plumbing boilerplate, and preserves real fa
     "E_PROVIDER · 2 queued messages waiting · 1 scheduled message waiting",
   );
   assert.deepEqual(failedContent.extraCauses, []);
+});
+
+test("keeps the archive outcome and its reason distinct from a result recap", () => {
+  for (const [section, kind, status] of [
+    ["ready", "recap", "Ready to archive"],
+    ["finished", "recap", "Open"],
+    ["finished", "unassessed", "Unassessed"],
+  ] as const) {
+    const item = entry("chat", {
+      archiveReady: section === "ready",
+      reason: { kind, text: "Current evidence", threadId: "chat" },
+      recap: "Result summary",
+    });
+
+    const content = decisionCardContent({ section, entry: item });
+    assert.equal(content.badgeLabel, status);
+    assert.equal(content.detail, "Current evidence");
+    assert.equal(content.sidebarSubtitle, `${status} · Current evidence`);
+    assert.equal(content.headline, "Result summary");
+  }
 });
 
 function ask(id: string, threadId: string, revision = 1): ThreadQuestion {

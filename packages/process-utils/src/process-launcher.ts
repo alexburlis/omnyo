@@ -28,9 +28,35 @@ const pendingRuns = new Map<number, PendingRun>();
 
 let enabled = false;
 
+const PROCESS_LAUNCHER_IDLE_TIMEOUT_MS = 60_000;
+
 let worker: Worker | null = null;
 
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
 let nextRunId = 0;
+
+function clearIdleTimer(): void {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function scheduleIdleTimer(owner: Worker): void {
+  clearIdleTimer();
+
+  if (worker !== owner || pendingRuns.size > 0) return;
+
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+
+    if (worker !== owner || pendingRuns.size > 0) return;
+    worker = null;
+    void owner.terminate();
+  }, PROCESS_LAUNCHER_IDLE_TIMEOUT_MS);
+  idleTimer.unref();
+}
 
 export function enableProcessLauncherWorker(): () => Promise<void> {
   enabled = true;
@@ -38,6 +64,7 @@ export function enableProcessLauncherWorker(): () => Promise<void> {
 
   return async () => {
     enabled = false;
+    clearIdleTimer();
     const owner = worker;
 
     if (owner !== null) await owner.terminate();
@@ -54,6 +81,7 @@ export function runInProcessLauncherWorker(
   options: PortableFileRunOptions,
 ): Promise<{ stdout: string; stderr: string }> {
   const owner = worker ?? startWorker();
+  clearIdleTimer();
   const id = nextRunId++;
 
   const request: ProcessLauncherRequest = {
@@ -114,7 +142,10 @@ function startWorker(): Worker {
     pendingRuns.delete(response.id);
     pending.release();
 
-    if (pendingRuns.size === 0) created.unref();
+    if (pendingRuns.size === 0) {
+      created.unref();
+      scheduleIdleTimer(created);
+    }
 
     if (response.type === "succeeded") {
       pending.resolve({ stdout: response.stdout, stderr: response.stderr });
@@ -163,6 +194,7 @@ function toError(
 function retire(owner: Worker, cause: Error): void {
   if (worker !== owner) return;
 
+  clearIdleTimer();
   worker = null;
 
   const error = Object.assign(
@@ -179,11 +211,20 @@ function retire(owner: Worker, cause: Error): void {
 }
 
 function createWorker(entryPath: string): Worker {
+  const resourceLimits = { maxOldGenerationSizeMb: 64 };
+
   if (!entryPath.endsWith(".ts")) {
-    return new Worker(entryPath, { execArgv: [], env: SHARE_ENV });
+    return new Worker(entryPath, {
+      execArgv: [],
+      env: SHARE_ENV,
+      resourceLimits,
+    });
   }
 
-  return createSourceWorker(pathToFileURL(entryPath), { env: SHARE_ENV });
+  return createSourceWorker(pathToFileURL(entryPath), {
+    env: SHARE_ENV,
+    resourceLimits,
+  });
 }
 
 function workerEntryPath(): string {

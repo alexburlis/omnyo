@@ -1055,6 +1055,9 @@ export class RuntimeManager {
     for (const entry of this.entries.values()) {
       const result = await entry.runtime.reapIdleProviderSessions({
         ...args,
+        ...(args.idleForMs > 120_000 && {
+          idleLimitMsByProvider: { codex: 120_000 },
+        }),
         runThreadExclusive: (threadId, work) =>
           this.enqueueThreadControl(threadId, () => {
             if (this.options.hasPendingInteractiveRequest?.(threadId)) {
@@ -1155,6 +1158,7 @@ export class RuntimeManager {
     return stageInjectedSkillSources({
       dataDir: this.options.dataDir,
       collectLocalTree: collectIsolatedLocalSkillSource,
+      useLocalSkillTreeMemo: true,
       injectedSkillSources: args.injectedSkillSources,
       ...(this.options.fetchSkillTree !== undefined
         ? { fetchSkillTree: this.options.fetchSkillTree }

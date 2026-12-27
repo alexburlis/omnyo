@@ -20,6 +20,26 @@ interpreter, timeout, variables, and working directory. The create,
 update, and show commands print the stored path on the `Script:` line. JSON
 output returns it as `execution.storedScriptPath`.
 
+## Request owner approval
+
+For a standalone recurring script, create it paused and use its ID in the
+same chat and project. Use the exact ID of the intended execution machine
+from `omnyo machine list --json`. The `--host` option only selects where to
+read the file.
+
+```bash
+omnyo automation create --project <id> --name "Daily check" --disabled \
+  --cron "0 9 * * *" --timezone Europe/Berlin --script-file ./check.sh
+omnyo automation request-approval <automationId> --project <id> --machine <host-id> --json
+```
+
+The receipt gives the request ID and state. A pending request appears in
+the chat and Inbox. Leave the script paused. The owner can decline or
+approve the stored script for that machine. Approval starts a run now
+and enables the schedule. Check the outcome with
+`omnyo automation runs <automationId> --project <id>` before reporting success. Keep script contents and variable values out
+of chat.
+
 ## Script execution host
 
 Automations settings expose `scriptHostId`. Leave it empty to run unassigned
@@ -30,13 +50,12 @@ then run `omnyo plugin reload automations`. The same setting is available throug
 selected host runs the code through the private host worker interface.
 An unavailable host never triggers local execution.
 
-To choose a machine for one standalone script, use a verified owner admin
+To assign a machine directly from the automation page, use a verified owner admin
 session in the app (Settings → Bot access). Open the automation, review the
 stored script and its variables, choose the machine under **Run on**, and
 select **Approve machine**. Both scheduled and manual runs send the reviewed
 script and its saved variables to that machine's host worker. The machine's
-project source determines the directory for `project`. The CLI `--host` flag
-only selects where to read a source file.
+project source determines the directory for `project`.
 
 Offline runs skip without prompting or switching machines. A change to the
 stored script, schedule, interpreter, timeout, variables or resolved directory
@@ -77,7 +96,7 @@ paths. Updating an existing script preserves its current policy unless the
 update includes `--working-directory`; changing an agent automation to script
 uses the same source-aware default.
 
-Use `--working-directory automation-storage|project|<absolute-server-path>` on
+Use `--working-directory automation-storage|project|<absolute-path>` on
 create or
 update. A `project` policy fails if the project has no source on the script execution
 host. An explicit path must be absolute and an existing directory. The run

@@ -1,41 +1,16 @@
-import { isMainThread, parentPort, Worker } from "node:worker_threads";
 import { MACHINE_PING_MS, type MachineMetrics } from "@omnyo/domain";
-import { createSourceWorker } from "@omnyo/process-utils";
 import { createMachineSampler } from "./machine-metrics.js";
 import type { MachineMonitorConfig } from "./machine-monitor.js";
 
-function collect() {
-  const sample = createMachineSampler();
-  let active = false;
-
-  async function run() {
-    if (active) return;
-    active = true;
-
-    try {
-      const signal = AbortSignal.timeout(MACHINE_PING_MS - 500);
-      const startedAt = performance.now();
-      const metrics = await sample(signal);
-      parentPort!.postMessage({ startedAt, metrics });
-    } catch {
-      parentPort!.postMessage(null);
-    } finally {
-      active = false;
-    }
-  }
-
-  setInterval(() => void run(), MACHINE_PING_MS);
-  void run();
-}
-
 function monitor(config: MachineMonitorConfig) {
   const endpoint = new URL("/internal/machine-health", config.serverUrl);
-  const entry = new URL(import.meta.url);
+  const sample = createMachineSampler();
 
   type Reading = { startedAt: number; metrics: MachineMetrics };
 
   let latest: Reading | null = null;
   let sending = false;
+  let sampling = false;
   let unreachable = false;
   let samplingFailed = false;
 
@@ -45,22 +20,19 @@ function monitor(config: MachineMonitorConfig) {
     latest = reading;
   }
 
-  function restartSampler() {
-    received(null);
-    setTimeout(startSampler, MACHINE_PING_MS);
-  }
+  async function runSample() {
+    if (sampling) return;
+    sampling = true;
 
-  function startSampler() {
     try {
-      const worker = entry.pathname.endsWith(".ts")
-        ? createSourceWorker(entry, { env: process.env })
-        : new Worker(entry, { execArgv: [] });
-
-      worker.on("message", received);
-      worker.once("error", () => received(null));
-      worker.once("exit", restartSampler);
+      const signal = AbortSignal.timeout(MACHINE_PING_MS - 500);
+      const startedAt = performance.now();
+      const metrics = await sample(signal);
+      received({ startedAt, metrics });
     } catch {
-      restartSampler();
+      received(null);
+    } finally {
+      sampling = false;
     }
   }
 
@@ -108,15 +80,17 @@ function monitor(config: MachineMonitorConfig) {
 
   setInterval(() => void ping(), MACHINE_PING_MS);
   void ping();
-  setTimeout(startSampler, 1500);
+  setTimeout(() => {
+    setInterval(() => void runSample(), MACHINE_PING_MS);
+    void runSample();
+  }, 1500);
 }
 
-if (isMainThread) {
-  process.once("disconnect", () => process.exit(0));
-  process.once("message", (config: MachineMonitorConfig) => {
-    monitor(config);
-    process.on("message", (message) => {
-      if (message === "stop") process.exit(0);
-    });
+process.once("disconnect", () => process.exit(0));
+
+process.once("message", (config: MachineMonitorConfig) => {
+  monitor(config);
+  process.on("message", (message) => {
+    if (message === "stop") process.exit(0);
   });
-} else collect();
+});

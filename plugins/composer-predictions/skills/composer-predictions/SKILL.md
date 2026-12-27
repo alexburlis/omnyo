@@ -88,7 +88,7 @@ or `omnyo composer-predictions config` to choose the provider and model
 (default `gpt-6.1-sol`, or `auto` for the best eligible pooled model).
 
 The same prediction call returns an advisory archive-readiness verdict and a short
-reason. Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+reason. Answers, investigations, reviews, recommendations, plans and drafts are informational. Either informational work or an action can be ready to archive when the user has received everything requested.
 Ready also requires that the whole requested outcome is delivered with proportionate
 evidence and no material obligation remains. Earlier commitments and later
 corrections still count. A finished plan, audit, draft, preparation step or bounded
@@ -113,8 +113,11 @@ outside the visible reply, and include `suggestedReply` and a distinct
 `omnyo composer-predictions report --report-stdin` with one JSON line
 (`{report, suggestedReply, alternateReply}`) in a quoted heredoc. Omnyo stores
 the drafts and reads them after the turn. In **Fixed Codex** mode, `report_chat_outcome` is omitted and readiness/Glance updates run out of band after the turn. Answer the user normally. Reports apply only to the matching input
-and successful turn. A reported blocker overrides a positive prediction. Older
-replies with explicit `Not ready:` reports can still keep a chat open.
+and successful turn. A reported blocker overrides a positive prediction. Reply wording alone cannot set or override a verdict.
+For open work, include the next `owner` (agent, user, external or unknown).
+If the evidence cannot establish delivery, use `status: "unassessed"` with a
+`reason`. For completed work, set `keepOpenReason` only when the user explicitly
+wants to keep the conversation open.
 
 When prediction allowance runs out, a current report can supply the assessment.
 A previously checked prediction can be reused for the same turn, conversation

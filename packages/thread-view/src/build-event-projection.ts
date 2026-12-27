@@ -1221,8 +1221,11 @@ function buildDetailedProjection(
 function isProjectionTextOutputDelta(event: ThreadEvent): boolean {
   return (
     event.type === "item/agentMessage/delta" ||
+    event.type === "item/plan/delta" ||
     event.type === "item/commandExecution/outputDelta" ||
-    event.type === "item/fileChange/outputDelta"
+    event.type === "item/fileChange/outputDelta" ||
+    event.type === "item/reasoning/textDelta" ||
+    event.type === "item/reasoning/summaryTextDelta"
   );
 }
 

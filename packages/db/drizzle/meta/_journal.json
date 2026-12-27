@@ -1373,6 +1373,20 @@
       "when": 1798037660143,
       "tag": "0195_first_baron_zemo",
       "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "6",
+      "when": 1798038000000,
+      "tag": "0196_skip_superseded_delta_delete_epoch_bump",
+      "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "6",
+      "when": 1798039000000,
+      "tag": "0197_partial_delegation_event_index",
+      "breakpoints": true
     }
   ]
 }

@@ -47,6 +47,7 @@ import { CodeRendererSettings } from "./CodeRendererSettings";
 import { SidebarThreadListSetting } from "./SidebarThreadListSetting";
 import { SidebarFooterSettings } from "./SidebarFooterSettings";
 import { SplitDimmingSetting } from "./SplitDimmingSetting";
+import { ReducedTransparencySetting } from "./ReducedTransparencySetting";
 import { SETTINGS_ROW_STACK_CLASS } from "./settings-row-stack";
 
 interface ThemePreferenceOption {
@@ -425,6 +426,7 @@ export function AppearanceSettingsSection({
             </>
           ) : null}
           <SplitDimmingSetting />
+          <ReducedTransparencySetting />
         </div>
       </SettingsSection>
       <SettingsSection title="Interface">

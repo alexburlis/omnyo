@@ -45,7 +45,7 @@ no execution environment.
 omnyo automation update <automationId> --project <id> --script-file ./check.sh
 omnyo automation update <automationId> --project <id> --env-json '{"CHANNEL":"qa"}'
 omnyo automation update <automationId> --project <id> \
-  --working-directory automation-storage|project|<absolute-server-path>
+  --working-directory automation-storage|project|<absolute-path>
 ```
 
 - A complete replacement discards the previous execution. `--prompt`,

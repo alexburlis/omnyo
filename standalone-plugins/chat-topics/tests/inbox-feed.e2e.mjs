@@ -242,7 +242,7 @@ try {
   assert.deepEqual(
     await shownGroups(),
     filledGroups,
-    "The Agents list shows Needs you, Working and Open in order and leaves the empty Shelf out",
+    "The Agents list shows Needs you, Working and Results in order and leaves the empty Shelf out",
   );
   result.checks.push("Groups with chats show in the default order; empty groups stay out");
 
@@ -259,7 +259,9 @@ try {
   await waitingToggle.click();
   await card(waits).waitFor();
 
-  result.checks.push("Finished and Ready to archive start open inside Open; Waiting starts folded");
+  result.checks.push(
+    "Finished and Ready to archive start open inside Results; Waiting starts folded",
+  );
   assert.deepEqual(
     {
       need: await sectionOf(need),
@@ -286,6 +288,14 @@ try {
     await card(finished).locator('[data-inbox-reason="finished"]').count(),
     1,
     "A finished chat states its reason under the title",
+  );
+  assert.equal(
+    await card(ready).locator("[data-inbox-reason]").textContent(),
+    "Ready to archive · The fix is delivered.",
+  );
+  assert.equal(
+    await card(finished).locator("[data-inbox-reason]").textContent(),
+    `Open · Continued in ${title(running)}`,
   );
   await card(need).locator("[data-inbox-summary]").waitFor({ state: "visible" });
   assert.ok(

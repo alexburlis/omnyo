@@ -28,11 +28,11 @@ family collapses the branch you left; moving between a parent and its sub-chats
 keeps their shared ancestors open. Working chats appear at 60% opacity. Their
 project icon has a silver spinner around its edge. Rows without a project
 icon keep the spinner at the far right, where it counts nested chats and live
-subagents, including on Shelf. Both shapes run at 90% speed. A rise in
-background commands, agents or workflows, or an Inbox step advancing, raises
-the speed to 105%. Another advance within four seconds raises it to 120%.
-Four quiet seconds restore the normal pace. Reduce Motion keeps the pace
-steady and the round arcs at a fixed length.
+subagents, including on Shelf. A rise in background commands, agents or
+workflows speeds up the round spinner from 90% to 105%. Another advance
+within four seconds raises it to 120%. Four quiet seconds restore the normal
+pace. Both shapes stop moving when hidden or offscreen. With Reduce Motion
+on, both stay still while the counts and progress updates continue.
 
 A chat started with "Continue from" groups with the chat it continues. The newest
 chat in the chain keeps the row and marks how many earlier chats it continues;
@@ -104,11 +104,10 @@ The combined project list also shows each chat's status before the title.
 - Failed has a red ring with a cross. Needs you has an amber dot. Blocked has an amber ring.
 - Working has a spinning ring with the running subagent count, if any. Waiting has a dashed ring.
 - Ready to archive has a grey check. External has a grey ring with a centre pip.
-- Open has no status mark.
+- Open and Unassessed have no status mark. The row gives the reason. Unassessed means the current evidence could not establish an outcome.
 
-A project's chats sort into Needs you, Working, Pinned, Open, Waiting and Shelf. Needs you
-includes failed and blocked chats, in that order after questions. Open holds
-everything else, with chats that are ready to archive at its end. Waiting holds
+A project groups chats under Needs you, Failed, Working, Pinned, Chats, Waiting
+and Shelf. Ready to archive appears last in Chats. Waiting holds
 waiting and external chats in a folded section that shows the next check.
 Click a row to open the chat. The arrow beside it shows the wait details and
 the available action, `It happened` or `Stop waiting`. External chats have only an outside
@@ -148,7 +147,7 @@ gestures and Command+A skip them. The Inbox ignores groups.
 
 The Inbox renders the server's cards and work views, one line per card. The
 capsule reveals the Working group. Opening a chat that needs your answer shows
-the question in the chat that asked it. Waiting is its own group after Open and
+the question in the chat that asked it. Waiting is its own group after Results and
 starts folded. Click the bar to see the waiting chats, then click a row to
 open the chat. Waiting chats do not block Inbox Zero, count as
 Inbox cards or enter Archive done chats.
@@ -212,12 +211,10 @@ does.
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats
 they own stay out of the list in both views.
 
-The list has five groups, each with a heading and count, by default in this order:
-Needs you, Working, Open, Waiting and Shelf. They hold the seven sections that Omnyo
-stores: Failed sits in Needs you, and Finished and Ready to archive sit
-in Open. Waiting has its own folded autopilot bar with a live next-check whisper
-(e.g. `next in 12m` or `Checking now`), so active Inbox Zero appears above it
-when Needs you, Working and Open are empty. This device remembers each
+The Inbox groups chats under Needs you, Failed, Working, Results, Waiting and
+Shelf. Results contains finished chats, including the Ready to archive section.
+Waiting has a folded bar with the next check time. Inbox Zero appears above it
+when no other group needs attention. This device remembers each
 folding choice. Groups start expanded except for Waiting and Shelf, and empty groups
 stay hidden by default. Ready to archive has an Archive all button. Like Shift+E,
 it asks you to confirm in that heading. When every shown section is empty,

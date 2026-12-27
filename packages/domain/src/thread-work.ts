@@ -97,6 +97,16 @@ export const threadWorkSignalsSchema = z
   })
   .strict();
 
+const assessedOutcome = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("action") }),
+  z.object({ kind: z.literal("informational") }),
+  z.object({ kind: z.literal("unassessed") }),
+  z.object({
+    kind: z.literal("open"),
+    owner: z.enum(["user", "agent", "external", "unknown"]),
+  }),
+]);
+
 export const threadWorkAssessmentSchema = z
   .object({
     basis: text,
@@ -115,6 +125,7 @@ export const threadWorkAssessmentSchema = z
     waitingOn: text.nullable().default(null),
     ask: z.string().trim().max(200).nullable().default(null),
     recap: z.string().trim().max(400).nullable().default(null),
+    outcome: assessedOutcome.optional(),
     archiveReady: z.boolean().nullable(),
   })
   .strict();
@@ -161,6 +172,7 @@ export const threadWorkSummarySchema = z.object({
   waits: z.array(threadWorkWaitSchema),
   nextActors: z.array(threadWorkActorSchema),
   assessment: z.object({
+    outcome: assessedOutcome.optional(),
     availability: z.enum([
       "missing",
       "checking",
@@ -485,7 +497,16 @@ export function projectThreadWork(
             recap: null,
           }
         : {
-            availability: candidate.availability,
+            availability:
+              candidate.availability === "available" &&
+              (candidate.outcome?.kind === "unassessed" ||
+                (candidate.archiveReady === null &&
+                  !candidate.ask &&
+                  !candidate.waitingOn))
+                ? "skipped"
+                : candidate.availability,
+            ...(candidate.availability === "available" &&
+              candidate.outcome && { outcome: candidate.outcome }),
             reason: candidate.reason,
             sourceSeq: candidate.sourceSeq,
             suggestion:
@@ -503,12 +524,12 @@ export function projectThreadWork(
   const blockers = evidence.blockers ?? [];
 
   const ownerAsk =
-    fresh && candidate?.availability === "available"
+    fresh && assessment.availability === "available"
       ? candidate.ask?.trim() || null
       : null;
 
   const externalEvent =
-    fresh && candidate?.availability === "available" && ownerAsk === null
+    fresh && assessment.availability === "available" && ownerAsk === null
       ? candidate.waitingOn
       : null;
 
@@ -549,7 +570,8 @@ export function projectThreadWork(
     ownerAsk === null &&
     externalEvent === null &&
     fresh &&
-    candidate?.availability === "available" &&
+    assessment.availability === "available" &&
+    assessment.outcome?.kind !== "open" &&
     candidate.archiveReady === true;
 
   let label: ThreadWorkLabel = "open";
@@ -635,12 +657,31 @@ export function projectThreadWork(
     label = "open";
     code = "shelved";
     reason = "Shelved.";
-  } else if (fresh && candidate?.availability === "available") {
+  } else if (fresh && assessment.availability === "available") {
     code = "assessed-open";
     reason = candidate.reason;
   }
 
+  const reportedOwner =
+    code === "assessed-open" && assessment.outcome?.kind === "open"
+      ? assessment.outcome.owner
+      : undefined;
+
   const actors: ThreadWorkActor[] = [
+    ...(reportedOwner && reportedOwner !== "unknown"
+      ? [
+          {
+            kind: reportedOwner,
+            id: null,
+            label:
+              reportedOwner === "user"
+                ? "You"
+                : reportedOwner === "agent"
+                  ? "Agent"
+                  : "External dependency",
+          } satisfies ThreadWorkActor,
+        ]
+      : []),
     ...(code === "required-input" ||
     code === "proposal" ||
     code === "decision-receipt" ||

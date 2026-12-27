@@ -1249,8 +1249,21 @@ export function createDesktopBrowserViewManager(
     destroyEntry(hostWindow, key);
   }
 
+  const hiddenSweepTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+  function clearHiddenSweepTimer(hostWebContentsId: number): void {
+    const existing = hiddenSweepTimers.get(hostWebContentsId);
+
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      hiddenSweepTimers.delete(hostWebContentsId);
+    }
+  }
+
   function sweepHiddenViews(hostWindow: DesktopBrowserHostWindow): void {
-    const prefix = `${hostWindow.webContents.id}:`;
+    const windowId = hostWindow.webContents.id;
+    clearHiddenSweepTimer(windowId);
+    const prefix = `${windowId}:`;
     const now = Date.now();
 
     const eligible: Array<{
@@ -1287,6 +1300,22 @@ export function createDesktopBrowserViewManager(
 
       if (!oldest) break;
       suspendEntry(hostWindow, oldest.key, oldest.tabId, oldest.entry);
+    }
+
+    if (remaining.length > 0 && !hostWindow.isDestroyed()) {
+      const nextDueAt = remaining[0]!.hiddenAtMs + HIDDEN_VIEW_SUSPEND_DELAY_MS;
+      const delayMs = Math.max(1_000, nextDueAt - now);
+
+      const timer = setTimeout(() => {
+        hiddenSweepTimers.delete(windowId);
+
+        if (!hostWindow.isDestroyed()) {
+          sweepHiddenViews(hostWindow);
+        }
+      }, delayMs);
+
+      timer.unref?.();
+      hiddenSweepTimers.set(windowId, timer);
     }
   }
 
@@ -1485,9 +1514,7 @@ export function createDesktopBrowserViewManager(
           focusEntryWithoutNotifying(entry);
         }
 
-        if (!request.visible) {
-          sweepHiddenViews(hostWindow);
-        }
+        sweepHiddenViews(hostWindow);
       },
       { restoreSuspended: request.visible },
     );
@@ -1911,6 +1938,7 @@ export function createDesktopBrowserViewManager(
       }
     },
     releaseWindow(hostWebContentsId) {
+      clearHiddenSweepTimer(hostWebContentsId);
       resizingHostIds.delete(hostWebContentsId);
       hostFocusedTabIds.delete(hostWebContentsId);
       const prefix = `${hostWebContentsId}:`;
@@ -1930,6 +1958,11 @@ export function createDesktopBrowserViewManager(
       }
     },
     destroyAll() {
+      for (const timer of hiddenSweepTimers.values()) {
+        clearTimeout(timer);
+      }
+
+      hiddenSweepTimers.clear();
       resizingHostIds.clear();
       hostFocusedTabIds.clear();
       suspendedEntries.clear();

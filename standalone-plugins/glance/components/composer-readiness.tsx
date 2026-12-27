@@ -5,7 +5,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { useInboxStates } from "./inbox-views";
 import { ArchiveRow } from "./companion";
-import { useReadiness } from "./readiness";
+import { archiveReadiness, useReadiness } from "./readiness";
 import { StatusBanner } from "./status-banner";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
@@ -18,10 +18,9 @@ function ReadinessBadge({ threadId, compact }: { threadId: string; compact: bool
 
   const showArchive =
     !compact &&
-    readiness === "ready" &&
+    archiveReadiness(readiness, work, serverView ?? null) === "ready" &&
     thread !== undefined &&
-    !thread.isArchived &&
-    serverView?.archiveReady !== false;
+    !thread.isArchived;
 
   return (
     <>
@@ -30,7 +29,7 @@ function ReadinessBadge({ threadId, compact }: { threadId: string; compact: bool
         <ArchiveRow
           thread={thread}
           summary={work?.assessment.recap ?? serverView?.recap ?? undefined}
-          reason={work?.primary.label === "ready-to-archive" ? work.primary.reason.text : undefined}
+          reason={work?.primary.reason.text ?? serverView?.reason.text}
         />
       ) : null}
     </>

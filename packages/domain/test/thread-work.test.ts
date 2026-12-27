@@ -55,6 +55,66 @@ const assessment = {
 } satisfies NonNullable<ThreadWorkEvidence["assessment"]>;
 
 describe("shared chat work projection", () => {
+  it("keeps a suggested reply separate from a missing verdict", () => {
+    const work = projectThreadWork(
+      evidence({
+        assessment: {
+          ...assessment,
+          archiveReady: null,
+          text: "Tell me more.",
+        },
+      }),
+    );
+
+    expect(work.primary.reason.code).toBe("assessment-skipped");
+    expect(work.assessment.suggestion).toBe("available");
+    expect(work.archive.recommended).toBe(false);
+  });
+
+  it("keeps owner and evidence on the current assessment only", () => {
+    const open = {
+      ...assessment,
+      outcome: { kind: "open", owner: "agent" } as const,
+      reason: "Delivery is pending.",
+    };
+
+    const work = projectThreadWork(evidence({ assessment: open }));
+    expect(work.archive.recommended).toBe(false);
+    expect(work.nextActors).toEqual([
+      { kind: "agent", id: null, label: "Agent" },
+    ]);
+    expect(work.primary.reason.text).toBe(open.reason);
+
+    const stale = projectThreadWork(
+      evidence({ assessment: open, basis: "new" }),
+    );
+
+    expect(stale.assessment.outcome).toBeUndefined();
+    expect(stale.nextActors[0]?.kind).toBe("unknown");
+  });
+
+  it("allows a delivered investigation but still checks live work and uncertainty", () => {
+    const answer = {
+      ...assessment,
+      outcome: { kind: "informational" } as const,
+    };
+
+    expect(
+      projectThreadWork(evidence({ assessment: answer })).archive.recommended,
+    ).toBe(true);
+    expect(
+      projectThreadWork(evidence({ assessment: answer, activity: [activity] }))
+        .archive.recommended,
+    ).toBe(false);
+    expect(
+      projectThreadWork(
+        evidence({
+          assessment: { ...assessment, outcome: { kind: "unassessed" } },
+        }),
+      ).archive.recommended,
+    ).toBe(false);
+  });
+
   it("states a server-update wait in the shared update wording", () => {
     expect(
       queuedMessageWork(

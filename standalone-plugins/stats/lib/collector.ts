@@ -199,6 +199,7 @@ export class Collector {
   private lastPageMs = 0;
   private readonly readErrors = new Map<string, string>();
   private readonly deleted = new Set<string>();
+  private readonly touchFingerprints = new Map<string, string>();
 
   constructor(private readonly api: PluginApi) {
     this.store = new StatsStore(api);
@@ -511,16 +512,37 @@ export class Collector {
     cohort: Cohort,
     roleProbeStatus?: RoleProbeStatus,
   ): void {
+    const title = thread.title ?? thread.titleFallback ?? thread.id;
+    const machineName = this.hostNames.get(cohort.machine) ?? cohort.machine;
+    const projectName = this.projectNames.get(cohort.project) ?? cohort.project;
+    const deleted = thread.deletedAt !== null;
+    const archived = thread.archivedAt !== null;
+    const fingerprint = `${title}\0${machineName}\0${projectName}\0${deleted ? 1 : 0}\0${archived ? 1 : 0}\0${cohort.chatRole}\0${roleProbeStatus ?? ""}`;
+
+    if (this.touchFingerprints.get(thread.id) === fingerprint) {
+      return;
+    }
+
     this.store.touchChat({
       id: thread.id,
-      title: thread.title ?? thread.titleFallback ?? thread.id,
-      machineName: this.hostNames.get(cohort.machine) ?? cohort.machine,
-      projectName: this.projectNames.get(cohort.project) ?? cohort.project,
-      deleted: thread.deletedAt !== null,
-      archived: thread.archivedAt !== null,
+      title,
+      machineName,
+      projectName,
+      deleted,
+      archived,
       chatRole: cohort.chatRole,
       roleProbeStatus,
     });
+
+    if (this.touchFingerprints.has(thread.id)) {
+      this.touchFingerprints.delete(thread.id);
+    } else if (this.touchFingerprints.size >= 2_000) {
+      const oldest = this.touchFingerprints.keys().next().value;
+
+      if (oldest !== undefined) this.touchFingerprints.delete(oldest);
+    }
+
+    this.touchFingerprints.set(thread.id, fingerprint);
   }
 
   private updateLive(thread: Thread | ListThread, knownCohort?: Cohort): void {
@@ -725,7 +747,6 @@ export class Collector {
 
     for (const thread of page) {
       if (this.isDisposed()) return;
-      const cohort = this.cohort(thread);
 
       if (thread.environmentId && "environmentHostId" in thread && thread.environmentHostId)
         this.environments.set(thread.environmentId, thread.environmentHostId);
@@ -737,7 +758,6 @@ export class Collector {
       }
 
       this.updateLive(thread, this.live.get(thread.id)?.cohort ?? undefined);
-      this.touch(thread, cohort);
       void this.enqueue(thread.id, thread, 0, false);
     }
 

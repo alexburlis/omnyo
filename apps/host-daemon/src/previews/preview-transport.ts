@@ -100,11 +100,25 @@ function sameSocketTarget(a: SocketTarget, b: SocketTarget): boolean {
 export class PreviewHostTransport {
   private readonly sockets = new Map<string, SocketState>();
   private readonly cookies = new Map<string, CookieSession>();
-  private readonly expiryTimer: ReturnType<typeof setInterval>;
+  private expiryTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly options: PreviewHostTransportOptions) {
+  constructor(private readonly options: PreviewHostTransportOptions) {}
+
+  private ensureExpiryTimer(): void {
+    if (this.expiryTimer !== null) return;
     this.expiryTimer = setInterval(() => this.expire(), 10_000);
     this.expiryTimer.unref();
+  }
+
+  private stopExpiryTimerIfIdle(): void {
+    if (
+      this.expiryTimer !== null &&
+      this.sockets.size === 0 &&
+      this.cookies.size === 0
+    ) {
+      clearInterval(this.expiryTimer);
+      this.expiryTimer = null;
+    }
   }
 
   async http(
@@ -233,6 +247,7 @@ export class PreviewHostTransport {
     };
 
     this.sockets.set(input.connectionId, state);
+    this.ensureExpiryTimer();
 
     socket.on("message", (data: RawData, binary: boolean) => {
       const bytes = Array.isArray(data)
@@ -359,13 +374,17 @@ export class PreviewHostTransport {
       state.socket.terminate();
       this.endSocket(state);
       this.sockets.delete(input.connectionId);
+      this.stopExpiryTimerIfIdle();
     }
 
     return {};
   }
 
   dispose(): void {
-    clearInterval(this.expiryTimer);
+    if (this.expiryTimer !== null) {
+      clearInterval(this.expiryTimer);
+      this.expiryTimer = null;
+    }
 
     for (const state of this.sockets.values()) {
       state.socket.terminate();
@@ -470,6 +489,7 @@ export class PreviewHostTransport {
     }
 
     this.cookies.set(key, session);
+    this.ensureExpiryTimer();
   }
 
   private expire(): void {
@@ -480,5 +500,7 @@ export class PreviewHostTransport {
 
     for (const [key, session] of this.cookies)
       if (now - session.touchedAt > 8 * 60 * 60_000) this.cookies.delete(key);
+
+    this.stopExpiryTimerIfIdle();
   }
 }

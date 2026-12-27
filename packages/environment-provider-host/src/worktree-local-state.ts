@@ -95,21 +95,44 @@ export async function findUnreportedChanges(
   workspacePath: string,
   git: (args: string[]) => Promise<string>,
   throwIfAborted: () => void = () => {},
+  scanIndex?: (
+    args: string[],
+    visit: (record: string) => void,
+  ) => Promise<void>,
 ): Promise<{ hidden: string[]; submodules: string[] }> {
-  const listing = await git(["ls-files", "-s", "-v", "-z"]);
+  const args = ["ls-files", "-s", "-v", "-z"];
 
-  const entries = listing.split("\0").flatMap((entry) => {
+  const entries: {
+    file: string;
+    mode: string;
+    blob: string;
+    submodule: boolean;
+  }[] = [];
+
+  function visit(entry: string) {
     const tab = entry.indexOf("\t");
 
-    if (tab < 0) return [];
+    if (tab < 0) return;
     const [tag = "", mode = "", blob = ""] = entry.slice(0, tab).split(" ");
-    const file = entry.slice(tab + 1);
     const submodule = mode === "160000";
 
-    return submodule || /^[a-zS]$/u.test(tag)
-      ? [{ file, mode, blob, submodule }]
-      : [];
-  });
+    if (submodule || /^[a-zS]$/u.test(tag))
+      entries.push({ file: entry.slice(tab + 1), mode, blob, submodule });
+  }
+
+  if (scanIndex) await scanIndex(args, visit);
+  else {
+    const listing = await git(args);
+    let start = 0;
+
+    while (start < listing.length) {
+      const end = listing.indexOf("\0", start);
+
+      if (end === -1) throw new Error("Truncated Git index listing");
+      visit(listing.slice(start, end));
+      start = end + 1;
+    }
+  }
 
   const hidden = new Set<string>();
   const submodules = new Set<string>();

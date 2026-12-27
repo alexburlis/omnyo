@@ -685,9 +685,8 @@ function AssistantConversationMessage({
 }: AssistantConversationMessageProps) {
   const [splitStreamingMarkdown] = useState(createStreamingMarkdownSplitter);
   const columnRef = useRef<HTMLDivElement>(null);
-  useStreamingBlockEntrance(columnRef, streaming);
-
   const renderedText = displayText ?? text;
+  useStreamingBlockEntrance(columnRef, streaming, renderedText);
 
   const streamingSplit = useMemo(
     () => (streaming ? splitStreamingMarkdown(renderedText) : null),
@@ -697,17 +696,18 @@ function AssistantConversationMessage({
   const reducedMotion = usePrefersReducedMotion();
   const streamingWords = streaming && !reducedMotion;
 
-  useStreamingReplyTail(
-    columnRef,
-    streamingWords,
-    String(streamingSplit?.settled.length ?? 0),
-  );
-
   const liveMarkdown = useMemo(() => {
     const tail = streamingSplit?.tail ?? renderedText;
 
     return streaming ? repairStreamingMarkdownTail(tail) : tail;
   }, [streaming, streamingSplit, renderedText]);
+
+  useStreamingReplyTail(
+    columnRef,
+    streamingWords,
+    String(streamingSplit?.settled.length ?? 0),
+    liveMarkdown,
+  );
 
   const linkRouting = useMemo(
     () =>

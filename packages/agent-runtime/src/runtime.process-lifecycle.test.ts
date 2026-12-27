@@ -995,6 +995,37 @@ describe("createAgentRuntime process lifecycle", () => {
     expect(stoppedProcessPids(processLog.read())).toHaveLength(1);
   });
 
+  it("caps only idle restorable sessions for the requested provider", async () => {
+    const { runtime, events } = setupCodex();
+
+    await startDefaultThread(runtime, { providerId: "codex" });
+    await runPromptTurn(runtime, "before idle limit");
+    await waitForThreadAgentMessageText({
+      events,
+      providerId: "codex",
+      runtime,
+      text: "before idle limit",
+      threadId: "t1",
+    });
+
+    const sweep = (provider: string, elapsed: number) =>
+      runtime.reapIdleProviderSessions({
+        idleForMs: 600_000,
+        nowMs: Date.now() + elapsed,
+        idleLimitMsByProvider: { [provider]: 120_000 },
+      });
+
+    expect((await sweep("codex", 90_000)).retainedSessions[0]?.reason).toBe(
+      "idle-grace",
+    );
+    expect((await sweep("other", 150_000)).retainedSessions[0]?.reason).toBe(
+      "idle-grace",
+    );
+    expect((await sweep("codex", 150_000)).reapedSessions).toMatchObject([
+      { threadId: "t1" },
+    ]);
+  });
+
   it("reaps an idle codex session and resumes it on a new process", async () => {
     const { events, processLog, runtime } = setupCodex();
 

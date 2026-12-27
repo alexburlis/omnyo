@@ -214,6 +214,23 @@ export function countActiveMaintenanceRuns(db: DbQueryConnection): number {
   return row?.count ?? 0;
 }
 
+export function parseAutoCompactionMetadataJson(
+  metadataJson: string,
+): AutoCompactionMetadata {
+  const metadata = parsePersistedPluginMetadata(metadataJson);
+  const stored = metadata?.[AUTO_COMPACTION_METADATA_KEY];
+
+  if (stored === undefined) {
+    return metadata === undefined
+      ? unreadableAutoCompactionMetadata
+      : defaultAutoCompactionMetadata;
+  }
+
+  const parsed = autoCompactionMetadataSchema.safeParse(stored);
+
+  return parsed.success ? parsed.data : unreadableAutoCompactionMetadata;
+}
+
 export function readAutoCompactionMetadata(
   db: DbQueryConnection,
   threadId: string,
@@ -230,18 +247,8 @@ export function readAutoCompactionMetadata(
     .get();
 
   if (row === undefined) return defaultAutoCompactionMetadata;
-  const metadata = parsePersistedPluginMetadata(row.metadataJson);
-  const stored = metadata?.[AUTO_COMPACTION_METADATA_KEY];
 
-  if (stored === undefined) {
-    return metadata === undefined
-      ? unreadableAutoCompactionMetadata
-      : defaultAutoCompactionMetadata;
-  }
-
-  const parsed = autoCompactionMetadataSchema.safeParse(stored);
-
-  return parsed.success ? parsed.data : unreadableAutoCompactionMetadata;
+  return parseAutoCompactionMetadataJson(row.metadataJson);
 }
 
 export function writeAutoCompactionMetadata(

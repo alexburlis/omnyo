@@ -1070,6 +1070,115 @@ export function appendRetainedDaemonEventsInTransaction(
   return appendDeliveredDaemonEventsInTransaction(db, eventInputs, "retained");
 }
 
+const prepareDeleteSupersededItemDeltas = (db: DbQueryConnection) =>
+  db
+    .delete(events)
+    .where(
+      sql`${events.threadId} = ${placeholder("threadId")}
+        AND ${events.turnId} = ${placeholder("turnId")}
+        AND ${events.type} = ${placeholder("deltaType")}
+        AND ${events.itemId} = ${placeholder("itemId")}
+        AND ${events.parentToolCallId} IS ${placeholder("parentToolCallId")}
+        AND ${events.sequence} < ${placeholder("completedSequence")}
+        AND ${events.sequence} > (
+          SELECT MIN(earliest.sequence)
+          FROM events AS earliest INDEXED BY events_thread_turn_type_item_sequence_idx
+          WHERE earliest.thread_id = ${placeholder("threadId")}
+            AND earliest.turn_id = ${placeholder("turnId")}
+            AND earliest.type = ${placeholder("deltaType")}
+            AND earliest.item_id = ${placeholder("itemId")}
+            AND earliest.parent_tool_call_id IS ${placeholder("parentToolCallId")}
+            AND earliest.sequence < ${placeholder("completedSequence")}
+        )`,
+    )
+    .prepare();
+
+const prepareDeleteSupersededCommandDeltas = (db: DbQueryConnection) =>
+  db
+    .delete(events)
+    .where(
+      sql`${events.threadId} = ${placeholder("threadId")}
+        AND ${events.turnId} = ${placeholder("turnId")}
+        AND ${events.type} = 'item/commandExecution/outputDelta'
+        AND ${events.itemId} = ${placeholder("itemId")}
+        AND ${events.parentToolCallId} IS ${placeholder("parentToolCallId")}
+        AND ${events.sequence} < ${placeholder("completedSequence")}
+        AND EXISTS (
+          SELECT 1
+          FROM events AS completed INDEXED BY events_thread_sequence_idx
+          WHERE completed.thread_id = ${placeholder("threadId")}
+            AND completed.sequence = ${placeholder("completedSequence")}
+            AND json_valid(completed.data)
+            AND json_type(completed.data, '$.item.aggregatedOutput') IS NOT NULL
+        )
+        AND ${events.sequence} > (
+          SELECT MIN(earliest.sequence)
+          FROM events AS earliest INDEXED BY events_thread_turn_type_item_sequence_idx
+          WHERE earliest.thread_id = ${placeholder("threadId")}
+            AND earliest.turn_id = ${placeholder("turnId")}
+            AND earliest.type = 'item/commandExecution/outputDelta'
+            AND earliest.item_id = ${placeholder("itemId")}
+            AND earliest.parent_tool_call_id IS ${placeholder("parentToolCallId")}
+            AND earliest.sequence < ${placeholder("completedSequence")}
+        )`,
+    )
+    .prepare();
+
+function pruneSupersededItemDeltasInline(
+  db: DbTransaction,
+  input: AppendDaemonEventInput,
+  turnId: string | null,
+  completedSequence: number,
+): void {
+  if (
+    input.type !== "item/completed" ||
+    turnId === null ||
+    input.itemId === null
+  ) {
+    return;
+  }
+
+  if (input.itemKind === "commandExecution") {
+    prepareCachedQuery(db, prepareDeleteSupersededCommandDeltas).run({
+      threadId: input.threadId,
+      turnId,
+      itemId: input.itemId,
+      parentToolCallId: input.parentToolCallId,
+      completedSequence,
+    });
+
+    return;
+  }
+
+  let deltaTypes: readonly ThreadEventType[] | null = null;
+
+  if (input.itemKind === "agentMessage") {
+    deltaTypes = ["item/agentMessage/delta"];
+  } else if (input.itemKind === "reasoning") {
+    deltaTypes = [
+      "item/reasoning/textDelta",
+      "item/reasoning/summaryTextDelta",
+    ];
+  }
+
+  if (deltaTypes === null) {
+    return;
+  }
+
+  const statement = prepareCachedQuery(db, prepareDeleteSupersededItemDeltas);
+
+  for (const deltaType of deltaTypes) {
+    statement.run({
+      threadId: input.threadId,
+      turnId,
+      deltaType,
+      itemId: input.itemId,
+      parentToolCallId: input.parentToolCallId,
+      completedSequence,
+    });
+  }
+}
+
 function appendDeliveredDaemonEventsInTransaction(
   db: DbTransaction,
   eventInputs: readonly AppendDaemonEventInput[],
@@ -1198,6 +1307,7 @@ function appendDeliveredDaemonEventsInTransaction(
       turnId,
       type: input.type,
     });
+    pruneSupersededItemDeltasInline(db, input, turnId, sequence);
     const event = parseDaemonThreadEvent(input);
 
     if (event !== null) {
@@ -3809,6 +3919,7 @@ function storedConversationOutlineCompletedWhere(
     gte(events.sequence, sequenceStart),
     eq(events.type, "item/completed"),
     inArray(events.itemKind, conversationOutlineItemKinds),
+    sql`${events.itemKind} IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall') AND ${events.type} IN ('item/started', 'item/completed', 'item/backgroundTask/progress', 'item/backgroundTask/completed', 'item/delegation/progress', 'item/delegation/completed')`,
   )!;
 }
 
@@ -3821,6 +3932,7 @@ function storedConversationOutlineStructuralWhere(
     gte(events.sequence, sequenceStart),
     inArray(events.type, conversationOutlineStructuralLifecycleTypes),
     inArray(events.itemKind, conversationOutlineStructuralItemKinds),
+    sql`${events.itemKind} IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall') AND ${events.type} IN ('item/started', 'item/completed', 'item/backgroundTask/progress', 'item/backgroundTask/completed', 'item/delegation/progress', 'item/delegation/completed')`,
   )!;
 }
 

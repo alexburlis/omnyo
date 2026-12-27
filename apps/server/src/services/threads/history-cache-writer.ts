@@ -437,21 +437,145 @@ export async function persistHistoryCache(
   return [];
 }
 
+export const HISTORY_CACHE_TOUCH_COOLDOWN_MS = 60_000;
+
+export const HISTORY_CACHE_TOUCH_TRACKED_KEYS_MAX = 4_096;
+
+interface TrackedTouchEntry {
+  at: number;
+  threadId: string | undefined;
+}
+
+const lastTouchedAtByDb = new WeakMap<
+  DbConnection,
+  Map<string, TrackedTouchEntry>
+>();
+
+function trackedTouchMapFor(db: DbConnection): Map<string, TrackedTouchEntry> {
+  let tracked = lastTouchedAtByDb.get(db);
+
+  if (tracked === undefined) {
+    tracked = new Map();
+    lastTouchedAtByDb.set(db, tracked);
+  }
+
+  return tracked;
+}
+
+export function selectUncooledHistoryCacheTouchKeys(
+  tracked: Map<string, number>,
+  keys: readonly string[],
+  now: number,
+  cooldownMs = HISTORY_CACHE_TOUCH_COOLDOWN_MS,
+  maxTrackedKeys = HISTORY_CACHE_TOUCH_TRACKED_KEYS_MAX,
+): string[] {
+  const uncooled: string[] = [];
+  const seen = new Set<string>();
+
+  for (const key of keys) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const previous = tracked.get(key);
+
+    if (previous !== undefined && now - previous < cooldownMs) {
+      continue;
+    }
+
+    if (previous !== undefined) {
+      tracked.delete(key);
+    }
+
+    tracked.set(key, now);
+    uncooled.push(key);
+  }
+
+  while (tracked.size > maxTrackedKeys) {
+    const oldest = tracked.keys().next().value;
+
+    if (oldest === undefined) break;
+    tracked.delete(oldest);
+  }
+
+  return uncooled;
+}
+
+function selectUncooledThreadTouchKeys(
+  tracked: Map<string, TrackedTouchEntry>,
+  keys: readonly string[],
+  now: number,
+  threadId: string | undefined,
+  cooldownMs = HISTORY_CACHE_TOUCH_COOLDOWN_MS,
+  maxTrackedKeys = HISTORY_CACHE_TOUCH_TRACKED_KEYS_MAX,
+): string[] {
+  const uncooled: string[] = [];
+  const seen = new Set<string>();
+
+  for (const key of keys) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const previous = tracked.get(key);
+
+    if (previous !== undefined && now - previous.at < cooldownMs) {
+      continue;
+    }
+
+    if (previous !== undefined) {
+      tracked.delete(key);
+    }
+
+    tracked.set(key, { at: now, threadId });
+    uncooled.push(key);
+  }
+
+  while (tracked.size > maxTrackedKeys) {
+    const oldest = tracked.keys().next().value;
+
+    if (oldest === undefined) break;
+    tracked.delete(oldest);
+  }
+
+  return uncooled;
+}
+
 export async function touchHistoryCache(
   db: DbConnection,
   keys: readonly string[],
+  threadId?: string,
 ): Promise<void> {
-  if (!db.$client.memory && keys.length > 0) await writer(db).touch(keys);
+  if (db.$client.memory || keys.length === 0) return;
+
+  const uncooled = selectUncooledThreadTouchKeys(
+    trackedTouchMapFor(db),
+    keys,
+    Date.now(),
+    threadId,
+  );
+
+  if (uncooled.length === 0) return;
+  await writer(db).touch(uncooled);
 }
 
 export async function purgeHistoryCacheThread(
   db: DbConnection,
   threadId: string,
 ): Promise<void> {
+  const tracked = lastTouchedAtByDb.get(db);
+
+  if (tracked !== undefined) {
+    for (const [key, entry] of tracked) {
+      if (entry.threadId === threadId || entry.threadId === undefined) {
+        tracked.delete(key);
+      }
+    }
+  }
+
   if (!db.$client.memory) await writer(db).purge(threadId);
 }
 
 export async function closeHistoryCacheWriter(db: DbConnection): Promise<void> {
+  lastTouchedAtByDb.delete(db);
   const current = writers.get(db);
   writers.delete(db);
   await current?.close();

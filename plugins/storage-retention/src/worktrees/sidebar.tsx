@@ -196,7 +196,32 @@ export function SidebarStatus() {
       return false;
     }
 
+    let observedRoot: Element | null = null;
+
+    function syncObserverRoot(): void {
+      const nextRoot =
+        document.querySelector('[data-sidebar="panel"]') ?? document.body;
+
+      if (nextRoot === observedRoot && nextRoot.isConnected) return;
+      observer.disconnect();
+      observedRoot = nextRoot;
+      observer.observe(nextRoot, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-sidebar-project-id"],
+      });
+    }
+
     const observer = new MutationObserver((records) => {
+      if (observedRoot && !observedRoot.isConnected) {
+        syncObserverRoot();
+      } else if (observedRoot === document.body) {
+        const panel = document.querySelector('[data-sidebar="panel"]');
+
+        if (panel) syncObserverRoot();
+      }
+
       if (frame) return;
 
       let relevant = false;
@@ -228,12 +253,7 @@ export function SidebarStatus() {
       if (relevant) frame = requestAnimationFrame(reconcile);
     });
 
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["data-sidebar-project-id"],
-    });
+    syncObserverRoot();
     reconcile();
 
     return () => {

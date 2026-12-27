@@ -15,9 +15,14 @@ import type { SkillSummary } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
 import type { WorkSessionDeps } from "../../types.js";
 import { activeUseGrants } from "../hosts/host-sharing.js";
-import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
+import {
+  callHostOnlineRpc,
+  callHostRetryableOnlineRpc,
+} from "../hosts/online-rpc.js";
 import { assertHostAllowedForActiveCaller } from "../hosts/caller-host-scope.js";
 import { hashSkillTreeEntries } from "./injected-skills.js";
+
+const DEVICE_SKILL_SOURCE_TIMEOUT_MS = 10_000;
 
 export interface DeviceSkill {
   id: string;
@@ -96,6 +101,8 @@ export async function resolveDeviceSkills(
 
   const batches = await Promise.all(
     hosts.map(async (host) => {
+      const startedAt = Date.now();
+
       try {
         const session = deps.hub.getDaemonSessionIdForHost(host.id);
 
@@ -104,9 +111,10 @@ export async function resolveDeviceSkills(
         const { skills } = await cache.run(
           JSON.stringify([owner, host.id, session]),
           () =>
-            callHostRetryableOnlineRpc(deps, {
+            callHostOnlineRpc(deps, {
               hostId: host.id,
-              timeoutMs: 2500,
+              expectedSessionId: session,
+              timeoutMs: DEVICE_SKILL_SOURCE_TIMEOUT_MS,
               command: { type: "host.device_skills" },
             }),
           refresh,
@@ -131,9 +139,16 @@ export async function resolveDeviceSkills(
               ]
             : [],
         );
-      } catch {
+      } catch (error) {
         deps.logger.debug(
-          { hostId: host.id },
+          {
+            hostId: host.id,
+            elapsedMs: Date.now() - startedAt,
+            reason:
+              error instanceof ApiError && error.body.code === "command_timeout"
+                ? "timeout"
+                : "unavailable",
+          },
           "Device skill inventory unavailable",
         );
 
@@ -191,9 +206,9 @@ export async function readDeviceSkill(
   if (!authorized() || stableId(skill.hostId, skill.sourceId) !== skill.id)
     throw unavailable();
 
-  const tree = await callHostRetryableOnlineRpc(deps, {
+  const tree = await callHostOnlineRpc(deps, {
     hostId: skill.hostId,
-    timeoutMs: 10000,
+    timeoutMs: DEVICE_SKILL_SOURCE_TIMEOUT_MS,
     command: {
       type: "host.export_device_skill",
       id: skill.sourceId,

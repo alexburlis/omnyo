@@ -153,7 +153,8 @@ type EngineState =
   | { kind: "initializing" }
   | {
       kind: "running";
-      pollTimer: ReturnType<typeof setInterval>;
+      pollTimer: ReturnType<typeof setTimeout> | null;
+      unchangedPolls: number;
       polling: boolean;
       activeOps: Set<Promise<void>>;
     }
@@ -682,16 +683,56 @@ export class QueueRouter {
 
     if (this.engineState.kind !== "initializing") return;
 
-    const pollTimer = setInterval(() => {
-      void this.poll().catch(() => this.api.log.warn("Could not check edited queue messages."));
-    }, 1000);
-
     this.engineState = {
       kind: "running",
-      pollTimer,
+      pollTimer: null,
+      unchangedPolls: 0,
       polling: false,
       activeOps: new Set(),
     };
+
+    if (this.settings.enabled) {
+      void this.poll().catch(() => this.api.log.warn("Could not check edited queue messages."));
+    }
+  }
+
+  private clearPollTimer() {
+    if (this.engineState.kind === "running" && this.engineState.pollTimer !== null) {
+      clearTimeout(this.engineState.pollTimer);
+      this.engineState.pollTimer = null;
+    }
+  }
+
+  private scheduleNextPoll(resetBackoff = false) {
+    if (this.engineState.kind !== "running") return;
+
+    if (!this.settings.enabled || this.watched.size === 0) {
+      this.engineState.unchangedPolls = 0;
+      this.clearPollTimer();
+
+      return;
+    }
+
+    if (resetBackoff) this.engineState.unchangedPolls = 0;
+    this.clearPollTimer();
+    const delayMs = this.engineState.unchangedPolls >= 2 ? 5_000 : 1_000;
+
+    const timer = setTimeout(() => {
+      if (this.engineState.kind !== "running" || this.engineState.pollTimer !== timer) return;
+      this.engineState.pollTimer = null;
+      void this.poll().catch(() => this.api.log.warn("Could not check edited queue messages."));
+    }, delayMs);
+
+    timer.unref?.();
+    this.engineState.pollTimer = timer;
+  }
+
+  forget(threadId: string) {
+    this.watched.delete(threadId);
+
+    if (this.watched.size === 0) {
+      this.clearPollTimer();
+    }
   }
 
   private getScheduleState(threadId: string): SourceScheduleState {
@@ -975,9 +1016,14 @@ export class QueueRouter {
     const wasEnabled = this.settings.enabled;
     this.settings = settings;
 
-    if (settings.enabled && !wasEnabled) this.watched.clear();
+    if (settings.enabled && !wasEnabled) {
+      this.watched.clear();
+      void this.poll().catch(() => this.api.log.warn("Could not check edited queue messages."));
+    }
 
     if (!settings.enabled) {
+      this.clearPollTimer();
+
       for (const [threadId, scheduleState] of this.scheduleStates) {
         if (scheduleState.kind === "debouncing") {
           clearTimeout(scheduleState.timer);
@@ -1047,6 +1093,7 @@ export class QueueRouter {
     }
 
     if (!this.watched.has(row.threadId)) this.watched.set(row.threadId, "");
+    this.scheduleNextPoll(true);
     this.schedule(row.threadId);
   }
 
@@ -1061,6 +1108,7 @@ export class QueueRouter {
     return this.trackOp(
       this.runPoll().finally(() => {
         runningState.polling = false;
+        this.scheduleNextPoll();
       }),
     );
   }
@@ -1077,8 +1125,13 @@ export class QueueRouter {
       grouped.set(row.threadId, rows);
     }
 
+    let changed = false;
+
     for (const threadId of this.watched.keys()) {
-      if (!grouped.has(threadId)) this.watched.delete(threadId);
+      if (!grouped.has(threadId)) {
+        this.watched.delete(threadId);
+        changed = true;
+      }
     }
 
     for (const [threadId, rows] of grouped) {
@@ -1089,10 +1142,15 @@ export class QueueRouter {
       this.watched.set(threadId, next);
 
       if (prior !== next) {
+        changed = true;
         const eligible = this.prefix(rows)[0];
 
         if (eligible) await this.observe(eligible);
       }
+    }
+
+    if (this.engineState.kind === "running") {
+      this.engineState.unchangedPolls = changed ? 0 : this.engineState.unchangedPolls + 1;
     }
   }
 
@@ -2187,7 +2245,7 @@ export class QueueRouter {
       this.engineState.kind === "running" ? this.engineState.activeOps : new Set<Promise<void>>();
 
     if (this.engineState.kind === "running") {
-      clearInterval(this.engineState.pollTimer);
+      this.clearPollTimer();
     }
 
     let resolveDrain: () => void = () => undefined;

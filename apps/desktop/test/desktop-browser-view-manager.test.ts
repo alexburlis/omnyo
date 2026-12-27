@@ -3636,4 +3636,40 @@ describe("DesktopBrowserViewManager", () => {
     ).toBe(initialGeneration);
     expect(requireFakeView(2).webContents.isDestroyed()).toBe(false);
   });
+
+  it("suspends a single hidden view after the idle delay without a second hide call", () => {
+    vi.useFakeTimers();
+
+    try {
+      const { manager, hostWindow, view } = createAttachedFixture({
+        threadId: "thread-timer-suspend",
+        tabId: "browser:tab-timer",
+        url: "https://example.com/idle-page",
+      });
+
+      manager.setVisible({
+        hostWindow,
+        request: { tabId: "browser:tab-timer", visible: false },
+      });
+
+      expect(view.webContents.isDestroyed()).toBe(false);
+      vi.advanceTimersByTime(5 * 60_000 + 1_000);
+      expect(view.webContents.isDestroyed()).toBe(true);
+      expect(
+        manager.listTabs({
+          hostWebContentsId: hostWindow.webContents.id,
+          threadId: "thread-timer-suspend",
+        }),
+      ).toMatchObject([
+        {
+          tabId: "browser:tab-timer",
+          url: "https://example.com/idle-page",
+          presentation: "hidden",
+        },
+      ]);
+      manager.destroyAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

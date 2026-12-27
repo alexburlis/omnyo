@@ -38,7 +38,11 @@ import {
   touchThreadOpenCache,
 } from "./cache-owners/thread-open-cache-owner";
 import { markThreadTimelineUnseenEvents } from "./cache-owners/thread-timeline-unseen-events";
-import { useActiveThreadPreloading } from "./useActiveThreadPreloading";
+import {
+  DESKTOP_BACKGROUND_PRELOAD_LIMIT,
+  DESKTOP_OLDER_PAGE_PRELOAD_LIMIT,
+  useActiveThreadPreloading,
+} from "./useActiveThreadPreloading";
 import { useThreadTimelineController } from "@/components/thread/timeline/useThreadTimelineController";
 
 const startup = vi.hoisted(() => ({
@@ -116,8 +120,13 @@ afterEach(() => {
 describe("active chat message preloading", () => {
   it("retains complete initialized conversations beyond 32 MiB without loading messages again when switching or refreshing bootstrap", async () => {
     vi.useFakeTimers();
-    const selectedThreads = activeThreads.slice(0, 12);
-    const text = "x".repeat(3 * 1024 * 1024);
+
+    const selectedThreads = activeThreads.slice(
+      0,
+      DESKTOP_BACKGROUND_PRELOAD_LIMIT,
+    );
+
+    const text = "x".repeat(2.5 * 1024 * 1024);
     vi.mocked(sdk.threads.timeline).mockImplementation(
       async ({ threadId }) => ({
         ...timeline(),
@@ -333,7 +342,12 @@ describe("active chat message preloading", () => {
     "wakes a pressure-evicted chat on %s without a background reload loop",
     async (change) => {
       vi.useFakeTimers();
-      const selectedThreads = activeThreads.slice(0, 16);
+
+      const selectedThreads = activeThreads.slice(
+        0,
+        DESKTOP_BACKGROUND_PRELOAD_LIMIT,
+      );
+
       const selectEvictions = retentionPolicy.selectTimelineCacheEvictions;
       let pressureApplied = false;
       vi.spyOn(
@@ -497,7 +511,11 @@ describe("active chat message preloading", () => {
 
         renderHook(() => useActiveThreadPreloading(threads), { wrapper });
 
-        const expectedThreads = activeThreads.slice(0, 16);
+        const expectedThreads = activeThreads.slice(
+          0,
+          DESKTOP_BACKGROUND_PRELOAD_LIMIT,
+        );
+
         await act(async () => vi.advanceTimersByTimeAsync(1_000));
         expect(sdk.threads.timeline).toHaveBeenCalledTimes(
           expectedThreads.length,
@@ -1151,13 +1169,22 @@ describe("active chat message preloading", () => {
 
       const view = renderHook(
         ({ threads }) => useActiveThreadPreloading(threads),
-        { initialProps: { threads: activeThreads.slice(0, 16) }, wrapper },
+        {
+          initialProps: {
+            threads: activeThreads.slice(0, DESKTOP_BACKGROUND_PRELOAD_LIMIT),
+          },
+          wrapper,
+        },
       );
 
       await act(async () => vi.advanceTimersByTimeAsync(1_000));
-      expect(sdk.threads.timeline).toHaveBeenCalledTimes(16);
+      expect(sdk.threads.timeline).toHaveBeenCalledTimes(
+        DESKTOP_BACKGROUND_PRELOAD_LIMIT,
+      );
       expect(queryClient.isFetching()).toBe(0);
-      view.rerender({ threads: activeThreads.slice(1, 16) });
+      view.rerender({
+        threads: activeThreads.slice(1, DESKTOP_BACKGROUND_PRELOAD_LIMIT),
+      });
       act(() => {
         void queryClient.invalidateQueries({
           queryKey: threadTimelineQueryKey("thread-0"),
@@ -1168,7 +1195,9 @@ describe("active chat message preloading", () => {
         }
       });
       await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(sdk.threads.timeline).toHaveBeenCalledTimes(16);
+      expect(sdk.threads.timeline).toHaveBeenCalledTimes(
+        DESKTOP_BACKGROUND_PRELOAD_LIMIT,
+      );
       expect(
         queryClient.getQueryData(threadTimelineQueryKey("thread-0")),
       ).toBeUndefined();
@@ -1238,7 +1267,7 @@ describe("active chat message preloading", () => {
   });
 
   it("warms one older page per target after all latest pages, serially and without retaining its payload", async () => {
-    const threads = activeThreads.slice(0, 4);
+    const threads = activeThreads.slice(0, DESKTOP_OLDER_PAGE_PRELOAD_LIMIT);
     const { queryClient, wrapper } = harness();
     const pending: (() => void)[] = [];
     const oldCalls: string[] = [];
@@ -1250,7 +1279,7 @@ describe("active chat message preloading", () => {
           vi
             .mocked(sdk.threads.timeline)
             .mock.calls.filter(([a]) => a.beforeAnchorId === undefined),
-        ).toHaveLength(4);
+        ).toHaveLength(DESKTOP_OLDER_PAGE_PRELOAD_LIMIT);
 
         return new Promise((resolve) =>
           pending.push(() =>
@@ -1297,7 +1326,7 @@ describe("active chat message preloading", () => {
     }
 
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(new Set(oldCalls).size).toBe(4);
+    expect(new Set(oldCalls).size).toBe(DESKTOP_OLDER_PAGE_PRELOAD_LIMIT);
     expect(
       JSON.stringify(
         queryClient
@@ -1311,7 +1340,7 @@ describe("active chat message preloading", () => {
         .getQueryCache()
         .getAll()
         .filter((q) => q.queryKey[0] === threadTimelineQueryKey("thread-0")[0]),
-    ).toHaveLength(4);
+    ).toHaveLength(DESKTOP_OLDER_PAGE_PRELOAD_LIMIT);
     preload.unmount();
     renderHook(() => useActiveThreadPreloading(threads), { wrapper });
 
@@ -1326,7 +1355,7 @@ describe("active chat message preloading", () => {
       vi
         .mocked(sdk.threads.timeline)
         .mock.calls.filter(([a]) => a.beforeAnchorId === undefined),
-    ).toHaveLength(4);
+    ).toHaveLength(DESKTOP_OLDER_PAGE_PRELOAD_LIMIT);
   });
 
   it.each(["removed", "hidden", "runtime", "epoch", "interaction"] as const)(

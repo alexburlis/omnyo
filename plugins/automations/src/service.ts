@@ -17,6 +17,7 @@ import {
   listAutomationsForProject,
   listAutomationsForThread,
   listRunningAutomationRunsByThread,
+  parseAutomationTrigger,
   setAutomationEnabled,
   toAutomationResponse,
   toAutomationRunResponse,
@@ -24,6 +25,7 @@ import {
   closeAutomationRun,
   type AutomationEnvValues,
   type AutomationRow,
+  type AutomationRunRow,
   type Db,
 } from "./data.js";
 import type { AutomationEnvStore } from "./env-secrets.js";
@@ -122,7 +124,16 @@ export interface AutomationService {
     projectId: string;
     automationId: string;
   }): Promise<AutomationResponse>;
-  run(input: RunAutomationInput): Promise<AutomationRunRpcResponse>;
+  requestApproval?(input: {
+    projectId: string;
+    automationId: string;
+    hostId: string;
+    threadId: string;
+  }): Promise<{ id: string; state: string }>;
+  run(
+    input: RunAutomationInput,
+    approveClaim?: (run: AutomationRunRow) => void,
+  ): Promise<AutomationRunRpcResponse>;
   runs(input: ResolvedAutomationRunsInput): AutomationRunListResponse;
 }
 
@@ -204,7 +215,7 @@ function validateScriptWorkingDirectory(
 
   if (!isAbsolute(workingDirectory.path)) {
     throw new Error(
-      "A script working directory must be automation-storage, project, or an absolute path on the Omnyo server host",
+      "A script working directory must be automation-storage, project, or an absolute path on the execution machine",
     );
   }
 
@@ -924,9 +935,6 @@ export function createAutomationService(args: {
       if (input.trigger !== undefined) {
         validateTrigger(input.trigger, now);
         patch.trigger = input.trigger;
-        patch.nextRunAt = current.enabled
-          ? computeNextRunAt(input.trigger, now)
-          : null;
       }
 
       if (input.execution !== undefined) {
@@ -1041,12 +1049,33 @@ export function createAutomationService(args: {
       try {
         await env.write(current.id, { ...previousEnv, ...nextEnv });
 
-        const commit = () =>
-          updateAutomation(db, env, {
+        const commit = () => {
+          if (
+            patch.execution?.mode === "agent" ||
+            patch.trigger?.triggerType === "once"
+          )
+            scriptHostRouting?.requireUnmanaged?.(current.id);
+
+          if (patch.trigger) {
+            const latest = requireProjectAutomation(db, input);
+
+            if (
+              !isDeepStrictEqual(
+                patch.trigger,
+                parseAutomationTrigger(latest.triggerConfig),
+              )
+            )
+              patch.nextRunAt = latest.enabled
+                ? computeNextRunAt(patch.trigger, Date.now())
+                : null;
+          }
+
+          return updateAutomation(db, env, {
             projectId: input.projectId,
             automationId: input.automationId,
             patch,
           });
+        };
 
         const nextTarget =
           patch.execution === undefined
@@ -1098,7 +1127,11 @@ export function createAutomationService(args: {
         api,
         pluginDataDir,
         scriptHostRouting,
-        automation: toStoredAutomationResponse(pluginDataDir, env, updated),
+        automation: toStoredAutomationResponse(
+          pluginDataDir,
+          env,
+          requireProjectAutomation(db, input),
+        ),
       });
     },
 
@@ -1161,16 +1194,18 @@ export function createAutomationService(args: {
       const now = Date.now();
       validateTrigger(trigger, now);
 
-      const updated = await changeTarget(api, db, current.id, () =>
-        setAutomationEnabled(db, {
+      const updated = await changeTarget(api, db, current.id, () => {
+        scriptHostRouting?.requireUnmanaged?.(current.id);
+
+        return setAutomationEnabled(db, {
           projectId: input.projectId,
           automationId: current.id,
           enabled: true,
           nextRunAt: computeNextRunAt(trigger, now),
           lastError: null,
           resetConsecutiveFailures: true,
-        }),
-      );
+        });
+      });
 
       if (!updated) throw new Error("Automation not found");
       publishAutomationChange(api, input.projectId, "automations-changed");
@@ -1178,8 +1213,17 @@ export function createAutomationService(args: {
       return toStoredAutomationResponse(pluginDataDir, env, updated);
     },
 
-    async run(input) {
+    async run(input, approveClaim) {
       const automation = requireProjectAutomation(db, input);
+
+      if (approveClaim) {
+        requireStandalone(db, automation.id);
+
+        if (automation.runMode !== "script" || automation.enabled)
+          throw new Error("Review the paused script again.");
+      } else {
+        scriptHostRouting?.requireUnmanaged?.(automation.id);
+      }
 
       if (reviewedAction(db, automation.id) !== null) {
         if (!args.botSchedules)
@@ -1216,8 +1260,11 @@ export function createAutomationService(args: {
         runMode: automation.runMode,
         idempotencyKey: input.idempotencyKey ?? null,
         now,
-        persistClaim: prepared?.persist,
+        persistClaim: approveClaim ?? prepared?.persist,
       });
+
+      if (approveClaim && deduped)
+        throw new Error("A run already exists. Refresh the approval.");
 
       if (!deduped) {
         publishAutomationChange(

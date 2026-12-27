@@ -1207,6 +1207,15 @@ function dirtyInactiveThreadTimelineQueries(
   dirtyThreadTimelineQueries(context);
 }
 
+const LEADING_EDGE_TIMELINE_EVENT_TYPES = new Set<ThreadEventType>([
+  "item/agentMessage/delta",
+  "item/reasoning/textDelta",
+  "item/reasoning/summaryTextDelta",
+  "item/commandExecution/outputDelta",
+  "item/plan/delta",
+  "item/started",
+]);
+
 export function isSequencedReplyDelta(
   eventTypes: readonly ThreadEventType[] | undefined,
   timelineSequence: number | undefined,
@@ -1214,7 +1223,8 @@ export function isSequencedReplyDelta(
   return (
     timelineSequence !== undefined &&
     eventTypes?.length === 1 &&
-    eventTypes[0] === "item/agentMessage/delta"
+    eventTypes[0] !== undefined &&
+    LEADING_EDGE_TIMELINE_EVENT_TYPES.has(eventTypes[0])
   );
 }
 

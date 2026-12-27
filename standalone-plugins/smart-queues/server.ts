@@ -72,6 +72,8 @@ export default async function plugin(api: PluginApi) {
   });
   api.onDispose(() => router.dispose());
   api.events.on("message.queued", ({ entry }) => router.observe(entry));
+  api.events.on("message.dispatched", ({ entry }) => router.forget(entry.threadId));
+  api.events.on("message.cancelled", ({ entry }) => router.forget(entry.threadId));
   api.events.on("thread.idle", ({ thread }) => router.settled(thread.id));
   api.events.on("thread.failed", ({ thread }) => router.settled(thread.id));
   settleAfterMaintenance(api, router);

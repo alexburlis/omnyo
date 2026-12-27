@@ -26,9 +26,9 @@ import {
   type IgnoredPathFilter,
 } from "./workspace-root-ignores.js";
 
-const WORKSPACE_STATUS_WATCH_DEBOUNCE_MS = 75;
+const WORKSPACE_STATUS_WATCH_DEBOUNCE_MS = 200;
 
-const WORKSPACE_STATUS_WATCH_MAX_WAIT_MS = 500;
+const WORKSPACE_STATUS_WATCH_MAX_WAIT_MS = 1_000;
 
 const WORKSPACE_STATUS_WATCH_RETRY_DELAY_MS = 250;
 

@@ -33,6 +33,7 @@ async function fixture(t, outcome = "passed") {
     "scripts/lib/queue-command.mjs",
     "scripts/lib/queue-estimate.mjs",
     "scripts/lib/queue-metrics.mjs",
+    "scripts/lib/typecheck-metrics.mjs",
     "scripts/lib/verification-workers.mjs",
     "scripts/lib/verification-inputs.mjs",
     "scripts/lib/verify-templates.mjs",

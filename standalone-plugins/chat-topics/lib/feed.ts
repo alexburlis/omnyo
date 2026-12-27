@@ -94,10 +94,21 @@ export function rowLine(node: ChatNode): RowLine {
 
   const verb = CARD_LABEL[cardStateOf(node.state)];
 
-  if (work === null) return { verb, reason: "Work summary unavailable" };
+  if (work === null)
+    return {
+      verb: node.state === "idle" ? "Unassessed" : verb,
+      reason: "Work summary unavailable",
+    };
 
   const optionalDecision =
     node.state !== "need" && node.state !== "failed" && work.optionalInput.length > 0;
+
+  const { code } = work.primary.reason;
+
+  const unassessed =
+    work.primary.label === "open" && (code.startsWith("assessment-") || code === "unverified-work");
+
+  const label = optionalDecision ? "Open decision" : unassessed ? "Unassessed" : verb;
 
   const detail = [
     ...work.optionalInput.map((input) => input.label),
@@ -112,7 +123,7 @@ export function rowLine(node: ChatNode): RowLine {
   ];
 
   return {
-    verb: optionalDecision ? "Open decision" : verb,
+    verb: label,
     reason: [...new Set(detail)].join(" · "),
   };
 }
@@ -121,6 +132,13 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
   const asking = rootAttention(node).asking;
 
   if (node.state === "run" && !asking) return null;
+
+  if (node.state === "idle" || node.state === "done") {
+    const { verb, reason } = rowLine(node);
+
+    return reason ? `${verb} · ${reason}` : verb;
+  }
+
   const title = node.thread.displayTitle.trim().toLocaleLowerCase();
   const work = node.thread.work;
 

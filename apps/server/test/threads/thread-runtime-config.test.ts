@@ -535,11 +535,21 @@ describe("thread runtime config", () => {
         responder.unregister();
       }
 
-      expect(responder.requests.map(({ command }) => command.type)).toEqual([
-        "host.prepare_workspace_identity_v1",
-        "host.read_workspace_agent_context",
-        "host.device_skills",
-      ]);
+      const commandTypes = responder.requests.map(
+        ({ command }) => command.type,
+      );
+
+      expect(commandTypes).toHaveLength(3);
+      expect(commandTypes).toEqual(
+        expect.arrayContaining([
+          "host.prepare_workspace_identity_v1",
+          "host.read_workspace_agent_context",
+          "host.device_skills",
+        ]),
+      );
+      expect(
+        commandTypes.indexOf("host.prepare_workspace_identity_v1"),
+      ).toBeLessThan(commandTypes.indexOf("host.read_workspace_agent_context"));
     });
   });
 
@@ -1903,17 +1913,20 @@ describe("thread runtime config", () => {
       expect(runtimeConfig.instructions).toContain(
         "# Remote Rules\n\nRead me from the remote daemon.",
       );
-      expect(responder.requests.map(({ command }) => command)).toEqual([
-        {
-          type: "host.prepare_workspace_identity_v1",
-          rootPath: workspacePath,
-        },
-        expect.objectContaining({
-          type: "host.read_workspace_agent_context",
-          rootPath: workspacePath,
-        }),
-        { type: "host.device_skills" },
-      ]);
+      expect(responder.requests.map(({ command }) => command)).toEqual(
+        expect.arrayContaining([
+          {
+            type: "host.prepare_workspace_identity_v1",
+            rootPath: workspacePath,
+          },
+          expect.objectContaining({
+            type: "host.read_workspace_agent_context",
+            rootPath: workspacePath,
+          }),
+          { type: "host.device_skills" },
+        ]),
+      );
+      expect(responder.requests).toHaveLength(3);
     });
   });
 
@@ -2012,17 +2025,20 @@ describe("thread runtime config", () => {
         sourceRootPath: skillRootPath,
         skillFilePath,
       });
-      expect(responder.requests.map(({ command }) => command)).toEqual([
-        {
-          type: "host.prepare_workspace_identity_v1",
-          rootPath: workspacePath,
-        },
-        expect.objectContaining({
-          type: "host.read_workspace_agent_context",
-          rootPath: workspacePath,
-        }),
-        { type: "host.device_skills" },
-      ]);
+      expect(responder.requests.map(({ command }) => command)).toEqual(
+        expect.arrayContaining([
+          {
+            type: "host.prepare_workspace_identity_v1",
+            rootPath: workspacePath,
+          },
+          expect.objectContaining({
+            type: "host.read_workspace_agent_context",
+            rootPath: workspacePath,
+          }),
+          { type: "host.device_skills" },
+        ]),
+      );
+      expect(responder.requests).toHaveLength(3);
     });
   });
 
@@ -2083,28 +2099,31 @@ describe("thread runtime config", () => {
           sourceRootPath: path.posix.dirname(skillFilePath),
           skillFilePath,
         });
-        expect(responder.requests.map(({ command }) => command)).toMatchObject([
-          {
-            type: "host.prepare_workspace_identity_v1",
-            rootPath: workspacePath,
-          },
-          {
-            type: "host.read_workspace_agent_context",
-            includeAgentInstructions: true,
-            projectSkillRead: {
-              limit: 1_000,
-              maxFileBytes: 10 * 1024 * 1024,
-              maxContentBytes: 32 * 1024 * 1024,
-              excludeNames: expect.arrayContaining(["venv", "node_modules"]),
+        expect(responder.requests.map(({ command }) => command)).toEqual(
+          expect.arrayContaining([
+            {
+              type: "host.prepare_workspace_identity_v1",
+              rootPath: workspacePath,
             },
-            rootPath: workspacePath,
-            sharedSkillRoots: normalizeProviderNativeRoots({
-              user: [".agents/skills"],
-              project: [".agents/skills"],
+            expect.objectContaining({
+              type: "host.read_workspace_agent_context",
+              includeAgentInstructions: true,
+              projectSkillRead: {
+                limit: 1_000,
+                maxFileBytes: 10 * 1024 * 1024,
+                maxContentBytes: 32 * 1024 * 1024,
+                excludeNames: expect.arrayContaining(["venv", "node_modules"]),
+              },
+              rootPath: workspacePath,
+              sharedSkillRoots: normalizeProviderNativeRoots({
+                user: [".agents/skills"],
+                project: [".agents/skills"],
+              }),
             }),
-          },
-          { type: "host.device_skills" },
-        ]);
+            { type: "host.device_skills" },
+          ]),
+        );
+        expect(responder.requests).toHaveLength(3);
       },
     );
   });

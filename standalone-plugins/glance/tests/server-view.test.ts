@@ -1,7 +1,12 @@
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { describe, expect, it } from "vitest";
 import { viewsFromSnapshot, type ServerView } from "../components/inbox-views";
-import { cardPresentation, serverStatus } from "../components/presentation";
+import {
+  cardPresentation,
+  currentWorkPresentation,
+  serverStatus,
+} from "../components/presentation";
+import { archiveReadiness } from "../components/readiness";
 
 const reported = {
   status: "done" as const,
@@ -58,7 +63,7 @@ describe("the Glance chip renders the server view", () => {
     const cases = [
       ["needs-you", "needs-you"],
       ["failed", "failed"],
-      ["finished", "finished"],
+      ["finished", "open"],
       ["working", "working"],
       ["waiting", "waiting"],
       ["resting", "open"],
@@ -101,84 +106,99 @@ describe("the Glance chip renders the server view", () => {
     });
   });
 
-  it("reads every chat a snapshot names, including Runs and incident members", () => {
-    const member = (threadId: string) => ({
-      threadId,
-      title: threadId,
-      primary: { kind: "resume", targetThreadId: threadId, targetTitle: null } as const,
-      causes: [],
-      since: 1,
-      latch: threadId,
-    });
+  it.each(["runs", "incident"] as const)(
+    "keeps %s group status separate from each chat, including the latest",
+    (group) => {
+      const member = (threadId: string) => ({
+        threadId,
+        title: threadId,
+        primary: { kind: "resume", targetThreadId: threadId, targetTitle: null } as const,
+        causes: [],
+        since: 1,
+        latch: threadId,
+      });
 
-    const entry = {
-      threadId: "lead",
-      projectId: "omnyo",
-      title: "lead",
-      shelved: false,
-      automationId: null,
-      state: "needs-you" as const,
-      reason: { kind: "decision" as const, text: "Choose recovery", threadId: "lead" },
-      recap: null,
-      archiveReady: false,
-      optionalQuestion: null,
-      pendingResults: 0,
-      view: "inbox" as const,
-      card: null,
-      waiting: null,
-      running: null,
-      runs: null,
-      incident: { key: "k", label: "codex usage limit", resetAt: null, members: [member("other")] },
-      sortAt: 1,
-      latch: "l",
-    };
+      const entry = {
+        threadId: "lead",
+        projectId: "omnyo",
+        title: "lead",
+        shelved: false,
+        automationId: null,
+        state: "finished" as const,
+        reason: { kind: "recap" as const, text: "Other chat needs review", threadId: "other" },
+        recap: "Other chat recap",
+        archiveReady: false,
+        optionalQuestion: null,
+        pendingResults: 0,
+        view: "inbox" as const,
+        card: null,
+        waiting: null,
+        running: null,
+        runs: group === "runs" ? [member("lead"), member("other")] : null,
+        incident:
+          group === "incident"
+            ? {
+                key: "k",
+                label: "codex usage limit",
+                resetAt: null,
+                members: [member("lead"), member("other")],
+              }
+            : null,
+        sortAt: 1,
+        latch: "l",
+      };
 
-    const views = viewsFromSnapshot({
-      revision: "r",
-      generatedAt: 1,
-      inbox: [entry],
-      waiting: [{ ...entry, threadId: "waits", view: "waiting", incident: null }],
-      running: [],
-      shelf: [],
-      counts: {
-        inbox: 1,
-        needsYou: 1,
-        questions: 0,
-        running: 0,
-        waiting: 1,
-        onYou: [],
-        nextBackAt: null,
-      },
-      lastMove: null,
-    });
-
-    expect(views.get("other")).toEqual(views.get("lead"));
-    expect(views.get("other")?.state).toBe("needs-you");
-    expect(
-      viewsFromSnapshot(
-        {
-          revision: "stale",
-          generatedAt: 1,
-          inbox: [entry],
-          waiting: [],
-          running: [],
-          shelf: [],
-          counts: {
-            inbox: 1,
-            needsYou: 1,
-            questions: 0,
-            running: 0,
-            waiting: 0,
-            onYou: [],
-            nextBackAt: null,
-          },
-          lastMove: null,
+      const snapshot: Parameters<typeof viewsFromSnapshot>[0] = {
+        revision: "r",
+        generatedAt: 1,
+        inbox: [entry],
+        waiting: [{ ...entry, threadId: "waits", view: "waiting", runs: null, incident: null }],
+        running: [],
+        shelf: [],
+        counts: {
+          inbox: 1,
+          needsYou: 0,
+          questions: 0,
+          running: 0,
+          waiting: 1,
+          onYou: [],
+          nextBackAt: null,
         },
-        true,
-      ).get("lead")?.stale,
-    ).toBe(true);
-    expect(views.get("waits")?.view).toBe("waiting");
-  });
+        lastMove: null,
+      };
+
+      const views = viewsFromSnapshot(snapshot);
+      const stale = viewsFromSnapshot(snapshot, true);
+
+      const promoted = viewsFromSnapshot({
+        ...snapshot,
+        inbox: [{ ...entry, archiveReady: true }],
+      });
+
+      const ready = work("ready-to-archive");
+      ready.primary.reason.text = "This result was verified";
+      const pending = work("open");
+      pending.primary.reason = { code: "assessed-open", text: "This result needs a check" };
+
+      for (const id of ["lead", "other"]) {
+        const current = views.get(id) ?? null;
+        const previous = promoted.get(id) ?? null;
+        expect(archiveReadiness("ready", ready, current)).toBe("ready");
+        expect(currentWorkPresentation(ready, current).headline).toBe(ready.primary.reason.text);
+        expect(archiveReadiness("ready", pending, previous)).toBe("not-ready");
+        expect(cardPresentation(reported, undefined, pending, previous)).toMatchObject({
+          status: "open",
+          headline: pending.primary.reason.text,
+        });
+        expect(archiveReadiness("ready", null, previous)).toBe("not-ready");
+        expect(cardPresentation(reported, undefined, null, previous).status).toBe("unassessed");
+        expect(archiveReadiness("ready", ready, stale.get(id) ?? null)).toBe("not-ready");
+        expect(current?.recap).toBeNull();
+      }
+
+      expect(views.get("waits")?.view).toBe("waiting");
+    },
+  );
 });
 
 it("keeps the failure reason when the reported card says done", () => {
@@ -195,7 +215,33 @@ it("keeps the failure reason when the reported card says done", () => {
   ).toMatchObject({ status: "failed", headline: "The operation failed" });
 });
 
-it("keeps a fresh done headline over finished recap and strips agent-report boilerplate", () => {
+it.each([
+  ["assessed-open", "open"],
+  ["assessment-stale", "unassessed"],
+  ["assessment-missing", "unassessed"],
+  ["unverified-work", "unassessed"],
+])("shows the current %s reason over a saved done card without an Inbox row", (code, status) => {
+  const current = work("open");
+  current.primary.reason = { code, text: "The result needs review" };
+  const expected = { status, headline: current.primary.reason.text };
+  expect(currentWorkPresentation(current, null)).toMatchObject(expected);
+  expect(cardPresentation(reported, undefined, current)).toMatchObject(expected);
+  expect(archiveReadiness("ready", current, null)).toBe("not-ready");
+});
+
+it("vetoes an old Tidy mark when the snapshot is stale or now open", () => {
+  const ready = work("ready-to-archive");
+  expect(archiveReadiness("ready", ready, view({ archiveReady: true }))).toBe("ready");
+  expect(archiveReadiness("ready", ready, view({ archiveReady: true, stale: true }))).toBe(
+    "not-ready",
+  );
+  expect(archiveReadiness("ready", ready, view({}))).toBe("not-ready");
+  expect(archiveReadiness("ready", work("waiting"), view({ archiveReady: true }))).toBe(
+    "not-ready",
+  );
+});
+
+it("prefers the current reason over a saved done headline and strips agent-report boilerplate", () => {
   expect(
     cardPresentation(
       reported,
@@ -210,7 +256,7 @@ it("keeps a fresh done headline over finished recap and strips agent-report boil
         },
       }),
     ),
-  ).toMatchObject({ status: "finished", headline: "Card is live" });
+  ).toMatchObject({ status: "open", headline: "Long inbox recap" });
 
   expect(
     cardPresentation(
@@ -226,5 +272,5 @@ it("keeps a fresh done headline over finished recap and strips agent-report boil
         },
       }),
     ),
-  ).toMatchObject({ status: "finished", headline: "Result verified" });
+  ).toMatchObject({ status: "open", headline: "Result verified" });
 });

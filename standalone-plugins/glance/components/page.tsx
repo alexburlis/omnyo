@@ -10,7 +10,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useIndex } from "./data";
-import { useReadinessMap } from "./readiness";
+import { archiveReadiness, useReadinessMap } from "./readiness";
 import {
   nextLines,
   phaseLabels,
@@ -35,6 +35,7 @@ const groups: PresentationStatus[] = [
   "working",
   "waiting",
   "open",
+  "unassessed",
   "idle",
   "unknown",
   "finished",
@@ -207,18 +208,16 @@ export function GlancePage() {
 
                       if (thread === undefined) return null;
 
-                      const presentation = cardPresentation(
-                        card,
-                        thread,
-                        undefined,
-                        serverViews.get(card.threadId) ?? null,
+                      const view = serverViews.get(card.threadId) ?? null;
+                      const presentation = cardPresentation(card, thread, undefined, view);
+
+                      const readiness = archiveReadiness(
+                        readinessOf(card.threadId),
+                        thread.experimental_work,
+                        view,
                       );
 
-                      const readiness = readinessOf(card.threadId);
-
-                      const ready =
-                        readiness === "ready" &&
-                        (serverViews.get(card.threadId)?.archiveReady ?? true);
+                      const ready = readiness === "ready";
 
                       return (
                         <li key={card.threadId}>

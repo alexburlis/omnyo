@@ -14,7 +14,15 @@ import {
   createTempDirTracker,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  describe,
+  expect,
+  it,
+  onTestFailed,
+  vi,
+} from "vitest";
 import {
   claimAutomationScheduledRun,
   closeAutomationRun,
@@ -28,6 +36,9 @@ import {
   listAutomationRuns,
   migrations,
   parseAutomationExecution,
+  pruneExpiredAutomationRuns,
+  AUTOMATION_RUN_RETENTION_MS,
+  runningAutomationRunsIndexMigration,
   setAutomationEnabled,
   setAutomationRunThread,
   setAutomationRunTurnRequest,
@@ -35,6 +46,7 @@ import {
   type AutomationEnvValues,
   type Db,
 } from "./data.js";
+import { AUTOMATIONS_SERVER_MIGRATIONS } from "./server.js";
 import { AutomationEnvStore } from "./env-secrets.js";
 import { ingestLegacyImport } from "./legacy-import.js";
 import {
@@ -368,6 +380,49 @@ describe("data migrations", () => {
       expect(
         db.prepare("SELECT * FROM _plugin_migrations ORDER BY id").all(),
       ).toEqual(upgradedLedger);
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+
+  it("appends automation_runs_running_idx after all existing server migrations", async () => {
+    const host = createFakePluginHost();
+    const db = host.api.storage.database();
+
+    try {
+      const priorMigrations = AUTOMATIONS_SERVER_MIGRATIONS.slice(0, -1);
+      expect(AUTOMATIONS_SERVER_MIGRATIONS.at(-1)).toBe(
+        runningAutomationRunsIndexMigration,
+      );
+      expect(migrations).toHaveLength(6);
+      expect(priorMigrations).toHaveLength(46);
+
+      host.api.storage.migrate(db, priorMigrations);
+
+      const before = db
+        .prepare("SELECT * FROM _plugin_migrations ORDER BY id")
+        .all();
+
+      host.api.storage.migrate(db, AUTOMATIONS_SERVER_MIGRATIONS);
+
+      const after = db
+        .prepare("SELECT * FROM _plugin_migrations ORDER BY id")
+        .all();
+
+      expect(after).toHaveLength(AUTOMATIONS_SERVER_MIGRATIONS.length);
+      expect(after.slice(0, priorMigrations.length)).toEqual(before);
+      expect(after[priorMigrations.length]).toMatchObject({
+        id: priorMigrations.length,
+      });
+
+      const indexRow = db
+        .prepare(
+          "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name = 'automation_runs_running_idx'",
+        )
+        .get() as { name: string; sql: string } | undefined;
+
+      expect(indexRow?.name).toBe("automation_runs_running_idx");
+      expect(indexRow?.sql).toContain("WHERE status = 'running'");
     } finally {
       await host.harness.dispose();
     }
@@ -1765,7 +1820,7 @@ describe("automation service", () => {
           workingDirectory: { type: "path", path: "relative/path" },
         },
       }),
-    ).rejects.toThrow("absolute path on the Omnyo server host");
+    ).rejects.toThrow("absolute path on the execution machine");
     await expect(
       service.update({
         projectId: "proj_test",
@@ -2795,53 +2850,47 @@ describe("script process containment", () => {
       const pluginDataDir = tempDirs.create();
 
       const scriptDir = automationScriptDir(pluginDataDir, "auto_worker");
-      let workerPid: number | undefined;
+      await mkdir(scriptDir, { recursive: true });
+      await writeFile(
+        join(scriptDir, "worker.mjs"),
+        [
+          'import { spawn } from "node:child_process";',
+          'const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+          "worker.unref();",
+          "console.log(JSON.stringify({ worker: worker.pid }));",
+          `process.exit(${exitCode});`,
+        ].join("\n"),
+      );
 
-      try {
-        await mkdir(scriptDir, { recursive: true });
-        await writeFile(
-          join(scriptDir, "worker.mjs"),
-          [
-            'import { spawn } from "node:child_process";',
-            'const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
-            "worker.unref();",
-            "console.log(JSON.stringify({ worker: worker.pid }));",
-            `process.exit(${exitCode});`,
-          ].join("\n"),
-        );
+      const result = await executeStoredScript({
+        pluginDataDir,
+        automationId: "auto_worker",
+        runId: "run_worker",
+        projectId: "proj_test",
+        scriptFile: "worker.mjs",
+        interpreter: "node",
+        timeoutMs: 30_000,
+        serverUrl: "http://127.0.0.1:1",
+        workingDir: scriptsRoot(pluginDataDir),
+      });
 
-        const result = await executeStoredScript({
-          pluginDataDir,
-          automationId: "auto_worker",
-          runId: "run_worker",
-          projectId: "proj_test",
-          scriptFile: "worker.mjs",
-          interpreter: "node",
-          timeoutMs: 30_000,
-          serverUrl: "http://127.0.0.1:1",
-          workingDir: scriptsRoot(pluginDataDir),
-        });
+      const workerMatch = result.output.match(/"worker":(\d+)/u);
+      expect(workerMatch).not.toBeNull();
 
-        const workerMatch = result.output.match(/"worker":(\d+)/u);
-        expect(workerMatch).not.toBeNull();
-
-        const parsedWorkerPid = Number(workerMatch?.[1]);
-        workerPid = parsedWorkerPid;
-        expect(Number.isSafeInteger(parsedWorkerPid)).toBe(true);
-        expect(result.exitCode).toBe(exitCode);
-        expect(result.timedOut).toBe(false);
-        await expect
-          .poll(() => isProcessRunning(parsedWorkerPid), { timeout: 2_000 })
-          .toBe(false);
-      } finally {
-        if (workerPid !== undefined && Number.isSafeInteger(workerPid)) {
-          try {
-            process.kill(workerPid, "SIGKILL");
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-          }
+      const parsedWorkerPid = Number(workerMatch?.[1]);
+      expect(Number.isSafeInteger(parsedWorkerPid)).toBe(true);
+      onTestFailed(() => {
+        try {
+          process.kill(parsedWorkerPid, "SIGKILL");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
         }
-      }
+      });
+      expect(result.exitCode).toBe(exitCode);
+      expect(result.timedOut).toBe(false);
+      await expect
+        .poll(() => isProcessRunning(parsedWorkerPid), { timeout: 2_000 })
+        .toBe(false);
     },
   );
 
@@ -3457,5 +3506,65 @@ describe("legacy import", () => {
         testCase.name,
       ).rejects.toThrow(/does not match/u);
     }
+  });
+});
+
+describe("automation run retention", () => {
+  it("prunes expired terminal runs without touching recent or running runs", () => {
+    const db = new Database(":memory:");
+
+    for (const statement of migrations) db.exec(statement);
+
+    const now = 1_800_000_000_000;
+    const oldStart = now - AUTOMATION_RUN_RETENTION_MS - 10_000;
+    const oldFinish = now - AUTOMATION_RUN_RETENTION_MS - 5_000;
+    const automation = createScheduledAutomation(db, oldStart, "auto_ret");
+
+    const expiredRun = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "script",
+      now: oldStart,
+    }).run;
+
+    closeAutomationRun(db, {
+      runId: expiredRun.id,
+      status: "succeeded",
+      output: "old",
+      exitCode: 0,
+      now: oldFinish,
+    });
+
+    const recentRun = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "script",
+      now: now - 60_000,
+    }).run;
+
+    closeAutomationRun(db, {
+      runId: recentRun.id,
+      status: "succeeded",
+      output: "recent",
+      exitCode: 0,
+      now: now - 30_000,
+    });
+
+    const activeRun = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "script",
+      now: oldStart,
+    }).run;
+
+    const removed = pruneExpiredAutomationRuns(db, now, { force: true });
+    expect(removed).toBe(1);
+
+    const remainingIds = listAutomationRuns(db, {
+      automationId: automation.id,
+      limit: 10,
+    }).map((r) => r.id);
+
+    expect(remainingIds).toContain(recentRun.id);
+    expect(remainingIds).toContain(activeRun.id);
+    expect(remainingIds).not.toContain(expiredRun.id);
+    db.close();
   });
 });

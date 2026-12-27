@@ -2340,6 +2340,20 @@ try {
 
   await page.locator(".ct-list").waitFor({ state: "visible" });
 
+  if (process.argv.includes("--shared-spinners") || process.argv.includes("--spinner-only")) {
+    // The isolated plugin bundle consumes these tokens from the host theme.
+    await page.addStyleTag({
+      content: `:root {
+        --motion-ease-spinner: cubic-bezier(0.37, 0, 0.63, 1);
+        --primary: oklch(0.82 0.008 267);
+        --timeline-accent: oklch(0.72 0.09 250);
+      }
+      main[data-omnyo-plugin="chat-topics"] {
+        --muted-foreground-on-fill: color-mix(in oklch, var(--muted-foreground) 49%, var(--foreground));
+      }`,
+    });
+  }
+
   if (process.argv.includes("--shared-spinners")) {
     await page.mouse.move(800, 700);
     await page.evaluate(() => {
@@ -2472,13 +2486,45 @@ try {
     assert.ok(phaseError.drift < 1 / 256);
     checks.push("Hover, independent 105% and 120% boosts and phase-preserving return");
 
-    for (const settings of [{ reducedMotion: "reduce" }, { forcedColors: "active" }]) {
-      await page.emulateMedia(settings);
+    const stopped = async () => {
       await strip.waitFor({ state: "detached" });
-      await local();
-      await page.emulateMedia({ reducedMotion: "no-preference", forcedColors: "none" });
-      assert.deepEqual(await shared(), first);
-    }
+      await page.waitForFunction(() => {
+        const rings = [...document.querySelectorAll(".ct-dot-ring.omnyo-spinner")];
+
+        return (
+          rings.length >= 3 &&
+          rings.every(
+            (ring) =>
+              getComputedStyle(ring).opacity === "1" &&
+              !ring.getAnimations({ subtree: true }).some((a) => a.playState === "running"),
+          )
+        );
+      });
+    };
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await stopped();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    assert.deepEqual(await shared(), first);
+
+    const visibility = (hidden) =>
+      page.evaluate((hidden) => {
+        if (hidden) Object.defineProperty(document, "hidden", { configurable: true, value: true });
+        else Reflect.deleteProperty(document, "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, hidden);
+
+    await visibility(true);
+    await stopped();
+    await visibility(false);
+    assert.deepEqual(await shared(), first);
+
+    await page.emulateMedia({ forcedColors: "active" });
+    await strip.waitFor({ state: "detached" });
+    await local();
+    await page.emulateMedia({ forcedColors: "none" });
+    assert.deepEqual(await shared(), first);
+    checks.push("Reduced motion and document visibility stop every ring and restore sharing");
 
     await page.evaluate(() => (document.documentElement.style.colorScheme = "light"));
     await frame();
@@ -2496,7 +2542,7 @@ try {
       ),
     );
     assert.deepEqual(await shared(), first);
-    checks.push("Reduced motion, forced colors, missing assets and lazy theme changes");
+    checks.push("Forced colors, missing assets and lazy theme changes");
 
     await page.locator(".ct-list").evaluate((list) => (list.scrollTop = list.scrollHeight));
     await strip.waitFor({ state: "detached" });
@@ -2533,13 +2579,16 @@ try {
           const rect = dot.getBoundingClientRect();
           const ring = dot.querySelector(".ct-dot-ring");
           const before = getComputedStyle(ring).transform;
-          const until = performance.now() + 600;
+          const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+          const until = performance.now() + (reduce ? 0 : 600);
 
           while (before === getComputedStyle(ring).transform && performance.now() < until)
             await new Promise(requestAnimationFrame);
 
           return {
             moving: before !== getComputedStyle(ring).transform,
+            running: ring.getAnimations({ subtree: true }).some((a) => a.playState === "running"),
+            reduce,
             opacity: getComputedStyle(surface).opacity,
             right: line.getBoundingClientRect().right - rect.left - rect.width / 2,
             clearsMenu:
@@ -2549,7 +2598,8 @@ try {
 
       const rest = await measure();
 
-      assert.equal(rest.moving, true, label + " spinner rotates");
+      assert.equal(rest.moving, !rest.reduce, label + " respects motion preference");
+      assert.equal(rest.running, !rest.reduce, label + " only runs with motion");
       assert.equal(rest.opacity, "0.6", label + " working opacity");
       assert.equal(await current.locator(".ct-age").count(), 0, label + " spinner replaces age");
       assert.equal(rest.right, 12, label + " spinner sits at the right edge");
@@ -2560,7 +2610,8 @@ try {
       assert.equal(hot.clearsMenu, true, label + " menu fits before the spinner");
       assert.equal(hot.right, rest.right, label + " hover keeps the spinner still");
       assert.equal(hot.opacity, rest.opacity);
-      assert.equal(hot.moving, true);
+      assert.equal(hot.moving, !rest.reduce);
+      assert.equal(hot.running, !rest.reduce);
       const menu = current.locator(".cg-row-menu");
 
       await menu.click();
@@ -2601,22 +2652,50 @@ try {
 
     const round = '[data-sidebar-thread-id="active"] .ct-dot-ring';
 
-    const commands = async (backgroundCommands) => {
-      await page.evaluate((backgroundCommands) => {
-        globalThis.__rowInteractions.patch("active", {
-          activity: {
-            workflows: 0,
-            backgroundAgents: 0,
-            backgroundCommands,
-            planMode: 0,
-            goals: 0,
-          },
-        });
-      }, backgroundCommands);
+    const commands = async (backgroundCommands, subagents = 0) => {
+      await page.evaluate(
+        ([backgroundCommands, subagents]) => {
+          globalThis.__rowInteractions.patch("active", {
+            activity: {
+              workflows: 0,
+              backgroundAgents: 0,
+              backgroundCommands,
+              experimental_subagents: subagents,
+              planMode: 0,
+              goals: 0,
+            },
+          });
+        },
+        [backgroundCommands, subagents],
+      );
       await frame();
     };
 
     await expectPace(round, 90, 3);
+
+    const dot = row("active").locator('[data-dot="run"]');
+    await dot.evaluate((node) => (node.style.translate = "-200vw"));
+    await page.waitForFunction(
+      (selector) =>
+        document
+          .querySelector(selector)
+          .getAnimations({ subtree: true })
+          .every((a) => a.playState === "paused"),
+      round,
+    );
+    await commands(1);
+    assert.equal(await ring.getAttribute("data-boost"), null);
+    await commands(0);
+    await dot.evaluate((node) => node.style.removeProperty("translate"));
+    await page.waitForFunction(
+      (selector) =>
+        document
+          .querySelector(selector)
+          .getAnimations({ subtree: true })
+          .every((a) => a.playState === "running"),
+      round,
+    );
+    checks.push("Clipped chat rings pause without boosting and resume on return");
 
     const arcs = await ring.evaluate((node) =>
       ["::before", "::after"].map((pseudo) => getComputedStyle(node, pseudo).backgroundImage),
@@ -2649,12 +2728,12 @@ try {
       const fixture = globalThis.__rowInteractions;
       delete document.documentElement.dataset.windowVibrancy;
       fixture.shortcuts.active = { label: "⌘1", ariaKeyshortcuts: "Meta+1" };
-      fixture.patch("callback", { parentThreadId: "active" });
+      fixture.patch("active", { originKind: "handoff", sourceThreadId: "callback" });
     });
     await row("active").locator("kbd").waitFor();
-    await commands(2);
-    await expectPace(round, 90, 1);
-    await check("active", "Project chat with shortcut and subchat toggle under Reduce Motion");
+    await commands(2, 1);
+    await expectPace(round, 90, 0);
+    await check("active", "Project chat with shortcut and earlier chat toggle under Reduce Motion");
     await setScope(null);
     await check("active", "Unscoped project chat with count");
     assert.equal(await row("active").locator(".ct-dot-count").textContent(), "1");
@@ -2748,8 +2827,8 @@ try {
 
     assert.deepEqual(
       await sample(),
-      expected,
-      "The border moves around the stationary project icon even with vibrancy and Reduce Motion",
+      { ...expected, moving: false },
+      "The project border remains visible and stationary with vibrancy and Reduce Motion",
     );
     assert.equal(await parent.locator(".ct-dot, .ctf-row-mark, .ct-age").count(), 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -2787,20 +2866,24 @@ try {
         undefined,
         { timeout: 3000 },
       );
+      await page
+        .locator(`[data-feed-row="active"] [role="progressbar"][aria-valuenow="${done}"]`)
+        .waitFor({ timeout: 3000 });
       assert.equal(await progress.getAttribute("aria-valuenow"), String(done));
     }
 
     checks.push("The progress bar appears with the first completed step and tracks later steps");
 
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expectPace(border, 90, 1);
+    await expectPace(border, 90, 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expectPace(border, 90, 1);
     checks.push("Late project rings stay in phase through progress updates");
     await parent.hover({ position: { x: 30, y: 10 } });
     const toggle = parent.locator(".ct-kids");
 
     if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-    await check("callback", "Inbox subchat");
+    await check("callback", "Earlier chat in Inbox");
     assert.equal(
       await row("callback").evaluate((kid) => getComputedStyle(kid.closest(".ctf-row")).opacity),
       "1",
@@ -3225,7 +3308,7 @@ try {
       await frame();
       const open = row("pinned");
       assert.equal(await open.locator(".ct-row-title").textContent(), "Pinned chat");
-      assert.equal(await open.locator(".ct-row-summary").textContent(), "Existing draft subtitle");
+      assert.equal(await open.locator(".ct-row-summary").textContent(), "Open · Recorded work");
       assert.equal(
         await row("active").locator(".ct-row-summary").count(),
         0,
@@ -3295,7 +3378,10 @@ try {
       experimental_work: null,
     });
     await frame();
-    assert.equal(await row("pinned").locator(".ct-row-summary").count(), 0);
+    assert.equal(
+      await row("pinned").locator(".ct-row-summary").textContent(),
+      "Unassessed · Work summary unavailable",
+    );
     await finishRun({
       reportedChecks: [
         "desktop and narrow sidebar show title and current summary on separate lines",

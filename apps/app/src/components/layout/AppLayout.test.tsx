@@ -1241,13 +1241,13 @@ describe("Settings entry and exit", () => {
     expect(currentPath()).toBe("/settings/machines");
   });
 
-  it("reveals desktop Settings, retains explicit General on resize and restores the collapsed app", () => {
+  it("keeps the desktop sidebar state in Settings, retains explicit General on resize and restores the collapsed app", () => {
     const view = render(tree(false), "owner");
     const toggle = screen.getByText("Toggle with command");
     fireEvent.click(toggle);
     expect(toggle.dataset.desktop).toBe("false");
     click("Toggle settings");
-    expect(toggle.dataset.desktop).toBe("true");
+    expect(toggle.dataset.desktop).toBe("false");
     click("General page");
     view.rerender(tree(true));
     expect(currentPath()).toBe("/settings/general");
@@ -1371,6 +1371,7 @@ describe("compact Settings stack", () => {
     expect(screen.getByTestId("settings-header-proof").textContent).toContain(
       "General",
     );
+    expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
     fireEvent.click(screen.getByRole("link", { name: "Back to Settings" }));
     expect(screen.getByTestId("location").textContent).toBe("/settings");
     expect(screen.getByRole("link", { name: "General" })).toBeDefined();
@@ -1420,6 +1421,13 @@ describe("compact Settings stack", () => {
     expect(screen.getByTestId("settings-header-proof").textContent).toBe(
       "Settings",
     );
+    const contentShell = screen.getByTestId("app-layout-content-shell");
+    expect(
+      contentShell.contains(screen.getByTestId("settings-page-layout")),
+    ).toBe(true);
+    expect(
+      contentShell.contains(screen.getByTestId("settings-sidebar-body")),
+    ).toBe(true);
   });
 });
 

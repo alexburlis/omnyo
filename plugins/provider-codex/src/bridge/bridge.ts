@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { traceCodexOutput, traceCodexNotification } from "./handoff-trace.js";
 import { rejectAmbientConfinement } from "./protected-ask.js";
 import {
   CodexYieldExchange,
@@ -202,11 +203,19 @@ const CODEX_POOL_AUTH_TOKEN_ENV = "CODEX_POOL_AUTH_TOKEN";
 
 const CODEX_HOME_ENV = "CODEX_HOME";
 
+const traceHandoffs = process.env.OMNYO_CODEX_HANDOFF_TRACE === "1";
+
 const CODEX_SHARED_APP_SERVER_ENV = "OMNYO_CODEX_SHARED_APP_SERVER";
 
 const CODEX_IDLE_RECYCLE_BYTES_ENV = "OMNYO_CODEX_IDLE_RECYCLE_BYTES";
 
 const DEFAULT_CODEX_IDLE_RECYCLE_BYTES = 512 * 1024 * 1024;
+
+const CODEX_BUSY_DRAIN_BYTES_ENV = "OMNYO_CODEX_BUSY_DRAIN_BYTES";
+
+const DEFAULT_CODEX_BUSY_DRAIN_BYTES = 1024 * 1024 * 1024;
+
+const MAX_DRAINING_SHARED_CONNECTIONS_PER_POOL = 2;
 
 const CODEX_IDLE_RECYCLE_CHECK_INTERVAL_MS = 30_000;
 
@@ -380,11 +389,14 @@ function codexAppServerPoolKey(
     .digest("hex");
 }
 
-function readCodexIdleRecycleBytes(): number | null {
-  const raw = process.env[CODEX_IDLE_RECYCLE_BYTES_ENV];
+function readCodexByteThreshold(
+  envName: string,
+  defaultBytes: number,
+): number | null {
+  const raw = process.env[envName];
 
   if (raw === undefined || raw === "") {
-    return DEFAULT_CODEX_IDLE_RECYCLE_BYTES;
+    return defaultBytes;
   }
 
   if (raw === "0") {
@@ -393,74 +405,26 @@ function readCodexIdleRecycleBytes(): number | null {
 
   const parsed = Number(raw);
 
-  return Number.isSafeInteger(parsed) && parsed > 0
-    ? parsed
-    : DEFAULT_CODEX_IDLE_RECYCLE_BYTES;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : defaultBytes;
 }
 
-const TOP_MEMORY_UNIT_MULTIPLIERS: Record<string, number> = {
-  "": 1,
-  B: 1,
-  K: 1024,
-  M: 1024 ** 2,
-  G: 1024 ** 3,
-  T: 1024 ** 4,
-};
+function readCodexIdleRecycleBytes(): number | null {
+  return readCodexByteThreshold(
+    CODEX_IDLE_RECYCLE_BYTES_ENV,
+    DEFAULT_CODEX_IDLE_RECYCLE_BYTES,
+  );
+}
 
-function parseTopMemoryBytes(stdout: string, pid: number): number | null {
-  const pidPrefix = `${pid}`;
-
-  for (const line of stdout.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-
-    if (!trimmed.startsWith(pidPrefix)) {
-      continue;
-    }
-
-    const parts = trimmed.split(/\s+/u);
-
-    if (parts[0] !== pidPrefix || parts.length < 2) {
-      continue;
-    }
-
-    const match = /^(\d+(?:\.\d+)?)([BKMGT]?)[+-]?$/iu.exec(parts[1] ?? "");
-
-    if (match === null) {
-      continue;
-    }
-
-    const amount = Number(match[1]);
-
-    const multiplier =
-      TOP_MEMORY_UNIT_MULTIPLIERS[(match[2] ?? "").toUpperCase()];
-
-    if (Number.isFinite(amount) && multiplier !== undefined) {
-      return Math.round(amount * multiplier);
-    }
-  }
-
-  return null;
+function readCodexBusyDrainBytes(): number | null {
+  return readCodexByteThreshold(
+    CODEX_BUSY_DRAIN_BYTES_ENV,
+    DEFAULT_CODEX_BUSY_DRAIN_BYTES,
+  );
 }
 
 async function readProcessFootprintBytes(pid: number): Promise<number | null> {
   if (process.platform === "win32") {
     return null;
-  }
-
-  if (process.platform === "darwin") {
-    try {
-      const { stdout } = await execFileAsync(
-        "/usr/bin/top",
-        ["-l", "1", "-stats", "pid,mem", "-pid", String(pid)],
-        { timeout: 3_000 },
-      );
-
-      const parsed = parseTopMemoryBytes(stdout, pid);
-
-      if (parsed !== null) {
-        return parsed;
-      }
-    } catch {}
   }
 
   try {
@@ -747,6 +711,14 @@ interface SharedCodexAppServer {
   connection: CodexAppServerConnection;
   initPromise: Promise<InitializedChild>;
   attachedSessions: Set<CodexBridgeSession>;
+  sandboxReads: Map<string, ReturnType<typeof readCodexSandboxControl>>;
+  sandboxCache: Map<
+    string,
+    {
+      value: Awaited<ReturnType<typeof readCodexSandboxControl>>;
+      expiresAt: number;
+    }
+  >;
   threadLifecycle: SharedThreadLifecycleRegistry<CodexBridgeSession>;
   subagentToRootCodexThreadId: Map<string, string>;
   activeStartingSession: CodexBridgeSession | null;
@@ -754,6 +726,7 @@ interface SharedCodexAppServer {
   lastFootprintCheckAtMs: number;
   footprintCheckInFlight: boolean;
   poolTokenExpiresAtMs: number | null;
+  draining: boolean;
   closing: boolean;
   killPromise: Promise<void> | null;
 }
@@ -857,6 +830,8 @@ function createSubAgentUnloader(
 const sessionsByOmnyoThreadId = new Map<string, CodexBridgeSession>();
 
 const sharedConnectionsByPoolKey = new Map<string, SharedCodexAppServer>();
+
+const activeSharedConnections = new Set<SharedCodexAppServer>();
 
 const maintenanceConnections = new Set<CodexAppServerConnection>();
 
@@ -1149,20 +1124,29 @@ function dispatchSessionNotification(
     session.threadStartedAt ??= performance.now();
   }
 
+  if (
+    traceHandoffs &&
+    (method === "rawResponseItem/completed" || method === "item/completed")
+  ) {
+    traceCodexNotification(method, params);
+  }
+
   if (session.pooled && method === "rawResponseItem/completed") {
-    const readyAtMs = Date.now();
     const type = notificationItemType(params);
 
-    const toolOutput =
-      type === "function_call_output" || type === "custom_tool_call_output"
-        ? codexToolOutputNotificationSchema.safeParse(params)
-        : undefined;
-
     if (
-      toolOutput?.success &&
-      toolOutput.data.threadId ===
+      (type === "function_call_output" || type === "custom_tool_call_output") &&
+      typeof params === "object" &&
+      params !== null &&
+      "item" in params &&
+      typeof params.item === "object" &&
+      params.item !== null &&
+      "output" in params.item &&
+      Array.isArray(params.item.output) &&
+      "threadId" in params &&
+      params.threadId ===
         currentSession(session.appThreadId, session.serial)?.codexThreadId &&
-      toolOutput.data.item.output.some(
+      params.item.output.some(
         (part) =>
           typeof part === "object" &&
           part !== null &&
@@ -1172,7 +1156,7 @@ function dispatchSessionNotification(
     ) {
       sendNotification(experimental_PROVIDER_TOOL_IMAGE_READY_METHOD, {
         threadId: session.appThreadId,
-        readyAtMs,
+        readyAtMs: Date.now(),
       });
     }
   }
@@ -1411,7 +1395,12 @@ function detachSessionFromShared(
     return shared.killPromise ?? Promise.resolve();
   }
 
-  if (shared.attachedSessions.size === 0 && !options.keepConnectionAlive) {
+  if (
+    shared.attachedSessions.size === 0 &&
+    (!options.keepConnectionAlive ||
+      shared.draining ||
+      sharedConnectionsByPoolKey.get(shared.key) !== shared)
+  ) {
     return killSharedConnection(shared);
   }
 
@@ -1437,13 +1426,153 @@ function detachSessionFromShared(
   return closePromise;
 }
 
+function areAllAttachedSessionsIdle(shared: SharedCodexAppServer): boolean {
+  for (const session of shared.attachedSessions) {
+    if (!isSessionIdle(session)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+async function recycleSharedConnection(
+  shared: SharedCodexAppServer,
+): Promise<void> {
+  shared.closing = true;
+  shared.draining = false;
+
+  if (sharedConnectionsByPoolKey.get(shared.key) === shared) {
+    sharedConnectionsByPoolKey.delete(shared.key);
+  }
+
+  const sessions = [...shared.attachedSessions];
+
+  const recycleExitPromise = (async () => {
+    await Promise.allSettled(
+      sessions.flatMap((session) =>
+        shared.threadLifecycle
+          .ownedCodexThreadIds(session)
+          .map((codexId) =>
+            shared.threadLifecycle.beginClose(
+              codexId,
+              session,
+              shared.connection,
+            ),
+          ),
+      ),
+    );
+
+    await killSharedConnection(shared);
+  })();
+
+  for (const session of sessions) {
+    if (session.sharedConnection === shared) {
+      const existingExit = session.previousChildExit;
+      session.previousChildExit =
+        existingExit === null
+          ? recycleExitPromise
+          : Promise.all([existingExit, recycleExitPromise]).then(
+              () => undefined,
+            );
+      session.sharedConnection = null;
+      session.connection = null;
+    }
+  }
+
+  shared.attachedSessions.clear();
+  shared.subagentToRootCodexThreadId.clear();
+
+  await recycleExitPromise;
+}
+
+async function maybeDrainBloatedSharedConnection(
+  shared: SharedCodexAppServer,
+): Promise<void> {
+  const drainThreshold = readCodexBusyDrainBytes();
+
+  if (
+    drainThreshold === null ||
+    shared.closing ||
+    shared.draining ||
+    shared.connection.exited ||
+    shared.attachedSessions.size === 0 ||
+    shared.activeStartingSession !== null ||
+    shared.footprintCheckInFlight ||
+    sharedConnectionsByPoolKey.get(shared.key) !== shared
+  ) {
+    return;
+  }
+
+  let drainingCount = 0;
+
+  for (const candidate of activeSharedConnections) {
+    if (
+      candidate.key === shared.key &&
+      candidate.draining &&
+      !candidate.closing &&
+      !candidate.connection.exited
+    ) {
+      drainingCount += 1;
+    }
+  }
+
+  if (drainingCount >= MAX_DRAINING_SHARED_CONNECTIONS_PER_POOL) {
+    return;
+  }
+
+  const now = Date.now();
+
+  if (
+    shared.lastFootprintCheckAtMs > 0 &&
+    now - shared.lastFootprintCheckAtMs < CODEX_IDLE_RECYCLE_CHECK_INTERVAL_MS
+  ) {
+    return;
+  }
+
+  const pid = shared.connection.pid;
+
+  if (pid === undefined) {
+    return;
+  }
+
+  shared.lastFootprintCheckAtMs = now;
+  shared.footprintCheckInFlight = true;
+  let shouldRecycleNow = false;
+
+  try {
+    const footprintBytes = await readProcessFootprintBytes(pid);
+
+    if (
+      footprintBytes === null ||
+      footprintBytes <= drainThreshold ||
+      shared.closing ||
+      shared.draining ||
+      shared.connection.exited ||
+      sharedConnectionsByPoolKey.get(shared.key) !== shared
+    ) {
+      return;
+    }
+
+    shared.draining = true;
+    sharedConnectionsByPoolKey.delete(shared.key);
+    shouldRecycleNow =
+      shared.attachedSessions.size > 0 &&
+      shared.activeStartingSession === null &&
+      areAllAttachedSessionsIdle(shared);
+  } finally {
+    shared.footprintCheckInFlight = false;
+  }
+
+  if (shouldRecycleNow) {
+    await maybeRecycleIdleSharedConnection(shared);
+  }
+}
+
 async function maybeRecycleIdleSharedConnection(
   shared: SharedCodexAppServer,
 ): Promise<void> {
-  const threshold = readCodexIdleRecycleBytes();
-
   if (
-    threshold === null ||
     shared.closing ||
     shared.connection.exited ||
     shared.attachedSessions.size === 0 ||
@@ -1453,10 +1582,38 @@ async function maybeRecycleIdleSharedConnection(
     return;
   }
 
-  for (const session of shared.attachedSessions) {
-    if (!isSessionIdle(session)) {
-      return;
+  if (!areAllAttachedSessionsIdle(shared)) {
+    void maybeDrainBloatedSharedConnection(shared);
+
+    return;
+  }
+
+  if (shared.draining) {
+    shared.footprintCheckInFlight = true;
+
+    try {
+      if (
+        shared.closing ||
+        shared.connection.exited ||
+        shared.attachedSessions.size === 0 ||
+        shared.activeStartingSession !== null ||
+        !areAllAttachedSessionsIdle(shared)
+      ) {
+        return;
+      }
+
+      await recycleSharedConnection(shared);
+    } finally {
+      shared.footprintCheckInFlight = false;
     }
+
+    return;
+  }
+
+  const threshold = readCodexIdleRecycleBytes();
+
+  if (threshold === null) {
+    return;
   }
 
   const now = Date.now();
@@ -1486,61 +1643,13 @@ async function maybeRecycleIdleSharedConnection(
       shared.closing ||
       shared.connection.exited ||
       shared.attachedSessions.size === 0 ||
-      shared.activeStartingSession !== null
+      shared.activeStartingSession !== null ||
+      !areAllAttachedSessionsIdle(shared)
     ) {
       return;
     }
 
-    for (const session of shared.attachedSessions) {
-      if (!isSessionIdle(session)) {
-        return;
-      }
-    }
-
-    shared.closing = true;
-
-    if (sharedConnectionsByPoolKey.get(shared.key) === shared) {
-      sharedConnectionsByPoolKey.delete(shared.key);
-    }
-
-    const sessions = [...shared.attachedSessions];
-
-    const recycleExitPromise = (async () => {
-      await Promise.allSettled(
-        sessions.flatMap((session) =>
-          shared.threadLifecycle
-            .ownedCodexThreadIds(session)
-            .map((codexId) =>
-              shared.threadLifecycle.beginClose(
-                codexId,
-                session,
-                shared.connection,
-              ),
-            ),
-        ),
-      );
-
-      await killSharedConnection(shared);
-    })();
-
-    for (const session of sessions) {
-      if (session.sharedConnection === shared) {
-        const existingExit = session.previousChildExit;
-        session.previousChildExit =
-          existingExit === null
-            ? recycleExitPromise
-            : Promise.all([existingExit, recycleExitPromise]).then(
-                () => undefined,
-              );
-        session.sharedConnection = null;
-        session.connection = null;
-      }
-    }
-
-    shared.attachedSessions.clear();
-    shared.subagentToRootCodexThreadId.clear();
-
-    await recycleExitPromise;
+    await recycleSharedConnection(shared);
   } finally {
     shared.footprintCheckInFlight = false;
   }
@@ -1600,6 +1709,7 @@ function acquireSharedConnection(
     },
     onExit: (info) => {
       shared.closing = true;
+      activeSharedConnections.delete(shared);
 
       if (sharedConnectionsByPoolKey.get(shared.key) === shared) {
         sharedConnectionsByPoolKey.delete(shared.key);
@@ -1637,6 +1747,8 @@ function acquireSharedConnection(
     connection,
     initPromise,
     attachedSessions: new Set(),
+    sandboxReads: new Map(),
+    sandboxCache: new Map(),
     threadLifecycle: new SharedThreadLifecycleRegistry(),
     subagentToRootCodexThreadId: new Map(),
     activeStartingSession: null,
@@ -1644,11 +1756,13 @@ function acquireSharedConnection(
     lastFootprintCheckAtMs: 0,
     footprintCheckInFlight: false,
     poolTokenExpiresAtMs: incomingTokenExpiresAtMs,
+    draining: false,
     closing: false,
     killPromise: null,
   };
 
   sharedConnectionsByPoolKey.set(poolKey, shared);
+  activeSharedConnections.add(shared);
 
   return shared;
 }
@@ -2086,14 +2200,6 @@ const codexThreadStartedNotificationSchema = z
   })
   .passthrough();
 
-const codexToolOutputNotificationSchema = z.object({
-  threadId: z.string().min(1),
-  item: z.object({
-    type: z.enum(["function_call_output", "custom_tool_call_output"]),
-    output: z.custom<readonly unknown[]>(Array.isArray),
-  }),
-});
-
 function toProviderRuntimeEvent(
   method: string,
   params: unknown,
@@ -2143,7 +2249,7 @@ async function handleChildNotification(
         session.codexThreadId !== null &&
         thread.id !== session.codexThreadId
       ) {
-        session.translator.observeChildThread(thread.id);
+        session.translator.observeChildThread(thread.id, thread.parentThreadId);
 
         return;
       }
@@ -2199,6 +2305,18 @@ async function handleChildNotification(
     const parsed = codexTurnNotificationPeekSchema.safeParse(params);
 
     if (parsed.success) {
+      if (
+        session.codexThreadId &&
+        parsed.data.threadId !== session.codexThreadId
+      ) {
+        session.translator.observeChildThread(
+          parsed.data.threadId,
+          session.sharedConnection?.subagentToRootCodexThreadId.get(
+            parsed.data.threadId,
+          ) ?? session.codexThreadId,
+        );
+      }
+
       session.codexThreadIdsByTurnId.set(
         parsed.data.turn.id,
         parsed.data.threadId,
@@ -2403,6 +2521,9 @@ function handleChildRequest(
     })
       .then((result) => {
         if (yieldOrigin) session.yieldExchange?.replied(yieldOrigin, result);
+
+        if (traceHandoffs)
+          traceCodexOutput("dynamic", parsed.data.threadId, parsed.data.callId);
         responder.result(result);
       })
       .catch((error: unknown) => {
@@ -2712,6 +2833,43 @@ const UNREAD_SANDBOX_CONTROL: CodexSandboxControl = {
   kind: "sandbox",
   workspaceNetworkAccess: false,
 };
+
+const CODEX_SANDBOX_CACHE_TTL_MS = 30_000;
+
+function inspectSandbox(
+  connection: CodexAppServerConnection,
+  shared: SharedCodexAppServer | null,
+  cwd: string,
+) {
+  if (!shared) return readCodexSandboxControl(connection, cwd);
+
+  const cached = shared.sandboxCache.get(cwd);
+
+  if (cached !== undefined && cached.expiresAt > Date.now()) {
+    return Promise.resolve(cached.value);
+  }
+
+  const pending = shared.sandboxReads.get(cwd);
+
+  if (pending) return pending;
+
+  const read = readCodexSandboxControl(connection, cwd)
+    .then((value) => {
+      shared.sandboxCache.set(cwd, {
+        value,
+        expiresAt: Date.now() + CODEX_SANDBOX_CACHE_TTL_MS,
+      });
+
+      return value;
+    })
+    .finally(() => {
+      shared.sandboxReads.delete(cwd);
+    });
+
+  shared.sandboxReads.set(cwd, read);
+
+  return read;
+}
 
 async function readCodexSandboxControl(
   connection: CodexAppServerConnection,
@@ -3285,8 +3443,10 @@ async function constructThreadSession(
         poolKey !== null &&
         existingShared !== null &&
         existingShared.key === poolKey &&
+        !existingShared.draining &&
         !existingShared.closing &&
-        !existingShared.connection.exited;
+        !existingShared.connection.exited &&
+        sharedConnectionsByPoolKey.get(poolKey) === existingShared;
 
       const previousChildExit = releaseSession(existing, {
         keepSharedConnectionAlive,
@@ -3476,8 +3636,9 @@ async function constructThreadSession(
         );
       }
 
-      const sandboxInspection = await readCodexSandboxControl(
+      const sandboxInspection = await inspectSandbox(
         connection,
+        shared,
         args.cwd,
       );
 
@@ -3512,9 +3673,7 @@ async function constructThreadSession(
 
       const poolProvider =
         session.legacyPoolProviderAdmissionV1?.provider ??
-        codexPoolProvider(
-          appServerLaunchEnv(decoded.sessionOptions.envVars ?? {}),
-        );
+        codexPoolProvider(launchEnv);
 
       const sharedConstructionParams = {
         ...preparedGitRoots.permissionSettings,
@@ -5731,11 +5890,15 @@ function killAllChildren(): Promise<void> {
 
   sessionsByOmnyoThreadId.clear();
 
-  for (const shared of sharedConnectionsByPoolKey.values()) {
+  for (const shared of new Set([
+    ...sharedConnectionsByPoolKey.values(),
+    ...activeSharedConnections,
+  ])) {
     kills.push(killSharedConnection(shared));
   }
 
   sharedConnectionsByPoolKey.clear();
+  activeSharedConnections.clear();
   modelListClient = null;
   modelListConnectionPromise = null;
   modelListEnvKey = "[]";

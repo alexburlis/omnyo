@@ -236,7 +236,7 @@ export function DecisionInbox() {
     if (list) {
       return (
         <div className="ct-decision-queue">
-          {!rows.length && <p className="ct-decision-status">All caught up.</p>}
+          {!rows.length && <p className="ct-decision-status">No chats to review.</p>}
           {rows.map(({ entry: item, section }) => {
             const itemContent = decisionCardContent(
               { section, entry: item },
@@ -292,8 +292,8 @@ export function DecisionInbox() {
           <span className="ct-decision-empty-icon" aria-hidden>
             <Icon name="Check" />
           </span>
-          <h2 role="status">All caught up</h2>
-          <p>Read chats stay in Open. Nothing needs you right now.</p>
+          <h2 role="status">All caught up on chats</h2>
+          <p>Read chats stay in Open.</p>
           {waitingCount > 0 && (
             <small>
               {waitingCount} {waitingCount === 1 ? "chat is" : "chats are"} waiting in the
@@ -669,7 +669,7 @@ export function DecisionInbox() {
       <header>
         <h1>Inbox</h1>
         {snapshot && !stale && (
-          <small>{rows.length === 0 ? "All caught up" : `${index + 1} of ${rows.length}`}</small>
+          <small>{rows.length === 0 ? "0 chats" : `${index + 1} of ${rows.length}`}</small>
         )}
         <button
           type="button"

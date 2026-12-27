@@ -336,6 +336,10 @@ export class StatsStore {
   private readonly selectScope;
   private readonly saveStream;
   private readonly saveScope;
+  private readonly markCompleteStmt;
+  private readonly upsertChatStmt;
+  private readonly insertCursorStmt;
+  private readonly selectChatRoleStmt;
 
   constructor(api: PluginApi) {
     this.db = api.storage.database();
@@ -419,6 +423,19 @@ export class StatsStore {
     this.saveScope = this.db.prepare<SqlParameter[]>(
       "INSERT INTO turn_scopes(threadId,turnId,key,nested,at,session) VALUES(?,?,?,?,?,?) ON CONFLICT(threadId,turnId) DO UPDATE SET key=excluded.key,nested=excluded.nested,at=excluded.at,session=excluded.session",
     );
+    this.markCompleteStmt = this.db.prepare<[string]>(
+      "INSERT INTO cursors(threadId,complete) VALUES(?,1) ON CONFLICT(threadId) DO UPDATE SET complete=1",
+    );
+    this.upsertChatStmt = this.db.prepare<SqlParameter[]>(
+      "INSERT INTO chats(id,title,machineName,projectName,deleted,archived,chatRole,roleChecked) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,machineName=excluded.machineName,projectName=excluded.projectName,deleted=MAX(deleted,excluded.deleted),archived=excluded.archived,chatRole=CASE WHEN excluded.chatRole='unknown' THEN chats.chatRole ELSE excluded.chatRole END,roleChecked=CASE WHEN excluded.roleChecked=0 THEN chats.roleChecked ELSE excluded.roleChecked END",
+    );
+    this.insertCursorStmt = this.db.prepare<[string]>(
+      "INSERT OR IGNORE INTO cursors(threadId) VALUES(?)",
+    );
+    this.selectChatRoleStmt = this.db.prepare<
+      [string],
+      { chatRole: Cohort["chatRole"]; roleChecked: number }
+    >("SELECT chatRole,roleChecked FROM chats WHERE id=?");
     this.removeActive.run();
 
     if (this.meta("initializedAt") === null) this.setMeta.run("initializedAt", Date.now());
@@ -568,11 +585,7 @@ export class StatsStore {
   }
 
   markComplete(threadId: string): void {
-    this.db
-      .prepare<[string]>(
-        "INSERT INTO cursors(threadId,complete) VALUES(?,1) ON CONFLICT(threadId) DO UPDATE SET complete=1",
-      )
-      .run(threadId);
+    this.markCompleteStmt.run(threadId);
   }
 
   touchChat(info: ChatInfo): void {
@@ -581,30 +594,22 @@ export class StatsStore {
       (info.chatRole && info.chatRole !== "unknown" ? "checked" : "unchecked");
 
     this.db.transaction(() => {
-      this.db
-        .prepare<SqlParameter[]>(
-          "INSERT INTO chats(id,title,machineName,projectName,deleted,archived,chatRole,roleChecked) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,machineName=excluded.machineName,projectName=excluded.projectName,deleted=MAX(deleted,excluded.deleted),archived=excluded.archived,chatRole=CASE WHEN excluded.chatRole='unknown' THEN chats.chatRole ELSE excluded.chatRole END,roleChecked=CASE WHEN excluded.roleChecked=0 THEN chats.roleChecked ELSE excluded.roleChecked END",
-        )
-        .run(
-          info.id,
-          info.title,
-          info.machineName,
-          info.projectName,
-          info.deleted ? 1 : 0,
-          info.archived ? 1 : 0,
-          info.chatRole ?? "unknown",
-          encodeRoleProbeStatus(probeStatus),
-        );
-      this.db.prepare<[string]>("INSERT OR IGNORE INTO cursors(threadId) VALUES(?)").run(info.id);
+      this.upsertChatStmt.run(
+        info.id,
+        info.title,
+        info.machineName,
+        info.projectName,
+        info.deleted ? 1 : 0,
+        info.archived ? 1 : 0,
+        info.chatRole ?? "unknown",
+        encodeRoleProbeStatus(probeStatus),
+      );
+      this.insertCursorStmt.run(info.id);
     })();
   }
 
   chatRole(threadId: string): { chatRole: Cohort["chatRole"]; roleProbeStatus: RoleProbeStatus } {
-    const row = this.db
-      .prepare<[string], { chatRole: Cohort["chatRole"]; roleChecked: number }>(
-        "SELECT chatRole,roleChecked FROM chats WHERE id=?",
-      )
-      .get(threadId);
+    const row = this.selectChatRoleStmt.get(threadId);
 
     return row
       ? { chatRole: row.chatRole, roleProbeStatus: decodeRoleProbeStatus(row.roleChecked) }

@@ -142,6 +142,23 @@ async function startThread(
     .providerThreadId;
 }
 
+it("shares only in-flight sandbox inspection for the same workspace on cold start", async () => {
+  const ids = await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      startThread(i + 1, `thr_concurrent_${i}`, {}),
+    ),
+  );
+
+  expect(new Set(ids).size).toBe(8);
+  expect(await spawnCount()).toBe(1);
+  expect(await recordedMethods("config/read")).toBe(1);
+  expect(await recordedMethods("configRequirements/read")).toBe(1);
+
+  await startThread(9, "thr_later", {});
+  expect(await recordedMethods("config/read")).toBe(2);
+  expect(await recordedMethods("configRequirements/read")).toBe(2);
+});
+
 it("multiplexes same-owner threads onto one untagged app-server and unsubscribes before killing on last release", async () => {
   const providerA = await startThread(1, "thr_shared_a", {
     OMNYO_THREAD_ID: "thr_shared_a",
@@ -797,4 +814,130 @@ it("aborts active-writer retries on release while keeping sibling threads alive"
     ).error,
   ).toBeUndefined();
   expect(await spawnCount()).toBe(1);
+}, 30_000);
+
+it("drains a bloated busy shared app-server without interrupting in-flight turns and recycles immediately once idle", async () => {
+  const slowTurn = [
+    {
+      method: "turn/started",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-drain-a", status: "inProgress" },
+      },
+    },
+    {
+      delayMs: 2_500,
+      method: "turn/completed",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-drain-a", status: "completed" },
+      },
+    },
+  ];
+
+  await writeScript({ stdinCloseDelayMs: 50, turns: [slowTurn] });
+  vi.stubEnv("OMNYO_CODEX_IDLE_RECYCLE_BYTES", "0");
+  vi.stubEnv("OMNYO_CODEX_BUSY_DRAIN_BYTES", "1");
+
+  const providerA = await startThreadWithOptions(1, "thr_drain_a");
+  const providerB = await startThreadWithOptions(2, "thr_drain_b");
+  expect(await spawnCount()).toBe(1);
+
+  const turnAPromise = sendSharedTurn(
+    3,
+    "thr_drain_a",
+    providerA,
+    "creq_dran222222",
+  );
+
+  await waitFor(async () =>
+    harness.messages.some(
+      (message) =>
+        message.method === "thread/delta" &&
+        JSON.stringify(message.params).includes("turn-drain-a"),
+    ),
+  );
+
+  harness.sendRequest(4, "thread/stop", {
+    threadId: "thr_drain_b",
+    providerThreadId: providerB,
+    intent: "release",
+    activeTurnId: null,
+  });
+  expect((await harness.waitForResponse(4)).error).toBeUndefined();
+
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  expect(await exitCount()).toBe(0);
+
+  const providerC = await startThreadWithOptions(5, "thr_drain_c");
+  expect(providerC).toBeTruthy();
+  expect(await spawnCount()).toBe(2);
+
+  expect((await turnAPromise).error).toBeUndefined();
+  await waitFor(async () => (await exitCount()) === 1);
+}, 30_000);
+
+it("kills a draining shared app-server instead of orphaning it when its last session rebuilds", async () => {
+  const slowTurn = [
+    {
+      method: "turn/started",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-dlast-a", status: "inProgress" },
+      },
+    },
+    {
+      delayMs: 3_000,
+      method: "turn/completed",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-dlast-a", status: "completed" },
+      },
+    },
+  ];
+
+  await writeScript({ stdinCloseDelayMs: 50, turns: [slowTurn] });
+  vi.stubEnv("OMNYO_CODEX_IDLE_RECYCLE_BYTES", "0");
+  vi.stubEnv("OMNYO_CODEX_BUSY_DRAIN_BYTES", "1");
+
+  const providerA = await startThreadWithOptions(1, "thr_drain_last_a");
+  const providerB = await startThreadWithOptions(2, "thr_drain_last_b");
+  expect(await spawnCount()).toBe(1);
+
+  const turnAPromise = sendSharedTurn(
+    3,
+    "thr_drain_last_a",
+    providerA,
+    "creq_drst222222",
+  );
+
+  await waitFor(async () =>
+    harness.messages.some(
+      (message) =>
+        message.method === "thread/delta" &&
+        JSON.stringify(message.params).includes("turn-dlast-a"),
+    ),
+  );
+
+  harness.sendRequest(4, "thread/stop", {
+    threadId: "thr_drain_last_b",
+    providerThreadId: providerB,
+    intent: "release",
+    activeTurnId: null,
+  });
+  expect((await harness.waitForResponse(4)).error).toBeUndefined();
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  expect(await exitCount()).toBe(0);
+
+  harness.sendRequest(5, "thread/resume", {
+    threadId: "thr_drain_last_a",
+    providerThreadId: providerA,
+    cwd: workDir,
+    instructionMode: "append",
+    options: { ...FULL_ACCESS_SESSION_OPTIONS },
+  });
+  expect((await harness.waitForResponse(5)).error).toBeUndefined();
+  await turnAPromise.catch(() => undefined);
+  await waitFor(async () => (await exitCount()) === 1);
+  expect(await spawnCount()).toBe(2);
 }, 30_000);

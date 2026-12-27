@@ -537,6 +537,26 @@ describe("Glance user journeys", () => {
     expect(archive).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["recap", "Open"],
+    ["unassessed", "Unassessed"],
+  ] as const)(
+    "shows %s instead of a saved completion and its stale archive action",
+    async (kind, label) => {
+      const { rpc } = completedFixture();
+      const snapshot = statusSnapshot("finished", "Review the latest check");
+      snapshot.inbox[0]!.reason.kind = kind;
+      renderCard(rpc, thread("thr_one"), {
+        sdk: completionSdk(),
+        inboxSnapshot: { snapshot },
+      });
+      await waitFor(() =>
+        expect(cardToggle().textContent).toBe(`${label} · Review the latest check`),
+      );
+      expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+    },
+  );
+
   it("completion card disappears as soon as new work invalidates readiness", async () => {
     const { rpc } = completedFixture();
     const owner = tidyApp({ threadIds: ["thr_one"], revision: 2 });
@@ -1763,7 +1783,7 @@ describe("Glance user journeys", () => {
   });
 
   it.each([
-    ["done", false, "done"],
+    ["done", false, "open"],
     ["blocked", false, "blocked"],
     ["blocked", true, "open"],
     ["working", false, "open"],
@@ -1987,7 +2007,7 @@ describe("Glance user journeys", () => {
         },
       );
 
-      await waitFor(() => expect(subtitles).toEqual(["Finished: Candidate review finished"]));
+      await waitFor(() => expect(subtitles).toEqual(["Unassessed · Candidate review finished"]));
       slot.unmount();
       await waitFor(() => expect(subtitles.at(-1)).toBeNull());
     });
@@ -2055,7 +2075,7 @@ describe("Glance user journeys", () => {
     expect(row.textContent).toContain(
       "The repair is deployed and verified; no further action is evident.",
     );
-    expect(within(row).queryByText("Ready to archive")).toBeNull();
+    expect(within(row).getByText("Ready to archive")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Archive" })).toHaveLength(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Chat card" })).toBeNull();
@@ -2912,10 +2932,10 @@ describe("shared Inbox companion status", () => {
   for (const saved of [false, true]) {
     for (const placement of ["toolbar", "aside", "inline"] as const) {
       it.each([
-        ["finished", "Finished", false],
+        ["finished", "Unassessed", false],
         ["needs-you", "Needs you", false],
         ["failed", "Failed", false],
-        ["finished", "Finished", true],
+        ["finished", "Unassessed", true],
       ] as const)(
         `${placement} uses %s (%s, stale %s) (saved ${saved})`,
         async (state, label, stale) => {
@@ -2957,10 +2977,12 @@ describe("shared Inbox archive readiness", () => {
         const { data, rpc } = fixtures();
 
         if (!saved) data.view = null;
-        const work = serverWork("open", "No completion assessment is available.");
+        const work = serverWork("ready-to-archive", "Candidate review finished");
         const live = { ...thread("thr_one"), experimental_work: work };
         const snapshot = statusSnapshot("finished", "Candidate review finished");
         snapshot.inbox[0]!.archiveReady = archiveReady;
+
+        if (archiveReady) snapshot.inbox[0]!.reason.kind = "recap";
         renderPlacement("inline", rpc, {
           pluginId: "glance",
           sdk: tidy({ ids: ["thr_one"], fails: false }),
@@ -2982,6 +3004,8 @@ describe("shared Inbox archive readiness", () => {
     async (archiveReady) => {
       const snapshot = statusSnapshot("finished", "Candidate review finished");
       snapshot.inbox[0]!.archiveReady = archiveReady;
+
+      if (archiveReady) snapshot.inbox[0]!.reason.kind = "recap";
       renderSlot(
         composerReadiness(),
         {},
@@ -3012,6 +3036,7 @@ describe("shared Inbox archive readiness", () => {
     const live = { ...thread("thr_one"), experimental_work: work };
     const snapshot = statusSnapshot("finished", "All checks passed");
     snapshot.inbox[0]!.archiveReady = true;
+    snapshot.inbox[0]!.reason.kind = "recap";
 
     const slot = renderSlot(
       composerReadiness(),
@@ -3039,6 +3064,7 @@ describe("shared Inbox archive readiness", () => {
     const live = { ...thread("thr_one"), experimental_work: work };
     const snapshot = statusSnapshot("finished", "Shipped overview fixes");
     snapshot.inbox[0]!.archiveReady = true;
+    snapshot.inbox[0]!.reason.kind = "recap";
     snapshot.inbox[0]!.recap = "Shipped overview fixes";
 
     renderSlot(
@@ -3062,8 +3088,8 @@ describe("shared Inbox archive readiness", () => {
 
 describe("finished subtitles", () => {
   it.each([
-    ["finished", false, "Finished: Candidate review finished"],
-    ["finished", true, null],
+    ["finished", false, "Unassessed · Candidate review finished"],
+    ["finished", true, "Ready to archive · Candidate review finished"],
     ["needs-you", false, null],
     ["failed", false, null],
   ] as const)("a %s chat (archive ready %s) gets %s", (state, archiveReady, expected) => {
@@ -3071,8 +3097,22 @@ describe("finished subtitles", () => {
     const snapshot = statusSnapshot(state, "Candidate review finished");
     snapshot.inbox[0]!.archiveReady = archiveReady;
 
+    if (archiveReady) snapshot.inbox[0]!.reason.kind = "recap";
+
     expect(finishedSubtitles([entry], [], viewsFromSnapshot(snapshot)).get("thr_one") ?? null).toBe(
       expected,
+    );
+  });
+
+  it("keeps the open obligation visible over a saved result and removes it when live work resumes", () => {
+    const { entry } = fixtures();
+    const snapshot = statusSnapshot("finished", "Run the release check");
+    snapshot.inbox[0]!.reason.kind = "recap";
+    const cards = [{ ...entry, status: "done" as const }];
+    const views = viewsFromSnapshot(snapshot);
+    expect(finishedSubtitles(cards, [], views).get("thr_one")).toBe("Open · Run the release check");
+    expect(finishedSubtitles(cards, [{ ...thread("thr_one"), status: "active" }], views).size).toBe(
+      0,
     );
   });
 
@@ -3088,7 +3128,7 @@ describe("finished subtitles", () => {
     ).get("thr_one");
 
     expect(text).toHaveLength(140);
-    expect(text?.startsWith("Finished: ")).toBe(true);
+    expect(text?.startsWith("Unassessed · ")).toBe(true);
     expect(text?.endsWith("…")).toBe(true);
   });
 

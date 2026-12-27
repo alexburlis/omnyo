@@ -15,7 +15,7 @@ export const INBOX_GROUP_LABEL: Readonly<Record<InboxGroupKey, string>> = {
   need: "Needs you",
   failed: "Failed",
   run: "Working",
-  open: "Open",
+  open: "Results",
   waiting: "Waiting",
   shelf: "Shelf",
 };

@@ -7,24 +7,12 @@ An agent that has no update yet gets a single Working indicator.
 The Glance navigation page groups cards and supports Lines and Cards
 views. It makes no model calls and creates no provider accounts or services.
 
-Glance is the chat's single status card. When Omnyo's
-server-owned Inbox lists the chat, the chip renders that view and never the
-agent's reported status: a question, or any other move of yours, shows Needs you,
-except that a Result shows Waiting or Working while the server's shared work
-status says the chat still waits on a dependency or runs work, unless the Result
-asks you to accept a proposed wait; a Problem shows Failed; a card whose only
-move is Archive shows Done; Waiting, Running and Resting show Waiting, Working
-and Open. The agent's headline and next
-step stay as written. Chats the Inbox does not list, such as sub-chats, follow the
-rules below.
-
-When Omnyo supplies the server's shared chat work status, its label (Needs you, Failed, Working, Blocked, Waiting,
-Open or Ready to archive) sets the card's status, matching the sidebar. While the
-agent's card agrees, Glance keeps the card's headline and shows its next step;
-otherwise it shows the server's reason and next actors and keeps the card under
-Last reported. An open chat keeps a reported done or a fresh blocker. A chat
-without a card shows the server status instead, with Archive when Tidy marks it
-ready. Composer Predictions shows only suggested replies.
+Glance uses the shared Inbox state and reason. A finished chat can be Open,
+Unassessed or Ready to archive. If Inbox has no entry, Glance uses the chat's
+shared work summary. When the current status differs from the last agent
+report, Glance shows the current reason and keeps the report under Last
+reported. The archive action requires a current recommendation from Tidy.
+A stale view or conflicting work status hides it.
 
 Without the server work status, current runtime work, native input, queue and
 callback state determine the displayed status. A saved working report becomes Idle when the chat has no current producer;

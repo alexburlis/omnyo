@@ -119,9 +119,9 @@ stalled` and `Slow DB query` server logs before changing that budget.
   3 `assessment-missing`, and old v1-basis skips could never become fresh. The
   sweep visits child chats for this publication only, without inference.
 - A positive prediction must pass a check of the same turn's final top-level
-  reply before it can be stored or published. An explicit `Not ready:` report
-  blocks readiness. Quoted examples, code blocks, sub-agent replies and earlier
-  turns are ignored. An unreadable final reply leaves readiness unassessed.
+  reply before it can be stored or published. A structured blocker from the same
+  turn overrides a positive prediction. Reply wording cannot set a verdict.
+  An unreadable final reply leaves readiness unassessed.
 - During an allowance outage, readiness can use a structured report from the
   matching successful turn and latest accepted input. Reply text cannot create
   a positive assessment. A previously checked verdict can be reused for the

@@ -318,6 +318,14 @@ export function createAcpDeltaTranslator(
   const openAgentCompactions = new Set<string>();
   const finishedAgentCompactions = new Set<string>();
   const openSubagentStreamsByThread = new Map<string, Set<string>>();
+  const openThoughtStreams = new Set<string>();
+
+  function thoughtStreamKey(
+    context: AcpDeltaTranslationContext | undefined,
+    parentRef?: string,
+  ): string {
+    return `${context?.threadId ?? ""}\0${parentRef ?? ""}`;
+  }
 
   let injectedToolsByName = new Map<string, AcpInjectedTool>();
   const injectedToolBindings = new Map<string, AcpInjectedTool>();
@@ -671,6 +679,8 @@ export function createAcpDeltaTranslator(
       return [];
     }
 
+    openThoughtStreams.delete(thoughtStreamKey(context, parentRef));
+
     return [closeThoughtStream(parentRef), closeAssistantStream(parentRef)];
   }
 
@@ -688,6 +698,7 @@ export function createAcpDeltaTranslator(
     const deltas: ThreadDelta[] = [];
 
     for (const parentRef of active) {
+      openThoughtStreams.delete(thoughtStreamKey(context, parentRef));
       deltas.push(
         closeThoughtStream(parentRef),
         closeAssistantStream(parentRef),
@@ -917,6 +928,8 @@ export function createAcpDeltaTranslator(
     context: AcpDeltaTranslationContext | undefined,
     status: ThreadEventItemStatus,
   ): ThreadDelta[] {
+    openThoughtStreams.delete(thoughtStreamKey(context));
+
     return [
       ...flushUserMessage(),
       closeThoughtStream(),
@@ -1083,9 +1096,13 @@ export function createAcpDeltaTranslator(
 
         noteSubagentStream(context, parentRef);
 
+        const closingThought = openThoughtStreams.delete(
+          thoughtStreamKey(context, parentRef),
+        );
+
         return [
           ...(parentRef === undefined ? flushUserMessage() : []),
-          closeThoughtStream(parentRef),
+          ...(closingThought ? [closeThoughtStream(parentRef)] : []),
           {
             kind: "item.textDelta",
             key: {
@@ -1112,6 +1129,7 @@ export function createAcpDeltaTranslator(
 
         noteNonAssistantOutput(context);
         noteSubagentStream(context, parentRef);
+        openThoughtStreams.add(thoughtStreamKey(context, parentRef));
 
         return [
           ...(parentRef === undefined ? flushUserMessage() : []),

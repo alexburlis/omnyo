@@ -103,6 +103,7 @@ import {
   useQueuedComposerSelection,
   type CommittedExecutionSelectionState,
 } from "@/components/promptbox/composer-selection-settle";
+import { AutomationApprovals } from "@/components/approvals/AutomationApprovals";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
@@ -3079,6 +3080,9 @@ export function ThreadDetailPromptArea({
                 dismissed={needsYouDismissed}
                 onDismiss={handleDismissNeedsYou}
               />
+            ) : null}
+            {!shouldHideComposer && thread.deletedAt === null ? (
+              <AutomationApprovals surface="chat" threadId={thread.id} />
             ) : null}
             {childPendingInteractionBanners}
             {hasMobileNeedsYou ? null : pinnedPendingInteractionNode}

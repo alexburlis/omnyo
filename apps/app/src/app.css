@@ -1347,6 +1347,35 @@
       backdrop-filter: var(--material-composer-filter);
     }
 
+    /* Keep the moving rim intact. When text passes under the working dock,
+       frost it without running the SVG lens on every animation frame. */
+    [data-scroll-footer] {
+      container-name: chat-footer;
+      container-type: scroll-state;
+    }
+
+    [data-scroll-footer] > [data-page-shell-footer] {
+      @container chat-footer scroll-state(stuck: none) {
+        --material-composer-filter: none;
+        --footer-fade-filter: none;
+      }
+    }
+
+    [data-scroll-footer]
+      > [data-page-shell-footer]:has(
+        [data-follow-up-composer-anchor][data-composer-prompt-visible]
+          > [data-composer-working]
+      ) {
+      --material-composer-filter: var(--material-composer-frost);
+
+      /* Follow mode can start before smooth scrolling reaches the end.
+         Only the actual sticky position tells us the dock is back in flow. */
+      @container chat-footer scroll-state(stuck: none) {
+        --material-composer-filter: none;
+        --footer-fade-filter: none;
+      }
+    }
+
     @supports (mask-composite: exclude) {
       [data-follow-up-composer-anchor]:is(
           [data-composer-prompt-visible],
@@ -1368,6 +1397,7 @@
 
     [data-scroll-footer] > [data-page-shell-footer],
     .omnyo-compact-composer-dock {
+      --footer-fade-filter: blur(18px) saturate(160%);
       background-color: transparent;
       position: relative;
       z-index: 0;
@@ -1394,8 +1424,8 @@
         color-mix(in oklab, var(--canvas) 42%, transparent) 62%,
         color-mix(in oklab, var(--canvas) 78%, transparent) 100%
       );
-      -webkit-backdrop-filter: blur(18px) saturate(160%);
-      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: var(--footer-fade-filter);
+      backdrop-filter: var(--footer-fade-filter);
       -webkit-mask-image: linear-gradient(
         to bottom,
         transparent 0%,
@@ -1693,6 +1723,10 @@ html[data-window-vibrancy]
   :is([inert], [aria-hidden="true"]) [data-composer-working]::after {
     animation-play-state: paused;
   }
+}
+
+:root[data-document-hidden] :is(*, *::before, *::after) {
+  animation-play-state: paused !important;
 }
 
 @keyframes omnyo-composer-sweep {

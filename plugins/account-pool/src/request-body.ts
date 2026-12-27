@@ -103,6 +103,7 @@ function cacheContext(
 }
 
 export interface ParsedCodexRequestBody extends ParsedRequestBody {
+  handoffOutput?: string;
   cacheContext?: CacheContext;
   measurement: CodexMeasurement | null;
   model: string | null;
@@ -407,9 +408,29 @@ export function codexRejectionRequestDiagnostic(
   };
 }
 
+function lastHandoffOutput(input: unknown): string | undefined {
+  const item: unknown = Array.isArray(input) ? input.at(-1) : null;
+
+  if (
+    typeof item !== "object" ||
+    item === null ||
+    !("type" in item) ||
+    (item.type !== "function_call_output" &&
+      item.type !== "custom_tool_call_output") ||
+    !("call_id" in item) ||
+    typeof item.call_id !== "string" ||
+    !item.call_id ||
+    item.call_id.length > 512
+  )
+    return;
+
+  return createHash("sha256").update(item.call_id).digest("hex").slice(0, 24);
+}
+
 function parseDecodedCodexRequestBody(
   decoded: Uint8Array | null,
   headers: Headers,
+  traceHandoff = false,
 ): ParsedCodexRequestBody {
   const request = parseMetadata(
     decoded === null ? null : new TextDecoder().decode(decoded),
@@ -446,9 +467,14 @@ function parseDecodedCodexRequestBody(
 
   const measurement = codexMeasurementSchema.safeParse(request);
 
+  const handoffOutput = traceHandoff
+    ? lastHandoffOutput(request?.input)
+    : undefined;
+
   return {
     family: "other",
     measurement: measurement.success ? measurement.data : null,
+    ...(handoffOutput && { handoffOutput }),
     ...(sessionId &&
     measurement.success &&
     request &&
@@ -485,9 +511,11 @@ export function parseCodexRequestBody(
 export async function parseCodexRequestBodyAsync(
   body: Uint8Array,
   headers: Headers,
+  traceHandoff = false,
 ): Promise<ParsedCodexRequestBody> {
   return parseDecodedCodexRequestBody(
     await decodeCodexBodyBytesAsync(body, headers),
     headers,
+    traceHandoff,
   );
 }

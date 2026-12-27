@@ -734,39 +734,93 @@ export function startDesktopNotifications(
     heartbeatTimeoutMs: 10_000,
     onHeartbeatTick: () => reportPresence(),
     onMessage(rawText) {
-      if (stopped) return;
+      if (stopped) return true;
 
       try {
         const message: unknown = JSON.parse(rawText);
 
-        const signal = notificationSignalSchema.safeParse(message);
-
-        const dismissSignal =
-          notificationDismissSignalSchema.safeParse(message);
-
-        const threadRead = threadReadSchema.safeParse(message);
-
-        const threadDeleted = threadDeletedSchema.safeParse(message);
-
-        if (dismissSignal.success) {
-          delivery.withdrawThread(
-            dismissSignal.data.payload.threadId,
-            dismissSignal.data.payload.kinds,
-          );
+        if (typeof message !== "object" || message === null) {
+          return true;
         }
 
-        if (
-          threadRead.success &&
-          threadRead.data.changes.includes("read-state-changed")
-        )
-          delivery.withdrawThread(threadRead.data.id);
+        const type: unknown = Reflect.get(message, "type");
 
-        if (threadDeleted.success)
-          delivery.withdrawThread(threadDeleted.data.id);
+        if (type === "plugin-signal") {
+          const pluginId: unknown = Reflect.get(message, "pluginId");
 
-        if (signal.success) requestRefresh();
+          if (pluginId !== "push-notifications") {
+            return true;
+          }
+
+          const channel: unknown = Reflect.get(message, "channel");
+
+          if (channel === "omnyo-notification-dismiss-v1") {
+            const dismissSignal =
+              notificationDismissSignalSchema.safeParse(message);
+
+            if (dismissSignal.success) {
+              delivery.withdrawThread(
+                dismissSignal.data.payload.threadId,
+                dismissSignal.data.payload.kinds,
+              );
+            }
+
+            return true;
+          }
+
+          if (
+            channel === "notification" ||
+            channel === "omnyo-notification-v1"
+          ) {
+            const signal = notificationSignalSchema.safeParse(message);
+
+            if (signal.success) requestRefresh();
+          }
+
+          return true;
+        }
+
+        if (type !== "changed") {
+          return false;
+        }
+
+        const entity: unknown = Reflect.get(message, "entity");
+
+        if (entity === "system") {
+          return false;
+        }
+
+        if (entity !== "thread") {
+          return true;
+        }
+
+        const changes: unknown = Reflect.get(message, "changes");
+
+        if (!Array.isArray(changes)) {
+          return true;
+        }
+
+        if (changes.includes("read-state-changed")) {
+          const threadRead = threadReadSchema.safeParse(message);
+
+          if (threadRead.success) {
+            delivery.withdrawThread(threadRead.data.id);
+          }
+        }
+
+        if (changes.includes("thread-deleted")) {
+          const threadDeleted = threadDeletedSchema.safeParse(message);
+
+          if (threadDeleted.success) {
+            delivery.withdrawThread(threadDeleted.data.id);
+          }
+        }
+
+        return true;
       } catch {
         args.onError(new Error("Invalid notification socket message"));
+
+        return true;
       }
     },
     onError(error) {

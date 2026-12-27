@@ -30,6 +30,11 @@ import {
   readAutomationScript,
   resolveDefaultInterpreter,
 } from "./script-files.js";
+import {
+  hasScriptRequest,
+  requireUnmanaged,
+  invalidateRequest,
+} from "./script-approval.js";
 import type { StoredScriptRunArgs } from "./script-runner.js";
 import type { AutomationService } from "./service.js";
 import { projectPathForHost } from "./working-directory.js";
@@ -147,6 +152,20 @@ function definition(script: Script) {
 
 export class ScriptMachineUnavailable extends Error {}
 
+function hostUnavailable(
+  host: Awaited<ReturnType<PluginApi["sdk"]["hosts"]["list"]>>[number],
+) {
+  if (host.status !== "connected") return "Offline";
+
+  return host.lifecycle.phase !== "active" ||
+    host.availability !== "available" ||
+    host.executionEnabled === false ||
+    host.maxPermissionMode !== "full" ||
+    host.sharing?.sandboxed === true
+    ? "Execution unavailable"
+    : null;
+}
+
 export function createScriptMachines(
   api: PluginApi,
   db: Db,
@@ -185,9 +204,12 @@ export function createScriptMachines(
 
     if (!written.changes)
       throw new Error("Machine approval changed. Review it again.");
+
+    return Number(written.lastInsertRowid);
   }
 
   function invalidate(script: { automationId: string; projectId: string }) {
+    invalidateRequest(db, script.automationId);
     const current = latest(script.automationId);
 
     if (current?.state === "approved")
@@ -219,19 +241,12 @@ export function createScriptMachines(
           : api.server.experimental_appUrl;
 
       const unavailable =
-        host.status !== "connected"
-          ? "Offline"
-          : host.lifecycle.phase !== "active" ||
-              host.availability !== "available" ||
-              host.executionEnabled === false ||
-              host.maxPermissionMode !== "full" ||
-              host.sharing?.sandboxed === true
-            ? "Execution unavailable"
-            : serverUrl === null
-              ? "Omnyo app URL required"
-              : script.workingDirectory.type === "project" && !directory
-                ? "No project source"
-                : null;
+        hostUnavailable(host) ??
+        (serverUrl === null
+          ? "Omnyo app URL required"
+          : script.workingDirectory.type === "project" && !directory
+            ? "No project source"
+            : null);
 
       return {
         id: host.id,
@@ -256,6 +271,7 @@ export function createScriptMachines(
       !script ||
       "problem" in detail ||
       detail.execution.mode !== "script" ||
+      hasScriptRequest(db, detail.id) ||
       reviewedAction(db, detail.id) !== null
     )
       return detail;
@@ -339,6 +355,7 @@ export function createScriptMachines(
           if (!row || row.runMode !== "script")
             throw new Error("Stored script unavailable.");
           requireStandalone(db, automationId);
+          requireUnmanaged(db, automationId);
           const ownerId = ctx.experimental_callerUser!.userId;
 
           if (action.type === "revoke") {
@@ -380,6 +397,7 @@ export function createScriptMachines(
             )
               throw new Error("Script or machine changed. Review it again.");
             requireStandalone(db, automationId);
+            requireUnmanaged(db, automationId);
             record(key, {
               revision,
               hostId,
@@ -452,6 +470,29 @@ export function createScriptMachines(
       throw new ScriptMachineUnavailable(
         "Script machine approval changed before dispatch.",
       );
+
+    if (hasScriptRequest(db, row.id)) {
+      const approval = db
+        .prepare<[string, number, string], { name: string }>(
+          `SELECT r.host_name name FROM script_approval_requests r JOIN automation_runs run ON run.automation_id=r.automation_id
+       WHERE r.automation_id=? AND r.state='approved' AND r.revision=? AND run.id=? AND run.status='running'
+       AND (run.id=r.run_id OR run.trigger='schedule')`,
+        )
+        .get(row.id, current.revision, args.runId);
+
+      if (!approval)
+        throw new ScriptMachineUnavailable(
+          "Run outside the approved script schedule.",
+        );
+
+      if (approval.name !== target.name) {
+        invalidate(args);
+        throw new ScriptMachineUnavailable(
+          "Machine changed. Review the machine again.",
+        );
+      }
+    }
+
     const execution = parseAutomationExecution(row, env);
 
     if (
@@ -475,7 +516,18 @@ export function createScriptMachines(
     };
   }
 
-  return { latest, invalidate, register, review, approved };
+  return {
+    latest,
+    invalidate,
+    register,
+    review,
+    approved,
+    targets,
+    record,
+    storedScript,
+    hostUnavailable,
+    requireUnmanaged: (id: string) => requireUnmanaged(db, id),
+  };
 }
 
 export type ScriptMachines = ReturnType<typeof createScriptMachines>;

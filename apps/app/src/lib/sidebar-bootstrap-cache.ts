@@ -78,11 +78,26 @@ export function readCachedSidebarBootstrap(): SidebarBootstrapResponse | null {
 
 let pendingWrite: SidebarBootstrapResponse | null = null;
 
+let lastWrittenSerialized: string | null = null;
+
 function flushPendingWrite(): void {
   const value = pendingWrite;
   pendingWrite = null;
 
   if (value === null) return;
+
+  let serialized: string;
+
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    sidebarBootstrapCache.write(SIDEBAR_BOOTSTRAP_CACHE_KEY, value);
+
+    return;
+  }
+
+  if (serialized === lastWrittenSerialized) return;
+  lastWrittenSerialized = serialized;
   sidebarBootstrapCache.write(SIDEBAR_BOOTSTRAP_CACHE_KEY, value);
 }
 
@@ -120,10 +135,12 @@ export function writeCachedSidebarBootstrap(
 export function clearCachedSidebarBootstrap(): void {
   replay = null;
   pendingWrite = null;
+  lastWrittenSerialized = null;
   sidebarBootstrapCache.clear();
 }
 
 export function resetSidebarBootstrapCacheForTest(): void {
   replay = undefined;
   pendingWrite = null;
+  lastWrittenSerialized = null;
 }

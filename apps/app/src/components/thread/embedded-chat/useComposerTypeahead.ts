@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { TypeaheadConfig } from "@/components/promptbox/PromptBoxInternal";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import type { PromptBoxAction } from "@/components/promptbox/PromptBoxActionsMenu";
@@ -64,6 +64,20 @@ export function useComposerTypeahead({
     trigger: import("@omnyo/domain").PromptMentionCommandTrigger | null;
   }>({ query: null, trigger: null });
 
+  const setCommandQuery = useCallback(
+    (
+      query: string | null,
+      trigger: import("@omnyo/domain").PromptMentionCommandTrigger | null,
+    ) => {
+      setCommandState((prev) =>
+        prev.query === query && prev.trigger === trigger
+          ? prev
+          : { query, trigger },
+      );
+    },
+    [],
+  );
+
   const providerPromptActions = useMemo(
     () => buildProviderPromptActionProps(selectedProviderComposerActions ?? []),
     [selectedProviderComposerActions],
@@ -107,7 +121,7 @@ export function useComposerTypeahead({
         hasMore: commandSuggestions.hasMore,
         isLoadingMore: commandSuggestions.isLoadingMore,
         loadMore: commandSuggestions.loadMore,
-        onQueryChange: (query, trigger) => setCommandState({ query, trigger }),
+        onQueryChange: setCommandQuery,
       },
     }),
     [
@@ -128,6 +142,7 @@ export function useComposerTypeahead({
       promptMentions.results,
       promptMentions.triggers,
       resolveMentionLink,
+      setCommandQuery,
     ],
   );
 

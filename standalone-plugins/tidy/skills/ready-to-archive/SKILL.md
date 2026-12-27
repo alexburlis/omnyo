@@ -11,7 +11,7 @@ ownership evidence. Tidy shows the recorded reason and concurrent signals.
 The user decides whether to archive. Agents cannot mark or unmark chats, and
 cannot archive.
 
-Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Answers, investigations, reviews, recommendations, plans and drafts are informational. Either informational work or an action can be ready to archive when the user has received everything requested.
 
 ## Before every final response
 
@@ -21,7 +21,7 @@ A plan, audit, draft, preparation step or handoff is complete only when that bou
 
 A provider refusal, partial trial, failed attempt, stopped run or delegated handoff leaves a larger requested outcome unfinished. Report completed parts as progress while the requested outcome remains unmet.
 
-Anything your final response reports as still open, unfixed, unresolved or remaining keeps the chat open, including a defect or stale state you found during this chat's work. Fix it within existing authority before responding, or report the remaining obligation.
+Would archiving abandon something the user already asked for? Match each requested outcome to its evidence. A side question or a suggested reply does not change scope. A known gap, including missing required verification, stays open. Name the unmet result and who acts next. If you cannot judge delivery, name the missing evidence and leave it unassessed. Respect an explicit request to keep a completed chat open.
 
 Continue recoverable work within existing authority. When a required action cannot proceed safely because authority, access, essential information or an external condition is unavailable, preserve progress and report the exact gate and next actor. Do not retry indefinitely or invent a blocker for optional work.
 
