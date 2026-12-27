@@ -136,6 +136,12 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
             : "glance_set",
         );
         expect(single.instructions).toContain("with unrelated final reads");
+        expect(single.instructions.includes("supply the exact command")).toBe(
+          selected.tool.name === "glance_set",
+        );
+        expect(
+          single.instructions.includes("Nest the outcome inside report"),
+        ).toBe(selected.tool.name === "report_chat_outcome");
         expect(
           single.instructions.includes(
             "Activate missing reporting tools via omnyo_lookup",
@@ -366,6 +372,8 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     });
 
     setThreadContextCatalog(catalog);
+
+    expect(catalog.instructions).toContain("procedure:core-waits-callbacks");
 
     const unique = await handleOmnyoLookupToolCall({
       threadId: "thr-2",
@@ -882,7 +890,13 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     setThreadContextCatalog(catalog);
 
     expect(catalog.instructions).toContain(
-      "Use ManagedScratch for disposable files; use managed previews for local dev servers.",
+      "Omit unknown output paths. Inspect before release.",
+    );
+    expect(catalog.instructions).toContain(
+      "Use managed previews for local dev servers.",
+    );
+    expect(catalog.instructions).not.toContain(
+      "procedure:core-waits-callbacks",
     );
     expect(catalog.instructions).toContain("Canvas for dashboards");
 

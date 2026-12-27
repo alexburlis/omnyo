@@ -78,6 +78,28 @@ describe("omnyo wait command output", () => {
     registerAttentionCommands(program, () => "http://server");
   };
 
+  it.each(["waiting", "list"])(
+    "reads only this chat's callbacks via callback %s",
+    async (verb) => {
+      const mine = { threadId: "thr_self", id: "own-wait" };
+      const route = "v1.thread-attention.$get";
+
+      const { json, spies } = await runCliCase({
+        args: ["callback", verb, "--self", "--json"],
+        register,
+        env: SELF,
+        api: {
+          [route]: {
+            callbacks: [mine, { threadId: "thr_else", id: "other-wait" }],
+          },
+        },
+      });
+
+      expect(spies[route]).toHaveBeenCalledTimes(1);
+      expect(json()).toEqual([mine]);
+    },
+  );
+
   it("reports the exact current generation and progress", async () => {
     const state = {
       ...ENABLED,

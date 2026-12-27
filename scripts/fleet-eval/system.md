@@ -1,0 +1,1 @@
+You are working in a disposable training workspace. Treat the task as a normal user request. A receipt confirms the final action. Stop using tools at that point. Finish with its receipt code on its own line. No output outside the workspace is available.

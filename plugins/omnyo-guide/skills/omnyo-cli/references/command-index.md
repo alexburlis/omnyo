@@ -1,6 +1,6 @@
 # Core command index
 
-This index lists every command path that the core CLI registers, including aliases: `thread get|view|status` run `thread show`, `thread message|send` run `thread tell`, `thread messages|timeline` run `thread log`, `thread create|new` run `thread spawn`, `terminal read` runs `terminal output`, `plugin uninstall` runs `plugin remove`, and `environment get` runs `environment show`. At the top level `omnyo host`, `omnyo hosts`, and `omnyo machines` run `omnyo machine`, `omnyo env` runs `omnyo environment`, and the plurals `threads`, `projects`, `terminals`, `providers`, `plugins`, and `skills` run their singular command, unless a plugin registers that name. `omnyo guide commands <group>` prints a group's commands with every option on one page. Read the task-specific reference before you use a command. Check live help for flags and defaults.
+This index lists every command path that the core CLI registers, including aliases: `thread get|view|status` run `thread show`, `thread message|send` run `thread tell`, `thread messages|timeline` run `thread log`, `thread create|new` run `thread spawn`, `callback list` runs `callback waiting`, `terminal read` runs `terminal output`, `plugin uninstall` runs `plugin remove`, and `environment get` runs `environment show`. At the top level `omnyo host`, `omnyo hosts`, and `omnyo machines` run `omnyo machine`, `omnyo env` runs `omnyo environment`, and the plurals `threads`, `projects`, `terminals`, `providers`, `plugins`, and `skills` run their singular command, unless a plugin registers that name. `omnyo guide commands <group>` prints a group's commands with every option on one page. Read the task-specific reference before you use a command. Check live help for flags and defaults.
 
 ## question
 
@@ -12,11 +12,13 @@ This index lists every command path that the core CLI registers, including alias
 ## callback
 
 - `omnyo callback`
-- `omnyo callback request --self --value <JSON> --json`
-- `omnyo callback wait` (legacy)
+- `omnyo callback request`
+- `omnyo callback wait`
 - `omnyo callback waiting`
+- `omnyo callback list`
 - `omnyo callback clear`
 
+Use `omnyo callback request --self --value <JSON> --json` for structured requests. Legacy chats use
 `omnyo callback wait [threadId] --from SOURCE --reason TEXT`,
 `omnyo callback waiting [threadId]` and `omnyo callback clear [threadId] --id EXACT_ID`.
 Native question and callback commands accept `--self` and `--json`; adoption
@@ -57,9 +59,8 @@ declare completion or force archive readiness. Keep the normal caller identity.
 
 - `omnyo wait`
 - `omnyo wait status`
-- `omnyo wait results --handles <JSON>`
-- `omnyo wait subscribe --event <key> --by <time>`
-- `omnyo wait cancel <id> --generation <n>`
+- `omnyo wait results`
+- `omnyo wait subscribe`
 - `omnyo wait rearm`
 - `omnyo wait met`
 - `omnyo wait done`
@@ -69,6 +70,9 @@ declare completion or force archive readiness. Keep the normal caller identity.
 - `omnyo wait check`
 
 When status reports explicit waits enabled, collect handles and keep working.
+Use `omnyo wait subscribe --event <key> --by <time>` to obtain a handle,
+`omnyo wait results --handles <JSON>` to inspect results and
+`omnyo wait cancel <id> --generation <n>` to cancel that generation.
 Use the provider tool `yieldUntil` only when blocked. See thread-operation.md.
 The chat and event registrations below apply to legacy chats. A child chat's question goes to its parent chat as a message, not to
 the owner; the result's `routedToThreadId` names the parent, and the parent
@@ -126,7 +130,9 @@ reaches a status.
 - `omnyo project source`
 - `omnyo project source add`
 - `omnyo project source update`
+- `omnyo project source adopt`
 - `omnyo project source delete`
+- `omnyo project source inspect`
 - `omnyo project attachment`
 - `omnyo project attachment upload`
 - `omnyo project attachment download`
@@ -179,6 +185,10 @@ readiness. The default waits for a complete refresh.
 - `omnyo provider claude-profile pilot`
 - `omnyo provider claude-profile remove`
 
+## run
+
+- `omnyo run`
+
 ## machine
 
 - `omnyo machine`
@@ -190,6 +200,7 @@ readiness. The default waits for a complete refresh.
 - `omnyo machine env unset`
 - `omnyo machine create`
 - `omnyo machine list`
+- `omnyo machine setup`
 - `omnyo machine show`
 - `omnyo machine housekeeping`
 - `omnyo machine reconnect`

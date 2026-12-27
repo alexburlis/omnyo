@@ -55,9 +55,23 @@ For example, call `ManagedScratch` with:
 }
 ```
 
+The optional `storage.expectedOutputs` field accepts absolute paths only.
+Omit it when the only known name is relative to the new directory. Use the
+returned allocation path as the base for those files. Supply the complete
+64-digit lowercase SHA-256 of each restore input. A short commit ID cannot
+identify the input bytes.
+
+If an ID is unavailable or the chat cannot access it, check `list` once for
+the native chat. Verify the ID and host. Leave inaccessible allocations alone.
+Never start a replacement job to recover an allocation. A missing inventory
+cannot establish that another chat owns it or that cleanup succeeded.
+
 Native `list` and `inspect` return the current allocation. Before `keep`, `reuse`,
 or `release`, inspect and send the returned `id`, `revision`, and `snapshot.digest`
-as `snapshotDigest`, plus a reason. `consumer-register` records another chat that uses the allocation;
+as `snapshotDigest`, plus a reason. Send an explicit `null` for `snapshotDigest`
+when `snapshot` is null. If the allocation changed, inspect it again and verify
+the owner, consumers and outputs before renewing the decision. Reuse the
+allocation. Keep the declared budget and reserve during a capacity refusal. `consumer-register` records another chat that uses the allocation;
 `consumer-release` releases the current consumer's hold. Copy retained final
 outputs elsewhere before release, or keep the entire allocation. Release records
 a decision and removes nothing. Keep, reuse, new consumers, changed snapshots, and
