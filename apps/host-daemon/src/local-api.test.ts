@@ -56,7 +56,9 @@ describe("local API server", () => {
       admission: {
         activity: null,
         holdOwner: null,
+        holdProviderId: null,
         held: false,
+        scope: null,
         directProbe: false,
         activation: false,
         blockers: ["activity_unknown"],

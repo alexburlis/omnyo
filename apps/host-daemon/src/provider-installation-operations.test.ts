@@ -899,11 +899,8 @@ describe("provider installation operations", () => {
     });
 
     const router = new CommandRouter({
-      dataDir: fixture.dataDir,
-      logger: { debug: vi.fn(), warn: vi.fn() },
-      runtimeManager: harness.manager,
-      workspaceReads: harness.workspaceReads,
-      eventSink: noopEventSink(),
+      ...harness.dispatchOptions({ dataDir: fixture.options.dataDir }),
+      eventSink: noopEventSink,
       serverMove: service,
       providerHealth: async () => {
         probeStarted.resolve();
@@ -911,13 +908,6 @@ describe("provider installation operations", () => {
 
         return { supported: false };
       },
-      fetchProjectAttachment: vi.fn(),
-      listModels: vi.fn(),
-      resolveBridgeLaunch: vi.fn(),
-      refreshShellEnv: vi.fn(),
-      providerUsage: vi.fn(),
-      providerInstallationStatus: vi.fn(),
-      providerInstallationRun: vi.fn(),
     });
 
     const inflight = router.handleOnlineRpcRequest({
