@@ -71,11 +71,31 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
         "state,isDraft,baseRefName,headRefOid,baseRefOid",
       ]);
 
-    const [head, changes, metadata] = context
-      ? [await localHead(), await status(), await pullRequest()]
-      : await Promise.all([localHead(), status(), pullRequest()]);
+    const [metadata, head, changes] = context
+      ? [await pullRequest(), await localHead(), await status()]
+      : await (async () => {
+          const prJson = await pullRequest();
+          const parsed = JSON.parse(prJson);
+
+          if (parsed.state === "CLOSED" || parsed.state === "MERGED")
+            throw new Error(
+              `pr_already_closed: PR #${number} is ${parsed.state}; refusing to queue or verify overlays.`,
+            );
+
+          const [local, statusText] = await Promise.all([
+            localHead(),
+            status(),
+          ]);
+
+          return [prJson, local, statusText];
+        })();
 
     const pr = JSON.parse(metadata);
+
+    if (pr.state === "CLOSED" || pr.state === "MERGED")
+      throw new Error(
+        `pr_already_closed: PR #${number} is ${pr.state}; refusing to queue or verify overlays.`,
+      );
 
     if (changes || !/^[a-f0-9]{40}$/u.test(head) || head !== pr.headRefOid)
       throw new Error("Use a clean checkout of the current pull request head.");
@@ -108,7 +128,40 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
   }
 
   await queue(
-    { label: "check:merge", cwd: repoRoot, taskClass: "merge" },
+    {
+      label: "check:merge",
+      cwd: repoRoot,
+      taskClass: "merge",
+      pr: Number(number),
+      prRepo: RELEASES_REPOSITORY,
+      prProbe: async (prNum) => {
+        try {
+          const metadata = await invoke("gh", [
+            "pr",
+            "view",
+            String(prNum),
+            "--repo",
+            RELEASES_REPOSITORY,
+            "--json",
+            "state",
+          ]);
+
+          const parsed = JSON.parse(metadata);
+
+          const state =
+            typeof parsed?.state === "string"
+              ? parsed.state.toUpperCase()
+              : null;
+
+          if (state === "OPEN" || state === "CLOSED" || state === "MERGED")
+            return { ok: true, state };
+
+          return { ok: false, reason: "unexpected_state" };
+        } catch {
+          return { ok: false, reason: "gh_unavailable" };
+        }
+      },
+    },
     async (context) => {
       await revalidate(context);
       await runQueued(context, "pnpm", ["run", "check:overlays"]);

@@ -137,7 +137,13 @@ function hostHeading(host: HostGroup): string {
 
   if (host.status === "failed") return `${label}: Could not scan. ${host.detail ?? ""}`.trimEnd();
 
-  if (host.inventory?.devices.length || host.inventory?.failures.length) return label;
+  if (
+    host.inventory?.devices.length ||
+    host.inventory?.failures.length ||
+    host.inventory?.simulatorAdvisories?.length ||
+    host.orphanDaemons?.length
+  )
+    return label;
 
   if (host.processCount === 0) return `${label}: Nothing left running`;
 
@@ -182,8 +188,30 @@ function renderList(list: ListResult, now: number): string {
             d.owner ?? "unowned",
             d.reason ?? "observed only",
             d.nextStopAt ? new Date(d.nextStopAt).toISOString() : "",
+            d.advisory ? `[advisory: ${d.advisory.reason}]` : "",
           ].join(" "),
       );
+
+    for (const adv of host.inventory?.simulatorAdvisories ?? [])
+      lines.push(
+        `  simulator-advisory ${adv.processCount} procs ${formatBytes(adv.memoryBytes)} [explicit-user-shutdown] ${adv.reason}`,
+      );
+
+    for (const daemon of host.orphanDaemons ?? []) {
+      const mem = formatBytes(daemon.memoryBytes);
+
+      const age =
+        daemon.ageSeconds === null ? "age unknown" : formatDuration(daemon.ageSeconds * 1000);
+
+      const status =
+        daemon.disposition.kind === "reap-eligible"
+          ? "reap-eligible"
+          : `held (${daemon.disposition.reason})`;
+
+      lines.push(
+        `  orphan-daemon ${daemon.kind} ${daemon.pid} ${mem} (${daemon.memorySource}) ${age} ${status} ${daemon.command}`,
+      );
+    }
 
     for (const thread of host.threads) {
       lines.push(`  ${thread.title} (${thread.threadId}): ${formatBytes(thread.memoryBytes)}`);

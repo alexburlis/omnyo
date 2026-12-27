@@ -234,12 +234,49 @@ test("one normal admission after a six-minute wait gives each overlay five full 
   const [request] = f.admissions;
   assert.equal(request.priority ?? "normal", "normal");
   assert.equal(request.taskClass, "merge");
+  assert.equal(request.pr, 204);
   assert.equal(request.supersedeScope ?? null, null);
   assert.deepEqual(f.githubInQueue, [false, true, false]);
   assert.deepEqual(f.checks, [
     { script: "check:overlays", start: 360_000, timeoutMs: 300_000 },
     { script: "check:overlays:native", start: 659_999, timeoutMs: 300_000 },
   ]);
+});
+
+test("fails fast with pr_already_closed before checking git or queueing when PR is already CLOSED or MERGED", async () => {
+  for (const state of ["CLOSED", "MERGED"]) {
+    const commands = [];
+    let queued = false;
+
+    const invoke = async (tool, args) => {
+      commands.push([tool, ...args]);
+
+      if (tool === "gh" && args[1] === "view") {
+        return JSON.stringify({
+          headRefOid: head,
+          baseRefOid: base,
+          baseRefName: "main",
+          isDraft: false,
+          state,
+        });
+      }
+
+      throw new Error(`Unexpected command: ${tool} ${args.join(" ")}`);
+    };
+
+    const queue = async () => {
+      queued = true;
+    };
+
+    await assert.rejects(
+      checkMerge(["513"], invoke, queue),
+      new RegExp(`pr_already_closed: PR #513 is ${state}`, "u"),
+    );
+
+    assert.equal(queued, false);
+    assert.equal(commands.length, 1);
+    assert.equal(commands[0][0], "gh");
+  }
 });
 
 test("changes while waiting invalidate the snapshot before either overlay starts", async () => {

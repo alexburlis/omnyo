@@ -13,7 +13,13 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { readBuildQueueStatus } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
-import { scheduleTickets, withBuildQueue } from "./build-queue.mjs";
+import {
+  BuildQueuePrClosedError,
+  createPrGuard,
+  parsePrNumber,
+  scheduleTickets,
+  withBuildQueue,
+} from "./build-queue.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
@@ -1064,4 +1070,223 @@ test("an opaque shell or ambiguous wrapper needs explicit build admission", asyn
     assert.match(result.stderr, /--build/);
     assert.equal(result.stdout, "");
   }
+});
+
+test("parsePrNumber validates positive safe integers and CLI rejects invalid --pr values", async (t) => {
+  assert.equal(parsePrNumber("513"), 513);
+  assert.equal(parsePrNumber(593), 593);
+  assert.equal(parsePrNumber(" 42 "), 42);
+
+  for (const bad of [
+    "",
+    "0",
+    "-1",
+    "abc",
+    "12.5",
+    "05",
+    "99999999999999999999",
+  ]) {
+    assert.throws(() => parsePrNumber(bad), /Invalid --pr value/u);
+  }
+
+  const root = await mkdtemp(join(tmpdir(), "queue-pr-invalid-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+
+  for (const flag of [["--pr", "0"], ["--pr=-5"], ["--pr=abc"], ["--pr"]]) {
+    const result = await runQueued(queueDir, flag, [
+      process.execPath,
+      "-e",
+      "console.log('ran')",
+    ]);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Invalid --pr value/u);
+    assert.equal(result.stdout, "");
+  }
+});
+
+test("createPrGuard caches OPEN/unavailable results within TTL and transitions to closed", async () => {
+  let clock = 1000;
+  let calls = 0;
+  let nextResult = { ok: true, state: "OPEN" };
+
+  const guard = createPrGuard({
+    pr: 513,
+    cwd: "/tmp",
+    ttlMs: 60_000,
+    now: () => clock,
+    probe: async (pr) => {
+      assert.equal(pr, 513);
+      calls++;
+
+      return nextResult;
+    },
+  });
+
+  await guard.check();
+  await guard.check();
+  assert.equal(calls, 1);
+  assert.equal(guard.nextDelayMs(), 60_000);
+
+  clock += 59_999;
+  await guard.check();
+  assert.equal(calls, 1);
+
+  clock += 1;
+  nextResult = { ok: false, reason: "gh_unavailable" };
+  await guard.check();
+  assert.equal(calls, 2);
+
+  clock += 30_000;
+  await guard.check();
+  assert.equal(calls, 2);
+
+  clock += 30_000;
+  nextResult = { ok: true, state: "MERGED" };
+  await assert.rejects(
+    guard.check(),
+    (error) =>
+      error instanceof BuildQueuePrClosedError &&
+      error.code === "pr_already_closed" &&
+      error.pr === 513 &&
+      error.state === "MERGED",
+  );
+  assert.equal(calls, 3);
+
+  await assert.rejects(guard.check(), BuildQueuePrClosedError);
+  assert.equal(calls, 3);
+});
+
+test("withBuildQueue fails fast on CLOSED/MERGED PRs before writing tickets or acquiring", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "queue-pr-closed-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+
+  for (const state of ["CLOSED", "MERGED"]) {
+    let ran = false;
+
+    await assert.rejects(
+      withBuildQueue(
+        {
+          queueDir,
+          label: `check-pr-${state}`,
+          pr: 513,
+          prProbe: async () => ({ ok: true, state }),
+        },
+        async () => {
+          ran = true;
+        },
+      ),
+      (error) =>
+        error instanceof BuildQueuePrClosedError &&
+        error.code === "pr_already_closed" &&
+        error.message.includes(`PR #513 is ${state}`),
+    );
+
+    assert.equal(ran, false);
+    const status = await readBuildQueueStatus({ queueDir });
+    assert.equal(status.owner, null);
+    assert.deepEqual(status.waiting, []);
+  }
+});
+
+test("withBuildQueue aborts a waiting ticket when its PR closes mid-wait and degrades gracefully when gh is unavailable", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "queue-pr-midwait-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const holderReady = join(root, "holder.ready");
+  const holderRelease = join(root, "holder.release");
+
+  const holder = runQueued(
+    queueDir,
+    ["--label", "holder", "--poll-ms", "20"],
+    [
+      process.execPath,
+      "-e",
+      `
+        const fs = require("node:fs");
+        const [ready, release] = process.argv.slice(1);
+        fs.writeFileSync(ready, "ok");
+        const timer = setInterval(() => {
+          if (fs.existsSync(release)) {
+            clearInterval(timer);
+            process.exit(0);
+          }
+        }, 20);
+      `,
+      holderReady,
+      holderRelease,
+    ],
+  );
+
+  await waitForFile(holderReady);
+
+  let prState = "OPEN";
+  let probeCalls = 0;
+  let waiterRan = false;
+  let recordedTicket = null;
+
+  const waiter = withBuildQueue(
+    {
+      queueDir,
+      label: "pr-593-check",
+      pr: 593,
+      pollMs: 20,
+      prProbeTtlMs: 30,
+      prProbe: async () => {
+        probeCalls++;
+
+        return { ok: true, state: prState };
+      },
+      onTicketCreated: ({ record }) => {
+        recordedTicket = record;
+      },
+    },
+    async () => {
+      waiterRan = true;
+    },
+  );
+
+  await waitForWaitingLabels(queueDir, ["pr-593-check"]);
+  assert.equal(recordedTicket?.pr, 593);
+  const statusWhileWaiting = await runStatusJson(queueDir);
+  assert.equal(statusWhileWaiting.waiting[0]?.pr, 593);
+
+  prState = "CLOSED";
+
+  await assert.rejects(
+    waiter,
+    (error) =>
+      error instanceof BuildQueuePrClosedError &&
+      error.code === "pr_already_closed" &&
+      error.pr === 593 &&
+      error.state === "CLOSED",
+  );
+
+  assert.equal(waiterRan, false);
+  assert.ok(probeCalls >= 2);
+  await waitForWaitingLabels(queueDir, []);
+
+  await writeFile(holderRelease, "go");
+  const holderRes = await holder;
+  assert.equal(holderRes.code, 0, holderRes.stderr);
+
+  let degradedRan = false;
+
+  await withBuildQueue(
+    {
+      queueDir,
+      label: "pr-offline",
+      pr: 700,
+      prProbe: async () => {
+        throw new Error("gh not authenticated");
+      },
+    },
+    async () => {
+      degradedRan = true;
+    },
+  );
+
+  assert.equal(degradedRan, true);
 });

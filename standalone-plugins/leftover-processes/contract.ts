@@ -28,6 +28,34 @@ export const observedProcess = processIdentity.extend({
 
 export type ObservedProcess = z.infer<typeof observedProcess>;
 
+export const orphanDaemonKind = z.enum(["alex-tools-broker", "codex-app-server"]);
+
+export type OrphanDaemonKind = z.infer<typeof orphanDaemonKind>;
+
+export const orphanDaemonDisposition = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("reap-eligible"), reason: z.string() }),
+  z.object({
+    kind: z.literal("held"),
+    reason: z.enum(["too-young", "keep-requested", "unverified-ownership", "unknown-age"]),
+  }),
+]);
+
+export type OrphanDaemonDisposition = z.infer<typeof orphanDaemonDisposition>;
+
+export const orphanDaemon = processIdentity.extend({
+  kind: orphanDaemonKind,
+  ppid: z.number().int().nonnegative(),
+  executable: z.string(),
+  command: z.string(),
+  members: z.array(z.number().int().positive()),
+  memoryBytes: z.number().nonnegative(),
+  memorySource: z.enum(["footprint", "rss"]),
+  ageSeconds: z.number().nonnegative().nullable(),
+  disposition: orphanDaemonDisposition,
+});
+
+export type OrphanDaemon = z.infer<typeof orphanDaemon>;
+
 export const threadState = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("running") }),
   z.object({ kind: z.literal("idle"), since: z.number() }),
@@ -55,6 +83,7 @@ export const scanResult = z.discriminatedUnion("supported", [
   z.object({
     supported: z.literal(true),
     inventory: deviceInventory.optional(),
+    orphanDaemons: z.array(orphanDaemon).optional(),
     processes: z.array(observedProcess),
     memoryFailure: z.string().nullable(),
     scanFailures: z.array(z.string()).optional(),
@@ -143,6 +172,7 @@ export type ThreadFacts = z.infer<typeof threadFacts>;
 
 const snapshotBase = z.object({
   inventory: deviceInventory.optional(),
+  orphanDaemons: z.array(orphanDaemon).optional(),
   hostId: z.string(),
   hostName: z.string(),
   scannedAt: z.number(),
@@ -164,7 +194,7 @@ export type HostSnapshot = z.infer<typeof hostSnapshot>;
 
 export type ScannedHost = Extract<HostSnapshot, { status: "ok" }>;
 
-export const stopReason = z.enum(["archived", "deleted", "idle", "manual"]);
+export const stopReason = z.enum(["archived", "deleted", "idle", "manual", "orphan-daemon"]);
 
 export type StopReason = z.infer<typeof stopReason>;
 
@@ -205,6 +235,7 @@ export type ThreadGroup = z.infer<typeof threadGroup>;
 
 export const hostGroup = z.object({
   inventory: deviceInventory.optional(),
+  orphanDaemons: z.array(orphanDaemon).optional(),
   hostId: z.string(),
   name: z.string(),
   status: z.enum(["ok", "unsupported", "failed"]),

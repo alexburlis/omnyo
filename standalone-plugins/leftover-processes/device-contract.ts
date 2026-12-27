@@ -4,6 +4,21 @@ export const backend = z.enum(["android", "apple"]);
 
 export type Backend = z.infer<typeof backend>;
 
+export const simulatorAdvisory = z.object({
+  kind: z.literal("explicit-user-shutdown"),
+  reason: z.string(),
+  processCount: z.number().int().positive(),
+  memoryBytes: z.number().nonnegative(),
+});
+
+export type SimulatorAdvisory = z.infer<typeof simulatorAdvisory>;
+
+export const standaloneSimulatorAdvisory = simulatorAdvisory.extend({
+  pids: z.array(z.number().int().positive()),
+});
+
+export type StandaloneSimulatorAdvisory = z.infer<typeof standaloneSimulatorAdvisory>;
+
 export const device = z.object({
   backend,
   pid: z.number().int().positive(),
@@ -16,6 +31,7 @@ export const device = z.object({
   owner: z.string().optional(),
   reason: z.string().optional(),
   nextStopAt: z.number().nullable().optional(),
+  advisory: simulatorAdvisory.optional(),
 });
 
 export type Device = z.infer<typeof device>;
@@ -24,6 +40,7 @@ export const deviceInventory = z.object({
   devices: z.array(device),
   failures: z.array(z.string()),
   lastSuccess: z.record(backend, z.number().nullable()).optional(),
+  simulatorAdvisories: z.array(standaloneSimulatorAdvisory).optional(),
 });
 
 export type DeviceInventory = z.infer<typeof deviceInventory>;

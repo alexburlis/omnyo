@@ -1,5 +1,11 @@
 import { posix } from "node:path";
-import type { ObservedProcess, ProcessRole } from "./contract";
+import type {
+  ObservedProcess,
+  OrphanDaemon,
+  OrphanDaemonDisposition,
+  OrphanDaemonKind,
+  ProcessRole,
+} from "./contract";
 import { redact } from "./lib/redact";
 import { LEGACY_PROCESS_TAGS_IMPORTER_V1 } from "./legacy-process-tags-v1";
 
@@ -52,6 +58,10 @@ const SHARED_DAEMON_EXECUTABLES = new Set([
 ]);
 
 const BRIDGE_WORKERS = ["omnyo-provider-bridge-worker"];
+
+const HOST_DAEMON_MARKERS = ["omnyo-host-daemon", "host-daemon/dist/"];
+
+export const ORPHAN_DAEMON_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 
 const COMMAND_INPUT_LIMIT = 4096;
 
@@ -115,6 +125,9 @@ export type ScanContext = {
   dataDir: string;
   selfPid: number;
   unverifiedPids?: ReadonlySet<number>;
+  protectedPids?: ReadonlySet<number>;
+  now?: number;
+  minOrphanAgeMs?: number;
 };
 
 export type ClassifiedProcess = Omit<ObservedProcess, "memoryBytes" | "memorySource"> & {
@@ -485,4 +498,198 @@ export function withMemory(
 
 export function daemonDataDir(pluginDataDir: string): string | null {
   return /^(.+)\/plugins\/[^/]+\/host-data\/?$/.exec(pluginDataDir)?.[1] ?? null;
+}
+
+function isHostDaemon(row: ProcessRow, appVersionsRoot: string): boolean {
+  if (runsFromAppVersions(row, appVersionsRoot)) return true;
+
+  const command = row.details?.command ?? "";
+
+  return HOST_DAEMON_MARKERS.some((marker) => command.includes(marker));
+}
+
+function orphanDaemonKindOf(row: ProcessRow): OrphanDaemonKind | null {
+  if (row.details === null) return null;
+
+  const names = executableNames(row);
+  const command = row.details.command;
+
+  if (names.includes("node") && /\balex-tools-broker\b/.test(command)) {
+    return "alex-tools-broker";
+  }
+
+  if (names.includes("codex") && /\bapp-server\b/.test(command)) {
+    return "codex-app-server";
+  }
+
+  return null;
+}
+
+function collectSubtreePids(rootPid: number, rows: readonly ProcessRow[]): number[] {
+  const childrenByParent = new Map<number, number[]>();
+
+  for (const row of rows) {
+    const list = childrenByParent.get(row.ppid);
+
+    if (list) list.push(row.pid);
+    else childrenByParent.set(row.ppid, [row.pid]);
+  }
+
+  const ordered: number[] = [];
+  const visited = new Set<number>();
+
+  function visit(pid: number): void {
+    if (visited.has(pid)) return;
+    visited.add(pid);
+
+    for (const child of childrenByParent.get(pid) ?? []) visit(child);
+
+    ordered.push(pid);
+  }
+
+  visit(rootPid);
+
+  return ordered;
+}
+
+type OrphanDispositionResult = {
+  ageSeconds: number | null;
+  disposition: OrphanDaemonDisposition;
+};
+
+function orphanDispositionOf(
+  root: ProcessRow,
+  memberRows: readonly ProcessRow[],
+  context: ScanContext,
+  now: number,
+  minAgeMs: number,
+): OrphanDispositionResult {
+  const startedMs = Date.parse(root.startedAt);
+  const ageMs = Number.isNaN(startedMs) ? null : Math.max(0, now - startedMs);
+  const ageSeconds = ageMs === null ? null : Math.round(ageMs / 1000);
+
+  if (memberRows.some((row) => row.keepRequested)) {
+    return { ageSeconds, disposition: { kind: "held", reason: "keep-requested" } };
+  }
+
+  if (memberRows.some((row) => context.unverifiedPids?.has(row.pid))) {
+    return { ageSeconds, disposition: { kind: "held", reason: "unverified-ownership" } };
+  }
+
+  if (ageMs === null) {
+    return { ageSeconds, disposition: { kind: "held", reason: "unknown-age" } };
+  }
+
+  if (ageMs <= minAgeMs) {
+    return { ageSeconds, disposition: { kind: "held", reason: "too-young" } };
+  }
+
+  const kind = orphanDaemonKindOf(root);
+
+  return {
+    ageSeconds,
+    disposition: {
+      kind: "reap-eligible",
+      reason:
+        kind === "alex-tools-broker"
+          ? "Orphaned ppid=1 alex-tools-broker Node tree older than 24h"
+          : "Orphaned standalone codex app-server daemon older than 24h",
+    },
+  };
+}
+
+/**
+ * Detect orphaned `ppid=1` `alex-tools-broker` Node trees and standalone `codex app-server` daemons
+ * that are not owned by an active Omnyo host-daemon, bridge worker, or tracked thread.
+ */
+export function detectOrphanDaemons(
+  rows: readonly ProcessRow[],
+  context: ScanContext,
+  footprints: ReadonlyMap<number, number> = new Map(),
+): OrphanDaemon[] {
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const storageRoot = `${context.dataDir}/thread-storage/`;
+  const appVersionsRoot = `${context.dataDir}/app-versions/`;
+  const now = context.now ?? Date.now();
+  const minAgeMs = context.minOrphanAgeMs ?? ORPHAN_DAEMON_MIN_AGE_MS;
+  const self = byPid.get(context.selfPid);
+
+  const protectedIds = new Set(
+    self === undefined ? [context.selfPid] : [...lineage(self, byPid)].map((row) => row.pid),
+  );
+
+  for (const pid of context.protectedPids ?? []) protectedIds.add(pid);
+
+  const found: OrphanDaemon[] = [];
+
+  for (const row of rows) {
+    if (row.details === null || row.ppid !== 1 || protectedIds.has(row.pid)) continue;
+
+    const kind = orphanDaemonKindOf(row);
+
+    if (kind === null) continue;
+
+    if (ownerThreadId(row, byPid, storageRoot) !== null) continue;
+
+    const chain = [...lineage(row, byPid)];
+
+    if (
+      chain.some(
+        (ancestor) =>
+          ancestor !== row && (isBridgeWorker(ancestor) || isHostDaemon(ancestor, appVersionsRoot)),
+      )
+    ) {
+      continue;
+    }
+
+    const members = collectSubtreePids(row.pid, rows).filter((pid) => !protectedIds.has(pid));
+
+    if (members.length === 0) continue;
+
+    const memberRows = members.flatMap((pid) => {
+      const member = byPid.get(pid);
+
+      return member?.details ? [member] : [];
+    });
+
+    if (memberRows.length === 0) continue;
+
+    let memoryBytes = 0;
+    let measuredFootprint = 0;
+
+    for (const member of memberRows) {
+      const footprint = footprints.get(member.pid);
+
+      if (footprint !== undefined) {
+        memoryBytes += footprint;
+        measuredFootprint += 1;
+      } else {
+        memoryBytes += member.details?.rssBytes ?? 0;
+      }
+    }
+
+    const { ageSeconds, disposition } = orphanDispositionOf(
+      row,
+      memberRows,
+      context,
+      now,
+      minAgeMs,
+    );
+
+    found.push({
+      pid: row.pid,
+      startedAt: row.startedAt,
+      kind,
+      ppid: row.ppid,
+      executable: redact(posix.basename(row.details.comm) || "process"),
+      command: displayCommand(row.details.comm, row.details.command),
+      members,
+      memoryBytes,
+      memorySource: measuredFootprint === memberRows.length ? "footprint" : "rss",
+      ageSeconds,
+      disposition,
+    });
+  }
+
+  return found;
 }
