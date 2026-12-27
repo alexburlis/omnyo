@@ -33,6 +33,7 @@ import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-pro
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
 import { getProviderStates } from "../system/provider-states.js";
+import { requestAutomaticProviderCliInstall } from "../system/provider-cli-startup.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
 import {
   pendingThreadStartContextSchema,
@@ -489,11 +490,14 @@ async function prepareMove(
       }),
     ]);
 
-    if (!agentReady)
+    if (!agentReady) {
+      requestAutomaticProviderCliInstall(deps, hostId, providerId);
+
       return refuse(
         "agent_not_ready",
         "This chat's agent isn't ready on that machine.",
       );
+    }
     binding = resolved;
 
     if (movable.thread.claudeProfileBinding && !binding)

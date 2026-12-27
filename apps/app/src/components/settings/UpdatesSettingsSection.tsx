@@ -2314,7 +2314,7 @@ export function UpdatesSettingsSection() {
 
       <SettingsWithControl
         label="Update provider CLIs on startup"
-        description="Check installed CLIs before resuming chats."
+        description="Automatically install missing enabled CLIs and update installed CLIs when machines are idle."
       >
         <Switch
           aria-label="Update provider CLIs on startup"
