@@ -1865,6 +1865,47 @@ describe("overflow", () => {
     await olderService.done;
   });
 
+  it.each(["host", "needs"])(
+    "rejects oversized %s lists without changing the saved limits",
+    async (command) => {
+      const options = {
+        hosts: [laptop],
+        projects: [{ id: "proj-a", name: "App" }],
+      };
+
+      const { harness, api } = await setup({
+        ...options,
+        configuration: { globalLimit: 2, hostOverrides: [] },
+      });
+
+      const run = (length: number) => {
+        const tags = Array.from({ length }, (_, i) => `tag-${i}`);
+
+        return harness.behavior.runCli(
+          command === "host"
+            ? ["host", "host-a", "--tags", tags.join(",")]
+            : ["needs", "proj-a", tags.map((tag) => `tag:${tag}`).join(",")],
+        );
+      };
+
+      expect((await run(20)).exitCode).toBe(0);
+
+      const saved =
+        await api.storage.kv.get<Record<string, unknown>>("configuration");
+
+      if (!saved) throw new Error("Expected persisted limits");
+      const checks = harness.recheckCount;
+      const signals = harness.realtimeSignals.length;
+      expect((await run(21)).exitCode).not.toBe(0);
+      expect(harness.recheckCount).toBe(checks);
+      expect(harness.realtimeSignals).toHaveLength(signals);
+      expect(await api.storage.kv.get("configuration")).toEqual(saved);
+      const restarted = await setup({ ...options, configuration: saved });
+      expect(
+        await restarted.harness.behavior.callRpc("getConfiguration"),
+      ).toMatchObject({ globalLimit: 2 });
+    },
+  );
   it("provides CLI parity for overflow, host overflow and project needs", async () => {
     const { harness } = await setup({
       hosts: [laptop],
