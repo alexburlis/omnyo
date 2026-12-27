@@ -12,6 +12,7 @@ import {
   gitHubAppTokenRequestSchema,
   gitHubAppTokenSchema,
   gitHubCustomAppSchema,
+  type GitHubAppOperation,
   type GitHubAppTokenRequest,
   type GitHubAppStatus,
   type GitHubCustomApp,
@@ -77,6 +78,17 @@ function clientFor(app: GitHubCustomApp, transport: typeof fetch) {
     throw new GitHubAppError("invalid-github-app-signing-key", 400);
   }
 }
+
+export const BROKER_GITHUB_OPERATIONS: ReadonlySet<GitHubAppOperation> =
+  new Set([
+    "clone",
+    "pr-read",
+    "git-retention-read",
+    "deployments-read",
+    "bot-branch",
+    "bot-draft",
+    "publish",
+  ]);
 
 export function createIntegration(
   storage: IntegrationStorage,
@@ -294,6 +306,26 @@ export function createIntegration(
       storage.audit("machine-git", request);
 
       return grant.token;
+    },
+    async issueScopedToken(input: {
+      repository: string;
+      operation: GitHubAppOperation;
+      runId?: string;
+    }) {
+      if (!BROKER_GITHUB_OPERATIONS.has(input.operation)) {
+        throw new GitHubAppError("github-operation-denied", 403);
+      }
+
+      const request = {
+        repository: input.repository,
+        operation: input.operation,
+        runId: input.runId ?? randomUUID(),
+      } as const;
+
+      const grant = await issue(request);
+      storage.audit("broker-github-token", request);
+
+      return { token: grant.token, expiresAt: grant.expiresAt };
     },
     async installUrl(repositories: string[]) {
       const account = await credential();

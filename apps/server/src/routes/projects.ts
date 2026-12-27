@@ -58,13 +58,13 @@ import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppDeps } from "../types.js";
 import {
-  assertHostAllowedForCaller,
   assertNotMachineGate,
   getRequestPrincipal,
   isWorkspaceOwner,
   type RequestPrincipal,
   LOCAL_OWNER_USER_ID,
 } from "../request-context.js";
+import { withMachineAccess } from "../services/hosts/machine-access.js";
 import {
   assertResourceAccess,
   listGrantedResourceIds,
@@ -619,51 +619,69 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const { source } = payload;
     const ownerUserId = getRequestPrincipal(context).userId;
 
-    if (source.type === "local_path") {
-      assertHostAllowedForCaller(context, source.hostId, "create projects");
-      requireNonDestroyedHostWithStatus(deps, source.hostId, ownerUserId);
-      assertUsableHostId(deps, { hostId: source.hostId, ownerUserId });
-      assertPathMatchesHostPlatform(deps, source);
-    }
+    const createProject = async () => {
+      if (source.type === "local_path") {
+        requireNonDestroyedHostWithStatus(deps, source.hostId, ownerUserId);
+        assertUsableHostId(deps, { hostId: source.hostId, ownerUserId });
+        assertPathMatchesHostPlatform(deps, source);
+      }
 
-    const existingProject = getPublicProjectByLocalPathSource(
-      deps.db,
-      source,
-      ownerUserId,
-    );
-
-    if (existingProject) {
-      return context.json(
-        buildProjectResponses(deps, existingProject.id, ownerUserId)[0],
-        201,
-      );
-    }
-
-    const gitRemoteUrl = await inspectProjectGitRemoteBestEffort(deps, source);
-
-    const { project } = findOrCreateProjectByLocalPathSource(
-      deps.db,
-      deps.hub,
-      {
-        name: payload.name,
-        ownerUserId,
+      const existingProject = getPublicProjectByLocalPathSource(
+        deps.db,
         source,
-      },
-    );
+        ownerUserId,
+      );
 
-    if (gitRemoteUrl !== null) {
-      setProjectGitRemoteUrlIfMissing(
+      if (existingProject) {
+        return context.json(
+          buildProjectResponses(deps, existingProject.id, ownerUserId)[0],
+          201,
+        );
+      }
+
+      const gitRemoteUrl = await inspectProjectGitRemoteBestEffort(
+        deps,
+        source,
+      );
+
+      const { project } = findOrCreateProjectByLocalPathSource(
         deps.db,
         deps.hub,
-        project.id,
-        gitRemoteUrl,
+        {
+          name: payload.name,
+          ownerUserId,
+          source,
+        },
+      );
+
+      if (gitRemoteUrl !== null) {
+        setProjectGitRemoteUrlIfMissing(
+          deps.db,
+          deps.hub,
+          project.id,
+          gitRemoteUrl,
+        );
+      }
+
+      return context.json(
+        buildProjectResponses(deps, project.id, ownerUserId)[0],
+        201,
+      );
+    };
+
+    if (source.type === "local_path") {
+      return withMachineAccess(
+        context,
+        deps,
+        source.hostId,
+        "write",
+        "create projects",
+        `create project ${payload.name}`,
+        createProject,
       );
     }
 
-    return context.json(
-      buildProjectResponses(deps, project.id, ownerUserId)[0],
-      201,
-    );
+    return createProject();
   });
 
   get(routes.get, (context) => {
@@ -797,24 +815,44 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
   post(routes.inspectCheckout, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const projectId = context.req.param("id");
-    assertHostAllowedForCaller(context, payload.hostId, "inspect a checkout");
 
-    return context.json(
-      await inspectProjectCheckout(deps, {
-        ...payload,
-        projectId,
-        ownerUserId,
-      }),
+    return withMachineAccess(
+      context,
+      deps,
+      payload.hostId,
+      "read",
+      "inspect a checkout",
+      `inspect checkout ${payload.targetPath}`,
+      async () =>
+        context.json(
+          await inspectProjectCheckout(deps, {
+            ...payload,
+            projectId,
+            ownerUserId,
+          }),
+        ),
     );
   });
   post(routes.adoptCheckout, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const projectId = context.req.param("id");
-    assertHostAllowedForCaller(context, payload.hostId, "use a checkout");
 
-    return context.json(
-      await adoptProjectCheckout(deps, { ...payload, projectId, ownerUserId }),
-      201,
+    return withMachineAccess(
+      context,
+      deps,
+      payload.hostId,
+      "write",
+      "use a checkout",
+      `use checkout ${payload.targetPath}`,
+      async () =>
+        context.json(
+          await adoptProjectCheckout(deps, {
+            ...payload,
+            projectId,
+            ownerUserId,
+          }),
+          201,
+        ),
     );
   });
 
@@ -828,56 +866,65 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       ownerUserId,
     );
 
-    assertHostAllowedForCaller(context, payload.hostId, "add project sources");
-    requireNonDestroyedHostWithStatus(deps, payload.hostId, ownerUserId);
-    assertUsableHostId(deps, { hostId: payload.hostId, ownerUserId });
+    return withMachineAccess(
+      context,
+      deps,
+      payload.hostId,
+      "write",
+      "add project sources",
+      `add source for project ${project.name}`,
+      async () => {
+        requireNonDestroyedHostWithStatus(deps, payload.hostId, ownerUserId);
+        assertUsableHostId(deps, { hostId: payload.hostId, ownerUserId });
 
-    if (getProjectSourceByHost(deps.db, projectId, payload.hostId)) {
-      throw projectSourceHostConflict();
-    }
+        if (getProjectSourceByHost(deps.db, projectId, payload.hostId)) {
+          throw projectSourceHostConflict();
+        }
 
-    if (payload.type === "local_path" && project.gitRemoteUrl !== null)
-      throw new ApiError(
-        409,
-        "checkout_requires_choice",
-        "Check this Git folder and confirm that you want to use it.",
-      );
+        if (payload.type === "local_path" && project.gitRemoteUrl !== null)
+          throw new ApiError(
+            409,
+            "checkout_requires_choice",
+            "Check this Git folder and confirm that you want to use it.",
+          );
 
-    const requestedPath =
-      payload.type === "clone" ? payload.targetPath : payload.path;
+        const requestedPath =
+          payload.type === "clone" ? payload.targetPath : payload.path;
 
-    if (requestedPath !== undefined) {
-      assertPathMatchesHostPlatform(deps, {
-        hostId: payload.hostId,
-        path: requestedPath,
-      });
-    }
-
-    const source =
-      payload.type === "clone"
-        ? await ensureProjectSourceOnHost(deps, {
-            mode: "explicit",
-            decisionId: payload.decisionId,
-            ownerUserId,
-            projectId,
-            projectName: project.name,
+        if (requestedPath !== undefined) {
+          assertPathMatchesHostPlatform(deps, {
             hostId: payload.hostId,
-            remoteUrl: payload.remoteUrl ?? project.gitRemoteUrl,
-            ...(payload.targetPath !== undefined
-              ? { targetPath: payload.targetPath }
-              : {}),
-          })
-        : registerProjectSourceOnHost(deps, {
-            projectId,
-            hostId: payload.hostId,
-            path: payload.path,
-            gitRemoteUrl: await inspectProjectGitRemoteBestEffort(
-              deps,
-              payload,
-            ),
+            path: requestedPath,
           });
+        }
 
-    return context.json(source, 201);
+        const source =
+          payload.type === "clone"
+            ? await ensureProjectSourceOnHost(deps, {
+                mode: "explicit",
+                decisionId: payload.decisionId,
+                ownerUserId,
+                projectId,
+                projectName: project.name,
+                hostId: payload.hostId,
+                remoteUrl: payload.remoteUrl ?? project.gitRemoteUrl,
+                ...(payload.targetPath !== undefined
+                  ? { targetPath: payload.targetPath }
+                  : {}),
+              })
+            : registerProjectSourceOnHost(deps, {
+                projectId,
+                hostId: payload.hostId,
+                path: payload.path,
+                gitRemoteUrl: await inspectProjectGitRemoteBestEffort(
+                  deps,
+                  payload,
+                ),
+              });
+
+        return context.json(source, 201);
+      },
+    );
   });
 
   patch(routes.updateSource, async (context, payload) => {
@@ -895,68 +942,78 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       sourceId: context.req.param("sourceId"),
     });
 
-    if (existing.type === "local_path") {
-      assertUsableHostId(deps, { hostId: existing.hostId, ownerUserId });
+    const finishUpdate = async () => {
+      if (existing.type === "local_path") {
+        assertUsableHostId(deps, { hostId: existing.hostId, ownerUserId });
 
-      if (payload.path) {
-        assertHostAllowedForCaller(
-          context,
-          existing.hostId,
-          "change a checkout",
+        if (payload.path) {
+          if (project.gitRemoteUrl !== null && payload.path !== existing.path)
+            throw new ApiError(
+              409,
+              "checkout_requires_choice",
+              "Remove the old registration in Checkouts before confirming another folder.",
+            );
+          assertPathMatchesHostPlatform(deps, {
+            hostId: existing.hostId,
+            path: payload.path,
+          });
+        }
+      }
+
+      if (payload.type !== existing.type) {
+        throw new ApiError(
+          400,
+          "invalid_request",
+          `Source type mismatch: source is ${existing.type} but request specifies ${payload.type}`,
+        );
+      }
+
+      const source = updateProjectSource(
+        deps.db,
+        deps.hub,
+        context.req.param("sourceId"),
+        {
+          ...(payload.path ? { path: payload.path } : {}),
+          ...(payload.isDefault ? { isDefault: payload.isDefault } : {}),
+        },
+      );
+
+      if (!source) {
+        throw new ApiError(404, "invalid_request", "Project source not found");
+      }
+
+      if (project.gitRemoteUrl === null && source.type === "local_path") {
+        const gitRemoteUrl = await inspectProjectGitRemoteBestEffort(
+          deps,
+          source,
         );
 
-        if (project.gitRemoteUrl !== null && payload.path !== existing.path)
-          throw new ApiError(
-            409,
-            "checkout_requires_choice",
-            "Remove the old registration in Checkouts before confirming another folder.",
+        if (gitRemoteUrl !== null) {
+          setProjectGitRemoteUrlIfMissing(
+            deps.db,
+            deps.hub,
+            projectId,
+            gitRemoteUrl,
           );
-        assertPathMatchesHostPlatform(deps, {
-          hostId: existing.hostId,
-          path: payload.path,
-        });
+        }
       }
-    }
 
-    if (payload.type !== existing.type) {
-      throw new ApiError(
-        400,
-        "invalid_request",
-        `Source type mismatch: source is ${existing.type} but request specifies ${payload.type}`,
-      );
-    }
+      return context.json(source);
+    };
 
-    const source = updateProjectSource(
-      deps.db,
-      deps.hub,
-      context.req.param("sourceId"),
-      {
-        ...(payload.path ? { path: payload.path } : {}),
-        ...(payload.isDefault ? { isDefault: payload.isDefault } : {}),
-      },
-    );
-
-    if (!source) {
-      throw new ApiError(404, "invalid_request", "Project source not found");
-    }
-
-    if (project.gitRemoteUrl === null && source.type === "local_path") {
-      const gitRemoteUrl = await inspectProjectGitRemoteBestEffort(
+    if (existing.type === "local_path" && payload.path) {
+      return withMachineAccess(
+        context,
         deps,
-        source,
+        existing.hostId,
+        "write",
+        "change a checkout",
+        `change checkout to ${payload.path}`,
+        finishUpdate,
       );
-
-      if (gitRemoteUrl !== null) {
-        setProjectGitRemoteUrlIfMissing(
-          deps.db,
-          deps.hub,
-          projectId,
-          gitRemoteUrl,
-        );
-      }
     }
 
-    return context.json(source);
+    return finishUpdate();
   });
 
   del(routes.deleteSource, (context) => {
@@ -1013,54 +1070,83 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       ownerUserId,
     });
 
-    assertHostAllowedForCaller(context, target.hostId, "list project files");
+    return withMachineAccess(
+      context,
+      deps,
+      target.hostId,
+      "read",
+      "list project files",
+      `list files in ${target.path}`,
+      async () => {
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId: target.hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.list_files",
+            followRootSymlink: false,
+            path: target.path,
+            ...(query.query ? { query: query.query } : {}),
+            limit,
+            includeHidden: WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
+            respectGitIgnore: true,
+            excludeNames: [...DEFAULT_PATH_LIST_EXCLUDE_NAMES],
+          },
+        });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
-      hostId: target.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "host.list_files",
-        followRootSymlink: false,
-        path: target.path,
-        ...(query.query ? { query: query.query } : {}),
-        limit,
-        includeHidden: WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-        respectGitIgnore: true,
-        excludeNames: [...DEFAULT_PATH_LIST_EXCLUDE_NAMES],
+        return context.json({
+          files: result.files,
+          truncated: result.truncated,
+        });
       },
-    });
-
-    return context.json({ files: result.files, truncated: result.truncated });
+    );
   });
 
   post(routes.contentSearch, async (context, payload) => {
     const projectId = context.req.param("id");
     const userId = getRequestPrincipal(context).userId;
+    requirePublicProject(deps.db, projectId, userId);
 
-    return context.json(
-      await workspaceContentSearch(deps, {
-        scope: "projects:" + projectId,
-        userId,
-        request: payload,
-        signal: context.req.raw.signal,
-        resolve: () => {
-          requirePublicProject(deps.db, projectId, userId);
+    const target = resolveProjectWorkspaceTarget(deps, {
+      projectId,
+      hostId: payload.hostId,
+      ownerUserId: userId,
+    });
 
-          const target = resolveProjectWorkspaceTarget(deps, {
-            projectId,
-            hostId: payload.hostId,
-            ownerUserId: userId,
-          });
+    return withMachineAccess(
+      context,
+      deps,
+      target.hostId,
+      "read",
+      "search project files",
+      `search files in ${target.path}`,
+      async () =>
+        context.json(
+          await workspaceContentSearch(deps, {
+            scope: "projects:" + projectId,
+            userId,
+            request: payload,
+            signal: context.req.raw.signal,
+            resolve: () => {
+              requirePublicProject(deps.db, projectId, userId);
 
-          assertHostAllowedForCaller(
-            context,
-            target.hostId,
-            "search project files",
-          );
+              const resolved = resolveProjectWorkspaceTarget(deps, {
+                projectId,
+                hostId: payload.hostId,
+                ownerUserId: userId,
+              });
 
-          return target;
-        },
-      }),
+              if (resolved.hostId !== target.hostId) {
+                throw new ApiError(
+                  409,
+                  "project_changed",
+                  "Project workspace host changed during search.",
+                );
+              }
+
+              return resolved;
+            },
+          }),
+        ),
     );
   });
 
@@ -1078,30 +1164,41 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       ownerUserId,
     });
 
-    assertHostAllowedForCaller(context, target.hostId, "list project paths");
-
     const inclusion = parsePathKindInclusion({
       includeFiles: query.includeFiles,
       includeDirectories: query.includeDirectories,
     });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
-      hostId: target.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "host.list_paths",
-        path: target.path,
-        ...(query.query ? { query: query.query } : {}),
-        limit,
-        includeFiles: inclusion.includeFiles,
-        includeDirectories: inclusion.includeDirectories,
-        includeHidden: WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-        respectGitIgnore: true,
-        excludeNames: [...DEFAULT_PATH_LIST_EXCLUDE_NAMES],
-      },
-    });
+    return withMachineAccess(
+      context,
+      deps,
+      target.hostId,
+      "read",
+      "list project paths",
+      `list paths in ${target.path}`,
+      async () => {
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId: target.hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.list_paths",
+            path: target.path,
+            ...(query.query ? { query: query.query } : {}),
+            limit,
+            includeFiles: inclusion.includeFiles,
+            includeDirectories: inclusion.includeDirectories,
+            includeHidden: WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
+            respectGitIgnore: true,
+            excludeNames: [...DEFAULT_PATH_LIST_EXCLUDE_NAMES],
+          },
+        });
 
-    return context.json({ paths: result.paths, truncated: result.truncated });
+        return context.json({
+          paths: result.paths,
+          truncated: result.truncated,
+        });
+      },
+    );
   });
 
   get(routes.commands, async (context, query) => {

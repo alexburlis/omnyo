@@ -188,20 +188,17 @@ async function probeClaudeCodeModels(env: NodeJS.ProcessEnv): Promise<{
   models: AvailableModel[];
   selectedOnlyModels: AvailableModel[];
 }> {
-  let session: ReturnType<typeof query>;
+  const accountModels = await listAccountModels(env);
+
+  let session: ReturnType<typeof query> | null = null;
+  let cliModels: ModelInfo[] = [];
 
   try {
     session = query({
       prompt: ".",
       options: buildModelProbeOptions(env),
     });
-  } catch (error) {
-    throw translateMissingClaudeCliCatalogError(error);
-  }
 
-  let cliModels: ModelInfo[];
-
-  try {
     const initialization = await session.initializationResult();
 
     if (initialization.models.length === 0) {
@@ -210,17 +207,19 @@ async function probeClaudeCodeModels(env: NodeJS.ProcessEnv): Promise<{
 
     cliModels = initialization.models;
   } catch (error) {
-    throw translateMissingClaudeCliCatalogError(error);
+    if (accountModels === null) {
+      throw translateMissingClaudeCliCatalogError(error);
+    }
   } finally {
-    session.close();
+    session?.close();
   }
-
-  const accountModels = await listAccountModels(env);
 
   return buildClaudeCodeModels(
     accountModels === null
       ? cliModels
-      : preferAccountModels(cliModels, accountModels),
+      : cliModels.length > 0
+        ? preferAccountModels(cliModels, accountModels)
+        : accountModels,
   );
 }
 

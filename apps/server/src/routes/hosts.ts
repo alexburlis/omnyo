@@ -1127,171 +1127,189 @@ export function registerHostRoutes(
   post(routes.providerCliInstall, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertHostAllowedForCaller(context, hostId, "install provider CLIs");
-    assertUsableHostId(deps, { hostId, ownerUserId });
-    await deps.providerRegistry.whenProviderRegistered(payload.provider);
-    const registration = deps.providerRegistry.get(payload.provider);
 
-    if (registration === null || !registration.info.maintenance.installation) {
-      throw new ApiError(
-        404,
-        "provider_installation_unavailable",
-        `Provider installation is unavailable for ${payload.provider}`,
-      );
-    }
-
-    const bridgeLaunch = resolveBridgeLaunchForProviderId(
+    return withMachineAccess(
+      context,
       deps,
-      payload.provider,
-    );
+      hostId,
+      "write",
+      "install provider CLIs",
+      `install provider CLI ${payload.provider} (${payload.actionKind})`,
+      async () => {
+        assertUsableHostId(deps, { hostId, ownerUserId });
+        await deps.providerRegistry.whenProviderRegistered(payload.provider);
+        const registration = deps.providerRegistry.get(payload.provider);
 
-    if (bridgeLaunch === null) {
-      throw new ApiError(
-        409,
-        "provider_bridge_unavailable",
-        `Provider bridge is unavailable for ${payload.provider}`,
-      );
-    }
+        if (
+          registration === null ||
+          !registration.info.maintenance.installation
+        ) {
+          throw new ApiError(
+            404,
+            "provider_installation_unavailable",
+            `Provider installation is unavailable for ${payload.provider}`,
+          );
+        }
 
-    if (payload.confirmInterruptingThreads) {
-      return providerCliUpdateResponse(deps, {
-        hostId,
-        providerId: payload.provider,
-        action: payload.actionKind,
-        bridgeLaunch,
-        confirmInterruptingThreads: true,
-      });
-    }
-
-    const isInstallAction = payload.actionKind === "install";
-
-    if (!isInstallAction) {
-      assertNoBlockingThreadsForProviderAction(
-        deps,
-        hostId,
-        payload.provider,
-        payload.actionKind,
-      );
-    }
-
-    let releaseAdmission: () => void;
-
-    if (isInstallAction) {
-      try {
-        releaseAdmission = reserveProviderInstallLock(
-          deps.db,
-          hostId,
+        const bridgeLaunch = resolveBridgeLaunchForProviderId(
+          deps,
           payload.provider,
         );
-      } catch {
-        throw new ApiError(
-          409,
-          "provider_cli_update_in_progress",
-          `Another CLI installation is in progress for ${payload.provider} on this machine. Wait for it to finish, then retry.`,
-        );
-      }
-    } else {
-      try {
-        releaseAdmission = reserveHostUpdateDrain(deps.db, hostId);
-      } catch {
-        throw new ApiError(
-          409,
-          "provider_cli_update_in_progress",
-          "Another CLI update is in progress on this machine. Wait for it to finish, then retry.",
-        );
-      }
-    }
 
-    const retryDeadline = Date.now() + 15_000;
-
-    let result: HostDaemonOnlineRpcResult<"provider.installation.run">;
-
-    try {
-      while (true) {
-        try {
-          const invoke = () =>
-            callHostOnlineRpcForWork(deps, {
-              hostId,
-              timeoutMs: PROVIDER_CLI_INSTALL_TIMEOUT_MS,
-              command: {
-                type: "provider.installation.run",
-                providerId: payload.provider,
-                action: payload.actionKind,
-                bridgeLaunch,
-              },
-            });
-
-          result = isInstallAction
-            ? await invoke()
-            : await serializeProviderInstallation(deps, hostId, invoke);
-
-          break;
-        } catch (error) {
-          if (
-            !(error instanceof ApiError) ||
-            error.body.code !== "runtime_update_busy" ||
-            (!isInstallAction &&
-              listActiveThreadsForHostProvider(deps, hostId, payload.provider)
-                .length > 0) ||
-            Date.now() >= retryDeadline
-          ) {
-            throw error;
-          }
-
-          await new Promise((resolve) => setTimeout(resolve, 500));
+        if (bridgeLaunch === null) {
+          throw new ApiError(
+            409,
+            "provider_bridge_unavailable",
+            `Provider bridge is unavailable for ${payload.provider}`,
+          );
         }
-      }
-    } finally {
-      releaseAdmission();
 
-      if (!isInstallAction) {
-        requestQueuedMessageDispatch(deps, {
-          kind: "idle-recovery",
-          now: Date.now(),
-        });
-      }
-    }
+        if (payload.confirmInterruptingThreads) {
+          return providerCliUpdateResponse(deps, {
+            hostId,
+            providerId: payload.provider,
+            action: payload.actionKind,
+            bridgeLaunch,
+            confirmInterruptingThreads: true,
+          });
+        }
 
-    if (
-      result.events.some((event) => event.type === "completed" && event.success)
-    ) {
-      setProviderCliStartupFailure(deps.db, hostId, payload.provider, null);
-      setProviderCliStartupFailure(deps.db, hostId, "*", null);
-      deps.providerRegistry.forgetInstalledKey({
-        hostId,
-        providerId: payload.provider,
-      });
-      deps.lifecycleDedupers.providerModelCatalogs.clearFailure(
-        hostId,
-        payload.provider,
-      );
-    } else {
-      const failedEvent = result.events.find(
-        (event) => event.type === "completed" && !event.success,
-      );
+        const isInstallAction = payload.actionKind === "install";
 
-      if (failedEvent) {
-        captureProcessError(
-          new Error(`Provider CLI install failed for ${payload.provider}`),
-          {
-            level: "error",
-            stage: "onboarding",
-            diagnostic: {
-              operation: "onboarding",
-              stage: "execute",
-              outcome: "terminal",
-              failureClass: "internal",
-            },
+        if (!isInstallAction) {
+          assertNoBlockingThreadsForProviderAction(
+            deps,
+            hostId,
+            payload.provider,
+            payload.actionKind,
+          );
+        }
+
+        let releaseAdmission: () => void;
+
+        if (isInstallAction) {
+          try {
+            releaseAdmission = reserveProviderInstallLock(
+              deps.db,
+              hostId,
+              payload.provider,
+            );
+          } catch {
+            throw new ApiError(
+              409,
+              "provider_cli_update_in_progress",
+              `Another CLI installation is in progress for ${payload.provider} on this machine. Wait for it to finish, then retry.`,
+            );
+          }
+        } else {
+          try {
+            releaseAdmission = reserveHostUpdateDrain(deps.db, hostId);
+          } catch {
+            throw new ApiError(
+              409,
+              "provider_cli_update_in_progress",
+              "Another CLI update is in progress on this machine. Wait for it to finish, then retry.",
+            );
+          }
+        }
+
+        const retryDeadline = Date.now() + 15_000;
+
+        let result: HostDaemonOnlineRpcResult<"provider.installation.run">;
+
+        try {
+          while (true) {
+            try {
+              const invoke = () =>
+                callHostOnlineRpcForWork(deps, {
+                  hostId,
+                  timeoutMs: PROVIDER_CLI_INSTALL_TIMEOUT_MS,
+                  command: {
+                    type: "provider.installation.run",
+                    providerId: payload.provider,
+                    action: payload.actionKind,
+                    bridgeLaunch,
+                  },
+                });
+
+              result = isInstallAction
+                ? await invoke()
+                : await serializeProviderInstallation(deps, hostId, invoke);
+
+              break;
+            } catch (error) {
+              if (
+                !(error instanceof ApiError) ||
+                error.body.code !== "runtime_update_busy" ||
+                (!isInstallAction &&
+                  listActiveThreadsForHostProvider(
+                    deps,
+                    hostId,
+                    payload.provider,
+                  ).length > 0) ||
+                Date.now() >= retryDeadline
+              ) {
+                throw error;
+              }
+
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+          }
+        } finally {
+          releaseAdmission();
+
+          if (!isInstallAction) {
+            requestQueuedMessageDispatch(deps, {
+              kind: "idle-recovery",
+              now: Date.now(),
+            });
+          }
+        }
+
+        if (
+          result.events.some(
+            (event) => event.type === "completed" && event.success,
+          )
+        ) {
+          setProviderCliStartupFailure(deps.db, hostId, payload.provider, null);
+          setProviderCliStartupFailure(deps.db, hostId, "*", null);
+          deps.providerRegistry.forgetInstalledKey({
+            hostId,
+            providerId: payload.provider,
+          });
+          deps.lifecycleDedupers.providerModelCatalogs.clearFailure(
+            hostId,
+            payload.provider,
+          );
+        } else {
+          const failedEvent = result.events.find(
+            (event) => event.type === "completed" && !event.success,
+          );
+
+          if (failedEvent) {
+            captureProcessError(
+              new Error(`Provider CLI install failed for ${payload.provider}`),
+              {
+                level: "error",
+                stage: "onboarding",
+                diagnostic: {
+                  operation: "onboarding",
+                  stage: "execute",
+                  outcome: "terminal",
+                  failureClass: "internal",
+                },
+              },
+            );
+          }
+        }
+
+        return new Response(providerCliInstallEventsToNdjson(result.events), {
+          headers: {
+            "content-type": "application/x-ndjson; charset=utf-8",
+            "cache-control": "no-store",
           },
-        );
-      }
-    }
-
-    return new Response(providerCliInstallEventsToNdjson(result.events), {
-      headers: {
-        "content-type": "application/x-ndjson; charset=utf-8",
-        "cache-control": "no-store",
+        });
       },
-    });
+    );
   });
 }

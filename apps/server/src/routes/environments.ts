@@ -32,11 +32,11 @@ import {
 import { workspaceContentSearch } from "../services/environments/content-search.js";
 import { ApiError } from "../errors.js";
 import {
-  assertHostAllowedForCaller,
   getRequestPrincipal,
   requireOwnerRole,
   assertNotMachineOrAnonymousGate,
 } from "../request-context.js";
+import { withMachineAccess } from "../services/hosts/machine-access.js";
 import { readEnvironmentCapabilities } from "../services/providers/capability-inventory.js";
 import { requestEnvironmentRemoval } from "../services/environments/environment-engine.js";
 import {
@@ -328,44 +328,48 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       ),
     );
   });
-  post(routes.cleanup, (context, query) => {
+  post(routes.cleanup, async (context, query) => {
     const environment = requireEnvironment(
       deps.db,
       context.req.param("id"),
       getRequestPrincipal(context).userId,
     );
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       environment.hostId,
+      "write",
       "clean up environments",
+      `clean up environment ${environment.id}`,
+      async () => {
+        assertNotCoordinated(deps.db, environment.id);
+
+        if (
+          countLiveThreadsInEnvironment(deps.db, {
+            environmentId: environment.id,
+          }) > 0
+        )
+          throw new ApiError(
+            409,
+            "invalid_request",
+            "Environment still has live threads",
+          );
+
+        if (
+          !cleanupEnvironment(deps, environment.id, {
+            hookStopped: query.hookStopped,
+          })
+        )
+          throw new ApiError(
+            409,
+            "invalid_request",
+            "Environment is not provider-managed",
+          );
+
+        return context.json({ ok: true } as const);
+      },
     );
-
-    assertNotCoordinated(deps.db, environment.id);
-
-    if (
-      countLiveThreadsInEnvironment(deps.db, {
-        environmentId: environment.id,
-      }) > 0
-    )
-      throw new ApiError(
-        409,
-        "invalid_request",
-        "Environment still has live threads",
-      );
-
-    if (
-      !cleanupEnvironment(deps, environment.id, {
-        hookStopped: query.hookStopped,
-      })
-    )
-      throw new ApiError(
-        409,
-        "invalid_request",
-        "Environment is not provider-managed",
-      );
-
-    return context.json({ ok: true } as const);
   });
 
   get(routes.list, async (context, query) => {
@@ -396,48 +400,52 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     );
   });
 
-  del(routes.delete, (context) => {
+  del(routes.delete, async (context) => {
     const environment = requireEnvironment(
       deps.db,
       context.req.param("id"),
       getRequestPrincipal(context).userId,
     );
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       environment.hostId,
+      "write",
       "delete environments",
+      `delete environment ${environment.id}`,
+      async () => {
+        assertNotCoordinated(deps.db, environment.id);
+
+        if (
+          countLiveThreadsInEnvironment(deps.db, {
+            environmentId: environment.id,
+          }) > 0
+        ) {
+          throw new ApiError(
+            409,
+            "invalid_request",
+            "Environment still has live threads",
+          );
+        }
+
+        if (environment.status !== "destroyed") {
+          if (!requestEnvironmentRemoval(deps, environment.id)) {
+            throw new ApiError(
+              409,
+              "invalid_request",
+              `Environment cannot be deleted while ${environment.status}`,
+            );
+          }
+
+          deps.terminalSessions.closeDestroyedEnvironmentTerminals({
+            environmentId: environment.id,
+          });
+        }
+
+        return context.json({ ok: true } as const);
+      },
     );
-
-    assertNotCoordinated(deps.db, environment.id);
-
-    if (
-      countLiveThreadsInEnvironment(deps.db, {
-        environmentId: environment.id,
-      }) > 0
-    ) {
-      throw new ApiError(
-        409,
-        "invalid_request",
-        "Environment still has live threads",
-      );
-    }
-
-    if (environment.status !== "destroyed") {
-      if (!requestEnvironmentRemoval(deps, environment.id)) {
-        throw new ApiError(
-          409,
-          "invalid_request",
-          `Environment cannot be deleted while ${environment.status}`,
-        );
-      }
-
-      deps.terminalSessions.closeDestroyedEnvironmentTerminals({
-        environmentId: environment.id,
-      });
-    }
-
-    return context.json({ ok: true } as const);
   });
 
   get(routes.get, (context) =>
@@ -496,47 +504,52 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       environment.hostId,
+      "read",
       "read environment status",
+      `read status for environment ${environment.id}`,
+      async () => {
+        if (!environment.isGitRepo) {
+          return context.json({
+            outcome: "not_applicable",
+            reason: "non_git_environment",
+            message:
+              "Workspace status is not available for non-git environments",
+          });
+        }
+
+        const target = requireWorkspaceCommandTarget(environment);
+
+        const result = await deps.workspaceReadCaches.status.read({
+          environmentId: environment.id,
+          hostId: target.hostId,
+          key: workspaceStatusCacheKey(target, query.mergeBaseBranch),
+          load: () =>
+            callEnvironmentWorkspaceStatus(deps, {
+              environment,
+              target,
+              ...(query.mergeBaseBranch
+                ? { mergeBaseBranch: query.mergeBaseBranch }
+                : {}),
+            }),
+        });
+
+        if (result.outcome === "unavailable") {
+          return context.json({
+            outcome: "unavailable",
+            failure: result.failure,
+          });
+        }
+
+        return context.json({
+          outcome: "available",
+          workspace: result.workspaceStatus,
+        });
+      },
     );
-
-    if (!environment.isGitRepo) {
-      return context.json({
-        outcome: "not_applicable",
-        reason: "non_git_environment",
-        message: "Workspace status is not available for non-git environments",
-      });
-    }
-
-    const target = requireWorkspaceCommandTarget(environment);
-
-    const result = await deps.workspaceReadCaches.status.read({
-      environmentId: environment.id,
-      hostId: target.hostId,
-      key: workspaceStatusCacheKey(target, query.mergeBaseBranch),
-      load: () =>
-        callEnvironmentWorkspaceStatus(deps, {
-          environment,
-          target,
-          ...(query.mergeBaseBranch
-            ? { mergeBaseBranch: query.mergeBaseBranch }
-            : {}),
-        }),
-    });
-
-    if (result.outcome === "unavailable") {
-      return context.json({
-        outcome: "unavailable",
-        failure: result.failure,
-      });
-    }
-
-    return context.json({
-      outcome: "available",
-      workspace: result.workspaceStatus,
-    });
   });
 
   get(routes.pullRequest, async (context) => {
@@ -546,46 +559,53 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       environment.hostId,
+      "read",
       "read pull request status",
-    );
+      `read pull request for environment ${environment.id}`,
+      async () => {
+        if (!environment.isGitRepo) {
+          return context.json({ outcome: "absent" });
+        }
 
-    if (!environment.isGitRepo) {
-      return context.json({ outcome: "absent" });
-    }
+        const target = requireWorkspaceCommandTarget(environment);
 
-    const target = requireWorkspaceCommandTarget(environment);
-
-    const result = await deps.workspaceReadCaches.pullRequest.read({
-      environmentId: environment.id,
-      hostId: target.hostId,
-      key: workspaceReadCacheKey(target),
-      load: () =>
-        callHostRetryableOnlineRpc(deps, {
+        const result = await deps.workspaceReadCaches.pullRequest.read({
+          environmentId: environment.id,
           hostId: target.hostId,
-          timeoutMs: COMMAND_TIMEOUT_MS,
-          command: {
-            type: "workspace.pull_request",
-            environmentId: target.environmentId,
-            workspaceContext: target.workspaceContext,
-          },
-        }),
-    });
+          key: workspaceReadCacheKey(target),
+          load: () =>
+            callHostRetryableOnlineRpc(deps, {
+              hostId: target.hostId,
+              timeoutMs: COMMAND_TIMEOUT_MS,
+              command: {
+                type: "workspace.pull_request",
+                environmentId: target.environmentId,
+                workspaceContext: target.workspaceContext,
+              },
+            }),
+        });
 
-    if (result.outcome === "available") {
-      return context.json({
-        outcome: "available",
-        pullRequest: assembleThreadPullRequest(result.pullRequest),
-      });
-    }
+        if (result.outcome === "available") {
+          return context.json({
+            outcome: "available",
+            pullRequest: assembleThreadPullRequest(result.pullRequest),
+          });
+        }
 
-    if (result.outcome === "unavailable") {
-      return context.json({ outcome: "unavailable", message: result.message });
-    }
+        if (result.outcome === "unavailable") {
+          return context.json({
+            outcome: "unavailable",
+            message: result.message,
+          });
+        }
 
-    return context.json({ outcome: "absent" });
+        return context.json({ outcome: "absent" });
+      },
+    );
   });
 
   get(routes.diff, async (context, query) => {
@@ -599,37 +619,41 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
     }
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       target.hostId,
+      "read",
       "read environment diffs",
-    );
+      `read diff for environment ${target.environmentId}`,
+      async () => {
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId: target.hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "workspace.diff",
+            environmentId: target.environmentId,
+            workspaceContext: target.workspaceContext,
+            target: toWorkspaceDiffTarget(query),
+            maxDiffBytes: WORKSPACE_DIFF_MAX_DIFF_BYTES,
+            maxFileListBytes: WORKSPACE_DIFF_MAX_FILE_LIST_BYTES,
+            maxUntrackedFiles: WORKSPACE_DIFF_MAX_FILES,
+          },
+        });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
-      hostId: target.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "workspace.diff",
-        environmentId: target.environmentId,
-        workspaceContext: target.workspaceContext,
-        target: toWorkspaceDiffTarget(query),
-        maxDiffBytes: WORKSPACE_DIFF_MAX_DIFF_BYTES,
-        maxFileListBytes: WORKSPACE_DIFF_MAX_FILE_LIST_BYTES,
-        maxUntrackedFiles: WORKSPACE_DIFF_MAX_FILES,
+        if (result.outcome === "unavailable") {
+          return context.json({
+            outcome: "unavailable",
+            failure: result.failure,
+          });
+        }
+
+        return context.json({
+          outcome: "available",
+          diff: result.diff,
+        });
       },
-    });
-
-    if (result.outcome === "unavailable") {
-      return context.json({
-        outcome: "unavailable",
-        failure: result.failure,
-      });
-    }
-
-    return context.json({
-      outcome: "available",
-      diff: result.diff,
-    });
+    );
   });
 
   get(routes.diffFiles, async (context, query) => {
@@ -643,62 +667,66 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
     }
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       target.hostId,
+      "read",
       "read environment diff files",
-    );
+      `read diff files for environment ${target.environmentId}`,
+      async () => {
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId: target.hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "workspace.diffFiles",
+            environmentId: target.environmentId,
+            workspaceContext: target.workspaceContext,
+            target: toWorkspaceDiffTarget(query),
+            maxFiles: WORKSPACE_DIFF_MAX_FILES,
+          },
+        });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
-      hostId: target.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "workspace.diffFiles",
-        environmentId: target.environmentId,
-        workspaceContext: target.workspaceContext,
-        target: toWorkspaceDiffTarget(query),
-        maxFiles: WORKSPACE_DIFF_MAX_FILES,
+        if (result.outcome === "unavailable") {
+          return context.json({
+            outcome: "unavailable",
+            failure: result.failure,
+          });
+        }
+
+        const files = result.files.map(rawDiffFileStatToEntry);
+        const initialPatchPaths = selectInitialPatchPaths(files);
+        let initialPatches: DiffPatchEntry[] = [];
+
+        if (initialPatchPaths.length > 0) {
+          const patchResult = await callHostRetryableOnlineRpc(deps, {
+            hostId: target.hostId,
+            timeoutMs: COMMAND_TIMEOUT_MS,
+            command: {
+              type: "workspace.diffPatch",
+              environmentId: target.environmentId,
+              workspaceContext: target.workspaceContext,
+              target: toWorkspaceDiffTarget(query),
+              paths: initialPatchPaths,
+              maxBytesPerFile: DIFF_FILE_PATCH_MAX_BYTES,
+            },
+          });
+
+          if (patchResult.outcome === "available") {
+            initialPatches = patchResult.patches;
+          }
+        }
+
+        return context.json({
+          outcome: "available",
+          files,
+          shortstat: result.shortstat,
+          mergeBaseRef: result.mergeBaseRef,
+          initialPatches,
+          truncated: result.truncated,
+        });
       },
-    });
-
-    if (result.outcome === "unavailable") {
-      return context.json({
-        outcome: "unavailable",
-        failure: result.failure,
-      });
-    }
-
-    const files = result.files.map(rawDiffFileStatToEntry);
-    const initialPatchPaths = selectInitialPatchPaths(files);
-    let initialPatches: DiffPatchEntry[] = [];
-
-    if (initialPatchPaths.length > 0) {
-      const patchResult = await callHostRetryableOnlineRpc(deps, {
-        hostId: target.hostId,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-        command: {
-          type: "workspace.diffPatch",
-          environmentId: target.environmentId,
-          workspaceContext: target.workspaceContext,
-          target: toWorkspaceDiffTarget(query),
-          paths: initialPatchPaths,
-          maxBytesPerFile: DIFF_FILE_PATCH_MAX_BYTES,
-        },
-      });
-
-      if (patchResult.outcome === "available") {
-        initialPatches = patchResult.patches;
-      }
-    }
-
-    return context.json({
-      outcome: "available",
-      files,
-      shortstat: result.shortstat,
-      mergeBaseRef: result.mergeBaseRef,
-      initialPatches,
-      truncated: result.truncated,
-    });
+    );
   });
 
   post(routes.diffPatch, async (context, payload) => {
@@ -712,36 +740,40 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
     }
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       target.hostId,
+      "read",
       "read environment diff patches",
-    );
+      `read diff patches for environment ${target.environmentId}`,
+      async () => {
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId: target.hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "workspace.diffPatch",
+            environmentId: target.environmentId,
+            workspaceContext: target.workspaceContext,
+            target: payload.target,
+            paths: payload.paths,
+            maxBytesPerFile: DIFF_FILE_PATCH_MAX_BYTES,
+          },
+        });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
-      hostId: target.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "workspace.diffPatch",
-        environmentId: target.environmentId,
-        workspaceContext: target.workspaceContext,
-        target: payload.target,
-        paths: payload.paths,
-        maxBytesPerFile: DIFF_FILE_PATCH_MAX_BYTES,
+        if (result.outcome === "unavailable") {
+          return context.json({
+            outcome: "unavailable",
+            failure: result.failure,
+          });
+        }
+
+        return context.json({
+          outcome: "available",
+          patches: result.patches,
+        });
       },
-    });
-
-    if (result.outcome === "unavailable") {
-      return context.json({
-        outcome: "unavailable",
-        failure: result.failure,
-      });
-    }
-
-    return context.json({
-      outcome: "available",
-      patches: result.patches,
-    });
+    );
   });
 
   get(routes.diffFile, async (context, query) => {
@@ -751,48 +783,54 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       environment.hostId,
+      "read",
       "read environment diff files",
-    );
+      `read diff file ${query.path}`,
+      async () => {
+        const repoRelativePath = query.path.replace(/^\/+/u, "");
 
-    const repoRelativePath = query.path.replace(/^\/+/u, "");
+        if (
+          repoRelativePath.length === 0 ||
+          repoRelativePath.split("/").includes("..")
+        ) {
+          throw new ApiError(400, "invalid_request", "Invalid path");
+        }
 
-    if (
-      repoRelativePath.length === 0 ||
-      repoRelativePath.split("/").includes("..")
-    ) {
-      throw new ApiError(400, "invalid_request", "Invalid path");
-    }
+        const absolutePath = joinHostPathSegments(
+          environment.path,
+          repoRelativePath,
+        );
 
-    const absolutePath = joinHostPathSegments(
-      environment.path,
-      repoRelativePath,
-    );
+        const ref = resolveDiffFileRef(query);
 
-    const ref = resolveDiffFileRef(query);
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId: environment.hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.read_file",
+            path: absolutePath,
+            rootPath: environment.path,
+            ...(ref !== undefined ? { ref } : {}),
+          },
+        }).catch(remapDaemonFileRouteError);
 
-    const result = await callHostRetryableOnlineRpc(deps, {
-      hostId: environment.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "host.read_file",
-        path: absolutePath,
-        rootPath: environment.path,
-        ...(ref !== undefined ? { ref } : {}),
+        const contentResult = requireDaemonFileContentResult(result);
+
+        return context.json({
+          path: contentResult.path,
+          content: contentResult.content,
+          contentEncoding: contentResult.contentEncoding,
+          ...(contentResult.mimeType
+            ? { mimeType: contentResult.mimeType }
+            : {}),
+          sizeBytes: contentResult.sizeBytes,
+        });
       },
-    }).catch(remapDaemonFileRouteError);
-
-    const contentResult = requireDaemonFileContentResult(result);
-
-    return context.json({
-      path: contentResult.path,
-      content: contentResult.content,
-      contentEncoding: contentResult.contentEncoding,
-      ...(contentResult.mimeType ? { mimeType: contentResult.mimeType } : {}),
-      sizeBytes: contentResult.sizeBytes,
-    });
+    );
   });
 
   get(routes.diffBranches, async (context, query) => {
@@ -802,63 +840,79 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       environment.hostId,
+      "read",
       "list environment branches",
-    );
+      `list branches for environment ${environment.id}`,
+      async () => {
+        const branchQuery = normalizeBranchQuery(query.query);
+        const selectedBranch = normalizeBranchQuery(query.selectedBranch);
 
-    const branchQuery = normalizeBranchQuery(query.query);
-    const selectedBranch = normalizeBranchQuery(query.selectedBranch);
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId: environment.hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.list_branch_options",
+            path: environment.path,
+            ...(branchQuery ? { query: branchQuery } : {}),
+            ...(selectedBranch ? { selectedBranch } : {}),
+            limit: parseBranchListLimit(query.limit),
+            remoteRefresh: "background",
+          },
+        });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
-      hostId: environment.hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "host.list_branch_options",
-        path: environment.path,
-        ...(branchQuery ? { query: branchQuery } : {}),
-        ...(selectedBranch ? { selectedBranch } : {}),
-        limit: parseBranchListLimit(query.limit),
-        remoteRefresh: "background",
+        return context.json({
+          branches: result.branches,
+          branchesTruncated: result.branchesTruncated,
+          remoteBranches: result.remoteBranches,
+          remoteBranchesTruncated: result.remoteBranchesTruncated,
+          selectedBranch: result.selectedBranch,
+        });
       },
-    });
-
-    return context.json({
-      branches: result.branches,
-      branchesTruncated: result.branchesTruncated,
-      remoteBranches: result.remoteBranches,
-      remoteBranchesTruncated: result.remoteBranchesTruncated,
-      selectedBranch: result.selectedBranch,
-    });
+    );
   });
 
   post(routes.contentSearch, async (context, payload) => {
     const environmentId = context.req.param("id");
     const userId = getRequestPrincipal(context).userId;
+    const environment = requireReadyEnvironment(deps.db, environmentId, userId);
 
-    return context.json(
-      await workspaceContentSearch(deps, {
-        scope: "environments:" + environmentId,
-        userId,
-        request: payload,
-        signal: context.req.raw.signal,
-        resolve: () => {
-          const environment = requireReadyEnvironment(
-            deps.db,
-            environmentId,
+    return withMachineAccess(
+      context,
+      deps,
+      environment.hostId,
+      "read",
+      "search environment files",
+      `search files in environment ${environment.id}`,
+      async () =>
+        context.json(
+          await workspaceContentSearch(deps, {
+            scope: "environments:" + environmentId,
             userId,
-          );
+            request: payload,
+            signal: context.req.raw.signal,
+            resolve: () => {
+              const resolved = requireReadyEnvironment(
+                deps.db,
+                environmentId,
+                userId,
+              );
 
-          assertHostAllowedForCaller(
-            context,
-            environment.hostId,
-            "search environment files",
-          );
+              if (resolved.hostId !== environment.hostId) {
+                throw new ApiError(
+                  409,
+                  "environment_changed",
+                  "Environment host changed during search.",
+                );
+              }
 
-          return environment;
-        },
-      }),
+              return resolved;
+            },
+          }),
+        ),
     );
   });
 
@@ -869,47 +923,51 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       environment.hostId,
+      "read",
       "list environment paths",
+      `list paths in environment ${environment.id}`,
+      async () => {
+        const limit = parseFileListLimit(query.limit);
+
+        const inclusion = parsePathKindInclusion({
+          includeFiles: query.includeFiles,
+          includeDirectories: query.includeDirectories,
+        });
+
+        try {
+          const result = await callHostRetryableOnlineRpc(deps, {
+            hostId: environment.hostId,
+            timeoutMs: COMMAND_TIMEOUT_MS,
+            command: {
+              type: "host.list_paths",
+              path: environment.path,
+              ...(query.query ? { query: query.query } : {}),
+              limit,
+              includeFiles: inclusion.includeFiles,
+              includeDirectories: inclusion.includeDirectories,
+              includeHidden: WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
+              respectGitIgnore: true,
+              excludeNames: [...DEFAULT_PATH_LIST_EXCLUDE_NAMES],
+            },
+          });
+
+          return context.json({
+            paths: result.paths,
+            truncated: result.truncated,
+          });
+        } catch (error) {
+          if (error instanceof ApiError && error.body.code === "ENOENT") {
+            return context.json({ paths: [], truncated: false });
+          }
+
+          throw error;
+        }
+      },
     );
-
-    const limit = parseFileListLimit(query.limit);
-
-    const inclusion = parsePathKindInclusion({
-      includeFiles: query.includeFiles,
-      includeDirectories: query.includeDirectories,
-    });
-
-    try {
-      const result = await callHostRetryableOnlineRpc(deps, {
-        hostId: environment.hostId,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-        command: {
-          type: "host.list_paths",
-          path: environment.path,
-          ...(query.query ? { query: query.query } : {}),
-          limit,
-          includeFiles: inclusion.includeFiles,
-          includeDirectories: inclusion.includeDirectories,
-          includeHidden: WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-          respectGitIgnore: true,
-          excludeNames: [...DEFAULT_PATH_LIST_EXCLUDE_NAMES],
-        },
-      });
-
-      return context.json({
-        paths: result.paths,
-        truncated: result.truncated,
-      });
-    } catch (error) {
-      if (error instanceof ApiError && error.body.code === "ENOENT") {
-        return context.json({ paths: [], truncated: false });
-      }
-
-      throw error;
-    }
   });
 
   post(routes.actions, async (context, payload) => {
@@ -919,135 +977,141 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
+      deps,
       environment.hostId,
+      "command",
       "run environment actions",
-    );
+      `run ${payload.action} in environment ${environment.id}`,
+      async () => {
+        try {
+          switch (payload.action) {
+            case "commit": {
+              const target = requireWorkspaceCommandTarget(environment);
+              const { workspaceContext } = target;
 
-    try {
-      switch (payload.action) {
-        case "commit": {
-          const target = requireWorkspaceCommandTarget(environment);
-          const { workspaceContext } = target;
+              const [statusResult, diffResult] = await Promise.all([
+                callEnvironmentWorkspaceStatusForWork(deps, {
+                  environment,
+                  target,
+                }),
+                callHostRetryableOnlineRpcForWork(deps, {
+                  hostId: target.hostId,
+                  timeoutMs: COMMAND_TIMEOUT_MS,
+                  command: {
+                    type: "workspace.diff",
+                    environmentId: target.environmentId,
+                    workspaceContext,
+                    target: { type: "uncommitted" },
+                    maxDiffBytes: AI_MAX_DIFF_BYTES,
+                    maxFileListBytes: AI_MAX_FILE_LIST_BYTES,
+                    maxUntrackedFiles: WORKSPACE_DIFF_MAX_FILES,
+                  },
+                }),
+              ]);
 
-          const [statusResult, diffResult] = await Promise.all([
-            callEnvironmentWorkspaceStatusForWork(deps, {
-              environment,
-              target,
-            }),
-            callHostRetryableOnlineRpcForWork(deps, {
-              hostId: target.hostId,
-              timeoutMs: COMMAND_TIMEOUT_MS,
-              command: {
-                type: "workspace.diff",
-                environmentId: target.environmentId,
-                workspaceContext,
-                target: { type: "uncommitted" },
-                maxDiffBytes: AI_MAX_DIFF_BYTES,
-                maxFileListBytes: AI_MAX_FILE_LIST_BYTES,
-                maxUntrackedFiles: WORKSPACE_DIFF_MAX_FILES,
-              },
-            }),
-          ]);
+              const workspaceStatus =
+                requireAvailableWorkspaceStatus(statusResult);
 
-          const workspaceStatus = requireAvailableWorkspaceStatus(statusResult);
-          const workspaceDiff = requireAvailableWorkspaceDiff(diffResult);
+              const workspaceDiff = requireAvailableWorkspaceDiff(diffResult);
 
-          if (!workspaceStatus.workingTree.hasUncommittedChanges) {
-            throw new ApiError(
-              409,
-              "no_changes",
-              "No uncommitted changes to commit",
-            );
+              if (!workspaceStatus.workingTree.hasUncommittedChanges) {
+                throw new ApiError(
+                  409,
+                  "no_changes",
+                  "No uncommitted changes to commit",
+                );
+              }
+
+              const aiMessage = await generateCommitMessage(deps, {
+                diffDescription: "uncommitted changes",
+                shortstat: workspaceDiff.shortstat,
+                files: workspaceDiff.files,
+                patch: workspaceDiff.diff,
+              });
+
+              const commitMessage = aiMessage ?? COMMIT_FALLBACK_MESSAGE;
+
+              const result = await mapNoChangesTo409(
+                "No uncommitted changes to commit",
+                () =>
+                  runLiveCommandAndWait(deps, {
+                    hostId: target.hostId,
+                    timeoutMs: COMMAND_TIMEOUT_MS,
+                    command: {
+                      type: "workspace.commit",
+                      environmentId: target.environmentId,
+                      workspaceContext,
+                      message: commitMessage,
+                    },
+                  }),
+              );
+
+              return context.json({
+                ok: true,
+                action: "commit",
+                message: `Created commit ${result.commitSha}`,
+                commitSha: result.commitSha,
+                commitSubject: result.commitSubject,
+              });
+            }
+
+            case "pull_request_ready": {
+              await runPullRequestAction(
+                deps,
+                environment,
+                { operation: "ready" },
+                assertCanMarkPullRequestReady,
+              );
+
+              return context.json({
+                ok: true,
+                action: "pull_request_ready",
+                message: "Pull request marked ready",
+              });
+            }
+
+            case "pull_request_draft": {
+              await runPullRequestAction(
+                deps,
+                environment,
+                { operation: "draft" },
+                assertCanConvertPullRequestToDraft,
+              );
+
+              return context.json({
+                ok: true,
+                action: "pull_request_draft",
+                message: "Pull request converted to draft",
+              });
+            }
+
+            case "pull_request_merge": {
+              await runPullRequestAction(
+                deps,
+                environment,
+                { operation: "merge", method: payload.options.method },
+                assertCanMergePullRequest,
+              );
+
+              return context.json({
+                ok: true,
+                action: "pull_request_merge",
+                method: payload.options.method,
+                message: "Pull request merge started",
+              });
+            }
+
+            default: {
+              const _exhaustive: never = payload;
+              throw new Error(`Unhandled environment action: ${_exhaustive}`);
+            }
           }
-
-          const aiMessage = await generateCommitMessage(deps, {
-            diffDescription: "uncommitted changes",
-            shortstat: workspaceDiff.shortstat,
-            files: workspaceDiff.files,
-            patch: workspaceDiff.diff,
-          });
-
-          const commitMessage = aiMessage ?? COMMIT_FALLBACK_MESSAGE;
-
-          const result = await mapNoChangesTo409(
-            "No uncommitted changes to commit",
-            () =>
-              runLiveCommandAndWait(deps, {
-                hostId: target.hostId,
-                timeoutMs: COMMAND_TIMEOUT_MS,
-                command: {
-                  type: "workspace.commit",
-                  environmentId: target.environmentId,
-                  workspaceContext,
-                  message: commitMessage,
-                },
-              }),
-          );
-
-          return context.json({
-            ok: true,
-            action: "commit",
-            message: `Created commit ${result.commitSha}`,
-            commitSha: result.commitSha,
-            commitSubject: result.commitSubject,
-          });
+        } finally {
+          deps.workspaceReadCaches.invalidateEnvironment(environment.id);
         }
-
-        case "pull_request_ready": {
-          await runPullRequestAction(
-            deps,
-            environment,
-            { operation: "ready" },
-            assertCanMarkPullRequestReady,
-          );
-
-          return context.json({
-            ok: true,
-            action: "pull_request_ready",
-            message: "Pull request marked ready",
-          });
-        }
-
-        case "pull_request_draft": {
-          await runPullRequestAction(
-            deps,
-            environment,
-            { operation: "draft" },
-            assertCanConvertPullRequestToDraft,
-          );
-
-          return context.json({
-            ok: true,
-            action: "pull_request_draft",
-            message: "Pull request converted to draft",
-          });
-        }
-
-        case "pull_request_merge": {
-          await runPullRequestAction(
-            deps,
-            environment,
-            { operation: "merge", method: payload.options.method },
-            assertCanMergePullRequest,
-          );
-
-          return context.json({
-            ok: true,
-            action: "pull_request_merge",
-            method: payload.options.method,
-            message: "Pull request merge started",
-          });
-        }
-
-        default: {
-          const _exhaustive: never = payload;
-          throw new Error(`Unhandled environment action: ${_exhaustive}`);
-        }
-      }
-    } finally {
-      deps.workspaceReadCaches.invalidateEnvironment(environment.id);
-    }
+      },
+    );
   });
 }

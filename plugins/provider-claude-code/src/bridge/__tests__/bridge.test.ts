@@ -1034,7 +1034,7 @@ describe("bridge", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("closes the probe session before listing the pooled accounts' models", async () => {
+  it("lists pooled accounts' models before probing the CLI and survives CLI failure", async () => {
     const close = vi.fn();
     queryMock.mockReturnValueOnce({
       initializationResult: vi.fn().mockResolvedValue({
@@ -1050,12 +1050,14 @@ describe("bridge", () => {
       close,
     });
 
-    const closedBeforeFetch: boolean[] = [];
+    const queryCalledBeforeFetch: boolean[] = [];
 
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => {
-        closedBeforeFetch.push(close.mock.calls.length > 0);
+        queryCalledBeforeFetch.push(
+          queryMock.mock.calls.length > 0 || close.mock.calls.length > 0,
+        );
 
         return Response.json({
           data: [{ id: "claude-sonnet-5", display_name: "Sonnet 5" }],
@@ -1073,7 +1075,24 @@ describe("bridge", () => {
       ).resolves.toMatchObject({
         models: [expect.objectContaining({ model: "claude-sonnet-5" })],
       });
-      expect(closedBeforeFetch).toEqual([true]);
+      expect(queryCalledBeforeFetch).toEqual([false]);
+      expect(close).toHaveBeenCalledTimes(1);
+
+      queryMock.mockReturnValueOnce({
+        initializationResult: async () => {
+          throw new Error("Not logged in");
+        },
+        close,
+      });
+
+      await expect(
+        listClaudeCodeBridgeModels({
+          OMNYO_CLAUDE_MODELS_URL: "http://127.0.0.1:1/hub/claude/v1/models",
+          ANTHROPIC_AUTH_TOKEN: "hub-token",
+        }),
+      ).resolves.toMatchObject({
+        models: [expect.objectContaining({ model: "claude-sonnet-5" })],
+      });
     } finally {
       fetchMock.mockRestore();
     }
