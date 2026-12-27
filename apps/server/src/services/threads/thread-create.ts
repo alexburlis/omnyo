@@ -120,6 +120,10 @@ import { createClientTurnRequestId } from "./thread-events.js";
 import { scheduleThreadProvisioningAdvance } from "./thread-provisioning.js";
 import { buildThreadStatusChangeMetadata } from "./thread-runtime-display.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
+import {
+  checkMachineReadinessForPreflight,
+  toMachineReadinessApiError,
+} from "../system/machine-readiness.js";
 import { runWithTurnTrace } from "../system/turn-trace.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import { assertModelAllowedForProvider } from "./thread-execution-override.js";
@@ -1494,6 +1498,28 @@ export async function createThreadFromRequest(
     upsertUserPreferences(deps.db, ownerUserId, {
       lastUsedMachineId: placedHostId,
     });
+
+    if (request.idle !== true) {
+      const readiness = await checkMachineReadinessForPreflight(deps, {
+        hostId: placedHostId,
+        providerId: request.providerId,
+        projectId: request.projectId,
+        ...(modelCatalogCwd === undefined ? {} : { cwd: modelCatalogCwd }),
+        actorUserId: ownerUserId,
+        claudeProfileBinding: request.claudeProfileBinding ?? null,
+      });
+
+      if (
+        readiness.kind === "blocked_actionable" ||
+        readiness.kind === "provisioning"
+      ) {
+        throw toMachineReadinessApiError(readiness, {
+          hostId: placedHostId,
+          providerId: request.providerId,
+          projectId: request.projectId,
+        });
+      }
+    }
   }
 
   request.input = await resolvePromptAttachmentReferences({

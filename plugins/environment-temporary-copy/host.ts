@@ -30,6 +30,7 @@ import {
   writeOriginPack,
   writeSnapshotPack,
 } from "./host/copy.js";
+import { checkWorkspacePrerequisites } from "./host/workspace.js";
 
 const STALE_RELAY_MS = 24 * 60 * 60 * 1000;
 
@@ -108,6 +109,27 @@ export default experimental_defineHostEntry({
         xcode: developer !== null && !developer.includes("CommandLineTools"),
         iosSimulator,
       };
+    },
+    async checkPrerequisites(input) {
+      try {
+        const commit = await resolveBaseCommit(input.sourcePath, input.branch);
+
+        return await checkWorkspacePrerequisites({
+          sourcePath: input.sourcePath,
+          commit,
+          includeLocalEdits: input.includeLocalEdits,
+        });
+      } catch (error) {
+        return {
+          ok: false,
+          hasSetupHook: false,
+          issues: [
+            error instanceof Error
+              ? error.message
+              : "Could not inspect source repository prerequisites for a temporary copy.",
+          ],
+        };
+      }
     },
     async createSnapshot(input, context) {
       const dataDir = context.experimental_paths.dataDir;

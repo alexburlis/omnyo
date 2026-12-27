@@ -76,6 +76,7 @@ type Responder = (call: HostRpcCall) => unknown;
 function hostResponder(overrides: Record<string, Responder> = {}): Responder {
   const defaults: Record<string, Responder> = {
     capabilities: () => CAPABILITIES,
+    checkPrerequisites: () => ({ ok: true, hasSetupHook: false, issues: [] }),
     verifySnapshot: () => ({ ok: true }),
     createSnapshot: () => ({ commit: COMMIT, size: 10, sha256: SHA }),
     readRelay: () => ({ dataBase64: "AAAA", sha256: SHA }),
@@ -292,6 +293,69 @@ describe("temporary copy provider", () => {
       }),
     ).resolves.toMatchObject({ action: "refuse" });
     expect(calls(harness)).not.toContain("createSnapshot@" + ORIGIN);
+  });
+
+  it("refuses temporary copies when prerequisites fail or target lacks setup shell", async () => {
+    const { provider, createContext } = await setup(
+      hostResponder({
+        capabilities: ({ hostId }) =>
+          hostId === TARGET
+            ? { ...CAPABILITIES, setupShell: null }
+            : CAPABILITIES,
+        checkPrerequisites: () => ({
+          ok: true,
+          hasSetupHook: true,
+          issues: [],
+        }),
+      }),
+    );
+
+    if (!provider.validate) throw new Error("missing provider validation");
+
+    await expect(
+      provider.validate({
+        ...createContext,
+        inputs: { ...createContext.inputs, sourceHostId: TARGET },
+      }),
+    ).resolves.toMatchObject({
+      action: "refuse",
+      message: expect.stringContaining("different machine"),
+    });
+
+    await expect(
+      provider.validate({
+        ...createContext,
+        inputs: { ...createContext.inputs, includeLocalEdits: true },
+      }),
+    ).resolves.toMatchObject({
+      action: "refuse",
+      message: expect.stringContaining("Bash"),
+    });
+
+    const symlinkSetup = await setup(
+      hostResponder({
+        checkPrerequisites: () => ({
+          ok: false,
+          hasSetupHook: false,
+          issues: [
+            "Symlinks cannot be transferred automatically in a temporary copy (found: link-dir).",
+          ],
+        }),
+      }),
+    );
+
+    await expect(
+      symlinkSetup.provider.validate!({
+        ...symlinkSetup.createContext,
+        inputs: {
+          ...symlinkSetup.createContext.inputs,
+          includeLocalEdits: false,
+        },
+      }),
+    ).resolves.toMatchObject({
+      action: "refuse",
+      message: expect.stringContaining("Symlinks"),
+    });
   });
   it("stops a revoked copy before sending the first chunk", async () => {
     let allowed = true;

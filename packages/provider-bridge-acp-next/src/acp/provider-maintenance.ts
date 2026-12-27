@@ -274,6 +274,11 @@ export async function getAcpProviderHealth(args: {
   command: string | null;
   dialectId?: string;
   env?: NodeJS.ProcessEnv;
+  checkAuthStatus?: (args: {
+    command: string;
+    env: NodeJS.ProcessEnv;
+    version: string | null;
+  }) => Promise<"ready" | "unauthenticated" | "unknown" | null>;
 }): Promise<ProviderHealthResult> {
   const maintenance = args.maintenance;
 
@@ -322,39 +327,76 @@ export async function getAcpProviderHealth(args: {
       parseAntigravityVersion(version) !== null &&
       !isAntigravityVersionSupported(version);
 
-    const result = healthResult({
-      maintenance,
-      status: versionUnsupported ? "unsupported_version" : "ready",
-      installedVersion: version,
-      minimumSupportedVersion: isAntigravity
-        ? ANTIGRAVITY_MINIMUM_SUPPORTED_VERSION
-        : null,
-      statusMessage: versionUnsupported
-        ? antigravityUnsupportedVersionMessage(version)
-        : null,
-    });
+    if (isAntigravity) {
+      const result = healthResult({
+        maintenance,
+        status: versionUnsupported ? "unsupported_version" : "ready",
+        installedVersion: version,
+        minimumSupportedVersion: ANTIGRAVITY_MINIMUM_SUPPORTED_VERSION,
+        statusMessage: versionUnsupported
+          ? antigravityUnsupportedVersionMessage(version)
+          : null,
+      });
 
-    if (isAntigravity && result.supported) {
-      const status =
-        versionUnsupported || !nativeAntigravity(args)
-          ? null
-          : await antigravityLoginStatus(
-              resolvedCommand,
-              args.env ?? process.env,
-              version,
-            );
+      if (result.supported) {
+        const status =
+          versionUnsupported || !nativeAntigravity(args)
+            ? null
+            : await antigravityLoginStatus(
+                resolvedCommand,
+                args.env ?? process.env,
+                version,
+              );
 
-      return {
-        supported: true,
-        health: {
-          ...result.health,
-          status: status ?? result.health.status,
-          loginCommand: "agy acp --login",
-        },
-      };
+        return {
+          supported: true,
+          health: {
+            ...result.health,
+            status: status ?? result.health.status,
+            loginCommand: "agy acp --login",
+          },
+        };
+      }
+
+      return result;
     }
 
-    return result;
+    if (args.checkAuthStatus !== undefined) {
+      try {
+        const authStatus = await args.checkAuthStatus({
+          command: resolvedCommand,
+          env: args.env ?? process.env,
+          version,
+        });
+
+        if (authStatus !== null) {
+          return healthResult({
+            maintenance,
+            status: authStatus,
+            installedVersion: version,
+            statusMessage:
+              authStatus === "unauthenticated"
+                ? "Sign in is required for this ACP provider."
+                : null,
+          });
+        }
+      } catch (error) {
+        return healthResult({
+          maintenance,
+          status: "unknown",
+          installedVersion: version,
+          statusMessage: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    return healthResult({
+      maintenance,
+      status: "unknown",
+      installedVersion: version,
+      statusMessage:
+        "Provider binary is installed, but authentication status cannot be verified for this ACP provider.",
+    });
   }
 
   try {

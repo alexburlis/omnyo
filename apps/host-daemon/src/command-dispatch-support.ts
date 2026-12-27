@@ -103,6 +103,7 @@ export interface CommandDispatchOptions {
     providerId: string;
     bridgeLaunch: AgentRuntimeBridgeLaunch;
     cwd?: string;
+    contributedEnv?: readonly HostDaemonContributedEnvEntry[];
   }) => Promise<ProviderHealthResult>;
   providerUsage: (args: {
     providerId: string;

@@ -162,6 +162,10 @@ import {
 } from "./turn-failed.js";
 import { readAutoCompactionMetadata } from "./maintenance-run.js";
 import { markTurnTraceSpan } from "../system/turn-trace.js";
+import {
+  checkMachineReadinessForPreflight,
+  toMachineReadinessApiError,
+} from "../system/machine-readiness.js";
 
 import {
   canRouteStart,
@@ -1080,6 +1084,42 @@ async function runDispatchAttempt(
 
           deps.hub.machineHealth.assertCanStart(startHost);
         }
+
+        const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+        const readiness = await checkMachineReadinessForPreflight(deps, {
+          hostId: startHost,
+          providerId: thread.providerId,
+          projectId: thread.projectId,
+          ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+          claudeProfileBinding: thread.claudeProfileBinding ?? null,
+          ...(args.retryOf === undefined ? {} : { forceRefresh: true }),
+        });
+
+        if (readiness.kind === "blocked_actionable") {
+          throw toMachineReadinessApiError(readiness, {
+            hostId: startHost,
+            providerId: thread.providerId,
+            projectId: thread.projectId,
+          });
+        }
+
+        if (readiness.kind === "provisioning") {
+          if (needsImmediateRequest) {
+            throw toMachineReadinessApiError(readiness, {
+              hostId: startHost,
+              providerId: thread.providerId,
+              projectId: thread.projectId,
+            });
+          }
+
+          continued.outcome = waitOn(
+            { kind: "provisioning" },
+            Date.now() + 5_000,
+          );
+
+          return;
+        }
       }
 
       admitted.value = await admitPendingThread(deps, {
@@ -1284,6 +1324,44 @@ async function runDispatchAttempt(
 
   markTurnTraceSpan("dispatch.checkpoint.done");
   const environment = await requireThreadCommandEnvironment(deps, { thread });
+
+  if (
+    args.source.kind !== "operation" ||
+    args.source.maintenance === undefined
+  ) {
+    const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+    const readiness = await checkMachineReadinessForPreflight(deps, {
+      hostId: environment.hostId,
+      providerId: thread.providerId,
+      projectId: thread.projectId,
+      ...(environment.path ? { cwd: environment.path } : {}),
+      ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+      claudeProfileBinding: thread.claudeProfileBinding ?? null,
+      ...(args.retryOf === undefined ? {} : { forceRefresh: true }),
+    });
+
+    if (readiness.kind === "blocked_actionable") {
+      throw toMachineReadinessApiError(readiness, {
+        hostId: environment.hostId,
+        providerId: thread.providerId,
+        projectId: thread.projectId,
+      });
+    }
+
+    if (readiness.kind === "provisioning") {
+      if (needsImmediateRequest) {
+        throw toMachineReadinessApiError(readiness, {
+          hostId: environment.hostId,
+          providerId: thread.providerId,
+          projectId: thread.projectId,
+        });
+      }
+
+      return waitOn({ kind: "provisioning" }, Date.now() + 5_000);
+    }
+  }
+
   let explicitStart = explicit;
 
   if (owner) {
