@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { ObservedProcess } from "../contract";
 import { redact } from "../lib/redact";
 import {
+  ORPHAN_DAEMON_MIN_AGE_MS,
   classifyProcesses,
   daemonDataDir,
+  detectOrphanDaemons,
   displayCommand,
   joinProcessRows,
   parseCommandRow,
@@ -740,5 +742,222 @@ describe("daemonDataDir", () => {
 
   it("refuses a path of any other form", () => {
     expect(daemonDataDir("/tmp/somewhere")).toBeNull();
+  });
+});
+
+describe("detectOrphanDaemons", () => {
+  const NOW = Date.parse("Sun Nov 15 10:00:00 2026");
+  const OLD_STARTED = "Sat Nov 1 10:00:00 2026";
+  const RECENT_STARTED = "Sun Nov 15 06:00:00 2026";
+
+  function makeRow(
+    overrides: Partial<ProcessRow> & { pid: number; ppid: number; comm: string; command?: string },
+  ): ProcessRow {
+    const { comm, command, ...rest } = overrides;
+
+    return {
+      startedAt: OLD_STARTED,
+      cpuSeconds: 10,
+      threadId: null,
+      storage: null,
+      keepRequested: false,
+      details: { comm, command: command ?? comm, rssBytes: 10 * 1024 * 1024 },
+      ...rest,
+    };
+  }
+
+  it("marks long-lived ppid=1 alex-tools-broker Node trees as reap-eligible with summed memory", () => {
+    const rows = [
+      makeRow({
+        pid: 500,
+        ppid: 1,
+        comm: "/opt/homebrew/bin/node",
+        command: "/opt/homebrew/bin/node /Users/test/alex-tools-broker/dist/server.js",
+      }),
+      makeRow({
+        pid: 501,
+        ppid: 500,
+        comm: "/opt/homebrew/bin/node",
+        command: "/opt/homebrew/bin/node worker.js",
+      }),
+    ];
+
+    const found = detectOrphanDaemons(
+      rows,
+      { dataDir: DATA_DIR, selfPid: 999_999, now: NOW },
+      new Map([
+        [500, 120 * 1024 * 1024],
+        [501, 65 * 1024 * 1024],
+      ]),
+    );
+
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      pid: 500,
+      ppid: 1,
+      kind: "alex-tools-broker",
+      members: [501, 500],
+      memoryBytes: 185 * 1024 * 1024,
+      memorySource: "footprint",
+      disposition: { kind: "reap-eligible" },
+    });
+    expect((found[0]?.ageSeconds ?? 0) * 1000).toBeGreaterThan(ORPHAN_DAEMON_MIN_AGE_MS);
+  });
+
+  it("marks orphaned standalone codex app-server daemons older than 24h as reap-eligible", () => {
+    const rows = [
+      makeRow({
+        pid: 600,
+        ppid: 1,
+        comm: "/opt/homebrew/bin/codex",
+        command: "/opt/homebrew/bin/codex app-server --listen stdio",
+      }),
+    ];
+
+    const found = detectOrphanDaemons(rows, { dataDir: DATA_DIR, selfPid: 999_999, now: NOW });
+
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      pid: 600,
+      kind: "codex-app-server",
+      memorySource: "rss",
+      disposition: { kind: "reap-eligible" },
+    });
+  });
+
+  it("holds young, kept, unverified, and unknown-age orphan daemons", () => {
+    const rows = [
+      makeRow({
+        pid: 700,
+        ppid: 1,
+        startedAt: RECENT_STARTED,
+        comm: "/usr/local/bin/node",
+        command: "/usr/local/bin/node alex-tools-broker.mjs",
+      }),
+      makeRow({
+        pid: 701,
+        ppid: 1,
+        keepRequested: true,
+        comm: "/opt/bin/codex",
+        command: "/opt/bin/codex app-server",
+      }),
+      makeRow({
+        pid: 702,
+        ppid: 1,
+        comm: "/usr/local/bin/node",
+        command: "/usr/local/bin/node alex-tools-broker.mjs",
+      }),
+      makeRow({
+        pid: 703,
+        ppid: 1,
+        startedAt: "not-a-date",
+        comm: "/opt/bin/codex",
+        command: "/opt/bin/codex app-server",
+      }),
+    ];
+
+    const found = detectOrphanDaemons(rows, {
+      dataDir: DATA_DIR,
+      selfPid: 999_999,
+      unverifiedPids: new Set([702]),
+      now: NOW,
+    });
+
+    expect(found.map((entry) => [entry.pid, entry.disposition])).toEqual([
+      [700, { kind: "held", reason: "too-young" }],
+      [701, { kind: "held", reason: "keep-requested" }],
+      [702, { kind: "held", reason: "unverified-ownership" }],
+      [703, { kind: "held", reason: "unknown-age" }],
+    ]);
+  });
+
+  it("ignores active, parented, bridge-owned, host-daemon-owned, and thread-tagged daemons", () => {
+    const rows = [
+      // Non-PID-1 parent
+      makeRow({ pid: 800, ppid: 50, comm: "/bin/zsh", command: "/bin/zsh" }),
+      makeRow({
+        pid: 801,
+        ppid: 800,
+        comm: "/usr/local/bin/node",
+        command: "/usr/local/bin/node alex-tools-broker.mjs",
+      }),
+      makeRow({
+        pid: 802,
+        ppid: 800,
+        comm: "/opt/bin/codex",
+        command: "/opt/bin/codex app-server",
+      }),
+      // Under bridge worker
+      makeRow({ pid: 810, ppid: 1, comm: "/usr/bin/node", command: BRIDGE }),
+      makeRow({
+        pid: 811,
+        ppid: 810,
+        comm: "/opt/bin/codex",
+        command: "/opt/bin/codex app-server",
+      }),
+      // Thread-owned
+      makeRow({
+        pid: 820,
+        ppid: 1,
+        threadId: "thr_one",
+        storage: STORAGE,
+        comm: "/usr/local/bin/node",
+        command: "/usr/local/bin/node alex-tools-broker.mjs",
+      }),
+      // Protected by caller (e.g. simulator tree)
+      makeRow({
+        pid: 830,
+        ppid: 1,
+        comm: "/opt/bin/codex",
+        command: "/opt/bin/codex app-server",
+      }),
+    ];
+
+    expect(
+      detectOrphanDaemons(rows, {
+        dataDir: DATA_DIR,
+        selfPid: 999_999,
+        protectedPids: new Set([830]),
+        now: NOW,
+      }),
+    ).toEqual([]);
+  });
+
+  it("ignores an orphan root when any descendant belongs to a tracked thread", () => {
+    const rows = [
+      makeRow({
+        pid: 850,
+        ppid: 1,
+        comm: "/usr/local/bin/node",
+        command: "/usr/local/bin/node alex-tools-broker.mjs",
+      }),
+      makeRow({
+        pid: 851,
+        ppid: 850,
+        threadId: "thr_one",
+        storage: STORAGE,
+        comm: "/usr/local/bin/node",
+        command: "/usr/local/bin/node child.mjs",
+      }),
+      makeRow({
+        pid: 860,
+        ppid: 1,
+        comm: "/opt/bin/codex",
+        command: "/opt/bin/codex app-server",
+      }),
+      makeRow({
+        pid: 861,
+        ppid: 860,
+        comm: "/bin/zsh",
+        command: "/bin/zsh -c active-task",
+        threadId: "thr_one",
+        storage: STORAGE,
+        details: null,
+      }),
+    ];
+
+    expect(detectOrphanDaemons(rows, { dataDir: DATA_DIR, selfPid: 999_999, now: NOW })).toEqual(
+      [],
+    );
   });
 });

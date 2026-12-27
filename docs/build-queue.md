@@ -55,17 +55,43 @@ that has already started.
 For programmatic use, supply `waitPolicy: "development"` to `withBuildQueue`
 and await each admitted ticket’s `runCommand` sequentially.
 
-| Option                   | Effect                                                                                          |
-| ------------------------ | ----------------------------------------------------------------------------------------------- |
-| `--dev-wait`             | Allow 120 minutes in line for development. Generic and release calls default to 30 minutes.     |
-| `--timeout-ms`           | Override the wait limit for this request.                                                       |
-| `--execution-timeout-ms` | Limit the command after admission.                                                              |
-| `--deadline-ms`          | Supply an overall Unix deadline in milliseconds. A command that cannot fit fails before launch. |
+| Option                   | Effect                                                                                                                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--dev-wait`             | Allow 120 minutes in line for development. Generic and release calls default to 30 minutes.                                                                                                          |
+| `--timeout-ms`           | Override the wait limit for this request.                                                                                                                                                            |
+| `--execution-timeout-ms` | Limit the command after admission.                                                                                                                                                                   |
+| `--deadline-ms`          | Supply an overall Unix deadline in milliseconds. A command that cannot fit fails before launch.                                                                                                      |
+| `--pr N`                 | Link the ticket to pull request `N` and fail fast (`pr_already_closed`) if it is `CLOSED` or `MERGED` before acquiring or while waiting (60s TTL cache; degrades gracefully if `gh` is unavailable). |
 
 A changed source snapshot invalidates a waiting development request. Resubmit
 the current inputs after the previous request exits. Use `--supersede auto`
 only for an obsolete, interruptible rebuild with the same label and worktree.
 Complementary checks need independent places in line.
+
+`pnpm check:merge <PR>` checks the PR state before running git checks or
+entering the queue, and passes `--pr <PR>` automatically to `withBuildQueue` so
+merged or closed PRs never burn queue slots.
+
+## Offloading heavy non-Mac work to idle remote workers
+
+The Mac Pro owns macOS builds, signing, Xcode/iOS Simulator checks, and the
+singular Omnyo build queue. Running heavy non-Mac workloads there drives queue
+waits and memory retries up sharply (for example, live measurements showed
+`p95 wait = 21.1 min` and `55` memory retries in ~3 hours while heavy dev
+servers such as `gameslike` consumed ~2.7 GB alongside idle workers).
+
+Route these workloads to idle enrolled remote workers instead of saturating the
+Mac Pro:
+
+- **Playwright / Next.js dev servers** and browser test suites (for example, `gameslike`)
+- **`fleet` evaluations** and large parallel agent/benchmark sweeps
+- **Long non-Mac Node/TypeScript/Linux test runs** that do not require macOS APIs, Keychain, or Xcode
+
+Prefer idle workers first—check availability with `omnyo machine list` (for
+example, `3090 Fedora`, `5080`, or `Shilu` when they have spare capacity)—and
+keep Mac-only builds, Electron packaging, signing, and iOS Simulator runs on the
+Mac Pro. See [Using Omnyo on multiple devices](multiple-devices.md#offloading-heavy-work-to-idle-workers)
+for exact dispatch commands.
 
 ## Recovering an interrupted plugin SDK declaration build
 

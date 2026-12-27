@@ -8,6 +8,7 @@ import {
   type HostSnapshot,
   type ListResult,
   type ObservedProcess,
+  type OrphanDaemon,
   type ProcessIdentity,
   type ProcessStopResult,
   type ScannedHost,
@@ -19,6 +20,7 @@ import {
 import { CHANGED_CHANNEL } from "./lib/names";
 import { redact } from "./lib/redact";
 import {
+  NOTICE_PERIOD_MS,
   depthOf,
   hasOpenWork,
   identityKey,
@@ -123,7 +125,17 @@ const threadNotFound = z.object({
 
 type HostRef = { id: string; name: string };
 
-type StopTarget = { process: ObservedProcess; title: string; reason: StopReason };
+type StopTarget = {
+  process: {
+    pid: number;
+    startedAt: string;
+    threadId: string;
+    command: string;
+    memoryBytes: number;
+  };
+  title: string;
+  reason: StopReason;
+};
 
 type StopReport = { results: ProcessStopResult[]; failure: string | null };
 
@@ -140,6 +152,23 @@ function describeFailure<Failure>(error: Failure): string {
   const text = error instanceof Error ? error.message : String(error);
 
   return redact(text).slice(0, FAILURE_TEXT_LIMIT);
+}
+
+function orphanStopTarget(daemon: OrphanDaemon): StopTarget {
+  return {
+    process: {
+      pid: daemon.pid,
+      startedAt: daemon.startedAt,
+      threadId: "orphaned-daemon",
+      command: daemon.command,
+      memoryBytes: daemon.memoryBytes,
+    },
+    title:
+      daemon.kind === "alex-tools-broker"
+        ? "Orphaned alex-tools-broker"
+        : "Orphaned codex app-server",
+    reason: "orphan-daemon",
+  };
 }
 
 export function createSweeper(
@@ -320,7 +349,7 @@ export function createSweeper(
       if (failure !== null) failures.push(failure);
     }
 
-    return {
+    const snapshot: ScannedHost = {
       ...base,
       scannedAt: now,
       lastSuccessfulAt: failures.length === 0 ? now : lastSuccessfulAt,
@@ -329,6 +358,12 @@ export function createSweeper(
       inventory,
       threads,
     };
+
+    if (scan.orphanDaemons !== undefined) {
+      snapshot.orphanDaemons = scan.orphanDaemons;
+    }
+
+    return snapshot;
   }
 
   async function stopTargets(host: HostRef, targets: readonly StopTarget[]): Promise<StopReport> {
@@ -406,11 +441,19 @@ export function createSweeper(
       ),
     );
 
-    return {
+    const next: ScannedHost = {
       ...snapshot,
       processes: snapshot.processes.filter((process) => !stopped.has(identityKey(process))),
       failures: failure === null ? snapshot.failures : [...snapshot.failures, failure],
     };
+
+    if (snapshot.orphanDaemons !== undefined) {
+      next.orphanDaemons = snapshot.orphanDaemons.filter(
+        (daemon) => !stopped.has(identityKey(daemon)),
+      );
+    }
+
+    return next;
   }
 
   async function sweepHost(
@@ -431,11 +474,12 @@ export function createSweeper(
       };
     }
 
-    store.pruneKeeps(host.id, snapshot.processes);
+    const keeps = store.readKeeps(host.id);
+    store.pruneKeeps(host.id, [...snapshot.processes, ...(snapshot.orphanDaemons ?? [])]);
 
     const byPid = indexByPid(snapshot.processes);
 
-    const targets = judgeWorkloads(snapshot, store.readKeeps(host.id), {
+    const targets: StopTarget[] = judgeWorkloads(snapshot, keeps, {
       settings,
       installedAt,
       now: snapshot.scannedAt,
@@ -447,7 +491,28 @@ export function createSweeper(
           ? [{ process, title: thread.title, reason: disposition.reason }]
           : [],
       )
-      .sort((first, second) => depthOf(second.process, byPid) - depthOf(first.process, byPid));
+      .sort((first, second) => {
+        const firstProc = byPid.get(first.process.pid);
+        const secondProc = byPid.get(second.process.pid);
+
+        if (!firstProc || !secondProc) return 0;
+
+        return depthOf(secondProc, byPid) - depthOf(firstProc, byPid);
+      });
+
+    if (
+      threadId === null &&
+      settings.autoStop &&
+      snapshot.scannedAt >= installedAt + NOTICE_PERIOD_MS
+    ) {
+      for (const daemon of snapshot.orphanDaemons ?? []) {
+        if (daemon.disposition.kind !== "reap-eligible") continue;
+
+        if (keeps.has(identityKey(daemon))) continue;
+
+        targets.push(orphanStopTarget(daemon));
+      }
+    }
 
     const report = await stopTargets(host, targets);
     const settled = afterStops(snapshot, report);
@@ -533,7 +598,8 @@ export function createSweeper(
 
         store.saveSnapshot(snapshot);
 
-        if (snapshot.status === "ok") store.pruneKeeps(host.id, snapshot.processes);
+        if (snapshot.status === "ok")
+          store.pruneKeeps(host.id, [...snapshot.processes, ...(snapshot.orphanDaemons ?? [])]);
       }),
     );
   }
@@ -614,13 +680,19 @@ export function createSweeper(
 
   function keep(hostId: string, identity: ProcessIdentity): ActionResult {
     const snapshot = store.readSnapshot(hostId);
+    const key = identityKey(identity);
 
     const process =
       snapshot?.status === "ok"
-        ? snapshot.processes.find((candidate) => identityKey(candidate) === identityKey(identity))
+        ? snapshot.processes.find((candidate) => identityKey(candidate) === key)
         : undefined;
 
-    if (process === undefined || process.role !== "workload")
+    const orphan =
+      snapshot?.status === "ok"
+        ? snapshot.orphanDaemons?.find((candidate) => identityKey(candidate) === key)
+        : undefined;
+
+    if ((process === undefined || process.role !== "workload") && orphan === undefined)
       return { ok: false, detail: "That process is no longer running." };
 
     store.addKeep(hostId, identity, Date.now());

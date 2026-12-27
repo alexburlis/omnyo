@@ -21,6 +21,7 @@ import {
 import {
   classifyProcesses,
   daemonDataDir,
+  detectOrphanDaemons,
   joinProcessRows,
   parseCommandRow,
   parseExecutableRow,
@@ -232,9 +233,28 @@ async function scan(
 
   const workloadPids = classified.flatMap((row) => (row.role === "workload" ? [row.pid] : []));
 
+  const orphanCandidates =
+    mode === "cleanup"
+      ? detectOrphanDaemons(rows, {
+          dataDir,
+          selfPid: process.pid,
+          unverifiedPids,
+          protectedPids: guards.protectedIds,
+          now: Date.now(),
+        })
+      : [];
+
+  const footprintPids = [
+    ...new Set([
+      ...workloadPids,
+      ...[...guards.groups.values()].flat(),
+      ...orphanCandidates.flatMap((orphan) => orphan.members),
+    ]),
+  ];
+
   const { footprints, memoryFailure } =
     mode === "cleanup"
-      ? await readFootprints([...workloadPids, ...[...guards.groups.values()].flat()], signal)
+      ? await readFootprints(footprintPids, signal)
       : { footprints: new Map<number, number>(), memoryFailure: null };
 
   const result: ScanResult = {
@@ -246,7 +266,20 @@ async function scan(
     ),
   };
 
-  if (mode === "cleanup") result.inventory = inventory(rows, footprints);
+  if (mode === "cleanup") {
+    result.inventory = inventory(rows, footprints);
+    result.orphanDaemons = detectOrphanDaemons(
+      rows,
+      {
+        dataDir,
+        selfPid: process.pid,
+        unverifiedPids,
+        protectedPids: guards.protectedIds,
+        now: Date.now(),
+      },
+      footprints,
+    );
+  }
 
   return result;
 }

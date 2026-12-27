@@ -98,14 +98,246 @@ export function resolveWaitTimeoutMs({ timeoutMs, waitPolicy } = {}) {
   return ms;
 }
 
-const usage = `Usage: node scripts/build-queue.mjs [--build] [--label NAME] [--supersede SCOPE|auto] [--no-supersede] [--no-preempt] [--dev-wait] [--task-class NAME] [--timeout-ms N] [--execution-timeout-ms N] [--deadline-ms EPOCH_MS] [--poll-ms N] [--status] [--json] [--] <command> [args...]
+const usage = `Usage: node scripts/build-queue.mjs [--build] [--label NAME] [--pr N] [--supersede SCOPE|auto] [--no-supersede] [--no-preempt] [--dev-wait] [--task-class NAME] [--timeout-ms N] [--execution-timeout-ms N] [--deadline-ms EPOCH_MS] [--poll-ms N] [--status] [--json] [--] <command> [args...]
 
 Serializes heavy Omnyo builds, installs, typechecks, and test runs into one queue per repository, rotating between chats.
 --dev-wait allows 120 minutes in line for development. Other callers wait 30 minutes.
+--pr N links the ticket to pull request N and fails fast (pr_already_closed) if the PR is CLOSED or MERGED before acquiring or while waiting.
 --timeout-ms overrides either wait. --execution-timeout-ms starts after admission.
 --deadline-ms sets an absolute overall deadline, including the wait.
 --task-class records successful occupancy for test, test-full, typecheck, typecheck-full, verification, merge, build, overlays or overlays-native.
 Use --build for shell wrappers and custom builds. Use --execution-timeout-ms for direct checks. See docs/build-queue.md.`;
+
+const PR_CHECK_TTL_MS = 60_000;
+
+const PR_CHECK_TIMEOUT_MS = 10_000;
+
+const PR_CACHE_MAX_ENTRIES = 128;
+
+const prStateCache = new Map();
+
+/**
+ * Error thrown when a queued or requested job targets a pull request that is already CLOSED or MERGED.
+ */
+export class BuildQueuePrClosedError extends Error {
+  /**
+   * Create a closed-PR fast-fail error with the PR number and observed GitHub state.
+   */
+  constructor(pr, state) {
+    super(
+      `pr_already_closed: PR #${pr} is ${state}; refusing to wait for or acquire build queue.`,
+    );
+    this.name = "BuildQueuePrClosedError";
+    this.code = "pr_already_closed";
+    this.pr = pr;
+    this.state = state;
+  }
+}
+
+/**
+ * Parse and validate a pull request number as a positive safe integer.
+ */
+export function parsePrNumber(value) {
+  const text = String(value ?? "").trim();
+
+  if (!/^[1-9]\d*$/u.test(text)) {
+    throw new Error(`Invalid --pr value: ${value}`);
+  }
+
+  const parsed = Number(text);
+
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid --pr value: ${value}`);
+  }
+
+  return parsed;
+}
+
+function readCachedPrState(key, nowMs, ttlMs) {
+  const entry = prStateCache.get(key);
+
+  if (!entry) return null;
+
+  if (nowMs - entry.checkedAt >= ttlMs) {
+    prStateCache.delete(key);
+
+    return null;
+  }
+
+  prStateCache.delete(key);
+  prStateCache.set(key, entry);
+
+  return entry.result;
+}
+
+function writeCachedPrState(key, nowMs, result) {
+  if (prStateCache.has(key)) prStateCache.delete(key);
+
+  while (prStateCache.size >= PR_CACHE_MAX_ENTRIES) {
+    const oldestKey = prStateCache.keys().next().value;
+
+    if (oldestKey === undefined) break;
+    prStateCache.delete(oldestKey);
+  }
+
+  prStateCache.set(key, { checkedAt: nowMs, result });
+}
+
+/**
+ * Probe a pull request's GitHub state via `gh pr view <N> --json state` with bounded TTL caching.
+ * Degrades gracefully when `gh` is unavailable, offline, or unauthenticated.
+ */
+export async function defaultPrStateProbe(
+  pr,
+  { cwd, repo, ttlMs = PR_CHECK_TTL_MS, now = Date.now } = {},
+) {
+  const cacheKey = `${cwd ?? ""}\0${repo ?? ""}\0${pr}`;
+  const cached = readCachedPrState(cacheKey, now(), ttlMs);
+
+  if (cached) return cached;
+
+  const args = ["pr", "view", String(pr), "--json", "state"];
+
+  if (repo) args.splice(3, 0, "--repo", repo);
+
+  let result;
+
+  try {
+    const { stdout } = await execFileAsync("gh", args, {
+      cwd,
+      env: { ...process.env, LC_ALL: "C" },
+      encoding: "utf8",
+      timeout: PR_CHECK_TIMEOUT_MS,
+    });
+
+    const parsed = JSON.parse(stdout.trim());
+
+    const state =
+      typeof parsed?.state === "string" ? parsed.state.toUpperCase() : null;
+
+    if (state === "OPEN" || state === "CLOSED" || state === "MERGED") {
+      result = { ok: true, state };
+    } else {
+      result = { ok: false, reason: "unexpected_state" };
+    }
+  } catch {
+    result = { ok: false, reason: "gh_unavailable" };
+  }
+
+  writeCachedPrState(cacheKey, now(), result);
+
+  return result;
+}
+
+/**
+ * Create a per-ticket PR liveness guard modeled as an explicit state machine with TTL caching.
+ */
+export function createPrGuard({
+  pr = null,
+  cwd,
+  repo,
+  probe,
+  ttlMs = PR_CHECK_TTL_MS,
+  now = Date.now,
+} = {}) {
+  if (pr === null || pr === undefined) {
+    return {
+      pr: null,
+      async check() {},
+      nextDelayMs: () => Infinity,
+    };
+  }
+
+  const resolvedPr = parsePrNumber(pr);
+
+  const resolvedTtlMs =
+    Number.isSafeInteger(ttlMs) && ttlMs > 0 ? ttlMs : PR_CHECK_TTL_MS;
+
+  const useDefault = typeof probe !== "function";
+
+  const runProbe = useDefault
+    ? (prNum, context) =>
+        defaultPrStateProbe(prNum, {
+          ...context,
+          repo,
+          ttlMs: resolvedTtlMs,
+          now,
+        })
+    : probe;
+
+  let state = { kind: "unchecked" };
+  let inFlight = null;
+
+  async function refresh() {
+    let result;
+
+    try {
+      result = await runProbe(resolvedPr, { cwd, repo });
+    } catch {
+      result = { ok: false, reason: "probe_error" };
+    }
+
+    const checkedAt = now();
+
+    if (
+      result?.ok === true &&
+      (result.state === "CLOSED" || result.state === "MERGED")
+    ) {
+      state = { kind: "closed", state: result.state, checkedAt };
+
+      return;
+    }
+
+    if (result?.ok === true && result.state === "OPEN") {
+      state = { kind: "open", checkedAt };
+
+      return;
+    }
+
+    if (state.kind !== "unavailable") {
+      process.stderr.write(
+        `[omnyo-build-queue] PR #${resolvedPr} state check unavailable (${result?.reason ?? "unknown"}); continuing.\n`,
+      );
+    }
+
+    state = { kind: "unavailable", checkedAt };
+  }
+
+  return {
+    pr: resolvedPr,
+    nextDelayMs() {
+      if (state.kind === "closed") return 0;
+
+      if (state.kind === "unchecked") return 0;
+
+      return Math.max(10, resolvedTtlMs - (now() - state.checkedAt));
+    },
+    async check() {
+      if (state.kind === "closed") {
+        throw new BuildQueuePrClosedError(resolvedPr, state.state);
+      }
+
+      if (
+        (state.kind === "open" || state.kind === "unavailable") &&
+        now() - state.checkedAt < resolvedTtlMs
+      ) {
+        return;
+      }
+
+      if (!inFlight) {
+        inFlight = refresh().finally(() => {
+          inFlight = null;
+        });
+      }
+
+      await inFlight;
+
+      if (state.kind === "closed") {
+        throw new BuildQueuePrClosedError(resolvedPr, state.state);
+      }
+    },
+  };
+}
 
 /**
  * Error thrown when a queued or active build job is aborted because a superseding job entered the queue.
@@ -827,6 +1059,18 @@ async function runTicket(opts, task) {
     !opts.vmInstall;
 
   const cwd = resolve(opts.cwd ?? process.cwd());
+
+  const pr =
+    opts.pr === undefined || opts.pr === null ? null : parsePrNumber(opts.pr);
+
+  const prGuard = createPrGuard({
+    pr,
+    cwd,
+    repo: opts.prRepo,
+    probe: opts.prProbe,
+    ttlMs: opts.prProbeTtlMs,
+  });
+
   const timeoutMs = resolveWaitTimeoutMs(opts);
 
   const snapshot =
@@ -1023,6 +1267,10 @@ async function runTicket(opts, task) {
   const lockDir = join(queueDir, "lock");
   const ownerPath = join(queueDir, "owner.json");
 
+  if (pr !== null) {
+    await prGuard.check();
+  }
+
   await Promise.all([
     mkdir(ticketsDir, { recursive: true }),
     mkdir(cancelDir, { recursive: true }),
@@ -1053,6 +1301,7 @@ async function runTicket(opts, task) {
     pid: process.pid,
     processStart,
     label,
+    ...(pr !== null ? { pr } : {}),
     priority,
     scope,
 
@@ -1088,6 +1337,8 @@ async function runTicket(opts, task) {
     }
 
     if (opts.signal?.aborted) throw new Error("Build queue wait aborted.");
+
+    await prGuard.check();
 
     if (Date.now() - waitStart >= waitLimit) {
       const error = new Error(
@@ -1417,7 +1668,7 @@ async function runTicket(opts, task) {
         const remaining = waitLimit - (Date.now() - waitStart);
 
         const notified = await changes.wait(
-          Math.min(delay, remaining),
+          Math.min(delay, remaining, prGuard.nextDelayMs()),
           opts.signal,
         );
 
@@ -1440,7 +1691,11 @@ async function runTicket(opts, task) {
       }
     }
   } catch (error) {
-    if (opts.signal?.aborted || error instanceof BuildQueueSupersededError)
+    if (
+      opts.signal?.aborted ||
+      error instanceof BuildQueueSupersededError ||
+      error instanceof BuildQueuePrClosedError
+    )
       outcome = "cancelled";
     else if (error.timedOut) outcome = "execution-timeout";
     else if (state.phase !== "running" && Date.now() - waitStart >= waitLimit)
@@ -1642,6 +1897,7 @@ function isBuildCommand([command, ...args]) {
 function parseCliArgs(argv) {
   let build = false;
   let label = "";
+  let pr = null;
   let priority = "normal";
   let supersedeScope;
   let preemptible = true;
@@ -1710,6 +1966,9 @@ function parseCliArgs(argv) {
       if (!label) {
         throw new Error("--label requires a non-empty value.");
       }
+    } else if (arg === "--pr" || arg.startsWith("--pr=")) {
+      const raw = arg.includes("=") ? arg.slice("--pr=".length) : argv[++i];
+      pr = parsePrNumber(raw);
     } else if (arg === "--priority" || arg.startsWith("--priority=")) {
       priority = arg.includes("=")
         ? arg.slice("--priority=".length)
@@ -1754,6 +2013,7 @@ function parseCliArgs(argv) {
   return {
     build,
     label,
+    pr,
     priority,
     supersedeScope,
     preemptible,
@@ -1795,8 +2055,9 @@ export async function runBuildQueueCli(argv) {
       process.stdout.write(`Queue directory: ${state.queueDir}\n`);
 
       if (state.owner) {
+        const prTag = state.owner.pr ? `, pr=#${state.owner.pr}` : "";
         process.stdout.write(
-          `Active: ${state.owner.label} (priority=${state.owner.priority}, scope=${state.owner.scope ?? "none"}, preemptible=${state.owner.preemptible !== false}, pid=${state.owner.pid}, thread=${state.owner.threadId ?? "none"}, since=${state.owner.acquiredAt ?? "unknown"}, queuedAt=${state.owner.createdAt}, waitedMs=${state.owner.waitedMs ?? "unknown"})\n`,
+          `Active: ${state.owner.label} (priority=${state.owner.priority}${prTag}, scope=${state.owner.scope ?? "none"}, preemptible=${state.owner.preemptible !== false}, pid=${state.owner.pid}, thread=${state.owner.threadId ?? "none"}, since=${state.owner.acquiredAt ?? "unknown"}, queuedAt=${state.owner.createdAt}, waitedMs=${state.owner.waitedMs ?? "unknown"})\n`,
         );
       } else {
         process.stdout.write("Active: idle\n");
@@ -1808,8 +2069,9 @@ export async function runBuildQueueCli(argv) {
         process.stdout.write(`Waiting (${state.waiting.length}):\n`);
 
         for (const [index, entry] of state.waiting.entries()) {
+          const prTag = entry.pr ? `, pr=#${entry.pr}` : "";
           process.stdout.write(
-            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"}, ${formatWait(entry)}${pressureStatus(entry)})\n`,
+            `  ${index + 1}. ${entry.label} (priority=${entry.priority}${prTag}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"}, ${formatWait(entry)}${pressureStatus(entry)})\n`,
           );
         }
       }
@@ -1859,6 +2121,7 @@ export async function runBuildQueueCli(argv) {
     exitResult = await withBuildQueue(
       {
         label,
+        pr: parsed.pr,
         build: parsed.build || isBuildCommand(parsed.commandArgs),
         priority: parsed.priority,
         vmInstall: parsed.vmInstall,
