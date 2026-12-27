@@ -253,17 +253,22 @@ describe("explicit terminal wait access", () => {
     const world = seedInboxWorld(harness, sourceHostId);
     enableWaits(world);
     const { id: threadId } = seedChat(world);
-    const { target, socket, command } = setupCommandTarget(harness);
-    const grant = { threadId, sourceHostId, targetHostId: target.host.id };
-    harness.deps.config.crossHostTerminalGrants = [grant];
 
     await ownerSend(world, threadId, "Report both command results");
     const turn = await startSubmittedTurn(world, threadId);
     const local = seedJob(world, threadId);
+    const { target, socket, command } = setupCommandTarget(harness);
+    const grant = { threadId, sourceHostId, targetHostId: target.host.id };
+    harness.deps.config.crossHostTerminalGrants = [grant];
     const creating = agentRequest(world, threadId, "/terminals", command);
     const open = await waitForDaemonMessage(socket);
 
-    if (open.type !== "terminal.open") throw new Error(open.type);
+    if (open.type !== "terminal.open")
+      throw new Error(
+        open.type === "host-rpc.request"
+          ? `host-rpc.request:${open.command.type}`
+          : open.type,
+      );
     acknowledgeTerminalOpen(
       { ...target, socket, harness },
       open,
@@ -1294,13 +1299,6 @@ describe("one-time child launch from a worker chat", () => {
 
       const first = launch();
       const id = await owner.requestId();
-      expect(
-        (await owner.submit("automatic", { targetHostId: hostB.host.id }))
-          .status,
-      ).toBe(200);
-      expect(
-        (await owner.submit("automatic", { allMachines: true })).status,
-      ).toBe(200);
       const request = (await owner.state()).requests[0]!;
       expect(request.expiresAt - request.createdAt).toBe(60 * 60_000);
       expect(request).toMatchObject({
@@ -1321,11 +1319,9 @@ describe("one-time child launch from a worker chat", () => {
         ).status,
       ).toBe(403);
 
-      for (const decision of ["chat", "project", "automation"]) {
-        expect((await owner.submit("decide", { id, decision })).status).toBe(
-          409,
-        );
-      }
+      expect(
+        (await owner.submit("decide", { id, decision: "automation" })).status,
+      ).toBe(409);
 
       expect((await owner.submit("decide", once)).status).toBe(200);
       const response = await first;
@@ -1337,13 +1333,20 @@ describe("one-time child launch from a worker chat", () => {
       expect(response.status).toBe(201);
       expect((await owner.submit("decide", once)).status).toBe(409);
       expect((await owner.state()).grants).toEqual([]);
+
+      const readWithoutPromptHeaders = {
+        authorization:
+          "Bearer " + createTestDaemonHostKey({ hostId: hostA.host.id }),
+        [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id,
+      };
+
       expect(
         (
           await harness.rawApp.request(
             ...jsonPost(
               "/api/v1/files/read",
               { hostId: hostB.host.id, path: "/notes/secret.txt" },
-              headers,
+              readWithoutPromptHeaders,
             ),
           )
         ).status,
@@ -1353,6 +1356,122 @@ describe("one-time child launch from a worker chat", () => {
       expect(nextId).not.toBe(id);
       await owner.submit("decide", { id: nextId, decision: "deny" });
       expect((await next).status).toBe(403);
+    });
+  });
+
+  it("honors global and saved grants symmetrically for owner-initiated remote worker threads", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread, headers, hostA, hostB, owner } = fixture(harness);
+
+      expect(
+        (await owner.submit("automatic", { allMachines: true })).status,
+      ).toBe(200);
+
+      const readB = await harness.rawApp.request(
+        ...jsonPost(
+          "/api/v1/files/read",
+          { hostId: hostB.host.id, path: "/notes/secret.txt" },
+          headers,
+        ),
+      );
+
+      expect(readB.status).toBe(200);
+
+      const spawnRes = await harness.rawApp.request(
+        ...jsonPost("/api/v1/threads", thread, headers),
+      );
+
+      expect(spawnRes.status).toBe(201);
+
+      const inspectRes = await harness.rawApp.request(
+        ...jsonPost(
+          `/api/v1/projects/${hostA.project.id}/sources/inspect-checkout`,
+          { hostId: hostB.host.id, targetPath: "/tmp/selected" },
+          headers,
+        ),
+      );
+
+      expect(inspectRes.status).not.toBe(403);
+
+      const envStatusRes = await harness.rawApp.request(
+        `/api/v1/environments/${hostB.environment.id}/status`,
+        { headers },
+      );
+
+      expect(envStatusRes.status).not.toBe(403);
+
+      const installRes = await harness.rawApp.request(
+        ...jsonPost(
+          `/api/v1/hosts/${hostB.host.id}/provider-clis/install`,
+          { provider: "codex", actionKind: "install" },
+          headers,
+        ),
+      );
+
+      expect(installRes.status).not.toBe(403);
+
+      const machineOnlyHeaders = {
+        authorization:
+          "Bearer " + createTestDaemonHostKey({ hostId: hostA.host.id }),
+      };
+
+      const machineOnlyRead = await harness.rawApp.request(
+        ...jsonPost(
+          "/api/v1/files/read",
+          { hostId: hostB.host.id, path: "/notes/secret.txt" },
+          machineOnlyHeaders,
+        ),
+      );
+
+      expect(machineOnlyRead.status).toBe(403);
+      expect(await readJson(machineOnlyRead)).toMatchObject({
+        code: "cross_host_access_forbidden",
+      });
+
+      const globalGrantId = (await owner.state()).globalAutomatic!.grantId!;
+      expect((await owner.submit("revoke", { id: globalGrantId })).status).toBe(
+        200,
+      );
+
+      const blockedAgain = await harness.rawApp.request(
+        ...jsonPost(
+          "/api/v1/files/read",
+          { hostId: hostB.host.id, path: "/notes/secret.txt" },
+          {
+            authorization:
+              "Bearer " + createTestDaemonHostKey({ hostId: hostA.host.id }),
+            [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id,
+          },
+        ),
+      );
+
+      expect(blockedAgain.status).toBe(403);
+
+      const savedLaunch = harness.rawApp.request(
+        ...jsonPost("/api/v1/threads", thread, headers),
+      );
+
+      const savedId = await owner.requestId();
+      expect(
+        (await owner.submit("decide", { id: savedId, decision: "chat" }))
+          .status,
+      ).toBe(200);
+      expect((await savedLaunch).status).toBe(201);
+      expect((await owner.state()).grants).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            capability: "spawn",
+            scope: "chat",
+            targetHostId: hostB.host.id,
+          }),
+        ]),
+      );
+
+      const repeatedLaunch = await harness.rawApp.request(
+        ...jsonPost("/api/v1/threads", thread, headers),
+      );
+
+      expect(repeatedLaunch.status).toBe(201);
     });
   });
 
@@ -1755,7 +1874,12 @@ describe("machine access decisions", () => {
 
         const open = await waitForDaemonMessage(socket);
 
-        if (open.type !== "terminal.open") throw new Error(open.type);
+        if (open.type !== "terminal.open")
+          throw new Error(
+            open.type === "host-rpc.request"
+              ? `host-rpc.request:${open.command.type}`
+              : open.type,
+          );
         acknowledgeTerminalOpen(
           { ...target, socket, harness },
           open,
@@ -1858,7 +1982,12 @@ describe("machine access decisions", () => {
       const creating = run(checkout);
       const open = await waitForDaemonMessage(socket);
 
-      if (open.type !== "terminal.open") throw new Error(open.type);
+      if (open.type !== "terminal.open")
+        throw new Error(
+          open.type === "host-rpc.request"
+            ? `host-rpc.request:${open.command.type}`
+            : open.type,
+        );
       acknowledgeTerminalOpen(
         { ...target, socket, harness },
         open,
@@ -1943,7 +2072,12 @@ describe("machine access decisions", () => {
       const creating = run();
       const open = await waitForDaemonMessage(socket);
 
-      if (open.type !== "terminal.open") throw new Error(open.type);
+      if (open.type !== "terminal.open")
+        throw new Error(
+          open.type === "host-rpc.request"
+            ? `host-rpc.request:${open.command.type}`
+            : open.type,
+        );
       acknowledgeTerminalOpen(
         { ...target, socket, harness },
         open,
@@ -2024,7 +2158,12 @@ describe("machine access decisions", () => {
 
       const open = await waitForDaemonMessage(socket);
 
-      if (open.type !== "terminal.open") throw new Error(open.type);
+      if (open.type !== "terminal.open")
+        throw new Error(
+          open.type === "host-rpc.request"
+            ? `host-rpc.request:${open.command.type}`
+            : open.type,
+        );
       acknowledgeTerminalOpen({ ...target, socket, harness }, open, "/repo");
       expect((await creating).status).toBe(201);
       const url = "/api/v1/terminals/" + open.terminalId;
@@ -2203,7 +2342,12 @@ describe("machine access decisions", () => {
         expect((await owner.submit("decide", payload)).status).toBe(409);
         const open = await waitForDaemonMessage(socket);
 
-        if (open.type !== "terminal.open") throw new Error(open.type);
+        if (open.type !== "terminal.open")
+          throw new Error(
+            open.type === "host-rpc.request"
+              ? `host-rpc.request:${open.command.type}`
+              : open.type,
+          );
         expect(open.start).toEqual(command.start);
 
         if (env)

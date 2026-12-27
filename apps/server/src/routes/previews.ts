@@ -7,10 +7,10 @@ import {
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
 import {
-  assertHostAllowedForCaller,
   getRequestPrincipal,
   getVerifiedCallerThreadId,
 } from "../request-context.js";
+import { withMachineAccess } from "../services/hosts/machine-access.js";
 import type { AppDeps } from "../types.js";
 import {
   registerPreview,
@@ -29,25 +29,32 @@ export function registerPreviewRoutes(app: Hono, deps: AppDeps): void {
   });
 
   const routes = publicApiRoutes.previews;
-  post(routes.register, (context, payload) => {
+  post(routes.register, async (context, payload) => {
     const thread = getThread(deps.db, payload.threadId);
 
     const environment = thread?.environmentId
       ? getEnvironment(deps.db, thread.environmentId)
       : undefined;
 
+    const run = async () =>
+      context.json(
+        registerPreview(deps, payload, getRequestPrincipal(context).userId),
+        201,
+      );
+
     if (environment?.hostId !== undefined) {
-      assertHostAllowedForCaller(
+      return withMachineAccess(
         context,
+        deps,
         environment.hostId,
+        "command",
         "register previews",
+        `register preview ${payload.url}`,
+        run,
       );
     }
 
-    return context.json(
-      registerPreview(deps, payload, getRequestPrincipal(context).userId),
-      201,
-    );
+    return run();
   });
   get(routes.list, (context, query) =>
     context.json(
@@ -68,51 +75,63 @@ export function registerPreviewRoutes(app: Hono, deps: AppDeps): void {
   get(routes.status, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const previewId = context.req.param("previewId");
+    const preview = requirePreview(deps, previewId, ownerUserId);
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
-      requirePreview(deps, previewId, ownerUserId).hostId,
+      deps,
+      preview.hostId,
+      "inspect",
       "inspect previews",
+      `inspect preview ${previewId}`,
+      async () =>
+        context.json(await previewStatus(deps, previewId, ownerUserId)),
     );
-
-    return context.json(await previewStatus(deps, previewId, ownerUserId));
   });
   post(routes.restart, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const previewId = context.req.param("previewId");
-
-    assertHostAllowedForCaller(
-      context,
-      requirePreview(deps, previewId, ownerUserId).hostId,
-      "restart previews",
-    );
+    const preview = requirePreview(deps, previewId, ownerUserId);
 
     const actingThreadId =
       getVerifiedCallerThreadId(context)?.trim() ||
       payload.threadId?.trim() ||
       null;
 
-    return context.json(
-      await restartPreview(
-        deps,
-        previewId,
-        payload.requestId,
-        actingThreadId,
-        ownerUserId,
-        { force: payload.force === true },
-      ),
+    return withMachineAccess(
+      context,
+      deps,
+      preview.hostId,
+      "command",
+      "restart previews",
+      `restart preview ${previewId}`,
+      async () =>
+        context.json(
+          await restartPreview(
+            deps,
+            previewId,
+            payload.requestId,
+            actingThreadId,
+            ownerUserId,
+            { force: payload.force === true },
+          ),
+        ),
     );
   });
   del(routes.remove, async (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const previewId = context.req.param("previewId");
+    const preview = requirePreview(deps, previewId, ownerUserId);
 
-    assertHostAllowedForCaller(
+    return withMachineAccess(
       context,
-      requirePreview(deps, previewId, ownerUserId).hostId,
+      deps,
+      preview.hostId,
+      "command",
       "remove previews",
+      `remove preview ${previewId}`,
+      async () =>
+        context.json(await removePreview(deps, previewId, ownerUserId)),
     );
-
-    return context.json(await removePreview(deps, previewId, ownerUserId));
   });
 }

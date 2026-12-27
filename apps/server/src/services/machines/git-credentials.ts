@@ -1,10 +1,29 @@
 import type { DbConnection } from "@omnyo/db";
 import type { HostDaemonContributedEnvEntry } from "@omnyo/host-daemon-contract";
-import { gitHubAppRepositorySchema } from "@omnyo/server-contract/github-app";
+import {
+  gitHubAppRepositorySchema,
+  type GitHubAppOperation,
+} from "@omnyo/server-contract/github-app";
+
+export const BROKER_ALLOWED_GITHUB_OPERATIONS: ReadonlySet<GitHubAppOperation> =
+  new Set([
+    "clone",
+    "pr-read",
+    "git-retention-read",
+    "deployments-read",
+    "bot-branch",
+    "bot-draft",
+    "publish",
+  ]);
 
 export interface MachineGitProvider {
   status(): Promise<{ connected: boolean; repositories: string[] }>;
   issueReadToken(repository: string): Promise<string>;
+  issueScopedToken?(input: {
+    repository: string;
+    operation: GitHubAppOperation;
+    runId?: string;
+  }): Promise<{ token: string; expiresAt: string }>;
 }
 
 const providers = new WeakMap<DbConnection, MachineGitProvider>();
@@ -16,6 +35,11 @@ export function registerMachineGitProvider(
   providers.set(db, {
     status: () => provider.status(),
     issueReadToken: (repo) => provider.issueReadToken(repo),
+    ...(provider.issueScopedToken
+      ? {
+          issueScopedToken: (input) => provider.issueScopedToken!(input),
+        }
+      : {}),
   });
 }
 
@@ -79,6 +103,88 @@ export function githubGitConfiguration(
 export interface GitCredentialScope {
   readonly principalKey: string;
   readonly repo: string;
+}
+
+export interface BrokerGitHubTokenScope {
+  readonly principalKey: string;
+  readonly repo: string;
+  readonly operation: GitHubAppOperation;
+  readonly runId?: string;
+}
+
+export type BrokerGitHubTokenResult =
+  | {
+      readonly ok: true;
+      readonly token: string;
+      readonly expiresAt: string | null;
+      readonly repository: string;
+      readonly operation: GitHubAppOperation;
+    }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "provider_unavailable"
+        | "forbidden"
+        | "invalid_repository"
+        | "operation_denied"
+        | "invalid_token"
+        | "issue_failed";
+    };
+
+export async function resolveBrokerGitHubToken(
+  scope: BrokerGitHubTokenScope | undefined,
+  provider?: MachineGitProvider,
+): Promise<BrokerGitHubTokenResult> {
+  if (!provider) return { ok: false, reason: "provider_unavailable" };
+
+  if (scope?.principalKey !== "local-owner")
+    return { ok: false, reason: "forbidden" };
+
+  if (!gitHubAppRepositorySchema.safeParse(scope.repo).success)
+    return { ok: false, reason: "invalid_repository" };
+
+  if (!BROKER_ALLOWED_GITHUB_OPERATIONS.has(scope.operation))
+    return { ok: false, reason: "operation_denied" };
+
+  const repository = scope.repo.toLowerCase();
+
+  try {
+    if (provider.issueScopedToken) {
+      const grant = await provider.issueScopedToken({
+        repository,
+        operation: scope.operation,
+        ...(scope.runId !== undefined ? { runId: scope.runId } : {}),
+      });
+
+      if (!/^[!-~]+$/u.test(grant.token))
+        return { ok: false, reason: "invalid_token" };
+
+      return {
+        ok: true,
+        token: grant.token,
+        expiresAt: grant.expiresAt,
+        repository,
+        operation: scope.operation,
+      };
+    }
+
+    if (scope.operation !== "clone")
+      return { ok: false, reason: "operation_denied" };
+
+    const token = await provider.issueReadToken(repository);
+
+    if (!/^[!-~]+$/u.test(token)) return { ok: false, reason: "invalid_token" };
+
+    return {
+      ok: true,
+      token,
+      expiresAt: null,
+      repository,
+      operation: scope.operation,
+    };
+  } catch {
+    return { ok: false, reason: "issue_failed" };
+  }
 }
 
 export async function resolveGitCredentials(

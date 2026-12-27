@@ -17,7 +17,10 @@ import {
   requireReadyEnvironment,
   requireProject,
 } from "../lib/entity-lookup.js";
-import { listPluginAgentTools } from "../plugins/plugin-agent-contributions.js";
+import {
+  listPluginAgentTools,
+  resolvePluginProviderEnvHealth,
+} from "../plugins/plugin-agent-contributions.js";
 import { resolveBridgeLaunchForProviderId } from "../system/provider-bridge-launch.js";
 import { hostSupportStatus } from "./claude-profiles.js";
 
@@ -110,6 +113,10 @@ function rows(
   context: ReturnType<typeof scope>,
   acp: { label: string; enabled: boolean }[],
   providers: { provider: keyof typeof names }[],
+  contributedHealth: ReadonlyMap<
+    string,
+    { label: string; statusMessage: string }
+  >,
 ) {
   const rows: CapabilityRow[] = [];
 
@@ -121,9 +128,18 @@ function rows(
       : undefined;
 
     const status = entry?.status ?? "unknown";
-    const ready = status === "ready" && entry?.version != null;
     const missing = status === "not_installed";
-    const needsLogin = status === "unauthenticated" || status === "expired";
+    const rawNeedsLogin = status === "unauthenticated" || status === "expired";
+
+    const contributed = rawNeedsLogin
+      ? contributedHealth.get(provider)
+      : undefined;
+
+    const needsLogin = rawNeedsLogin && contributed === undefined;
+
+    const ready =
+      (status === "ready" && entry?.version != null) ||
+      contributed !== undefined;
 
     const denied =
       !enabled ||
@@ -135,7 +151,7 @@ function rows(
       ...unknown,
       label: names[provider],
       source: "Host · structured chat",
-      account: "Default CLI account",
+      account: contributed?.label ?? "Default CLI account",
       version: entry?.version ?? null,
       installed: missing
         ? "no"
@@ -143,7 +159,11 @@ function rows(
           ? "yes"
           : "unknown",
       configured: enabled ? "yes" : "no",
-      authorized: needsLogin ? "no" : status === "ready" ? "yes" : "unknown",
+      authorized: needsLogin
+        ? "no"
+        : status === "ready" || contributed !== undefined
+          ? "yes"
+          : "unknown",
       interactive:
         denied || missing || needsLogin || status === "unsupported_version"
           ? "no"
@@ -166,9 +186,11 @@ function rows(
             ? "Sign in through Providers."
             : status === "unsupported_version"
               ? "Update the CLI."
-              : ready
-                ? "Interactive health check passed. A job needs its own access check."
-                : "Check the CLI version and sign-in.",
+              : contributed !== undefined
+                ? contributed.statusMessage
+                : ready
+                  ? "Interactive health check passed. A job needs its own access check."
+                  : "Check the CLI version and sign-in.",
     });
   }
 
@@ -408,10 +430,34 @@ export async function readEnvironmentCapabilities(
   )
     return { state: "unavailable" };
 
+  const contributedHealth = new Map<
+    string,
+    { label: string; statusMessage: string }
+  >();
+
+  await Promise.all(
+    result.providers
+      .filter(
+        (entry) =>
+          entry.status === "unauthenticated" || entry.status === "expired",
+      )
+      .map(async (entry) => {
+        const contributed = await resolvePluginProviderEnvHealth({
+          providerId: entry.provider,
+          hostId,
+          actorUserId: userId,
+        }).catch(() => null);
+
+        if (contributed !== null) {
+          contributedHealth.set(entry.provider, contributed);
+        }
+      }),
+  );
+
   return {
     state: "current",
     observedAt: Date.now(),
     maximumPermission: host.maxPermissionMode,
-    rows: rows(result, current, acp, providers),
+    rows: rows(result, current, acp, providers, contributedHealth),
   };
 }

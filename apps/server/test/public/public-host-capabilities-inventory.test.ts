@@ -18,6 +18,7 @@ import {
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import { manageClaudeProfiles } from "../../src/services/providers/claude-profiles.js";
 import { readEnvironmentCapabilities } from "../../src/services/providers/capability-inventory.js";
+import * as pluginContributions from "../../src/services/plugins/plugin-agent-contributions.js";
 
 function fixture(h: TestAppHarness, id: string) {
   const { host, session } = seedHostSession(h.deps, {
@@ -228,5 +229,45 @@ describe("machine capability observations", () => {
       expect(await (await old.read()).json()).toEqual({ state: "unsupported" });
       expect(listQueuedCommands(h, "thread.start")).toHaveLength(0);
     });
+  });
+
+  it("reports Account Pooler coverage as authorized instead of Not logged in", async () => {
+    const spy = vi
+      .spyOn(pluginContributions, "resolvePluginProviderEnvHealth")
+      .mockImplementation(async ({ providerId }) =>
+        providerId === "claude-code"
+          ? {
+              label: "Account Pooler",
+              statusMessage: "Covered by Account Pooler.",
+            }
+          : null,
+      );
+
+    try {
+      await withTestHarness(async (h) => {
+        const host = fixture(h, "host-pooled");
+        const result = await probe(h, host, false);
+
+        expect(result).toMatchObject({
+          state: "current",
+          rows: expect.arrayContaining([
+            expect.objectContaining({
+              label: "Claude Code",
+              account: "Account Pooler",
+              authorized: "yes",
+              interactive: "yes",
+              next: "Covered by Account Pooler.",
+            }),
+            expect.objectContaining({
+              label: "Codex",
+              authorized: "no",
+              interactive: "no",
+            }),
+          ]),
+        });
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

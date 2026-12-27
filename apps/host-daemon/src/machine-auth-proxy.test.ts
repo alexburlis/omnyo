@@ -1981,4 +1981,114 @@ describe("startMachineAuthProxy", () => {
       }),
     ).rejects.toMatchObject({ code: "EADDRINUSE" });
   });
+
+  it("lifts caller Authorization Bearer and x-api-key into x-omnyo-account-pool-token when run is undefined without clobbering hostKey", async () => {
+    const seen: Array<{
+      path: string | undefined;
+      authorization: string | undefined;
+      poolToken: string | string[] | undefined;
+    }> = [];
+
+    const port = await listen(
+      http.createServer((request, response) => {
+        seen.push({
+          path: request.url,
+          authorization: request.headers.authorization,
+          poolToken: request.headers["x-omnyo-account-pool-token"],
+        });
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ ok: true }));
+      }),
+    );
+
+    const proxy = await startMachineAuthProxy({
+      serverHeaders: { authorization: "Bearer omnyodh_host_key" },
+      serverUrl: `http://127.0.0.1:${port}`,
+    });
+
+    proxies.push(proxy);
+
+    const claudeRes = await fetch(
+      `${proxy.serverUrl}${SHARED_PROVIDER_BASE_PATH}/v1/messages`,
+      {
+        method: "POST",
+        headers: {
+          authorization: "bearer pool_token_from_bearer",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      },
+    );
+
+    expect(claudeRes.status).toBe(200);
+
+    const apiKeyRes = await fetch(
+      `${proxy.serverUrl}${SHARED_PROVIDER_BASE_PATH}/v1/models`,
+      {
+        headers: { "x-api-key": "pool_token_from_apikey" },
+      },
+    );
+
+    expect(apiKeyRes.status).toBe(200);
+
+    const explicitRes = await fetch(
+      `${proxy.serverUrl}${SHARED_PROVIDER_BASE_PATH}/v1/models`,
+      {
+        headers: {
+          authorization: "Bearer ignored_bearer",
+          "x-omnyo-account-pool-token": "explicit_pool_token",
+        },
+      },
+    );
+
+    expect(explicitRes.status).toBe(200);
+
+    const brokerRes = await fetch(
+      `${proxy.serverUrl}/api/v1/broker/github-token`,
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer broker_caller_bearer",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      },
+    );
+
+    expect(brokerRes.status).toBe(200);
+
+    const unrelatedRes = await fetch(`${proxy.serverUrl}/api/v1/threads`, {
+      headers: { authorization: "Bearer unrelated_bearer" },
+    });
+
+    expect(unrelatedRes.status).toBe(200);
+
+    expect(seen).toEqual([
+      {
+        path: `${SHARED_PROVIDER_BASE_PATH}/v1/messages`,
+        authorization: "Bearer omnyodh_host_key",
+        poolToken: "pool_token_from_bearer",
+      },
+      {
+        path: `${SHARED_PROVIDER_BASE_PATH}/v1/models`,
+        authorization: "Bearer omnyodh_host_key",
+        poolToken: "pool_token_from_apikey",
+      },
+      {
+        path: `${SHARED_PROVIDER_BASE_PATH}/v1/models`,
+        authorization: "Bearer omnyodh_host_key",
+        poolToken: "explicit_pool_token",
+      },
+      {
+        path: "/api/v1/broker/github-token",
+        authorization: "Bearer omnyodh_host_key",
+        poolToken: undefined,
+      },
+      {
+        path: "/api/v1/threads",
+        authorization: "Bearer omnyodh_host_key",
+        poolToken: undefined,
+      },
+    ]);
+  });
 });
