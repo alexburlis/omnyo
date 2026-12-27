@@ -391,6 +391,10 @@ export interface PluginThreadEventPayloads {
    * this is the moment to drop anything the plugin keeps per host.
    */
   "experimental_host.deleted": { host: Host };
+  /** Fired once after a machine connects or reconnects to the server. */
+  "experimental_host.connected": { host: Host };
+  /** Fired once after a machine disconnects from the server. */
+  "experimental_host.disconnected": { host: Host };
   /** Fired when a managed preview is registered, changes status, or is removed. Experimental: see docs/api_to_audit.md. */
   "experimental_preview.changed": {
     preview: PreviewBinding;

@@ -87,7 +87,7 @@ describe("bundled plugin ids", () => {
     expect(unprefixed).toEqual(UNPREFIXED_BUNDLED_PLUGIN_IDS);
   });
 
-  it("enables all 17 bundled active standalone plugins by default including omnyo--report-bug", () => {
+  it("enables all 18 bundled active standalone plugins by default including omnyo--report-bug and omnyo--runshelf", () => {
     for (const id of [
       "canvas",
       "chat-topics",
@@ -97,6 +97,7 @@ describe("bundled plugin ids", () => {
       "leftover-processes",
       "local-voice",
       "omnyo--report-bug",
+      "omnyo--runshelf",
       "project-actions",
       "pursue",
       "self-improvement",

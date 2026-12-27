@@ -51,6 +51,7 @@ const BUNDLED_PLUGIN_CLASSIFICATIONS = new Map<
   ["omnyo--prompt-library", "conditional-procedure"],
   ["omnyo--provider-acp-next", "conditional-procedure"],
   ["omnyo--report-bug", "conditional-procedure"],
+  ["omnyo--runshelf", "conditional-procedure"],
   ["omnyo--storage-retention", "conditional-procedure"],
   ["omnyo--wait-sources", "conditional-procedure"],
   ["omnyo-account", "conditional-procedure"],

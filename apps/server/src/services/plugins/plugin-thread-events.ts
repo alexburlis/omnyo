@@ -163,6 +163,14 @@ export function emitPluginHostDeleted(host: HostRow): void {
   emitter?.emitHostDeleted(host);
 }
 
+export function emitPluginHostConnected(hostId: string): void {
+  emitter?.emitHostConnected(hostId);
+}
+
+export function emitPluginHostDisconnected(hostId: string): void {
+  emitter?.emitHostDisconnected(hostId);
+}
+
 export function emitPluginEnvironmentRemoved(
   removal: EnvironmentRemoval,
 ): void {

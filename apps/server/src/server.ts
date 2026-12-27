@@ -132,7 +132,11 @@ import {
   type PluginService,
 } from "./services/plugins/plugin-service.js";
 import { setPluginAgentContributions } from "./services/plugins/plugin-agent-contributions.js";
-import { setPluginThreadEventEmitter } from "./services/plugins/plugin-thread-events.js";
+import {
+  emitPluginHostConnected,
+  emitPluginHostDisconnected,
+  setPluginThreadEventEmitter,
+} from "./services/plugins/plugin-thread-events.js";
 import {
   setEnvironmentProviderRecheckHandler,
   setEnvironmentProvisioningRecheckHandler,
@@ -2360,6 +2364,12 @@ export function createApp(
       deps.lifecycleDedupers.providerModelCatalogs.clearFailuresForHost(
         message.id,
       );
+
+      if (message.changes.includes("host-connected")) {
+        emitPluginHostConnected(message.id);
+      } else if (message.changes.includes("host-disconnected")) {
+        emitPluginHostDisconnected(message.id);
+      }
     }
   });
 

@@ -262,6 +262,8 @@ const THREAD_EVENT_PAYLOAD_FIELDS = {
   "experimental_thread.maintenance": ["thread", "phase", "outcome"],
   "experimental_terminal.input": ["terminal"],
   "experimental_host.deleted": ["host"],
+  "experimental_host.connected": ["host"],
+  "experimental_host.disconnected": ["host"],
   "experimental_preview.changed": [
     "preview",
     "action",

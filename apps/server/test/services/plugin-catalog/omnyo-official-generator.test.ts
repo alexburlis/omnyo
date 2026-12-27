@@ -48,6 +48,7 @@ const OMNYO_GITHUB_AUTHOR_PLUGINS = new Set([
   "project-actions",
   "pursue",
   "report-bug",
+  "runshelf",
   "self-improvement",
   "sentry",
   "skill-discovery",

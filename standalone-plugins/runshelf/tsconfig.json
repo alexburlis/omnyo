@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "server.ts",
+    "host.ts",
+    "contracts.ts",
+    "state-machine.ts",
+    "store.ts",
+    "cli.ts",
+    "tests",
+    "vitest.config.ts"
+  ]
+}

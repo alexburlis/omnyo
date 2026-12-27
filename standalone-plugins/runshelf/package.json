@@ -1,0 +1,60 @@
+{
+  "name": "omnyo-plugin-omnyo--runshelf",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Task-scoped RunShelf browser routing, lease renewal, and cross-machine lifecycle cleanup.",
+  "author": {
+    "name": "Omnyo",
+    "url": "https://github.com/alexburlis"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alexburlis/omnyo.git",
+    "directory": "standalone-plugins/runshelf"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "omnyo plugin build",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings --format=agent",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "test": "vitest run",
+    "package:runtime": "node ../package-runtime.mjs --plugin runshelf",
+    "install:runtime": "node ../install-runtime.mjs --plugin runshelf",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled"
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
+    "@omnyo/plugin-sdk": "workspace:*",
+    "@oxlint/plugins": "1.79.0",
+    "@types/node": "^22.0.0",
+    "oxfmt": "^0.64.0",
+    "oxlint": "^1.79.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "4.1.11"
+  },
+  "engines": {
+    "omnyo": ">=0.46",
+    "omnyoPluginSdk": ">=0.6.52"
+  },
+  "omnyo": {
+    "name": "RunShelf",
+    "description": "Task-scoped RunShelf browser routing, lease renewal, and cross-machine lifecycle cleanup.",
+    "branding": {
+      "icon": "Globe"
+    },
+    "server": "./server.ts",
+    "host": "./host.ts",
+    "skills": [
+      "skills"
+    ]
+  },
+  "runtimePackage": {
+    "pluginId": "omnyo--runshelf",
+    "reloadAfterInstall": true
+  }
+}

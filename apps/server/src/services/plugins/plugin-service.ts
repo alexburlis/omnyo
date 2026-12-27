@@ -1649,6 +1649,24 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           host: toHostRecord(host, "disconnected", null),
         }));
       },
+      emitHostConnected(hostId) {
+        emitThreadEvent("experimental_host.connected", () => {
+          const host = getHost(deps.db, hostId);
+
+          return host === null
+            ? null
+            : { host: toHostRecord(host, "connected", null) };
+        });
+      },
+      emitHostDisconnected(hostId) {
+        emitThreadEvent("experimental_host.disconnected", () => {
+          const host = getHost(deps.db, hostId);
+
+          return host === null
+            ? null
+            : { host: toHostRecord(host, "disconnected", null) };
+        });
+      },
       emitPreviewChanged(
         payload: PluginThreadEventPayloads["experimental_preview.changed"],
       ) {
