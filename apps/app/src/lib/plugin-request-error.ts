@@ -8,6 +8,7 @@ export const PLUGIN_READ_DEADLINE_MS = 5_000;
 export async function boundedFrontendRead<T>(
   request: Promise<T>,
   operation: string,
+  deadlineMs = PLUGIN_READ_DEADLINE_MS,
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -20,12 +21,12 @@ export async function boundedFrontendRead<T>(
             reject(
               Object.assign(
                 new Error(
-                  `${operation} timed out after ${PLUGIN_READ_DEADLINE_MS / 1000} seconds.`,
+                  `${operation} timed out after ${deadlineMs / 1000} seconds.`,
                 ),
                 { code: "timeout" },
               ),
             ),
-          PLUGIN_READ_DEADLINE_MS,
+          deadlineMs,
         );
       }),
     ]);
