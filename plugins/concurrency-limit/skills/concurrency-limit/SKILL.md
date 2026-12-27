@@ -1,6 +1,6 @@
 ---
 name: concurrency-limit
-description: "Inspect or change global and per-host limits on concurrently running Omnyo threads, and overflow of waiting new chats to other machines."
+description: "Inspect or change global and per-host limits on concurrently running Omnyo threads and overflow of new chats, follow-ups and retries."
 ---
 
 # Concurrency limits
@@ -13,7 +13,7 @@ omnyo concurrency-limit status [--json]
 omnyo concurrency-limit global [unlimited|<limit>] [--json]
 omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tags a,b] [--json]
 omnyo concurrency-limit overflow [on|off] [--json]
-omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--json]
+omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--existing-chats off|automatic|include-older] [--json]
 omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
 ```
 
@@ -31,6 +31,12 @@ list and `--destinations ""` clears it. An enabled origin sends new chats only
 to selected, eligible hosts. Global overflow must be on and the destination
 must accept incoming chats. Disable an origin or global overflow to pause
 without losing selections.
+
+Existing chats default to off. With permission to share visible conversation
+text with the selected destinations, use automatic for recorded unpinned chats
+or include-older to also allow unknown historical machine choices. Running
+turns stay in place. A single waiting text follow-up or retry can continue in
+a fresh agent session under the same chat ID. Keep local edit consent separate.
 
 Git starts use a temporary copy of the base commit. Enable `--local-edits on`
 only with permission to send staged and unstaged changes, deletions and

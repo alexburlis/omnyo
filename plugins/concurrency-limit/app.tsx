@@ -230,6 +230,48 @@ function OriginSettings({
           <label className="flex items-start gap-3 py-2 text-sm">
             <Checkbox
               className="mt-0.5"
+              aria-label={`Move waiting follow-ups from ${name}`}
+              checked={
+                origin.existingChats === "automatic" ||
+                origin.existingChats === "include-older"
+              }
+              disabled={disabled}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...origin,
+                  existingChats: checked === true ? "automatic" : "off",
+                })
+              }
+            />
+            <span>
+              Move waiting follow-ups and retries
+              <span className="block text-xs leading-relaxed text-muted-foreground">
+                Share conversation text with trusted destinations. The chat
+                continues in a fresh agent session between turns.
+              </span>
+            </span>
+          </label>
+          {origin.existingChats && origin.existingChats !== "off" ? (
+            <label className="flex items-start gap-3 py-2 pl-6 text-sm">
+              <Checkbox
+                className="mt-0.5"
+                aria-label={`Include older chats from ${name}`}
+                checked={origin.existingChats === "include-older"}
+                disabled={disabled}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    ...origin,
+                    existingChats:
+                      checked === true ? "include-older" : "automatic",
+                  })
+                }
+              />
+              <span>Include older chats with no recorded machine choice</span>
+            </label>
+          ) : null}
+          <label className="flex items-start gap-3 py-2 text-sm">
+            <Checkbox
+              className="mt-0.5"
               aria-label={`Include local edits from ${name}`}
               checked={origin.includeLocalEdits === true}
               disabled={disabled}
@@ -525,7 +567,7 @@ function ConcurrencyLimitSettings() {
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             {overflowOn
-              ? "Only new chats can move. Picking a machine keeps the chat there."
+              ? "New chats can move. Enable follow-ups separately for each origin. Running turns stay in place."
               : "Overflow is off for all machines. Your rules stay saved."}
           </p>
         </div>

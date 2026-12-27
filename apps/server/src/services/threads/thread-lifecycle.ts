@@ -144,6 +144,7 @@ import {
 } from "./thread-commands.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
 import { ApiError } from "../../errors.js";
+import { overflowRoute, overflowHookActive } from "./automatic-overflow.js";
 import { resolveNativeImportFork } from "./native-import-fork.js";
 import { isHostUnavailableApiError } from "../hosts/online-rpc.js";
 import {
@@ -2339,6 +2340,36 @@ function dispatchThreadStartFromRequest(
       }
 
       if (activeProvisionContext !== null) {
+        const transfer = activeProvisionContext.request.historyTransfer;
+
+        if (transfer) {
+          const route = overflowRoute(
+            deps.db,
+            transfer.origin,
+            transfer.target,
+          );
+
+          if (
+            !overflowHookActive() ||
+            route.kind !== "explicit" ||
+            route.existingChats === "off" ||
+            (transfer.includeOlder &&
+              route.existingChats !== "include-older") ||
+            activeProvisionContext.request.clientRequestId !==
+              args.command.requestId ||
+            currentThread.environmentId !== args.command.environmentId ||
+            getEnvironment(tx, args.command.environmentId)?.hostId !==
+              transfer.target ||
+            getEnvironment(tx, transfer.sourceEnvironmentId)?.hostId !==
+              transfer.origin
+          )
+            throw new ApiError(
+              409,
+              "placement_refused",
+              "Conversation history transfer permission or destination changed.",
+            );
+        }
+
         if (
           activeProvisionContext.request.checkout &&
           (activeProvisionContext.request.clientRequestId !==

@@ -1,4 +1,6 @@
 import {
+  updateThread,
+  setThreadStartupContext,
   getLatestThreadSequence,
   getEnvironment,
   getThread,
@@ -128,6 +130,38 @@ export function failThreadProvisioning(
 ): void {
   const context = getThreadProvisionContext(deps.db, args.thread.id);
   clearThreadProvisionSchedule(args.thread.id);
+
+  const transfer = context?.request.historyTransfer;
+
+  if (transfer && context) {
+    deps.db.transaction(
+      (tx) => {
+        const current = getThread(tx, args.thread.id);
+        const source = getEnvironment(tx, transfer.sourceEnvironmentId);
+
+        if (
+          !current ||
+          current.status !== "starting" ||
+          current.deletedAt !== null ||
+          source?.hostId !== transfer.origin ||
+          source.projectId !== current.projectId ||
+          source.status !== "ready" ||
+          source.teardownStatus !== null ||
+          (current.environmentId !== source.id &&
+            current.environmentId !== context.state.environmentId) ||
+          getThreadProvisionContext(deps.db, current.id)?.state
+            .provisioningId !== context.state.provisioningId
+        )
+          return;
+        updateThread(tx, deps.hub, current.id, { environmentId: source.id });
+        setThreadStartupContext(tx, {
+          threadId: current.id,
+          startupContext: null,
+        });
+      },
+      { behavior: "immediate" },
+    );
+  }
 
   if (
     context !== null &&

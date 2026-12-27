@@ -155,6 +155,26 @@ describe("Concurrency limit settings", () => {
       expect(studio.getAttribute("aria-checked")).toBe("true"),
     );
 
+    const history = slot.getByRole("checkbox", {
+      name: "Move waiting follow-ups from Laptop",
+    });
+
+    expect(history.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(history);
+    await waitFor(() =>
+      expect(history.getAttribute("aria-checked")).toBe("true"),
+    );
+
+    const older = slot.getByRole("checkbox", {
+      name: "Include older chats from Laptop",
+    });
+
+    expect(older.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(older);
+    await waitFor(() =>
+      expect(older.getAttribute("aria-checked")).toBe("true"),
+    );
+
     const edits = slot.getByRole("checkbox", {
       name: "Include local edits from Laptop",
     });
@@ -174,6 +194,7 @@ describe("Concurrency limit settings", () => {
         enabled: true,
         destinationHostIds: ["host-b"],
         includeLocalEdits: true,
+        existingChats: "include-older",
       },
     ];
 

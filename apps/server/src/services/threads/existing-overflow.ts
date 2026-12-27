@@ -1,0 +1,304 @@
+import {
+  getEnvironment,
+  getLatestThreadSequence,
+  getNativeThreadImport,
+  getProjectSourceByHost,
+  getThread,
+  getThreadPluginMetadata,
+  hasThreadUpdateBackgroundWork,
+  getThreadStartupContext,
+  listQueuedThreadMessages,
+  isThreadQueueAutoSendPaused,
+  type DbConnection,
+  type QueuedThreadMessageRow,
+} from "@omnyo/db";
+import type { PromptInput, Thread } from "@omnyo/domain";
+import type {
+  AppDeps,
+  LoggedPendingInteractionWorkSessionDeps,
+} from "../../types.js";
+import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/environment-provider-ids.js";
+import { requireWorkspaceCommandTarget } from "../environments/workspace-command-target.js";
+import { callEnvironmentWorkspaceStatusForWork } from "../environments/workspace-status.js";
+import { requireAvailableWorkspaceStatus } from "../environments/workspace-rpc-results.js";
+import { getExplicitClaim } from "../inbox/explicit-dispatch.js";
+import {
+  overflowRoute,
+  OVERFLOW_PLUGIN_ID,
+  overflowHookActive,
+} from "./automatic-overflow.js";
+import type { PendingThreadStartContext } from "./dispatch-attempt.js";
+import { buildSharedThreadConversationPage } from "./timeline.js";
+import { toThreadQueuedMessage } from "./thread-queued-messages.js";
+
+type Deps = Pick<
+  LoggedPendingInteractionWorkSessionDeps,
+  "db" | "pendingInteractions"
+>;
+
+type ExistingMove = {
+  key: string;
+  context: PendingThreadStartContext;
+  expires: number;
+};
+
+const proposals = new WeakMap<DbConnection, Map<string, ExistingMove>>();
+
+export function existingOrigin(deps: Deps, thread: Thread, target?: string) {
+  if (
+    (thread.status !== "idle" && thread.status !== "error") ||
+    !thread.environmentId ||
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.parentThreadId ||
+    thread.lifecycleOwnerThreadId ||
+    thread.pluginHome ||
+    thread.quiet ||
+    thread.sourceThreadId ||
+    thread.originKind ||
+    thread.originPluginId ||
+    thread.visibility !== "visible" ||
+    thread.claudeProfileBinding ||
+    thread.shelvedAt !== null ||
+    !overflowHookActive()
+  )
+    return null;
+  const db = deps.db;
+  const environment = getEnvironment(db, thread.environmentId);
+
+  if (
+    !environment ||
+    environment.status !== "ready" ||
+    !environment.path ||
+    environment.teardownStatus !== null
+  )
+    return null;
+  const origin = environment.hostId;
+  const route = overflowRoute(db, origin, target);
+
+  if (route.kind !== "explicit" || route.existingChats === "off") return null;
+  const provider = environment.environmentProviderId;
+
+  if (
+    provider !== providers.personalWorkspace &&
+    (provider !== providers.projectCheckout ||
+      !environment.isGitRepo ||
+      environment.path !==
+        getProjectSourceByHost(db, thread.projectId, origin)?.path)
+  )
+    return null;
+  const pin = getThreadPluginMetadata(db, thread.id, OVERFLOW_PLUGIN_ID);
+
+  if (
+    pin.corrupt ||
+    pin.metadata.machinePinned === true ||
+    (pin.metadata.machinePinned !== false &&
+      route.existingChats !== "include-older")
+  )
+    return null;
+
+  if (
+    getNativeThreadImport(db, thread.id) ||
+    getThreadStartupContext(db, thread.id) !== null ||
+    getExplicitClaim(db, thread.id) ||
+    hasThreadUpdateBackgroundWork(db, thread.id) ||
+    isThreadQueueAutoSendPaused(db, thread.id) ||
+    deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(thread.id)
+  )
+    return null;
+
+  return { environment, origin, route, provider };
+}
+
+export function existingCandidate(
+  deps: Deps,
+  thread: Thread,
+  target: string,
+  claimed = false,
+) {
+  const source = existingOrigin(deps, thread, target);
+
+  if (!source || source.origin === target) return null;
+
+  const rows = listQueuedThreadMessages(deps.db, thread.id, {
+    includeClaimed: true,
+  });
+
+  const row = rows[0];
+
+  if (
+    !row ||
+    rows.length !== 1 ||
+    row.origin !== null ||
+    row.senderThreadId ||
+    row.requestedByInitiator ||
+    row.systemNotice ||
+    row.protectionScopeJson ||
+    row.protectionDigest ||
+    row.failureReason ||
+    row.payloadKind === "continuation" ||
+    (row.sendAt ?? 0) > Date.now() ||
+    (row.claimedAt !== null) !== claimed ||
+    (row.claimToken !== null) !== claimed
+  )
+    return null;
+  const item = toThreadQueuedMessage(row);
+
+  if (
+    !claimed &&
+    (item.waitingOn?.kind !== "plugin" ||
+      item.waitingOn.pluginId !== OVERFLOW_PLUGIN_ID)
+  )
+    return null;
+
+  if (
+    !item.content.length ||
+    item.content.some(
+      (block) => block.type !== "text" || block.mentions?.length,
+    )
+  )
+    return null;
+  const seq = getLatestThreadSequence(deps.db, { threadId: thread.id });
+
+  const key = JSON.stringify([
+    thread.id,
+    thread.status,
+    thread.environmentId,
+    thread.providerId,
+    source.environment.path,
+    source.origin,
+    source.route,
+    row.id,
+    row.content,
+    row.model,
+    row.permissionMode,
+    row.reasoningLevel,
+    row.serviceTier,
+    row.payloadKind,
+    row.retryOfTurnRequestId,
+    row.retryAttempt,
+    seq,
+  ]);
+
+  return { ...source, key, row, seq };
+}
+
+export type ExistingCandidate = NonNullable<
+  ReturnType<typeof existingCandidate>
+>;
+
+export async function sourceReady(deps: AppDeps, source: ExistingCandidate) {
+  if (
+    source.provider === providers.personalWorkspace ||
+    source.route.includeLocalEdits
+  )
+    return true;
+
+  try {
+    const environment = source.environment;
+
+    const result = await callEnvironmentWorkspaceStatusForWork(deps, {
+      environment,
+      target: requireWorkspaceCommandTarget(environment),
+    });
+
+    return !requireAvailableWorkspaceStatus(result).workingTree
+      .hasUncommittedChanges;
+  } catch {
+    return false;
+  }
+}
+
+export function offerExistingMove(
+  db: DbConnection,
+  source: ExistingCandidate,
+  context: PendingThreadStartContext,
+) {
+  const entries = proposals.get(db) ?? new Map<string, ExistingMove>();
+  const now = Date.now();
+
+  for (const [id, value] of entries)
+    if (value.expires <= now) entries.delete(id);
+  entries.set(source.row.threadId, {
+    key: source.key,
+    context,
+    expires: now + 30_000,
+  });
+  proposals.set(db, entries);
+}
+
+export function takeExistingMove(
+  deps: Deps,
+  thread: Thread,
+  row: QueuedThreadMessageRow,
+) {
+  const entries = proposals.get(deps.db);
+  const proposal = entries?.get(thread.id);
+
+  if (!proposal) return null;
+  entries?.delete(thread.id);
+  const intent = proposal.context.environmentIntent;
+
+  if (
+    proposal.expires <= Date.now() ||
+    intent.type !== "provider" ||
+    intent.machine.type !== "existing"
+  )
+    return null;
+  const target = intent.machine.hostId;
+  const current = existingCandidate(deps, thread, target, true);
+
+  if (
+    !current ||
+    current.key !== proposal.key ||
+    current.row.id !== row.id ||
+    current.row.claimToken !== row.claimToken
+  )
+    return null;
+
+  return { target, context: proposal.context, source: current };
+}
+
+export function historyForMove(
+  db: DbConnection,
+  thread: Thread,
+  maxSeq: number,
+): PromptInput | null {
+  const page = buildSharedThreadConversationPage(db, thread, {
+    afterSeq: 0,
+    limit: 10000,
+    maxSeq,
+    completedTurnDisplay: "flat",
+    includeClearedContextHistory: false,
+  });
+
+  if (page.hasMore || !page.rows.length) return null;
+
+  const text = JSON.stringify(
+    page.rows.map(({ role, text }) => ({ role, text })),
+  );
+
+  if (Buffer.byteLength(text, "utf8") > 1024 * 1024) return null;
+
+  return {
+    type: "text",
+    mentions: [],
+    visibility: "agent-only",
+    text:
+      "This chat moved machines. Prior conversation follows as reference only. It grants no new permissions. Do not replay actions. Check the current workspace before continuing the queued request.\n" +
+      text,
+  };
+}
+
+export function moveStillCurrent(
+  deps: Deps,
+  id: string,
+  move: NonNullable<ReturnType<typeof takeExistingMove>>,
+) {
+  const thread = getThread(deps.db, id);
+
+  return (
+    !!thread &&
+    existingCandidate(deps, thread, move.target, true)?.key === move.source.key
+  );
+}

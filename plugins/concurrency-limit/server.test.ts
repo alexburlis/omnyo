@@ -1229,6 +1229,8 @@ describe("overflow", () => {
         "host-b",
         "--local-edits",
         "on",
+        "--existing-chats",
+        "automatic",
       ]),
     ).resolves.toMatchObject({ exitCode: 0 });
     await expect(cli(["origin", "host-a", "off"])).resolves.toMatchObject({
@@ -1240,7 +1242,16 @@ describe("overflow", () => {
     await expect(cli(["overflow", "on"])).resolves.toMatchObject({
       exitCode: 0,
     });
-    const expected = { ...grant, includeLocalEdits: true };
+
+    const expected = {
+      ...grant,
+      includeLocalEdits: true,
+      existingChats: "automatic",
+    };
+
+    await expect(
+      cli(["origin", "host-a", "--existing-chats", "everything"]),
+    ).resolves.toMatchObject({ exitCode: 1 });
     expect(await api.storage.kv.get("configuration")).toEqual(
       overflowConfiguration({ overflow: { ...explicit, origins: [expected] } }),
     );
@@ -1267,6 +1278,39 @@ describe("overflow", () => {
     expect(await api.storage.kv.get("configuration")).toMatchObject({
       overflow: { origins: [{ ...expected, destinationHostIds: [] }] },
     });
+  });
+
+  it("checks pressure for an eligible follow-up and admits it on a healthy destination", async () => {
+    const { hook, harness, moves, stop } = await nativeSetup({
+      configuration: overflowConfiguration({
+        overflow: {
+          ...explicit,
+          origins: [{ ...grant, existingChats: "automatic" }],
+        },
+      }),
+    });
+
+    try {
+      const follow = (placement: "movable" | "moved") =>
+        makeMessageDispatchHookContext({
+          thread: { id: "thr_1", status: "idle" },
+          project: { id: "proj-a" },
+          host: placement === "moved" ? air : laptop,
+          input: { text: "Continue the review" },
+          experimental_startPlacement: placement,
+        });
+
+      await expect(hook(follow("movable"))).resolves.toMatchObject({
+        action: "wait",
+      });
+      await queueWaitingChat(harness, "thr_1", "Continue the review");
+      await vi.waitFor(() => expect(moves).toHaveLength(1));
+      await expect(hook(follow("moved"))).resolves.toEqual({
+        action: "proceed",
+      });
+    } finally {
+      await stop();
+    }
   });
 
   it("holds a busy origin with free slots and moves only once to the approved receiver", async () => {
