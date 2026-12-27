@@ -378,7 +378,14 @@ describe("turn starts in the unsent event queue", () => {
     expect(postEvents).toHaveBeenCalledTimes(1);
     expect(postEvents.mock.calls[0]?.[0]).toEqual({
       firstEventIndex: 1,
-      events: [start, other, first, second],
+      events: [
+        start,
+        other,
+        {
+          ...first,
+          event: { ...first.event, delta: "onetwo" },
+        },
+      ],
     });
     await sink.dispose();
   });
@@ -1620,6 +1627,150 @@ describe("event sink retained delivery", () => {
     expect(posted[0]?.events[2]?.event).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: { status: "warning" },
+    });
+
+    await sink.dispose();
+  });
+
+  it("coalesces interleaved agentMessage, reasoning, and command deltas across threads without crossing same-thread boundaries", async () => {
+    const posted: Array<{
+      events: ReadonlyArray<{ threadId: string; event: unknown }>;
+    }> = [];
+
+    const sink = createEventSink({
+      instanceId: "inst-cross-thread",
+      isSessionOpen: () => true,
+      logger: createLogger(),
+      postEvents: async (batch) => {
+        posted.push(batch);
+
+        return {
+          acceptedEvents: batch.events.map((e, i) => ({
+            eventIndex: i,
+            sequence: i + 1,
+            threadId: e.threadId,
+          })),
+          rejectedEvents: [],
+        };
+      },
+    });
+
+    const scope = { kind: "turn" as const, turnId: "t1" };
+    sink.emit({
+      threadId: "thr_a",
+      event: {
+        type: "item/agentMessage/delta",
+        threadId: "thr_a",
+        providerThreadId: "p-a",
+        scope,
+        itemId: "m-a",
+        delta: "hel",
+      },
+    });
+    sink.emit({
+      threadId: "thr_b",
+      event: {
+        type: "item/reasoning/textDelta",
+        threadId: "thr_b",
+        providerThreadId: "p-b",
+        scope,
+        itemId: "r-b",
+        delta: "thi",
+      },
+    });
+    sink.emit({
+      threadId: "thr_c",
+      event: {
+        type: "item/commandExecution/outputDelta",
+        threadId: "thr_c",
+        providerThreadId: "p-c",
+        scope,
+        itemId: "c-c",
+        delta: "out",
+      },
+    });
+    sink.emit({
+      threadId: "thr_a",
+      event: {
+        type: "item/agentMessage/delta",
+        threadId: "thr_a",
+        providerThreadId: "p-a",
+        scope,
+        itemId: "m-a",
+        delta: "lo",
+      },
+    });
+    sink.emit({
+      threadId: "thr_b",
+      event: {
+        type: "item/reasoning/textDelta",
+        threadId: "thr_b",
+        providerThreadId: "p-b",
+        scope,
+        itemId: "r-b",
+        delta: "nk",
+      },
+    });
+    sink.emit({
+      threadId: "thr_c",
+      event: {
+        type: "item/commandExecution/outputDelta",
+        threadId: "thr_c",
+        providerThreadId: "p-c",
+        scope,
+        itemId: "c-c",
+        delta: "put",
+      },
+    });
+
+    sink.emit({
+      threadId: "thr_a",
+      event: {
+        type: "item/agentMessage/delta",
+        threadId: "thr_a",
+        providerThreadId: "p-a",
+        scope,
+        itemId: "m-a2",
+        delta: "x",
+      },
+    });
+    sink.emit({
+      threadId: "thr_a",
+      event: {
+        type: "item/agentMessage/delta",
+        threadId: "thr_a",
+        providerThreadId: "p-a",
+        scope,
+        itemId: "m-a",
+        delta: "!",
+      },
+    });
+
+    await sink.flush();
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.events).toHaveLength(5);
+    expect(posted[0]?.events[0]?.event).toMatchObject({
+      type: "item/agentMessage/delta",
+      itemId: "m-a",
+      delta: "hello",
+    });
+    expect(posted[0]?.events[1]?.event).toMatchObject({
+      type: "item/reasoning/textDelta",
+      itemId: "r-b",
+      delta: "think",
+    });
+    expect(posted[0]?.events[2]?.event).toMatchObject({
+      type: "item/commandExecution/outputDelta",
+      itemId: "c-c",
+      delta: "output",
+    });
+    expect(posted[0]?.events[3]?.event).toMatchObject({
+      itemId: "m-a2",
+      delta: "x",
+    });
+    expect(posted[0]?.events[4]?.event).toMatchObject({
+      itemId: "m-a",
+      delta: "!",
     });
 
     await sink.dispose();

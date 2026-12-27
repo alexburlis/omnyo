@@ -82,6 +82,8 @@
   animation-play-state: paused;
 }
 :is([data-ct-hidden], [data-ct-offscreen]) .ctf-orbit::before,
+:is([data-ct-hidden], [data-ct-offscreen]) .ctf-wait-pulse,
+:is([data-ct-hidden], [data-ct-offscreen]) .ctf-wait-watch,
 [data-collapsible="offcanvas"] > [data-sidebar="panel"] .ctf-orbit::before,
 [data-collapsible="offcanvas"] > [data-sidebar="panel"] .ctf-wait-pulse,
 [data-collapsible="offcanvas"] > [data-sidebar="panel"] .ctf-wait-watch,

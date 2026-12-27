@@ -711,12 +711,14 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
   }
 
   function coalesceQueuedEvent(input: EventSinkInput): boolean {
-    const command = input.event.type === "item/commandExecution/outputDelta";
+    if (
+      !isCoalescibleTextDelta(input.event) &&
+      input.event.type !== "provider/rateLimits/updated"
+    ) {
+      return false;
+    }
 
-    const limit = Math.max(
-      0,
-      queue.length - (command ? MAX_EVENTS_PER_POST : 1),
-    );
+    const limit = Math.max(0, queue.length - MAX_EVENTS_PER_POST);
 
     for (let i = queue.length - 1; i >= limit; i--) {
       const entry = queue[i]!;
@@ -731,8 +733,6 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
       const { threadId, event } = entry.envelope;
 
       if (threadId !== input.threadId) {
-        if (event.type !== "item/commandExecution/outputDelta" || event.reset)
-          return false;
         continue;
       }
 
