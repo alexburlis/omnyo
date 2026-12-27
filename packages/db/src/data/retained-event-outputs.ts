@@ -41,10 +41,13 @@ export interface PreparedCompletedEventOutputData {
   retainedOutput: PreparedRetainedEventOutput | null;
 }
 
+export const DEFAULT_RETAINED_EVENT_OUTPUTS_MAX_BYTES = 256 * 1024 * 1024;
+
 interface PrepareCompletedEventOutputDataArgs {
   createdAt: number;
   data: string;
   itemKind: ThreadEventItemType | null;
+  retentionMs?: number;
   type: ThreadEventType;
 }
 
@@ -124,6 +127,7 @@ function prepareRetainedOutputData(args: {
   item: Record<string, unknown>;
   outputPath: RetainedEventOutputPath;
   payload: Record<string, unknown>;
+  retentionMs?: number;
 }): PreparedCompletedEventOutputData {
   const value = args.item[args.outputPath];
 
@@ -143,7 +147,12 @@ function prepareRetainedOutputData(args: {
     return { data: args.data, retainedOutput: null };
   }
 
-  const expiresAt = args.createdAt + COMPLETED_EVENT_OUTPUT_RETENTION_MS;
+  const retentionMs = Math.max(
+    0,
+    args.retentionMs ?? COMPLETED_EVENT_OUTPUT_RETENTION_MS,
+  );
+
+  const expiresAt = args.createdAt + retentionMs;
   const truncation = isJsonObject(existingTruncation) ? existingTruncation : {};
   const preview = truncateOutput(value);
   args.item[args.outputPath] = preview.value;
@@ -202,12 +211,16 @@ export function prepareCompletedEventOutputData(
     item,
     outputPath: target.outputPath,
     payload,
+    ...(args.retentionMs !== undefined
+      ? { retentionMs: args.retentionMs }
+      : {}),
   });
 }
 
 export function prepareLegacyImageGenerationOutputData(args: {
   createdAt: number;
   data: string;
+  retentionMs?: number;
 }): PreparedCompletedEventOutputData {
   let payload: unknown;
 
@@ -229,6 +242,9 @@ export function prepareLegacyImageGenerationOutputData(args: {
     item: imageGeneration.item,
     outputPath: "result",
     payload,
+    ...(args.retentionMs !== undefined
+      ? { retentionMs: args.retentionMs }
+      : {}),
   });
 }
 
@@ -683,5 +699,92 @@ export function deleteArchivedRetainedEventOutputs(
     deleted: result.changes,
     deletedBytes: rows.reduce((total, row) => total + row.valueBytes, 0),
     threadIds: [...new Set(rows.map((row) => row.threadId))],
+  };
+}
+
+export interface RetainedEventOutputsStats {
+  rowCount: number;
+  totalBytes: number;
+}
+
+export function getRetainedEventOutputsStats(
+  db: DbQueryConnection,
+): RetainedEventOutputsStats {
+  const row = db.get<{ rowCount: number; totalBytes: number }>(sql`
+    SELECT
+      COUNT(*) AS rowCount,
+      COALESCE(SUM(octet_length(value)), 0) AS totalBytes
+    FROM retained_event_outputs
+  `);
+
+  return {
+    rowCount: row?.rowCount ?? 0,
+    totalBytes: row?.totalBytes ?? 0,
+  };
+}
+
+export interface DeleteRetainedEventOutputsOverByteCapArgs {
+  maxBytes: number;
+  limit: number;
+}
+
+export function deleteRetainedEventOutputsOverByteCap(
+  db: DbQueryConnection,
+  args: DeleteRetainedEventOutputsOverByteCapArgs,
+): DeleteExpiredRetainedEventOutputsResult {
+  if (args.limit <= 0) {
+    return { deleted: 0, deletedBytes: 0, threadIds: [] };
+  }
+
+  const effectiveMaxBytes = Math.max(0, args.maxBytes);
+  const stats = getRetainedEventOutputsStats(db);
+
+  if (stats.totalBytes <= effectiveMaxBytes) {
+    return { deleted: 0, deletedBytes: 0, threadIds: [] };
+  }
+
+  const excessBytes = stats.totalBytes - effectiveMaxBytes;
+
+  const candidates = db.all<{
+    eventId: string;
+    threadId: string;
+    valueBytes: number;
+  }>(sql`
+    SELECT
+      event_id AS eventId,
+      thread_id AS threadId,
+      octet_length(value) AS valueBytes
+    FROM retained_event_outputs INDEXED BY retained_event_outputs_expiry_idx
+    ORDER BY expires_at ASC, event_id ASC
+    LIMIT ${args.limit}
+  `);
+
+  if (candidates.length === 0) {
+    return { deleted: 0, deletedBytes: 0, threadIds: [] };
+  }
+
+  const toDelete: typeof candidates = [];
+  let reclaimed = 0;
+
+  for (const row of candidates) {
+    toDelete.push(row);
+    reclaimed += row.valueBytes;
+
+    if (reclaimed >= excessBytes) {
+      break;
+    }
+  }
+
+  const eventIds = toDelete.map((row) => row.eventId);
+
+  const result = db
+    .delete(retainedEventOutputs)
+    .where(inArray(retainedEventOutputs.eventId, eventIds))
+    .run();
+
+  return {
+    deleted: result.changes,
+    deletedBytes: reclaimed,
+    threadIds: [...new Set(toDelete.map((row) => row.threadId))],
   };
 }

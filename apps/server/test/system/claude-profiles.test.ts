@@ -206,7 +206,8 @@ describe("native Claude profile owner pilot", () => {
             hostId: host.id,
           });
 
-        await expect(list()).resolves.toMatchObject({ supported: false });
+        await expect(list()).resolves.toMatchObject({ supported: true });
+        expect(rpc).toHaveBeenCalledTimes(1);
         platform.mockReturnValue("linux");
         await expect(list()).resolves.toMatchObject({ supported: true });
         expect(rpc).toHaveBeenCalledTimes(1);

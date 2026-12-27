@@ -5,6 +5,7 @@ import {
 } from "@omnyo/process-utils";
 import { constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import semverCompare from "semver/functions/compare.js";
 import semverValid from "semver/functions/valid.js";
@@ -48,12 +49,136 @@ function assertSafeInstallerHttpsUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
+export interface ResolveExecutablePathOptions {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  fallbackPaths?: readonly string[];
+}
+
+export function resolveManagedNpmPrefix(
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const dataDir = env.OMNYO_DATA_DIR?.trim();
+
+  return dataDir ? path.join(dataDir, "tools", "npm") : null;
+}
+
+export function resolveManagedToolsBinDirs(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const dataDir = env.OMNYO_DATA_DIR?.trim();
+
+  if (!dataDir) return [];
+
+  const npmPrefix = path.join(dataDir, "tools", "npm");
+
+  return [
+    path.join(dataDir, "tools", "bin"),
+    platform === "win32" ? npmPrefix : path.join(npmPrefix, "bin"),
+  ];
+}
+
+export function providerCliFallbackPaths(
+  command: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  if (
+    command.length === 0 ||
+    path.isAbsolute(command) ||
+    command.includes("/") ||
+    command.includes("\\")
+  ) {
+    return [];
+  }
+
+  const baseName = command.replace(/\.(?:exe|cmd|bat)$/iu, "");
+
+  const home =
+    platform === "win32"
+      ? env.USERPROFILE?.trim() || os.homedir()
+      : env.HOME?.trim() || os.homedir();
+
+  const candidates: string[] = [];
+
+  const pushUnique = (candidate: string) => {
+    if (!candidates.includes(candidate)) candidates.push(candidate);
+  };
+
+  if (platform === "win32") {
+    const names = [
+      command,
+      `${baseName}.cmd`,
+      `${baseName}.exe`,
+      baseName,
+    ].filter((name, index, list) => list.indexOf(name) === index);
+
+    const dataDir = env.OMNYO_DATA_DIR?.trim();
+
+    if (dataDir) {
+      for (const name of names) {
+        pushUnique(path.join(dataDir, "tools", "bin", name));
+        pushUnique(path.join(dataDir, "tools", "npm", name));
+      }
+    }
+
+    const npmPrefix = env.NPM_CONFIG_PREFIX?.trim();
+
+    if (npmPrefix) {
+      for (const name of names) {
+        pushUnique(path.join(npmPrefix, name));
+      }
+    }
+
+    for (const name of names) {
+      pushUnique(path.join(home, ".local", "bin", name));
+    }
+
+    const appData =
+      env.APPDATA?.trim() || path.join(home, "AppData", "Roaming");
+
+    for (const name of names) {
+      pushUnique(path.join(appData, "npm", name));
+    }
+
+    return candidates;
+  }
+
+  const dataDir = env.OMNYO_DATA_DIR?.trim();
+
+  if (dataDir) {
+    pushUnique(path.join(dataDir, "tools", "bin", baseName));
+    pushUnique(path.join(dataDir, "tools", "npm", "bin", baseName));
+  }
+
+  const npmPrefix = env.NPM_CONFIG_PREFIX?.trim();
+
+  if (npmPrefix) {
+    pushUnique(path.join(npmPrefix, "bin", baseName));
+  }
+
+  pushUnique(path.join(home, ".local", "bin", baseName));
+  pushUnique(path.join("/opt/homebrew/bin", baseName));
+  pushUnique(path.join("/usr/local/bin", baseName));
+  pushUnique(path.join(home, ".npm-global", "bin", baseName));
+  pushUnique(path.join(home, ".volta", "bin", baseName));
+  pushUnique(path.join(home, ".bun", "bin", baseName));
+
+  return candidates;
+}
+
 export async function resolveExecutablePath(
   command: string,
+  options?: ResolveExecutablePathOptions,
 ): Promise<string | null> {
+  const env = options?.env ?? process.env;
+  const platform = options?.platform ?? process.platform;
+  const accessMode = platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK;
+
   if (path.isAbsolute(command)) {
     try {
-      await access(command, fsConstants.X_OK);
+      await access(command, accessMode);
 
       return command;
     } catch {
@@ -61,12 +186,29 @@ export async function resolveExecutablePath(
     }
   }
 
-  return (
-    resolveExecutable(command, {
-      cwd: process.cwd(),
-      env: process.env,
-    }) ?? null
-  );
+  const resolved = resolveExecutable(command, {
+    cwd: process.cwd(),
+    env,
+  });
+
+  if (resolved !== undefined) {
+    return resolved;
+  }
+
+  const fallbacks =
+    options?.fallbackPaths ?? providerCliFallbackPaths(command, env, platform);
+
+  for (const candidate of fallbacks) {
+    try {
+      await access(candidate, accessMode);
+
+      return candidate;
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
 }
 
 export async function commandOutput(
@@ -99,11 +241,17 @@ export function versionFrom(value: string | null): string | null {
     : null;
 }
 
-export async function readCliVersion(command: string): Promise<string | null> {
+export async function readCliVersion(
+  command: string,
+  options?: { env?: NodeJS.ProcessEnv },
+): Promise<string | null> {
   try {
     const { stdout, stderr } = await execPortableFile(command, ["--version"], {
       cwd: process.cwd(),
-      env: process.env,
+      env:
+        options?.env === undefined
+          ? process.env
+          : { ...process.env, ...options.env },
       maxBuffer: 1024 * 1024,
       timeout: CLI_PROBE_TIMEOUT_MS,
     });
@@ -137,18 +285,31 @@ export function formatCommand(
 
 export function npmGlobalInstallCommand(
   npmPackage: string,
+  options?: { prefix?: string | null },
 ): ProviderInstallationCommand {
   const command = npmCommand();
-  const args = ["install", "-g", `${npmPackage}@latest`];
+  const prefix = options?.prefix?.trim();
+
+  const args = [
+    "install",
+    "-g",
+    ...(prefix ? ["--prefix", prefix] : []),
+    `${npmPackage}@latest`,
+  ];
 
   return { command, args, displayCommand: formatCommand(command, args) };
 }
 
 export async function npmLatestVersion(
   npmPackage: string,
+  options?: { env?: NodeJS.ProcessEnv },
 ): Promise<string | null> {
   return versionFrom(
-    await commandOutput(npmCommand(), ["view", npmPackage, "version"]),
+    await commandOutput(
+      npmCommand(),
+      ["view", npmPackage, "version"],
+      options?.env === undefined ? undefined : { env: options.env },
+    ),
   );
 }
 
@@ -159,25 +320,57 @@ export interface NpmGlobalPackageProbe {
 
 export async function probeNpmGlobalPackage(
   npmPackage: string,
+  options?: { env?: NodeJS.ProcessEnv; prefix?: string | null },
 ): Promise<NpmGlobalPackageProbe> {
   const npm = npmCommand();
+  const explicitPrefix = options?.prefix?.trim() || null;
 
-  const [prefixOutput, listOutput] = await Promise.all([
-    commandOutput(npm, ["prefix", "-g"]),
-    commandOutput(npm, ["list", "-g", npmPackage, "--depth=0", "--json"]),
-  ]);
+  const envOptions =
+    options?.env === undefined ? undefined : { env: options.env };
 
-  const npmPrefix = firstLine(prefixOutput);
+  const probePrefix = async (
+    targetPrefix: string | null,
+  ): Promise<NpmGlobalPackageProbe> => {
+    const [prefixOutput, listOutput] = await Promise.all([
+      targetPrefix !== null
+        ? Promise.resolve(targetPrefix)
+        : commandOutput(npm, ["prefix", "-g"], envOptions),
+      commandOutput(
+        npm,
+        [
+          "list",
+          "-g",
+          ...(targetPrefix !== null ? ["--prefix", targetPrefix] : []),
+          npmPackage,
+          "--depth=0",
+          "--json",
+        ],
+        envOptions,
+      ),
+    ]);
 
-  return {
-    npmBin:
-      npmPrefix === null
-        ? null
-        : process.platform === "win32"
-          ? npmPrefix
-          : path.join(npmPrefix, "bin"),
-    npmGlobalPackageVersion: npmGlobalPackageVersion(listOutput, npmPackage),
+    const npmPrefix = firstLine(prefixOutput);
+
+    return {
+      npmBin:
+        npmPrefix === null
+          ? null
+          : process.platform === "win32"
+            ? npmPrefix
+            : path.join(npmPrefix, "bin"),
+      npmGlobalPackageVersion: npmGlobalPackageVersion(listOutput, npmPackage),
+    };
   };
+
+  const primary = await probePrefix(explicitPrefix);
+
+  if (explicitPrefix === null || primary.npmGlobalPackageVersion !== null) {
+    return primary;
+  }
+
+  const fallback = await probePrefix(null);
+
+  return fallback.npmGlobalPackageVersion !== null ? fallback : primary;
 }
 
 export function firstOutputLine(value: string | null): string | null {

@@ -35,7 +35,7 @@ const access = z.object({
 
 const request = access.extend({ detail: z.string(), expiresAt: z.number() });
 
-const grant = access.extend({ scope, capability: savedCapability });
+const grant = access.extend({ scope, capability });
 
 const event = access.extend({
   decision: decision.or(z.enum(["revoke", "expired"])),

@@ -485,4 +485,30 @@ describe("retained output transaction batches", () => {
       f.db.$client.close();
     }
   });
+
+  it("evicts unexpired oldest retained outputs when total bytes exceed maxTotalBytes", async () => {
+    const f = fixture("expiry", [1, 1, 1, 1]);
+
+    try {
+      f.db
+        .update(retainedEventOutputs)
+        .set({ expiresAt: NOW + COMPLETED_EVENT_OUTPUT_RETENTION_MS })
+        .run();
+
+      await runRetainedEventOutputExpirySweep(
+        { db: f.db, hub: new NotificationHub() },
+        NOW,
+        { maxTotalBytes: 0 },
+      );
+
+      const remaining = f.db
+        .select({ eventId: retainedEventOutputs.eventId })
+        .from(retainedEventOutputs)
+        .all();
+
+      expect(remaining).toHaveLength(0);
+    } finally {
+      f.db.$client.close();
+    }
+  });
 });

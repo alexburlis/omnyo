@@ -140,7 +140,7 @@ export function createStore(storage: PluginApi["storage"]) {
     removeKeep(hostId: string, identity: ProcessIdentity): void {
       deleteKeep.run(hostId, identity.pid, identity.startedAt);
     },
-    pruneKeeps(hostId: string, live: readonly ObservedProcess[]): void {
+    pruneKeeps(hostId: string, live: readonly ProcessIdentity[]): void {
       const liveKeys = new Set(live.map(identityKey));
 
       for (const row of selectKeeps.all(hostId)) {

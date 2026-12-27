@@ -407,6 +407,30 @@ async function authorizeRunRequest(
     : null;
 }
 
+function isAccountPoolTokenLiftTarget(target?: string): boolean {
+  return (
+    target !== undefined && target.startsWith(`${SHARED_PROVIDER_BASE_PATH}/`)
+  );
+}
+
+function liftAccountPoolToken(
+  headers: IncomingHttpHeaders,
+): string | undefined {
+  const explicit = headers["x-omnyo-account-pool-token"];
+
+  if (typeof explicit === "string") return explicit;
+  const authorization = headers.authorization;
+
+  if (
+    typeof authorization === "string" &&
+    authorization.slice(0, 7).toLowerCase() === "bearer "
+  )
+    return authorization.slice(7);
+  const apiKey = headers["x-api-key"];
+
+  return typeof apiKey === "string" ? apiKey : undefined;
+}
+
 function allowedRunRequestHeaders(
   headers: IncomingHttpHeaders,
   target?: string,
@@ -430,16 +454,9 @@ function allowedRunRequestHeaders(
   }
 
   if (target?.startsWith(`${SHARED_PROVIDER_BASE_PATH}/`)) {
-    const authorization = headers.authorization;
+    const token = liftAccountPoolToken(headers);
 
-    const token =
-      headers["x-omnyo-account-pool-token"] ??
-      (authorization?.startsWith("Bearer ")
-        ? authorization.slice(7)
-        : headers["x-api-key"]);
-
-    if (typeof token === "string")
-      allowed["x-omnyo-account-pool-token"] = token;
+    if (token !== undefined) allowed["x-omnyo-account-pool-token"] = token;
   }
 
   return allowed;
@@ -476,6 +493,12 @@ function openUpstreamRequest(
     run === undefined
       ? { ...request.headers }
       : allowedRunRequestHeaders(request.headers, request.url);
+
+  if (run === undefined && isAccountPoolTokenLiftTarget(request.url)) {
+    const token = liftAccountPoolToken(request.headers);
+
+    if (token !== undefined) headers["x-omnyo-account-pool-token"] = token;
+  }
 
   delete headers["x-omnyo-connect-machine"];
   delete headers["x-omnyo-connect-session"];
@@ -673,9 +696,13 @@ async function proxyRequest(args: {
       return;
     }
 
+    const poolToken = isAccountPoolTokenLiftTarget(args.request.url)
+      ? liftAccountPoolToken(args.request.headers)
+      : undefined;
+
     // SAFETY: Replacing Authorization requires an independently authenticated pool request.
     const direct =
-      (args.run || args.request.headers["x-omnyo-account-pool-token"]) &&
+      (args.run || poolToken !== undefined) &&
       isSharedRunProviderRequest(
         args.request.method ?? "",
         args.request.url ?? "",

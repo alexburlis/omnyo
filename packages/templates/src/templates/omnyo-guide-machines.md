@@ -6,6 +6,24 @@ intent: Explain execution-machine discovery and selection from the CLI.
 editingNotes: Keep the user-facing noun machine; internal APIs and types use Host.
 ---
 
+## Section index
+
+Fetch only the needed section (lines relative to this file; omit reading the full 46.4 KB guide):
+
+- L27-L183: Machine commands
+- L184-L286: Updates commands
+- L287-L365: Server access
+- L366-L471: Move the server
+- L472-L510: Local daemon lifecycle
+- L511-L536: Enroll a preinstalled machine
+- L537-L559: Existing machines
+- L560-L571: Away machines
+- L572-L580: Agent memory limit on Windows
+- L581-L604: Secret vault
+- L605-L683: Machine environment
+- L684-L697: Web interface updates
+
+
 Machine commands
 
 A host is an identity and daemon connection. A machine is a host with a

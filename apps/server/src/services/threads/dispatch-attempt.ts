@@ -152,6 +152,12 @@ import {
   staleCheckout,
 } from "./checkout-recovery.js";
 import { hiddenRetryInput } from "./thread-startup-store.js";
+import {
+  existingOrigin,
+  historyForMove,
+  moveStillCurrent,
+  takeExistingMove,
+} from "./existing-overflow.js";
 import { restoreInterruptedThreadStartupRequest } from "./thread-provisioning.js";
 import { reportProvisioningNote } from "./thread-environment-placement.js";
 import {
@@ -162,6 +168,10 @@ import {
 } from "./turn-failed.js";
 import { readAutoCompactionMetadata } from "./maintenance-run.js";
 import { markTurnTraceSpan } from "../system/turn-trace.js";
+import {
+  checkMachineReadinessForPreflight,
+  toMachineReadinessApiError,
+} from "../system/machine-readiness.js";
 
 import {
   canRouteStart,
@@ -648,9 +658,45 @@ async function runDispatchAttempt(
       ? await restoreInterruptedThreadStartupRequest(deps, thread.id)
       : null);
 
+  const eligible =
+    !explicit &&
+    !needsImmediateRequest &&
+    !saved &&
+    !systemNotice &&
+    !senderThreadId &&
+    !args.startedOnBehalfOf &&
+    !payload.compactFirst &&
+    payload.input.length > 0 &&
+    payload.input.every(
+      (block) => block.type === "text" && !block.mentions?.length,
+    )
+      ? existingOrigin(deps, thread)
+      : null;
+
+  const proposal =
+    eligible &&
+    args.source.kind === "drain" &&
+    !args.source.sendNow &&
+    args.source.claimed.length === 1
+      ? takeExistingMove(deps, thread, args.source.claimed[0]!)
+      : null;
+
+  const history = proposal
+    ? historyForMove(deps.db, thread, proposal.source.seq)
+    : null;
+
+  const move = history ? proposal : null;
+
+  const followStart =
+    move && history
+      ? { ...move.context, providerInput: [history, ...payload.input] }
+      : null;
+
   const firstDispatch =
     systemNotice === null &&
-    (thread.status === "pending" || interruptedStartupRequest !== null);
+    (thread.status === "pending" ||
+      interruptedStartupRequest !== null ||
+      followStart !== null);
 
   if (needsImmediateRequest && firstDispatch) requireImmediateRequest();
 
@@ -667,7 +713,8 @@ async function runDispatchAttempt(
         };
 
   const pendingStart = firstDispatch
-    ? (args.startContext ??
+    ? (followStart ??
+      args.startContext ??
       retryStartContext ??
       readPendingThreadStartContext(deps, thread.id))
     : null;
@@ -682,7 +729,9 @@ async function runDispatchAttempt(
     : null;
 
   const startPlacement = !pendingStart
-    ? undefined
+    ? eligible
+      ? "movable"
+      : undefined
     : automaticOrigin
       ? "moved"
       : pendingStart.machinePinned ||
@@ -802,6 +851,8 @@ async function runDispatchAttempt(
     outcome: null,
     reattemptThread: null,
   };
+
+  let didForceRefreshReadiness = false;
 
   const continueThroughCoreWaits = async (): Promise<void> => {
     if (recovery) assertCheckoutResumeCurrent(deps.db, thread, recovery);
@@ -933,7 +984,7 @@ async function runDispatchAttempt(
     if (
       isHostUpdateDraining(
         deps,
-        dispatchHost?.id ?? threadTargetHostId(deps, thread),
+        move?.target ?? dispatchHost?.id ?? threadTargetHostId(deps, thread),
       )
     ) {
       continued.outcome = waitOn({ kind: "server-update" }, null);
@@ -1080,6 +1131,52 @@ async function runDispatchAttempt(
 
           deps.hub.machineHealth.assertCanStart(startHost);
         }
+
+        const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+        const shouldForceRefresh =
+          args.retryOf !== undefined &&
+          automaticOrigin === undefined &&
+          !didForceRefreshReadiness;
+
+        didForceRefreshReadiness = true;
+
+        const readiness = await checkMachineReadinessForPreflight(deps, {
+          hostId: startHost,
+          providerId: thread.providerId,
+          ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+          claudeProfileBinding: thread.claudeProfileBinding ?? null,
+          ...(shouldForceRefresh ? { forceRefresh: true } : {}),
+        });
+
+        if (readiness.kind === "blocked_actionable") {
+          throw toMachineReadinessApiError(readiness, {
+            hostId: startHost,
+            providerId: thread.providerId,
+            ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+            claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
+          });
+        }
+
+        if (readiness.kind === "provisioning") {
+          if (needsImmediateRequest) {
+            throw toMachineReadinessApiError(readiness, {
+              hostId: startHost,
+              providerId: thread.providerId,
+              ...(ownerUserId === undefined
+                ? {}
+                : { actorUserId: ownerUserId }),
+              claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
+            });
+          }
+
+          continued.outcome = waitOn(
+            { kind: "provisioning" },
+            Date.now() + 5_000,
+          );
+
+          return;
+        }
       }
 
       admitted.value = await admitPendingThread(deps, {
@@ -1097,7 +1194,8 @@ async function runDispatchAttempt(
               },
         respectManualStopPause,
         retryOf: args.retryOf,
-        startContext: args.startContext ?? retryStartContext,
+        startContext: followStart ?? args.startContext ?? retryStartContext,
+        move,
         recovery,
         replay: retryingSetup,
         thread,
@@ -1117,12 +1215,15 @@ async function runDispatchAttempt(
       thread,
       threadResponse: toThreadResponseFromThread(deps, { thread }),
       project: requirePublicProject(deps.db, thread.projectId),
-      environmentId: thread.environmentId,
-      intendedHostId:
-        thread.environmentId !== null
+      environmentId: move ? null : thread.environmentId,
+      intendedHostId: move
+        ? move.target
+        : thread.environmentId !== null
           ? null
           : intendedThreadHostId(deps, thread.id),
-      environmentIntent: intendedThreadEnvironmentIntent(deps, thread),
+      environmentIntent: move
+        ? toPluginEnvironmentIntent(move.context.environmentIntent)
+        : intendedThreadEnvironmentIntent(deps, thread),
       input: explicit?.kind === "automatic" ? [] : payload.input,
       requestedExecution: {
         providerId: thread.providerId,
@@ -1284,6 +1385,50 @@ async function runDispatchAttempt(
 
   markTurnTraceSpan("dispatch.checkpoint.done");
   const environment = await requireThreadCommandEnvironment(deps, { thread });
+
+  if (
+    args.source.kind !== "operation" ||
+    args.source.maintenance === undefined
+  ) {
+    const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+    const shouldForceRefresh =
+      args.retryOf !== undefined && !didForceRefreshReadiness;
+
+    didForceRefreshReadiness = true;
+
+    const readiness = await checkMachineReadinessForPreflight(deps, {
+      hostId: environment.hostId,
+      providerId: thread.providerId,
+      ...(environment.path ? { cwd: environment.path } : {}),
+      ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+      claudeProfileBinding: thread.claudeProfileBinding ?? null,
+      ...(shouldForceRefresh ? { forceRefresh: true } : {}),
+    });
+
+    if (readiness.kind === "blocked_actionable") {
+      throw toMachineReadinessApiError(readiness, {
+        hostId: environment.hostId,
+        providerId: thread.providerId,
+        ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+        claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
+      });
+    }
+
+    if (readiness.kind === "provisioning") {
+      if (needsImmediateRequest) {
+        throw toMachineReadinessApiError(readiness, {
+          hostId: environment.hostId,
+          providerId: thread.providerId,
+          ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+          claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
+        });
+      }
+
+      return waitOn({ kind: "provisioning" }, Date.now() + 5_000);
+    }
+  }
+
   let explicitStart = explicit;
 
   if (owner) {
@@ -1505,6 +1650,7 @@ function consumeClaimedRows({
 }
 
 interface AdmitPendingThreadArgs {
+  move: ReturnType<typeof takeExistingMove>;
   recovery: Awaited<ReturnType<typeof resumeCheckout>> | null;
   replay: boolean;
   author: DispatchAuthor;
@@ -1549,6 +1695,7 @@ async function admitPendingThread(
 
   const execution = await buildExecutionOptions(deps, args.payload, {
     threadId: args.thread.id,
+    ...(args.move ? { hostId: args.move.target } : {}),
   });
 
   const claimedRow = args.claimed?.[0] ?? null;
@@ -1574,6 +1721,15 @@ async function admitPendingThread(
           );
 
         if (admittedContext === null) throw new PendingThreadAdmissionLost();
+
+        if (
+          args.move &&
+          (!moveStillCurrent(deps, args.thread.id, args.move) ||
+            overflowHealth(deps, args.move.target).status !== "healthy" ||
+            execution.model !== args.move.source.row.model ||
+            execution.permissionMode !== args.move.source.row.permissionMode)
+        )
+          throw new PendingThreadAdmissionLost();
         admittedMoveNote = admittedContext.moveNote;
 
         if (admittedMoveNote) {
@@ -1613,7 +1769,19 @@ async function admitPendingThread(
         const starting = getThread(tx, args.thread.id);
 
         if (starting === null) throw new PendingThreadAdmissionLost();
-        requestThreadProvision(deps, {
+
+        const provision = requestThreadProvision(deps, {
+          ...(args.move
+            ? {
+                historyTransfer: {
+                  origin: args.move.source.origin,
+                  target: args.move.target,
+                  sourceEnvironmentId: args.move.source.environment.id,
+                  includeOlder:
+                    args.move.source.route.existingChats === "include-older",
+                },
+              }
+            : {}),
           author: args.author,
           thread: starting,
           environmentIntent: admittedContext.environmentIntent,
@@ -1646,6 +1814,14 @@ async function admitPendingThread(
           startedOnBehalfOf: admittedContext.startedOnBehalfOf,
           titleProvided: admittedContext.titleProvided,
         });
+
+        if (args.move && args.claimed)
+          linkDispatchedQueueRows(tx, {
+            threadId: args.thread.id,
+            rows: args.claimed,
+            requestId: provision.request.clientRequestId,
+            now: Date.now(),
+          });
 
         return starting;
       },

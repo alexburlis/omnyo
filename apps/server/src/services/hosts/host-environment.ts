@@ -1,10 +1,12 @@
 import { getAppSettings, getHost, getProject, getSessionById } from "@omnyo/db";
+import type { GitHubAppOperation } from "@omnyo/server-contract/github-app";
 import { resolveUserMachineEnvironment } from "../machines/environment-settings.js";
 import type { AppDeps } from "../../types.js";
 import type { HostDaemonContributedEnvEntry } from "@omnyo/host-daemon-contract";
 import {
   githubGitConfiguration,
   githubRepositoryIdentity,
+  resolveBrokerGitHubToken,
   resolveGitCredentials,
   machineGitProvider,
 } from "../machines/git-credentials.js";
@@ -14,8 +16,92 @@ import { activeUseGrants } from "./host-sharing.js";
 type HostEnvironmentContext = {
   hostId: string;
   projectId: string | null;
-  run?: { actorUserId: string; cloneRemote?: string };
+  run?: {
+    actorUserId: string;
+    cloneRemote?: string;
+    operation?: GitHubAppOperation;
+  };
 };
+
+export function canHostReceiveBrokerGitHubToken(
+  deps: Pick<AppDeps, "db"> & {
+    config: Pick<AppDeps["config"], "dataDir">;
+    hub?: Pick<
+      AppDeps["hub"],
+      "getDaemonSessionIdForHost" | "getVerifiedDaemonIsolation"
+    >;
+  },
+  args: {
+    hostId: string;
+    projectId: string | null;
+    repo: string | null;
+    allowPrimaryHost?: boolean;
+    requireProject?: boolean;
+    requireActiveSession?: boolean;
+    expectedSessionId?: string | null;
+  },
+): boolean {
+  const { db, hub } = deps;
+  const { hostId, projectId, repo } = args;
+  const requireActiveSession = args.requireActiveSession ?? true;
+
+  if (!repo || !getAppSettings(db).machineGitCredentialsEnabled) return false;
+
+  if (
+    args.allowPrimaryHost !== true &&
+    readPrimaryHostIdFromDataDir(deps.config) === hostId
+  )
+    return false;
+
+  if (activeUseGrants(db, [hostId]).length !== 0) return false;
+
+  const session = hub?.getDaemonSessionIdForHost(hostId) ?? null;
+
+  if (
+    args.expectedSessionId !== undefined &&
+    session !== args.expectedSessionId
+  )
+    return false;
+
+  if (requireActiveSession || session !== null) {
+    if (!hub || !session || hub.getVerifiedDaemonIsolation(session) !== null)
+      return false;
+
+    const lease = getSessionById(db, { sessionId: session });
+
+    if (
+      lease?.hostId !== hostId ||
+      lease.status !== "active" ||
+      lease.leaseExpiresAt <= Date.now()
+    )
+      return false;
+  }
+
+  const currentHost = getHost(db, hostId);
+
+  if (
+    currentHost?.ownerUserId !== "local-owner" ||
+    currentHost.destroyedAt !== null
+  )
+    return false;
+
+  if (projectId !== null) {
+    const project = getProject(db, projectId);
+
+    if (
+      project === null ||
+      project.ownerUserId !== "local-owner" ||
+      project.deletedAt !== null ||
+      project.gitRemoteUrl === null ||
+      githubRepositoryIdentity(project.gitRemoteUrl) !== repo.toLowerCase()
+    )
+      return false;
+  } else if (args.requireProject !== false) {
+    return false;
+  }
+
+  return true;
+}
 
 export async function resolveHostEnvironment(
   deps: Pick<AppDeps, "db" | "vault"> & {
@@ -36,43 +122,25 @@ export async function resolveHostEnvironment(
     host.ownerUserId !== "local-owner"
   )
     return [];
-  const session = deps.hub?.getDaemonSessionIdForHost(host.id);
+  const session = deps.hub?.getDaemonSessionIdForHost(host.id) ?? null;
 
   if (session && deps.hub?.getVerifiedDaemonIsolation(session) === "sandboxed")
     return [];
 
   const repo = githubRepositoryIdentity(context.run.cloneRemote ?? null);
-  const { db, hub } = deps;
+  const { db } = deps;
   const { hostId, projectId } = context;
 
-  function canReceiveGrant() {
-    if (
-      !session ||
-      !hub ||
-      !projectId ||
-      !repo ||
-      hub.getDaemonSessionIdForHost(hostId) !== session ||
-      hub.getVerifiedDaemonIsolation(session) !== null ||
-      !getAppSettings(db).machineGitCredentialsEnabled ||
-      readPrimaryHostIdFromDataDir(deps.config) === hostId ||
-      activeUseGrants(db, [hostId]).length !== 0
-    )
-      return false;
-    const currentHost = getHost(db, hostId);
-    const project = getProject(db, projectId);
-    const lease = getSessionById(db, { sessionId: session });
-
-    return (
-      currentHost?.ownerUserId === "local-owner" &&
-      currentHost.destroyedAt === null &&
-      lease?.hostId === hostId &&
-      lease.status === "active" &&
-      lease.leaseExpiresAt > Date.now() &&
-      project !== null &&
-      (project.gitRemoteUrl === null ||
-        githubRepositoryIdentity(project.gitRemoteUrl) === repo)
-    );
-  }
+  const canReceiveGrant = () =>
+    canHostReceiveBrokerGitHubToken(deps, {
+      hostId,
+      projectId,
+      repo,
+      allowPrimaryHost: false,
+      requireProject: true,
+      requireActiveSession: true,
+      expectedSessionId: session,
+    });
 
   const [global, project] = await Promise.all([
     resolveUserMachineEnvironment(db, deps.vault),
@@ -88,10 +156,34 @@ export async function resolveHostEnvironment(
 
   if (!repo || !canReceiveGrant()) return user;
 
-  const builtIn = await resolveGitCredentials(
-    { principalKey: context.run.actorUserId, repo },
-    machineGitProvider(db),
-  );
+  const operation = context.run.operation;
+  const provider = machineGitProvider(db);
+
+  let builtIn: HostDaemonContributedEnvEntry[] = [];
+
+  if (operation !== undefined && operation !== "clone") {
+    const grant = await resolveBrokerGitHubToken(
+      { principalKey: context.run.actorUserId, repo, operation },
+      provider,
+    );
+
+    if (grant.ok) {
+      builtIn = [
+        ...githubGitConfiguration(repo),
+        {
+          name: "GH_TOKEN",
+          value: grant.token,
+          source: { core: "machine-git" },
+          reason: `Short-lived GitHub App access (${operation}) for a single repository`,
+        },
+      ];
+    }
+  } else {
+    builtIn = await resolveGitCredentials(
+      { principalKey: context.run.actorUserId, repo },
+      provider,
+    );
+  }
 
   if (!builtIn.length || !canReceiveGrant()) return user;
 

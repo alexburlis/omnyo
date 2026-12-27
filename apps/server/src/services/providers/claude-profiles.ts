@@ -28,7 +28,6 @@ import { LOCAL_OWNER_USER_ID } from "../../request-context.js";
 import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import type { WorkSessionDeps } from "../../types.js";
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
-import { resolvePrimaryHostId } from "../hosts/primary-host.js";
 import { selectAccountPoolerClaudeProfile } from "../plugins/plugin-agent-contributions.js";
 import { resolveBridgeLaunchForProviderId } from "../system/provider-bridge-launch.js";
 import {
@@ -172,8 +171,7 @@ export function hostSupportStatus(
 
   const platform = deps.hub.getDaemonPlatformForHost(hostId);
 
-  return platform === "linux" ||
-    (platform === "darwin" && hostId === resolvePrimaryHostId(deps))
+  return platform === "linux" || platform === "darwin"
     ? "supported"
     : "unsupported";
 }

@@ -89,6 +89,14 @@ const checkoutSetupSchema = z.object({
 export type CheckoutSetup = z.infer<typeof checkoutSetupSchema>;
 
 export const threadProvisionCommonPayloadSchema = z.object({
+  historyTransfer: z
+    .object({
+      origin: z.string(),
+      target: z.string(),
+      includeOlder: z.boolean(),
+      sourceEnvironmentId: z.string(),
+    })
+    .optional(),
   checkout: checkoutSetupSchema.optional(),
   clientRequestId: clientTurnRequestIdSchema,
   environmentIntent: threadProvisionEnvironmentIntentSchema,

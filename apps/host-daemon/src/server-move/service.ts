@@ -54,7 +54,7 @@ import {
   ExpectedCommandDispatchError,
   type CommandOf,
 } from "../command-dispatch-support.js";
-import { isProviderUpdateConflictingCommand } from "./provider-update-scope.js";
+import { isProviderUpdateConflictingCommandForProvider } from "./provider-update-scope.js";
 import { resolveHostPlatform } from "../host-platform.js";
 import type { HostDaemonLogger } from "../logger.js";
 import {
@@ -208,10 +208,12 @@ export interface ServerMoveServiceOptions {
   getRuntimeUpdateActivity?: (args: {
     ownerId: string | null;
     scope: WorkerUpdateScope;
+    providerId?: string | null;
   }) => WorkerActivity | null;
   canReserveProviderUpdateDrain?: (args: {
     ownCommands: number;
     ownerId: string | null;
+    providerId?: string | null;
   }) => boolean;
   dataDir: string;
   homeDir: string;
@@ -397,12 +399,15 @@ export class ServerMoveService {
   private runtimeUpdateHeld = false;
   private runtimeUpdateOwner: string | null = null;
   private runtimeUpdateScope: WorkerUpdateScope | null = null;
+  private runtimeUpdateProviderId: string | null = null;
   private providerUpdateDrainReservation: {
     ownerId: string;
+    providerId: string | null;
     expiresAt: number;
   } | null = null;
   private activeProviderUpdateDrainReservation(now = this.options.now()): {
     ownerId: string;
+    providerId: string | null;
     expiresAt: number;
   } | null {
     const reservation = this.providerUpdateDrainReservation;
@@ -417,11 +422,15 @@ export class ServerMoveService {
 
     return reservation;
   }
-  runtimeUpdateStatus(scope: WorkerUpdateScope = "runtime") {
+  runtimeUpdateStatus(
+    scope: WorkerUpdateScope = "runtime",
+    providerId: string | null = null,
+  ) {
     const activity =
       this.options.getRuntimeUpdateActivity?.({
         ownerId: this.runtimeUpdateOwner,
         scope,
+        providerId,
       }) ?? null;
 
     const blockers: string[] = [];
@@ -455,7 +464,9 @@ export class ServerMoveService {
     return {
       activity,
       held: this.runtimeUpdateHeld,
+      scope: this.runtimeUpdateScope,
       holdOwner: this.runtimeUpdateOwner,
+      holdProviderId: this.runtimeUpdateProviderId,
       directProbe: this.directProbe !== null,
       activation: this.activation !== null,
       blockers,
@@ -465,18 +476,25 @@ export class ServerMoveService {
     ownCommands = 0,
     ownerId: string | null = null,
   ): boolean {
-    return this.tryAcquireUpdateHold("runtime", ownCommands, ownerId);
+    return this.tryAcquireUpdateHold("runtime", ownCommands, ownerId, null);
   }
   tryAcquireProviderUpdateHold(
     ownCommands = 0,
     ownerId: string | null = null,
+    providerId: string | null = null,
   ): boolean {
-    return this.tryAcquireUpdateHold("provider", ownCommands, ownerId);
+    return this.tryAcquireUpdateHold(
+      "provider",
+      ownCommands,
+      ownerId,
+      providerId,
+    );
   }
   private tryAcquireUpdateHold(
     scope: WorkerUpdateScope,
     ownCommands: number,
     ownerId: string | null,
+    providerId: string | null,
   ): boolean {
     if (ownCommands !== 0 && ownCommands !== 1) return false;
 
@@ -501,11 +519,17 @@ export class ServerMoveService {
       return false;
     const wasHeld = this.runtimeUpdateHeld;
     const wasScope = this.runtimeUpdateScope;
+    const wasProviderId = this.runtimeUpdateProviderId;
     this.runtimeUpdateHeld = true;
     this.runtimeUpdateScope = scope;
+    this.runtimeUpdateProviderId = scope === "provider" ? providerId : null;
 
     const counts =
-      this.options.getRuntimeUpdateActivity?.({ ownerId, scope }) ?? null;
+      this.options.getRuntimeUpdateActivity?.({
+        ownerId,
+        scope,
+        providerId: this.runtimeUpdateProviderId,
+      }) ?? null;
 
     if (
       counts === null ||
@@ -525,6 +549,7 @@ export class ServerMoveService {
     ) {
       this.runtimeUpdateHeld = wasHeld;
       this.runtimeUpdateScope = wasScope;
+      this.runtimeUpdateProviderId = wasProviderId;
 
       return false;
     }
@@ -538,6 +563,7 @@ export class ServerMoveService {
     ownCommands = 0,
     ownerId: string | null = null,
     ttlMs = 5_000,
+    providerId: string | null = null,
   ): boolean {
     if (
       ownerId === null ||
@@ -552,12 +578,16 @@ export class ServerMoveService {
     if (existing !== null && existing.ownerId !== ownerId) return false;
 
     if (
-      this.options.canReserveProviderUpdateDrain?.({ ownCommands, ownerId }) !==
-      true
+      this.options.canReserveProviderUpdateDrain?.({
+        ownCommands,
+        ownerId,
+        providerId,
+      }) !== true
     )
       return false;
     this.providerUpdateDrainReservation = {
       ownerId,
+      providerId,
       expiresAt: this.options.now() + ttlMs,
     };
 
@@ -573,6 +603,7 @@ export class ServerMoveService {
     this.runtimeUpdateHeld = true;
     this.runtimeUpdateOwner = ownerId;
     this.runtimeUpdateScope = "runtime";
+    this.runtimeUpdateProviderId = null;
     this.providerUpdateDrainReservation = null;
 
     return true;
@@ -586,6 +617,7 @@ export class ServerMoveService {
     this.runtimeUpdateHeld = false;
     this.runtimeUpdateOwner = null;
     this.runtimeUpdateScope = null;
+    this.runtimeUpdateProviderId = null;
 
     if (
       ownerId !== null &&
@@ -593,7 +625,7 @@ export class ServerMoveService {
     )
       this.providerUpdateDrainReservation = null;
   }
-  assertDirectAccessAdmission(commandType?: string): void {
+  assertDirectAccessAdmission(commandType?: string, providerId?: string): void {
     if (
       this.runtimeUpdateHeld &&
       commandType !== "runtime_update.acquire" &&
@@ -603,7 +635,11 @@ export class ServerMoveService {
     ) {
       if (
         this.runtimeUpdateScope === "provider" &&
-        !isProviderUpdateConflictingCommand(commandType)
+        !isProviderUpdateConflictingCommandForProvider(
+          commandType,
+          this.runtimeUpdateProviderId,
+          providerId,
+        )
       )
         return;
 
@@ -617,12 +653,18 @@ export class ServerMoveService {
       );
     }
 
+    const drainReservation = this.activeProviderUpdateDrainReservation();
+
     if (
-      this.activeProviderUpdateDrainReservation() !== null &&
+      drainReservation !== null &&
       commandType !== "provider.installation.start" &&
       commandType !== "provider.installation.get" &&
       commandType !== "provider.installation.run" &&
-      isProviderUpdateConflictingCommand(commandType)
+      isProviderUpdateConflictingCommandForProvider(
+        commandType,
+        drainReservation.providerId,
+        providerId,
+      )
     )
       throw new ExpectedCommandDispatchError(
         "runtime_update_held",

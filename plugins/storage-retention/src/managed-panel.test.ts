@@ -395,6 +395,7 @@ it("retains a failed managed-policy draft and retries the preview-bound revision
   const policy = {
     mode: "review",
     automaticExpiry: true,
+    budgetScope: "machine",
     quarantineBudgetBytes: defaultManagedPolicy.quarantineBudgetBytes,
   };
 
@@ -568,7 +569,7 @@ it("previews changing only the quarantine scope without applying it", async () =
     expect(request).toHaveBeenCalledWith({
       action: "policy-preview",
       policy: expect.objectContaining({
-        budgetScope: "machine",
+        budgetScope: "shared",
         automaticExpiry: false,
       }),
     }),

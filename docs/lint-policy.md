@@ -64,6 +64,7 @@ The server may access its own installation, data directory and artifact caches.
 The filesystem exceptions in `.oxlintrc.json` cover plugin installation and
 catalogs, skills staged on the server, coordinator moves, encrypted machine
 environment storage, bootstrap and distribution artifacts, server themes,
+server data-directory retention housekeeping,
 primary-host identity, data-directory agent instructions and startup. These
 exceptions retain the ban on importing host-daemon workspace and watcher modules.
 The macOS coordinator checks its installed executable, LaunchAgent plist and

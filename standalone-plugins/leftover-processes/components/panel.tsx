@@ -35,6 +35,7 @@ const STOP_REASON_TEXT: ReadonlyMap<StopReason, string> = new Map([
   ["deleted", "Chat deleted"],
   ["idle", "Chat idle"],
   ["manual", "You stopped it"],
+  ["orphan-daemon", "Orphaned daemon"],
 ]);
 
 type RowActions = {
@@ -387,7 +388,12 @@ function isEmpty(list: ListResult): boolean {
   return (
     inspectionStatus(list.hosts) === "complete" &&
     list.processCount === 0 &&
-    !list.hosts.some((h) => h.inventory?.devices.length) &&
+    !list.hosts.some(
+      (h) =>
+        h.inventory?.devices.length ||
+        h.inventory?.simulatorAdvisories?.length ||
+        h.orphanDaemons?.length,
+    ) &&
     list.cuaResources.length === 0
   );
 }
@@ -660,6 +666,28 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
                 {d.pid} · {d.memoryBytes === null ? "Unknown memory" : formatBytes(d.memoryBytes)} (
                 {d.source}) · {d.owner ?? "Unowned"} · {d.reason ?? "Observed only"}{" "}
                 {d.nextStopAt ? new Date(d.nextStopAt).toLocaleTimeString() : ""}
+                {d.advisory ? ` · Advisory: ${d.advisory.reason}` : ""}
+              </p>
+            )) ?? [],
+        )}
+        {list?.hosts.flatMap(
+          (h) =>
+            h.inventory?.simulatorAdvisories?.map((adv) => (
+              <p className="text-sm" key={h.hostId + ":sim-advisory:" + adv.pids.join(",")}>
+                {h.name} · iOS Simulator daemons ({adv.processCount}) ·{" "}
+                {formatBytes(adv.memoryBytes)} · {adv.reason}
+              </p>
+            )) ?? [],
+        )}
+        {list?.hosts.flatMap(
+          (h) =>
+            h.orphanDaemons?.map((daemon) => (
+              <p className="text-sm" key={h.hostId + ":orphan:" + daemon.pid}>
+                {h.name} · Orphaned {daemon.kind} · PID {daemon.pid} ·{" "}
+                {formatBytes(daemon.memoryBytes)} ({daemon.memorySource}) ·{" "}
+                {daemon.disposition.kind === "reap-eligible"
+                  ? daemon.disposition.reason
+                  : `Held (${daemon.disposition.reason})`}
               </p>
             )) ?? [],
         )}

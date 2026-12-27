@@ -144,6 +144,16 @@ export const PROVIDER_MAINTENANCE_PROBE_COMMANDS: ReadonlySet<HostDaemonRpcComma
     "claude-profile/manage",
   ]);
 
+export const PROVIDER_SCOPED_UPDATE_COMMANDS: ReadonlySet<HostDaemonRpcCommandType> =
+  new Set([
+    "provider.list_models",
+    "provider.health",
+    "provider.usage",
+    "provider.installation.status",
+    "provider.installation.run",
+    "provider.installation.start",
+  ]);
+
 export function isProviderUpdateConflictingCommand(
   commandType: string | undefined,
 ): boolean {
@@ -157,6 +167,36 @@ export function isProviderUpdateConflictingCommand(
     PROVIDER_UPDATE_COMMAND_CLASS[commandType as HostDaemonRpcCommandType] ===
     "conflict"
   );
+}
+
+export function extractCommandProviderId(command: unknown): string | undefined {
+  if (command === null || typeof command !== "object") return undefined;
+
+  const providerId: unknown = Reflect.get(command, "providerId");
+
+  return typeof providerId === "string" && providerId.length > 0
+    ? providerId
+    : undefined;
+}
+
+export function isProviderUpdateConflictingCommandForProvider(
+  commandType: string | undefined,
+  activeProviderId: string | null | undefined,
+  commandProviderId: string | null | undefined,
+): boolean {
+  if (!isProviderUpdateConflictingCommand(commandType)) return false;
+
+  if (
+    activeProviderId &&
+    commandProviderId &&
+    activeProviderId !== commandProviderId &&
+    commandType !== undefined &&
+    PROVIDER_SCOPED_UPDATE_COMMANDS.has(commandType as HostDaemonRpcCommandType)
+  ) {
+    return false;
+  }
+
+  return true;
 }
 
 export function isProviderMaintenanceProbeCommand(

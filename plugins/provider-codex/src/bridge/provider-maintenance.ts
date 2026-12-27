@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   type ProviderHealthResult,
   type ProviderInstallationCommand,
@@ -97,19 +98,25 @@ async function latestCodexPackageVersion(
   return published === nativeVersion ? latest : null;
 }
 
+function managedNpmPrefix(env: NodeJS.ProcessEnv = process.env): string | null {
+  const dataDir = env.OMNYO_DATA_DIR?.trim();
+
+  return dataDir ? path.join(dataDir, "tools", "npm") : null;
+}
+
 function codexNpmInstallCommand(
   version: string | null,
+  prefix: string | null = managedNpmPrefix(),
 ): ProviderInstallationCommand {
   const npm = npmGlobalInstallCommand(CODEX_NPM_PACKAGE);
-
-  if (process.platform !== "win32" || version === null) return npm;
 
   const args = [
     "install",
     "-g",
-    "--include",
-    "optional",
-    `${CODEX_NPM_PACKAGE}@${version}`,
+    ...(prefix ? ["--prefix", prefix] : []),
+    ...(process.platform === "win32" && version !== null
+      ? ["--include", "optional", `${CODEX_NPM_PACKAGE}@${version}`]
+      : [`${CODEX_NPM_PACKAGE}@latest`]),
   ];
 
   return {
@@ -122,9 +129,10 @@ function codexNpmInstallCommand(
 function codexUpdateCommand(
   installSource: ProviderInstallationStatus["installSource"],
   latestVersion: string | null,
+  prefix: string | null = managedNpmPrefix(),
 ): ProviderInstallationCommand {
   if (installSource === "npmGlobal") {
-    return codexNpmInstallCommand(latestVersion);
+    return codexNpmInstallCommand(latestVersion, prefix);
   }
 
   const args = ["update"];
@@ -143,15 +151,16 @@ export async function getCodexProviderInstallationStatus(
   const minimumSupportedVersion =
     minimumSupportedVersionForRequirement(requirement);
 
-  const [resolvedExecutable, versionOutput, latestVersion, npmGlobal] =
-    await Promise.all([
-      resolveExecutablePath("codex"),
-      commandOutput("codex", ["--version"]),
-      checkUpdates ? latestCodexPackageVersion() : null,
-      checkUpdates
-        ? probeNpmGlobalPackage(CODEX_NPM_PACKAGE)
-        : { npmBin: null, npmGlobalPackageVersion: null },
-    ]);
+  const prefix = managedNpmPrefix();
+  const resolvedExecutable = await resolveExecutablePath("codex");
+
+  const [versionOutput, latestVersion, npmGlobal] = await Promise.all([
+    commandOutput(resolvedExecutable ?? "codex", ["--version"]),
+    checkUpdates ? latestCodexPackageVersion() : null,
+    checkUpdates
+      ? probeNpmGlobalPackage(CODEX_NPM_PACKAGE, { prefix })
+      : { npmBin: null, npmGlobalPackageVersion: null },
+  ]);
 
   const installed = resolvedExecutable !== null || versionOutput !== null;
 
@@ -260,11 +269,13 @@ function healthResult(
 }
 
 export async function getCodexProviderHealth(): Promise<ProviderHealthResult> {
-  if ((await resolveExecutablePath("codex")) === null) {
+  const executable = await resolveExecutablePath("codex");
+
+  if (executable === null) {
     return healthResult("not_installed");
   }
 
-  const version = await readCliVersion("codex");
+  const version = await readCliVersion(executable);
 
   if (
     version !== null &&
@@ -480,7 +491,9 @@ export async function getCodexProviderUsage(): Promise<ProviderUsageResult> {
 }
 
 export const __testing = {
+  codexNpmInstallCommand,
   latestCodexPackageVersion,
+  managedNpmPrefix,
   minimumSupportedVersionForRequirement,
   normalizeUsage,
 };

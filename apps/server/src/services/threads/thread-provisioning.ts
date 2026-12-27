@@ -73,6 +73,7 @@ import { recordAcceptedPromptHistoryEntry } from "../prompt-history.js";
 import { noteTurnTraceProvisioning } from "../system/turn-trace.js";
 
 interface RequestThreadProvisionArgs {
+  historyTransfer?: ThreadProvisionContext["request"]["historyTransfer"];
   systemMessageKind?: SystemMessageKind;
   systemMessageSubject?: SystemMessageSubject | null;
   author: DispatchAuthor;
@@ -409,6 +410,7 @@ export function requestThreadProvision(
 
     const context = createThreadStartup({
       clientRequestId: request.requestId,
+      historyTransfer: args.historyTransfer,
       environmentIntent: args.environmentIntent,
       execution: args.execution,
       fork: args.fork,

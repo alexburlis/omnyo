@@ -29,6 +29,9 @@ const routingSchema = z.object({
           enabled: z.boolean(),
           destinationHostIds: z.array(z.string()),
           includeLocalEdits: z.boolean().optional(),
+          existingChats: z
+            .enum(["off", "automatic", "include-older"])
+            .optional(),
         }),
       )
       .optional(),
@@ -38,7 +41,11 @@ const routingSchema = z.object({
 type Route =
   | { kind: "legacy" }
   | { kind: "disabled" }
-  | { kind: "explicit"; includeLocalEdits: boolean };
+  | {
+      kind: "explicit";
+      includeLocalEdits: boolean;
+      existingChats: "off" | "automatic" | "include-older";
+    };
 
 export function overflowRoute(
   db: DbConnection,
@@ -84,6 +91,7 @@ export function overflowRoute(
   return {
     kind: "explicit",
     includeLocalEdits: rule.includeLocalEdits === true,
+    existingChats: rule.existingChats ?? "off",
   };
 }
 

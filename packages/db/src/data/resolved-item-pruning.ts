@@ -110,6 +110,86 @@ const prepareCompletion = (db: DbQueryConnection) =>
     completionPredicate,
   );
 
+export const RETAINED_OUTPUT_DELTA_COMPACTION_MIN_BYTES = 256;
+
+export function compactRetainedCommandOutputDeltaData(
+  data: string,
+): string | null {
+  if (
+    Buffer.byteLength(data, "utf8") <=
+    RETAINED_OUTPUT_DELTA_COMPACTION_MIN_BYTES
+  ) {
+    return null;
+  }
+
+  let payload: unknown;
+
+  try {
+    payload = JSON.parse(data);
+  } catch {
+    return null;
+  }
+
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    Array.isArray(payload)
+  ) {
+    return null;
+  }
+
+  const record = payload as Record<string, unknown>;
+
+  if (typeof record.delta !== "string" || record.delta.length === 0) {
+    return null;
+  }
+
+  record.delta = "";
+  const compacted = JSON.stringify(record);
+
+  return Buffer.byteLength(compacted, "utf8") < Buffer.byteLength(data, "utf8")
+    ? compacted
+    : null;
+}
+
+function compactRetainedCommandOutputDeltaRows(
+  db: DbQueryConnection,
+  eventIds: readonly string[],
+): { compacted: number; compactedBytes: number } {
+  if (eventIds.length === 0) {
+    return { compacted: 0, compactedBytes: 0 };
+  }
+
+  const rows = db.all<{ id: string; data: string }>(
+    sql`SELECT id, data FROM events WHERE id IN (${sql.join(
+      eventIds.map((id) => sql`${id}`),
+      sql`, `,
+    )}) AND octet_length(data) > ${RETAINED_OUTPUT_DELTA_COMPACTION_MIN_BYTES}`,
+  );
+
+  let compacted = 0;
+  let compactedBytes = 0;
+
+  for (const row of rows) {
+    const nextData = compactRetainedCommandOutputDeltaData(row.data);
+
+    if (nextData === null) continue;
+
+    const update = db.run(
+      sql`UPDATE events SET data = ${nextData} WHERE id = ${row.id} AND data = ${row.data}`,
+    );
+
+    if (update.changes === 1) {
+      compacted += 1;
+      compactedBytes +=
+        Buffer.byteLength(row.data, "utf8") -
+        Buffer.byteLength(nextData, "utf8");
+    }
+  }
+
+  return { compacted, compactedBytes };
+}
+
 function pruneResolvedItemCandidates(
   db: DbQueryConnection,
   args: {
@@ -123,6 +203,7 @@ function pruneResolvedItemCandidates(
   const rows = args.candidates;
   const probe = args.probe;
   const discarded: string[] = [];
+  const retainedCommandDeltaIds: string[] = [];
   const completionMemo = new Map<string, string | null>();
   const earliestMemo = new Map<string, number>();
   let remaining = args.limit;
@@ -290,6 +371,10 @@ function pruneResolvedItemCandidates(
                   ? candidate.sequence
                   : Math.min(prev, candidate.sequence),
               );
+
+              if (candidate.type === "item/commandExecution/outputDelta") {
+                retainedCommandDeltaIds.push(candidate.id);
+              }
             }
           }
 
@@ -309,6 +394,16 @@ function pruneResolvedItemCandidates(
     reset();
   }
 
+  const discardedBytes =
+    discarded.length === 0
+      ? 0
+      : (db.get<{ bytes: number }>(
+          sql`SELECT COALESCE(SUM(octet_length(data)), 0) AS bytes FROM events WHERE id IN (${sql.join(
+            discarded.map((id) => sql`${id}`),
+            sql`, `,
+          )}) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
+        )?.bytes ?? 0);
+
   const removed =
     discarded.length === 0
       ? 0
@@ -319,7 +414,161 @@ function pruneResolvedItemCandidates(
           )}) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
         ).changes;
 
-  return { removed, sequence, complete: processed === rows.length };
+  const compaction = compactRetainedCommandOutputDeltaRows(
+    db,
+    retainedCommandDeltaIds,
+  );
+
+  return {
+    removed,
+    compacted: compaction.compacted,
+    removedBytes:
+      (removed > 0 ? discardedBytes : 0) + compaction.compactedBytes,
+    sequence,
+    complete: processed === rows.length,
+  };
+}
+
+export interface CompactResolvedCommandOutputDeltasWindowArgs {
+  threadId: string;
+  afterSequence: number;
+  throughSequence: number;
+  limit: number;
+}
+
+export interface CompactResolvedCommandOutputDeltasWindowResult {
+  scanned: number;
+  removed: number;
+  compacted: number;
+  removedBytes: number;
+  nextSequence: number;
+  complete: boolean;
+}
+
+export function compactResolvedCommandOutputDeltasWindow(
+  db: DbQueryConnection,
+  args: CompactResolvedCommandOutputDeltasWindowArgs,
+): CompactResolvedCommandOutputDeltasWindowResult {
+  if (args.limit <= 0) {
+    return {
+      scanned: 0,
+      removed: 0,
+      compacted: 0,
+      removedBytes: 0,
+      nextSequence: args.afterSequence,
+      complete: false,
+    };
+  }
+
+  const rows = db.all<
+    ResolvedItemPruningCandidate & {
+      dataBytes: number;
+    }
+  >(sql`
+    SELECT id, sequence, type, turn_id AS turnId, item_id AS itemId,
+      parent_tool_call_id AS parentToolCallId, octet_length(data) AS dataBytes
+    FROM events INDEXED BY events_thread_type_sequence_idx
+    WHERE thread_id = ${args.threadId}
+      AND type = 'item/commandExecution/outputDelta'
+      AND sequence > ${args.afterSequence}
+      AND sequence <= ${args.throughSequence}
+    ORDER BY sequence
+    LIMIT ${args.limit}
+  `);
+
+  const completionMemo = new Map<string, boolean>();
+  const earliestMemo = new Map<string, number>();
+  const discarded: string[] = [];
+  const retainedToCompact: string[] = [];
+
+  for (const row of rows) {
+    if (row.turnId === null || row.itemId === null) {
+      continue;
+    }
+
+    const memoKey = `${row.turnId}\0${row.itemId}\0${row.parentToolCallId ?? ""}`;
+    let hasCompletedWithOutput = completionMemo.get(memoKey);
+
+    if (hasCompletedWithOutput === undefined) {
+      hasCompletedWithOutput =
+        db.get(sql`
+          SELECT 1
+          FROM events INDEXED BY events_thread_turn_type_item_sequence_idx
+          WHERE thread_id = ${args.threadId}
+            AND turn_id = ${row.turnId}
+            AND type = 'item/completed'
+            AND item_id = ${row.itemId}
+            AND item_kind = 'commandExecution'
+            AND parent_tool_call_id IS ${row.parentToolCallId}
+            AND sequence > ${row.sequence}
+            AND CASE WHEN json_valid(data) THEN json_type(data, '$.item.aggregatedOutput') IS NOT NULL ELSE 0 END
+          LIMIT 1
+        `) !== undefined;
+      completionMemo.set(memoKey, hasCompletedWithOutput);
+    }
+
+    if (!hasCompletedWithOutput) continue;
+
+    let earliest = earliestMemo.get(memoKey);
+
+    if (earliest === undefined) {
+      const earliestRow = db.get<{ minSequence: number | null }>(sql`
+        SELECT MIN(sequence) AS minSequence
+        FROM events INDEXED BY events_thread_turn_type_item_sequence_idx
+        WHERE thread_id = ${args.threadId}
+          AND turn_id = ${row.turnId}
+          AND type = 'item/commandExecution/outputDelta'
+          AND item_id = ${row.itemId}
+          AND parent_tool_call_id IS ${row.parentToolCallId}
+      `);
+
+      earliest = earliestRow?.minSequence ?? row.sequence;
+      earliestMemo.set(memoKey, earliest);
+    }
+
+    if (row.sequence > earliest) {
+      discarded.push(row.id);
+    } else if (row.dataBytes > RETAINED_OUTPUT_DELTA_COMPACTION_MIN_BYTES) {
+      retainedToCompact.push(row.id);
+    }
+  }
+
+  const discardedBytes =
+    discarded.length === 0
+      ? 0
+      : (db.get<{ bytes: number }>(
+          sql`SELECT COALESCE(SUM(octet_length(data)), 0) AS bytes FROM events WHERE id IN (${sql.join(
+            discarded.map((id) => sql`${id}`),
+            sql`, `,
+          )}) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
+        )?.bytes ?? 0);
+
+  const removed =
+    discarded.length === 0
+      ? 0
+      : db.run(
+          sql`DELETE FROM events WHERE id IN (${sql.join(
+            discarded.map((id) => sql`${id}`),
+            sql`, `,
+          )}) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
+        ).changes;
+
+  const compaction = compactRetainedCommandOutputDeltaRows(
+    db,
+    retainedToCompact,
+  );
+
+  const nextSequence = rows.at(-1)?.sequence ?? args.afterSequence;
+
+  return {
+    scanned: rows.length,
+    removed,
+    compacted: compaction.compacted,
+    removedBytes:
+      (removed > 0 ? discardedBytes : 0) + compaction.compactedBytes,
+    nextSequence,
+    complete: rows.length < args.limit || nextSequence >= args.throughSequence,
+  };
 }
 
 export function advanceLiveEventPruning(
@@ -406,5 +655,11 @@ export function advanceLiveEventPruning(
       .run();
   }
 
-  return { removed: result.removed, scanned: candidates.length, complete };
+  return {
+    removed: result.removed,
+    compacted: result.compacted,
+    removedBytes: result.removedBytes,
+    scanned: candidates.length,
+    complete,
+  };
 }

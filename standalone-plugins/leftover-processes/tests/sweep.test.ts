@@ -1170,3 +1170,117 @@ it("retains devices without a chat in a complete snapshot", async () => {
   expect((await list(owner)).hosts[0]?.inventory?.devices).toHaveLength(1);
   expect(world.stops).toEqual([]);
 });
+
+it("reaps eligible orphan daemons after notice period and never auto-kills advisory simulators", async () => {
+  const { owner, world } = await sweepAfterNotice({
+    processes: {
+      supported: true,
+      processes: [],
+      memoryFailure: null,
+      inventory: {
+        failures: [],
+        devices: [
+          {
+            backend: "apple",
+            pid: 901,
+            startedAt: "Sun Nov 1 10:00:00 2026",
+            memoryBytes: 2 * GIB,
+            source: "footprint",
+            members: [901, 902],
+            advisory: {
+              kind: "explicit-user-shutdown",
+              reason: "High-memory idle iOS Simulator tree",
+              processCount: 2,
+              memoryBytes: 2 * GIB,
+            },
+          },
+        ],
+      },
+      orphanDaemons: [
+        {
+          pid: 500,
+          startedAt: "Sat Nov 1 10:00:00 2026",
+          kind: "alex-tools-broker",
+          ppid: 1,
+          executable: "node",
+          command: "node alex-tools-broker.mjs",
+          members: [500],
+          memoryBytes: 185 * 1024 * 1024,
+          memorySource: "rss",
+          ageSeconds: 1_000_000,
+          disposition: {
+            kind: "reap-eligible",
+            reason: "Orphaned ppid=1 alex-tools-broker Node tree older than 24h",
+          },
+        },
+        {
+          pid: 600,
+          startedAt: "Sun Nov 15 06:00:00 2026",
+          kind: "codex-app-server",
+          ppid: 1,
+          executable: "codex",
+          command: "codex app-server",
+          members: [600],
+          memoryBytes: 50 * 1024 * 1024,
+          memorySource: "rss",
+          ageSeconds: 14_400,
+          disposition: { kind: "held", reason: "too-young" },
+        },
+      ],
+    },
+  });
+
+  expect(world.stops.flatMap((s) => s.identities.map((i) => i.pid))).toEqual([500, 500]);
+  const entries = await history(owner);
+  expect(entries[0]).toMatchObject({ reason: "orphan-daemon", outcome: "terminated" });
+});
+
+it("preserves user-kept orphan daemons across refresh and consecutive sweeps", async () => {
+  const orphan = {
+    pid: 500,
+    startedAt: "Sat Nov 1 10:00:00 2026",
+    kind: "alex-tools-broker" as const,
+    ppid: 1,
+    executable: "node",
+    command: "node alex-tools-broker.mjs",
+    members: [500],
+    memoryBytes: 185 * 1024 * 1024,
+    memorySource: "rss" as const,
+    ageSeconds: 1_000_000,
+    disposition: {
+      kind: "reap-eligible" as const,
+      reason: "Orphaned ppid=1 alex-tools-broker Node tree older than 24h",
+    },
+  };
+
+  const { owner, world } = setupWorld({
+    settings: { autoStop: false },
+    processes: {
+      supported: true,
+      processes: [],
+      memoryFailure: null,
+      inventory: { failures: [], devices: [] },
+      orphanDaemons: [orphan],
+    },
+  });
+
+  vi.setSystemTime(AFTER_NOTICE);
+  await scheduled(owner);
+
+  const kept = await owner.harness.behavior.callRpc("keep", {
+    hostId: "host_mac",
+    identity: { pid: orphan.pid, startedAt: orphan.startedAt },
+  });
+
+  expect(kept).toEqual({ ok: true, detail: "Kept" });
+
+  // Refresh and enable autoStop across multiple consecutive sweeps.
+  await list(owner, { refresh: true });
+  await owner.harness.behavior.setSettings({ autoStop: true });
+
+  await settleBaseline(owner);
+  await scheduled(owner);
+  await scheduled(owner);
+
+  expect(world.stops).toEqual([]);
+});

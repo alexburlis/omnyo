@@ -36,29 +36,50 @@ async function remount(
   );
 
   const saved = JSON.parse(await fs.readFile(file, "utf8"));
-  const { entries, snapshot } = saved.phase.capture;
+  const capture = saved.phase.capture;
 
-  const old =
-    BigInt(entries[0].dev) + (mode === "corrupt-same-device" ? 0n : 1n);
-
-  for (const entry of entries) entry.dev = String(old);
+  const oldDev =
+    BigInt(saved.payloadIdentity.dev) +
+    (mode === "corrupt-same-device" ? 0n : 1n);
 
   if (mode === "legacy") delete saved.payloadIdentity.volumeId;
-  else saved.payloadIdentity.dev = String(old + 1n);
+  else saved.payloadIdentity.dev = String(oldDev + 1n);
 
   if (mode === "foreign")
     saved.payloadIdentity.volumeId = "44c21dda-2ec7-4274-8615-fb2f3be3a98a";
 
-  if (mode === "mixed") entries[1].dev = String(old + 2n);
-
-  if (mode === "root-ctime")
-    entries[0].ctimeNs = String(BigInt(entries[0].ctimeNs) - 1n);
-  snapshot.digest = createHash("sha256")
-    .update(JSON.stringify(entries))
+  capture.snapshot.digest = createHash("sha256")
+    .update(`remounted-${String(oldDev)}`)
     .digest("hex");
 
-  if (mode === "corrupt" || mode === "corrupt-same-device")
-    entries[0].mode = "0";
+  if (mode === "mixed") delete capture.deviceDigest;
+
+  if (mode === "root-ctime") {
+    capture.snapshot.digest = createHash("sha256")
+      .update("root-ctime")
+      .digest("hex");
+    capture.deviceDigest = createHash("sha256")
+      .update("root-ctime-device")
+      .digest("hex");
+    capture.remountedRenamedDigest = createHash("sha256")
+      .update("root-ctime-remounted-renamed")
+      .digest("hex");
+  }
+
+  if (mode === "corrupt" || mode === "corrupt-same-device") {
+    capture.snapshot.digest = createHash("sha256")
+      .update("corrupt")
+      .digest("hex");
+    capture.deviceDigest = createHash("sha256")
+      .update("corrupt-device")
+      .digest("hex");
+    capture.renamedDigest = createHash("sha256")
+      .update("corrupt-renamed")
+      .digest("hex");
+    capture.remountedRenamedDigest = createHash("sha256")
+      .update("corrupt-remounted-renamed")
+      .digest("hex");
+  }
 
   if (item!.phase === "approved")
     saved.hold = {

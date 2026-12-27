@@ -742,9 +742,24 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   setMenuState: sendChannel(OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL),
   setVersionSummary: sendChannel(OMNYO_DESKTOP_SET_VERSION_SUMMARY_CHANNEL),
   async showContextMenu(request) {
+    const zoomFactor = webFrame.getZoomFactor();
+
+    const scaledRequest =
+      zoomFactor === 1 || (request.x === undefined && request.y === undefined)
+        ? request
+        : {
+            ...request,
+            ...(request.x !== undefined
+              ? { x: Math.max(0, Math.round(request.x * zoomFactor)) }
+              : {}),
+            ...(request.y !== undefined
+              ? { y: Math.max(0, Math.round(request.y * zoomFactor)) }
+              : {}),
+          };
+
     const chosen: unknown = await ipcRenderer.invoke(
       OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
-      request,
+      scaledRequest,
     );
 
     if (chosen === null || typeof chosen === "string") return chosen;

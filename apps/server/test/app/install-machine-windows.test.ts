@@ -103,6 +103,18 @@ interface WindowsInstallerModule {
     hostId: string;
     nodePath: string;
   }): string;
+  installWindowsCliShim(args: {
+    cliEntryPath: string;
+    dataDir: string;
+    localAppData?: string;
+    nodePath?: string;
+    skipPathUpdate?: boolean;
+  }): Promise<{ installed: boolean; pathUpdated: boolean; shimPath: string }>;
+  buildWindowsCliShimContent(args: {
+    cliEntryPath: string;
+    dataDir: string;
+    nodePath: string;
+  }): string;
 }
 
 async function loadInstaller(): Promise<WindowsInstallerModule> {
@@ -959,4 +971,58 @@ describe("Windows machine installer", () => {
       rmSync(dataDir, { recursive: true, force: true });
     }
   });
+});
+
+it("installs a user omnyo.cmd shim without overwriting unrelated files", async () => {
+  const { installWindowsCliShim } = await loadInstaller();
+  const root = mkdtempSync(join(tmpdir(), "omnyo-win-shim-"));
+
+  try {
+    const dataDir = join(root, "data");
+    const localAppData = join(root, "local-app-data");
+
+    const cliEntryPath = join(
+      dataDir,
+      "npm",
+      "node_modules",
+      "omnyo-app",
+      "dist",
+      "omnyo.js",
+    );
+
+    const nodePath = join(root, "node", "node.exe");
+
+    const installed = await installWindowsCliShim({
+      cliEntryPath,
+      dataDir,
+      localAppData,
+      nodePath,
+      skipPathUpdate: true,
+    });
+
+    expect(installed.installed).toBe(true);
+    expect(installed.shimPath).toBe(
+      join(localAppData, "Omnyo", "bin", "omnyo.cmd"),
+    );
+    const content = readFileSync(installed.shimPath, "utf8");
+    expect(content).toContain("if defined OMNYO_DATA_DIR");
+    expect(content).toContain(dataDir);
+    expect(content).toContain(cliEntryPath);
+    expect(content).toContain(nodePath);
+
+    writeFileSync(installed.shimPath, "@echo off\r\necho foreign\r\n");
+
+    const preserved = await installWindowsCliShim({
+      cliEntryPath,
+      dataDir,
+      localAppData,
+      nodePath,
+      skipPathUpdate: true,
+    });
+
+    expect(preserved.installed).toBe(false);
+    expect(readFileSync(installed.shimPath, "utf8")).toContain("echo foreign");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

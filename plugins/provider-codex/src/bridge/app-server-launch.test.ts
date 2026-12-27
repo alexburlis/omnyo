@@ -24,10 +24,7 @@ describe("Codex sub-agent unloading", () => {
 });
 
 describe("Codex Account Pool launch", () => {
-  it.each([
-    "https://omnyo.example/pool/v1",
-    "https://omnyo.example/pool/v1/",
-  ])(
+  it.each(["https://omnyo.example/pool/v1", "https://omnyo.example/pool/v1/"])(
     "adds an in-memory base URL, model catalog URL, env key, and environment-backed hub header for %s",
     (poolBaseUrl) => {
       vi.stubEnv("CODEX_OPENAI_BASE_URL", poolBaseUrl);
@@ -46,6 +43,12 @@ describe("Codex Account Pool launch", () => {
       );
       expect(launch.args).toContain(
         'model_providers.omnyo-account-pool.env_http_headers.x-omnyo-account-pool-token="CODEX_POOL_AUTH_TOKEN"',
+      );
+      expect(launch.args).toContain(
+        "model_providers.omnyo-account-pool.requires_openai_auth=false",
+      );
+      expect(launch.args).not.toContain(
+        "model_providers.omnyo-account-pool.requires_openai_auth=true",
       );
       expect(launch.args).toContain(
         "model_providers.omnyo-account-pool.supports_websockets=false",

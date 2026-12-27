@@ -15,6 +15,7 @@ import {
   updateThread,
 } from "@omnyo/db";
 import type { CreateThreadInput, DbNotifier } from "@omnyo/db";
+import { OVERFLOW_PLUGIN_ID } from "./automatic-overflow.js";
 import type { HostDaemonCommand } from "@omnyo/host-daemon-contract";
 import {
   PERSONAL_PROJECT_ID,
@@ -167,7 +168,10 @@ export function createThreadRecord(
       launchedByThreadId: args.request.launchedByThreadId ?? null,
       originKind: args.request.originKind,
       originPluginId: args.request.originPluginId ?? null,
-      pluginMetadata: args.request.pluginMetadata,
+      pluginMetadata: args.request.pluginMetadata ?? {
+        pluginId: OVERFLOW_PLUGIN_ID,
+        metadata: { machinePinned: args.request.machinePinned },
+      },
       visibility: args.request.visibility,
       pluginHome: args.request.pluginHome === true,
       quiet: args.request.quiet === true,

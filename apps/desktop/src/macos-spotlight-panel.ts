@@ -710,7 +710,7 @@ export function openMacosSpotlightPanel({
     },
   });
 
-  registerAuxiliaryWindowContextMenu(win);
+  registerAuxiliaryWindowContextMenu(win, { mode: "panel" });
   const webContentsId = win.webContents.id;
   let closed = false;
 

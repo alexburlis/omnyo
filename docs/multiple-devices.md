@@ -536,3 +536,27 @@ connect access from the account dashboard at `https://omnyo.link` as well.
 
 Browser access and execution remain independent: opening Omnyo on a laptop does
 not enroll that laptop, and enrolling it as a machine does not expose the Omnyo UI.
+
+### Offloading heavy work to idle workers
+
+Keep the primary Mac Pro free for macOS builds, signing, Electron packaging, and
+Xcode/iOS Simulator work. When the Mac Pro build queue or memory pressure is
+busy (live measurements hit `p95 wait = 21.1 min` and `55` memory retries in ~3h
+while remote workers sat mostly idle), dispatch heavy non-Mac workloads to idle
+enrolled workers such as **`3090 Fedora`**, **`5080`**, or **`Shilu`**:
+
+- Heavy Playwright and Next.js dev servers (e.g., `gameslike`)
+- `fleet` evals and parallel benchmark runs
+- Long Linux/Node test suites that do not need macOS APIs, Keychain, or Xcode
+
+Check connected machines and current load first, then dispatch directly:
+
+```sh
+omnyo machine list
+omnyo run --machine "3090 Fedora" -- <command>
+omnyo thread spawn --machine "5080" --prompt "Run the Playwright suite and report results."
+```
+
+Keep the exact machine name or ID returned by `omnyo machine list`, and reserve
+macOS-only tasks for the Mac Pro. See [Development checks and build queue rules](build-queue.md#offloading-heavy-non-mac-work-to-idle-remote-workers)
+for queue pressure details.

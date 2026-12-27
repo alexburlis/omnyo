@@ -72,17 +72,21 @@ export function Overview() {
         />
       </Section>
       <Section
-        title="In the Mac app"
-        note="In the Mac app a right-click opens a native macOS menu instead of the page's own. Pass nativeMenu={false} to ResponsiveContextMenu to keep the page's menu."
+        title="In the desktop app"
+        note="Desktop builds (including macOS) render Omnyo's custom glass HTML context menus in-app at the pointer. Electron's native menu is used only for editable text inputs/spellcheck and external in-app browser pages."
       >
         <Facts
-          columns={["Part of the menu", "In the native menu"]}
+          columns={["Surface", "Menu used"]}
           rows={[
-            ["Labels and separators", "Kept."],
-            ["Checked and radio items", "Kept."],
-            ["Disabled items and submenus", "Kept."],
-            ["Icons", "Not shown."],
-            ["Shortcut text", "Not shown."],
+            [
+              "In-app UI, links, images, video, selections",
+              "Custom Omnyo glass menu.",
+            ],
+            [
+              "Text inputs and editable fields",
+              "Native edit and spellcheck menu.",
+            ],
+            ["External in-app browser pages", "Native browser context menu."],
           ]}
         />
       </Section>

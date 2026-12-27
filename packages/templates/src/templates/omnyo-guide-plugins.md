@@ -6,6 +6,20 @@ intent: Provide complete plugin command documentation plus an authoring walkthro
 editingNotes: Keep flags accurate against the CLI implementation (apps/cli/src/commands/plugin.ts, apps/cli/src/commands/marketplace.ts) and the server plugin service; a CLI test asserts every `omnyo plugin` and `omnyo marketplace` subcommand appears in this chapter. The full authoring reference is the omnyo-plugin-authoring builtin skill.
 ---
 
+## Section index
+
+Fetch only the needed section (lines relative to this file; omit reading the full 60.7 KB guide):
+
+- L23-L471: Plugin commands (overview, lifecycle, settings, docs)
+- L472-L493: Multi-plugin repositories
+- L494-L506: Install one plugin of the repository
+- L507-L538: Omnyo Official plugins
+- L539-L638: Third-party marketplaces
+- L639-L879: Git semver ranges
+- L880-L1040: Authoring a plugin
+- L1041-L1056: Inspect plugin RPC & background updates
+
+
 Plugin commands
 
 A omnyo plugin is a TypeScript package that extends the omnyo server in-process and

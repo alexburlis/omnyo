@@ -30,6 +30,7 @@ import {
   requirePreview,
 } from "./services/previews/managed-previews.js";
 import { requireConnectedHostSession } from "./services/lib/entity-lookup.js";
+import { registerBrokerRoutes } from "./routes/broker.js";
 import { registerGitHubAppRoutes } from "./routes/github-app.js";
 import { registerMachineGitProvider } from "./services/machines/git-credentials.js";
 import { createServerGitHubAppIntegration } from "./services/github-app/provider.js";
@@ -2595,6 +2596,7 @@ export function createApp(
   registerSystemRoutes(publicApi, deps, pluginService);
   registerTeamRoutes(publicApi, deps, pluginService);
   registerGitHubAppRoutes(publicApi, githubApp);
+  registerBrokerRoutes(publicApi, deps, githubApp);
   registerWebErrorReportingRoutes(publicApi, deps);
   registerBootRoutes(publicApi, {
     dataDir: deps.config.dataDir,

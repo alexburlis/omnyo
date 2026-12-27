@@ -1,44 +1,46 @@
-Limit how many chats can run at once. When a machine is busy, Omnyo can start a new chat on another machine you trust.
+Limit how many chats run at once. When a machine is busy, Omnyo can run waiting chats on another machine you trust.
 
 ## Set limits
 
-Open **Plugins → Installed plugins → Concurrency Limit**. Auto allows one thread per available processor on each host. Set a fixed limit or clear the field to restore Auto. The overall limit starts at unlimited. A limit of 0 pauses ordinary starts in that scope.
-
-New turns wait when a limit is reached. Active turns continue. Standalone and automatic compaction can run at capacity.
+Open **Plugins → Installed plugins → Concurrency Limit**. Auto allows one thread per processor on each host. Set a fixed limit or clear it for Auto. Overall limit starts unlimited; 0 pauses ordinary starts. New turns wait at capacity while active turns and compaction continue.
 
 ## Choose trusted destinations
 
-1. Under **Trusted destinations**, enable sending from the machine where you normally start chats. Select each machine you trust to receive the project and run setup. New machines start unselected.
-2. Leave **Include local edits** off for a copy of the Git base commit. Turn it on only if all selected destinations, including ones you add later, can receive staged and unstaged changes, deletions and eligible untracked files from this origin.
-3. Turn on **Start waiting chats on a free machine**. Turn it off to pause all overflow and keep your choices. To block incoming chats on one machine, turn off its switch under **Host limits**.
+1. Under **Trusted destinations**, enable sending from an origin machine and select destinations you trust with the project and setup. New machines start unselected.
+2. Leave **Include local edits** off to send only the Git base commit. Turn it on only if all destinations (including future ones) may receive staged, unstaged, deleted and eligible untracked files.
+3. Turn on **Start waiting chats on a free machine** (off pauses overflow and keeps choices). Block incoming chats per host under **Host limits**.
 
-Legacy settings keep the old filters and copy committed files only. **Use per-machine rules** clears implicit routes. Choose destinations for each origin.
+Legacy settings keep old filters and send committed files only. **Use per-machine rules** clears implicit routes.
+
+## Existing chats
+
+Enable **Move waiting follow-ups and retries** per origin to share visible conversation text with trusted destinations and continue in a fresh session under the same chat ID. **Include older chats** also covers chats with no recorded machine choice. Known pins stay put.
+
+Running turns finish in place. Only a single queued text follow-up or retry from a personal workspace or clean default Git checkout (unless local edits are on) can move. Attachments, background work, pending interactions, and chats over 1 MiB or 10,000 messages stay put. Destinations use a temporary copy; provider sessions and credentials stay on the origin.
 
 ## Where a chat starts
 
-A new chat can move once before its first turn if the original machine is full, overloaded or incompatible. The overall limit applies. Omnyo checks resources, requirements, model and permissions. It prefers a matching system and architecture, then the same system, then spare capacity. If none qualifies, Omnyo waits and checks again.
+A new chat can move once before its first turn when the origin is full, overloaded or incompatible. Omnyo checks overall limits, resources, requirements, model and permissions, preferring matching OS/arch, then OS, then spare capacity.
 
-Under **Project needs**, leave the field blank for automatic matching or enter comma-separated requirements. Use `macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`, `nvidia-gpu` or `tag:<name>`. With per-machine rules, a project can run across systems by default. Asking to run an iOS simulator requires a Mac with a usable runtime. Mentioning iOS alone doesn't restrict the destination.
+Under **Project needs**, leave blank for automatic matching or enter comma-separated tags (`macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`, `nvidia-gpu`, `tag:<name>`). Per-machine rules allow cross-OS by default; iOS simulator requests still require a Mac runtime.
 
-Pick a machine explicitly to keep the chat there. Forks, child chats and chats tied to a machine’s checkout stay put. A moved Git chat gets a [temporary copy](../environment-temporary-copy/PLUGIN_OVERVIEW.md) even on a machine that already has the project. Later steps that need the original machine can run there with `omnyo temporary-copy run`.
+Explicit machine choices, forks, child chats and machine-bound checkouts stay put. Moved Git chats use a [temporary copy](../environment-temporary-copy/PLUGIN_OVERVIEW.md); run origin-only steps via `omnyo temporary-copy run`.
 
 ## For agents and scripts
 
-Use `omnyo machine list` to find the host IDs. Omit a value to inspect the setting.
+Use `omnyo machine list` for host IDs. Omit a value to inspect.
 
 ```sh
 omnyo concurrency-limit status [--json]
 omnyo concurrency-limit global [unlimited|<limit>] [--json]
 omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tags a,b] [--json]
 omnyo concurrency-limit overflow [on|off] [--json]
-omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--json]
+omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--existing-chats off|automatic|include-older] [--json]
 omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
 ```
 
-Changing an origin replaces legacy routing. `--destinations` replaces its list. Pass `--destinations ""` to clear it. A host can refuse all incoming chats with `--overflow off`.
-
-Limits range from 0 to 10000. Use `omnyo thread start-on <thread-id>` to inspect available destinations for a waiting chat and add `--machine <machine>` to move it manually.
+Changing an origin replaces legacy routing. `--destinations ""` clears destinations; `--overflow off` blocks incoming chats. Limits range from 0–10000. Use `omnyo thread start-on <thread-id> [--machine <machine>]` to inspect or move a waiting chat.
 
 ## Credits
 
-Maintained and extended by Omnyo, based on the [concurrency-limit plugin in bb](https://github.com/get-bb/bb/tree/main/plugins/concurrency-limit). Thank you to Michael Yong and the bb contributors for the original work. The upstream code is [MIT licensed](https://github.com/get-bb/bb/blob/main/LICENSE), copyright (c) 2026 Michael Yong.
+Maintained by Omnyo, based on [bb's concurrency-limit plugin](https://github.com/get-bb/bb/tree/main/plugins/concurrency-limit) (MIT, copyright (c) 2026 Michael Yong and bb contributors).

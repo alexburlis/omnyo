@@ -12,9 +12,9 @@ Offer the same actions on right-click or long press.
 | Catalog | Components → Context menu (`components--context-menu--overview`), example [`context-menu.tsx`](../../../apps/app/.ladle/catalog/examples/context-menu.tsx), page [`context-menu.stories.tsx`](../../../apps/app/src/components/ui/context-menu.stories.tsx) |
 | Tests | [`ResponsiveContextMenu.test.tsx`](../../../apps/app/src/components/ui/ResponsiveContextMenu.test.tsx) (desktop menu, destructive styling, close on drag, phone sheet, `shouldOpen`, `isContainerContextMenuTarget`), [`compact-long-press-menu.test.tsx`](../../../apps/app/src/components/ui/compact-long-press-menu.test.tsx) (17 cases: press, move, scroll and shift cancels, swallowed click, nested menus, right-click on a narrow window, `shouldStartPress`, a controlled sheet on a wide window, dragging, the 500 ms haptic), [`native-context-menu.test.tsx`](../../../apps/app/src/components/ui/native-context-menu.test.tsx) (collection, submenus, radio and checkbox, links, unsupported content, opt-out), [`native-context-menu-coverage.test.ts`](../../../apps/app/src/components/ui/native-context-menu-coverage.test.ts) (every root accounted for; no direct Radix imports), [`ThreadTerminalView.context-menu.test.tsx`](../../../apps/app/src/components/thread/terminal/ThreadTerminalView.context-menu.test.tsx), [`SecondaryPanelTabStrip.context-menu.test.tsx`](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.context-menu.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
 
-Three layers. `ContextMenu` is a Radix context menu (`@radix-ui/react-context-menu` 2.3) with the [Dropdown menu](dropdown-menu.md) look; in the macOS desktop app it shows a native NSMenu built from the same items. `CompactLongPressMenu` opens a [Dropdown menu](dropdown-menu.md) sheet when a row is held on a phone. `ResponsiveContextMenu` picks one of the two from the window width and draws its items through `ActionMenu*`, so one list serves right-click, long press and a visible button.
+Three layers. `ContextMenu` is a Radix context menu (`@radix-ui/react-context-menu` 2.3) with the [Dropdown menu](dropdown-menu.md) look; desktop builds (including macOS) render this custom Omnyo glass menu in-app, keeping Electron's native menu strictly for editable text inputs/spellcheck and external in-app browser pages. `CompactLongPressMenu` opens a [Dropdown menu](dropdown-menu.md) sheet when a row is held on a phone. `ResponsiveContextMenu` picks one of the two from the window width and draws its items through `ActionMenu*`, so one list serves right-click, long press and a visible button.
 
-[GlobalContextMenuHost](../../../apps/app/src/components/ui/GlobalContextMenuHost.tsx) handles links and unclaimed app surfaces after local menus. The nearest eligible trigger owns a click. Text fields retain editing and spellcheck. Keyboard requests follow the same route as pointer events.
+[GlobalContextMenuHost](../../../apps/app/src/components/ui/GlobalContextMenuHost.tsx) handles links, content images (including the lightbox), videos, text selections, and unclaimed app surfaces after local menus. The nearest eligible trigger owns a click. Text fields retain native editing and spellcheck. Keyboard requests follow the same route as pointer events.
 
 [context-menu-events.ts](../../../packages/shared-ui/src/components/ui/context-menu-events.ts) defines `isEditingContextMenuTarget`, `ownsContextMenuEvent` and `openKeyboardContextMenu`. These helpers keep nested and portaled triggers from opening multiple menus.
 
@@ -209,28 +209,19 @@ The long-press sheet is the [Dropdown menu](dropdown-menu.md) phone sheet: 44 px
 
 ## Mac app
 
-`NativeDesktopContextMenuProvider` (`apps/app/src/components/ui/NativeDesktopContextMenuProvider.tsx`, mounted in `apps/app/src/App.tsx:846`) sets the bridge only when the desktop app runs on macOS (`data-desktop-platform="macos"`). Then:
+`NativeDesktopContextMenuProvider` (`apps/app/src/components/ui/NativeDesktopContextMenuProvider.tsx`, mounted in `apps/app/src/App.tsx`) now provides `null` so all in-app context menus render with Omnyo's custom glass HTML menu at exact pointer coordinates instead of Electron's native `NSMenu` (avoiding OS Writing Tools/AutoFill injection and coordinate drift). The native bridge contract (`@omnyo/shared-ui/native-context-menu` and `desktop-native-menu-ipc.ts`) remains intact for ABI compatibility and unit tests.
 
-| Part of the menu | In the native menu |
-| --- | --- |
-| Labels and separators | Kept |
-| Checkbox and radio items | Kept; `"indeterminate"` shows as unchecked |
-| Disabled items and submenus | Kept, up to three levels |
-| Icons and shortcut text | Not shown |
-| Links (`asChild` around an element with `href` or `to`) | Same-origin links route in the app; `http`, `https` and `mailto` open outside |
-| Any other element inside the content (a field, a custom row) | Error "… contains content that requires an HTML context menu"; no menu opens |
-| No items | Error "… has no native menu items"; no menu opens |
+Electron's `desktop-context-menu.ts` owns native context menus strictly by explicit `mode`:
+- `"app"`: editable text inputs/spellcheck (and copy on `data:` startup/error views); suppressed elsewhere so React owns all app menus.
+- `"browser"`: in-app browser tabs/popups (spellcheck/edit, media, links, selection copy, and Back/Forward/Reload/URL actions; no inert `Select All`).
+- `"find-bar"`: edit/spellcheck on the find input, selection copy, or `Close Find`.
+- `"dialog"` / `"panel"`: edit/spellcheck (dialogs) and selection copy only; suppressed on chrome.
+- `"auth"`: edit/spellcheck, selection copy, or Back/Forward/Reload + `Close Window`.
+- `"logs"`: edit/spellcheck, Copy/Select All, and `Close Window`.
 
-Use a short action name. Put changing status and long descriptions in the detail field.
-Thread actions keep the detail on the web row and omit long details from native titles.
-Web menus and submenus default to a maximum of 22rem or the available width, whichever is smaller. Long unbroken text wraps. The project picker uses `size="picker"` for a 15rem width.
+For pointer clicks Electron omits `x`/`y` so the menu opens at the live cursor position; keyboard triggers add `getViewOffset` for child `WebContentsView`s. The native menu `frame` option is only passed on editable inputs or text selections.
 
-The native collector normalizes labels and limits them to 110 UTF-16 units at a grapheme boundary.
-`compactDesktopMenuLabel` in the desktop contract shortens visible titles to 40 display columns.
-Electron receives the original collected text for accessibility and hover when shortened.
-The operating system controls native menu animation. The bridge requires nonempty labels up to 120 characters, unique IDs up to 64 characters and at most 200 items in total. Invalid requests throw in development and log an error in production. The navigation rail and microphone use HTML menus for interactive content.
-
-`native-context-menu-coverage.test.ts` only counts roots per file; it never reads what is inside them. HTML-only content is caught at run time on the Mac, where the bridge throws in development and logs in production. So open every new or changed menu once in the Mac app in development.
+`native-context-menu-coverage.test.ts` continues tracking shared menu roots and disallowing direct `@radix-ui/react-context-menu` imports.
 
 ## Rules
 

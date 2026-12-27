@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync } from "node:fs";
 import { PassThrough, type Readable } from "node:stream";
 import { spawn as spawnProcess } from "node:child_process";
 import { homedir } from "node:os";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import semver from "semver";
@@ -19,6 +21,7 @@ import {
 import { spawn as spawnPty } from "node-pty";
 import {
   createProcessStop,
+  omitNpmScriptPolicyEnv,
   resolveExecutable,
   resolveWorkloadQosLaunch,
   sanitizeInheritedChildProcessEnv,
@@ -85,28 +88,217 @@ function escapeWindowsBatchArgument(argument: string): string {
     .replace(WINDOWS_BATCH_META_PATTERN, "^$1");
 }
 
-function createProviderInstallationProcessSpawner(): ProviderInstallationProcessSpawner {
+export interface ManagedToolsDirs {
+  toolsDir: string;
+  toolsBinDir: string;
+  npmPrefix: string;
+  npmBinDir: string;
+}
+
+export function resolveManagedToolsDirs(
+  dataDir: string,
+  platform: NodeJS.Platform = process.platform,
+): ManagedToolsDirs {
+  const toolsDir = path.join(dataDir, "tools");
+  const toolsBinDir = path.join(toolsDir, "bin");
+  const npmPrefix = path.join(toolsDir, "npm");
+
+  return {
+    toolsDir,
+    toolsBinDir,
+    npmPrefix,
+    npmBinDir: platform === "win32" ? npmPrefix : path.join(npmPrefix, "bin"),
+  };
+}
+
+function isNpmCommandName(command: string): boolean {
+  const base = path.basename(command).toLowerCase();
+
+  return base === "npm" || base === "npm.cmd" || base === "npm.exe";
+}
+
+export interface PrivateNpmInvocation {
+  command: string;
+  args: string[];
+}
+
+export function resolvePrivateNpmInvocation(
+  command: string,
+  args: readonly string[],
+  options: {
+    execPath?: string;
+    platform?: NodeJS.Platform;
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    pathExists?: (candidate: string) => boolean;
+  } = {},
+): PrivateNpmInvocation | null {
+  if (!isNpmCommandName(command)) return null;
+
+  const execPath = options.execPath ?? process.execPath;
+  const platform = options.platform ?? process.platform;
+  const nodeDir = path.dirname(execPath);
+  const checkExists = options.pathExists ?? existsSync;
+
+  const npmCliCandidates =
+    platform === "win32"
+      ? [path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js")]
+      : [
+          path.join(
+            nodeDir,
+            "..",
+            "lib",
+            "node_modules",
+            "npm",
+            "bin",
+            "npm-cli.js",
+          ),
+          path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
+        ];
+
+  for (const candidate of npmCliCandidates) {
+    if (checkExists(candidate)) {
+      return { command: execPath, args: [candidate, ...args] };
+    }
+  }
+
+  const directCandidates =
+    platform === "win32"
+      ? [path.join(nodeDir, "npm.cmd"), path.join(nodeDir, "npm")]
+      : [path.join(nodeDir, "npm")];
+
+  for (const candidate of directCandidates) {
+    if (checkExists(candidate)) {
+      return { command: candidate, args: [...args] };
+    }
+  }
+
+  const fallback = resolveExecutable(command, {
+    cwd: options.cwd ?? homedir(),
+    env: options.env ?? process.env,
+  });
+
+  return fallback === undefined ? null : { command: fallback, args: [...args] };
+}
+
+export function withPrivateNpmPrefix(
+  plan: ProviderInstallationCommand,
+  dataDir: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): ProviderInstallationCommand {
+  if (!dataDir || !isNpmCommandName(plan.command)) return plan;
+
+  const isGlobalInstall =
+    plan.args.includes("install") &&
+    (plan.args.includes("-g") || plan.args.includes("--global"));
+
+  const hasPrefix = plan.args.some(
+    (arg) => arg === "--prefix" || arg.startsWith("--prefix="),
+  );
+
+  if (!isGlobalInstall || hasPrefix) return plan;
+
+  const { npmPrefix } = resolveManagedToolsDirs(dataDir, platform);
+
+  const globalIndex = plan.args.findIndex(
+    (arg) => arg === "-g" || arg === "--global",
+  );
+
+  const nextArgs = [
+    ...plan.args.slice(0, globalIndex + 1),
+    "--prefix",
+    npmPrefix,
+    ...plan.args.slice(globalIndex + 1),
+  ];
+
+  const quotedPrefix = /^[A-Za-z0-9_./:@+-]+$/u.test(npmPrefix)
+    ? npmPrefix
+    : `'${npmPrefix.replace(/'/gu, "'\\''")}'`;
+
+  return {
+    command: plan.command,
+    args: nextArgs,
+    displayCommand: `${plan.displayCommand} --prefix ${quotedPrefix}`,
+  };
+}
+
+function spawnPipeProcess(args: {
+  command: string;
+  args: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  verbatimArguments?: boolean;
+}): ProviderInstallationProcess {
+  const child = spawnProcess(args.command, args.args, {
+    cwd: args.cwd,
+    env: args.env,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    ...(args.verbatimArguments ? { windowsVerbatimArguments: true } : {}),
+  });
+
+  const stop = createProcessStop(child);
+
+  return {
+    stdout: child.stdout,
+    stderr: child.stderr,
+    async kill() {
+      const result = await stop();
+
+      if (result.treeTermination !== "confirmed") {
+        throw new Error("Provider updater process tree did not stop");
+      }
+    },
+    onError(listener) {
+      child.on("error", listener);
+    },
+    onClose(listener) {
+      child.on("close", listener);
+    },
+  };
+}
+
+function createProviderInstallationProcessSpawner(
+  logger: Pick<HostDaemonLogger, "warn"> = nodePtyLogger,
+): ProviderInstallationProcessSpawner {
   return {
     spawn(args) {
       const cwd = homedir();
-      const env = args.env ?? process.env;
+      const env = omitNpmScriptPolicyEnv(args.env ?? process.env);
 
-      const command = resolveExecutable(args.command, { cwd, env });
+      const npmInvocation = resolvePrivateNpmInvocation(
+        args.command,
+        args.args,
+        { cwd, env },
+      );
 
-      if (command === undefined) {
-        if (args.command === "npm") {
-          throw new Error(
-            "Node.js / npm is required to install this provider CLI. Install Node.js and try again.",
-          );
+      let command: string;
+      let spawnArgs: string[];
+
+      if (npmInvocation !== null) {
+        command = npmInvocation.command;
+        spawnArgs = npmInvocation.args;
+      } else {
+        const resolved = resolveExecutable(args.command, { cwd, env });
+
+        if (resolved === undefined) {
+          if (isNpmCommandName(args.command)) {
+            throw new Error(
+              "Node.js / npm is required to install this provider CLI. Install Node.js and try again.",
+            );
+          }
+
+          throw new Error(`Executable not found: ${args.command}`);
         }
 
-        throw new Error(`Executable not found: ${args.command}`);
+        command = resolved;
+        spawnArgs = args.args;
       }
 
       if (process.platform === "win32") {
         const isBatchCommand = /\.(?:cmd|bat)$/iu.test(command);
         let launchCommand = command;
-        let launchArgs = args.args;
+        let launchArgs = spawnArgs;
 
         if (isBatchCommand) {
           const interpreterKey = Object.keys(env)
@@ -121,82 +313,76 @@ function createProviderInstallationProcessSpawner(): ProviderInstallationProcess
 
           const batchCommand = [
             command.replace(WINDOWS_BATCH_META_PATTERN, "^$1"),
-            ...args.args.map(escapeWindowsBatchArgument),
+            ...spawnArgs.map(escapeWindowsBatchArgument),
           ].join(" ");
 
           launchCommand = interpreter;
           launchArgs = ["/d", "/v:off", "/s", "/c", `"${batchCommand}"`];
         }
 
-        const child = spawnProcess(launchCommand, launchArgs, {
+        return spawnPipeProcess({
+          command: launchCommand,
+          args: launchArgs,
           cwd,
           env,
-          stdio: ["ignore", "pipe", "pipe"],
-          windowsHide: true,
-          windowsVerbatimArguments: isBatchCommand,
+          verbatimArguments: isBatchCommand,
         });
-
-        const stop = createProcessStop(child);
-
-        return {
-          stdout: child.stdout,
-          stderr: child.stderr,
-          async kill() {
-            const result = await stop();
-
-            if (result.treeTermination !== "confirmed") {
-              throw new Error("Provider updater process tree did not stop");
-            }
-          },
-          onError(listener) {
-            child.on("error", listener);
-          },
-          onClose(listener) {
-            child.on("close", listener);
-          },
-        };
       }
-
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      ensureNodePtySpawnHelperExecutable(nodePtyLogger);
 
       const launch = resolveWorkloadQosLaunch({
         command,
-        args: args.args,
+        args: spawnArgs,
         cwd,
         env,
       });
 
-      const pty = spawnPty(launch.command, launch.args, {
-        cols: 120,
-        cwd,
-        env,
-        name: "xterm-256color",
-        rows: 30,
-      });
+      try {
+        const stdout = new PassThrough();
+        const stderr = new PassThrough();
+        ensureNodePtySpawnHelperExecutable(nodePtyLogger);
 
-      pty.onData((data) => stdout.write(data));
-      pty.onExit(() => {
-        stdout.end();
-        stderr.end();
-      });
+        const pty = spawnPty(launch.command, launch.args, {
+          cols: 120,
+          cwd,
+          env,
+          name: "xterm-256color",
+          rows: 30,
+        });
 
-      return {
-        stdout,
-        stderr,
-        kill(signal) {
-          pty.kill(signal);
+        pty.onData((data) => stdout.write(data));
+        pty.onExit(() => {
+          stdout.end();
+          stderr.end();
+        });
 
-          return true;
-        },
-        onError(listener) {
-          void listener;
-        },
-        onClose(listener) {
-          pty.onExit((event) => listener(event.exitCode, null));
-        },
-      };
+        return {
+          stdout,
+          stderr,
+          kill(signal) {
+            pty.kill(signal);
+
+            return true;
+          },
+          onError(listener) {
+            void listener;
+          },
+          onClose(listener) {
+            pty.onExit((event) => listener(event.exitCode, null));
+          },
+        };
+      } catch (error) {
+        logger.warn(
+          { err: error, command: launch.command },
+          "PTY unavailable for provider installation; falling back to piped process",
+        );
+
+        return spawnPipeProcess({
+          command: launch.command,
+          args: launch.args,
+          cwd,
+          env,
+        });
+      }
     },
   };
 }
@@ -205,6 +391,7 @@ export function streamProviderInstallation(args: {
   providerId: string;
   plan: ProviderInstallationCommand;
   env?: NodeJS.ProcessEnv;
+  logger?: Pick<HostDaemonLogger, "warn">;
   processSpawner?: ProviderInstallationProcessSpawner;
 }): ReadableStream<Uint8Array> {
   if (activeProviderId !== null) {
@@ -253,7 +440,8 @@ export function streamProviderInstallation(args: {
         if (args.env !== undefined) processArgs.env = args.env;
 
         child = (
-          args.processSpawner ?? createProviderInstallationProcessSpawner()
+          args.processSpawner ??
+          createProviderInstallationProcessSpawner(args.logger)
         ).spawn(processArgs);
       } catch (error) {
         write({
@@ -311,13 +499,37 @@ export function streamProviderInstallation(args: {
   });
 }
 
-function providerCliEnvFromShellEnv(
+export function providerCliEnvFromShellEnv(
   shellEnv: NodeJS.ProcessEnv,
+  dataDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const sanitized = sanitizeInheritedChildProcessEnv({
-    env: { ...process.env, ...shellEnv },
-    ...(shellEnv.PATH === undefined ? {} : { shellPath: shellEnv.PATH }),
-  });
+  const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...shellEnv };
+
+  const sanitized = omitNpmScriptPolicyEnv(
+    sanitizeInheritedChildProcessEnv({
+      env: mergedEnv,
+      ...(shellEnv.PATH === undefined ? {} : { shellPath: shellEnv.PATH }),
+    }),
+  );
+
+  if (dataDir) {
+    const tools = resolveManagedToolsDirs(dataDir, platform);
+    const delimiter = platform === "win32" ? ";" : ":";
+
+    const existing = sanitized.PATH
+      ? sanitized.PATH.split(delimiter).filter(Boolean)
+      : [];
+
+    const ordered: string[] = [];
+
+    for (const entry of [tools.toolsBinDir, tools.npmBinDir, ...existing]) {
+      if (!ordered.includes(entry)) ordered.push(entry);
+    }
+
+    sanitized.PATH = ordered.join(delimiter);
+    sanitized.NPM_CONFIG_PREFIX = tools.npmPrefix;
+  }
 
   delete sanitized.ELECTRON_RUN_AS_NODE;
   delete sanitized.CLAUDECODE;
@@ -448,43 +660,211 @@ function installationVerificationPassed(
   return false;
 }
 
+const providerInstallLocks = new WeakMap<
+  ServerMoveService,
+  Map<string, string>
+>();
+
+const npmPrefixLocks = new WeakMap<ServerMoveService, Map<string, string>>();
+
+function tryAcquireMapLock(
+  store: WeakMap<ServerMoveService, Map<string, string>>,
+  admission: ServerMoveService,
+  key: string,
+  ownerId: string,
+): boolean {
+  let locks = store.get(admission);
+
+  if (locks === undefined) {
+    locks = new Map();
+    store.set(admission, locks);
+  }
+
+  const existing = locks.get(key);
+
+  if (existing !== undefined && existing !== ownerId) return false;
+  locks.set(key, ownerId);
+
+  return true;
+}
+
+function releaseMapLock(
+  store: WeakMap<ServerMoveService, Map<string, string>>,
+  admission: ServerMoveService,
+  key: string,
+  ownerId: string,
+): void {
+  const locks = store.get(admission);
+
+  if (locks?.get(key) === ownerId) {
+    locks.delete(key);
+  }
+}
+
+function tryAcquireProviderInstallLock(
+  admission: ServerMoveService,
+  providerId: string,
+  ownerId: string,
+): boolean {
+  return tryAcquireMapLock(
+    providerInstallLocks,
+    admission,
+    providerId,
+    ownerId,
+  );
+}
+
+function releaseProviderInstallLock(
+  admission: ServerMoveService,
+  providerId: string,
+  ownerId: string,
+): void {
+  releaseMapLock(providerInstallLocks, admission, providerId, ownerId);
+}
+
+function tryAcquireNpmPrefixLock(
+  admission: ServerMoveService,
+  npmPrefix: string,
+  ownerId: string,
+): boolean {
+  return tryAcquireMapLock(
+    npmPrefixLocks,
+    admission,
+    path.resolve(npmPrefix),
+    ownerId,
+  );
+}
+
+function releaseNpmPrefixLock(
+  admission: ServerMoveService,
+  npmPrefix: string,
+  ownerId: string,
+): void {
+  releaseMapLock(npmPrefixLocks, admission, path.resolve(npmPrefix), ownerId);
+}
+
+function assertRuntimeAllowsProviderInstall(
+  admission: ServerMoveService,
+): void {
+  const status = admission.runtimeUpdateStatus("runtime");
+
+  if (
+    (status.held && status.scope === "runtime") ||
+    status.activation ||
+    status.directProbe
+  ) {
+    throw new ExpectedCommandDispatchError(
+      "runtime_update_busy",
+      status.activation
+        ? "Worker admission is held for a server move activation"
+        : status.directProbe
+          ? "Worker admission is held for direct access handoff"
+          : "Worker admission is held for a private runtime update",
+    );
+  }
+}
+
+function isProviderInstallLockHeld(
+  admission: ServerMoveService,
+  providerId: string,
+  ownerId: string,
+): boolean {
+  return providerInstallLocks.get(admission)?.get(providerId) === ownerId;
+}
+
+type ProviderInstallationAdmission =
+  | { kind: "install-lock"; providerId: string; ownerId: string }
+  | { kind: "provider-hold"; ownerId: string };
+
+function releaseProviderInstallationAdmission(
+  admission: ServerMoveService,
+  held: ProviderInstallationAdmission,
+): void {
+  if (held.kind === "install-lock") {
+    releaseProviderInstallLock(admission, held.providerId, held.ownerId);
+
+    return;
+  }
+
+  admission.releaseRuntimeUpdateHold(held.ownerId);
+}
+
 export async function runProviderInstallationOnHost(
   command: CommandOf<"provider.installation.run">,
   options: CommandDispatchOptions,
 ): Promise<HostDaemonOnlineRpcResult<"provider.installation.run">> {
   const admission = requireServerMove(options);
-  const ownCommands = options.runtimeUpdateOwnCommands ?? 0;
   const ownerId = randomUUID();
-  let acquired = admission.tryAcquireProviderUpdateHold(ownCommands, ownerId);
+  let held: ProviderInstallationAdmission;
 
-  if (
-    !acquired &&
-    !admission.runtimeUpdateStatus("provider").held &&
-    admission.tryReserveProviderUpdateDrain(ownCommands, ownerId, 15_000)
-  ) {
-    const deadline = Date.now() + 15_000;
+  if (command.action === "install") {
+    assertRuntimeAllowsProviderInstall(admission);
 
-    try {
-      while (!acquired && Date.now() < deadline) {
-        await sleep(100);
-        acquired = admission.tryAcquireProviderUpdateHold(ownCommands, ownerId);
-      }
-    } finally {
-      if (!acquired) admission.releaseProviderUpdateDrainReservation(ownerId);
+    if (
+      !tryAcquireProviderInstallLock(admission, command.providerId, ownerId)
+    ) {
+      throw new ExpectedCommandDispatchError(
+        "runtime_update_busy",
+        `Provider installation already running for ${command.providerId}`,
+      );
     }
-  }
 
-  if (!acquired) {
-    throw new ExpectedCommandDispatchError(
-      "runtime_update_busy",
-      runtimeUpdateBusyMessage(admission, ownCommands, ownerId, [], "provider"),
+    held = { kind: "install-lock", providerId: command.providerId, ownerId };
+  } else {
+    const ownCommands = options.runtimeUpdateOwnCommands ?? 0;
+
+    let acquired = admission.tryAcquireProviderUpdateHold(
+      ownCommands,
+      ownerId,
+      command.providerId,
     );
+
+    if (
+      !acquired &&
+      !admission.runtimeUpdateStatus("provider", command.providerId).held &&
+      admission.tryReserveProviderUpdateDrain(
+        ownCommands,
+        ownerId,
+        15_000,
+        command.providerId,
+      )
+    ) {
+      const deadline = Date.now() + 15_000;
+
+      try {
+        while (!acquired && Date.now() < deadline) {
+          await sleep(100);
+          acquired = admission.tryAcquireProviderUpdateHold(
+            ownCommands,
+            ownerId,
+            command.providerId,
+          );
+        }
+      } finally {
+        if (!acquired) admission.releaseProviderUpdateDrainReservation(ownerId);
+      }
+    }
+
+    if (!acquired) {
+      throw new ExpectedCommandDispatchError(
+        "runtime_update_busy",
+        runtimeUpdateBusyMessage(
+          admission,
+          ownCommands,
+          ownerId,
+          [],
+          "provider",
+        ),
+      );
+    }
+
+    held = { kind: "provider-hold", ownerId };
   }
 
   try {
     return await executeProviderInstallationOnHost(command, options);
   } finally {
-    admission.releaseRuntimeUpdateHold(ownerId);
+    releaseProviderInstallationAdmission(admission, held);
   }
 }
 
@@ -501,6 +881,7 @@ async function executeProviderInstallationOnHost(
   try {
     const env = providerCliEnvFromShellEnv(
       options.runtimeManager.getShellEnv(),
+      options.dataDir,
     );
 
     const bridgeLaunch = await resolveRuntimeBridgeLaunch(
@@ -531,17 +912,61 @@ async function executeProviderInstallationOnHost(
       };
     }
 
+    const plan = withPrivateNpmPrefix(run.command, options.dataDir);
+    const admission = options.serverMove;
+    const lockOwnerId = randomUUID();
+    let lockedNpmPrefix: string | null = null;
+
+    if (options.dataDir && isNpmCommandName(plan.command)) {
+      const npmPrefix = resolveManagedToolsDirs(options.dataDir).npmPrefix;
+
+      if (
+        admission !== undefined &&
+        !tryAcquireNpmPrefixLock(admission, npmPrefix, lockOwnerId)
+      ) {
+        return {
+          events: [
+            {
+              type: "error",
+              provider: command.providerId,
+              code: "provider_installation_in_progress",
+              message: `Another npm installation is currently modifying ${npmPrefix}. Wait for it to finish, then retry.`,
+            },
+          ],
+        };
+      }
+
+      lockedNpmPrefix = admission !== undefined ? npmPrefix : null;
+    }
+
     const stream =
       options.streamProviderInstallation ?? streamProviderInstallation;
 
-    let events = await readProviderCliInstallEvents(
-      stream({
-        providerId: command.providerId,
-        plan: run.command,
-        env,
-      }),
-      callbacks?.onEvent,
-    );
+    let events: ProviderCliInstallEvent[];
+
+    try {
+      if (lockedNpmPrefix !== null) {
+        mkdirSync(lockedNpmPrefix, { recursive: true });
+      } else if (options.dataDir && isNpmCommandName(plan.command)) {
+        mkdirSync(resolveManagedToolsDirs(options.dataDir).npmPrefix, {
+          recursive: true,
+        });
+      }
+
+      events = await readProviderCliInstallEvents(
+        stream({
+          providerId: command.providerId,
+          plan,
+          env,
+          logger: options.logger,
+        }),
+        callbacks?.onEvent,
+      );
+    } finally {
+      if (lockedNpmPrefix !== null && admission !== undefined) {
+        releaseNpmPrefixLock(admission, lockedNpmPrefix, lockOwnerId);
+      }
+    }
 
     if (events.some((event) => event.type === "completed" && event.success)) {
       callbacks?.onVerifying();
@@ -622,8 +1047,9 @@ async function settleProviderInstallationOperation(args: {
   entry: ProviderInstallationOperationEntry;
   options: CommandDispatchOptions;
   admission: ServerMoveService;
+  held: ProviderInstallationAdmission;
 }): Promise<void> {
-  const { entry, options, admission } = args;
+  const { entry, options, admission, held } = args;
   const { command, operation } = entry;
   let state: "completed" | "failed" = "failed";
 
@@ -655,7 +1081,7 @@ async function settleProviderInstallationOperation(args: {
     });
   } finally {
     try {
-      admission.releaseRuntimeUpdateHold(command.operationId);
+      releaseProviderInstallationAdmission(admission, held);
     } catch (error) {
       state = "failed";
       operation.events = operation.events.map((event) =>
@@ -702,26 +1128,62 @@ export async function startProviderInstallationOnHost(
     return installationOperationSnapshot(previous.operation);
   }
 
-  const ownCommands = options.runtimeUpdateOwnCommands ?? 0;
+  let held: ProviderInstallationAdmission;
 
-  if (
-    admission.runtimeUpdateStatus("provider").held ||
-    !admission.tryAcquireProviderUpdateHold(ownCommands, command.operationId)
-  ) {
-    if (!admission.runtimeUpdateStatus("provider").held) {
-      admission.tryReserveProviderUpdateDrain(ownCommands, command.operationId);
+  if (command.action === "install") {
+    assertRuntimeAllowsProviderInstall(admission);
+
+    if (
+      !tryAcquireProviderInstallLock(
+        admission,
+        command.providerId,
+        command.operationId,
+      )
+    ) {
+      throw new ExpectedCommandDispatchError(
+        "runtime_update_busy",
+        `Provider installation already running for ${command.providerId}`,
+      );
     }
 
-    throw new ExpectedCommandDispatchError(
-      "runtime_update_busy",
-      runtimeUpdateBusyMessage(
-        admission,
+    held = {
+      kind: "install-lock",
+      providerId: command.providerId,
+      ownerId: command.operationId,
+    };
+  } else {
+    const ownCommands = options.runtimeUpdateOwnCommands ?? 0;
+
+    if (
+      admission.runtimeUpdateStatus("provider", command.providerId).held ||
+      !admission.tryAcquireProviderUpdateHold(
         ownCommands,
         command.operationId,
-        [],
-        "provider",
-      ),
-    );
+        command.providerId,
+      )
+    ) {
+      if (!admission.runtimeUpdateStatus("provider", command.providerId).held) {
+        admission.tryReserveProviderUpdateDrain(
+          ownCommands,
+          command.operationId,
+          undefined,
+          command.providerId,
+        );
+      }
+
+      throw new ExpectedCommandDispatchError(
+        "runtime_update_busy",
+        runtimeUpdateBusyMessage(
+          admission,
+          ownCommands,
+          command.operationId,
+          [],
+          "provider",
+        ),
+      );
+    }
+
+    held = { kind: "provider-hold", ownerId: command.operationId };
   }
 
   for (const [operationId, entry] of operations) {
@@ -747,7 +1209,12 @@ export async function startProviderInstallationOnHost(
   };
 
   operations.set(command.operationId, entry);
-  void settleProviderInstallationOperation({ entry, options, admission });
+  void settleProviderInstallationOperation({
+    entry,
+    options,
+    admission,
+    held,
+  });
 
   return installationOperationSnapshot(entry.operation);
 }
@@ -761,6 +1228,20 @@ export async function getProviderInstallationOnHost(
   const entry = providerInstallationOperations
     .get(admission)
     ?.get(command.operationId);
+
+  if (entry?.command.action === "install") {
+    const held = isProviderInstallLockHeld(
+      admission,
+      entry.command.providerId,
+      entry.command.operationId,
+    );
+
+    return {
+      operation: installationOperationSnapshot(entry.operation),
+      held,
+      holdOwner: held ? entry.command.operationId : null,
+    };
+  }
 
   const { held, holdOwner } = admission.runtimeUpdateStatus();
 

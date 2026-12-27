@@ -132,6 +132,8 @@ export default experimental_defineHostEntry({
       managedHost(context).managedInspect(input, context.signal),
     managedList: (input, context) =>
       managedHost(context).managedList(input, context.signal),
+    managedListErrors: (_input, context) =>
+      managedHost(context).managedListErrors(),
     managedOwnerDecision: (input, context) =>
       managedHost(context).managedOwnerDecision(input, context.signal),
     managedReview: (input, context) =>

@@ -5,6 +5,26 @@ summary: Command reference for customizing the Omnyo app color palette, typograp
 intent: Explain the CLI theme surface, server-backed app customization, and push-notification device registration.
 editingNotes: Keep flags accurate against the CLI implementation. Theme details live in the omnyo-cli skill's references/theming.md.
 ---
+
+## Section index
+
+Fetch only the needed section (lines relative to this file; omit reading the full 50.3 KB guide):
+
+- L30-L36: Interface detail
+- L37-L75: Theming — palette and typography
+- L76-L121: Packaged launcher settings
+- L122-L325: Server-backed General settings
+- L326-L414: Server-backed keyboard shortcuts
+- L415-L462: Push notifications
+- L463-L513: Host files and voice transcription
+- L514-L551: Server-backed sidebar preferences
+- L552-L567: Sidebar footer actions
+- L568-L597: Model picker favorites and hidden models
+- L598-L749: Client-local UI preferences
+- L750-L782: Opt-in server performance diagnostics
+- L783-L794: Default machine for new chats
+- L795-L797: Usage privacy
+
 Customization commands
 
 Interface detail

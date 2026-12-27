@@ -148,16 +148,22 @@ function resolveSubject(
   const auth = getRequestAuthSource(context);
   const spawn = capability === "spawn";
 
+  const isOwnerMachineThread =
+    scope?.source === "machine" &&
+    (auth === "gate-machine" || auth === "daemon-machine") &&
+    getRequestCallerSurface(context) === "agent" &&
+    isWorkspaceOwner(getRequestPrincipal(context));
+
+  const isLocalOwnerThread =
+    scope?.source === "thread" && auth === "local-owner";
+
   if (
     !scope ||
     !threadId ||
     scope.allowedHostIds.has(targetHostId) ||
     (spawn
-      ? scope.source !== "machine" ||
-        (auth !== "gate-machine" && auth !== "daemon-machine") ||
-        getRequestCallerSurface(context) !== "agent" ||
-        !isWorkspaceOwner(getRequestPrincipal(context))
-      : scope.source !== "thread" || auth !== "local-owner") ||
+      ? !isOwnerMachineThread
+      : !isLocalOwnerThread && !isOwnerMachineThread) ||
     context.req.header(INBOX_CALLER_AUTOMATION_HEADER) ||
     context.req.header(INBOX_CALLER_AUTOMATION_RUN_HEADER)
   )
@@ -252,7 +258,8 @@ function automaticKeys(subject: Subject) {
       subject.capability === "command" ||
       subject.capability === "read" ||
       subject.capability === "write" ||
-      subject.capability === "inspect"
+      subject.capability === "inspect" ||
+      subject.capability === "spawn"
     )
   )
     return [];
@@ -638,8 +645,6 @@ export function machineAccessState(
       continue;
     }
 
-    if (capability === "spawn") continue;
-
     if (
       row.decision !== "chat" &&
       row.decision !== "project" &&
@@ -769,7 +774,13 @@ export function decideMachineAccess(
     stale();
 
   if (pending.subject.capability === "spawn") {
-    if (decision !== "deny" && decision !== "once") stale();
+    if (
+      decision !== "deny" &&
+      decision !== "once" &&
+      decision !== "chat" &&
+      decision !== "project"
+    )
+      stale();
     pending.settle(decision);
 
     return;
@@ -942,7 +953,7 @@ function waitForDecision(
   });
 }
 
-/** Only the waiting launch may consume the decision. Never consult or save grants. */
+/** Consult saved grants (including Automatic Access) before waiting for owner approval. */
 export async function approveChildLaunch(
   context: Pick<Context<{}>, "get" | "req">,
   deps: AppDeps,
@@ -950,10 +961,13 @@ export async function approveChildLaunch(
   detail: string,
   stillCurrent: () => boolean,
 ) {
-  if (context.req.header(MACHINE_ACCESS_REQUEST_HEADER) !== "1") return false;
   const subject = resolveSubject(context, deps, targetHostId, "spawn");
 
   if (!subject || subject.kind !== "interactive") return false;
+
+  if (findGrant(deps, subject)) return true;
+
+  if (context.req.header(MACHINE_ACCESS_REQUEST_HEADER) !== "1") return false;
 
   const row = await waitForDecision(
     context,
@@ -963,7 +977,12 @@ export async function approveChildLaunch(
     stillCurrent,
   );
 
-  return row.decision === "once";
+  return (
+    row.decision === "once" ||
+    row.decision === "chat" ||
+    row.decision === "project" ||
+    row.decision === "machine"
+  );
 }
 
 export async function requestMachineAccess(

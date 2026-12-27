@@ -996,7 +996,15 @@ export async function resolveProviderOperationContext(
     project,
     projectCheckout,
     record,
-    thread,
+
+    thread:
+      intent.automaticOrigin &&
+      thread.environmentId &&
+      getEnvironment(deps.db, thread.environmentId)?.hostId ===
+        intent.automaticOrigin &&
+      host.id !== intent.automaticOrigin
+        ? { ...thread, environmentId: null }
+        : thread,
   });
 }
 

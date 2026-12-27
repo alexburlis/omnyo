@@ -185,6 +185,8 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
       "ThreadCompanionInstance createPortal@container",
     "apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx":
       "SELECTION_MENU_CONTENT_CLASS z=50, TimelineSelectionMenu PopoverPrimitive.Portal@body",
+    "apps/app/src/components/ui/GlobalContextMenuHost.tsx":
+      "GlobalContextMenuHost z=110",
     "apps/app/src/components/ui/markdown-code-fence-renderers.tsx":
       "CodeFenceRendererHost createPortal@entry.container",
     "apps/app/src/components/ui/route-navigation-indicator.tsx":

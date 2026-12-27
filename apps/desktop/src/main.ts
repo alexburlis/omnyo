@@ -1931,6 +1931,7 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
   registerDesktopContextMenu({
     window: nativeWindow ?? undefined,
     webContents: browserWindow.webContents,
+    mode: "app",
     openExternalUrl: openDesktopExternalUrl,
   });
   browserWindow.on("enter-full-screen", () => {
@@ -2476,7 +2477,25 @@ function openConnectSignIn(
     width: 520,
   });
 
-  registerAuxiliaryWindowContextMenu(signInWindow);
+  registerAuxiliaryWindowContextMenu(signInWindow, {
+    mode: "auth",
+    pageNavigation: {
+      canGoBack: () => signInWindow.webContents.navigationHistory.canGoBack(),
+      canGoForward: () =>
+        signInWindow.webContents.navigationHistory.canGoForward(),
+      goBack: () => {
+        if (!signInWindow.isDestroyed())
+          signInWindow.webContents.navigationHistory.goBack();
+      },
+      goForward: () => {
+        if (!signInWindow.isDestroyed())
+          signInWindow.webContents.navigationHistory.goForward();
+      },
+      reload: () => {
+        if (!signInWindow.isDestroyed()) signInWindow.webContents.reload();
+      },
+    },
+  });
   connectSignInWindow = signInWindow;
   let completed = false;
 
@@ -3014,7 +3033,7 @@ async function loadLogViewerWindow(
     width: 1180,
   });
 
-  registerAuxiliaryWindowContextMenu(browserWindow);
+  registerAuxiliaryWindowContextMenu(browserWindow, { mode: "logs" });
 
   if (process.platform === "darwin")
     browserWindow.setRepresentedFilename(args.logDir);

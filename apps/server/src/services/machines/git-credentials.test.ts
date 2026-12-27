@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { MachineGitProvider } from "./git-credentials.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  resolveBrokerGitHubToken,
   resolveGitCredentials,
   machineGitHealth,
   githubRepositoryIdentity,
@@ -326,5 +327,85 @@ for (let line = readLine(); line !== null; line = readLine()) {
 
     expect(result.stdout).not.toContain("credential");
     expect(result.stdout).not.toContain("test-private-token");
+  });
+
+  it("issues scoped broker tokens and fails closed on disallowed operations or principals", async () => {
+    const issueScopedToken = vi.fn(async () => ({
+      token: "ghs_broker_scoped",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }));
+
+    const provider: MachineGitProvider = {
+      status: vi.fn(async () => ({
+        connected: true,
+        repositories: ["octocat/private"],
+      })),
+      issueReadToken: vi.fn(async () => "ghs_read_only"),
+      issueScopedToken,
+    };
+
+    expect(
+      await resolveBrokerGitHubToken(
+        {
+          principalKey: "local-owner",
+          repo: "Octocat/Private",
+          operation: "pr-read",
+          runId: "run-1",
+        },
+        provider,
+      ),
+    ).toMatchObject({
+      ok: true,
+      token: "ghs_broker_scoped",
+      repository: "octocat/private",
+      operation: "pr-read",
+    });
+
+    expect(
+      await resolveBrokerGitHubToken(
+        {
+          principalKey: "local-owner",
+          repo: "octocat/private",
+          operation: "merge",
+        },
+        provider,
+      ),
+    ).toEqual({ ok: false, reason: "operation_denied" });
+
+    expect(
+      await resolveBrokerGitHubToken(
+        {
+          principalKey: "member-a",
+          repo: "octocat/private",
+          operation: "clone",
+        },
+        provider,
+      ),
+    ).toEqual({ ok: false, reason: "forbidden" });
+
+    expect(
+      await resolveBrokerGitHubToken(
+        {
+          principalKey: "local-owner",
+          repo: "octocat/private",
+          operation: "clone",
+        },
+        undefined,
+      ),
+    ).toEqual({ ok: false, reason: "provider_unavailable" });
+
+    expect(
+      await resolveBrokerGitHubToken(
+        {
+          principalKey: "local-owner",
+          repo: "octocat/private",
+          operation: "publish",
+        },
+        {
+          status: provider.status,
+          issueReadToken: provider.issueReadToken,
+        },
+      ),
+    ).toEqual({ ok: false, reason: "operation_denied" });
   });
 });

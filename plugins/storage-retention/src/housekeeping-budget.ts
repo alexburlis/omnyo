@@ -5,6 +5,9 @@ import type {
 } from "./housekeeping-contract.js";
 
 export const independentLocalStages = [
+  "dev-caches",
+  "apple-simulators-and-devtools",
+  "disk-watch",
   "simulators",
   "devtools",
   "worktrees",

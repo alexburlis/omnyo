@@ -138,6 +138,9 @@ function projectHost(
 
   if (filter.threadId === null && snapshot.inventory) base.inventory = snapshot.inventory;
 
+  if (filter.threadId === null && snapshot.orphanDaemons?.length)
+    base.orphanDaemons = snapshot.orphanDaemons;
+
   if (snapshot.status !== "ok")
     return {
       ...base,

@@ -288,6 +288,7 @@
         "apps/server/src/services/server-move/**/*.ts",
         "apps/server/src/services/install/omnyo-app-artifact.ts",
         "apps/server/src/services/system/code-themes.ts",
+        "apps/server/src/services/system/data-dir-retention.ts",
         "apps/server/src/services/system/managed-app-config.ts",
         "apps/server/src/services/system/custom-themes.ts",
         "apps/server/src/services/hosts/macos-service-replacement.ts",

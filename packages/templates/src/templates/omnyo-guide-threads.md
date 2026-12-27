@@ -5,6 +5,29 @@ summary: Command reference for thread spawning, inspecting, messaging, and lifec
 intent: Provide complete thread command documentation for agents.
 editingNotes: Keep flags accurate against the CLI implementation. Run the json-flag-enforcement and command-output tests after changes.
 ---
+
+## Section index
+
+Fetch only the needed section (lines relative to this file; omit reading the full 58.2 KB guide):
+
+- L31-L46: Thread commands overview
+- L47-L122: Native questions and callback dependencies
+- L123-L237: Inbox, waits and work
+- L238-L351: Spawning
+- L352-L385: Forking
+- L386-L406: Editing a sent message
+- L407-L452: Listing
+- L453-L459: Sections
+- L460-L474: Groups
+- L475-L535: Inspecting
+- L536-L567: Opening threads and files in the app
+- L568-L638: Messaging
+- L639-L672: Ownership
+- L673-L771: Interactions
+- L772-L776: Persisted panel tabs
+- L777-L861: Lifecycle
+- L862-L916: Shelf
+
 Thread commands
 
 Every command supports --json for machine-readable output.

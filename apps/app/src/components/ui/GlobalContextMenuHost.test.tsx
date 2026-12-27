@@ -111,26 +111,39 @@ function renderHost({
 }
 
 describe("GlobalContextMenuHost", () => {
-  it("offers pane-scoped actions for unclaimed surfaces and copies a selection before focus changes", async () => {
+  it("offers scoped Select all only inside readable content and copies a selection before focus changes", async () => {
     delete window.omnyoDesktop;
     renderHost({
       children: (
         <>
-          <aside>Unrelated</aside>
-          <section data-pane-content="">
+          <aside data-testid="chrome">Unrelated</aside>
+          <article data-pane-content="">
             <span>First</span>
             <span>Second</span>
-          </section>
+          </article>
         </>
       ),
     });
+    const chrome = screen.getByTestId("chrome");
+    fireEvent.contextMenu(chrome, { button: 2 });
+
+    const chromeMenu = await screen.findByRole("menu", {
+      name: "Omnyo actions",
+    });
+
+    expect(screen.queryByRole("menuitem", { name: "Select all" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Reload" })).toBeTruthy();
+    fireEvent.keyDown(chromeMenu, { key: "Escape" });
+
     const text = screen.getByText("First");
     const selection = document.getSelection()!;
     selection.selectAllChildren(text);
     expect(fireEvent.contextMenu(text, { button: 2 })).toBe(false);
     await screen.findByRole("menu", { name: "Omnyo actions" });
     selection.removeAllRanges();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /^Copy\s*(?:⌘C|Ctrl\+C)$/ }),
+    );
     expect(mockCopyToClipboard.mock.calls[0]?.[0]).toBe("First");
     fireEvent.contextMenu(text, { button: 2 });
     fireEvent.click(
@@ -210,7 +223,7 @@ describe("GlobalContextMenuHost", () => {
     await waitFor(() => expect(document.activeElement).toBe(child));
   });
 
-  it("opens a native surface menu at the pointer and leaves desktop text editing alone", async () => {
+  it("renders custom HTML glass menus on macOS desktop instead of calling showContextMenu and leaves text editing native", async () => {
     document.documentElement.dataset.desktopPlatform = "macos";
     const show = vi.fn(async () => null);
     window.omnyoDesktop!.showContextMenu = show;
@@ -218,6 +231,7 @@ describe("GlobalContextMenuHost", () => {
       children: (
         <>
           <div>Workspace</div>
+          <article>Selected text</article>
           <textarea />
         </>
       ),
@@ -227,37 +241,44 @@ describe("GlobalContextMenuHost", () => {
       clientX: 21,
       clientY: 45,
     });
-    await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
-    expect(show).toHaveBeenCalledWith(
-      expect.objectContaining({
-        x: 21,
-        y: 45,
-        items: expect.arrayContaining([
-          expect.objectContaining({ label: "Select all" }),
-        ]),
+    const menu = await screen.findByRole("menu", { name: "Omnyo actions" });
+    expect(menu.hasAttribute("data-omnyo-context-menu")).toBe(true);
+    expect(show).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menuitem", { name: "Select all" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: /Reload/ })).toBeTruthy();
+    fireEvent.keyDown(menu, { key: "Escape" });
+
+    const article = screen.getByText("Selected text");
+    const selection = document.getSelection()!;
+    selection.selectAllChildren(article);
+    expect(
+      fireEvent.contextMenu(article, {
+        button: 2,
+        clientX: 30,
+        clientY: 60,
       }),
-    );
+    ).toBe(false);
+    await screen.findByRole("menu", { name: "Omnyo actions" });
+    expect(
+      screen.getByRole("menuitem", { name: /^Copy\s*(?:⌘C|Ctrl\+C)$/ }),
+    ).toBeTruthy();
+    expect(show).not.toHaveBeenCalled();
+    selection.removeAllRanges();
+
     expect(
       fireEvent.contextMenu(screen.getByRole("textbox"), { button: 2 }),
     ).toBe(true);
-    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).not.toHaveBeenCalled();
   });
 
-  it("uses the desktop bridge for a real link in macOS chrome", async () => {
+  it("uses the custom HTML menu for a real link in macOS chrome", async () => {
     document.documentElement.dataset.desktopPlatform = "macos";
     const desktop = window.omnyoDesktop;
 
     if (!desktop) throw new Error("Missing test desktop bridge");
 
     const show = vi.fn<NonNullable<typeof desktop.showContextMenu>>(
-      async (request) => {
-        return (
-          request.items.find(
-            (item) =>
-              item.type === "item" && item.label === "Open in external browser",
-          )?.id ?? null
-        );
-      },
+      async () => null,
     );
 
     desktop.showContextMenu = show;
@@ -272,14 +293,118 @@ describe("GlobalContextMenuHost", () => {
       clientY: 80,
     });
 
-    await waitFor(() =>
-      expect(mockDesktopOpenExternalUrl).toHaveBeenCalledWith(
-        "https://example.com/docs",
-      ),
+    const menu = await screen.findByRole("menu", { name: "Web link actions" });
+    expect(menu.hasAttribute("data-omnyo-context-menu")).toBe(true);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Open in external browser" }),
     );
-    expect(show).toHaveBeenCalledTimes(1);
-    expect(show.mock.calls[0]?.[0]).toMatchObject({ x: 120, y: 80 });
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(mockDesktopOpenExternalUrl).toHaveBeenCalledWith(
+      "https://example.com/docs",
+    );
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it("opens custom image and video menus and elevates image menus above the lightbox", async () => {
+    renderHost({
+      children: (
+        <>
+          <img
+            src="https://example.com/photo.png"
+            alt="Photo"
+            data-testid="content-img"
+          />
+          <div data-media-viewer="">
+            <img
+              src="https://example.com/full.png"
+              alt="Lightbox photo"
+              data-testid="lightbox-img"
+            />
+          </div>
+          <img
+            src="https://example.com/icon.png"
+            alt=""
+            aria-hidden="true"
+            data-testid="decorative-img"
+          />
+          <video src="https://example.com/clip.mp4" data-testid="video" />
+        </>
+      ),
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("content-img"), { button: 2 });
+    const imgMenu = await screen.findByRole("menu", { name: "Image actions" });
+    expect(screen.getByRole("menuitem", { name: "Copy image" })).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "Copy image link" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "Open image in external browser" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Save image…" })).toBeTruthy();
+    expect(imgMenu.className).not.toContain("z-[110]");
+    fireEvent.keyDown(imgMenu, { key: "Escape" });
+
+    fireEvent.contextMenu(screen.getByTestId("lightbox-img"), { button: 2 });
+
+    const lightboxMenu = await screen.findByRole("menu", {
+      name: "Image actions",
+    });
+
+    expect(lightboxMenu.className).toContain("z-[110]");
+    fireEvent.keyDown(lightboxMenu, { key: "Escape" });
+
+    fireEvent.contextMenu(screen.getByTestId("decorative-img"), { button: 2 });
+
+    const surfaceMenu = await screen.findByRole("menu", {
+      name: "Omnyo actions",
+    });
+
+    fireEvent.keyDown(surfaceMenu, { key: "Escape" });
+
+    const videoEl = screen.getByTestId("video") as HTMLVideoElement;
+    fireEvent.contextMenu(videoEl, { button: 2 });
+
+    const videoMenu = await screen.findByRole("menu", {
+      name: "Video actions",
+    });
+
+    expect(screen.getByRole("menuitem", { name: "Play" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Mute" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+    expect(videoEl.muted).toBe(true);
+    fireEvent.keyDown(videoMenu, { key: "Escape" });
+  });
+
+  it("allows right-clicking a second target immediately while another context menu is open", async () => {
+    renderHost({
+      children: (
+        <>
+          <a href="https://example.com/one" data-testid="link-one">
+            One
+          </a>
+          <a href="mailto:two@example.com" data-testid="link-two">
+            Two
+          </a>
+        </>
+      ),
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("link-one"), {
+      button: 2,
+      clientX: 10,
+      clientY: 20,
+    });
+    await screen.findByRole("menu", { name: "Web link actions" });
+
+    expect(document.body.style.pointerEvents).not.toBe("none");
+
+    fireEvent.contextMenu(screen.getByTestId("link-two"), {
+      button: 2,
+      clientX: 200,
+      clientY: 140,
+    });
+    await screen.findByRole("menu", { name: "Email link actions" });
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
   });
 
   it("opens web link menu everywhere with external browser, in-app browser, copy, and preference toggle", async () => {
@@ -409,7 +534,7 @@ describe("GlobalContextMenuHost", () => {
     expect(screen.getByRole("menuitem", { name: "Copy link" })).toBeTruthy();
   });
 
-  it("uses surface actions for inert links and respects media, editing and handled events", async () => {
+  it("uses surface actions for inert links and respects input and handled events", async () => {
     renderHost({
       children: (
         <>
@@ -450,7 +575,18 @@ describe("GlobalContextMenuHost", () => {
       fireEvent.keyDown(menu, { key: "Escape" });
     }
 
-    for (const testId of ["img", "input", "handled-link"]) {
+    fireEvent.contextMenu(screen.getByTestId("img"), { button: 2 });
+    const imgMenu = await screen.findByRole("menu", { name: "Image actions" });
+    expect(screen.getByRole("menuitem", { name: "Copy image" })).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "Open image in external browser" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "Open in external browser" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(imgMenu, { key: "Escape" });
+
+    for (const testId of ["input", "handled-link"]) {
       fireEvent.contextMenu(screen.getByTestId(testId), { button: 2 });
       expect(screen.queryByRole("menu")).toBeNull();
     }

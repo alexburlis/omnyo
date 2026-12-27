@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 
 const args = process.argv.slice(2);
+
+const checkOnly = args.includes("--check");
 
 const source = args.find((arg) => arg !== "--check");
 
@@ -34,6 +36,71 @@ const references =
 if (!original.includes("name: solve-sentry-issues") || !references.test(original))
   throw new Error("Shared solver skill format changed; review its portable adaptation");
 
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+
+const sourceSha256 = digest(original);
+
+const bundledSkillPath = join(destination, "SKILL.md");
+
+const bundledSkill = await readFile(bundledSkillPath, "utf8");
+
+const bundledSha256 = digest(bundledSkill);
+
+const referencesDir = join(destination, "references");
+
+const hasSplitReferences = await access(referencesDir).then(
+  () => true,
+  () => false,
+);
+
+let referenceText = "";
+
+if (hasSplitReferences) {
+  const entries = (await readdir(referencesDir)).filter((name) => name.endsWith(".md")).sort();
+
+  for (const name of entries) {
+    referenceText += await readFile(join(referencesDir, name), "utf8");
+  }
+}
+
+if (/\/Users\/|[A-Z]:\\Users\\|\]\(\//u.test(bundledSkill + referenceText + metadata))
+  throw new Error("Bundled solver skill must not depend on private absolute paths");
+
+if (hasSplitReferences) {
+  const provenancePath = join(destination, "source.json");
+  const provenance = JSON.parse(await readFile(provenancePath, "utf8"));
+  const bundledMetaPath = join(destination, "agents/openai.yaml");
+  const bundledMeta = await readFile(bundledMetaPath, "utf8");
+
+  if (provenance.sourceSha256 !== sourceSha256) {
+    throw new Error(
+      "Upstream solve-sentry-issues SKILL.md changed; review and update the split SKILL.md + references/ and refresh source.json",
+    );
+  }
+
+  if (provenance.bundledSha256 !== bundledSha256) {
+    throw new Error(
+      "Bundled solve-sentry-issues SKILL.md digest differs from source.json bundledSha256",
+    );
+  }
+
+  if (checkOnly) {
+    if (bundledMeta !== metadata) {
+      throw new Error("Bundled solver skill differs from the shared source: agents/openai.yaml");
+    }
+
+    console.log("Bundled split solver skill matches");
+  } else {
+    if (bundledMeta !== metadata) {
+      await writeFile(bundledMetaPath, metadata);
+    }
+
+    console.log("Bundled split solver skill verified (progressive-disclosure layout preserved)");
+  }
+
+  process.exit(0);
+}
+
 const portable = format(
   original
     .replace(
@@ -49,8 +116,6 @@ const portable = format(
 if (/\/Users\/|[A-Z]:\\Users\\|\]\(\//u.test(portable + metadata))
   throw new Error("Bundled solver skill must not depend on private absolute paths");
 
-const digest = (value) => createHash("sha256").update(value).digest("hex");
-
 const files = new Map([
   ["SKILL.md", portable],
   ["agents/openai.yaml", metadata],
@@ -59,7 +124,7 @@ const files = new Map([
     JSON.stringify(
       {
         name: "solve-sentry-issues",
-        sourceSha256: digest(original),
+        sourceSha256,
         bundledSha256: digest(portable),
         adaptation: "Repository access guidance and a generic development-version example",
       },
@@ -72,15 +137,12 @@ const files = new Map([
 for (const [name, content] of files) {
   const path = join(destination, name);
 
-  if (args.includes("--check")) {
+  if (checkOnly) {
     if ((await readFile(path, "utf8")) !== content)
       throw new Error("Bundled solver skill differs from the shared source: " + name);
   } else {
-    await mkdir(resolve(path, ".."), { recursive: true });
     await writeFile(path, content);
   }
 }
 
-console.log(
-  args.includes("--check") ? "Bundled solver skill matches" : "Bundled solver skill synced",
-);
+console.log(checkOnly ? "Bundled solver skill matches" : "Bundled solver skill synced");
