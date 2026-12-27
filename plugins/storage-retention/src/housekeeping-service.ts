@@ -116,6 +116,10 @@ function stage(
   return { name, state, reason, items, bytes };
 }
 
+function errorMessage(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 300);
+}
+
 export function createHousekeepingService(
   api: PluginApi,
   options: {
@@ -123,6 +127,10 @@ export function createHousekeepingService(
       Pick<ManagedState, "failures"> &
         Partial<Pick<ManagedState, "policy" | "allocations">>
     >;
+    reconcileWorktrees?: (
+      hostId: string,
+      mode: "preview" | "apply",
+    ) => Promise<HousekeepingStage>;
     now?: () => number;
   },
 ) {
@@ -225,6 +233,12 @@ export function createHousekeepingService(
 
     if (previous === null || previous.id !== hostRun.id) return item;
 
+    const coordinatorManaged = new Set([
+      "unused-plugin-artifacts",
+      "managed-scratch",
+      ...(options.reconcileWorktrees ? ["worktrees"] : []),
+    ]);
+
     let run: HousekeepingRun = {
       ...hostRun,
       reserved:
@@ -238,8 +252,8 @@ export function createHousekeepingService(
         ...hostRun.stages,
         ...previous.stages.filter(
           (entry) =>
-            entry.name === "managed-scratch" ||
-            entry.name === "unused-plugin-artifacts",
+            coordinatorManaged.has(entry.name) &&
+            !hostRun.stages.some((hostStage) => hostStage.name === entry.name),
         ),
       ],
     };
@@ -251,9 +265,7 @@ export function createHousekeepingService(
       hostRun.reserved.bytes > 0 ||
       run.stages.some(
         (entry) =>
-          entry.state === "running" &&
-          entry.name !== "managed-scratch" &&
-          entry.name !== "unused-plugin-artifacts",
+          entry.state === "running" && !coordinatorManaged.has(entry.name),
       )
     ) {
       item.currentRun = run;
@@ -262,7 +274,13 @@ export function createHousekeepingService(
       return item;
     }
 
-    for (const name of ["unused-plugin-artifacts", "managed-scratch"]) {
+    const stagesToRun = [
+      "unused-plugin-artifacts",
+      "managed-scratch",
+      ...(options.reconcileWorktrees ? ["worktrees"] : []),
+    ];
+
+    for (const name of stagesToRun) {
       const existing = run.stages.find((entry) => entry.name === name);
 
       if (existing !== undefined) {
@@ -292,7 +310,9 @@ export function createHousekeepingService(
       let outcome: HousekeepingStage;
 
       try {
-        if (name === "managed-scratch") {
+        if (name === "worktrees" && options.reconcileWorktrees) {
+          outcome = await options.reconcileWorktrees(item.hostId, run.mode);
+        } else if (name === "managed-scratch") {
           if (run.mode === "preview")
             outcome = stage(
               name,
@@ -423,11 +443,11 @@ export function createHousekeepingService(
             }
           }
         }
-      } catch {
+      } catch (error) {
         outcome = stage(
           name,
           "held",
-          "This maintenance stage could not produce a verified terminal receipt.",
+          `This maintenance stage could not produce a verified terminal receipt: ${errorMessage(error)}`,
         );
       }
 
@@ -561,10 +581,15 @@ export function createHousekeepingService(
     void serial(async () => {
       try {
         await refresh(event.hostId);
-      } catch {
+      } catch (error) {
+        const message = errorMessage(error);
+        console.warn("[housekeeping] signal refresh failed", {
+          hostId: event.hostId,
+          error: message,
+        });
         await recordFailure(
           event.hostId,
-          "The host maintenance receipt could not be inspected. The existing run and reservations remain held without replay.",
+          `The host maintenance receipt could not be inspected (${message}). The existing run and reservations remain held without replay.`,
         );
       }
     });
@@ -599,30 +624,144 @@ export function createHousekeepingService(
     status: () =>
       serial(async () => {
         const stored = await records();
-        const connected = await api.sdk.hosts.list();
+        const savedFailures = await failures();
+        let connected: Awaited<ReturnType<typeof api.sdk.hosts.list>> = [];
+
+        const liveFailures = new Map(
+          savedFailures.map((entry) => [entry.hostId, entry.message]),
+        );
+
+        try {
+          connected = await api.sdk.hosts.list();
+        } catch (error) {
+          const message = errorMessage(error);
+          console.warn("[housekeeping] host directory unavailable", {
+            error: message,
+          });
+          liveFailures.set(
+            "coordinator",
+            `The current host directory is unavailable: ${message}`,
+          );
+        }
+
+        // INVARIANT: Only probe connected, persistent hosts; status() must stay strictly read-only.
+        const liveEligible = new Set(
+          connected
+            .filter(
+              (host) =>
+                host.status === "connected" && host.type === "persistent",
+            )
+            .map((host) => host.id),
+        );
+
+        const storedById = new Map(stored.map((item) => [item.hostId, item]));
 
         const ids = [
-          ...new Set([
-            ...stored.map((item) => item.hostId),
-            ...connected.map((item) => item.id),
-          ]),
+          ...new Set([...stored.map((item) => item.hostId), ...liveEligible]),
         ];
 
         const hosts: HousekeepingHostState[] = [];
 
         for (const hostId of ids) {
+          const existing = storedById.get(hostId);
+
+          const snapshot: HousekeepingHostState = existing
+            ? { ...existing }
+            : {
+                hostId,
+                registration: null,
+                currentRun: null,
+                lastRun: null,
+                nextRunAt: null,
+              };
+
+          if (!liveEligible.has(hostId)) {
+            hosts.push(snapshot);
+            continue;
+          }
+
           try {
-            hosts.push(await refresh(hostId));
-          } catch {
-            hosts.push(await local(hostId));
-            await recordFailure(
+            const host = await worker.call("housekeepingHostState", null, {
               hostId,
-              "The host could not be inspected. Existing run ownership and reservations remain held without replay.",
+            });
+
+            snapshot.registration = host.registration;
+
+            if (snapshot.currentRun !== null) {
+              const hostRun = await worker.call(
+                "housekeepingHostRun",
+                { id: snapshot.currentRun.id },
+                { hostId },
+              );
+
+              const keepCoordinatorReservation =
+                snapshot.currentRun.stages.some(
+                  (entry) => entry.name === "unused-plugin-artifacts",
+                ) &&
+                (snapshot.currentRun.reserved.items > 0 ||
+                  snapshot.currentRun.reserved.bytes > 0);
+
+              const hasCoordinatorHold = snapshot.currentRun.stages.some(
+                (entry) =>
+                  !hostRun.stages.some((h) => h.name === entry.name) &&
+                  (entry.state === "held" || entry.state === "failed"),
+              );
+
+              snapshot.currentRun = {
+                ...hostRun,
+                state:
+                  keepCoordinatorReservation || hasCoordinatorHold
+                    ? snapshot.currentRun.state
+                    : hostRun.state,
+                reason:
+                  keepCoordinatorReservation || hasCoordinatorHold
+                    ? (snapshot.currentRun.reason ?? hostRun.reason)
+                    : hostRun.reason,
+                reserved: keepCoordinatorReservation
+                  ? snapshot.currentRun.reserved
+                  : hostRun.reserved,
+                stages: [
+                  ...hostRun.stages,
+                  ...snapshot.currentRun.stages.filter(
+                    (entry) =>
+                      !hostRun.stages.some((h) => h.name === entry.name),
+                  ),
+                ],
+              };
+            } else if (host.currentRun !== null) {
+              snapshot.currentRun = host.currentRun;
+            }
+
+            if (
+              host.lastRun !== null &&
+              snapshot.lastRun?.id !== host.lastRun.id
+            ) {
+              snapshot.lastRun = host.lastRun;
+            }
+
+            liveFailures.delete(hostId);
+            hosts.push(snapshot);
+          } catch (error) {
+            const message = errorMessage(error);
+            console.warn("[housekeeping] status probe failed", {
+              hostId,
+              error: message,
+            });
+            liveFailures.set(
+              hostId,
+              `The host could not be inspected (${message}). Existing run ownership and reservations remain held without replay.`,
             );
+            hosts.push(snapshot);
           }
         }
 
-        return { hosts, failures: await failures() };
+        return {
+          hosts,
+          failures: [...liveFailures.entries()].map(([hostId, message]) => ({
+            hostId,
+            message,
+          })),
+        };
       }),
     run: (input: { hostId: string; budget: HousekeepingBudget }) =>
       requestStart(input, "apply"),
@@ -677,10 +816,14 @@ export function createHousekeepingService(
         try {
           connected = await api.sdk.hosts.list();
           await recordFailure("coordinator", null);
-        } catch {
+        } catch (error) {
+          const message = errorMessage(error);
+          console.warn("[housekeeping] reconcile host list failed", {
+            error: message,
+          });
           await recordFailure(
             "coordinator",
-            "The current host directory is unavailable. Maintenance discovery remains held.",
+            `The current host directory is unavailable (${message}). Maintenance discovery remains held.`,
           );
 
           return;
@@ -734,10 +877,15 @@ export function createHousekeepingService(
                 { ...defaultHousekeepingBudget },
                 "apply",
               );
-          } catch {
+          } catch (error) {
+            const message = errorMessage(error);
+            console.warn("[housekeeping] reconcile host refresh failed", {
+              hostId: item.hostId,
+              error: message,
+            });
             await recordFailure(
               item.hostId,
-              "The host maintenance receipt could not be inspected. The existing run and reservations remain held without replay.",
+              `The host maintenance receipt could not be inspected (${message}). The existing run and reservations remain held without replay.`,
             );
           }
         }

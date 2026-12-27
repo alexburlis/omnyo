@@ -13,10 +13,21 @@ import {
   summarizeCleanup,
 } from "./housekeeping-service.js";
 import { createHousekeepingHost } from "./housekeeping-host.js";
+import { NATIVE_HOUSEKEEPING_STAGES } from "./housekeeping/index.js";
 import {
   defaultHousekeepingBudget,
   housekeepingHostContract,
+  type HousekeepingStage,
 } from "./housekeeping-contract.js";
+
+const stubNativeStages = async (): Promise<HousekeepingStage[]> =>
+  NATIVE_HOUSEKEEPING_STAGES.map((name) => ({
+    name,
+    state: "complete" as const,
+    reason: "skipped_not_due: test-stub",
+    items: 0,
+    bytes: 0,
+  }));
 
 const directories: string[] = [];
 
@@ -49,6 +60,11 @@ async function fixture(
     gated?: boolean;
     legacyPrune?: boolean;
     lostPruneResponse?: boolean;
+    reconcileWorktrees?: (
+      hostId: string,
+      mode: "preview" | "apply",
+    ) => Promise<HousekeepingStage>;
+    hostsList?: ReturnType<typeof makeHostResponse>[];
   } = {},
 ) {
   const directory = await scratchDirectory("housekeeping-service-fixture-");
@@ -87,6 +103,7 @@ async function fixture(
   const native = createHousekeepingHost({
     dataDir: directory,
     now: () => clock,
+    runNativeStages: stubNativeStages,
     retainWorker: () => {
       let done = () => {};
 
@@ -190,9 +207,10 @@ async function fixture(
     },
     sdk: {
       hosts: {
-        list: async () => [
-          makeHostResponse({ id: "host_test", status: "connected" }),
-        ],
+        list: async () =>
+          options.hostsList ?? [
+            makeHostResponse({ id: "host_test", status: "connected" }),
+          ],
       },
       plugins: {
         experimental_pruneCache: async (input) => {
@@ -260,9 +278,11 @@ async function fixture(
   let service = createHousekeepingService(host.api, {
     now: () => clock,
     reconcileManaged,
+    reconcileWorktrees: options.reconcileWorktrees,
   });
 
   return {
+    dataDir: directory,
     native,
     host,
     calls,
@@ -285,6 +305,7 @@ async function fixture(
         service = createHousekeepingService(api, {
           now: () => clock,
           reconcileManaged,
+          reconcileWorktrees: options.reconcileWorktrees,
         });
       });
 
@@ -342,6 +363,7 @@ it("coalesces simultaneous starts and recovers a lost response with the original
   );
   f.release();
   await f.closed;
+  await f.service.reconcile();
   const result = await f.service.status();
   expect(result.hosts[0]).toMatchObject({
     currentRun: null,
@@ -350,7 +372,10 @@ it("coalesces simultaneous starts and recovers a lost response with the original
       state: "completed",
       stages: [
         { name: "process-private-temp" },
-        { name: "local-policy" },
+        ...NATIVE_HOUSEKEEPING_STAGES.map((name) => ({
+          name,
+          state: "complete",
+        })),
         { name: "unused-plugin-artifacts", state: "complete" },
         { name: "managed-scratch", state: "complete" },
       ],
@@ -379,6 +404,7 @@ it("reports an incomplete global managed inventory as held without leaking host 
     budget: { ...defaultHousekeepingBudget },
   });
   await f.closed;
+  await f.service.reconcile();
   const run = (await f.service.status()).hosts[0]?.lastRun;
   expect(run?.state).toBe("held");
   const stage = run?.stages.find((entry) => entry.name === "managed-scratch");
@@ -393,11 +419,16 @@ it("reports an incomplete global managed inventory as held without leaking host 
 
 it("preview never removes or registers external policy and uses the supported bounded prune path", async () => {
   const f = await fixture();
-  await f.service.preview({
+
+  const started = await f.service.preview({
     hostId: "host_test",
     budget: { ...defaultHousekeepingBudget },
   });
+
   await f.closed;
+  await f.host.harness.experimental_emitHostSignal("host_test", "changed", {
+    runId: started.currentRun!.id,
+  });
   const status = await f.service.status();
   expect(status.hosts[0]).toMatchObject({
     currentRun: null,
@@ -406,7 +437,10 @@ it("preview never removes or registers external policy and uses the supported bo
       mode: "preview",
       stages: [
         { name: "process-private-temp" },
-        { name: "local-policy" },
+        ...NATIVE_HOUSEKEEPING_STAGES.map((name) => ({
+          name,
+          state: "complete",
+        })),
         { name: "unused-plugin-artifacts", state: "complete" },
         { name: "managed-scratch", state: "deferred" },
       ],
@@ -428,6 +462,7 @@ it("restart reconciles a completed original host run without dispatching another
 
   await f.closed;
   await f.restart();
+  await f.service.reconcile();
   const status = await f.service.status();
   expect(status.hosts[0]?.lastRun?.id).toBe(started.currentRun?.id);
   expect(status.hosts[0]?.currentRun).toBeNull();
@@ -474,6 +509,9 @@ it("the installed server routes CLI and typed RPC through the same coordinator r
     hosts: [{ currentRun: { id: started.currentRun.id, mode: "preview" } }],
   });
   await f.closed;
+  await f.host.harness.experimental_emitHostSignal("host_test", "changed", {
+    runId: started.currentRun.id,
+  });
   const terminal = await f.host.harness.callRpc("housekeepingStatus", null);
   expect(terminal).toMatchObject({
     hosts: [
@@ -497,6 +535,7 @@ it("an older coordinator that drops budget arguments is held before any plugin c
     budget: { ...defaultHousekeepingBudget },
   });
   await f.closed;
+  await f.service.reconcile();
   const status = await f.service.status();
   expect(status.hosts[0]?.lastRun).toMatchObject({
     state: "held",
@@ -522,6 +561,7 @@ it("an ambiguous coordinator prune retains its reservation through restart and n
     budget: { ...defaultHousekeepingBudget },
   });
   await f.closed;
+  await f.service.reconcile();
   const first = await f.service.status();
   expect(first.hosts[0]?.currentRun).toMatchObject({
     state: "held",
@@ -551,6 +591,7 @@ it("discovers a connected persistent host with an empty registry and runs only b
   ).toBeUndefined();
   await f.service.reconcile();
   await f.closed;
+  await f.service.reconcile();
   const result = await f.service.status();
   expect(result.hosts[0]).toMatchObject({
     registration: null,
@@ -560,11 +601,10 @@ it("discovers a connected persistent host with an empty registry and runs only b
       state: "completed",
       stages: [
         { name: "process-private-temp", state: "complete" },
-        {
-          name: "local-policy",
-          state: "deferred",
-          reason: "No local policy adapter is registered.",
-        },
+        ...NATIVE_HOUSEKEEPING_STAGES.map((name) => ({
+          name,
+          state: "complete",
+        })),
         { name: "unused-plugin-artifacts", state: "complete" },
         { name: "managed-scratch", state: "complete" },
       ],
@@ -605,6 +645,7 @@ it("records a scheduled host failure durably and preserves the exact unknown run
   f.release();
   await f.closed;
   f.unavailable(false);
+  await f.service.reconcile();
   const recovered = await f.service.status();
   expect(recovered.hosts[0]?.lastRun?.id).toBe(started.currentRun?.id);
   expect(recovered.failures).toEqual([]);
@@ -617,6 +658,7 @@ it("admits plugin cleanup when process-temp recovery fills every offered item", 
     budget: { maxItems: 100, maxBytes: 100, budgetSeconds: 60 },
   });
   await f.closed;
+  await f.service.reconcile();
   const run = (await f.service.status()).hosts[0]?.lastRun;
   expect(run?.stages).toContainEqual(
     expect.objectContaining({
@@ -636,6 +678,7 @@ it("keeps an uncertain temp allowance charged across coordinator restart", async
   });
   await f.closed;
   await f.restart();
+  await f.service.reconcile();
   const receipt = (await f.service.status()).hosts[0]?.lastRun;
   expect(receipt?.stages[0]).toMatchObject({
     state: "held",
@@ -653,6 +696,7 @@ it("defers cache apply when the dry run uses the remaining admission window", as
     budget: { maxItems: 9, maxBytes: 11, budgetSeconds: 60 },
   });
   await f.closed;
+  await f.service.reconcile();
   const receipt = (await f.service.status()).hosts[0]?.lastRun;
   expect(
     receipt?.stages.find((entry) => entry.name === "unused-plugin-artifacts"),
@@ -668,6 +712,7 @@ it("admits cache cleanup before independent scratch reconciliation can consume a
     budget: { maxItems: 10, maxBytes: 10, budgetSeconds: 5 },
   });
   await f.closed;
+  await f.service.reconcile();
   const receipt = (await f.service.status()).hosts[0]?.lastRun;
   expect(receipt?.stages).toContainEqual(
     expect.objectContaining({
@@ -689,6 +734,7 @@ it("isolates offline peers and counts each terminal apply once", async () => {
     budget: { ...defaultHousekeepingBudget },
   });
   await f.closed;
+  await f.service.reconcile();
   const run = (await f.service.status()).hosts[0]!.lastRun!;
   expect(run.stages.find((s) => s.name === "managed-scratch")?.state).toBe(
     "complete",
@@ -790,4 +836,194 @@ it("reads saved cleanup health via the CLI without probing any machine or starti
   expect((await f.host.harness.runCli([...args, "--yes"])).exitCode).toBe(1);
   expect(f.calls).toEqual([]);
   expect(f.counts()).toEqual({ recoveries: 0, inspections: 0, managed: 0 });
+});
+
+it("status is strictly read-only, skips offline/ephemeral hosts, preserves currentRun, and surfaces real error messages", async () => {
+  const f = await fixture({
+    gated: true,
+    hostsList: [
+      makeHostResponse({
+        id: "host_test",
+        status: "connected",
+        type: "persistent",
+      }),
+      makeHostResponse({
+        id: "host_offline",
+        status: "disconnected",
+        type: "persistent",
+      }),
+      makeHostResponse({
+        id: "host_ephemeral",
+        status: "connected",
+        type: "ephemeral",
+      }),
+    ],
+  });
+
+  const started = await f.service.run({
+    hostId: "host_test",
+    budget: { ...defaultHousekeepingBudget },
+  });
+
+  const storedBefore = await f.host.api.storage.kv.get("housekeeping.hosts.v1");
+
+  const failuresBefore = await f.host.api.storage.kv.get(
+    "housekeeping.failures.v1",
+  );
+
+  const callsBefore = f.calls.length;
+
+  f.unavailable(true);
+  const status = await f.service.status();
+
+  expect(f.calls.slice(callsBefore)).toEqual(["housekeepingHostState"]);
+  expect(status.hosts.map((h) => h.hostId)).toEqual(["host_test"]);
+  expect(status.failures).toMatchObject([
+    {
+      hostId: "host_test",
+      message: expect.stringContaining("temporarily unavailable"),
+    },
+  ]);
+  expect(status.hosts[0]?.currentRun?.id).toBe(started.currentRun?.id);
+  expect(status.hosts[0]?.currentRun?.state).toBe("planned");
+  expect(await f.host.api.storage.kv.get("housekeeping.hosts.v1")).toEqual(
+    storedBefore,
+  );
+  expect(await f.host.api.storage.kv.get("housekeeping.failures.v1")).toEqual(
+    failuresBefore,
+  );
+
+  f.release();
+  await f.closed;
+  f.unavailable(false);
+});
+
+it("routes housekeeping worktree reconciliation through the native TS callback", async () => {
+  const calls: { hostId: string; mode: "preview" | "apply" }[] = [];
+
+  const f = await fixture({
+    reconcileWorktrees: async (hostId, mode) => {
+      calls.push({ hostId, mode });
+
+      return {
+        name: "worktrees",
+        state: "complete",
+        reason: "skipped_not_due: native-ts-scan-clean",
+        items: 0,
+        bytes: 0,
+      };
+    },
+  });
+
+  await f.service.run({
+    hostId: "host_test",
+    budget: { ...defaultHousekeepingBudget },
+  });
+  await f.closed;
+  await f.service.reconcile();
+  const status = await f.service.status();
+
+  expect(calls).toEqual([{ hostId: "host_test", mode: "apply" }]);
+  expect(status.hosts[0]?.lastRun?.state).toBe("completed");
+  expect(status.hosts[0]?.lastRun?.stages).toContainEqual({
+    name: "worktrees",
+    state: "complete",
+    reason: "skipped_not_due: native-ts-scan-clean",
+    items: 0,
+    bytes: 0,
+  });
+});
+
+it("recovers a dangling running worktrees coordinator stage to held without replaying it", async () => {
+  let worktreeCalls = 0;
+
+  const f = await fixture({
+    reconcileWorktrees: async () => {
+      worktreeCalls++;
+
+      return {
+        name: "worktrees",
+        state: "complete",
+        reason: null,
+        items: 0,
+        bytes: 0,
+      };
+    },
+  });
+
+  const runId = "11111111-1111-4111-8111-111111111111";
+
+  const danglingRun = {
+    id: runId,
+    mode: "apply" as const,
+    state: "completed" as const,
+    startedAt: 1000,
+    finishedAt: null,
+    registrationRevision: null,
+    bindingsDigest: null,
+    budget: { ...defaultHousekeepingBudget },
+    reserved: { items: 0, bytes: 0 },
+    stages: [
+      {
+        name: "process-private-temp",
+        state: "complete" as const,
+        reason: null,
+        items: 0,
+        bytes: 0,
+      },
+      {
+        name: "unused-plugin-artifacts",
+        state: "complete" as const,
+        reason: null,
+        items: 0,
+        bytes: 0,
+      },
+      {
+        name: "managed-scratch",
+        state: "complete" as const,
+        reason: null,
+        items: 0,
+        bytes: 0,
+      },
+      {
+        name: "worktrees",
+        state: "running" as const,
+        reason: null,
+        items: 0,
+        bytes: 0,
+      },
+    ],
+    reason: null,
+  };
+
+  await f.host.api.storage.kv.set("housekeeping.hosts.v1", [
+    {
+      hostId: "host_test",
+      registration: null,
+      currentRun: danglingRun,
+      lastRun: null,
+      nextRunAt: 1000,
+    },
+  ]);
+
+  await fs.mkdir(`${f.dataDir}/housekeeping-v1`, { recursive: true });
+  await fs.writeFile(
+    `${f.dataDir}/housekeeping-v1/run-${runId}.json`,
+    JSON.stringify({
+      ...danglingRun,
+      stages: [danglingRun.stages[0]!],
+    }),
+  );
+
+  await f.service.reconcile();
+  const status = await f.service.status();
+  expect(worktreeCalls).toBe(0);
+  expect(status.hosts[0]?.lastRun?.state).toBe("held");
+  expect(
+    status.hosts[0]?.lastRun?.stages.find((s) => s.name === "worktrees"),
+  ).toMatchObject({
+    name: "worktrees",
+    state: "held",
+    reason: "The previous coordinator stopped before its receipt.",
+  });
 });
