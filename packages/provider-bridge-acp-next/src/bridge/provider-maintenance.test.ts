@@ -366,4 +366,55 @@ describe("ACP provider maintenance", () => {
       Object.defineProperty(process, "platform", originalDescriptor);
     }
   });
+
+  it("does not assume generic ACP binary existence means ready without auth verification", async () => {
+    const { command, env } = createFakeAgyBinary("generic-acp 1.0.0");
+
+    const withoutProbe = await getAcpProviderHealth({
+      maintenance: undefined,
+      command,
+      dialectId: "generic-acp",
+      env,
+    });
+
+    expect(withoutProbe).toMatchObject({
+      supported: true,
+      health: {
+        status: "unknown",
+        installedVersion: "1.0.0",
+      },
+    });
+
+    const unauthenticated = await getAcpProviderHealth({
+      maintenance: undefined,
+      command,
+      dialectId: "generic-acp",
+      env,
+      checkAuthStatus: async () => "unauthenticated",
+    });
+
+    expect(unauthenticated).toMatchObject({
+      supported: true,
+      health: {
+        status: "unauthenticated",
+        installedVersion: "1.0.0",
+      },
+    });
+
+    const authenticated = await getAcpProviderHealth({
+      maintenance: undefined,
+      command,
+      dialectId: "generic-acp",
+      env,
+      checkAuthStatus: async () => "ready",
+    });
+
+    expect(authenticated).toMatchObject({
+      supported: true,
+      health: {
+        status: "ready",
+        installedVersion: "1.0.0",
+      },
+    });
+  });
 });
