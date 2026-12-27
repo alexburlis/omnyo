@@ -128,6 +128,11 @@ export function discoverWorkspacePlugins(root = repoRoot) {
   return discovered.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// INVARIANT: Root globs declare Turbo inputs. The generator does not read them.
+function rootInput(pattern) {
+  return "$TURBO_ROOT$/" + pattern;
+}
+
 export function expectedPluginTurboTasks(root = repoRoot) {
   const tasks = {};
 
@@ -137,11 +142,13 @@ export function expectedPluginTurboTasks(root = repoRoot) {
           "$TURBO_DEFAULT$",
           ...(plugin.name === "omnyo-plugin-team-chat"
             ? [
-                "$TURBO_ROOT$/apps/server/src/services/threads/team-bot-access.ts",
-                "$TURBO_ROOT$/plugins/automations/src/bot-team-grants.ts",
+                rootInput(
+                  "apps/server/src/services/threads/team-bot-access.ts",
+                ),
+                rootInput("plugins/automations/src/bot-team-grants.ts"),
               ]
             : []),
-          "$TURBO_ROOT$/packages/plugin-registry/flavors/**",
+          rootInput("packages/plugin-registry/flavors/**"),
         ]
       : null;
 
@@ -151,15 +158,15 @@ export function expectedPluginTurboTasks(root = repoRoot) {
       ? {
           inputs: [
             "$TURBO_DEFAULT$",
-            "$TURBO_ROOT$/plugins/automations/src/bot-event-contract.ts",
-            "$TURBO_ROOT$/plugins/automations/src/bot-event-fixture.ts",
-            "$TURBO_ROOT$/plugins/automations/src/bot-events.ts",
-            "$TURBO_ROOT$/plugins/automations/src/data.ts",
-            "$TURBO_ROOT$/plugins/automations/src/ids.ts",
-            "$TURBO_ROOT$/plugins/automations/src/limits.ts",
-            "$TURBO_ROOT$/plugins/automations/src/rpc-types.ts",
-            "$TURBO_ROOT$/standalone-plugins/sentry/src/workflow-webhook.ts",
-            "$TURBO_ROOT$/standalone-plugins/sentry/src/state-machine.ts",
+            rootInput("plugins/automations/src/bot-event-contract.ts"),
+            rootInput("plugins/automations/src/bot-event-fixture.ts"),
+            rootInput("plugins/automations/src/bot-events.ts"),
+            rootInput("plugins/automations/src/data.ts"),
+            rootInput("plugins/automations/src/ids.ts"),
+            rootInput("plugins/automations/src/limits.ts"),
+            rootInput("plugins/automations/src/rpc-types.ts"),
+            rootInput("standalone-plugins/sentry/src/workflow-webhook.ts"),
+            rootInput("standalone-plugins/sentry/src/state-machine.ts"),
           ],
         }
       : {};
@@ -192,11 +199,15 @@ export function expectedPluginTurboTasks(root = repoRoot) {
       const inputs =
         plugin.name === "omnyo-plugin-automations"
           ? [
-              "$TURBO_ROOT$/standalone-plugins/state-machines/src/**",
-              "$TURBO_ROOT$/standalone-plugins/state-machines/tests/bot-wait-fixture.ts",
-              "$TURBO_ROOT$/standalone-plugins/state-machines/tests/runtime-fixtures.ts",
-              "$TURBO_ROOT$/standalone-plugins/state-machines/templates/**",
-              "$TURBO_ROOT$/plugins/wait-sources/**",
+              rootInput("standalone-plugins/state-machines/src/**"),
+              rootInput(
+                "standalone-plugins/state-machines/tests/bot-wait-fixture.ts",
+              ),
+              rootInput(
+                "standalone-plugins/state-machines/tests/runtime-fixtures.ts",
+              ),
+              rootInput("standalone-plugins/state-machines/templates/**"),
+              rootInput("plugins/wait-sources/**"),
               ...(flavorInputs ?? ["$TURBO_DEFAULT$"]),
             ]
           : flavorInputs;
