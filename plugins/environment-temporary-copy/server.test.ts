@@ -262,6 +262,12 @@ function calls(harness: FakePluginHarness) {
   );
 }
 
+function expectBefore(order: string[], first: string, second: string) {
+  expect(order).toContain(first);
+  expect(order).toContain(second);
+  expect(order.indexOf(first)).toBeLessThan(order.indexOf(second));
+}
+
 function prepareInput(harness: FakePluginHarness) {
   return harness.experimental_hostRpcCalls.find(
     (call) => call.method === "prepareCopyBack",
@@ -956,8 +962,10 @@ describe("running a step on the original machine", () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Before running: Brought back the commits");
-    expect(order.indexOf(`applyOriginPack@${TARGET}`)).toBeLessThan(
-      order.indexOf(`prepareCopyBack@${TARGET}`),
+    expectBefore(
+      order,
+      `applyOriginPack@${TARGET}`,
+      `prepareCopyBack@${TARGET}`,
     );
     expect(harness.sdk.callsTo("terminals.close")).toEqual([
       [{ terminalId: "term_done", mode: "force" }],
@@ -987,8 +995,10 @@ describe("running a step on the original machine", () => {
 
     const order = calls(harness);
 
-    expect(order.indexOf(`removeOriginCheckout@${ORIGIN}`)).toBeLessThan(
-      order.indexOf(`removeCopy@${TARGET}`),
+    expectBefore(
+      order,
+      `removeOriginCheckout@${ORIGIN}`,
+      `removeCopy@${TARGET}`,
     );
     expect(harness.sdk.callsTo("terminals.list")).toEqual([
       [{ scope: { kind: "host_path", hostId: ORIGIN, cwd: ORIGIN_CHECKOUT } }],
