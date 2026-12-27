@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -77,6 +78,7 @@ async function fixture(t) {
   await git(root, "init", "-q");
   await put(root, "package.json", "{}\n");
   await put(root, "pnpm-lock.yaml", "lockfileVersion: 9\n");
+  await put(root, "assets/omnyo-logo.svg", "<svg/>");
   await put(root, "README.md", "readme\n");
   await put(root, "docs/guide.md", "guide\n");
   await put(root, "scripts/build.mjs", "export {};\n");
@@ -108,6 +110,8 @@ test("web-only edits keep the compatibility hash; runtime input edits change it"
     );
   }
 
+  let prior = base;
+
   for (const path of [
     "packages/contract/src/index.ts",
     "apps/server/src/index.ts",
@@ -116,11 +120,14 @@ test("web-only edits keep the compatibility hash; runtime input edits change it"
   ]) {
     await put(root, path, `// changed ${path}\n`);
     const next = await commitAll(root, path);
-    assert.notEqual(
-      await computeWebCompatibilityHash({ repoRoot: root, commit: next }),
-      base,
-      path,
-    );
+
+    const changed = await computeWebCompatibilityHash({
+      repoRoot: root,
+      commit: next,
+    });
+
+    assert.notEqual(changed, prior, path);
+    prior = changed;
   }
 });
 
@@ -133,11 +140,21 @@ test("uncommitted web or runtime inputs block the manifest; unrelated files do n
     [],
   );
 
-  await put(root, "packages/ui/src/index.ts", "// draft\n");
-  assert.equal(
-    (await uncommittedBuildInputs({ repoRoot: root, commit })).length,
-    1,
-  );
+  for (const path of [
+    "packages/ui/src/index.ts",
+    "apps/server/src/index.ts",
+    "pnpm-lock.yaml",
+    "assets/omnyo-logo.svg",
+  ]) {
+    const original = await readFile(join(root, path));
+    await put(root, path, "changed");
+    const paths = await uncommittedBuildInputs({ repoRoot: root, commit });
+    assert.deepEqual(
+      paths.map((line) => line.trim().slice(2)),
+      [path],
+    );
+    await put(root, path, original);
+  }
 
   assert.match(
     (
@@ -155,7 +172,8 @@ test("the manifest lists packaged files and names the stamped commit", async (t)
     "dist/index.html",
     `<html><head><meta name="omnyo-web-source" content="${commit}"></head></html>`,
   );
-  await put(root, "dist/assets/app.js", "console.log(1);\n");
+  const script = "console.log('✓');\n";
+  await put(root, "dist/assets/app.js", script);
   await put(root, "dist/assets/app.js.map", "{}\n");
   await put(root, "dist/web-build.json", "stale\n");
 
@@ -165,6 +183,11 @@ test("the manifest lists packaged files and names the stamped commit", async (t)
   });
 
   assert.equal(build.sourceCommit, commit);
+  assert.deepEqual(build.files[0], {
+    path: "assets/app.js",
+    size: Buffer.byteLength(script),
+    sha256: createHash("sha256").update(script).digest("hex"),
+  });
   assert.equal(
     build.compatibilityHash,
     await computeWebCompatibilityHash({ repoRoot: root, commit }),
@@ -201,6 +224,21 @@ test("restampPackagedWebSourceCommit updates index.html and compressed sidecars 
   );
   await put(root, "dist/index.html.gz", gzipSync(Buffer.from(initialHtml)));
   await put(root, "dist/assets/app.js", "console.log(1);\n");
+
+  const brPath = join(dist, "index.html.br");
+  await rm(brPath);
+  await mkdir(brPath);
+  await assert.rejects(
+    restampPackagedWebSourceCommit({
+      repoRoot: root,
+      distDirectory: dist,
+      targetCommit: bumpCommit,
+    }),
+    /regular compressed asset/u,
+  );
+  assert.equal(await readWebSourceCommit(dist), initialCommit);
+  await rm(brPath, { recursive: true });
+  await writeFile(brPath, brotliCompressSync(initialHtml));
 
   const result = await restampPackagedWebSourceCommit({
     repoRoot: root,

@@ -1,9 +1,3 @@
-import {
-  buildSentryDebugIdSnippet,
-  deriveDebugId,
-  injectDebugIdIntoMapJson,
-} from "./prepare-web-sourcemaps.mjs";
-
 export function deriveDebugId(content: string | Uint8Array): string;
 
 export function buildSentryDebugIdSnippet(
