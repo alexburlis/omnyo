@@ -37,18 +37,34 @@ export function attachBotOwnerDialog(
       const timer = setTimeout(() => current.abort(), remaining);
 
       try {
+        const action = challenge.scriptAction;
+
+        const scriptLabel =
+          action &&
+          {
+            approve: "Allow & start",
+            decline: "Decline request",
+            revoke: "Revoke access",
+          }[action];
+
         const response = await show({
           type: "question",
-          title: "Omnyo · Bot access",
-          message: `Allow ${device} to manage bots?`,
+          title: scriptLabel ? "Omnyo · Automation" : "Omnyo · Bot access",
+          message: scriptLabel
+            ? `Confirm “${scriptLabel}” for this automation?`
+            : `Allow ${device} to manage bots?`,
           detail: [
             `Account  ${account}`,
             `Installation  ${installationId}`,
             `Only allow if code ${id.slice(0, 8)} matches the request you started.`,
             `This five-minute request expires at ${new Date(expiresAt).toLocaleTimeString()}.`,
-            "For up to seven days, this session can manage bot profiles, connections and permissions, review work and approve other devices. This does not start a bot or approve a release.",
+            scriptLabel
+              ? "This applies only to the matching automation request."
+              : "For up to seven days, this session can manage bot profiles, connections and permissions, review work and approve other devices. This does not start a bot or approve a release.",
           ].join("\n\n"),
-          buttons: ["Decline", "Allow bot administration"],
+          buttons: scriptLabel
+            ? ["Cancel", scriptLabel]
+            : ["Decline", "Allow bot administration"],
           cancelId: 0,
           defaultId: 0,
           signal: current.signal,

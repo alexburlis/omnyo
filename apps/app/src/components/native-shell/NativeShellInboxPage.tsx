@@ -5,6 +5,7 @@ import {
   resolveThreadListIndicator,
   threadListIndicatorStateForThread,
 } from "@omnyo/client-core";
+import { AutomationApprovals } from "@/components/approvals/AutomationApprovals";
 import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { getThreadRoutePath } from "@/lib/route-paths";
@@ -23,10 +24,12 @@ import {
 
 export function NativeShellInboxPage() {
   const { data: catalog, isPending, isError, refetch } = useSidebarNavigation();
+  const approvals = <AutomationApprovals surface="inbox" />;
 
   if (catalog === undefined) {
     return (
       <NativeShellPage title="Inbox" testId="native-shell-inbox">
+        {approvals}
         {isError ? (
           <div
             role="alert"
@@ -62,9 +65,10 @@ export function NativeShellInboxPage() {
 
   return (
     <NativeShellPage title="Inbox" testId="native-shell-inbox">
+      {approvals}
       {sections.length === 0 ? (
         <EmptyStateBlock
-          title="Nothing needs you"
+          title="No chats to review"
           description="Chats that ask for you, fail or finish unread show up here."
         />
       ) : (

@@ -29,6 +29,7 @@ import {
 export interface ScriptHostRouting {
   hostId(serverHostId: string | null, automationId?: string): string | null;
   invalidate?: ScriptMachines["invalidate"];
+  requireUnmanaged?: ScriptMachines["requireUnmanaged"];
   execute(
     args: Omit<StoredScriptRunArgs, "workingDir">,
     workingDirectory: AutomationScriptWorkingDirectory,
@@ -48,6 +49,7 @@ export function createScriptHostRouting(
 
   return {
     invalidate: machines.invalidate,
+    requireUnmanaged: machines.requireUnmanaged,
     hostId(serverHostId, automationId) {
       return (
         (automationId && machines.latest(automationId)?.hostId) ||
@@ -84,6 +86,8 @@ export function createScriptHostRouting(
           throw new ScriptMachineUnavailable(
             "Script machine approval changed before dispatch.",
           );
+
+        machines.requireUnmanaged(args.automationId);
 
         if (scriptHostId === "" || scriptHostId === config.primaryHostId)
           return executeStoredScript({ ...args, workingDir });

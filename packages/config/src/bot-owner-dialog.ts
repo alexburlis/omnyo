@@ -17,6 +17,7 @@ export const botOwnerRequest = z.strictObject({
     installationId: label,
     account: label,
     device: label,
+    scriptAction: z.enum(["approve", "decline", "revoke"]).optional(),
     expiresAt: z.number().int().positive(),
   }),
 });

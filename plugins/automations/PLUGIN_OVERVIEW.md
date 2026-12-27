@@ -1,4 +1,4 @@
-Schedule work once or on a repeat, and let Omnyo run it while you do something else. An automation can start an agent thread with a prompt, or run a stored script on the Omnyo server.
+Schedule work once or on a repeat, and let Omnyo run it while you do something else. An automation can start an agent thread with a prompt, or run a stored script on a selected machine.
 
 ## What you get
 
@@ -10,9 +10,11 @@ Schedule work once or on a repeat, and let Omnyo run it while you do something e
 
 ## For agents
 
-Agents get the `automations` skill and the `omnyo automation` command: `create`, `list`, `show`, `update`, `pause`, `resume`, `run`, `runs`, and `delete`. All commands accept `--json`. Threads that an automation starts cannot create automations.
+Agents get the `automations` skill and the `omnyo automation` command: `create`, `request-approval`, `list`, `show`, `update`, `pause`, `resume`, `run`, `runs`, and `delete`. All commands accept `--json`. Threads that an automation starts cannot create automations.
 
-Scripts run on the machine that hosts the Omnyo server. New standard-project scripts use that host's project source when available; Personal and projects without one run in the plugin's shared script storage. Existing scripts run there until changed. A script can instead select an absolute server-host path, and its detail view shows the resolved directory. Agent runs use the providers you already have installed.
+For a recurring script on a specific machine, create it paused with `--disabled`. From the same chat, use `omnyo automation request-approval <automationId> --project <id> --machine <host-id>`. The owner can approve it in the chat or Inbox to run it now and enable the schedule.
+
+Unassigned scripts use the configured machine or the Omnyo server. New standard-project scripts use that host's project source when available; Personal and projects without one run in the plugin's shared script storage. Existing scripts run there until changed. A script can instead select an absolute path on the execution machine, and its detail view shows the resolved directory. Agent runs use the providers you already have installed.
 
 ## Credits
 

@@ -9,6 +9,7 @@ import {
   usePluginFrontendError,
 } from "@/lib/plugin-frontend-boot-state";
 import { retryPluginFrontends } from "@/lib/plugin-frontend-lazy";
+import { AutomationApprovals } from "@/components/approvals/AutomationApprovals";
 import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { lunaReviewLinks, type LunaReviewProps } from "@/lib/needs-you-model";
 import { useNavigate } from "react-router-dom";
@@ -204,6 +205,9 @@ export function PluginPanelView({
       className="-m-4 flex min-h-0 flex-1 flex-col overflow-hidden md:-m-5"
       data-testid="plugin-panel-body"
     >
+      {pluginId === "chat-topics" && panelPath === "inbox" ? (
+        <AutomationApprovals surface="inbox" />
+      ) : null}
       {panel === null ? (
         error ? (
           <div className="mx-auto flex w-full max-w-lg flex-col items-start gap-3 p-4 md:p-6">
