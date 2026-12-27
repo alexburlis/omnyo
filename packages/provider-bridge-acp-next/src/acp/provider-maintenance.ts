@@ -49,6 +49,9 @@ const CURSOR_ACCESS_TOKEN_SERVICE = "cursor-access-token";
 
 const CURSOR_INSTALL_SCRIPT_URL = "https://cursor.com/install";
 
+const CURSOR_POWERSHELL_INSTALL_SCRIPT_URL =
+  "https://cursor.com/install?win32=true";
+
 function cursorAuthFilePath(): string {
   if (process.platform === "win32") {
     const appData =
@@ -231,42 +234,7 @@ async function resolveAcpCommandPath(
 ): Promise<string | null> {
   if (command === null) return null;
 
-  const direct = await resolveExecutablePath(command);
-
-  if (direct !== null) return direct;
-
-  if (
-    command === "agy" ||
-    command === "agy.exe" ||
-    command === "cursor-agent" ||
-    command === "cursor-agent.exe"
-  ) {
-    const home =
-      process.platform === "win32"
-        ? env.USERPROFILE?.trim() || os.homedir()
-        : env.HOME?.trim() || os.homedir();
-
-    const fileName =
-      command === "cursor-agent" || command === "cursor-agent.exe"
-        ? process.platform === "win32"
-          ? "cursor-agent.exe"
-          : "cursor-agent"
-        : process.platform === "win32"
-          ? "agy.exe"
-          : "agy";
-
-    const fallback = path.join(home, ".local", "bin", fileName);
-
-    try {
-      await fs.access(fallback);
-
-      return fallback;
-    } catch {
-      return null;
-    }
-  }
-
-  return null;
+  return resolveExecutablePath(command, { env });
 }
 
 export async function getAcpProviderHealth(args: {
@@ -451,7 +419,13 @@ export async function getAcpProviderInstallationStatus(args: {
     parseAntigravityVersion(currentVersion) !== null &&
     !isAntigravityVersionSupported(currentVersion);
 
-  const installer = installed ? null : installerFor(args);
+  const actionKind = !installed
+    ? "install"
+    : versionUnsupported
+      ? "update"
+      : null;
+
+  const installer = actionKind === null ? null : installerFor(args);
 
   return buildInstallationStatus({
     executableName,
@@ -464,10 +438,10 @@ export async function getAcpProviderInstallationStatus(args: {
     npmPackageName: null,
     npmGlobalPackageVersion: null,
     installAction:
-      installer !== null
-        ? createInstallationAction("install", installer.displayCommand)
+      actionKind !== null && installer !== null
+        ? createInstallationAction(actionKind, installer.displayCommand)
         : null,
-    needsUpdate: false,
+    needsUpdate: versionUnsupported,
     versionUnsupported,
   });
 }
@@ -651,7 +625,10 @@ export async function getAcpProviderUsage(args: {
 
 export const CURSOR_ACP_MAINTENANCE: AcpMaintenanceDialect = {
   loginCommand: "cursor-agent login",
-  installer: () => downloadedInstallerCommand(CURSOR_INSTALL_SCRIPT_URL),
+  installer: () =>
+    downloadedInstallerCommand(CURSOR_INSTALL_SCRIPT_URL, {
+      powershellUrl: CURSOR_POWERSHELL_INSTALL_SCRIPT_URL,
+    }),
   readAccount: async () => {
     const accessToken = await readAccessToken();
 

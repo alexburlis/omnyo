@@ -149,27 +149,58 @@ async function isBunManagedPi(executablePath: string | null): Promise<boolean> {
   );
 }
 
+function managedNpmPrefix(env: NodeJS.ProcessEnv = process.env): string | null {
+  const dataDir = env.OMNYO_DATA_DIR?.trim();
+
+  return dataDir ? path.join(dataDir, "tools", "npm") : null;
+}
+
+function piNpmGlobalInstallCommand(
+  npmPackage: string,
+  prefix: string | null = managedNpmPrefix(),
+): ProviderInstallationCommand {
+  const npm = npmGlobalInstallCommand(npmPackage);
+
+  if (!prefix) return npm;
+
+  const args = ["install", "-g", "--prefix", prefix, `${npmPackage}@latest`];
+
+  return {
+    command: npm.command,
+    args,
+    displayCommand: formatCommand(npm.command, args),
+  };
+}
+
 async function piGlobalInstallCommand(
   executablePath: string | null,
 ): Promise<ProviderInstallationCommand> {
   return (await isBunManagedPi(executablePath))
     ? bunGlobalInstallCommand(PI_NPM_PACKAGE)
-    : npmGlobalInstallCommand(PI_NPM_PACKAGE);
+    : piNpmGlobalInstallCommand(PI_NPM_PACKAGE);
 }
 
-export async function probePiVersion(): Promise<PiVersionProbe> {
+export async function probePiVersion(
+  resolvedExecutable?: string | null,
+): Promise<PiVersionProbe> {
   const launch = resolvePiProcessLaunch(process.env);
-  const display = formatCommand(launch.command, [...launch.args, "--version"]);
+
+  const command =
+    resolvedExecutable &&
+    (launch.command === "pi" ||
+      launch.command === "pi.cmd" ||
+      launch.command === "pi.exe") &&
+    launch.args.length === 0
+      ? resolvedExecutable
+      : launch.command;
+
+  const display = formatCommand(command, [...launch.args, "--version"]);
   let stdout: string;
 
   try {
-    ({ stdout } = await execFileAsync(
-      launch.command,
-      [...launch.args, "--version"],
-      {
-        timeout: VERSION_PROBE_TIMEOUT_MS,
-      },
-    ));
+    ({ stdout } = await execFileAsync(command, [...launch.args, "--version"], {
+      timeout: VERSION_PROBE_TIMEOUT_MS,
+    }));
   } catch (error) {
     return {
       version: null,
@@ -209,16 +240,16 @@ export async function getPiProviderInstallationStatus(
   checkUpdates = true,
 ): Promise<ProviderInstallationStatus> {
   const launch = resolvePiLaunch(process.env);
+  const prefix = managedNpmPrefix();
+  const resolvedExecutable = await resolveExecutablePath(launch.command);
 
-  const [resolvedExecutable, probe, latestVersion, npmGlobal] =
-    await Promise.all([
-      resolveExecutablePath(launch.command),
-      probePiVersion(),
-      checkUpdates ? npmLatestVersion(PI_NPM_PACKAGE) : null,
-      checkUpdates
-        ? probeNpmGlobalPackage(PI_NPM_PACKAGE)
-        : { npmBin: null, npmGlobalPackageVersion: null },
-    ]);
+  const [probe, latestVersion, npmGlobal] = await Promise.all([
+    probePiVersion(resolvedExecutable),
+    checkUpdates ? npmLatestVersion(PI_NPM_PACKAGE) : null,
+    checkUpdates
+      ? probeNpmGlobalPackage(PI_NPM_PACKAGE, { prefix })
+      : { npmBin: null, npmGlobalPackageVersion: null },
+  ]);
 
   const currentVersion = probe.version;
   const installed = resolvedExecutable !== null || currentVersion !== null;

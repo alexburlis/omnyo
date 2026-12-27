@@ -1195,8 +1195,8 @@ export async function createHostDaemonApp(
         interactiveRequestRegistry.getDirectAccessActivityCount() +
         pendingInteractiveInterrupts.size,
     }),
-    getRuntimeUpdateActivity: ({ ownerId, scope }) => ({
-      commands: router.getRuntimeUpdateActivityCount(scope),
+    getRuntimeUpdateActivity: ({ ownerId, scope, providerId }) => ({
+      commands: router.getRuntimeUpdateActivityCount(scope, providerId),
       runtimes:
         runtimeManager.getRuntimeUpdateActivityCount(scope) +
         (sharedExecution?.runtimeActivity(scope) ?? 0),
@@ -1207,8 +1207,8 @@ export async function createHostDaemonApp(
         interactiveRequestRegistry.getDirectAccessActivityCount() +
         (ownerId === updateOwner ? 0 : pendingInteractiveInterrupts.size),
     }),
-    canReserveProviderUpdateDrain: ({ ownCommands }) =>
-      router.getProviderExecutionCommandCount() === ownCommands &&
+    canReserveProviderUpdateDrain: ({ ownCommands, providerId }) =>
+      router.getProviderExecutionCommandCount(providerId) === ownCommands &&
       runtimeManager.getProviderExecutionActivityCount("provider") === 0 &&
       (sharedExecution?.runtimeActivity("provider") ?? 0) === 0 &&
       interactiveRequestRegistry.getDirectAccessActivityCount() === 0 &&
@@ -1485,7 +1485,12 @@ export async function createHostDaemonApp(
     },
     onTerminalMessage: async (message) => {
       try {
-        serverMove.assertDirectAccessAdmission(message.type);
+        serverMove.assertDirectAccessAdmission(
+          message.type,
+          "providerId" in message && typeof message.providerId === "string"
+            ? message.providerId
+            : undefined,
+        );
 
         if (
           message.type === "terminal.open" &&

@@ -37,6 +37,7 @@ import {
 } from "../helpers/host-rpc.js";
 import {
   seedHostSession,
+  seedThread,
   seedThreadFixture,
   seedThreadRuntimeState,
   seedTurnStarted,
@@ -1531,6 +1532,12 @@ describe("provider CLI Update now", () => {
         "idle",
       );
 
+      harness.db
+        .update(threads)
+        .set({ providerId: "claude-code" })
+        .where(eq(threads.id, fixture.thread.id))
+        .run();
+
       const started: string[] = [];
       let operation: ProviderInstallationOperation | null = null;
       let statusCalls = 0;
@@ -1687,6 +1694,225 @@ describe("provider CLI Update now", () => {
       } finally {
         prewarm.stop();
       }
+    });
+  });
+
+  it("allows installing a missing provider CLI while another provider has an active thread", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedThreadFixture(harness, {
+        session: { id: "install-nonblocking" },
+        thread: { status: "active", providerId: "claude-code" },
+      });
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle({ command }) {
+          if (command.type === "provider.installation.run") {
+            expect(isHostUpdateDraining(harness.deps, fixture.host.id)).toBe(
+              false,
+            );
+
+            return {
+              ok: true,
+              result: {
+                events: [
+                  {
+                    type: "completed",
+                    provider: command.providerId,
+                    exitCode: 0,
+                    signal: null,
+                    success: true,
+                  },
+                ],
+              },
+            };
+          }
+
+          throw new Error(`Unexpected RPC ${command.type}`);
+        },
+      });
+
+      const response = await harness.app.request(
+        `/api/v1/hosts/${fixture.host.id}/provider-clis/install`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            provider: "codex",
+            actionKind: "install",
+            confirmInterruptingThreads: false,
+          }),
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(readEvents(await response.text())).toEqual([
+        expect.objectContaining({
+          type: "completed",
+          provider: "codex",
+          success: true,
+        }),
+      ]);
+      expect(isHostUpdateDraining(harness.deps, fixture.host.id)).toBe(false);
+      expect(
+        responder.requests.some(
+          ({ command }) => command.type === "provider.installation.run",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("scopes update admission checks to the requested providerId", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedThreadFixture(harness, {
+        session: { id: "update-scoped-provider" },
+        thread: { status: "active", providerId: "claude-code" },
+      });
+
+      registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle({ command }) {
+          if (command.type === "provider.installation.run") {
+            return {
+              ok: true,
+              result: {
+                events: [
+                  {
+                    type: "completed",
+                    provider: command.providerId,
+                    exitCode: 0,
+                    signal: null,
+                    success: true,
+                  },
+                ],
+              },
+            };
+          }
+
+          throw new Error(`Unexpected RPC ${command.type}`);
+        },
+      });
+
+      const unrelated = await harness.app.request(
+        `/api/v1/hosts/${fixture.host.id}/provider-clis/install`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            provider: "codex",
+            actionKind: "update",
+            confirmInterruptingThreads: false,
+          }),
+        },
+      );
+
+      expect(unrelated.status).toBe(200);
+
+      seedThread(harness.deps, {
+        projectId: fixture.project.id,
+        environmentId: fixture.environment.id,
+        status: "active",
+        providerId: "codex",
+      });
+
+      const sameProvider = await harness.app.request(
+        `/api/v1/hosts/${fixture.host.id}/provider-clis/install`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            provider: "codex",
+            actionKind: "update",
+            confirmInterruptingThreads: false,
+          }),
+        },
+      );
+
+      expect(sameProvider.status).toBe(409);
+      expect(await sameProvider.json()).toMatchObject({
+        code: "threads_running",
+      });
+    });
+  });
+
+  it("auto-installs a missing CLI without draining when another provider has an active thread", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedThreadFixture(harness, {
+        session: { id: "auto-install-nonblocking" },
+        thread: { status: "active", providerId: "claude-code" },
+      });
+
+      setAppSettings(harness.db, {
+        ...getAppSettings(harness.db),
+        autoUpdateProviderClisOnStartup: true,
+      });
+
+      let operation: ProviderInstallationOperation | null = null;
+      const started = deferred();
+
+      registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle({ command }) {
+          if (command.type === "provider.installation.status") {
+            return {
+              ok: true,
+              result: {
+                executableName: command.providerId,
+                executablePath: null,
+                installed: false,
+                installSource: "notInstalled",
+                currentVersion: null,
+                latestVersion: "1.0.0",
+                minimumSupportedVersion: null,
+                npmPackageName: null,
+                npmGlobalPackageVersion: null,
+                installAction:
+                  command.providerId === "codex"
+                    ? {
+                        kind: "install",
+                        label: "Install",
+                        command: "npm install -g @openai/codex@latest",
+                      }
+                    : null,
+                needsUpdate: false,
+                versionUnsupported: false,
+              },
+            };
+          }
+
+          if (command.type === "provider.installation.start") {
+            expect(isHostUpdateDraining(harness.deps, fixture.host.id)).toBe(
+              false,
+            );
+            operation = operationFor(command, "completed");
+            started.resolve();
+
+            return { ok: true, result: operation };
+          }
+
+          if (command.type === "provider.installation.get") {
+            return {
+              ok: true,
+              result: { operation, held: false, holdOwner: null },
+            };
+          }
+
+          throw new Error(`Unexpected RPC ${command.type}`);
+        },
+      });
+
+      expect(
+        requestAutomaticProviderCliInstall(
+          harness.deps,
+          fixture.host.id,
+          "codex",
+        ),
+      ).toBe(true);
+      await started.promise;
+      expect(isHostUpdateDraining(harness.deps, fixture.host.id)).toBe(false);
     });
   });
 });

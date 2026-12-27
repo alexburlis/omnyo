@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { redactCredentialText } from "@omnyo/domain";
 import { setProviderCliStartupFailure } from "./provider-cli-startup-state.js";
 import { setTimeout as sleep } from "node:timers/promises";
-import { getSessionById } from "@omnyo/db";
+import { getSessionById, getThread, type DbConnection } from "@omnyo/db";
 import type {
   HostDaemonOnlineRpcCommand,
   ProviderCliInstallEvent,
@@ -14,10 +14,8 @@ import {
   callHostOnlineRpcForWork,
   callHostRetryableOnlineRpc,
 } from "../hosts/online-rpc.js";
-import {
-  listActiveThreadsForHost,
-  stopRunningWorkForAppUpdate,
-} from "../server-move/stop-work.js";
+import { listActiveThreadsForHost } from "../server-move/stop-work.js";
+import { stopThreadForAppUpdate } from "../threads/thread-lifecycle.js";
 import { requestQueuedMessageDispatch } from "../threads/queued-message-dispatch.js";
 import { serializeProviderInstallation } from "./provider-installations.js";
 import {
@@ -43,11 +41,15 @@ type UpdateRequest = Omit<InstallationCommand, "type" | "operationId"> & {
   confirmInterruptingThreads?: boolean;
 };
 
+type UpdateHold =
+  | { kind: "host-drain"; release: () => void }
+  | { kind: "provider-install-lock"; release: () => void };
+
 type UpdateState =
   | { kind: "queued" }
-  | { kind: "running"; releaseDrain: () => void }
-  | { kind: "reconciling"; releaseDrain: () => void }
-  | { kind: "uncertain"; releaseDrain: () => void }
+  | { kind: "running"; hold: UpdateHold }
+  | { kind: "reconciling"; hold: UpdateHold }
+  | { kind: "uncertain"; hold: UpdateHold }
   | { kind: "finished" };
 
 interface UpdateJob {
@@ -58,9 +60,88 @@ interface UpdateJob {
   state: UpdateState;
 }
 
-const jobs = new WeakMap<AppDeps["db"], Map<string, UpdateJob>>();
+const jobs = new WeakMap<AppDeps["db"], Map<string, Map<string, UpdateJob>>>();
 
-function hostJobs(deps: AppDeps): Map<string, UpdateJob> {
+const installLocks = new WeakMap<DbConnection, Map<string, symbol>>();
+
+function providerInstallLockKey(hostId: string, providerId: string): string {
+  return `${hostId}\0${providerId}`;
+}
+
+export function reserveProviderInstallLock(
+  db: DbConnection,
+  hostId: string,
+  providerId: string,
+): () => void {
+  let locks = installLocks.get(db);
+
+  if (locks === undefined) {
+    locks = new Map();
+    installLocks.set(db, locks);
+  }
+
+  const key = providerInstallLockKey(hostId, providerId);
+
+  if (locks.has(key)) {
+    throw new Error(
+      `A CLI installation is already in progress for ${providerId} on this machine`,
+    );
+  }
+
+  const owner = Symbol(key);
+  locks.set(key, owner);
+
+  return () => {
+    if (locks.get(key) === owner) locks.delete(key);
+  };
+}
+
+export function isProviderInstallLocked(
+  db: DbConnection,
+  hostId: string,
+  providerId: string,
+): boolean {
+  return (
+    installLocks.get(db)?.has(providerInstallLockKey(hostId, providerId)) ??
+    false
+  );
+}
+
+export function listActiveThreadsForHostProvider(
+  deps: AppDeps,
+  hostId: string,
+  providerId: string,
+): { hostId: string | null; id: string }[] {
+  return listActiveThreadsForHost(deps, hostId).filter(
+    (row) => getThread(deps.db, row.id)?.providerId === providerId,
+  );
+}
+
+export function assertNoBlockingThreadsForProviderAction(
+  deps: AppDeps,
+  hostId: string,
+  providerId: string,
+  action: UpdateRequest["action"],
+): void {
+  if (action === "install") return;
+
+  const runningThreads = listActiveThreadsForHostProvider(
+    deps,
+    hostId,
+    providerId,
+  );
+
+  if (runningThreads.length > 0) {
+    throw new ApiError(
+      409,
+      "threads_running",
+      `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine for ${providerId}. Use Force update to pause chats and update now.`,
+      { details: { runningThreadCount: runningThreads.length } },
+    );
+  }
+}
+
+function hostJobs(deps: AppDeps): Map<string, Map<string, UpdateJob>> {
   let hosts = jobs.get(deps.db);
 
   if (hosts === undefined) {
@@ -69,6 +150,21 @@ function hostJobs(deps: AppDeps): Map<string, UpdateJob> {
   }
 
   return hosts;
+}
+
+function hostProviderJobs(
+  deps: AppDeps,
+  hostId: string,
+): Map<string, UpdateJob> {
+  const hosts = hostJobs(deps);
+  let providers = hosts.get(hostId);
+
+  if (providers === undefined) {
+    providers = new Map();
+    hosts.set(hostId, providers);
+  }
+
+  return providers;
 }
 
 function emit(job: UpdateJob, event: ProviderCliInstallEvent): void {
@@ -119,13 +215,22 @@ function resumeChats(deps: AppDeps, job: UpdateJob): void {
     job.state.kind !== "uncertain"
   )
     return;
-  progress(job, "resuming", "Resuming chats on this machine.");
-  job.state.releaseDrain();
+
+  const { hold } = job.state;
   job.state = { kind: "finished" };
-  requestQueuedMessageDispatch(deps, {
-    kind: "idle-recovery",
-    now: Date.now(),
-  });
+
+  if (hold.kind === "host-drain") {
+    progress(job, "resuming", "Resuming chats on this machine.");
+    hold.release();
+    requestQueuedMessageDispatch(deps, {
+      kind: "idle-recovery",
+      now: Date.now(),
+    });
+
+    return;
+  }
+
+  hold.release();
 }
 
 function finishInstallation(
@@ -205,13 +310,15 @@ function assertCurrentWorker(deps: AppDeps, hostId: string): void {
 
 function uncertainOutcome(job: UpdateJob): void {
   if (job.state.kind !== "running" && job.state.kind !== "reconciling") return;
-  job.state = { kind: "uncertain", releaseDrain: job.state.releaseDrain };
+  job.state = { kind: "uncertain", hold: job.state.hold };
   emit(job, {
     type: "error",
     provider: job.request.providerId,
     code: "provider_cli_update_outcome_unknown",
     message:
-      "The machine has not confirmed the update result. Chats are still paused. Reconnect the machine, then retry to check the same update.",
+      job.state.hold.kind === "host-drain"
+        ? "The machine has not confirmed the update result. Chats are still paused. Reconnect the machine, then retry to check the same update."
+        : "The machine has not confirmed the installation result. Reconnect the machine, then retry to check the same installation.",
   });
 }
 
@@ -311,19 +418,6 @@ async function observeInstallation(
   }
 }
 
-function assertNoRunningChats(deps: AppDeps, hostId: string): void {
-  const runningThreads = listActiveThreadsForHost(deps, hostId);
-
-  if (runningThreads.length > 0) {
-    throw new ApiError(
-      409,
-      "threads_running",
-      `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine. Use Force update to pause chats and update now.`,
-      { details: { runningThreadCount: runningThreads.length } },
-    );
-  }
-}
-
 function assertServerNotRestarting(deps: AppDeps): void {
   if (isServerRestartDraining(deps.db)) {
     throw new ApiError(
@@ -334,130 +428,247 @@ function assertServerNotRestarting(deps: AppDeps): void {
   }
 }
 
-async function runInstallation(deps: AppDeps, job: UpdateJob): Promise<void> {
-  await serializeProviderInstallation(deps, job.request.hostId, async () => {
-    if (job.state.kind === "reconciling") {
-      job.state = { kind: "running", releaseDrain: job.state.releaseDrain };
-      await observeInstallation(deps, job, null);
+async function stopActiveThreadsForProvider(
+  deps: AppDeps,
+  args: {
+    hostId: string;
+    providerId: string;
+    shouldContinue: () => boolean;
+    timeoutMs: number;
+  },
+): Promise<void> {
+  const deadline = Date.now() + args.timeoutMs;
+  const inflight = new Map<string, Promise<void>>();
+  const failures: unknown[] = [];
 
-      return;
+  while (true) {
+    const failure = failures[0];
+
+    if (failure !== undefined) throw failure;
+
+    const running =
+      args.shouldContinue() === false
+        ? []
+        : listActiveThreadsForHostProvider(deps, args.hostId, args.providerId);
+
+    if (running.length === 0 && inflight.size === 0) return;
+
+    if (Date.now() >= deadline) {
+      const count = Math.max(running.length, inflight.size);
+
+      throw new Error(
+        `${count === 1 ? "1 turn" : `${count} turns`} did not stop. Stop them, then try again.`,
+      );
     }
 
-    assertCurrentWorker(deps, job.request.hostId);
+    for (const row of running) {
+      if (inflight.has(row.id)) continue;
 
-    const force = job.request.confirmInterruptingThreads === true;
+      const thread = getThread(deps.db, row.id);
 
-    if (force) assertServerNotRestarting(deps);
+      if (thread === null) continue;
 
-    const releaseDrain = reserveHostUpdateDrain(deps.db, job.request.hostId);
-    job.state = { kind: "running", releaseDrain };
-    const deadline = Date.now() + PROVIDER_CLI_START_TIMEOUT_MS;
+      const environment =
+        thread.environmentId === null || row.hostId === null
+          ? null
+          : { id: thread.environmentId, hostId: row.hostId };
 
-    if (force) {
+      inflight.set(
+        row.id,
+        stopThreadForAppUpdate(deps, thread, environment).then(
+          () => {
+            inflight.delete(row.id);
+          },
+          (error: unknown) => {
+            inflight.delete(row.id);
+            failures.push(error);
+          },
+        ),
+      );
+    }
+
+    await Promise.race([
+      sleep(Math.min(250, Math.max(0, deadline - Date.now()))),
+      ...inflight.values(),
+    ]);
+  }
+}
+
+async function executeJob(deps: AppDeps, job: UpdateJob): Promise<void> {
+  if (job.state.kind === "reconciling") {
+    job.state = { kind: "running", hold: job.state.hold };
+    await observeInstallation(deps, job, null);
+
+    return;
+  }
+
+  assertCurrentWorker(deps, job.request.hostId);
+
+  const isInstall = job.request.action === "install";
+  const force = !isInstall && job.request.confirmInterruptingThreads === true;
+
+  if (force) assertServerNotRestarting(deps);
+
+  let hold: UpdateHold;
+
+  if (isInstall) {
+    try {
+      hold = {
+        kind: "provider-install-lock",
+        release: reserveProviderInstallLock(
+          deps.db,
+          job.request.hostId,
+          job.request.providerId,
+        ),
+      };
+    } catch {
+      throw new ApiError(
+        409,
+        "provider_cli_update_in_progress",
+        `Another CLI installation is in progress for ${job.request.providerId} on this machine. Wait for it to finish, then retry.`,
+      );
+    }
+  } else {
+    hold = {
+      kind: "host-drain",
+      release: reserveHostUpdateDrain(deps.db, job.request.hostId),
+    };
+  }
+
+  job.state = { kind: "running", hold };
+  const deadline = Date.now() + PROVIDER_CLI_START_TIMEOUT_MS;
+
+  if (force) {
+    try {
+      progress(
+        job,
+        "pausing",
+        `Pausing ${job.request.providerId} chats on this machine.`,
+      );
+      await stopActiveThreadsForProvider(deps, {
+        hostId: job.request.hostId,
+        providerId: job.request.providerId,
+        shouldContinue: () => job.state.kind === "running",
+        timeoutMs: Math.max(0, deadline - Date.now()),
+      });
+    } catch (error) {
+      resumeChats(deps, job);
+      throw new ApiError(
+        409,
+        "provider_cli_pause_failed",
+        error instanceof Error
+          ? error.message
+          : "Chats could not pause for the CLI update.",
+      );
+    }
+  }
+
+  progress(
+    job,
+    "waiting-for-host",
+    isInstall
+      ? `Waiting for the machine to install ${job.request.providerId}.`
+      : "Waiting for the machine to start the CLI update.",
+  );
+  let operation: ProviderInstallationOperation | null = null;
+  let refusal: ApiError | null = null;
+
+  try {
+    while (true) {
+      const remainingMs = deadline - Date.now();
+
+      if (remainingMs <= 0)
+        throw (
+          refusal ??
+          new ApiError(
+            409,
+            "runtime_update_busy",
+            "The machine did not become idle in time for the CLI update.",
+          )
+        );
+
       try {
-        progress(job, "pausing", "Pausing chats on this machine.");
-        await stopRunningWorkForAppUpdate(deps, {
+        assertServerNotRestarting(deps);
+
+        if (!force) {
+          assertNoBlockingThreadsForProviderAction(
+            deps,
+            job.request.hostId,
+            job.request.providerId,
+            job.request.action,
+          );
+        }
+
+        operation = await callHostOnlineRpcForWork(deps, {
           hostId: job.request.hostId,
-          shouldContinue: () => job.state.kind === "running",
-          timeoutMs: Math.max(0, deadline - Date.now()),
+          timeoutMs: Math.min(
+            PROVIDER_CLI_OPERATION_RPC_TIMEOUT_MS,
+            remainingMs,
+          ),
+          command: {
+            type: "provider.installation.start",
+            operationId: job.operationId,
+            providerId: job.request.providerId,
+            action: job.request.action,
+            bridgeLaunch: job.request.bridgeLaunch,
+          },
         });
+
+        break;
       } catch (error) {
-        resumeChats(deps, job);
-        throw new ApiError(
-          409,
-          "provider_cli_pause_failed",
-          error instanceof Error
-            ? error.message
-            : "Chats could not pause for the CLI update.",
+        if (
+          !(error instanceof ApiError) ||
+          error.body.code !== "runtime_update_busy"
+        )
+          throw error;
+
+        if (refusal === null)
+          deps.logger.debug(
+            {
+              hostId: job.request.hostId,
+              providerId: job.request.providerId,
+              operationId: job.operationId,
+              code: error.body.code,
+            },
+            "Waiting for worker activity before updating the provider CLI",
+          );
+        refusal = error;
+        const remainingAfterRefusalMs = deadline - Date.now();
+
+        if (remainingAfterRefusalMs <= 0) throw error;
+        await sleep(
+          Math.min(PROVIDER_CLI_OPERATION_POLL_MS, remainingAfterRefusalMs),
         );
       }
     }
-
-    progress(
-      job,
-      "waiting-for-host",
-      "Waiting for the machine to start the CLI update.",
-    );
-    let operation: ProviderInstallationOperation | null = null;
-    let refusal: ApiError | null = null;
-
-    try {
-      while (true) {
-        const remainingMs = deadline - Date.now();
-
-        if (remainingMs <= 0)
-          throw (
-            refusal ??
-            new ApiError(
-              409,
-              "runtime_update_busy",
-              "The machine did not become idle in time for the CLI update.",
-            )
-          );
-
-        try {
-          assertServerNotRestarting(deps);
-
-          if (!force) assertNoRunningChats(deps, job.request.hostId);
-          operation = await callHostOnlineRpcForWork(deps, {
-            hostId: job.request.hostId,
-            timeoutMs: Math.min(
-              PROVIDER_CLI_OPERATION_RPC_TIMEOUT_MS,
-              remainingMs,
-            ),
-            command: {
-              type: "provider.installation.start",
-              operationId: job.operationId,
-              providerId: job.request.providerId,
-              action: job.request.action,
-              bridgeLaunch: job.request.bridgeLaunch,
-            },
-          });
-
-          break;
-        } catch (error) {
-          if (
-            !(error instanceof ApiError) ||
-            error.body.code !== "runtime_update_busy"
-          )
-            throw error;
-
-          if (refusal === null)
-            deps.logger.debug(
-              {
-                hostId: job.request.hostId,
-                providerId: job.request.providerId,
-                operationId: job.operationId,
-                code: error.body.code,
-              },
-              "Waiting for worker activity before updating the provider CLI",
-            );
-          refusal = error;
-          const remainingAfterRefusalMs = deadline - Date.now();
-
-          if (remainingAfterRefusalMs <= 0) throw error;
-          await sleep(
-            Math.min(PROVIDER_CLI_OPERATION_POLL_MS, remainingAfterRefusalMs),
-          );
-        }
-      }
-    } catch (error) {
-      if (
-        error instanceof ApiError &&
-        (error.status < 500 ||
-          [
-            "runtime_update_busy",
-            "provider_installation_operation_conflict",
-            "direct_access_held",
-          ].includes(error.body.code))
-      ) {
-        resumeChats(deps, job);
-        throw error;
-      }
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.status < 500 ||
+        [
+          "runtime_update_busy",
+          "provider_installation_operation_conflict",
+          "direct_access_held",
+        ].includes(error.body.code))
+    ) {
+      resumeChats(deps, job);
+      throw error;
     }
+  }
 
-    await observeInstallation(deps, job, operation);
-  });
+  await observeInstallation(deps, job, operation);
+}
+
+async function runInstallation(deps: AppDeps, job: UpdateJob): Promise<void> {
+  if (job.request.action === "install") {
+    await executeJob(deps, job);
+
+    return;
+  }
+
+  await serializeProviderInstallation(deps, job.request.hostId, () =>
+    executeJob(deps, job),
+  );
 }
 
 function launch(deps: AppDeps, job: UpdateJob): void {
@@ -500,12 +711,17 @@ function launch(deps: AppDeps, job: UpdateJob): void {
     })
     .finally(() => {
       closeObservers(job);
+      const providers = hostJobs(deps).get(job.request.hostId);
 
       if (
         job.state.kind === "finished" &&
-        hostJobs(deps).get(job.request.hostId) === job
+        providers?.get(job.request.providerId) === job
       ) {
-        hostJobs(deps).delete(job.request.hostId);
+        providers.delete(job.request.providerId);
+
+        if (providers.size === 0) {
+          hostJobs(deps).delete(job.request.hostId);
+        }
       }
     });
 }
@@ -514,11 +730,23 @@ export function pendingProviderCliUpdateRequest(
   deps: AppDeps,
   hostId: string,
 ): UpdateRequest | null {
-  const job = hostJobs(deps).get(hostId);
+  const providers = hostJobs(deps).get(hostId);
 
-  return job !== undefined && job.state.kind !== "finished"
-    ? job.request
-    : null;
+  if (providers === undefined) return null;
+
+  for (const job of providers.values()) {
+    if (job.state.kind !== "finished" && job.request.action === "update") {
+      return job.request;
+    }
+  }
+
+  for (const job of providers.values()) {
+    if (job.state.kind !== "finished") {
+      return job.request;
+    }
+  }
+
+  return null;
 }
 
 export function providerCliUpdateResponse(
@@ -527,14 +755,37 @@ export function providerCliUpdateResponse(
 ): Response {
   assertCurrentWorker(deps, request.hostId);
 
-  if (request.confirmInterruptingThreads !== true)
-    assertNoRunningChats(deps, request.hostId);
+  if (request.confirmInterruptingThreads !== true) {
+    assertNoBlockingThreadsForProviderAction(
+      deps,
+      request.hostId,
+      request.providerId,
+      request.action,
+    );
+  }
 
-  const hosts = hostJobs(deps);
-  let job = hosts.get(request.hostId);
+  const providers = hostProviderJobs(deps, request.hostId);
+  let job = providers.get(request.providerId);
   let shouldLaunch = false;
 
   if (job === undefined) {
+    if (request.action === "update") {
+      const conflictingUpdate = [...providers.values()].find(
+        (candidate) =>
+          candidate.state.kind !== "finished" &&
+          candidate.request.action === "update" &&
+          candidate.request.providerId !== request.providerId,
+      );
+
+      if (conflictingUpdate !== undefined) {
+        throw new ApiError(
+          409,
+          "provider_cli_update_in_progress",
+          "Another CLI update is in progress on this machine. Wait for it to finish, then retry.",
+        );
+      }
+    }
+
     job = {
       request,
       operationId: randomUUID(),
@@ -542,19 +793,16 @@ export function providerCliUpdateResponse(
       observers: new Set(),
       state: { kind: "queued" },
     };
-    hosts.set(request.hostId, job);
+    providers.set(request.providerId, job);
     shouldLaunch = true;
-  } else if (
-    job.request.providerId !== request.providerId ||
-    job.request.action !== request.action
-  ) {
+  } else if (job.request.action !== request.action) {
     throw new ApiError(
       409,
       "provider_cli_update_in_progress",
       "Another CLI update is in progress on this machine. Wait for it to finish, then retry.",
     );
   } else if (job.state.kind === "uncertain") {
-    job.state = { kind: "reconciling", releaseDrain: job.state.releaseDrain };
+    job.state = { kind: "reconciling", hold: job.state.hold };
     shouldLaunch = true;
   }
 
