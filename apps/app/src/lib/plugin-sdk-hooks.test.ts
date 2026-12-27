@@ -73,29 +73,39 @@ describe("callPluginRpc", () => {
   });
 
   it.each([
-    { method: "attention.list", recovered: true },
-    { method: "bootstrap", recovered: false },
+    { method: "attention.list", starting: false, recovered: true, attempts: 2 },
+    { method: "bootstrap", starting: false, recovered: false, attempts: 2 },
+    { method: "attention.list", starting: true, recovered: true, attempts: 3 },
+    { method: "bootstrap", starting: true, recovered: false, attempts: 4 },
   ])(
-    "retries an opted-in $method read once on HTTP 503 before reporting",
-    async ({ method, recovered }) => {
+    "bounds $method HTTP 503 retries to $attempts attempts (starting: $starting, recovered: $recovered)",
+    async ({ method, starting, recovered, attempts }) => {
       const report = vi.fn();
       setPluginErrorReporter(report);
 
       try {
-        const starting = jsonResponse(
-          { ok: false, error: "Team Chat is starting" },
+        const unavailable = jsonResponse(
+          {
+            ok: false,
+            error: starting
+              ? { code: "plugin_starting", message: "Starting" }
+              : "Team Chat is starting",
+          },
           false,
           503,
         );
 
-        const fetchImpl = vi
-          .fn<FetchLike>()
-          .mockResolvedValueOnce(starting)
-          .mockResolvedValueOnce(
-            recovered
-              ? jsonResponse({ ok: true, result: { items: ["mention"] } })
-              : starting,
+        const fetchImpl = vi.fn<FetchLike>().mockResolvedValue(unavailable);
+
+        if (recovered) {
+          for (let i = 1; i < attempts; i++) {
+            fetchImpl.mockResolvedValueOnce(unavailable);
+          }
+
+          fetchImpl.mockResolvedValueOnce(
+            jsonResponse({ ok: true, result: { items: ["mention"] } }),
           );
+        }
 
         const options = {
           pageLoad: true,
@@ -116,7 +126,7 @@ describe("callPluginRpc", () => {
           expect(report).toHaveBeenCalledOnce();
         }
 
-        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(fetchImpl).toHaveBeenCalledTimes(attempts);
         expect(fetchImpl.mock.calls[1]?.[1]?.signal).not.toBe(
           fetchImpl.mock.calls[0]?.[1]?.signal,
         );
