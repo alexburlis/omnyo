@@ -2026,9 +2026,35 @@ export function InboxFeed({
   useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    let timer: ReturnType<typeof setInterval> | null = null;
 
-    return () => clearInterval(timer);
+    const start = () => {
+      if (timer !== null) return;
+      timer = setInterval(() => setNow(Date.now()), 60_000);
+    };
+
+    const stop = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+
+    const syncVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        setNow(Date.now());
+        start();
+      }
+    };
+
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", syncVisibility);
+    };
   }, []);
 
   const undoMoveRef = useRef<(shown: ToastState) => boolean>(() => false);

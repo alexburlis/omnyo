@@ -3410,6 +3410,7 @@ function TimelineRowsList({
   ]);
 
   const hasLiveProgressTail = useContext(TimelineLiveProgressTailContext);
+  const prevRailsRef = useRef<Map<string, TimelineRowRail>>(new Map());
 
   const rails = useMemo((): TimelineRowRail[] => {
     const continuesTurn = (rhythm: TimelineRowRhythm | null): boolean =>
@@ -3443,38 +3444,103 @@ function TimelineRowsList({
       ),
     );
 
-    return items.map((item, index) => {
+    const prevRails = prevRailsRef.current;
+    const nextRailsMap = new Map<string, TimelineRowRail>();
+
+    const result = items.map((item, index) => {
+      const itemKey = item.kind === "row" ? item.row.id : item.id;
+      const prev = prevRails.get(itemKey);
       const step = steps[index] ?? null;
 
       if (step !== null) {
-        return {
+        const className = timelineStepRailClassName(step);
+
+        const sameStep =
+          prev !== undefined &&
+          prev.step !== null &&
+          (prev.step === step ||
+            (prev.step.role === "head" && step.role === "head"
+              ? prev.step.line === step.line &&
+                prev.step.startsRun === step.startsRun &&
+                prev.step.hasWork === step.hasWork &&
+                prev.step.state === step.state
+              : prev.step.role === "work" &&
+                step.role === "work" &&
+                prev.step.line === step.line &&
+                prev.step.followsHead === step.followsHead));
+
+        if (
+          prev !== undefined &&
+          prev.position === null &&
+          !prev.joinsPrevious &&
+          prev.className === className &&
+          sameStep
+        ) {
+          nextRailsMap.set(itemKey, prev);
+
+          return prev;
+        }
+
+        const next: TimelineRowRail = {
           position: null,
           joinsPrevious: false,
-          className: timelineStepRailClassName(step),
+          className,
           step,
         };
+
+        nextRailsMap.set(itemKey, next);
+
+        return next;
       }
 
       const position = positions[index] ?? null;
 
-      if (position === null || item.kind !== "row") return NO_RAIL;
+      if (position === null || item.kind !== "row") {
+        nextRailsMap.set(itemKey, NO_RAIL);
 
-      return {
+        return NO_RAIL;
+      }
+
+      const joinsPrevious = position === "middle" || position === "last";
+
+      const className = timelineRailClassName({
         position,
-        joinsPrevious: position === "middle" || position === "last",
-        className: timelineRailClassName({
-          position,
-          end: rendersCompactActivityIntents(
-            compactActivityIntents,
-            item.row,
-            scopeActive,
-          )
-            ? "last-line"
-            : "first-line",
-        }),
+        end: rendersCompactActivityIntents(
+          compactActivityIntents,
+          item.row,
+          scopeActive,
+        )
+          ? "last-line"
+          : "first-line",
+      });
+
+      if (
+        prev !== undefined &&
+        prev.position === position &&
+        prev.joinsPrevious === joinsPrevious &&
+        prev.className === className &&
+        prev.step === null
+      ) {
+        nextRailsMap.set(itemKey, prev);
+
+        return prev;
+      }
+
+      const next: TimelineRowRail = {
+        position,
+        joinsPrevious,
+        className,
         step: null,
       };
+
+      nextRailsMap.set(itemKey, next);
+
+      return next;
     });
+
+    prevRailsRef.current = nextRailsMap;
+
+    return result;
   }, [
     compactActivityIntents,
     hasLiveProgressTail,

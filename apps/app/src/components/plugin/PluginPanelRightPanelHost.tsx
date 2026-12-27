@@ -753,7 +753,23 @@ export function PluginPanelRightPanelHost({
       return;
     }
 
-    const observer = new MutationObserver(scheduleSync);
+    const observer = new MutationObserver((records) => {
+      const currentTarget = togglePortalTargetRef.current;
+
+      if (
+        currentTarget !== null &&
+        currentTarget.isConnected &&
+        panelStateId !== undefined &&
+        currentTarget.getAttribute("data-plugin-right-panel-toggle-portal") ===
+          panelStateId &&
+        records.every((record) => record.type !== "attributes")
+      ) {
+        return;
+      }
+
+      scheduleSync();
+    });
+
     observer.observe(document.body, {
       childList: true,
       subtree: true,

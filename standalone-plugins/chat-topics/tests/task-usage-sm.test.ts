@@ -122,4 +122,79 @@ describe("UsageRunner state machine (SM-103)", () => {
 
     release2();
   });
+
+  it("pauses polling when document is hidden and resumes immediately on visibilitychange", async () => {
+    const previousDocument = globalThis.document;
+    let hidden = true;
+    const listeners = new Set<() => void>();
+
+    const mockDocument = {
+      addEventListener(type: string, listener: () => void) {
+        if (type === "visibilitychange") listeners.add(listener);
+      },
+      removeEventListener(type: string, listener: () => void) {
+        if (type === "visibilitychange") listeners.delete(listener);
+      },
+    };
+
+    Object.defineProperty(mockDocument, "hidden", {
+      configurable: true,
+      get: () => hidden,
+    });
+
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: mockDocument,
+    });
+
+    const store = createTaskUsageStore(10);
+    let calls = 0;
+
+    const sdk: TaskUsageSdk = {
+      plugins: {
+        callRpc: async () => {
+          calls += 1;
+
+          return emptySnapshot("vis-host");
+        },
+      },
+      threads: { list: async () => [] },
+    };
+
+    let release: (() => void) | undefined;
+
+    try {
+      release = store.acquire(sdk);
+      assert.equal(store.inspect().kind, "paused-hidden");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(calls, 0);
+
+      hidden = false;
+
+      for (const listener of listeners) listener();
+
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      assert.equal(calls >= 1, true);
+
+      const afterResume = calls;
+      hidden = true;
+
+      for (const listener of listeners) listener();
+
+      assert.equal(store.inspect().kind, "paused-hidden");
+      await new Promise((resolve) => setTimeout(resolve, 35));
+      assert.equal(calls, afterResume);
+    } finally {
+      release?.();
+
+      if (previousDocument === undefined) {
+        Reflect.deleteProperty(globalThis, "document");
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          configurable: true,
+          value: previousDocument,
+        });
+      }
+    }
+  });
 });

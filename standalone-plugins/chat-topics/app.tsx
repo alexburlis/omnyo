@@ -860,9 +860,35 @@ function ChatList(props: PluginThreadListProps) {
   const { snapshot: inboxSnapshot, refresh: refreshInbox } = experimental_useInboxSnapshot();
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    let timer: ReturnType<typeof setInterval> | null = null;
 
-    return () => clearInterval(timer);
+    const start = () => {
+      if (timer !== null) return;
+      timer = setInterval(() => setNow(Date.now()), 60_000);
+    };
+
+    const stop = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+
+    const syncVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        setNow(Date.now());
+        start();
+      }
+    };
+
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", syncVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -1632,7 +1658,7 @@ function ChatList(props: PluginThreadListProps) {
                           item.depth === 0 &&
                           peekedWaitId === item.thread.id
                         }
-                        waitNow={now}
+                        waitNow={item.section === "waiting" && item.depth === 0 ? now : 0}
                         waitActionPending={pendingWaitId === item.thread.id}
                         onToggleWaitPeek={toggleWaitPeek}
                         onWaitAction={runWaitAction}
