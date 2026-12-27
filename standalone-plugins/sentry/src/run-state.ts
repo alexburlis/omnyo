@@ -79,6 +79,18 @@ export type RunPhase =
   | { kind: "failed"; reason: string | null; lastTurnSeq: number | null }
   | { kind: "cancelled"; reason: string | null };
 
+function investigating(run: Run): RunPhase {
+  return {
+    kind: "investigating",
+    threadId: run.threadId,
+    environmentId: run.environmentId,
+    reason: run.reason,
+    reportRequests: run.reportRequests,
+    lastTurnSeq: run.lastTurnSeq,
+    result: run.result,
+  };
+}
+
 export function decodeRunPhase(run: Run): RunPhase {
   switch (run.state) {
     case "queued":
@@ -89,16 +101,7 @@ export function decodeRunPhase(run: Run): RunPhase {
         reason: run.reason,
       };
     case "preparing":
-      if (run.threadId)
-        return {
-          kind: "investigating",
-          threadId: run.threadId,
-          environmentId: run.environmentId,
-          reason: run.reason,
-          reportRequests: run.reportRequests,
-          lastTurnSeq: run.lastTurnSeq,
-          result: run.result,
-        };
+      if (run.threadId) return investigating(run);
 
       if (run.spawnRequestedAt)
         return {
@@ -119,15 +122,7 @@ export function decodeRunPhase(run: Run): RunPhase {
           lastTurnSeq: run.lastTurnSeq,
         };
 
-      return {
-        kind: "investigating",
-        threadId: run.threadId,
-        environmentId: run.environmentId,
-        reason: run.reason,
-        reportRequests: run.reportRequests,
-        lastTurnSeq: run.lastTurnSeq,
-        result: run.result,
-      };
+      return investigating(run);
     case "verifying":
       return {
         kind: "verifying",
@@ -221,6 +216,15 @@ export type RunEvent =
   | { type: "finish.publishStarted"; publishAttemptedAt: string }
   | { type: "finish.published"; publication: Publication }
   | { type: "finish.failed"; reason: string };
+
+function isWorkerPhase(phase: RunPhase) {
+  return (
+    phase.kind === "preflight" ||
+    phase.kind === "spawn-uncertain" ||
+    phase.kind === "investigating" ||
+    phase.kind === "interrupted"
+  );
+}
 
 export function applyRunEvent(run: Run, event: RunEvent): Run | null {
   const phase = decodeRunPhase(run);
@@ -377,13 +381,7 @@ export function applyRunEvent(run: Run, event: RunEvent): Run | null {
 
       return null;
     case "thread.failed":
-      if (
-        phase.kind !== "preflight" &&
-        phase.kind !== "spawn-uncertain" &&
-        phase.kind !== "investigating" &&
-        phase.kind !== "interrupted"
-      )
-        return null;
+      if (!isWorkerPhase(phase)) return null;
 
       return { ...run, reason: event.reason };
     case "run.interrupted":
@@ -405,13 +403,7 @@ export function applyRunEvent(run: Run, event: RunEvent): Run | null {
         reason: event.reason,
       };
     case "run.resumed":
-      if (
-        phase.kind !== "investigating" &&
-        phase.kind !== "interrupted" &&
-        phase.kind !== "preflight" &&
-        phase.kind !== "spawn-uncertain"
-      )
-        return null;
+      if (!isWorkerPhase(phase)) return null;
 
       return { ...run, state: "investigating", reason: null, interruptedAt: null };
     case "run.noteReason":
@@ -420,13 +412,7 @@ export function applyRunEvent(run: Run, event: RunEvent): Run | null {
 
       return { ...run, reason: event.reason };
     case "run.failed":
-      if (
-        phase.kind !== "preflight" &&
-        phase.kind !== "spawn-uncertain" &&
-        phase.kind !== "investigating" &&
-        phase.kind !== "interrupted"
-      )
-        return null;
+      if (!isWorkerPhase(phase)) return null;
 
       return { ...run, state: "failed", reason: event.reason, lastTurnSeq: event.lastTurnSeq };
     case "run.stopped":
@@ -634,6 +620,15 @@ export type BatchEvent =
   | { type: "batch.threadFailed"; reason: string }
   | { type: "batch.threadActive"; interruptedReason: string };
 
+function isClosedOrStopping(phase: BatchPhase) {
+  return (
+    phase.kind === "cancelled" ||
+    phase.kind === "complete" ||
+    phase.kind === "stopping" ||
+    phase.kind === "failed"
+  );
+}
+
 export function applyBatchEvent(batch: ProjectBatch, event: BatchEvent): ProjectBatch | null {
   const phase = decodeBatchPhase(batch);
 
@@ -677,13 +672,7 @@ export function applyBatchEvent(batch: ProjectBatch, event: BatchEvent): Project
 
       return { ...batch, runIds: [...batch.runIds, event.runId] };
     case "batch.waitingEntered":
-      if (
-        phase.kind === "cancelled" ||
-        phase.kind === "complete" ||
-        phase.kind === "stopping" ||
-        phase.kind === "failed"
-      )
-        return null;
+      if (isClosedOrStopping(phase)) return null;
 
       return {
         ...batch,
@@ -733,13 +722,7 @@ export function applyBatchEvent(batch: ProjectBatch, event: BatchEvent): Project
 
       return { ...batch, reason: event.reason };
     case "batch.readFailure": {
-      if (
-        phase.kind === "cancelled" ||
-        phase.kind === "complete" ||
-        phase.kind === "stopping" ||
-        phase.kind === "failed"
-      )
-        return null;
+      if (isClosedOrStopping(phase)) return null;
 
       const isActiveState = event.activeStates.includes(batch.state);
 
@@ -838,13 +821,7 @@ export function applyBatchEvent(batch: ProjectBatch, event: BatchEvent): Project
 
       return { ...batch, state: "cancelled", reason: event.reason };
     case "batch.threadFailed":
-      if (
-        phase.kind === "cancelled" ||
-        phase.kind === "complete" ||
-        phase.kind === "stopping" ||
-        phase.kind === "failed"
-      )
-        return null;
+      if (isClosedOrStopping(phase)) return null;
 
       return { ...batch, reason: event.reason };
     case "batch.threadActive":

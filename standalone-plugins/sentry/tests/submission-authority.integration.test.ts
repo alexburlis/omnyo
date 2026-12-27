@@ -7,7 +7,6 @@ import {
 } from "@omnyo/plugin-sdk/testing";
 import { z } from "zod";
 import {
-  batchSchema,
   completionSchema,
   hostContract,
   routeSchema,
@@ -182,29 +181,27 @@ function saveBatch(
   state: ProjectBatch["state"],
   incidents: Incident[],
 ) {
-  return runner.store.saveBatch(
-    batchSchema.parse({
-      id,
-      projectId: "proj_app",
-      hostId: "host_mac",
-      sourceId: null,
-      rootPath: "/projects/umbrella",
-      routes: [runner.store.getRoute("client")],
-      incidents,
-      state,
-      threadId: "thr_coordinator",
-      spawnRequestedAt: "2026-10-19T05:25:00Z",
-      summaryMarker: null,
-      summarySentAt: null,
-      runIds: [],
-      blocked: [],
-      summary: null,
-      reason: null,
-      reportRequests: 0,
-      createdAt: "2026-10-19T05:25:00Z",
-      updatedAt: "2026-10-19T05:25:00Z",
-    }),
-  );
+  return runner.store.saveBatch({
+    id,
+    projectId: "proj_app",
+    hostId: "host_mac",
+    sourceId: null,
+    rootPath: "/projects/umbrella",
+    routes: [runner.store.getRoute("client")],
+    incidents,
+    state,
+    threadId: "thr_coordinator",
+    spawnRequestedAt: "2026-10-19T05:25:00Z",
+    summaryMarker: null,
+    summarySentAt: null,
+    runIds: [],
+    blocked: [],
+    summary: null,
+    reason: null,
+    reportRequests: 0,
+    createdAt: "2026-10-19T05:25:00Z",
+    updatedAt: "2026-10-19T05:25:00Z",
+  });
 }
 
 function queue(
@@ -318,9 +315,7 @@ function packageReport() {
   });
 }
 
-function recorded(response: string) {
-  return runSchema.parse(JSON.parse(z.string().parse(response)));
-}
+const recorded = z.string().transform((value) => runSchema.parse(JSON.parse(value)));
 
 function hostMethods(fixture: Fixture) {
   return fixture.harness.inspection.experimental_hostRpcCalls.map((call) => call.method);
@@ -368,6 +363,51 @@ async function idleAfterCompletedTurn(fixture: Fixture) {
   await settle();
 }
 
+async function gatedVerifier() {
+  let held: ExperimentalFakeHostRpcCall | undefined;
+  let resolveVerify!: (value: Awaited<ReturnType<typeof answerHost>>) => void;
+
+  const fixture = await setup((call) => {
+    if (call.method !== "verify") return answerHost(call);
+    held = call;
+
+    return new Promise<Awaited<ReturnType<typeof answerHost>>>((resolve) => {
+      resolveVerify = resolve;
+    });
+  });
+
+  const run = await launch(fixture);
+
+  const releaseVerify = async () => {
+    if (!held) throw new Error("Missing verifier request");
+    expect(held).toMatchObject({
+      method: "verify",
+      hostId: "host_mac",
+      input: {
+        runId: run.id,
+        path: "/worktrees/" + run.id,
+        baseSha,
+        head: repairCommit,
+        changedFiles: ["src/session.ts"],
+        checks: route().checks,
+      },
+    });
+    resolveVerify(await answerHost(held));
+  };
+
+  return { fixture, run, releaseVerify };
+}
+
+async function expectBothRefused(
+  fixture: Fixture,
+  runId: string,
+  reason: string,
+  keys: string[] = [],
+) {
+  for (const proposal of [report(keys), repair(keys)])
+    await expectRefusal(fixture, runId, proposal, revoked(reason));
+}
+
 async function resumeChat(fixture: Fixture) {
   await fixture.harness.behavior.emitThreadEvent("thread.active", {
     thread: makeThreadResponse({ id: "thr_owned", projectId: "proj_app", status: "active" }),
@@ -387,7 +427,7 @@ async function queueSuccessor(fixture: Fixture, issueKeys: string[]) {
     { threadId: "thr_coordinator", projectId: "proj_app" },
   );
 
-  const successor = recorded(z.string().parse(response));
+  const successor = recorded.parse(response);
   await settle();
   expect(fixture.runner.store.hasClaim(successor.id)).toBe(true);
 
@@ -424,10 +464,8 @@ describe("submission authority", () => {
     const reloadedHarness = replacement.harness;
     const payload = packageReport();
 
-    const response = recorded(
-      z
-        .string()
-        .parse(await reloadedHarness.behavior.callAgentTool("sentry_finish_run", payload, owner)),
+    const response = recorded.parse(
+      await reloadedHarness.behavior.callAgentTool("sentry_finish_run", payload, owner),
     );
 
     expect(response).toMatchObject({
@@ -490,11 +528,9 @@ describe("submission authority", () => {
     expect(runner.store.getRun(released.id)).toMatchObject({ reportRequests: 0 });
     expect(harness.inspection.sdk.callsTo("threads.send")).toHaveLength(1);
 
-    const response = z
-      .string()
-      .parse(await harness.behavior.callAgentTool("sentry_finish_run", repair(), owner));
+    const response = await harness.behavior.callAgentTool("sentry_finish_run", repair(), owner);
 
-    expect(recorded(response)).toMatchObject({
+    expect(recorded.parse(response)).toMatchObject({
       id: released.id,
       state: "local-ready",
       verification: { head: repairCommit },
@@ -507,13 +543,7 @@ describe("submission authority", () => {
     const run = await launch(fixture);
     await fixture.harness.behavior.callRpc("runs.stop", { id: run.id });
 
-    for (const proposal of [report(), repair()])
-      await expectRefusal(
-        fixture,
-        run.id,
-        proposal,
-        revoked("This Sentry run was stopped by its owner."),
-      );
+    await expectBothRefused(fixture, run.id, "This Sentry run was stopped by its owner.");
   });
 
   it("keeps a run cancelled when its owner stops it during fix-ready verification (G1)", async () => {
@@ -549,13 +579,7 @@ describe("submission authority", () => {
     });
     expect(runner.store.hasClaim(run.id)).toBe(false);
 
-    for (const proposal of [report(), repair()])
-      await expectRefusal(
-        fixture,
-        run.id,
-        proposal,
-        revoked("This Sentry run was stopped by its owner."),
-      );
+    await expectBothRefused(fixture, run.id, "This Sentry run was stopped by its owner.");
   });
 
   it("refuses submissions from a claimed package while its project solve is stopping (G1)", async () => {
@@ -572,13 +596,9 @@ describe("submission authority", () => {
     expect(runner.store.getBatch(solve.id).state).toBe("stopping");
     expect(runner.store.hasClaim(run.id)).toBe(true);
 
-    for (const proposal of [report(["acme:101"]), repair(["acme:101"])])
-      await expectRefusal(
-        fixture,
-        run.id,
-        proposal,
-        revoked("This package's project solve was stopped."),
-      );
+    await expectBothRefused(fixture, run.id, "This package's project solve was stopped.", [
+      "acme:101",
+    ]);
   });
 
   it("refuses submissions from a released package after its project solve was stopped (G1)", async () => {
@@ -591,13 +611,9 @@ describe("submission authority", () => {
     expect(runner.store.getBatch(solve.id).state).toBe("cancelled");
     expect(runner.store.getRun(run.id).state).toBe("failed");
 
-    for (const proposal of [report(["acme:101"]), repair(["acme:101"])])
-      await expectRefusal(
-        fixture,
-        run.id,
-        proposal,
-        revoked("This package's project solve was stopped."),
-      );
+    await expectBothRefused(fixture, run.id, "This package's project solve was stopped.", [
+      "acme:101",
+    ]);
   });
 
   it("refuses submissions from a run whose issue a newer package owns (G1)", async () => {
@@ -608,13 +624,7 @@ describe("submission authority", () => {
     saveBatch(runner, "batch_planning", "planning", [incident()]);
     const successor = await queueSuccessor(fixture, ["acme:101"]);
 
-    for (const proposal of [report(), repair()])
-      await expectRefusal(
-        fixture,
-        replaced.id,
-        proposal,
-        revoked("Run " + successor.id + " now owns CLIENT-101."),
-      );
+    await expectBothRefused(fixture, replaced.id, "Run " + successor.id + " now owns CLIENT-101.");
   });
 
   it("refuses submissions from a package whose related issue a newer package owns (G1)", async () => {
@@ -627,13 +637,12 @@ describe("submission authority", () => {
     releaseFailed(runner, replaced.id);
     const successor = await queueSuccessor(fixture, ["acme:102"]);
 
-    for (const proposal of [report(keys), repair(keys)])
-      await expectRefusal(
-        fixture,
-        replaced.id,
-        proposal,
-        revoked("Run " + successor.id + " now owns CLIENT-102."),
-      );
+    await expectBothRefused(
+      fixture,
+      replaced.id,
+      "Run " + successor.id + " now owns CLIENT-102.",
+      keys,
+    );
   });
 
   it("refuses Retry on a package whose project solve was stopped (G1)", async () => {
@@ -689,11 +698,9 @@ describe("submission authority", () => {
     expect(runner.store.getRun(run.id)).toMatchObject(marker);
     await expectRefusal(fixture, run.id, report(), exactly(publishUncertain));
 
-    const response = z
-      .string()
-      .parse(await harness.behavior.callAgentTool("sentry_finish_run", repair(), owner));
+    const response = await harness.behavior.callAgentTool("sentry_finish_run", repair(), owner);
 
-    expect(recorded(response)).toMatchObject({
+    expect(recorded.parse(response)).toMatchObject({
       id: run.id,
       state: "pr-open",
       publication: { number: 7, head: repairCommit },
@@ -729,11 +736,9 @@ describe("submission authority", () => {
 
     await expectRefusal(fixture, run.id, report(), exactly(publishUncertain));
 
-    const response = z
-      .string()
-      .parse(await harness.behavior.callAgentTool("sentry_finish_run", repair(), owner));
+    const response = await harness.behavior.callAgentTool("sentry_finish_run", repair(), owner);
 
-    expect(recorded(response)).toMatchObject({
+    expect(recorded.parse(response)).toMatchObject({
       id: run.id,
       state: "pr-open",
       publication: { number: 7, head: repairCommit },
@@ -742,60 +747,24 @@ describe("submission authority", () => {
   });
 
   it("ignores thread.active while verifying or publishing without corrupting phase", async () => {
-    let releaseVerify!: (value: Awaited<ReturnType<typeof answerHost>>) => void;
-
-    const fixture = await setup((call) =>
-      call.method === "verify"
-        ? new Promise((resolve) => {
-            releaseVerify = resolve;
-          })
-        : answerHost(call),
-    );
-
+    const { fixture, run, releaseVerify } = await gatedVerifier();
     const { runner, harness } = fixture;
-    const run = await launch(fixture);
     const completion = harness.behavior.callAgentTool("sentry_finish_run", repair(), owner);
     await settle();
     expect(runner.store.getRun(run.id).state).toBe("verifying");
 
-    await harness.behavior.emitThreadEvent("thread.active", {
-      thread: makeThreadResponse({ id: "thr_owned", projectId: "proj_app", status: "active" }),
-    });
+    await resumeChat(fixture);
     await settle();
     expect(runner.store.getRun(run.id).state).toBe("verifying");
 
-    releaseVerify(
-      await answerHost({
-        method: "verify",
-        hostId: "host_mac",
-        input: {
-          runId: run.id,
-          path: "/worktrees/" + run.id,
-          baseSha,
-          head: repairCommit,
-          changedFiles: ["src/session.ts"],
-          checks: route().checks,
-        },
-        signal: new AbortController().signal,
-      }),
-    );
+    await releaseVerify();
     await completion;
     expect(runner.store.getRun(run.id).state).toBe("local-ready");
   });
 
   it("keeps a run cancelled when stop finishes before an in-flight verify resolves normally", async () => {
-    let releaseVerify!: (value: Awaited<ReturnType<typeof answerHost>>) => void;
-
-    const fixture = await setup((call) =>
-      call.method === "verify"
-        ? new Promise((resolve) => {
-            releaseVerify = resolve;
-          })
-        : answerHost(call),
-    );
-
+    const { fixture, run, releaseVerify } = await gatedVerifier();
     const { runner, harness } = fixture;
-    const run = await launch(fixture);
 
     const completion = harness.behavior.callAgentTool("sentry_finish_run", repair(), owner).then(
       () => "succeeded",
@@ -808,21 +777,7 @@ describe("submission authority", () => {
     await harness.behavior.callRpc("runs.stop", { id: run.id });
     expect(runner.store.getRun(run.id).state).toBe("cancelled");
 
-    releaseVerify(
-      await answerHost({
-        method: "verify",
-        hostId: "host_mac",
-        input: {
-          runId: run.id,
-          path: "/worktrees/" + run.id,
-          baseSha,
-          head: repairCommit,
-          changedFiles: ["src/session.ts"],
-          checks: route().checks,
-        },
-        signal: new AbortController().signal,
-      }),
-    );
+    await releaseVerify();
 
     expect(await completion).toBe("rejected");
     expect(runner.store.getRun(run.id).state).toBe("cancelled");

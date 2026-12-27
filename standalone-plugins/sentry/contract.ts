@@ -32,25 +32,14 @@ export const modelRoleSchema = z.enum(["solver", "coordinator", "reviewer"]);
 
 export type ModelRole = z.infer<typeof modelRoleSchema>;
 
+function solDefault(reasoningLevel: "max" | "ultra") {
+  return { providerId: "codex", model: "gpt-6.1-sol", reasoningLevel, serviceTier: "default" };
+}
+
 export const builtinModelDefaults = {
-  solver: {
-    providerId: "codex",
-    model: "gpt-6.1-sol",
-    reasoningLevel: "max",
-    serviceTier: "default",
-  },
-  coordinator: {
-    providerId: "codex",
-    model: "gpt-6.1-sol",
-    reasoningLevel: "ultra",
-    serviceTier: "default",
-  },
-  reviewer: {
-    providerId: "codex",
-    model: "gpt-6.1-sol",
-    reasoningLevel: "max",
-    serviceTier: "default",
-  },
+  solver: solDefault("max"),
+  coordinator: solDefault("ultra"),
+  reviewer: solDefault("max"),
 } satisfies Record<ModelRole, ModelSelection>;
 
 export const modelDefaultsSchema = z
@@ -429,16 +418,7 @@ export const hostContract = defineRpcContract({
         checks: z.array(checkSchema).max(10),
       })
       .strict(),
-    output: z
-      .object({
-        url: z.url(),
-        number: z.number().int().positive(),
-        head: sha,
-        branch: z.string(),
-        baseBranch: z.string(),
-        draft: z.boolean(),
-      })
-      .strict(),
+    output: publicationSchema.extend({ draft: z.boolean() }),
   },
   autoSolveMerge: {
     input: z

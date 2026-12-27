@@ -15,6 +15,19 @@ function git(cwd: string, ...args: string[]) {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
+function commit(cwd: string, message: string) {
+  git(
+    cwd,
+    "-c",
+    "user.name=Sentry Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-m",
+    message,
+  );
+}
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "sentry-host-test-"));
   scratch.push(root);
@@ -28,16 +41,7 @@ async function fixture() {
   await writeFile(join(source, "source.txt"), "base\n");
   await writeFile(join(source, ".gitignore"), "ignored.txt\n");
   git(source, "add", "source.txt", ".gitignore");
-  git(
-    source,
-    "-c",
-    "user.name=Sentry Test",
-    "-c",
-    "user.email=test@example.invalid",
-    "commit",
-    "-m",
-    "baseline",
-  );
+  commit(source, "baseline");
   await writeFile(join(source, "source.txt"), "foreign edit\n");
   await writeFile(join(source, "untracked.txt"), "foreign untracked\n");
   await writeFile(join(source, "ignored.txt"), "foreign ignored\n");
@@ -77,16 +81,7 @@ describe("repository resource and verification boundary", () => {
     await host.createWorktree(f.source, path, "sentry/example", info.baseSha);
     await writeFile(join(path, "source.txt"), "fixed\n");
     git(path, "add", "source.txt");
-    git(
-      path,
-      "-c",
-      "user.name=Sentry Test",
-      "-c",
-      "user.email=test@example.invalid",
-      "commit",
-      "-m",
-      "fix",
-    );
+    commit(path, "fix");
     const head = git(path, "rev-parse", "HEAD");
 
     const checks = [
@@ -130,16 +125,7 @@ describe("repository resource and verification boundary", () => {
     await mkdir(join(path, "config"));
     await writeFile(join(path, "config", ".env"), "EXAMPLE_SETTING=example\n");
     git(path, "add", "config/.env");
-    git(
-      path,
-      "-c",
-      "user.name=Sentry Test",
-      "-c",
-      "user.email=test@example.invalid",
-      "commit",
-      "-m",
-      "bad secret",
-    );
+    commit(path, "bad secret");
     const badHead = git(path, "rev-parse", "HEAD");
 
     await expect(

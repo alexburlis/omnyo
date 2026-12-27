@@ -65,13 +65,14 @@ it("loads only badge data in the global rail, keeps newer counts across delayed 
 
   const slot = renderSlot({ component: BadgeSnapshot }, {}, options);
 
+  const badgeSnapshot = () =>
+    JSON.parse(slot.getByRole("status", { name: "Badge snapshot" }).textContent ?? "null");
+
   try {
     await act(async () => {});
     await expect.poll(() => badgeCalls).toBe(1);
     expect(statusCalls).toBe(0);
-    expect(
-      JSON.parse(slot.getByRole("status", { name: "Badge snapshot" }).textContent ?? "null"),
-    ).toMatchObject({
+    expect(badgeSnapshot()).toMatchObject({
       count: 3,
       tone: "info",
     });
@@ -85,16 +86,12 @@ it("loads only badge data in the global rail, keeps newer counts across delayed 
       await expect.poll(() => statusCalls).toBe(1);
       badge.count = 5;
       await slot.emitRealtime("changed", {});
-      expect(
-        JSON.parse(slot.getByRole("status", { name: "Badge snapshot" }).textContent ?? "null"),
-      ).toMatchObject({
+      expect(badgeSnapshot()).toMatchObject({
         count: 5,
         tone: "info",
       });
       await act(async () => finishStatus(fullStatus));
-      expect(
-        JSON.parse(slot.getByRole("status", { name: "Badge snapshot" }).textContent ?? "null"),
-      ).toMatchObject({
+      expect(badgeSnapshot()).toMatchObject({
         count: 5,
         tone: "info",
       });
@@ -105,18 +102,10 @@ it("loads only badge data in the global rail, keeps newer counts across delayed 
 
     fail = true;
     await slot.emitRealtime("changed", {});
-    expect(
-      JSON.parse(slot.getByRole("status", { name: "Badge snapshot" }).textContent ?? "null"),
-    ).toMatchObject({
+    expect(badgeSnapshot()).toMatchObject({
       count: 5,
       tone: "info",
       stale: true,
-    });
-    expect(
-      JSON.parse(slot.getByRole("status", { name: "Badge snapshot" }).textContent ?? "null"),
-    ).toMatchObject({
-      count: 5,
-      tone: "info",
     });
     expect(statusCalls).toBe(1);
   } finally {

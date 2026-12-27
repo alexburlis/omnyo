@@ -170,17 +170,11 @@ describe("durable dispatch and ownership", () => {
   });
 
   it("refuses a worker before creating its chat while another run holds the execution slot", async () => {
-    const launched: unknown[] = [];
-
     const host = createFakePluginHost({
       pluginId: "sentry",
       sdk: {
         threads: {
-          spawn: (request) => {
-            launched.push(request);
-
-            return { id: "thr_unexpected", environmentId: null };
-          },
+          spawn: () => ({ id: "thr_unexpected", environmentId: null }),
         },
       },
     });
@@ -201,7 +195,7 @@ describe("durable dispatch and ownership", () => {
     await expect(refused).rejects.toThrow(
       "Another investigation (CLIENT-102) is using the execution slot",
     );
-    expect(launched).toEqual([]);
+    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
     expect(runner.store.hasClaim(waiting.id)).toBe(false);
     expect(runner.store.hasClaim(holder.id)).toBe(true);
   });
@@ -406,8 +400,6 @@ it("drains in-flight finish and idle work before dispose resolves and rejects la
   const idleRun = runner.store.enqueue(incident("101"), configured, false, true);
   runner.store.reclaim(idleRun.id);
   runner.store.bindThread(idleRun.id, "thr_idle", "env_idle");
-  runner.store.release(idleRun.id);
-  runner.store.reclaim(idleRun.id);
 
   const finishRun = runner.store.enqueue(incident("102"), configured, false, true);
   runner.store.bindThread(finishRun.id, "thr_finish", "env_finish");
@@ -418,21 +410,11 @@ it("drains in-flight finish and idle work before dispose resolves and rejects la
     branch: "sentry/finish",
   });
 
-  const db = host.api.storage.database();
-  db.prepare("DELETE FROM repo_claims").run();
-  db.prepare("INSERT INTO repo_claims VALUES (?,?)").run(
-    "host_mac:/projects/umbrella/client",
-    idleRun.id,
-  );
-
   const idlePromise = runner.idle("thr_idle");
   await idleEnteredPromise;
 
-  db.prepare("DELETE FROM repo_claims").run();
-  db.prepare("INSERT INTO repo_claims VALUES (?,?)").run(
-    "host_mac:/projects/umbrella/client",
-    finishRun.id,
-  );
+  runner.store.release(idleRun.id);
+  runner.store.reclaim(finishRun.id);
 
   const finishPromise = runner
     .finish(

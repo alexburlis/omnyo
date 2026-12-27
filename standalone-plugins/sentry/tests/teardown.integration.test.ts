@@ -119,6 +119,8 @@ async function fixture(ignored = "ignored.txt\n", tracked: string[] = []) {
 
   const persisted = () => new SentryStore(host.api.storage).getRun(run.id);
 
+  const gitHost = new GitHost();
+
   return {
     root,
     source,
@@ -131,6 +133,7 @@ async function fixture(ignored = "ignored.txt\n", tracked: string[] = []) {
     run,
     remove,
     persisted,
+    retire: () => gitHost.autoSolveCleanupWorktree(source, path, branch, baseSha),
     host,
   };
 }
@@ -166,10 +169,7 @@ async function generatedOutputsFixture() {
     await writeFile(path, file.endsWith(".json") ? "{}\n" : "export {};\n");
   }
 
-  const retire = () =>
-    new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha);
-
-  return { ...f, retire };
+  return f;
 }
 
 describe("owned worktree teardown preserves source independently of verification", () => {
@@ -286,16 +286,14 @@ describe("owned worktree teardown preserves source independently of verification
 
   it("retires a clean owned checkout and verifies an already completed removal", async () => {
     const f = await fixture();
-    const host = new GitHost();
-    const retire = () => host.autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha);
 
-    await expect(retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
+    await expect(f.retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
     await expect(access(f.path)).rejects.toThrow();
     expect(git(f.source, "worktree", "list", "--porcelain")).not.toContain(
       (await realpath(f.root)) + "/worktree",
     );
     expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
-    await expect(retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
+    await expect(f.retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
   });
 
   it.each(["ignored.txt", "untracked.txt", "source.txt"])(
@@ -305,9 +303,7 @@ describe("owned worktree teardown preserves source independently of verification
       const file = join(f.path, name);
       await writeFile(file, "unpreserved keeper\n");
 
-      await expect(
-        new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha),
-      ).rejects.toThrow("uncommitted, untracked or ignored content");
+      await expect(f.retire()).rejects.toThrow("uncommitted, untracked or ignored content");
       expect(await readFile(file, "utf8")).toBe("unpreserved keeper\n");
       expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
     },
@@ -341,10 +337,7 @@ describe("owned worktree teardown preserves source independently of verification
     await writeFile(join(f.path, "bundle-stats.json"), "{}\n");
     await writeFile(join(f.path, ".DS_Store"), "junk\n");
 
-    const retire = () =>
-      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha);
-
-    await expect(retire()).resolves.toEqual({ removed: true, preservedSha: updatedHead });
+    await expect(f.retire()).resolves.toEqual({ removed: true, preservedSha: updatedHead });
     await expect(access(f.path)).rejects.toThrow();
     expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(updatedHead);
   });
@@ -397,15 +390,12 @@ describe("owned worktree teardown preserves source independently of verification
       await writeFile(target, "generated\n");
     }
 
-    const retire = () =>
-      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha);
-
     const unknown = join(f.path, "packages/omnyo-app/app/keep.txt");
     await writeFile(unknown, "keep\n");
-    await expect(retire()).rejects.toThrow("uncommitted, untracked or ignored content");
+    await expect(f.retire()).rejects.toThrow("uncommitted, untracked or ignored content");
     await rm(unknown);
 
-    await expect(retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
+    await expect(f.retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
     await expect(access(f.path)).rejects.toThrow();
     expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
   });
@@ -469,9 +459,7 @@ describe("owned worktree teardown preserves source independently of verification
     const keeper = join(f.path, "ignored.txt");
     await writeFile(keeper, "private local config\n");
 
-    await expect(
-      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha),
-    ).rejects.toThrow("uncommitted, untracked or ignored content");
+    await expect(f.retire()).rejects.toThrow("uncommitted, untracked or ignored content");
     expect(await readFile(keeper, "utf8")).toBe("private local config\n");
     expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(branchHead);
   });
@@ -495,9 +483,7 @@ describe("owned worktree teardown preserves source independently of verification
     const f = await fixture();
     await rm(f.path, { recursive: true });
 
-    await expect(
-      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha),
-    ).rejects.toThrow("registration");
+    await expect(f.retire()).rejects.toThrow("registration");
     expect(git(f.source, "worktree", "list", "--porcelain")).toContain(
       (await realpath(f.root)) + "/worktree",
     );
@@ -521,9 +507,7 @@ describe("owned worktree teardown preserves source independently of verification
       worker.once("error", reject);
     });
 
-    await expect(
-      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha),
-    ).rejects.toThrow("process");
+    await expect(f.retire()).rejects.toThrow("process");
     expect(worker.exitCode).toBeNull();
     expect(worker.signalCode).toBeNull();
     expect(git(f.path, "rev-parse", "HEAD")).toBe(f.head);

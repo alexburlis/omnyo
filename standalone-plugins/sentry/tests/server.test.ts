@@ -599,9 +599,7 @@ describe("responsive background work", () => {
     const host = createOwnerHost({ pluginId: "sentry" });
     disposers.push(() => host.harness.lifecycle.dispose());
     await createSentryPlugin()(host.api);
-    await host.harness.behavior.callRpc("routes.save", route());
-    const store = new (await import("../src/store")).SentryStore(host.api.storage);
-    store.saveRoute(route());
+    new SentryStore(host.api.storage).saveRoute(route());
     expect(await host.harness.behavior.callRpc("sync.start", null)).toEqual({ accepted: true });
     await expect(host.harness.behavior.runSchedule("sync")).rejects.toThrow("access-denied");
     expect(await host.harness.behavior.callRpc("status", null)).toMatchObject({

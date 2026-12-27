@@ -27,19 +27,11 @@ function retainedResult(outcome: "fix-ready" | "needs-evidence" | "no-fix" = "fi
   };
 }
 
-function stubSpawnPrompt(harness: ReturnType<typeof setup>["harness"]) {
-  let prompt: string | undefined;
-
-  harness.inspection.sdk.stub(
-    "threads.spawn",
-    (input: Parameters<SentryRunner["api"]["sdk"]["threads"]["spawn"]>[0]) => {
-      prompt = input.prompt;
-
-      return { id: "thr_owned", environmentId: "env_owned" };
-    },
-  );
-
-  return () => prompt;
+function latestSpawnPrompt(harness: ReturnType<typeof setup>["harness"]) {
+  return () =>
+    z
+      .object({ prompt: z.string() })
+      .parse(harness.inspection.sdk.callsTo("threads.spawn").at(-1)?.[0]).prompt;
 }
 
 function setup(resolveFixedIssues = false, mergeReviewedPullRequests = false) {
@@ -102,7 +94,7 @@ describe("scheduler, SQLite and native worker recovery", () => {
         githubRepository: "fixture/example",
       });
 
-      const prompt = stubSpawnPrompt(harness);
+      const prompt = latestSpawnPrompt(harness);
       runner.store.enqueue(incident(), configured);
       await runner.dispatch();
       expect(prompt()).toContain(
@@ -145,7 +137,7 @@ describe("scheduler, SQLite and native worker recovery", () => {
       reasoningLevel: "high",
     });
 
-    const prompt = stubSpawnPrompt(harness);
+    const prompt = latestSpawnPrompt(harness);
     runner.store.enqueue(incident(), configured);
     await runner.dispatch();
     expect(prompt()).toContain(
@@ -161,7 +153,6 @@ describe("scheduler, SQLite and native worker recovery", () => {
   it("starts the solver on the model chosen for that start", async () => {
     const { runner, harness } = setup();
     const picked = { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "high" };
-    const spawned: unknown[] = [];
 
     harness.inspection.sdk.stub(
       "providers.models",
@@ -172,41 +163,28 @@ describe("scheduler, SQLite and native worker recovery", () => {
             : [],
       }),
     );
-    harness.inspection.sdk.stub(
-      "threads.spawn",
-      (input: Parameters<typeof runner.api.sdk.threads.spawn>[0]) => {
-        spawned.push(input);
-
-        return { id: "thr_owned", environmentId: "env_owned" };
-      },
-    );
 
     const queued = runner.store.enqueue(incident(), route(), false, true);
     runner.store.updateRun(queued.id, { model: picked });
     await runner.dispatch();
+    const spawned = harness.inspection.sdk.callsTo("threads.spawn");
     expect(spawned).toHaveLength(1);
-    expect(spawned[0]).toMatchObject({
+    expect(spawned[0]?.[0]).toMatchObject({
       providerId: "claude-code",
       model: "claude-opus-5-5",
       reasoningLevel: "high",
     });
-    expect(spawned[0]).not.toHaveProperty("serviceTier");
+    expect(spawned[0]?.[0]).not.toHaveProperty("serviceTier");
     expect(runner.store.getRun(queued.id).model).toEqual(picked);
   });
 
   it("names the unavailable model and submits no worker", async () => {
     const { runner, harness } = setup();
-    let spawned = 0;
     harness.inspection.sdk.stub("providers.models", () => ({ models: [] }));
-    harness.inspection.sdk.stub("threads.spawn", () => {
-      spawned++;
-
-      return { id: "thr_owned", environmentId: "env_owned" };
-    });
 
     const queued = runner.store.enqueue(incident(), route(), false, true);
     await runner.dispatch();
-    expect(spawned).toBe(0);
+    expect(harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
     expect(runner.store.getRun(queued.id).state).toBe("failed");
     expect(runner.store.getRun(queued.id).reason).toContain("gpt-6.1-sol · max");
   });
@@ -220,7 +198,7 @@ describe("scheduler, SQLite and native worker recovery", () => {
       githubRepository: "fixture/example",
     });
 
-    const prompt = stubSpawnPrompt(harness);
+    const prompt = latestSpawnPrompt(harness);
     runner.store.enqueue(incident(), configured);
     await runner.dispatch();
     expect(prompt()).toContain('opens a draft PR into "main" in "fixture/example"');
@@ -235,7 +213,7 @@ describe("scheduler, SQLite and native worker recovery", () => {
     "keeps a %s handoff out of PR publication and Sentry resolution",
     async (mode) => {
       const { runner, harness } = setup();
-      const prompt = stubSpawnPrompt(harness);
+      const prompt = latestSpawnPrompt(harness);
 
       const configured =
         mode === "local"

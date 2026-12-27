@@ -19,6 +19,7 @@ import {
   type AutoSolveMachineSummary,
   type Observation,
 } from "./workflow-contract";
+import { stateMachinesRpc } from "./workflow-machine";
 
 const id = z.string().min(1).max(256);
 
@@ -78,6 +79,16 @@ const cleanupRowSchema = z.object({
 
 type CleanupRow = z.infer<typeof cleanupRowSchema>;
 
+const smInstanceLifecycleSchema = z.object({
+  instanceId: id,
+  lifecycle: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
+});
+
+const smInstanceSummary = smInstanceLifecycleSchema.extend({
+  stateId: id,
+  updatedAt: z.number().nonnegative(),
+});
+
 const smMachineSummary = z.object({
   machineId: id,
   projectId: id,
@@ -86,31 +97,15 @@ const smMachineSummary = z.object({
   latestVersionNumber: z.number().int().positive().nullable().optional(),
   openAttentionCount: z.number().int().nonnegative().optional(),
   instances: z.array(
-    z.object({
-      instanceId: id,
-      lifecycle: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
+    smInstanceSummary.extend({
       phase: z
         .enum(["waiting", "queued", "executing", "retry-wait", "needs-person", "uncertain"])
         .nullable()
         .optional(),
       versionNumber: z.number().int().positive().optional(),
-      stateId: id,
       stateTitle: z.string(),
-      updatedAt: z.number().nonnegative(),
     }),
   ),
-});
-
-const smInstanceSummary = z.object({
-  instanceId: id,
-  lifecycle: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
-  stateId: id,
-  updatedAt: z.number().nonnegative(),
-});
-
-const smInstanceLifecycleSchema = z.object({
-  instanceId: id,
-  lifecycle: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
 });
 
 const smInstanceDetail = z.object({
@@ -204,6 +199,13 @@ function stepFailed(reason: string): Observation {
 
 const VITE_HASH_SUFFIX = /-(?=[A-Za-z0-9_-]*[A-Z0-9])[A-Za-z0-9_-]{8}$/;
 
+function bundleName(file: string) {
+  return file
+    .replace(/\.(?:[cm]?js|map)$/i, "")
+    .replace(VITE_HASH_SUFFIX, "")
+    .trim();
+}
+
 function cleanSentryCulprit(raw: string | null | undefined): string {
   const trimmed = (raw ?? "").trim();
 
@@ -217,22 +219,14 @@ function cleanSentryCulprit(raw: string | null | undefined): string {
   const pluginAssetMatch = /^api\/v1\/plugin-app-assets\/[^/]+\/(.+)$/.exec(inner);
 
   if (pluginAssetMatch) {
-    const assetName = pluginAssetMatch[1]
-      .replace(/\.(?:[cm]?js|map)$/i, "")
-      .replace(VITE_HASH_SUFFIX, "")
-      .trim();
+    const assetName = bundleName(pluginAssetMatch[1]);
 
     return assetName ? `plugin ${assetName} bundle` : "plugin bundle";
   }
 
   const assetMatch = /^(?:assets|chunks)\/(.+)$/.exec(inner);
 
-  if (assetMatch) {
-    return assetMatch[1]
-      .replace(/\.(?:[cm]?js|map)$/i, "")
-      .replace(VITE_HASH_SUFFIX, "")
-      .trim();
-  }
+  if (assetMatch) return bundleName(assetMatch[1]);
 
   return frameMatch ? inner : trimmed;
 }
@@ -249,9 +243,8 @@ export function formatSentryIssueTitle(
   );
 }
 
-type RpcInput = Parameters<PluginApi["sdk"]["plugins"]["callRpc"]>[0]["input"];
-
 export class SentryAutoSolve {
+  private readonly callSm;
   private readonly db;
   private readonly inFlightSteps = new Map<
     string,
@@ -269,28 +262,7 @@ export class SentryAutoSolve {
     private readonly transport: typeof fetch,
   ) {
     this.db = runner.store.database;
-  }
-
-  private async callSm<Result>(
-    method: string,
-    input: RpcInput,
-    schema: z.ZodType<Result>,
-    signal?: AbortSignal,
-  ): Promise<Result> {
-    const envSchema = z.discriminatedUnion("ok", [
-      z.object({ ok: z.literal(true), value: schema }),
-      z.object({ ok: z.literal(false), error: z.object({ code: id, message: z.string() }) }),
-    ]);
-
-    const request = { pluginId: "state-machines", method, input, outputSchema: envSchema };
-
-    const res = envSchema.parse(
-      await this.api.sdk.plugins.callRpc(signal ? { ...request, signal } : request),
-    );
-
-    if (!res.ok) throw new Error(`${res.error.code}: ${res.error.message}`);
-
-    return res.value;
+    this.callSm = stateMachinesRpc(api);
   }
 
   private enabledRoutes(projectId: string, routeIdFilter: string): Route[] {
@@ -916,22 +888,12 @@ export class SentryAutoSolve {
     return attempt;
   }
 
-  private async runCreatePr(invocation: AutoSolveInvocation, logs: string[]): Promise<Observation> {
-    const config = readConfig(invocation.context);
+  private publicationTarget(invocation: AutoSolveInvocation) {
     const runId = stringField.parse(invocation.context.runId);
     const activeRouteId = stringField.parse(invocation.context.activeRouteId);
-    const issueTitle = stringField.parse(invocation.context.issueTitle);
     const worktreePath = stringField.parse(invocation.context.worktreePath);
     const branch = stringField.parse(invocation.context.branch);
     const baseBranch = stringField.parse(invocation.context.baseBranch);
-    const baseSha = stringField.parse(invocation.context.baseSha);
-    const commitSha = stringField.parse(invocation.context.commitSha);
-    const fixSummary = stringField.parse(invocation.context.fixSummary);
-    const reproEnvironment = stringField.default("").parse(invocation.context.reproEnvironment);
-    const reproCommand = stringField.parse(invocation.context.reproCommand);
-    const rootCause = stringField.parse(invocation.context.rootCause);
-    const verificationReport = stringField.default("").parse(invocation.context.verificationReport);
-    const reviewSummary = stringField.parse(invocation.context.reviewSummary);
     const githubRepoCtx = stringField.parse(invocation.context.githubRepository);
 
     const route = this.runner.store.getRoute(activeRouteId);
@@ -941,8 +903,26 @@ export class SentryAutoSolve {
       route.projectId !== invocation.projectId ||
       (githubRepoCtx && githubRepoCtx !== route.githubRepository)
     )
-      return stepFailed("The configured publication route has changed");
-    const repository = route.githubRepository;
+      return null;
+
+    return { runId, worktreePath, branch, baseBranch, route, repository: route.githubRepository };
+  }
+
+  private async runCreatePr(invocation: AutoSolveInvocation, logs: string[]): Promise<Observation> {
+    const config = readConfig(invocation.context);
+    const issueTitle = stringField.parse(invocation.context.issueTitle);
+    const baseSha = stringField.parse(invocation.context.baseSha);
+    const commitSha = stringField.parse(invocation.context.commitSha);
+    const fixSummary = stringField.parse(invocation.context.fixSummary);
+    const reproEnvironment = stringField.default("").parse(invocation.context.reproEnvironment);
+    const reproCommand = stringField.parse(invocation.context.reproCommand);
+    const rootCause = stringField.parse(invocation.context.rootCause);
+    const verificationReport = stringField.default("").parse(invocation.context.verificationReport);
+    const reviewSummary = stringField.parse(invocation.context.reviewSummary);
+    const target = this.publicationTarget(invocation);
+
+    if (!target) return stepFailed("The configured publication route has changed");
+    const { runId, worktreePath, branch, baseBranch, route, repository } = target;
 
     if (!repository || config.deliveryMode === "local")
       return stepFailed("PR delivery is not enabled");
@@ -1036,9 +1016,7 @@ export class SentryAutoSolve {
         ? { routePath: `/threads/${homeThreadId}`, recipientUserIds: [ownerUserId] }
         : homeThreadId
           ? { routePath: `/threads/${homeThreadId}` }
-          : ownerUserId
-            ? { recipientUserIds: [ownerUserId] }
-            : undefined;
+          : undefined;
 
     const receipt = await this.runner.notify(
       `sentry-autosolve-pr-${runId}`,
@@ -1062,24 +1040,12 @@ export class SentryAutoSolve {
 
   private async runMergePr(invocation: AutoSolveInvocation, logs: string[]): Promise<Observation> {
     const config = readConfig(invocation.context);
-    const runId = stringField.parse(invocation.context.runId);
-    const activeRouteId = stringField.parse(invocation.context.activeRouteId);
-    const worktreePath = stringField.parse(invocation.context.worktreePath);
-    const branch = stringField.parse(invocation.context.branch);
-    const baseBranch = stringField.parse(invocation.context.baseBranch);
     const prNumber = intField.parse(invocation.context.prNumber);
     const headSha = stringField.parse(invocation.context.headSha);
-    const githubRepoCtx = stringField.parse(invocation.context.githubRepository);
+    const target = this.publicationTarget(invocation);
 
-    const route = this.runner.store.getRoute(activeRouteId);
-
-    if (
-      !route.enabled ||
-      route.projectId !== invocation.projectId ||
-      (githubRepoCtx && githubRepoCtx !== route.githubRepository)
-    )
-      return stepFailed("The configured publication route has changed");
-    const repository = route.githubRepository;
+    if (!target) return stepFailed("The configured publication route has changed");
+    const { runId, worktreePath, branch, baseBranch, route, repository } = target;
 
     if (
       !repository ||

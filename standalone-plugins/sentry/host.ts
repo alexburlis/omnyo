@@ -1,6 +1,9 @@
 import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
+import {
+  experimental_defineHostEntry,
+  type ExperimentalHostRpcContext,
+} from "@omnyo/plugin-sdk/host";
 import { hostContract } from "./contract";
 import { GitHost, type DraftPullRequestPublisher } from "./src/git-host";
 import { WorkflowHost } from "./src/workflow-host";
@@ -31,6 +34,16 @@ async function tracked<T>(
   } finally {
     operations.delete(runId);
   }
+}
+
+function withWorkflow<T>(
+  runId: string,
+  context: ExperimentalHostRpcContext,
+  invoke: (host: WorkflowHost) => Promise<T>,
+) {
+  return tracked(runId, context.signal, context.lifecycle.signal, (signal) =>
+    invoke(new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal)),
+  );
 }
 
 export function createSentryHost(publisher?: DraftPullRequestPublisher) {
@@ -141,42 +154,17 @@ export function createSentryHost(publisher?: DraftPullRequestPublisher) {
           AbortSignal.any([context.signal, context.lifecycle.signal]),
         ).worktreePath(input),
       workflowMerge: (input, context) =>
-        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).merge(
-            input,
-          ),
-        ),
+        withWorkflow(input.runId, context, (host) => host.merge(input)),
       workflowPlan: (input, context) =>
-        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).plan(
-            input,
-          ),
-        ),
+        withWorkflow(input.runId, context, (host) => host.plan(input)),
       workflowRelease: (input, context) =>
-        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).release(
-            input,
-          ),
-        ),
+        withWorkflow(input.runId, context, (host) => host.release(input)),
       workflowDeliver: (input, context) =>
-        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).deliver(
-            input,
-          ),
-        ),
+        withWorkflow(input.runId, context, (host) => host.deliver(input)),
       workflowPluginTargets: (input, context) =>
-        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-          new WorkflowHost(
-            join(context.experimental_paths.dataDir, "workflows"),
-            signal,
-          ).pluginTargets(input),
-        ),
+        withWorkflow(input.runId, context, (host) => host.pluginTargets(input)),
       workflowVerify: (input, context) =>
-        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).verify(
-            input,
-          ),
-        ),
+        withWorkflow(input.runId, context, (host) => host.verify(input)),
       stop: async ({ runId }) => {
         const operation = operations.get(runId);
         operation?.controller.abort();

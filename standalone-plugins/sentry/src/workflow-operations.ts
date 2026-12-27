@@ -1,3 +1,15 @@
+const repositoryStep = {
+  category: "repository",
+  deadlineMs: 600_000,
+  worker: null,
+} as const;
+
+const releaseStep = {
+  category: "release",
+  deadlineMs: 600_000,
+  worker: null,
+} as const;
+
 export const workflowOperations = [
   [
     "investigate",
@@ -27,16 +39,7 @@ export const workflowOperations = [
       },
     },
   ],
-  [
-    "verify",
-    "Reproduce and verify the repair",
-    "local-read",
-    {
-      category: "repository",
-      deadlineMs: 600_000,
-      worker: null,
-    },
-  ],
+  ["verify", "Reproduce and verify the repair", "local-read", repositoryStep],
   [
     "review",
     "Independent root-cause review",
@@ -51,46 +54,10 @@ export const workflowOperations = [
       },
     },
   ],
-  [
-    "publish",
-    "Create the traceability PR",
-    "external-write",
-    {
-      category: "release",
-      deadlineMs: 600_000,
-      worker: null,
-    },
-  ],
-  [
-    "merge",
-    "Verify checks and merge",
-    "external-write",
-    {
-      category: "release",
-      deadlineMs: 600_000,
-      worker: null,
-    },
-  ],
-  [
-    "plan-delivery",
-    "Choose the smallest required update",
-    "external-read",
-    {
-      category: "release",
-      deadlineMs: 600_000,
-      worker: null,
-    },
-  ],
-  [
-    "release",
-    "Start the release you approved",
-    "external-write",
-    {
-      category: "release",
-      deadlineMs: 600_000,
-      worker: null,
-    },
-  ],
+  ["publish", "Create the traceability PR", "external-write", releaseStep],
+  ["merge", "Verify checks and merge", "external-write", releaseStep],
+  ["plan-delivery", "Choose the smallest required update", "external-read", releaseStep],
+  ["release", "Start the release you approved", "external-write", releaseStep],
   [
     "deliver",
     "Publish the verified update",
@@ -115,26 +82,8 @@ export const workflowOperations = [
       },
     },
   ],
-  [
-    "resolve",
-    "Resolve the proven Sentry issue",
-    "external-write",
-    {
-      category: "repository",
-      deadlineMs: 600_000,
-      worker: null,
-    },
-  ],
-  [
-    "defer",
-    "Record why the issue stays open",
-    "external-write",
-    {
-      category: "repository",
-      deadlineMs: 600_000,
-      worker: null,
-    },
-  ],
+  ["resolve", "Resolve the proven Sentry issue", "external-write", repositoryStep],
+  ["defer", "Record why the issue stays open", "external-write", repositoryStep],
 ] as const;
 
 export function workflowOperation(operation: (typeof workflowOperations)[number][0]) {

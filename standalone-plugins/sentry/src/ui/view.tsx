@@ -348,6 +348,15 @@ export function SentryView({
     );
   };
 
+  const investigationChats =
+    tab === "Investigations" && status
+      ? (status.recentChats ?? []).filter(
+          (chat) =>
+            (!selectedProject || chat.projectId === selectedProject) &&
+            (!selected || !chat.routeId || chat.routeId === selected),
+        )
+      : [];
+
   return (
     <main className="sentry-panel">
       {scopeProjectId ? (
@@ -1144,34 +1153,24 @@ export function SentryView({
           )}
           {tab === "Investigations" && status && (
             <>
-              {(status.recentChats ?? []).filter(
-                (chat) =>
-                  (!selectedProject || chat.projectId === selectedProject) &&
-                  (!selected || !chat.routeId || chat.routeId === selected),
-              ).length > 0 && (
+              {investigationChats.length > 0 && (
                 <section className="sentry-fresh-chats" aria-label="Fresh solver chats">
-                  {(status.recentChats ?? [])
-                    .filter(
-                      (chat) =>
-                        (!selectedProject || chat.projectId === selectedProject) &&
-                        (!selected || !chat.routeId || chat.routeId === selected),
-                    )
-                    .map((chat) => (
-                      <article className="sentry-batch-report" key={chat.id}>
-                        <div className="sentry-heading">
-                          <div>
-                            <strong>{chat.title}</strong>
-                            <p className="sentry-muted">
-                              {chat.shortId ? `${chat.shortId} · ` : ""}
-                              {dateLabel(chat.createdAt)}
-                            </p>
-                          </div>
-                          <button type="button" onClick={() => onOpenThread(chat.threadId)}>
-                            Open chat ↗
-                          </button>
+                  {investigationChats.map((chat) => (
+                    <article className="sentry-batch-report" key={chat.id}>
+                      <div className="sentry-heading">
+                        <div>
+                          <strong>{chat.title}</strong>
+                          <p className="sentry-muted">
+                            {chat.shortId ? `${chat.shortId} · ` : ""}
+                            {dateLabel(chat.createdAt)}
+                          </p>
                         </div>
-                      </article>
-                    ))}
+                        <button type="button" onClick={() => onOpenThread(chat.threadId)}>
+                          Open chat ↗
+                        </button>
+                      </div>
+                    </article>
+                  ))}
                 </section>
               )}
               <Investigations

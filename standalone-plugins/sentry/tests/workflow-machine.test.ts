@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
-import { createStateMachineRpcHandlers } from "../../state-machines/src/rpc";
-import { stateMachinesRpc } from "../../state-machines/src/contracts/rpc";
+import { stateMachineDispatch } from "./state-machine-dispatch";
 import { sentryWorkflowOperationSchema } from "../../state-machines/src/contracts/sentry-workflow";
 import { setup } from "../../state-machines/tests/runtime-fixtures";
 import { WorkflowMachine } from "../src/workflow-machine";
@@ -45,14 +44,7 @@ function fixture() {
   const f = setup();
   fixtures.push(f);
 
-  const caller = {
-    experimental_caller: { kind: "plugin", pluginId: "sentry" },
-    experimental_callerUser: null,
-    callerSurface: "plugin",
-    experimental_signal: new AbortController().signal,
-  } as const;
-
-  const handlers = createStateMachineRpcHandlers(f.service, { listEnvironments: async () => [] });
+  const dispatch = stateMachineDispatch(f.service, new AbortController().signal);
   let loseResponse: string | null = null;
   let invalidEnvelope = false;
   let mismatchPrincipal = false;
@@ -72,73 +64,7 @@ function fixture() {
         callRpc: async (request) => {
           if (invalidEnvelope) return { ok: "incorrect" };
 
-          const result = await (async () => {
-            switch (request.method) {
-              case "sm_machine_create":
-                return handlers.sm_machine_create(
-                  stateMachinesRpc.sm_machine_create.input.parse(request.input),
-                  caller,
-                );
-              case "sm_machine_draft_get":
-                return handlers.sm_machine_draft_get(
-                  stateMachinesRpc.sm_machine_draft_get.input.parse(request.input),
-                  caller,
-                );
-              case "sm_machine_draft_save":
-                return handlers.sm_machine_draft_save(
-                  stateMachinesRpc.sm_machine_draft_save.input.parse(request.input),
-                  caller,
-                );
-              case "sm_machine_validate":
-                return handlers.sm_machine_validate(
-                  stateMachinesRpc.sm_machine_validate.input.parse(request.input),
-                  caller,
-                );
-              case "sm_machine_publish":
-                return handlers.sm_machine_publish(
-                  stateMachinesRpc.sm_machine_publish.input.parse(request.input),
-                  caller,
-                );
-              case "sm_machine_versions":
-                return handlers.sm_machine_versions(
-                  stateMachinesRpc.sm_machine_versions.input.parse(request.input),
-                  caller,
-                );
-              case "sm_machine_version_get":
-                return handlers.sm_machine_version_get(
-                  stateMachinesRpc.sm_machine_version_get.input.parse(request.input),
-                  caller,
-                );
-              case "sm_instance_start":
-                return handlers.sm_instance_start(
-                  stateMachinesRpc.sm_instance_start.input.parse(request.input),
-                  caller,
-                );
-              case "sm_instance_inspect": {
-                const response = await handlers.sm_instance_inspect(
-                  stateMachinesRpc.sm_instance_inspect.input.parse(request.input),
-                  caller,
-                );
-
-                if (response.ok && mismatchPrincipal)
-                  response.value.principal = {
-                    userId: "another-user",
-                    role: "member",
-                    callerSurface: "plugin",
-                  };
-
-                return response;
-              }
-
-              case "sm_instance_control":
-                return handlers.sm_instance_control(
-                  stateMachinesRpc.sm_instance_control.input.parse(request.input),
-                  caller,
-                );
-              default:
-                throw new Error(`Unexpected method ${request.method}`);
-            }
-          })();
+          const result = await dispatch(request, () => mismatchPrincipal);
 
           if (loseResponse === request.method) {
             loseResponse = null;
@@ -195,6 +121,35 @@ async function finish(f: ReturnType<typeof fixture>, outcome: string) {
   });
   f.advance(1000);
   await f.service.tick();
+  await f.service.tick();
+}
+
+const releaseSequence = [
+  "proven-defect",
+  "fixed",
+  "verified",
+  "approved",
+  "published",
+  "merged",
+  "release-required",
+] as const;
+
+async function resolveGate(
+  f: ReturnType<typeof fixture>,
+  instanceId: string,
+  gate: ReturnType<typeof f.service.listAttention>[number],
+  decision: "release" | "later",
+  requestId: string,
+) {
+  await f.service.resolveAttention({
+    instanceId,
+    attentionId: gate.attentionId,
+    entryId: gate.entryId,
+    expectedRevision: gate.revision,
+    decision,
+    evidence: "",
+    requestId,
+  });
   await f.service.tick();
 }
 
@@ -379,16 +334,7 @@ describe("State Machines-owned Sentry workflow", () => {
       const f = fixture();
       const { instanceId } = await begin(f);
 
-      for (const outcome of [
-        "proven-defect",
-        "fixed",
-        "verified",
-        "approved",
-        "published",
-        "merged",
-        "release-required",
-      ])
-        await finish(f, outcome);
+      for (const outcome of releaseSequence) await finish(f, outcome);
       expect((await f.machine.inspect(instanceId)).stateId).toBe("approve-release");
 
       const [gate] = f.service.listAttention({ instanceId });
@@ -397,16 +343,7 @@ describe("State Machines-owned Sentry workflow", () => {
       expect(gate.decisions.map((item) => item.name)).toEqual(["release", "later"]);
       const count = f.adapter.starts.length;
 
-      await f.service.resolveAttention({
-        instanceId,
-        attentionId: gate.attentionId,
-        entryId: gate.entryId,
-        expectedRevision: gate.revision,
-        decision,
-        evidence: "",
-        requestId: "owner-" + decision,
-      });
-      await f.service.tick();
+      await resolveGate(f, instanceId, gate, decision, "owner-" + decision);
 
       if (next === "release") {
         expect(f.adapter.starts.at(-1)?.state.id).toBe("release");
@@ -427,44 +364,17 @@ describe("State Machines-owned Sentry workflow", () => {
     const f = fixture();
     const { instanceId } = await begin(f);
 
-    for (const outcome of [
-      "proven-defect",
-      "fixed",
-      "verified",
-      "approved",
-      "published",
-      "merged",
-      "release-required",
-    ])
-      await finish(f, outcome);
+    for (const outcome of releaseSequence) await finish(f, outcome);
     const [gate] = f.service.listAttention({ instanceId });
 
     if (!gate) throw new Error("No release gate");
-    await f.service.resolveAttention({
-      instanceId,
-      attentionId: gate.attentionId,
-      entryId: gate.entryId,
-      expectedRevision: gate.revision,
-      decision: "release",
-      evidence: "",
-      requestId: "owner-release",
-    });
-    await f.service.tick();
+    await resolveGate(f, instanceId, gate, "release", "owner-release");
     await finish(f, "release-required");
     expect((await f.machine.inspect(instanceId)).stateId).toBe("approve-release");
     const [again] = f.service.listAttention({ instanceId });
 
     if (!again) throw new Error("No release gate after the unconfirmed request");
-    await f.service.resolveAttention({
-      instanceId,
-      attentionId: again.attentionId,
-      entryId: again.entryId,
-      expectedRevision: again.revision,
-      decision: "release",
-      evidence: "",
-      requestId: "owner-release-again",
-    });
-    await f.service.tick();
+    await resolveGate(f, instanceId, again, "release", "owner-release-again");
     await finish(f, "released");
     f.advance(60000);
     await f.service.tick();

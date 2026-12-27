@@ -17,7 +17,6 @@ const connection = async () => ({
 });
 
 function setup() {
-  let spawned = 0;
   const notices: string[] = [];
 
   const host = createFakePluginHost({
@@ -31,11 +30,7 @@ function setup() {
         }),
       },
       threads: {
-        spawn: () => {
-          spawned++;
-
-          return { id: "thr_worker", environmentId: "env_worker" };
-        },
+        spawn: () => ({ id: "thr_worker", environmentId: "env_worker" }),
       },
       plugins: {
         callRpc: (args) => {
@@ -62,7 +57,7 @@ function setup() {
     await host.harness.lifecycle.dispose();
   });
 
-  return { host, runner, batches, notices, spawned: () => spawned };
+  return { host, runner, batches, notices };
 }
 
 it("reports a route whose Omnyo project was deleted as not ready", async () => {
@@ -77,24 +72,24 @@ it("reports a route whose Omnyo project was deleted as not ready", async () => {
 });
 
 it("fails a queued run for a deleted Omnyo project without spawning a worker", async () => {
-  const { runner, notices, spawned } = setup();
+  const { runner, notices, host } = setup();
   const queued = runner.store.enqueue(incident(), route(), false, true);
   await runner.dispatch();
   const failed = runner.store.getRun(queued.id);
   expect(failed.state).toBe("failed");
   expect(failed.reason).toContain(missingProjectReason);
   expect(failed.spawnRequestedAt ?? null).toBeNull();
-  expect(spawned()).toBe(0);
+  expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
   expect(notices).toEqual(["Client: its Omnyo project no longer exists"]);
   expect(runner.store.claimNext()).toBeNull();
 });
 
 it("fails Solve all for a deleted Omnyo project with the same guidance", async () => {
-  const { batches, runner, spawned } = setup();
+  const { batches, runner, host } = setup();
   const batch = batches.start("proj_app");
   await expect.poll(() => runner.store.getBatch(batch.id).state).toBe("failed");
   expect(runner.store.getBatch(batch.id).reason).toBe(missingProjectReason);
-  expect(spawned()).toBe(0);
+  expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
 });
 
 it("names the deleted Omnyo project when auto solve is refused", async () => {

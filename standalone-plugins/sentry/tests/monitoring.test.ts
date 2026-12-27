@@ -448,7 +448,6 @@ describe("current open-issue membership and badge", () => {
     expect(requests).toBe(5);
     expect(result.scanned).toBe(5);
     expect(members()).toEqual(open.map((issue) => "acme:" + issue.id).sort());
-    expect(members()).not.toContain("acme:" + resolved);
     expect(runner.store.sync("client")).toMatchObject({ cursor: null, error: null });
     expect(runner.store.badge()).toMatchObject({ count: 279, freshness: "live" });
   });

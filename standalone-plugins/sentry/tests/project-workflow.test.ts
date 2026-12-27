@@ -7,7 +7,7 @@ import { SentryRunner } from "../src/runner";
 import { SentryClient } from "../src/intake";
 import { SentryStore } from "../src/store";
 import { createSentryPlugin } from "../server";
-import { route, sentryIssue } from "./fixtures";
+import { deletedChat, route, sentryIssue } from "./fixtures";
 import { TurnHistory, settle, type EventsListInput } from "./turn-events";
 
 const disposers: Array<() => Promise<void>> = [];
@@ -181,6 +181,20 @@ it("accepts instantly, coalesces clicks and inventories every issue across the O
   expect(saved.rootPath).toBe("/projects/umbrella");
 });
 
+async function uncertainCoordinator() {
+  const f = setup(async (input) => pages(input));
+  const batch = f.batches.start("proj_app");
+  await launch(f);
+  f.runner.store.updateBatch(batch.id, {
+    model: interactiveModel,
+    threadId: null,
+    state: "planning",
+    spawnRequestedAt: "2026-12-03T00:00:00Z",
+  });
+
+  return { f, batch };
+}
+
 const interactiveModel = {
   providerId: "acp-antigravity",
   model: "gemini-pro-orchestrator-neon",
@@ -207,15 +221,7 @@ it("rejects interactive-only coordinators before recording a native launch inten
 });
 
 it("recovers only a reconciled empty interactive-only launch and retries with an explicit batch model", async () => {
-  const f = setup(async (input) => pages(input));
-  const batch = f.batches.start("proj_app");
-  await launch(f);
-  f.runner.store.updateBatch(batch.id, {
-    model: interactiveModel,
-    threadId: null,
-    state: "planning",
-    spawnRequestedAt: "2026-12-03T00:00:00Z",
-  });
+  const { f, batch } = await uncertainCoordinator();
   const defaults = f.runner.store.modelDefaults();
   f.harness.inspection.sdk.stub("threads.list", () => []);
   f.harness.inspection.sdk.stub("providers.list", () => [
@@ -262,15 +268,7 @@ it("keeps ordinary empty launch reconciliation uncertain without replaying or ch
 });
 
 it("does not release uncertain launches when native or provider discovery is incomplete", async () => {
-  const f = setup(async (input) => pages(input));
-  const batch = f.batches.start("proj_app");
-  await launch(f);
-  f.runner.store.updateBatch(batch.id, {
-    model: interactiveModel,
-    threadId: null,
-    state: "planning",
-    spawnRequestedAt: "2026-12-03T00:00:00Z",
-  });
+  const { f, batch } = await uncertainCoordinator();
   f.harness.inspection.sdk.stub("threads.list", () => []);
   f.harness.inspection.sdk.stub("providers.list", () => {
     throw new Error("catalog unavailable");
@@ -299,15 +297,7 @@ it("does not release uncertain launches when native or provider discovery is inc
 });
 
 it("adopts an already created coordinator instead of releasing its interactive-only launch", async () => {
-  const f = setup(async (input) => pages(input));
-  const batch = f.batches.start("proj_app");
-  await launch(f);
-  f.runner.store.updateBatch(batch.id, {
-    model: interactiveModel,
-    threadId: null,
-    state: "planning",
-    spawnRequestedAt: "2026-12-03T00:00:00Z",
-  });
+  const { f, batch } = await uncertainCoordinator();
   f.harness.inspection.sdk.stub("threads.get", threadState("active"));
   f.harness.inspection.sdk.stub("threads.list", () => [
     { id: "thr_accepted", environmentId: "env_accepted" },
@@ -330,15 +320,7 @@ it("adopts an already created coordinator instead of releasing its interactive-o
 });
 
 it("can stop a reconciled rejected launch without requiring a nonexistent coordinator", async () => {
-  const f = setup(async (input) => pages(input));
-  const batch = f.batches.start("proj_app");
-  await launch(f);
-  f.runner.store.updateBatch(batch.id, {
-    model: interactiveModel,
-    threadId: null,
-    state: "planning",
-    spawnRequestedAt: "2026-12-03T00:00:00Z",
-  });
+  const { f, batch } = await uncertainCoordinator();
   f.harness.inspection.sdk.stub("threads.list", () => []);
   f.harness.inspection.sdk.stub("providers.list", () => [
     { id: interactiveModel.providerId, capabilities: { interactiveOnly: true } },
@@ -370,7 +352,6 @@ it("groups issues in one isolated worker, deduplicates secondary issues and refu
   const f = setup(async (input) => pages(input));
   const batch = f.batches.start("proj_app");
   await launch(f);
-  f.runner.store.bindBatchThread(batch.id, "thr_coordinator");
   const saved = f.runner.store.getBatch(batch.id);
 
   const keys = saved.incidents
@@ -465,7 +446,6 @@ it("requires full accounting and resumes the same coordinator after missed worke
   const f = setup(async (input) => pages(input));
   const batch = f.batches.start("proj_app");
   await launch(f);
-  f.runner.store.bindBatchThread(batch.id, "thr_coordinator");
   const saved = f.runner.store.getBatch(batch.id);
   await expect(
     f.batches.finish("thr_coordinator", "proj_app", { summary: "All fixed", blocked: [] }),
@@ -524,7 +504,6 @@ it("recovers a summary intent before send and preserves uncertain accepted sends
   const f = setup(async (input) => pages(input));
   const batch = f.batches.start("proj_app");
   await launch(f);
-  f.runner.store.bindBatchThread(batch.id, "thr_coordinator");
 
   const all = f.runner.store
     .getBatch(batch.id)
@@ -772,7 +751,16 @@ async function solving() {
     callbackStatusSchema.parse(await f.harness.behavior.callRpc("callback.status", null))
       .coordinators;
 
-  return { ...f, batchId, idle, active, queueOne, sends, coordinators };
+  const finishWorker = async (threadId: string, key: string) => {
+    await f.harness.behavior.callAgentTool("sentry_finish_run", blockedReport(key), {
+      threadId,
+      projectId: "proj_app",
+    });
+    f.history.completedTurn(threadId);
+    await idle(threadId);
+  };
+
+  return { ...f, batchId, idle, active, queueOne, finishWorker, sends, coordinators };
 }
 
 function blockedReport(key: string) {
@@ -795,16 +783,7 @@ it("queues follow-up work after a callback and delivers a fresh callback when th
   const f = await solving();
   const first = await f.queueOne();
 
-  const finishWorker = async (threadId: string, key: string) => {
-    await f.harness.behavior.callAgentTool("sentry_finish_run", blockedReport(key), {
-      threadId,
-      projectId: "proj_app",
-    });
-    f.history.completedTurn(threadId);
-    await f.idle(threadId);
-  };
-
-  await finishWorker("thr_worker", first.incident.key);
+  await f.finishWorker("thr_worker", first.incident.key);
   const previous = f.runner.store.getBatch(f.batchId);
   expect(previous.state).toBe("summarizing");
   const priorCallback = f.sends()[0]![0];
@@ -832,7 +811,7 @@ it("queues follow-up work after a callback and delivers a fresh callback when th
   await f.idle("thr_coordinator");
   expect(f.runner.store.getBatch(f.batchId).state).toBe("waiting");
 
-  await finishWorker("thr_second_worker", second.incident.key);
+  await f.finishWorker("thr_second_worker", second.incident.key);
   const followUp = f.runner.store.getBatch(f.batchId);
   expect(followUp).toMatchObject({ state: "summarizing", runIds: [first.id, second.id] });
   expect(followUp.summaryMarker).not.toBe(previous.summaryMarker);
@@ -903,12 +882,7 @@ it("holds the project summary while the coordinator's last turn is interrupted a
 
   // The coordinator is stopped while a maintenance hold drops its idle event.
   f.history.stoppedTurn("thr_coordinator");
-  await f.harness.behavior.callAgentTool("sentry_finish_run", blockedReport(run.incident.key), {
-    threadId: "thr_worker",
-    projectId: "proj_app",
-  });
-  f.history.completedTurn("thr_worker");
-  await f.idle("thr_worker");
+  await f.finishWorker("thr_worker", run.incident.key);
   await f.harness.behavior.callRpc("queue.reconcile", null);
 
   expect(f.runner.store.hasClaim(run.id)).toBe(false);
@@ -926,12 +900,7 @@ it("keeps a coordinator stopped during its summary turn resumable without failin
   const f = await solving();
   const run = await f.queueOne();
 
-  await f.harness.behavior.callAgentTool("sentry_finish_run", blockedReport(run.incident.key), {
-    threadId: "thr_worker",
-    projectId: "proj_app",
-  });
-  f.history.completedTurn("thr_worker");
-  await f.idle("thr_worker");
+  await f.finishWorker("thr_worker", run.incident.key);
   expect(f.sends()).toHaveLength(1);
 
   // The summary prompt was delivered, then its turn was stopped.
@@ -1122,13 +1091,6 @@ it("clears the coordinator's unavailable reason once its chat can be read again"
 
 const coordinatorDeletedReason =
   "Its coordinator chat was deleted, so this project investigation ended. Its packages, branches and evidence are preserved.";
-
-function deletedChat(): never {
-  throw Object.assign(new Error("HTTP 404: Thread not found"), {
-    status: 404,
-    code: "thread_not_found",
-  });
-}
 
 it("ends a planning project investigation whose coordinator chat was deleted", async () => {
   const f = await solving();

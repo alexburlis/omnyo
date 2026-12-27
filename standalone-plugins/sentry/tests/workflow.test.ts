@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import { z } from "zod";
-import { createStateMachineRpcHandlers } from "../../state-machines/src/rpc";
-import { stateMachinesRpc } from "../../state-machines/src/contracts/rpc";
+import { stateMachineDispatch } from "./state-machine-dispatch";
 import { setup } from "../../state-machines/tests/runtime-fixtures";
 import { sentryWorkflowRequest } from "../../state-machines/src/actions/sentry-workflow";
 import { SentryRunner } from "../src/runner";
@@ -40,9 +39,7 @@ const diagnosis: Diagnosis = {
 async function fixture(issueCount = 1, substatus = "new") {
   const engine = setup();
 
-  const handlers = createStateMachineRpcHandlers(engine.service, {
-    listEnvironments: async () => [],
-  });
+  const dispatch = stateMachineDispatch(engine.service);
 
   const configured = { ...route(), delivery: "pr" as const, githubRepository: "alexburlis/omnyo" };
   const metadata = new Map<string, Record<string, string>>();
@@ -112,53 +109,7 @@ async function fixture(issueCount = 1, substatus = "new") {
         list: () => [],
       },
       plugins: {
-        callRpc: async (request) => {
-          const caller = {
-            experimental_caller: { kind: "plugin", pluginId: "sentry" },
-            experimental_callerUser: null,
-            callerSurface: "plugin",
-            experimental_signal: new AbortController().signal,
-          } as const;
-
-          const call = async <I, O>(
-            schema: z.ZodType<I>,
-            fn: (arg: I, context: typeof caller) => Promise<O> | O,
-          ) => await fn(schema.parse(request.input), caller);
-
-          switch (request.method) {
-            case "sm_machine_create":
-              return call(stateMachinesRpc.sm_machine_create.input, handlers.sm_machine_create);
-            case "sm_machine_draft_get":
-              return call(
-                stateMachinesRpc.sm_machine_draft_get.input,
-                handlers.sm_machine_draft_get,
-              );
-            case "sm_machine_draft_save":
-              return call(
-                stateMachinesRpc.sm_machine_draft_save.input,
-                handlers.sm_machine_draft_save,
-              );
-            case "sm_machine_validate":
-              return call(stateMachinesRpc.sm_machine_validate.input, handlers.sm_machine_validate);
-            case "sm_machine_publish":
-              return call(stateMachinesRpc.sm_machine_publish.input, handlers.sm_machine_publish);
-            case "sm_machine_versions":
-              return call(stateMachinesRpc.sm_machine_versions.input, handlers.sm_machine_versions);
-            case "sm_machine_version_get":
-              return call(
-                stateMachinesRpc.sm_machine_version_get.input,
-                handlers.sm_machine_version_get,
-              );
-            case "sm_instance_start":
-              return call(stateMachinesRpc.sm_instance_start.input, handlers.sm_instance_start);
-            case "sm_instance_inspect":
-              return call(stateMachinesRpc.sm_instance_inspect.input, handlers.sm_instance_inspect);
-            case "sm_instance_control":
-              return call(stateMachinesRpc.sm_instance_control.input, handlers.sm_instance_control);
-            default:
-              throw new Error(`Unexpected method ${request.method}`);
-          }
-        },
+        callRpc: (request) => dispatch(request),
       },
     },
   });
@@ -290,6 +241,35 @@ async function fixture(issueCount = 1, substatus = "new") {
   };
 }
 
+async function priorFixture(count = 1) {
+  const definition = graph.sentryWorkflowGraph;
+
+  const previousGraph = vi
+    .spyOn(graph, "sentryWorkflowGraph")
+    .mockImplementationOnce((id, policy) => ({
+      ...definition(id, policy),
+      description: "Previously published Sentry workflow",
+    }));
+
+  try {
+    return await fixture(count);
+  } finally {
+    previousGraph.mockRestore();
+  }
+}
+
+async function diagnosticsRepair(f: Awaited<ReturnType<typeof fixture>>) {
+  const first = f.current();
+
+  f.updateTask(first.runId, { diagnosis: { ...diagnosis, classification: "needs-diagnostics" } });
+  await f.workflow.start(first);
+  await f.advance("needs-diagnostics");
+  const repair = f.current();
+  const worker = `worker_${repair.attemptId}`;
+
+  return { first, repair, worker };
+}
+
 describe("Sentry workflow authority and durable ownership", () => {
   it("retains effect ownership while a legacy workflow remains active after local preparation", async () => {
     const f = await fixture();
@@ -382,25 +362,8 @@ describe("Sentry workflow authority and durable ownership", () => {
   });
 
   it("adopts the new graph once for a blocked repair and reuses its completed diagnosis", async () => {
-    const definition = graph.sentryWorkflowGraph;
-
-    const previousGraph = vi
-      .spyOn(graph, "sentryWorkflowGraph")
-      .mockImplementationOnce((id, policy) => ({
-        ...definition(id, policy),
-        description: "Previously published Sentry workflow",
-      }));
-
-    const f = await fixture();
-
-    previousGraph.mockRestore();
-    const first = f.current();
-
-    f.updateTask(first.runId, { diagnosis: { ...diagnosis, classification: "needs-diagnostics" } });
-    await f.workflow.start(first);
-    await f.advance("needs-diagnostics");
-    const failedRepair = f.current();
-    const failedWorker = `worker_${failedRepair.attemptId}`;
+    const f = await priorFixture();
+    const { first, repair: failedRepair, worker: failedWorker } = await diagnosticsRepair(f);
 
     await f.workflow.start(failedRepair);
     f.setupFailures.set(failedWorker, false);
@@ -665,15 +628,7 @@ describe("Sentry workflow authority and durable ownership", () => {
     "keeps a blocked run's slot during %s work and frees it once its chat is gone",
     async (work) => {
       const f = await fixture();
-      const first = f.current();
-
-      f.updateTask(first.runId, {
-        diagnosis: { ...diagnosis, classification: "needs-diagnostics" },
-      });
-      await f.workflow.start(first);
-      await f.advance("needs-diagnostics");
-      const repair = f.current();
-      const worker = `worker_${repair.attemptId}`;
+      const { first, repair, worker } = await diagnosticsRepair(f);
 
       await f.workflow.start(repair);
       f.runner.store.updateRun(first.runId, { threadId: worker, baseSha: sha });
@@ -720,13 +675,7 @@ describe("Sentry workflow authority and durable ownership", () => {
 
   it("ends a step whose chat was deleted and frees its run once the workflow blocks", async () => {
     const f = await fixture();
-    const first = f.current();
-
-    f.updateTask(first.runId, { diagnosis: { ...diagnosis, classification: "needs-diagnostics" } });
-    await f.workflow.start(first);
-    await f.advance("needs-diagnostics");
-    const repair = f.current();
-    const worker = `worker_${repair.attemptId}`;
+    const { first, repair, worker } = await diagnosticsRepair(f);
 
     await f.workflow.start(repair);
     await vi.waitFor(() =>
@@ -776,11 +725,7 @@ describe("Sentry workflow authority and durable ownership", () => {
 
   it("stops a repair refused by a busy execution slot instead of leaving an unknown outcome", async () => {
     const f = await fixture(2);
-    const first = f.current();
-    f.updateTask(first.runId, { diagnosis: { ...diagnosis, classification: "needs-diagnostics" } });
-    await f.workflow.start(first);
-    await f.advance("needs-diagnostics");
-    const repair = f.current();
+    const { repair } = await diagnosticsRepair(f);
     const holder = f.runner.store.listRuns().find((run) => run.id !== repair.runId);
 
     if (!holder) throw new Error("No second run");
@@ -849,23 +794,8 @@ describe("Sentry workflow authority and durable ownership", () => {
   });
 
   it("queues reconcile during recoverSetup instead of silently dropping it", async () => {
-    const definition = graph.sentryWorkflowGraph;
-
-    const previousGraph = vi
-      .spyOn(graph, "sentryWorkflowGraph")
-      .mockImplementationOnce((id, policy) => ({
-        ...definition(id, policy),
-        description: "Previously published Sentry workflow",
-      }));
-
-    const f = await fixture(2);
-    previousGraph.mockRestore();
-    const first = f.current();
-    f.updateTask(first.runId, { diagnosis: { ...diagnosis, classification: "needs-diagnostics" } });
-    await f.workflow.start(first);
-    await f.advance("needs-diagnostics");
-    const repair = f.current();
-    const worker = `worker_${repair.attemptId}`;
+    const f = await priorFixture(2);
+    const { first, repair, worker } = await diagnosticsRepair(f);
     await f.workflow.start(repair);
 
     await vi.waitFor(() =>

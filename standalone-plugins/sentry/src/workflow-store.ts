@@ -161,9 +161,11 @@ export function encodeStepPhase(step: WorkflowStep, phase: StepPhase): WorkflowS
         reason: phase.reason,
       };
     case "running":
+    case "unknown":
+    case "cancelled":
       return {
         ...step,
-        state: "running",
+        state: phase.kind,
         threadId: phase.threadId,
         workerResult: phase.workerResult,
         observation: null,
@@ -176,24 +178,6 @@ export function encodeStepPhase(step: WorkflowStep, phase: StepPhase): WorkflowS
         threadId: phase.threadId,
         workerResult: phase.workerResult,
         observation: phase.observation,
-        reason: phase.reason,
-      };
-    case "unknown":
-      return {
-        ...step,
-        state: "unknown",
-        threadId: phase.threadId,
-        workerResult: phase.workerResult,
-        observation: null,
-        reason: phase.reason,
-      };
-    case "cancelled":
-      return {
-        ...step,
-        state: "cancelled",
-        threadId: phase.threadId,
-        workerResult: phase.workerResult,
-        observation: null,
         reason: phase.reason,
       };
     default:
@@ -209,10 +193,10 @@ export type StepEvent =
   | { type: "step.cancelled" };
 
 export function transitionStepPhase(phase: StepPhase, event: StepEvent): StepPhase {
+  if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
+
   switch (event.type) {
     case "step.running":
-      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
-
       return {
         kind: "running",
         threadId: event.threadId,
@@ -220,8 +204,6 @@ export function transitionStepPhase(phase: StepPhase, event: StepEvent): StepPha
         reason: phase.reason,
       };
     case "step.submitted":
-      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
-
       if (phase.kind === "pending")
         return {
           kind: "running",
@@ -232,8 +214,6 @@ export function transitionStepPhase(phase: StepPhase, event: StepEvent): StepPha
 
       return { ...phase, threadId: event.threadId, workerResult: event.result };
     case "step.completed":
-      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
-
       return {
         kind: "complete",
         threadId: phase.kind === "pending" ? null : phase.threadId,
@@ -242,8 +222,6 @@ export function transitionStepPhase(phase: StepPhase, event: StepEvent): StepPha
         reason: event.reason !== undefined ? event.reason : phase.reason,
       };
     case "step.unknown":
-      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
-
       return {
         kind: "unknown",
         threadId: phase.kind === "pending" ? null : phase.threadId,
@@ -251,8 +229,6 @@ export function transitionStepPhase(phase: StepPhase, event: StepEvent): StepPha
         reason: event.reason,
       };
     case "step.cancelled":
-      if (phase.kind === "complete" || phase.kind === "cancelled") return phase;
-
       return {
         kind: "cancelled",
         threadId: phase.kind === "pending" ? null : phase.threadId,
@@ -288,14 +264,9 @@ export function decodeTaskLifecycle(task: WorkflowTask): TaskLifecycle {
         finishedAt: task.finishedAt,
       };
     case "resolved":
-      return {
-        kind: "resolved",
-        instanceId: task.instanceId,
-        finishedAt: task.finishedAt ?? task.createdAt,
-      };
     case "deferred":
       return {
-        kind: "deferred",
+        kind: task.status,
         instanceId: task.instanceId,
         finishedAt: task.finishedAt ?? task.createdAt,
       };
@@ -309,19 +280,12 @@ export function encodeTaskLifecycle(task: WorkflowTask, lifecycle: TaskLifecycle
     case "active-unstarted":
       return { ...task, status: "active", instanceId: null, waiting: false, finishedAt: null };
     case "active-running":
-      return {
-        ...task,
-        status: "active",
-        instanceId: lifecycle.instanceId,
-        waiting: false,
-        finishedAt: null,
-      };
     case "active-waiting":
       return {
         ...task,
         status: "active",
         instanceId: lifecycle.instanceId,
-        waiting: true,
+        waiting: lifecycle.kind === "active-waiting",
         finishedAt: null,
       };
     case "blocked":
@@ -333,17 +297,10 @@ export function encodeTaskLifecycle(task: WorkflowTask, lifecycle: TaskLifecycle
         finishedAt: lifecycle.finishedAt,
       };
     case "resolved":
-      return {
-        ...task,
-        status: "resolved",
-        instanceId: lifecycle.instanceId,
-        waiting: false,
-        finishedAt: lifecycle.finishedAt,
-      };
     case "deferred":
       return {
         ...task,
-        status: "deferred",
+        status: lifecycle.kind,
         instanceId: lifecycle.instanceId,
         waiting: false,
         finishedAt: lifecycle.finishedAt,

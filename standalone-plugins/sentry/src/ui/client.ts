@@ -59,9 +59,6 @@ type RefreshLane =
       kind: "refreshing";
       work: Promise<void>;
       queued: boolean;
-      revision: number;
-      badgeGeneration: number;
-      targetsGeneration: number;
     };
 
 type BadgeLane =
@@ -75,37 +72,30 @@ type BadgeLane =
       generation: number;
     };
 
-type TargetsLane =
-  | {
-      kind: "unloaded";
-      targets: InboxTargets;
-      error: string | null;
-      generation: number;
-      checkedProjects: ReadonlySet<string>;
-    }
-  | {
-      kind: "hydrated";
-      targets: InboxTargets;
-      error: string | null;
-      generation: number;
-      checkedProjects: ReadonlySet<string>;
-    }
-  | {
-      kind: "loading";
-      targets: InboxTargets;
-      error: string | null;
-      generation: number;
-      queued: boolean;
-      wasLoaded: boolean;
-      checkedProjects: ReadonlySet<string>;
-    }
-  | {
-      kind: "loaded";
-      targets: InboxTargets;
-      error: string | null;
-      generation: number;
-      checkedProjects: ReadonlySet<string>;
-    };
+type TargetsLane = {
+  targets: InboxTargets;
+  error: string | null;
+  generation: number;
+  checkedProjects: ReadonlySet<string>;
+} & (
+  | { kind: "unloaded" }
+  | { kind: "hydrated" }
+  | { kind: "loaded" }
+  | { kind: "loading"; queued: boolean; wasLoaded: boolean }
+);
+
+function endTargetsLoad(
+  lane: Extract<TargetsLane, { kind: "loading" }>,
+  error: string | null,
+): TargetsLane {
+  return {
+    kind: lane.wasLoaded ? "loaded" : "unloaded",
+    targets: lane.targets,
+    error,
+    generation: lane.generation,
+    checkedProjects: lane.checkedProjects,
+  };
+}
 
 type WarmState = "cold" | "warmed";
 
@@ -125,7 +115,6 @@ type ClientEvent =
   | {
       type: "refresh.started";
       work: Promise<void>;
-      revision: number;
       badgeGeneration: number;
       targetsGeneration: number;
     }
@@ -203,9 +192,6 @@ function reduceClientState(state: ClientState, event: ClientEvent): ClientState 
           kind: "refreshing",
           work: event.work,
           queued: false,
-          revision: event.revision,
-          badgeGeneration: event.badgeGeneration,
-          targetsGeneration: event.targetsGeneration,
         },
         badgeLane: { ...state.badgeLane, generation: event.badgeGeneration },
         targetsLane: { ...state.targetsLane, generation: event.targetsGeneration },
@@ -332,21 +318,7 @@ function reduceClientState(state: ClientState, event: ClientEvent): ClientState 
 
         return {
           ...state,
-          targetsLane: state.targetsLane.wasLoaded
-            ? {
-                kind: "loaded",
-                targets: state.targetsLane.targets,
-                error: state.targetsLane.error,
-                generation: state.targetsLane.generation,
-                checkedProjects: state.targetsLane.checkedProjects,
-              }
-            : {
-                kind: "unloaded",
-                targets: state.targetsLane.targets,
-                error: state.targetsLane.error,
-                generation: state.targetsLane.generation,
-                checkedProjects: state.targetsLane.checkedProjects,
-              },
+          targetsLane: endTargetsLoad(state.targetsLane, state.targetsLane.error),
         };
       }
 
@@ -371,21 +343,7 @@ function reduceClientState(state: ClientState, event: ClientEvent): ClientState 
 
       return {
         ...state,
-        targetsLane: state.targetsLane.wasLoaded
-          ? {
-              kind: "loaded",
-              targets: state.targetsLane.targets,
-              error,
-              generation: state.targetsLane.generation,
-              checkedProjects: state.targetsLane.checkedProjects,
-            }
-          : {
-              kind: "unloaded",
-              targets: state.targetsLane.targets,
-              error,
-              generation: state.targetsLane.generation,
-              checkedProjects: state.targetsLane.checkedProjects,
-            },
+        targetsLane: endTargetsLoad(state.targetsLane, error),
       };
     }
 
@@ -603,7 +561,6 @@ export class InboxClient {
     this.dispatch({
       type: "refresh.started",
       work,
-      revision,
       badgeGeneration,
       targetsGeneration,
     });

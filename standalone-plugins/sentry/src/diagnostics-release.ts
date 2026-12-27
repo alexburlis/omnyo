@@ -352,14 +352,11 @@ export class DiagnosticsReleaseFlow {
       case "runningQueued": {
         const { work } = this.flow;
 
-        const done = work.then(
-          () => {
-            this.flow = { kind: "disposed" };
-          },
-          () => {
-            this.flow = { kind: "disposed" };
-          },
-        );
+        const markDisposed = () => {
+          this.flow = { kind: "disposed" };
+        };
+
+        const done = work.then(markDisposed, markDisposed);
 
         this.flow = { kind: "disposing", work, done };
 

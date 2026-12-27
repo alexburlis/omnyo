@@ -1,12 +1,11 @@
-import { installTestPluginResourceRuntime } from "@omnyo/plugin-sdk/testing/app";
-import { beforeEach } from "vitest";
-import { cleanup, fireEvent, render, screen, act } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { setupUiRuntime } from "./ui-runtime";
+import { fireEvent, render, screen, act } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { SentryView } from "../src/ui/view";
 import { ProjectSetup } from "../src/ui/project-setup";
 import { route, incident } from "./fixtures";
 import { inboxViewProps } from "./inbox-view-fixture";
-import type { Route } from "../contract";
+import type { Route, ProjectRepository } from "../contract";
 
 const noop = () => {};
 
@@ -39,7 +38,7 @@ const status = {
   notificationLimit: "",
 };
 
-afterEach(cleanup);
+setupUiRuntime();
 
 it("saves the selected repository's machine when two machines use the same path", async () => {
   const saved: Route[] = [];
@@ -174,6 +173,18 @@ it("avoids empty-project RPC, preserves orthogonal errors, and guards double-sub
   let closeCalls = 0;
   let resolveSave!: (ok: boolean) => void;
 
+  const onSave = () => {
+    saveCalls++;
+
+    return new Promise<boolean>((resolve) => {
+      resolveSave = resolve;
+    });
+  };
+
+  const onClose = () => {
+    closeCalls++;
+  };
+
   const view = render(
     <ProjectSetup
       organization="acme"
@@ -194,16 +205,8 @@ it("avoids empty-project RPC, preserves orthogonal errors, and guards double-sub
           },
         ];
       }}
-      onSave={() => {
-        saveCalls++;
-
-        return new Promise<boolean>((resolve) => {
-          resolveSave = resolve;
-        });
-      }}
-      onClose={() => {
-        closeCalls++;
-      }}
+      onSave={onSave}
+      onClose={onClose}
       onInteractOutside={noop}
       targetsError={null}
       onRetryTargets={noop}
@@ -224,29 +227,9 @@ it("avoids empty-project RPC, preserves orthogonal errors, and guards double-sub
 
   view.unmount();
 
-  let resolveRepo!: (
-    repos: Array<{
-      name: string;
-      path: string;
-      hostId: string;
-      baseRef: string;
-      githubRepository: string | null;
-      checks: Array<{ name: string; command: string; args: string[]; timeoutMs: number }>;
-      instructionPaths: string[];
-    }>,
-  ) => void;
+  let resolveRepo!: (repos: ProjectRepository[]) => void;
 
-  const repoGate = new Promise<
-    Array<{
-      name: string;
-      path: string;
-      hostId: string;
-      baseRef: string;
-      githubRepository: string | null;
-      checks: Array<{ name: string; command: string; args: string[]; timeoutMs: number }>;
-      instructionPaths: string[];
-    }>
-  >((resolve) => {
+  const repoGate = new Promise<ProjectRepository[]>((resolve) => {
     resolveRepo = resolve;
   });
 
@@ -256,16 +239,8 @@ it("avoids empty-project RPC, preserves orthogonal errors, and guards double-sub
       projects={[{ id: "proj_app", name: "App" }]}
       onCatalog={async () => [{ id: "200", name: "App", slug: "app" }]}
       onRepositories={() => repoGate}
-      onSave={() => {
-        saveCalls++;
-
-        return new Promise<boolean>((resolve) => {
-          resolveSave = resolve;
-        });
-      }}
-      onClose={() => {
-        closeCalls++;
-      }}
+      onSave={onSave}
+      onClose={onClose}
       onInteractOutside={noop}
       targetsError={null}
       onRetryTargets={noop}
@@ -300,13 +275,4 @@ it("avoids empty-project RPC, preserves orthogonal errors, and guards double-sub
   view2.unmount();
   await act(async () => resolveSave(true));
   expect(closeCalls).toBe(0);
-});
-
-beforeEach(() => {
-  const runtime = installTestPluginResourceRuntime();
-
-  return () => {
-    cleanup();
-    runtime.dispose();
-  };
 });

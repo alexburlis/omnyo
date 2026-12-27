@@ -74,31 +74,35 @@ function requestId(operation: string, value: RpcInput) {
   return `sentry-workflow:${operation}:${createHash("sha256").update(JSON.stringify(value)).digest("hex")}`;
 }
 
-export class WorkflowMachine {
-  constructor(private api: PluginApi) {}
-
-  private async call<Result>(
+export function stateMachinesRpc(api: PluginApi) {
+  return async function call<Result>(
     method: string,
     input: RpcInput,
     schema: z.ZodType<Result>,
+    signal?: AbortSignal,
   ): Promise<Result> {
-    const envelope = z.discriminatedUnion("ok", [
+    const envSchema = z.discriminatedUnion("ok", [
       z.object({ ok: z.literal(true), value: schema }),
       z.object({ ok: z.literal(false), error: z.object({ code: id, message: z.string() }) }),
     ]);
 
-    const result = envelope.parse(
-      await this.api.sdk.plugins.callRpc({
-        pluginId: "state-machines",
-        method,
-        input,
-        outputSchema: envelope,
-      }),
+    const request = { pluginId: "state-machines", method, input, outputSchema: envSchema };
+
+    const res = envSchema.parse(
+      await api.sdk.plugins.callRpc(signal ? { ...request, signal } : request),
     );
 
-    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+    if (!res.ok) throw new Error(`${res.error.code}: ${res.error.message}`);
 
-    return result.value;
+    return res.value;
+  };
+}
+
+export class WorkflowMachine {
+  private readonly call;
+
+  constructor(private api: PluginApi) {
+    this.call = stateMachinesRpc(api);
   }
 
   async configure(input: WorkflowMachinePolicyInput, existingPolicy?: WorkflowPolicy) {

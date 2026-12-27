@@ -173,6 +173,11 @@ async function dedupFixture(worktreeFailure = false) {
 
   return {
     auto,
+    reserveFirst: async () => {
+      const first = await check();
+
+      return z.object({ runId: z.string() }).parse(first.result?.payload).runId;
+    },
     check,
     observe,
     observeAll,
@@ -261,8 +266,7 @@ describe("automatic issue lifecycle ownership", () => {
 
   it("persists an uncertain cleanup independently of the solve result and retries after reload", async () => {
     const f = await dedupFixture();
-    const first = await f.check();
-    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    const runId = await f.reserveFirst();
     const cleanup = makeInvocation("cleanup", { runId, lastOutcome: "fixed" });
 
     const row = () =>
@@ -299,8 +303,7 @@ describe("automatic issue lifecycle ownership", () => {
     "deduplicates unchanged %s work across instances and reopens regressions once",
     async (lastOutcome) => {
       const f = await dedupFixture();
-      const first = await f.check();
-      const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+      const runId = await f.reserveFirst();
       await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome }));
       expect((await f.check("ins_other")).result).toMatchObject({ outcome: "no-issues" });
       f.observe({ substatus: "regressed" });
@@ -313,8 +316,7 @@ describe("automatic issue lifecycle ownership", () => {
     "ignores later occurrences after %s until a new regression",
     async (lastOutcome) => {
       const f = await dedupFixture();
-      const first = await f.check();
-      const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+      const runId = await f.reserveFirst();
       await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome }));
 
       vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
@@ -335,8 +337,7 @@ describe("automatic issue lifecycle ownership", () => {
 
   it("requires a fresh regression after a legacy skip with no saved revision", async () => {
     const f = await dedupFixture();
-    const first = await f.check();
-    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    const runId = await f.reserveFirst();
     await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "not-actionable" }));
     f.runner.store.database
       .prepare(
@@ -353,8 +354,7 @@ describe("automatic issue lifecycle ownership", () => {
   it("reopens a later occurrence after the prior fix even when regressed substatus is unchanged", async () => {
     const f = await dedupFixture();
     f.observe({ substatus: "regressed" });
-    const first = await f.check();
-    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    const runId = await f.reserveFirst();
     await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "fixed" }));
     f.observe({ lastSeen: "2026-12-01T11:59:59Z" });
     expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
@@ -413,8 +413,7 @@ describe("automatic issue lifecycle ownership", () => {
 
   it("ignores an older regression delivery and resolved snapshots", async () => {
     const f = await dedupFixture();
-    const first = await f.check();
-    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    const runId = await f.reserveFirst();
     await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "fixed" }));
     f.observe({ substatus: "regressed", lastSeen: "2026-10-18T10:00:59Z" });
     expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
@@ -424,8 +423,7 @@ describe("automatic issue lifecycle ownership", () => {
 
   it("lets native discovery own a regression after Auto-Solve completed", async () => {
     const f = await dedupFixture();
-    const first = await f.check();
-    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    const runId = await f.reserveFirst();
     await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "fixed" }));
     f.runner.store.savePolicy({ projectId: baseRoute.projectId, autoSolve: true, dailyLimit: 5 });
     f.observe({ substatus: "regressed" });
@@ -443,8 +441,7 @@ describe("automatic issue lifecycle ownership", () => {
 
   it("uses the known PR boundary when a new occurrence precedes cleanup", async () => {
     const f = await dedupFixture();
-    const first = await f.check();
-    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    const runId = await f.reserveFirst();
     f.runner.store.database
       .prepare(
         "UPDATE auto_solve_attempts SET payload=json_set(payload, '$.fixAvailableAt', ?) WHERE id=?",
@@ -460,8 +457,7 @@ describe("automatic issue lifecycle ownership", () => {
     "rejects cleanup by a different %s",
     async (field) => {
       const f = await dedupFixture();
-      const first = await f.check();
-      const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+      const runId = await f.reserveFirst();
 
       const cleanup = {
         ...makeInvocation("cleanup", { runId, lastOutcome: "fixed" }),
@@ -553,6 +549,123 @@ describe("automatic issue lifecycle ownership", () => {
   });
 });
 
+async function installRoute(host: FakePluginHost, target = baseRoute) {
+  await host.harness.behavior.callRpc("routes.save", target);
+  await host.harness.behavior.callRpc("routes.enable", { id: target.id, enabled: true });
+}
+
+function repositoryEnvironment() {
+  return {
+    id: "env_repo",
+    name: "Repo",
+    projectId: baseRoute.projectId,
+    hostId: baseRoute.hostId,
+    path: baseRoute.repositoryPath,
+    status: "ready",
+    managed: false,
+    lifecycle: { phase: "active", retireAt: null },
+  } as const;
+}
+
+type HostOptions = NonNullable<Parameters<typeof createOwnerHost>[0]>;
+
+type PluginStubs = NonNullable<HostOptions["sdk"]>["plugins"];
+
+function machineRecorder(createdPayloads: unknown[], machineId: string): PluginStubs {
+  return {
+    callRpc: (request) => {
+      if (request.pluginId !== "state-machines") throw new Error("Unexpected plugin");
+
+      if (request.method === "sm_machine_create") {
+        createdPayloads.push(request.input);
+
+        return { ok: true, value: { machineId } };
+      }
+
+      throw new Error(`Unexpected sm method: ${request.method}`);
+    },
+  };
+}
+
+async function setupMachine(host: FakePluginHost) {
+  return rpcContract["autoSolve.setup"].output.parse(
+    await host.harness.behavior.callRpc("autoSolve.setup", {
+      projectId: baseRoute.projectId,
+      deliveryMode: "draft-pr",
+      routeId: baseRoute.id,
+      startNow: false,
+    }),
+  );
+}
+
+function notificationRecorder(
+  notifications: unknown[],
+  homeThreadId: string,
+  id: string,
+  status: "queued" | "dispatched",
+  acceptedTargetCount: number,
+): PluginStubs {
+  return {
+    callRpc: (request) => {
+      if (request.pluginId === "state-machines" && request.method === "sm_instance_inspect") {
+        return {
+          ok: true,
+          value: {
+            instanceId: "ins_1",
+            entryId: "ent_1",
+            stateId: "create-pr",
+            homeThreadId,
+          },
+        };
+      }
+
+      if (request.pluginId === "push-notifications" && request.method === "notifications.send") {
+        notifications.push(request.input);
+
+        return {
+          id,
+          status,
+          duplicate: false,
+          durable: true,
+          acceptedTargetCount,
+        };
+      }
+
+      throw new Error(`Unexpected plugin RPC: ${request.pluginId}.${request.method}`);
+    },
+  };
+}
+
+function worktreeHost(path: string): NonNullable<HostOptions["experimental_callHostRpc"]> {
+  return (request) => {
+    switch (request.method) {
+      case "inspectRepository":
+        return {
+          repositoryPath: baseRoute.repositoryPath,
+          commonDirectory: "/projects/umbrella/.git",
+          baseSha: "a".repeat(40),
+          branch: "main",
+          remoteUrl: "acme/app",
+          dirtyPaths: [],
+        };
+      case "worktreePath":
+        return { path };
+      case "createWorktree": {
+        const parsed = z.object({ branch: z.string() }).parse(request.input);
+
+        return {
+          path,
+          branch: parsed.branch,
+          baseSha: "a".repeat(40),
+        };
+      }
+
+      default:
+        throw new Error(`Unexpected host call: ${request.method}`);
+    }
+  };
+}
+
 describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
   it("always spawns distinct fresh chats for chat.solveIssue and chat.solveProject without blocking on repo_claims", async () => {
     let threadSeq = 0;
@@ -622,8 +735,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       });
     })(host.api);
 
-    await host.harness.behavior.callRpc("routes.save", baseRoute);
-    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+    await installRoute(host);
     await host.harness.behavior.callRpc("sync", { dryRun: false });
 
     const first = await host.harness.behavior.callRpc("chat.solveIssue", {
@@ -793,8 +905,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       return Response.json([]);
     })(host.api);
 
-    await host.harness.behavior.callRpc("routes.save", baseRoute);
-    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+    await installRoute(host);
 
     const checkRes = rpcContract["autoSolve.start"].output.parse(
       await host.harness.behavior.callRpc(
@@ -1008,8 +1119,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     hosts.push(host);
 
     await createSentryPlugin()(host.api);
-    await host.harness.behavior.callRpc("routes.save", baseRoute);
-    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+    await installRoute(host);
 
     const payload = JSON.stringify({
       action: "created",
@@ -1064,16 +1174,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
               managed: false,
               lifecycle: { phase: "active", retireAt: null },
             },
-            {
-              id: "env_repo",
-              name: "Repo",
-              projectId: baseRoute.projectId,
-              hostId: baseRoute.hostId,
-              path: baseRoute.repositoryPath,
-              status: "ready",
-              managed: false,
-              lifecycle: { phase: "active", retireAt: null },
-            },
+            repositoryEnvironment(),
           ],
         },
         providers: {
@@ -1089,36 +1190,16 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
             ],
           }),
         },
-        plugins: {
-          callRpc: (request) => {
-            if (request.pluginId !== "state-machines") throw new Error("Unexpected plugin");
-
-            if (request.method === "sm_machine_create") {
-              createdPayloads.push(request.input);
-
-              return { ok: true, value: { machineId: "mch_setup_1" } };
-            }
-
-            throw new Error(`Unexpected sm method: ${request.method}`);
-          },
-        },
+        plugins: machineRecorder(createdPayloads, "mch_setup_1"),
       },
     });
 
     hosts.push(host);
 
     await createSentryPlugin()(host.api);
-    await host.harness.behavior.callRpc("routes.save", baseRoute);
-    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+    await installRoute(host);
 
-    const setupRes = rpcContract["autoSolve.setup"].output.parse(
-      await host.harness.behavior.callRpc("autoSolve.setup", {
-        projectId: baseRoute.projectId,
-        deliveryMode: "draft-pr",
-        routeId: baseRoute.id,
-        startNow: false,
-      }),
-    );
+    const setupRes = await setupMachine(host);
 
     expect(setupRes.machineId).toBe("mch_setup_1");
     expect(createdPayloads).toHaveLength(1);
@@ -1141,18 +1222,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       sdk: {
         environments: {
-          list: () => [
-            {
-              id: "env_repo",
-              name: "Repo",
-              projectId: baseRoute.projectId,
-              hostId: baseRoute.hostId,
-              path: baseRoute.repositoryPath,
-              status: "ready",
-              managed: false,
-              lifecycle: { phase: "active", retireAt: null },
-            },
-          ],
+          list: () => [repositoryEnvironment()],
         },
         providers: {
           list: () => [
@@ -1196,36 +1266,16 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
                   ],
                 },
         },
-        plugins: {
-          callRpc: (request) => {
-            if (request.pluginId !== "state-machines") throw new Error("Unexpected plugin");
-
-            if (request.method === "sm_machine_create") {
-              createdPayloads.push(request.input);
-
-              return { ok: true, value: { machineId: "mch_setup_fallback" } };
-            }
-
-            throw new Error(`Unexpected sm method: ${request.method}`);
-          },
-        },
+        plugins: machineRecorder(createdPayloads, "mch_setup_fallback"),
       },
     });
 
     hosts.push(host);
 
     await createSentryPlugin()(host.api);
-    await host.harness.behavior.callRpc("routes.save", baseRoute);
-    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+    await installRoute(host);
 
-    const setupRes = rpcContract["autoSolve.setup"].output.parse(
-      await host.harness.behavior.callRpc("autoSolve.setup", {
-        projectId: baseRoute.projectId,
-        deliveryMode: "draft-pr",
-        routeId: baseRoute.id,
-        startNow: false,
-      }),
-    );
+    const setupRes = await setupMachine(host);
 
     expect(setupRes.machineId).toBe("mch_setup_fallback");
     expect(createdPayloads).toHaveLength(1);
@@ -1250,38 +1300,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       sdk: {
-        plugins: {
-          callRpc: (request) => {
-            if (request.pluginId === "state-machines" && request.method === "sm_instance_inspect") {
-              return {
-                ok: true,
-                value: {
-                  instanceId: "ins_1",
-                  entryId: "ent_1",
-                  stateId: "create-pr",
-                  homeThreadId: "thr_home_9",
-                },
-              };
-            }
-
-            if (
-              request.pluginId === "push-notifications" &&
-              request.method === "notifications.send"
-            ) {
-              notifications.push(request.input);
-
-              return {
-                id: "ntf_pr_1",
-                status: "dispatched",
-                duplicate: false,
-                durable: true,
-                acceptedTargetCount: 1,
-              };
-            }
-
-            throw new Error(`Unexpected plugin RPC: ${request.pluginId}.${request.method}`);
-          },
-        },
+        plugins: notificationRecorder(notifications, "thr_home_9", "ntf_pr_1", "dispatched", 1),
       },
       experimental_callHostRpc: (request) => {
         if (request.method === "inspectRepository") {
@@ -1344,8 +1363,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       return Response.json([]);
     })(host.api);
 
-    await host.harness.behavior.callRpc("routes.save", remoteRoute);
-    await host.harness.behavior.callRpc("routes.enable", { id: remoteRoute.id, enabled: true });
+    await installRoute(host, remoteRoute);
 
     const checkRes = rpcContract["autoSolve.start"].output.parse(
       await host.harness.behavior.callRpc(
@@ -1441,38 +1459,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       sdk: {
-        plugins: {
-          callRpc: (request) => {
-            if (request.pluginId === "state-machines" && request.method === "sm_instance_inspect") {
-              return {
-                ok: true,
-                value: {
-                  instanceId: "ins_1",
-                  entryId: "ent_1",
-                  stateId: "create-pr",
-                  homeThreadId: "thr_local_only",
-                },
-              };
-            }
-
-            if (
-              request.pluginId === "push-notifications" &&
-              request.method === "notifications.send"
-            ) {
-              notifications.push(request.input);
-
-              return {
-                id: "ntf_pr_local",
-                status: "queued",
-                duplicate: false,
-                durable: true,
-                acceptedTargetCount: 0,
-              };
-            }
-
-            throw new Error(`Unexpected plugin RPC: ${request.pluginId}.${request.method}`);
-          },
-        },
+        plugins: notificationRecorder(notifications, "thr_local_only", "ntf_pr_local", "queued", 0),
       },
       experimental_callHostRpc: (request) => {
         if (request.method === "autoSolvePublish") {
@@ -1494,8 +1481,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     host.harness.experimental_setThreadOwner("thr_local_only", null);
 
     await createSentryPlugin(async () => Response.json([]))(host.api);
-    await host.harness.behavior.callRpc("routes.save", baseRoute);
-    await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+    await installRoute(host);
 
     const target = {
       shortId: "CLIENT-104",
@@ -1585,33 +1571,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
           },
         },
       },
-      experimental_callHostRpc: (request) => {
-        switch (request.method) {
-          case "inspectRepository":
-            return {
-              repositoryPath: baseRoute.repositoryPath,
-              commonDirectory: "/projects/umbrella/.git",
-              baseSha: "a".repeat(40),
-              branch: "main",
-              remoteUrl: "acme/app",
-              dirtyPaths: [],
-            };
-          case "worktreePath":
-            return { path: "/tmp/wt-as-reconcile" };
-          case "createWorktree": {
-            const parsed = z.object({ branch: z.string() }).parse(request.input);
-
-            return {
-              path: "/tmp/wt-as-reconcile",
-              branch: parsed.branch,
-              baseSha: "a".repeat(40),
-            };
-          }
-
-          default:
-            throw new Error(`Unexpected host call: ${request.method}`);
-        }
-      },
+      experimental_callHostRpc: worktreeHost("/tmp/wt-as-reconcile"),
     });
 
     hosts.push(host);
@@ -1738,61 +1698,16 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
   });
 
   it("formats readable non-PII Sentry issue titles and avoids ?, bundler hashes, and empty culprit strings", () => {
-    expect(
-      formatSentryIssueTitle({
-        title: null,
-        culprit: "?(assets/startup-shell-plugins-CFJ-XVl2)",
-        exceptionType: "TypeError",
-      }),
-    ).toBe("startup-shell-plugins");
-
-    expect(
-      formatSentryIssueTitle({
-        title: null,
-        culprit: "?(assets/startup-shell-D3c8u331)",
-        exceptionType: "Error",
-      }),
-    ).toBe("startup-shell");
-
-    expect(
-      formatSentryIssueTitle({
-        title: null,
-        culprit: "?(assets/startup-shell-settings)",
-        exceptionType: "Error",
-      }),
-    ).toBe("startup-shell-settings");
-
-    expect(
-      formatSentryIssueTitle({
-        title: null,
-        culprit: "?(api/v1/plugin-app-assets/0123abcd/app)",
-        exceptionType: "Error",
-      }),
-    ).toBe("plugin app bundle");
-
-    expect(
-      formatSentryIssueTitle({
-        title: null,
-        culprit: "",
-        exceptionType: "TypeError",
-      }),
-    ).toBe("TypeError");
-
-    expect(
-      formatSentryIssueTitle({
-        title: null,
-        culprit: "",
-        exceptionType: "",
-      }),
-    ).toBe("Error");
-
-    expect(
-      formatSentryIssueTitle({
-        title: null,
-        culprit: "src/crash.ts",
-        exceptionType: "Error",
-      }),
-    ).toBe("src/crash.ts");
+    for (const [culprit, exceptionType, expected] of [
+      ["?(assets/startup-shell-plugins-CFJ-XVl2)", "TypeError", "startup-shell-plugins"],
+      ["?(assets/startup-shell-D3c8u331)", "Error", "startup-shell"],
+      ["?(assets/startup-shell-settings)", "Error", "startup-shell-settings"],
+      ["?(api/v1/plugin-app-assets/0123abcd/app)", "Error", "plugin app bundle"],
+      ["", "TypeError", "TypeError"],
+      ["", "", "Error"],
+      ["src/crash.ts", "Error", "src/crash.ts"],
+    ] as const)
+      expect(formatSentryIssueTitle({ title: null, culprit, exceptionType })).toBe(expected);
   });
 
   it("excludes failed attempts from dailyLimit until reaching the failed safety cap", async () => {
@@ -1802,33 +1717,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiOrigin: "https://sentry.example.test", apiToken: "fixture" },
-      experimental_callHostRpc: (request) => {
-        switch (request.method) {
-          case "inspectRepository":
-            return {
-              repositoryPath: baseRoute.repositoryPath,
-              commonDirectory: "/projects/umbrella/.git",
-              baseSha: "a".repeat(40),
-              branch: "main",
-              remoteUrl: "acme/app",
-              dirtyPaths: [],
-            };
-          case "worktreePath":
-            return { path: "/tmp/wt-as-budget" };
-          case "createWorktree": {
-            const parsed = z.object({ branch: z.string() }).parse(request.input);
-
-            return {
-              path: "/tmp/wt-as-budget",
-              branch: parsed.branch,
-              baseSha: "a".repeat(40),
-            };
-          }
-
-          default:
-            throw new Error(`Unexpected host call: ${request.method}`);
-        }
-      },
+      experimental_callHostRpc: worktreeHost("/tmp/wt-as-budget"),
     });
 
     hosts.push(host);
@@ -1868,7 +1757,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       "INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)",
     );
 
-    for (let i = 0; i < 5; i++) {
+    const insertFailure = (i: number) => {
       insert.run(
         `run_fail_${i}`,
         "ins_budget",
@@ -1881,7 +1770,9 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
         now,
         now,
       );
-    }
+    };
+
+    for (let i = 0; i < 5; i++) insertFailure(i);
 
     const allowedWithFailures = await auto.start({
       ...makeInvocation("check-issues", { dailyLimit: 1 }, "try_budget_1"),
@@ -1901,20 +1792,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       .prepare("UPDATE auto_solve_attempts SET state='failed' WHERE id=?")
       .run(reservedRunId);
 
-    for (let i = 5; i < 9; i++) {
-      insert.run(
-        `run_fail_${i}`,
-        "ins_budget",
-        baseRoute.projectId,
-        saved.id,
-        `acme/app:9${i}`,
-        today,
-        "failed",
-        JSON.stringify({ lastOutcome: "provider-error" }),
-        now,
-        now,
-      );
-    }
+    for (let i = 5; i < 9; i++) insertFailure(i);
 
     // 10 total failed attempts hit the safety cap (Math.max(1 * 2, 10) === 10).
     const capped = await auto.start({

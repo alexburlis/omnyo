@@ -1,8 +1,7 @@
 import { Activity } from "react";
-import { installTestPluginResourceRuntime } from "@omnyo/plugin-sdk/testing/app";
-import { beforeEach } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { setupUiRuntime } from "./ui-runtime";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import type { PluginRpcClient } from "@omnyo/plugin-sdk/app";
 import { InboxClient } from "../src/ui/client";
 import { SentryView } from "../src/ui/view";
@@ -73,7 +72,16 @@ const status = {
   notificationLimit: "Uses existing Omnyo notification preferences",
 };
 
-afterEach(cleanup);
+setupUiRuntime();
+
+function editorSnapshot(mapping: Route) {
+  return {
+    targets: {
+      projects: [{ id: mapping.projectId, name: "App" }],
+      hosts: [{ id: mapping.hostId, name: "Mac" }],
+    },
+  };
+}
 
 describe("Sentry inbox and project controls", () => {
   it("shows every issue counted for a project outside the workspace preview", async () => {
@@ -232,12 +240,7 @@ describe("Sentry inbox and project controls", () => {
         {...inboxViewProps(
           { ...status, routes: [mapping] },
           {
-            snapshot: {
-              targets: {
-                projects: [{ id: mapping.projectId, name: "App" }],
-                hosts: [{ id: mapping.hostId, name: "Mac" }],
-              },
-            },
+            snapshot: editorSnapshot(mapping),
             client: {
               saveRoute: async (value) => {
                 saved.push(value);
@@ -271,12 +274,7 @@ describe("Sentry inbox and project controls", () => {
     render(
       <SentryView
         {...inboxViewProps(status, {
-          snapshot: {
-            targets: {
-              projects: [{ id: mapping.projectId, name: "App" }],
-              hosts: [{ id: mapping.hostId, name: "Mac" }],
-            },
-          },
+          snapshot: editorSnapshot(mapping),
           client: {
             saveRoute: () =>
               new Promise<boolean>((resolve) => {
@@ -856,12 +854,7 @@ describe("InboxClient atomic emissions and RouteEditor submit lifecycle", () => 
     const view = render(
       <SentryView
         {...inboxViewProps(status, {
-          snapshot: {
-            targets: {
-              projects: [{ id: mapping.projectId, name: "App" }],
-              hosts: [{ id: mapping.hostId, name: "Mac" }],
-            },
-          },
+          snapshot: editorSnapshot(mapping),
           client: {
             saveRoute: () => {
               saves++;
@@ -891,15 +884,6 @@ describe("InboxClient atomic emissions and RouteEditor submit lifecycle", () => 
     await act(async () => resolveSave(true));
     expect(closes).toBe(0);
   });
-});
-
-beforeEach(() => {
-  const runtime = installTestPluginResourceRuntime();
-
-  return () => {
-    cleanup();
-    runtime.dispose();
-  };
 });
 
 it("keeps host project scope on the real Sentry view and excludes other project issues", async () => {

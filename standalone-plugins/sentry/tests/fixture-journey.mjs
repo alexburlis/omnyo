@@ -52,6 +52,23 @@ function digest(content) {
   return createHash("sha256").update(content).digest("hex");
 }
 
+async function finishFixture(state) {
+  api(["plugin", "rpc", "call", "sentry", "fixture.clear"]);
+  await rm(state.root, { recursive: true, force: true });
+  assert.equal(
+    await access(state.root).then(
+      () => true,
+      () => false,
+    ),
+    false,
+  );
+  state.phase = "complete";
+  state.scratchRemoved = true;
+  state.worktreeRemoved = true;
+  state.preservedSource = "docs/evidence/fixture-fix.bundle";
+  await save(state);
+}
+
 async function save(state) {
   await writeFile(stateFile, JSON.stringify(state, null, 2) + "\n");
 }
@@ -265,20 +282,7 @@ No additional provider spend, premium tier, alternate provider, push, PR, deploy
         ),
         false,
       );
-      api(["plugin", "rpc", "call", "sentry", "fixture.clear"]);
-      await rm(state.root, { recursive: true, force: true });
-      assert.equal(
-        await access(state.root).then(
-          () => true,
-          () => false,
-        ),
-        false,
-      );
-      state.phase = "complete";
-      state.scratchRemoved = true;
-      state.worktreeRemoved = true;
-      state.preservedSource = "docs/evidence/fixture-fix.bundle";
-      await save(state);
+      await finishFixture(state);
       console.log(
         JSON.stringify({
           result: "local-ready",
@@ -370,20 +374,7 @@ No additional provider spend, premium tier, alternate provider, push, PR, deploy
     false,
     "Use the environment producer cleanup; preserve the fixture while its consumer remains",
   );
-  api(["plugin", "rpc", "call", "sentry", "fixture.clear"]);
-  await rm(state.root, { recursive: true, force: true });
-  assert.equal(
-    await access(state.root).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
-  state.phase = "complete";
-  state.scratchRemoved = true;
-  state.worktreeRemoved = true;
-  state.preservedSource = "docs/evidence/fixture-fix.bundle";
-  await save(state);
+  await finishFixture(state);
   console.log(
     JSON.stringify({
       result: "local-ready",

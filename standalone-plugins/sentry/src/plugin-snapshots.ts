@@ -54,6 +54,13 @@ function sameBlob(left: BlobIdentity | undefined, right: BlobIdentity | undefine
 export class PluginSnapshots {
   constructor(private readonly commands: Commands) {}
 
+  private async readTree(path: string, revision: string, root: string) {
+    return gitTree(
+      await this.commands.checked("git", ["ls-tree", "-r", "-z", revision, "--", root], path),
+      root + "/",
+    );
+  }
+
   private async snapshotMetadata(root: string) {
     const metadata = await optionalJson(snapshotSchema, join(root, snapshotFile));
 
@@ -232,14 +239,7 @@ export class PluginSnapshots {
     )
       throw new Error("Runtime snapshot exceeds supported bounds");
 
-    const tree = gitTree(
-      await this.commands.checked(
-        "git",
-        ["ls-tree", "-r", "-z", input.mergeCommit, "--", plugin.root],
-        input.path,
-      ),
-      plugin.root + "/",
-    );
+    const tree = await this.readTree(input.path, input.mergeCommit, plugin.root);
 
     const metadata = snapshotSchema.parse({
       schema: 1,
@@ -314,23 +314,8 @@ export class PluginSnapshots {
         throw new Error("Installed snapshot belongs to another source");
       const prefix = plugin.root + "/";
 
-      const candidate = gitTree(
-        await this.commands.checked(
-          "git",
-          ["ls-tree", "-r", "-z", input.mergeCommit, "--", plugin.root],
-          input.path,
-        ),
-        prefix,
-      );
-
-      const baseline = gitTree(
-        await this.commands.checked(
-          "git",
-          ["ls-tree", "-r", "-z", input.baseCommit, "--", plugin.root],
-          input.path,
-        ),
-        prefix,
-      );
+      const candidate = await this.readTree(input.path, input.mergeCommit, plugin.root);
+      const baseline = await this.readTree(input.path, input.baseCommit, plugin.root);
 
       const files = metadata
         ? new Set<string>()

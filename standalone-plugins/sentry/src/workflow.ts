@@ -1423,18 +1423,11 @@ export class SentryWorkflow {
 
       const finishedAt = new Date().toISOString();
 
-      const updatedTask =
-        task.status === "resolved"
-          ? encodeTaskLifecycle(task, {
-              kind: "resolved",
-              instanceId: task.instanceId,
-              finishedAt,
-            })
-          : encodeTaskLifecycle(task, {
-              kind: "deferred",
-              instanceId: task.instanceId,
-              finishedAt,
-            });
+      const updatedTask = encodeTaskLifecycle(task, {
+        kind: task.status,
+        instanceId: task.instanceId,
+        finishedAt,
+      });
 
       this.save(updatedTask);
       this.runner.store.transitionRun(run.id, {

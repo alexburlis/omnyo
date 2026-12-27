@@ -714,12 +714,10 @@ export class SentryStore {
     )
       throw new Error("Package handoff is immutable; retain the original repair scope");
 
-    const value = runSchema.parse({
-      ...previous,
-      ...patch,
-      id,
-      updatedAt: new Date().toISOString(),
-    });
+    return this.persistRun(id, { ...previous, ...patch });
+  }
+  private persistRun(id: string, run: Run): Run {
+    const value = runSchema.parse({ ...run, id, updatedAt: new Date().toISOString() });
 
     this.db
       .prepare("UPDATE runs SET state=?,thread_id=?,payload=? WHERE id=?")
@@ -732,19 +730,7 @@ export class SentryStore {
       const previous = this.getRun(id);
       const next = applyRunEvent(previous, event);
 
-      if (!next) return previous;
-
-      const value = runSchema.parse({
-        ...next,
-        id,
-        updatedAt: new Date().toISOString(),
-      });
-
-      this.db
-        .prepare("UPDATE runs SET state=?,thread_id=?,payload=? WHERE id=?")
-        .run(value.state, value.threadId, JSON.stringify(value), id);
-
-      return value;
+      return next ? this.persistRun(id, next) : previous;
     })();
   }
   bindThread(id: string, threadId: string, environmentId: string | null) {

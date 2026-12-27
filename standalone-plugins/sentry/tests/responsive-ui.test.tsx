@@ -69,7 +69,6 @@ it("waits for complete discovery, responds per action, rolls back failures and i
   await act(async () =>
     targets.resolve({ projects: [{ id: "proj_app", name: "App" }], hosts: [] }),
   );
-  expect(screen.queryByRole("button", { name: "Start solver for CLIENT-101" })).not.toBeNull();
   const button = screen.getByRole("button", { name: "Start solver for CLIENT-101" });
   fireEvent.click(button);
   expect(button.textContent).toContain("Starting");
@@ -96,7 +95,6 @@ it("waits for complete discovery, responds per action, rolls back failures and i
   expect(screen.getByRole("alert").textContent).toContain("could not");
   await act(async () => {
     start.reject(new Error("offline"));
-    targets.resolve({ projects: [{ id: "proj_app", name: "App" }], hosts: [] });
   });
   // INVARIANT: The host holds the resource scope while the inbox is closed.
   renderSlot({ component: () => null }, {}, options);

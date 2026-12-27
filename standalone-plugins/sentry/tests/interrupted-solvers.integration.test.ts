@@ -4,7 +4,7 @@ import { makeHostResponse, makeThreadResponse } from "@omnyo/plugin-sdk/testing"
 import type { Completion, Incident } from "../contract";
 import { createSentryPlugin } from "../server";
 import { SentryRunner } from "../src/runner";
-import { incident, projects, route } from "./fixtures";
+import { deletedChat, incident, projects, route } from "./fixtures";
 import { settle, TurnHistory, type EventsListInput } from "./turn-events";
 
 const interruptedReason = "Interrupted by a stop. Open the chat to continue it, or stop this run.";
@@ -24,13 +24,6 @@ const machineRemovedReason =
 
 const chatDeletedReason =
   "Its chat was deleted, so this run ended and released the execution slot. Its branch, worktree and evidence are preserved.";
-
-function deletedChat(): never {
-  throw Object.assign(new Error("HTTP 404: Thread not found"), {
-    status: 404,
-    code: "thread_not_found",
-  });
-}
 
 const reminder =
   "Your Sentry run still has no validated completion. Preserve your current work, call sentry_run_context and sentry_finish_run with the actual evidence or exact blocker, then give a TL;DR.";
@@ -246,6 +239,21 @@ async function setup() {
   };
 }
 
+function expectRemoved(
+  f: Awaited<ReturnType<typeof setup>>,
+  solverId: string,
+  successorId: string,
+) {
+  expect(f.runner.store.getRun(solverId)).toMatchObject({
+    state: "failed",
+    reason: machineRemovedReason,
+    threadId: "thr_solver",
+  });
+  expect(f.runner.store.hasClaim(solverId)).toBe(false);
+  expect(f.runner.store.getRun(successorId).threadId).toBe("thr_successor");
+  expect(f.spawns()).toHaveLength(2);
+}
+
 describe("interrupted and continued solvers", () => {
   it.each(["manual", "raced"] as const)(
     "keeps a grouped package paused through two %s stops until its continued chat reports",
@@ -458,14 +466,7 @@ describe("interrupted and continued solvers", () => {
     f.history.hostInterruptedTurn("thr_solver", "host-removed");
     await f.idle("thr_solver");
     expect(f.sends()).toHaveLength(0);
-    expect(f.runner.store.getRun(solver.id)).toMatchObject({
-      state: "failed",
-      reason: machineRemovedReason,
-      threadId: "thr_solver",
-    });
-    expect(f.runner.store.hasClaim(solver.id)).toBe(false);
-    expect(f.runner.store.getRun(successor.id).threadId).toBe("thr_successor");
-    expect(f.spawns()).toHaveLength(2);
+    expectRemoved(f, solver.id, successor.id);
 
     const report = evidenceReport();
     await f.harness.behavior.callAgentTool("sentry_finish_run", report, solverThread);
@@ -529,14 +530,7 @@ describe("interrupted and continued solvers", () => {
 
     f.sdk.stub("hosts.list", () => [makeHostResponse({ id: "host_other" })]);
     await f.reconcile();
-    expect(f.runner.store.getRun(solver.id)).toMatchObject({
-      state: "failed",
-      reason: machineRemovedReason,
-      threadId: "thr_solver",
-    });
-    expect(f.runner.store.hasClaim(solver.id)).toBe(false);
-    expect(f.runner.store.getRun(successor.id).threadId).toBe("thr_successor");
-    expect(f.spawns()).toHaveLength(2);
+    expectRemoved(f, solver.id, successor.id);
     expect(f.sends()).toHaveLength(0);
     expect(f.harness.inspection.experimental_hostRpcCalls).toHaveLength(0);
   });
@@ -558,14 +552,7 @@ describe("interrupted and continued solvers", () => {
 
     f.sdk.stub("hosts.list", () => [makeHostResponse({ id: "host_other" })]);
     await f.reconcile();
-    expect(f.runner.store.getRun(solver.id)).toMatchObject({
-      state: "failed",
-      reason: machineRemovedReason,
-      threadId: "thr_solver",
-    });
-    expect(f.runner.store.hasClaim(solver.id)).toBe(false);
-    expect(f.runner.store.getRun(successor.id).threadId).toBe("thr_successor");
-    expect(f.spawns()).toHaveLength(2);
+    expectRemoved(f, solver.id, successor.id);
     expect(f.harness.inspection.experimental_hostRpcCalls).toHaveLength(0);
   });
 

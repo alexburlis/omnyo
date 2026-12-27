@@ -45,8 +45,6 @@ type SubmitState = { kind: "idle" } | { kind: "saving" } | { kind: "error"; mess
 
 type SetupState = {
   organization: string;
-  catalogRequest: number;
-  repoRequest: number;
   catalog: CatalogState;
   repoDiscovery: RepoDiscoveryState;
   submit: SubmitState;
@@ -84,13 +82,11 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
       return {
         ...state,
         organization: action.organization,
-        catalogRequest: state.catalogRequest + 1,
         catalog: { kind: "idle", projects: [], selectedId: "", error: null },
       };
     case "catalog.started":
       return {
         ...state,
-        catalogRequest: action.requestId,
         catalog: { kind: "loading", requestId: action.requestId },
       };
     case "catalog.succeeded":
@@ -129,7 +125,6 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
     case "project.cleared":
       return {
         ...state,
-        repoRequest: state.repoRequest + 1,
         repoDiscovery: { kind: "idle" },
         baseRef: "",
         checkCommand: "",
@@ -138,7 +133,6 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
     case "repos.started":
       return {
         ...state,
-        repoRequest: action.requestId,
         repoDiscovery: {
           kind: "loading",
           projectId: action.projectId,
@@ -240,8 +234,6 @@ export function ProjectSetup({
 }) {
   const [state, dispatch] = useReducer(setupReducer, {
     organization,
-    catalogRequest: 0,
-    repoRequest: 0,
     catalog: { kind: "idle", projects: [], selectedId: "", error: null },
     repoDiscovery: { kind: "idle" },
     submit: { kind: "idle" },

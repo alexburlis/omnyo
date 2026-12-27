@@ -10,12 +10,12 @@ const body = JSON.stringify({
 
 const secret = "test-only-webhook-signing-secret";
 
-function request(value = body, signed = body) {
+function request(value = body, signed = body, requestId = "evt_one") {
   return new Request("http://localhost/webhook", {
     method: "POST",
     body: value,
     headers: {
-      "request-id": "evt_one",
+      "request-id": requestId,
       "sentry-hook-signature": createHmac("sha256", secret).update(signed).digest("hex"),
     },
   });
@@ -94,14 +94,7 @@ describe("signed Sentry webhook intake", () => {
       data: { issue: { id: "124", project: { id: "789" } } },
     });
 
-    const secondRequest = new Request("http://localhost/webhook", {
-      method: "POST",
-      body: secondBody,
-      headers: {
-        "request-id": "evt_two",
-        "sentry-hook-signature": createHmac("sha256", secret).update(secondBody).digest("hex"),
-      },
-    });
+    const secondRequest = request(secondBody, secondBody, "evt_two");
 
     expect((await receiver.receive(secondRequest)).status).toBe(202);
     releaseFirst();

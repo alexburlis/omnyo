@@ -287,19 +287,18 @@ export class SentryClient {
   }
 
   async latestEventSummary(route: Route, id: string): Promise<string> {
+    const unavailable =
+      "Latest event payload unavailable from Sentry API; inspect the repository and Sentry issue URL directly.";
+
     try {
       const issueUrl = this.issueAddress(route, id);
       const response = await this.request(new URL("events/latest/", issueUrl), undefined, true);
 
-      if (!response.ok) {
-        return "Latest event payload unavailable from Sentry API; inspect the repository and Sentry issue URL directly.";
-      }
+      if (!response.ok) return unavailable;
 
       const parsed = latestEventSchema.safeParse(await response.json().catch(() => null));
 
-      if (!parsed.success) {
-        return "Latest event payload unavailable from Sentry API; inspect the repository and Sentry issue URL directly.";
-      }
+      if (!parsed.success) return unavailable;
 
       const event = parsed.data;
       const lines: string[] = [];
@@ -345,7 +344,7 @@ export class SentryClient {
         ? summary.slice(0, 7500)
         : "No detailed event frames returned; inspect the repository and Sentry issue URL.";
     } catch {
-      return "Latest event payload unavailable from Sentry API; inspect the repository and Sentry issue URL directly.";
+      return unavailable;
     }
   }
 

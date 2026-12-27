@@ -114,7 +114,7 @@ else if (args[1] === "create") {
         incident("102"),
       ]);
 
-      await expect(
+      const publish = (report: string) =>
         host.publish(
           source,
           "fixture/example",
@@ -123,8 +123,11 @@ else if (args[1] === "create") {
           "main",
           "run_fixture",
           "Fixture repair",
-          body.replace("sentry-run:run_fixture", "sentry-run:run_fixture_other"),
-        ),
+          report,
+        );
+
+      await expect(
+        publish(body.replace("sentry-run:run_fixture", "sentry-run:run_fixture_other")),
       ).rejects.toThrow("Publication branch or incident marker is invalid");
       expect(JSON.parse(await readFile(state, "utf8")).requests).toBe(0);
 
@@ -182,16 +185,7 @@ else if (args[1] === "create") {
       expect(teamPulls).toHaveLength(1);
       expect(JSON.parse(await readFile(state, "utf8")).requests).toBe(0);
 
-      const first = await host.publish(
-        source,
-        "fixture/example",
-        head,
-        "sentry/run_fixture",
-        "main",
-        "run_fixture",
-        "Fixture repair",
-        body,
-      );
+      const first = await publish(body);
 
       expect(first).toMatchObject({
         head,
@@ -202,16 +196,7 @@ else if (args[1] === "create") {
         head,
       );
 
-      const second = await host.publish(
-        source,
-        "fixture/example",
-        head,
-        "sentry/run_fixture",
-        "main",
-        "run_fixture",
-        "Fixture repair",
-        body,
-      );
+      const second = await publish(body);
 
       expect(second).toEqual(first);
       const published = JSON.parse(await readFile(state, "utf8"));
@@ -220,18 +205,7 @@ else if (args[1] === "create") {
       expect(published.pulls[0].body).toContain("blocked");
       expect(published.pulls[0].body).toContain("Need the affected-release input");
       await writeFile(join(source, "repair.txt"), "late change\n");
-      await expect(
-        host.publish(
-          source,
-          "fixture/example",
-          head,
-          "sentry/run_fixture",
-          "main",
-          "run_fixture",
-          "Fixture repair",
-          body,
-        ),
-      ).rejects.toThrow("worktree changed");
+      await expect(publish(body)).rejects.toThrow("worktree changed");
       expect(JSON.parse(await readFile(state, "utf8")).requests).toBe(1);
     } finally {
       process.env.PATH = previousPath;

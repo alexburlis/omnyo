@@ -261,42 +261,22 @@ export function sentryWorkflowGraph(
         contextPatch: [{ op: "set", path: ["failedStep"], value: operation }],
         priority: 200,
       });
-  transitions.push({
-    id: "tr_blocked_stop",
-    from: "blocked",
-    to: "open-with-reason",
-    trigger: { kind: "decision", decisionId: "stop" },
-    guard: null,
-    contextPatch: [],
-    priority: 300,
-  });
-  transitions.push({
-    id: "tr_approve-release_release",
-    from: "approve-release",
-    to: "release",
-    trigger: { kind: "decision", decisionId: "release" },
-    guard: null,
-    contextPatch: [],
-    priority: 302,
-  });
-  transitions.push({
-    id: "tr_approve-release_later",
-    from: "approve-release",
-    to: "wait-delivery",
-    trigger: { kind: "decision", decisionId: "later" },
-    guard: null,
-    contextPatch: [],
-    priority: 303,
-  });
-  transitions.push({
-    id: "tr_blocked_retry",
-    from: "blocked",
-    to: "retry-route",
-    trigger: { kind: "decision", decisionId: "retry" },
-    guard: null,
-    contextPatch: [],
-    priority: 301,
-  });
+
+  for (const [from, decisionId, to, priority] of [
+    ["blocked", "stop", "open-with-reason", 300],
+    ["approve-release", "release", "release", 302],
+    ["approve-release", "later", "wait-delivery", 303],
+    ["blocked", "retry", "retry-route", 301],
+  ] as const)
+    transitions.push({
+      id: `tr_${from}_${decisionId}`,
+      from,
+      to,
+      trigger: { kind: "decision", decisionId },
+      guard: null,
+      contextPatch: [],
+      priority,
+    });
   workflowOperations.forEach(([operation], i) =>
     transitions.push({
       id: `tr_retry-route_${operation}`,

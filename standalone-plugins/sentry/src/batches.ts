@@ -240,17 +240,17 @@ export class ProjectBatches {
       const client = new SentryClient(config.apiOrigin, config.apiToken, this.transport);
       const issues = new Map<string, Incident>();
 
+      const shouldStop = () =>
+        this.isStopping() ||
+        ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state);
+
       for (const route of batch.routes) {
         let cursor: string | null = null;
         const cursors = new Set<string>();
         let complete = false;
 
         for (let index = 0; index < 100; index++) {
-          if (
-            this.isStopping() ||
-            ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state)
-          )
-            return;
+          if (shouldStop()) return;
           const page = await client.page(route, cursor, null);
 
           for (const issue of page.incidents) {
@@ -294,11 +294,7 @@ export class ProjectBatches {
           });
       }
 
-      if (
-        this.isStopping() ||
-        ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state)
-      )
-        return;
+      if (shouldStop()) return;
       this.liveRoutes(batch);
       batch = this.runner.store.transitionBatch(id, {
         type: "batch.prepared",
@@ -334,11 +330,7 @@ export class ProjectBatches {
             " is unavailable on the selected machine. Choose another Solve all model.",
         );
 
-      if (
-        this.isStopping() ||
-        ["cancelled", "stopping"].includes(this.runner.store.getBatch(id).state)
-      )
-        return;
+      if (shouldStop()) return;
       this.runner.store.transitionBatch(id, {
         type: "batch.spawnRequested",
         spawnRequestedAt: new Date().toISOString(),
@@ -1128,6 +1120,25 @@ export class ProjectBatches {
 
     return this.runner.store.getBatch(id);
   }
+  private async ensureWorkspace(
+    batchId: string,
+    hostId: string,
+    pathKey: string,
+    signal: AbortSignal,
+  ) {
+    const { path } = await this.runner.host.call(
+      "coordinatorWorkspace",
+      { pathKey, action: "ensure" },
+      { hostId, signal },
+    );
+
+    return {
+      status: "created" as const,
+      path,
+      ownsPath: true as const,
+      resource: { batchId, workspaceKey: pathKey },
+    };
+  }
   registerEnvironment() {
     this.runner.api.experimental_environments.register({
       id: "sentry-project",
@@ -1171,18 +1182,7 @@ export class ProjectBatches {
           return { status: "failed", message: "Registered project source changed" };
         this.runner.store.bindBatchThread(batch.id, context.thread.id);
 
-        const workspace = await this.runner.host.call(
-          "coordinatorWorkspace",
-          { pathKey: context.pathKey, action: "ensure" },
-          { hostId: context.host.id, signal: context.signal },
-        );
-
-        return {
-          status: "created",
-          path: workspace.path,
-          ownsPath: true,
-          resource: { batchId: batch.id, workspaceKey: context.pathKey },
-        };
+        return this.ensureWorkspace(batch.id, context.host.id, context.pathKey, context.signal);
       },
       restore: async (context) => {
         const batch = this.runner.store.getBatch(context.inputs.batchId);
@@ -1195,18 +1195,7 @@ export class ProjectBatches {
         )
           return { status: "failed", message: "Project investigation identity changed" };
 
-        const workspace = await this.runner.host.call(
-          "coordinatorWorkspace",
-          { pathKey: context.pathKey, action: "ensure" },
-          { hostId: context.host.id, signal: context.signal },
-        );
-
-        return {
-          status: "created",
-          path: workspace.path,
-          ownsPath: true,
-          resource: { batchId: batch.id, workspaceKey: context.pathKey },
-        };
+        return this.ensureWorkspace(batch.id, context.host.id, context.pathKey, context.signal);
       },
       remove: async (context) => {
         // Older coordinators attached the canonical checkout without owning it.

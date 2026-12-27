@@ -23,7 +23,7 @@ import {
 } from "./prompts";
 import { SentryClient, SentryFailure } from "./intake";
 import { SentryStore } from "./store";
-import { isActiveRun } from "./run-state";
+import { isActiveRun, type RunEvent } from "./run-state";
 import { assertRequiredChecks } from "./repair-result-contract";
 import { publicTitle } from "./public-text";
 import { assertPublishable, renderPullRequest } from "./report";
@@ -46,6 +46,12 @@ const legacyModel = "gpt-6.1-sol";
 
 function modelLabel(selection: ModelSelection) {
   return selection.model + " · " + selection.reasoningLevel;
+}
+
+function freshChatModel(selection: ModelSelection | null) {
+  if (!selection) return {};
+
+  return { providerId: selection.providerId, ...executionOf(selection) };
 }
 
 const sliceSize = 80;
@@ -832,7 +838,7 @@ export class SentryRunner {
       120,
     );
 
-    const spawnArgs: Parameters<PluginApi["sdk"]["threads"]["spawn"]>[0] = {
+    const spawned = await this.api.sdk.threads.spawn({
       projectId: route.projectId,
       environment,
       visibility: "visible",
@@ -845,17 +851,8 @@ export class SentryRunner {
         routeId: route.id,
         issueKey: incident.key,
       },
-    };
-
-    if (selectedModel) {
-      spawnArgs.providerId = selectedModel.providerId;
-      spawnArgs.model = selectedModel.model;
-      spawnArgs.reasoningLevel = selectedModel.reasoningLevel;
-
-      if (selectedModel.serviceTier) spawnArgs.serviceTier = selectedModel.serviceTier;
-    }
-
-    const spawned = await this.api.sdk.threads.spawn(spawnArgs);
+      ...freshChatModel(selectedModel),
+    });
 
     const recorded = this.store.recordFreshChat({
       id: chatId,
@@ -926,7 +923,7 @@ export class SentryRunner {
 
     const title = `Solve ${filterNote}`.slice(0, 120);
 
-    const spawnArgs: Parameters<PluginApi["sdk"]["threads"]["spawn"]>[0] = {
+    const spawned = await this.api.sdk.threads.spawn({
       projectId: input.projectId,
       environment,
       visibility: "visible",
@@ -938,17 +935,8 @@ export class SentryRunner {
         kind: "project",
         projectId: input.projectId,
       },
-    };
-
-    if (selectedModel) {
-      spawnArgs.providerId = selectedModel.providerId;
-      spawnArgs.model = selectedModel.model;
-      spawnArgs.reasoningLevel = selectedModel.reasoningLevel;
-
-      if (selectedModel.serviceTier) spawnArgs.serviceTier = selectedModel.serviceTier;
-    }
-
-    const spawned = await this.api.sdk.threads.spawn(spawnArgs);
+      ...freshChatModel(selectedModel),
+    });
 
     const recorded = this.store.recordFreshChat({
       id: chatId,
@@ -1330,6 +1318,14 @@ export class SentryRunner {
     const abort = AbortSignal.any([signal, controller.signal]);
     const finishes = this.lifecycle.finishes;
 
+    const transitionOrThrow = (event: RunEvent, expected: Run["state"]) => {
+      const current = this.store.transitionRun(owned.id, event);
+
+      if (current.state !== expected) throw new Error("This Sentry run was stopped by its owner.");
+
+      return current;
+    };
+
     const work = (async () => {
       try {
         const recorded = this.store.transitionRun(owned.id, {
@@ -1352,12 +1348,7 @@ export class SentryRunner {
             "A proven repair, original proof and owned worktree identity are required",
           );
 
-        const startedVerify = this.store.transitionRun(owned.id, {
-          type: "finish.verifyStarted",
-        });
-
-        if (startedVerify.state !== "verifying")
-          throw new Error("This Sentry run was stopped by its owner.");
+        transitionOrThrow({ type: "finish.verifyStarted" }, "verifying");
 
         const verification = await this.host.call(
           "verify",
@@ -1384,32 +1375,14 @@ export class SentryRunner {
           checks: verification.checks,
         });
 
-        if (
-          this.store.transitionRun(owned.id, {
-            type: "finish.checksRecorded",
-            result: verifiedProposal,
-          }).state !== "verifying"
-        )
-          throw new Error("This Sentry run was stopped by its owner.");
+        transitionOrThrow({ type: "finish.checksRecorded", result: verifiedProposal }, "verifying");
 
         assertRequiredChecks(owned.route, verification);
 
-        if (
-          this.store.transitionRun(owned.id, {
-            type: "finish.verified",
-            verification,
-          }).state !== "verifying"
-        )
-          throw new Error("This Sentry run was stopped by its owner.");
+        transitionOrThrow({ type: "finish.verified", verification }, "verifying");
 
-        if (owned.route.delivery === "local") {
-          const localReady = this.store.transitionRun(owned.id, { type: "finish.localReady" });
-
-          if (localReady.state !== "local-ready")
-            throw new Error("This Sentry run was stopped by its owner.");
-
-          return localReady;
-        }
+        if (owned.route.delivery === "local")
+          return transitionOrThrow({ type: "finish.localReady" }, "local-ready");
 
         const live = this.store.getRoute(owned.route.id);
 
@@ -1424,13 +1397,13 @@ export class SentryRunner {
 
         if (!repository) throw new Error("No publication repository");
 
-        const publishing = this.store.transitionRun(owned.id, {
-          type: "finish.publishStarted",
-          publishAttemptedAt: new Date().toISOString(),
-        });
-
-        if (publishing.state !== "publishing")
-          throw new Error("This Sentry run was stopped by its owner.");
+        transitionOrThrow(
+          {
+            type: "finish.publishStarted",
+            publishAttemptedAt: new Date().toISOString(),
+          },
+          "publishing",
+        );
 
         const publication = await this.host.call(
           "publish",
@@ -1453,15 +1426,7 @@ export class SentryRunner {
           { hostId: live.hostId, signal: abort, timeoutMs: 240000 },
         );
 
-        const published = this.store.transitionRun(owned.id, {
-          type: "finish.published",
-          publication,
-        });
-
-        if (published.state !== "pr-open")
-          throw new Error("This Sentry run was stopped by its owner.");
-
-        return published;
+        return transitionOrThrow({ type: "finish.published", publication }, "pr-open");
       } catch {
         this.store.transitionRun(owned.id, {
           type: "finish.failed",

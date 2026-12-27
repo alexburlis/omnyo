@@ -53,9 +53,43 @@ process.stdout.write(Buffer.alloc(Number(bytes), 120), () => {
   process.stderr.write(output, () => { process.exitCode = Number(exitCode); });
 });`;
 
-const verboseArguments = (exitCode: number) => [String(verboseBytes), privateOutput, String(exitCode)];
+const verboseArguments = (exitCode: number) => [
+  String(verboseBytes),
+  privateOutput,
+  String(exitCode),
+];
 
 const timedOut = 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000);';
+
+function verifier(root: string) {
+  const native = experimental_createHostEntryHarness(entry, {
+    experimental_paths: { dataDir: root, tempDir: root },
+  });
+
+  cleanup.push(() => native.experimental_dispose());
+
+  const host = createFakePluginHost({
+    pluginId: "sentry",
+    experimental_callHostRpc: (call) => {
+      expect(call.method).toBe("verify");
+
+      return native.experimental_call("verify", hostContract.verify.input.parse(call.input), {
+        signal: call.signal,
+      });
+    },
+  });
+
+  cleanup.push(() => host.harness.lifecycle.dispose());
+
+  const runner = new SentryRunner(host.api, async () => ({
+    apiOrigin: "https://de.sentry.io",
+  }));
+
+  cleanup.push(() => runner.dispose());
+  runner.store.savePolicy({ projectId: "proj_app", autoSolve: true, dailyLimit: 10 });
+
+  return { runner, host };
+}
 
 describe("real verifier process bounds and receipts", () => {
   it("binds a mistyped repair receipt to the single commit on its owned branch", async () => {
@@ -96,7 +130,13 @@ describe("real verifier process bounds and receipts", () => {
 
   it("retains the capture ceiling for commands whose output is consumed", async () => {
     await expect(
-      execute(process.execPath, ["-e", verbose, "--", ...verboseArguments(0)], tmpdir(), 5000, true),
+      execute(
+        process.execPath,
+        ["-e", verbose, "--", ...verboseArguments(0)],
+        tmpdir(),
+        5000,
+        true,
+      ),
     ).rejects.toThrow("output bound");
   });
 
@@ -161,11 +201,7 @@ describe("real verifier process bounds and receipts", () => {
     async (delivery) => {
       const { root, baseSha, head } = await repository();
 
-      const native = experimental_createHostEntryHarness(entry, {
-        experimental_paths: { dataDir: root, tempDir: root },
-      });
-
-      cleanup.push(() => native.experimental_dispose());
+      const { host, runner } = verifier(root);
       const third = join(root, ".git/third-check-ran");
 
       const configured = {
@@ -180,25 +216,6 @@ describe("real verifier process bounds and receipts", () => {
         ],
       };
 
-      const host = createFakePluginHost({
-        pluginId: "sentry",
-        experimental_callHostRpc: (call) => {
-          expect(call.method).toBe("verify");
-
-          return native.experimental_call("verify", hostContract.verify.input.parse(call.input), {
-            signal: call.signal,
-          });
-        },
-      });
-
-      cleanup.push(() => host.harness.lifecycle.dispose());
-
-      const runner = new SentryRunner(host.api, async () => ({
-        apiOrigin: "https://de.sentry.io",
-      }));
-
-      cleanup.push(() => runner.dispose());
-      runner.store.savePolicy({ projectId: "proj_app", autoSolve: true, dailyLimit: 10 });
       const saved = runner.store.saveRoute(configured);
       const queued = runner.store.enqueue(incident(), saved);
       expect(runner.store.claimNext()?.id).toBe(queued.id);
@@ -272,28 +289,7 @@ describe("real verifier process bounds and receipts", () => {
     async (delivery) => {
       const { root, baseSha, head } = await repository();
 
-      const native = experimental_createHostEntryHarness(entry, {
-        experimental_paths: { dataDir: root, tempDir: root },
-      });
-
-      cleanup.push(() => native.experimental_dispose());
-
-      const host = createFakePluginHost({
-        pluginId: "sentry",
-        experimental_callHostRpc: (call) =>
-          native.experimental_call("verify", hostContract.verify.input.parse(call.input), {
-            signal: call.signal,
-          }),
-      });
-
-      cleanup.push(() => host.harness.lifecycle.dispose());
-
-      const runner = new SentryRunner(host.api, async () => ({
-        apiOrigin: "https://de.sentry.io",
-      }));
-
-      cleanup.push(() => runner.dispose());
-      runner.store.savePolicy({ projectId: "proj_app", autoSolve: true, dailyLimit: 10 });
+      const { runner } = verifier(root);
 
       const configured = runner.store.saveRoute({
         ...route(),

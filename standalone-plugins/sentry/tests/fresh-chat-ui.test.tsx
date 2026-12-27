@@ -1,22 +1,58 @@
-import { installTestPluginResourceRuntime } from "@omnyo/plugin-sdk/testing/app";
+import { setupUiRuntime } from "./ui-runtime";
 import type { PluginRpcClient } from "@omnyo/plugin-sdk/app";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import type { rpcContract } from "../contract";
 import { InboxClient } from "../src/ui/client";
 import { SentryView } from "../src/ui/view";
 import { incident, route } from "./fixtures";
 
-afterEach(cleanup);
+setupUiRuntime();
 
-beforeEach(() => {
-  const runtime = installTestPluginResourceRuntime();
-
-  return () => {
-    cleanup();
-    runtime.dispose();
+function freshInbox(issues: ReturnType<typeof incident>[]) {
+  const mapping = {
+    ...route(),
+    enabled: true,
+    delivery: "pr" as const,
+    githubRepository: "acme/app",
   };
-});
+
+  const baseStatus = {
+    connected: true,
+    apiOrigin: "https://de.sentry.io",
+    lastError: null,
+    routes: [mapping],
+    incidents: issues,
+    runs: [],
+    syncs: [],
+    batches: [],
+    recentChats: [],
+    projectIssueCounts: issues.length
+      ? [{ projectId: mapping.projectId, count: issues.length }]
+      : [],
+    badge: {
+      count: issues.length,
+      watchedRoutes: 1,
+      freshness: "live" as const,
+      lastSyncedAt: "2026-10-18T11:05:00Z",
+    },
+    projectPolicies: [
+      {
+        projectId: mapping.projectId,
+        autoSolve: false,
+        dailyLimit: 10,
+        day: "2026-10-18",
+        started: 0,
+        remaining: 10,
+      },
+    ],
+    notificationLimit: "Uses Omnyo notification preferences",
+    webhookPath: "/plugins/sentry/webhook",
+    webhookConfigured: true,
+  };
+
+  return { mapping, baseStatus };
+}
 
 describe("Sentry fresh chats, enriched inbox, and State Machine hierarchy UI", () => {
   it("opens a brand-new chat on every Solve and Solve all click and surfaces State Machine controls", async () => {
@@ -24,13 +60,6 @@ describe("Sentry fresh chats, enriched inbox, and State Machine hierarchy UI", (
     const openedThreads: string[] = [];
     const openedPanels: Array<[string, string | undefined]> = [];
     const checkedInstances: string[] = [];
-
-    const mapping = {
-      ...route(),
-      enabled: true,
-      delivery: "pr" as const,
-      githubRepository: "acme/app",
-    };
 
     const issues = [
       {
@@ -49,37 +78,7 @@ describe("Sentry fresh chats, enriched inbox, and State Machine hierarchy UI", (
       },
     ];
 
-    const baseStatus = {
-      connected: true,
-      apiOrigin: "https://de.sentry.io",
-      lastError: null,
-      routes: [mapping],
-      incidents: issues,
-      runs: [],
-      syncs: [],
-      batches: [],
-      recentChats: [],
-      projectIssueCounts: [{ projectId: mapping.projectId, count: 2 }],
-      badge: {
-        count: 2,
-        watchedRoutes: 1,
-        freshness: "live" as const,
-        lastSyncedAt: "2026-10-18T11:05:00Z",
-      },
-      projectPolicies: [
-        {
-          projectId: mapping.projectId,
-          autoSolve: false,
-          dailyLimit: 10,
-          day: "2026-10-18",
-          started: 0,
-          remaining: 10,
-        },
-      ],
-      notificationLimit: "Uses Omnyo notification preferences",
-      webhookPath: "/plugins/sentry/webhook",
-      webhookConfigured: true,
-    };
+    const { mapping, baseStatus } = freshInbox(issues);
 
     // SAFETY: test double handles each RPC invoked by InboxClient and SentryView.
     const call = (async (method: string, input?: { instanceId?: string }) => {
@@ -183,16 +182,13 @@ describe("Sentry fresh chats, enriched inbox, and State Machine hierarchy UI", (
       />,
     );
 
-    // Enriched culprit, event count & user count are displayed
     expect(screen.getByText("src/hot.ts in checkout")).toBeTruthy();
     expect(screen.getByText("420 events")).toBeTruthy();
     expect(screen.getByText("64 users")).toBeTruthy();
 
-    // Sort by most events places CLIENT-102 first
     fireEvent.change(screen.getByLabelText("Sort issues"), { target: { value: "events" } });
     expect(screen.getAllByRole("article")[0]?.textContent).toContain("CLIENT-102");
 
-    // Clicking Solve twice creates two distinct fresh chats immediately
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Start solver for CLIENT-101" }));
     });
@@ -201,13 +197,11 @@ describe("Sentry fresh chats, enriched inbox, and State Machine hierarchy UI", (
     });
     expect(openedThreads).toEqual(["thr_issue_1", "thr_issue_2"]);
 
-    // Solve all also opens a fresh chat
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Solve all for App" }));
     });
     expect(openedThreads).toEqual(["thr_issue_1", "thr_issue_2", "thr_proj_3"]);
 
-    // Projects tab shows linked State Machine, webhook card, and Check now
     fireEvent.click(screen.getByRole("button", { name: "Projects" }));
     expect(
       await screen.findByText("PR + Auto-merge · Replicate first · Resolve in next release"),
@@ -227,44 +221,7 @@ describe("Sentry fresh chats, enriched inbox, and State Machine hierarchy UI", (
   });
 
   it("shows Needs attention health, hides Check now, and flags version drift", async () => {
-    const mapping = {
-      ...route(),
-      enabled: true,
-      delivery: "pr" as const,
-      githubRepository: "acme/app",
-    };
-
-    const baseStatus = {
-      connected: true,
-      apiOrigin: "https://de.sentry.io",
-      lastError: null,
-      routes: [mapping],
-      incidents: [],
-      runs: [],
-      syncs: [],
-      batches: [],
-      recentChats: [],
-      projectIssueCounts: [],
-      badge: {
-        count: 0,
-        watchedRoutes: 1,
-        freshness: "live" as const,
-        lastSyncedAt: "2026-10-18T11:05:00Z",
-      },
-      projectPolicies: [
-        {
-          projectId: mapping.projectId,
-          autoSolve: false,
-          dailyLimit: 10,
-          day: "2026-10-18",
-          started: 0,
-          remaining: 10,
-        },
-      ],
-      notificationLimit: "Uses Omnyo notification preferences",
-      webhookPath: "/plugins/sentry/webhook",
-      webhookConfigured: true,
-    };
+    const { mapping, baseStatus } = freshInbox([]);
 
     // SAFETY: test double handles each RPC invoked by InboxClient and SentryView.
     const call = (async (method: string) => {

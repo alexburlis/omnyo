@@ -274,9 +274,7 @@ export class GitHost {
   ) {}
 
   private async gitRawWithSignal(cwd: string, signal: AbortSignal | undefined, ...args: string[]) {
-    // Removing a populated checkout can take longer than the read-only Git probes.
-    const timeoutMs = args[0] === "worktree" && args[1] === "remove" ? 240_000 : 60_000;
-    const result = await this.runCommand("git", args, cwd, timeoutMs, true, signal);
+    const result = await this.runCommand("git", args, cwd, 60_000, true, signal);
 
     if (result.exitCode !== 0)
       throw new Error("Git validation failed: " + (args[0] ?? "operation"));
@@ -507,6 +505,10 @@ export class GitHost {
     return { path: await realpath(path), baseSha, branch };
   }
 
+  private runCheck(path: string, check: Route["checks"][number]) {
+    return execute(check.command, check.args, path, check.timeoutMs, false, this.signal);
+  }
+
   async verify(
     path: string,
     baseSha: string,
@@ -557,14 +559,7 @@ export class GitHost {
     const receipts: Verification["checks"] = [];
 
     for (const check of checks) {
-      const result = await execute(
-        check.command,
-        check.args,
-        path,
-        check.timeoutMs,
-        false,
-        this.signal,
-      );
+      const result = await this.runCheck(path, check);
 
       const failed = !checkPassed(result);
       receipts.push({
@@ -795,14 +790,7 @@ export class GitHost {
     );
 
     for (const check of input.checks) {
-      const result = await execute(
-        check.command,
-        check.args,
-        input.path,
-        check.timeoutMs,
-        false,
-        this.signal,
-      );
+      const result = await this.runCheck(input.path, check);
 
       if (!checkPassed(result)) {
         throw new Error(
@@ -861,17 +849,19 @@ export class GitHost {
     )
       throw new Error("Pull request identity does not match the owned auto-solve repair");
 
-    if (pull.state === "MERGED") {
-      if (!pull.mergeCommit) throw new Error("Merged pull request has no merge commit");
+    const mergedResult = (verified: z.infer<typeof mergePullSchema>) => {
+      if (!verified.mergeCommit) throw new Error("Merged pull request has no merge commit");
 
       return {
         status: "merged" as const,
         head: input.head,
-        mergeCommit: pull.mergeCommit.oid,
-        prUrl: pull.url,
+        mergeCommit: verified.mergeCommit.oid,
+        prUrl: verified.url,
         reason: null,
       };
-    }
+    };
+
+    if (pull.state === "MERGED") return mergedResult(pull);
 
     if (pull.state === "CLOSED") {
       return {
@@ -970,17 +960,7 @@ export class GitHost {
 
     pull = await read();
 
-    if (pull.state === "MERGED") {
-      if (!pull.mergeCommit) throw new Error("Merged pull request has no merge commit");
-
-      return {
-        status: "merged" as const,
-        head: input.head,
-        mergeCommit: pull.mergeCommit.oid,
-        prUrl: pull.url,
-        reason: null,
-      };
-    }
+    if (pull.state === "MERGED") return mergedResult(pull);
 
     const detail = (mergeRes.output || "").trim();
 

@@ -58,3 +58,10 @@ export const projects = {
     { id: "proj_other", name: "Other", sources: [] },
   ],
 };
+
+export function deletedChat(): never {
+  throw Object.assign(new Error("HTTP 404: Thread not found"), {
+    status: 404,
+    code: "thread_not_found",
+  });
+}

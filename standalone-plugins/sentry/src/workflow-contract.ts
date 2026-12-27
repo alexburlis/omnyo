@@ -19,17 +19,21 @@ const text = z
 
 export const workflowOperationSchema = z.enum(workflowOperations.map(([operation]) => operation));
 
+const invocationIdentity = {
+  instanceId: id,
+  entryId: id,
+  invocationId: id,
+  attemptId: id,
+  generation: z.number().int().nonnegative(),
+  specHash: id,
+  projectId: id,
+  environmentId: id,
+  stateId: id,
+};
+
 export const workflowInvocationSchema = z
   .object({
-    instanceId: id,
-    entryId: id,
-    invocationId: id,
-    attemptId: id,
-    generation: z.number().int().nonnegative(),
-    specHash: id,
-    projectId: id,
-    environmentId: id,
-    stateId: id,
+    ...invocationIdentity,
     operation: workflowOperationSchema,
     runId: id,
     deadlineAt: z.number().nonnegative(),
@@ -198,15 +202,7 @@ export const autoSolveOperationSchema = z.enum([
 
 export const autoSolveInvocationSchema = z
   .object({
-    instanceId: id,
-    entryId: id,
-    invocationId: id,
-    attemptId: id,
-    generation: z.number().int().nonnegative(),
-    specHash: id,
-    projectId: id,
-    environmentId: id,
-    stateId: id,
+    ...invocationIdentity,
     operation: autoSolveOperationSchema,
     context: z.record(z.string(), z.json()),
     deadlineAt: z.number().nonnegative(),

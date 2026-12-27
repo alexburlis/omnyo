@@ -22,6 +22,12 @@ function git(path: string, ...args: string[]): string {
   }).trim();
 }
 
+function configureGit(path: string) {
+  git(path, "config", "commit.gpgsign", "false");
+  git(path, "config", "user.name", "Test");
+  git(path, "config", "user.email", "test@example.invalid");
+}
+
 type ReleaseReceipt = {
   status: string;
   sourceCommit?: string;
@@ -34,9 +40,7 @@ async function fixture(actions = [{ kind: "runtime" }], repository = "fixture/om
   const path = join(root, "source");
   await mkdir(path);
   git(path, "init", "-b", "sentry/run-fixture");
-  git(path, "config", "commit.gpgsign", "false");
-  git(path, "config", "user.name", "Test");
-  git(path, "config", "user.email", "test@example.invalid");
+  configureGit(path);
   git(path, "remote", "add", "origin", `https://github.com/${repository}.git`);
   await writeFile(
     join(path, "review.json"),
@@ -541,9 +545,7 @@ async function pluginFixture() {
   const candidate = join(root, "candidate");
   await mkdir(join(active, "demo"), { recursive: true });
   git(active, "init", "-b", "main");
-  git(active, "config", "commit.gpgsign", "false");
-  git(active, "config", "user.name", "Test");
-  git(active, "config", "user.email", "test@example.invalid");
+  configureGit(active);
   await writeFile(
     join(active, "demo/package.json"),
     JSON.stringify({
@@ -562,9 +564,7 @@ async function pluginFixture() {
   const base = git(active, "rev-parse", "HEAD");
   git(root, "clone", "--shared", active, candidate);
   git(candidate, "remote", "set-url", "origin", "https://github.com/fixture/omnyo-plugins.git");
-  git(candidate, "config", "commit.gpgsign", "false");
-  git(candidate, "config", "user.name", "Test");
-  git(candidate, "config", "user.email", "test@example.invalid");
+  configureGit(candidate);
   await writeFile(join(candidate, "demo/fix.ts"), "after\n");
   git(candidate, "commit", "-am", "fix");
   let source = "path:" + join(active, "demo");
@@ -628,18 +628,19 @@ async function pluginFixture() {
   };
 }
 
+function deliveryInput(
+  f: Awaited<ReturnType<typeof pluginFixture>>,
+  plan: Awaited<ReturnType<WorkflowHost["plan"]>>,
+) {
+  return { runId: f.input.runId, planPath: plan.planPath, planDigest: plan.planDigest };
+}
+
 describe("Installed plugin source preservation", () => {
   it("requires the guarded installer for a standalone plugin plan", async () => {
     const f = await pluginFixture();
     const plan = await f.host.plan(f.input);
 
-    await expect(
-      f.host.deliver({
-        runId: f.input.runId,
-        planPath: plan.planPath,
-        planDigest: plan.planDigest,
-      }),
-    ).resolves.toMatchObject({
+    await expect(f.host.deliver(deliveryInput(f, plan))).resolves.toMatchObject({
       status: "blocked",
       reason: "Standalone plugin delivery requires the guarded installer",
     });
@@ -652,11 +653,7 @@ describe("Installed plugin source preservation", () => {
 
     expect(plan.status).toBe("planned");
 
-    const targets = await f.host.pluginTargets({
-      runId: f.input.runId,
-      planPath: plan.planPath,
-      planDigest: plan.planDigest,
-    });
+    const targets = await f.host.pluginTargets(deliveryInput(f, plan));
 
     expect(targets.targets[0]).toMatchObject({ pluginId: "demo", version: "0.1.0" });
     const target = targets.targets[0]!;
@@ -669,26 +666,14 @@ describe("Installed plugin source preservation", () => {
     expect(JSON.parse(await readFile(join(snapshot, "package.json"), "utf8")).omnyo.server).toBe(
       "./server.js",
     );
-    await f.host.pluginTargets({
-      runId: f.input.runId,
-      planPath: plan.planPath,
-      planDigest: plan.planDigest,
-    });
+    await f.host.pluginTargets(deliveryInput(f, plan));
     expect(f.builds()).toBe(1);
     f.activateSnapshot(snapshot);
-    await f.host.pluginTargets({
-      runId: f.input.runId,
-      planPath: plan.planPath,
-      planDigest: plan.planDigest,
-    });
+    await f.host.pluginTargets(deliveryInput(f, plan));
     await writeFile(join(snapshot, "server.js"), "tampered");
-    await expect(
-      f.host.pluginTargets({
-        runId: f.input.runId,
-        planPath: plan.planPath,
-        planDigest: plan.planDigest,
-      }),
-    ).rejects.toThrow("snapshot bytes changed");
+    await expect(f.host.pluginTargets(deliveryInput(f, plan))).rejects.toThrow(
+      "snapshot bytes changed",
+    );
   });
 
   it("ignores non-shipped receipts changed after installation", async () => {
@@ -714,13 +699,9 @@ describe("Installed plugin source preservation", () => {
     const f = await pluginFixture();
     const plan = await f.host.plan(f.input);
     await writeFile(join(f.active, "demo/other.ts"), "live change after plan\n");
-    await expect(
-      f.host.pluginTargets({
-        runId: f.input.runId,
-        planPath: plan.planPath,
-        planDigest: plan.planDigest,
-      }),
-    ).rejects.toThrow("outside the reviewed repair");
+    await expect(f.host.pluginTargets(deliveryInput(f, plan))).rejects.toThrow(
+      "outside the reviewed repair",
+    );
   });
 
   it("refuses a packaged installation without complete source evidence", async () => {
@@ -777,9 +758,7 @@ describe("Bootstrap runtime source marker", () => {
         name.endsWith("json") ? "{}" : "export default {};\n",
       );
     git(root, "init", "-b", "main");
-    git(root, "config", "commit.gpgsign", "false");
-    git(root, "config", "user.name", "Test");
-    git(root, "config", "user.email", "test@example.invalid");
+    configureGit(root);
     git(root, "remote", "add", "origin", "https://github.com/fixture/omnyo-plugins.git");
     git(root, "add", ".");
     git(root, "commit", "-m", "source");

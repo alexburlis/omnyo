@@ -53,6 +53,17 @@ const portfolioRoutes = portfolioProjects.flatMap((project) =>
   })),
 );
 
+function initialPolicy(projectId: string) {
+  return {
+    projectId,
+    autoSolve: false,
+    dailyLimit: 10,
+    day: "2026-10-18",
+    started: 0,
+    remaining: 10,
+  };
+}
+
 function BrowserFixture() {
   const [status, setStatus] = useState(
     statusSchema.parse({
@@ -89,24 +100,8 @@ function BrowserFixture() {
         lastSyncedAt: new Date().toISOString(),
       },
       projectPolicies: portfolio
-        ? portfolioProjects.map((project) => ({
-            projectId: project.id,
-            autoSolve: false,
-            dailyLimit: 10,
-            day: "2026-10-18",
-            started: 0,
-            remaining: 10,
-          }))
-        : [
-            {
-              projectId: "proj_app",
-              autoSolve: false,
-              dailyLimit: 10,
-              day: "2026-10-18",
-              started: 0,
-              remaining: 10,
-            },
-          ],
+        ? portfolioProjects.map((project) => initialPolicy(project.id))
+        : [initialPolicy("proj_app")],
       notificationLimit: "Component fixture: notification delivery is not exercised here.",
     }),
   );
@@ -148,17 +143,7 @@ function BrowserFixture() {
               setStatus((value) => ({
                 ...value,
                 routes: [...value.routes, { ...route, enabled: true }],
-                projectPolicies: [
-                  ...value.projectPolicies,
-                  {
-                    projectId: route.projectId,
-                    autoSolve: false,
-                    dailyLimit: 10,
-                    day: "2026-10-18",
-                    started: 0,
-                    remaining: 10,
-                  },
-                ],
+                projectPolicies: [...value.projectPolicies, initialPolicy(route.projectId)],
               }));
 
               return true;

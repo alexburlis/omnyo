@@ -535,21 +535,16 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
       const batch = runner.store.ownedBatch(thread.id);
 
       if (run && runner.store.hasClaim(run.id)) {
-        const previous = run;
-        const next = runner.store.transitionRun(run.id, { type: "thread.active" });
-
-        if (next !== previous) runner.changed();
+        runner.store.transitionRun(run.id, { type: "thread.active" });
+        runner.changed();
       }
 
       if (batch) {
-        const previous = batch;
-
-        const next = runner.store.transitionBatch(batch.id, {
+        runner.store.transitionBatch(batch.id, {
           type: "batch.threadActive",
           interruptedReason: coordinatorInterrupted,
         });
-
-        if (next !== previous) runner.changed();
+        runner.changed();
       }
     });
     api.events.on("thread.archived", ({ thread }) => {
