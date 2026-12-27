@@ -258,15 +258,26 @@ async function mac(run: Run, disks: Map<string, Disk>) {
   const ioreg = (name: string) =>
     run("/usr/sbin/ioreg", ["-r", "-d", "1", "-c", name, "-w", "0"]);
 
-  const [registry, storage, pressure, swap, vm, kernelPressure] =
-    await Promise.all([
-      ioreg("IOAccelerator"),
-      ioreg("IOBlockStorageDriver"),
-      run("/usr/bin/memory_pressure", ["-Q"]),
-      run("/usr/sbin/sysctl", ["-n", "vm.swapusage"]),
-      run("/usr/bin/vm_stat", []),
-      run("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]),
-    ]);
+  const [registry, storage, pressure, sysctlOutput, vm] = await Promise.all([
+    ioreg("IOAccelerator"),
+    ioreg("IOBlockStorageDriver"),
+    run("/usr/bin/memory_pressure", ["-Q"]),
+    run("/usr/sbin/sysctl", [
+      "-n",
+      "vm.swapusage",
+      "kern.memorystatus_vm_pressure_level",
+    ]),
+    run("/usr/bin/vm_stat", []),
+  ]);
+
+  const sysctlLines = sysctlOutput
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  const swap = sysctlLines.find((line) => line.includes("used")) ?? "";
+
+  const kernelPressure = sysctlLines.find((line) => /^\d+$/u.test(line)) ?? "";
 
   const parsedKernelPressure = parseDarwinMemoryPressure(kernelPressure);
 

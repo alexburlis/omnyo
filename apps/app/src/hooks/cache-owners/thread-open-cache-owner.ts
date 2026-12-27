@@ -35,7 +35,7 @@ import {
   type ThreadTimelineTurnSummaryDetailsQueryIdentity,
 } from "../queries/query-keys";
 
-export const THREAD_OPEN_CACHE_GC_MS = 60 * 60_000;
+export const THREAD_OPEN_CACHE_GC_MS = 15 * 60_000;
 
 export const THREAD_OPEN_CACHE_MAX_THREADS = 12;
 

@@ -1,7 +1,9 @@
 import { DEFAULT_PATH_LIST_EXCLUDE_NAMES } from "../../routes/route-helpers.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import type { LoggedWorkSessionDeps } from "../../types.js";
+import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
 import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
+import { createAsyncTtlMemo } from "../lib/async-ttl-memo.js";
 import { joinHostPathSegments } from "../lib/host-path.js";
 import {
   resolveProjectSkillSourceFromContent,
@@ -28,6 +30,20 @@ export function workspaceProjectSkillReadPolicy() {
   };
 }
 
+const WORKSPACE_AGENT_CONTEXT_CACHE_TTL_MS = 5_000;
+
+const workspaceAgentContextMemos = new WeakMap<
+  LoggedWorkSessionDeps["db"],
+  ReturnType<typeof newWorkspaceAgentContextMemo>
+>();
+
+function newWorkspaceAgentContextMemo() {
+  return createAsyncTtlMemo<
+    string,
+    HostDaemonOnlineRpcResult<"host.read_workspace_agent_context">
+  >({ ttlMs: WORKSPACE_AGENT_CONTEXT_CACHE_TTL_MS, maxEntries: 64 });
+}
+
 export async function readWorkspaceAgentContext(
   deps: LoggedWorkSessionDeps,
   args: {
@@ -36,17 +52,44 @@ export async function readWorkspaceAgentContext(
     includeAgentInstructions: boolean;
   },
 ): Promise<WorkspaceAgentContext> {
-  const result = await callHostRetryableOnlineRpc(deps, {
-    hostId: args.hostId,
-    timeoutMs: COMMAND_TIMEOUT_MS,
-    command: {
-      type: "host.read_workspace_agent_context",
-      rootPath: args.workspacePath,
-      includeAgentInstructions: args.includeAgentInstructions,
-      projectSkillRead: workspaceProjectSkillReadPolicy(),
-      sharedSkillRoots: sharedSkillNativeRoots(deps),
-    },
-  });
+  const sharedSkillRoots = sharedSkillNativeRoots(deps);
+  const sessionId = deps.hub.getDaemonSessionIdForHost(args.hostId);
+
+  const load = () =>
+    callHostRetryableOnlineRpc(deps, {
+      hostId: args.hostId,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      command: {
+        type: "host.read_workspace_agent_context",
+        rootPath: args.workspacePath,
+        includeAgentInstructions: args.includeAgentInstructions,
+        projectSkillRead: workspaceProjectSkillReadPolicy(),
+        sharedSkillRoots,
+      },
+    });
+
+  let result: Awaited<ReturnType<typeof load>>;
+
+  if (sessionId !== null) {
+    let memo = workspaceAgentContextMemos.get(deps.db);
+
+    if (memo === undefined) {
+      memo = newWorkspaceAgentContextMemo();
+      workspaceAgentContextMemos.set(deps.db, memo);
+    }
+
+    const cacheKey = JSON.stringify([
+      args.hostId,
+      sessionId,
+      args.workspacePath,
+      args.includeAgentInstructions,
+      sharedSkillRoots,
+    ]);
+
+    result = await memo.run(cacheKey, load);
+  } else {
+    result = await load();
+  }
 
   const skillsRootPath = joinHostPathSegments(
     args.workspacePath,
