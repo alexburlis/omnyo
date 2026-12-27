@@ -111,25 +111,14 @@ async function shimExportsOf(
   pluginSdkAppModuleUrl: string | undefined,
 ): Promise<readonly string[]> {
   if (specifier === PLUGIN_SDK_APP_SPECIFIER) {
-    if (pluginSdkAppModuleUrl !== undefined) {
+    if (pluginSdkAppModuleUrl === undefined) {
+      try {
+        pluginSdkAppModuleUrl = import.meta.resolve(PLUGIN_SDK_APP_SPECIFIER);
+      } catch {}
+    }
+
+    if (pluginSdkAppModuleUrl !== undefined)
       return freshModuleExports(pluginSdkAppModuleUrl);
-    }
-
-    let resolvedModuleUrl: string;
-
-    try {
-      resolvedModuleUrl = import.meta.resolve(PLUGIN_SDK_APP_SPECIFIER);
-    } catch {
-      const names = RUNTIME_EXPORT_MANIFEST[specifier];
-
-      if (!names) {
-        throw new Error(`no runtime export manifest entry for "${specifier}"`);
-      }
-
-      return names;
-    }
-
-    return freshModuleExports(resolvedModuleUrl);
   }
 
   const names = RUNTIME_EXPORT_MANIFEST[specifier];
@@ -440,20 +429,20 @@ function resolvePluginTailwindCacheDir(startDir: string): string | null {
 
 async function readTailwindToolchainVersion(
   toolchain: PluginBuildToolchain,
-): Promise<string> {
-  const pkgPath = join(dirname(toolchain.tailwindCssDir), "package.json");
+): Promise<string | null> {
+  const pkgPath = join(toolchain.tailwindCssDir, "package.json");
 
   try {
     const pkg = JSON.parse(await readFile(pkgPath, "utf8")) as {
       version?: unknown;
     };
 
-    if (typeof pkg.version === "string") {
-      return pkg.version;
-    }
-  } catch {}
-
-  return toolchain.tailwindCssDir;
+    return typeof pkg.version === "string" && pkg.version.trim()
+      ? pkg.version
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 async function getPluginTailwindCompiler(
@@ -568,10 +557,13 @@ async function buildOptimizedPluginCss(args: {
       ? args.cacheDir
       : resolvePluginTailwindCacheDir(args.rootDir);
 
-  const tailwindVersion = await readTailwindToolchainVersion(args.toolchain);
+  const tailwindVersion =
+    cacheDir === null
+      ? null
+      : await readTailwindToolchainVersion(args.toolchain);
 
   const cacheKey =
-    cacheDir === null
+    tailwindVersion === null
       ? null
       : sha256Hex(
           JSON.stringify({

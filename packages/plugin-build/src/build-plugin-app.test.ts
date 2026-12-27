@@ -1,4 +1,5 @@
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -67,6 +68,9 @@ describe("plugin app runtime shim", () => {
       "export const first = 1; export const addedLater = 2;\n",
     );
     await expect(bundle("addedLater")).resolves.toContain("addedLater");
+
+    await writeFile(facadePath, 'throw new Error("broken SDK entry");');
+    await expect(bundle("addedLater")).rejects.toThrow("broken SDK entry");
   });
 
   it("uses the host drawer and React in an independently bundled SDK consumer", async () => {
@@ -765,12 +769,18 @@ describe("plugin app runtime shim", () => {
       'export default function App() { return <div className="container flex p-2" />; }\n',
     );
 
-    const toolchain = await testToolchain();
-
-    const first = await buildPluginApp(dir, "0.9.0-test", toolchain, {
-      minify: true,
-      cacheDir,
-    });
+    const installed = await testToolchain();
+    const tailwindCssDir = join(cacheDir, "tailwindcss");
+    await mkdir(tailwindCssDir);
+    await copyFile(
+      join(installed.tailwindCssDir, "theme.css"),
+      join(tailwindCssDir, "theme.css"),
+    );
+    const manifest = join(tailwindCssDir, "package.json");
+    await writeFile(manifest, JSON.stringify({ version: "4.3.0" }));
+    const toolchain = { ...installed, tailwindCssDir };
+    const options = { minify: true, cacheDir };
+    const first = await buildPluginApp(dir, "0.9.0-test", toolchain, options);
 
     const firstCss = await readFile(first.cssPath, "utf8");
     expect(firstCss).toContain(".flex{");
@@ -778,23 +788,35 @@ describe("plugin app runtime shim", () => {
 
     await rm(join(dir, "dist"), { recursive: true, force: true });
 
-    const second = await buildPluginApp(dir, "0.9.0-test", toolchain, {
-      minify: true,
-      cacheDir,
-    });
+    const trap = join(cacheDir, "unexpected-compiler.mjs");
+    await writeFile(trap, 'throw new Error("Tailwind compiler loaded");');
 
-    const secondCss = await readFile(second.cssPath, "utf8");
-    expect(secondCss).toBe(firstCss);
+    const withoutCompiler = {
+      ...toolchain,
+      tailwindNode: pathToFileURL(trap).href,
+    };
+
+    const second = await buildPluginApp(
+      dir,
+      "0.9.0-test",
+      withoutCompiler,
+      options,
+    );
+
+    expect(await readFile(second.cssPath, "utf8")).toBe(firstCss);
+
+    await writeFile(manifest, JSON.stringify({ version: "4.3.1" }));
+    await expect(
+      buildPluginApp(dir, "0.9.0-test", withoutCompiler, options),
+    ).rejects.toThrow("Tailwind compiler loaded");
+    await writeFile(manifest, JSON.stringify({ version: "4.3.0" }));
 
     await writeFile(
       join(dir, "app.tsx"),
       'export default function App() { return <div className="flex p-2 mt-9" />; }\n',
     );
 
-    const third = await buildPluginApp(dir, "0.9.0-test", toolchain, {
-      minify: true,
-      cacheDir,
-    });
+    const third = await buildPluginApp(dir, "0.9.0-test", toolchain, options);
 
     const thirdCss = await readFile(third.cssPath, "utf8");
     expect(thirdCss).toContain(".mt-9{");
