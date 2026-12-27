@@ -1057,6 +1057,144 @@ describe("Docs vault operations", () => {
     expect(files.get("/vault/plans/new.md")?.content).toBe("created locally");
   });
 
+  it("keeps a single-file workspace usable after an explicit deletion", async () => {
+    const { harness, files, setUtf8 } = await loadVirtualSyncVault({});
+
+    const run = (...args: string[]) =>
+      harness.runCli([...args, "--json"], { cwd: "/work" });
+
+    setUtf8("/vault/plan.md", "body");
+    expect((await run("pull", "plan.md", "--into", "sync")).exitCode).toBe(0);
+    files.delete("/work/sync/plan.md");
+    expect((await run("push", "sync", "--delete")).exitCode).toBe(0);
+    expect(files.has("/vault/plan.md")).toBe(false);
+    expect((await run("status", "sync")).exitCode).toBe(0);
+    expect((await run("pull", "plan.md", "--into", "other")).exitCode).not.toBe(
+      0,
+    );
+    setUtf8("/work/sync/plan.md", "restored");
+    expect((await run("push", "sync")).exitCode).toBe(0);
+    expect(files.get("/vault/plan.md")?.content).toBe("restored");
+  });
+
+  async function syncWorkspace() {
+    const host = await loadVirtualSyncVault({});
+    host.setUtf8("/vault/Plan.md", "base");
+    host.directories.add("/vault/empty");
+
+    const run = (...args: string[]) =>
+      host.harness.runCli([...args, "--json"], { cwd: "/work" });
+
+    const pull = () => run("pull", "--all", "--into", "sync");
+    expect((await pull()).exitCode).toBe(0);
+
+    return { ...host, run, pull };
+  }
+
+  it("protects a local file that replaced a remotely removed directory before applying other writes", async () => {
+    const { files, directories, setUtf8, pull } = await syncWorkspace();
+    directories.delete("/work/sync/empty");
+    setUtf8("/work/sync/empty", "only copy");
+    directories.delete("/vault/empty");
+    setUtf8("/vault/Plan.md", "remote edit");
+
+    const result = await pull();
+    expect(files.get("/work/sync/empty")?.content).toBe("only copy");
+    expect(files.get("/work/sync/Plan.md")?.content).toBe("base");
+    expect(result.exitCode).toBe(3);
+  });
+
+  it("preserves the prior workspace and manifest on a case-only vault rename", async () => {
+    const { files, setUtf8, pull } = await syncWorkspace();
+    const marker = "/work/sync/.omnyo-docs-state.json";
+    const original = files.get(marker);
+    files.delete("/vault/Plan.md");
+    setUtf8("/vault/plan.md", "base");
+
+    const result = await pull();
+    expect(result.exitCode).toBe(3);
+    expect(files.get("/work/sync/Plan.md")?.content).toBe("base");
+    expect(files.has("/work/sync/plan.md")).toBe(false);
+    expect(files.get(marker)).toEqual(original);
+  });
+
+  it("never adopts an unseen vault revision for a later explicit deletion", async () => {
+    const { files, setUtf8, run } = await syncWorkspace();
+    files.delete("/work/sync/Plan.md");
+    setUtf8("/vault/Plan.md", "only remote copy");
+
+    const implicit = await run("push", "sync");
+    const explicit = await run("push", "sync", "--delete");
+    expect(files.get("/vault/Plan.md")?.content).toBe("only remote copy");
+    expect(implicit.exitCode).toBe(3);
+    expect(explicit.exitCode).toBe(3);
+  });
+
+  it("shows inserted and deleted text with empty hunk ranges during a dry run", async () => {
+    const { files, setUtf8, run } = await syncWorkspace();
+    files.delete("/work/sync/Plan.md");
+    setUtf8("/work/sync/note.md", "new");
+    const result = await run("push", "sync", "--delete", "--diff", "--dry-run");
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout ?? "{}").diffs).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("@@ -0,0 +1,1 @@\n+new"),
+        expect.stringContaining("@@ -1,1 +0,0 @@\n-base"),
+      ]),
+    );
+    expect(files.get("/vault/Plan.md")?.content).toBe("base");
+    expect(files.has("/vault/note.md")).toBe(false);
+  });
+
+  it("refuses a directory removal that now names a vault file before applying any writes", async () => {
+    const { files, harness } = await syncWorkspace();
+    await expect(
+      harness.callRpc("syncApply", {
+        vaultId: "personal",
+        writes: [
+          {
+            path: "new.md",
+            content: "unrelated",
+            contentEncoding: "utf8",
+            expectedSha256: null,
+          },
+        ],
+        deletes: [],
+        directories: [],
+        deleteDirectories: ["Plan.md"],
+        dryRun: false,
+      }),
+    ).rejects.toThrow(/directory was replaced by a file/i);
+    expect(files.get("/vault/Plan.md")?.content).toBe("base");
+    expect(files.has("/vault/new.md")).toBe(false);
+  });
+
+  it("keeps a dry run from approving a conflicting case rename", async () => {
+    const { files, run, setUtf8 } = await syncWorkspace();
+    files.delete("/work/sync/Plan.md");
+    setUtf8("/work/sync/plan.md", "replacement");
+    const result = await run("push", "sync", "--delete", "--dry-run");
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("collide");
+    expect(files.get("/vault/Plan.md")?.content).toBe("base");
+  });
+
+  it("reports failed writes and late conflicts in human-readable output", async () => {
+    const { harness, setUtf8, failNextWrite, conflictNextWrite } =
+      await syncWorkspace();
+
+    setUtf8("/work/sync/Plan.md", "edit");
+    failNextWrite("/vault/Plan.md");
+    const failed = await harness.runCli(["push", "sync"], { cwd: "/work" });
+    expect(failed.exitCode).not.toBe(0);
+    expect(failed.stdout).toContain("Injected");
+    conflictNextWrite("/vault/Plan.md", "remote edit");
+    const conflict = await harness.runCli(["push", "sync"], { cwd: "/work" });
+    expect(conflict.exitCode).toBe(3);
+    expect(conflict.stdout).toContain("1 conflict(s)");
+    expect(conflict.stdout).toContain("currentSha256");
+  });
+
   it("reconciles remotely and locally deleted empty directories safely", async () => {
     const { harness, files, directories } = await loadVirtualSyncVault({
       "/vault/folder/keep.md": {
