@@ -1689,6 +1689,7 @@ html[data-window-vibrancy]
   border-radius: inherit;
   pointer-events: none;
   overflow: hidden;
+  contain: layout style paint;
   padding: calc(var(--spacing) * 0.5);
   mask:
     linear-gradient(black 0 0) content-box,
@@ -1713,6 +1714,7 @@ html[data-window-vibrancy]
     );
     animation: omnyo-composer-sweep var(--composer-sweep-duration) linear
       infinite;
+    will-change: transform;
   }
 
   [data-composer-working]::after {
@@ -2490,6 +2492,21 @@ html[data-window-vibrancy]
     .animate-pulse,
     .animate-indeterminate-progress,
     .omnyo-voice-eq-bar
+  ) {
+  animation-play-state: paused;
+}
+
+html[data-window-focused="false"]
+  :is(
+    .omnyo-spinner,
+    .omnyo-spinner::before,
+    .omnyo-spinner::after,
+    .animate-spin,
+    .animate-pulse,
+    .animate-indeterminate-progress,
+    .omnyo-voice-eq-bar,
+    [data-composer-working]::before,
+    [data-composer-working]::after
   ) {
   animation-play-state: paused;
 }

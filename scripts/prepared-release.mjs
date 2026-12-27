@@ -1,6 +1,6 @@
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { lstat, realpath } from "node:fs/promises";
-import { join, isAbsolute, resolve } from "node:path";
+import { dirname, join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { RELEASES_REPOSITORY } from "../packages/config/src/public-mac-release.mjs";
@@ -22,6 +22,7 @@ import { needsNativeOverlayForMerge } from "./lib/overlay-inputs.mjs";
 import { mapLimit } from "./lib/build-cache.mjs";
 import { checks } from "./lib/release-checks.mjs";
 import { runReleaseChecks } from "./lib/release-workers.mjs";
+import { pruneReleaseStagingDir } from "./lib/release-retention.mjs";
 
 const targetMs = 120_000;
 
@@ -246,6 +247,10 @@ function production(root) {
   return {
     ...effects,
     ios: prepareIos,
+    pruneStaging: (parentDir, outputDir) =>
+      pruneReleaseStagingDir(parentDir, { protectPaths: [outputDir] }).catch(
+        () => null,
+      ),
     sleep: delay,
     pr: (number) =>
       github(root, [
@@ -591,6 +596,7 @@ export async function runPipeline({
           sourceCommit +
           ". Run release:ready for current GitHub checks.",
       );
+      await effects.pruneStaging?.(dirname(directory), directory);
 
       return;
     }
@@ -660,6 +666,7 @@ export async function runPipeline({
       };
 
       effects.log(JSON.stringify(result));
+      await effects.pruneStaging?.(dirname(directory), directory);
 
       return result;
     }

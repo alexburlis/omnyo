@@ -182,6 +182,11 @@ describe("inspectMacosPermissions", () => {
       false,
     );
     expect(loadedAppWasReplaced(loaded, installed)).toBe(true);
+
+    const backupBundle =
+      "p503\nftxt\nD0x10\ni798\nn/Applications/.Omnyo-1.0.392-backup.78344/Contents/MacOS/Omnyo\n";
+
+    expect(loadedAppWasReplaced(backupBundle, installed)).toBe(true);
     expect(() => loadedAppWasReplaced("p503\n", installed)).toThrow(
       /identify/u,
     );

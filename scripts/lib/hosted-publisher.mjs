@@ -1,5 +1,5 @@
 import { readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join, isAbsolute } from "node:path";
+import { dirname, join, isAbsolute, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import {
   bundleName,
@@ -18,6 +18,7 @@ import {
   run,
 } from "./release-review.mjs";
 import { fingerprints, stageHosted } from "./release-candidate-channels.mjs";
+import { pruneReleaseStagingDir } from "./release-retention.mjs";
 
 export async function pack(directory, app) {
   const snapshot = await fingerprints(directory);
@@ -94,6 +95,9 @@ export async function prepareHosted(opts) {
   await stageHosted({ commit, dir: out, inputs: { checkout: root } }, targets);
   await checkSource(commit);
   const items = await inventory(opts);
+  await pruneReleaseStagingDir(dirname(resolve(out)), {
+    protectPaths: [resolve(out)],
+  }).catch(() => null);
 
   return {
     commit,
@@ -199,4 +203,7 @@ export async function publishHosted(
     }),
   );
   await effects.checkSource(commit);
+  await pruneReleaseStagingDir(dirname(resolve(out)), {
+    protectPaths: [resolve(out)],
+  }).catch(() => null);
 }

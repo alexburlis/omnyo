@@ -2104,6 +2104,7 @@ html[data-window-focused="false"] {
   --system-selection-foreground: var(--sidebar-foreground);
   --ring: var(--primary);
   --chrome-foreground: var(--subtle-foreground);
+  --glass-edge-filter: none;
 }
 @media (prefers-contrast: more) {
   :root,
@@ -2452,6 +2453,15 @@ body.sidebar-resizing [data-sidebar="panel"] {
   [hidden] .animate-shine-icon,
   [data-omnyo-retention-hidden] .animate-shine,
   [data-omnyo-retention-hidden] .animate-shine-icon {
+    -webkit-mask-image: none;
+    mask-image: none;
+    will-change: auto;
+  }
+
+  :root[data-document-hidden] .animate-shine,
+  :root[data-document-hidden] .animate-shine-icon,
+  html[data-window-focused="false"] .animate-shine,
+  html[data-window-focused="false"] .animate-shine-icon {
     -webkit-mask-image: none;
     mask-image: none;
     will-change: auto;

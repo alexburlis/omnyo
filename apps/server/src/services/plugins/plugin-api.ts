@@ -236,6 +236,10 @@ export function runWithoutPluginSdkCaller<T>(run: () => T): T {
   return sdkCallerContext.exit(run);
 }
 
+export function hasActivePluginSdkCaller(): boolean {
+  return sdkCallerContext.getStore() !== undefined;
+}
+
 export type {
   PluginApi,
   PluginAgentConfigurationContext,
@@ -459,6 +463,13 @@ function withPluginThreadAttribution<
   return { ...args, ...attribution };
 }
 
+export function isolateInProcessPluginFetch(
+  inProcessFetch: typeof fetch,
+): typeof fetch {
+  return (input, init) =>
+    runWithoutPluginSdkCaller(() => inProcessFetch(input, init));
+}
+
 function createPluginIdentifiedSdk(args: {
   assertLive(): void;
   db: DbConnection;
@@ -476,12 +487,17 @@ function createPluginIdentifiedSdk(args: {
     launchingThreadId: string | null,
   ): PluginRpcCallerCredential;
 }): OmnyoSdk {
+  const isolatedInProcessFetch =
+    args.inProcessFetch === undefined
+      ? undefined
+      : isolateInProcessPluginFetch(args.inProcessFetch);
+
   const timeoutFetch = diagnosticRunningReadFetch(
     createRequestTimeoutFetch({
       timeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
-      ...(args.inProcessFetch === undefined
+      ...(isolatedInProcessFetch === undefined
         ? {}
-        : { fetch: args.inProcessFetch }),
+        : { fetch: isolatedInProcessFetch }),
     }),
     () => isPerformanceDiagnosticsEnabled(args.db),
     args.logger,
@@ -489,9 +505,9 @@ function createPluginIdentifiedSdk(args: {
 
   const rpcFetch = createRequestTimeoutFetch({
     timeoutMs: 5 * 60_000,
-    ...(args.inProcessFetch === undefined
+    ...(isolatedInProcessFetch === undefined
       ? {}
-      : { fetch: args.inProcessFetch }),
+      : { fetch: isolatedInProcessFetch }),
   });
 
   const identified = createNodeOmnyoSdk({

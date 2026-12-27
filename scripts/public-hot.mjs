@@ -6,11 +6,12 @@ import {
   realpath,
   writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { BUNDLED_PLUGINS } from "../apps/server/src/services/plugins/builtin-registry.ts";
+import { pruneReleaseStagingDir } from "./lib/release-retention.mjs";
 import { hostArtifactVerificationKeys } from "../packages/host-daemon-contract/src/host-artifact-signature.ts";
 import {
   fetchHotAsset,
@@ -634,6 +635,10 @@ async function main() {
             values.approve,
             values["host-signing-overlay"],
           );
+
+      await pruneReleaseStagingDir(dirname(out), {
+        protectPaths: [out],
+      }).catch(() => null);
 
       process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     },
