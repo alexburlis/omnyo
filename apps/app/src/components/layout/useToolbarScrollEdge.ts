@@ -148,6 +148,45 @@ export function useToolbarScrollEdge(
       let removedElement = false;
 
       for (const record of records) {
+        const insideKnownViewport =
+          record.target instanceof HTMLElement &&
+          (() => {
+            const nearest = record.target.closest<HTMLElement>(
+              "[data-toolbar-scroll-edge]",
+            );
+
+            return nearest !== null && known.has(nearest);
+          })();
+
+        if (insideKnownViewport) {
+          let touchesViewportNode = false;
+
+          for (const node of record.addedNodes) {
+            if (
+              node instanceof HTMLElement &&
+              node.hasAttribute("data-toolbar-scroll-edge")
+            ) {
+              touchesViewportNode = true;
+              break;
+            }
+          }
+
+          if (!touchesViewportNode) {
+            for (const node of record.removedNodes) {
+              if (
+                node instanceof HTMLElement &&
+                (known.has(node) ||
+                  node.hasAttribute("data-toolbar-scroll-edge"))
+              ) {
+                touchesViewportNode = true;
+                break;
+              }
+            }
+          }
+
+          if (!touchesViewportNode) continue;
+        }
+
         for (const node of record.addedNodes) {
           if (!(node instanceof HTMLElement)) continue;
 

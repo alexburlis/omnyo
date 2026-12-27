@@ -115,6 +115,20 @@ function terminalScrollContentKey(
   ].join(":");
 }
 
+function hasMoreThanLines(text: string, limit: number): boolean {
+  let newlines = 0;
+  let index = text.indexOf("\n");
+
+  while (index !== -1) {
+    newlines += 1;
+
+    if (newlines >= limit) return true;
+    index = text.indexOf("\n", index + 1);
+  }
+
+  return false;
+}
+
 export function TerminalOutputBlock({
   commandLine,
   exitCode,
@@ -122,20 +136,26 @@ export function TerminalOutputBlock({
   output,
   streaming,
 }: TerminalOutputBlockProps) {
-  const renderedOutputHtml = useMemo(
-    () =>
-      output.length > 0
-        ? addBackgroundContrastColors(ANSI_TO_HTML.toHtml(output))
-        : null,
-    [output],
+  const [expandedCommand, setExpandedCommand] = useState(false);
+
+  const isLongCommand = useMemo(
+    () => hasMoreThanLines(commandLine, 6),
+    [commandLine],
   );
 
-  const [expandedCommand, setExpandedCommand] = useState(false);
-  const isLongCommand = commandLine.split("\n").length > 6;
-
   const outputLanguage = useMemo(
-    () => structuredOutputLanguage(output),
-    [output],
+    () => (streaming ? null : structuredOutputLanguage(output)),
+    [output, streaming],
+  );
+
+  const hasAnsi = useMemo(() => output.includes("\u001b"), [output]);
+
+  const renderedOutputHtml = useMemo(
+    () =>
+      output.length > 0 && outputLanguage === null && hasAnsi
+        ? addBackgroundContrastColors(ANSI_TO_HTML.toHtml(output))
+        : null,
+    [hasAnsi, output, outputLanguage],
   );
 
   const outputContentKey = terminalScrollContentKey(
@@ -145,7 +165,10 @@ export function TerminalOutputBlock({
     output,
   );
 
-  const cleanCommand = commandLine.replace(/^\$ /u, "");
+  const cleanCommand = useMemo(
+    () => commandLine.replace(/^\$ /u, ""),
+    [commandLine],
+  );
 
   const benignExit =
     exitCode !== null &&
@@ -213,20 +236,22 @@ export function TerminalOutputBlock({
               {line}
             </div>
           ))}
-          {renderedOutputHtml ? (
+          {output.length > 0 ? (
             <TimelineDetailScroll
               size="base"
               streaming={streaming}
               contentKey={outputContentKey}
               scrollClassName="px-4 pb-3 font-mono text-xs leading-relaxed text-muted-foreground"
             >
-              {outputLanguage === null ? (
+              {outputLanguage !== null ? (
+                <TimelineCodeBlock code={output} language={outputLanguage} />
+              ) : renderedOutputHtml !== null ? (
                 <div
                   className="whitespace-pre"
                   dangerouslySetInnerHTML={{ __html: renderedOutputHtml }}
                 />
               ) : (
-                <TimelineCodeBlock code={output} language={outputLanguage} />
+                <div className="whitespace-pre">{output}</div>
               )}
             </TimelineDetailScroll>
           ) : (

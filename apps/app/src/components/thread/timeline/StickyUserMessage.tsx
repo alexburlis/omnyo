@@ -179,6 +179,15 @@ export function StickyUserMessage({
     if (!scrollElement) return;
     let frame: number | null = null;
 
+    let cachedScrollPaddingTop =
+      Number.parseFloat(getComputedStyle(scrollElement).scrollPaddingTop) || 0;
+
+    const refreshScrollPaddingTop = () => {
+      cachedScrollPaddingTop =
+        Number.parseFloat(getComputedStyle(scrollElement).scrollPaddingTop) ||
+        0;
+    };
+
     const update = () => {
       frame = null;
 
@@ -207,9 +216,12 @@ export function StickyUserMessage({
 
       if (stripHeight) stripHeightRef.current = stripHeight;
 
+      const inlinePadding = scrollElement.style.scrollPaddingTop;
+
       const scrollPaddingTop =
-        Number.parseFloat(getComputedStyle(scrollElement).scrollPaddingTop) ||
-        0;
+        inlinePadding.length > 0
+          ? Number.parseFloat(inlinePadding) || 0
+          : cachedScrollPaddingTop;
 
       const viewportTop =
         scrollElement.getBoundingClientRect().top +
@@ -279,7 +291,10 @@ export function StickyUserMessage({
     const resizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(schedule);
+        : new ResizeObserver(() => {
+            refreshScrollPaddingTop();
+            schedule();
+          });
 
     resizeObserver?.observe(scrollElement);
 

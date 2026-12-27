@@ -1055,6 +1055,9 @@ export class RuntimeManager {
     for (const entry of this.entries.values()) {
       const result = await entry.runtime.reapIdleProviderSessions({
         ...args,
+        ...(args.idleForMs > 120_000 && {
+          idleLimitMsByProvider: { codex: 120_000 },
+        }),
         runThreadExclusive: (threadId, work) =>
           this.enqueueThreadControl(threadId, () => {
             if (this.options.hasPendingInteractiveRequest?.(threadId)) {

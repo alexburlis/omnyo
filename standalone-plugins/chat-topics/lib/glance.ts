@@ -46,6 +46,7 @@ export type GlanceLoop =
       stopListeners: () => void;
       fetch: GlanceFetch;
       absent: boolean;
+      deferredWhileHidden: boolean;
     };
 
 function assertNever(value: never): never {
@@ -74,6 +75,13 @@ export function createGlanceStore(getCardTarget?: () => EventTarget | null) {
         return;
       case "active": {
         if (loop.absent) return;
+
+        if (typeof document !== "undefined" && document.hidden) {
+          loop.deferredWhileHidden = true;
+
+          return;
+        }
+
         const activeLoop = loop;
         const sdk = activeLoop.consumers.values().next().value;
 
@@ -179,7 +187,29 @@ export function createGlanceStore(getCardTarget?: () => EventTarget | null) {
       },
     });
 
+    const onVisibilityChange = () => {
+      if (
+        loop.kind !== "active" ||
+        typeof document === "undefined" ||
+        document.hidden ||
+        !loop.deferredWhileHidden
+      ) {
+        return;
+      }
+
+      loop.deferredWhileHidden = false;
+      pending.schedule(0);
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
     return () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+
       stopCards();
       stopThreads();
       stopConnection();
@@ -204,6 +234,7 @@ export function createGlanceStore(getCardTarget?: () => EventTarget | null) {
           stopListeners,
           fetch: "idle",
           absent: false,
+          deferredWhileHidden: false,
         };
         refresh();
         break;

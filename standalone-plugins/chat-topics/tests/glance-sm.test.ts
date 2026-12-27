@@ -158,4 +158,62 @@ describe("GlanceLoop state machine (SM-101)", () => {
     assert.equal(store.snapshot().status, "loading");
     stopSub();
   });
+
+  it("defers RPC refreshes while document.hidden and flushes on visibilitychange", async () => {
+    const target = new EventTarget();
+    const docTarget = new EventTarget();
+    let hidden = true;
+
+    const fakeDocument = docTarget;
+
+    Object.defineProperty(fakeDocument, "hidden", {
+      configurable: true,
+      get() {
+        return hidden;
+      },
+    });
+
+    const hadDocument = "document" in globalThis;
+    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: fakeDocument,
+    });
+
+    let release: (() => void) | null = null;
+
+    try {
+      const store = createGlanceStore(() => target);
+      let rpcCalls = 0;
+
+      const sdk: GlanceClient = {
+        plugins: {
+          callRpc: async () => {
+            rpcCalls += 1;
+
+            return { cards: [] };
+          },
+        },
+        subscribe: () => () => {},
+      };
+
+      release = store.acquire(sdk);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(rpcCalls, 0);
+
+      hidden = false;
+      docTarget.dispatchEvent(new Event("visibilitychange"));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(rpcCalls, 1);
+    } finally {
+      release?.();
+
+      if (hadDocument && previousDocument !== undefined) {
+        Object.defineProperty(globalThis, "document", previousDocument);
+      } else {
+        Reflect.deleteProperty(globalThis, "document");
+      }
+    }
+  });
 });

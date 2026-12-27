@@ -756,11 +756,83 @@ export const timelineDeltaSchema = z.object({
 
 export type TimelineDelta = z.infer<typeof timelineDeltaSchema>;
 
+const APPEND_MUTABLE_FIELDS = new Set([
+  "text",
+  "sourceSeqEnd",
+  "createdAt",
+  "messageSeq",
+]);
+
+function areJsonValuesEqual(
+  left: unknown,
+  right: unknown,
+  ignoredKeys?: ReadonlySet<string>,
+): boolean {
+  if (Object.is(left, right)) return true;
+
+  if (
+    typeof left !== "object" ||
+    left === null ||
+    typeof right !== "object" ||
+    right === null
+  ) {
+    return false;
+  }
+
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+
+    for (let i = 0; i < left.length; i += 1) {
+      if (!areJsonValuesEqual(left[i], right[i])) return false;
+    }
+
+    return true;
+  }
+
+  if (Array.isArray(right)) return false;
+
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  const rightKeys = Object.keys(rightObj);
+  let leftDefinedCount = 0;
+
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    const key = leftKeys[i]!;
+
+    if (ignoredKeys?.has(key)) continue;
+    const leftVal = leftObj[key];
+
+    if (leftVal === undefined) continue;
+    leftDefinedCount += 1;
+
+    if (!areJsonValuesEqual(leftVal, rightObj[key])) return false;
+  }
+
+  let rightDefinedCount = 0;
+
+  for (let i = 0; i < rightKeys.length; i += 1) {
+    const key = rightKeys[i]!;
+
+    if (ignoredKeys?.has(key)) continue;
+
+    if (rightObj[key] !== undefined) rightDefinedCount += 1;
+  }
+
+  return leftDefinedCount === rightDefinedCount;
+}
+
 export function computeTimelineRowDelta(
   prevRows: readonly TimelineRow[],
   currentRows: readonly TimelineRow[],
   options?: { baseRevision: string },
 ): TimelineDelta {
+  if (prevRows === currentRows) {
+    return options === undefined
+      ? { upsertRows: [] }
+      : { upsertRows: [], baseRevision: options.baseRevision };
+  }
+
   const prevById = new Map<string, TimelineRow>();
 
   for (const row of prevRows) {
@@ -796,20 +868,7 @@ export function computeTimelineRowDelta(
       row.sourceSeqEnd > previous.sourceSeqEnd &&
       row.text.length > previous.text.length &&
       row.text.startsWith(previous.text) &&
-      JSON.stringify({
-        ...previous,
-        text: "",
-        sourceSeqEnd: 0,
-        createdAt: 0,
-        messageSeq: 0,
-      }) ===
-        JSON.stringify({
-          ...row,
-          text: "",
-          sourceSeqEnd: 0,
-          createdAt: 0,
-          messageSeq: 0,
-        })
+      areJsonValuesEqual(previous, row, APPEND_MUTABLE_FIELDS)
     ) {
       assistantTextAppends.push({
         rowId: row.id,
@@ -819,10 +878,7 @@ export function computeTimelineRowDelta(
         messageSeq: row.messageSeq,
         appendText: row.text.slice(previous.text.length),
       });
-    } else if (
-      previous === undefined ||
-      JSON.stringify(previous) !== JSON.stringify(row)
-    ) {
+    } else if (previous === undefined || !areJsonValuesEqual(previous, row)) {
       upsertRows.push(row);
     }
   }

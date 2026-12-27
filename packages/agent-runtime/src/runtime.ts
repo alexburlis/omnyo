@@ -2784,14 +2784,29 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return threadIdentityRegistry.getProviderSession(threadId);
     },
 
-    async reapIdleProviderSessions({ idleForMs, nowMs, runThreadExclusive }) {
+    async reapIdleProviderSessions({
+      idleForMs,
+      idleLimitMsByProvider,
+      nowMs,
+      runThreadExclusive,
+    }) {
       const reapedSessions: ReapedIdleProviderSession[] = [];
       const retainedSessions: RetainedProviderSession[] = [];
 
       for (const threadId of [...threadRuntimeConfigs.keys()]) {
         const release = async (): Promise<ReapedIdleProviderSession | null> => {
+          const provider = threadRuntimeConfigs.get(threadId)?.providerId;
+
+          const limit =
+            provider &&
+            idleLimitMsByProvider &&
+            Object.hasOwn(idleLimitMsByProvider, provider)
+              ? idleLimitMsByProvider[provider]
+              : undefined;
+
           const inspection = findReapableIdleProviderSession({
-            idleForMs,
+            idleForMs:
+              limit === undefined ? idleForMs : Math.min(idleForMs, limit),
             nowMs,
             threadId,
           });

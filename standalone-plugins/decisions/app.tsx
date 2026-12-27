@@ -37,10 +37,78 @@ function plural(count: number, one: string, many: string): string {
 
 /* ------------------------------------------------------------ data -- */
 
+const DECISION_RELEVANT_CHANGES = new Set([
+  "interactions-changed",
+  "status-changed",
+  "deleted",
+  "archived",
+]);
+
+const NATIVE_REFRESH_DEBOUNCE_MS = 300;
+
 /** Every chat with open decisions and its count. One cheap SELECT. */
 function useNativeRefresh(refresh: () => void): void {
   const sdk = useSdk();
-  useEffect(() => sdk.subscribe({ event: "thread:changed", callback: refresh }), [sdk, refresh]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let deferred = false;
+
+    const schedule = () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        deferred = true;
+
+        return;
+      }
+
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+
+        if (typeof document !== "undefined" && document.hidden) {
+          deferred = true;
+
+          return;
+        }
+
+        refresh();
+      }, NATIVE_REFRESH_DEBOUNCE_MS);
+    };
+
+    const unsubscribe = sdk.subscribe({
+      event: "thread:changed",
+      callback: (event) => {
+        if (
+          event.changes.length > 0 &&
+          !event.changes.some((change) => DECISION_RELEVANT_CHANGES.has(change))
+        ) {
+          return;
+        }
+
+        schedule();
+      },
+    });
+
+    const onVisibilityChange = () => {
+      if (deferred && typeof document !== "undefined" && !document.hidden) {
+        deferred = false;
+        schedule();
+      }
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+
+      unsubscribe();
+    };
+  }, [sdk, refresh]);
 }
 
 function useOpenIndex(): OpenIndexThread[] {

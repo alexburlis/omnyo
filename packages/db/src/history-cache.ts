@@ -284,7 +284,7 @@ export function openHistoryCache(
       chmodSync(cachePath, 0o600);
       sqlite.pragma("journal_mode = WAL");
       sqlite.pragma("synchronous = NORMAL");
-      sqlite.pragma("wal_autocheckpoint = 256");
+      sqlite.pragma("wal_autocheckpoint = 2000");
       sqlite.pragma("journal_size_limit = 16777216");
     }
 
@@ -298,8 +298,11 @@ export function openHistoryCache(
       WHERE key = @key AND source_identity = @sourceIdentity
       AND created_at <= @now AND (expires_at IS NULL OR expires_at > @now)`);
 
-    const existingRecord = sqlite.prepare<[string], HistoryCacheRecord>(
-      `SELECT ${RECORD_COLUMNS} FROM history_cache_records WHERE key = ?`,
+    const existingRecord = sqlite.prepare<
+      [string],
+      HistoryCacheRecord & { lastAccessedAt: number }
+    >(
+      `SELECT ${RECORD_COLUMNS}, last_accessed_at AS lastAccessedAt FROM history_cache_records WHERE key = ?`,
     );
 
     const hasRecord = sqlite.prepare<[string], { present: number }>(
@@ -427,7 +430,9 @@ export function openHistoryCache(
                     "History cache record changed without a new sequence",
                   );
 
-                accessRecord?.run(now, record.key);
+                if (now - previous.lastAccessedAt >= 60_000) {
+                  accessRecord?.run(now, record.key);
+                }
 
                 return { status: "unchanged" };
               }

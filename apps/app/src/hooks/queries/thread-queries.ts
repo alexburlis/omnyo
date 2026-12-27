@@ -1269,14 +1269,22 @@ async function mergeThreadTimelineDelta(
       : null;
 
   if (merged !== null) {
+    const unchangedRows =
+      response.delta.upsertRows.length === 0 &&
+      response.delta.rowOrder === undefined &&
+      (response.delta.assistantTextAppends === undefined ||
+        response.delta.assistantTextAppends.length === 0);
+
     const imageDimensions =
-      previous?.imageDimensions || response.imageDimensions
-        ? { ...previous?.imageDimensions, ...response.imageDimensions }
-        : undefined;
+      response.imageDimensions === undefined
+        ? previous?.imageDimensions
+        : previous?.imageDimensions
+          ? { ...previous.imageDimensions, ...response.imageDimensions }
+          : response.imageDimensions;
 
     return {
       ...response,
-      rows: merged,
+      rows: unchangedRows && previous !== undefined ? previous.rows : merged,
       delta: undefined,
       ...(imageDimensions === undefined ? {} : { imageDimensions }),
     };
@@ -1653,6 +1661,7 @@ function threadTimelineQueryOptions(
         ? 0
         : Infinity,
     gcTime: THREAD_OPEN_CACHE_GC_MS,
+    structuralSharing: false,
     retry: shouldRetryTransientReadQuery,
     retryDelay: TRANSIENT_READ_RETRY_DELAY_MS,
   };

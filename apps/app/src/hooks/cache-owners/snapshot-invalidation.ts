@@ -1,4 +1,8 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import {
+  isDocumentVisible,
+  subscribeToDocumentVisibility,
+} from "@/lib/document-visibility";
 
 type SnapshotInvalidationState =
   | {
@@ -6,12 +10,47 @@ type SnapshotInvalidationState =
       timer: ReturnType<typeof setTimeout>;
       supersedeActive: boolean;
     }
+  | {
+      kind: "waiting-visible";
+      supersedeActive: boolean;
+      unsubscribe: () => void;
+    }
   | { kind: "waiting-for-active"; unsubscribe: () => void }
   | { kind: "canceling-active" };
 
 export function createSnapshotInvalidator(queryKey: QueryKey) {
   const refreshStates = new WeakMap<QueryClient, SnapshotInvalidationState>();
   const filters = { queryKey, exact: true };
+
+  function scheduleVisibilityDeferredRefetch(
+    queryClient: QueryClient,
+    supersedeActive: boolean,
+  ): void {
+    const waitingState: Extract<
+      SnapshotInvalidationState,
+      { kind: "waiting-visible" }
+    > = {
+      kind: "waiting-visible",
+      supersedeActive,
+      unsubscribe: () => {},
+    };
+
+    const unsubscribe = subscribeToDocumentVisibility(() => {
+      if (
+        !isDocumentVisible() ||
+        refreshStates.get(queryClient) !== waitingState
+      ) {
+        return;
+      }
+
+      unsubscribe();
+      refreshStates.delete(queryClient);
+      scheduleDebouncedRefetch(queryClient, waitingState.supersedeActive);
+    });
+
+    waitingState.unsubscribe = unsubscribe;
+    refreshStates.set(queryClient, waitingState);
+  }
 
   function scheduleDebouncedRefetch(
     queryClient: QueryClient,
@@ -21,6 +60,12 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
       kind: "debouncing",
       timer: setTimeout(() => {
         if (refreshStates.get(queryClient) !== entry) {
+          return;
+        }
+
+        if (!isDocumentVisible()) {
+          scheduleVisibilityDeferredRefetch(queryClient, entry.supersedeActive);
+
           return;
         }
 
@@ -100,6 +145,36 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
     const current = refreshStates.get(queryClient);
     const supersedeActive = Boolean(options.supersedeActive);
 
+    if (!isDocumentVisible()) {
+      if (!current) {
+        scheduleVisibilityDeferredRefetch(queryClient, supersedeActive);
+
+        return;
+      }
+
+      switch (current.kind) {
+        case "waiting-visible":
+          current.supersedeActive = current.supersedeActive || supersedeActive;
+
+          return;
+        case "debouncing":
+          clearTimeout(current.timer);
+          scheduleVisibilityDeferredRefetch(
+            queryClient,
+            current.supersedeActive || supersedeActive,
+          );
+
+          return;
+        case "waiting-for-active":
+          current.unsubscribe();
+          scheduleVisibilityDeferredRefetch(queryClient, supersedeActive);
+
+          return;
+        case "canceling-active":
+          return;
+      }
+    }
+
     if (!current) {
       scheduleDebouncedRefetch(queryClient, supersedeActive);
 
@@ -111,6 +186,14 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
         if (supersedeActive) {
           current.supersedeActive = true;
         }
+
+        return;
+      case "waiting-visible":
+        current.unsubscribe();
+        scheduleDebouncedRefetch(
+          queryClient,
+          current.supersedeActive || supersedeActive,
+        );
 
         return;
       case "waiting-for-active":

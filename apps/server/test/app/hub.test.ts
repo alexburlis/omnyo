@@ -1203,4 +1203,45 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
       },
     ]);
   });
+
+  it("hoists threadOwnerResolver and caches stripped payloads across sockets", () => {
+    const hub = new NotificationHub();
+    const resolveThreadOwner = vi.fn(() => "usr_owner");
+    const resourceAccessResolver = vi.fn(() => true);
+    hub.setResourceAccessResolver(resourceAccessResolver, resolveThreadOwner);
+
+    const ownerSocket = createMockHubSocket();
+    const memberA = createMockHubSocket();
+    const memberB = createMockHubSocket();
+
+    hub.registerClient(ownerSocket, { userId: "usr_owner", role: "owner" });
+    hub.registerClient(memberA, { userId: "usr_a", role: "member" });
+    hub.registerClient(memberB, { userId: "usr_b", role: "member" });
+
+    for (const socket of [ownerSocket, memberA, memberB]) {
+      subscribeMockHubSocket(hub, socket, {
+        kind: "thread-detail",
+        threadId: "thr_shared",
+      });
+    }
+
+    hub.notifyThread("thr_shared", ["events-appended"], ALL_USERS_AUDIENCE, {
+      eventTypes: ["item/started"],
+    });
+
+    expect(resolveThreadOwner).toHaveBeenCalledTimes(1);
+    expect(ownerSocket.messages).toHaveLength(1);
+    expect(memberA.messages).toHaveLength(1);
+    expect(memberB.messages).toHaveLength(1);
+    expect(messagesOf(memberA)[0]).toEqual({
+      type: "changed",
+      entity: "thread",
+      id: "thr_shared",
+      changes: ["events-appended"],
+    });
+    expect(memberA.messages[0]).toBe(memberB.messages[0]);
+    expect(messagesOf(ownerSocket)[0]).toMatchObject({
+      metadata: { eventTypes: ["item/started"] },
+    });
+  });
 });

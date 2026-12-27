@@ -66,6 +66,7 @@ function markNewestBlocks(
 export function useStreamingBlockEntrance(
   containerRef: RefObject<HTMLElement | null>,
   streaming: boolean,
+  contentKey?: string,
 ): void {
   const maxBlockCountRef = useRef<number | null>(null);
 
@@ -86,12 +87,13 @@ export function useStreamingBlockEntrance(
     );
 
     const maxBlockCount = maxBlockCountRef.current;
+    const hidden = typeof document !== "undefined" && document.hidden;
 
-    if (maxBlockCount !== null && blockCount > maxBlockCount) {
+    if (!hidden && maxBlockCount !== null && blockCount > maxBlockCount) {
       markNewestBlocks(previews, blockCount - maxBlockCount);
     }
 
     maxBlockCountRef.current =
       maxBlockCount === null ? blockCount : Math.max(maxBlockCount, blockCount);
-  });
+  }, [containerRef, contentKey, streaming]);
 }

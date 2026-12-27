@@ -149,6 +149,7 @@ export const messageBuildOptionsSchema = z.object({
 export type MessageBuildOptions = z.infer<typeof messageBuildOptionsSchema>;
 
 export const timelineWorkerRequestSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("release-history"), threadId: z.string() }),
   z.object({
     kind: z.literal("timeline"),
     id: z.string(),
@@ -194,7 +195,12 @@ export const timelineWorkerRequestSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export type TimelineWorkerRequest = z.infer<typeof timelineWorkerRequestSchema>;
+export type TimelineWorkerCommand = z.infer<typeof timelineWorkerRequestSchema>;
+
+export type TimelineWorkerRequest = Exclude<
+  TimelineWorkerCommand,
+  { kind: "release-history" }
+>;
 
 export const timelineWorkerResultSchema = z.object({
   cacheAdmissions: z.array(historyCacheAdmissionSchema).optional(),

@@ -30,3 +30,35 @@ The full catalog check pins the ordered button labels for 58 cards on 15 shelves
 ## Compare full scorecards
 
 Omit `--diagnostic` to run the full performance suite. Use `report --candidate <file>` to read a full scorecard or `compare --baseline <file> --candidate <file>` to compare compatible runs with the same suite. The three diagnostics (`user-actions`, `browser-actions` and `history-navigation`) cannot serve as baselines.
+
+## Trace a slow Codex tool handoff
+
+For a local diagnostic run, start the host daemon and the coordinator with
+`OMNYO_CODEX_HANDOFF_TRACE=1`. The Codex provider worker inherits the setting
+from the daemon. Trace a pooled chat on the same machine and remove the setting
+after the run. The trace is off by default. It records timings, attempt numbers,
+HTTP status and truncated SHA-256 tags for native thread and call IDs. Treat
+the tags as linkable diagnostic data. The trace excludes prompts, tool contents,
+headers and credentials.
+
+Find the following entries in the daemon and Account Pooler logs.
+
+| Entry                  | What it measures                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Codex handoff bridge` | `command` marks the native command completion notification. `dynamic` marks a runtime tool result about to return to Codex. `output` marks the raw output notification. Each is a separate observation.                                                                                                                                                                                                                      |
+| `Codex handoff relay`  | When a machine proxy is in use, `preparedMs` and `sentMs` measure time from proxy ingress to request preparation and upload to the local transport.                                                                                                                                                                                                                                                                          |
+| `Codex handoff pool`   | `stagesMs` contains cumulative offsets from hub ingress through authorization, body read, history unpacking, parsing, account selection, any pacing wait, final validation, the upstream fetch call and response headers. For a standard Undici POST, `requestCreated`, `sendHeaders` and `bodySent` also show request creation, socket dispatch and upload completion. A null status means the fetch failed before headers. |
+
+Match bridge and pool records by both `thread` and `output`. A missing output
+tag means the request could not be tied to a trailing tool result. Skip ambiguous
+matches. Only use a relay record if its thread and time identify a single request.
+
+On the same machine, subtract the bridge's `atMs` from the pool's
+`ingressAtMs` to estimate the gap before the hub. Add `stagesMs.send` for the
+gap through the fetch call. Use `stagesMs.sendHeaders` for socket dispatch when present. Repeated stages have numbered suffixes. Each retry records only new stages and keeps the original time origin.
+Subtract two stage offsets within the same request for a monotonic duration.
+Do not add cumulative offsets or compare wall clocks across machines.
+
+A bridge notification can arrive after Codex has begun preparing a request.
+The interval before ingress includes scheduling and any private processing
+inside Codex. The trace cannot attribute that time to an internal Codex function.

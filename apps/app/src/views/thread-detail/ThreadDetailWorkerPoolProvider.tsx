@@ -89,6 +89,41 @@ export function ThreadDetailWorkerPoolProvider({
     };
   }, [loaded]);
 
+  useEffect(() => {
+    if (loaded === null || typeof document === "undefined") return;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimer = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+
+    const syncVisibility = () => {
+      if (document.hidden) {
+        if (idleTimer === null) {
+          idleTimer = setTimeout(() => {
+            idleTimer = null;
+            setLoaded(null);
+            setInitializedPool(null);
+            setRequested(false);
+          }, 60_000);
+        }
+      } else {
+        clearTimer();
+      }
+    };
+
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+
+    return () => {
+      clearTimer();
+      document.removeEventListener("visibilitychange", syncVisibility);
+    };
+  }, [loaded]);
+
   const ready =
     !canUseWorkers ||
     loadFailed ||

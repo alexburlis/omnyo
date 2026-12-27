@@ -16,13 +16,11 @@ export interface CreateDesktopRealtimeSocketFactoryArgs {
   origin?: string;
   handshakeTimeoutMs?: number;
   getCookie?: () => Promise<string>;
-  getHeaders?: () =>
-    | Record<string, string>
-    | Promise<Record<string, string>>;
+  getHeaders?: () => Record<string, string> | Promise<Record<string, string>>;
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
   onHeartbeatTick?: () => void;
-  onMessage?: (rawText: string) => void;
+  onMessage?: (rawText: string) => boolean | void;
   onError?: (error: unknown) => void;
 }
 
@@ -257,7 +255,11 @@ export function createDesktopRealtimeSocketFactory(
           }
 
           const text = rawDataToString(data);
-          args.onMessage?.(text);
+
+          if (args.onMessage?.(text) === true) {
+            return;
+          }
+
           adapter.onmessage?.({ data: text });
         });
 

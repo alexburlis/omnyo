@@ -35,6 +35,7 @@ import {
   buildThreadTimelineWithProfile,
   buildTimelineTurnSummaryDetails,
 } from "../../../src/services/threads/timeline.js";
+import { appendRows } from "../../helpers/timeline-cache-fixture.js";
 import { buildThreadConversationOutline } from "../../helpers/conversation-outline-oracle.js";
 import {
   redactThreadHistory,
@@ -109,6 +110,31 @@ async function withDatabase(
     db.$client.close();
     rmSync(directory, { force: true, recursive: true });
   }
+}
+
+function seedActiveHistory(db: DbConnection, threadId: string) {
+  const thread = getThread(db, threadId)!;
+
+  const delta = (text: string) => ({
+    type: "item/agentMessage/delta" as const,
+    turnId: "root",
+    itemId: "message",
+    data: { itemId: "message", delta: text },
+  });
+
+  appendRows({ db, thread }, [
+    { type: "turn/started", turnId: "root" },
+    {
+      type: "item/started",
+      turnId: "root",
+      itemId: "message",
+      itemKind: "agentMessage",
+      data: { item: { id: "message", type: "agentMessage", text: "" } },
+    },
+    ...Array.from({ length: 1_024 }, () => delta("a line.\n")),
+  ]);
+
+  return (text: string) => appendRows({ db, thread }, [delta(text)]);
 }
 
 function seedConversation(db: DbConnection, threadId: string) {
@@ -888,6 +914,86 @@ describe("file-backed canonical page workers", () => {
 
       expect(built.response).toEqual(oracle.response);
     });
+  }, 30_000);
+
+  it("decodes just the next event when 15 active histories change priority", async () => {
+    await withDatabase(async (db, threadId) => {
+      const projectId = getThread(db, threadId)!.projectId;
+
+      const chats = Array.from({ length: 15 }, (_, i) => {
+        const id =
+          i === 0
+            ? threadId
+            : createThread(db, noopNotifier, {
+                projectId,
+                providerId: "codex",
+                status: "active",
+              }).id;
+
+        return { id, append: seedActiveHistory(db, id) };
+      });
+
+      const read = (id: string, priority: "foreground" | "background") =>
+        buildThreadTimelinePage(db, { threadId: id, options, priority });
+
+      const first = await Promise.all(
+        chats.map(({ id }) => read(id, "foreground")),
+      );
+
+      expect(new Set(first.map((result) => result.workerThreadId)).size).toBe(
+        2,
+      );
+
+      for (const [i, chat] of chats.entries()) {
+        expect(first[i]!.profile.decodedEventCount).toBe(1_026);
+        const latest = chat.append(`updated ${i}\n`);
+        const refreshed = await read(chat.id, "background");
+        expect(refreshed.workerThreadId).toBe(first[i]!.workerThreadId);
+        expect(refreshed.profile.decodedEventCount).toBe(1);
+        expect(refreshed.response.maxSeq).toBe(latest);
+        expect(JSON.stringify(refreshed.response)).toContain(`updated ${i}`);
+
+        const reopened = await read(chat.id, "foreground");
+        expect(reopened.profile.decodedEventCount).toBe(0);
+        expect(reopened.response).toEqual(refreshed.response);
+      }
+    });
+  }, 30_000);
+
+  it("expires an unused history on a busy reader and releases an invalidated one", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    try {
+      await withDatabase(async (db, threadId) => {
+        const hot = createThread(db, noopNotifier, {
+          projectId: getThread(db, threadId)!.projectId,
+          providerId: "codex",
+          status: "active",
+        });
+
+        const append = seedActiveHistory(db, threadId);
+        const appendHot = seedActiveHistory(db, hot.id);
+
+        const read = (id: string) =>
+          buildThreadTimelinePage(db, { threadId: id, options });
+
+        const first = await read(threadId);
+        vi.advanceTimersByTime(30_000);
+        expect((await read(hot.id)).workerThreadId).toBe(first.workerThreadId);
+        vi.advanceTimersByTime(16_000);
+
+        append("reopened\n");
+        appendHot("still hot\n");
+        const reopened = await read(threadId);
+        expect(reopened.workerThreadId).toBe(first.workerThreadId);
+        expect(reopened.profile.decodedEventCount).toBe(1_027);
+        expect((await read(hot.id)).profile.decodedEventCount).toBe(1);
+        invalidateThreadHistoryBuilders(db, hot.id);
+        expect((await read(hot.id)).profile.decodedEventCount).toBe(1_027);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   }, 30_000);
 
   it("retains incremental decode across coordinator and unrelated cache writes but rebuilds on a foreign rewrite", async () => {

@@ -19,6 +19,7 @@ import { ingestThreadDetailBootstrap } from "./thread-detail-cache-owner";
 import {
   THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS,
   admitThreadTimelineHistory,
+  exceedsTimelineRowsTextBudget,
   getThreadOpenRuntimeId,
   getThreadTimelineRuntimeId,
   rememberThreadTimelineRuntimeId,
@@ -40,6 +41,8 @@ export const THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES = 2 * 1024 * 1024;
 export const THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS = 2_000;
 
 export const THREAD_OPEN_SNAPSHOT_WRITE_IDLE_TIMEOUT_MS = 5_000;
+
+export const THREAD_OPEN_SNAPSHOT_ACTIVE_WRITE_INTERVAL_MS = 15_000;
 
 const SNAPSHOT_SCHEMA_VERSION = 3;
 
@@ -404,6 +407,18 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   let writerAccount = snapshotAccount(queryClient);
   const pending = new Set<string>();
   const deleted = new Set<string>();
+
+  const lastWrittenByThreadId = new Map<
+    string,
+    {
+      account: string;
+      runtimeId: string;
+      savedAt: number;
+      bootstrap: ThreadWithIncludesResponse;
+      timeline: ThreadTimelineResponse;
+    }
+  >();
+
   let targets: ReadonlySet<string> = new Set();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -455,6 +470,41 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
         )
           continue;
 
+        const previous = lastWrittenByThreadId.get(threadId);
+        const now = Date.now();
+
+        if (
+          previous !== undefined &&
+          previous.account === account &&
+          previous.runtimeId === runtimeId &&
+          previous.bootstrap === bootstrap &&
+          previous.timeline === timeline
+        ) {
+          continue;
+        }
+
+        if (
+          previous !== undefined &&
+          previous.account === account &&
+          previous.runtimeId === runtimeId &&
+          bootstrap.status === "active" &&
+          previous.bootstrap.status === "active" &&
+          now - previous.savedAt < THREAD_OPEN_SNAPSHOT_ACTIVE_WRITE_INTERVAL_MS
+        ) {
+          continue;
+        }
+
+        if (
+          exceedsTimelineRowsTextBudget(
+            timeline.rows,
+            THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES,
+          )
+        ) {
+          lastWrittenByThreadId.delete(threadId);
+          deleted.add(threadId);
+          continue;
+        }
+
         const record: SnapshotRecord = {
           account,
           schema: SNAPSHOT_SCHEMA_VERSION,
@@ -462,17 +512,31 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           origin,
           threadId,
           runtimeId,
-          savedAt: Date.now(),
+          savedAt: now,
           bootstrap,
           timeline,
         };
 
-        if (measureBytes(record) <= THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES)
+        if (measureBytes(record) <= THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES) {
           records.push(record);
-        else deleted.add(threadId);
+          lastWrittenByThreadId.set(threadId, {
+            account,
+            runtimeId,
+            savedAt: now,
+            bootstrap,
+            timeline,
+          });
+        } else {
+          lastWrittenByThreadId.delete(threadId);
+          deleted.add(threadId);
+        }
       }
 
       pending.clear();
+
+      for (const threadId of deleted) {
+        lastWrittenByThreadId.delete(threadId);
+      }
 
       const deletedKeys = [...deleted].map((threadId) =>
         snapshotKey(origin, threadId),

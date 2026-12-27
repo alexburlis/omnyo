@@ -155,6 +155,8 @@ export function readEnvironmentWorkStatusDisplay(
     : null;
 }
 
+const ENVIRONMENT_WORK_STATUS_DEDUPE_MS = 60_000;
+
 export function rememberEnvironmentWorkStatusDisplay(
   environmentId: string,
   mergeBaseBranch: string | null,
@@ -166,10 +168,18 @@ export function rememberEnvironmentWorkStatusDisplay(
   if (!storage || !scope) return;
 
   const now = Date.now();
+  const existing = readDisplayRecords(storage);
+  const previous = existing.find((record) => isScopeRecord(record, scope));
 
-  const others = readDisplayRecords(storage).filter(
-    (record) => !isScopeRecord(record, scope),
-  );
+  if (
+    previous !== undefined &&
+    now - previous.savedAt < ENVIRONMENT_WORK_STATUS_DEDUPE_MS &&
+    JSON.stringify(previous.response) === JSON.stringify(response)
+  ) {
+    return;
+  }
+
+  const others = existing.filter((record) => !isScopeRecord(record, scope));
 
   const record: PersistedDisplayRecord = { ...scope, savedAt: now, response };
 

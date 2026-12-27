@@ -87,6 +87,7 @@ function observeStreamingWords(
     STREAMING_WORD_SELECTOR,
   );
 
+  const hidden = typeof document !== "undefined" && document.hidden;
   const now = performance.now();
   const present = new Set<number>();
 
@@ -97,12 +98,13 @@ function observeStreamingWords(
     let arrival = state.arrivals.get(ordinal);
 
     if (arrival === undefined) {
-      arrival = state.observed
-        ? Math.min(
-            now + STREAMING_WORD_FADE_MS / 4,
-            Math.max(now, state.lastArrival + STREAMING_WORD_STAGGER_MS),
-          )
-        : Number.NEGATIVE_INFINITY;
+      arrival =
+        state.observed && !hidden
+          ? Math.min(
+              now + STREAMING_WORD_FADE_MS / 4,
+              Math.max(now, state.lastArrival + STREAMING_WORD_STAGGER_MS),
+            )
+          : Number.NEGATIVE_INFINITY;
       state.arrivals.set(ordinal, arrival);
       state.lastArrival = arrival;
     }
@@ -115,6 +117,14 @@ function observeStreamingWords(
   }
 
   state.observed = true;
+
+  if (hidden) {
+    paintStreamingWords(state, now);
+    state.fading.length = 0;
+    stopStreamingWordFrame(state);
+
+    return;
+  }
 
   if (paintStreamingWords(state, now)) {
     scheduleStreamingWordFrame(state);
@@ -135,6 +145,16 @@ function createStreamingReplyTailState(): StreamingReplyTailState {
 }
 
 function resetStreamingWords(state: StreamingReplyTailState): void {
+  if (
+    state.frame === null &&
+    !state.observed &&
+    state.arrivals.size === 0 &&
+    state.tailKey === null &&
+    state.fading.length === 0
+  ) {
+    return;
+  }
+
   stopStreamingWordFrame(state);
   state.arrivals.clear();
   state.lastArrival = Number.NEGATIVE_INFINITY;
@@ -147,6 +167,7 @@ export function useStreamingReplyTail(
   containerRef: RefObject<HTMLElement | null>,
   enabled: boolean,
   tailKey: string,
+  contentKey?: string,
 ): void {
   const [state] = useState(createStreamingReplyTailState);
 
@@ -160,7 +181,7 @@ export function useStreamingReplyTail(
     }
 
     observeStreamingWords(state, container, tailKey);
-  });
+  }, [containerRef, contentKey, enabled, state, tailKey]);
 
   useEffect(() => () => stopStreamingWordFrame(state), [state]);
 }

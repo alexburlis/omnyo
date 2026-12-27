@@ -740,6 +740,206 @@ describe("codex subagent activity correlation", () => {
     },
   });
 
+  const childThread = "agent-thread-1";
+
+  const childCall = {
+    callId: "child-shell",
+    turnId: "early",
+    providerThreadId: childThread,
+  };
+
+  const childOutput = [
+    turnStarted("early", childThread),
+    rawShellCall(childCall),
+    completedCommand({ ...childCall, aggregatedOutput: "partial" }),
+    rawShellOutput({ ...childCall, output: "Output:\nrecovered\n" }),
+    codexEvent("item/agentMessage/delta", {
+      threadId: childThread,
+      turnId: "early",
+      itemId: "answer",
+      delta: "Done.",
+    }),
+    codexEvent("item/completed", {
+      threadId: childThread,
+      turnId: "early",
+      completedAtMs: 0,
+      item: {
+        type: "agentMessage",
+        id: "answer",
+        text: "Done.",
+        phase: null,
+        memoryCitation: null,
+        delivery: null,
+        questions: null,
+      },
+    }),
+    turnCompleted("early", childThread),
+  ];
+
+  it.each(Array.from({ length: childOutput.length + 1 }, (_, i) => i))(
+    "publishes the whole child in order with delegation after %i notifications",
+    (split) => {
+      const h = createHarness();
+      h.translate(turnStarted("parent-turn"));
+      h.translator.observeChildThread(childThread);
+      const activity = subAgentActivity({ id: "spawn-1", kind: "started" });
+
+      const events = [
+        ...childOutput.slice(0, split),
+        activity,
+        ...childOutput.slice(split),
+      ].flatMap(h.translate);
+
+      const parentToolCallId = h.itemId("spawn-1");
+      const childScope = turnScope(h.turnId("early"));
+
+      const child = events.filter(
+        (event) =>
+          "turnId" in event.scope && event.scope.turnId === h.turnId("early"),
+      );
+
+      expect(events[0]).toMatchObject({
+        type: "item/started",
+        item: { type: "delegation", id: parentToolCallId },
+      });
+      expect(child[0]).toMatchObject({
+        type: "turn/started",
+        scope: childScope,
+        parentToolCallId,
+      });
+      expect(child.at(-1)).toMatchObject({
+        type: "turn/completed",
+        status: "completed",
+      });
+      expect(
+        child.filter((event) => event.type === "item/completed"),
+      ).toMatchObject([
+        {
+          item: {
+            type: "commandExecution",
+            aggregatedOutput: "recovered\n",
+            parentToolCallId,
+          },
+        },
+        { item: { type: "agentMessage", text: "Done.", parentToolCallId } },
+      ]);
+      expect(events.at(-1)).toMatchObject({
+        type: "item/completed",
+        item: { id: parentToolCallId, status: "completed" },
+      });
+      expect([activity, ...childOutput].flatMap(h.translate)).toEqual([]);
+    },
+  );
+
+  it("keeps the final answer when the parent finishes without a delegation notification", () => {
+    const h = createHarness();
+    h.translate(turnStarted("parent-turn"));
+    h.translator.observeChildThread(childThread);
+    expect(h.translate(childOutput[0]!)).toEqual([]);
+    h.translator.observeChildThread(childThread, rootProviderThreadId);
+
+    const events = [
+      ...childOutput.slice(1),
+      turnCompleted("parent-turn"),
+    ].flatMap(h.translate);
+
+    const start = events.find((event) => event.type === "item/started");
+    const parentToolCallId = start?.item.id;
+    expect(parentToolCallId).toBeTruthy();
+    expect(events[1]).toMatchObject({ type: "turn/started", parentToolCallId });
+    expect(events.slice(-4)).toMatchObject([
+      {
+        type: "item/completed",
+        item: { type: "agentMessage", parentToolCallId, text: "Done." },
+      },
+      { type: "turn/completed", scope: turnScope(h.turnId("early")) },
+      {
+        type: "item/completed",
+        item: { id: parentToolCallId, status: "completed" },
+      },
+      { type: "turn/completed", scope: turnScope(h.turnId("parent-turn")) },
+    ]);
+    expect(
+      h.translate(subAgentActivity({ id: "late", kind: "started" })),
+    ).toEqual([]);
+    expect(h.translator.isSubAgentOpen(childThread)).toBe(false);
+  });
+
+  it.each(["child", "parent"])(
+    "settles a buffered turn once if the %s exits before delegation",
+    (exiting) => {
+      const h = createHarness();
+      h.translate(turnStarted("parent-turn"));
+      h.translator.observeChildThread(childThread, rootProviderThreadId);
+      expect(childOutput.slice(0, -1).flatMap(h.translate)).toEqual([]);
+
+      const close = codexEvent("thread/closed", {
+        threadId: exiting === "child" ? childThread : rootProviderThreadId,
+      });
+
+      const events = h.translate(close);
+      expect(events.slice(-3)).toMatchObject([
+        {
+          type: "item/completed",
+          item: { type: "agentMessage", text: "Done." },
+        },
+        {
+          type: "turn/completed",
+          scope: turnScope(h.turnId("early")),
+          status: "failed",
+        },
+        {
+          type: "item/completed",
+          item: { type: "delegation", status: "failed" },
+        },
+      ]);
+      expect(
+        [close, turnCompleted("early", childThread)].flatMap(h.translate),
+      ).toEqual([]);
+      expect(h.translator.isSubAgentOpen(childThread)).toBe(false);
+    },
+  );
+
+  it("binds a reopened child's early items to the new follow-up once", () => {
+    const h = createHarness();
+    h.translate(turnStarted("parent-turn"));
+    h.translate(subAgentActivity({ id: "spawn", kind: "started" }));
+    h.translate(turnStarted("first", childThread));
+    h.translate(turnCompleted("first", childThread));
+    h.translator.observeChildThread(childThread, rootProviderThreadId);
+    const activity = subAgentActivity({ id: "followup", kind: "interacted" });
+
+    const events = [
+      ...childOutput.slice(1, -1),
+      activity,
+      turnStarted("early", childThread),
+      turnCompleted("early", childThread),
+      activity,
+      turnCompleted("early", childThread),
+    ].flatMap(h.translate);
+
+    const parentToolCallId = h.itemId("followup");
+    expect(events[0]).toMatchObject({
+      type: "item/started",
+      item: { id: parentToolCallId },
+    });
+    expect(
+      events.filter((event) => event.type === "turn/started"),
+    ).toMatchObject([{ parentToolCallId }]);
+    expect(
+      events.filter((event) => event.type === "turn/completed"),
+    ).toHaveLength(1);
+    expect(
+      events.filter((event) => event.type === "item/completed"),
+    ).toMatchObject([
+      { item: { type: "commandExecution", parentToolCallId } },
+      { item: { type: "agentMessage", parentToolCallId, text: "Done." } },
+      {
+        item: { type: "delegation", id: parentToolCallId, status: "completed" },
+      },
+    ]);
+  });
+
   it("links a child that already finished before the delegation arrived", () => {
     const h = createHarness();
     h.translator.observeChildThread("agent-thread-1");

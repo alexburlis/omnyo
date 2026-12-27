@@ -43,16 +43,34 @@ let trimScheduled = false;
 function messageBoxes(messageId: string): MessageBoxes {
   const known = boxesByMessage.get(messageId);
 
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    boxesByMessage.delete(messageId);
+    boxesByMessage.set(messageId, known);
+
+    return known;
+  }
 
   const stored = cache.read(cache.key(messageId))?.fences ?? {};
 
-  boxesByMessage.set(messageId, stored);
+  rememberInMemory(messageId, stored);
 
   return stored;
 }
 
+function rememberInMemory(messageId: string, boxes: MessageBoxes): void {
+  if (boxesByMessage.has(messageId)) boxesByMessage.delete(messageId);
+  boxesByMessage.set(messageId, boxes);
+
+  while (boxesByMessage.size > MESSAGE_LIMIT) {
+    const oldest = boxesByMessage.keys().next().value;
+
+    if (oldest === undefined) break;
+    boxesByMessage.delete(oldest);
+  }
+}
+
 function trimOldestMessages(): void {
+  trimScheduled = false;
   const keys = cache.keys();
 
   if (keys.length <= MESSAGE_LIMIT) return;
@@ -122,7 +140,7 @@ export function rememberCodeFenceBox(
     ].slice(0, WIDTHS_PER_FENCE),
   };
 
-  boxesByMessage.set(messageId, next);
+  rememberInMemory(messageId, next);
   savedThisSession.add(messageId);
   cache.write(cache.key(messageId), { seen: Date.now(), fences: next });
   scheduleTrim();

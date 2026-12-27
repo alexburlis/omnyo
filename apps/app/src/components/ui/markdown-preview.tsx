@@ -255,6 +255,7 @@ interface MarkdownCodeRendererProps extends MarkdownCodeProps {
   linkRouting?: MarkdownLinkRouting;
   preferredTheme: Theme;
   rewriteLocalhostLinks: boolean;
+  streaming?: boolean;
 }
 
 type MarkdownHeadingProps = ComponentPropsWithoutRef<"h1"> & ExtraProps;
@@ -895,6 +896,7 @@ function MarkdownCodeBlock({
   imagePolicy,
   language,
   preferredTheme,
+  streaming = false,
 }: {
   codeCollapse: MarkdownCodeCollapse;
   codeProps: ComponentPropsWithoutRef<"code">;
@@ -902,16 +904,17 @@ function MarkdownCodeBlock({
   imagePolicy: MarkdownImagePolicy;
   language: string | null;
   preferredTheme: Theme;
+  streaming?: boolean;
 }) {
   const [softWrap, setSoftWrap] = useState(false);
   const [expanded, setExpanded] = useState(codeCollapse !== "collapsed");
 
   const highlightedHtml = useMemo(
     () =>
-      language !== "mermaid"
-        ? highlightMarkdownCode({ code: codeText, language })
-        : null,
-    [language, codeText],
+      streaming || language === "mermaid"
+        ? null
+        : highlightMarkdownCode({ code: codeText, language }),
+    [language, codeText, streaming],
   );
 
   const highlightedMarkup = useMemo(
@@ -1063,6 +1066,7 @@ function MarkdownCode({
   node: _node,
   preferredTheme,
   rewriteLocalhostLinks,
+  streaming,
   "data-code-fence-offset": codeFenceOffset,
   "data-code-fence-closed": codeFenceClosed,
   ...props
@@ -1087,6 +1091,7 @@ function MarkdownCode({
         imagePolicy={imagePolicy}
         language={language}
         preferredTheme={preferredTheme}
+        streaming={streaming}
       />
     );
 
@@ -1697,6 +1702,7 @@ interface MarkdownMediaConfig {
   preferredTheme: Theme;
   rewriteLocalhostLinks: boolean;
   setExpandedImage: ExpandedMarkdownImageSetter;
+  streaming: boolean;
 }
 
 const MarkdownMediaContext = createContext<MarkdownMediaConfig | null>(null);
@@ -1717,6 +1723,7 @@ function MarkdownCodeRenderer(props: MarkdownCodeProps) {
     linkRouting,
     preferredTheme,
     rewriteLocalhostLinks,
+    streaming,
   } = useMarkdownMediaConfig();
 
   return (
@@ -1728,6 +1735,7 @@ function MarkdownCodeRenderer(props: MarkdownCodeProps) {
       linkRouting={linkRouting}
       preferredTheme={preferredTheme}
       rewriteLocalhostLinks={rewriteLocalhostLinks}
+      streaming={streaming}
     />
   );
 }
@@ -2457,6 +2465,7 @@ interface PreprocessMarkdownSourceOptions {
   normalizeLocalFileLinks: boolean;
   normalizePromptBlockquotes: boolean;
   messageDirectiveNames: ReadonlySet<string>;
+  skipCache?: boolean;
 }
 
 interface PreprocessMarkdownSourceResult {
@@ -2487,16 +2496,22 @@ function preprocessMarkdownSource(
     normalizeLocalFileLinks,
     normalizePromptBlockquotes,
     messageDirectiveNames,
+    skipCache = false,
   }: PreprocessMarkdownSourceOptions,
 ): PreprocessMarkdownSourceResult {
-  const cacheKey = `${normalizeLocalFileLinks ? 1 : 0}${normalizePromptBlockquotes ? 1 : 0}\u0000${getDirectiveNamesKey(messageDirectiveNames)}\u0000${raw}`;
-  const cached = preprocessMarkdownCache.get(cacheKey);
+  const cacheKey = skipCache
+    ? null
+    : `${normalizeLocalFileLinks ? 1 : 0}${normalizePromptBlockquotes ? 1 : 0}\u0000${getDirectiveNamesKey(messageDirectiveNames)}\u0000${raw}`;
 
-  if (cached !== undefined) {
-    preprocessMarkdownCache.delete(cacheKey);
-    preprocessMarkdownCache.set(cacheKey, cached);
+  if (cacheKey !== null) {
+    const cached = preprocessMarkdownCache.get(cacheKey);
 
-    return cached;
+    if (cached !== undefined) {
+      preprocessMarkdownCache.delete(cacheKey);
+      preprocessMarkdownCache.set(cacheKey, cached);
+
+      return cached;
+    }
   }
 
   const localNormalized = normalizeLocalFileLinks
@@ -2517,12 +2532,14 @@ function preprocessMarkdownSource(
     ),
   };
 
-  preprocessMarkdownCache.set(cacheKey, result);
+  if (cacheKey !== null) {
+    preprocessMarkdownCache.set(cacheKey, result);
 
-  if (preprocessMarkdownCache.size > PREPROCESS_CACHE_MAX_ENTRIES) {
-    const oldest = preprocessMarkdownCache.keys().next().value;
+    if (preprocessMarkdownCache.size > PREPROCESS_CACHE_MAX_ENTRIES) {
+      const oldest = preprocessMarkdownCache.keys().next().value;
 
-    if (oldest !== undefined) preprocessMarkdownCache.delete(oldest);
+      if (oldest !== undefined) preprocessMarkdownCache.delete(oldest);
+    }
   }
 
   return result;
@@ -2620,11 +2637,13 @@ function MarkdownPreviewComponent({
 
   const imageSourceOffset = useMemo(
     () =>
-      preprocessMarkdownSource(sourcePrefix, {
-        normalizeLocalFileLinks,
-        normalizePromptBlockquotes: false,
-        messageDirectiveNames,
-      }).body.length,
+      sourcePrefix.length === 0
+        ? 0
+        : preprocessMarkdownSource(sourcePrefix, {
+            normalizeLocalFileLinks,
+            normalizePromptBlockquotes: false,
+            messageDirectiveNames,
+          }).body.length,
     [sourcePrefix, normalizeLocalFileLinks, messageDirectiveNames],
   );
 
@@ -2655,12 +2674,14 @@ function MarkdownPreviewComponent({
         normalizeLocalFileLinks,
         normalizePromptBlockquotes: promptMentions !== undefined,
         messageDirectiveNames,
+        skipCache: streamingTail,
       }),
     [
       substitutedContent,
       normalizeLocalFileLinks,
       promptMentions,
       messageDirectiveNames,
+      streamingTail,
     ],
   );
 
@@ -2776,18 +2797,11 @@ function MarkdownPreviewComponent({
   const mediaRenderConfig = useMemo(
     () => ({
       imagePolicy,
-      imageSourceOffset,
       linkRouting,
       preferredTheme,
       rewriteLocalhostLinks,
     }),
-    [
-      imagePolicy,
-      imageSourceOffset,
-      linkRouting,
-      preferredTheme,
-      rewriteLocalhostLinks,
-    ],
+    [imagePolicy, linkRouting, preferredTheme, rewriteLocalhostLinks],
   );
 
   const markdownPieceRenderConfig = useMemo(
@@ -3095,6 +3109,7 @@ function MarkdownPreviewComponent({
       preferredTheme,
       rewriteLocalhostLinks,
       setExpandedImage,
+      streaming: streamingTail,
     }),
     [
       codeCollapse,
@@ -3105,6 +3120,7 @@ function MarkdownPreviewComponent({
       preferredTheme,
       rewriteLocalhostLinks,
       setExpandedImage,
+      streamingTail,
     ],
   );
 

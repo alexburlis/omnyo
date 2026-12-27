@@ -4,7 +4,16 @@ const listeners = new Set<() => void>();
 
 let revision = 0;
 
+function syncDocumentHiddenAttribute(): void {
+  if (typeof document === "undefined") return;
+  document.documentElement?.toggleAttribute(
+    "data-document-hidden",
+    !isDocumentVisible(),
+  );
+}
+
 function notifyListeners(): void {
+  syncDocumentHiddenAttribute();
   revision += 1;
 
   for (const listener of listeners) {
@@ -13,6 +22,7 @@ function notifyListeners(): void {
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
+  syncDocumentHiddenAttribute();
   document.addEventListener("visibilitychange", notifyListeners);
   window.addEventListener("pageshow", notifyListeners);
   window.addEventListener("focus", notifyListeners);

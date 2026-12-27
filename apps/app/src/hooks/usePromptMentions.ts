@@ -122,15 +122,18 @@ export function usePromptMentions(
   const setQuery = useCallback(
     (query: string | null, trigger: PluginMentionTrigger | null) => {
       if (query === null) {
-        setActiveMention(null);
+        setActiveMention((prev) => (prev === null ? prev : null));
 
         return;
       }
 
-      setActiveMention({
-        query,
-        trigger: trigger ?? DEFAULT_PLUGIN_MENTION_TRIGGER,
-      });
+      const nextTrigger = trigger ?? DEFAULT_PLUGIN_MENTION_TRIGGER;
+
+      setActiveMention((prev) =>
+        prev !== null && prev.query === query && prev.trigger === nextTrigger
+          ? prev
+          : { query, trigger: nextTrigger },
+      );
     },
     [],
   );

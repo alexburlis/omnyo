@@ -26,6 +26,102 @@ const MAX_STORED_ROOT_BYTES = 4 * 1024 * 1024;
 
 const MAX_EXPANDED_ROOT_BYTES = 32 * 1024 * 1024;
 
+const ROOT_LRU_MAX_ENTRIES = 64;
+
+const ROOT_LRU_MAX_BYTES = 16 * 1024 * 1024;
+
+interface RootLruEntry {
+  key: string;
+  threadId: string;
+  projection: CompletedRootProjection;
+  bytes: number;
+}
+
+interface RootLruCache {
+  entries: Map<string, RootLruEntry>;
+  totalBytes: number;
+}
+
+const rootLruByDb = new WeakMap<DbConnection, RootLruCache>();
+
+function rootLruFor(db: DbConnection): RootLruCache {
+  let lru = rootLruByDb.get(db);
+
+  if (lru === undefined) {
+    lru = { entries: new Map(), totalBytes: 0 };
+    rootLruByDb.set(db, lru);
+  }
+
+  return lru;
+}
+
+function getRootLru(db: DbConnection, key: string): RootLruEntry | undefined {
+  const lru = rootLruByDb.get(db);
+
+  if (lru === undefined) return undefined;
+  const entry = lru.entries.get(key);
+
+  if (entry === undefined) return undefined;
+  lru.entries.delete(key);
+  lru.entries.set(key, entry);
+
+  return entry;
+}
+
+function setRootLru(
+  db: DbConnection,
+  key: string,
+  threadId: string,
+  projection: CompletedRootProjection,
+  bytes: number,
+): void {
+  if (bytes > ROOT_LRU_MAX_BYTES) return;
+  const lru = rootLruFor(db);
+  const previous = lru.entries.get(key);
+
+  if (previous !== undefined) {
+    lru.entries.delete(key);
+    lru.totalBytes -= previous.bytes;
+  }
+
+  lru.entries.set(key, { key, threadId, projection, bytes });
+  lru.totalBytes += bytes;
+
+  while (
+    lru.entries.size > ROOT_LRU_MAX_ENTRIES ||
+    lru.totalBytes > ROOT_LRU_MAX_BYTES
+  ) {
+    const oldest = lru.entries.entries().next().value;
+
+    if (oldest === undefined) break;
+    lru.entries.delete(oldest[0]);
+    lru.totalBytes -= oldest[1].bytes;
+  }
+}
+
+export function forgetCompletedRootProjections(
+  db: DbConnection,
+  threadId?: string,
+): void {
+  const lru = rootLruByDb.get(db);
+
+  if (lru === undefined) return;
+
+  if (threadId === undefined) {
+    lru.entries.clear();
+    lru.totalBytes = 0;
+
+    return;
+  }
+
+  for (const [key, entry] of lru.entries) {
+    if (entry.threadId === threadId) {
+      lru.entries.delete(key);
+      lru.totalBytes -= entry.bytes;
+    }
+  }
+}
+
 export const completedRootProjectionSchema = z.object({
   key: z.string(),
   rootTurnId: z.string(),
@@ -111,12 +207,54 @@ export function loadCompletedRootProjection(
 
   if (reused !== undefined) return reused;
 
-  for (const revisioned of [false, true]) {
-    const key = rootKey(
-      revisioned ? snapshotIdentity(db, cache) : cache.identity,
-      turnId,
-    );
+  const keys: Array<{ revisioned: boolean; key: string }> = [
+    { revisioned: false, key: rootKey(cache.identity, turnId) },
+    { revisioned: true, key: rootKey(snapshotIdentity(db, cache), turnId) },
+  ];
 
+  for (const { revisioned, key } of keys) {
+    const lruHit = getRootLru(db, key);
+
+    if (lruHit === undefined) continue;
+
+    if (
+      lruHit.projection.expiresAt !== null &&
+      lruHit.projection.expiresAt <= Date.now()
+    ) {
+      const lru = rootLruByDb.get(db);
+
+      if (lru !== undefined && lru.entries.delete(key)) {
+        lru.totalBytes -= lruHit.bytes;
+      }
+
+      continue;
+    }
+
+    const projection = lruHit.projection;
+
+    if (
+      projection.key === key &&
+      projection.rootTurnId === turnId &&
+      projection.sourceSeqEnd <= maxSeq &&
+      revisioned === (projection.snapshot !== undefined) &&
+      (projection.snapshot === undefined ||
+        (projection.snapshot.maxSeq <= maxSeq &&
+          projection.snapshot.status === cache.status &&
+          projection.snapshot.interruptionSequence ===
+            cache.interruptionSequence))
+    ) {
+      if (cache.expandedBytes + lruHit.bytes > MAX_EXPANDED_ROOT_BYTES) {
+        return null;
+      }
+
+      cache.expandedBytes += lruHit.bytes;
+      cache.reused.set(turnId, projection);
+
+      return projection;
+    }
+  }
+
+  for (const { revisioned, key } of keys) {
     const stored = readHistoryCache(db, key);
 
     if (
@@ -161,6 +299,7 @@ export function loadCompletedRootProjection(
             cache.interruptionSequence)
       )
         continue;
+      setRootLru(db, key, cache.threadId, projection, json.byteLength);
       cache.expandedBytes += json.byteLength;
       cache.reused.set(turnId, projection);
 

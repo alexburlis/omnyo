@@ -43,6 +43,7 @@ import {
   type ComposerPredictionModelsResult,
   type composerPredictionSchema,
 } from "./prediction-contract.js";
+import { HandoffTiming, type HandoffReporter } from "./handoff-timing.js";
 import type { PoolTelemetry, PoolTrafficContext } from "./telemetry.js";
 import {
   retryAvailabilitySchema,
@@ -255,6 +256,7 @@ interface HubOptions {
   resolveBotRoute?: ((sessionId: string) => BotRoute | null) | undefined;
   codexUsageUrl: string;
   telemetry?: PoolTelemetry;
+  onHandoffTiming?: HandoffReporter;
   accounts: AccountStore;
   quotas: QuotaStore;
   affinity: PoolAffinityStore;
@@ -572,6 +574,13 @@ export class AccountPoolHub {
     ) => Promise<Uint8Array | null>,
     traffic?: PoolTrafficContext,
   ): Promise<Response> {
+    const timing =
+      provider === "codex" &&
+      this.options.onHandoffTiming &&
+      (routePath === RESPONSES_ROUTE || routePath === HISTORY_ROUTE)
+        ? new HandoffTiming(this.options.onHandoffTiming)
+        : undefined;
+
     const adapter = this.adapter(provider);
 
     const stamped = hasStampedRun(request);
@@ -679,6 +688,7 @@ export class AccountPoolHub {
     )
       return this.listCodexModels(request, adapter, identity);
 
+    timing?.mark("authorized");
     const alternate = routePath === HISTORY_ROUTE;
 
     const scope =
@@ -701,6 +711,7 @@ export class AccountPoolHub {
       );
 
       if (patch === null) return historyMiss();
+      timing?.mark("readBody");
 
       if (traffic)
         this.options.telemetry?.recordUpload(
@@ -763,6 +774,7 @@ export class AccountPoolHub {
       wire = historyToWire(entry, encoding);
     } else {
       wire = new Uint8Array(await request.arrayBuffer());
+      timing?.mark("readBody");
 
       if (traffic)
         this.options.telemetry?.recordUpload(
@@ -781,6 +793,8 @@ export class AccountPoolHub {
             );
     }
 
+    timing?.mark("history");
+
     let parsed:
       | Awaited<ReturnType<ProviderAdapter["parseRequest"]>>
       | undefined;
@@ -788,12 +802,14 @@ export class AccountPoolHub {
     if (entry) {
       const headers = new Headers(dispatch.headers);
       headers.delete("content-encoding");
-      parsed = await adapter.parseRequest(entry.bytes, headers);
+      parsed = await adapter.parseRequest(entry.bytes, headers, !!timing);
+      timing?.mark("parse");
     }
 
     const body = await wire;
 
     if (!body) return historyMiss();
+    timing?.mark("wireReady");
 
     const response = await this.forward(
       dispatch,
@@ -807,6 +823,7 @@ export class AccountPoolHub {
       identity.purpose === "model-list",
       bot ?? undefined,
       parsed,
+      timing,
     );
 
     if (scope !== null && response.ok && !stopped.aborted && entry !== null) {
@@ -2781,6 +2798,7 @@ export class AccountPoolHub {
     isModelList = false,
     bot?: IncludedRoute,
     parsedHistory?: Awaited<ReturnType<ProviderAdapter["parseRequest"]>>,
+    timing?: HandoffTiming,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
 
@@ -2819,8 +2837,14 @@ export class AccountPoolHub {
         .map((account) => account.id),
     );
 
+    timing?.mark("accounts");
+
     const parsed =
-      parsedHistory ?? (await adapter.parseRequest(body, request.headers));
+      parsedHistory ??
+      (await adapter.parseRequest(body, request.headers, !!timing));
+
+    if (!parsedHistory) timing?.mark("parse");
+    timing?.parsed(parsed.affinityId, parsed.handoffOutput);
 
     const family = parsed.family;
 
@@ -2920,6 +2944,8 @@ export class AccountPoolHub {
       while (attempted.size < candidateIds.size) {
         signal.throwIfAborted();
 
+        timing?.mark("selectStart");
+
         const selected = await this.select(
           adapter.provider,
           candidateIds,
@@ -2943,6 +2969,8 @@ export class AccountPoolHub {
             ]),
           },
         );
+
+        timing?.mark("selected");
 
         if (
           !metadata &&
@@ -2999,7 +3027,9 @@ export class AccountPoolHub {
           if (activePacing !== undefined) {
             pacing = activePacing;
             waited.add(selected.account.id);
+            timing?.mark("waitStart");
             await abortable(activePacing.result, signal);
+            timing?.mark("waitEnd");
           } else if (
             heldMs > MAX_INLINE_HOLD_MS ||
             waited.has(selected.account.id)
@@ -3022,7 +3052,9 @@ export class AccountPoolHub {
             continue;
           } else {
             waited.add(selected.account.id);
+            timing?.mark("waitStart");
             await waitForDelay(heldMs, signal);
+            timing?.mark("waitEnd");
             continue;
           }
         }
@@ -3039,6 +3071,7 @@ export class AccountPoolHub {
           ));
 
         if (changed) this.options.onAccountsChanged();
+        timing?.mark("recordUse");
         let secret: AccountSecret;
 
         try {
@@ -3071,6 +3104,7 @@ export class AccountPoolHub {
           continue;
         }
 
+        timing?.mark("credentialsReady");
         let authRetried = false;
         let transientRetries = 0;
         let paced = waited.has(selected.account.id);
@@ -3088,7 +3122,9 @@ export class AccountPoolHub {
 
           if (delayMs === null) return false;
           transientRetries++;
+          timing?.mark("waitStart");
           await waitForDelay(delayMs, signal);
+          timing?.mark("waitEnd");
           signal.throwIfAborted();
 
           return true;
@@ -3165,6 +3201,7 @@ export class AccountPoolHub {
               adapter,
               parsed.measurement,
               parsed.cacheContext,
+              timing,
             );
           } catch (error) {
             if (pacing !== null) {
@@ -3254,7 +3291,9 @@ export class AccountPoolHub {
               };
               this.pacingByAccount.set(selected.account.id, pacing);
               await this.discardUpstream(upstream, false);
+              timing?.mark("waitStart");
               await abortable(pacing.result, signal);
+              timing?.mark("waitEnd");
               continue;
             }
 
@@ -4137,7 +4176,9 @@ export class AccountPoolHub {
     adapter: ProviderAdapter,
     metadata?: CodexMeasurement | null,
     cacheContext?: CacheContext,
+    timing?: HandoffTiming,
   ): Promise<UpstreamResult> {
+    timing?.mark("validated");
     this.increment(account.id);
 
     const { controller, release } = this.trackRequest(request, () =>
@@ -4180,8 +4221,8 @@ export class AccountPoolHub {
             : "responses",
       );
 
-      const response = await this.options
-        .fetch(url, {
+      const send = () =>
+        this.options.fetch(url, {
           method: request.method,
           headers,
           redirect: "error",
@@ -4189,8 +4230,12 @@ export class AccountPoolHub {
             ? {}
             : { body: upstreamBody }),
           signal: controller.signal,
-        })
-        .catch((cause: unknown) => {
+        });
+
+      const response = await (timing ? timing.dispatch(send) : send()).catch(
+        (cause: unknown) => {
+          timing?.finish(null);
+
           if (!controller.signal.aborted) {
             this.options.onUpstreamError(adapter.provider, cause);
             this.options.onUpstreamDiagnostic(
@@ -4202,7 +4247,10 @@ export class AccountPoolHub {
           throw new UpstreamConnectionError("Upstream connection failed.", {
             cause,
           });
-        });
+        },
+      );
+
+      timing?.finish(response.status);
 
       const requestDiagnostic =
         adapter.provider === "codex" &&
@@ -4860,6 +4908,7 @@ export class AccountPoolHub {
 
 export function createHub(options: {
   telemetry?: PoolTelemetry;
+  onHandoffTiming?: HandoffReporter;
   accounts: AccountStore;
   quotas: QuotaStore;
   affinity: PoolAffinityStore;
@@ -4895,6 +4944,7 @@ export function createHub(options: {
     resolveBotRoute: options.resolveBotRoute,
     codexUsageUrl: options.codexUsageUrl ?? DEFAULT_CODEX_USAGE_URL,
     telemetry: options.telemetry,
+    onHandoffTiming: options.onHandoffTiming,
     accounts: options.accounts,
     quotas: options.quotas,
     affinity: options.affinity,

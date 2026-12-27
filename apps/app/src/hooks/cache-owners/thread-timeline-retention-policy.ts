@@ -1,4 +1,4 @@
-export const TIMELINE_CACHE_MAX_BYTES = 96 * 1024 * 1024;
+export const TIMELINE_CACHE_MAX_BYTES = 48 * 1024 * 1024;
 
 export function selectTimelineCacheEvictions(
   entries: ReadonlyMap<string, { bytes: number }>,
