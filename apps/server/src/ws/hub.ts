@@ -62,6 +62,7 @@ const LIST_ENTRY_THREAD_CHANGE_KINDS: ReadonlySet<ThreadChangeKind> =
     "title-changed",
     "queue-changed",
     "work-changed",
+    "execution-changed",
     "status-changed",
     "interactions-changed",
     "environment-changed",

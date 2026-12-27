@@ -420,6 +420,7 @@ export {
   getLastStoredProviderThreadId,
   getStoredProviderSession,
   getLastStoredTurnRequestEvent,
+  listLatestTurnServiceTiersByThreadIds,
   hasStoredTurnRequestEventSince,
   getSingleThreadSpawnRequest,
   getStoredTurnRequestEventForTurn,

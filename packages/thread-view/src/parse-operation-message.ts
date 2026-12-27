@@ -43,6 +43,7 @@ import type {
   EventProjectionPluginFormLifecycle,
   EventProjectionPluginFormLifecycleMessage,
 } from "./event-projection-types.js";
+import { isSpeedChangeOperation } from "./timeline-message-helpers.js";
 import { getProviderModelFallbackData } from "./model-fallback-extraction.js";
 import {
   threadActivityDetail,
@@ -738,8 +739,9 @@ export function parseOperationMessage(
     const message = decoded.message.trim();
 
     const title =
-      decoded.operation === "machine_placement" &&
-      decoded.status === "completed" &&
+      ((decoded.operation === "machine_placement" &&
+        decoded.status === "completed") ||
+        isSpeedChangeOperation(threadOperation)) &&
       message.length > 0
         ? message
         : threadOperationTitle(threadOperation, threadName);

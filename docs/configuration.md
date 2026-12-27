@@ -1302,6 +1302,12 @@ Ultrafast. The picker itself has no speed controls. Choosing another model,
 level, or favorite keeps the current speed when that model offers it, and
 otherwise returns to the default speed.
 
+In Codex, switching speed during a turn applies from the next model request
+in that turn. A timestamped system message records each confirmed change.
+While the chat is working, the sidebar shows one bolt for Fast or two for
+Ultrafast in the unread dot's usual position. Changing speed while idle
+sets the next turn's speed without adding a message.
+
 Favorites are saved provider, model, and reasoning combinations. On desktop,
 right-click a level for Add to favorites or Remove from favorites; right-click
 a model name to do the same for the level a click on it would apply. In the

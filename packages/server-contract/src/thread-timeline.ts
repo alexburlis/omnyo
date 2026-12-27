@@ -270,6 +270,7 @@ export const timelineGenericOperationSystemRowSchema =
     operationKind: timelineGenericSystemOperationKindSchema,
     activityRef: timelineActivityRefSchema.optional().catch(undefined),
     reasoningId: z.string().optional(),
+    speedChange: z.literal(true).optional(),
     completedAt: z.number().nullable(),
     ...timelineContentDeferredField,
   });

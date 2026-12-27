@@ -455,6 +455,7 @@ export const REALTIME_THREAD_CHANGE_REGISTRY = {
   "execution-changed": {
     flush: "immediate",
     dirty: [
+      refreshThreadListEntryOrActiveLists,
       dirtyThreadDetailQueries,
       dirtyThreadDefaultExecutionOptionsQueries,
     ],

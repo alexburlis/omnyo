@@ -97,7 +97,8 @@ other row shows its age instead.
 
 In Projects and Inbox, a green dot and a bold title mark an unread reply, including
 on the Shelf and in expanded sub-chats. The marker stays hidden while the chat
-works. When work stops, it appears if the reply is still unread.
+works. A Working chat shows one small bolt in the same spot for Fast mode or two
+for Ultrafast. When work stops, the dot appears if the reply is still unread.
 
 The combined project list also shows each chat's status before the title.
 

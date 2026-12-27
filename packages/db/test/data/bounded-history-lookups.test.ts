@@ -3,6 +3,7 @@ import { threadScope, turnScope, type ThreadEventType } from "@omnyo/domain";
 import { noopNotifier } from "../../src/notifier.js";
 import {
   getLastStoredTurnRequestEvent,
+  listLatestTurnServiceTiersByThreadIds,
   getStoredConversationOutlineProjectionState,
   insertEvents,
   listStoredTimelineThreadWindowEventRows,
@@ -114,6 +115,36 @@ describe("history lookups bounded by existing indexes", () => {
         turnIds: ["turn-b", "turn-a"],
       }).map((row) => row.sequence),
     ).toEqual([2, 4]);
+  });
+
+  it("ignores steering messages when finding the running turn's speed", () => {
+    const { db, thread } = setup();
+
+    insertEvents(db, noopNotifier, [
+      event(thread.id, 1, "client/turn/requested", {
+        data: request("creq_23456789aa", {
+          target: { kind: "auto", expectedTurnId: null },
+          execution: { serviceTier: "fast" },
+        }),
+      }),
+      event(thread.id, 2, "turn/started", { turnId: "turn-1" }),
+      event(thread.id, 3, "client/turn/requested", {
+        data: request("creq_23456789ab", {
+          target: { kind: "auto", expectedTurnId: "turn-1" },
+          execution: { serviceTier: "default" },
+        }),
+      }),
+      event(thread.id, 4, "client/turn/requested", {
+        data: request("creq_23456789ac", {
+          target: { kind: "steer", expectedTurnId: "turn-1" },
+          execution: { serviceTier: "ultrafast" },
+        }),
+      }),
+    ]);
+
+    expect(
+      listLatestTurnServiceTiersByThreadIds(db, [thread.id, "missing"]),
+    ).toEqual([{ threadId: thread.id, sequence: 1, serviceTier: "fast" }]);
   });
 
   it("returns the newest turn request across current and legacy request types", () => {

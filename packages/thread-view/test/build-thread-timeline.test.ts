@@ -2084,6 +2084,62 @@ describe("buildThreadTimelineFromEvents", () => {
     ]);
   });
 
+  it("keeps live speed changes between steps even after the turn folds", () => {
+    const events = [
+      turnStartedEvent({ seq: 1 }),
+      toolCallItemEvent({ seq: 2, type: "item/completed", tool: "read" }),
+      systemOperationEvent({
+        seq: 3,
+        operation: "speed_change",
+        message: "Speed changed to Fast",
+      }),
+      toolCallItemEvent({
+        seq: 4,
+        type: "item/completed",
+        tool: "read",
+        itemId: "tool-call-2",
+      }),
+      systemOperationEvent({
+        seq: 5,
+        operation: "speed_change",
+        operationId: "operation-2",
+        message: "Speed changed to Default",
+      }),
+    ];
+
+    const notice = {
+      kind: "system",
+      systemKind: "operation",
+      operationKind: "generic",
+      speedChange: true,
+      status: "completed",
+      detail: null,
+    };
+
+    const fast = { ...notice, title: "Speed changed to Fast", createdAt: 3 };
+
+    const reset = {
+      ...notice,
+      title: "Speed changed to Default",
+      createdAt: 5,
+    };
+
+    expect(buildTimelineRows(events, "active")).toMatchObject([
+      { kind: "work" },
+      fast,
+      { kind: "work" },
+      reset,
+    ]);
+    expect(
+      buildTimelineRows([...events, turnCompletedEvent({ seq: 6 })]),
+    ).toMatchObject([
+      { kind: "turn", summaryCount: 1 },
+      fast,
+      { kind: "turn", summaryCount: 1 },
+      reset,
+    ]);
+  });
+
   it("shows the destination and reason above a collapsed turn with diagnostics off", () => {
     const message = "Started on Studio because Laptop was busy.";
 

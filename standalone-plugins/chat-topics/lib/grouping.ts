@@ -98,6 +98,21 @@ export function showsUnread(node: ChatNode): boolean {
   return node.thread.isUnread && !isWorking(node);
 }
 
+export type ChatMarker = "unread" | "fast" | "ultrafast" | null;
+
+export function chatMarker(
+  thread: Pick<PluginSidebarThread, "status" | "experimental_serviceTier"> | undefined,
+  working: boolean,
+  unread: boolean,
+): ChatMarker {
+  if (unread) return "unread";
+
+  if (!working || thread?.status !== "active") return null;
+  const tier = thread.experimental_serviceTier;
+
+  return tier === "fast" || tier === "ultrafast" ? tier : null;
+}
+
 export function isProjectRoot(node: ChatNode): boolean {
   return node.parentId === null && node.thread.lifecycleOwnerThreadId === null;
 }

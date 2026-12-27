@@ -1,4 +1,7 @@
-import { readThreadServiceTier } from "./thread-session-options.js";
+import {
+  readActiveThreadServiceTiers,
+  readThreadServiceTier,
+} from "./thread-session-options.js";
 import type { ThreadWorkFacts } from "./thread-work-facts.js";
 import { getLastExecutionOptions } from "./thread-events.js";
 import { buildThreadWorkSummaries } from "./thread-work.js";
@@ -663,6 +666,15 @@ function buildThreadListEntriesWithoutWork(
     args.threads,
   );
 
+  const serviceTiers = readActiveThreadServiceTiers(
+    deps.db,
+    args.threads
+      .filter(
+        (thread) => thread.status === "active" && thread.providerId === "codex",
+      )
+      .map((thread) => thread.id),
+  );
+
   const entries = args.threads.map((thread) => {
     const entry = toThreadListEntryResponse({
       activity: activityByThreadId.get(thread.id) ?? EMPTY_THREAD_ACTIVITY,
@@ -674,6 +686,9 @@ function buildThreadListEntriesWithoutWork(
     });
 
     entry.attention = attention.get(thread.id);
+
+    if (entry.runtime.displayStatus === "active")
+      entry.serviceTier = serviceTiers.get(thread.id);
 
     return thread.environmentHostId === null &&
       (thread.status === "pending" || thread.status === "starting")

@@ -53,6 +53,16 @@ describe("toPluginSidebarThread", () => {
     ).toBe("Review Slop Cop in Omnyo");
   });
 
+  it("exposes the running turn's speed to sidebar plugins", () => {
+    const thread = makeThread({ status: "active", serviceTier: "ultrafast" });
+    expect(toPluginSidebarThread(thread).experimental_serviceTier).toBe(
+      "ultrafast",
+    );
+    expect(
+      toPluginSidebarThread(makeThread()).experimental_serviceTier,
+    ).toBeUndefined();
+  });
+
   it("maps activity counts onto the plugin-facing names", () => {
     const mapped = toPluginSidebarThread(
       makeThread({

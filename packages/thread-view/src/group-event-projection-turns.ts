@@ -17,7 +17,10 @@ import {
   assertTerminalMessageIncludedInMessages,
   getProjectionSummaryCount,
 } from "./apply-turn-message-detail.js";
-import { findLastTerminalTimelineMessage } from "./timeline-message-helpers.js";
+import {
+  findLastTerminalTimelineMessage,
+  isSpeedChangeOperation,
+} from "./timeline-message-helpers.js";
 import { isExternalUserBoundaryForTurn } from "./external-user-boundaries.js";
 import { isHumanThreadInput } from "./user-message-source.js";
 
@@ -249,7 +252,11 @@ function addProjectionTurnMessage(
 function canGroupThreadMessageInTurn(message: EventProjectionMessage): boolean {
   switch (message.kind) {
     case "operation":
-      return message.opType === "warning" || message.opType === "deprecation";
+      return (
+        message.opType === "warning" ||
+        message.opType === "deprecation" ||
+        isSpeedChangeOperation(message.threadOperation)
+      );
     case "permission-grant-lifecycle":
     case "plugin-form-lifecycle":
     case "user-question-lifecycle":

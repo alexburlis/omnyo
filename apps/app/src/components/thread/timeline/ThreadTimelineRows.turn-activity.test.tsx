@@ -453,6 +453,37 @@ describe("one quiet activity line per turn", () => {
     expect(foldLine().getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("shows a speed change as a system notice with the local event time", () => {
+    const changedAt = new Date(2026, 10, 9, 15, 29, 47);
+
+    const { container } = renderRows([
+      {
+        ...systemRow({
+          id: "speed",
+          title: "Speed changed to Ultrafast",
+          detail: null,
+          createdAt: changedAt.getTime(),
+        }),
+        systemKind: "operation",
+        operationKind: "generic",
+        completedAt: changedAt.getTime(),
+        speedChange: true,
+      },
+    ]);
+
+    const notice = rowWrapper(container, "speed");
+    expect(notice.textContent).toContain("System");
+    expect(notice.textContent).toContain("Speed changed to Ultrafast");
+    const time = notice.querySelector("time");
+    expect(time?.dateTime).toBe(changedAt.toISOString());
+    expect(time?.textContent).toBe(
+      changedAt.toLocaleTimeString(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    );
+  });
+
   it("renders one hairline divider for an update pause that resumed", () => {
     const startedAt = new Date(2026, 10, 9, 15, 29).getTime();
 

@@ -736,7 +736,10 @@
   padding-block: 0;
   padding-inline-start: calc(var(--spacing) * 2);
 }
-.ct-project-items[data-pinned] .ct-row[data-depth="0"] > .ct-row-link > :first-child {
+.ct-project-items[data-pinned]
+  .ct-row[data-depth="0"]
+  > .ct-row-link
+  > :first-child:not(.ct-speed, .ct-unread-dot) {
   width: 16px;
   height: 16px;
 }
@@ -849,16 +852,24 @@
 .ct-dot[data-dot="blk"]::before {
   border: var(--ct-pen) solid var(--ct-needs-you);
 }
-.ct-unread-dot {
+.ct-unread-dot,
+.ct-speed {
   position: absolute;
   top: 50%;
   left: 0;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+.ct-speed {
+  width: 7px;
+  height: 10px;
+  fill: currentColor;
+}
+.ct-unread-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  translate: 0 -50%;
   background: var(--success);
-  pointer-events: none;
 }
 .ctf-row-link .ct-unread-dot {
   left: 2px;

@@ -5722,6 +5722,33 @@ const prepareGetLastStoredTurnRequestEventOfType = (db: DbQueryConnection) =>
     .limit(1)
     .prepare();
 
+export function listLatestTurnServiceTiersByThreadIds(
+  db: DbQueryConnection,
+  threadIds: readonly string[],
+) {
+  if (threadIds.length === 0) return [];
+
+  return db.all<{
+    threadId: string;
+    sequence: number;
+    serviceTier: unknown;
+  }>(sql`
+    SELECT thread_id AS threadId, sequence, json_extract(data, '$.execution.serviceTier') AS serviceTier
+    FROM ${events}
+    WHERE rowid IN (
+      SELECT (
+        SELECT request.rowid FROM ${events} AS request
+        WHERE request.thread_id = requested.value
+          AND request.type = 'client/turn/requested'
+          AND json_extract(request.data, '$.target.kind') IS NOT 'steer'
+          AND json_extract(request.data, '$.target.expectedTurnId') IS NULL
+        ORDER BY request.sequence DESC LIMIT 1
+      )
+      FROM json_each(${JSON.stringify(threadIds)}) AS requested
+    )
+  `);
+}
+
 export function getLastStoredTurnRequestEvent(
   db: DbQueryConnection,
   threadId: string,

@@ -1787,6 +1787,40 @@ try {
     );
 
   if (process.argv.includes("--unread-only")) {
+    const checkSpeed = async (id, tier) => {
+      const row = page.locator(`[data-sidebar-thread-id="${id}"]`);
+      const speed = row.locator(":scope > .ct-speed");
+
+      if (tier === null) {
+        await speed.waitFor({ state: "detached" });
+
+        return;
+      }
+
+      await row.locator(`[data-speed-tier="${tier}"]`).waitFor();
+      assert.equal(await speed.locator("path").count(), tier === "fast" ? 1 : 2);
+      assert.equal(await row.locator(".ct-unread-dot").count(), 0);
+      assert.ok(
+        (await row.getAttribute("aria-label")).includes(
+          tier === "fast" ? "Fast mode" : "Ultrafast mode",
+        ),
+      );
+      assert.ok(
+        await speed.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const link = el.parentElement;
+          const lead = link.querySelector(":scope > :not(.ct-speed)").getBoundingClientRect();
+
+          return (
+            box.width === 7 &&
+            box.left >= link.getBoundingClientRect().left &&
+            box.right <= lead.left
+          );
+        }),
+        `${id}: speed fits in the leading gutter`,
+      );
+    };
+
     const check = async (id, unread) => {
       const row = page.locator(`[data-sidebar-thread-id="${id}"]`);
       await row.waitFor();
@@ -1830,7 +1864,8 @@ try {
       const fixture = globalThis.__rowInteractions;
       document.querySelector("main[data-omnyo-plugin] > div").style.width = "240px";
       fixture.append(2);
-      fixture.patch("extra-0", { parentThreadId: "active", isUnread: true });
+      fixture.patch("extra-0", { isUnread: true });
+      fixture.patch("active", { originKind: "handoff", sourceThreadId: "extra-0" });
       fixture.patch("extra-1", { experimental_shelvedAt: 10, isUnread: true });
       fixture.patch("callback", { status: "idle", isUnread: true });
 
@@ -1838,10 +1873,25 @@ try {
         fixture.patch(id, { isUnread: true });
     });
 
+    const waiting = page.locator('.ct-section[data-section="waiting"]');
+
+    if ((await waiting.getAttribute("aria-expanded")) === "false") await waiting.click();
+
     for (const id of ["human", "error", "callback", "pinned", "extra-1"]) await check(id, true);
     await check("active", false);
+    await checkSpeed("active", null);
+
+    for (const tier of ["fast", "ultrafast", "default", "fast"]) {
+      await patchThread("active", { experimental_serviceTier: tier });
+      await checkSpeed("active", tier === "default" ? null : tier);
+    }
+
+    await patchThread("human", { experimental_serviceTier: "fast" });
+    await check("human", true);
+    await checkSpeed("human", null);
     await patchThread("active", { status: "idle" });
     await check("active", true);
+    await checkSpeed("active", null);
     await setActive("active");
     await patchThread("active", { isUnread: false });
     await check("active", false);
@@ -1871,15 +1921,22 @@ try {
     }
 
     await check("active", false);
+    await checkSpeed("active", "fast");
 
     for (const id of ["human", "callback", "pinned"]) await check(id, true);
     await toggleFeedChildren(page.locator('[data-feed-row="active"]'));
     await check("extra-0", true);
     await patchThread("extra-0", { isUnread: false });
     await check("extra-0", false);
+    await patchThread("extra-0", { status: "active", experimental_serviceTier: "ultrafast" });
+    await checkSpeed("extra-0", "ultrafast");
+    await checkSpeed("active", "fast");
+    checks.push(
+      "Working chats show one or two speed bolts in the unread gutter in Projects and Inbox",
+    );
     await patchThread("human", { isUnread: false });
     await check("human", false);
-    checks.push("Inbox and expanded subchats follow each chat's own read state");
+    checks.push("Inbox and earlier chats follow each chat's own read state");
     await finishRun({ digest: true });
   }
 

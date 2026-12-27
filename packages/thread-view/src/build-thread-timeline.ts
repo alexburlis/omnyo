@@ -80,6 +80,7 @@ import {
 import { extractThreadTimelineModelFallback } from "./model-fallback-extraction.js";
 import { extractThreadTimelinePendingTodos } from "./todo-snapshot-extraction.js";
 import { buildTimelineErrorDisplay } from "./error-display.js";
+import { isSpeedChangeOperation } from "./timeline-message-helpers.js";
 import { toTimelineActivityRef } from "./timeline-activity.js";
 
 interface ThreadTimelineFromEventsBaseOptions {
@@ -266,6 +267,10 @@ function buildGenericOperationSystemRow({
     status: message.status ?? null,
     completedAt: message.completedAt,
   };
+
+  if (isSpeedChangeOperation(message.threadOperation)) {
+    row.speedChange = true;
+  }
 
   if (operationKind === "reasoning") {
     row.reasoningId = message.id;
