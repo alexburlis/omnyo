@@ -291,6 +291,12 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = (
       repoDir: "standalone-plugins",
     },
     {
+      name: "runshelf",
+      pluginId: "omnyo--runshelf",
+      defaultEnabled: true,
+      repoDir: "standalone-plugins",
+    },
+    {
       name: "self-improvement",
       pluginId: "self-improvement",
       defaultEnabled: true,

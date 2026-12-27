@@ -250,6 +250,8 @@ export interface PluginThreadEventEmitter {
     terminal: import("@omnyo/server-contract").TerminalSession,
   ): void;
   emitHostDeleted(host: HostRow): void;
+  emitHostConnected(hostId: string): void;
+  emitHostDisconnected(hostId: string): void;
   emitPreviewChanged(
     payload: PluginThreadEventPayloads["experimental_preview.changed"],
   ): void;

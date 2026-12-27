@@ -10,6 +10,8 @@ api.events.on("experimental_thread.maintenance", ({ thread, phase, outcome }) =>
 api.events.on("experimental_terminal.input", ({ terminal }) => { ... });
 api.events.on("experimental_environment.removed", ({ removal }) => { ... });
 api.events.on("experimental_host.deleted", ({ host }) => { ... });
+api.events.on("experimental_host.connected", ({ host }) => { ... });
+api.events.on("experimental_host.disconnected", ({ host }) => { ... });
 api.events.on("experimental_preview.changed", ({ preview, action, status, actingThreadId }) => { ... });
 api.events.on("thread.created", ({ thread }) => { ... });
 api.events.on("thread.active", ({ thread }) => { ... });
@@ -132,6 +134,10 @@ keepalives and opening a terminal do not count.
 removed it or its machine provider finished tearing it down. `host` is the public
 host DTO as it was at removal; `api.sdk.hosts.get` answers 404 for it afterwards, so
 drop any per-host state here. Connect prunes shared ports for the removed machine.
+
+`experimental_host.connected` fires when a machine connects or reconnects to the
+server with `host.status` set to `"connected"`. `experimental_host.disconnected`
+fires when a machine disconnects with `host.status` set to `"disconnected"`.
 
 ### api.experimental_hooks — the dispatch checkpoint
 

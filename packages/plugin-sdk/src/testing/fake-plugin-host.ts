@@ -1372,6 +1372,8 @@ function createFakePluginHostInternal(
     "experimental_thread.maintenance": [],
     "experimental_terminal.input": [],
     "experimental_host.deleted": [],
+    "experimental_host.connected": [],
+    "experimental_host.disconnected": [],
     "experimental_preview.changed": [],
     "experimental_environment.removed": [],
     "thread.created": [],
@@ -1988,6 +1990,10 @@ function createFakePluginHostInternal(
             threadEventHandlers["experimental_environment.removed"].length,
           "experimental_host.deleted":
             threadEventHandlers["experimental_host.deleted"].length,
+          "experimental_host.connected":
+            threadEventHandlers["experimental_host.connected"].length,
+          "experimental_host.disconnected":
+            threadEventHandlers["experimental_host.disconnected"].length,
           "experimental_preview.changed":
             threadEventHandlers["experimental_preview.changed"].length,
           "thread.created": threadEventHandlers["thread.created"].length,

@@ -81,6 +81,7 @@ export const OFFICIAL_USAGE_PLUGIN_IDS = [
   "chime-local",
   "chat-topics",
   "leftover-processes",
+  "omnyo--runshelf",
   "project-actions",
   "connect",
   "account-pool",

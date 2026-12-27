@@ -1085,6 +1085,8 @@ export function createPluginApi(options: {
     "experimental_thread.maintenance": [],
     "experimental_terminal.input": [],
     "experimental_host.deleted": [],
+    "experimental_host.connected": [],
+    "experimental_host.disconnected": [],
     "experimental_preview.changed": [],
     "experimental_environment.removed": [],
     "thread.created": [],
