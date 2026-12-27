@@ -17,6 +17,7 @@ import {
   readQueueMetrics,
   formatQueueMetrics,
 } from "./lib/queue-metrics.mjs";
+import { recordTypecheck, recordWait } from "./lib/typecheck-metrics.mjs";
 import { sourceSnapshot } from "./lib/verification-inputs.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, watch } from "node:fs";
@@ -1481,6 +1482,30 @@ async function runTicket(opts, task) {
       memoryRetries,
       diskRetries,
     };
+
+    recordWait(
+      queueDir,
+      finishedAt - state.executionMs,
+      state.waitMs,
+      state.executionMs > 0,
+    );
+
+    if (taskClass === "typecheck-full" && state.executionMs > 0) {
+      const workers = opts.command?.match(
+        /(?:^| )--concurrency=(\d+)(?: |$)/u,
+      )?.[1];
+
+      recordTypecheck(queueDir, cwd, {
+        end: finishedAt,
+        elapsedMs: state.executionMs,
+        mode: "typecheck-full",
+        workers: workers ? Number(workers) : null,
+        packages: null,
+        overlays: false,
+        cache: null,
+        outcome: outcome === "completed" ? "passed" : outcome,
+      });
+    }
 
     await recordQueueSample(queueDir, state, finishedAt);
 

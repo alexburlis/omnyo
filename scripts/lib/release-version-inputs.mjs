@@ -181,6 +181,7 @@ const unpackagedInputs = new Set([
   "scripts/lib/queue-estimate.mjs",
   "scripts/lib/queue-metrics.mjs",
   "scripts/lib/semantic-comment.mjs",
+  "scripts/lib/typecheck-metrics.mjs",
   "scripts/lib/verification-inputs.mjs",
   "scripts/lib/verification-sweep.mjs",
   "scripts/lib/verification-workers.mjs",
@@ -207,6 +208,7 @@ const unpackagedInputs = new Set([
   "scripts/sync-turbo-plugin-tasks.mjs",
   "scripts/test-modes.mjs",
   "scripts/typecheck-dev.mjs",
+  "scripts/typecheck-savings.mjs",
   "scripts/verify-change.mjs",
 ]);
 

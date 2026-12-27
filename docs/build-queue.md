@@ -151,6 +151,48 @@ It reports worker dispatch delay, load and macOS memory pressure. Timer lag
 measures the runner's responsiveness. Measuring desktop interaction requires
 a separate desktop trace. These results apply only to the selected checks.
 
+## Measuring typecheck time
+
+Run `node scripts/typecheck-savings.mjs` for daily UTC totals. Add `--runs`
+to inspect individual results. The local queue keeps today and 29 previous UTC
+days in `typecheck-history-v1` under its cache. A read or write removes older
+daily files. No service or account is required.
+
+The development runner records one result even inside `verify:change`.
+Timing covers selection, prerequisites, fresh checks and any required overlays.
+The report excludes help and dry runs. It records selected package names,
+worker limits and prerequisite cache hits when Turbo reports them. A missing
+summary leaves the cache result unknown. The broad `pnpm typecheck` command
+is tracked separately as `typecheck-full`. Custom Turbo commands, skipped
+steps and killed processes may have no sample. History omits source paths,
+commands, output and chat identifiers.
+
+### Comparing the same work
+
+Pass `--pairs /absolute/path/to/pairs.json` to apply local benchmark results.
+Use a JSON array with one record per verified pair. Each needs the candidate
+run's `profile`, positive integer `beforeMs` and `afterMs`, `first` set to
+`"before"` or `"after"`, and `verified` set to `true`. Keep benchmark inputs
+outside the repository. Alternate which version runs first for at least five
+pairs. Use identical input files, host and cache conditions. Check the full
+workspace against the same source, verify coverage of the changed files
+and reject failed or incomplete pairs. Keep benchmark runs out of live counts.
+
+A profile groups the same changed paths, checked packages, overlay selection,
+worker limit, prerequisite cache counts, Node version, platform, architecture,
+runner, Turbo configuration and lockfile. File contents and machine load can
+still vary. For each matching successful scoped run, `estimatedSavedMs` adds
+the median paired difference. Negative values indicate regressions. A null
+estimate means no eligible comparison. Check `matched` alongside `runs`.
+
+`otherJobsWaitingMs` sums recorded wait intervals overlapping these checks.
+`modeledOtherWaitSavedMs` assumes each job still waiting when a matched check
+finished and subsequently admitted would have waited the same extra time as
+the check saved. A regression can cost each waiter at most its observed
+overlap. This scenario assumes the same arrivals and queue order. Active
+jobs have no terminal record yet. Neither measure establishes elapsed time
+saved by a user. Keep both separate from direct savings.
+
 ## Reading a start estimate
 
 `node scripts/build-queue.mjs --status --json` includes the remaining wait

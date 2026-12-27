@@ -1,11 +1,15 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, delimiter, join, posix } from "node:path";
 import { createRequire } from "node:module";
 import { verificationWorkers } from "./lib/verification-workers.mjs";
 import { needsOverlayChecks } from "./lib/overlay-inputs.mjs";
 import { fingerprint, sourceSnapshot } from "./lib/verification-inputs.mjs";
-import { runBuildQueueCli } from "./build-queue.mjs";
+import {
+  prerequisiteCache,
+  recordTypecheck,
+} from "./lib/typecheck-metrics.mjs";
+import { resolveBuildQueueDir, runBuildQueueCli } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveGitCommonCacheDir, sha256Hex } from "./lib/build-cache.mjs";
@@ -39,11 +43,40 @@ const disabledCache = "--cache=local:,remote:";
 
 const splitPaths = (output) => output.split("\0").filter(Boolean);
 
+function runPrerequisites(program, args, cwd, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, args, {
+      cwd,
+      env,
+      stdio: ["inherit", "pipe", "inherit"],
+    });
+
+    let tail = "";
+    child.stdout.on("data", (chunk) => {
+      tail = (tail + chunk.toString()).slice(-8192);
+    });
+    child.stdout.pipe(process.stdout, { end: false });
+    child.on("error", reject);
+    child.on("close", (status, signal) => {
+      if (status === 0) resolve(tail);
+      else reject(new Error(`${program} failed (${signal ?? status}).`));
+    });
+  });
+}
+
 function makeRunner(root) {
-  return (program, args, { capture = false, allowed = [0], env } = {}) => {
+  return (
+    program,
+    args,
+    { capture = false, allowed = [0], env, summarize = false } = {},
+  ) => {
+    const childEnv = { ...process.env, ...env, TURBO_TELEMETRY_DISABLED: "1" };
+
+    if (summarize) return runPrerequisites(program, args, root, childEnv);
+
     const child = spawnSync(program, args, {
       cwd: root,
-      env: { ...process.env, ...env, TURBO_TELEMETRY_DISABLED: "1" },
+      env: childEnv,
       stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
       encoding: "utf8",
       timeout: capture ? 60_000 : undefined,
@@ -416,7 +449,12 @@ function parseTypecheckArgs(args) {
   }).values;
 }
 
-export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
+export async function typecheckDev(
+  args,
+  root = defaultRoot,
+  run = makeRunner(root),
+  record = recordTypecheck,
+) {
   const values = parseTypecheckArgs(args);
 
   if (values.help) {
@@ -426,6 +464,7 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
   }
 
   root = realpathSync(root);
+  const start = performance.now();
   let files;
   let packages;
   let overlays = true;
@@ -451,8 +490,10 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
       ...options,
     });
 
+  const workers = verificationWorkers(6);
+
   const flags = [
-    `--concurrency=${verificationWorkers(6)}`,
+    `--concurrency=${workers}`,
     "--no-update-notifier",
     "--env-mode=strict",
   ];
@@ -531,20 +572,47 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
 
   if (values["dry-run"]) return;
 
-  if (prerequisites?.length)
-    runTurbo([...prerequisites, ...flags, ...cacheArguments(root, run)]);
+  let cache = null;
+  let outcome = "failed";
 
-  runTurbo([
-    "typecheck",
-    ...flags,
-    ...filters,
-    ...(scoped ? ["--only"] : []),
-    disabledCache,
-  ]);
+  try {
+    if (prerequisites?.length) {
+      const summary = await runTurbo(
+        [...prerequisites, ...flags, ...cacheArguments(root, run)],
+        { summarize: true },
+      );
 
-  if (overlays) {
-    run("pnpm", ["run", "check:overlays"]);
-    run("pnpm", ["run", "check:overlays:native"]);
+      cache = prerequisiteCache(summary);
+    } else if (scoped) {
+      cache = { hits: 0, total: 0 };
+    }
+
+    runTurbo([
+      "typecheck",
+      ...flags,
+      ...filters,
+      ...(scoped ? ["--only"] : []),
+      disabledCache,
+    ]);
+
+    if (overlays) {
+      run("pnpm", ["run", "check:overlays"]);
+      run("pnpm", ["run", "check:overlays:native"]);
+    }
+
+    outcome = "passed";
+  } finally {
+    record(resolveBuildQueueDir(root), root, {
+      files,
+      mode: scoped ? "scoped" : "full",
+      packages: checks?.map((id) => id.split("#")[0]).sort() ?? null,
+      overlays,
+      workers,
+      cache,
+      outcome,
+      end: Date.now(),
+      elapsedMs: Math.round(performance.now() - start),
+    });
   }
 }
 
@@ -601,8 +669,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         throw new Error(
           "Typecheck inputs changed while waiting. Submit again.",
         );
-      typecheckDev(flags);
-    } else typecheckDev(args[0] === "--queue" ? args.slice(1) : args);
+      await typecheckDev(flags);
+    } else await typecheckDev(args[0] === "--queue" ? args.slice(1) : args);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
