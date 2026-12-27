@@ -19,6 +19,7 @@ import {
 import {
   clearStoredEventDecodeCache,
   decodeStoredEventRowCached,
+  forgetStoredEventDecodes,
   readStoredEventDecodeCacheSize,
   setStoredEventDecodeCacheFreezeForTesting,
   STORED_EVENT_DECODE_CACHE_MAX_DATA_CHARS,
@@ -158,6 +159,25 @@ describe("stored event decode cache", () => {
       setStoredEventDecodeCacheFreezeForTesting(true);
       clearStoredEventDecodeCache(db);
     }
+  });
+
+  it("releases both generations of one history while retaining other chats", () => {
+    const other = { ...message, id: "other", threadId: "thr_other" };
+    const retained = decodeStoredEventRowCached(db, other);
+    const large = agentMessageData("x".repeat(2_000_000));
+    const first = decodeStoredEventRowCached(db, { ...message, data: large });
+    decodeStoredEventRowCached(db, { ...message, id: "next", data: large });
+    expect(readStoredEventDecodeCacheSize(db).entryCount).toBe(3);
+
+    forgetStoredEventDecodes(db, message.threadId);
+    expect(readStoredEventDecodeCacheSize(db)).toEqual({
+      entryCount: 1,
+      dataChars: other.data.length,
+    });
+    expect(decodeStoredEventRowCached(db, { ...other })).toBe(retained);
+    expect(
+      decodeStoredEventRowCached(db, { ...message, data: large }),
+    ).not.toBe(first);
   });
 
   it("keeps entries and data characters under the caps while recent rows still hit", () => {

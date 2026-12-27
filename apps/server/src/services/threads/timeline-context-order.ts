@@ -31,6 +31,7 @@ interface TimelineOrderingContext {
 }
 
 interface TimelineGroupingContextEntry {
+  threadId: string;
   orderingContext: TimelineOrderingContext;
   context: TimelineGroupingContext;
   generation: string;
@@ -49,6 +50,19 @@ const orderingContexts = new ThreadHistoryCacheRegistry<
 
 export function clearTimelineOrderingContextCache(db: DbConnection): void {
   orderingContexts.delete(db);
+}
+
+export function forgetTimelineOrderingContexts(
+  db: DbConnection,
+  threadId: string,
+): void {
+  const cache = orderingContexts.get(db);
+
+  if (cache === undefined) return;
+
+  for (const [key, entries] of cache) {
+    if (entries[0]?.threadId === threadId) cache.delete(key);
+  }
 }
 
 function nearestEntry(
@@ -147,7 +161,13 @@ export function getTimelineGroupingContext(
   };
 
   cache.set(key, [
-    { context, orderingContext, generation, maxSeq: args.maxSeq },
+    {
+      threadId: args.threadId,
+      context,
+      orderingContext,
+      generation,
+      maxSeq: args.maxSeq,
+    },
     ...entries.slice(0, GROUPING_CONTEXT_ENTRIES_PER_KEY - 1),
   ]);
 

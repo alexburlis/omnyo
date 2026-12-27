@@ -69,6 +69,12 @@ export interface LatestTimelineSelectionLookup {
 }
 
 export interface LatestTimelineProjectionMemo {
+  window: {
+    bytes: number;
+    completedItems: number;
+    terminalTurns: number;
+    deferredDiagnostics: ReadonlySet<number>;
+  };
   agentMessageDeltaCount: number;
   checkpoint: ThreadTimelineProjectionCheckpoint;
   key: string;
@@ -341,6 +347,22 @@ export function lookupLatestTimelineSelection(
     entry.generation !== generation
   ) {
     return miss;
+  }
+
+  if (entry.maxSeq === args.maxSeq) {
+    if (
+      getLatestThreadSequence(db, { threadId: args.threadId }) !== args.maxSeq
+    )
+      return miss;
+
+    storeMemoEntry(memo, key, entry);
+
+    return {
+      ...miss,
+      appendedRows: [],
+      selection: { ...entry.selection, paginationPage: args.page },
+      projection: entry.projection,
+    };
   }
 
   const appendableRows = listAppendableRows(db, args, entry);

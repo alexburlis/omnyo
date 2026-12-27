@@ -126,7 +126,10 @@ import { roundDurationMs } from "@omnyo/process-utils";
 import { runEventLoopWorkSync } from "../system/event-loop-work.js";
 import { parseStoredEvent } from "./thread-data.js";
 import { withCompactionOffer } from "./compaction-offer.js";
-import { decodeStoredEventRowCached } from "./stored-event-decode-cache.js";
+import {
+  decodeStoredEventRowCached,
+  STORED_EVENT_DECODE_CACHE_MAX_ENTRIES,
+} from "./stored-event-decode-cache.js";
 import {
   selectTimelineWindowStart,
   forgetLatestTimelineSelections,
@@ -1835,6 +1838,31 @@ function byteLengthOfStoredEventRows(rows: readonly StoredEventRow[]): number {
   return byteLength;
 }
 
+function summarizeTimelineWindow(
+  rows: readonly StoredEventRow[],
+  previous?: LatestTimelineProjectionMemo["window"],
+): LatestTimelineProjectionMemo["window"] {
+  if (previous && rows.length === 0) return previous;
+
+  let bytes = previous?.bytes ?? 0;
+  let completedItems = previous?.completedItems ?? 0;
+  let terminalTurns = previous?.terminalTurns ?? 0;
+  const deferredDiagnostics = new Set(previous?.deferredDiagnostics);
+
+  for (const row of rows) {
+    bytes += Buffer.byteLength(row.data, "utf8");
+
+    if (row.type === "item/completed") completedItems++;
+
+    if (row.type === "turn/completed") terminalTurns++;
+
+    if (row.diagnosticPayloadDeferred === 1)
+      deferredDiagnostics.add(row.sequence);
+  }
+
+  return { bytes, completedItems, terminalTurns, deferredDiagnostics };
+}
+
 function createThreadTimelineBuildProfileAccumulator(): ThreadTimelineBuildProfileAccumulator {
   return {
     compactedEventCount: 0,
@@ -1899,10 +1927,19 @@ function completeThreadTimelineBuildProfile(
   };
 }
 
+interface TimelineWindowRetry {
+  previous?: {
+    rows: StoredEventRow[];
+    raw: ThreadEventWithMeta[];
+    compacted: ThreadEventWithMeta[];
+  };
+}
+
 function buildThreadTimelineInternal(
   db: DbConnection,
   thread: Thread,
   options: BuildThreadTimelineOptions,
+  retry: TimelineWindowRetry,
 ): BuildThreadTimelineInternalResult {
   const startedAt = Date.now();
   const workspaceRoot = resolveThreadWorkspaceRoot(db, thread);
@@ -2039,7 +2076,15 @@ function buildThreadTimelineInternal(
       : storedEventSelection;
 
   const rawEventRows = eventSelection.rows;
-  profile.eventDataBytes = byteLengthOfStoredEventRows(rawEventRows);
+  const lookup = selected.lookup;
+  const previousProjection = lookup?.projection;
+
+  const windowSummary =
+    previousProjection && lookup?.appendedRows
+      ? summarizeTimelineWindow(lookup.appendedRows, previousProjection.window)
+      : summarizeTimelineWindow(rawEventRows);
+
+  profile.eventDataBytes = windowSummary.bytes;
   profile.eventRowCount = rawEventRows.length;
   profile.selectionStrategy = eventSelection.strategy;
   profile.eventRowCount += eventSelection.headStateRows.length;
@@ -2121,8 +2166,6 @@ function buildThreadTimelineInternal(
   let timeline: ReturnType<typeof buildThreadTimelineFromEvents> | undefined;
   let projection: LatestTimelineProjectionMemo | null = null;
   let outputPreviewEvents: ThreadEventWithMeta[] = [];
-  const lookup = selected.lookup;
-  const previousProjection = lookup?.projection;
 
   if (
     previousProjection !== undefined &&
@@ -2165,6 +2208,7 @@ function buildThreadTimelineInternal(
       );
       projection = {
         ...previousProjection,
+        window: windowSummary,
         agentMessageDeltaCount,
         maxSeq: snapshot.maxSeq,
       };
@@ -2173,14 +2217,39 @@ function buildThreadTimelineInternal(
   }
 
   if (timeline === undefined) {
-    const decodedRawEvents = decodeProjectionRows(rawEventRows);
+    const previous = retry.previous;
+
+    const sameRows =
+      previous !== undefined &&
+      previous.rows.length === rawEventRows.length &&
+      rawEventRows.every(
+        (row, i) =>
+          row.id === previous.rows[i]!.id &&
+          row.data === previous.rows[i]!.data,
+      );
+
+    const decodedRawEvents = sameRows
+      ? previous.raw
+      : decodeProjectionRows(rawEventRows);
+
     const headStateEvents = decodeProjectionRows(eventSelection.headStateRows);
 
-    const decodedEvents = measureThreadTimelineStage(
-      profile,
-      "summary-compaction",
-      () => compactThreadTimelineSummaryEvents(decodedRawEvents),
-    );
+    const decodedEvents = sameRows
+      ? previous.compacted
+      : measureThreadTimelineStage(profile, "summary-compaction", () =>
+          compactThreadTimelineSummaryEvents(decodedRawEvents),
+        );
+
+    retry.previous =
+      eventSelection.knownHasOlderSegments &&
+      profile.eventDataBytes <= THREAD_TIMELINE_EVENT_DATA_BYTE_LIMIT &&
+      rawEventRows.length <= STORED_EVENT_DECODE_CACHE_MAX_ENTRIES
+        ? {
+            rows: rawEventRows,
+            raw: decodedRawEvents,
+            compacted: decodedEvents,
+          }
+        : undefined;
 
     profile.compactedEventCount = decodedEvents.length;
 
@@ -2208,6 +2277,7 @@ function buildThreadTimelineInternal(
         const checkpoint = createThreadTimelineProjectionCheckpoint(args);
 
         const nextProjection: LatestTimelineProjectionMemo = {
+          window: windowSummary,
           agentMessageDeltaCount: decodedRawEvents.filter(
             ({ event }) => event.type === "item/agentMessage/delta",
           ).length,
@@ -2237,6 +2307,9 @@ function buildThreadTimelineInternal(
     rememberLatestTimelineProjection(db, memoArgs, projection);
   }
 
+  const previewEvents =
+    windowSummary.completedItems === 0 ? [] : outputPreviewEvents;
+
   const projectedTimelineRows = applyRetainedOutputPreviews(
     orderTimelineRowsUsingContext(
       mergeRootProjectionRows(timeline.rows, rootCache).filter(
@@ -2252,21 +2325,17 @@ function buildThreadTimelineInternal(
       ),
       eventSelection.orderingBoundarySequence,
     ),
-    outputPreviewEvents,
+    previewEvents,
     "available",
   );
 
   const expiresAt = earliestTimelineRetentionDeadline(
-    outputPreviewEvents,
+    previewEvents,
     rootCache,
     startedAt,
   );
 
-  const deferredDiagnostics = new Set(
-    rawEventRows
-      .filter((row) => row.diagnosticPayloadDeferred === 1)
-      .map((row) => row.sequence),
-  );
+  const { deferredDiagnostics } = windowSummary;
 
   const readDiagnosticDetail = (sequence: number): string | null => {
     const stored = listStoredEventRowsInSequenceRange(db, {
@@ -2348,7 +2417,7 @@ function buildThreadTimelineInternal(
         });
 
   const completedRootProjections =
-    rootCache === null
+    rootCache === null || windowSummary.terminalTurns === 0
       ? []
       : collectCompletedRootProjections(
           db,
@@ -2457,7 +2526,8 @@ export function buildThreadTimelineWithProfile(
 ): BuildThreadTimelineInternalResult {
   return runEventLoopWorkSync(`timeline-build ${thread.id}`, () =>
     db.transaction(() => {
-      const result = buildThreadTimelineInternal(db, thread, options);
+      const retry: TimelineWindowRetry = {};
+      const result = buildThreadTimelineInternal(db, thread, options, retry);
 
       if (options.summaryOnly) return result;
 
@@ -2470,14 +2540,19 @@ export function buildThreadTimelineWithProfile(
 
         if (result.response.rows.length > 0 || cursor === null) break;
 
-        const older = buildThreadTimelineInternal(db, thread, {
-          ...options,
-          page: {
-            kind: "older",
-            beforeCursor: cursor,
-            segmentLimit: options.page.segmentLimit,
+        const older = buildThreadTimelineInternal(
+          db,
+          thread,
+          {
+            ...options,
+            page: {
+              kind: "older",
+              beforeCursor: cursor,
+              segmentLimit: options.page.segmentLimit,
+            },
           },
-        });
+          retry,
+        );
 
         result.completedRootProjections.push(...older.completedRootProjections);
 
