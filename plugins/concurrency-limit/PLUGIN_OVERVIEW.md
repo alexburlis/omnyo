@@ -14,6 +14,12 @@ New turns wait when a limit is reached. Active turns continue. Standalone and au
 
 Legacy settings keep the old filters and copy committed files only. **Use per-machine rules** clears implicit routes. Choose destinations for each origin.
 
+## Existing chats
+
+Turn on **Move waiting follow-ups and retries** separately for each origin. This shares visible conversation text with trusted destinations and starts a fresh agent session in the same chat. Only enable **Include older chats** if those machines may receive history from chats whose original machine choice was never recorded. Known pins stay in place.
+
+Running turns finish on their current machine. A single queued text follow-up or retry can move between turns from a personal workspace or the default Git checkout. Local attachments, active background work, pending interactions, and conversations over 1 MiB or 10,000 messages stay on the original machine. With local edits off, a Git checkout must be clean. The destination uses a temporary copy. Provider session files and credentials stay on the original machine.
+
 ## Where a chat starts
 
 A new chat can move once before its first turn if the original machine is full, overloaded or incompatible. The overall limit applies. Omnyo checks resources, requirements, model and permissions. It prefers a matching system and architecture, then the same system, then spare capacity. If none qualifies, Omnyo waits and checks again.
@@ -31,7 +37,7 @@ omnyo concurrency-limit status [--json]
 omnyo concurrency-limit global [unlimited|<limit>] [--json]
 omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tags a,b] [--json]
 omnyo concurrency-limit overflow [on|off] [--json]
-omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--json]
+omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--existing-chats off|automatic|include-older] [--json]
 omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
 ```
 

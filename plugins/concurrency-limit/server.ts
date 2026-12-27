@@ -462,7 +462,7 @@ function formatHostLine(host: {
 }
 
 function formatOrigin(route: OverflowOrigin): string {
-  return `Origin ${route.hostId} ${route.enabled ? "on" : "off"} · destinations ${route.destinationHostIds.join(", ") || "none"} · local edits ${route.includeLocalEdits ? "on" : "off"}`;
+  return `Origin ${route.hostId} ${route.enabled ? "on" : "off"} · destinations ${route.destinationHostIds.join(", ") || "none"} · local edits ${route.includeLocalEdits ? "on" : "off"} · existing chats ${route.existingChats ?? "off"}`;
 }
 
 function formatNeeds(needs: readonly Need[] | null, legacy = false): string {
@@ -886,7 +886,7 @@ export default async function concurrencyLimitPlugin(
         }),
         origin: cliCommand({
           summary:
-            "Show or set trusted destinations for new chats on one machine",
+            "Show or set trusted destinations for waiting chats on one machine",
           description:
             "The first change replaces legacy routing with per-machine rules. Other origins stay off until configured. The global switch and receiver settings still apply.",
           positionals: [
@@ -906,6 +906,11 @@ export default async function concurrencyLimitPlugin(
               type: "string",
               description:
                 "Comma-separated destination IDs. An empty value clears all.",
+            },
+            "existing-chats": {
+              type: "string",
+              description:
+                "off, automatic or include-older. Share conversation text with trusted machines for queued follow-ups and retries. Older chats may have no recorded machine choice.",
             },
             "local-edits": {
               type: "string",
@@ -929,10 +934,23 @@ export default async function concurrencyLimitPlugin(
 
             const { state } = input.positionals;
             const { destinations, "local-edits": localEdits } = input.options;
+            const existing = input.options["existing-chats"];
+
+            if (
+              existing !== undefined &&
+              existing !== "off" &&
+              existing !== "automatic" &&
+              existing !== "include-older"
+            )
+              throw new PluginCliError(
+                "Choose off, automatic or include-older.",
+                { code: "invalid_existing_chats" },
+              );
 
             if (
               state !== undefined ||
               destinations !== undefined ||
+              existing !== undefined ||
               localEdits !== undefined
             ) {
               const ids =
@@ -970,6 +988,7 @@ export default async function concurrencyLimitPlugin(
                     ? current.enabled
                     : parseOnOff(state, "Origin"),
                 destinationHostIds: ids,
+                ...(existing === undefined ? {} : { existingChats: existing }),
                 ...(localEdits === undefined
                   ? {}
                   : {
@@ -1941,7 +1960,12 @@ export default async function concurrencyLimitPlugin(
     const threadId = context.thread.id;
     const occupied = occupiedSlots(running, threadId);
 
-    if (dispatch && context.thread.status === "pending" && host) {
+    if (
+      dispatch &&
+      host &&
+      (context.thread.status === "pending" ||
+        dispatch.experimental_startPlacement !== undefined)
+    ) {
       const moved = dispatch.experimental_startPlacement === "moved";
 
       const movable =
@@ -2108,7 +2132,10 @@ export default async function concurrencyLimitPlugin(
     const id = context.thread.id;
 
     if (decision.action === "proceed") waiting.delete(id);
-    else if (context.thread.status === "pending") {
+    else if (
+      context.thread.status === "pending" ||
+      context.experimental_startPlacement !== undefined
+    ) {
       if (context.experimental_startPlacement === "moved")
         waiting.set(id, { kind: "moved" });
       else if (

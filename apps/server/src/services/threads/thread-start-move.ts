@@ -26,6 +26,15 @@ import type {
   ThreadStartMoveRefusalCode,
 } from "@omnyo/server-contract";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import {
+  existingCandidate,
+  existingOrigin,
+  offerExistingMove,
+  sourceReady,
+  historyForMove,
+  type ExistingCandidate,
+} from "./existing-overflow.js";
+import { patchThreadPluginMetadata } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
 import { audienceForThread } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
@@ -96,6 +105,7 @@ type MoveRule = (
 ) => MoveRoute | WaitingStartMoveRefusal;
 
 interface PreparedMove {
+  existing?: ExistingCandidate;
   kind: "prepared";
   thread: Thread;
   startRow: QueuedThreadMessageRow;
@@ -228,7 +238,7 @@ function readPendingContext(
 }
 
 function checkMovableThread(
-  deps: Pick<AppDeps, "db">,
+  deps: AppDeps,
   args: MoveWaitingThreadStartArgs,
 ):
   | WaitingStartMoveRefusal
@@ -237,6 +247,45 @@ function checkMovableThread(
 
   if (thread === null) {
     return refuse("thread_not_found", "This chat no longer exists.");
+  }
+
+  if (
+    (thread.status === "idle" || thread.status === "error") &&
+    args.initiator.kind === "plugin" &&
+    args.initiator.pluginId === OVERFLOW_PLUGIN_ID
+  ) {
+    const existing = existingCandidate(deps, thread, args.hostId);
+
+    if (!existing || existing.origin !== args.expectedHostId)
+      return refuse(
+        "not_movable",
+        "This follow-up needs its original machine.",
+      );
+
+    const intent: ProviderIntent = {
+      type: "provider",
+      environmentProviderId: existing.provider,
+      machine: { type: "existing", hostId: existing.origin },
+      inputs: null,
+      selectionResolved: false,
+    };
+
+    return {
+      kind: "prepared",
+      existing,
+      thread,
+      startRow: existing.row,
+      previousStartupContext: "",
+      intent,
+      context: {
+        environmentIntent: intent,
+        fork: null,
+        startedOnBehalfOf: null,
+        titleProvided: true,
+        machinePinned: false,
+        moveNote: null,
+      },
+    };
   }
 
   if (
@@ -612,6 +661,28 @@ function commitMove(
     return refuse("machine_changed", "The chat settings changed while moving.");
   }
 
+  if (prepared.existing || current.existing) {
+    if (
+      !current.existing ||
+      current.existing.key !== prepared.existing?.key ||
+      target.route.kind !== "explicit" ||
+      prepared.binding !== null
+    )
+      return refuse(
+        "machine_changed",
+        "The waiting follow-up changed while checking machines.",
+      );
+    offerExistingMove(deps.db, current.existing, {
+      ...prepared.context,
+      environmentIntent: prepared.targetIntent,
+      moveNote:
+        args.note ??
+        "Continuing on a trusted machine in a fresh agent session.",
+    });
+
+    return null;
+  }
+
   return deps.db.transaction(
     (tx) => {
       const claimed = tx
@@ -668,6 +739,14 @@ function commitMove(
         )
         .run().changes;
 
+      if (changes === 1 && args.initiator.kind === "person")
+        patchThreadPluginMetadata(deps.db, {
+          threadId: args.threadId,
+          pluginId: OVERFLOW_PLUGIN_ID,
+          set: { machinePinned: true },
+          remove: [],
+        });
+
       return changes === 1
         ? null
         : refuse("machine_changed", "This chat changed while moving.");
@@ -685,17 +764,33 @@ export async function moveWaitingThreadStart(
 
   if (prepared.kind === "refused") return prepared;
 
+  if (prepared.existing && !(await sourceReady(deps, prepared.existing)))
+    return refuse(
+      "not_movable",
+      "The original checkout has local edits or could not be verified.",
+    );
+
+  if (
+    prepared.existing &&
+    !historyForMove(deps.db, prepared.thread, prepared.existing.seq)
+  )
+    return refuse(
+      "not_movable",
+      "This conversation has no portable history or exceeds the transfer limit.",
+    );
+
   const conflict = await withEvaluationLock(async () =>
     commitMove(deps, prepared, args),
   );
 
   if (conflict !== null) return conflict;
 
-  deps.hub.notifyThread(
-    prepared.thread.id,
-    ["environment-changed"],
-    audienceForThread(deps.db, prepared.thread.id),
-  );
+  if (!prepared.existing)
+    deps.hub.notifyThread(
+      prepared.thread.id,
+      ["environment-changed"],
+      audienceForThread(deps.db, prepared.thread.id),
+    );
   requestQueuedMessageDispatch(deps, {
     kind: "start-moved",
     queuedMessageId: prepared.startRow.id,
@@ -719,13 +814,21 @@ export async function listWaitingStartMachines(
   const pending = readPendingContext(deps, args.threadId);
 
   const intent = pending?.context.environmentIntent;
+  const thread = getThread(deps.db, args.threadId);
+
+  const existing =
+    thread &&
+    args.initiator.kind === "plugin" &&
+    args.initiator.pluginId === OVERFLOW_PLUGIN_ID
+      ? existingOrigin(deps, thread)
+      : null;
 
   const originHostId =
     intent?.type === "provider" && intent.machine.type === "existing"
       ? intent.machine.hostId
-      : null;
+      : (existing?.origin ?? null);
 
-  const ownerUserId = getThread(deps.db, args.threadId)?.ownerUserId;
+  const ownerUserId = thread?.ownerUserId;
   const hosts = ownerUserId ? listPublicHosts(deps.db, { ownerUserId }) : [];
 
   const machines = await Promise.all(

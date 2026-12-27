@@ -1,4 +1,7 @@
-import { verifyCopySource } from "../../src/services/threads/automatic-overflow.js";
+import {
+  verifyCopySource,
+  overflowRoute,
+} from "../../src/services/threads/automatic-overflow.js";
 import {
   getThread,
   hosts,
@@ -28,12 +31,31 @@ import {
   type StartMoveTargetProbe,
 } from "../../src/services/threads/thread-start-move.js";
 import { readThreadProvisionContext } from "../../src/services/threads/thread-startup-store.js";
+import {
+  seedTimelineTurns,
+  timelineRequestId,
+} from "../helpers/timeline-scenario.js";
+import {
+  existingCandidate,
+  historyForMove,
+} from "../../src/services/threads/existing-overflow.js";
+import { patchThreadPluginMetadata, listQueuedThreadMessages } from "@omnyo/db";
 import { installFakePersonalWorkspaceProvider } from "../helpers/environment-provider.js";
+import { installFakeEnvironmentProvider } from "../helpers/environment-provider.js";
+import { z } from "zod";
 import { textInput } from "../helpers/prompt-input.js";
+import {
+  reportNextEnvironmentAttachSuccess,
+  waitForQueuedCommand,
+  reportQueuedCommandSuccess,
+} from "../helpers/commands.js";
 import {
   seedHost,
   seedHostSession,
   seedProjectWithSource,
+  seedEnvironment,
+  seedThread,
+  seedQueuedMessage,
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
@@ -42,6 +64,24 @@ const ORIGIN = "host-origin";
 const TARGET = "host-target";
 
 const PLUGIN = { kind: "plugin", pluginId: "concurrency-limit" } as const;
+
+it("never inherits history transfer permission from a new-chat route", async () => {
+  await withTestHarness(async (harness) => {
+    configureOverflow(harness);
+    expect(overflowRoute(harness.db, ORIGIN, TARGET)).toMatchObject({
+      kind: "explicit",
+      existingChats: "off",
+    });
+    configureOverflow(harness, true, "automatic");
+    expect(overflowRoute(harness.db, ORIGIN, TARGET)).toMatchObject({
+      kind: "explicit",
+      existingChats: "automatic",
+    });
+    expect(overflowRoute(harness.db, ORIGIN, "elsewhere")).toEqual({
+      kind: "disabled",
+    });
+  });
+});
 
 const readyProbe: StartMoveTargetProbe = {
   agentReady: async () => true,
@@ -114,7 +154,12 @@ async function waitingChat(
   return thread;
 }
 
-function configureOverflow(harness: TestAppHarness, enabled = true) {
+function configureOverflow(
+  harness: TestAppHarness,
+  enabled = true,
+  existingChats?: string,
+  includeLocalEdits = true,
+) {
   setPluginKvValue(
     harness.db,
     PLUGIN.pluginId,
@@ -128,7 +173,8 @@ function configureOverflow(harness: TestAppHarness, enabled = true) {
             hostId: ORIGIN,
             enabled: true,
             destinationHostIds: [TARGET],
-            includeLocalEdits: true,
+            includeLocalEdits,
+            existingChats,
           },
         ],
       },
@@ -335,6 +381,379 @@ describe("automatic placement", () => {
 });
 
 describe("moveWaitingThreadStart", () => {
+  function followUp(
+    h: TestAppHarness,
+    ready = false,
+    status: "idle" | "error" = "idle",
+  ) {
+    seedMachines(h);
+    installFakePersonalWorkspaceProvider(
+      ready
+        ? () => ({
+            action: "ready",
+            environment: {
+              type: "host",
+              hostId: TARGET,
+              path: "/tmp/overflow-destination",
+            },
+          })
+        : undefined,
+    );
+    holdStartsOn(ORIGIN);
+    configureOverflow(h, true, "include-older");
+    h.hub.machineHealth.ping(TARGET, idle);
+
+    const environment = seedEnvironment(h.deps, {
+      hostId: ORIGIN,
+      projectId: PERSONAL_PROJECT_ID,
+      environmentProviderId: "personal-workspace",
+    });
+
+    const thread = seedThread(h.deps, {
+      projectId: PERSONAL_PROJECT_ID,
+      environmentId: environment.id,
+      status,
+    });
+
+    seedTimelineTurns(h.db, thread, {
+      itemsPerTurn: [0],
+      completeLastTurn: true,
+    });
+    const prior = { requestId: timelineRequestId(1) };
+
+    const row = seedQueuedMessage(h.deps, {
+      threadId: thread.id,
+      content: textInput("Next question"),
+      waitingOn: { kind: "plugin", pluginId: PLUGIN.pluginId, reason: "Full" },
+    });
+
+    return {
+      thread,
+      row,
+      prior,
+      args: {
+        threadId: thread.id,
+        hostId: TARGET,
+        expectedHostId: ORIGIN,
+        initiator: PLUGIN,
+      },
+    };
+  }
+
+  it("keeps background and lifecycle-owned work on its original machine", async () => {
+    await withTestHarness(async (h) => {
+      const { thread } = followUp(h);
+      expect(existingCandidate(h.deps, thread, TARGET)).not.toBeNull();
+
+      for (const props of [
+        { lifecycleOwnerThreadId: "owner" },
+        { pluginHome: true },
+        { quiet: true },
+      ])
+        expect(
+          existingCandidate(h.deps, { ...thread, ...props }, TARGET),
+        ).toBeNull();
+    });
+  });
+
+  it("only includes unknown machine choices with explicit consent and never overrides a pin", async () => {
+    await withTestHarness(async (h) => {
+      const { thread, args } = followUp(h);
+      configureOverflow(h, true, "automatic");
+      expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
+      patchThreadPluginMetadata(h.db, {
+        threadId: thread.id,
+        pluginId: PLUGIN.pluginId,
+        set: { machinePinned: false },
+        remove: [],
+      });
+      expect(existingCandidate(h.deps, thread, TARGET)).not.toBeNull();
+      configureOverflow(h, true, "include-older");
+      patchThreadPluginMetadata(h.db, {
+        threadId: thread.id,
+        pluginId: PLUGIN.pluginId,
+        set: { machinePinned: true },
+        remove: [],
+      });
+      expect(
+        await moveWaitingThreadStart(h.deps, args, readyProbe),
+      ).toMatchObject({ kind: "refused" });
+    });
+  });
+  it("keeps a follow-up on its machine if the history grant changes during probing", async () => {
+    await withTestHarness(async (h) => {
+      const { thread, args, row } = followUp(h);
+      expect(
+        await moveWaitingThreadStart(h.deps, args, {
+          ...readyProbe,
+          modelOffered: async () => {
+            configureOverflow(h);
+
+            return true;
+          },
+        }),
+      ).toMatchObject({ kind: "refused" });
+      expect(listQueuedThreadMessages(h.db, thread.id)[0]?.id).toBe(row.id);
+      expect(getThread(h.db, thread.id)?.environmentId).toBe(
+        thread.environmentId,
+      );
+    });
+  });
+  it.each([
+    { includeLocalEdits: false, dirty: true },
+    { includeLocalEdits: false, dirty: false },
+    { includeLocalEdits: true, dirty: true },
+  ])(
+    "preserves the original Git checkout during preparation with %o",
+    async ({ includeLocalEdits, dirty }) => {
+      await withTestHarness(async (h) => {
+        seedMachines(h);
+        holdStartsOn(ORIGIN);
+        configureOverflow(h, true, "include-older", includeLocalEdits);
+        h.hub.machineHealth.ping(TARGET, idle);
+
+        const { project, source } = seedProjectWithSource(h.deps, {
+          hostId: ORIGIN,
+        });
+
+        const environment = seedEnvironment(h.deps, {
+          hostId: ORIGIN,
+          projectId: project.id,
+          path: source.path,
+          environmentProviderId: "project-checkout",
+          environmentProviderPluginId: "environment-project-checkout",
+        });
+
+        const thread = seedThread(h.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+        });
+
+        seedTimelineTurns(h.db, thread, {
+          itemsPerTurn: [0],
+          completeLastTurn: true,
+        });
+        seedQueuedMessage(h.deps, {
+          threadId: thread.id,
+          content: textInput("Next question"),
+          waitingOn: {
+            kind: "plugin",
+            pluginId: PLUGIN.pluginId,
+            reason: "Full",
+          },
+        });
+
+        const provider = installFakeEnvironmentProvider({
+          id: "temporary-copy",
+          pluginId: "environment-temporary-copy",
+          displayName: "Copy",
+          requires: {
+            projectCheckout: false,
+            gitCheckout: false,
+            gitRemote: false,
+            projectless: false,
+          },
+          inputs: z.object({}).passthrough(),
+          decide: () => ({ action: "wait", reason: "Testing copy" }),
+        });
+
+        const args = {
+          threadId: thread.id,
+          initiator: PLUGIN,
+          expectedHostId: ORIGIN,
+          hostId: TARGET,
+        };
+
+        const move = moveWaitingThreadStart(h.deps, args, readyProbe);
+
+        if (!includeLocalEdits) {
+          const status = await waitForQueuedCommand(
+            h,
+            (q) => q.command.type === "workspace.status",
+          );
+
+          await reportQueuedCommandSuccess(h, status, {
+            outcome: "available",
+            workspaceStatus: {
+              workingTree: {
+                insertions: 0,
+                deletions: 0,
+                lineStatsComplete: true,
+                fileCount: 0,
+                files: [],
+                hasUncommittedChanges: dirty,
+                state: dirty ? "dirty_uncommitted" : "clean",
+              },
+              branch: { currentBranch: "main", defaultBranch: "main" },
+              checkout: { kind: "branch", branchName: "main", headSha: null },
+              mergeBase: null,
+            },
+          });
+
+          if (dirty) {
+            expect(await move).toMatchObject({
+              kind: "refused",
+              code: "not_movable",
+            });
+            expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(1);
+            expect(getThread(h.db, thread.id)?.environmentId).toBe(
+              environment.id,
+            );
+
+            return;
+          }
+        }
+
+        expect(await move).toMatchObject({ kind: "moved" });
+        expect(await provider.waitForProvision()).toMatchObject({
+          host: { id: TARGET },
+          environment: null,
+          inputs: {
+            sourcePath: source.path,
+            sourceHostId: ORIGIN,
+            includeLocalEdits,
+          },
+        });
+        expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+      });
+    },
+  );
+  it("does not deliver prior history after permission is revoked during setup", async () => {
+    await withTestHarness(async (h) => {
+      const { thread, args } = followUp(h, true);
+      expect(
+        await moveWaitingThreadStart(h.deps, args, readyProbe),
+      ).toMatchObject({ kind: "moved" });
+      await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "environment.attach",
+        4000,
+      );
+      configureOverflow(h);
+      await reportNextEnvironmentAttachSuccess(h, thread.id);
+      await vi.waitFor(
+        () => expect(getThread(h.db, thread.id)?.status).toBe("error"),
+        { timeout: 4000 },
+      );
+      expect(
+        listEvents(h.db, { threadId: thread.id })
+          .filter((e) => e.type === "system/error")
+          .map((e) => e.data)
+          .join(" "),
+      ).toContain("history");
+      expect(getThread(h.db, thread.id)?.environmentId).toBe(
+        thread.environmentId,
+      );
+      expect(readThreadProvisionContext(h.db, thread.id)).toBeNull();
+    });
+  });
+  it("attaches on the destination and starts a fresh session under the same chat ID", async () => {
+    await withTestHarness(async (h) => {
+      const { thread, args } = followUp(h, true);
+      expect(
+        await moveWaitingThreadStart(h.deps, args, readyProbe),
+      ).toMatchObject({ kind: "moved" });
+
+      const attach = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "environment.attach",
+        4000,
+      );
+
+      expect(attach.row.hostId).toBe(TARGET);
+      await reportNextEnvironmentAttachSuccess(h, thread.id);
+
+      const start = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "thread.start",
+        4000,
+      );
+
+      expect(start.row.hostId).toBe(TARGET);
+      expect(start.command).toMatchObject({
+        threadId: thread.id,
+        input: [
+          { text: expect.stringContaining("User message 1") },
+          { text: "Next question" },
+        ],
+      });
+      expect(getThread(h.db, thread.id)?.environmentId).not.toBe(
+        thread.environmentId,
+      );
+      await reportQueuedCommandSuccess(h, start, {
+        providerThreadId: "destination-session",
+      });
+    });
+  });
+  it.each(["inline", "retry"])(
+    "admits a waiting %s once with prior text only in the provider input",
+    async (kind) => {
+      await withTestHarness(async (h) => {
+        const { thread, args, row, prior } = followUp(
+          h,
+          false,
+          kind === "retry" ? "error" : "idle",
+        );
+
+        if (kind === "retry")
+          h.db
+            .update(queuedThreadMessages)
+            .set({
+              payloadKind: "retry",
+              retryOfTurnRequestId: prior.requestId,
+              retryAttempt: 2,
+              retryReason: "manual",
+            })
+            .where(eq(queuedThreadMessages.id, row.id))
+            .run();
+        const candidate = existingCandidate(h.deps, thread, TARGET);
+        expect(candidate).not.toBeNull();
+        expect(historyForMove(h.db, thread, candidate!.seq)).toMatchObject({
+          text: expect.stringContaining("User message 1"),
+        });
+        expect(
+          await moveWaitingThreadStart(h.deps, args, readyProbe),
+        ).toMatchObject({ kind: "moved" });
+        await vi.waitFor(
+          () => expect(getThread(h.db, thread.id)?.status).toBe("starting"),
+          { timeout: 5000 },
+        );
+        expect(
+          listEvents(h.db, { threadId: thread.id })
+            .filter((e) => e.type === "system/error")
+            .map((e) => e.data),
+        ).toEqual([]);
+        const provision = readThreadProvisionContext(h.db, thread.id);
+        expect(provision?.request.environmentIntent).toMatchObject({
+          automaticOrigin: ORIGIN,
+          machine: { hostId: TARGET },
+        });
+        expect(provision?.request.input).toMatchObject([
+          {
+            visibility: "agent-only",
+            text: expect.stringContaining("User message 1"),
+          },
+          { text: "Next question" },
+        ]);
+        expect(
+          listQueuedThreadMessages(h.db, thread.id, { includeClaimed: true }),
+        ).toHaveLength(0);
+        expect(
+          await moveWaitingThreadStart(h.deps, args, readyProbe),
+        ).toMatchObject({ kind: "refused" });
+
+        const requests = listEvents(h.db, { threadId: thread.id }).filter(
+          (e) => e.type === "client/turn/requested",
+        );
+
+        expect(requests).toHaveLength(2);
+        expect(requests[1]!.data).not.toContain("User message 1");
+
+        if (kind === "retry")
+          expect(requests[1]!.data).toContain(prior.requestId);
+      });
+    },
+  );
   it("starts a waiting chat on a free machine without waiting out the requeue pacing", async () => {
     await withTestHarness(async (harness) => {
       seedMachines(harness);

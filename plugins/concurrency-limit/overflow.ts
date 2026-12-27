@@ -50,6 +50,7 @@ const originSchema = z
     enabled: z.boolean(),
     destinationHostIds: z.array(z.string().min(1).max(256)).max(256),
     includeLocalEdits: z.boolean().optional(),
+    existingChats: z.enum(["off", "automatic", "include-older"]).optional(),
   })
   .refine(
     (route) =>
