@@ -24,9 +24,6 @@ export const PromptBannerActionButton = forwardRef<
   );
 });
 
-export const PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS =
-  "relative bg-surface-raised-solid before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-4 before:bg-gradient-to-r before:from-transparent before:to-surface-raised-solid before:content-['']";
-
 export function BannerActionSlot({
   children,
   hideInTiny = true,
