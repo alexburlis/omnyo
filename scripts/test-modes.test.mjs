@@ -30,6 +30,7 @@ async function fixture(t, outcome = "passed") {
     "scripts/lib/node-test-reporter.mjs",
     "scripts/build-queue.mjs",
     "scripts/lib/build-cache.mjs",
+    "scripts/lib/process-owner.mjs",
     "scripts/lib/queue-command.mjs",
     "scripts/lib/queue-estimate.mjs",
     "scripts/lib/queue-metrics.mjs",
@@ -70,9 +71,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const root = ${JSON.stringify(root)};
 const args = process.argv.slice(2);
-if (args[0] === "-r") { if (${JSON.stringify(outcome)} === "discovery-unavailable") process.exit(1); console.log(JSON.stringify([{name:"fixture",path:root},{name:"@fixture/example",path:path.join(root,"packages/example")} ])); process.exit(0); }
+if (args[0] === "-r") { if (${JSON.stringify(outcome)} === "discovery-unavailable") process.exit(1); console.log(JSON.stringify([{name:"fixture",path:root},{name:"@fixture/example",path:path.join(root,"packages/example")},...(fs.existsSync(path.join(root,"packages/other/package.json"))?[{name:"@fixture/other",path:path.join(root,"packages/other")}]:[]) ])); process.exit(0); }
 fs.appendFileSync(path.join(root,"commands.jsonl"), JSON.stringify(args)+"\\n");
 const outcome = ${JSON.stringify(outcome)};
+if(args.includes("--filter=@fixture/other") && args.some(arg=>arg.startsWith("--maxWorkers") || arg.startsWith("--reporter") || arg.startsWith("--outputFile")))process.exit(3);
 const template = "@omnyo/templates#generate:templates";
 const taskPath = path.join(root, "template.json");
 if (args[0] === "--version") { console.log("10.34.5"); process.exit(0); }
@@ -101,7 +103,7 @@ const status = outcome === "failed" ? "failed" : "passed";
 const report = {success: status === "passed",numPassedTests:["passed","discovery-unavailable"].includes(outcome) ? 2 : 0,numFailedTests:status === "failed" ? 1 : 0,testResults:[{name:path.join(root,"packages/example/test/contract.test.mjs"),status,assertionResults:outcome === "empty" ? [] : Array.from({length:outcome === "passed"?2:1},(_,index)=>({fullName:"public behavior "+index,status,failureMessages:status === "failed" ? ["real failure"] : []}))}]};
 if (outcome === "missing-count") delete report.numPassedTests;
 const output = args.find(a=>a.startsWith("--outputFile.json="));
-if(output){const target=output.split("=").slice(1).join("=");const actual=path.isAbsolute(target)?target:path.join(root,"packages/example",target);fs.mkdirSync(path.dirname(actual),{recursive:true});fs.writeFileSync(actual,JSON.stringify(report));} else console.log(JSON.stringify(report));
+if(output && outcome!=="missing-report"){const target=output.split("=").slice(1).join("=");const actual=path.isAbsolute(target)?target:path.join(root,"packages/example",target);fs.mkdirSync(path.dirname(actual),{recursive:true});fs.writeFileSync(actual,JSON.stringify(report));} else console.log(JSON.stringify(report));
 if (outcome === "failed" && args.includes("--reporter=default")) console.error("public behavior 0: real failure");
 process.exit(status === "failed" ? 1 : 0);
 }
@@ -284,10 +286,15 @@ for (const outcome of ["passed", "failed", "empty"]) {
 
 test("selective report refuses missing files and protects an existing receipt", async (t) => {
   const f = await fixture(t);
-  assert.equal(
-    (await f.run(["--report-file", f.report], ["test/missing.test.mjs"])).code,
-    1,
+
+  const missing = await f.run(
+    ["--report-file", f.report],
+    ["test/missing.test.mjs"],
   );
+
+  assert.equal(missing.code, 1);
+  assert.match(missing.output, /Test file is missing.*missing\.test\.mjs/u);
+  await assert.rejects(readFile(f.report), { code: "ENOENT" });
   await writeFile(f.report, "retained");
   assert.equal((await f.run(["--report-file", f.report])).code, 1);
   assert.equal(await readFile(f.report, "utf8"), "retained");
@@ -349,6 +356,11 @@ test("refuses a locked default report before preparing dependencies", async (t) 
 
   assert.equal(result.code, 1);
   assert.match(result.output, /already locked/u);
+  assert.equal(
+    await readFile(join(shared, "vitest.json.lock"), "utf8"),
+    "another run",
+  );
+  assert.equal((await f.run()).code, 1);
   assert.ok(
     !commands.some((args) => args.includes("@fixture/example#generate")),
   );
@@ -417,7 +429,9 @@ test("explicit major mode retains the full workspace and 180-second deadline", a
 
   assert.ok(command.includes("--summarize"));
   assert.ok(!command.some((argument) => argument.startsWith("--filter=")));
-  assert.ok(command.includes("--outputFile.json=.vitest-report/vitest.json"));
+  assert.ok(
+    command.some((arg) => arg.startsWith("--outputFile.json=.vitest-report/")),
+  );
 });
 
 test("full mode executes root test:scripts when defined", async (t) => {
@@ -470,11 +484,15 @@ test("different receipts retain stable checked prerequisites and execute both se
 
   assert.equal(executions.length, 2);
   assert.notEqual(executions[0].report, executions[1].report);
-  assert.equal(
-    executions[0].report,
-    `--outputFile.json=${f.report}.vitest.json`,
-  );
-  assert.equal(executions[1].report, `--outputFile.json=${second}.vitest.json`);
+
+  for (const [index, path] of [f.report, second].entries()) {
+    const output = executions[index].report;
+    assert.ok(output.startsWith("--outputFile.json=" + path + "."));
+    assert.match(output, /\.[0-9a-f-]{36}\.vitest\.json$/u);
+    await assert.rejects(readFile(output.slice("--outputFile.json=".length)), {
+      code: "ENOENT",
+    });
+  }
 });
 
 test("failed prerequisite refuses actual selected test execution", async (t) => {
@@ -634,4 +652,65 @@ test("dev forwards the verified template task and always runs the requested test
   await check("next", true, 3);
   await check("next", false, 4);
   await check(undefined, true, 5);
+});
+
+test("an unrelated sidecar survives success and failure", async (t) => {
+  for (const outcome of ["passed", "failed"]) {
+    const f = await fixture(t, outcome);
+    const sidecar = f.report + ".vitest.json";
+    await writeFile(sidecar, "foreign");
+    assert.equal(
+      (await f.run(["--report-file", f.report])).code,
+      outcome === "passed" ? 0 : 1,
+    );
+    assert.equal(await readFile(sidecar, "utf8"), "foreign");
+  }
+});
+
+test("full mode never forwards Vitest options to a Node task or reports an invented total", async (t) => {
+  const f = await fixture(t);
+  const pkg = join(f.root, "packages/other");
+  await mkdir(pkg);
+  await writeFile(
+    join(pkg, "package.json"),
+    JSON.stringify({
+      name: "@fixture/other",
+      scripts: { test: "node --test" },
+    }),
+  );
+  const result = await f.run(["--report-file", f.report], [], "full");
+  assert.equal(result.code, 0, result.output);
+  const receipt = JSON.parse(await readFile(f.report, "utf8"));
+  assert.equal(receipt.executedTests, null);
+  assert.equal(receipt.reports.length, 1);
+  const normal = await f.run([], [], "full");
+  assert.equal(normal.code, 0, normal.output);
+  assert.match(normal.output, /"executedTests":null/u);
+  const commands = await readJsonLines(join(f.root, "commands.jsonl"));
+  assert.equal(
+    commands.filter((cmd) => cmd.includes("--filter=@fixture/other")).length,
+    2,
+  );
+});
+
+test("a stale file never counts as a missing package report", async (t) => {
+  const f = await fixture(t, "missing-report");
+  const reports = join(f.root, "packages/example/.vitest-report");
+  await mkdir(reports, { recursive: true });
+  const stale = join(reports, "vitest.json");
+
+  const previous = JSON.stringify({
+    numPassedTests: 42,
+    numFailedTests: 0,
+    success: true,
+  });
+
+  await writeFile(stale, previous);
+  const result = await f.run(["--report-file", f.report], [], "full");
+  assert.equal(result.code, 1);
+  assert.match(
+    result.output,
+    /Missing or invalid Vitest report for @fixture\/example/u,
+  );
+  assert.equal(await readFile(stale, "utf8"), previous);
 });

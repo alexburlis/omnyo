@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -281,10 +282,16 @@ async function main() {
           manifest.scripts?.test &&
           (mode === "full" || manifest.name === pkg.name)
         )
-          testPackages.push(pkg);
+          testPackages.push({
+            ...pkg,
+            vitest: /(?:^|\s)vitest\s+run(?:\s|$)/u.test(manifest.scripts.test),
+          });
       }
 
+      const vitestPackages = testPackages.filter((pkg) => pkg.vitest);
+      const otherPackages = testPackages.filter((pkg) => !pkg.vitest);
       const command = ["exec", "turbo", "run", "test"];
+      let otherCommand;
       let selection;
       let selectedPackage;
 
@@ -339,11 +346,18 @@ async function main() {
           concurrency,
           workersPerPackage: workers,
         };
-        command.push(
-          `--concurrency=${concurrency}`,
-          "--",
-          `--maxWorkers=${workers}`,
-        );
+        command.push(`--concurrency=${concurrency}`);
+
+        if (vitestPackages.length && otherPackages.length) {
+          const filters = (group) => group.map((pkg) => "--filter=" + pkg.name);
+          otherCommand = [...command, ...filters(otherPackages)];
+
+          if (values.force) otherCommand.push("--force");
+          command.push(...filters(vitestPackages));
+        }
+
+        if (vitestPackages.length)
+          command.push("--", `--maxWorkers=${workers}`);
       }
 
       let reportHandle;
@@ -357,8 +371,13 @@ async function main() {
       if (mode === "dev") command.splice(4, 0, "--only", "--force");
       else if (values.force) command.splice(4, 0, "--force");
 
+      const fullOutput =
+        mode === "full" && reportPath && vitestPackages.length
+          ? ".vitest-report/" + randomUUID() + ".json"
+          : null;
+
       const vitestOutputPath = reportPath
-        ? reportPath + ".vitest.json"
+        ? reportPath + "." + randomUUID() + ".vitest.json"
         : ".turbo/test-modes/vitest.json";
 
       const vitestPath =
@@ -369,12 +388,9 @@ async function main() {
 
       if (vitestPath) command.push("--outputFile.json=" + vitestOutputPath);
 
-      if (reportPath && mode === "full") {
+      if (fullOutput) {
         command.splice(4, 0, "--summarize", "--log-prefix=none");
-        command.push(
-          "--reporter=json",
-          "--outputFile.json=.vitest-report/vitest.json",
-        );
+        command.push("--reporter=json", "--outputFile.json=" + fullOutput);
       }
 
       console.log(
@@ -392,6 +408,7 @@ async function main() {
         selection,
         deadlineMs: budget,
         command: invocation(command),
+        ...(otherCommand ? { otherCommand: invocation(otherCommand) } : {}),
         status: "failed",
         executedTests: 0,
         reports: [],
@@ -406,11 +423,7 @@ async function main() {
 
         try {
           if (mode === "dev") {
-            const task = graph.tasks?.find(
-              (task) => task.taskId === selectedPackage.name + "#test",
-            );
-
-            const dependencies = task?.dependencies;
+            const dependencies = selectedTask.dependencies;
 
             if (
               !Array.isArray(dependencies) ||
@@ -479,7 +492,8 @@ async function main() {
             templates?.validate();
 
             result.prerequisites.completed = true;
-            await rm(vitestPath, { force: true });
+
+            if (!reportPath) await rm(vitestPath, { force: true });
           }
 
           executionStarted = true;
@@ -491,6 +505,8 @@ async function main() {
             mode === "dev",
             mode === "dev" ? budget : undefined,
           );
+
+          if (otherCommand) await run(otherCommand, false, false);
 
           if (mode === "full" && hasRootScriptTests) {
             await run(["run", "test:scripts"], false, false);
@@ -517,18 +533,30 @@ async function main() {
 
         const fullReports = [];
 
-        if (reportPath && mode === "full")
-          for (const pkg of testPackages) {
-            const value = await readFile(
-              resolve(pkg.path, ".vitest-report/vitest.json"),
-              "utf8",
-            ).catch((error) => {
-              if (error.code === "ENOENT") return null;
-              throw error;
-            });
+        if (fullOutput) {
+          for (const pkg of vitestPackages) {
+            const path = resolve(pkg.path, fullOutput);
 
-            if (value) fullReports.push({ pkg, value: JSON.parse(value) });
+            try {
+              const value = JSON.parse(await readFile(path, "utf8"));
+
+              if (
+                !failure &&
+                (value.success !== true ||
+                  value.numFailedTests !== 0 ||
+                  !Number.isSafeInteger(value.numPassedTests) ||
+                  value.numPassedTests <= 0)
+              )
+                throw new Error("Invalid test counts");
+              fullReports.push({ pkg, value });
+            } catch (error) {
+              failure ??= new Error(
+                "Missing or invalid Vitest report for " + pkg.name,
+                { cause: error },
+              );
+            }
           }
+        }
 
         const values = fileReport
           ? [fileReport]
@@ -561,6 +589,12 @@ async function main() {
             count + report.numPassedTests + report.numFailedTests,
           0,
         );
+
+        if (
+          mode === "full" &&
+          (!reportPath || otherPackages.length || hasRootScriptTests)
+        )
+          result.executedTests = null;
 
         if (failure) throw failure;
 
@@ -613,6 +647,13 @@ async function main() {
 
         if (executionStartedAt !== null)
           result.preparationMs = Math.round(executionStartedAt - started);
+
+        if (fullOutput)
+          await Promise.all(
+            vitestPackages.map((pkg) =>
+              rm(resolve(pkg.path, fullOutput), { force: true }),
+            ),
+          );
 
         if (reportLock) {
           await reportLock.close();

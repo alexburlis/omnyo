@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 
-import { execFile } from "node:child_process";
+import {
+  isPidRunning,
+  isRecordAlive,
+  processListing,
+  readProcessStart,
+} from "./lib/process-owner.mjs";
 import {
   groupAlive,
   inheritedGroup,
@@ -34,7 +39,6 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { assertBuildStorageAdmission } from "../packages/process-utils/src/storage-admission.mjs";
 import {
   mapLimit,
@@ -47,8 +51,6 @@ import {
   reserveBuild,
   checkWorkloadStorage,
 } from "../packages/environment-provider-host/src/storage-pressure.mjs";
-
-const execFileAsync = promisify(execFile);
 
 async function checkBuildSpace(cwd) {
   await checkWorkloadStorage(
@@ -175,26 +177,6 @@ export function resolveAutoSupersedeScope(
   return `${worktreeIdentity}:${label || "build-task"}`;
 }
 
-async function processListing(args) {
-  try {
-    const { stdout } = await execFileAsync("/bin/ps", args, {
-      env: { ...process.env, LC_ALL: "C" },
-      encoding: "utf8",
-      timeout: 5000,
-    });
-
-    return stdout.trim();
-  } catch {
-    return "";
-  }
-}
-
-async function readProcessStart(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-
-  return (await processListing(["-p", String(pid), "-o", "lstart="])) || null;
-}
-
 async function ticketStarts(tickets) {
   const starts = new Map();
   const pids = new Set();
@@ -222,53 +204,6 @@ async function ticketStarts(tickets) {
   }
 
   return starts;
-}
-
-function isPidRunning(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false;
-  }
-
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (error) {
-    return error?.code === "EPERM";
-  }
-}
-
-async function isRecordAlive(record, starts) {
-  if (
-    record === null ||
-    typeof record !== "object" ||
-    !Number.isInteger(record.pid) ||
-    record.pid <= 0
-  ) {
-    return false;
-  }
-
-  if (!isPidRunning(record.pid)) {
-    return false;
-  }
-
-  if (
-    typeof record.processStart === "string" &&
-    record.processStart.length > 0
-  ) {
-    if (starts?.get(record.pid) === record.processStart) return true;
-    const observedStart = await readProcessStart(record.pid);
-
-    if (observedStart === null) {
-      return isPidRunning(record.pid);
-    }
-
-    if (observedStart !== record.processStart) {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 async function readJsonOrNull(filePath) {
