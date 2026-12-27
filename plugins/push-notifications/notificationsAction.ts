@@ -1,3 +1,4 @@
+import { chunks } from "./chunks.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_THREAD_ACTION_GROUPS,
@@ -35,28 +36,15 @@ export interface ThreadNotificationsData {
 }
 
 function parseDefaults(
-  values: Record<string, string | number | boolean> | undefined,
+  defaultValue: unknown,
+  childValue: unknown,
 ): NotificationDefaults | null {
-  const defaultLevel = notificationLevelSchema.safeParse(values?.defaultLevel);
-  const childLevel = ownNotificationLevelSchema.safeParse(values?.childLevel);
+  const defaultLevel = notificationLevelSchema.safeParse(defaultValue);
+  const childLevel = ownNotificationLevelSchema.safeParse(childValue);
 
   if (!defaultLevel.success || !childLevel.success) return null;
 
   return { defaultLevel: defaultLevel.data, childLevel: childLevel.data };
-}
-
-function chunk(ids: readonly string[]): string[][] {
-  const chunks: string[][] = [];
-
-  for (
-    let start = 0;
-    start < ids.length;
-    start += THREAD_NOTIFICATIONS_LIST_MAX_IDS
-  ) {
-    chunks.push(ids.slice(start, start + THREAD_NOTIFICATIONS_LIST_MAX_IDS));
-  }
-
-  return chunks;
 }
 
 function sameInputs(
@@ -116,7 +104,7 @@ function useThreadNotificationsData({
     (ids: readonly string[]) => {
       for (const id of ids) requested.current.add(id);
 
-      for (const batch of chunk(ids)) {
+      for (const batch of chunks(ids, THREAD_NOTIFICATIONS_LIST_MAX_IDS)) {
         const started = batch.map((id) => changes.current.get(id) ?? 0);
 
         const unchanged = () =>
@@ -214,11 +202,9 @@ function useThreadNotificationsData({
     [rpc],
   );
 
-  const defaultsKey = JSON.stringify(parseDefaults(values));
-
   const defaults = useMemo(
-    () => JSON.parse(defaultsKey) as NotificationDefaults | null,
-    [defaultsKey],
+    () => parseDefaults(values?.defaultLevel, values?.childLevel),
+    [values?.defaultLevel, values?.childLevel],
   );
 
   return useMemo(

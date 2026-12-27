@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { useMountedRef } from "../useMountedRef.js";
 
 import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
 import type { ControlOperation, InstanceView } from "../data/contract.js";
@@ -12,11 +13,6 @@ export interface ControlState {
   pending: ControlOperation["kind"] | null;
   error: SmError | null;
   run(operation: ControlOperation): Promise<boolean>;
-  clearError(): void;
-}
-
-function operationKey(operation: ControlOperation): string {
-  return JSON.stringify(operation);
 }
 
 export function useControl(instance: InstanceView): ControlState {
@@ -54,22 +50,14 @@ export function useControl(instance: InstanceView): ControlState {
     };
   }
 
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const run = useCallback(
     async (operation: ControlOperation) => {
       if (lifecycleRef.current.kind === "pending") return false;
 
       const scope = scopeRef.current;
-      const key = operationKey(operation);
+      const key = JSON.stringify(operation);
       const requestId = scope.requestIds.get(key) ?? newRequestId();
       scope.requestIds.set(key, requestId);
 
@@ -119,16 +107,9 @@ export function useControl(instance: InstanceView): ControlState {
     [client, instance.controlRevision, instance.instanceId, store],
   );
 
-  const clearError = useCallback(() => {
-    setLifecycle((previous) =>
-      previous.kind === "idle" ? { ...previous, error: null } : previous,
-    );
-  }, []);
-
   return {
     pending: activeLifecycle.kind === "pending" ? activeLifecycle.operation : null,
     error: activeLifecycle.kind === "idle" ? activeLifecycle.error : null,
     run,
-    clearError,
   };
 }

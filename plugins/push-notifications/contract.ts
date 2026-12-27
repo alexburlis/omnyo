@@ -227,11 +227,7 @@ export const pushNotificationsRpcContract = defineRpcContract({
           .max(THREAD_NOTIFICATIONS_LIST_MAX_IDS),
       })
       .strict(),
-    output: z
-      .object({
-        threads: z.record(z.string(), threadNotificationInputsSchema),
-      })
-      .strict(),
+    output: threadNotificationsUpdateSchema,
   },
   "threadNotifications.set": {
     input: z

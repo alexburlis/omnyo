@@ -4,6 +4,7 @@ import {
 } from "../contracts/github-workflow.js";
 import type { ActionInvocation } from "../runtime/adapter.js";
 import {
+  workflowIdentity,
   sentryWorkflowAuthorizationSchema,
   sentryWorkflowLogSchema,
   sentryWorkflowObservationSchema,
@@ -34,15 +35,7 @@ export function githubAutoSolveRequest(invocation: ActionInvocation, argv: reado
     throw new Error("SCOPE_MISMATCH: GitHub auto-solve effect or command differs");
 
   return {
-    instanceId: invocation.instanceId,
-    entryId: invocation.entryId,
-    invocationId: invocation.invocationId,
-    attemptId: invocation.attemptId,
-    generation: invocation.generation,
-    specHash: invocation.specHash,
-    projectId: invocation.projectId,
-    environmentId: invocation.environmentId,
-    stateId: invocation.state.id,
+    ...workflowIdentity(invocation),
     operation,
     context: invocation.context,
     deadlineAt: invocation.deadlineAt,

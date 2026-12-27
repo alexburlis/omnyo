@@ -102,8 +102,6 @@ export function transitionInstanceRun(
   switch (state.kind) {
     case "running":
       switch (event.kind) {
-        case "pause":
-          return { kind: "paused", phase: state.phase };
         case "pause-after-step":
           return event.hasOwnedWork
             ? { kind: "running", phase: state.phase, pauseAfterStep: true }
@@ -112,14 +110,14 @@ export function transitionInstanceRun(
           return event.hasOwnedWork
             ? { kind: "stopping", phase: state.phase }
             : { kind: "stopped", outcome: "clean" };
-        case "enter-state":
-          return { kind: "running", phase: event.phase, pauseAfterStep: state.pauseAfterStep };
         case "enter-end":
           return event.outcome === "success" ? { kind: "completed" } : { kind: "failed" };
         case "complete-pause-after-step":
           return state.pauseAfterStep ? { kind: "paused", phase: state.phase } : state;
+        case "enter-state":
         case "set-phase":
           return { kind: "running", phase: event.phase, pauseAfterStep: state.pauseAfterStep };
+        case "pause":
         case "pause-on-fault":
           return { kind: "paused", phase: state.phase };
         case "owned-work-quiescent":
@@ -139,10 +137,9 @@ export function transitionInstanceRun(
           return event.hasOwnedWork
             ? { kind: "stopping", phase: state.phase }
             : { kind: "stopped", outcome: "clean" };
-        case "enter-state":
-          return { kind: "paused", phase: event.phase };
         case "enter-end":
           return event.outcome === "success" ? { kind: "completed" } : { kind: "failed" };
+        case "enter-state":
         case "set-phase":
           return { kind: "paused", phase: event.phase };
         case "complete-pause-after-step":
@@ -165,10 +162,9 @@ export function transitionInstanceRun(
           return { kind: "stopped", outcome: "uncertain" };
         case "owned-work-quiescent":
           return event.remainingOwned ? state : { kind: "stopped", outcome: "clean" };
-        case "enter-state":
-          return { kind: "stopping", phase: event.phase };
         case "enter-end":
           return event.outcome === "success" ? { kind: "completed" } : { kind: "failed" };
+        case "enter-state":
         case "set-phase":
           return { kind: "stopping", phase: event.phase };
         case "complete-pause-after-step":

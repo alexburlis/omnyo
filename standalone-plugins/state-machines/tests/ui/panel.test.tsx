@@ -1,4 +1,4 @@
-import { ownerRpcContext } from "../rpc-context.js";
+import { buildUiRpc } from "../ui-rpc.js";
 import {
   loadPluginApp,
   type PluginRpcTestHandlers,
@@ -12,9 +12,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { stateMachinesRpc } from "../../src/contracts/rpc.js";
-import { attentionView, createStateMachineRpcHandlers } from "../../src/rpc.js";
+import { attentionView } from "../../src/rpc.js";
 import { createLocalCheckLoop, createReleaseLoopDraft } from "../../templates/index.js";
-import { publish, setup, signal } from "../runtime-fixtures.js";
+import { machineWithDraft, publish, setup, signal } from "../runtime-fixtures.js";
 
 type Fixture = ReturnType<typeof setup>;
 
@@ -69,180 +69,7 @@ async function mount(
         )
       : Panel;
 
-  const handlers = createStateMachineRpcHandlers(f.service, {
-    listEnvironments: async () => [ENVIRONMENT],
-  });
-
-  const rpc: PluginRpcTestHandlers<typeof stateMachinesRpc> = {
-    sm_machine_list: async (input) =>
-      stateMachinesRpc.sm_machine_list.output.parse(
-        await handlers.sm_machine_list(
-          stateMachinesRpc.sm_machine_list.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_sidebar_list: async (input) =>
-      stateMachinesRpc.sm_sidebar_list.output.parse(
-        await handlers.sm_sidebar_list(
-          stateMachinesRpc.sm_sidebar_list.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_machine_create: async (input) =>
-      stateMachinesRpc.sm_machine_create.output.parse(
-        await handlers.sm_machine_create(
-          stateMachinesRpc.sm_machine_create.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_machine_draft_get: async (input) =>
-      stateMachinesRpc.sm_machine_draft_get.output.parse(
-        await handlers.sm_machine_draft_get(
-          stateMachinesRpc.sm_machine_draft_get.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_machine_draft_save: async (input) =>
-      stateMachinesRpc.sm_machine_draft_save.output.parse(
-        await handlers.sm_machine_draft_save(
-          stateMachinesRpc.sm_machine_draft_save.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_machine_validate: async (input) =>
-      stateMachinesRpc.sm_machine_validate.output.parse(
-        await handlers.sm_machine_validate(
-          stateMachinesRpc.sm_machine_validate.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_machine_publish: async (input) =>
-      stateMachinesRpc.sm_machine_publish.output.parse(
-        await handlers.sm_machine_publish(
-          stateMachinesRpc.sm_machine_publish.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_machine_versions: async (input) =>
-      stateMachinesRpc.sm_machine_versions.output.parse(
-        await handlers.sm_machine_versions(
-          stateMachinesRpc.sm_machine_versions.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_machine_version_get: async (input) =>
-      stateMachinesRpc.sm_machine_version_get.output.parse(
-        await handlers.sm_machine_version_get(
-          stateMachinesRpc.sm_machine_version_get.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_machine_export: async (input) =>
-      stateMachinesRpc.sm_machine_export.output.parse(
-        await handlers.sm_machine_export(
-          stateMachinesRpc.sm_machine_export.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_instance_list: async (input) =>
-      stateMachinesRpc.sm_instance_list.output.parse(
-        await handlers.sm_instance_list(
-          stateMachinesRpc.sm_instance_list.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_instance_start: async (input) =>
-      stateMachinesRpc.sm_instance_start.output.parse(
-        await handlers.sm_instance_start(
-          stateMachinesRpc.sm_instance_start.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_instance_inspect: async (input) =>
-      stateMachinesRpc.sm_instance_inspect.output.parse(
-        await handlers.sm_instance_inspect(
-          stateMachinesRpc.sm_instance_inspect.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_instance_control: async (input) =>
-      stateMachinesRpc.sm_instance_control.output.parse(
-        await handlers.sm_instance_control(
-          stateMachinesRpc.sm_instance_control.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_instance_signal: async (input) =>
-      stateMachinesRpc.sm_instance_signal.output.parse(
-        await handlers.sm_instance_signal(
-          stateMachinesRpc.sm_instance_signal.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_attention_list: async (input) =>
-      stateMachinesRpc.sm_attention_list.output.parse(
-        await handlers.sm_attention_list(
-          stateMachinesRpc.sm_attention_list.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_attention_resolve: async (input) =>
-      stateMachinesRpc.sm_attention_resolve.output.parse(
-        await handlers.sm_attention_resolve(
-          stateMachinesRpc.sm_attention_resolve.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_history_list: async (input) =>
-      stateMachinesRpc.sm_history_list.output.parse(
-        await handlers.sm_history_list(
-          stateMachinesRpc.sm_history_list.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_state_history: async (input) =>
-      stateMachinesRpc.sm_state_history.output.parse(
-        await handlers.sm_state_history(
-          stateMachinesRpc.sm_state_history.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_events_catalog: async (input) =>
-      stateMachinesRpc.sm_events_catalog.output.parse(
-        await handlers.sm_events_catalog(
-          stateMachinesRpc.sm_events_catalog.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_log_read: async (input) =>
-      stateMachinesRpc.sm_log_read.output.parse(
-        await handlers.sm_log_read(
-          stateMachinesRpc.sm_log_read.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_environment_list: async (input) =>
-      stateMachinesRpc.sm_environment_list.output.parse(
-        await handlers.sm_environment_list(
-          stateMachinesRpc.sm_environment_list.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_exception_dismiss: async (input) =>
-      stateMachinesRpc.sm_exception_dismiss.output.parse(
-        await handlers.sm_exception_dismiss(
-          stateMachinesRpc.sm_exception_dismiss.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-    sm_cycle_inspect: async (input) =>
-      stateMachinesRpc.sm_cycle_inspect.output.parse(
-        await handlers.sm_cycle_inspect(
-          stateMachinesRpc.sm_cycle_inspect.input.parse(input),
-          ownerRpcContext,
-        ),
-      ),
-  };
+  const rpc = buildUiRpc(f.service, ENVIRONMENT);
 
   return renderSlot<PluginNavPanelProps, typeof stateMachinesRpc>(
     { component },
@@ -266,23 +93,6 @@ function rpcInputs(slot: RenderedSlot, method: string) {
   return slot.inspection.rpcCalls
     .filter((call) => call.method === method)
     .map((call) => call.input);
-}
-
-function machineWithDraft(f: Fixture) {
-  const machine = f.service.createMachine({
-    projectId: "project",
-    name: "Fixture",
-    requestId: "create-fixture",
-  });
-
-  f.service.saveDraft({
-    machineId: machine.machineId,
-    expectedRevision: 0,
-    document: createLocalCheckLoop({ machineId: machine.machineId, environmentId: "environment" }),
-    requestId: "save-fixture",
-  });
-
-  return machine;
 }
 
 async function runningCheck(f: Fixture) {
@@ -863,62 +673,33 @@ describe("grouped transitions", () => {
     };
 
     const transitions = [
-      ...[1, 2, 3, 4].map((index) => ({
+      ...[1, 2, 3, 4, 5].map((index) => ({
         id: `tr_fwd_${index}`,
         from: `step-${index}`,
-        to: index === 4 ? "step-5" : `step-${index + 1}`,
+        to: index === 5 ? "done" : `step-${index + 1}`,
         trigger: { kind: "succeeded" as const },
         guard: null,
         contextPatch: [],
         priority: 0,
       })),
-      {
-        id: "tr_fwd_5",
-        from: "step-5",
-        to: "done",
-        trigger: { kind: "succeeded" as const },
-        guard: null,
-        contextPatch: [],
-        priority: 0,
-      },
-      ...[1, 2, 3, 4].flatMap((index) => [
-        {
-          id: `tr_fail_${index}`,
+      ...[1, 2, 3, 4].flatMap((index) =>
+        (
+          [
+            ["fail", "failed", 1],
+            ["timeout", "timed-out", 2],
+            ["cancel", "cancelled", 3],
+            ["nores", "no-result", 4],
+          ] as const
+        ).map(([id, kind, priority]) => ({
+          id: `tr_${id}_${index}`,
           from: `step-${index}`,
           to: "blocked",
-          trigger: { kind: "failed" as const },
+          trigger: { kind },
           guard: null,
           contextPatch: [],
-          priority: 1,
-        },
-        {
-          id: `tr_timeout_${index}`,
-          from: `step-${index}`,
-          to: "blocked",
-          trigger: { kind: "timed-out" as const },
-          guard: null,
-          contextPatch: [],
-          priority: 2,
-        },
-        {
-          id: `tr_cancel_${index}`,
-          from: `step-${index}`,
-          to: "blocked",
-          trigger: { kind: "cancelled" as const },
-          guard: null,
-          contextPatch: [],
-          priority: 3,
-        },
-        {
-          id: `tr_nores_${index}`,
-          from: `step-${index}`,
-          to: "blocked",
-          trigger: { kind: "no-result" as const },
-          guard: null,
-          contextPatch: [],
-          priority: 4,
-        },
-      ]),
+          priority,
+        })),
+      ),
       ...[1, 2, 3, 4, 5].map((index) => ({
         id: `tr_retry_${index}`,
         from: "retry-route",

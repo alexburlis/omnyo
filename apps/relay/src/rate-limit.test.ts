@@ -27,6 +27,23 @@ async function admitted(
 }
 
 describe("token bucket rate limiter", () => {
+  it("allows the limit per period per key and refills over time", async () => {
+    let at = 0;
+
+    const limiter = createTokenBucketRateLimiter(
+      { limit: 2, periodMs: 60_000 },
+      () => at,
+    );
+
+    expect(await limiter.limit({ key: "a" })).toEqual({ success: true });
+    expect(await limiter.limit({ key: "a" })).toEqual({ success: true });
+    expect(await limiter.limit({ key: "a" })).toEqual({ success: false });
+    expect(await limiter.limit({ key: "b" })).toEqual({ success: true });
+    at = 30_000;
+    expect(await limiter.limit({ key: "a" })).toEqual({ success: true });
+    expect(await limiter.limit({ key: "a" })).toEqual({ success: false });
+  });
+
   it("refuses a key past its limit and refills it over the period", async () => {
     let at = 0;
     const limiter = createTokenBucketRateLimiter(RULE, () => at);

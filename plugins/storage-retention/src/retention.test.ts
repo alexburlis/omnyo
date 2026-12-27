@@ -495,6 +495,57 @@ describe("retention plugin", () => {
     }
   });
 
+  it("rejects attempts to run a saved deletion policy with pending changes", async () => {
+    const host = retentionHost({
+      pluginId: "storage-retention",
+      sdk: {
+        threads: {
+          list: async () => [
+            makeThreadResponse({ id: "thr_old", archivedAt: 1 }),
+          ],
+          delete: async () => ({ ok: true }),
+        },
+      },
+    });
+
+    try {
+      plugin(host.api);
+      await host.harness.callRpc("configure", {
+        archiveAfterDays: null,
+        deleteAfterDays: 2,
+      });
+
+      for (const flags of [
+        ["--delete-after", "never", "--save"],
+        ["--delete-after", "never"],
+        ["--archive-after", "30"],
+        ["--delete-storage-on-archive", "false"],
+        ["--delete-dev-data-on-checkout-removal", "false"],
+        ["--save"],
+      ]) {
+        const refused = await host.harness.runCli([
+          "retention",
+          "--run",
+          "--yes",
+          ...flags,
+        ]);
+
+        expect(refused.exitCode).toBe(1);
+        expect(refused.stderr).toContain("--run");
+      }
+
+      expect(host.harness.sdk.callsTo("threads.delete")).toHaveLength(0);
+      expect(await host.harness.callRpc("state", null)).toMatchObject({
+        policy: { deleteAfterDays: 2 },
+      });
+      const run = await host.harness.runCli(["retention", "--run", "--yes"]);
+      expect(run.exitCode).toBe(0);
+      expect(host.harness.sdk.callsTo("threads.delete")).toHaveLength(1);
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+
   it("runs deletion through the SDK and persists its run summary", async () => {
     const host = retentionHost({
       pluginId: "storage-retention",

@@ -31,6 +31,20 @@ export const sentryWorkflowLogSchema = z.strictObject({
   truncated: z.boolean(),
 });
 
+export function workflowIdentity(invocation: ActionInvocation) {
+  return {
+    instanceId: invocation.instanceId,
+    entryId: invocation.entryId,
+    invocationId: invocation.invocationId,
+    attemptId: invocation.attemptId,
+    generation: invocation.generation,
+    specHash: invocation.specHash,
+    projectId: invocation.projectId,
+    environmentId: invocation.environmentId,
+    stateId: invocation.state.id,
+  };
+}
+
 export function sentryWorkflowRequest(invocation: ActionInvocation, argv: readonly string[]) {
   if (argv[0] !== "omnyo" || argv[1] !== "sentry" || argv[2] !== "workflow-step") return null;
   const parsed = sentryWorkflowCommandSchema.safeParse(argv);
@@ -47,15 +61,7 @@ export function sentryWorkflowRequest(invocation: ActionInvocation, argv: readon
     throw new Error("SCOPE_MISMATCH: Sentry workflow effect or command differs");
 
   return {
-    instanceId: invocation.instanceId,
-    entryId: invocation.entryId,
-    invocationId: invocation.invocationId,
-    attemptId: invocation.attemptId,
-    generation: invocation.generation,
-    specHash: invocation.specHash,
-    projectId: invocation.projectId,
-    environmentId: invocation.environmentId,
-    stateId: invocation.state.id,
+    ...workflowIdentity(invocation),
     operation,
     runId,
     deadlineAt: invocation.deadlineAt,
@@ -78,15 +84,7 @@ export function sentryAutoSolveRequest(invocation: ActionInvocation, argv: reado
     throw new Error("SCOPE_MISMATCH: Sentry auto-solve effect or command differs");
 
   return {
-    instanceId: invocation.instanceId,
-    entryId: invocation.entryId,
-    invocationId: invocation.invocationId,
-    attemptId: invocation.attemptId,
-    generation: invocation.generation,
-    specHash: invocation.specHash,
-    projectId: invocation.projectId,
-    environmentId: invocation.environmentId,
-    stateId: invocation.state.id,
+    ...workflowIdentity(invocation),
     operation,
     context: invocation.context,
     deadlineAt: invocation.deadlineAt,

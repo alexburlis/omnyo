@@ -961,7 +961,8 @@ li.stm-token {
 
 /* Recent visits */
 
-.stm-visit-list {
+.stm-visit-list,
+.stm-work-list {
   display: flex;
   flex-direction: column;
   margin: 0;
@@ -1020,14 +1021,6 @@ li.stm-token {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: calc(var(--spacing) * 3);
-}
-
-.stm-work-list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .stm-work {

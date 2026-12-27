@@ -414,9 +414,7 @@ function hidden(name: string, value: string): string {
   return `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`;
 }
 
-export function hiddenField(name: string, value: string): string {
-  return hidden(name, value);
-}
+export { hidden as hiddenField };
 
 function notice(text: string | null, tone: "info" | "error" = "info"): string {
   if (text === null) return "";
@@ -763,6 +761,7 @@ export interface DashboardExtras {
   message: string | null;
   issued: IssuedCode | null;
   googleEnabled?: boolean;
+  emailEnabled: boolean;
 }
 
 function memberServerRow(srv: MemberServerSummary): string {
@@ -797,11 +796,13 @@ function signInMethodRow(
 function signInMethodsSection(
   methods: SignInMethods,
   githubLogin: string | null,
-  googleEnabled: boolean,
+  { googleEnabled, emailEnabled }: DashboardExtras,
 ): string {
   const items = [
-    ...methods.emails.map((email) => signInMethodRow("Email", email, null)),
-    ...(googleEnabled || methods.google
+    ...(emailEnabled
+      ? methods.emails.map((email) => signInMethodRow("Email", email, null))
+      : []),
+    ...(googleEnabled
       ? [
           signInMethodRow(
             "Google",
@@ -915,11 +916,7 @@ export function dashboardPage(
 
   if (state.signInMethods !== undefined) {
     parts.push(
-      signInMethodsSection(
-        state.signInMethods,
-        state.githubLogin,
-        extras.googleEnabled === true,
-      ),
+      signInMethodsSection(state.signInMethods, state.githubLogin, extras),
     );
   }
 
@@ -1212,13 +1209,16 @@ export function joinMismatchAccountPage(input: {
   );
 }
 
-const INVITE_EYEBROW: Readonly<
-  Record<"invalid" | "expired" | "used" | "revoked", [string, EyebrowTone]>
+const INVITE_DETAILS: Readonly<
+  Record<
+    "invalid" | "expired" | "used" | "revoked",
+    [string, EyebrowTone, string]
+  >
 > = {
-  invalid: ["Invalid invite", "danger"],
-  expired: ["Invite expired", "warn"],
-  used: ["Invite used", "neutral"],
-  revoked: ["Invite revoked", "danger"],
+  invalid: ["Invalid invite", "danger", "invalid-invite"],
+  expired: ["Invite expired", "warn", "expired-invite"],
+  used: ["Invite used", "neutral", "invite-used"],
+  revoked: ["Invite revoked", "danger", "revoked-invite"],
 };
 
 export function joinUnavailablePage(input: {
@@ -1255,16 +1255,7 @@ ${back}</div>`,
       ? "invalid"
       : input.reason;
 
-  const key =
-    reason === "expired"
-      ? "expired-invite"
-      : reason === "used"
-        ? "invite-used"
-        : reason === "revoked"
-          ? "revoked-invite"
-          : "invalid-invite";
-
-  const [label, tone] = INVITE_EYEBROW[reason];
+  const [label, tone, key] = INVITE_DETAILS[reason];
 
   return page(
     "Invite unavailable",

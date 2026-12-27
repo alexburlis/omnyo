@@ -67,57 +67,6 @@ const workflowSettingsSchema = z.object({
 
 export type WorkflowSettings = z.infer<typeof workflowSettingsSchema>;
 
-export const WORKFLOW_SETTING_DESCRIPTORS = {
-  maxActiveRuns: {
-    type: "number",
-    label: "Maximum active runs",
-    description: "Concurrent workflow runs across the plugin (1-32).",
-    experimental_schema: workflowSettingsSchema.shape.maxActiveRuns,
-    default: 4,
-  },
-  maxConcurrentAgents: {
-    type: "number",
-    label: "Per-run agent concurrency",
-    description: "Agent calls that one workflow may run concurrently (1-64).",
-    experimental_schema: workflowSettingsSchema.shape.maxConcurrentAgents,
-    default: 8,
-  },
-  maxAgentCalls: {
-    type: "number",
-    label: "Maximum agent calls",
-    description: "Agent calls allowed during one workflow run (1-1000).",
-    experimental_schema: workflowSettingsSchema.shape.maxAgentCalls,
-    default: 100,
-  },
-  totalRunTimeoutMs: {
-    type: "number",
-    label: "Total run timeout (milliseconds)",
-    description:
-      "Fail a workflow after this total duration in milliseconds (60000-604800000).",
-    experimental_schema: workflowSettingsSchema.shape.totalRunTimeoutMs,
-    default: 86_400_000,
-  },
-  retentionDays: {
-    type: "number",
-    label: "Retention (days)",
-    description: "Days to retain completed workflow data (1-3650).",
-    experimental_schema: workflowSettingsSchema.shape.retentionDays,
-    default: 7,
-  },
-  maxNotificationBytes: {
-    type: "number",
-    label: "Maximum notification bytes",
-    description:
-      "Maximum UTF-8 size of a completion notification (1024-262144).",
-    experimental_schema: workflowSettingsSchema.shape.maxNotificationBytes,
-    default: 16_384,
-  },
-} as const satisfies PluginSettingDescriptors;
-
-type DeclaredWorkflowSettings = PluginSettingsValues<
-  typeof WORKFLOW_SETTING_DESCRIPTORS
->;
-
 export const DEFAULT_WORKFLOW_SETTINGS: Readonly<WorkflowSettings> =
   Object.freeze({
     maxActiveRuns: 4,
@@ -127,6 +76,57 @@ export const DEFAULT_WORKFLOW_SETTINGS: Readonly<WorkflowSettings> =
     retentionDays: 7,
     maxNotificationBytes: 16 * 1_024,
   });
+
+export const WORKFLOW_SETTING_DESCRIPTORS = {
+  maxActiveRuns: {
+    type: "number",
+    label: "Maximum active runs",
+    description: "Concurrent workflow runs across the plugin (1-32).",
+    experimental_schema: workflowSettingsSchema.shape.maxActiveRuns,
+    default: DEFAULT_WORKFLOW_SETTINGS.maxActiveRuns,
+  },
+  maxConcurrentAgents: {
+    type: "number",
+    label: "Per-run agent concurrency",
+    description: "Agent calls that one workflow may run concurrently (1-64).",
+    experimental_schema: workflowSettingsSchema.shape.maxConcurrentAgents,
+    default: DEFAULT_WORKFLOW_SETTINGS.maxConcurrentAgents,
+  },
+  maxAgentCalls: {
+    type: "number",
+    label: "Maximum agent calls",
+    description: "Agent calls allowed during one workflow run (1-1000).",
+    experimental_schema: workflowSettingsSchema.shape.maxAgentCalls,
+    default: DEFAULT_WORKFLOW_SETTINGS.maxAgentCalls,
+  },
+  totalRunTimeoutMs: {
+    type: "number",
+    label: "Total run timeout (milliseconds)",
+    description:
+      "Fail a workflow after this total duration in milliseconds (60000-604800000).",
+    experimental_schema: workflowSettingsSchema.shape.totalRunTimeoutMs,
+    default: DEFAULT_WORKFLOW_SETTINGS.totalRunTimeoutMs,
+  },
+  retentionDays: {
+    type: "number",
+    label: "Retention (days)",
+    description: "Days to retain completed workflow data (1-3650).",
+    experimental_schema: workflowSettingsSchema.shape.retentionDays,
+    default: DEFAULT_WORKFLOW_SETTINGS.retentionDays,
+  },
+  maxNotificationBytes: {
+    type: "number",
+    label: "Maximum notification bytes",
+    description:
+      "Maximum UTF-8 size of a completion notification (1024-262144).",
+    experimental_schema: workflowSettingsSchema.shape.maxNotificationBytes,
+    default: DEFAULT_WORKFLOW_SETTINGS.maxNotificationBytes,
+  },
+} as const satisfies PluginSettingDescriptors;
+
+type DeclaredWorkflowSettings = PluginSettingsValues<
+  typeof WORKFLOW_SETTING_DESCRIPTORS
+>;
 
 export function validateWorkflowSettings(
   values: Readonly<DeclaredWorkflowSettings>,

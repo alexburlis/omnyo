@@ -4,6 +4,7 @@ import {
   assertBoundedJson,
   canonicalizeJson,
   SCHEMA_LIMITS,
+  VALUE_LIMITS,
 } from "./json-value.js";
 import type {
   JsonObject,
@@ -58,6 +59,32 @@ function compileValidatedSchema(schema: JsonSchema): ValidateFunction {
   compiledValidationCache.set(key, validator);
 
   return validator;
+}
+
+export function validateValue(
+  schema: JsonSchema,
+  value: JsonValue,
+): { valid: true } | { valid: false; error: string } {
+  try {
+    assertBoundedJson(schema, "JSON Schema", SCHEMA_LIMITS);
+    assertBoundedJson(value, "JSON value", VALUE_LIMITS);
+    const validate = compileValidatedSchema(schema);
+
+    if (validate(value)) return { valid: true };
+
+    return {
+      valid: false,
+      error: validationAjv.errorsText(validate.errors, {
+        separator: "; ",
+        dataVar: "value",
+      }),
+    };
+  } catch (error) {
+    return {
+      valid: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 const SUPPORTED_SCHEMA_KEYWORDS = new Set([
@@ -314,17 +341,9 @@ function assertSupportedSchema(schema: JsonSchema, path: string): void {
 }
 
 export function parseAgentOptions(
-  value: JsonValue | undefined,
+  input: JsonValue | undefined,
 ): WorkflowAgentOptions {
-  if (value === undefined) {
-    return {
-      environmentId: null,
-      selection: null,
-      outputSchema: null,
-      title: null,
-      phase: null,
-    };
-  }
+  const value = input === undefined ? {} : input;
 
   if (!isObject(value)) throw new Error("agent options must be an object");
 

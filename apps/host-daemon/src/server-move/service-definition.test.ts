@@ -167,15 +167,15 @@ describe("findServiceDefinition", () => {
 
   it("finds the launch agent on macOS and decodes XML escapes", async () => {
     const homeDir = await createRoot();
-    const dataDir = join(homeDir, "omnyo & data");
+    const dataDir = join(homeDir, "omnyo & data &lt;");
     await mkdir(dataDir, { recursive: true });
     const agentsDir = join(homeDir, "Library", "LaunchAgents");
     await mkdir(agentsDir, { recursive: true });
     await writeFile(
       join(agentsDir, "app.omnyo.host-daemon.old-server-me.plist"),
       launchdPlist({
-        dataDir: dataDir.replaceAll("&", "&amp;"),
-        serverUrl: "https://old.example.test/?a=1&amp;b=2",
+        dataDir: dataDir.replace("&", "&amp;").replace("&lt;", "&#38;lt;"),
+        serverUrl: "https://old.example.test/?a=1&amp;b=2&#x26;lt;",
       }),
     );
 
@@ -192,7 +192,7 @@ describe("findServiceDefinition", () => {
       environment: { OMNYO_DATA_DIR: dataDir },
     });
     expect(definition?.programArguments.at(-1)).toBe(
-      "https://old.example.test/?a=1&b=2",
+      "https://old.example.test/?a=1&b=2&lt;",
     );
   });
 

@@ -178,6 +178,14 @@ export function isBlockedIpAddress(address: string): boolean {
   if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1)
     return true;
 
+  const blockedEmbeddedIpv4 = () =>
+    isBlockedIpv4Octets([
+      groups[6]! >> 8,
+      groups[6]! & 0xff,
+      groups[7]! >> 8,
+      groups[7]! & 0xff,
+    ]);
+
   const g0 = groups[0]!;
   const g1 = groups[1]!;
 
@@ -200,12 +208,7 @@ export function isBlockedIpAddress(address: string): boolean {
     groups[4] === 0 &&
     (groups[5] === 0xffff || groups[5] === 0)
   ) {
-    return isBlockedIpv4Octets([
-      groups[6]! >> 8,
-      groups[6]! & 0xff,
-      groups[7]! >> 8,
-      groups[7]! & 0xff,
-    ]);
+    return blockedEmbeddedIpv4();
   }
 
   if (
@@ -216,12 +219,7 @@ export function isBlockedIpAddress(address: string): boolean {
     groups[4] === 0xffff &&
     groups[5] === 0
   ) {
-    return isBlockedIpv4Octets([
-      groups[6]! >> 8,
-      groups[6]! & 0xff,
-      groups[7]! >> 8,
-      groups[7]! & 0xff,
-    ]);
+    return blockedEmbeddedIpv4();
   }
 
   if (
@@ -232,12 +230,7 @@ export function isBlockedIpAddress(address: string): boolean {
     groups[4] === 0 &&
     groups[5] === 0
   ) {
-    return isBlockedIpv4Octets([
-      groups[6]! >> 8,
-      groups[6]! & 0xff,
-      groups[7]! >> 8,
-      groups[7]! & 0xff,
-    ]);
+    return blockedEmbeddedIpv4();
   }
 
   if (g0 === 0x0064 && g1 === 0xff9b && groups[2] === 1) return true;
@@ -305,9 +298,8 @@ export function parseHostTarget(
   const hostId = colon === -1 ? "" : target.slice(0, colon);
   const value = colon === -1 ? "" : target.slice(colon + 1);
 
-  if (!HOST_ID.test(hostId)) return failed(`expected <hostId>:<${what}>`);
-
-  if (value.trim() === "") return failed(`expected <hostId>:<${what}>`);
+  if (!HOST_ID.test(hostId) || !value.trim())
+    return failed(`expected <hostId>:<${what}>`);
 
   return { ok: true, value: { hostId, value } };
 }
@@ -351,15 +343,15 @@ export function parseGitContainsTarget(
 
   const colon = target.indexOf(":");
   const hostId = colon === -1 ? "" : target.slice(0, colon);
+  const shapeError =
+    "expected <hostId>:<40-char-sha>@<ref>:<absolute-repo-path>";
   const rest = colon === -1 ? "" : target.slice(colon + 1);
 
-  if (!HOST_ID.test(hostId))
-    return failed("expected <hostId>:<40-char-sha>@<ref>:<absolute-repo-path>");
+  if (!HOST_ID.test(hostId)) return failed(shapeError);
 
   const at = rest.indexOf("@");
 
-  if (at === -1)
-    return failed("expected <hostId>:<40-char-sha>@<ref>:<absolute-repo-path>");
+  if (at === -1) return failed(shapeError);
 
   const commit = rest.slice(0, at);
 
@@ -369,8 +361,7 @@ export function parseGitContainsTarget(
   const refAndPath = rest.slice(at + 1);
   const pathColon = refAndPath.indexOf(":");
 
-  if (pathColon === -1)
-    return failed("expected <hostId>:<40-char-sha>@<ref>:<absolute-repo-path>");
+  if (pathColon === -1) return failed(shapeError);
 
   const ref = refAndPath.slice(0, pathColon);
   const repoPath = refAndPath.slice(pathColon + 1);
