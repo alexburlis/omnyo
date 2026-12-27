@@ -190,6 +190,8 @@ function installUnimplementedEmitter(
     emitThreadEvents: noop,
     emitTerminalInput: noop,
     emitHostDeleted: noop,
+    emitHostConnected: noop,
+    emitHostDisconnected: noop,
     emitPreviewChanged: noop,
     emitEnvironmentRemoved: noop,
     emitThreadCreated: noop,

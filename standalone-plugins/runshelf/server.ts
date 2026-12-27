@@ -754,8 +754,6 @@ export default function runshelfPlugin(api: PluginApi) {
   api.agents.configure(() => ({
     tools: [],
     skills: ["runshelf-omnyo"],
-    instructions:
-      "Use `omnyo runshelf` for cross-machine RunShelf browser sessions. Pass `--machine <host>` on `up` when targeting another connected Mac; subsequent calls route automatically to the hosting machine. Never recreate a browser on another machine while its host is offline.",
   }));
 
   api.events.on("experimental_host.disconnected", async ({ host: down }) => {

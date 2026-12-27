@@ -90,6 +90,7 @@ import {
   deletePluginSchedules,
   forgetPluginProviders,
   getDisabledPluginProviderCatalog,
+  getHost,
   getInstalledPlugin,
   getPluginSafeMode,
   getThread,

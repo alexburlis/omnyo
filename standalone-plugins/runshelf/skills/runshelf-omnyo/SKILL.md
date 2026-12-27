@@ -1,3 +1,8 @@
+---
+name: runshelf-omnyo
+description: Route RunShelf browser commands across connected Omnyo machines, keep task-owned leases renewed, and clean up temporary sessions on task completion.
+---
+
 # RunShelf (Cross-Machine Routing)
 
 Use `omnyo runshelf` when managing RunShelf browser sessions across connected Omnyo machines.
