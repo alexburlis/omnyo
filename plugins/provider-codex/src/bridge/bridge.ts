@@ -1526,6 +1526,47 @@ function isSessionIdle(session: CodexBridgeSession): boolean {
   );
 }
 
+function hasOtherActiveSharedConnection(shared: SharedCodexAppServer): boolean {
+  for (const other of activeSharedConnections) {
+    if (
+      other !== shared &&
+      other.key === shared.key &&
+      other.lifecycle.state === "active" &&
+      !other.connection.exited
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function shouldKeepEmptySharedConnectionAlive(
+  shared: SharedCodexAppServer,
+  keepConnectionAlive: boolean,
+): boolean {
+  if (
+    !keepConnectionAlive ||
+    shared.lifecycle.state !== "active" ||
+    shared.connection.exited ||
+    !activeSharedConnections.has(shared)
+  ) {
+    return false;
+  }
+
+  if (sharedConnectionsByPoolKey.get(shared.key) === shared) {
+    return true;
+  }
+
+  if (hasOtherActiveSharedConnection(shared)) {
+    return false;
+  }
+
+  sharedConnectionsByPoolKey.set(shared.key, shared);
+
+  return true;
+}
+
 function detachSessionFromShared(
   session: CodexBridgeSession,
   options: { keepConnectionAlive: boolean },
@@ -1557,9 +1598,7 @@ function detachSessionFromShared(
 
   if (
     shared.attachedSessions.size === 0 &&
-    (!options.keepConnectionAlive ||
-      shared.lifecycle.state === "draining" ||
-      !activeSharedConnections.has(shared))
+    !shouldKeepEmptySharedConnectionAlive(shared, options.keepConnectionAlive)
   ) {
     return killSharedConnection(shared);
   }
@@ -2014,7 +2053,10 @@ function releaseSession(
 
       if (
         shared.attachedSessions.size === 0 &&
-        options?.keepSharedConnectionAlive !== true
+        !shouldKeepEmptySharedConnectionAlive(
+          shared,
+          options?.keepSharedConnectionAlive === true,
+        )
       ) {
         currentChildExit = Promise.all([
           killSharedConnection(shared),
@@ -3644,7 +3686,9 @@ async function constructThreadSession(
         existingShared.key === poolKey &&
         existingShared.lifecycle.state === "active" &&
         !existingShared.connection.exited &&
-        activeSharedConnections.has(existingShared);
+        activeSharedConnections.has(existingShared) &&
+        (sharedConnectionsByPoolKey.get(poolKey) === existingShared ||
+          !hasOtherActiveSharedConnection(existingShared));
 
       const previousChildExit = releaseSession(existing, {
         keepSharedConnectionAlive,

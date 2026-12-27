@@ -1024,6 +1024,38 @@ it("splits new sessions onto a second shared app-server once the per-server thre
   expect(await spawnCount()).toBe(2);
 }, 30_000);
 
+it("kills an emptied secondary shared app-server instead of leaking it with zero threads", async () => {
+  const firstBatch = await Promise.all(
+    Array.from({ length: 4 }, (_, i) =>
+      startThread(i + 1, `thr_sec_a_${i}`, {}),
+    ),
+  );
+
+  expect(await spawnCount()).toBe(1);
+
+  await startThread(5, "thr_sec_b_0", {});
+  expect(await spawnCount()).toBe(2);
+
+  for (let i = 0; i < 3; i += 1) {
+    harness.sendRequest(10 + i, "thread/stop", {
+      threadId: `thr_sec_a_${i}`,
+      providerThreadId: firstBatch[i],
+      intent: "release",
+      activeTurnId: null,
+    });
+    expect((await harness.waitForResponse(10 + i)).error).toBeUndefined();
+  }
+
+  expect(await exitCount()).toBe(0);
+
+  expect(
+    (await resumeThread(20, "thr_sec_a_3", firstBatch[3]!)).error,
+  ).toBeUndefined();
+
+  await waitFor(async () => (await exitCount()) === 1);
+  expect(await spawnCount()).toBe(2);
+}, 30_000);
+
 it("migrates an idle session off a draining shared app-server on its next turn without interrupting a busy sibling", async () => {
   const slowTurn = [
     {
