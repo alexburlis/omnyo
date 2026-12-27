@@ -295,6 +295,38 @@ export async function NativeViews(context) {
       () => !webView.getVisible() && !findView.getVisible(),
       "context menu over native views",
     );
+
+    const menuPosition = await evaluate(`(() => {
+      const menu = document.querySelector("#test-item")?.closest("[data-omnyo-portaled-overlay]");
+      if (!menu) return null;
+      const rect = menu.getBoundingClientRect();
+      const targetX = innerWidth - 60;
+      const targetY = 52;
+      return {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        targetX,
+        targetY,
+      };
+    })()`);
+
+    assert.ok(menuPosition, "test menu bounds available");
+    assert.ok(
+      Math.min(
+        Math.abs(menuPosition.left - menuPosition.targetX),
+        Math.abs(menuPosition.right - menuPosition.targetX),
+      ) <= 24,
+      `test menu X drifted at zoom ${zoom}: ${JSON.stringify(menuPosition)}`,
+    );
+    assert.ok(
+      Math.min(
+        Math.abs(menuPosition.top - menuPosition.targetY),
+        Math.abs(menuPosition.bottom - menuPosition.targetY),
+      ) <= 24,
+      `test menu Y drifted at zoom ${zoom}: ${JSON.stringify(menuPosition)}`,
+    );
     assert.equal(await evaluate("window.selectTestItem()"), true);
     await until(
       () => webView.getVisible() && findView.getVisible(),

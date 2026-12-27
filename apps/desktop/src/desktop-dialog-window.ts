@@ -72,7 +72,7 @@ export function createDesktopDialogWindow(
     width: args.width,
   });
 
-  registerAuxiliaryWindowContextMenu(window);
+  registerAuxiliaryWindowContextMenu(window, { mode: "dialog" });
 
   return window;
 }

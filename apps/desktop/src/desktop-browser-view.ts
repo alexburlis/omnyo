@@ -785,6 +785,7 @@ export function createDesktopBrowserViewManager(
     registerDesktopContextMenu({
       window: popupWindow,
       webContents: popupContents,
+      mode: "browser",
       openExternalUrl: args.openExternalUrl,
       pageNavigation: pageNavigation(popupContents),
     });
@@ -1024,9 +1025,11 @@ export function createDesktopBrowserViewManager(
     registerDesktopContextMenu({
       window: hostWindow instanceof BrowserWindow ? hostWindow : undefined,
       webContents,
+      mode: "browser",
       openExternalUrl: args.openExternalUrl,
       openLinkInNewTab: notifyOpenTab,
       pageNavigation: pageNavigation(webContents, { entry, hostWindow }),
+      getViewOffset: () => entry.view.getBounds(),
     });
 
     webContents.on("found-in-page", (_event, result) => {

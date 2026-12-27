@@ -468,7 +468,13 @@ function HtmlFrame({
       if (point) {
         const rect = frame.getBoundingClientRect();
 
-        if (point.x >= rect.width || point.y >= rect.height) return;
+        if (
+          point.x < 0 ||
+          point.y < 0 ||
+          point.x >= rect.width ||
+          point.y >= rect.height
+        )
+          return;
 
         frame.dispatchEvent(
           new MouseEvent("contextmenu", {

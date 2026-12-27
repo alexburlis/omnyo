@@ -128,7 +128,11 @@ type ContextMenuProps = React.ComponentProps<
   nativeMenu?: boolean;
 };
 
-function ContextMenu({ nativeMenu = true, ...props }: ContextMenuProps) {
+function ContextMenu({
+  nativeMenu = true,
+  modal = false,
+  ...props
+}: ContextMenuProps) {
   const bridge = React.useContext(NativeMenuBridgeContext);
   const transient = useTransientOpenState(props);
 
@@ -138,7 +142,7 @@ function ContextMenu({ nativeMenu = true, ...props }: ContextMenuProps) {
 
   return (
     <NativeMenuRootContext.Provider value={null}>
-      <ContextMenuPrimitive.Root {...props} {...transient} />
+      <ContextMenuPrimitive.Root modal={modal} {...props} {...transient} />
     </NativeMenuRootContext.Provider>
   );
 }

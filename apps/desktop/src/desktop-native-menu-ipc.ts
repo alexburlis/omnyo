@@ -45,8 +45,6 @@ export function registerDesktopNativeMenuIpc(
         throw new Error("Native context menu window is unavailable");
       }
 
-      const frame = event.senderFrame;
-
       return new Promise<string | null>((resolve, reject) => {
         let settled = false;
         let closing: NodeJS.Immediate | null = null;
@@ -84,7 +82,6 @@ export function registerDesktopNativeMenuIpc(
         try {
           Menu.buildFromTemplate(build(parsed.data.items)).popup({
             window,
-            frame,
             ...(parsed.data.x !== undefined ? { x: parsed.data.x } : {}),
             ...(parsed.data.y !== undefined ? { y: parsed.data.y } : {}),
             callback() {
