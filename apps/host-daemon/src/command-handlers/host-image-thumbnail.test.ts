@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { HOST_FILE_CHUNK_MAX_BYTES } from "@omnyo/host-daemon-contract";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearHostImageThumbnailCacheForTests,
   readHostImageThumbnailForTransport,
@@ -30,21 +30,14 @@ async function loadTestSharp(): Promise<SharpFactory> {
     "../../../server/package.json",
   );
 
-  const serverRequire = createRequire(pathToFileURL(serverPackageJsonPath).href);
+  const serverRequire = createRequire(
+    pathToFileURL(serverPackageJsonPath).href,
+  );
+
   const sharpEntry = serverRequire.resolve("sharp");
 
   const mod = (await import(pathToFileURL(sharpEntry).href)) as {
-    default: SharpFactory & {
-      (
-        input?: Buffer | { create: unknown },
-        options?: unknown,
-      ): {
-        raw?: unknown;
-        png(): { toBuffer(): Promise<Buffer> };
-        webp(opts?: unknown): { toBuffer(): Promise<Buffer> };
-        metadata(): Promise<{ width?: number; height?: number; format?: string }>;
-      };
-    };
+    default: SharpFactory;
   };
 
   cachedSharpFactory = mod.default;
@@ -52,7 +45,10 @@ async function loadTestSharp(): Promise<SharpFactory> {
   return cachedSharpFactory;
 }
 
-async function createPatternPng(width: number, height: number): Promise<Buffer> {
+async function createPatternPng(
+  width: number,
+  height: number,
+): Promise<Buffer> {
   const sharp = (await loadTestSharp()) as unknown as (
     input: Buffer,
     options: { raw: { width: number; height: number; channels: 4 } },
@@ -67,7 +63,9 @@ async function createPatternPng(width: number, height: number): Promise<Buffer> 
     raw[offset + 3] = 255;
   }
 
-  return sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  return sharp(raw, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
 }
 
 afterEach(async () => {
@@ -106,7 +104,6 @@ describe("readHostImageThumbnailForTransport", () => {
       throw new Error(`Expected thumbnail, got ${fastResult.outcome}`);
     }
 
-    expect(fastResult.outcome).toBe("thumbnail");
     expect(fastResult.thumbnailMimeType).toBe("image/webp");
     expect(fastResult.sizeBytes).toBe(pngBytes.length);
     expect(fastResult.content.byteLength).toBeGreaterThan(0);
@@ -114,7 +111,11 @@ describe("readHostImageThumbnailForTransport", () => {
 
     const meta = await (
       sharp as unknown as (b: Uint8Array) => {
-        metadata(): Promise<{ format?: string; width?: number; height?: number }>;
+        metadata(): Promise<{
+          format?: string;
+          width?: number;
+          height?: number;
+        }>;
       }
     )(fastResult.content).metadata();
 
@@ -167,6 +168,54 @@ describe("readHostImageThumbnailForTransport", () => {
         ? "original_inline"
         : "original_stream",
     );
+  });
+
+  it("coalesces overlapping reads for the same file with different stale revisions", async () => {
+    const dir = await makeTempDir();
+    const imagePath = path.join(dir, "overlap.png");
+    await fs.writeFile(imagePath, await createPatternPng(400, 300));
+    const sharp = vi.fn<SharpFactory>(await loadTestSharp());
+    let start = () => {};
+
+    const ready = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+
+    const loadSharp = vi.fn(async () => {
+      await ready;
+
+      return sharp;
+    });
+
+    const read = (ifNoneMatchRevision: string) =>
+      readHostImageThumbnailForTransport(
+        {
+          resolvedPath: imagePath,
+          resultPath: imagePath,
+          rootPath: dir,
+          width: 100,
+          mode: "fast",
+          ifNoneMatchRevision,
+        },
+        { loadSharp },
+      );
+
+    const results = Promise.all([read("old"), read("older")]);
+
+    try {
+      await vi.waitFor(() => expect(loadSharp).toHaveBeenCalledTimes(2));
+    } finally {
+      start();
+    }
+
+    const [first, second] = await results;
+    expect(first.outcome).toBe("thumbnail");
+    expect(second).toEqual(first);
+    expect(
+      sharp.mock.calls.filter(
+        ([, options]) => options?.limitInputPixels !== false,
+      ),
+    ).toHaveLength(1);
   });
 
   it("returns unsupported when sharp is unavailable and respects confinement/missing files", async () => {
