@@ -1,13 +1,12 @@
+import { deviceClient } from "../../test/helpers/device-client.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { machine } from "../connect-db/index.js";
 import { eq } from "drizzle-orm";
 import {
   createConnectCode,
-  createMachineCodeForServerCredential,
   createServer,
   disconnectServer,
   redeemConnectCode,
-  redeemMachineCode,
   removeServer,
   revokeMachineForServerCredential,
 } from "../account/api.js";
@@ -16,18 +15,12 @@ import {
   getLinkRequestView,
   startServerLink,
 } from "../account/account.js";
-import { accountDepsFrom } from "../account/deps.js";
-import { desktopSessionCookieName } from "./cookies.js";
 import {
   type Harness,
   type TestServer,
   type TestUser,
-  send,
   startHarness,
 } from "../../test/gate-test-harness.js";
-import { assignMachineLabel } from "./machine-label.js";
-import { MACHINE_CREDENTIAL_HEADER } from "./protocol-headers.js";
-import { resolveLabel } from "./resolve.js";
 
 const HOME_HOST = "sawyer.relay.test";
 
@@ -45,10 +38,11 @@ let home: TestServer;
 
 let laptop: TestServer;
 
-let visitorIndex = 0;
+let client: ReturnType<typeof deviceClient>;
 
 beforeEach(async () => {
   h = await startHarness({ start: START });
+  client = deviceClient(h, HOME_HOST);
   owner = h.addUser("sawyer");
   home = h.addServer(owner.id, "sawyer");
   laptop = h.addServer(owner.id, "sawyer-laptop");
@@ -60,87 +54,6 @@ afterEach(async () => {
   await h.close();
 });
 
-function accountDeps() {
-  return accountDepsFrom({
-    config: h.config,
-    database: h.database,
-    tunnels: h.tunnels,
-    revocations: { record() {} },
-  });
-}
-
-async function pairDevice(
-  server: TestServer,
-): Promise<{ machineId: string; credential: string }> {
-  const deps = accountDeps();
-
-  const minted = await createMachineCodeForServerCredential(
-    deps,
-    server.credential,
-  );
-
-  if ("status" in minted) throw new Error(`setup: ${minted.error}`);
-  const redeemed = await redeemMachineCode(deps, minted.code, null);
-
-  if ("error" in redeemed) throw new Error(`setup: ${redeemed.error}`);
-
-  return { machineId: redeemed.machineId, credential: redeemed.credential };
-}
-
-function nextVisitorIp(): string {
-  visitorIndex += 1;
-
-  return `203.0.113.${(visitorIndex % 250) + 1}`;
-}
-
-function withCredential(host: string, path: string, credential: string) {
-  return send(h.port, {
-    host,
-    path,
-    forwardedFor: nextVisitorIp(),
-    headers: { [MACHINE_CREDENTIAL_HEADER]: credential },
-  });
-}
-
-async function desktopCookie(credential: string): Promise<string> {
-  const minted = await send(h.port, {
-    host: HOME_HOST,
-    path: "/api/connect/desktop-session",
-    method: "POST",
-    forwardedFor: nextVisitorIp(),
-    headers: { [MACHINE_CREDENTIAL_HEADER]: credential },
-  });
-
-  expect(minted.status).toBe(200);
-
-  const body = JSON.parse(minted.body) as {
-    cookie: { name: string; value: string };
-  };
-
-  expect(body.cookie.name).toBe(desktopSessionCookieName(h.config.appUrl));
-
-  return `${body.cookie.name}=${body.cookie.value}`;
-}
-
-function withCookie(host: string, cookie: string, path = "/api/v1/threads") {
-  return send(h.port, {
-    host,
-    path,
-    forwardedFor: nextVisitorIp(),
-    headers: { cookie, accept: "application/json" },
-  });
-}
-
-function deviceAddress(machineId: string, name: string): string {
-  const label = assignMachineLabel(h.database.db, machineId, name);
-  const resolved = label === null ? null : resolveLabel(h.database.db, label);
-
-  if (label === null || resolved === null) throw new Error("setup: label");
-  h.tunnels.connect(resolved.routingKey);
-
-  return `${label}--3000.relay.test`;
-}
-
 function addLateServer(): TestServer {
   h.clock.advance(60_000);
   const late = h.addServer(owner.id, "sawyer-late");
@@ -150,10 +63,10 @@ function addLateServer(): TestServer {
 }
 
 async function removeLaptop(): Promise<void> {
-  expect(await disconnectServer(accountDeps(), owner.id, laptop.id)).toEqual({
+  expect(await disconnectServer(client.deps, owner.id, laptop.id)).toEqual({
     ok: true,
   });
-  expect(await removeServer(accountDeps(), owner.id, laptop.id)).toEqual({
+  expect(await removeServer(client.deps, owner.id, laptop.id)).toEqual({
     ok: true,
   });
 }
@@ -165,13 +78,18 @@ describe("a removed server's address, recreated while a pre-binding device still
     const legacy = h.addMachine(owner.id, null);
 
     expect(
-      (await withCredential(LAPTOP_HOST, "/install/version", legacy.credential))
-        .status,
+      (
+        await client.withCredential(
+          LAPTOP_HOST,
+          "/install/version",
+          legacy.credential,
+        )
+      ).status,
     ).toBe(200);
 
     await removeLaptop();
 
-    const deps = accountDeps();
+    const deps = client.deps;
 
     const started = await startServerLink(
       { ...deps, rateLimiter: GRANTED_LINK_LIMITER },
@@ -191,7 +109,6 @@ describe("a removed server's address, recreated while a pre-binding device still
     );
 
     if (view.state !== "choose-server") throw new Error("setup: link view");
-    expect(view.suggestedLabel).not.toBe("sawyer-laptop");
     expect(view.suggestedLabel).toMatch(/^sawyer-laptop-[a-z0-9]{4}$/u);
 
     expect(
@@ -222,7 +139,7 @@ describe("a removed server's address, recreated while a pre-binding device still
 
     const forwarded = h.tunnels.httpRequests.length;
 
-    const refused = await withCredential(
+    const refused = await client.withCredential(
       LAPTOP_HOST,
       "/install/version",
       legacy.credential,
@@ -230,27 +147,41 @@ describe("a removed server's address, recreated while a pre-binding device still
 
     expect(refused.status).toBe(403);
     expect(
-      (await withCredential(LAPTOP_HOST, "/internal/ping", legacy.credential))
-        .status,
+      (
+        await client.withCredential(
+          LAPTOP_HOST,
+          "/internal/ping",
+          legacy.credential,
+        )
+      ).status,
     ).toBe(403);
     expect(
-      (await withCookie(LAPTOP_HOST, await desktopCookie(legacy.credential)))
-        .status,
+      (
+        await client.withCookie(
+          LAPTOP_HOST,
+          await client.desktopCookie(legacy.credential),
+        )
+      ).status,
     ).toBe(401);
     expect(h.tunnels.httpRequests).toHaveLength(forwarded);
 
     expect(
-      (await withCredential(HOME_HOST, "/install/version", legacy.credential))
-        .status,
+      (
+        await client.withCredential(
+          HOME_HOST,
+          "/install/version",
+          legacy.credential,
+        )
+      ).status,
     ).toBe(200);
   });
 });
 
 describe("a device bound to a server the owner removes", () => {
   it("is revoked with the server, so it no longer lists the account's servers", async () => {
-    const bound = await pairDevice(laptop);
+    const bound = await client.pairDevice(laptop);
 
-    const listedBefore = await withCredential(
+    const listedBefore = await client.withCredential(
       HOME_HOST,
       "/api/connect/servers",
       bound.credential,
@@ -266,10 +197,10 @@ describe("a device bound to a server the owner removes", () => {
         .from(machine)
         .where(eq(machine.id, bound.machineId))
         .get()?.revokedAt,
-    ).not.toBeNull();
+    ).toBeInstanceOf(Date);
     expect(
       (
-        await withCredential(
+        await client.withCredential(
           HOME_HOST,
           "/api/connect/servers",
           bound.credential,
@@ -279,21 +210,26 @@ describe("a device bound to a server the owner removes", () => {
   });
 
   it("leaves the owner's other devices alone", async () => {
-    const bound = await pairDevice(home);
+    const bound = await client.pairDevice(home);
     await removeLaptop();
 
     expect(
-      (await withCredential(HOME_HOST, "/install/version", bound.credential))
-        .status,
+      (
+        await client.withCredential(
+          HOME_HOST,
+          "/install/version",
+          bound.credential,
+        )
+      ).status,
     ).toBe(200);
   });
 });
 
 describe("the server list a device credential reads", () => {
   it("names only the server a bound device belongs to", async () => {
-    const bound = await pairDevice(laptop);
+    const bound = await client.pairDevice(laptop);
 
-    const listed = await withCredential(
+    const listed = await client.withCredential(
       HOME_HOST,
       "/api/connect/servers",
       bound.credential,
@@ -311,7 +247,7 @@ describe("the server list a device credential reads", () => {
     const legacy = h.addMachine(owner.id, null);
     addLateServer();
 
-    const listed = await withCredential(
+    const listed = await client.withCredential(
       HOME_HOST,
       "/api/connect/servers",
       legacy.credential,
@@ -328,28 +264,34 @@ describe("the server list a device credential reads", () => {
 describe("a device paired before servers recorded their devices", () => {
   it("is refused at a server created after it by credential and by cookie", async () => {
     const legacy = h.addMachine(owner.id, null);
-    const cookie = await desktopCookie(legacy.credential);
+    const cookie = await client.desktopCookie(legacy.credential);
     addLateServer();
 
     for (const host of [HOME_HOST, LAPTOP_HOST]) {
       expect(
-        (await withCredential(host, "/install/version", legacy.credential))
-          .status,
+        (
+          await client.withCredential(
+            host,
+            "/install/version",
+            legacy.credential,
+          )
+        ).status,
         host,
       ).toBe(200);
-      expect((await withCookie(host, cookie)).status, host).toBe(200);
+      expect((await client.withCookie(host, cookie)).status, host).toBe(200);
     }
 
     const forwarded = h.tunnels.httpRequests.length;
 
     for (const path of ["/install/version", "/internal/ping"]) {
       expect(
-        (await withCredential(LATE_HOST, path, legacy.credential)).status,
+        (await client.withCredential(LATE_HOST, path, legacy.credential))
+          .status,
         path,
       ).toBe(403);
     }
 
-    expect((await withCookie(LATE_HOST, cookie)).status).toBe(401);
+    expect((await client.withCookie(LATE_HOST, cookie)).status).toBe(401);
     expect(h.tunnels.httpRequests).toHaveLength(forwarded);
   });
 
@@ -360,12 +302,22 @@ describe("a device paired before servers recorded their devices", () => {
     const later = h.addMachine(owner.id, null);
 
     expect(
-      (await withCredential(LATE_HOST, "/install/version", early.credential))
-        .status,
+      (
+        await client.withCredential(
+          LATE_HOST,
+          "/install/version",
+          early.credential,
+        )
+      ).status,
     ).toBe(403);
     expect(
-      (await withCredential(LATE_HOST, "/install/version", later.credential))
-        .status,
+      (
+        await client.withCredential(
+          LATE_HOST,
+          "/install/version",
+          later.credential,
+        )
+      ).status,
     ).toBe(200);
   });
 });
@@ -374,37 +326,57 @@ describe("a desktop cookie minted from a server credential", () => {
   it("opens the addresses of pre-binding devices only for servers that existed before them", async () => {
     const legacy = h.addMachine(owner.id, null);
     const late = addLateServer();
-    const share = deviceAddress(legacy.id, "sawyerdesk");
+    const share = client.deviceAddress(legacy.id, "sawyerdesk");
 
     const forwarded = h.tunnels.httpRequests.length;
 
     expect(
-      (await withCookie(share, await desktopCookie(late.credential), "/"))
-        .status,
+      (
+        await client.withCookie(
+          share,
+          await client.desktopCookie(late.credential),
+          "/",
+        )
+      ).status,
     ).toBe(401);
     expect(h.tunnels.httpRequests).toHaveLength(forwarded);
 
     for (const server of [home, laptop]) {
       expect(
-        (await withCookie(share, await desktopCookie(server.credential), "/"))
-          .status,
+        (
+          await client.withCookie(
+            share,
+            await client.desktopCookie(server.credential),
+            "/",
+          )
+        ).status,
       ).toBe(200);
     }
   });
 
   it("does not open the address of a device that belongs to another server", async () => {
-    const boundToLaptop = await pairDevice(laptop);
-    const share = deviceAddress(boundToLaptop.machineId, "sawyerphone");
+    const boundToLaptop = await client.pairDevice(laptop);
+    const share = client.deviceAddress(boundToLaptop.machineId, "sawyerphone");
     const forwarded = h.tunnels.httpRequests.length;
 
     expect(
-      (await withCookie(share, await desktopCookie(home.credential), "/"))
-        .status,
+      (
+        await client.withCookie(
+          share,
+          await client.desktopCookie(home.credential),
+          "/",
+        )
+      ).status,
     ).toBe(401);
     expect(h.tunnels.httpRequests).toHaveLength(forwarded);
     expect(
-      (await withCookie(share, await desktopCookie(laptop.credential), "/"))
-        .status,
+      (
+        await client.withCookie(
+          share,
+          await client.desktopCookie(laptop.credential),
+          "/",
+        )
+      ).status,
     ).toBe(200);
   });
 });
@@ -415,15 +387,20 @@ describe("a server credential revoking a device", () => {
 
     expect(
       await revokeMachineForServerCredential(
-        accountDeps(),
+        client.deps,
         home.credential,
         legacy.id,
       ),
     ).toEqual({ ok: true });
 
     expect(
-      (await withCredential(HOME_HOST, "/install/version", legacy.credential))
-        .status,
+      (
+        await client.withCredential(
+          HOME_HOST,
+          "/install/version",
+          legacy.credential,
+        )
+      ).status,
     ).toBe(403);
 
     expect(
@@ -432,24 +409,24 @@ describe("a server credential revoking a device", () => {
         .from(machine)
         .where(eq(machine.id, legacy.id))
         .get()?.revokedAt,
-    ).not.toBeNull();
+    ).toBeInstanceOf(Date);
   });
 
   it("refuses a server created after the device and another server's bound device", async () => {
     const legacy = h.addMachine(owner.id, null);
-    const bound = await pairDevice(laptop);
+    const bound = await client.pairDevice(laptop);
     const late = addLateServer();
 
     expect(
       await revokeMachineForServerCredential(
-        accountDeps(),
+        client.deps,
         late.credential,
         legacy.id,
       ),
     ).toEqual({ error: "not-found", status: 404 });
     expect(
       await revokeMachineForServerCredential(
-        accountDeps(),
+        client.deps,
         home.credential,
         bound.machineId,
       ),
@@ -457,7 +434,8 @@ describe("a server credential revoking a device", () => {
 
     for (const device of [legacy.credential, bound.credential]) {
       expect(
-        (await withCredential(LAPTOP_HOST, "/install/version", device)).status,
+        (await client.withCredential(LAPTOP_HOST, "/install/version", device))
+          .status,
       ).toBe(200);
     }
   });
@@ -468,7 +446,7 @@ describe("a server credential revoking a device", () => {
 
     expect(
       await revokeMachineForServerCredential(
-        accountDeps(),
+        client.deps,
         home.credential,
         foreign.id,
       ),
@@ -479,19 +457,19 @@ describe("a server credential revoking a device", () => {
 describe("a connect code for a server with devices", () => {
   it("counts the live devices that belong to the server, connected or not", async () => {
     const legacy = h.addMachine(owner.id, null);
-    await pairDevice(home);
-    const elsewhere = await pairDevice(laptop);
-    const gone = await pairDevice(home);
+    await client.pairDevice(home);
+    const elsewhere = await client.pairDevice(laptop);
+    const gone = await client.pairDevice(home);
 
     expect(
       await revokeMachineForServerCredential(
-        accountDeps(),
+        client.deps,
         home.credential,
         gone.machineId,
       ),
     ).toEqual({ ok: true });
 
-    const connected = await createConnectCode(accountDeps(), owner.id, {
+    const connected = await createConnectCode(client.deps, owner.id, {
       serverId: home.id,
     });
 
@@ -500,11 +478,11 @@ describe("a connect code for a server with devices", () => {
       takesOverDevices: 2,
     });
 
-    expect(await disconnectServer(accountDeps(), owner.id, home.id)).toEqual({
+    expect(await disconnectServer(client.deps, owner.id, home.id)).toEqual({
       ok: true,
     });
 
-    const disconnected = await createConnectCode(accountDeps(), owner.id, {
+    const disconnected = await createConnectCode(client.deps, owner.id, {
       serverId: home.id,
     });
 
@@ -513,7 +491,7 @@ describe("a connect code for a server with devices", () => {
       takesOverDevices: 2,
     });
 
-    const reused = await createConnectCode(accountDeps(), owner.id, {
+    const reused = await createConnectCode(client.deps, owner.id, {
       serverId: home.id,
       reuse: true,
     });
@@ -522,21 +500,21 @@ describe("a connect code for a server with devices", () => {
 
     expect(
       await revokeMachineForServerCredential(
-        accountDeps(),
+        client.deps,
         laptop.credential,
         elsewhere.machineId,
       ),
     ).toEqual({ ok: true });
     expect(
       await revokeMachineForServerCredential(
-        accountDeps(),
+        client.deps,
         laptop.credential,
         legacy.id,
       ),
     ).toEqual({ ok: true });
 
     expect(
-      await createConnectCode(accountDeps(), owner.id, { serverId: home.id }),
+      await createConnectCode(client.deps, owner.id, { serverId: home.id }),
     ).toMatchObject({ takesOverDevices: 1 });
   });
 
@@ -545,7 +523,7 @@ describe("a connect code for a server with devices", () => {
     const late = addLateServer();
 
     expect(
-      await createConnectCode(accountDeps(), owner.id, { serverId: late.id }),
+      await createConnectCode(client.deps, owner.id, { serverId: late.id }),
     ).toMatchObject({ takesOverDevices: 0 });
   });
 });

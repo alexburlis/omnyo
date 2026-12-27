@@ -196,6 +196,7 @@ describe("account site output escaping with hostile values", () => {
         dashboardPage(hostileState(handle), {
           message: HOSTILE,
           googleEnabled: true,
+          emailEnabled: true,
           issued: {
             code: HOSTILE,
             expiresInMs: 600_000,
@@ -313,15 +314,15 @@ describe("account site output escaping with hostile values", () => {
     }
   });
 
+  const disclosed = (html: string, summary: string): string => {
+    const start = html.indexOf(`<summary>${summary}</summary>`);
+
+    expect(start, summary).toBeGreaterThan(-1);
+
+    return html.slice(start, html.indexOf("</details>", start));
+  };
+
   it("shows GitHub directly on sign-in and invite flows without disclosures while keeping account disclosures", () => {
-    const disclosed = (html: string, summary: string): string => {
-      const start = html.indexOf(`<summary>${summary}</summary>`);
-
-      expect(start, summary).toBeGreaterThan(-1);
-
-      return html.slice(start, html.indexOf("</details>", start));
-    };
-
     const signIn = signInPage("/dashboard", null, true, true);
 
     expect(signIn).not.toContain("<details");
@@ -438,7 +439,7 @@ describe("account site output escaping with hostile values", () => {
           github: false,
         },
       },
-      { message: null, issued: null, googleEnabled: true },
+      { message: null, issued: null, googleEnabled: true, emailEnabled: true },
     );
 
     const methods = disclosed(dashboard, "Connected sign-in methods");
@@ -448,6 +449,33 @@ describe("account site output escaping with hostile values", () => {
     expect(methods).toContain('name="provider" value="github"');
     expect(methods).toContain('action="/dashboard/sign-in-methods/link"');
   });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])(
+    "offers only enabled sign-in methods (email %s, Google %s)",
+    (emailEnabled, googleEnabled) => {
+      const dashboard = dashboardPage(
+        {
+          ...hostileState(null),
+          signInMethods: {
+            emails: ["prior@example.com"],
+            google: true,
+            github: true,
+          },
+        },
+        { message: null, issued: null, emailEnabled, googleEnabled },
+      );
+
+      const methods = disclosed(dashboard, "Connected sign-in methods");
+      expect(methods.includes("prior@example.com")).toBe(emailEnabled);
+      expect(methods.includes("Google account")).toBe(googleEnabled);
+      expect(methods).toContain("GitHub");
+    },
+  );
 
   it("asks for the 6-digit code in one field and offers a new code without scripts", () => {
     const pages = [
