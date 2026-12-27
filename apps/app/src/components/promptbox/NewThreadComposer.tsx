@@ -568,6 +568,25 @@ function resolvePanelThreadId(
   );
 }
 
+async function runAsyncWithFinally<T>(
+  work: () => Promise<T>,
+  cleanup: () => void,
+): Promise<T> {
+  try {
+    return await work();
+  } finally {
+    cleanup();
+  }
+}
+
+function runSyncWithFinally<T>(work: () => T, cleanup: () => void): T {
+  try {
+    return work();
+  } finally {
+    cleanup();
+  }
+}
+
 export function NewThreadComposer({
   projectId: requestedProjectId,
   onProjectChange,
@@ -1802,37 +1821,40 @@ export function NewThreadComposer({
       isCopyingAttachmentsRef.current = true;
       setIsCopyingAttachments(true);
 
-      try {
-        if (attachmentPaths.length > 0) {
-          setAttachmentError(null);
+      return runAsyncWithFinally(
+        async () => {
+          if (attachmentPaths.length > 0) {
+            setAttachmentError(null);
 
-          try {
-            await sdk.projects.attachments.copy({
-              projectId: nextValue,
-              sourceProjectId: projectId,
-              paths: attachmentPaths,
-            });
-          } catch (error) {
-            setAttachmentError(
-              getMutationErrorMessage({
-                error,
-                fallbackMessage:
-                  "Attachments could not be moved to the selected project",
-              }),
-            );
+            try {
+              await sdk.projects.attachments.copy({
+                projectId: nextValue,
+                sourceProjectId: projectId,
+                paths: attachmentPaths,
+              });
+            } catch (error) {
+              setAttachmentError(
+                getMutationErrorMessage({
+                  error,
+                  fallbackMessage:
+                    "Attachments could not be moved to the selected project",
+                }),
+              );
 
-            return "refused";
+              return "refused";
+            }
           }
-        }
 
-        snapshotDraftBeforeOptionChange();
-        await onProjectChange(nextValue);
+          snapshotDraftBeforeOptionChange();
+          await onProjectChange(nextValue);
 
-        return "changed";
-      } finally {
-        isCopyingAttachmentsRef.current = false;
-        setIsCopyingAttachments(false);
-      }
+          return "changed";
+        },
+        () => {
+          isCopyingAttachmentsRef.current = false;
+          setIsCopyingAttachments(false);
+        },
+      );
     },
     [
       onProjectChange,
@@ -2153,19 +2175,22 @@ export function NewThreadComposer({
             ...(heldWait === undefined ? {} : { expectedPluginWait: heldWait }),
           };
 
-          let submission: void | Promise<void>;
+          const submission = runSyncWithFinally(
+            () => {
+              registerNewChatStagedCallback(request, markStaged);
+              const nextSubmission = onSubmit(request);
 
-          try {
-            registerNewChatStagedCallback(request, markStaged);
-            submission = onSubmit(request);
+              if (explicitDraft === undefined) clearReuseEnvironment();
 
-            if (explicitDraft === undefined) clearReuseEnvironment();
-          } finally {
-            if (explicitDraft === undefined) {
-              isSubmittingRef.current = false;
-              setIsSubmitting(false);
-            }
-          }
+              return nextSubmission;
+            },
+            () => {
+              if (explicitDraft === undefined) {
+                isSubmittingRef.current = false;
+                setIsSubmitting(false);
+              }
+            },
+          );
 
           try {
             await submission;

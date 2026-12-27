@@ -291,7 +291,11 @@ export interface PluginService {
   serverAccessProviders: ServerAccessBridge;
   eventSources: PluginEventSourceBridge;
 
-  bindSdk(args: { baseUrl: string; localAuthToken?: string }): void;
+  bindSdk(args: {
+    baseUrl: string;
+    localAuthToken?: string;
+    inProcessFetch?: typeof fetch;
+  }): void;
   reconcileFrozenBoot(): void;
   start(options?: PluginStartOptions): Promise<void>;
   stop(): Promise<void>;

@@ -2253,8 +2253,20 @@ export function createDeltaAssembler(
           continue;
         }
 
-        if (
-          delta.kind === "item.textClose" ||
+        if (delta.kind === "item.textClose") {
+          const state = states.get(args.threadId);
+
+          if (state !== undefined) {
+            const key = itemKeyString(delta.key);
+
+            if (
+              state.openItemsByKey.has(key) ||
+              state.pendingTextByStream.has(key)
+            ) {
+              flushPendingText(state, events);
+            }
+          }
+        } else if (
           delta.kind === "item.close" ||
           delta.kind === "session.ended"
         ) {

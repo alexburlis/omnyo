@@ -890,6 +890,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   let boundSdk: OmnyoSdk | undefined;
   let boundLoopbackBaseUrl: string | undefined;
   let boundLocalAuthToken: string | undefined;
+  let boundInProcessFetch: typeof fetch | undefined;
   const rpcCallers = createPluginRpcCallerRegistry();
 
   const delegatedCallers = new Map<
@@ -1995,6 +1996,36 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       if (subscriptions.every(({ handlers }) => handlers.length === 0)) return;
 
       if (appended !== undefined) {
+        let tickPayloadComputed = false;
+        let tickPayload: PluginThreadEventPayloads[E] | null = null;
+        let tickPayloadError: unknown;
+        let tickPayloadFailed = false;
+
+        const buildInitialTickPayload: typeof buildPayload = (
+          effectiveBatch,
+        ) => {
+          if (effectiveBatch !== appended.batch) {
+            return buildPayload(effectiveBatch);
+          }
+
+          if (!tickPayloadComputed) {
+            tickPayloadComputed = true;
+
+            try {
+              tickPayload = buildPayload(effectiveBatch);
+            } catch (error) {
+              tickPayloadFailed = true;
+              tickPayloadError = error;
+            }
+          }
+
+          if (tickPayloadFailed) {
+            throw tickPayloadError;
+          }
+
+          return tickPayload;
+        };
+
         for (const { plugin, handlers } of subscriptions) {
           for (const handler of handlers) {
             const slot = getOrCreateThreadEventsSlot(
@@ -2038,7 +2069,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
                 slot,
                 {
                   batch: appended.batch,
-                  buildPayload,
+                  buildPayload: buildInitialTickPayload,
                 },
               );
             }
@@ -3230,6 +3261,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       getAppUrl: deps.getAppUrl ?? (() => null),
       getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
       getLocalAuthToken: () => boundLocalAuthToken,
+      getInProcessFetch: () => boundInProcessFetch,
       rpcCaller: rpcCallers.issue(row.id),
       issueSdkCaller: (user, membershipGeneration, launchingThreadId) => {
         const credential = rpcCallers.issue(row.id);
@@ -3878,18 +3910,26 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return { outcome: "found", value, owner: plugin };
   }
 
-  function bindSdk(args: { baseUrl: string; localAuthToken?: string }): void {
+  function bindSdk(args: {
+    baseUrl: string;
+    localAuthToken?: string;
+    inProcessFetch?: typeof fetch;
+  }): void {
     const localAuthToken = args.localAuthToken ?? deps.localAuthToken;
     boundLocalAuthToken =
       localAuthToken === undefined
         ? undefined
         : deriveLocalCliAuthToken(localAuthToken);
+    boundInProcessFetch = args.inProcessFetch;
 
     const sdk = createNodeOmnyoSdk({
       baseUrl: args.baseUrl,
       ...(boundLocalAuthToken === undefined
         ? {}
         : { localAuthToken: boundLocalAuthToken }),
+      ...(boundInProcessFetch === undefined
+        ? {}
+        : { fetch: boundInProcessFetch }),
     });
 
     boundSdk =

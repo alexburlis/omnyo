@@ -91,10 +91,13 @@ export interface CreateDesktopFindViewManagerArgs {
   preloadPath: string;
 }
 
+const FIND_VIEW_IDLE_DISPOSE_MS = 60_000;
+
 interface FindViewEntry {
   activeRequestId: number | null;
   hostWebContentsId: number;
   hostWindow: FindViewHostWindow;
+  idleDisposeTimer: ReturnType<typeof setTimeout> | null;
   query: string;
   topOffset: number;
   view: WebContentsView;
@@ -206,6 +209,7 @@ export function createDesktopFindViewManager({
       activeRequestId: null,
       hostWebContentsId: hostWindow.webContents.id,
       hostWindow,
+      idleDisposeTimer: null,
       query: "",
       topOffset: 0,
       view,
@@ -251,6 +255,13 @@ export function createDesktopFindViewManager({
     }
   }
 
+  function clearIdleDisposeTimer(entry: FindViewEntry): void {
+    if (entry.idleDisposeTimer !== null) {
+      clearTimeout(entry.idleDisposeTimer);
+      entry.idleDisposeTimer = null;
+    }
+  }
+
   function closeEntry(entry: FindViewEntry): void {
     stopFind(entry);
     entry.visible = false;
@@ -260,9 +271,23 @@ export function createDesktopFindViewManager({
     if (!entry.hostWindow.webContents.isDestroyed()) {
       entry.hostWindow.webContents.focus();
     }
+
+    clearIdleDisposeTimer(entry);
+
+    const timer = setTimeout(() => {
+      entry.idleDisposeTimer = null;
+
+      if (!entry.visible) {
+        destroyEntry(entry);
+      }
+    }, FIND_VIEW_IDLE_DISPOSE_MS);
+
+    timer.unref?.();
+    entry.idleDisposeTimer = timer;
   }
 
   function destroyEntry(entry: FindViewEntry): void {
+    clearIdleDisposeTimer(entry);
     entriesByHostId.delete(entry.hostWebContentsId);
     entriesByViewId.delete(entry.viewWebContentsId);
     observedHostIds.delete(entry.hostWebContentsId);
@@ -349,6 +374,7 @@ export function createDesktopFindViewManager({
   return {
     open(hostWindow, request) {
       const entry = ensureEntry(hostWindow);
+      clearIdleDisposeTimer(entry);
       entry.topOffset = request.topOffset;
       hostWindow.contentView.removeChildView(entry.view);
       hostWindow.contentView.addChildView(entry.view);

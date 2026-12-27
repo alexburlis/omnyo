@@ -66,9 +66,13 @@ export function createPluginRpcCallerSdk(args: {
   baseUrl: string;
   token: string;
   localAuthToken?: string;
+  inProcessFetch?: typeof fetch;
 }): OmnyoSdk {
   const timeoutFetch = createRequestTimeoutFetch({
     timeoutMs: PLUGIN_RPC_REQUEST_TIMEOUT_MS,
+    ...(args.inProcessFetch === undefined
+      ? {}
+      : { fetch: args.inProcessFetch }),
   });
 
   return createNodeOmnyoSdk({

@@ -932,9 +932,50 @@ async function runServerWithDataDirLock(
     tunnelProofToken,
   );
 
+  const loopbackOrigin = new URL(loopbackBaseUrl).origin;
+
+  const inProcessLoopbackFetch: typeof fetch = (input, init) => {
+    const rawUrl = input instanceof Request ? input.url : String(input);
+    let target: URL;
+
+    try {
+      target = new URL(rawUrl);
+    } catch {
+      return globalThis.fetch(input, init);
+    }
+
+    if (
+      target.origin !== loopbackOrigin ||
+      init?.body instanceof ReadableStream ||
+      (input instanceof Request &&
+        input.body !== null &&
+        init?.body === undefined)
+    ) {
+      return globalThis.fetch(input, init);
+    }
+
+    const headers = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    );
+
+    headers.delete("accept-encoding");
+
+    const request =
+      input instanceof Request
+        ? new Request(input, { ...init, headers })
+        : new Request(target, { ...init, headers });
+
+    return Promise.resolve(
+      app.fetch(request, {
+        incoming: { socket: { remoteAddress: "127.0.0.1" } },
+      }),
+    );
+  };
+
   pluginService.bindSdk({
     baseUrl: loopbackBaseUrl,
     localAuthToken,
+    inProcessFetch: inProcessLoopbackFetch,
   });
 
   if (pendingServerMove === null && !bootMaintenanceHeld) {

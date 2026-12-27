@@ -57,6 +57,7 @@ export interface RuntimeProviderProcess extends ManagedProcess {
 
 interface RuntimeProviderProcessLineArgs {
   line: string;
+  parsedLine?: ReturnType<typeof parseJsonRpcLine>;
   providerProcess: RuntimeProviderProcess;
 }
 
@@ -919,7 +920,7 @@ export class HostProviderBridgePool {
       parsedLine.notificationMethod === PROVIDER_TOOL_CALL_CANCELLED_METHOD
     ) {
       for (const owner of entry.owners) {
-        owner.handleStdoutLine({ line, providerProcess });
+        owner.handleStdoutLine({ line, parsedLine, providerProcess });
       }
 
       return;
@@ -931,7 +932,7 @@ export class HostProviderBridgePool {
     const owner = this.resolveTargetOwner(entry, message);
 
     if (owner !== undefined) {
-      owner.handleStdoutLine({ line, providerProcess });
+      owner.handleStdoutLine({ line, parsedLine, providerProcess });
 
       return;
     }

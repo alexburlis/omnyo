@@ -280,6 +280,9 @@ export const migrations = [
    CREATE INDEX IF NOT EXISTS automation_runs_pending_failure_notice_idx
      ON automation_runs(finished_at)
      WHERE failure_notice IS NOT NULL AND failure_notified_at IS NULL;`,
+  `CREATE INDEX IF NOT EXISTS automation_runs_running_idx
+     ON automation_runs(started_at, id)
+     WHERE status = 'running';`,
 ];
 
 export type AutomationFailureNoticeKind = "failed" | "retrying" | "paused";

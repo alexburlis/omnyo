@@ -201,12 +201,23 @@ interface PeriodicSweepJobState {
 
 type PeriodicSweepJobList = readonly PeriodicSweepJob[];
 
-const periodicSweepJobStates = new Map<string, PeriodicSweepJobState>();
+const periodicSweepJobStatesByDb = new WeakMap<
+  DbConnection,
+  Map<string, PeriodicSweepJobState>
+>();
 
 function getPeriodicSweepJobState(
+  db: DbConnection,
   job: PeriodicSweepJob,
 ): PeriodicSweepJobState {
-  const existing = periodicSweepJobStates.get(job.name);
+  let states = periodicSweepJobStatesByDb.get(db);
+
+  if (!states) {
+    states = new Map();
+    periodicSweepJobStatesByDb.set(db, states);
+  }
+
+  const existing = states.get(job.name);
 
   if (existing) {
     return existing;
@@ -217,7 +228,7 @@ function getPeriodicSweepJobState(
     running: false,
   };
 
-  periodicSweepJobStates.set(job.name, created);
+  states.set(job.name, created);
 
   return created;
 }
@@ -227,7 +238,7 @@ async function runPeriodicSweepJob(
   job: PeriodicSweepJob,
   now: number,
 ): Promise<void> {
-  const state = getPeriodicSweepJobState(job);
+  const state = getPeriodicSweepJobState(deps.db, job);
 
   if (state.running) {
     deps.logger.debug(
@@ -759,25 +770,25 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
     run: (deps) => sweepMachineLifecycles(deps, { background: true }),
   },
   {
-    cadenceMs: 0,
+    cadenceMs: 60_000,
     category: "retention",
     name: "machine-auth-prune",
     run: runMachineAuthPruneSweep,
   },
   {
-    cadenceMs: 0,
+    cadenceMs: 60_000,
     category: "retention",
     name: "completed-event-output-migration",
     run: runCompletedEventOutputMigrationSweep,
   },
   {
-    cadenceMs: 0,
+    cadenceMs: 60_000,
     category: "retention",
     name: "retained-event-output-expiry",
     run: runRetainedEventOutputExpirySweep,
   },
   {
-    cadenceMs: 0,
+    cadenceMs: 60_000,
     category: "retention",
     name: "closed-session-prune",
     run: runClosedSessionPruneSweep,
@@ -871,7 +882,7 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
     run: runDatabaseMaintenanceSweep,
   },
   {
-    cadenceMs: 0,
+    cadenceMs: 60_000,
     category: "maintenance",
     name: "project-attachment-backfill",
     run: (deps, now) =>

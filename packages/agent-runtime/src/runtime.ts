@@ -469,7 +469,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     env: options.env,
     getNextRequestId,
     handleStdoutLine: (args) =>
-      handleStdoutLine(args.line, args.providerProcess),
+      handleStdoutLine(args.line, args.providerProcess, args.parsedLine),
     ...(options.hostBridgePool !== undefined
       ? { hostBridgePool: options.hostBridgePool }
       : {}),
@@ -1649,8 +1649,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     });
   }
 
-  function handleStdoutLine(line: string, proc: ProviderProcess): void {
-    const parsedLine = parseJsonRpcLine(line);
+  function handleStdoutLine(
+    line: string,
+    proc: ProviderProcess,
+    preParsedLine?: ReturnType<typeof parseJsonRpcLine>,
+  ): void {
+    const parsedLine = preParsedLine ?? parseJsonRpcLine(line);
 
     if (
       parsedLine.kind === "non_json" ||

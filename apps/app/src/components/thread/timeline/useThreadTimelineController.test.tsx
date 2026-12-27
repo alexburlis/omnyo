@@ -650,31 +650,26 @@ describe("persisted display preparation", () => {
       expect(payloadBytes).toBeLessThan(
         THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES,
       );
-      const originalEncode = TextEncoder.prototype.encode;
+      const originalStringify = JSON.stringify;
       let encodedBytes = 0;
 
-      const encode = vi
-        .spyOn(TextEncoder.prototype, "encode")
-        .mockImplementation(function (this: TextEncoder, input) {
-          const bytes = originalEncode.call(this, input);
-          encodedBytes += bytes.byteLength;
+      const stringifySpy = vi
+        .spyOn(JSON, "stringify")
+        .mockImplementation(function (value, replacer, space) {
+          const serialized = originalStringify(
+            value,
+            replacer as Parameters<typeof JSON.stringify>[1],
+            space,
+          );
 
-          return bytes;
+          if (typeof serialized === "string") {
+            encodedBytes += encoder.encode(serialized).byteLength;
+          }
+
+          return serialized;
         });
 
-      const originalEncodeInto = TextEncoder.prototype.encodeInto;
-
-      const encodeInto = vi
-        .spyOn(TextEncoder.prototype, "encodeInto")
-        .mockImplementation(function (this: TextEncoder, input, destination) {
-          const result = originalEncodeInto.call(this, input, destination);
-          encodedBytes += result.written;
-
-          return result;
-        });
-
-      onTestFinished(() => encodeInto.mockRestore());
-      onTestFinished(() => encode.mockRestore());
+      onTestFinished(() => stringifySpy.mockRestore());
 
       const startedAt = performance.now();
       schedule(rows);

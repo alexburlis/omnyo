@@ -4027,4 +4027,61 @@ describe("antigravity quota notice translation", () => {
       }),
     );
   });
+
+  it("does not emit no-op thought closes on consecutive assistant chunks", () => {
+    const translator = createAcpDeltaTranslator({ cwd: SESSION_CWD });
+    const ctx = { threadId: THREAD_ID };
+
+    const first = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Hello " },
+      }),
+      ctx,
+    );
+
+    const second = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "world" },
+      }),
+      ctx,
+    );
+
+    expect(
+      [...first, ...second].some(
+        (delta) =>
+          delta.kind === "item.textClose" && delta.channel === "reasoningText",
+      ),
+    ).toBe(false);
+
+    const thought = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "thinking" },
+      }),
+      ctx,
+    );
+
+    const afterThought = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "!" },
+      }),
+      ctx,
+    );
+
+    expect(
+      thought.some(
+        (delta) =>
+          delta.kind === "item.textDelta" && delta.channel === "reasoningText",
+      ),
+    ).toBe(true);
+    expect(
+      afterThought.some(
+        (delta) =>
+          delta.kind === "item.textClose" && delta.channel === "reasoningText",
+      ),
+    ).toBe(true);
+  });
 });
