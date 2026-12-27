@@ -611,6 +611,12 @@ export function registerThreadDataRoutes(
             appendMode ? query.afterRevision : undefined,
           );
 
+    const unchangedSnapshot =
+      previous !== undefined &&
+      previous.rows === full.rows &&
+      previous.maxSeq === full.maxSeq &&
+      (!appendMode || previous.revision !== undefined);
+
     const delta =
       previous === undefined
         ? undefined
@@ -622,9 +628,16 @@ export function registerThreadDataRoutes(
               : undefined,
           );
 
-    const revision = appendMode ? randomUUID() : undefined;
-    const snapshot = { maxSeq: full.maxSeq, rows: full.rows, revision };
-    timelineLatestRowsCache.set(thread.id, snapshotKey, snapshot);
+    const revision = unchangedSnapshot
+      ? previous.revision
+      : appendMode
+        ? randomUUID()
+        : undefined;
+
+    if (!unchangedSnapshot) {
+      const snapshot = { maxSeq: full.maxSeq, rows: full.rows, revision };
+      timelineLatestRowsCache.set(thread.id, snapshotKey, snapshot);
+    }
 
     const scheduled =
       full.contextWindowUsage === undefined

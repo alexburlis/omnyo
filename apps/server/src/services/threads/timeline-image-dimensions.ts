@@ -521,6 +521,11 @@ async function resolveCandidateDimension(
   }
 }
 
+const CANDIDATES_BY_ROWS = new WeakMap<
+  readonly TimelineRow[],
+  Map<string, CandidateTarget[]>
+>();
+
 /** Resolves intrinsic dimensions for local project-attachment and thread-storage images in a timeline page. */
 export async function resolveTimelineImageDimensions(args: {
   db: DbConnection;
@@ -529,13 +534,27 @@ export async function resolveTimelineImageDimensions(args: {
   ownerUserId?: string;
   rows: readonly TimelineRow[];
 }): Promise<Record<string, TimelineImageDimension> | undefined> {
-  const candidates = new Map<string, CandidateTarget>();
-  scanRowsForCandidates(args.rows, args.thread, candidates);
+  const scopeKey = `${args.thread.id}\0${args.thread.projectId}`;
+  let byScope = CANDIDATES_BY_ROWS.get(args.rows);
 
-  if (candidates.size === 0) return undefined;
+  if (byScope === undefined) {
+    byScope = new Map();
+    CANDIDATES_BY_ROWS.set(args.rows, byScope);
+  }
+
+  let candidateList = byScope.get(scopeKey);
+
+  if (candidateList === undefined) {
+    const candidates = new Map<string, CandidateTarget>();
+    scanRowsForCandidates(args.rows, args.thread, candidates);
+    candidateList = [...candidates.values()];
+    byScope.set(scopeKey, candidateList);
+  }
+
+  if (candidateList.length === 0) return undefined;
 
   const entries = await Promise.all(
-    [...candidates.values()].map((candidate) =>
+    candidateList.map((candidate) =>
       resolveCandidateDimension(args, candidate),
     ),
   );

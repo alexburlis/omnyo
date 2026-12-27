@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { captureProcessError } from "@omnyo/process-utils/error-reporting";
 import type { Worker } from "node:worker_threads";
 import {
@@ -19,22 +20,23 @@ import {
   type BuildThreadTimelineOptions,
   type BuildTimelineTurnSummaryDetailsOptions,
 } from "./timeline.js";
-import {
-  timelineWorkerMessageSchema,
-  type TimelineWorkerCommand,
-  type TimelineWorkerRequest,
-  type TimelineWorkerResult,
-  type OutlineWorkerResult,
-  type OutlineBuildOptions,
-  type TurnDetailsWorkerResult,
-  type EventsBuildOptions,
-  type EventsWorkerResult,
-  type ConversationBuildOptions,
-  type MessageBuildOptions,
+import type {
+  TimelineWorkerCommand,
+  TimelineWorkerRequest,
+  TimelineWorkerResult,
+  OutlineWorkerResult,
+  OutlineBuildOptions,
+  TurnDetailsWorkerResult,
+  EventsBuildOptions,
+  EventsWorkerResult,
+  ConversationBuildOptions,
+  MessageBuildOptions,
 } from "./timeline-worker-contract.js";
+import { timelineProjectionDiagnosticSchema } from "./timeline-projection-diagnostics.js";
 
 import {
   ensureHistoryCache,
+  historyCacheWriteSchema,
   persistHistoryCache,
   closeHistoryCacheWriter,
   startTimelineWorker,
@@ -184,6 +186,94 @@ const MAX_QUEUED_JOBS = 32;
 const IDLE_MS = 45_000;
 
 const ACTIVE_JOB_MS = 60_000;
+
+const trustedResultObject = <T>() =>
+  z.custom<T>((value) => typeof value === "object" && value !== null);
+
+const trustedTimelineWorkerResultEnvelopeSchema =
+  z.custom<TimelineWorkerResult>(
+    (value) =>
+      typeof value === "object" &&
+      value !== null &&
+      "response" in value &&
+      typeof (value as { response?: unknown }).response === "object" &&
+      (value as { response?: unknown }).response !== null &&
+      "profile" in value &&
+      typeof (value as { profile?: unknown }).profile === "object" &&
+      (value as { profile?: unknown }).profile !== null &&
+      "historyEpoch" in value &&
+      typeof (value as { historyEpoch?: unknown }).historyEpoch === "string" &&
+      "threadIdentity" in value &&
+      typeof (value as { threadIdentity?: unknown }).threadIdentity ===
+        "string" &&
+      "fromCache" in value &&
+      typeof (value as { fromCache?: unknown }).fromCache === "boolean",
+  );
+
+/**
+ * Validates the envelope and cache metadata of messages from the trusted
+ * in-process timeline worker without recursively re-validating every row.
+ * Persisted SQLite cache hits remain fully validated via timelineWorkerResultSchema.
+ */
+const timelineWorkerEnvelopeSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("result"),
+    id: z.string(),
+    result: trustedTimelineWorkerResultEnvelopeSchema,
+    cacheWrite: historyCacheWriteSchema.optional(),
+    cacheTouches: z.array(z.string()).max(1024),
+  }),
+  z.object({
+    type: z.literal("outline-result"),
+    id: z.string(),
+    result: trustedResultObject<OutlineWorkerResult>(),
+    cacheWrite: historyCacheWriteSchema.optional(),
+    cacheTouches: z.array(z.string()).max(1024),
+  }),
+  z.object({
+    type: z.literal("search-result"),
+    id: z.string(),
+    result: trustedResultObject<ThreadSearchMatches>(),
+  }),
+  z.object({
+    type: z.literal("turn-details-result"),
+    id: z.string(),
+    result: trustedResultObject<TurnDetailsWorkerResult>(),
+  }),
+  z.object({
+    type: z.literal("events-result"),
+    id: z.string(),
+    result: trustedResultObject<EventsWorkerResult>(),
+  }),
+  z.object({
+    type: z.literal("conversation-result"),
+    id: z.string(),
+    result: trustedResultObject<TurnDetailsWorkerResult>(),
+  }),
+  z.object({
+    type: z.literal("message-result"),
+    id: z.string(),
+    result: trustedResultObject<TurnDetailsWorkerResult>(),
+  }),
+  z.object({
+    type: z.literal("error"),
+    id: z.string(),
+    status: z.union([
+      z.literal(400),
+      z.literal(404),
+      z.literal(413),
+      z.literal(503),
+    ]),
+    code: z.string().optional(),
+    message: z.string().optional(),
+    projectionFailure: z
+      .object({
+        diagnostic: timelineProjectionDiagnosticSchema,
+        stack: z.string().max(32768).optional(),
+      })
+      .optional(),
+  }),
+]);
 
 function unavailable(): ApiError {
   return new ApiError(
@@ -483,7 +573,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
       });
       worker.on("message", async (message) => {
         if (!slotHasWorker(owner, worker)) return;
-        const parsed = timelineWorkerMessageSchema.safeParse(message);
+        const parsed = timelineWorkerEnvelopeSchema.safeParse(message);
         const current = owner.state.kind === "busy" ? owner.state.active : null;
 
         if (

@@ -1161,19 +1161,21 @@ function dispatchSessionNotification(
   }
 
   if (session.pooled && method === "rawResponseItem/completed") {
-    const readyAtMs = Date.now();
     const type = notificationItemType(params);
 
-    const toolOutput =
-      type === "function_call_output" || type === "custom_tool_call_output"
-        ? codexToolOutputNotificationSchema.safeParse(params)
-        : undefined;
-
     if (
-      toolOutput?.success &&
-      toolOutput.data.threadId ===
+      (type === "function_call_output" || type === "custom_tool_call_output") &&
+      typeof params === "object" &&
+      params !== null &&
+      "item" in params &&
+      typeof params.item === "object" &&
+      params.item !== null &&
+      "output" in params.item &&
+      Array.isArray(params.item.output) &&
+      "threadId" in params &&
+      params.threadId ===
         currentSession(session.appThreadId, session.serial)?.codexThreadId &&
-      toolOutput.data.item.output.some(
+      params.item.output.some(
         (part) =>
           typeof part === "object" &&
           part !== null &&
@@ -1183,7 +1185,7 @@ function dispatchSessionNotification(
     ) {
       sendNotification(experimental_PROVIDER_TOOL_IMAGE_READY_METHOD, {
         threadId: session.appThreadId,
-        readyAtMs,
+        readyAtMs: Date.now(),
       });
     }
   }
@@ -2097,14 +2099,6 @@ const codexThreadStartedNotificationSchema = z
       .passthrough(),
   })
   .passthrough();
-
-const codexToolOutputNotificationSchema = z.object({
-  threadId: z.string().min(1),
-  item: z.object({
-    type: z.enum(["function_call_output", "custom_tool_call_output"]),
-    output: z.custom<readonly unknown[]>(Array.isArray),
-  }),
-});
 
 function toProviderRuntimeEvent(
   method: string,
