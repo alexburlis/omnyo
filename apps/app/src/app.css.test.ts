@@ -302,8 +302,23 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(composerPanelsCss).not.toMatch(
       /\[data-composer-upper-chrome\]\s*\{[^}]*position:\s*absolute/u,
     );
+
+    expect(composerPanelsCss).toMatch(
+      /\[data-composer-banner-band\] \{ display: grid; [^}]*grid-template-columns: minmax\(0, 1fr\);/u,
+    );
+
+    const selectors = composerPanelsCss.replace(/\( | \)/gu, (token) =>
+      token.trim(),
+    );
+
+    expect(selectors).toContain(
+      "& > [data-composer-upper-chrome], & [data-composer-banner-band]:not(:has([data-composer-strip][data-has-trailing])) { grid-template-rows: 0fr; opacity: 0; pointer-events: none; visibility: hidden; }",
+    );
+    expect(selectors).toContain(
+      "[data-composer-banner-band-content]:has(> [data-composer-strip][data-has-trailing])",
+    );
     expect(composerPanelsCss).toContain(
-      "& > [data-composer-upper-chrome] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; visibility: hidden; }",
+      "&[data-scrolled-above] { mask-image: linear-gradient(to bottom, transparent, black min(1rem, 35%)); }",
     );
     expect(composerPanelsCss).toContain(
       "--composer-leading-radius: var(--mobile-composer-radius);",

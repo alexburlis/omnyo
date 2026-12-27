@@ -55,38 +55,23 @@ function buildStripGridColumns({
   hasItems,
   hasOverflow,
   hasTrailing,
-  showReservedOnly,
 }: {
   panelCount: number;
   hasItems: boolean;
   hasOverflow: boolean;
   hasTrailing: boolean;
-  showReservedOnly: boolean;
 }): string {
-  if (showReservedOnly) {
-    return "minmax(0, 1fr)";
-  }
+  if (!hasItems && panelCount === 0) return "minmax(0, 1fr)";
 
-  if (!hasItems) {
-    const columns = Array.from({ length: panelCount }, () => "minmax(0, 1fr)");
+  const columns = Array.from({ length: panelCount }, () =>
+    hasItems ? "minmax(0, auto)" : "minmax(0, 1fr)",
+  );
 
-    if (hasTrailing) {
-      columns.push("auto");
-    }
+  if (hasItems) columns.push("minmax(0, 1fr)");
 
-    return columns.join(" ");
-  }
+  if (hasOverflow) columns.push("auto");
 
-  const columns = Array.from({ length: panelCount }, () => "minmax(0, auto)");
-  columns.push("minmax(0, 1fr)");
-
-  if (hasOverflow) {
-    columns.push("auto");
-  }
-
-  if (hasTrailing) {
-    columns.push("auto");
-  }
+  if (hasTrailing) columns.push("auto");
 
   return columns.join(" ");
 }
@@ -127,14 +112,17 @@ export function ComposerUnifiedStrip({
   const hasItems = items.length > 0;
   const hasPanels = showPanelsSlot && panelCount > 0;
 
-  const showReservedOnly =
-    showPanelsSlot && !hasItems && !hasPanels && isReserved;
+  const showTrailing = trailingAction !== null;
+  const actionOnly = showTrailing && !hasItems && !hasPanels;
 
-  if (!hasItems && !hasPanels && !showReservedOnly) {
+  if (
+    !hasItems &&
+    !hasPanels &&
+    !showTrailing &&
+    !(showPanelsSlot && isReserved)
+  ) {
     return null;
   }
-
-  const showTrailing = trailingAction !== null && (hasItems || hasPanels);
 
   const primary = hasItems ? items[0]! : null;
   const secondary = hasItems ? items.slice(1) : [];
@@ -171,7 +159,6 @@ export function ComposerUnifiedStrip({
     hasItems,
     hasOverflow: hasItems && overflowTotal > 0,
     hasTrailing: showTrailing,
-    showReservedOnly,
   });
 
   const toneTintClass =
@@ -200,13 +187,14 @@ export function ComposerUnifiedStrip({
       data-composer-strip=""
       data-composer-strip-idle={hasItems ? undefined : ""}
       data-has-trailing={showTrailing ? "" : undefined}
+      data-composer-strip-action-only={actionOnly ? "" : undefined}
       data-composer-strip-panel-count={hasPanels ? panelCount : 0}
       data-composer-strip-tone={
         primary ? (primary.tone ?? "neutral") : undefined
       }
       style={{ "--composer-strip-columns": gridColumns } as CSSProperties}
       onKeyDown={handleStripKeyDown}
-      className="@container/composer-strip grid min-w-0 grid-rows-[auto_auto] [grid-template-columns:var(--composer-strip-columns)]"
+      className="@container/composer-strip grid w-full min-w-0 grid-rows-[auto_auto] [grid-template-columns:var(--composer-strip-columns)]"
     >
       {hasItems &&
       activeDrawer !== null &&
@@ -327,7 +315,10 @@ export function ComposerUnifiedStrip({
       {showTrailing ? (
         <div
           data-composer-strip-trailing=""
-          className="order-12 row-start-2 flex shrink-0 items-center gap-1 border-l border-border-hairline px-1"
+          className={cn(
+            "order-12 row-start-2 flex shrink-0 items-center gap-1 px-1",
+            !actionOnly && "border-l border-border-hairline",
+          )}
         >
           {trailingAction}
         </div>

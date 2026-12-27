@@ -1113,28 +1113,61 @@ describe("ComposerAboveDock combinations", () => {
     );
   });
 
-  it.each([false, true])(
-    "collapses empty idle strip completely even with mobileArchiveAction (compact=%s)",
-    (compact) => {
-      viewportMocks.isCompactViewport = compact;
+  it.each([0, 40])(
+    "keeps Archive available without activity or panels on phones (reserved height %i)",
+    (reservedHeight) => {
+      viewportMocks.isCompactViewport = true;
+      const onArchive = vi.fn();
 
       const { container } = render(
-        <ComposerPanelsProvider>
+        <ComposerPanelsProvider reservedHeight={reservedHeight}>
           <FollowUpPromptBox
             {...baseProps()}
             mobileArchiveAction={
-              <MobileTwoTapArchiveButton threadId="thr_1" onArchive={vi.fn()} />
+              <MobileTwoTapArchiveButton
+                threadId="thr_1"
+                onArchive={onArchive}
+              />
             }
           />
         </ComposerPanelsProvider>,
       );
 
-      expect(container.querySelector("[data-composer-strip]")).toBeNull();
-      expect(
-        container.querySelector("[data-mobile-archive-button]"),
-      ).toBeNull();
+      const archive = screen.getByRole("button", { name: "Archive chat" });
+
+      const strip = container.querySelector<HTMLElement>(
+        "[data-composer-strip-idle]",
+      );
+
+      expect(strip?.contains(archive)).toBe(true);
+      expect(strip?.style.getPropertyValue("--composer-strip-columns")).toBe(
+        "minmax(0, 1fr)",
+      );
+      fireEvent.click(archive);
+      expect(onArchive).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Tap again to archive chat" }),
+      );
+      expect(onArchive).toHaveBeenCalledOnce();
     },
   );
+
+  it("collapses the empty strip on desktop even when passed a mobile action", () => {
+    viewportMocks.isCompactViewport = false;
+
+    const { container } = render(
+      <ComposerPanelsProvider>
+        <FollowUpPromptBox
+          {...baseProps()}
+          mobileArchiveAction={
+            <MobileTwoTapArchiveButton threadId="thr_1" onArchive={vi.fn()} />
+          }
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    expect(container.querySelector("[data-composer-strip]")).toBeNull();
+  });
 
   it("registers ThreadTodoCard into the Tier 2 strip and opens it in the live drawer", () => {
     const { container } = render(
