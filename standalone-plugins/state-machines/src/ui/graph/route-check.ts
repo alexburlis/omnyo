@@ -19,7 +19,7 @@ export interface RouteDiagnostics {
 
 const EPSILON = 0.5;
 
-function boxesOverlap(a: Rect, b: Rect, margin: number): boolean {
+export function boxesOverlap(a: Rect, b: Rect, margin: number): boolean {
   return (
     a.x < b.x + b.width + margin &&
     a.x + a.width + margin > b.x &&
@@ -45,7 +45,7 @@ export function segmentCrossesBox(a: Point, b: Point, box: Rect, inset = 0): boo
   return Math.max(a.y, b.y) > top && Math.min(a.y, b.y) < bottom;
 }
 
-function segments(points: readonly Point[]): [Point, Point][] {
+export function segments(points: readonly Point[]): [Point, Point][] {
   const result: [Point, Point][] = [];
 
   for (let index = 1; index < points.length; index += 1) {

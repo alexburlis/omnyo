@@ -20,8 +20,6 @@ export interface FlowAnalysis {
   readonly offPath: ReadonlySet<string>;
   /** Number of secondary transitions (with a target) leaving each state. */
   readonly secondaryOut: ReadonlyMap<string, number>;
-  /** Number of secondary transitions (with a target) entering each state. */
-  readonly secondaryIn: ReadonlyMap<string, number>;
 }
 
 export const EXCEPTION_TRIGGER_KINDS: ReadonlySet<Trigger["kind"]> = new Set([
@@ -42,22 +40,17 @@ export function isExceptionTrigger(trigger: Trigger): boolean {
   return trigger.kind === "result" && FAILING_OUTCOME.test(trigger.outcome);
 }
 
-function increment(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
-}
-
 export function analyzeFlow(definition: GraphDefinition): FlowAnalysis {
   const stateIds = new Set(definition.states.map((state) => state.id));
   const tier = new Map<string, EdgeTier>();
   const secondaryOut = new Map<string, number>();
-  const secondaryIn = new Map<string, number>();
 
   const initial = definition.initialStateId;
 
   if (initial === null || !stateIds.has(initial)) {
     for (const edge of definition.transitions) tier.set(edge.id, "primary");
 
-    return { tier, offPath: new Set(), secondaryOut, secondaryIn };
+    return { tier, offPath: new Set(), secondaryOut };
   }
 
   const forward = new Map<string, DraftTransition[]>();
@@ -88,11 +81,10 @@ export function analyzeFlow(definition: GraphDefinition): FlowAnalysis {
 
     if (primary || edge.to === null) continue;
 
-    increment(secondaryOut, edge.from);
-    increment(secondaryIn, edge.to);
+    secondaryOut.set(edge.from, (secondaryOut.get(edge.from) ?? 0) + 1);
   }
 
   const offPath = new Set([...stateIds].filter((id) => !reached.has(id)));
 
-  return { tier, offPath, secondaryOut, secondaryIn };
+  return { tier, offPath, secondaryOut };
 }
