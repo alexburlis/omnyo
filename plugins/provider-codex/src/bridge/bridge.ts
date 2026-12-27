@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { traceCodexOutput, traceCodexNotification } from "./handoff-trace.js";
 import { rejectAmbientConfinement } from "./protected-ask.js";
 import {
   CodexYieldExchange,
@@ -201,6 +202,8 @@ const CODEX_POOL_BASE_URL_ENV = "CODEX_OPENAI_BASE_URL";
 const CODEX_POOL_AUTH_TOKEN_ENV = "CODEX_POOL_AUTH_TOKEN";
 
 const CODEX_HOME_ENV = "CODEX_HOME";
+
+const traceHandoffs = process.env.OMNYO_CODEX_HANDOFF_TRACE === "1";
 
 const CODEX_SHARED_APP_SERVER_ENV = "OMNYO_CODEX_SHARED_APP_SERVER";
 
@@ -747,6 +750,7 @@ interface SharedCodexAppServer {
   connection: CodexAppServerConnection;
   initPromise: Promise<InitializedChild>;
   attachedSessions: Set<CodexBridgeSession>;
+  sandboxReads: Map<string, ReturnType<typeof readCodexSandboxControl>>;
   threadLifecycle: SharedThreadLifecycleRegistry<CodexBridgeSession>;
   subagentToRootCodexThreadId: Map<string, string>;
   activeStartingSession: CodexBridgeSession | null;
@@ -1147,6 +1151,13 @@ function dispatchSessionNotification(
 
   if (method === "thread/started") {
     session.threadStartedAt ??= performance.now();
+  }
+
+  if (
+    traceHandoffs &&
+    (method === "rawResponseItem/completed" || method === "item/completed")
+  ) {
+    traceCodexNotification(method, params);
   }
 
   if (session.pooled && method === "rawResponseItem/completed") {
@@ -1637,6 +1648,7 @@ function acquireSharedConnection(
     connection,
     initPromise,
     attachedSessions: new Set(),
+    sandboxReads: new Map(),
     threadLifecycle: new SharedThreadLifecycleRegistry(),
     subagentToRootCodexThreadId: new Map(),
     activeStartingSession: null,
@@ -2143,7 +2155,7 @@ async function handleChildNotification(
         session.codexThreadId !== null &&
         thread.id !== session.codexThreadId
       ) {
-        session.translator.observeChildThread(thread.id);
+        session.translator.observeChildThread(thread.id, thread.parentThreadId);
 
         return;
       }
@@ -2199,6 +2211,18 @@ async function handleChildNotification(
     const parsed = codexTurnNotificationPeekSchema.safeParse(params);
 
     if (parsed.success) {
+      if (
+        session.codexThreadId &&
+        parsed.data.threadId !== session.codexThreadId
+      ) {
+        session.translator.observeChildThread(
+          parsed.data.threadId,
+          session.sharedConnection?.subagentToRootCodexThreadId.get(
+            parsed.data.threadId,
+          ) ?? session.codexThreadId,
+        );
+      }
+
       session.codexThreadIdsByTurnId.set(
         parsed.data.turn.id,
         parsed.data.threadId,
@@ -2403,6 +2427,9 @@ function handleChildRequest(
     })
       .then((result) => {
         if (yieldOrigin) session.yieldExchange?.replied(yieldOrigin, result);
+
+        if (traceHandoffs)
+          traceCodexOutput("dynamic", parsed.data.threadId, parsed.data.callId);
         responder.result(result);
       })
       .catch((error: unknown) => {
@@ -2712,6 +2739,25 @@ const UNREAD_SANDBOX_CONTROL: CodexSandboxControl = {
   kind: "sandbox",
   workspaceNetworkAccess: false,
 };
+
+function inspectSandbox(
+  connection: CodexAppServerConnection,
+  shared: SharedCodexAppServer | null,
+  cwd: string,
+) {
+  if (!shared) return readCodexSandboxControl(connection, cwd);
+  const pending = shared.sandboxReads.get(cwd);
+
+  if (pending) return pending;
+
+  const read = readCodexSandboxControl(connection, cwd).finally(() => {
+    shared.sandboxReads.delete(cwd);
+  });
+
+  shared.sandboxReads.set(cwd, read);
+
+  return read;
+}
 
 async function readCodexSandboxControl(
   connection: CodexAppServerConnection,
@@ -3476,8 +3522,9 @@ async function constructThreadSession(
         );
       }
 
-      const sandboxInspection = await readCodexSandboxControl(
+      const sandboxInspection = await inspectSandbox(
         connection,
+        shared,
         args.cwd,
       );
 
@@ -3512,9 +3559,7 @@ async function constructThreadSession(
 
       const poolProvider =
         session.legacyPoolProviderAdmissionV1?.provider ??
-        codexPoolProvider(
-          appServerLaunchEnv(decoded.sessionOptions.envVars ?? {}),
-        );
+        codexPoolProvider(launchEnv);
 
       const sharedConstructionParams = {
         ...preparedGitRoots.permissionSettings,

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 
 const QUIET_MS = 4_000;
@@ -7,9 +7,39 @@ interface ChatSpinnerProps {
   thread?: PluginSidebarThread;
 }
 
+// Observe the fixed slot, since the bounds of a rotating mark change on every frame.
+const slots =
+  typeof IntersectionObserver === "undefined"
+    ? null
+    : new IntersectionObserver((entries) => {
+        for (const { target, isIntersecting } of entries)
+          target.toggleAttribute("data-ct-offscreen", !isIntersecting);
+      });
+
+function useWorkingMark() {
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const slot = ref.current?.parentElement;
+
+    if (!slot || !slots) return;
+    slots.observe(slot);
+
+    return () => {
+      slots.unobserve(slot);
+      slot.removeAttribute("data-ct-offscreen");
+    };
+  }, []);
+
+  return ref;
+}
+
 export function ProjectOrbit() {
+  const ref = useWorkingMark();
+
   return (
     <span
+      ref={ref}
       aria-hidden
       className="ctf-orbit"
       onAnimationStart={(event) => {
@@ -24,7 +54,7 @@ export function ProjectOrbit() {
 
 /** CSS runs at 90%. Only observed advances temporarily change playback rate. */
 export function ChatSpinner({ thread }: ChatSpinnerProps) {
-  const ref = useRef<HTMLSpanElement>(null);
+  const ref = useWorkingMark();
   const previous = useRef<ChatSpinnerProps | null>(null);
   const boost = useRef<{ at: number; stop: () => void } | null>(null);
 
@@ -51,7 +81,15 @@ export function ChatSpinner({ thread }: ChatSpinnerProps) {
         next.backgroundAgents > prev.backgroundAgents ||
         (next.experimental_subagents ?? 0) > (prev.experimental_subagents ?? 0));
 
-    if (!advanced || !ref.current?.getAnimations) return;
+    const ring = ref.current;
+
+    if (
+      !advanced ||
+      !ring?.getAnimations ||
+      ring.ownerDocument.hidden ||
+      ring.parentElement?.hasAttribute("data-ct-offscreen")
+    )
+      return;
 
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -60,7 +98,6 @@ export function ChatSpinner({ thread }: ChatSpinnerProps) {
     const repeated = boost.current && at - boost.current.at < QUIET_MS;
     boost.current?.stop();
 
-    const ring = ref.current;
     const animations = ring.getAnimations({ subtree: true });
 
     ring.dataset.boost = "";

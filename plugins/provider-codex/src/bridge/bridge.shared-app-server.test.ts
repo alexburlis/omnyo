@@ -142,6 +142,23 @@ async function startThread(
     .providerThreadId;
 }
 
+it("shares only in-flight sandbox inspection for the same workspace on cold start", async () => {
+  const ids = await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      startThread(i + 1, `thr_concurrent_${i}`, {}),
+    ),
+  );
+
+  expect(new Set(ids).size).toBe(8);
+  expect(await spawnCount()).toBe(1);
+  expect(await recordedMethods("config/read")).toBe(1);
+  expect(await recordedMethods("configRequirements/read")).toBe(1);
+
+  await startThread(9, "thr_later", {});
+  expect(await recordedMethods("config/read")).toBe(2);
+  expect(await recordedMethods("configRequirements/read")).toBe(2);
+});
+
 it("multiplexes same-owner threads onto one untagged app-server and unsubscribes before killing on last release", async () => {
   const providerA = await startThread(1, "thr_shared_a", {
     OMNYO_THREAD_ID: "thr_shared_a",

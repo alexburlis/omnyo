@@ -48,6 +48,13 @@ const codexTurnLifecyclePeekSchema = z
 
 const MAX_RESPONSE_HANDLED_TURNS_PER_THREAD = 256;
 
+const MAX_PENDING_CHILD_NOTIFICATIONS = 64;
+
+interface PendingChild {
+  parentThreadId?: string;
+  notifications: CodexBridgeEnvelope[];
+}
+
 const CODEX_SHELL_TOOL_NAMES = new Set(["exec_command", "Bash", "bash"]);
 
 const CODEX_DELEGATION_TOOL_NAMES = new Set(["spawnAgent", "resumeAgent"]);
@@ -418,14 +425,25 @@ export function createCodexEventTranslator(
     string
   >();
 
-  const childrenAwaitingDelegation = new Map<string, ThreadDelta[]>();
+  const childrenAwaitingDelegation = new Map<string, PendingChild>();
+  const finishedChildTurns = new Set<string>();
 
-  function observeChildThread(threadId: string): void {
-    if (
-      !trackedSubAgentCallIdsByAgentThreadId.has(threadId) &&
-      !childrenAwaitingDelegation.has(threadId)
-    ) {
-      childrenAwaitingDelegation.set(threadId, []);
+  function observeChildThread(threadId: string, parentThreadId?: string): void {
+    const pending = childrenAwaitingDelegation.get(threadId);
+
+    if (pending) {
+      pending.parentThreadId ??= parentThreadId;
+
+      return;
+    }
+
+    if (!delegationParentToolCallIdsByProviderThreadId.has(threadId)) {
+      childrenAwaitingDelegation.set(threadId, {
+        parentThreadId:
+          parentThreadId ??
+          findTrackedSubAgentByAgentThreadId(threadId)?.parentProviderThreadId,
+        notifications: [],
+      });
     }
   }
 
@@ -615,6 +633,7 @@ export function createCodexEventTranslator(
   }: {
     providerThreadId: string;
   }): ThreadDelta[] {
+    const pending = releasePendingChildren(providerThreadId);
     rawCommandOutputStateByProviderThreadId.delete(providerThreadId);
     responseHandledTurnsByThreadId.delete(providerThreadId);
     clearCodexEventTranslationThreadState(
@@ -622,7 +641,7 @@ export function createCodexEventTranslator(
       providerThreadId,
     );
 
-    return clearCodexDelegationParentState(providerThreadId);
+    return [...pending, ...clearCodexDelegationParentState(providerThreadId)];
   }
 
   function clearCodexDelegationParentState(
@@ -1237,18 +1256,6 @@ export function createCodexEventTranslator(
       providerThreadId: tracked.parentProviderThreadId,
     });
 
-    const earlyTurns = childrenAwaitingDelegation.get(tracked.agentThreadId);
-    childrenAwaitingDelegation.delete(tracked.agentThreadId);
-
-    if (openDelta && earlyTurns?.length) {
-      return [
-        openDelta,
-        ...completeFinishedCodexSubAgentTurns(
-          attachCodexDelegationParentLinks(earlyTurns, tracked.agentThreadId),
-        ),
-      ];
-    }
-
     return openDelta ? [openDelta] : [];
   }
 
@@ -1448,17 +1455,6 @@ export function createCodexEventTranslator(
         }
       }
 
-      const earlyTurns = childrenAwaitingDelegation.get(providerThreadId);
-
-      if (
-        earlyTurns &&
-        (delta.kind === "turn.open" || delta.kind === "turn.boundary") &&
-        !delegationParentToolCallIdsByProviderThreadId.has(providerThreadId)
-      ) {
-        earlyTurns.push(delta);
-        continue;
-      }
-
       materialized.push(
         ...attachCodexDelegationParentLinks([delta], providerThreadId),
       );
@@ -1535,6 +1531,17 @@ export function createCodexEventTranslator(
           return [];
         }
 
+        const existing = findTrackedSubAgentByAgentThreadId(
+          activity.item.agentThreadId,
+        );
+
+        if (
+          existing?.parentTurnId === activity.turnId &&
+          existing.callId.startsWith("codex-child:")
+        ) {
+          return [];
+        }
+
         return beginCodexTrackedSubAgent(activity);
       }
 
@@ -1562,7 +1569,11 @@ export function createCodexEventTranslator(
           return [];
         }
 
-        if (interactionKind === "followup") {
+        if (
+          interactionKind === "followup" ||
+          childrenAwaitingDelegation.get(activity.item.agentThreadId)
+            ?.notifications.length
+        ) {
           return materializeCodexFollowup(activity);
         }
 
@@ -1915,16 +1926,10 @@ export function createCodexEventTranslator(
     ];
   }
 
-  function translateEvent(event: ProviderRuntimeEvent): ThreadDelta[] {
-    if (consumeResponseHandledTurnLifecycle(event)) {
-      return [];
-    }
-
-    const parsed = codexBridgeEnvelopeSchema.safeParse(event);
-
-    if (!parsed.success) return [];
-
-    const envelope = parsed.data;
+  function translateEnvelope(
+    envelope: CodexBridgeEnvelope,
+    providerThreadId: string | undefined,
+  ): ThreadDelta[] {
     const closedThreadDeltas = clearClosedThreadState(envelope);
 
     if (closedThreadDeltas.length > 0) {
@@ -1937,7 +1942,6 @@ export function createCodexEventTranslator(
       return rawResponseDeltas;
     }
 
-    const providerThreadId = extractCodexProviderThreadId(envelope);
     const subAgentActivityDeltas = translateCodexSubAgentActivity(envelope);
 
     if (subAgentActivityDeltas !== null) {
@@ -1962,6 +1966,192 @@ export function createCodexEventTranslator(
     return reconcileRawCommandOutputLifecycle(
       applyRecoveredCommandOutput(completedSubAgentDeltas, providerThreadId),
       providerThreadId,
+    );
+  }
+
+  function releaseChild(
+    threadId: string,
+    pending: PendingChild,
+  ): ThreadDelta[] {
+    childrenAwaitingDelegation.delete(threadId);
+
+    if (pending.notifications.length === 0) return [];
+
+    const deltas: ThreadDelta[] = [];
+
+    if (!delegationParentToolCallIdsByProviderThreadId.has(threadId)) {
+      const { parentThreadId } = pending;
+
+      const turnId = parentThreadId
+        ? eventTranslationState.openTurnsByThreadId.get(parentThreadId)?.turnId
+        : undefined;
+
+      const id = `codex-child:${threadId}:${turnId ?? "unlinked"}`;
+
+      if (parentThreadId && turnId) {
+        deltas.push(
+          ...beginCodexTrackedSubAgent({
+            providerThreadId: parentThreadId,
+            turnId,
+            item: {
+              type: "subAgentActivity",
+              id,
+              kind: "started",
+              agentThreadId: threadId,
+              agentPath: "Codex agent",
+            },
+          }),
+        );
+      } else {
+        delegationParentToolCallIdsByProviderThreadId.set(threadId, id);
+      }
+    }
+
+    for (const notification of pending.notifications) {
+      deltas.push(...routeNotification(notification, threadId));
+    }
+
+    return deltas;
+  }
+
+  function releasePendingChildren(
+    parentId: string,
+    closing = true,
+  ): ThreadDelta[] {
+    const deltas: ThreadDelta[] = [];
+
+    for (const [threadId, pending] of childrenAwaitingDelegation) {
+      if (
+        pending.parentThreadId === parentId ||
+        (closing && threadId === parentId)
+      ) {
+        deltas.push(...releaseChild(threadId, pending));
+
+        const open = eventTranslationState.openTurnsByThreadId.get(threadId);
+
+        if (closing && open) {
+          deltas.push(
+            ...routeNotification(
+              {
+                method: "turn/completed",
+                params: {
+                  threadId,
+                  turn: { id: open.turnId, status: "failed" },
+                },
+              },
+              threadId,
+            ),
+          );
+        }
+      }
+    }
+
+    return deltas;
+  }
+
+  function routeNotification(
+    envelope: CodexBridgeEnvelope,
+    threadId: string | undefined,
+  ): ThreadDelta[] {
+    if (!threadId) return translateEnvelope(envelope, threadId);
+    const opens = envelope.method === "turn/started";
+    const closes = envelope.method === "turn/completed";
+    const pending = childrenAwaitingDelegation.get(threadId);
+
+    const isChild =
+      pending !== undefined ||
+      delegationParentToolCallIdsByProviderThreadId.has(threadId) ||
+      trackedSubAgentCallIdsByAgentThreadId.has(threadId);
+
+    const turnId =
+      isChild && (opens || closes)
+        ? codexTurnLifecyclePeekSchema.safeParse(envelope.params).data?.turn.id
+        : envelope.params?.turnId;
+
+    const earlier: ThreadDelta[] = [];
+
+    if (isChild && typeof turnId === "string") {
+      if (finishedChildTurns.has(turnId)) return [];
+
+      const alreadyOpen =
+        eventTranslationState.openTurnsByThreadId.get(threadId)?.turnId ===
+        turnId;
+
+      if (opens && alreadyOpen) return [];
+
+      if (pending) {
+        pending.notifications.push(envelope);
+
+        if (opens) {
+          const activity = takeUnclassifiedCodexInteraction({
+            providerThreadId: threadId,
+            startedTurnId: turnId,
+          });
+
+          if (activity)
+            return [
+              ...materializeCodexFollowup(activity),
+              ...releaseChild(threadId, pending),
+            ];
+        }
+
+        return pending.notifications.length < MAX_PENDING_CHILD_NOTIFICATIONS
+          ? []
+          : releaseChild(threadId, pending);
+      }
+
+      if (!alreadyOpen && (closes || envelope.method.startsWith("item/"))) {
+        earlier.push(
+          ...translateEnvelope(
+            {
+              method: "turn/started",
+              params: { threadId, turn: { id: turnId, status: "inProgress" } },
+            },
+            threadId,
+          ),
+        );
+      }
+
+      if (closes) {
+        finishedChildTurns.add(turnId);
+
+        if (finishedChildTurns.size > MAX_RESPONSE_HANDLED_TURNS_PER_THREAD) {
+          const oldest = finishedChildTurns.values().next().value;
+
+          if (oldest !== undefined) finishedChildTurns.delete(oldest);
+        }
+      }
+    }
+
+    if (closes) earlier.push(...releasePendingChildren(threadId, false));
+    const deltas = translateEnvelope(envelope, threadId);
+
+    if (childrenAwaitingDelegation.size !== 0) {
+      for (const delta of deltas) {
+        if (
+          (delta.kind !== "item.open" && delta.kind !== "item.close") ||
+          delta.item.type !== "delegation"
+        )
+          continue;
+        const childId = delta.item.childRef;
+        const child = childrenAwaitingDelegation.get(childId);
+
+        if (child) deltas.push(...releaseChild(childId, child));
+      }
+    }
+
+    return earlier.length ? [...earlier, ...deltas] : deltas;
+  }
+
+  function translateEvent(event: ProviderRuntimeEvent): ThreadDelta[] {
+    if (consumeResponseHandledTurnLifecycle(event)) return [];
+    const parsed = codexBridgeEnvelopeSchema.safeParse(event);
+
+    if (!parsed.success) return [];
+
+    return routeNotification(
+      parsed.data,
+      extractCodexProviderThreadId(parsed.data),
     );
   }
 

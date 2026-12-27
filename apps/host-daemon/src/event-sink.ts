@@ -90,6 +90,7 @@ function tryCoalesceTailEvent(
     isCoalescibleTextDelta(tail) &&
     isCoalescibleTextDelta(next) &&
     tail.type === next.type &&
+    !(next.type === "item/commandExecution/outputDelta" && next.reset) &&
     tail.itemId === next.itemId &&
     tail.providerThreadId === next.providerThreadId &&
     tail.parentToolCallId === next.parentToolCallId &&
@@ -709,6 +710,43 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
     slots[slots.length - 1]!.envelope = { threadId, event };
   }
 
+  function coalesceQueuedEvent(input: EventSinkInput): boolean {
+    const command = input.event.type === "item/commandExecution/outputDelta";
+
+    const limit = Math.max(
+      0,
+      queue.length - (command ? MAX_EVENTS_PER_POST : 1),
+    );
+
+    for (let i = queue.length - 1; i >= limit; i--) {
+      const entry = queue[i]!;
+
+      if (
+        entry.index <= sealedThrough ||
+        entry.blockedReason !== null ||
+        entry.instanceId !== options.instanceId
+      )
+        return false;
+
+      const { threadId, event } = entry.envelope;
+
+      if (threadId !== input.threadId) {
+        if (event.type !== "item/commandExecution/outputDelta" || event.reset)
+          return false;
+        continue;
+      }
+
+      const merged = tryCoalesceTailEvent(event, input.event);
+
+      if (merged === null) return false;
+      entry.envelope = { threadId, event: merged };
+
+      return true;
+    }
+
+    return false;
+  }
+
   return {
     emit(input): void {
       if (state.kind === "disposed") {
@@ -719,25 +757,12 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
         backedUpSinceMs = now();
       }
 
-      if (!shouldFlushThreadEventImmediately(input.event)) {
-        const tail = queue[queue.length - 1];
+      const immediate = shouldFlushThreadEventImmediately(input.event);
 
-        if (
-          tail !== undefined &&
-          tail.index > sealedThrough &&
-          tail.blockedReason === null &&
-          tail.instanceId === options.instanceId &&
-          tail.envelope.threadId === input.threadId
-        ) {
-          const merged = tryCoalesceTailEvent(tail.envelope.event, input.event);
+      if (!immediate && coalesceQueuedEvent(input)) {
+        scheduleFlush(DEFAULT_DEBOUNCE_MS);
 
-          if (merged !== null) {
-            tail.envelope = { threadId: input.threadId, event: merged };
-            scheduleFlush(DEFAULT_DEBOUNCE_MS);
-
-            return;
-          }
-        }
+        return;
       }
 
       lastEventIndex += 1;
@@ -755,11 +780,7 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
       if (input.event.type === "turn/started") orderTurnStart(pending);
       deliverableCount += 1;
       maybeLogQueuePressure();
-      scheduleFlush(
-        shouldFlushThreadEventImmediately(input.event)
-          ? 0
-          : DEFAULT_DEBOUNCE_MS,
-      );
+      scheduleFlush(immediate ? 0 : DEFAULT_DEBOUNCE_MS);
     },
     flush,
     markThrough(): number {

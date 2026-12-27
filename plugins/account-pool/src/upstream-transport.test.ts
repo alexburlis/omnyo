@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import http from "node:http";
 import http2 from "node:http2";
 import { once } from "node:events";
+import { HandoffTiming, type HandoffSample } from "./handoff-timing.js";
 import type { Dispatcher } from "undici";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -400,4 +401,39 @@ it("classifies host-unreachable errors including AggregateError causes separatel
   expect(isHostUnreachableTransportError(new TypeError("fetch failed"))).toBe(
     false,
   );
+});
+
+it("ties wire events to one outgoing POST per overlapping handoff", async () => {
+  const local = await upstream();
+  const transport = createUpstreamTransport();
+  cleanups.push(async () => {
+    await transport.destroy();
+  });
+  const samples: HandoffSample[] = [];
+
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      const timing = new HandoffTiming((sample) => samples.push(sample));
+
+      const response = await timing.dispatch(() =>
+        transport.fetch(local.url, { method: "POST", body: "private command" }),
+      );
+
+      timing.finish(response.status);
+      await response.text();
+    }),
+  );
+
+  expect(local.requests()).toBe(4);
+  expect(samples).toHaveLength(4);
+
+  for (const sample of samples) {
+    expect(Object.keys(sample.stagesMs)).toEqual([
+      "send",
+      "requestCreated",
+      "sendHeaders",
+      "bodySent",
+      "response",
+    ]);
+  }
 });

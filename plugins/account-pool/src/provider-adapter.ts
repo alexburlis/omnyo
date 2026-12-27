@@ -107,6 +107,7 @@ export interface ParsedProviderRequest {
   family: ModelFamily;
   model: string | null;
   serviceTier: string | null;
+  handoffOutput?: string;
   measurement?: CodexMeasurement | null;
   cacheContext?: CacheContext;
   affinityId: string | null;
@@ -119,6 +120,7 @@ export interface ProviderAdapter {
   parseRequest(
     body: Uint8Array,
     headers: Headers,
+    traceHandoff?: boolean,
   ): ParsedProviderRequest | Promise<ParsedProviderRequest>;
   inspectModelRejection(
     response: Response,

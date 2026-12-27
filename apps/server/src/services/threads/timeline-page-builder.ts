@@ -21,6 +21,7 @@ import {
 } from "./timeline.js";
 import {
   timelineWorkerMessageSchema,
+  type TimelineWorkerCommand,
   type TimelineWorkerRequest,
   type TimelineWorkerResult,
   type OutlineWorkerResult,
@@ -38,6 +39,7 @@ import {
   closeHistoryCacheWriter,
   startTimelineWorker,
 } from "./history-cache-writer.js";
+import { TIMELINE_SELECTION_MEMO_MAX_ENTRIES } from "./timeline-selection-memo.js";
 import { historyRedactionLimitError } from "./thread-history-redaction.js";
 import {
   shapeConversationOutlineResponse,
@@ -94,6 +96,7 @@ type WorkerSlotState =
   | { kind: "closed" };
 
 interface WorkerSlot {
+  histories: Map<string, NodeJS.Timeout>;
   lane: LaneName;
   state: WorkerSlotState;
 }
@@ -240,6 +243,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   const lane = (name: LaneName, capacity: number): Lane => ({
     slots: Array.from({ length: capacity }, () => ({
       lane: name,
+      histories: new Map(),
       state: { kind: "cold" },
     })),
     queue: [],
@@ -251,7 +255,45 @@ function createPageBuilder(db: DbConnection): PageBuilder {
     search: lane("search", 1),
   };
 
+  const readers = [...lanes.foreground.slots, ...lanes.background.slots];
+
   let closed = false;
+
+  function releaseHistory(owner: WorkerSlot, threadId: string) {
+    const timer = owner.histories.get(threadId);
+
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    owner.histories.delete(threadId);
+
+    if (
+      owner.state.kind === "warm-ready" ||
+      owner.state.kind === "warm-idle" ||
+      owner.state.kind === "busy"
+    ) {
+      owner.state.worker.postMessage({
+        kind: "release-history",
+        threadId,
+      } satisfies TimelineWorkerCommand);
+    }
+  }
+
+  function retainHistory(owner: WorkerSlot, threadId: string) {
+    for (const other of readers)
+      if (other !== owner) releaseHistory(other, threadId);
+
+    const previous = owner.histories.get(threadId);
+    owner.histories.delete(threadId);
+
+    const timer =
+      previous?.refresh() ??
+      setTimeout(() => releaseHistory(owner, threadId), IDLE_MS).unref();
+
+    owner.histories.set(threadId, timer);
+
+    if (owner.histories.size > TIMELINE_SELECTION_MEMO_MAX_ENTRIES)
+      releaseHistory(owner, owner.histories.keys().next().value!);
+  }
 
   function activeSlot(job: Job) {
     return lanes[job.lane].slots.find(
@@ -299,6 +341,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   }
 
   function retire(owner: WorkerSlot) {
+    const interrupted = owner.state.kind === "busy";
     let worker: Worker | null = null;
 
     switch (owner.state.kind) {
@@ -320,6 +363,8 @@ function createPageBuilder(db: DbConnection): PageBuilder {
         return;
     }
 
+    for (const timer of owner.histories.values()) clearTimeout(timer);
+    owner.histories.clear();
     const promise = worker?.terminate() ?? Promise.resolve(0);
     owner.state = { kind: "retiring", promise };
     void promise.finally(() => {
@@ -328,7 +373,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
       }
 
       if (!closed) {
-        drain(lanes[owner.lane]);
+        drain(lanes[owner.lane], interrupted ? owner : undefined);
       }
     });
   }
@@ -340,45 +385,78 @@ function createPageBuilder(db: DbConnection): PageBuilder {
     if (active !== null) finish(active, unavailable());
   }
 
-  function drain(queue: Lane) {
-    for (const slot of queue.slots) drainSlot(slot, queue);
+  function available(slot: WorkerSlot) {
+    return (
+      slot.state.kind === "warm-idle" ||
+      slot.state.kind === "warm-ready" ||
+      slot.state.kind === "cold"
+    );
   }
 
-  function drainSlot(owner: WorkerSlot, queue: Lane) {
-    if (
-      closed ||
-      owner.state.kind === "busy" ||
-      owner.state.kind === "retiring" ||
-      owner.state.kind === "closed"
-    )
-      return;
+  function idle(owner: WorkerSlot) {
+    if (owner.state.kind !== "warm-ready") return;
+    const { worker } = owner.state;
+    worker.unref();
+    const idleTimer = setTimeout(() => retire(owner), IDLE_MS);
+    idleTimer.unref();
+    owner.state = { kind: "warm-idle", worker, idleTimer };
+  }
 
+  function drain(queue: Lane, replacement?: WorkerSlot) {
+    if (closed) return;
+
+    while (queue.queue.length > 0) {
+      const free =
+        replacement ??
+        queue.slots.find(
+          (slot) =>
+            slot.state.kind === "warm-ready" || slot.state.kind === "warm-idle",
+        ) ??
+        queue.slots.find(available);
+
+      replacement = undefined;
+
+      if (free === undefined) break;
+
+      const next = queue.queue.findIndex((job) => {
+        const threadId = requestThreadId(job.request);
+
+        return (
+          threadId === null ||
+          queue.slots.every((slot) => !slotActiveRequest(slot, threadId))
+        );
+      });
+
+      if (next < 0) break;
+      const job = queue.queue.splice(next, 1)[0]!;
+      const { request } = job;
+
+      const preferred =
+        request.kind === "timeline"
+          ? readers.find(
+              (slot) => slot.histories.has(request.threadId) && available(slot),
+            )
+          : undefined;
+
+      if (preferred !== undefined && preferred.lane !== free.lane) {
+        idle(free);
+        const other = lanes[preferred.lane];
+        other.slots[other.slots.indexOf(preferred)] = free;
+        queue.slots[queue.slots.indexOf(free)] = preferred;
+        free.lane = preferred.lane;
+        preferred.lane = job.lane;
+      }
+
+      dispatch(preferred ?? free, job);
+    }
+
+    for (const owner of queue.slots) idle(owner);
+  }
+
+  function dispatch(owner: WorkerSlot, job: Job) {
     if (owner.state.kind === "warm-idle") {
       clearTimeout(owner.state.idleTimer);
       owner.state = { kind: "warm-ready", worker: owner.state.worker };
-    }
-
-    const next = queue.queue.findIndex((job) => {
-      const threadId = requestThreadId(job.request);
-
-      return (
-        threadId === null ||
-        queue.slots.every((slot) => !slotActiveRequest(slot, threadId))
-      );
-    });
-
-    const job = next < 0 ? undefined : queue.queue.splice(next, 1)[0];
-
-    if (job === undefined) {
-      if (owner.state.kind === "warm-ready") {
-        const { worker } = owner.state;
-        worker.unref();
-        const idleTimer = setTimeout(() => retire(owner), IDLE_MS);
-        idleTimer.unref();
-        owner.state = { kind: "warm-idle", worker, idleTimer };
-      }
-
-      return;
     }
 
     job.startedAt = performance.now();
@@ -493,7 +571,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
                     cacheTouches,
                   },
           );
-          drain(queue);
+          drain(lanes[owner.lane]);
         } catch {
           if (
             owner.state.kind === "busy" &&
@@ -519,6 +597,8 @@ function createPageBuilder(db: DbConnection): PageBuilder {
     owner.state = { kind: "busy", worker, active: job, activeTimer };
 
     try {
+      if (job.request.kind === "timeline")
+        retainHistory(owner, job.request.threadId);
       worker.postMessage(job.request);
     } catch {
       fail(owner);
@@ -563,6 +643,8 @@ function createPageBuilder(db: DbConnection): PageBuilder {
 
   return {
     invalidate(threadId) {
+      for (const reader of readers) releaseHistory(reader, threadId);
+
       for (const job of [...jobs.values()]) {
         if (
           job.request.kind === "events" ||

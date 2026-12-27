@@ -764,6 +764,58 @@ describe("latest timeline selection memo", () => {
     });
   });
 
+  it("decodes a long completed turn once across empty window retries", () => {
+    withTestThread((testThread) => {
+      const thread = { ...testThread.thread, status: "idle" as const };
+      const turnId = "root";
+      const text = "a line.\n";
+      const chunks = 4_096;
+
+      const rows: RowSpec[] = [
+        { type: "turn/started", turnId },
+        ...Array.from({ length: 4 }, (_, i) =>
+          itemRow("item/completed", turnId, {
+            id: `cmd-${i}`,
+            type: "commandExecution",
+            command: "printf synthetic",
+            cwd: "/tmp/memo",
+            status: "completed",
+            approvalStatus: null,
+            aggregatedOutput: `synthetic-${i}`,
+            exitCode: 0,
+          }),
+        ),
+        messageStarted(turnId, "message"),
+        ...Array.from({ length: chunks }, () =>
+          messageDelta(turnId, "message", text),
+        ),
+        itemRow("item/completed", turnId, {
+          id: "message",
+          type: "agentMessage",
+          text: text.repeat(chunks),
+        }),
+        { type: "turn/completed", turnId, data: { status: "completed" } },
+      ];
+
+      append(testThread, rows);
+
+      const build = (eventBudget: number) =>
+        buildRouteTimelinePage({
+          ...latestArgs("default"),
+          thread,
+          db: testThread.db,
+          registry,
+          eventBudget,
+        });
+
+      const page = build(1_500);
+      expect(page.profile.eventRowCount).toBe(rows.length * 3);
+      expect(page.profile.decodedEventCount).toBe(rows.length);
+      expect(page.response.rows.length).toBeGreaterThan(0);
+      expect(page.response.rows).toEqual(build(rows.length + 1).response.rows);
+    });
+  });
+
   it("decodes only appended root text while preserving the cold response and prior snapshots", () => {
     withTestThread((testThread) => {
       const args = {
@@ -790,6 +842,16 @@ describe("latest timeline selection memo", () => {
       ];
 
       expect(initial.profile.decodedEventCount).toBeGreaterThan(2_048);
+
+      const unchanged = expectWarmEqualsCold(
+        testThread,
+        args,
+        "unchanged head",
+      );
+
+      expect(unchanged.response).toEqual(initial.response);
+      expect(unchanged.profile.decodedEventCount).toBe(0);
+      expect(selectionWasReused(unchanged.profile)).toBe(true);
 
       for (const chunk of ["partial", " tail\n", "next\n", "unfinished"]) {
         append(testThread, [messageDelta("turn-1", "message-1", chunk)]);

@@ -183,6 +183,9 @@ interface PoolUpload {
 
 async function historyProxyFixture(
   respond: (upload: PoolUpload, response: http.ServerResponse) => void,
+  onHandoffTiming?: Parameters<
+    typeof startMachineAuthProxy
+  >[0]["onHandoffTiming"],
 ) {
   const uploads: PoolUpload[] = [];
 
@@ -205,6 +208,7 @@ async function historyProxyFixture(
   );
 
   const proxy = await startMachineAuthProxy({
+    onHandoffTiming,
     serverHeaders: { "x-omnyo-connect-machine": "bbcm_machine" },
     serverUrl: `http://127.0.0.1:${port}`,
   });
@@ -214,7 +218,7 @@ async function historyProxyFixture(
   return {
     uploads,
     images: proxy.images!,
-    stream(entry: HistoryEntry) {
+    stream(entry: HistoryEntry, extraHeaders?: Record<string, string>) {
       return fetch(proxy.serverUrl + responsesPath, {
         method: "POST",
         body: Buffer.from(entry.bytes),
@@ -222,6 +226,7 @@ async function historyProxyFixture(
           "content-type": "application/json; charset=utf-8",
           "content-encoding": "identity",
           "x-omnyo-account-pool-token": "fixture-token",
+          ...extraHeaders,
           [HISTORY_HEADER]: "caller-marker",
           [HISTORY_ENCODING_HEADER]: "caller-encoding",
         },
@@ -238,6 +243,36 @@ async function historyProxyFixture(
     },
   };
 }
+
+it("reports relay preparation and upload without request contents", async () => {
+  const report = vi.fn();
+
+  const fixture = await historyProxyFixture(
+    (_, response) => response.end("ok"),
+    report,
+  );
+
+  const before = Date.now();
+
+  const response = await fixture.stream(codexHistory("private command"), {
+    "session-id": "root",
+  });
+
+  expect(await response.text()).toBe("ok");
+  expect(report).toHaveBeenCalledTimes(1);
+
+  const timing = report.mock.calls[0]![0];
+
+  expect(timing).toEqual({
+    ingressAtMs: expect.any(Number),
+    thread: null,
+    phase: "full",
+    preparedMs: expect.any(Number),
+    sentMs: expect.any(Number),
+  });
+  expect(timing.ingressAtMs).toBeGreaterThanOrEqual(before);
+  expect(timing.sentMs).toBeGreaterThanOrEqual(timing.preparedMs);
+});
 
 afterEach(async () => {
   vi.useRealTimers();

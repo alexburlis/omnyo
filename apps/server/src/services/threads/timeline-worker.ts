@@ -14,6 +14,9 @@ import {
   type HistoryCacheRecord,
 } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
+import { forgetStoredEventDecodes } from "./stored-event-decode-cache.js";
+import { forgetLatestTimelineSelections } from "./timeline-selection-memo.js";
+import { forgetTimelineOrderingContexts } from "./timeline-context-order.js";
 import { timelineProjectionDiagnostic } from "./timeline-projection-diagnostics.js";
 import {
   buildThreadTimelineWithProfile,
@@ -237,6 +240,15 @@ if (data.mode === "write") {
     }
 
     const request = parsed.data;
+
+    if (request.kind === "release-history") {
+      forgetLatestTimelineSelections(db, request.threadId);
+      forgetStoredEventDecodes(db, request.threadId);
+      forgetTimelineOrderingContexts(db, request.threadId);
+
+      return;
+    }
+
     queries.length = 0;
     cacheHits.clear();
 

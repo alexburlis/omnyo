@@ -13,12 +13,22 @@ interface StoredEventDecodeEntry {
   type: StoredEventRow["type"];
 }
 
+interface DecodeGeneration {
+  threads: Map<
+    string,
+    { entries: Map<string, StoredEventDecodeEntry>; dataChars: number }
+  >;
+  dataChars: number;
+  entryCount: number;
+}
+
+function emptyGeneration(): DecodeGeneration {
+  return { threads: new Map(), dataChars: 0, entryCount: 0 };
+}
+
 interface StoredEventDecodeCache {
-  byRow: WeakMap<StoredEventRow, StoredEventDecodeEntry>;
-  current: Map<string, StoredEventDecodeEntry>;
-  currentDataChars: number;
-  previous: Map<string, StoredEventDecodeEntry>;
-  previousDataChars: number;
+  current: DecodeGeneration;
+  previous: DecodeGeneration;
 }
 
 export const STORED_EVENT_DECODE_CACHE_MAX_ENTRIES = 100_000;
@@ -27,11 +37,8 @@ export const STORED_EVENT_DECODE_CACHE_MAX_DATA_CHARS = 8_000_000;
 
 const decodeCaches = new ThreadHistoryCacheRegistry<StoredEventDecodeCache>(
   () => ({
-    byRow: new WeakMap(),
-    current: new Map(),
-    currentDataChars: 0,
-    previous: new Map(),
-    previousDataChars: 0,
+    current: emptyGeneration(),
+    previous: emptyGeneration(),
   }),
 );
 
@@ -47,6 +54,24 @@ export function clearStoredEventDecodeCache(db: DbConnection): void {
   decodeCaches.delete(db);
 }
 
+export function forgetStoredEventDecodes(
+  db: DbConnection,
+  threadId: string,
+): void {
+  const cache = decodeCaches.get(db);
+
+  if (cache === undefined) return;
+
+  for (const generation of [cache.current, cache.previous]) {
+    const thread = generation.threads.get(threadId);
+
+    if (thread === undefined) continue;
+    generation.threads.delete(threadId);
+    generation.dataChars -= thread.dataChars;
+    generation.entryCount -= thread.entries.size;
+  }
+}
+
 export function readStoredEventDecodeCacheSize(db: DbConnection): {
   dataChars: number;
   entryCount: number;
@@ -58,8 +83,8 @@ export function readStoredEventDecodeCacheSize(db: DbConnection): {
   }
 
   return {
-    dataChars: cache.currentDataChars + cache.previousDataChars,
-    entryCount: cache.current.size + cache.previous.size,
+    dataChars: cache.current.dataChars + cache.previous.dataChars,
+    entryCount: cache.current.entryCount + cache.previous.entryCount,
   };
 }
 
@@ -105,25 +130,34 @@ function rememberEntry(
     return;
   }
 
-  const replaced = cache.current.get(rowId);
+  let thread = cache.current.threads.get(entry.threadId);
+  const replaced = thread?.entries.get(rowId);
 
-  if (replaced !== undefined) {
-    cache.current.delete(rowId);
-    cache.currentDataChars -= replaced.data.length;
+  if (thread !== undefined && replaced !== undefined) {
+    thread.entries.delete(rowId);
+    thread.dataChars -= replaced.data.length;
+    cache.current.dataChars -= replaced.data.length;
+    cache.current.entryCount--;
   }
 
   if (
-    cache.current.size + 1 > generationEntryLimit ||
-    cache.currentDataChars + entry.data.length > generationDataCharLimit
+    cache.current.entryCount >= generationEntryLimit ||
+    cache.current.dataChars + entry.data.length > generationDataCharLimit
   ) {
     cache.previous = cache.current;
-    cache.previousDataChars = cache.currentDataChars;
-    cache.current = new Map();
-    cache.currentDataChars = 0;
+    cache.current = emptyGeneration();
+    thread = undefined;
   }
 
-  cache.current.set(rowId, entry);
-  cache.currentDataChars += entry.data.length;
+  if (thread === undefined) {
+    thread = { entries: new Map(), dataChars: 0 };
+    cache.current.threads.set(entry.threadId, thread);
+  }
+
+  thread.entries.set(rowId, entry);
+  thread.dataChars += entry.data.length;
+  cache.current.dataChars += entry.data.length;
+  cache.current.entryCount++;
 }
 
 export function decodeStoredEventRowCached(
@@ -131,25 +165,18 @@ export function decodeStoredEventRowCached(
   row: StoredEventRow,
 ): ThreadEvent {
   const cache = getDecodeCache(db);
-  const byRow = cache.byRow.get(row);
-
-  if (byRow !== undefined && entryMatchesRow(byRow, row)) {
-    return byRow.event;
-  }
-
-  const current = cache.current.get(row.id);
+  const current = cache.current.threads.get(row.threadId)?.entries.get(row.id);
 
   if (current !== undefined && entryMatchesRow(current, row)) {
-    cache.byRow.set(row, current);
-
     return current.event;
   }
 
-  const previous = cache.previous.get(row.id);
+  const previous = cache.previous.threads
+    .get(row.threadId)
+    ?.entries.get(row.id);
 
   if (previous !== undefined && entryMatchesRow(previous, row)) {
     rememberEntry(cache, row.id, previous);
-    cache.byRow.set(row, previous);
 
     return previous.event;
   }
@@ -171,7 +198,6 @@ export function decodeStoredEventRowCached(
   };
 
   rememberEntry(cache, row.id, entry);
-  cache.byRow.set(row, entry);
 
   return event;
 }
