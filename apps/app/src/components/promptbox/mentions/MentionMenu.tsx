@@ -60,10 +60,11 @@ interface MentionMenuProps {
   pickingProject?: boolean;
   selectedIndex: number;
   hasExplicitSelection?: boolean;
+  onSelect?: (item: TypeaheadSuggestion) => void;
   onApply: (item: TypeaheadSuggestion) => void;
   onDismiss?: () => void;
   onCommandLoadMore?: () => void;
-  findSkills?: { selected: boolean; open(): void };
+  findSkills?: { selected: boolean; open(): void; onSelect?: () => void };
 }
 
 interface MentionResultsProps {
@@ -73,6 +74,7 @@ interface MentionResultsProps {
   optionIdPrefix?: string;
   refreshing: boolean;
   selectedIndex: number;
+  onSelect?: (item: TypeaheadSuggestion) => void;
   onApply: (item: TypeaheadSuggestion) => void;
   onDismiss?: () => void;
   itemRefs: React.MutableRefObject<Array<HTMLButtonElement | null>>;
@@ -85,6 +87,7 @@ interface CommandResultsProps {
   commandQuery: string;
   selectedIndex: number;
   hasExplicitSelection: boolean;
+  onSelect?: (item: TypeaheadSuggestion) => void;
   onApply: (item: TypeaheadSuggestion) => void;
   onDismiss?: () => void;
   itemRefs: React.MutableRefObject<Array<HTMLButtonElement | null>>;
@@ -254,7 +257,8 @@ function getCommandSectionLabel(kind: CommandSectionKind): string {
   return kind === "project-command" ? "Project commands" : "User commands";
 }
 
-const ROW_ICON_CLASS = "size-3.5 shrink-0 text-muted-foreground";
+const ROW_ICON_CLASS =
+  "size-3.5 shrink-0 text-muted-foreground group-data-[selected=true]/menu-item:text-current";
 
 function getCommandIcon(item: ProviderCommandSuggestion): ReactNode {
   if (item.pluginId !== undefined) {
@@ -292,7 +296,7 @@ export function typeaheadSuggestionKey(item: TypeaheadSuggestion): string {
 
 function MutedTrailing({ children }: { children: string }) {
   return (
-    <span className="truncate text-subtle-foreground [flex-shrink:9999]">
+    <span className="truncate text-subtle-foreground [flex-shrink:9999] group-data-[selected=true]/menu-item:text-current">
       {children}
     </span>
   );
@@ -300,7 +304,7 @@ function MutedTrailing({ children }: { children: string }) {
 
 function MutedTrailingPath({ children }: { children: string }) {
   return (
-    <TruncateStart className="text-subtle-foreground [flex-shrink:9999]">
+    <TruncateStart className="text-subtle-foreground [flex-shrink:9999] group-data-[selected=true]/menu-item:text-current">
       {children}
     </TruncateStart>
   );
@@ -315,6 +319,7 @@ interface SuggestionRowProps {
   trailing: ReactNode;
   badge?: ReactNode;
   highlightUnseen?: boolean;
+  onSelect?: () => void;
   onPointerEnter?: () => void;
   title: string;
   onApply: () => void;
@@ -330,6 +335,7 @@ function SuggestionRow({
   trailing,
   badge,
   highlightUnseen = false,
+  onSelect,
   onPointerEnter,
   title,
   onApply,
@@ -347,8 +353,14 @@ function SuggestionRow({
       type="button"
       role="option"
       aria-selected={isSelected}
+      data-selected={isSelected ? "true" : undefined}
       data-recent-unseen={highlightUnseen ? "true" : undefined}
       onPointerEnter={onPointerEnter}
+      onPointerMove={(event) => {
+        if (event.pointerType !== "touch" && !isSelected) {
+          onSelect?.();
+        }
+      }}
       onMouseDown={(event) => {
         event.preventDefault();
         mouseDownAppliedRef.current = true;
@@ -364,11 +376,11 @@ function SuggestionRow({
         onApply();
       }}
       className={cn(
-        "w-full scroll-mt-7 rounded px-2 py-1.5 text-left text-xs",
+        "group/menu-item w-full scroll-mt-7 rounded-lg px-2 py-1.5 text-left text-xs data-[selected=true]:[&_[data-icon-root]]:text-current",
         CONTROL_HOVER_TRANSITION,
         FOCUS_RING_CLASS,
         isSelected
-          ? "bg-state-active text-foreground"
+          ? "bg-(--system-accent) font-medium text-(--system-accent-foreground) shadow-xs"
           : highlightUnseen
             ? "bg-timeline-accent/[0.06] hover:bg-state-hover"
             : "hover:bg-state-hover",
@@ -378,7 +390,14 @@ function SuggestionRow({
       <div className="flex min-w-0 items-center gap-1.5">
         {icon}
         {typeof primary === "string" ? (
-          <span className="truncate text-foreground">{primary}</span>
+          <span
+            className={cn(
+              "truncate",
+              isSelected ? "text-current" : "text-foreground",
+            )}
+          >
+            {primary}
+          </span>
         ) : (
           primary
         )}
@@ -404,11 +423,17 @@ function ThreadSuggestionRow({
 }) {
   const threadTitle = item.title || "Untitled thread";
   const displayTitle = useThreadTitleDisplayText(threadTitle);
+  const isSelected = rowProps.index === rowProps.selectedIndex;
 
   return (
     <SuggestionRow
       {...rowProps}
-      primary={<ThreadTitle title={threadTitle} className="text-foreground" />}
+      primary={
+        <ThreadTitle
+          title={threadTitle}
+          className={isSelected ? "text-current" : "text-foreground"}
+        />
+      }
       title={getMentionTitle({ ...item, title: displayTitle })}
     />
   );
@@ -468,7 +493,7 @@ function MenuSectionHeader({
   return (
     <div
       className={cn(
-        "sticky top-0 z-10 bg-background text-xs text-muted-foreground",
+        "sticky top-0 z-10 bg-popover/90 text-xs text-muted-foreground backdrop-blur-sm",
         onDismiss
           ? "flex h-11 items-center justify-between pl-3 pr-1"
           : "flex items-center px-3 pb-1 pt-1.5",
@@ -496,6 +521,7 @@ function MentionResults({
   optionIdPrefix,
   refreshing,
   selectedIndex,
+  onSelect,
   onApply,
   onDismiss,
   itemRefs,
@@ -571,6 +597,7 @@ function MentionResults({
                   ) : (
                     <MutedTrailing>{secondaryContext}</MutedTrailing>
                   ),
+                onSelect: () => onSelect?.(item),
                 onApply: () => onApply(item),
                 itemRefs,
               };
@@ -618,6 +645,7 @@ function CommandResults({
   commandQuery,
   selectedIndex,
   hasExplicitSelection,
+  onSelect,
   onApply,
   onDismiss,
   itemRefs,
@@ -706,14 +734,14 @@ function CommandResults({
                 matchedAuthor !== null || isUnseen ? (
                   <span className="flex items-center gap-1.5">
                     {matchedAuthor !== null ? (
-                      <span className="max-w-28 truncate text-subtle-foreground">
+                      <span className="max-w-28 truncate text-subtle-foreground group-data-[selected=true]/menu-item:text-current">
                         {matchedAuthor}
                       </span>
                     ) : null}
                     {isUnseen ? (
                       <span
                         aria-label="Recently installed"
-                        className="size-1.5 shrink-0 rounded-full bg-timeline-accent/75"
+                        className="size-1.5 shrink-0 rounded-full bg-timeline-accent/75 group-data-[selected=true]/menu-item:bg-current"
                       />
                     ) : null}
                   </span>
@@ -728,20 +756,32 @@ function CommandResults({
                   }
                   selectedIndex={selectedIndex}
                   highlightUnseen={isUnseen}
+                  onSelect={() => onSelect?.(item)}
                   onPointerEnter={() => {
                     if (isUnseen) {
                       markRecentSkillSeen(item);
                     }
                   }}
                   icon={getCommandIcon(item)}
-                  primary={item.name}
+                  primary={
+                    <span
+                      className={cn(
+                        "truncate font-mono font-medium",
+                        index === selectedIndex
+                          ? "text-current"
+                          : "text-foreground",
+                      )}
+                    >
+                      {item.name}
+                    </span>
+                  }
                   trailing={
                     <>
                       {item.description !== null ? (
                         <MutedTrailing>{item.description}</MutedTrailing>
                       ) : null}
                       {item.kind === "command" && item.argumentHint !== null ? (
-                        <span className="shrink-0 text-subtle-foreground">
+                        <span className="shrink-0 text-subtle-foreground group-data-[selected=true]/menu-item:text-current">
                           {item.argumentHint}
                         </span>
                       ) : null}
@@ -809,6 +849,7 @@ export function MentionMenu({
   pickingProject = false,
   selectedIndex,
   hasExplicitSelection = false,
+  onSelect,
   onApply,
   onDismiss,
   onCommandLoadMore,
@@ -970,6 +1011,7 @@ export function MentionMenu({
               commandQuery={commandQuery}
               selectedIndex={selectedIndex}
               hasExplicitSelection={hasExplicitSelection}
+              onSelect={onSelect}
               onApply={onApply}
               itemRefs={itemRefs}
               onDismiss={onDismiss}
@@ -983,6 +1025,7 @@ export function MentionMenu({
             optionIdPrefix={optionIdPrefix}
             refreshing={mentionResultsRefreshing(state)}
             selectedIndex={selectedIndex}
+            onSelect={onSelect}
             onApply={onApply}
             itemRefs={itemRefs}
             onDismiss={onDismiss}
@@ -990,47 +1033,55 @@ export function MentionMenu({
         )}
       </div>
       {findSkills ? (
-        <button
-          type="button"
-          aria-label="Find skills"
-          aria-current={findSkills.selected || undefined}
-          className={cn(
-            "flex shrink-0 items-center gap-1.5 border-t border-border px-2.5 py-1.5 text-left text-xs text-foreground",
-            CONTROL_HOVER_TRANSITION,
-            FOCUS_RING_CLASS,
-            findSkills.selected
-              ? "bg-state-active text-foreground"
-              : "hover:bg-state-hover",
-          )}
-          onPointerDown={(event) => event.preventDefault()}
-          onMouseDown={(event) => {
-            if (event.button !== 0) return;
-            event.preventDefault();
-            findSkillsMouseDownRef.current = true;
-            findSkills.open();
-          }}
-          onClick={() => {
-            if (findSkillsMouseDownRef.current) {
-              findSkillsMouseDownRef.current = false;
+        <div className="shrink-0 border-t border-border p-1">
+          <button
+            type="button"
+            aria-label="Find skills"
+            aria-current={findSkills.selected || undefined}
+            data-selected={findSkills.selected ? "true" : undefined}
+            className={cn(
+              "group/menu-item flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs data-[selected=true]:[&_[data-icon-root]]:text-current",
+              CONTROL_HOVER_TRANSITION,
+              FOCUS_RING_CLASS,
+              findSkills.selected
+                ? "bg-(--system-accent) font-medium text-(--system-accent-foreground) shadow-xs"
+                : "text-foreground hover:bg-state-hover",
+            )}
+            onPointerMove={(event) => {
+              if (event.pointerType !== "touch" && !findSkills.selected) {
+                findSkills.onSelect?.();
+              }
+            }}
+            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              findSkillsMouseDownRef.current = true;
+              findSkills.open();
+            }}
+            onClick={() => {
+              if (findSkillsMouseDownRef.current) {
+                findSkillsMouseDownRef.current = false;
 
-              return;
-            }
+                return;
+              }
 
-            findSkills.open();
-          }}
-        >
-          <Icon
-            name="Search"
-            className="size-3.5 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <span>Find skills</span>
-          {commandQuery.trim().length > 0 ? (
-            <span className="truncate text-subtle-foreground">
-              for “{commandQuery.trim()}”
-            </span>
-          ) : null}
-        </button>
+              findSkills.open();
+            }}
+          >
+            <Icon
+              name="Search"
+              className="size-3.5 shrink-0 text-muted-foreground group-data-[selected=true]/menu-item:text-current"
+              aria-hidden="true"
+            />
+            <span>Find skills</span>
+            {commandQuery.trim().length > 0 ? (
+              <span className="truncate text-subtle-foreground group-data-[selected=true]/menu-item:text-current">
+                for “{commandQuery.trim()}”
+              </span>
+            ) : null}
+          </button>
+        </div>
       ) : null}
     </div>
   );

@@ -502,6 +502,57 @@
     border-color: var(--pill-surface-selected-border);
   }
 
+  .prompt-mention-pill--command {
+    color: var(--pill-command-foreground);
+    background: var(--pill-command-surface);
+    border-color: var(--pill-command-border);
+  }
+
+  .prompt-mention-pill--command svg,
+  .prompt-mention-pill--command .prompt-mention-pill__trigger {
+    color: var(--pill-command-icon);
+  }
+
+  .prompt-mention-pill--command.prompt-mention-pill--selected {
+    background: var(--pill-command-surface-selected);
+    border-color: var(--pill-command-border-selected);
+  }
+
+  .prompt-mention-pill--skill {
+    color: var(--pill-skill-foreground);
+    background: var(--pill-skill-surface);
+    border-color: var(--pill-skill-border);
+  }
+
+  .prompt-mention-pill--skill svg,
+  .prompt-mention-pill--skill .prompt-mention-pill__trigger {
+    color: var(--pill-skill-icon);
+  }
+
+  .prompt-mention-pill--skill.prompt-mention-pill--selected {
+    background: var(--pill-skill-surface-selected);
+    border-color: var(--pill-skill-border-selected);
+  }
+
+  .prompt-mention-pill__trigger {
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  .prompt-mention-pill__kind {
+    flex-shrink: 0;
+    margin-left: 0.125rem;
+    padding-left: 0.3125rem;
+    border-left: 1px solid color-mix(in oklab, currentColor 28%, transparent);
+    font-family: var(--font-sans);
+    font-size: 0.625rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    line-height: 1;
+    text-transform: uppercase;
+    align-self: center;
+  }
+
   /*
    * The compact mobile composer is a single-line preview of a rich editor,
    * not a separate plain-text field. Flatten every Markdown block and hard
@@ -557,6 +608,9 @@
     content: " ";
   }
 
+  [data-promptbox-compact-content]
+    .prompt-mention-pill
+    > .prompt-mention-pill__label,
   [data-promptbox-compact-content] .prompt-mention-pill > span:last-child {
     min-width: 0;
   }

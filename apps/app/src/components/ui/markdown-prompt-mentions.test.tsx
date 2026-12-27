@@ -101,7 +101,7 @@ describe("MarkdownPreview prompt mentions", () => {
     expect(labels[0]?.closest("button")).not.toBeNull();
   });
 
-  it("renders a slash-command mention as a display-only pill", () => {
+  it("renders a slash-command mention as a distinct command pill with trigger and kind tag", () => {
     const text = "Then run /deploy to ship.";
     renderMarkdown(
       <MarkdownPreview
@@ -112,7 +112,67 @@ describe("MarkdownPreview prompt mentions", () => {
       />,
     );
 
-    expect(screen.getByText("deploy")).toBeTruthy();
+    const pill = screen.getByText("deploy").closest(".prompt-mention-pill");
+    expect(pill).not.toBeNull();
+    expect(pill?.getAttribute("data-prompt-mention-kind")).toBe("command");
+    expect(pill?.className).toContain("prompt-mention-pill--command");
+    expect(pill?.className).not.toContain("bg-surface-raised/50");
+    expect(pill?.textContent).toBe("/deployCommand");
+  });
+
+  it("renders a skill mention with trigger and Skill kind tag", () => {
+    const text = "Use $seo-roast here.";
+
+    const skillResource: PromptMentionResource = {
+      kind: "command",
+      trigger: "$",
+      name: "seo-roast",
+      source: "skill",
+      origin: "user",
+      label: "seo-roast",
+      argumentHint: null,
+    };
+
+    renderMarkdown(
+      <MarkdownPreview
+        content={text}
+        promptMentions={{
+          mentions: [mentionAt(text, "$seo-roast", skillResource)],
+        }}
+      />,
+    );
+
+    const pill = screen.getByText("seo-roast").closest(".prompt-mention-pill");
+    expect(pill).not.toBeNull();
+    expect(pill?.getAttribute("data-prompt-mention-kind")).toBe("skill");
+    expect(pill?.className).toContain("prompt-mention-pill--skill");
+    expect(pill?.textContent).toBe("$seo-roastSkill");
+  });
+
+  it("renders a curated one-time skill plugin mention as a skill pill", () => {
+    const text = "Apply @Use once: pdf now.";
+
+    const curatedResource: PromptMentionResource = {
+      kind: "plugin",
+      pluginId: "skill-discovery",
+      itemId: "curated-skill:ref_1",
+      label: "Use once: pdf",
+    };
+
+    renderMarkdown(
+      <MarkdownPreview
+        content={text}
+        promptMentions={{
+          mentions: [mentionAt(text, "@Use once: pdf", curatedResource)],
+        }}
+      />,
+    );
+
+    const pill = screen.getByText("pdf").closest(".prompt-mention-pill");
+    expect(pill).not.toBeNull();
+    expect(pill?.getAttribute("data-prompt-mention-kind")).toBe("skill");
+    expect(pill?.className).toContain("prompt-mention-pill--skill");
+    expect(pill?.textContent).toBe("pdfSkill · once");
   });
 
   it("turns a single newline into a hard break (remark-breaks)", () => {

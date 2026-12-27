@@ -1,7 +1,10 @@
 import type { PromptMentionResource } from "@omnyo/domain";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { PluginItemIcon } from "@/components/plugin/PluginIcon";
-import { promptMentionIconName } from "./prompt-mention-display";
+import {
+  isCuratedSkillMentionResource,
+  promptMentionIconName,
+} from "./prompt-mention-display";
 
 export function PromptMentionIcon({
   className,
@@ -10,6 +13,10 @@ export function PromptMentionIcon({
   className?: string;
   resource: PromptMentionResource;
 }) {
+  if (isCuratedSkillMentionResource(resource)) {
+    return <Icon name="Zap" className={className} aria-hidden />;
+  }
+
   if (resource.kind === "plugin") {
     return (
       <PluginItemIcon

@@ -6,6 +6,9 @@ import { getProjectComposeRoutePath } from "@/lib/route-paths";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   PROMPT_MENTION_PILL_CLASS,
+  promptMentionPillClassName,
+  promptMentionPillParts,
+  promptMentionPillVariant,
   promptMentionTooltipLabel,
 } from "@/components/promptbox/mentions/prompt-mention-display";
 import { PromptMentionIcon } from "@/components/promptbox/mentions/PromptMentionIcon";
@@ -84,12 +87,21 @@ export function clipMentionTextToVisibleRange({
   };
 }
 
-function mentionPillClassName(interactive: boolean): string {
-  return cn(
-    PROMPT_MENTION_PILL_CLASS,
-    "bg-surface-raised/50 font-normal no-underline hover:no-underline",
+function mentionPillClassName(
+  interactive: boolean,
+  resource?: PromptMentionResource,
+): string {
+  const variant = resource ? promptMentionPillVariant(resource) : "default";
+
+  const sharedExtras = [
+    variant === "default" && "font-normal",
+    "no-underline hover:no-underline",
     interactive ? "cursor-pointer hover:bg-state-hover" : "cursor-default",
-  );
+  ];
+
+  return resource
+    ? promptMentionPillClassName(resource, ...sharedExtras)
+    : cn(PROMPT_MENTION_PILL_CLASS, ...sharedExtras);
 }
 
 interface MessageMentionPillProps {
@@ -122,7 +134,7 @@ export function MessageMentionPill({
 
   if (!interactive) {
     return (
-      <span className={mentionPillClassName(false)} title={title}>
+      <span className={mentionPillClassName(false, resource)} title={title}>
         {labelNode}
       </span>
     );
@@ -130,7 +142,7 @@ export function MessageMentionPill({
 
   return (
     <RouteAnchor
-      className={mentionPillClassName(true)}
+      className={mentionPillClassName(true, resource)}
       href={threadRoutePath(threadId, projectId, messageSeq)}
       title={title}
     >
@@ -148,26 +160,40 @@ export function PromptMentionPill({
 }: PromptMentionPillProps) {
   const threadRoutePath = useThreadRoutePath();
   const title = promptMentionTooltipLabel(resource);
+  const variant = promptMentionPillVariant(resource);
+  const parts = promptMentionPillParts(resource);
 
   const clipboardAttributes = promptMentionClipboardDataAttributes({
     resource,
     serializedText,
   });
 
-  const iconClassName = "size-3.5 shrink-0 self-center text-muted-foreground";
+  const iconClassName = cn(
+    "size-3.5 shrink-0 self-center",
+    variant === "default" && "text-muted-foreground",
+  );
 
   const labelNode = (
     <>
       <PromptMentionIcon resource={resource} className={iconClassName} />
-      <span className="truncate">{resource.label}</span>
+      {parts.trigger !== null ? (
+        <span className="prompt-mention-pill__trigger">{parts.trigger}</span>
+      ) : null}
+      <span className="prompt-mention-pill__label truncate">{parts.label}</span>
+      {parts.kindTag !== null ? (
+        <span className="prompt-mention-pill__kind" aria-hidden="true">
+          {parts.kindTag}
+        </span>
+      ) : null}
     </>
   );
 
   if (!interactive) {
     return (
       <span
-        className={mentionPillClassName(false)}
+        className={mentionPillClassName(false, resource)}
         {...clipboardAttributes}
+        data-prompt-mention-kind={variant}
         title={title}
       >
         {labelNode}
@@ -180,8 +206,9 @@ export function PromptMentionPill({
       <span
         role="link"
         tabIndex={0}
-        className={mentionPillClassName(true)}
+        className={mentionPillClassName(true, resource)}
         {...clipboardAttributes}
+        data-prompt-mention-kind={variant}
         onClick={(event: MouseEvent<HTMLSpanElement>) => {
           event.stopPropagation();
           onActivate();
@@ -203,8 +230,9 @@ export function PromptMentionPill({
   if (resource.kind === "thread") {
     return (
       <RouteAnchor
-        className={mentionPillClassName(true)}
+        className={mentionPillClassName(true, resource)}
         {...clipboardAttributes}
+        data-prompt-mention-kind={variant}
         href={threadRoutePath(resource.threadId, resource.projectId, null)}
         title={title}
       >
@@ -216,8 +244,9 @@ export function PromptMentionPill({
   if (resource.kind === "project") {
     return (
       <Link
-        className={mentionPillClassName(true)}
+        className={mentionPillClassName(true, resource)}
         {...clipboardAttributes}
+        data-prompt-mention-kind={variant}
         to={getProjectComposeRoutePath(resource.projectId)}
         title={title}
       >
@@ -233,8 +262,9 @@ export function PromptMentionPill({
       return (
         <button
           type="button"
-          className={mentionPillClassName(true)}
+          className={mentionPillClassName(true, resource)}
           {...clipboardAttributes}
+          data-prompt-mention-kind={variant}
           onClick={activate}
           title={title}
         >
@@ -246,8 +276,9 @@ export function PromptMentionPill({
 
   return (
     <span
-      className={mentionPillClassName(false)}
+      className={mentionPillClassName(false, resource)}
       {...clipboardAttributes}
+      data-prompt-mention-kind={variant}
       title={title}
     >
       {labelNode}
