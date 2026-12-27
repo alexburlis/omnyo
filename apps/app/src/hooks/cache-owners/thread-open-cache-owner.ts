@@ -35,11 +35,11 @@ import {
   type ThreadTimelineTurnSummaryDetailsQueryIdentity,
 } from "../queries/query-keys";
 
-export const THREAD_OPEN_CACHE_GC_MS = 15 * 60_000;
+export const THREAD_OPEN_CACHE_GC_MS = 5 * 60_000;
 
-export const THREAD_OPEN_CACHE_MAX_THREADS = 12;
+export const THREAD_OPEN_CACHE_MAX_THREADS = 6;
 
-export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 8;
+export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 3;
 
 export const THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES = 128 * 1024;
 
@@ -257,16 +257,88 @@ export function admitThreadTimelineHistory(
   rememberBounded(queryClient, snapshots, threadId, snapshot);
 }
 
+export function pruneExpiredThreadPayloadCaches(
+  queryClient: QueryClient,
+  now: number = Date.now(),
+): number {
+  let evictedCount = 0;
+  const visitedEntries = visitedPagesByClient.get(queryClient);
+
+  if (visitedEntries) {
+    for (const [threadId, entry] of visitedEntries) {
+      if (
+        now - entry.accessedAt > THREAD_OPEN_CACHE_GC_MS &&
+        !isThreadOpenCacheActive(queryClient, threadId)
+      ) {
+        visitedEntries.delete(threadId);
+        evictedCount += 1;
+      }
+    }
+  }
+
+  const detailsByThread = completedDetailsByClient.get(queryClient);
+
+  if (detailsByThread) {
+    for (const [threadId, detailEntries] of detailsByThread) {
+      if (isThreadOpenCacheActive(queryClient, threadId)) continue;
+
+      for (const [key, entry] of detailEntries) {
+        if (now - entry.accessedAt > THREAD_OPEN_CACHE_GC_MS) {
+          detailEntries.delete(key);
+          evictedCount += 1;
+        }
+      }
+
+      if (detailEntries.size === 0) {
+        detailsByThread.delete(threadId);
+      }
+    }
+  }
+
+  return evictedCount;
+}
+
+export function evictInactiveThreadPayloadCaches(
+  queryClient: QueryClient,
+  threadId: string,
+): void {
+  if (isThreadOpenCacheActive(queryClient, threadId)) return;
+
+  visitedPagesByClient.get(queryClient)?.delete(threadId);
+  completedDetailsByClient.get(queryClient)?.delete(threadId);
+  queryClient.removeQueries({
+    queryKey: threadTimelineQueryKey(threadId),
+    exact: true,
+    type: "inactive",
+  });
+  queryClient.removeQueries({
+    queryKey: threadDetailBootstrapQueryKey(threadId),
+    exact: true,
+    type: "inactive",
+  });
+  queryClient.removeQueries({
+    queryKey: threadPluginBootstrapQueryKey(threadId),
+    exact: true,
+    type: "inactive",
+  });
+  queryClient.removeQueries({
+    queryKey: threadTimelineTurnSummaryDetailsQueryKeyPrefix(threadId),
+    type: "inactive",
+  });
+}
+
 function enforceThreadTimelineBudget(
   queryClient: QueryClient,
   owner: ThreadOpenBudgetOwner,
 ): void {
+  pruneExpiredThreadPayloadCaches(queryClient);
   const retained = threadOpenPreloadTargetsByClient.get(queryClient);
 
   const evictions = selectTimelineCacheEvictions(
     owner.entries,
     retained,
     (threadId) => isThreadOpenCacheActive(queryClient, threadId),
+    { maxInactiveThreads: resolveThreadOpenCacheMaxThreads() },
   );
 
   for (const threadId of evictions) {
@@ -278,16 +350,7 @@ function enforceThreadTimelineBudget(
 
     for (const listener of owner.listeners)
       listener({ kind: "cold", threadId, sequence: entry.response.maxSeq });
-    queryClient.removeQueries({
-      queryKey: threadTimelineQueryKey(threadId),
-      exact: true,
-      type: "inactive",
-    });
-    queryClient.removeQueries({
-      queryKey: threadDetailBootstrapQueryKey(threadId),
-      exact: true,
-      type: "inactive",
-    });
+    evictInactiveThreadPayloadCaches(queryClient, threadId);
   }
 }
 
@@ -1693,8 +1756,7 @@ export function rememberThreadTimelineVisitedPages(
     return;
   }
 
-  entries.delete(threadId);
-  entries.set(threadId, {
+  rememberBounded(queryClient, entries, threadId, {
     ...pages,
     pages: normalized.pages,
     accessedAt: Date.now(),
@@ -1788,7 +1850,9 @@ function detailEntriesForThread(
 
   if (!entries && create) {
     entries = new Map();
-    byThread?.set(threadId, entries);
+    rememberBounded(queryClient, byThread!, threadId, entries);
+  } else if (entries && byThread) {
+    rememberBounded(queryClient, byThread, threadId, entries);
   }
 
   return entries;

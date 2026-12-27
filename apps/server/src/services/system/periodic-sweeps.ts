@@ -19,13 +19,19 @@ import {
 import { and, eq, isNull, inArray, sql } from "drizzle-orm";
 import { sweepMachineLifecycles } from "../machines/provider-orchestration.js";
 import {
+  DATA_DIR_RETENTION_SWEEP_CADENCE_MS,
+  runDataDirRetentionSweep,
+} from "./data-dir-retention.js";
+import {
   ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
   CLOSED_SESSION_ROW_RETENTION_MS,
   DATABASE_INCREMENTAL_VACUUM_MAX_PAGES,
   DATABASE_INCREMENTAL_VACUUM_MIN_FREELIST_PAGES,
   DEFAULT_CLOSED_SESSION_PRUNE_BATCH_SIZE,
+  DEFAULT_RETAINED_EVENT_OUTPUTS_MAX_BYTES,
   deleteArchivedRetainedEventOutputs,
   deleteExpiredRetainedEventOutputs,
+  deleteRetainedEventOutputsOverByteCap,
   dropDeferredLegacyTables,
   getDatabaseAutoVacuumMode,
   getDatabaseFreelistStats,
@@ -660,13 +666,23 @@ export async function runCompletedEventOutputMigrationSweep(
   }
 }
 
+type RetainedEventOutputSweepPhase = "expired" | "archived" | "over-cap";
+
+export interface RetainedEventOutputExpirySweepOptions {
+  maxTotalBytes?: number;
+}
+
 export async function runRetainedEventOutputExpirySweep(
   deps: Pick<AppDeps, "db" | "hub">,
   now: number,
+  options?: RetainedEventOutputExpirySweepOptions,
 ): Promise<void> {
+  const maxTotalBytes =
+    options?.maxTotalBytes ?? DEFAULT_RETAINED_EVENT_OUTPUTS_MAX_BYTES;
+
   const changedThreadIds = new Set<string>();
   const sweepStartedAt = performance.now();
-  let phase: "expired" | "archived" = "expired";
+  let phase: RetainedEventOutputSweepPhase = "expired";
 
   try {
     for (
@@ -677,41 +693,70 @@ export async function runRetainedEventOutputExpirySweep(
         deps.db,
         RETAINED_EVENT_OUTPUT_EXPIRY_MAX_ADVANCES_PER_SWEEP - advance,
         () => {
-          if (phase === "expired") {
-            const result = runEventLoopWorkSync(
-              "sweep:retained-event-output-expiry:delete",
-              () =>
-                deleteExpiredRetainedEventOutputs(deps.db, {
-                  expiredAtOrBefore: now,
-                  limit: RETAINED_EVENT_OUTPUT_EXPIRY_BATCH_SIZE,
-                }),
-            );
+          switch (phase) {
+            case "expired": {
+              const result = runEventLoopWorkSync(
+                "sweep:retained-event-output-expiry:delete",
+                () =>
+                  deleteExpiredRetainedEventOutputs(deps.db, {
+                    expiredAtOrBefore: now,
+                    limit: RETAINED_EVENT_OUTPUT_EXPIRY_BATCH_SIZE,
+                  }),
+              );
 
-            if (result.deleted > 0) {
-              return {
-                bytes: result.deletedBytes,
-                complete: false,
-                threadIds: result.threadIds,
-              };
+              if (result.deleted > 0) {
+                return {
+                  bytes: result.deletedBytes,
+                  complete: false,
+                  threadIds: result.threadIds,
+                };
+              }
+
+              phase = "archived";
+
+              return { bytes: 0, complete: false, threadIds: [] };
             }
 
-            phase = "archived";
+            case "archived": {
+              const archived = runEventLoopWorkSync(
+                "sweep:retained-event-output-expiry:delete-archived",
+                () =>
+                  deleteArchivedRetainedEventOutputs(deps.db, {
+                    archivedBefore: now - ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
+                    limit: RETAINED_EVENT_OUTPUT_EXPIRY_BATCH_SIZE,
+                  }),
+              );
+
+              if (archived.deleted > 0) {
+                return {
+                  bytes: archived.deletedBytes,
+                  complete: false,
+                  threadIds: archived.threadIds,
+                };
+              }
+
+              phase = "over-cap";
+
+              return { bytes: 0, complete: false, threadIds: [] };
+            }
+
+            case "over-cap": {
+              const evicted = runEventLoopWorkSync(
+                "sweep:retained-event-output-expiry:evict-over-cap",
+                () =>
+                  deleteRetainedEventOutputsOverByteCap(deps.db, {
+                    maxBytes: maxTotalBytes,
+                    limit: RETAINED_EVENT_OUTPUT_EXPIRY_BATCH_SIZE,
+                  }),
+              );
+
+              return {
+                bytes: evicted.deletedBytes,
+                complete: evicted.deleted === 0,
+                threadIds: evicted.threadIds,
+              };
+            }
           }
-
-          const archived = runEventLoopWorkSync(
-            "sweep:retained-event-output-expiry:delete-archived",
-            () =>
-              deleteArchivedRetainedEventOutputs(deps.db, {
-                archivedBefore: now - ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
-                limit: RETAINED_EVENT_OUTPUT_EXPIRY_BATCH_SIZE,
-              }),
-          );
-
-          return {
-            bytes: archived.deletedBytes,
-            complete: archived.deleted === 0,
-            threadIds: archived.threadIds,
-          };
         },
       );
 
@@ -880,6 +925,54 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
     category: "maintenance",
     name: "database-maintenance",
     run: runDatabaseMaintenanceSweep,
+  },
+  {
+    cadenceMs: DATA_DIR_RETENTION_SWEEP_CADENCE_MS,
+    category: "retention",
+    name: "data-dir-retention",
+    run: async (deps, now) => {
+      const activity = getDatabaseMaintenanceActivity(deps.db);
+
+      if (!isDatabaseMaintenanceIdle(activity)) {
+        deps.logger.debug(
+          { activity },
+          "Data dir retention sweep skipped while app work is active",
+        );
+
+        return;
+      }
+
+      const report = await runDataDirRetentionSweep({
+        dataDir: deps.config.dataDir,
+        db: deps.db,
+        now,
+      });
+
+      const totalPruned =
+        report.localBuilds.pruned +
+        report.automationWorkflows.pruned +
+        report.cowWorkspaceBases.pruned;
+
+      if (totalPruned > 0) {
+        deps.logger.info(
+          {
+            localBuilds: {
+              pruned: report.localBuilds.pruned,
+              reclaimedBytes: report.localBuilds.reclaimedBytes,
+            },
+            automationWorkflows: {
+              pruned: report.automationWorkflows.pruned,
+              reclaimedBytes: report.automationWorkflows.reclaimedBytes,
+            },
+            cowWorkspaceBases: {
+              pruned: report.cowWorkspaceBases.pruned,
+              reclaimedBytes: report.cowWorkspaceBases.reclaimedBytes,
+            },
+          },
+          "Data dir retention sweep completed",
+        );
+      }
+    },
   },
   {
     cadenceMs: 60_000,

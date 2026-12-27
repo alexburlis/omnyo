@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DEEP_IDLE_MEMORY_SHRINK_MS,
+  SOFT_MEMORY_SHRINK_MS,
   createIdleMemoryMaintenance,
 } from "./idle-memory-maintenance.js";
 
@@ -85,21 +86,25 @@ describe("createIdleMemoryMaintenance", () => {
       now: () => clock,
     });
 
-    clock += 5 * 60_000 - 1;
+    expect(SOFT_MEMORY_SHRINK_MS).toBe(2 * 60_000);
+    clock += SOFT_MEMORY_SHRINK_MS - 1;
     expect(maintenance.maybeRun()).toBe(false);
     expect(pragma).not.toHaveBeenCalled();
 
     clock += 1;
-    expect(maintenance.maybeRun()).toBe(true);
+    expect(maintenance.runStep()).toEqual({
+      kind: "soft-shrink",
+      shrunkPluginDatabases: 1,
+    });
     expect(pragma).toHaveBeenCalledTimes(1);
     expect(pragma).toHaveBeenCalledWith("shrink_memory");
     expect(shrinkPluginDatabases).toHaveBeenCalledTimes(1);
 
-    clock += 60_000;
+    clock += 30_000;
     expect(maintenance.maybeRun()).toBe(false);
     expect(pragma).toHaveBeenCalledTimes(1);
 
-    clock += 4 * 60_000;
+    clock += SOFT_MEMORY_SHRINK_MS - 30_000;
     expect(maintenance.maybeRun()).toBe(true);
     expect(pragma).toHaveBeenCalledTimes(2);
     expect(shrinkPluginDatabases).toHaveBeenCalledTimes(2);
