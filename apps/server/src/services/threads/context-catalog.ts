@@ -98,17 +98,17 @@ export interface ThreadContextCatalog {
 export const OMNYO_LOOKUP_TOOL: DynamicTool = {
   name: OMNYO_LOOKUP_TOOL_NAME,
   description:
-    "Read eligible Omnyo feature procedures, schemas or installed skill instructions by query or exact id. If the response is ambiguous, select a returned id and read its content. Read any referenced file needed for the action. Read-only, executes no action.",
+    "Read Omnyo procedures, schemas, or skills by query/id. Ambiguous: re-call with id; read referenced files. Read-only.",
   inputSchema: {
     type: "object",
     properties: {
       query: {
         type: "string",
-        description: "Feature, tool, or skill name or keywords.",
+        description: "Keywords.",
       },
       id: {
         type: "string",
-        description: "Exact id from instructions or a lookup result.",
+        description: "Exact id.",
       },
     },
     additionalProperties: false,
@@ -117,9 +117,9 @@ export const OMNYO_LOOKUP_TOOL: DynamicTool = {
 };
 
 const COMPACT_OPENING_CORE = [
-  "Work toward the user's requested outcome. Preserve it when setting a goal. Experiments are milestones unless the user requested a comparison. Verify every requirement before closing. If blocked, record what remains and how to resume.",
-  "Use ordinary tools directly. Search native tools directly. Use omnyo_lookup for features marked lookup and installed skills. Read the matched procedure before use. Availability grants no permission. Protect secrets. Use native questions for missing decisions. Skipping grants nothing. Continue independent work.",
-  "Check for an existing wait before creating one. Verify a live producer and one durable return route. Resume without replay. Use managed scratch and previews. Follow returned display instructions.",
+  "Deliver the outcome; keep it in goals. Experiments are milestones unless comparison requested. Verify before closing; state blockers and resume path.",
+  "Use tools directly; omnyo_lookup features/skills before use. Availability != permission. Protect secrets. Use native questions for gaps; keep working independently.",
+  "Reuse waits; verify live producer/return route. Resume without replay. Use managed scratch/previews; follow display directives.",
 ];
 
 const MAX_AMBIGUOUS_RESULTS = 5;
@@ -318,8 +318,8 @@ export function resolveExplicitSkillReferences(args: {
 
 export function compactLazyMcpOpening(skillCount: number): string[] {
   return [
-    "Deliver the requested outcome. Preserve it in goals. Experiments are milestones unless comparison was requested. Verify requirements before closing. Report blockers and how to resume remaining work.",
-    `Use tools directly. Read relevant procedures${skillCount > 0 ? ` and skills (${skillCount})` : ""} via omnyo_lookup before use. Availability grants no permission. Protect secrets. Continue independent work pending decisions.`,
+    "Deliver the requested outcome in goals. Experiments=milestones. Verify; note blockers.",
+    `Use tools directly; omnyo_lookup guides${skillCount > 0 ? `/skills(${skillCount})` : ""} first. Tools!=permission. Protect secrets.`,
   ];
 }
 
@@ -338,7 +338,7 @@ export function compactClosingInstructions(
   if (toolNames.has("glance_set")) {
     reports.push("glance_set (status, phase, headline)");
     guidance.push(
-      "For reproduced proof supply the exact command, even with an event sequence. Use inspected evidence for commands over 300 characters.",
+      "Reproduced proof: supply the exact command (inspected if >300 chars).",
     );
   }
 
@@ -347,7 +347,7 @@ export function compactClosingInstructions(
       "report_chat_outcome (two distinct user-voice next-message drafts)",
     );
     guidance.push(
-      "Nest the outcome inside report. Put suggestedReply and alternateReply beside report.",
+      "Nest the outcome inside report; suggestedReply/alternateReply beside it.",
     );
   }
 
@@ -369,7 +369,7 @@ export function compactClosingInstructions(
 }
 
 const scratchGuidance =
-  "Use ManagedScratch for disposable intermediates. Omit unknown output paths. Inspect before release.";
+  "Use ManagedScratch for disposable files. Omit unknown output paths. Inspect before release.";
 
 function linkToolGuides(
   tools: DynamicTool[],
@@ -397,7 +397,7 @@ function linkToolGuides(
 
       if (cli.length === 1 && cli[0]?.pluginId === "omnyo-guide") {
         tool.description +=
-          '\nBefore running the Omnyo CLI, call omnyo_lookup({"id":"skill:omnyo-cli"}) and read the result. On access denial, preserve the checkpoint. After a timeout, check the original job first.';
+          '\nCLI: call omnyo_lookup({"id":"skill:omnyo-cli"}). Denial: keep checkpoint. Timeout: check original job.';
       }
 
       continue;
@@ -461,8 +461,8 @@ function buildCompactOpening(args: {
 
     const workflowParts = [
       args.interactiveOnly
-        ? "This provider needs a direct user message to resume; report external blockers clearly."
-        : "Check waits first; verify live producer and return route; resume without replay.",
+        ? "User message needed to resume; note blockers."
+        : "Reuse waits; verify producer/return; no replay.",
     ];
 
     if (toolNames.has("ManagedScratch")) {
@@ -476,15 +476,11 @@ function buildCompactOpening(args: {
       skillNames.has("browser-automation") ||
       toolNames.has("omnyo_workflow_run")
     ) {
-      workflowParts.push(
-        "Follow returned preview directives for browser/workflows.",
-      );
+      workflowParts.push("Follow preview directives.");
     }
 
     if (args.includeLookup && procedureNames.has("waits-callbacks")) {
-      workflowParts.push(
-        "Look up callbacks by id procedure:core-waits-callbacks.",
-      );
+      workflowParts.push("Callbacks: procedure:core-waits-callbacks.");
     }
 
     const visualParts: string[] = [];
@@ -511,13 +507,11 @@ function buildCompactOpening(args: {
     const closingParts: string[] = [];
 
     if (args.questionOwnerThreadId !== null) {
-      closingParts.push(
-        `Report child decisions to ${args.questionOwnerThreadId}.`,
-      );
+      closingParts.push(`Decisions -> ${args.questionOwnerThreadId}.`);
     }
 
     if (toolNames.has("chat_topics_set_name")) {
-      closingParts.push("Name untitled chats with chat_topics_set_name.");
+      closingParts.push("Name chats: chat_topics_set_name.");
     }
 
     closingParts.push(
@@ -532,22 +526,20 @@ function buildCompactOpening(args: {
     COMPACT_OPENING_CORE[0],
     args.questionOwnerThreadId === null
       ? toolNames.has("AskUserQuestion")
-        ? "Use ordinary tools directly. Search native tools directly. Use omnyo_lookup for features marked lookup and installed skills. Read the matched procedure before use. Availability grants no permission. Protect secrets. Use AskUserQuestion for missing decisions. Skipping grants nothing. Continue independent work."
+        ? "Use tools directly; omnyo_lookup features/skills before use. Availability != permission. Protect secrets. Use AskUserQuestion for gaps; keep working independently."
         : COMPACT_OPENING_CORE[1]
-      : `Use ordinary tools directly. Search native tools directly. Use omnyo_lookup for features marked lookup and installed skills. Read the matched procedure before use. Availability grants no permission. Protect secrets. Route questions to ${args.questionOwnerThreadId}${toolNames.has("AskUserQuestion") ? " with AskUserQuestion" : ""}; the owner never sees them. Continue independent work.`,
+      : `Use tools directly; omnyo_lookup features/skills before use. Availability != permission. Protect secrets. Route questions to ${args.questionOwnerThreadId}${toolNames.has("AskUserQuestion") ? " with AskUserQuestion" : ""}; owner never sees them. Keep working independently.`,
     args.interactiveOnly
-      ? "This provider requires a direct user message to resume after the turn ends. Finish available checks now and name any external blocker."
+      ? "Direct user message required to resume. Finish checks now; name blockers."
       : args.explicitWaits
-        ? "Check existing waits before creating one; use yieldUntil when blocked on handles. Verify one live producer and durable return route. Resume without replay. Use managed scratch and previews. Follow returned display instructions."
+        ? "Reuse waits; yieldUntil when blocked on handles. Verify live producer/return route. Resume without replay. Use managed scratch/previews; follow display directives."
         : COMPACT_OPENING_CORE[2],
   ];
 
   const triggerParts: string[] = [];
 
   if (toolNames.has("chat_topics_set_name")) {
-    triggerParts.push(
-      "On the first turn name the chat with chat_topics_set_name.",
-    );
+    triggerParts.push("First turn: name chat via chat_topics_set_name.");
   }
 
   if (toolNames.has("ManagedScratch")) {
@@ -555,23 +547,21 @@ function buildCompactOpening(args: {
   }
 
   if (skillNames.has("canvas") || procedureNames.has("canvas")) {
-    triggerParts.push("For dashboards use Canvas.");
+    triggerParts.push("Dashboards: Canvas.");
   }
 
   if (
     toolNames.has("inline_vis_validate") ||
     toolNames.has("inline_ui_validate")
   ) {
-    triggerParts.push("For visual replies use the appropriate validator.");
+    triggerParts.push("Validate visual replies.");
   }
 
   if (
     skillNames.has("browser-automation") ||
     toolNames.has("omnyo_workflow_run")
   ) {
-    triggerParts.push(
-      "For browser automation and workflows display the returned preview as directed.",
-    );
+    triggerParts.push("Show browser/workflow previews as directed.");
   }
 
   if (triggerParts.length > 0) {

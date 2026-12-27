@@ -343,8 +343,10 @@ export function parseGitContainsTarget(
 
   const colon = target.indexOf(":");
   const hostId = colon === -1 ? "" : target.slice(0, colon);
+
   const shapeError =
     "expected <hostId>:<40-char-sha>@<ref>:<absolute-repo-path>";
+
   const rest = colon === -1 ? "" : target.slice(colon + 1);
 
   if (!HOST_ID.test(hostId)) return failed(shapeError);

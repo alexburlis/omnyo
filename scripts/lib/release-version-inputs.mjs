@@ -97,6 +97,7 @@ const deliveryScripts = new Set([
   "lib/release-coordinator-policy",
   "lib/release-coordinator-store",
   "lib/release-record",
+  "lib/release-retention",
   "lib/release-review",
   "lib/release-version-inputs",
   "lib/release-version-parity",
@@ -220,6 +221,7 @@ export function isUnpackagedInput(path) {
       path,
     ) ||
     path.startsWith("tools/oxlint/") ||
+    path.startsWith("scripts/fleet-eval/") ||
     path.startsWith("scripts/performance-actions/")
   );
 }
