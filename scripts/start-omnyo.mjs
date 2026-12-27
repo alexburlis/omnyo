@@ -1,3 +1,4 @@
+import { withBuildQueue } from "./build-queue.mjs";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -32,8 +33,10 @@ function waitForProcess(child) {
 export async function runBuildProcess(request) {
   let child;
   let stopPromise;
+  let requestedSignal;
 
-  const stopChild = () => {
+  const stopChild = (signal) => {
+    requestedSignal ??= signal;
     stopPromise ??= stopProcessGroupLeaderFirst({
       child,
       timeoutMs: BUILD_TERMINATION_TIMEOUT_MS,
@@ -41,11 +44,8 @@ export async function runBuildProcess(request) {
     });
   };
 
-  const handleSigint = () => stopChild();
-  const handleSigterm = () => stopChild();
-
-  process.on("SIGINT", handleSigint);
-  process.on("SIGTERM", handleSigterm);
+  process.on("SIGINT", stopChild);
+  process.on("SIGTERM", stopChild);
 
   try {
     child = spawn(request.command, request.args, {
@@ -55,12 +55,15 @@ export async function runBuildProcess(request) {
       stdio: "inherit",
     });
     const result = await waitForProcess(child);
-    await stopPromise;
+    const stopped = await stopPromise;
 
-    return result;
+    if (stopped?.treeTermination === "unverified")
+      throw new Error("Could not verify build process cleanup");
+
+    return requestedSignal ? { code: null, signal: requestedSignal } : result;
   } finally {
-    process.off("SIGINT", handleSigint);
-    process.off("SIGTERM", handleSigterm);
+    process.off("SIGINT", stopChild);
+    process.off("SIGTERM", stopChild);
   }
 }
 
@@ -88,15 +91,14 @@ async function buildRuntimeArtifacts() {
     env: process.env,
   });
 
-  if (result.code === 0) {
-    return;
-  }
+  checkResult("Runtime build", result);
+}
 
-  if (result.signal !== null) {
-    throw new Error(`Runtime build stopped by ${result.signal}`);
-  }
+function checkResult(label, { code, signal }) {
+  if (signal !== null) throw new Error(label + " stopped by " + signal);
 
-  throw new Error(`Runtime build failed with exit code ${result.code ?? 1}`);
+  if (code !== 0)
+    throw new Error(label + " failed with exit code " + (code ?? 1));
 }
 
 export async function runNativeModulePreflight({
@@ -113,17 +115,7 @@ export async function runNativeModulePreflight({
     env,
   });
 
-  if (result.code === 0) {
-    return;
-  }
-
-  if (result.signal !== null) {
-    throw new Error(`Native module preflight stopped by ${result.signal}`);
-  }
-
-  throw new Error(
-    `Native module preflight failed with exit code ${result.code ?? 1}`,
-  );
+  checkResult("Native module preflight", result);
 }
 
 export function parseStartOmnyoArgs(args) {
@@ -138,8 +130,13 @@ export function parseStartOmnyoArgs(args) {
 }
 
 export async function prepareRuntime() {
-  await runNativeModulePreflight();
-  await buildRuntimeArtifacts();
+  await withBuildQueue(
+    { label: "source-runtime", cwd: repoRoot, build: true },
+    async () => {
+      await runNativeModulePreflight();
+      await buildRuntimeArtifacts();
+    },
+  );
 }
 
 export async function main(args = process.argv.slice(2)) {

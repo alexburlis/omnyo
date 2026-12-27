@@ -195,6 +195,22 @@ describe("start-omnyo", () => {
 
   const posixIt = process.platform === "win32" ? it.skip : it;
   posixIt(
+    "keeps a requested cancellation when the child exits successfully",
+    async () => {
+      await expectSignalStopsProcessTree({
+        errorLabel: "graceful exit",
+        expectedPidCount: 1,
+        fixtureSource: `
+        import { runBuildProcess } from ${JSON.stringify(startOmnyoUrl)};
+        const result=await runBuildProcess({command:process.execPath,args:["-e","process.on('SIGTERM',()=>process.exit(0));console.log(process.pid);setTimeout(()=>{},30000)"],cwd:process.cwd(),env:process.env});
+        if (result.code !== null || result.signal !== "SIGTERM") throw new Error("Cancellation lost");
+      `,
+      });
+    },
+    20000,
+  );
+
+  posixIt(
     "stops the build leader and grandchild after direct SIGTERM",
     async () => {
       const fixtureSource = [

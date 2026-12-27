@@ -341,20 +341,27 @@ test("a committed implicit import includes its consumer even with a redundant do
   assert.match(f.output.join("\n"), /checked unrelated/u);
 });
 
-test("known typecheck inputs include their consumer without selecting unrelated packages", async (t) => {
+test("an explicit Turbo input selects a consumer outside the dependency graph", async (t) => {
   const f = fixture(t);
+  const file = "packages/library/src/index.ts";
   const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
-  config.tasks["@fixture/consumer#typecheck"] = {
+  assert.ok(
+    !selectedPackages([file], f.root, f.run).includes("packages/unrelated"),
+  );
+  config.tasks["@fixture/unrelated#typecheck"] = {
     dependsOn: ["topo"],
     inputs: ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/library/src/**"],
   };
   f.write("turbo.json", config);
   f.commit("Known consumer");
-  f.write("packages/library/src/index.ts", "export const value = 2;\n");
+  assert.ok(
+    selectedPackages([file], f.root, f.run).includes("packages/unrelated"),
+  );
+  f.write(file, "export const value = 2;\n");
   await f.check();
   assert.ok(f.lastTypecheck().includes("--only"));
   assert.match(f.output.join("\n"), /checked consumer/u);
-  assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
+  assert.match(f.output.join("\n"), /checked unrelated/u);
 });
 
 test("plugin task declarations keep the owner and its Turbo consumer scoped", (t) => {
@@ -482,6 +489,29 @@ test("invalid graph runs full checks without stale prerequisites", async (t) => 
     args.includes("--dry=json") ? "{malformed" : f.run(cmd, args, opts),
   );
   assert.ok(!f.lastTypecheck().includes("--only"));
+  assert.match(f.output.join("\n"), /checked unrelated/u);
+});
+
+test("a dangling prerequisite forces full verification before any stale command runs", async (t) => {
+  const f = fixture(t);
+  f.write("packages/library/src/index.ts", "export const value=3;\n");
+  const stale = "@fixture/library#stale";
+  await typecheckDev(["--base", "HEAD"], f.root, (cmd, args, opts) => {
+    const result = f.run(cmd, args, opts);
+
+    if (!args.includes("--dry=json")) return result;
+    const graph = JSON.parse(result);
+    graph.tasks
+      .find(
+        (task) =>
+          task.task === "typecheck" && task.directory === "packages/library",
+      )
+      .dependencies.push(stale);
+
+    return JSON.stringify(graph);
+  });
+  assert.ok(!f.lastTypecheck().includes("--only"));
+  assert.ok(!f.calls.some((args) => args.includes(stale)));
   assert.match(f.output.join("\n"), /checked unrelated/u);
 });
 

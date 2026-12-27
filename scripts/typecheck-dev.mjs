@@ -211,6 +211,10 @@ function turboConsumers(source, files, root, run) {
   return null;
 }
 
+function sourcePrefixes(owner) {
+  return ["../" + basename(owner), "../" + owner, "$TURBO_ROOT$/" + owner];
+}
+
 function referencesWorkspace(source, path, owner, references) {
   const relativeTarget = (specifier) =>
     posix.join(posix.dirname(path), specifier);
@@ -268,11 +272,7 @@ function referencesWorkspace(source, path, owner, references) {
     },
   );
 
-  const prefixes = [
-    "../" + basename(owner),
-    "../" + owner,
-    "$TURBO_ROOT$/" + owner,
-  ];
+  const prefixes = sourcePrefixes(owner);
 
   return prefixes.some((prefix) =>
     ["/", '"', "'", "\x60"].some((suffix) =>
@@ -331,11 +331,7 @@ function sourceConsumers(packages, root, run, selected) {
   const ts = require("typescript");
   const propagate = new Set();
 
-  const prefixes = packages.flatMap((owner) => [
-    "../" + basename(owner),
-    "../" + owner,
-    "$TURBO_ROOT$/" + owner,
-  ]);
+  const prefixes = packages.flatMap(sourcePrefixes);
 
   const mentions = run(
     "git",
