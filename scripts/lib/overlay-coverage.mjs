@@ -77,12 +77,20 @@ export async function scanOverlayFiles(
     const source = await readFile(join(directory, file), "utf8");
     const digest = sha256Hex(source);
     const cached = prior?.[file];
-    const analysis = cached?.digest === digest ? cached : analyze(source, file);
 
-    return [file, { digest, layers: analysis.layers, sites: analysis.sites }];
+    if (cached?.digest === digest) return [file, cached];
+
+    const { layers, sites } = analyze(source, file);
+
+    return [file, { digest, layers, sites }];
   });
 
-  if (cacheFile) {
+  const unchanged =
+    prior &&
+    Object.keys(prior).length === results.length &&
+    results.every(([file, entry]) => prior[file] === entry);
+
+  if (cacheFile && !unchanged) {
     const entries = Object.fromEntries(results);
     const checksum = sha256Hex(key + JSON.stringify(entries));
     const data = JSON.stringify({ checksum, entries });
@@ -107,9 +115,7 @@ export async function scanOverlayFiles(
   return { layers, sites: sites.sort() };
 }
 
-export async function collectOverlays({
-  cacheFile = cacheDir && join(cacheDir, "inventory.json"),
-} = {}) {
+async function listOverlayFiles() {
   const { stdout } = await promisify(execFile)(
     "git",
     [
@@ -128,7 +134,7 @@ export async function collectOverlays({
     { cwd: root, maxBuffer: 8 * 1024 * 1024 },
   );
 
-  const files = stdout
+  return stdout
     .split("\0")
     .filter(
       (file) =>
@@ -138,12 +144,17 @@ export async function collectOverlays({
         ),
     )
     .sort();
+}
 
-  return scanOverlayFiles(files, {
-    directory: root,
-    cacheFile,
-    key: cacheFile ? await analyzerKey() : null,
-  });
+export async function collectOverlays({
+  cacheFile = cacheDir && join(cacheDir, "inventory.json"),
+} = {}) {
+  const [files, key] = await Promise.all([
+    listOverlayFiles(),
+    cacheFile ? analyzerKey() : null,
+  ]);
+
+  return scanOverlayFiles(files, { directory: root, cacheFile, key });
 }
 
 /** Only named functions with a body can serve as fixtures. */
