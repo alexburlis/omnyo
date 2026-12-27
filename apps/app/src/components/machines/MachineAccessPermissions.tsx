@@ -70,7 +70,7 @@ function Grant({ entry }: { entry: MachineAccessGrant }) {
 const selectClass =
   "block w-full rounded-md border border-input bg-background p-1.5 text-sm";
 
-const capabilities: MachineAccessGrant["capability"][] = [
+const capabilities: Exclude<MachineAccessGrant["capability"], "spawn">[] = [
   "command",
   "read",
   "write",
