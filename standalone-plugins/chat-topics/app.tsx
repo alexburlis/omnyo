@@ -1296,6 +1296,18 @@ function ChatList(props: PluginThreadListProps) {
     scrollRef.current?.style.setProperty("--ct-toolbar-height", `${toolbarHeight}px`);
   }, [toolbarHeight]);
 
+  useLayoutEffect(() => {
+    const list = scrollRef.current;
+
+    if (!list) return;
+    const doc = list.ownerDocument;
+    const sync = () => list.toggleAttribute("data-ct-hidden", doc.hidden);
+    sync();
+    doc.addEventListener("visibilitychange", sync);
+
+    return () => doc.removeEventListener("visibilitychange", sync);
+  }, []);
+
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,

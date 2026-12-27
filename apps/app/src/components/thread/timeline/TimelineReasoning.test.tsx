@@ -155,7 +155,11 @@ describe("reasoning disclosure lifecycle", () => {
         </TimelineReasoningExpansionProvider>,
       );
 
-      expect(screen.getByText(label).closest(".min-h-7")).not.toBeNull();
+      const header = screen.getByText(label).closest(".min-h-7");
+      expect(header).not.toBeNull();
+      const dot = header?.querySelector('[data-tone="active"]');
+      expect(dot?.classList.contains("animate-spin")).toBe(true);
+      expect(dot?.classList.contains("motion-reduce:animate-none")).toBe(true);
     },
   );
 

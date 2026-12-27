@@ -20,7 +20,7 @@ function steps() {
 }
 
 const ELIGIBLE =
-  ".ct-row[data-working] > a > .ct-dot[data-dot='run']:not([data-agents]) > .ct-dot-ring.omnyo-spinner";
+  ".ct-row[data-working] > a > .ct-dot[data-dot='run']:not([data-agents], [data-ct-offscreen]) > .ct-dot-ring.omnyo-spinner";
 
 const MOTION =
   "(resolution: 2dppx) and (prefers-reduced-motion: no-preference) and (forced-colors: none)";
@@ -266,7 +266,17 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
   }
 
   function schedule() {
-    if (!disposed && !scheduled) scheduled = requestAnimationFrame(paint);
+    if (disposed || scheduled || !motion.matches || doc.hidden) return;
+    scheduled = requestAnimationFrame(paint);
+  }
+
+  function syncMotion() {
+    if (motion.matches && !doc.hidden) return schedule();
+
+    // Hidden documents can suspend animation frames before the next paint.
+    cancelAnimationFrame(scheduled);
+    scheduled = 0;
+    clear();
   }
 
   const resize = new ResizeObserver(schedule);
@@ -286,6 +296,7 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
       "style",
       "data-boost",
       "data-agents",
+      "data-ct-offscreen",
       "data-working",
       "data-dot",
       "data-chat-selected",
@@ -321,8 +332,8 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
   }
 
   for (const name of events) list.addEventListener(name, changed);
-  motion.addEventListener("change", schedule);
-  doc.addEventListener("visibilitychange", schedule);
+  motion.addEventListener("change", syncMotion);
+  doc.addEventListener("visibilitychange", syncMotion);
   image.onload = schedule;
   schedule();
 
@@ -334,8 +345,8 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
     resize.disconnect();
 
     for (const name of events) list.removeEventListener(name, changed);
-    motion.removeEventListener("change", schedule);
-    doc.removeEventListener("visibilitychange", schedule);
+    motion.removeEventListener("change", syncMotion);
+    doc.removeEventListener("visibilitychange", syncMotion);
     image.onload = null;
     cancelAnimationFrame(scheduled);
     clear();
