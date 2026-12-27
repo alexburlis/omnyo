@@ -5,7 +5,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { threadDeltaNotificationParamsSchema } from "@omnyo/plugin-sdk/provider-bridge";
 import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@omnyo/plugin-sdk/provider-bridge/testing";
 import { z } from "zod";
-import { experimental_killAllChildrenForTests, handleLine } from "./bridge.js";
+import {
+  experimental_killAllChildrenForTests,
+  handleLine,
+  parseDarwinFootprintBytes,
+  parsePsRssBytes,
+  parseWindowsPrivateBytes,
+  readCodexMaxThreadsPerSharedAppServer,
+} from "./bridge.js";
 import {
   FULL_ACCESS_SESSION_OPTIONS,
   stubFakeCodexAppServer,
@@ -143,6 +150,8 @@ async function startThread(
 }
 
 it("shares only in-flight sandbox inspection for the same workspace on cold start", async () => {
+  vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "16");
+
   const ids = await Promise.all(
     Array.from({ length: 8 }, (_, i) =>
       startThread(i + 1, `thr_concurrent_${i}`, {}),
@@ -940,4 +949,168 @@ it("kills a draining shared app-server instead of orphaning it when its last ses
   await turnAPromise.catch(() => undefined);
   await waitFor(async () => (await exitCount()) === 1);
   expect(await spawnCount()).toBe(2);
+}, 30_000);
+
+it("parses macOS phys_footprint, Windows private bytes, and ps RSS outputs accurately", () => {
+  expect(
+    parseDarwinFootprintBytes(
+      [
+        "======================================================================",
+        "codex [3431]: 64-bit    Footprint: 451430512 B (16384 bytes per page)",
+        "======================================================================",
+        "",
+        "Auxiliary data:",
+        "    phys_footprint: 451430512 B",
+        "    phys_footprint_peak: 2192264336 B",
+      ].join("\n"),
+    ),
+  ).toBe(451_430_512);
+
+  expect(
+    parseDarwinFootprintBytes("Auxiliary data:\n    phys_footprint: 512 MB\n"),
+  ).toBe(512 * 1024 * 1024);
+
+  expect(parseDarwinFootprintBytes("    phys_footprint: 1.5 GiB\n")).toBe(
+    Math.round(1.5 * 1024 ** 3),
+  );
+
+  expect(
+    parseDarwinFootprintBytes("zsh [12]: 64-bit    Footprint: 1920 KB\n"),
+  ).toBe(1920 * 1024);
+
+  expect(
+    parseDarwinFootprintBytes("    phys_footprint_peak: 2192264336 B\n"),
+  ).toBeNull();
+
+  expect(parseDarwinFootprintBytes("no memory stats here")).toBeNull();
+  expect(parseDarwinFootprintBytes("phys_footprint: -5 B")).toBeNull();
+
+  expect(parseWindowsPrivateBytes("536870912\r\n")).toBe(536_870_912);
+  expect(parseWindowsPrivateBytes("0")).toBe(0);
+  expect(parseWindowsPrivateBytes("536870912.5")).toBeNull();
+  expect(parseWindowsPrivateBytes("-1")).toBeNull();
+  expect(parseWindowsPrivateBytes("Get-Process : Cannot find")).toBeNull();
+  expect(parseWindowsPrivateBytes("")).toBeNull();
+
+  expect(parsePsRssBytes("  49984 \n")).toBe(49_984 * 1024);
+  expect(parsePsRssBytes("0")).toBe(0);
+  expect(parsePsRssBytes("")).toBeNull();
+  expect(parsePsRssBytes("-12")).toBeNull();
+  expect(parsePsRssBytes("not-a-number")).toBeNull();
+});
+
+it("validates OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER with a default of 4", () => {
+  vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "");
+  expect(readCodexMaxThreadsPerSharedAppServer()).toBe(4);
+
+  vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "2");
+  expect(readCodexMaxThreadsPerSharedAppServer()).toBe(2);
+
+  for (const invalid of ["0", "-3", "2.5", "abc"]) {
+    vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", invalid);
+    expect(readCodexMaxThreadsPerSharedAppServer()).toBe(4);
+  }
+});
+
+it("splits new sessions onto a second shared app-server once the per-server thread cap is reached", async () => {
+  await Promise.all(
+    Array.from({ length: 4 }, (_, i) =>
+      startThread(i + 1, `thr_cap_default_${i}`, {}),
+    ),
+  );
+  expect(await spawnCount()).toBe(1);
+
+  await startThread(5, "thr_cap_default_4", {});
+  expect(await spawnCount()).toBe(2);
+}, 30_000);
+
+it("migrates an idle session off a draining shared app-server on its next turn without interrupting a busy sibling", async () => {
+  const slowTurn = [
+    {
+      method: "turn/started",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-mig-busy", status: "inProgress" },
+      },
+    },
+    {
+      delayMs: 2_500,
+      method: "turn/completed",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-mig-busy", status: "completed" },
+      },
+    },
+  ];
+
+  const fastTurn = [
+    {
+      method: "turn/started",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-mig-idle", status: "inProgress" },
+      },
+    },
+    {
+      method: "turn/completed",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-mig-idle", status: "completed" },
+      },
+    },
+  ];
+
+  await writeScript({
+    stdinCloseDelayMs: 50,
+    turnCursorPath: join(workDir, "turn-cursor.txt"),
+    turns: [slowTurn, fastTurn],
+  });
+  vi.stubEnv("OMNYO_CODEX_IDLE_RECYCLE_BYTES", "0");
+  vi.stubEnv("OMNYO_CODEX_BUSY_DRAIN_BYTES", "1");
+
+  const providerBusy = await startThreadWithOptions(1, "thr_mig_busy");
+  const providerIdle = await startThreadWithOptions(2, "thr_mig_idle");
+  const providerTrigger = await startThreadWithOptions(3, "thr_mig_trigger");
+  expect(await spawnCount()).toBe(1);
+
+  const busyTurnPromise = sendSharedTurn(
+    4,
+    "thr_mig_busy",
+    providerBusy,
+    "creq_migb222222",
+  );
+
+  await waitFor(async () =>
+    harness.messages.some(
+      (message) =>
+        message.method === "thread/delta" &&
+        JSON.stringify(message.params).includes("turn-mig-busy"),
+    ),
+  );
+
+  harness.sendRequest(5, "thread/stop", {
+    threadId: "thr_mig_trigger",
+    providerThreadId: providerTrigger,
+    intent: "release",
+    activeTurnId: null,
+  });
+  expect((await harness.waitForResponse(5)).error).toBeUndefined();
+
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(await exitCount()).toBe(0);
+
+  const idleTurnRes = await sendSharedTurn(
+    6,
+    "thr_mig_idle",
+    providerIdle,
+    "creq_migi222222",
+  );
+
+  expect(idleTurnRes.error).toBeUndefined();
+  expect(await spawnCount()).toBe(2);
+  expect(await recordedMethods("thread/resume")).toBe(1);
+  expect(await exitCount()).toBe(0);
+
+  expect((await busyTurnPromise).error).toBeUndefined();
+  await waitFor(async () => (await exitCount()) === 1);
 }, 30_000);
