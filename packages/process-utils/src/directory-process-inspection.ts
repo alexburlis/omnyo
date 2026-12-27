@@ -95,7 +95,7 @@ function parseMacLsofEntries(output: Buffer): ParsedMacLsof {
   return { ok: true, entries };
 }
 
-function matchMacLsofEntries(
+function matchProcessEntries(
   entries: ReadonlyArray<{ pid: string; normalizedPath: string }>,
   directory: string,
 ): DirectoryProcessInspection {
@@ -121,7 +121,7 @@ export function parseDirectoryLsof(
 
   if (!parsed.ok) return { kind: "unknown", message: parsed.message };
 
-  return matchMacLsofEntries(parsed.entries, directory);
+  return matchProcessEntries(parsed.entries, directory);
 }
 
 async function inspectMac(
@@ -138,7 +138,7 @@ async function inspectMac(
     const age = Date.now() - session.capturedAt;
 
     if (age >= 0 && age < session.ttlMs)
-      return matchMacLsofEntries(session.entries, directory);
+      return matchProcessEntries(session.entries, directory);
   }
 
   const uid = process.getuid?.();
@@ -161,7 +161,6 @@ async function inspectMac(
 
     const output: Buffer[] = [];
     let size = 0;
-    let warning = false;
     let failure: string | null = null;
 
     const stop = (message: string) => {
@@ -185,9 +184,8 @@ async function inspectMac(
         stop("The native process table exceeded its bounded output size.");
       else output.push(chunk);
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (chunk.length) warning = true;
-    });
+    // SAFETY: Drain stderr to avoid backpressure; exit status and strict stdout parsing still fail closed.
+    child.stderr.resume();
     child.on("error", () => {
       failure = "Native process inspection could not start.";
     });
@@ -195,11 +193,10 @@ async function inspectMac(
       clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);
 
-      if (failure || warning || code !== 0)
+      if (failure || (code !== 0 && code !== 1))
         resolve({
           kind: "unknown",
-          message:
-            failure ?? "Native process inspection returned warnings or failed.",
+          message: failure ?? "Native process inspection failed.",
         });
       else {
         const parsed = parseMacLsofEntries(Buffer.concat(output));
@@ -212,7 +209,7 @@ async function inspectMac(
             session.capturedAt = Date.now();
           }
 
-          resolve(matchMacLsofEntries(parsed.entries, directory));
+          resolve(matchProcessEntries(parsed.entries, directory));
         }
       }
     });
@@ -227,10 +224,30 @@ function vanished(error: unknown) {
   );
 }
 
+function inaccessible(error: unknown) {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "EACCES" || error.code === "EPERM")
+  );
+}
+
 async function inspectLinux(
   directory: string,
   signal?: AbortSignal,
+  session?: DirectoryProcessInspectionSession,
 ): Promise<DirectoryProcessInspection> {
+  if (
+    session !== undefined &&
+    session.entries !== null &&
+    session.capturedAt !== null
+  ) {
+    const age = Date.now() - session.capturedAt;
+
+    if (age >= 0 && age < session.ttlMs)
+      return matchProcessEntries(session.entries, directory);
+  }
+
   const uid = process.getuid?.();
 
   if (uid === undefined)
@@ -240,6 +257,7 @@ async function inspectLinux(
     };
   const started = Date.now();
   let inspected = 0;
+  const collected: Array<{ pid: string; normalizedPath: string }> = [];
 
   try {
     for (const name of await fs.readdir("/proc")) {
@@ -258,8 +276,13 @@ async function inspectLinux(
         if ((await fs.stat(processPath)).uid !== uid) continue;
         const targets = [path.join(processPath, "cwd")];
 
-        for (const fd of await fs.readdir(path.join(processPath, "fd")))
-          targets.push(path.join(processPath, "fd", fd));
+        // SAFETY: Non-dumpable same-uid processes deny /proc/<pid>/fd; skip instead of aborting the scan.
+        try {
+          for (const fd of await fs.readdir(path.join(processPath, "fd")))
+            targets.push(path.join(processPath, "fd", fd));
+        } catch (error) {
+          if (!vanished(error) && !inaccessible(error)) throw error;
+        }
 
         for (const target of targets) {
           signal?.throwIfAborted();
@@ -274,18 +297,30 @@ async function inspectLinux(
             };
 
           try {
-            if (isInside(directory, await fs.readlink(target)))
+            const normalizedPath = normalizeLsofPath(await fs.readlink(target));
+
+            if (session !== undefined) {
+              collected.push({ pid: name, normalizedPath });
+            } else if (isInside(directory, normalizedPath)) {
               return {
                 kind: "busy",
                 message: `A current-user process is using this allocation (${name}).`,
               };
+            }
           } catch (error) {
-            if (!vanished(error)) throw error;
+            if (!vanished(error) && !inaccessible(error)) throw error;
           }
         }
       } catch (error) {
-        if (!vanished(error)) throw error;
+        if (!vanished(error) && !inaccessible(error)) throw error;
       }
+    }
+
+    if (session !== undefined) {
+      session.entries = collected;
+      session.capturedAt = Date.now();
+
+      return matchProcessEntries(collected, directory);
     }
 
     return { kind: "idle" };
@@ -387,7 +422,8 @@ export const inspectDirectoryProcesses: DirectoryProcessInspector = (
     return inspectMac(directory, signal, timeoutMs, options?.session);
   }
 
-  if (process.platform === "linux") return inspectLinux(directory, signal);
+  if (process.platform === "linux")
+    return inspectLinux(directory, signal, options?.session);
 
   if (process.platform === "win32")
     return inspectWindows(directory, signal, options?.allowFile === true);
