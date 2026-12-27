@@ -50,7 +50,7 @@ function useLiveList() {
   return usePluginResource({
     key: ["live-cli"],
     staleTime: 15_000,
-    load: () => rpc.call("live"),
+    load: () => rpc.call("live", null, { handlesConnectionFailure: true }),
   });
 }
 
