@@ -220,6 +220,8 @@ export function createDesktopFindViewManager({
     registerDesktopContextMenu({
       window: hostWindow instanceof BrowserWindow ? hostWindow : undefined,
       webContents: view.webContents,
+      mode: "find-bar",
+      getViewOffset: () => entry.view.getBounds(),
       fallback: {
         label: "Close Find",
         click: () => {

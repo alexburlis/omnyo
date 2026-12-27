@@ -22,7 +22,16 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@omnyo/shared-ui/hover-card";
-import { Menubar, MenubarMenu, MenubarTrigger, MenubarContent, MenubarSub, MenubarSubTrigger, MenubarSubContent, MenubarItem } from "../../../packages/shared-ui/src/components/ui/menubar";
+import {
+  Menubar,
+  MenubarMenu,
+  MenubarTrigger,
+  MenubarContent,
+  MenubarSub,
+  MenubarSubTrigger,
+  MenubarSubContent,
+  MenubarItem,
+} from "../../../packages/shared-ui/src/components/ui/menubar";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { InlineRenameEditor } from "@omnyo/shared-ui/inline-rename-editor";
 import { useRenameController } from "@omnyo/shared-ui/inline-rename";
@@ -333,7 +342,7 @@ export async function ContextMenus() {
     await settle();
 
     for (const [selector, label, action] of [
-      ["#surface-actions", "Omnyo actions", "Select all"],
+      ["#surface-actions", "Omnyo actions", "Reload"],
       ["#model-actions", "Model controls", "Unpin Model"],
       ["#voice-actions", "Voice preferences", "System default"],
       [".ct-task-toggle", "Task Manager", "Show usage in sidebar"],
@@ -348,13 +357,15 @@ export async function ContextMenus() {
 
       restore.focus();
       const bounds = opener.getBoundingClientRect();
+      const clickX = bounds.right - 1;
+      const clickY = bounds.bottom - 1;
       opener.dispatchEvent(
         new MouseEvent("contextmenu", {
           bubbles: true,
           cancelable: true,
           button: 2,
-          clientX: bounds.right - 1,
-          clientY: bounds.bottom - 1,
+          clientX: clickX,
+          clientY: clickY,
         }),
       );
 
@@ -377,6 +388,23 @@ export async function ContextMenus() {
         document.querySelectorAll("[data-omnyo-context-menu]").length !== 1
       )
         throw new Error("Missing or duplicate menu for " + label);
+
+      const panelRect = panel.getBoundingClientRect();
+
+      const distX = Math.min(
+        Math.abs(panelRect.left - clickX),
+        Math.abs(panelRect.right - clickX),
+      );
+
+      const distY = Math.min(
+        Math.abs(panelRect.top - clickY),
+        Math.abs(panelRect.bottom - clickY),
+      );
+
+      if (distX > 24 || distY > 24)
+        throw new Error(
+          `Menu for ${label} spawned away from pointer (${clickX},${clickY} vs ${panelRect.left},${panelRect.top})`,
+        );
 
       const item = Array.from(
         panel.querySelectorAll('[role^="menuitem"]'),

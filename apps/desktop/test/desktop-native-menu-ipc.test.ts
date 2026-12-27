@@ -78,7 +78,7 @@ beforeEach(() => {
 });
 
 describe("native menu IPC", () => {
-  it("anchors the popup to the sender's owning window and main frame", async () => {
+  it("anchors the popup to the sender's owning window without injecting frame", async () => {
     const event = createFakeIpcEvent(42);
 
     const result = ipc.invoke(OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL, event, {
@@ -90,10 +90,10 @@ describe("native menu IPC", () => {
     expect(mock.fromWebContents).toHaveBeenCalledWith(event.sender);
     expect(mock.popup.mock.lastCall?.[0]).toMatchObject({
       window: mock.window,
-      frame: event.senderFrame,
       x: 12,
       y: 34,
     });
+    expect(mock.popup.mock.lastCall?.[0]).not.toHaveProperty("frame");
     click();
     await expect(result).resolves.toBe("open");
   });

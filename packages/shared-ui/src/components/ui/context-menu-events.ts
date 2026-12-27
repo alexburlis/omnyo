@@ -38,13 +38,20 @@ export function openKeyboardContextMenu(event: {
 
   const rect = event.target.getBoundingClientRect();
 
+  const clientX = Math.max(
+    0,
+    Math.min(window.innerWidth, rect.left + rect.width / 2),
+  );
+
+  const clientY = Math.max(0, Math.min(window.innerHeight, rect.bottom));
+
   const handled = !event.target.dispatchEvent(
     new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
       button: 2,
-      clientX: rect.left + rect.width / 2,
-      clientY: rect.bottom,
+      clientX,
+      clientY,
     }),
   );
 

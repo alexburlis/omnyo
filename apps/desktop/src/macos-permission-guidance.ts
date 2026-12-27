@@ -1158,7 +1158,7 @@ export function createMacosPermissionGuidanceController({
       },
     });
 
-    registerAuxiliaryWindowContextMenu(win);
+    registerAuxiliaryWindowContextMenu(win, { mode: "panel" });
     win.setAlwaysOnTop(true, "floating");
     win.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: true,

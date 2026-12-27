@@ -1,12 +1,13 @@
 import {
+  BrowserWindow,
   clipboard,
   Menu,
   type BaseWindow,
-  type BrowserWindow,
   type ContextMenuParams,
   type Event,
   type MenuItemConstructorOptions,
   type Session,
+  type WebContents,
 } from "electron";
 import { desktopMenuLabel } from "./desktop-menu-label.js";
 
@@ -47,7 +48,17 @@ type DesktopContextMenuTemplateWebContents = Pick<
   | "isDestroyed"
 >;
 
+export type DesktopContextMenuMode =
+  | "app"
+  | "browser"
+  | "find-bar"
+  | "dialog"
+  | "panel"
+  | "auth"
+  | "logs";
+
 interface DesktopContextMenuOptions {
+  mode?: DesktopContextMenuMode;
   openExternalUrl?: (url: string) => void;
   openLinkInNewTab?: (url: string) => void;
   pageNavigation?: DesktopContextMenuPageNavigation;
@@ -62,6 +73,7 @@ interface BuildDesktopContextMenuTemplateArgs extends DesktopContextMenuOptions 
 interface RegisterDesktopContextMenuArgs extends DesktopContextMenuOptions {
   window?: BaseWindow;
   webContents: DesktopContextMenuWebContents;
+  getViewOffset?: () => { x: number; y: number };
 }
 
 const HTTP_OR_HTTPS_URL_PATTERN = /^https?:\/\//iu;
@@ -121,14 +133,10 @@ function canDownloadContextUrl(url: string, isImage: boolean): boolean {
   }
 }
 
-export function buildDesktopContextMenuTemplate({
-  params,
-  webContents,
-  openExternalUrl,
-  openLinkInNewTab,
-  pageNavigation,
-  fallback,
-}: BuildDesktopContextMenuTemplateArgs): MenuItemConstructorOptions[] {
+function buildEditableTemplate(
+  params: ContextMenuParams,
+  webContents: DesktopContextMenuTemplateWebContents,
+): MenuItemConstructorOptions[] {
   const template: MenuItemConstructorOptions[] = [];
   const spellcheckContext = getSpellcheckContextFromParams(params);
 
@@ -165,6 +173,148 @@ export function buildDesktopContextMenuTemplate({
     pushSeparatorIfNeeded(template);
   }
 
+  const { editFlags } = params;
+  template.push(
+    { role: "undo", enabled: editFlags.canUndo },
+    { role: "redo", enabled: editFlags.canRedo },
+    { type: "separator" },
+    { role: "cut", enabled: editFlags.canCut },
+    { role: "copy", enabled: editFlags.canCopy },
+    { role: "paste", enabled: editFlags.canPaste },
+    { role: "delete", enabled: editFlags.canDelete },
+    { type: "separator" },
+    { role: "selectAll", enabled: editFlags.canSelectAll },
+  );
+
+  return trimTrailingSeparator(template);
+}
+
+function appendPageNavigationItems(
+  template: MenuItemConstructorOptions[],
+  pageNavigation: DesktopContextMenuPageNavigation,
+): void {
+  template.push(
+    {
+      label: "Back",
+      enabled: pageNavigation.canGoBack(),
+      click: () => {
+        pageNavigation.goBack();
+      },
+    },
+    {
+      label: "Forward",
+      enabled: pageNavigation.canGoForward(),
+      click: () => {
+        pageNavigation.goForward();
+      },
+    },
+    {
+      label: "Reload",
+      click: () => {
+        pageNavigation.reload();
+      },
+    },
+  );
+}
+
+export function buildDesktopContextMenuTemplate({
+  mode = "browser",
+  params,
+  webContents,
+  openExternalUrl,
+  openLinkInNewTab,
+  pageNavigation,
+  fallback,
+}: BuildDesktopContextMenuTemplateArgs): MenuItemConstructorOptions[] {
+  const canCopy = params.selectionText.length > 0 && params.editFlags.canCopy;
+
+  if (mode === "app") {
+    if (params.isEditable) {
+      return buildEditableTemplate(params, webContents);
+    }
+
+    if (params.pageURL.startsWith("data:") && canCopy) {
+      return [{ role: "copy", enabled: true }];
+    }
+
+    return [];
+  }
+
+  if (mode === "panel") {
+    return canCopy ? [{ role: "copy", enabled: true }] : [];
+  }
+
+  if (mode === "dialog") {
+    if (params.isEditable) {
+      return buildEditableTemplate(params, webContents);
+    }
+
+    return canCopy ? [{ role: "copy", enabled: true }] : [];
+  }
+
+  if (mode === "find-bar") {
+    if (params.isEditable) {
+      return buildEditableTemplate(params, webContents);
+    }
+
+    if (canCopy) {
+      return [{ role: "copy", enabled: true }];
+    }
+
+    return fallback ? [fallback] : [];
+  }
+
+  if (mode === "auth") {
+    if (params.isEditable) {
+      return buildEditableTemplate(params, webContents);
+    }
+
+    if (canCopy) {
+      return [{ role: "copy", enabled: true }];
+    }
+
+    const template: MenuItemConstructorOptions[] = [];
+
+    if (pageNavigation) {
+      appendPageNavigationItems(template, pageNavigation);
+    }
+
+    if (fallback) {
+      pushSeparatorIfNeeded(template);
+      template.push(fallback);
+    }
+
+    return trimTrailingSeparator(template);
+  }
+
+  if (mode === "logs") {
+    if (params.isEditable) {
+      return buildEditableTemplate(params, webContents);
+    }
+
+    const template: MenuItemConstructorOptions[] = [];
+
+    if (canCopy) {
+      template.push({ role: "copy", enabled: true });
+    }
+
+    if (params.editFlags.canSelectAll) {
+      template.push({ role: "selectAll", enabled: true });
+    }
+
+    if (fallback) {
+      pushSeparatorIfNeeded(template);
+      template.push(fallback);
+    }
+
+    return trimTrailingSeparator(template);
+  }
+
+  if (params.isEditable) {
+    return buildEditableTemplate(params, webContents);
+  }
+
+  const template: MenuItemConstructorOptions[] = [];
   const { mediaType, srcURL } = params;
 
   if (mediaType === "image" || mediaType === "audio" || mediaType === "video") {
@@ -244,48 +394,8 @@ export function buildDesktopContextMenuTemplate({
     pushSeparatorIfNeeded(template);
   }
 
-  if (params.isEditable) {
-    const { editFlags } = params;
-    template.push(
-      { role: "undo", enabled: editFlags.canUndo },
-      { role: "redo", enabled: editFlags.canRedo },
-      { type: "separator" },
-      { role: "cut", enabled: editFlags.canCut },
-      { role: "copy", enabled: editFlags.canCopy },
-      { role: "paste", enabled: editFlags.canPaste },
-      { role: "delete", enabled: editFlags.canDelete },
-      { type: "separator" },
-      { role: "selectAll", enabled: editFlags.canSelectAll },
-    );
-
-    return trimTrailingSeparator(template);
-  }
-
-  const canCopy = params.selectionText.length > 0 && params.editFlags.canCopy;
-
   if (pageNavigation && template.length === 0 && !canCopy) {
-    template.push(
-      {
-        label: "Back",
-        enabled: pageNavigation.canGoBack(),
-        click: () => {
-          pageNavigation.goBack();
-        },
-      },
-      {
-        label: "Forward",
-        enabled: pageNavigation.canGoForward(),
-        click: () => {
-          pageNavigation.goForward();
-        },
-      },
-      {
-        label: "Reload",
-        click: () => {
-          pageNavigation.reload();
-        },
-      },
-    );
+    appendPageNavigationItems(template, pageNavigation);
 
     if (params.pageURL.length > 0 && isHttpOrHttpsUrl(params.pageURL)) {
       pushSeparatorIfNeeded(template);
@@ -314,20 +424,23 @@ export function buildDesktopContextMenuTemplate({
     template.push({ role: "copy", enabled: true });
   }
 
-  if (params.editFlags.canSelectAll) {
-    template.push({ role: "selectAll", enabled: true });
-  }
-
   if (template.length === 0) {
-    return [fallback ?? { role: "selectAll", enabled: false }];
+    return fallback ? [fallback] : [];
   }
 
   return trimTrailingSeparator(template);
 }
 
+function isElectronWebContents(
+  webContents: DesktopContextMenuWebContents,
+): webContents is WebContents {
+  return "id" in webContents && typeof webContents.id === "number";
+}
+
 export function registerDesktopContextMenu({
   window,
   webContents,
+  getViewOffset,
   ...options
 }: RegisterDesktopContextMenuArgs): void {
   webContents.on("context-menu", (_event, params) => {
@@ -339,19 +452,46 @@ export function registerDesktopContextMenu({
       ...options,
     });
 
+    if (template.length === 0) return;
+
+    const popupWindow =
+      window ??
+      (typeof BrowserWindow?.fromWebContents === "function" &&
+      isElectronWebContents(webContents)
+        ? (BrowserWindow.fromWebContents(webContents) ?? undefined)
+        : undefined);
+
+    const includeFrame = params.isEditable || params.selectionText.length > 0;
+
+    const position =
+      params.menuSourceType === "keyboard"
+        ? (() => {
+            const offset = getViewOffset?.() ?? { x: 0, y: 0 };
+
+            return {
+              x: Math.max(0, Math.round(offset.x + params.x)),
+              y: Math.max(0, Math.round(offset.y + params.y)),
+            };
+          })()
+        : {};
+
     Menu.buildFromTemplate(template).popup({
-      window,
-      frame: params.frame ?? undefined,
+      window: popupWindow,
+      ...(includeFrame && params.frame ? { frame: params.frame } : {}),
+      ...position,
     });
   });
 }
 
 export function registerAuxiliaryWindowContextMenu(
   window: BrowserWindow,
+  options: Pick<DesktopContextMenuOptions, "mode" | "pageNavigation"> = {},
 ): void {
   registerDesktopContextMenu({
     window,
     webContents: window.webContents,
+    mode: options.mode ?? "dialog",
+    pageNavigation: options.pageNavigation,
     fallback: {
       label: "Close Window",
       click: () => {

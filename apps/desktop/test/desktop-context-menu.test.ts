@@ -276,7 +276,7 @@ describe("desktop context menu", () => {
     );
   });
 
-  it("groups selected-text actions together", () => {
+  it("groups selected-text copy without adding Select All", () => {
     const webContents = createFakeWebContents();
 
     const template = buildDesktopContextMenuTemplate({
@@ -291,13 +291,10 @@ describe("desktop context menu", () => {
       }),
     });
 
-    expect(template).toEqual([
-      { role: "copy", enabled: true },
-      { role: "selectAll", enabled: true },
-    ]);
+    expect(template).toEqual([{ role: "copy", enabled: true }]);
   });
 
-  it("preserves selected-text actions for links", () => {
+  it("preserves selected-text copy for links without adding Select All", () => {
     const webContents = createFakeWebContents();
 
     const template = buildDesktopContextMenuTemplate({
@@ -318,11 +315,10 @@ describe("desktop context menu", () => {
       { label: "Save Link As…" },
       { type: "separator" },
       { role: "copy", enabled: true },
-      { role: "selectAll", enabled: true },
     ]);
   });
 
-  it("keeps unavailable Select All disabled for inert content", () => {
+  it("returns an empty template for inert content instead of a disabled Select All", () => {
     const webContents = createFakeWebContents();
 
     expect(
@@ -330,7 +326,115 @@ describe("desktop context menu", () => {
         webContents,
         params: createContextMenuParams(),
       }),
-    ).toEqual([{ role: "selectAll", enabled: false }]);
+    ).toEqual([]);
+  });
+
+  it("handles app, dialog, panel, find-bar, auth, and logs modes explicitly", () => {
+    const webContents = createFakeWebContents();
+    const closeFallback = { label: "Close Window", click: vi.fn() };
+    const findFallback = { label: "Close Find", click: vi.fn() };
+
+    const nav = {
+      canGoBack: () => true,
+      canGoForward: () => false,
+      goBack: vi.fn(),
+      goForward: vi.fn(),
+      reload: vi.fn(),
+    };
+
+    expect(
+      buildDesktopContextMenuTemplate({
+        mode: "app",
+        webContents,
+        params: createContextMenuParams({
+          selectionText: "hello",
+          editFlags: { ...DEFAULT_EDIT_FLAGS, canCopy: true },
+        }),
+      }),
+    ).toEqual([]);
+
+    expect(
+      buildDesktopContextMenuTemplate({
+        mode: "app",
+        webContents,
+        params: createContextMenuParams({
+          pageURL: "data:text/html,error",
+          selectionText: "log line",
+          editFlags: { ...DEFAULT_EDIT_FLAGS, canCopy: true },
+        }),
+      }),
+    ).toEqual([{ role: "copy", enabled: true }]);
+
+    expect(
+      buildDesktopContextMenuTemplate({
+        mode: "app",
+        webContents,
+        params: createContextMenuParams({
+          isEditable: true,
+          editFlags: { ...DEFAULT_EDIT_FLAGS, canPaste: true },
+        }),
+      }).find((item) => item.role === "paste"),
+    ).toMatchObject({ role: "paste", enabled: true });
+
+    expect(
+      buildDesktopContextMenuTemplate({
+        mode: "dialog",
+        webContents,
+        fallback: closeFallback,
+        params: createContextMenuParams(),
+      }),
+    ).toEqual([]);
+
+    expect(
+      buildDesktopContextMenuTemplate({
+        mode: "panel",
+        webContents,
+        fallback: closeFallback,
+        params: createContextMenuParams(),
+      }),
+    ).toEqual([]);
+
+    expect(
+      buildDesktopContextMenuTemplate({
+        mode: "find-bar",
+        webContents,
+        fallback: findFallback,
+        params: createContextMenuParams({
+          editFlags: { ...DEFAULT_EDIT_FLAGS, canSelectAll: true },
+        }),
+      }),
+    ).toEqual([findFallback]);
+
+    expect(
+      buildDesktopContextMenuTemplate({
+        mode: "auth",
+        webContents,
+        pageNavigation: nav,
+        fallback: closeFallback,
+        params: createContextMenuParams(),
+      }).map((item) => item.label ?? item.type),
+    ).toEqual(["Back", "Forward", "Reload", "separator", "Close Window"]);
+
+    expect(
+      buildDesktopContextMenuTemplate({
+        mode: "logs",
+        webContents,
+        fallback: closeFallback,
+        params: createContextMenuParams({
+          selectionText: "warn",
+          editFlags: {
+            ...DEFAULT_EDIT_FLAGS,
+            canCopy: true,
+            canSelectAll: true,
+          },
+        }),
+      }),
+    ).toEqual([
+      { role: "copy", enabled: true },
+      { role: "selectAll", enabled: true },
+      { type: "separator" },
+      closeFallback,
+    ]);
   });
 
   it.each([
@@ -424,7 +528,7 @@ describe("desktop context menu", () => {
     ])
       expect(template.find((item) => item.label === label)).toBeDefined();
     expect(template).toContainEqual({ role: "copy", enabled: true });
-    expect(template).toContainEqual({ role: "selectAll", enabled: true });
+    expect(template.find((item) => item.role === "selectAll")).toBeUndefined();
     expect(template[0]?.type).not.toBe("separator");
     expect(template.at(-1)?.type).not.toBe("separator");
     expect(
@@ -550,7 +654,9 @@ describe("desktop context menu", () => {
     expect(webContents.copiedImagePositions).toEqual([]);
   });
 
-  it("registers the native menu popup for context-menu events", async () => {
+  it("registers the native menu popup, omits frame for non-text clicks, and offsets keyboard triggers", async () => {
+    popup.mockClear();
+
     const webContents = {
       ...createFakeWebContents(),
       on: vi.fn(),
@@ -558,7 +664,11 @@ describe("desktop context menu", () => {
 
     const window = { id: 42 } as BrowserWindow;
     const frame = { name: "editor" } as WebFrameMain;
-    registerDesktopContextMenu({ webContents, window });
+    registerDesktopContextMenu({
+      webContents,
+      window,
+      getViewOffset: () => ({ x: 100, y: 40 }),
+    });
 
     expect(webContents.spellCheckerEnabledValues).toEqual([]);
 
@@ -575,9 +685,28 @@ describe("desktop context menu", () => {
     await Promise.resolve();
 
     expect(popup).toHaveBeenCalledExactlyOnceWith({ window, frame });
+
+    listener?.(
+      undefined as never,
+      createContextMenuParams({
+        frame,
+        linkURL: "https://example.com/page",
+        menuSourceType: "keyboard",
+        x: 15,
+        y: 25,
+      }),
+    );
+    expect(popup).toHaveBeenLastCalledWith({ window, x: 115, y: 65 });
+
+    listener?.(undefined as never, createContextMenuParams({ frame }));
+    expect(popup).toHaveBeenCalledTimes(2);
+
     webContents.destroyed = true;
-    listener?.(undefined as never, createContextMenuParams());
-    expect(popup).toHaveBeenCalledOnce();
+    listener?.(
+      undefined as never,
+      createContextMenuParams({ selectionText: "ignored" }),
+    );
+    expect(popup).toHaveBeenCalledTimes(2);
   });
 
   it("offers Open Link in New Tab and Open Link in External Browser for http(s) links only", () => {

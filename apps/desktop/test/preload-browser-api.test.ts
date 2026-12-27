@@ -95,6 +95,7 @@ const electronMock = vi.hoisted(() => {
   };
 
   const invokeCalls: string[] = [];
+  const invokePayloads: Array<{ channel: string; payload: unknown }> = [];
   const invokeErrors = new Map<string, Error>();
   const listeners = new Map<string, IpcRendererListener>();
   const sendCalls: SendCall[] = [];
@@ -111,6 +112,7 @@ const electronMock = vi.hoisted(() => {
       return exposedName;
     },
     invokeCalls,
+    invokePayloads,
     invokeErrors,
     listeners,
     sendCalls,
@@ -119,6 +121,7 @@ const electronMock = vi.hoisted(() => {
       exposedApi = null;
       exposedName = null;
       invokeCalls.length = 0;
+      invokePayloads.length = 0;
       invokeErrors.clear();
       listeners.clear();
       sendCalls.length = 0;
@@ -137,11 +140,15 @@ const electronMock = vi.hoisted(() => {
       },
     },
     ipcRenderer: {
-      invoke(channel: string): Promise<unknown> {
+      invoke(channel: string, payload?: unknown): Promise<unknown> {
         invokeCalls.push(channel);
+        invokePayloads.push({ channel, payload });
         const error = invokeErrors.get(channel);
 
         if (error !== undefined) return Promise.reject(error);
+
+        if (channel === "omnyo-desktop:show-context-menu")
+          return Promise.resolve(null);
 
         if (channel === "omnyo-desktop:get-server-choices")
           return Promise.resolve([
@@ -896,6 +903,34 @@ describe("desktop preload browser API", () => {
     expect(electronMock.sendCalls).toContainEqual({
       channel: OMNYO_DESKTOP_CLOSE_WINDOW_RESPONSE_CHANNEL,
       payload: false,
+    });
+  });
+
+  it("scales showContextMenu coordinates by the active zoom factor", async () => {
+    const baseRequest = {
+      items: [
+        { type: "item" as const, id: "open", label: "Open", enabled: true },
+      ],
+    };
+
+    electronMock.setZoomFactor(1.25);
+    await api.showContextMenu?.({ ...baseRequest, x: 100, y: 201 });
+    expect(electronMock.invokePayloads.at(-1)).toEqual({
+      channel: "omnyo-desktop:show-context-menu",
+      payload: { ...baseRequest, x: 125, y: 251 },
+    });
+
+    electronMock.setZoomFactor(0.8);
+    await api.showContextMenu?.({ ...baseRequest, x: 100, y: 201 });
+    expect(electronMock.invokePayloads.at(-1)).toEqual({
+      channel: "omnyo-desktop:show-context-menu",
+      payload: { ...baseRequest, x: 80, y: 161 },
+    });
+
+    await api.showContextMenu?.(baseRequest);
+    expect(electronMock.invokePayloads.at(-1)).toEqual({
+      channel: "omnyo-desktop:show-context-menu",
+      payload: baseRequest,
     });
   });
 });
