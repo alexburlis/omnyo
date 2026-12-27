@@ -162,6 +162,10 @@ import {
 } from "./turn-failed.js";
 import { readAutoCompactionMetadata } from "./maintenance-run.js";
 import { markTurnTraceSpan } from "../system/turn-trace.js";
+import {
+  checkMachineReadinessForPreflight,
+  toMachineReadinessApiError,
+} from "../system/machine-readiness.js";
 
 import {
   canRouteStart,
@@ -803,6 +807,8 @@ async function runDispatchAttempt(
     reattemptThread: null,
   };
 
+  let didForceRefreshReadiness = false;
+
   const continueThroughCoreWaits = async (): Promise<void> => {
     if (recovery) assertCheckoutResumeCurrent(deps.db, thread, recovery);
 
@@ -1080,6 +1086,52 @@ async function runDispatchAttempt(
 
           deps.hub.machineHealth.assertCanStart(startHost);
         }
+
+        const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+        const shouldForceRefresh =
+          args.retryOf !== undefined &&
+          automaticOrigin === undefined &&
+          !didForceRefreshReadiness;
+
+        didForceRefreshReadiness = true;
+
+        const readiness = await checkMachineReadinessForPreflight(deps, {
+          hostId: startHost,
+          providerId: thread.providerId,
+          ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+          claudeProfileBinding: thread.claudeProfileBinding ?? null,
+          ...(shouldForceRefresh ? { forceRefresh: true } : {}),
+        });
+
+        if (readiness.kind === "blocked_actionable") {
+          throw toMachineReadinessApiError(readiness, {
+            hostId: startHost,
+            providerId: thread.providerId,
+            ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+            claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
+          });
+        }
+
+        if (readiness.kind === "provisioning") {
+          if (needsImmediateRequest) {
+            throw toMachineReadinessApiError(readiness, {
+              hostId: startHost,
+              providerId: thread.providerId,
+              ...(ownerUserId === undefined
+                ? {}
+                : { actorUserId: ownerUserId }),
+              claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
+            });
+          }
+
+          continued.outcome = waitOn(
+            { kind: "provisioning" },
+            Date.now() + 5_000,
+          );
+
+          return;
+        }
       }
 
       admitted.value = await admitPendingThread(deps, {
@@ -1284,6 +1336,50 @@ async function runDispatchAttempt(
 
   markTurnTraceSpan("dispatch.checkpoint.done");
   const environment = await requireThreadCommandEnvironment(deps, { thread });
+
+  if (
+    args.source.kind !== "operation" ||
+    args.source.maintenance === undefined
+  ) {
+    const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+    const shouldForceRefresh =
+      args.retryOf !== undefined && !didForceRefreshReadiness;
+
+    didForceRefreshReadiness = true;
+
+    const readiness = await checkMachineReadinessForPreflight(deps, {
+      hostId: environment.hostId,
+      providerId: thread.providerId,
+      ...(environment.path ? { cwd: environment.path } : {}),
+      ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+      claudeProfileBinding: thread.claudeProfileBinding ?? null,
+      ...(shouldForceRefresh ? { forceRefresh: true } : {}),
+    });
+
+    if (readiness.kind === "blocked_actionable") {
+      throw toMachineReadinessApiError(readiness, {
+        hostId: environment.hostId,
+        providerId: thread.providerId,
+        ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+        claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
+      });
+    }
+
+    if (readiness.kind === "provisioning") {
+      if (needsImmediateRequest) {
+        throw toMachineReadinessApiError(readiness, {
+          hostId: environment.hostId,
+          providerId: thread.providerId,
+          ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+          claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
+        });
+      }
+
+      return waitOn({ kind: "provisioning" }, Date.now() + 5_000);
+    }
+  }
+
   let explicitStart = explicit;
 
   if (owner) {

@@ -285,7 +285,7 @@ async function forwardDesktopBrowserCommand<
 }
 
 async function withResolvedBridgeLaunch<TResult>(
-  command: CommandOf<"provider.list_models" | "provider.health">,
+  command: CommandOf<"provider.list_models">,
   options: CommandDispatchOptions,
   call: (args: {
     providerId: string;
@@ -1100,10 +1100,28 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
         }),
       }),
     ),
-  "provider.health": (command, options) =>
-    withResolvedBridgeLaunch(command, options, (args) =>
-      options.providerHealth(args),
-    ),
+  "provider.health": async (command, options) => {
+    const [bridgeLaunch, contributedEnv] = await Promise.all([
+      resolveRuntimeBridgeLaunch(command.bridgeLaunch, options),
+      withClaudeProfileEnvironment({
+        options,
+        context: {
+          ...command,
+          contributedEnv: [],
+          ...(command.cwd === undefined
+            ? {}
+            : { workspaceContext: { workspacePath: command.cwd } }),
+        },
+      }),
+    ]);
+
+    return options.providerHealth({
+      providerId: command.providerId,
+      bridgeLaunch,
+      ...(command.cwd === undefined ? {} : { cwd: command.cwd }),
+      ...(contributedEnv.length === 0 ? {} : { contributedEnv }),
+    });
+  },
   "provider.usage": async (command, options) => {
     const [bridgeLaunch, contributedEnv] = await Promise.all([
       resolveRuntimeBridgeLaunch(command.bridgeLaunch, options),

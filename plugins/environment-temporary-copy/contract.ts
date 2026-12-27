@@ -64,6 +64,22 @@ export const temporaryCopyHostContract = defineRpcContract({
       })
       .strict(),
   },
+  checkPrerequisites: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1),
+        branch: branchSelectionSchema,
+        includeLocalEdits: z.boolean(),
+      })
+      .strict(),
+    output: z
+      .object({
+        ok: z.boolean(),
+        hasSetupHook: z.boolean(),
+        issues: z.array(z.string()),
+      })
+      .strict(),
+  },
   createSnapshot: {
     input: z
       .object({

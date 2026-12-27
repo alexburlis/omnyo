@@ -29,6 +29,10 @@ import { resolveBridgeLaunchForProviderId } from "./provider-bridge-launch.js";
 import { mapProviderMaintenanceRequests } from "./provider-maintenance-concurrency.js";
 import { resolvePluginProviderEnvHealth } from "../plugins/plugin-agent-contributions.js";
 import { isSuspendedHostUnavailableError } from "../lib/lifecycle-api-errors.js";
+import {
+  getMachineReadinessService,
+  type MachineReadinessInvalidateScope,
+} from "./machine-readiness.js";
 
 function unknownProviderState(
   provider: ProviderInfo,
@@ -76,6 +80,16 @@ async function getProviderState(
     );
   }
 
+  const readiness = getMachineReadinessService(deps.db);
+
+  const readinessKey = {
+    hostId: args.hostId,
+    providerId: args.provider.id,
+    actorUserId: args.actorUserId,
+  };
+
+  const probeEpoch = readiness.get(readinessKey).invalidationEpoch;
+
   try {
     const discovered = args.discoveredHealth;
 
@@ -110,6 +124,8 @@ async function getProviderState(
     };
 
     if (health.status !== "unauthenticated" && health.status !== "expired") {
+      readiness.recordHealth(readinessKey, health, { epoch: probeEpoch });
+
       return health;
     }
 
@@ -119,17 +135,25 @@ async function getProviderState(
       actorUserId: args.actorUserId,
     });
 
-    if (contributed === null) return health;
+    if (contributed === null) {
+      readiness.recordHealth(readinessKey, health, { epoch: probeEpoch });
 
-    return {
+      return health;
+    }
+
+    const resolvedHealth = {
       ...health,
-      status: "ready",
+      status: "ready" as const,
       statusMessage: contributed.statusMessage,
       accountEmail: null,
       planLabel: contributed.label,
       loginCommand: null,
       localLoginCommand: null,
     };
+
+    readiness.recordHealth(readinessKey, resolvedHealth, { epoch: probeEpoch });
+
+    return resolvedHealth;
   } catch {
     return unknownProviderState(
       args.provider,
@@ -145,18 +169,57 @@ const providerStatesCaches = new WeakMap<
 
 const subscribedProviderStatesDbs = new WeakSet<object>();
 
+function clearProviderStatesEntries(
+  deps: Pick<AppDeps, "db" | "providerRegistry">,
+  scope: MachineReadinessInvalidateScope,
+): void {
+  const cache = providerStatesCaches.get(deps.db);
+
+  if (cache !== undefined) {
+    if (scope.hostId === undefined) {
+      cache.clear();
+    } else {
+      const hostPrefix = `${scope.hostId}\0`;
+      cache.invalidateWhere((key) => key.startsWith(hostPrefix));
+    }
+  }
+
+  if (scope.hostId !== undefined && scope.providerId !== undefined) {
+    deps.providerRegistry.forgetInstalledKey({
+      hostId: scope.hostId,
+      providerId: scope.providerId,
+    });
+  } else if (scope.hostId !== undefined) {
+    deps.providerRegistry.forgetInstalledForHost(scope.hostId);
+  } else {
+    deps.providerRegistry.forgetAllInstalled();
+  }
+}
+
+export function invalidateProviderStatesCache(
+  deps: Pick<AppDeps, "db" | "providerRegistry">,
+  scope: MachineReadinessInvalidateScope = {},
+): void {
+  if (!subscribedProviderStatesDbs.has(deps.db)) {
+    clearProviderStatesEntries(deps, scope);
+  }
+
+  getMachineReadinessService(deps.db).invalidate(scope);
+}
+
 function getProviderStatesCache(
   deps: AppDeps,
 ): AsyncTtlMemo<string, SystemProviderStatesResponse> {
   if (!subscribedProviderStatesDbs.has(deps.db)) {
     subscribedProviderStatesDbs.add(deps.db);
+    const readiness = getMachineReadinessService(deps.db);
+
+    readiness.onInvalidate((scope) => {
+      clearProviderStatesEntries(deps, scope);
+    });
 
     if (typeof deps.hub.onChangedMessage === "function") {
       deps.hub.onChangedMessage((message) => {
-        const cache = providerStatesCaches.get(deps.db);
-
-        if (cache === undefined) return;
-
         if (
           message.entity === "host" &&
           message.changes.some(
@@ -164,13 +227,22 @@ function getProviderStatesCache(
               change === "host-connected" || change === "host-disconnected",
           )
         ) {
-          cache.invalidateWhere((key) => key.startsWith(`${message.id}\0`));
+          if (message.id !== undefined) {
+            invalidateProviderStatesCache(deps, {
+              hostId: message.id,
+              reason: "host_connection_changed",
+            });
+          } else {
+            invalidateProviderStatesCache(deps, {
+              reason: "host_connection_changed",
+            });
+          }
 
           return;
         }
 
         if (message.entity === "system") {
-          cache.clear();
+          invalidateProviderStatesCache(deps, { reason: "system_changed" });
         }
       });
     }
