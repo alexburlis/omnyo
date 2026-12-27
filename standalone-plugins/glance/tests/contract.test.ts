@@ -5,6 +5,26 @@ function card(): CardInput {
   return { status: "working", phase: "build", headline: "The card is being built" };
 }
 
+function previewValid(overrides: { path?: string; mimeType?: string; bytes?: string }) {
+  return cardSchema.safeParse({
+    ...card(),
+    deliverables: [
+      {
+        title: "Result",
+        href: "result.html",
+        preview: {
+          kind: "project-image",
+          projectId: "project-other",
+          path: "uploads/result.png",
+          mimeType: "image/png",
+          alt: "Result",
+          ...overrides,
+        },
+      },
+    ],
+  }).success;
+}
+
 describe("card boundary", () => {
   it("accepts an explicitly owned raster preview independently of its deliverable link", () => {
     const result = cardSchema.parse({
@@ -40,64 +60,12 @@ describe("card boundary", () => {
     "file:result.png",
     "https://example.com/result.png",
   ])("refuses an ambiguous preview path %s", (path) => {
-    expect(
-      cardSchema.safeParse({
-        ...card(),
-        deliverables: [
-          {
-            title: "Result",
-            href: "result.html",
-            preview: {
-              kind: "project-image",
-              projectId: "project-other",
-              path,
-              mimeType: "image/png",
-              alt: "Result",
-            },
-          },
-        ],
-      }).success,
-    ).toBe(false);
+    expect(previewValid({ path })).toBe(false);
   });
 
   it("refuses active image formats and copied image bytes in preview metadata", () => {
-    expect(
-      cardSchema.safeParse({
-        ...card(),
-        deliverables: [
-          {
-            title: "Result",
-            href: "result.html",
-            preview: {
-              kind: "project-image",
-              projectId: "project-other",
-              path: "uploads/result.svg",
-              mimeType: "image/svg+xml",
-              alt: "Result",
-            },
-          },
-        ],
-      }).success,
-    ).toBe(false);
-    expect(
-      cardSchema.safeParse({
-        ...card(),
-        deliverables: [
-          {
-            title: "Result",
-            href: "result.html",
-            preview: {
-              kind: "project-image",
-              projectId: "project-other",
-              path: "uploads/result.png",
-              mimeType: "image/png",
-              alt: "Result",
-              bytes: "base64",
-            },
-          },
-        ],
-      }).success,
-    ).toBe(false);
+    expect(previewValid({ path: "uploads/result.svg", mimeType: "image/svg+xml" })).toBe(false);
+    expect(previewValid({ bytes: "base64" })).toBe(false);
   });
   it.each([
     { status: "working", ask: { question: "Choose a version" } },

@@ -11,13 +11,9 @@ function storage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
 
   return {
-    values,
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => {
       values.set(key, value);
-    },
-    removeItem: (key: string) => {
-      values.delete(key);
     },
   };
 }
@@ -43,17 +39,18 @@ describe("card expansion preferences", () => {
 
   it("preserves current extension fields when saving the next choice", () => {
     const input = storage({ [currentKey]: raw, [oldKey]: "{bad" });
-    expect(writeGlanceExpansion(input, "glance", "thr_one", { revision: 3, open: false })).toEqual({
+
+    const expected = {
       revision: 3,
       open: false,
       future: { order: [2, 1] },
-    });
+    };
+
+    expect(writeGlanceExpansion(input, "glance", "thr_one", { revision: 3, open: false })).toEqual(
+      expected,
+    );
     expect(input.getItem(oldKey)).toBe("{bad");
-    expect(JSON.parse(input.getItem(currentKey) ?? "null")).toEqual({
-      revision: 3,
-      open: false,
-      future: { order: [2, 1] },
-    });
+    expect(JSON.parse(input.getItem(currentKey) ?? "null")).toEqual(expected);
   });
 
   it.each(['{"revision":0,"open":true}', "{bad"])(

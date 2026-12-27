@@ -11,8 +11,8 @@ const emptyProofLookup = async (
   proofs: input.selectors.map(() => ({ status: "missing" as const })),
 });
 
-it("retires an old Needs you card when the thread becomes active before its turn start is recorded, while preserving a fresh status", async () => {
-  const host = createFakePluginHost({
+function attentionHost() {
+  return createFakePluginHost({
     pluginId: "glance",
     sdk: {
       threads: {
@@ -22,6 +22,10 @@ it("retires an old Needs you card when the thread becomes active before its turn
       },
     },
   });
+}
+
+it("retires an old Needs you card when the thread becomes active before its turn start is recorded, while preserving a fresh status", async () => {
+  const host = attentionHost();
 
   try {
     const service = new GlanceService(host.api);
@@ -53,16 +57,7 @@ it("retires an old Needs you card when the thread becomes active before its turn
 });
 
 it("sends each changed card's index entry with its realtime signal", async () => {
-  const host = createFakePluginHost({
-    pluginId: "glance",
-    sdk: {
-      threads: {
-        get: async ({ threadId }) => makeThreadResponse({ id: threadId }),
-        events: { list: async () => [] },
-        experimental_lookupCommandProofs: emptyProofLookup,
-      },
-    },
-  });
+  const host = attentionHost();
 
   try {
     const service = new GlanceService(host.api);

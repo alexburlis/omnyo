@@ -40,14 +40,13 @@ type CardPhase =
       view: CardView | null;
       loaded: boolean;
       current: boolean;
-      generation: number;
     }
   | { kind: "ready"; view: CardView | null; current: boolean }
   | { kind: "failed"; view: CardView | null; loaded: boolean; error: string };
 
 type DiffState =
   | { kind: "idle"; diff: CardDiff | null }
-  | { kind: "loading"; generation: number; diff: CardDiff | null }
+  | { kind: "loading"; diff: CardDiff | null }
   | { kind: "loaded"; diff: CardDiff | null; conversationSeq: number }
   | { kind: "failed"; diff: CardDiff | null; error: string };
 
@@ -65,9 +64,9 @@ type CardEvent =
   | { type: "BOOTSTRAP_PENDING" }
   | { type: "BOOTSTRAP_FAILED"; error: string }
   | { type: "BOOTSTRAP_KEEP_LOADING"; view: CardView | null }
-  | { type: "BOOTSTRAP_READY_SEEDED"; view: CardView | null; generation: number }
-  | { type: "BOOTSTRAP_REVALIDATE"; view: CardView | null; generation: number }
-  | { type: "LOAD_STARTED"; generation: number }
+  | { type: "BOOTSTRAP_READY_SEEDED"; view: CardView | null }
+  | { type: "BOOTSTRAP_REVALIDATE"; view: CardView | null }
+  | { type: "LOAD_STARTED" }
   | { type: "READ_SUCCEEDED"; generation: number; view: CardView | null }
   | { type: "READ_FAILED"; generation: number; error: string }
   | { type: "DIFF_SUCCEEDED"; generation: number; diff: CardDiff; view: CardView | null }
@@ -207,6 +206,8 @@ function transitionCard(resource: CardResource, event: CardEvent): void {
       resource.diffState = { kind: "idle", diff: resource.diffState.diff };
       break;
     case "BOOTSTRAP_FAILED":
+    case "READ_FAILED":
+      if (event.type === "READ_FAILED" && event.generation !== resource.generation) return;
       resource.phase = {
         kind: "failed",
         view: resource.phase.view,
@@ -248,7 +249,6 @@ function transitionCard(resource: CardResource, event: CardEvent): void {
           ? { kind: "idle", diff: null }
           : {
               kind: "loading",
-              generation: event.generation,
               diff: retainedDiff(resource.diffState.diff, event.view),
             };
       break;
@@ -258,11 +258,9 @@ function transitionCard(resource: CardResource, event: CardEvent): void {
         view: event.view,
         loaded: true,
         current: false,
-        generation: event.generation,
       };
       resource.diffState = {
         kind: "loading",
-        generation: event.generation,
         diff: retainedDiff(resource.diffState.diff, event.view),
       };
       break;
@@ -277,11 +275,9 @@ function transitionCard(resource: CardResource, event: CardEvent): void {
         view: resource.phase.view,
         loaded: isPhaseLoaded(resource.phase),
         current: keepCurrent,
-        generation: event.generation,
       };
       resource.diffState = {
         kind: "loading",
-        generation: event.generation,
         diff: resource.diffState.diff,
       };
       break;
@@ -301,16 +297,6 @@ function transitionCard(resource: CardResource, event: CardEvent): void {
               diff: retainedDiff(resource.diffState.diff, event.view),
             }
           : { kind: "idle", diff: retainedDiff(resource.diffState.diff, event.view) };
-      break;
-    case "READ_FAILED":
-      if (event.generation !== resource.generation) return;
-      resource.phase = {
-        kind: "failed",
-        view: resource.phase.view,
-        loaded: isPhaseLoaded(resource.phase),
-        error: event.error,
-      };
-      resource.diffState = { kind: "idle", diff: resource.diffState.diff };
       break;
     case "DIFF_SUCCEEDED": {
       if (event.generation !== resource.generation) return;
@@ -379,7 +365,7 @@ function transitionCard(resource: CardResource, event: CardEvent): void {
   for (const listener of resource.listeners.values()) listener();
 }
 
-function useReconnect(refresh: () => void) {
+export function useReconnect(refresh: () => void) {
   const connection = useRealtimeConnectionState();
   const previous = useRef(connection);
 
@@ -461,32 +447,39 @@ export function useCard(threadId: string) {
     [resource],
   );
 
+  const readCard = useCallback(
+    (generation: number) => {
+      const card = rpc.call("card.read", { threadId });
+      const changes = rpc.call("card.diff", { threadId });
+
+      void card.then(
+        (result) => {
+          transitionCard(resource, {
+            type: "READ_SUCCEEDED",
+            generation,
+            view: result.view,
+          });
+        },
+        () => {
+          transitionCard(resource, {
+            type: "READ_FAILED",
+            generation,
+            error: "Glance could not load the latest card. Retry to check for updates.",
+          });
+        },
+      );
+
+      return settleDiff(generation, card, changes);
+    },
+    [resource, rpc, settleDiff, threadId],
+  );
+
   const load = useCallback(() => {
     const generation = ++resource.generation;
-    transitionCard(resource, { type: "LOAD_STARTED", generation });
+    transitionCard(resource, { type: "LOAD_STARTED" });
 
-    const card = rpc.call("card.read", { threadId });
-    const changes = rpc.call("card.diff", { threadId });
-
-    void card.then(
-      (result) => {
-        transitionCard(resource, {
-          type: "READ_SUCCEEDED",
-          generation,
-          view: result.view,
-        });
-      },
-      () => {
-        transitionCard(resource, {
-          type: "READ_FAILED",
-          generation,
-          error: "Glance could not load the latest card. Retry to check for updates.",
-        });
-      },
-    );
-
-    return settleDiff(generation, card, changes);
-  }, [resource, rpc, settleDiff, threadId]);
+    return readCard(generation);
+  }, [resource, readCard]);
 
   const refresh = useCallback(() => {
     if (bootstrapRef.current.status === "pending") return Promise.resolve();
@@ -558,7 +551,6 @@ export function useCard(threadId: string) {
       transitionCard(resource, {
         type: "BOOTSTRAP_READY_SEEDED",
         view: parsed.data.view,
-        generation,
       });
 
       if (parsed.data.view !== null) {
@@ -570,30 +562,9 @@ export function useCard(threadId: string) {
     }
 
     const view = !isPhaseLoaded(resource.phase) ? parsed.data.view : resource.phase.view;
-    transitionCard(resource, { type: "BOOTSTRAP_REVALIDATE", view, generation });
-
-    const card = rpc.call("card.read", { threadId });
-    const changes = rpc.call("card.diff", { threadId });
-
-    void card.then(
-      (result) => {
-        transitionCard(resource, {
-          type: "READ_SUCCEEDED",
-          generation,
-          view: result.view,
-        });
-      },
-      () => {
-        transitionCard(resource, {
-          type: "READ_FAILED",
-          generation,
-          error: "Glance could not load the latest card. Retry to check for updates.",
-        });
-      },
-    );
-
-    void settleDiff(generation, card, changes);
-  }, [bootstrap, load, resource, rpc, settleDiff, threadId]);
+    transitionCard(resource, { type: "BOOTSTRAP_REVALIDATE", view });
+    void readCard(generation);
+  }, [bootstrap, load, readCard, resource, rpc, settleDiff, threadId]);
 
   const reconcile = useCallback(() => {
     if (resource.listeners.keys().next().value === token.current) void refresh();

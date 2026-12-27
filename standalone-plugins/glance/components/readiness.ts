@@ -213,12 +213,10 @@ function readiness() {
   return shared;
 }
 
-function subscribe(listener: () => void) {
-  return readiness().subscribe(listener);
-}
+function useReadinessSnapshot() {
+  const { subscribe, getSnapshot } = readiness();
 
-function snapshot() {
-  return readiness().getSnapshot();
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 function resyncVisible() {
@@ -276,7 +274,7 @@ function readinessOf(current: ReadinessData, ready: boolean): Readiness {
 
 export function useReadiness(threadId: string): Readiness {
   useReadinessSource();
-  const current = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const current = useReadinessSnapshot();
   const { threads } = experimental_useSidebarThreads();
   const thread = threads.find((entry) => entry.id === threadId);
 
@@ -285,7 +283,7 @@ export function useReadiness(threadId: string): Readiness {
 
 export function useReadinessMap(threads: ReadonlyMap<string, PluginSidebarThread>) {
   useReadinessSource();
-  const current = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const current = useReadinessSnapshot();
 
   return useCallback(
     (threadId: string) =>

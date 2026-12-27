@@ -26,15 +26,11 @@ export interface GlanceDisplay {
 export function resolveGlanceKind(status: PresentationStatus, readyToArchive: boolean): GlanceKind {
   switch (status) {
     case "failed":
-      return "failed";
     case "needs-you":
-      return "needs-you";
     case "blocked":
-      return "blocked";
     case "working":
-      return "working";
     case "waiting":
-      return "waiting";
+      return status;
     case "done":
     case "finished":
       return readyToArchive ? "ready-to-archive" : "done";
@@ -91,15 +87,7 @@ export function describeStatus(status: string, line: string, detail?: string): s
 }
 
 export function changedFields(diff: CardDiff | null): ReadonlySet<string> {
-  if (diff === null || diff.changes.length === 0) return new Set();
-
-  const fields = new Set<string>();
-
-  for (const change of diff.changes) {
-    fields.add(change.field);
-  }
-
-  return fields;
+  return new Set(diff?.changes.map((change) => change.field));
 }
 
 export type DeliverableIconName = "GitPullRequest" | "Images" | "Code" | "FileText" | "Globe";

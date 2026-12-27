@@ -35,6 +35,20 @@ function objectUrls() {
   return { create, revoke };
 }
 
+function renderPreview(
+  read: (input: {
+    projectId: string;
+    path: string;
+    signal?: AbortSignal;
+  }) => Promise<{ bytes: Uint8Array; sizeBytes: number; mimeType: string }>,
+) {
+  return renderSlot(
+    { component: () => <ProjectImagePreview image={image} title="Result" /> },
+    {},
+    { sdk: { projects: { attachments: { read } } } },
+  );
+}
+
 describe("project image delivery", () => {
   it("does not create a temporary image after its view closes during the read", async () => {
     const urls = objectUrls();
@@ -47,11 +61,7 @@ describe("project image delivery", () => {
         }),
     );
 
-    renderSlot(
-      { component: () => <ProjectImagePreview image={image} title="Result" /> },
-      {},
-      { sdk: { projects: { attachments: { read } } } },
-    );
+    renderPreview(read);
     fireEvent.click(screen.getByRole("button", { name: "View image" }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
     cleanup();
@@ -71,13 +81,7 @@ describe("project image delivery", () => {
       }),
     );
 
-    const view = renderSlot(
-      { component: () => <ProjectImagePreview image={image} title="Result" /> },
-      {},
-      {
-        sdk: { projects: { attachments: { read } } },
-      },
-    );
+    const view = renderPreview(read);
 
     expect(read).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View image" }));
@@ -105,11 +109,7 @@ describe("project image delivery", () => {
         : { bytes, sizeBytes: bytes.length, mimeType: "image/png" };
     });
 
-    renderSlot(
-      { component: () => <ProjectImagePreview image={image} title="Result" /> },
-      {},
-      { sdk: { projects: { attachments: { read } } } },
-    );
+    renderPreview(read);
     fireEvent.click(screen.getByRole("button", { name: "View image" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "does not match its image format",
@@ -135,11 +135,7 @@ describe("project image delivery", () => {
       alt: "Next preview",
     };
 
-    const view = renderSlot(
-      { component: () => <ProjectImagePreview image={image} title="Result" /> },
-      {},
-      { sdk: { projects: { attachments: { read } } } },
-    );
+    const view = renderPreview(read);
 
     fireEvent.click(screen.getByRole("button", { name: "View image" }));
     await screen.findByRole("img", { name: image.alt });

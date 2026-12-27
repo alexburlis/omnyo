@@ -1,3 +1,4 @@
+import { deferred } from "./fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createFakePluginHost,
@@ -10,16 +11,11 @@ import { GlanceService } from "../lib/service";
 
 type EventRow = Awaited<ReturnType<PluginApi["sdk"]["threads"]["events"]["list"]>>[number];
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
+function serviceFor(host: FakePluginHost) {
+  hosts.push(host);
+  host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
 
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-
-  return { promise, resolve, reject };
+  return new GlanceService(host.api);
 }
 
 function cursor(seq: number): EventRow[] {
@@ -65,9 +61,7 @@ describe("Glance service current reads", () => {
       },
     });
 
-    hosts.push(host);
-    host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
-    const service = new GlanceService(host.api);
+    const service = serviceFor(host);
 
     const previews = [
       { projectId: "project-a", path: "uploads/same.png" },
@@ -140,9 +134,7 @@ describe("Glance service current reads", () => {
       },
     });
 
-    hosts.push(host);
-    host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
-    const service = new GlanceService(host.api);
+    const service = serviceFor(host);
     await service.save(
       "thread-1",
       cardSchema.parse({ status: "working", phase: "build", headline: "Previous card" }),
@@ -261,9 +253,7 @@ describe("Glance service current reads", () => {
       },
     });
 
-    hosts.push(host);
-    host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
-    const service = new GlanceService(host.api);
+    const service = serviceFor(host);
     await service.save(
       "thread-1",
       cardSchema.parse({
@@ -305,9 +295,7 @@ describe("Glance service current reads", () => {
       sdk: { threads: { get, events: { list } } },
     });
 
-    hosts.push(host);
-    host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
-    const service = new GlanceService(host.api);
+    const service = serviceFor(host);
     await service.save(
       "thread-1",
       cardSchema.parse({ status: "working", phase: "build", headline: "Stored outcome" }),
@@ -335,9 +323,7 @@ describe("Glance service current reads", () => {
         sdk: { threads: { get: getThread, events: { list } } },
       });
 
-      hosts.push(host);
-      host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
-      const service = new GlanceService(host.api);
+      const service = serviceFor(host);
       let settled = false;
 
       const read = service.get("thread-1").then((value) => {
@@ -375,9 +361,7 @@ describe("Glance service current reads", () => {
         sdk: { threads: { get: () => thread.promise, events: { list: () => events.promise } } },
       });
 
-      hosts.push(host);
-      host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
-      const service = new GlanceService(host.api);
+      const service = serviceFor(host);
       const validationError = new Error("Thread validation unavailable");
       const read = service.get("thread-1").catch((error) => error);
 
@@ -431,9 +415,7 @@ describe("Glance service current reads", () => {
       sdk: { threads: { get: getThread, events: { list } } },
     });
 
-    hosts.push(host);
-    host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
-    const service = new GlanceService(host.api);
+    const service = serviceFor(host);
     const read = service.get("thread-1");
     const rejected = expect(read).rejects.toThrow("This chat was deleted");
 
@@ -477,9 +459,7 @@ describe("Glance service current reads", () => {
       },
     });
 
-    hosts.push(host);
-    host.harness.sdk.stub("threads.experimental_lookupCommandProofs", emptyProofLookup);
-    const service = new GlanceService(host.api);
+    const service = serviceFor(host);
     const card = cardSchema.parse({ status: "working", phase: "build", headline: "First outcome" });
     await service.save("thread-1", card, "cli");
     getThread.mockClear();

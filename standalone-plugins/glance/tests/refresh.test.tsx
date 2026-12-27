@@ -1,3 +1,4 @@
+import { glanceRpc } from "./fixtures";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderSlot, type PluginRpcTestHandlers } from "@omnyo/plugin-sdk/testing/app";
@@ -19,26 +20,7 @@ function IndexStatus() {
 afterEach(cleanup);
 
 function handlers(read: PluginRpcTestHandlers<GlanceRpcContract>["cards.index"]) {
-  const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-    "servers.index": () => ({ shelves: [] }),
-    "servers.remember": () => ({ active: [], recent: null }),
-    "servers.read": () => ({ active: [], recent: null }),
-    "servers.restart": () => ({ active: [], recent: null }),
-    "cards.index": read,
-    "card.read": () => ({ view: null }),
-    "card.get": () => ({ view: null, conversationSeq: 0 }),
-    "card.diff": () => ({
-      seenRevision: null,
-      revision: null,
-      conversationSeq: 0,
-      changes: [],
-      newReplies: 0,
-      moreActivity: false,
-    }),
-    "card.markSeen": () => ({ ok: true }),
-  };
-
-  return rpc;
+  return glanceRpc({ "cards.index": read });
 }
 
 describe("Glance refresh failure capture", () => {

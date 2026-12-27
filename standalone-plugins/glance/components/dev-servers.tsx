@@ -1,3 +1,4 @@
+import { useReconnect } from "./data";
 import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
@@ -8,7 +9,6 @@ import {
   UrlLink,
   useComposer,
   useRealtime,
-  useRealtimeConnectionState,
   useRpc,
   type PluginThreadHeaderActionProps,
   type ExperimentalThreadCompanionProps,
@@ -75,20 +75,29 @@ interface ServerGuidance {
   hint: string | null;
 }
 
+function GuidanceNote({ guidance, className }: { guidance: ServerGuidance; className: string }) {
+  const note = guidance.error ?? guidance.hint;
+
+  return note === null ? null : (
+    <p
+      className={`${className} ${guidance.error !== null ? "text-destructive-text" : "text-muted-foreground"}`}
+    >
+      {note}
+    </p>
+  );
+}
+
 function serverGuidance(state: ServerState, detail: string | null, fresh: boolean): ServerGuidance {
   const shown = fresh ? detail : null;
 
   switch (state) {
-    case "error":
-      return { error: null, hint: null };
-    case "stopped":
-      return { error: null, hint: shown };
     case "conflict":
       return { error: shown, hint: null };
+    case "stopped":
     case "host-offline":
-      return { error: null, hint: shown };
     case "unknown":
       return { error: null, hint: shown };
+    case "error":
     case "online":
     case "starting":
       return { error: null, hint: null };
@@ -205,7 +214,6 @@ function ServerChip({
 
   const history = serverHistory(row, recent);
   const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
-  const note = guidance.error ?? guidance.hint;
 
   const trigger = (
     <button
@@ -254,15 +262,7 @@ function ServerChip({
               </span>
             </div>
             <ServerMetaRow row={row} view={view} history={history} />
-            {note !== null ? (
-              <p
-                className={`mt-1 text-[11px] ${
-                  guidance.error !== null ? "text-destructive-text" : "text-muted-foreground"
-                }`}
-              >
-                {note}
-              </p>
-            ) : null}
+            <GuidanceNote guidance={guidance} className="mt-1 text-[11px]" />
             {serverError !== null ? (
               <p className="mt-1 text-[11px] text-destructive-text" role="status">
                 {serverError}
@@ -376,7 +376,6 @@ function ServerListRow({
   const restartable = canRestart(state);
   const history = serverHistory(row, recent);
   const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
-  const note = guidance.error ?? guidance.hint;
 
   return (
     <li className="rounded-lg bg-surface-recessed px-2.5 py-2 text-xs">
@@ -440,15 +439,7 @@ function ServerListRow({
       {history === null ? null : (
         <p className="mt-1 pl-4.5 text-caption text-muted-foreground">{history}</p>
       )}
-      {note !== null ? (
-        <p
-          className={`mt-1 pl-4.5 text-caption wrap-anywhere ${
-            guidance.error !== null ? "text-destructive-text" : "text-muted-foreground"
-          }`}
-        >
-          {note}
-        </p>
-      ) : null}
+      <GuidanceNote guidance={guidance} className="mt-1 pl-4.5 text-caption wrap-anywhere" />
     </li>
   );
 }
@@ -527,10 +518,9 @@ function rememberRetainedShelf(
 ): void {
   const key = shelfCacheKey(pluginId, threadId);
 
-  if (!hasShelfRows(shelf)) {
-    retainedShelves.delete(key);
-  } else {
-    retainedShelves.delete(key);
+  retainedShelves.delete(key);
+
+  if (hasShelfRows(shelf)) {
     retainedShelves.set(key, shelf);
 
     if (retainedShelves.size > MAX_RETAINED_SHELVES) {
@@ -579,15 +569,11 @@ export function resetDevServersCacheForTests(): void {
 function stateFromShelf(shelf: DevServerShelf | null): DevServersData {
   if (shelf === null) return { kind: "empty" };
 
-  const rows = shelfRows(shelf);
+  const data = freshData(shelf);
 
-  if (rows.length === 0) return { kind: "empty" };
-
-  const expiresAt = Math.min(...rows.map((row) => row.status.checkedAt)) + 15000;
-
-  if (expiresAt > Date.now()) return { kind: "fresh", shelf, expiresAt };
-
-  return { kind: "stale", shelf, error: null };
+  return data.kind === "fresh" && data.expiresAt <= Date.now()
+    ? { kind: "stale", shelf, error: null }
+    : data;
 }
 
 function freshData(shelf: DevServerShelf): DevServersData {
@@ -678,7 +664,6 @@ function devServersReducer(
 function useDevServers(threadId: string) {
   const rpc = useRpc<GlanceRpcContract>();
   const pluginId = experimental_usePluginId();
-  const connection = useRealtimeConnectionState();
   const bootstrap = experimental_useThreadBootstrapData(threadId, "servers.read");
   const bootstrapResult = bootstrap.status === "ready" ? bootstrap.result : undefined;
 
@@ -712,7 +697,6 @@ function useDevServers(threadId: string) {
   const pollRef = useRef<PollPhase>({ kind: "stopped" });
   const pollGenerationRef = useRef(0);
   const mountedRef = useRef(false);
-  const previousConnectionRef = useRef(connection);
 
   const shelf =
     state.data.kind === "fresh" || state.data.kind === "stale" ? state.data.shelf : null;
@@ -887,12 +871,7 @@ function useDevServers(threadId: string) {
     };
   }, [runPoll, scheduleNext, stopPoll]);
 
-  useEffect(() => {
-    const previous = previousConnectionRef.current;
-    previousConnectionRef.current = connection;
-
-    if (previous !== "connected" && connection === "connected") void refresh();
-  }, [connection, refresh]);
+  useReconnect(refresh);
 
   const freshExpiresAt = state.data.kind === "fresh" ? state.data.expiresAt : null;
 
@@ -1021,11 +1000,9 @@ function DevServersList({
 }
 
 export function DevServers({ threadId }: { threadId: string }) {
-  const { shelf, views, error, restart, refresh } = useServerViews(threadId);
+  const servers = useServerViews(threadId);
 
-  return (
-    <DevServersList shelf={shelf} views={views} error={error} restart={restart} refresh={refresh} />
-  );
+  return <DevServersList {...servers} />;
 }
 
 type PanelProps = Pick<ExperimentalThreadCompanionProps, "experimental_panel">;
@@ -1035,7 +1012,8 @@ function DevServerChips({
   experimental_panel: Panel,
 }: { threadId: string } & PanelProps) {
   const panel = useRef<HTMLDivElement>(null);
-  const { shelf, views, error, restart, refresh } = useServerViews(threadId);
+  const servers = useServerViews(threadId);
+  const { shelf, views, error, restart, refresh } = servers;
 
   if (views.length === 0 && error === null) return null;
 
@@ -1073,13 +1051,7 @@ function DevServerChips({
         }
       >
         <div className="p-2">
-          <DevServersList
-            shelf={shelf}
-            views={views}
-            error={error}
-            restart={restart}
-            refresh={refresh}
-          />
+          <DevServersList {...servers} />
         </div>
       </Panel>
     );
@@ -1155,13 +1127,7 @@ function DevServerChips({
                 </span>
               )}
             </div>
-            <DevServersList
-              shelf={shelf}
-              views={views}
-              error={error}
-              restart={restart}
-              refresh={refresh}
-            />
+            <DevServersList {...servers} />
           </PopoverContent>
         </Popover>
       )}
@@ -1185,8 +1151,6 @@ export function ComposerDevServers({ experimental_panel }: PanelProps) {
 export function DevServersIndexSync() {
   const rpc = useRpc<GlanceRpcContract>();
   const pluginId = experimental_usePluginId();
-  const connection = useRealtimeConnectionState();
-  const previousConnectionRef = useRef(connection);
   const mountedRef = useRef(true);
 
   const sync = useCallback(() => {
@@ -1219,12 +1183,7 @@ export function DevServersIndexSync() {
     };
   }, [sync]);
 
-  useEffect(() => {
-    const previous = previousConnectionRef.current;
-    previousConnectionRef.current = connection;
-
-    if (previous !== "connected" && connection === "connected") sync();
-  }, [connection, sync]);
+  useReconnect(sync);
 
   useRealtime(serversRealtimeChannel, (payload) => {
     const parsed = serversRealtimePayloadSchema.safeParse(payload);
@@ -1236,7 +1195,8 @@ export function DevServersIndexSync() {
 }
 
 function ServerHeader({ threadId }: { threadId: string }) {
-  const { shelf, views, rows, fresh, error, restart, refresh } = useServerViews(threadId);
+  const servers = useServerViews(threadId);
+  const { rows, fresh, error } = servers;
 
   if (rows.length === 0 && error === null) return null;
   const current = fresh && rows.every((row) => Date.now() - row.status.checkedAt < 15000);
@@ -1274,13 +1234,7 @@ function ServerHeader({ threadId }: { threadId: string }) {
         aria-label="Dev servers"
         className={`w-80 ${serverPopoverClass}`}
       >
-        <DevServersList
-          shelf={shelf}
-          views={views}
-          error={error}
-          restart={restart}
-          refresh={refresh}
-        />
+        <DevServersList {...servers} />
       </PopoverContent>
     </Popover>
   );

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { experimental_Icon as Icon, experimental_useSidebarThreads } from "@omnyo/plugin-sdk/app";
+import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import type { CardPhase, FactTone } from "../contract";
 import type { GlanceKind } from "./glance-model";
@@ -62,15 +62,12 @@ export function GlanceStatusMark({ kind }: { kind: GlanceKind }) {
   switch (kind) {
     case "working":
     case "waiting":
-      return (
-        <span data-glance-mark={kind} aria-hidden="true" className="inline-flex shrink-0">
-          <StatusDot tone={kind === "working" ? "active" : "pending"} />
-        </span>
-      );
     case "needs-you":
+    case "failed":
+    case "done":
       return (
         <span data-glance-mark={kind} aria-hidden="true" className="inline-flex shrink-0">
-          <StatusDot tone="warning" />
+          <StatusDot tone={statusTones[kind]} />
         </span>
       );
 
@@ -82,14 +79,6 @@ export function GlanceStatusMark({ kind }: { kind: GlanceKind }) {
           className="size-3.5 text-destructive-text"
           aria-hidden="true"
         />
-      );
-
-    case "failed":
-    case "done":
-      return (
-        <span data-glance-mark={kind} aria-hidden="true" className="inline-flex shrink-0">
-          <StatusDot tone={kind === "failed" ? "error" : "success"} />
-        </span>
       );
 
     case "ready-to-archive":
@@ -176,28 +165,16 @@ function GoalRow({ goal }: { goal: string }) {
   );
 }
 
-function ThreadGoalRow({ threadId }: { threadId: string }) {
-  const { threads } = experimental_useSidebarThreads();
-  const title = threads.find((thread) => thread.id === threadId)?.displayTitle;
-
-  return title === undefined ? null : <GoalRow goal={title} />;
-}
-
 interface SummaryRowsProps {
   goal: string | null;
-  goalThreadId: string | null;
   headline: string;
   next: NextLine[];
 }
 
-export function SummaryRows({ goal, goalThreadId, headline, next }: SummaryRowsProps) {
+export function SummaryRows({ goal, headline, next }: SummaryRowsProps) {
   return (
     <dl className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1.5 text-sm">
-      {goal !== null ? (
-        <GoalRow goal={goal} />
-      ) : goalThreadId === null ? null : (
-        <ThreadGoalRow threadId={goalThreadId} />
-      )}
+      {goal !== null ? <GoalRow goal={goal} /> : null}
       <Row label="Now">
         <span className="font-medium">{headline}</span>
       </Row>

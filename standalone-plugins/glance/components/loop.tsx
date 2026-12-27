@@ -212,20 +212,31 @@ export function LoopSection({ source }: { source: LoopSource }) {
 
   const busy = editor.kind === "stopping" || editor.kind === "saving";
 
-  const stopLoop = () => {
+  const command = (
+    operation: { kind: "stop" } | { kind: "edit"; trimmed: string; draft: string },
+  ) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
-    setEditor({ kind: "stopping" });
-
-    void source
-      .stop()
+    setEditor(
+      operation.kind === "stop" ? { kind: "stopping" } : { kind: "saving", draft: operation.draft },
+    );
+    const work = operation.kind === "stop" ? source.stop() : source.edit(operation.trimmed);
+    void work
       .then(
         () => {
           if (mountedRef.current) setEditor({ kind: "viewing", error: null });
         },
         () => {
           if (mountedRef.current)
-            setEditor({ kind: "viewing", error: "Could not stop the loop. Try again." });
+            setEditor(
+              operation.kind === "stop"
+                ? { kind: "viewing", error: "Could not stop the loop. Try again." }
+                : {
+                    kind: "editing",
+                    draft: operation.draft,
+                    error: "Could not save the loop. Try again.",
+                  },
+            );
         },
       )
       .finally(() => {
@@ -233,26 +244,8 @@ export function LoopSection({ source }: { source: LoopSource }) {
       });
   };
 
-  const saveEdit = (trimmed: string, draft: string) => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setEditor({ kind: "saving", draft });
-
-    void source
-      .edit(trimmed)
-      .then(
-        () => {
-          if (mountedRef.current) setEditor({ kind: "viewing", error: null });
-        },
-        () => {
-          if (mountedRef.current)
-            setEditor({ kind: "editing", draft, error: "Could not save the loop. Try again." });
-        },
-      )
-      .finally(() => {
-        inFlightRef.current = false;
-      });
-  };
+  const stopLoop = () => command({ kind: "stop" });
+  const saveEdit = (trimmed: string, draft: string) => command({ kind: "edit", trimmed, draft });
 
   const checks = `${loop.iterations} check${loop.iterations === 1 ? "" : "s"}${loop.maxIterations === null ? "" : ` of ${loop.maxIterations}`}`;
 

@@ -1,19 +1,8 @@
+import { deferred } from "./fixtures";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderSlot, type PluginSdkTestFakes } from "@omnyo/plugin-sdk/testing/app";
 import { LoopSection, useChatLoop, type ChatLoop, type LoopSource } from "../components/loop";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
-
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-
-  return { promise, resolve, reject };
-}
 
 function makeLoop(overrides: Partial<ChatLoop> = {}): ChatLoop {
   return {

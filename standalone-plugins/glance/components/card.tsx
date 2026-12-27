@@ -401,16 +401,10 @@ type ActionState = { kind: "idle" } | { kind: "submitting" } | { kind: "failed";
 
 type ArchiveState = { kind: "idle" } | { kind: "archiving" };
 
-export function NotReadyButton({
-  thread,
-  compact = false,
-  quiet = false,
-}: {
-  thread: PluginSidebarThread;
-  compact?: boolean;
-  quiet?: boolean;
-}) {
-  const [state, setState] = useState<ActionState>({ kind: "idle" });
+function useCardAction(
+  thread: PluginSidebarThread,
+  key: "glance/not-ready" | "omnyo--core/archive",
+) {
   const pending = useRef(false);
   const mounted = useRef(false);
 
@@ -430,8 +424,23 @@ export function NotReadyButton({
         ? { id: thread.environment.id, path: thread.environment.path }
         : null,
     },
-    { keys: ["glance/not-ready"] },
+    { keys: [key] },
   )[0]?.action;
+
+  return { action, pending, mounted };
+}
+
+export function NotReadyButton({
+  thread,
+  compact = false,
+  quiet = false,
+}: {
+  thread: PluginSidebarThread;
+  compact?: boolean;
+  quiet?: boolean;
+}) {
+  const [state, setState] = useState<ActionState>({ kind: "idle" });
+  const { action, pending, mounted } = useCardAction(thread, "glance/not-ready");
 
   if (action === undefined) return null;
 
@@ -507,27 +516,7 @@ export function ArchiveButton({
   quiet?: boolean;
 }) {
   const [state, setState] = useState<ArchiveState>({ kind: "idle" });
-  const pending = useRef(false);
-  const mounted = useRef(false);
-
-  useEffect(() => {
-    mounted.current = true;
-
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  const archive = experimental_useThreadActions(
-    {
-      ...thread,
-      shelvedAt: thread.experimental_shelvedAt,
-      environment: thread.environment?.id
-        ? { id: thread.environment.id, path: thread.environment.path }
-        : null,
-    },
-    { keys: ["omnyo--core/archive"] },
-  )[0]?.action;
+  const { action: archive, pending, mounted } = useCardAction(thread, "omnyo--core/archive");
 
   return (
     <button
@@ -989,18 +978,13 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
       setOpen(false);
     };
 
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
+    const outside = (target: EventTarget | null) =>
+      target instanceof Node &&
+      !sectionRef.current?.contains(target) &&
+      !(target instanceof Element && target.closest("[data-omnyo-portaled-overlay]") !== null);
 
-      if (
-        target instanceof Node &&
-        !sectionRef.current?.contains(target) &&
-        !(target instanceof Element && target.closest("[data-omnyo-portaled-overlay]") !== null)
-      ) {
-        pointerDown = { x: event.clientX, y: event.clientY };
-      } else {
-        pointerDown = null;
-      }
+    const onPointerDown = (event: PointerEvent) => {
+      pointerDown = outside(event.target) ? { x: event.clientX, y: event.clientY } : null;
     };
 
     const onPointerUp = (event: PointerEvent) => {
@@ -1009,12 +993,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
       const target = event.target;
       pointerDown = null;
 
-      if (
-        moved < 8 &&
-        target instanceof Node &&
-        !sectionRef.current?.contains(target) &&
-        !(target instanceof Element && target.closest("[data-omnyo-portaled-overlay]") !== null)
-      ) {
+      if (moved < 8 && outside(target)) {
         setOpen(false);
       }
     };
@@ -1152,9 +1131,6 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
       >
         <LastLoaded current={current} loading={loading} />
         <StaleStatus stale={card.stale} />
-        {!current ? (
-          <span className="sr-only">{loading ? "Checking…" : "Update unavailable"}</span>
-        ) : null}
         <span id={statusDescId} className="sr-only">
           {description}
         </span>

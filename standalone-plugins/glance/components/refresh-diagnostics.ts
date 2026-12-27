@@ -1,23 +1,16 @@
+import { z } from "zod";
 import { refreshDiagnosticSchema, type RefreshDiagnostic } from "../contract";
 import { createRandomUuid } from "@omnyo/shared-ui/lib/random-uuid";
 
-const errorMetadataSchema = refreshDiagnosticSchema
-  .pick({
-    status: true,
-    stage: true,
-    name: true,
-    code: true,
-  })
-  .extend({
-    status: refreshDiagnosticSchema.shape.status.catch(null),
-    stage: refreshDiagnosticSchema.shape.stage.catch("unknown"),
-    name: refreshDiagnosticSchema.shape.name.catch("Other"),
-    code: refreshDiagnosticSchema.shape.code
-      .optional()
-      .transform((value) => value ?? null)
-      .catch("unknown"),
-  })
-  .strip();
+const errorMetadataSchema = z.object({
+  status: refreshDiagnosticSchema.shape.status.catch(null),
+  stage: refreshDiagnosticSchema.shape.stage.catch("unknown"),
+  name: refreshDiagnosticSchema.shape.name.catch("Other"),
+  code: refreshDiagnosticSchema.shape.code
+    .optional()
+    .transform((value) => value ?? null)
+    .catch("unknown"),
+});
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Parse the untrusted RPC rejection at this boundary.
 export function captureRefreshFailure(error: unknown, startedAt: number) {

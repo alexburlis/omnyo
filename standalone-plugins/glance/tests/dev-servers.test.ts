@@ -506,38 +506,24 @@ describe("Dev server shelf", () => {
     test.states.set("shared", "stopped");
     await test.service.remember({ threadId: "thread-1", previewId: "shared" });
 
-    await test.host.harness.emitThreadEvent("thread.created", {
-      thread: makeThreadResponse({
-        id: "thread-handoff",
-        environmentId: "environment-1",
-        originKind: "handoff",
-        sourceThreadId: "thread-1",
-      }),
-    });
+    for (const originKind of ["handoff", "fork"] as const) {
+      const threadId = "thread-" + originKind;
+      await test.host.harness.emitThreadEvent("thread.created", {
+        thread: makeThreadResponse({
+          id: threadId,
+          environmentId: "environment-1",
+          originKind,
+          sourceThreadId: "thread-1",
+        }),
+      });
 
-    await vi.waitFor(() => {
-      const handoff = test.service
-        .index()
-        .shelves.find((entry) => entry.threadId === "thread-handoff");
+      await vi.waitFor(() => {
+        const inherited = test.service.index().shelves.find((entry) => entry.threadId === threadId);
 
-      expect(handoff?.shelf.active.map((row) => row.preview.id)).toEqual(["owned"]);
-      expect(handoff?.shelf.recent?.preview.id).toBe("shared");
-    });
-
-    await test.host.harness.emitThreadEvent("thread.created", {
-      thread: makeThreadResponse({
-        id: "thread-fork",
-        environmentId: "environment-1",
-        originKind: "fork",
-        sourceThreadId: "thread-1",
-      }),
-    });
-
-    await vi.waitFor(() => {
-      const forked = test.service.index().shelves.find((entry) => entry.threadId === "thread-fork");
-      expect(forked?.shelf.active.map((row) => row.preview.id)).toEqual(["owned"]);
-      expect(forked?.shelf.recent?.preview.id).toBe("shared");
-    });
+        expect(inherited?.shelf.active.map((row) => row.preview.id)).toEqual(["owned"]);
+        expect(inherited?.shelf.recent?.preview.id).toBe("shared");
+      });
+    }
 
     await test.host.harness.emitThreadEvent("thread.created", {
       thread: makeThreadResponse({

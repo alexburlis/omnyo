@@ -1,3 +1,4 @@
+import { deferred, glanceRpc } from "./fixtures";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,18 +64,6 @@ function server(
   };
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-
-  return { promise, resolve, reject };
-}
-
 function pendingRefreshRead() {
   const pending = deferred<DevServerShelf>();
 
@@ -86,29 +75,20 @@ function pendingRefreshRead() {
   return { pending, read };
 }
 
+function renderRetained(threadId: string, read: Parameters<typeof handlers>[0]) {
+  return renderSlot(
+    { component: DevServers },
+    { threadId },
+    { rpc: handlers(read), realtimeConnectionState: "connecting" },
+  );
+}
+
 function handlers(
   read: PluginRpcTestHandlers<GlanceRpcContract>["servers.read"],
   restart: PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"] = () => empty,
   index: PluginRpcTestHandlers<GlanceRpcContract>["servers.index"] = () => ({ shelves: [] }),
 ): PluginRpcTestHandlers<GlanceRpcContract> {
-  return {
-    "servers.index": index,
-    "servers.remember": () => ({ active: [], recent: null }),
-    "servers.read": read,
-    "servers.restart": restart,
-    "card.read": () => ({ view: null }),
-    "card.get": () => ({ view: null, conversationSeq: 0 }),
-    "card.diff": () => ({
-      seenRevision: null,
-      revision: null,
-      conversationSeq: 0,
-      changes: [],
-      newReplies: 0,
-      moreActivity: false,
-    }),
-    "card.markSeen": () => ({ ok: true }),
-    "cards.index": () => ({ cards: [] }),
-  };
+  return glanceRpc({ "servers.index": index, "servers.read": read, "servers.restart": restart });
 }
 
 function renderDevServers(
@@ -959,14 +939,7 @@ describe("Mobile dev servers", () => {
   it("renders retained shelves synchronously on chat switch even past the freshness window and updates over realtime", async () => {
     const keptRow = server("kept", "online");
 
-    const first = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-kept" },
-      {
-        rpc: handlers(() => ({ active: [keptRow], recent: null })),
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const first = renderRetained("thread-kept", () => ({ active: [keptRow], recent: null }));
 
     await screen.findByRole("link", { name: "Open localhost:4310/kept?fixture=1#ready" });
     first.unmount();
@@ -975,40 +948,19 @@ describe("Mobile dev servers", () => {
     const staleRow = server("stale-kept", "online");
     staleRow.status.checkedAt = Date.now() - 20000;
 
-    const firstStale = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-stale" },
-      {
-        rpc: handlers(() => ({ active: [staleRow], recent: null })),
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const firstStale = renderRetained("thread-stale", () => ({ active: [staleRow], recent: null }));
 
     await screen.findByText("localhost:4310/stale-kept?fixture=1#ready");
     firstStale.unmount();
 
-    const secondStale = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-stale" },
-      {
-        rpc: handlers(() => pending.promise),
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const secondStale = renderRetained("thread-stale", () => pending.promise);
 
     expect(screen.getByText("localhost:4310/stale-kept?fixture=1#ready")).toBeTruthy();
     expect(screen.getByText("Status unknown")).toBeTruthy();
     expect(screen.queryByText("Server status expired. Retry to check it.")).toBeNull();
     secondStale.unmount();
 
-    const switchedBack = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-kept" },
-      {
-        rpc: handlers(() => pending.promise),
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const switchedBack = renderRetained("thread-kept", () => pending.promise);
 
     expect(
       screen.getByRole("link", { name: "Open localhost:4310/kept?fixture=1#ready" }),
@@ -1054,14 +1006,7 @@ describe("Mobile dev servers", () => {
 
     const pending = deferred<DevServerShelf>();
 
-    const shelfSlot = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-prewarmed" },
-      {
-        rpc: handlers(() => pending.promise),
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const shelfSlot = renderRetained("thread-prewarmed", () => pending.promise);
 
     expect(
       screen.getByRole("link", { name: "Open localhost:4310/prewarmed?fixture=1#ready" }),

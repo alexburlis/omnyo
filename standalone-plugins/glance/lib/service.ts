@@ -360,15 +360,18 @@ export class GlanceService {
     let cursor = afterSeq;
     const replies = new Set<string>();
 
-    for (let page = 0; page < 5; page += 1) {
-      const rows = await listEvents(this.api, {
+    const readPage = (limit: "100" | "1") =>
+      listEvents(this.api, {
         threadId,
         order: "asc",
-        limit: "100",
+        limit,
         afterSeq: String(cursor),
         beforeSeq: String(throughSeq + 1),
         types: ["item/completed"],
       });
+
+    for (let page = 0; page < 5; page += 1) {
+      const rows = await readPage("100");
 
       if (rows.length === 0) return { newReplies: replies.size, moreActivity: false };
 
@@ -386,14 +389,7 @@ export class GlanceService {
       cursor = rows.at(-1)?.seq ?? cursor;
     }
 
-    const remaining = await listEvents(this.api, {
-      threadId,
-      order: "asc",
-      limit: "1",
-      afterSeq: String(cursor),
-      beforeSeq: String(throughSeq + 1),
-      types: ["item/completed"],
-    });
+    const remaining = await readPage("1");
 
     return { newReplies: replies.size, moreActivity: remaining.length > 0 };
   }

@@ -96,11 +96,7 @@ interface CompanionSurfaceProps {
   card: VisibleCard;
   seenError: boolean;
   loop: LoopSource;
-  current: boolean;
-  loading: boolean;
-  error: string | null;
-  diff: ReturnType<typeof useChatCard>["source"]["diff"];
-  refresh: () => void;
+  source: ReturnType<typeof useChatCard>["source"];
 }
 
 function CompanionSurface({
@@ -110,11 +106,7 @@ function CompanionSurface({
   card,
   seenError,
   loop,
-  current,
-  loading,
-  error,
-  diff,
-  refresh,
+  source: { current, loading, error, diff, refresh },
 }: CompanionSurfaceProps) {
   if (card.kind === "failed") {
     return (
@@ -208,11 +200,7 @@ function AsideCard({
         card={card}
         seenError={seenError}
         loop={loop}
-        current={source.current}
-        loading={source.loading}
-        error={source.error}
-        diff={source.diff}
-        refresh={source.refresh}
+        source={source}
       />
     </section>
   );
@@ -375,11 +363,7 @@ export function ToolbarCardView({
           card={card}
           seenError={seenError}
           loop={loop}
-          current={source.current}
-          loading={source.loading}
-          error={source.error}
-          diff={source.diff}
-          refresh={source.refresh}
+          source={source}
         />
       </PopoverContent>
     </Popover>
@@ -466,11 +450,7 @@ function OpenCard({
       card={card}
       loop={loop}
       seenError={seenError}
-      current={source.current}
-      loading={source.loading}
-      error={source.error}
-      diff={source.diff}
-      refresh={source.refresh}
+      source={source}
     />
   );
 }

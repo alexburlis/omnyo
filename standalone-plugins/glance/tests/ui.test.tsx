@@ -1,3 +1,4 @@
+import { thread } from "./fixtures";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -351,6 +352,116 @@ async function withSubtitleObserver(
   }
 }
 
+function callbackFor(threadId: string, sourceState: "needs-input" | "error" | "unavailable") {
+  return {
+    id: "wait_one",
+    threadId,
+    sourceThreadId: "thr_source",
+    sourceTitle: "Resources review",
+    reason: "Wait for the reviewed result",
+    createdAt: 1,
+    afterSeq: 0,
+    matchText: "review-result",
+    sourceState,
+  };
+}
+
+function emptyCard() {
+  const { data, rpc } = fixtures();
+  data.view = null;
+  data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
+
+  return rpc;
+}
+
+function launcherCard() {
+  const { data, rpc, view } = fixtures();
+  data.view = {
+    ...view,
+    card: cardSchema.parse({
+      status: "working",
+      phase: "build",
+      headline: "Launcher logic is built and tested",
+      next: "The agent builds the dock",
+    }),
+  };
+
+  return rpc;
+}
+
+function toolbarWait(id: string, reason: string, label: string) {
+  const work = serverWork("waiting", reason, [label]);
+  work.primary.reason.code = "external-wait";
+  work.waits = [{ id, reason, actor: { kind: "external", id: null, label } }];
+
+  return work;
+}
+
+function renderPanel(rpc: GlanceRpc, live: PluginSidebarThread, work?: ServerWork) {
+  const extra: SlotExtra = { sidebarThreads: { threads: [live] } };
+
+  if (work) extra.experimental_threadWork = { [live.id]: work };
+  const Companion = companion().component;
+
+  return renderSlot(
+    {
+      component: () => (
+        <Companion
+          {...companionProps("inline")}
+          threadId={live.id}
+          experimental_panel={({ title, status, summary, children }) => (
+            <section aria-label={title}>
+              <div data-testid="panel-meta">
+                <span data-testid="panel-status">{status}</span>
+                <span data-testid="panel-summary">{summary}</span>
+              </div>
+              {children}
+            </section>
+          )}
+        />
+      ),
+    },
+    {},
+    { rpc, ...extra },
+  );
+}
+
+function renderReadiness(snapshot: SharedInboxSnapshot, work?: ServerWork) {
+  const live = thread("thr_one");
+  const extra: SlotExtra = {};
+
+  if (work) {
+    live.experimental_work = work;
+    extra.experimental_threadWork = { thr_one: work };
+  }
+
+  return renderSlot(
+    composerReadiness(),
+    {},
+    {
+      pluginId: "glance",
+      sdk: tidy({ ids: ["thr_one"], fails: false }),
+      composer: { scope: { kind: "thread", threadId: "thr_one" } },
+      sidebarThreads: { threads: [live] },
+      inboxSnapshot: { snapshot },
+      ...extra,
+    },
+  );
+}
+
+function renderPhone(rpc: GlanceRpc, work: ServerWork) {
+  return renderSlot(
+    { component: GlanceStatusSurfaces },
+    {},
+    {
+      rpc,
+      composer: { scope: { kind: "thread", threadId: "thr_one" } },
+      sidebarThreads: { threads: [thread("thr_one")] },
+      experimental_threadWork: { thr_one: work },
+    },
+  );
+}
+
 function page() {
   const registration = app.navPanels[0];
 
@@ -391,48 +502,6 @@ function serverWork(
   };
 }
 
-function thread(id: string): PluginSidebarThread {
-  return {
-    id,
-    projectId: "proj_one",
-    title: id,
-    titleFallback: null,
-    experimental_subtitle: null,
-    experimental_shelvedAt: null,
-    experimental_shelfSortKey: null,
-    displayTitle: `Chat ${id}`,
-    parentThreadId: null,
-    lifecycleOwnerThreadId: null,
-    sourceThreadId: null,
-    sectionId: null,
-    originKind: null,
-    originPluginId: null,
-    providerId: "codex",
-    status: "idle",
-    runtimeStatus: "idle",
-    queuedWork: "none",
-    hasPendingInteraction: false,
-    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 },
-    indicator: "open",
-    indicatorLabel: null,
-    isUnread: false,
-    isPinned: false,
-    pinnedAt: null,
-    pinSortKey: null,
-    isArchived: false,
-    archivedAt: null,
-    href: `/projects/proj_one/threads/${id}`,
-    isHidden: false,
-    environment: null,
-    host: null,
-    createdAt: 1,
-    updatedAt: 1,
-    lastReadAt: null,
-    lastMessageAt: null,
-    latestAttentionAt: 1,
-  };
-}
-
 describe("Glance user journeys", () => {
   function completedFixture() {
     const fixture = fixtures();
@@ -451,16 +520,7 @@ describe("Glance user journeys", () => {
   }
 
   function completionSdk(): PluginSdkTestFakes {
-    return {
-      plugins: {
-        async callRpc(args) {
-          expect(args.pluginId).toBe("tidy");
-          expect(args.method).toBe("ready_ids");
-
-          return args.outputSchema.parse({ threadIds: ["thr_one"], revision: 1 });
-        },
-      },
-    };
+    return tidy({ ids: ["thr_one"], fails: false });
   }
 
   function coreArchive(run: () => Promise<void>) {
@@ -616,20 +676,7 @@ describe("Glance user journeys", () => {
         kind: sourceState === null ? "none" : "dependency-failed",
         requiredCount: 0,
         optionalCount: 0,
-        callback:
-          sourceState === null
-            ? null
-            : {
-                id: "wait_one",
-                threadId: live.id,
-                sourceThreadId: "thr_source",
-                sourceTitle: "Resources review",
-                reason: "Wait for the reviewed result",
-                createdAt: 1,
-                afterSeq: 0,
-                matchText: "review-result",
-                sourceState,
-              },
+        callback: sourceState === null ? null : callbackFor(live.id, sourceState),
       };
       const saved = { ...view.card, status: savedStatus };
 
@@ -678,17 +725,7 @@ describe("Glance user journeys", () => {
         kind: "dependency-failed",
         requiredCount: 0,
         optionalCount: 0,
-        callback: {
-          id: "wait_one",
-          threadId: live.id,
-          sourceThreadId: "thr_source",
-          sourceTitle: "Resources review",
-          reason: "Wait for the reviewed result",
-          createdAt: 1,
-          afterSeq: 0,
-          matchText: "review-result",
-          sourceState: "needs-input",
-        },
+        callback: callbackFor(live.id, "needs-input"),
       };
 
       const slot = renderCard(rpc, live);
@@ -899,16 +936,7 @@ describe("Glance user journeys", () => {
     await waitFor(() => expect(readyCalls).toBe(1));
     await act(async () => {});
 
-    renderSlot(
-      inlineCard(),
-      {},
-      {
-        rpc,
-        sdk,
-        sidebarThreads: threads,
-        composer: { scope: { kind: "thread", threadId: "thr_two" } },
-      },
-    );
+    renderInline(rpc, { sdk, sidebarThreads: threads }, "thr_two");
 
     const layouts: (string | null)[] = [];
     await waitFor(() => {
@@ -967,16 +995,7 @@ describe("Glance user journeys", () => {
       },
     );
     await act(async () => {});
-    renderSlot(
-      inlineCard(),
-      {},
-      {
-        rpc: pendingRpc,
-        sdk,
-        sidebarThreads: threads,
-        composer: { scope: { kind: "thread", threadId: "thr_three" } },
-      },
-    );
+    renderInline(pendingRpc, { sdk, sidebarThreads: threads }, "thr_three");
 
     expect(document.querySelector("[data-glance-card]")?.getAttribute("data-glance-complete")).toBe(
       "true",
@@ -1152,7 +1171,6 @@ describe("Glance user journeys", () => {
     });
 
     await screen.findAllByText("Ready to review the preview");
-    expect(screen.getAllByText("Ready to review the preview").length).toBeGreaterThan(0);
     expect(screen.getByText("Ship the redesigned preview")).toBeTruthy();
     expect(screen.getByText("Sam selects the release scope")).toBeTruthy();
     expect(screen.getByText("Needs you")).toBeTruthy();
@@ -1464,16 +1482,14 @@ describe("Glance user journeys", () => {
     data.diff = { ...data.diff, changes: [], newReplies: 0 };
     const state: TidyState = { ids: ["thr_ready"], fails: false };
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
+    const slot = renderInline(
+      rpc,
       {
-        rpc,
         sdk: tidy(state),
-        composer: { scope: { kind: "thread", threadId: "thr_ready" } },
         sidebarThreads: { threads: [thread("thr_ready")] },
         sidebarRowStatuses: { thr_ready: foreignRowStatus },
       },
+      "thr_ready",
     );
 
     await screen.findByText("New Glance card live");
@@ -1515,27 +1531,23 @@ describe("Glance user journeys", () => {
       JSON.stringify({ revision: 2, open: true }),
     );
 
-    renderSlot(
-      inlineCard(),
-      {},
+    renderInline(
+      rpc,
       {
         pluginId: "glance",
-        rpc,
         sdk: tidy({ ids: [entry.id], fails: false }),
-        composer: { scope: { kind: "thread", threadId: entry.id } },
         sidebarThreads: { threads: [entry] },
       },
+      entry.id,
     );
   }
 
-  it("hides Tidy's mark during an active turn", async () => {
-    renderMarked({ ...thread("thr_busy"), status: "active", runtimeStatus: "active" });
-    await waitFor(() => expect(cardToggle().getAttribute("data-glance-status")).toBe("working"));
-    await act(async () => {});
-    expect(screen.queryByText("Ready to archive")).toBeNull();
-  });
-
   const openWork: Array<[string, (base: PluginSidebarThread) => PluginSidebarThread, string]> = [
+    [
+      "an active turn",
+      (base) => ({ ...base, status: "active", runtimeStatus: "active" }),
+      "working",
+    ],
     [
       "a background command",
       (base) => ({ ...base, activity: { ...base.activity, backgroundCommands: 1 } }),
@@ -1564,15 +1576,16 @@ describe("Glance user journeys", () => {
     data.cards.push({ ...entry, threadId: "thr_turn", status: "done", phase: "done", next: null });
     data.cards.push({ ...entry, threadId: "thr_asks", status: "done", phase: "done", next: null });
 
-    renderOverview(rpc, [thread("thr_turn"), thread("thr_asks")], {
-      sdk: tidy({ ids: ["thr_turn", "thr_asks"], fails: false }),
-      sidebarThreads: {
-        threads: [
-          { ...thread("thr_turn"), status: "active", runtimeStatus: "active" },
-          { ...thread("thr_asks"), hasPendingInteraction: true },
-        ],
+    renderOverview(
+      rpc,
+      [
+        { ...thread("thr_turn"), status: "active", runtimeStatus: "active" },
+        { ...thread("thr_asks"), hasPendingInteraction: true },
+      ],
+      {
+        sdk: tidy({ ids: ["thr_turn", "thr_asks"], fails: false }),
       },
-    });
+    );
 
     const group = (threadId: string) =>
       document
@@ -1702,9 +1715,7 @@ describe("Glance user journeys", () => {
   });
 
   it("renders nothing for a chat without a card", async () => {
-    const { data, rpc } = fixtures();
-    data.view = null;
-    data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
+    const rpc = emptyCard();
 
     const slot = renderInline(rpc);
 
@@ -1713,9 +1724,7 @@ describe("Glance user journeys", () => {
   });
 
   it("shows the server's chat status as the one-line bar when the chat has no card", async () => {
-    const { data, rpc } = fixtures();
-    data.view = null;
-    data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
+    const rpc = emptyCard();
 
     const slot = renderInline(rpc, {
       experimental_threadWork: {
@@ -1726,22 +1735,12 @@ describe("Glance user journeys", () => {
     const toggle = await slot.findByRole("button", { name: "Chat card" });
     expect(toggle.getAttribute("data-glance-kind")).toBe("waiting");
     expect(toggle.textContent).toBe("The release job is still running.");
-    expect(toggle.textContent).not.toContain("Waiting");
     fireEvent.click(toggle);
     expect(slot.getByText("Release job")).toBeTruthy();
   });
 
   it("labels the card with the server's status and reason instead of its own guess", async () => {
-    const { data, rpc, view } = fixtures();
-    data.view = {
-      ...view,
-      card: cardSchema.parse({
-        status: "working",
-        phase: "build",
-        headline: "Launcher logic is built and tested",
-        next: "The agent builds the dock",
-      }),
-    };
+    const rpc = launcherCard();
     const live = thread("thr_one");
     live.runtimeStatus = "error";
     const reason = "The last agent run failed and needs recovery.";
@@ -1759,16 +1758,7 @@ describe("Glance user journeys", () => {
   });
 
   it("keeps the agent's headline on the one-line bar without duplicating Working text", async () => {
-    const { data, rpc, view } = fixtures();
-    data.view = {
-      ...view,
-      card: cardSchema.parse({
-        status: "working",
-        phase: "build",
-        headline: "Launcher logic is built and tested",
-        next: "The agent builds the dock",
-      }),
-    };
+    const rpc = launcherCard();
 
     renderCard(rpc, thread("thr_one"), {
       experimental_threadWork: {
@@ -1778,7 +1768,6 @@ describe("Glance user journeys", () => {
 
     await waitFor(() => expect(cardToggle().getAttribute("data-glance-kind")).toBe("working"));
     expect(cardToggle().textContent).toBe("Launcher logic is built and tested");
-    expect(cardToggle().textContent).not.toContain("Working");
     expect(screen.queryByText("The agent is working.")).toBeNull();
   });
 
@@ -2315,27 +2304,7 @@ describe("Glance user journeys", () => {
 
   it("uses the composer disclosure for Glance without a second header or close control", async () => {
     const { rpc } = fixtures();
-    const Companion = companion().component;
-    renderSlot(
-      {
-        component: () => (
-          <Companion
-            {...companionProps("inline")}
-            experimental_panel={({ title, status, summary, children }) => (
-              <section aria-label={title}>
-                <div data-testid="panel-meta">
-                  <span data-testid="panel-status">{status}</span>
-                  <span data-testid="panel-summary">{summary}</span>
-                </div>
-                {children}
-              </section>
-            )}
-          />
-        ),
-      },
-      {},
-      { rpc, sidebarThreads: { threads: [thread("thr_one")] } },
-    );
+    renderPanel(rpc, thread("thr_one"));
     const card = await screen.findByRole("region", { name: "Glance" });
     await within(card).findByText("Ship the redesigned preview");
     expect(within(card).getByTestId("panel-summary").textContent).toBe("Idle");
@@ -2345,46 +2314,13 @@ describe("Glance user journeys", () => {
   });
 
   it("passes live panel summary for loaded, work, and failed card states", async () => {
-    const Companion = companion().component;
-
     const loadedFixtures = fixtures();
-    const loadedView = { ...loadedFixtures.view, threadId: "thr_loaded" };
-
-    const loadedRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-      ...loadedFixtures.rpc,
-      "card.read": () => ({ view: loadedView }),
-      "card.get": () => ({
-        view: loadedView,
-        conversationSeq: loadedFixtures.data.conversationSeq,
-      }),
-    };
+    loadedFixtures.data.view = { ...loadedFixtures.view, threadId: "thr_loaded" };
 
     const activeWork = serverWork("needs-you", "Ready to review the preview");
     const activeThread = { ...thread("thr_loaded"), experimental_work: activeWork };
 
-    const loadedRender = renderSlot(
-      {
-        component: () => (
-          <Companion
-            {...companionProps("inline")}
-            threadId="thr_loaded"
-            experimental_panel={({ title, status, summary, children }) => (
-              <section aria-label={title}>
-                <span data-testid="panel-status">{status}</span>
-                <span data-testid="panel-summary">{summary}</span>
-                {children}
-              </section>
-            )}
-          />
-        ),
-      },
-      {},
-      {
-        rpc: loadedRpc,
-        sidebarThreads: { threads: [activeThread] },
-        experimental_threadWork: { thr_loaded: activeWork },
-      },
-    );
+    const loadedRender = renderPanel(loadedFixtures.rpc, activeThread, activeWork);
 
     const loadedCard = await screen.findByRole("region", { name: "Glance" });
     await within(loadedCard).findByText("Ship the redesigned preview");
@@ -2394,38 +2330,12 @@ describe("Glance user journeys", () => {
     loadedRender.unmount();
 
     const workFixtures = fixtures();
-
-    const workRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-      ...workFixtures.rpc,
-      "card.read": () => ({ view: null }),
-    };
+    workFixtures.data.view = null;
 
     const work = serverWork("working", "Running checks");
     const liveThread = { ...thread("thr_work"), experimental_work: work };
 
-    const workView = renderSlot(
-      {
-        component: () => (
-          <Companion
-            {...companionProps("inline")}
-            threadId="thr_work"
-            experimental_panel={({ title, status, summary, children }) => (
-              <section aria-label={title}>
-                <span data-testid="panel-status">{status}</span>
-                <span data-testid="panel-summary">{summary}</span>
-                {children}
-              </section>
-            )}
-          />
-        ),
-      },
-      {},
-      {
-        rpc: workRpc,
-        sidebarThreads: { threads: [liveThread] },
-        experimental_threadWork: { thr_work: work },
-      },
-    );
+    const workView = renderPanel(workFixtures.rpc, liveThread, work);
 
     const workCard = await screen.findByRole("region", { name: "Glance" });
     expect(within(workCard).getByTestId("panel-summary").textContent).toContain("Running checks");
@@ -2438,25 +2348,7 @@ describe("Glance user journeys", () => {
       "card.read": () => Promise.reject(new Error("Card read failed")),
     };
 
-    renderSlot(
-      {
-        component: () => (
-          <Companion
-            {...companionProps("inline")}
-            threadId="thr_fail"
-            experimental_panel={({ title, status, summary, children }) => (
-              <section aria-label={title}>
-                <span data-testid="panel-status">{status}</span>
-                <span data-testid="panel-summary">{summary}</span>
-                {children}
-              </section>
-            )}
-          />
-        ),
-      },
-      {},
-      { rpc: failRpc, sidebarThreads: { threads: [thread("thr_fail")] } },
-    );
+    renderPanel(failRpc, thread("thr_fail"));
 
     const failCard = await screen.findByRole("region", { name: "Glance" });
     await within(failCard).findByText("Card unavailable");
@@ -2674,19 +2566,9 @@ describe("Glance user journeys", () => {
   });
 
   it("marks a server-update wait with a progress bar in the quiet title-bar pill", async () => {
-    const { data, rpc } = fixtures();
-    data.view = null;
-    data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
+    const rpc = emptyCard();
 
-    const work = serverWork("waiting", "Finishing the Omnyo update", ["Server update"]);
-    work.primary.reason.code = "external-wait";
-    work.waits = [
-      {
-        id: "qmsg_update",
-        reason: "Finishing the Omnyo update",
-        actor: { kind: "external", id: null, label: "Server update" },
-      },
-    ];
+    const work = toolbarWait("qmsg_update", "Finishing the Omnyo update", "Server update");
 
     renderPlacement("toolbar", rpc, { experimental_threadWork: { thr_one: work } });
 
@@ -2706,19 +2588,9 @@ describe("Glance user journeys", () => {
   });
 
   it("shows other statuses as a short label without a progress bar", async () => {
-    const { data, rpc } = fixtures();
-    data.view = null;
-    data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
+    const rpc = emptyCard();
 
-    const work = serverWork("waiting", "The release job is still running.", ["Release job"]);
-    work.primary.reason.code = "external-wait";
-    work.waits = [
-      {
-        id: "wait_release",
-        reason: "The release job is still running.",
-        actor: { kind: "external", id: null, label: "Release job" },
-      },
-    ];
+    const work = toolbarWait("wait_release", "The release job is still running.", "Release job");
 
     renderPlacement("toolbar", rpc, { experimental_threadWork: { thr_one: work } });
 
@@ -2788,9 +2660,7 @@ describe("Glance user journeys", () => {
   });
 
   it("shows the server's chat status in the side card and title bar when the chat has no card", async () => {
-    const { data, rpc } = fixtures();
-    data.view = null;
-    data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
+    const rpc = emptyCard();
 
     const options = {
       rpc,
@@ -2854,8 +2724,6 @@ describe("Glance user journeys", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.getAttribute("data-glance-kind")).toBe("working");
     expect(toggle.textContent).toBe("Wiring progress bars and proof rows");
-    expect(toggle.textContent).not.toContain("Working");
-    expect(toggle.textContent).not.toContain("Chat moved on");
     expect(toggle.querySelector("[data-glance-mark='working']")).not.toBeNull();
     expect(toggle.querySelector("[data-glance-fade]")).not.toBeNull();
 
@@ -3006,17 +2874,7 @@ describe("shared Inbox archive readiness", () => {
       snapshot.inbox[0]!.archiveReady = archiveReady;
 
       if (archiveReady) snapshot.inbox[0]!.reason.kind = "recap";
-      renderSlot(
-        composerReadiness(),
-        {},
-        {
-          pluginId: "glance",
-          sdk: tidy({ ids: ["thr_one"], fails: false }),
-          composer: { scope: { kind: "thread", threadId: "thr_one" } },
-          sidebarThreads: { threads: [thread("thr_one")] },
-          inboxSnapshot: { snapshot },
-        },
-      );
+      renderReadiness(snapshot);
 
       await act(async () => {});
 
@@ -3033,23 +2891,11 @@ describe("shared Inbox archive readiness", () => {
   it("shows cleaned chat recap and distinct archive reason in composer readiness without RPCs", async () => {
     const work = serverWork("ready-to-archive", "All checks passed (reported by the agent)");
     work.assessment.recap = "Shipped overview fixes for Ready to archive (reported by the agent)";
-    const live = { ...thread("thr_one"), experimental_work: work };
     const snapshot = statusSnapshot("finished", "All checks passed");
     snapshot.inbox[0]!.archiveReady = true;
     snapshot.inbox[0]!.reason.kind = "recap";
 
-    const slot = renderSlot(
-      composerReadiness(),
-      {},
-      {
-        pluginId: "glance",
-        sdk: tidy({ ids: ["thr_one"], fails: false }),
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-        sidebarThreads: { threads: [live] },
-        experimental_threadWork: { thr_one: work },
-        inboxSnapshot: { snapshot },
-      },
-    );
+    const slot = renderReadiness(snapshot, work);
 
     const group = await screen.findByRole("group", { name: "Ready to archive" });
     expect(group.textContent).toContain("Shipped overview fixes for Ready to archive");
@@ -3061,24 +2907,12 @@ describe("shared Inbox archive readiness", () => {
   it("falls back to inbox snapshot recap and avoids duplicate summary and reason text", async () => {
     const work = serverWork("ready-to-archive", "Shipped overview fixes (reported by the agent)");
     work.assessment.recap = null;
-    const live = { ...thread("thr_one"), experimental_work: work };
     const snapshot = statusSnapshot("finished", "Shipped overview fixes");
     snapshot.inbox[0]!.archiveReady = true;
     snapshot.inbox[0]!.reason.kind = "recap";
     snapshot.inbox[0]!.recap = "Shipped overview fixes";
 
-    renderSlot(
-      composerReadiness(),
-      {},
-      {
-        pluginId: "glance",
-        sdk: tidy({ ids: ["thr_one"], fails: false }),
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-        sidebarThreads: { threads: [live] },
-        experimental_threadWork: { thr_one: work },
-        inboxSnapshot: { snapshot },
-      },
-    );
+    renderReadiness(snapshot, work);
 
     const group = await screen.findByRole("group", { name: "Ready to archive" });
     expect(group.textContent?.match(/Shipped overview fixes/g)).toHaveLength(1);
@@ -3328,16 +3162,7 @@ describe("finished subtitles", () => {
       ],
     };
 
-    const slot = renderSlot(
-      { component: GlanceStatusSurfaces },
-      {},
-      {
-        rpc,
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-        sidebarThreads: { threads: [thread("thr_one")] },
-        experimental_threadWork: { thr_one: work },
-      },
-    );
+    const slot = renderPhone(rpc, work);
 
     const inline = '[data-glance-status-surface="card"]';
     const composer = '[data-glance-status-surface="composer"]';
@@ -3369,16 +3194,7 @@ describe("finished subtitles", () => {
       })),
     };
 
-    const slot = renderSlot(
-      { component: GlanceStatusSurfaces },
-      {},
-      {
-        rpc,
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-        sidebarThreads: { threads: [thread("thr_one")] },
-        experimental_threadWork: { thr_one: work },
-      },
-    );
+    const slot = renderPhone(rpc, work);
 
     const toggle = await screen.findByRole("button", { name: "Chat card" });
 

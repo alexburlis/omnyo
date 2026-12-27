@@ -171,6 +171,16 @@ afterEach(async () => {
   for (const host of hosts.splice(0)) await host.harness.dispose();
 });
 
+async function ageSeen(test: ReturnType<typeof fixture>) {
+  test.setMaxSeq(5);
+  await test.save(card("Original headline"));
+  const first = await test.get();
+
+  await test.seen(first.view!.revision, first.conversationSeq);
+
+  for (let index = 0; index < 55; index += 1) await test.save(card(`New headline ${index}`));
+}
+
 describe("Glance server", () => {
   it("reads legacy decision cards as status without changing their stored revisions", async () => {
     const test = fixture();
@@ -222,21 +232,16 @@ describe("Glance server", () => {
     const failures = test.harness.inspection.logEntries.filter((entry) => entry.level === "warn");
     expect(failures).toHaveLength(1);
     expect(JSON.parse(failures[0]!.message)).toEqual({ event: "refresh-failure", ...diagnostic });
-    expect(
-      rpcContract["cards.index"].input.safeParse({
-        diagnostic: { ...diagnostic, message: "private fixture text" },
-      }).success,
-    ).toBe(false);
-    expect(
-      rpcContract["cards.index"].input.safeParse({
-        diagnostic: { ...diagnostic, clientBundle: "https://private.invalid/path" },
-      }).success,
-    ).toBe(false);
-    expect(
-      rpcContract["cards.index"].input.safeParse({
-        diagnostic: { ...diagnostic, code: "private-code" },
-      }).success,
-    ).toBe(false);
+
+    for (const invalid of [
+      { message: "private fixture text" },
+      { clientBundle: "https://private.invalid/path" },
+      { code: "private-code" },
+    ])
+      expect(
+        rpcContract["cards.index"].input.safeParse({ diagnostic: { ...diagnostic, ...invalid } })
+          .success,
+      ).toBe(false);
   });
 
   it("persists completed sidebar outcomes through CLI, index, reload and revision diff", async () => {
@@ -396,13 +401,7 @@ describe("Glance server", () => {
   it("keeps the last seen baseline beyond 50 writes and reports bounded new messages", async () => {
     const test = fixture();
 
-    test.setMaxSeq(5);
-    await test.save(card("Original headline"));
-    const first = await test.get();
-
-    await test.seen(first.view!.revision, first.conversationSeq);
-
-    for (let index = 0; index < 55; index += 1) await test.save(card(`New headline ${index}`));
+    await ageSeen(test);
 
     for (let seq = 6; seq <= 110; seq += 1) test.events.push(reply(seq, `Message ${seq}`));
     test.setMaxSeq(110);
@@ -434,13 +433,7 @@ describe("Glance server", () => {
   it("finishes a history read when another view acknowledges and prunes its baseline", async () => {
     const test = fixture();
 
-    test.setMaxSeq(5);
-    await test.save(card("Original headline"));
-    const first = await test.get();
-
-    await test.seen(first.view!.revision, first.conversationSeq);
-
-    for (let index = 0; index < 55; index += 1) await test.save(card(`New headline ${index}`));
+    await ageSeen(test);
     const latest = await test.get();
 
     test.events.push(reply(6, "New reply"));
@@ -634,15 +627,19 @@ describe("Glance server", () => {
 
   it("applies predicted cards out-of-band while preserving explicit fresh cards and rejecting stale turns", async () => {
     const test = fixture();
-    test.events.push({
-      id: "turn-start-1",
-      seq: 10,
-      threadId: "thread-1",
-      scope: { kind: "turn", turnId: "turn-1" },
-      type: "turn/started",
-      data: { providerThreadId: "provider-1" },
-      createdAt: 1_000,
-    });
+
+    const turnStarted = (number: number, seq: number, createdAt: number) =>
+      test.events.push({
+        id: "turn-start-" + number,
+        seq,
+        threadId: "thread-1",
+        scope: { kind: "turn", turnId: "turn-" + number },
+        type: "turn/started",
+        data: { providerThreadId: "provider-1" },
+        createdAt,
+      });
+
+    turnStarted(1, 10, 1_000);
 
     await expect(
       test.harness.callRpc("card.applyPrediction", {
@@ -674,16 +671,7 @@ describe("Glance server", () => {
       },
     });
 
-    // Rejects stale prediction when a newer turn already started.
-    test.events.push({
-      id: "turn-start-2",
-      seq: 20,
-      threadId: "thread-1",
-      scope: { kind: "turn", turnId: "turn-2" },
-      type: "turn/started",
-      data: { providerThreadId: "provider-1" },
-      createdAt: Date.now() - 100,
-    });
+    turnStarted(2, 20, Date.now() - 100);
 
     await expect(
       test.harness.callRpc("card.applyPrediction", {
@@ -701,7 +689,6 @@ describe("Glance server", () => {
       }),
     ).resolves.toEqual({ applied: false });
 
-    // Preserves explicit tool card written during or after the predicted turn.
     await test.save({ ...card("Manual card written in turn"), status: "working" });
     await expect(
       test.harness.callRpc("card.applyPrediction", {
@@ -798,7 +785,6 @@ describe("Glance server", () => {
     expect(initialConfig.instructions).toContain("Reserve done for full delivery and verification");
     expect(initialConfig.instructions).toContain("Check status and exit code against the claim");
 
-    // Startup probe enables automatic mode when composer-predictions reports automatic: true.
     releaseMode({ automatic: true });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -810,7 +796,6 @@ describe("Glance server", () => {
     expect(autoConfig.instructions).toContain("omnyo glance servers --remember");
     expect(initialConfig.instructions).toContain(`\n\n${autoConfig.instructions}`);
 
-    // Explicit push overrides mode cleanly.
     await expect(host.harness.callRpc("card.setAutoMode", { enabled: false })).resolves.toEqual({
       automatic: false,
     });

@@ -418,10 +418,7 @@ export const realtimeCardSchema = realtimePayloadSchema.extend({
 
 export const serversRealtimeChannel = "glance-servers-changed";
 
-export const serversRealtimePayloadSchema = z.object({
-  threadId: z.string(),
-  shelf: devServerShelfSchema,
-});
+export const serversRealtimePayloadSchema = devServerShelfEntrySchema;
 
 export type RealtimeCard = z.infer<typeof realtimeCardSchema>;
 

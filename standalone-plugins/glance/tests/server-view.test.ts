@@ -63,6 +63,7 @@ describe("the Glance chip renders the server view", () => {
     const cases = [
       ["needs-you", "needs-you"],
       ["failed", "failed"],
+      ["blocked", "blocked"],
       ["finished", "open"],
       ["working", "working"],
       ["waiting", "waiting"],
@@ -192,6 +193,7 @@ describe("the Glance chip renders the server view", () => {
         });
         expect(archiveReadiness("ready", null, previous)).toBe("not-ready");
         expect(cardPresentation(reported, undefined, null, previous).status).toBe("unassessed");
+        expect(stale.get(id)?.stale).toBe(true);
         expect(archiveReadiness("ready", ready, stale.get(id) ?? null)).toBe("not-ready");
         expect(current?.recap).toBeNull();
       }

@@ -34,7 +34,6 @@ export interface LoadedCard {
   archive: PluginSidebarThread | null;
   changed: boolean;
   updating: boolean;
-  age: string;
   freshness: string;
   stale: boolean;
 }
@@ -117,7 +116,6 @@ function chatCard(
       diff.seenRevision !== null &&
       (diff.seenRevision < view.revision || diff.newReplies > 0 || diff.moreActivity),
     updating: waitsForServerUpdate(work) && presentation.headline === work?.primary.reason.text,
-    age,
     stale: serverView?.stale ?? false,
     freshness:
       view.staleSince === null

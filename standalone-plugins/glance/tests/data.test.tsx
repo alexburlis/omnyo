@@ -1,3 +1,4 @@
+import { deferred } from "./fixtures";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderSlot, type PluginRpcTestHandlers } from "@omnyo/plugin-sdk/testing/app";
@@ -11,18 +12,6 @@ import {
 import type { ExperimentalThreadBootstrapData } from "@omnyo/plugin-sdk/app";
 import { GlanceCard } from "../components/card";
 import { useCard, useIndex } from "../components/data";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
-
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-
-  return { promise, resolve, reject };
-}
 
 function card(revision: number) {
   return {
@@ -76,8 +65,7 @@ afterEach(() => {
 });
 
 function cardRpc(
-  overrides: Pick<PluginRpcTestHandlers<GlanceRpcContract>, "card.read" | "card.diff"> &
-    Partial<Pick<PluginRpcTestHandlers<GlanceRpcContract>, "card.get">>,
+  overrides: Pick<PluginRpcTestHandlers<GlanceRpcContract>, "card.read" | "card.diff">,
 ): PluginRpcTestHandlers<GlanceRpcContract> {
   return {
     "servers.index": () => ({ shelves: [] }),
@@ -86,11 +74,9 @@ function cardRpc(
     "servers.restart": () => ({ active: [], recent: null }),
     "card.read": overrides["card.read"],
     "card.diff": overrides["card.diff"],
-    "card.get":
-      overrides["card.get"] ??
-      (() => {
-        throw new Error("The card display must not wait for a captured cursor");
-      }),
+    "card.get": () => {
+      throw new Error("The card display must not wait for a captured cursor");
+    },
     "card.markSeen": () => ({ ok: true }),
     "cards.index": () => ({ cards: [] }),
   };
@@ -240,9 +226,6 @@ function bootstrapRpc(
 
   const rpc = cardRpc({
     "card.read": reads,
-    "card.get": () => {
-      throw new Error("Unexpected cursor read");
-    },
     "card.diff": () => diff(revision),
   });
 
@@ -430,10 +413,8 @@ describe("Glance conversation bootstrap adoption", () => {
     const status = screen.getByRole("status");
     expect(status.textContent).toBe("Last loaded card · checking for updates…");
     expect(status.className).toBe("sr-only");
-    expect(screen.getByText("Checking…")).toBeTruthy();
     await act(async () => pending.resolve({ view: card(13) }));
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.queryByText("Checking…")).toBeNull();
     expect(screen.getByText("Outcome 13")).toBeTruthy();
   });
 

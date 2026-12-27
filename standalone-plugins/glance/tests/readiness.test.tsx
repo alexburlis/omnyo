@@ -1,21 +1,10 @@
+import { deferred } from "./fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createTidyReadiness,
   READINESS_ENDED_EVENT,
   READINESS_EVENT,
 } from "../components/readiness";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
-
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-
-  return { promise, resolve, reject };
-}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -66,13 +55,7 @@ describe("Tidy readiness state machine", () => {
     const target = new EventTarget();
     const first = deferred<{ threadIds: string[]; revision: number }>();
     const second = deferred<{ threadIds: string[]; revision: number }>();
-    let calls = 0;
-
-    const load = vi.fn(() => {
-      calls += 1;
-
-      return calls === 1 ? first.promise : second.promise;
-    });
+    const load = vi.fn(() => second.promise).mockReturnValueOnce(first.promise);
 
     const store = createTidyReadiness(target, load);
 

@@ -1,62 +1,19 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderSlot, type PluginRpcTestHandlers } from "@omnyo/plugin-sdk/testing/app";
-import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
+import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { deferred, glanceRpc, thread } from "./fixtures";
 import { ArchiveButton, NotReadyButton } from "../components/card";
 import { useMarkSeen, type CardSource } from "../components/chat-card";
-import { cardSchema, type CardView, type GlanceRpcContract } from "../contract";
+import { cardSchema, type CardView } from "../contract";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
-
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-
-  return { promise, resolve, reject };
-}
-
-function makeThread(id: string): PluginSidebarThread {
+function makeThread(id: string) {
   return {
-    id,
+    ...thread(id),
     projectId: "proj-1",
     title: "Test chat",
-    titleFallback: null,
-    experimental_subtitle: null,
-    experimental_shelvedAt: null,
-    experimental_shelfSortKey: null,
     displayTitle: "Test chat",
-    parentThreadId: null,
-    lifecycleOwnerThreadId: null,
-    sourceThreadId: null,
-    sectionId: null,
-    originKind: null,
-    originPluginId: null,
-    providerId: "codex",
-    status: "idle",
-    runtimeStatus: "idle",
-    queuedWork: "none",
-    hasPendingInteraction: false,
-    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 },
-    indicator: "open",
-    indicatorLabel: null,
-    isUnread: false,
-    isPinned: false,
-    pinnedAt: null,
-    pinSortKey: null,
-    isArchived: false,
-    archivedAt: null,
     href: `/projects/proj-1/threads/${id}`,
-    isHidden: false,
-    environment: null,
-    host: null,
-    createdAt: 1,
     updatedAt: 2,
-    lastReadAt: null,
-    lastMessageAt: null,
-    latestAttentionAt: 1,
   };
 }
 
@@ -78,17 +35,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function deferredAction() {
+  const first = deferred<void>();
+  const second = deferred<void>();
+  const run = vi.fn(() => second.promise).mockReturnValueOnce(first.promise);
+
+  return { first, second, run };
+}
+
 describe("Archive and NotReady button state machines", () => {
   it("prevents concurrent Archive clicks and recovers after settlement", async () => {
-    const first = deferred<void>();
-    const second = deferred<void>();
-    let calls = 0;
-
-    const run = vi.fn(() => {
-      calls += 1;
-
-      return calls === 1 ? first.promise : second.promise;
-    });
+    const { first, second, run } = deferredAction();
 
     const thread = makeThread("thr_1");
 
@@ -124,15 +81,7 @@ describe("Archive and NotReady button state machines", () => {
   });
 
   it("prevents concurrent NotReady clicks and allows retry after failure", async () => {
-    const first = deferred<void>();
-    const second = deferred<void>();
-    let calls = 0;
-
-    const run = vi.fn(() => {
-      calls += 1;
-
-      return calls === 1 ? first.promise : second.promise;
-    });
+    const { first, second, run } = deferredAction();
 
     const thread = makeThread("thr_1");
 
@@ -184,24 +133,7 @@ describe("useMarkSeen state machine", () => {
       },
     );
 
-    const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-      "servers.index": () => ({ shelves: [] }),
-      "servers.remember": () => ({ active: [], recent: null }),
-      "servers.read": () => ({ active: [], recent: null }),
-      "servers.restart": () => ({ active: [], recent: null }),
-      "card.read": () => ({ view: null }),
-      "card.get": () => ({ view: null, conversationSeq: 0 }),
-      "card.diff": () => ({
-        seenRevision: null,
-        revision: null,
-        conversationSeq: 0,
-        changes: [],
-        newReplies: 0,
-        moreActivity: false,
-      }),
-      "card.markSeen": markSeen,
-      "cards.index": () => ({ cards: [] }),
-    };
+    const rpc = glanceRpc({ "card.markSeen": markSeen });
 
     function Probe({
       threadId,

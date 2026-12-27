@@ -117,21 +117,17 @@ export function serverStatus(view: ServerView, work?: WorkSummary | null): Prese
 
       return work.primary.label === "ready-to-archive" ? "finished" : workStatus(work);
     case "failed":
-      return "failed";
     case "blocked":
-      return "blocked";
     case "needs-you":
-      return "needs-you";
+    case "waiting":
+    case "working":
+      return view.state;
     case "finished":
       if (view.stale || view.reason.kind === "unassessed") return "unassessed";
 
       return view.archiveReady ? "finished" : "open";
     case "archive":
       return "done";
-    case "waiting":
-      return "waiting";
-    case "working":
-      return "working";
     case "resting":
       return "open";
   }

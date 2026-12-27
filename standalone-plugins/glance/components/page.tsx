@@ -10,6 +10,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useIndex } from "./data";
+import { formatAge } from "./summary";
 import { archiveReadiness, useReadinessMap } from "./readiness";
 import {
   nextLines,
@@ -80,15 +81,9 @@ function useCollapsedGroups() {
 }
 
 function relativeTime(timestamp: number) {
-  const minutes = Math.floor(Math.max(0, Date.now() - timestamp) / 60000);
+  const age = formatAge(timestamp, Date.now());
 
-  if (minutes === 0) return "Just now";
-
-  if (minutes < 60) return `${minutes}m ago`;
-
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
-
-  return `${Math.floor(minutes / 1440)}d ago`;
+  return age === "just now" ? "Just now" : age;
 }
 
 export function GlancePage() {
@@ -104,9 +99,19 @@ export function GlancePage() {
     if (!thread.isArchived && !thread.isHidden) threads.set(thread.id, thread);
   }
 
-  const activeCards = cards?.filter((card) => threads.has(card.threadId)) ?? [];
+  const activeCards =
+    cards?.flatMap((card) => {
+      const thread = threads.get(card.threadId);
 
-  const hasCard = new Set(activeCards.map((card) => card.threadId));
+      if (!thread) return [];
+
+      const view = serverViews.get(card.threadId) ?? null;
+      const presentation = cardPresentation(card, thread, undefined, view);
+
+      return [{ card, thread, presentation, view }];
+    }) ?? [];
+
+  const hasCard = new Set(activeCards.map(({ card }) => card.threadId));
   const readinessOf = useReadinessMap(threads);
 
   const withoutCard = Array.from(threads.keys()).filter(
@@ -178,16 +183,8 @@ export function GlancePage() {
             ) : null}
             {groups.map((status) => {
               const entries = activeCards
-                .filter(
-                  (card) =>
-                    cardPresentation(
-                      card,
-                      threads.get(card.threadId),
-                      undefined,
-                      serverViews.get(card.threadId) ?? null,
-                    ).status === status,
-                )
-                .toSorted((a, b) => b.updatedAt - a.updatedAt);
+                .filter(({ presentation }) => presentation.status === status)
+                .toSorted((a, b) => b.card.updatedAt - a.card.updatedAt);
 
               if (entries.length === 0) return null;
 
@@ -203,14 +200,7 @@ export function GlancePage() {
                   onOpenChange={(open) => toggle(status, open)}
                 >
                   <ul className="space-y-2 pt-1.5 pb-0.5">
-                    {entries.map((card) => {
-                      const thread = threads.get(card.threadId);
-
-                      if (thread === undefined) return null;
-
-                      const view = serverViews.get(card.threadId) ?? null;
-                      const presentation = cardPresentation(card, thread, undefined, view);
-
+                    {entries.map(({ card, thread, presentation, view }) => {
                       const readiness = archiveReadiness(
                         readinessOf(card.threadId),
                         thread.experimental_work,
@@ -293,7 +283,6 @@ export function GlancePage() {
                                 <div className="mt-2.5 border-t border-border pt-2.5">
                                   <SummaryRows
                                     goal={card.goal}
-                                    goalThreadId={null}
                                     headline={presentation.headline}
                                     next={nextLines(presentation, readiness)}
                                   />
