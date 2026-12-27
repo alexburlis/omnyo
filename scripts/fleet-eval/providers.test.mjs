@@ -71,3 +71,24 @@ test("each suggested guide exists and resolves before a tool action", async () =
     }
   }
 });
+
+test("overlapping guide reads stay in their own catalog", async () => {
+  const sources = [codex.workspace, agy.workspace, claude.workspace].map(
+    (context, i) => {
+      const copy = structuredClone(context);
+      const skill = copy.entries.find((entry) => entry.id === copy.requiredId);
+      skill.content += "\nCatalog " + i;
+
+      return copy;
+    },
+  );
+
+  const replies = await Promise.all(
+    sources.map((source) => lookup(source, { id: source.requiredId })),
+  );
+
+  for (const [i, reply] of replies.entries()) {
+    assert.equal(reply.status, "matched");
+    assert.ok(reply.content.endsWith("Catalog " + i));
+  }
+});

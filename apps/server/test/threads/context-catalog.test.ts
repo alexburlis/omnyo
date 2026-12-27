@@ -165,6 +165,56 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     },
   );
 
+  it("links only an unambiguous enabled CLI guide in each catalog", () => {
+    const describeLookup = (names: string[]) => {
+      const catalog = deriveThreadContextCatalog({
+        sessionId: null,
+        threadId: "thr-cli",
+        environmentId: "env-cli",
+        workspacePath: "/synthetic/ws",
+        providerId: "codex",
+        model: "test",
+        actorUserId: "local-owner",
+        discoveryStrategy: "native-tool-search",
+        supportsNativeUserQuestion: false,
+        questionOwnerThreadId: null,
+        interactiveOnly: false,
+        explicitWaits: false,
+        coreWaitInstructions: "",
+        selectedTools: [],
+        staticInstructions: [],
+        dynamicInstructions: [],
+        skillCatalogEntries: names.map((name) => ({
+          provenance: { kind: "plugin", pluginId: "omnyo-guide" },
+          runtimeSource: {
+            kind: "workspace-path",
+            sourceType: "project",
+            name,
+            description: name,
+            sourceRootPath: "/synthetic/" + name,
+            skillFilePath: "/synthetic/" + name + "/SKILL.md",
+          },
+        })),
+        skillTreeRegistry: new SkillTreeRegistry(),
+        dataDirAgentInstructions: null,
+        workspaceAgentInstructions: null,
+      });
+
+      return catalog.dynamicTools.find(
+        (tool) => tool.name === OMNYO_LOOKUP_TOOL_NAME,
+      )?.description;
+    };
+
+    const other = ["skill-creator", "omnyo-plugin-authoring"];
+    const enabled = describeLookup([...other, "omnyo-cli"]);
+    expect(enabled).toContain('{"id":"skill:omnyo-cli"}');
+    expect(describeLookup(other)).not.toContain("skill:omnyo-cli");
+    expect(describeLookup(["omnyo-cli", "omnyo-cli"])).not.toContain(
+      "skill:omnyo-cli",
+    );
+    expect(describeLookup(["omnyo-cli"])).toBe(enabled);
+  });
+
   it("preserves user content verbatim, legacy plugins eagerly, and separates product skills from user/project skills", async () => {
     await withTestHarness(async (harness) => {
       const skillRoot = path.join(harness.deps.config.dataDir, "fixture-skill");

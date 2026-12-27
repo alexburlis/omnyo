@@ -134,3 +134,17 @@ use `pnpm private:web --prepare`.
 ## Usage privacy
 
 `omnyo settings usage status --json` shows separate weekly-count and client analytics choices, effective restrictions and erasure status. `count on|off` changes the installation-wide count. `analytics on|off` explicitly changes this CLI client's consent; only interactive use contributes. `preview --json` shows safe synthetic fields without collecting an event. `erase` withdraws and asks the configured first-party collector to erase this client's subjects; retry if the result is pending. Keep local proofs until erasure completes. `OMNYO_TELEMETRY=false` disables both purposes before startup. See `docs/usage-privacy.md` for scope, regional notice and retention limits.
+
+## Environment retirement
+
+Use `omnyo environment show <id>` to check the lifecycle, deadline and teardown
+attempts. Archiving or deleting the last live thread starts the provider's
+grace period. Unarchiving cancels a pending retirement. An explicit
+`omnyo environment delete <id>` requests immediate cleanup even under a
+never-retire policy. Cleanup waits for running or stopping runtimes and retries
+on failure. A provider can remove the last source during project deletion.
+
+Once cleanup succeeds, the environment is destroyed and sends fail.
+`omnyo thread restore-environment <id>` asks the provider to restore and
+reattach an unarchived thread without starting a turn. Some providers cannot
+restore. A worktree returns on its former branch but cannot recover uncommitted changes.

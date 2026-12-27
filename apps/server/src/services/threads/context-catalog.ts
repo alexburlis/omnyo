@@ -108,7 +108,7 @@ export const OMNYO_LOOKUP_TOOL: DynamicTool = {
       },
       id: {
         type: "string",
-        description: "Exact id from an ambiguous lookup result.",
+        description: "Exact id from instructions or a lookup result.",
       },
     },
     additionalProperties: false,
@@ -392,6 +392,17 @@ function linkToolGuides(
   }
 
   for (const tool of tools) {
+    if (tool.name === OMNYO_LOOKUP_TOOL_NAME) {
+      const cli = entries.filter((entry) => entry.id === "skill:omnyo-cli");
+
+      if (cli.length === 1 && cli[0]?.pluginId === "omnyo-guide") {
+        tool.description +=
+          '\nBefore running the Omnyo CLI, call omnyo_lookup({"id":"skill:omnyo-cli"}) and read the result. On access denial, preserve the checkpoint. After a timeout, check the original job first.';
+      }
+
+      continue;
+    }
+
     if (tool.exposure !== "deferred-native") continue;
     const owner = owners.get(tool.name)?.pluginId;
 
@@ -763,7 +774,7 @@ export function deriveThreadContextCatalog(args: {
     !hasPluginTool && !hasPluginInstructions && !hasSkills;
 
   if (includeLookup) {
-    projectedTools.unshift(OMNYO_LOOKUP_TOOL);
+    projectedTools.unshift({ ...OMNYO_LOOKUP_TOOL });
     eligibleToolByName.set(OMNYO_LOOKUP_TOOL_NAME, {
       name: OMNYO_LOOKUP_TOOL_NAME,
       pluginId: null,

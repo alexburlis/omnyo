@@ -1249,6 +1249,36 @@ describe("omnyo terminal command output", () => {
     ]);
   });
 
+  it("points a timed-out wait at the original terminal's status and output", async () => {
+    stubServerApi({
+      "v1.terminals.:terminalId.output.$get": vi.fn(async () =>
+        outputResponse({ nextSeq: 1, text: "" }),
+      ),
+    });
+
+    await expect(
+      runCommand(
+        [
+          "terminal",
+          "wait",
+          "term-42",
+          "--from-start",
+          "--contains",
+          "READY",
+          "--timeout",
+          "1ms",
+          "--poll-interval",
+          "2ms",
+        ],
+        register,
+      ),
+    ).rejects.toThrow("process.exit:124");
+
+    expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
+      "omnyo terminal output term-42 --json",
+    );
+  });
+
   it("rejects a wait timeout it cannot read instead of truncating it", async () => {
     await expect(
       runCommand(
