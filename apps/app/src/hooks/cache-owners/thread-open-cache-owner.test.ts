@@ -20,11 +20,19 @@ import {
 import {
   clearPersistedThreadTimelineDisplays,
   estimateThreadTimelineBytes,
+  evictInactiveThreadPayloadCaches,
   forgetThreadOpenCache,
+  getCompletedThreadTimelineDetails,
+  getThreadTimelineHistoryGeneration,
   hasThreadOpenDisplay,
   normalizeThreadTimelineVisitedPages,
   peekPersistedThreadTimelineDisplay,
+  pruneExpiredThreadPayloadCaches,
+  rememberCompletedThreadTimelineDetails,
+  rememberThreadTimelineVisitedPages,
+  restoreThreadTimelineVisitedPages,
   subscribeThreadOpenBudget,
+  THREAD_OPEN_CACHE_GC_MS,
   THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES,
   readPersistedThreadTimelineDisplay,
   rememberThreadOpenRuntimeId,
@@ -607,5 +615,124 @@ describe("persisted display writes for opened chats", () => {
     });
 
     expect(payloadBytes).toBeGreaterThan(2_500 * 200);
+  });
+
+  it("evicts inactive thread visited pages, details, and queries without touching active or sidebar queries", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    clients.push(client);
+
+    const inactiveTimeline = makeThreadTimelineResponse({
+      runtimeId: "runtime",
+    });
+
+    const activeTimeline = makeThreadTimelineResponse({ runtimeId: "runtime" });
+    client.setQueryData(threadTimelineQueryKey("inactive"), inactiveTimeline);
+    client.setQueryData(threadDetailBootstrapQueryKey("inactive"), {
+      id: "inactive",
+    });
+    client.setQueryData(["thread-list"], [{ id: "inactive" }]);
+    client.setQueryData(threadTimelineQueryKey("active"), activeTimeline);
+
+    const generation = getThreadTimelineHistoryGeneration(client, "inactive");
+
+    const detailIdentity = {
+      threadId: "inactive",
+      turnId: "turn-1",
+      sourceSeqStart: 1,
+      sourceSeqEnd: 2,
+      itemId: null,
+    };
+
+    rememberThreadTimelineVisitedPages(client, "inactive", {
+      historyGeneration: generation,
+      latestWindowEndSequence: 10,
+      surfaceKey: "desktop",
+      pages: [{ rows: [row("inactive", "older")], olderCursor: null }],
+    });
+    rememberCompletedThreadTimelineDetails({
+      identity: detailIdentity,
+      queryClient: client,
+      response: { rows: [row("inactive", "detail")] } as never,
+    });
+
+    const unsubscribe = client.getQueryCache().subscribe(() => {});
+
+    const activeQuery = client
+      .getQueryCache()
+      .find({ queryKey: threadTimelineQueryKey("active") });
+
+    const fakeObserver = {
+      options: { queryKey: threadTimelineQueryKey("active") },
+      onQueryUpdate: () => {},
+      onUnsubscribe: () => {},
+    };
+
+    activeQuery?.addObserver(fakeObserver as never);
+
+    try {
+      evictInactiveThreadPayloadCaches(client, "active");
+      expect(client.getQueryData(threadTimelineQueryKey("active"))).toEqual(
+        activeTimeline,
+      );
+
+      evictInactiveThreadPayloadCaches(client, "inactive");
+      expect(
+        restoreThreadTimelineVisitedPages(client, "inactive", {
+          surfaceKey: "desktop",
+        }),
+      ).toBeNull();
+      expect(
+        getCompletedThreadTimelineDetails({
+          identity: detailIdentity,
+          queryClient: client,
+        }),
+      ).toBeNull();
+      expect(
+        client.getQueryData(threadTimelineQueryKey("inactive")),
+      ).toBeUndefined();
+      expect(
+        client.getQueryData(threadDetailBootstrapQueryKey("inactive")),
+      ).toBeUndefined();
+
+      expect(client.getQueryData(["thread-list"])).toEqual([
+        { id: "inactive" },
+      ]);
+    } finally {
+      activeQuery?.removeObserver(fakeObserver as never);
+      unsubscribe();
+    }
+  });
+
+  it("prunes expired visited pages and completed details past THREAD_OPEN_CACHE_GC_MS", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    clients.push(client);
+    const baseNow = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(baseNow);
+
+    try {
+      const generation = getThreadTimelineHistoryGeneration(client, "stale");
+      rememberThreadTimelineVisitedPages(client, "stale", {
+        historyGeneration: generation,
+        latestWindowEndSequence: 5,
+        surfaceKey: "desktop",
+        pages: [{ rows: [row("stale", "old")], olderCursor: null }],
+      });
+
+      expect(pruneExpiredThreadPayloadCaches(client, baseNow + 1_000)).toBe(0);
+      expect(
+        pruneExpiredThreadPayloadCaches(
+          client,
+          baseNow + THREAD_OPEN_CACHE_GC_MS + 1,
+        ),
+      ).toBe(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

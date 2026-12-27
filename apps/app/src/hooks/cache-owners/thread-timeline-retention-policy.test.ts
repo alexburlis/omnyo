@@ -64,4 +64,26 @@ describe("complete timeline retention", () => {
       ),
     ).toEqual([]);
   });
+
+  it("evicts oldest inactive threads when maxInactiveThreads is exceeded even under the byte ceiling", () => {
+    expect(
+      selectTimelineCacheEvictions(
+        timelines({ t1: 1, t2: 1, t3: 1, t4: 1, active: 1 }),
+        new Set(["t1", "t2", "t3", "t4", "active"]),
+        (id) => id === "active",
+        { maxInactiveThreads: 2 },
+      ),
+    ).toEqual(["t1", "t2"]);
+  });
+
+  it("evicts non-retained inactive threads before retained ones under maxInactiveThreads", () => {
+    expect(
+      selectTimelineCacheEvictions(
+        timelines({ retained1: 1, archived1: 1, retained2: 1, active: 1 }),
+        new Set(["retained1", "retained2", "active"]),
+        (id) => id === "active",
+        { maxInactiveThreads: 2 },
+      ),
+    ).toEqual(["archived1"]);
+  });
 });

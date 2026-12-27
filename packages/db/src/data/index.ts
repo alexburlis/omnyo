@@ -508,8 +508,11 @@ export {
 
 export {
   canHydrateRetainedEventOutputRowsWithinDataByteLimit,
+  DEFAULT_RETAINED_EVENT_OUTPUTS_MAX_BYTES,
   deleteArchivedRetainedEventOutputs,
   deleteExpiredRetainedEventOutputs,
+  deleteRetainedEventOutputsOverByteCap,
+  getRetainedEventOutputsStats,
   hydrateRetainedEventOutputRows,
   hydrateRetainedEventOutputRowsWithinDataByteLimit,
   prepareCompletedEventOutputData,
@@ -517,7 +520,22 @@ export {
   insertPreparedRetainedEventOutput,
 } from "./retained-event-outputs.js";
 
-export type { PreparedCompletedEventOutputData } from "./retained-event-outputs.js";
+export type {
+  DeleteRetainedEventOutputsOverByteCapArgs,
+  PreparedCompletedEventOutputData,
+  RetainedEventOutputsStats,
+} from "./retained-event-outputs.js";
+
+export {
+  compactResolvedCommandOutputDeltasWindow,
+  compactRetainedCommandOutputDeltaData,
+  RETAINED_OUTPUT_DELTA_COMPACTION_MIN_BYTES,
+} from "./resolved-item-pruning.js";
+
+export type {
+  CompactResolvedCommandOutputDeltasWindowArgs,
+  CompactResolvedCommandOutputDeltasWindowResult,
+} from "./resolved-item-pruning.js";
 
 export {
   ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
