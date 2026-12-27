@@ -133,15 +133,22 @@ export function findBarViewBounds(
 
 export function registerDesktopWindowPaletteIpc(
   trustedIpc: Pick<TrustedIpcRegistrar, "on">,
-  manager: DesktopFindViewManager,
+  manager:
+    | Pick<DesktopFindViewManager, "setWindowPalette">
+    | readonly Pick<DesktopFindViewManager, "setWindowPalette">[],
 ): void {
+  const managers = Array.isArray(manager) ? manager : [manager];
+
   trustedIpc.on(
     OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
     (event, payload: unknown) => {
       const parsed = omnyoDesktopWindowPaletteSchema.safeParse(payload);
 
-      if (parsed.success)
-        manager.setWindowPalette(event.sender.id, parsed.data);
+      if (!parsed.success) return;
+
+      for (const target of managers) {
+        target.setWindowPalette(event.sender.id, parsed.data);
+      }
     },
   );
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createDesktopDialogWindow } from "../src/desktop-dialog-window";
+import { inspectGeometry } from "./overlay-geometry.mjs";
 
 const desktopBounds = { x: 400, y: 0, width: 520, height: 350 };
 
@@ -458,24 +459,147 @@ export async function DecisionBrowser({ browser, host, wc, evaluate, until }) {
         toast.top * zoom < original.y + original.height,
       "The update must overlap the original native page",
     );
+
+    const findToastView = () =>
+      host.contentView.children.find(
+        (child) =>
+          child !== view &&
+          child.webContents?.getURL?.().includes("Notifications"),
+      );
+
     await until(() => {
-      const bounds = view.getBounds();
+      const toastView = findToastView();
+      const children = host.contentView.children;
 
       return (
-        view.getVisible() &&
-        bounds.height > 0 &&
-        bounds.y >= Math.round(toast.bottom * zoom) &&
-        bounds.y + bounds.height === original.y + original.height
+        toastView !== undefined &&
+        toastView.getVisible() &&
+        children.indexOf(toastView) > children.indexOf(view)
       );
-    }, "live page below the update notification");
+    }, "toast overlay layered above live browser view");
+
+    const toastView = findToastView();
+    assert.ok(toastView);
+    assert.equal(view.getVisible(), true);
+    assert.deepEqual(view.getBounds(), original);
+
+    const toastBounds = toastView.getBounds();
+    assert.ok(
+      toastBounds.x <= Math.floor(toast.left * zoom) &&
+        toastBounds.y <= Math.floor(toast.top * zoom) &&
+        toastBounds.x + toastBounds.width >= Math.ceil(toast.right * zoom) &&
+        toastBounds.y + toastBounds.height >= Math.ceil(toast.bottom * zoom),
+      "Toast overlay must cover the overlapping update notification",
+    );
+
+    await until(
+      () =>
+        toastView.webContents.executeJavaScript(
+          'document.body.textContent?.includes("Desktop 1.2.3 ready") === true',
+        ),
+      "rendered update notification inside native toast overlay",
+    );
+
+    // INVARIANT: Hidden macOS windows stall Viz viewport acks on reused child WebContentsViews after one resize, so measure against the live View bounds.
+    const appSample = await toastView.webContents.executeJavaScript(
+      `(${inspectGeometry.toString()})(document.querySelector(".toast-card"), (el) => el.classList.contains("toast-card"), ${JSON.stringify(
+        {
+          width: toastBounds.width / zoom,
+          height: toastBounds.height / zoom,
+        },
+      )})`,
+    );
+
+    assert.deepEqual(appSample.issues, []);
+    assert.equal(appSample.actions, 3);
+    assert.equal(view.getVisible(), true);
+    assert.deepEqual(view.getBounds(), original);
+
+    await toastView.webContents.executeJavaScript(
+      "document.querySelector('[data-toast-action=\"ghost\"]')?.click()",
+    );
     assert.equal(await step(), "dismissed");
     await until(
-      () => view.getVisible() && view.getBounds().y === original.y,
-      "browser after Later",
+      () => !findToastView() && view.getVisible(),
+      "toast overlay removed after Later",
     );
     assert.deepEqual(view.getBounds(), original);
     console.log(
-      "Update controls cleared the live browser and Later restored its bounds",
+      "Update notification layered above live browser without moving it",
+    );
+
+    const pluginRect = await step();
+    assert.ok(
+      pluginRect.right * zoom > original.x &&
+        pluginRect.left * zoom < original.x + original.width &&
+        pluginRect.bottom * zoom > original.y &&
+        pluginRect.top * zoom < original.y + original.height,
+      "Plugin toast must overlap the original native page",
+    );
+
+    await until(() => {
+      const overlay = findToastView();
+      const children = host.contentView.children;
+
+      return (
+        overlay !== undefined &&
+        overlay.getVisible() &&
+        children.indexOf(overlay) > children.indexOf(view)
+      );
+    }, "plugin toast overlay layered above live browser view");
+
+    const pluginView = findToastView();
+    assert.ok(pluginView);
+    assert.equal(view.getVisible(), true);
+    assert.deepEqual(view.getBounds(), original);
+
+    const pluginBounds = pluginView.getBounds();
+    assert.ok(
+      pluginBounds.x <= Math.floor(pluginRect.left * zoom) &&
+        pluginBounds.y <= Math.floor(pluginRect.top * zoom) &&
+        pluginBounds.x + pluginBounds.width >=
+          Math.ceil(pluginRect.right * zoom) &&
+        pluginBounds.y + pluginBounds.height >=
+          Math.ceil(pluginRect.bottom * zoom),
+      "Toast overlay must cover the overlapping plugin toast",
+    );
+
+    await until(
+      () =>
+        pluginView.webContents.executeJavaScript(
+          'document.body.textContent?.includes("Open chat") === true',
+        ),
+      "rendered plugin toast inside native toast overlay",
+    );
+
+    // INVARIANT: Hidden macOS windows stall Viz viewport acks on reused child WebContentsViews after one resize, so measure against the live View bounds.
+    const pluginSample = await pluginView.webContents.executeJavaScript(
+      `(${inspectGeometry.toString()})(document.querySelector(".toast-card"), (el) => el.classList.contains("toast-card"), ${JSON.stringify(
+        {
+          width: pluginBounds.width / zoom,
+          height: pluginBounds.height / zoom,
+        },
+      )})`,
+    );
+
+    assert.deepEqual(pluginSample.issues, []);
+    assert.equal(pluginSample.actions, 1);
+
+    await pluginView.webContents.executeJavaScript(
+      'document.querySelector("[data-toast-action]")?.click()',
+    );
+    assert.equal(await step(), "plugin-dismissed");
+    await until(
+      () => !findToastView() && view.getVisible(),
+      "plugin toast overlay removed after Open chat",
+    );
+    assert.deepEqual(view.getBounds(), original);
+    assert.equal(
+      await webContents.executeJavaScript("window.pageState"),
+      "preserved",
+    );
+    console.log(
+      "Plugin toast layered above live browser and forwarded Open chat",
     );
 
     assert.equal(await step(), "question");

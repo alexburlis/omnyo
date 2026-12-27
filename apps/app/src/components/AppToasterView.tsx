@@ -4,6 +4,7 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { usePreferredTheme } from "@/hooks/useTheme";
 import { attachSonnerToast } from "./ui/app-toast-runtime";
 import { APP_OVERLAY_LAYER } from "./ui/app-overlay-layers";
+import { DesktopToastOverlayBridge } from "./DesktopToastOverlayBridge";
 
 const SAFE_AREA_TOP =
   "var(--omnyo-safe-area-top, env(safe-area-inset-top, 0px))";
@@ -39,16 +40,19 @@ export function AppToasterView() {
   }, []);
 
   return (
-    <Toaster
-      theme={theme}
-      style={TOASTER_STYLE}
-      position={isCompactViewport ? "top-center" : "top-right"}
-      expand
-      visibleToasts={isCompactViewport ? 2 : 3}
-      gap={8}
-      offset={isCompactViewport ? MOBILE_TOAST_OFFSET : DESKTOP_TOAST_OFFSET}
-      mobileOffset={MOBILE_TOAST_OFFSET}
-      swipeDirections={TOAST_SWIPE_DIRECTIONS}
-    />
+    <>
+      <Toaster
+        theme={theme}
+        style={TOASTER_STYLE}
+        position={isCompactViewport ? "top-center" : "top-right"}
+        expand
+        visibleToasts={isCompactViewport ? 2 : 3}
+        gap={8}
+        offset={isCompactViewport ? MOBILE_TOAST_OFFSET : DESKTOP_TOAST_OFFSET}
+        mobileOffset={MOBILE_TOAST_OFFSET}
+        swipeDirections={TOAST_SWIPE_DIRECTIONS}
+      />
+      <DesktopToastOverlayBridge />
+    </>
   );
 }

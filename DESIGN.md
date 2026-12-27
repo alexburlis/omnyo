@@ -434,7 +434,10 @@ interactive surface must also own hit testing, focus and dismissal.
   distant native control yields. Release input and occlusion on dismissal.
   Browser top-layer elements, iframes, Electron child views, OS dialogs
   and mobile presenters each have separate ordering. Bind them to the right
-  window, fit its work area and restore the owner on dismissal.
+  window, fit its work area and restore the owner on dismissal. Notification
+  toasts that overlap a live native browser view layer above it in a
+  transparent native overlay view without moving or hiding the browser view,
+  and yield to higher portaled overlays.
 - **Review exceptions.** Use [the app layer map](apps/app/src/components/ui/app-overlay-layers.ts)
   and shared components. Keep local stacking inside its owner. The
   [overlay check](scripts/overlay-layers.test.mjs) runs with `pnpm lint`,

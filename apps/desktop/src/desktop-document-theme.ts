@@ -46,3 +46,31 @@ export function desktopDocumentCss({
       outline-offset: 1px;
     }`;
 }
+
+export function desktopToastOverlayThemeCss(): string {
+  return `:root {
+      --warning-text: light-dark(oklch(0.52 0.14 50), oklch(0.75 0.16 50));
+      --timeline-accent: light-dark(oklch(0.55 0.1 250), oklch(0.72 0.09 250));
+      --toast-surface: color-mix(in srgb, var(--popover) 92%, transparent);
+      --toast-glint-soft: color-mix(in srgb, white 3%, transparent);
+      --toast-glint-medium: color-mix(in srgb, white 7%, transparent);
+      --toast-glint-strong: color-mix(in srgb, white 14%, transparent);
+      --toast-rim: linear-gradient(
+        118deg,
+        color-mix(in srgb, white 24%, transparent),
+        var(--toast-glint-strong) 20%,
+        color-mix(in srgb, white 9%, transparent) 52%,
+        var(--toast-glint-strong) 84%,
+        color-mix(in srgb, white 18%, transparent)
+      );
+      --toast-shadow:
+        inset 0 0 0 0.5px var(--toast-glint-medium),
+        inset 0 1px 3px var(--toast-glint-medium),
+        inset 0 -1px 1px var(--toast-glint-medium),
+        0 18px 40px -10px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.4)),
+        0 3px 10px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.3));
+      --toast-action-soft-bg: color-mix(in srgb, var(--foreground) 10%, transparent);
+      --toast-action-soft-hover: color-mix(in srgb, var(--foreground) 17%, transparent);
+      --toast-close-hover: color-mix(in srgb, var(--foreground) 8%, transparent);
+    }`;
+}
