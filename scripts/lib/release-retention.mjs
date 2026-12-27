@@ -56,14 +56,10 @@ async function computeDirectoryBytes(dirPath) {
       } else if (entry.isFile()) {
         try {
           total += (await stat(childPath)).size;
-        } catch {
-          
-        }
+        } catch {}
       }
     }
-  } catch {
-    
-  }
+  } catch {}
 
   return total;
 }
