@@ -9,6 +9,7 @@ import {
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
+  isSentrySettingDisabled,
   BUG_REPORT_EMAIL_MAX_CHARS,
   MAX_RECENT_REPORT_RECEIPTS,
   bugReportEmailSchema,
@@ -24,7 +25,6 @@ import {
 import { summarizeNote } from "./src/scrub.ts";
 import {
   buildSentryFeedbackEnvelope,
-  isSentrySettingDisabled,
   parseSentryDsn,
   resolveSentryTarget,
   sendSentryFeedbackEnvelope,
@@ -148,9 +148,8 @@ export function createReportBugPlugin(options: CreateReportBugPluginOptions = {}
       await api.storage.kv.set(KV_RECENT_REPORTS_KEY, next);
     }
 
-    async function readDefaultEmail(): Promise<string> {
-      const currentSettings = await settings.get();
-      const settingEmail = currentSettings.defaultEmail.trim();
+    async function readDefaultEmail(configured: string): Promise<string> {
+      const settingEmail = configured.trim();
 
       if (settingEmail !== "") return settingEmail;
 
@@ -244,7 +243,7 @@ export function createReportBugPlugin(options: CreateReportBugPluginOptions = {}
 
       const [{ resolution }, defaultEmail, recentReports] = await Promise.all([
         resolveTarget(currentSettings.sentryDsn),
-        readDefaultEmail(),
+        readDefaultEmail(currentSettings.defaultEmail),
         readReceipts(),
       ]);
 

@@ -99,7 +99,8 @@ function transitionSettings(state: SettingsState, event: SettingsEvent): Setting
         save: { kind: "saving", requestId: event.requestId, savedRev: state.editRev },
         feedback: "Saving…",
       };
-    case "SAVE_SUCCEEDED": {
+    case "SAVE_SUCCEEDED":
+    case "SAVE_FAILED": {
       if (
         state.kind !== "ready" ||
         state.save.kind !== "saving" ||
@@ -108,35 +109,11 @@ function transitionSettings(state: SettingsState, event: SettingsEvent): Setting
         return state;
       }
 
-      if (state.editRev !== state.save.savedRev) {
-        return {
-          ...state,
-          save: { kind: "idle" },
-          feedback: "",
-        };
-      }
-
-      return {
-        ...state,
-        config: event.config,
-        save: { kind: "idle" },
-        feedback: "Saved",
-      };
+      const settled = { ...state, save: { kind: "idle" } as const };
+      if (event.type === "SAVE_FAILED") return { ...settled, feedback: event.message };
+      if (state.editRev !== state.save.savedRev) return { ...settled, feedback: "" };
+      return { ...settled, config: event.config, feedback: "Saved" };
     }
-    case "SAVE_FAILED":
-      if (
-        state.kind !== "ready" ||
-        state.save.kind !== "saving" ||
-        state.save.requestId !== event.requestId
-      ) {
-        return state;
-      }
-
-      return {
-        ...state,
-        save: { kind: "idle" },
-        feedback: event.message,
-      };
     case "SET_FEEDBACK":
       if (state.kind !== "ready") return state;
 

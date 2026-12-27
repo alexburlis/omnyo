@@ -1,3 +1,4 @@
+import { assertNever } from "./assert-never.ts";
 import { createHash } from "node:crypto";
 import type { PluginApi, PluginInteractionCancelReason } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -44,10 +45,6 @@ const SETTLED_REASONS: ReadonlySet<PluginInteractionCancelReason> = new Set([
   "timeout",
   "thread-deleted",
 ]);
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
-}
 
 export function proposalKey(sourceThreadId: string, threadIds: readonly string[]): string {
   const digest = createHash("sha256")
@@ -276,34 +273,19 @@ export function createArchiveProposals(
           case "withdrawing":
             break;
           case "pending":
-            if (entry.record.createdAt + PROPOSAL_LIFETIME_MS <= now()) {
-              await withdraw(key);
-            } else if (!entry.record.chats.some(({ threadId }) => readyIds.has(threadId))) {
-              await withdraw(key);
-            } else {
-              launch(key, entry.record);
-            }
+          case "failed":
+          case "pinned": {
+            const approving = entry.kind === "pinned" && entry.approving;
 
-            break;
-          case "pinned":
-            if (entry.record.createdAt + PROPOSAL_LIFETIME_MS <= now()) {
-              await withdraw(key);
-            } else if (
-              !entry.approving &&
-              !entry.record.chats.some(({ threadId }) => readyIds.has(threadId))
+            if (
+              entry.record.createdAt + PROPOSAL_LIFETIME_MS <= now() ||
+              (!approving && !entry.record.chats.some(({ threadId }) => readyIds.has(threadId)))
             ) {
               await withdraw(key);
-            }
-
+            } else if (entry.kind === "pending") launch(key, entry.record);
             break;
-          case "failed":
-            if (entry.record.createdAt + PROPOSAL_LIFETIME_MS <= now()) {
-              await withdraw(key);
-            } else if (!entry.record.chats.some(({ threadId }) => readyIds.has(threadId))) {
-              await withdraw(key);
-            }
+          }
 
-            break;
           default:
             assertNever(entry);
         }

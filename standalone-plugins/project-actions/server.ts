@@ -111,29 +111,13 @@ function toPublicRun(state: RunState): Run {
         activity: state.activity,
       };
     case "succeeded":
-      return {
-        id: state.id,
-        status: "succeeded",
-        detail: state.detail,
-        url: state.url,
-        startedAt: null,
-        activity: null,
-      };
     case "failed":
-      return {
-        id: state.id,
-        status: "failed",
-        detail: state.detail,
-        url: null,
-        startedAt: null,
-        activity: null,
-      };
     case "stopped":
       return {
         id: state.id,
-        status: "stopped",
+        status: state.status,
         detail: state.detail,
-        url: null,
+        url: state.status === "succeeded" ? state.url : null,
         startedAt: null,
         activity: null,
       };
@@ -625,15 +609,10 @@ export default function plugin(api: PluginApi) {
     if (isRunBusy(runs.get(runKey))) throw new Error("This action is already running.");
 
     if (action.kind === "url") {
-      const fallback: TerminalRunState = {
-        id,
-        status: "succeeded",
-        detail: "Ready to open",
-        url: action.url,
-      };
-
       const next = dispatchRun(runKey, { type: "OPEN_URL", projectId, id, url: action.url });
-      const initial = toPublicRun(next ?? fallback);
+
+      if (!next) throw new Error("Project action did not start.");
+      const initial = toPublicRun(next);
 
       return { initial, done: Promise.resolve(initial) };
     }
@@ -650,18 +629,8 @@ export default function plugin(api: PluginApi) {
       startedAt,
     });
 
-    const initial = toPublicRun(
-      startedRun ?? {
-        id,
-        status: "running",
-        projectId,
-        runId,
-        hostId: action.hostId,
-        detail: "Running",
-        startedAt,
-        activity: null,
-      },
-    );
+    if (!startedRun) throw new Error("Project command did not start.");
+    const initial = toPublicRun(startedRun);
 
     const done = (async () => {
       let outcome: TerminalRunState;

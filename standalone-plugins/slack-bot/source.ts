@@ -1,11 +1,7 @@
 import type { BotSourceAdapter, PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { SlackApi } from "./slack-api.js";
-import { digest } from "./sources.js";
-
-const key = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u);
-
-const user = z.string().regex(/^[UW][A-Z0-9]+$/u);
+import { digest, key, userId as user, channelId } from "./sources.js";
 
 const metadata = z.strictObject({
   installationId: key,
@@ -40,7 +36,7 @@ export function slackSource(api: PluginApi, ready: () => boolean): BotSourceAdap
         !scope.rule ||
         !key.safeParse(organizationId).success ||
         !user.safeParse(accountId).success ||
-        !/^[DCG][A-Z0-9]+$/u.test(resourceId)
+        !channelId.safeParse(resourceId).success
       )
         return { kind: "denied" };
       const { details, events, actors, credentialKey, installationId, connectionId } = c.data;

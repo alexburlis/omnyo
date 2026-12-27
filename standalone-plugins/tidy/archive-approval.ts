@@ -1,3 +1,4 @@
+import { assertNever } from "./assert-never.ts";
 import { z } from "zod";
 
 export const ARCHIVE_APPROVAL_RENDERER_ID = "archive-approval";
@@ -52,7 +53,6 @@ export type ApprovalEvent =
       type: "ARCHIVE_PARTIAL";
       totals: ArchiveResult;
       selectedIds: readonly string[];
-      failures: ArchiveResult["failures"];
     }
   | { type: "ARCHIVE_ERR" }
   | { type: "RETRY"; attempt: number };
@@ -62,10 +62,6 @@ export const INITIAL_APPROVAL_STATE: ApprovalState = {
   attempt: 0,
   totals: { archived: 0, failures: [] },
 };
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
-}
 
 function applyArchiveOutcome(
   review: ApprovalReview,
@@ -139,7 +135,7 @@ export function transitionApproval(state: ApprovalState, event: ApprovalEvent): 
         case "ARCHIVE_PARTIAL":
           return {
             kind: "reviewing",
-            review: applyArchiveOutcome(state.review, event.selectedIds, event.failures),
+            review: applyArchiveOutcome(state.review, event.selectedIds, event.totals.failures),
             totals: event.totals,
           };
         case "ARCHIVE_ERR":

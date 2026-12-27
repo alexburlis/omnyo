@@ -85,12 +85,7 @@ export function transitionOverview(state: OverviewState, event: OverviewEvent): 
         case "load_failed":
           return { kind: "loading", requestId };
         case "ready":
-          return {
-            kind: "ready",
-            groups: state.groups,
-            partialError: state.partialError,
-            requestId,
-          };
+          return { ...state, requestId };
         default:
           return assertNever(state);
       }
@@ -115,12 +110,7 @@ export function transitionOverview(state: OverviewState, event: OverviewEvent): 
         case "load_failed":
           return { kind: "load_failed", error: event.error, requestId: state.requestId };
         case "ready":
-          return {
-            kind: "ready",
-            groups: state.groups,
-            partialError: event.error,
-            requestId: state.requestId,
-          };
+          return { ...state, partialError: event.error };
         default:
           return assertNever(state);
       }
@@ -153,16 +143,7 @@ export function initialOpenIndexState(): OpenIndexState {
 export function transitionOpenIndex(state: OpenIndexState, event: OpenIndexEvent): OpenIndexState {
   switch (event.type) {
     case "request_started": {
-      const requestId = Math.max(state.requestId, event.requestId);
-
-      switch (state.kind) {
-        case "loading":
-          return { kind: "loading", requestId };
-        case "ready":
-          return { kind: "ready", requestId, threads: state.threads };
-        default:
-          return assertNever(state);
-      }
+      return { ...state, requestId: Math.max(state.requestId, event.requestId) };
     }
 
     case "request_succeeded": {
@@ -189,17 +170,17 @@ export function selectOpenIndexThreads(state: OpenIndexState): OpenIndexThread[]
   }
 }
 
-export function dispatchOverviewFetch(
+export async function dispatchOverviewFetch(
   fetchOverview: () => Promise<{ groups: DecisionGroup[]; error: string | null }>,
   gate: RequestGate,
   dispatch: (event: OverviewEvent) => void,
   formatError: (cause: unknown) => string,
-): void {
+): Promise<void> {
   const requestId = gate.start();
 
   if (requestId === null) return;
 
-  void fetchOverview().then(
+  await fetchOverview().then(
     (result) => {
       if (!gate.isCurrent(requestId)) return;
       dispatch({
@@ -216,16 +197,16 @@ export function dispatchOverviewFetch(
   );
 }
 
-export function dispatchOpenIndexFetch(
+export async function dispatchOpenIndexFetch(
   fetchOpenIndex: () => Promise<{ threads: OpenIndexThread[] }>,
   gate: RequestGate,
   dispatch: (event: OpenIndexEvent) => void,
-): void {
+): Promise<void> {
   const requestId = gate.start();
 
   if (requestId === null) return;
 
-  void fetchOpenIndex().then(
+  await fetchOpenIndex().then(
     (result) => {
       if (!gate.isCurrent(requestId)) return;
       dispatch({ type: "request_succeeded", requestId, threads: result.threads });
@@ -235,4 +216,28 @@ export function dispatchOpenIndexFetch(
       dispatch({ type: "request_failed", requestId });
     },
   );
+}
+
+export function coalesceRefresh(read: () => Promise<void>) {
+  let phase: "idle" | "loading" | "queued" = "idle";
+
+  function settled() {
+    if (phase === "queued") {
+      phase = "idle";
+      refresh();
+    } else phase = "idle";
+  }
+
+  function refresh() {
+    if (phase !== "idle") {
+      phase = "queued";
+
+      return;
+    }
+
+    phase = "loading";
+    void read().finally(settled);
+  }
+
+  return refresh;
 }

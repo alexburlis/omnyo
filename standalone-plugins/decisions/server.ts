@@ -114,28 +114,6 @@ export const rpcContract = defineRpcContract({
 
 const CHANGED = "decisions-changed";
 
-/** A stored row, parsed where it leaves SQLite. */
-const decisionRowSchema = z.object({
-  id: z.string(),
-  thread_id: z.string(),
-  key: z.string().nullable(),
-  question: z.string(),
-  context: z.string().nullable(),
-  kind: z.string(),
-  multi_select: z.number(),
-  allow_text: z.number(),
-  options_json: z.string(),
-  state: z.string(),
-  answer_json: z.string().nullable(),
-  created_at: z.number(),
-  answered_at: z.number().nullable(),
-  withdrawn_at: z.number().nullable(),
-  position: z.number(),
-  revision: z.number().int().min(1),
-});
-
-type DecisionRow = z.infer<typeof decisionRowSchema>;
-
 /** What the SDK throws for a thread the server reports as gone. */
 const notFoundSchema = z.object({ status: z.literal(404) });
 
@@ -153,39 +131,6 @@ function isThreadGone(cause: unknown): boolean {
   return notFoundSchema.safeParse(cause).success;
 }
 
-/** Stored JSON is ours, but parse it at the boundary like anything else. */
-function parseOptions(json: string): DecisionOption[] {
-  const parsed = z.array(optionSchema).safeParse(JSON.parse(json));
-
-  return parsed.success ? parsed.data : [];
-}
-
-function parseAnswer(json: string | null): DecisionAnswer | null {
-  if (json === null) return null;
-  const parsed = answerSchema.safeParse(JSON.parse(json));
-
-  return parsed.success ? parsed.data : null;
-}
-
-function toDecision(row: DecisionRow): Decision {
-  return {
-    id: row.id,
-    threadId: row.thread_id,
-    key: row.key,
-    question: row.question,
-    context: row.context,
-    kind: row.kind === "text" ? "text" : "choice",
-    multiSelect: row.multi_select === 1,
-    allowText: row.allow_text === 1,
-    options: parseOptions(row.options_json),
-    state: z.enum(DECISION_STATES).parse(row.state),
-    answer: parseAnswer(row.answer_json),
-    createdAt: row.created_at,
-    answeredAt: row.answered_at,
-    revision: row.revision,
-  };
-}
-
 /** "D1 · Which tabs?" — the key leads when the agent gave one. */
 function label(decision: Pick<Decision, "key" | "question">): string {
   return decision.key === null ? decision.question : `${decision.key} · ${decision.question}`;
@@ -198,51 +143,70 @@ export default async function plugin(api: PluginApi) {
     ReturnType<PluginApi["sdk"]["experimental_attention"]["snapshot"]>
   >["questions"][number];
 
-  function legacyRow(row: NativeQuestion): DecisionRow {
+  function toDecision(row: NativeQuestion): Decision {
+    const { question, answer } = row;
+
+    const options = z
+      .array(optionSchema)
+      .safeParse(
+        question.options.map(({ value, label, description, recommended }) => ({
+          id: value,
+          label,
+          description,
+          recommended,
+        })),
+      );
+
+    const parsed =
+      answer === null
+        ? null
+        : answerSchema.safeParse({ optionIds: answer.selected, text: answer.freeText ?? null });
+
     return {
       id: row.id,
-      thread_id: row.threadId,
-      key: row.question.key,
-      question: row.question.prompt,
-      context: row.question.context,
-      kind: row.question.options.length === 0 ? "text" : "choice",
-      multi_select: row.question.multiSelect ? 1 : 0,
-      allow_text: row.question.allowFreeText ? 1 : 0,
-      options_json: JSON.stringify(
-        row.question.options.map((option) => ({
-          id: option.value,
-          label: option.label,
-          description: option.description,
-          recommended: option.recommended,
-        })),
-      ),
-      state: row.state,
-      answer_json:
-        row.answer === null
-          ? null
-          : JSON.stringify({ optionIds: row.answer.selected, text: row.answer.freeText ?? null }),
-      created_at: row.createdAt,
-      answered_at: row.state === "answered" ? row.updatedAt : null,
-      withdrawn_at: row.state === "withdrawn" ? row.updatedAt : null,
-      position: row.createdAt,
+      threadId: row.threadId,
+      key: question.key,
+      question: question.prompt,
+      context: question.context,
+      kind: question.options.length === 0 ? "text" : "choice",
+      multiSelect: question.multiSelect,
+      allowText: question.allowFreeText,
+      options: options.success ? options.data : [],
+      state: z.enum(DECISION_STATES).parse(row.state),
+      answer: parsed?.success ? parsed.data : null,
+      createdAt: row.createdAt,
+      answeredAt: row.state === "answered" ? row.updatedAt : null,
       revision: row.revision,
     };
   }
 
-  async function readOpen(threadId: string): Promise<DecisionRow[]> {
-    return (await api.sdk.experimental_attention.snapshot()).questions
-      .filter((row) => row.threadId === threadId)
-      .map(legacyRow);
+  function nativeOption(
+    option: { label: string; description?: string | null; recommended?: boolean },
+    index: number,
+  ) {
+    return {
+      value: String.fromCharCode(97 + index),
+      label: option.label,
+      description: option.description ?? null,
+      preview: null,
+      recommended: option.recommended ?? false,
+    };
   }
 
-  async function readRecent(threadId: string, limit: number): Promise<DecisionRow[]> {
+  async function readOpen(threadId: string): Promise<Decision[]> {
+    return (await api.sdk.experimental_attention.snapshot()).questions
+      .filter((row) => row.threadId === threadId)
+      .map(toDecision);
+  }
+
+  async function readRecent(threadId: string, limit: number): Promise<Decision[]> {
     return (await api.sdk.experimental_attention.history({ threadId })).questions
       .slice(-limit)
       .reverse()
-      .map(legacyRow);
+      .map(toDecision);
   }
 
-  async function readById(id: string, threadId?: string): Promise<DecisionRow | undefined> {
+  async function readById(id: string, threadId?: string): Promise<Decision | undefined> {
     const snapshot =
       threadId === undefined
         ? await api.sdk.experimental_attention.snapshot()
@@ -250,7 +214,7 @@ export default async function plugin(api: PluginApi) {
 
     const question = snapshot.questions.find((row) => row.id === id);
 
-    return question === undefined ? undefined : legacyRow(question);
+    return question === undefined ? undefined : toDecision(question);
   }
 
   async function openIndex(): Promise<Array<{ threadId: string; count: number }>> {
@@ -355,20 +319,14 @@ export default async function plugin(api: PluginApi) {
           allowFreeText: input.options.length === 0 || input.allowText,
           additiveNotes: true,
           delegable: false,
-          options: input.options.map((option, index) => ({
-            value: String.fromCharCode(97 + index),
-            label: option.label,
-            description: option.description,
-            preview: null,
-            recommended: option.recommended,
-          })),
+          options: input.options.map(nativeOption),
         })),
       },
     });
 
     publish();
 
-    return result.questions.map((row) => toDecision(legacyRow(row)));
+    return result.questions.map(toDecision);
   }
 
   /* ------------------------------------------------------ updating -- */
@@ -384,7 +342,7 @@ export default async function plugin(api: PluginApi) {
       (await readById(reference, threadId)) ??
       (await readOpen(threadId)).find((item) => item.key === reference);
 
-    if (row === undefined || row.thread_id !== threadId || row.state !== "open")
+    if (row === undefined || row.threadId !== threadId || row.state !== "open")
       throw new DecisionsError(`No open decision ${reference} in this chat.`);
 
     if (Object.keys(changes).length === 0)
@@ -397,15 +355,7 @@ export default async function plugin(api: PluginApi) {
     if (!current) throw new DecisionsError("Question not found");
 
     const options =
-      changes.options === undefined
-        ? current.question.options
-        : changes.options.map((option, index) => ({
-            value: String.fromCharCode(97 + index),
-            label: option.label,
-            description: option.description ?? null,
-            preview: null,
-            recommended: option.recommended ?? false,
-          }));
+      changes.options === undefined ? current.question.options : changes.options.map(nativeOption);
 
     const result = await api.sdk.experimental_attention.command({
       threadId,
@@ -430,7 +380,7 @@ export default async function plugin(api: PluginApi) {
 
     if (!updated) throw new DecisionsError("Question update returned no record");
 
-    return toDecision(legacyRow(updated));
+    return toDecision(updated);
   }
 
   /* ----------------------------------------------------- answering -- */
@@ -448,9 +398,9 @@ export default async function plugin(api: PluginApi) {
       seen.add(input.decisionId);
       const row = await readById(input.decisionId, threadId);
 
-      if (!row || row.thread_id !== threadId || row.revision !== input.revision)
+      if (!row || row.threadId !== threadId || row.revision !== input.revision)
         throw new DecisionsError("The question changed; review it before answering");
-      const decision = toDecision(row);
+      const decision = row;
       const selected = [...new Set(input.optionIds)];
 
       if (selected.some((id) => !decision.options.some((option) => option.id === id)))
@@ -488,7 +438,7 @@ export default async function plugin(api: PluginApi) {
   async function skipDecision(threadId: string, decisionId: string) {
     const row = await readById(decisionId, threadId);
 
-    if (!row || row.thread_id !== threadId) throw new DecisionsError("Question not found");
+    if (!row || row.threadId !== threadId) throw new DecisionsError("Question not found");
     await api.sdk.experimental_attention.command({
       threadId,
       command: { action: "skip", id: row.id, revision: row.revision },
@@ -501,7 +451,7 @@ export default async function plugin(api: PluginApi) {
   /* ---------------------------------------------------- withdrawing -- */
 
   async function withdrawDecisions(threadId: string, refs: string[] | "all") {
-    const open = (await readOpen(threadId)).map(toDecision);
+    const open = await readOpen(threadId);
     const unknown: string[] = [];
 
     const targets =
@@ -566,7 +516,7 @@ export default async function plugin(api: PluginApi) {
         threadId,
         title: threadTitle(thread),
         projectName: names.get(thread.projectId) ?? "",
-        decisions: (await readOpen(threadId)).map(toDecision),
+        decisions: await readOpen(threadId),
       });
     }
 
@@ -578,7 +528,7 @@ export default async function plugin(api: PluginApi) {
   api.rpc.register(rpcContract, {
     open_index: async () => ({ threads: await openIndex() }),
     thread_decisions: async ({ threadId }) => ({
-      decisions: (await readOpen(threadId)).map(toDecision),
+      decisions: await readOpen(threadId),
     }),
     overview: () => readOverview(),
     answer: ({ threadId, answers }) => answerDecisions(threadId, answers),
@@ -752,9 +702,11 @@ export default async function plugin(api: PluginApi) {
     execute: (params, ctx) =>
       runTool(async () => {
         const threadId = resolveThreadId(params.thread, ctx.threadId);
-        const rows = (await readRecent(threadId, 50)).map(toDecision);
+        const rows = await readRecent(threadId, 50);
 
-        return rows.length === 0 ? "This chat has no decisions." : rows.map(formatDecision).join("\n\n");
+        return rows.length === 0
+          ? "This chat has no decisions."
+          : rows.map(formatDecision).join("\n\n");
       }),
   });
 
@@ -1035,7 +987,6 @@ export default async function plugin(api: PluginApi) {
         switch (command) {
           case undefined:
           case "help":
-          case "--help":
             return { exitCode: 0, stdout: usage };
 
           case "open": {
@@ -1111,7 +1062,7 @@ export default async function plugin(api: PluginApi) {
 
           case "show": {
             const threadId = resolveThreadId(rest[0], ctx.threadId);
-            const decisions = (await readRecent(threadId, 50)).map(toDecision);
+            const decisions = await readRecent(threadId, 50);
 
             return reply(
               { threadId, decisions },
@@ -1128,7 +1079,7 @@ export default async function plugin(api: PluginApi) {
             const row = await readById(decisionId);
 
             if (row === undefined) throw new DecisionsError(`No decision ${decisionId}.`);
-            const decision = toDecision(row);
+            const decision = row;
 
             const optionIds = (flags.get("choice") ?? []).map((choice) => {
               const wanted = choice.trim().toLowerCase();
@@ -1168,12 +1119,9 @@ export default async function plugin(api: PluginApi) {
             const row = await readById(decisionId);
 
             if (row === undefined) throw new DecisionsError(`No decision ${decisionId}.`);
-            const result = await skipDecision(row.thread_id, decisionId);
+            const result = await skipDecision(row.threadId, decisionId);
 
-            return reply(
-              { decisionId, ...result },
-              `Skipped "${label(toDecision(row))}" without answering.`,
-            );
+            return reply({ decisionId, ...result }, `Skipped "${label(row)}" without answering.`);
           }
 
           case "withdraw": {

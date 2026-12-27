@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { z } from "zod";
 import {
@@ -10,9 +10,9 @@ import {
 } from "../contract";
 import plugin from "../server";
 
-function startPlugin() {
+function startPlugin(t: TestContext) {
   const host = createFakePluginHost({ pluginId: "self-improvement" });
-
+  t.after(() => host.harness.dispose());
   plugin(host.api);
 
   return host;
@@ -99,22 +99,17 @@ function makeSnapshot(overrides: Partial<SnapshotPayload> = {}): SnapshotPayload
   };
 }
 
-test("defaults read as null until saved, so the dialog opens with the composer's usual choices", async () => {
-  const { harness } = startPlugin();
-
-  try {
-    assert.equal(await harness.callRpc("config"), null);
-    assert.deepEqual(await harness.runCli(["config", "--json"]), {
-      exitCode: 0,
-      stdout: "null",
-      stderr: "",
-    });
-  } finally {
-    await harness.dispose();
-  }
+test("defaults read as null until saved, so the dialog opens with the composer's usual choices", async (t) => {
+  const { harness } = startPlugin(t);
+  assert.equal(await harness.callRpc("config"), null);
+  assert.deepEqual(await harness.runCli(["config", "--json"]), {
+    exitCode: 0,
+    stdout: "null",
+    stderr: "",
+  });
 });
 
-test("saved defaults are read back", async () => {
+test("saved defaults are read back", async (t) => {
   const config = {
     environmentId: "env-1",
     providerId: "claude-code",
@@ -122,134 +117,116 @@ test("saved defaults are read back", async () => {
     reasoningLevel: "medium",
   };
 
-  const { api, harness } = startPlugin();
-
-  try {
-    await api.storage.kv.set("config", config);
-    assert.deepEqual(await harness.callRpc("config"), config);
-  } finally {
-    await harness.dispose();
-  }
+  const { api, harness } = startPlugin(t);
+  await api.storage.kv.set("config", config);
+  assert.deepEqual(await harness.callRpc("config"), config);
 });
 
-test("click-time snapshots round-trip through RPC and CLI including section filtering and list ordering", async () => {
-  const { harness } = startPlugin();
+test("click-time snapshots round-trip through RPC and CLI including section filtering and list ordering", async (t) => {
+  const { harness } = startPlugin(t);
 
-  try {
-    const older = savedSnapshotRefSchema.parse(
+  const older = savedSnapshotRefSchema.parse(
+    await harness.callRpc(
+      "saveSnapshot",
+      makeSnapshot({ capturedAt: "2026-12-10T10:00:00.000Z", capturedAtMs: 1796896800000 }),
+    ),
+  );
+
+  const newer = savedSnapshotRefSchema.parse(
+    await harness.callRpc(
+      "saveSnapshot",
+      makeSnapshot({ capturedAt: "2026-12-10T10:05:00.000Z", capturedAtMs: 1796897100000 }),
+    ),
+  );
+
+  assert.match(older.id, /^snap_[0-9a-f]{12}$/);
+  assert.match(newer.id, /^snap_[0-9a-f]{12}$/);
+
+  const stored = storedSnapshotSchema
+    .nullable()
+    .parse(await harness.callRpc("snapshot", { id: newer.id }));
+
+  assert(stored);
+  assert.equal(stored.id, newer.id);
+  assert.equal(stored.element.attributes["data-testid"], "route-loading-skeleton");
+  assert.deepEqual(stored.react.components, [{ name: "RouteLoadingSkeleton" }]);
+
+  const summaries = z
+    .array(snapshotSummarySchema)
+    .parse(await harness.callRpc("snapshots", { limit: 10 }));
+
+  assert.deepEqual(
+    summaries.map((item) => item.id),
+    [newer.id, older.id],
+  );
+
+  const cliFull = await harness.runCli(["snapshot", newer.id, "--json"]);
+  assert.equal(cliFull.exitCode, 0);
+  assert.equal(storedSnapshotSchema.parse(JSON.parse(cliFull.stdout)).id, newer.id);
+
+  const cliSection = await harness.runCli(["snapshot", newer.id, "--section", "react", "--json"]);
+  assert.equal(cliSection.exitCode, 0);
+  assert.deepEqual(JSON.parse(cliSection.stdout), {
+    id: newer.id,
+    capturedAt: "2026-12-10T10:05:00.000Z",
+    section: "react",
+    data: { components: [{ name: "RouteLoadingSkeleton" }] },
+  });
+
+  const cliList = await harness.runCli(["snapshots", "--limit", "1", "--json"]);
+  assert.equal(cliList.exitCode, 0);
+  const listed = z.array(snapshotSummarySchema).parse(JSON.parse(cliList.stdout));
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0]?.id, newer.id);
+
+  const missing = await harness.runCli(["snapshot", "snap_doesnotexist"]);
+  assert.equal(missing.exitCode, 1);
+  assert.match(missing.stderr, /Snapshot not found/);
+
+  const badSection = await harness.runCli(["snapshot", newer.id, "--section", "bogus"]);
+  assert.equal(badSection.exitCode, 1);
+  assert.match(badSection.stderr, /Invalid section/);
+});
+
+test("snapshot storage prunes older entries beyond the retention cap", async (t) => {
+  const { harness } = startPlugin(t);
+  const ids: string[] = [];
+
+  for (let index = 0; index < 55; index += 1) {
+    const saved = savedSnapshotRefSchema.parse(
       await harness.callRpc(
         "saveSnapshot",
-        makeSnapshot({ capturedAt: "2026-12-10T10:00:00.000Z", capturedAtMs: 1796896800000 }),
+        makeSnapshot({
+          capturedAt: new Date(1796896800000 + index * 1000).toISOString(),
+          capturedAtMs: 1796896800000 + index * 1000,
+        }),
       ),
     );
 
-    const newer = savedSnapshotRefSchema.parse(
-      await harness.callRpc(
-        "saveSnapshot",
-        makeSnapshot({ capturedAt: "2026-12-10T10:05:00.000Z", capturedAtMs: 1796897100000 }),
-      ),
-    );
-
-    assert.match(older.id, /^snap_[0-9a-f]{12}$/);
-    assert.match(newer.id, /^snap_[0-9a-f]{12}$/);
-
-    const stored = storedSnapshotSchema
-      .nullable()
-      .parse(await harness.callRpc("snapshot", { id: newer.id }));
-
-    assert(stored);
-    assert.equal(stored.id, newer.id);
-    assert.equal(stored.element.attributes["data-testid"], "route-loading-skeleton");
-    assert.deepEqual(stored.react.components, [{ name: "RouteLoadingSkeleton" }]);
-
-    const summaries = z
-      .array(snapshotSummarySchema)
-      .parse(await harness.callRpc("snapshots", { limit: 10 }));
-
-    assert.deepEqual(
-      summaries.map((item) => item.id),
-      [newer.id, older.id],
-    );
-
-    const cliFull = await harness.runCli(["snapshot", newer.id, "--json"]);
-    assert.equal(cliFull.exitCode, 0);
-    assert.equal(storedSnapshotSchema.parse(JSON.parse(cliFull.stdout)).id, newer.id);
-
-    const cliSection = await harness.runCli(["snapshot", newer.id, "--section", "react", "--json"]);
-    assert.equal(cliSection.exitCode, 0);
-    assert.deepEqual(JSON.parse(cliSection.stdout), {
-      id: newer.id,
-      capturedAt: "2026-12-10T10:05:00.000Z",
-      section: "react",
-      data: { components: [{ name: "RouteLoadingSkeleton" }] },
-    });
-
-    const cliList = await harness.runCli(["snapshots", "--limit", "1", "--json"]);
-    assert.equal(cliList.exitCode, 0);
-    const listed = z.array(snapshotSummarySchema).parse(JSON.parse(cliList.stdout));
-    assert.equal(listed.length, 1);
-    assert.equal(listed[0]?.id, newer.id);
-
-    const missing = await harness.runCli(["snapshot", "snap_doesnotexist"]);
-    assert.equal(missing.exitCode, 1);
-    assert.match(missing.stderr, /Snapshot not found/);
-
-    const badSection = await harness.runCli(["snapshot", newer.id, "--section", "bogus"]);
-    assert.equal(badSection.exitCode, 1);
-    assert.match(badSection.stderr, /Invalid section/);
-  } finally {
-    await harness.dispose();
+    ids.push(saved.id);
   }
+
+  const listed = z
+    .array(snapshotSummarySchema)
+    .parse(await harness.callRpc("snapshots", { limit: 100 }));
+
+  assert.equal(listed.length, 50);
+  assert.equal(listed[0]?.id, ids[54]);
+  assert.equal(await harness.callRpc("snapshot", { id: ids[0] ?? "" }), null);
 });
 
-test("snapshot storage prunes older entries beyond the retention cap", async () => {
-  const { harness } = startPlugin();
+test("retrying a full batch keeps every original snapshot reference readable", async (t) => {
+  const { harness } = startPlugin(t);
 
-  try {
-    const ids: string[] = [];
+  const snapshots = Array.from({ length: 50 }, (_, index) =>
+    makeSnapshot({ capturedAtMs: 1796896800000 + index }),
+  );
 
-    for (let index = 0; index < 55; index += 1) {
-      const saved = savedSnapshotRefSchema.parse(
-        await harness.callRpc(
-          "saveSnapshot",
-          makeSnapshot({
-            capturedAt: new Date(1796896800000 + index * 1000).toISOString(),
-            capturedAtMs: 1796896800000 + index * 1000,
-          }),
-        ),
-      );
+  const save = async (item: SnapshotPayload) =>
+    savedSnapshotRefSchema.parse(await harness.callRpc("saveSnapshot", item)).id;
 
-      ids.push(saved.id);
-    }
+  const ids = await Promise.all(snapshots.map(save));
+  assert.deepEqual(await Promise.all(snapshots.map(save)), ids);
 
-    const listed = z
-      .array(snapshotSummarySchema)
-      .parse(await harness.callRpc("snapshots", { limit: 100 }));
-
-    assert.equal(listed.length, 50);
-    assert.equal(listed[0]?.id, ids[54]);
-    assert.equal(await harness.callRpc("snapshot", { id: ids[0] ?? "" }), null);
-  } finally {
-    await harness.dispose();
-  }
-});
-
-test("retrying a full batch keeps every original snapshot reference readable", async () => {
-  const { harness } = startPlugin();
-
-  try {
-    const snapshots = Array.from({ length: 50 }, (_, index) =>
-      makeSnapshot({ capturedAtMs: 1796896800000 + index }),
-    );
-
-    const save = async (item: SnapshotPayload) =>
-      savedSnapshotRefSchema.parse(await harness.callRpc("saveSnapshot", item)).id;
-
-    const ids = await Promise.all(snapshots.map(save));
-    assert.deepEqual(await Promise.all(snapshots.map(save)), ids);
-
-    for (const id of ids) assert(await harness.callRpc("snapshot", { id }));
-  } finally {
-    await harness.dispose();
-  }
+  for (const id of ids) assert(await harness.callRpc("snapshot", { id }));
 });

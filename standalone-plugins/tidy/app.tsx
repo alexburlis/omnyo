@@ -9,8 +9,6 @@ import {
   canShowReadiness,
   createReadinessStore,
   transitionQueueLoad,
-  type QueueLoadEvent,
-  type QueueLoadState,
 } from "./readiness-store";
 import {
   definePluginApp,
@@ -73,18 +71,11 @@ function useReadyIds() {
   };
 }
 
-function queueLoadReducer(
-  state: QueueLoadState<Queue>,
-  event: QueueLoadEvent<Queue>,
-): QueueLoadState<Queue> {
-  return transitionQueueLoad(state, event);
-}
-
 /** The full queue with live facts. The expensive read — page surfaces only. */
 function useQueue() {
   const rpc = useRpc<typeof rpcContract>();
 
-  const [loadState, dispatchLoad] = useReducer(queueLoadReducer, {
+  const [loadState, dispatchLoad] = useReducer(transitionQueueLoad<Queue>, {
     kind: "loading",
     seq: 0,
     queue: null,
@@ -252,16 +243,14 @@ function Notice({
   children,
   title,
   icon,
-  tone = "default",
 }: {
   children?: ReactNode;
   title: string;
   icon: "CircleCheck" | "Spinner";
-  tone?: "default" | "error";
 }) {
   return (
     <div
-      role={tone === "error" ? "alert" : "status"}
+      role="status"
       className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-6 py-10 text-center"
     >
       <span className="grid size-11 place-items-center rounded-full bg-state-hover text-muted-foreground ring-1 ring-border">
@@ -294,7 +283,11 @@ function EntryOverview({ summary, reason }: { summary: string | null; reason: st
 
   return (
     <div className="mt-2.5 flex gap-2 text-sm leading-relaxed text-foreground">
-      <Icon name="CircleCheck" className="mt-0.5 size-4 shrink-0 text-success-foreground" aria-hidden />
+      <Icon
+        name="CircleCheck"
+        className="mt-0.5 size-4 shrink-0 text-success-foreground"
+        aria-hidden
+      />
       <div className="min-w-0">
         {summary === null ? null : (
           <p className="line-clamp-2 text-sm leading-5 font-medium text-foreground" title={summary}>

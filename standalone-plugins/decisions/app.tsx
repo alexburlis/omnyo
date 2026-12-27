@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useMemo } from "react";
 import {
   definePluginApp,
   experimental_useAppNavigate,
@@ -11,6 +11,8 @@ import type { rpcContract } from "./server";
 import {
   assertNever,
   createRequestGate,
+  coalesceRefresh,
+  type RequestGate,
   deriveOverviewView,
   dispatchOpenIndexFetch,
   dispatchOverviewFetch,
@@ -46,7 +48,6 @@ const DECISION_RELEVANT_CHANGES = new Set([
 
 const NATIVE_REFRESH_DEBOUNCE_MS = 300;
 
-/** Every chat with open decisions and its count. One cheap SELECT. */
 function useNativeRefresh(refresh: () => void): void {
   const sdk = useSdk();
   useEffect(() => {
@@ -111,26 +112,31 @@ function useNativeRefresh(refresh: () => void): void {
   }, [sdk, refresh]);
 }
 
-function useOpenIndex(): OpenIndexThread[] {
-  const rpc = useRpc<typeof rpcContract>();
-  const [state, dispatch] = useReducer(transitionOpenIndex, undefined, initialOpenIndexState);
+function useDecisionRefresh(fetchLatest: (gate: RequestGate) => Promise<void>): void {
   const gateRef = useRef(createRequestGate());
-
-  const refetch = useCallback(() => {
-    dispatchOpenIndexFetch(() => rpc.call("open_index"), gateRef.current, dispatch);
-  }, [rpc]);
-
+  const refresh = useMemo(() => coalesceRefresh(() => fetchLatest(gateRef.current)), [fetchLatest]);
   useEffect(() => {
     const gate = gateRef.current;
     gate.mount();
-    refetch();
+    refresh();
 
     return () => {
       gate.unmount();
     };
-  }, [refetch]);
-  useRealtime(CHANGED, refetch);
-  useNativeRefresh(refetch);
+  }, [refresh]);
+  useRealtime(CHANGED, refresh);
+  useNativeRefresh(refresh);
+}
+
+function useOpenIndex(): OpenIndexThread[] {
+  const rpc = useRpc<typeof rpcContract>();
+  const [state, dispatch] = useReducer(transitionOpenIndex, undefined, initialOpenIndexState);
+  useDecisionRefresh(
+    useCallback(
+      (gate: RequestGate) => dispatchOpenIndexFetch(() => rpc.call("open_index"), gate, dispatch),
+      [rpc],
+    ),
+  );
 
   return selectOpenIndexThreads(state);
 }
@@ -213,23 +219,13 @@ function DecisionsPage() {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = experimental_useAppNavigate();
   const [state, dispatch] = useReducer(transitionOverview, undefined, initialOverviewState);
-  const gateRef = useRef(createRequestGate());
-
-  const refetch = useCallback(() => {
-    dispatchOverviewFetch(() => rpc.call("overview"), gateRef.current, dispatch, errorText);
-  }, [rpc]);
-
-  useEffect(() => {
-    const gate = gateRef.current;
-    gate.mount();
-    refetch();
-
-    return () => {
-      gate.unmount();
-    };
-  }, [refetch]);
-  useRealtime(CHANGED, refetch);
-  useNativeRefresh(refetch);
+  useDecisionRefresh(
+    useCallback(
+      (gate: RequestGate) =>
+        dispatchOverviewFetch(() => rpc.call("overview"), gate, dispatch, errorText),
+      [rpc],
+    ),
+  );
 
   return (
     <div className="h-full min-h-0 flex-1 overflow-y-auto">

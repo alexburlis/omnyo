@@ -209,22 +209,15 @@ export class WorkflowActivityMachine {
         this.handlePollTick(event.now, event.visible, commands);
         break;
       case "RPC_SUCCEEDED":
-        this.handleRpcSettled(
-          event.id,
-          event.epoch,
-          event.revision,
-          event.now,
-          { outcome: "succeeded", working: event.working },
-          commands,
-        );
-        break;
       case "RPC_FAILED":
         this.handleRpcSettled(
           event.id,
           event.epoch,
           event.revision,
           event.now,
-          { outcome: "failed" },
+          event.type === "RPC_SUCCEEDED"
+            ? { outcome: "succeeded", working: event.working }
+            : { outcome: "failed" },
           commands,
         );
         break;
@@ -249,30 +242,17 @@ export class WorkflowActivityMachine {
     for (const id of nextIds) {
       if (this.threads.has(id)) continue;
 
-      if (isDisabled)
-        this.threads.set(id, {
-          knowledge: { tag: "verified", working: false },
-          fetch: { tag: "idle", lastCheckedAt: 0 },
-          revision: 0,
-        });
-      else if (isFailed)
-        this.threads.set(id, {
-          knowledge: { tag: "failed", lastWorking: false },
-          fetch: { tag: "idle", lastCheckedAt: 0 },
-          revision: 0,
-        });
-      else if (canFetch)
-        this.threads.set(id, {
-          knowledge: { tag: "unverified", lastWorking: false },
-          fetch: { tag: "queued", lastCheckedAt: 0 },
-          revision: 0,
-        });
-      else
-        this.threads.set(id, {
-          knowledge: { tag: "unverified", lastWorking: false },
-          fetch: { tag: "idle", lastCheckedAt: 0 },
-          revision: 0,
-        });
+      const knowledge: ThreadKnowledge = isDisabled
+        ? { tag: "verified", working: false }
+        : isFailed
+          ? { tag: "failed", lastWorking: false }
+          : { tag: "unverified", lastWorking: false };
+
+      this.threads.set(id, {
+        knowledge,
+        fetch: canFetch ? { tag: "queued", lastCheckedAt: 0 } : { tag: "idle", lastCheckedAt: 0 },
+        revision: 0,
+      });
     }
 
     if (canFetch) this.drain(commands);
@@ -285,21 +265,12 @@ export class WorkflowActivityMachine {
 
         return;
       case "unknown":
-        this.discoveryState = {
-          tag: "discovering",
-          epoch: 0,
-          previous: "unknown",
-          rediscoverQueued: false,
-        };
-        commands.push({ type: "DISCOVER_PLUGINS" });
-
-        return;
       case "disabled":
       case "enabled":
       case "failed":
         this.discoveryState = {
           tag: "discovering",
-          epoch: this.discoveryState.epoch,
+          epoch: this.discoveryState.tag === "unknown" ? 0 : this.discoveryState.epoch,
           previous: this.discoveryState.tag,
           rediscoverQueued: false,
         };

@@ -17,9 +17,7 @@ const CONFIRM_STOP_PREFIX = "confirm-stop:";
 
 const isBusy = (run: Run | undefined) => run?.status === "running" || run?.status === "stopping";
 
-function suffixFor(action: Action, snapshot: Snapshot) {
-  const run = snapshot.runs.find((item) => item.id === action.id);
-
+function suffixFor(action: Action, snapshot: Snapshot, run: Run | undefined) {
   if (run?.status === "stopping") return "Quitting";
 
   if (run?.status === "running") return run.activity?.text || "Running";
@@ -54,7 +52,7 @@ export function projectActionsThreadAction(input: {
 
   const items = snapshot.actions.flatMap((action) => {
     const run = snapshot.runs.find((item) => item.id === action.id);
-    const suffix = suffixFor(action, snapshot);
+    const suffix = suffixFor(action, snapshot, run);
 
     const choice = {
       id: action.id,

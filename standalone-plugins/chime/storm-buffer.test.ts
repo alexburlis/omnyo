@@ -22,34 +22,24 @@ describe("StormBuffer", () => {
     expect(flushed).toEqual([3]);
   });
 
-  it("drops pending work when disposed", () => {
-    vi.useFakeTimers();
-    const flushed: number[] = [];
-    const storm = new StormBuffer<number>(
-      1_000,
-      (items) => items[0] ?? null,
-      (item) => flushed.push(item),
-    );
-    storm.push(1);
-    storm.dispose();
-    vi.runAllTimers();
-    expect(flushed).toEqual([]);
-  });
-
-  it("ignores pushes after dispose and schedules no timer", () => {
-    vi.useFakeTimers();
-    const flushed: number[] = [];
-    const storm = new StormBuffer<number>(
-      1_000,
-      (items) => items[0] ?? null,
-      (item) => flushed.push(item),
-    );
-    storm.dispose();
-    storm.push(1);
-    expect(vi.getTimerCount()).toBe(0);
-    vi.runAllTimers();
-    expect(flushed).toEqual([]);
-  });
+  it.each(["before", "after"] as const)(
+    "drops pushes %s disposal without leaving a timer",
+    (order) => {
+      vi.useFakeTimers();
+      const flushed: number[] = [];
+      const storm = new StormBuffer<number>(
+        1_000,
+        (items) => items[0] ?? null,
+        (item) => flushed.push(item),
+      );
+      if (order === "before") storm.push(1);
+      storm.dispose();
+      if (order === "after") storm.push(1);
+      expect(vi.getTimerCount()).toBe(0);
+      vi.runAllTimers();
+      expect(flushed).toEqual([]);
+    },
+  );
 
   it("transitions to idle before flushItem so re-entrant pushes schedule a fresh window", () => {
     vi.useFakeTimers();

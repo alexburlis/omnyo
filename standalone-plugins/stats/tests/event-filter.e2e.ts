@@ -2,15 +2,7 @@ import assert from "node:assert/strict";
 import { createFakePluginHost, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import { Collector } from "../lib/collector.ts";
 
-function deferred() {
-  let resolve = () => {};
-
-  const done = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-
-  return { done, resolve };
-}
+import { deferred } from "./deferred.ts";
 
 async function setup(filtered = true, read = async () => [], start = true) {
   const inventoryReady = deferred();

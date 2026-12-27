@@ -268,7 +268,6 @@ test("transitionApproval enforces loading, reviewing, archiving, error transitio
     type: "ARCHIVE_PARTIAL",
     totals: { archived: 1, failures: [{ threadId: "b", message: "changed" }] },
     selectedIds: ["a", "b"],
-    failures: [{ threadId: "b", message: "changed" }],
   });
 
   assert.equal(partial.kind, "reviewing");

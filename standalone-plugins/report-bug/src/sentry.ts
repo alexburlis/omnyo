@@ -1,4 +1,5 @@
 import {
+  isSentrySettingDisabled,
   DEFAULT_OMNYO_BUG_REPORT_SENTRY_DSN,
   type BugContextSnapshot,
   type ScreenshotAttachment,
@@ -94,16 +95,8 @@ const SENTRY_SDK_VERSION = "0.1.0";
 
 const SENTRY_FEEDBACK_SOURCE = "omnyo-report-bug-plugin";
 
-const DISABLED_VALUES: ReadonlySet<string> = new Set(["off", "disabled", "false", "none"]);
-
 function isLoopbackHost(hostname: string): boolean {
   return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
-}
-
-export function isSentrySettingDisabled(value: string | undefined): boolean {
-  if (value === undefined) return false;
-
-  return DISABLED_VALUES.has(value.trim().toLowerCase());
 }
 
 export function parseSentryDsn(raw: string): ParsedSentryDsn | null {
@@ -238,6 +231,7 @@ function concatEnvelopeChunks(chunks: readonly Uint8Array[]): Uint8Array {
 export function buildSentryFeedbackEnvelope(args: BuildSentryFeedbackEnvelopeArgs): Uint8Array {
   const encoder = new TextEncoder();
   const sentAt = args.sentAtIso ?? new Date().toISOString();
+  const sdk = { name: SENTRY_SDK_NAME, version: SENTRY_SDK_VERSION };
 
   const scrubbedContext: ServerBugReportContext = {
     client: scrubContextSnapshot(args.context.client, args.homeDir),
@@ -258,10 +252,7 @@ export function buildSentryFeedbackEnvelope(args: BuildSentryFeedbackEnvelopeArg
     event_id: args.eventId,
     sent_at: sentAt,
     dsn: args.dsn,
-    sdk: {
-      name: SENTRY_SDK_NAME,
-      version: SENTRY_SDK_VERSION,
-    },
+    sdk,
   });
 
   const feedbackContext: SentryFeedbackContextPayload = {
@@ -286,10 +277,7 @@ export function buildSentryFeedbackEnvelope(args: BuildSentryFeedbackEnvelopeArg
     platform: "javascript",
     release: args.release,
     environment: args.environment,
-    sdk: {
-      name: SENTRY_SDK_NAME,
-      version: SENTRY_SDK_VERSION,
-    },
+    sdk,
     tags: {
       source: SENTRY_FEEDBACK_SOURCE,
       view: scrubbedContext.client.view,

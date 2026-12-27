@@ -41,6 +41,25 @@ function makeDom(html: string) {
   return dom;
 }
 
+test("privacy markers exclude selected controls, label references, descendants and siblings", () => {
+  for (const marker of ["data-private", "data-sensitive", "data-redact-bug-report"]) {
+    const dom = makeDom(`
+      <button aria-labelledby="label">Public <span ${marker} title="hidden-detail">hidden-text</span></button>
+      <section ${marker} id="hidden-sibling"><span id="label">hidden-label</span></section>
+    `);
+
+    const target = dom.window.document.querySelector("button");
+    const hidden = dom.window.document.getElementById("label");
+    assert(target && hidden);
+    const selection = captureSelection(target, "/", null);
+    assert.equal(selection.name, "Public");
+    const snapshot = captureClickSnapshot(target, selection);
+    assert.doesNotMatch(JSON.stringify(snapshot), /hidden-(detail|text|sibling|label)/);
+    assert.throws(() => captureSelection(hidden, "/", null), /Private selection/);
+    assert.throws(() => captureClickSnapshot(hidden, selection), /Private selection/);
+  }
+});
+
 test("captureClickSnapshot captures attributes with values, computed styles, ancestor layout/scroll chain, subtree, and diagnostics at click time", () => {
   const dom = makeDom(`
     <div data-thread-initial-load="thr_1" style="display: flex; flex-direction: column; overflow: hidden;">
@@ -90,12 +109,10 @@ test("captureClickSnapshot captures attributes with values, computed styles, anc
   assert.equal(snapshot.meta.document.htmlClasses, "dark");
   assert.equal(snapshot.meta.document.htmlDataAttributes["data-theme"], "omnyo");
 
-  // Preserves actual attribute values (not just attribute names)
   assert.equal(snapshot.element.attributes["data-testid"], "composer-skeleton");
   assert.equal(snapshot.element.computedStyle.display, "block");
   assert.equal(snapshot.element.computedStyle.height, "96px");
 
-  // Ancestors include route-loading-skeleton and thread-initial-load with actual values and layout/scroll
   const routeAncestor = snapshot.ancestors.find(
     (ancestor) => ancestor.attributes["data-testid"] === "route-loading-skeleton",
   );
@@ -112,7 +129,6 @@ test("captureClickSnapshot captures attributes with values, computed styles, anc
 
   assert(threadLoadAncestor);
 
-  // Scroll container diagnostics flag clipping without scroll
   const clipping = snapshot.diagnostics.scrollContainers.find(
     (entry) => entry.testId === "route-loading-skeleton",
   );
@@ -120,11 +136,9 @@ test("captureClickSnapshot captures attributes with values, computed styles, anc
   assert(clipping);
   assert.equal(clipping.isClippingWithoutScroll, true);
 
-  // Runtime diagnostics passed through
   assert.equal(snapshot.diagnostics.recentErrors.length, 1);
   assert.equal(snapshot.diagnostics.longTasks[0]?.durationMs, 185);
 
-  // Subtree includes direct children and siblings
   assert.equal(snapshot.subtree.children.length, 1);
   assert.equal(snapshot.subtree.children[0]?.tag, "span");
   assert.equal(snapshot.subtree.children[0]?.text, "Skeleton inner");

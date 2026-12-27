@@ -30,18 +30,15 @@ boost[ramp_start:ramp_end] = np.linspace(1, 10 ** (tick_boost_db / 20), ramp_end
 boost[ramp_end:] = 10 ** (tick_boost_db / 20)
 dry *= boost[:, None]
 
-mixed = dry
-
-mixed *= 10 ** (gain_db / 20)
-raw_path = output + ".f32"
-mixed.astype(np.float32).tofile(raw_path)
+dry *= 10 ** (gain_db / 20)
 subprocess.run(
     [
         "ffmpeg", "-v", "error", "-y",
-        "-f", "f32le", "-ar", str(rate), "-ac", "2", "-i", raw_path,
+        "-f", "f32le", "-ar", str(rate), "-ac", "2", "-i", "pipe:0",
         "-af", "alimiter=limit=0.72:attack=1:release=40:level=disabled,volume=1.0",
         "-c:a", "pcm_s16le", output,
     ],
+    input=dry.astype(np.float32).tobytes(),
     check=True,
 )
 print("seconds", round(len(dry) / rate, 3))

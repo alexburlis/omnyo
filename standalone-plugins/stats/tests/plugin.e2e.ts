@@ -840,25 +840,7 @@ function idleThread(
   });
 }
 
-async function report(
-  input: {
-    range?: "day" | "all";
-    groupBy?:
-      | "provider"
-      | "mode"
-      | "chat"
-      | "machine"
-      | "project"
-      | "model"
-      | "effort"
-      | "account"
-      | "chatRole"
-      | "agentRole";
-    filters?: Record<string, string>;
-    offset?: number;
-    limit?: number;
-  } = {},
-) {
+async function report(input: Partial<ReportInput> = {}) {
   return reportSchema.parse(await current.harness.behavior.callRpc("report", input));
 }
 
@@ -1353,7 +1335,7 @@ try {
 
   await refreshCollector();
 
-  const childPage = await report({
+  const childQuery: Partial<ReportInput> = {
     range: "all",
     groupBy: "model",
     filters: {
@@ -1364,7 +1346,9 @@ try {
       effort: "max",
     },
     limit: 1,
-  });
+  };
+
+  const childPage = await report(childQuery);
 
   assert.equal(childPage.groups.length, 1);
   assert.equal(childPage.groupCount, 7);
@@ -1389,19 +1373,7 @@ try {
     );
   }
 
-  const laterChildPage = await report({
-    range: "all",
-    groupBy: "model",
-    filters: {
-      chatRole: "subagent",
-      agentRole: "subagent",
-      provider: "codex",
-      machine: "machine-one",
-      effort: "max",
-    },
-    limit: 1,
-    offset: 5,
-  });
+  const laterChildPage = await report({ ...childQuery, offset: 5 });
 
   assert.deepEqual(laterChildPage.facets, childPage.facets);
 

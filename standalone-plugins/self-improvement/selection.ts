@@ -22,10 +22,11 @@ export interface Selection {
 const controlSelector =
   'button, a[href], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
 
-const privateSelector =
-  'input, textarea, select, [contenteditable], [data-self-improvement], script, style, [hidden], [aria-hidden="true"]';
+export const privacyMarkerSelector = "[data-private], [data-sensitive], [data-redact-bug-report]";
 
-const editableSelector = "input, textarea, select, [contenteditable]";
+export const privateSelector = `${privacyMarkerSelector}, input, textarea, select, [contenteditable], [data-self-improvement], script, style, [hidden], [aria-hidden="true"]`;
+
+export const editableSelector = "input, textarea, select, [contenteditable]";
 
 const contextSelector = [
   '[role="region"]',
@@ -359,7 +360,6 @@ function stableId(id: string): boolean {
   return (
     /^[A-Za-z][\w-]{0,47}$/.test(id) &&
     !id.startsWith("radix-") &&
-    !id.startsWith("_r_") &&
     !/\d{4,}/.test(id) &&
     !/(?=[0-9a-f]*\d)[0-9a-f]{8,}/i.test(id)
   );
@@ -392,6 +392,7 @@ export function captureSelection(
   pathname: string,
   threadId: string | null,
 ): Selection {
+  if (element.closest(privacyMarkerSelector)) throw new Error("Private selection");
   const rect = element.getBoundingClientRect();
 
   if (!visible(element))
@@ -423,7 +424,7 @@ export function captureSelection(
     context: contextNames(element),
     hooks: selectionHooks(element),
     selector: parts.join(" > "),
-    label: element.closest("input, textarea, select, [contenteditable]")
+    label: element.closest(editableSelector)
       ? ""
       : (element.getAttribute("aria-label") ?? element.getAttribute("title") ?? "").slice(0, 300),
     text: visibleText(element),

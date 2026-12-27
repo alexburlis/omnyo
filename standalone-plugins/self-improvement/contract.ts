@@ -34,8 +34,6 @@ export const snapshotSectionNames = [
 
 export const snapshotSectionSchema = z.enum(snapshotSectionNames);
 
-export type SnapshotSection = z.infer<typeof snapshotSectionSchema>;
-
 export const rectSchema = z.object({
   x: z.number(),
   y: z.number(),
@@ -108,15 +106,8 @@ export interface DomTreeNode {
   className: string;
   role: string;
   attributes: Record<string, string>;
-  rect: { x: number; y: number; width: number; height: number };
-  scroll: {
-    clientWidth: number;
-    clientHeight: number;
-    scrollWidth: number;
-    scrollHeight: number;
-    scrollTop: number;
-    scrollLeft: number;
-  };
+  rect: z.infer<typeof rectSchema>;
+  scroll: z.infer<typeof scrollMetricsSchema>;
   text: string;
   childCount: number;
   truncated?: boolean;

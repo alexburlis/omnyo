@@ -209,25 +209,27 @@ export default function plugin(api: PluginApi) {
       }));
   }
 
+  async function targets() {
+    const environments = await api.sdk.environments.list({ status: "ready" });
+
+    return environments.flatMap((environment) =>
+      environment.path === null
+        ? []
+        : [
+            {
+              id: environment.id,
+              projectId: environment.projectId,
+              path: environment.path,
+              name: environment.name ?? environment.path,
+            },
+          ],
+    );
+  }
+
   api.rpc.register(rpcContract, {
     config: read,
     save,
-    targets: async () => {
-      const environments = await api.sdk.environments.list({ status: "ready" });
-
-      return environments.flatMap((environment) =>
-        environment.path === null
-          ? []
-          : [
-              {
-                id: environment.id,
-                projectId: environment.projectId,
-                path: environment.path,
-                name: environment.name ?? environment.path,
-              },
-            ],
-      );
-    },
+    targets,
     saveSnapshot: (payload) => saveSnapshot(payload),
     snapshot: ({ id }) => getSnapshot(id),
     snapshots: (input) => listSnapshots(input?.limit ?? DEFAULT_SNAPSHOT_LIST_LIMIT),
@@ -271,23 +273,11 @@ export default function plugin(api: PluginApi) {
       }
 
       if (args[0] === "targets") {
-        const environments = await api.sdk.environments.list({ status: "ready" });
+        const ready = await targets();
 
         return {
           exitCode: 0,
-          stdout: JSON.stringify(
-            environments.flatMap((environment) =>
-              environment.path === null
-                ? []
-                : [
-                    {
-                      id: environment.id,
-                      path: environment.path,
-                      projectId: environment.projectId,
-                    },
-                  ],
-            ),
-          ),
+          stdout: JSON.stringify(ready.map(({ id, path, projectId }) => ({ id, path, projectId }))),
         };
       }
 

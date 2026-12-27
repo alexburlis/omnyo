@@ -56,6 +56,15 @@ const archiveResult = z.object({
   failures: z.array(z.object({ threadId: z.string(), message: z.string() })),
 });
 
+function toggled<T>(previous: ReadonlySet<T>, id: T) {
+  const next = new Set(previous);
+
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+
+  return next;
+}
+
 function ViewToggle() {
   const sdk = useSdk();
   const pluginId = experimental_usePluginId();
@@ -351,10 +360,7 @@ const ChatRow = memo(function ChatRow({
     };
   }, []);
 
-  const archiveSuggested =
-    rowStatus?.icon === "Archive" &&
-    rowStatus.label === "Ready to archive" &&
-    (statusGroup === "ready" || statusGroup === "unread-ready");
+  const archiveSuggested = rowStatus?.icon === "Archive" && rowStatus.label === "Ready to archive";
 
   useEffect(() => {
     if (!archiveSuggested) dispatchArchive({ type: "SUGGESTION_CLEARED" });
@@ -651,38 +657,17 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
 
   const toggleSection = useCallback((id: SectionId) => {
     revealRef.current = reduceReveal(revealRef.current, { type: "USER_TOGGLED_COLLAPSE" });
-    setCollapsedSections((previous) => {
-      const next = new Set(previous);
-
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-
-      return next;
-    });
+    setCollapsedSections((previous) => toggled(previous, id));
   }, []);
 
   const toggleGroup = useCallback((id: GroupId) => {
     revealRef.current = reduceReveal(revealRef.current, { type: "USER_TOGGLED_COLLAPSE" });
-    setCollapsed((previous) => {
-      const next = new Set(previous);
-
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-
-      return next;
-    });
+    setCollapsed((previous) => toggled(previous, id));
   }, []);
 
   const toggleThread = useCallback((id: string) => {
     revealRef.current = reduceReveal(revealRef.current, { type: "USER_TOGGLED_COLLAPSE" });
-    setExpanded((previous) => {
-      const next = new Set(previous);
-
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-
-      return next;
-    });
+    setExpanded((previous) => toggled(previous, id));
   }, []);
 
   const items = useMemo(() => {

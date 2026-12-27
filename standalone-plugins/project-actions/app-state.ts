@@ -15,10 +15,10 @@ export function isRunBusy(run: Run | undefined): boolean {
 
 export type FlashEntryState =
   | { kind: "idle" }
-  | { kind: "flashing"; expiresAt: number; timer: ReturnType<typeof setTimeout> };
+  | { kind: "flashing"; timer: ReturnType<typeof setTimeout> };
 
 export type FlashEntryEvent =
-  | { type: "START_FLASH"; expiresAt: number; timer: ReturnType<typeof setTimeout> }
+  | { type: "START_FLASH"; timer: ReturnType<typeof setTimeout> }
   | { type: "CLEAR_FLASH" }
   | { type: "EXPIRE_FLASH"; timer: ReturnType<typeof setTimeout> };
 
@@ -36,7 +36,7 @@ export function transitionFlashEntry(
       switch (event.type) {
         case "START_FLASH":
           return {
-            state: { kind: "flashing", expiresAt: event.expiresAt, timer: event.timer },
+            state: { kind: "flashing", timer: event.timer },
             cancelTimer: null,
           };
         case "CLEAR_FLASH":
@@ -50,7 +50,7 @@ export function transitionFlashEntry(
       switch (event.type) {
         case "START_FLASH":
           return {
-            state: { kind: "flashing", expiresAt: event.expiresAt, timer: event.timer },
+            state: { kind: "flashing", timer: event.timer },
             cancelTimer: state.timer,
           };
         case "CLEAR_FLASH":
@@ -66,6 +66,14 @@ export function transitionFlashEntry(
     default:
       return assertNever(state);
   }
+}
+
+function clearFlashes(map: Map<string, FlashEntryState>) {
+  for (const entry of map.values()) {
+    if (entry.kind === "flashing") clearTimeout(entry.timer);
+  }
+
+  map.clear();
 }
 
 function activeFlashIds(entries: ReadonlyMap<string, FlashEntryState>): ReadonlySet<string> {
@@ -102,11 +110,7 @@ export function useDoneFlash(projectId: string, runs: Run[]): ReadonlySet<string
 
     if (previousRef.current.projectId !== projectId) {
       if (flashMapRef.current.size > 0) {
-        for (const entry of flashMapRef.current.values()) {
-          if (entry.kind === "flashing") clearTimeout(entry.timer);
-        }
-
-        flashMapRef.current.clear();
+        clearFlashes(flashMapRef.current);
         changed = true;
       }
 
@@ -124,14 +128,12 @@ export function useDoneFlash(projectId: string, runs: Run[]): ReadonlySet<string
       }
 
       if (run.status === "succeeded" && previous.get(run.id) === "running") {
-        const expiresAt = Date.now() + DONE_FLASH_MS;
-
         const timer = setTimeout(() => {
           applyEntryEvent(run.id, { type: "EXPIRE_FLASH", timer });
           setFlashing(activeFlashIds(flashMapRef.current));
         }, DONE_FLASH_MS);
 
-        applyEntryEvent(run.id, { type: "START_FLASH", expiresAt, timer });
+        applyEntryEvent(run.id, { type: "START_FLASH", timer });
         changed = true;
       }
     }
@@ -148,11 +150,7 @@ export function useDoneFlash(projectId: string, runs: Run[]): ReadonlySet<string
     const map = flashMapRef.current;
 
     return () => {
-      for (const entry of map.values()) {
-        if (entry.kind === "flashing") clearTimeout(entry.timer);
-      }
-
-      map.clear();
+      clearFlashes(map);
     };
   }, []);
 
@@ -274,6 +272,26 @@ function sameStatuses(previous: ReadonlyMap<string, Run["status"]>, runs: readon
   return true;
 }
 
+function initialExecution(projectId: string, runs: readonly Run[] = []): ProjectExecutionState {
+  return {
+    projectId,
+    starting: new Map(),
+    actionErrors: new Map(),
+    dismissedRunFailures: new Map(),
+    openErrorActionId: null,
+    seenStatuses: new Map(runs.map((run) => [run.id, run.status])),
+  };
+}
+
+function withoutAction(items: ReadonlyMap<string, string>, id: string) {
+  if (!items.has(id)) return items;
+
+  const next = new Map(items);
+  next.delete(id);
+
+  return next;
+}
+
 export function transitionProjectExecution(
   state: ProjectExecutionState,
   event: ProjectExecutionEvent,
@@ -281,14 +299,7 @@ export function transitionProjectExecution(
   switch (event.type) {
     case "SYNC": {
       if (state.projectId !== event.projectId) {
-        return {
-          projectId: event.projectId,
-          starting: new Map(),
-          actionErrors: new Map(),
-          dismissedRunFailures: new Map(),
-          openErrorActionId: null,
-          seenStatuses: new Map(event.runs.map((run) => [run.id, run.status])),
-        };
+        return initialExecution(event.projectId, event.runs);
       }
 
       let nextStarting: Map<string, string> | null = null;
@@ -363,21 +374,8 @@ export function transitionProjectExecution(
       const nextStarting = new Map(state.starting);
       nextStarting.set(event.actionId, event.requestId);
 
-      const nextErrors = state.actionErrors.has(event.actionId)
-        ? new Map(state.actionErrors)
-        : state.actionErrors;
-
-      if (nextErrors instanceof Map && state.actionErrors !== nextErrors) {
-        nextErrors.delete(event.actionId);
-      }
-
-      const nextDismissed = state.dismissedRunFailures.has(event.actionId)
-        ? new Map(state.dismissedRunFailures)
-        : state.dismissedRunFailures;
-
-      if (nextDismissed instanceof Map && state.dismissedRunFailures !== nextDismissed) {
-        nextDismissed.delete(event.actionId);
-      }
+      const nextErrors = withoutAction(state.actionErrors, event.actionId);
+      const nextDismissed = withoutAction(state.dismissedRunFailures, event.actionId);
 
       return {
         projectId: state.projectId,
@@ -501,18 +499,7 @@ const EMPTY_STARTING: ReadonlyMap<string, string> = new Map();
 const EMPTY_ERRORS: ReadonlyMap<string, string> = new Map();
 
 export function useProjectExecutionState(projectId: string, runs: readonly Run[]) {
-  const [state, dispatch] = useReducer(
-    transitionProjectExecution,
-    projectId,
-    (initialProjectId) => ({
-      projectId: initialProjectId,
-      starting: new Map(),
-      actionErrors: new Map(),
-      dismissedRunFailures: new Map(),
-      openErrorActionId: null,
-      seenStatuses: new Map(),
-    }),
-  );
+  const [state, dispatch] = useReducer(transitionProjectExecution, projectId, initialExecution);
 
   useEffect(() => {
     dispatch({ type: "SYNC", projectId, runs });

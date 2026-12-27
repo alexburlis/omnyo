@@ -36,6 +36,15 @@ function linePath(segment: ChartPoint[], stepped: boolean): string {
     .join(" ");
 }
 
+function endpoint(at: number) {
+  return new Date(at).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function StatsChart({
   points,
   metric,
@@ -258,22 +267,12 @@ export function StatsChart({
           ))}
           {points[0] && (
             <span className="stats-chart-axis stats-chart-axis-start">
-              {new Date(points[0].at).toLocaleDateString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
+              {endpoint(points[0].at)}
             </span>
           )}
           {points.at(-1) && (
             <span className="stats-chart-axis stats-chart-axis-end">
-              {new Date(points.at(-1)!.at).toLocaleDateString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
+              {endpoint(points.at(-1)!.at)}
             </span>
           )}
         </div>

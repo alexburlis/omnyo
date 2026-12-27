@@ -21,8 +21,6 @@ export const DEFAULT_OMNYO_BUG_REPORT_SENTRY_DSN =
 export function estimateDecodedBase64Bytes(base64: string): number {
   const clean = base64.replace(/\s+/gu, "");
 
-  if (clean.length === 0) return 0;
-
   let padding = 0;
 
   if (clean.endsWith("==")) padding = 2;
@@ -207,3 +205,11 @@ export const rpcContract = defineRpcContract({
     }),
   },
 });
+
+const DISABLED_VALUES: ReadonlySet<string> = new Set(["off", "disabled", "false", "none"]);
+
+export function isSentrySettingDisabled(value: string | number | boolean | undefined): boolean {
+  if (value === undefined) return false;
+
+  return DISABLED_VALUES.has(String(value).trim().toLowerCase());
+}

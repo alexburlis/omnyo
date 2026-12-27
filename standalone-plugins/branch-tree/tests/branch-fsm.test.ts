@@ -75,11 +75,9 @@ describe("SM-028 BranchStore", () => {
     const forkB = deferred<{ id: string }>();
     const navigated: string[] = [];
 
-    const runA = executeBranch(store, {
-      sourceThreadId: "thread_A",
+    const options = {
       pluginId: "branch-tree",
-      fork: () => forkA.promise,
-      navigateToThread: (id) => navigated.push(id),
+      navigateToThread: (id: string) => navigated.push(id),
       listUiPreferences: async () => ({
         preferences: {
           "sidebar.threadListProvider": { value: "branch-tree/tree", revision: 1 },
@@ -88,6 +86,12 @@ describe("SM-028 BranchStore", () => {
       setUiPreference: async () => {},
       onViewSwitchError: () => {},
       onForkError: () => {},
+    };
+
+    const runA = executeBranch(store, {
+      sourceThreadId: "thread_A",
+      ...options,
+      fork: () => forkA.promise,
     });
 
     assert.equal(isBranchBusy(store.getSnapshot(), "thread_A"), true);
@@ -97,17 +101,8 @@ describe("SM-028 BranchStore", () => {
 
     const runB = executeBranch(store, {
       sourceThreadId: "thread_B",
-      pluginId: "branch-tree",
+      ...options,
       fork: () => forkB.promise,
-      navigateToThread: (id) => navigated.push(id),
-      listUiPreferences: async () => ({
-        preferences: {
-          "sidebar.threadListProvider": { value: "branch-tree/tree", revision: 1 },
-        },
-      }),
-      setUiPreference: async () => {},
-      onViewSwitchError: () => {},
-      onForkError: () => {},
     });
 
     assert.equal(isBranchBusy(store.getSnapshot(), "thread_B"), true);

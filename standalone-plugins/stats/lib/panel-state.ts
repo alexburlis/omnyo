@@ -309,21 +309,6 @@ export function statsPanelReducer(
       };
     }
 
-    case "ADD_FILTER":
-      return {
-        ...state,
-        query: {
-          ...state.query,
-          activeFilters: {
-            ...state.query.activeFilters,
-            [action.dimension]: { key: action.key, label: action.label },
-          },
-          offset: 0,
-          searchDraft: "",
-          search: "",
-        },
-      };
-
     case "REMOVE_FILTER": {
       const nextFilters: ActiveFilters = { ...state.query.activeFilters };
       delete nextFilters[action.dimension];
@@ -359,6 +344,7 @@ export function statsPanelReducer(
         },
       };
 
+    case "ADD_FILTER":
     case "INSPECT_FACET":
       return {
         ...state,
@@ -368,7 +354,7 @@ export function statsPanelReducer(
             ...state.query.activeFilters,
             [action.dimension]: { key: action.key, label: action.label },
           },
-          groupBy: action.dimension,
+          groupBy: action.type === "INSPECT_FACET" ? action.dimension : state.query.groupBy,
           offset: 0,
           searchDraft: "",
           search: "",

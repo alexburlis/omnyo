@@ -35,8 +35,8 @@ type CompletionState =
 
 type InteractionScanState =
   | { kind: "idle" }
-  | { kind: "scanning"; generation: number }
-  | { kind: "scanning_rescan_queued"; generation: number };
+  | { kind: "scanning" }
+  | { kind: "scanning_rescan_queued" };
 
 interface ThreadState {
   generation: number;
@@ -205,27 +205,15 @@ function isChildThread(thread: {
     turnSeq?: number,
     expectedGeneration?: number,
   ): Promise<void> {
-    if (lifecycle.kind === "disposed") return;
-
-    if (thread.visibility === "hidden" || isChildThread(thread)) return;
-
-    if (
-      expectedGeneration !== undefined &&
-      !isThreadGenerationCurrent(thread.id, expectedGeneration)
-    ) {
-      return;
-    }
+    const current = () =>
+      expectedGeneration === undefined
+        ? !isDisposed()
+        : isThreadGenerationCurrent(thread.id, expectedGeneration);
+    if (!current() || thread.visibility === "hidden" || isChildThread(thread)) return;
 
     const config = await loadConfig(api);
 
-    if (isDisposed()) return;
-
-    if (
-      expectedGeneration !== undefined &&
-      !isThreadGenerationCurrent(thread.id, expectedGeneration)
-    ) {
-      return;
-    }
+    if (!current()) return;
 
     if (
       !config.enabled ||
@@ -372,7 +360,7 @@ function isChildThread(thread: {
     try {
       while (isThreadGenerationCurrent(threadId, generation)) {
         const threadState = getThreadState(threadId);
-        threadState.interactionScan = { kind: "scanning", generation };
+        threadState.interactionScan = { kind: "scanning" };
 
         const [interactions, thread, attention] = await Promise.all([
           api.sdk.threads.interactions.list({ threadId }),
@@ -473,7 +461,7 @@ function isChildThread(thread: {
 
     switch (threadState.interactionScan.kind) {
       case "idle":
-        threadState.interactionScan = { kind: "scanning", generation: threadState.generation };
+        threadState.interactionScan = { kind: "scanning" };
         void runInteractionScan(threadId, threadState.generation).catch((error) => {
           if (lifecycle.kind === "running") {
             api.log.warn(
@@ -484,10 +472,7 @@ function isChildThread(thread: {
 
         return;
       case "scanning":
-        threadState.interactionScan = {
-          kind: "scanning_rescan_queued",
-          generation: threadState.generation,
-        };
+        threadState.interactionScan = { kind: "scanning_rescan_queued" };
 
         return;
       case "scanning_rescan_queued":
@@ -752,13 +737,10 @@ function isChildThread(thread: {
     );
   });
 
-  api.events.on("thread.archived", ({ thread }) => {
-    resetThreadOnInvalidation(thread.id, true);
-  });
-
-  api.events.on("thread.deleted", ({ thread }) => {
-    resetThreadOnInvalidation(thread.id, true);
-  });
+  for (const event of ["thread.archived", "thread.deleted"] as const)
+    api.events.on(event, ({ thread }) => {
+      resetThreadOnInvalidation(thread.id, true);
+    });
 
   const unsubscribe = api.sdk.subscribe({
     event: "thread:changed",

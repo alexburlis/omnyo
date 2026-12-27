@@ -71,16 +71,10 @@ export function reduceViewToggle(state: ViewToggleState, event: ViewToggleEvent)
     case "CHOOSE_START":
       switch (state.tag) {
         case "loading":
-          return {
-            tag: "saving",
-            provider: null,
-            target: event.target,
-            requestId: event.requestId,
-          };
         case "ready":
           return {
             tag: "saving",
-            provider: state.provider,
+            provider: state.tag === "loading" ? null : state.provider,
             target: event.target,
             requestId: event.requestId,
           };

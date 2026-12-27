@@ -41,7 +41,6 @@ html[data-self-improvement-picking="reviewing"]
   gap: calc(var(--spacing) * 2);
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5);
   border-radius: 16px;
-  overflow-y: auto;
   overscroll-behavior: contain;
   pointer-events: auto;
   -webkit-app-region: no-drag;

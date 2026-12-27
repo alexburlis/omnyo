@@ -23,6 +23,18 @@ import "./app.css";
 
 export { formatElapsed };
 
+function useRunningIds(runs: readonly Run[]) {
+  return useMemo(() => {
+    const next = new Set<string>();
+
+    for (const run of runs) {
+      if (run.status === "running") next.add(run.id);
+    }
+
+    return next;
+  }, [runs]);
+}
+
 function useNow(ticking: boolean) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -70,15 +82,7 @@ function ProjectActionsBar({ projectId, compact }: { projectId: string; compact:
   const { snapshot, loadError, refresh } = useProjectActions(projectId, load);
   const requestSeqRef = useRef(0);
 
-  const runningIds = useMemo(() => {
-    const next = new Set<string>();
-
-    for (const run of snapshot.runs) {
-      if (run.status === "running") next.add(run.id);
-    }
-
-    return next;
-  }, [snapshot.runs]);
+  const runningIds = useRunningIds(snapshot.runs);
 
   const {
     confirmingId: confirming,
@@ -226,15 +230,7 @@ function useThreadActionData(): ThreadActionData {
   const load = useCallback((id: string) => rpc.call("list", { projectId: id }), [rpc]);
   const { snapshot, refresh } = useProjectActions(projectId, load);
 
-  const runningIds = useMemo(() => {
-    const next = new Set<string>();
-
-    for (const run of snapshot.runs) {
-      if (run.status === "running") next.add(run.id);
-    }
-
-    return next;
-  }, [snapshot.runs]);
+  const runningIds = useRunningIds(snapshot.runs);
 
   const {
     confirmingId: confirmingStop,

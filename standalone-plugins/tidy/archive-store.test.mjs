@@ -2,26 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createArchiveStore } from "./archive-store.ts";
 
-function deferred() {
-  let resolve = () => {};
-
-  let reject = () => {};
-
-  const promise = new Promise((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-
-  return { promise, resolve, reject };
-}
-
 const hidden = (store) => [...store.getSnapshot().hidden].sort();
 
 test("Not done hides immediately, prevents duplicates and rolls back only the failed chat", async () => {
   const store = createArchiveStore();
   store.release(["a", "b"]);
-  const a = deferred();
-  const b = deferred();
+  const a = Promise.withResolvers();
+  const b = Promise.withResolvers();
   const first = store.dismiss("a", () => a.promise);
   const second = store.dismiss("b", () => b.promise);
   let duplicate = false;
@@ -45,7 +32,7 @@ test("Not done hides immediately, prevents duplicates and rolls back only the fa
 
 test("hides archived chats before the server answers and keeps them hidden until readiness drops them", async () => {
   const store = createArchiveStore();
-  const server = deferred();
+  const server = Promise.withResolvers();
   const done = store.archive(["a", "b"], () => server.promise);
 
   assert.deepEqual(hidden(store), ["a", "b"]);
@@ -86,7 +73,7 @@ test("brings every chat back when the request fails", async () => {
 
 test("does not retain a hidden chat when readiness drops it before the response", async () => {
   const store = createArchiveStore();
-  const server = deferred();
+  const server = Promise.withResolvers();
   store.release(["a"]);
   const done = store.archive(["a"], () => server.promise);
   store.release([]);
@@ -99,8 +86,8 @@ test("does not retain a hidden chat when readiness drops it before the response"
 
 test("preserves an earlier concurrent failure when a sibling archive succeeds", async () => {
   const store = createArchiveStore();
-  const first = deferred();
-  const second = deferred();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
   const firstDone = store.archive(["a"], () => first.promise);
   const secondDone = store.archive(["b"], () => second.promise);
 

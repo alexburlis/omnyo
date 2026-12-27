@@ -50,14 +50,15 @@ function firstTrimmedLine(value: unknown): string {
   return "";
 }
 
+function objectValue(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
 export function interactionPromptSignature(
   kind: Extract<EventKind, "question" | "approval">,
   interaction: { payload: unknown },
 ): string {
-  const payload =
-    typeof interaction.payload === "object" && interaction.payload !== null
-      ? (interaction.payload as Record<string, unknown>)
-      : null;
+  const payload = objectValue(interaction.payload);
 
   if (!payload) return `${kind}\0`;
 
@@ -69,13 +70,8 @@ export function interactionPromptSignature(
     return `${kind}\0${firstTrimmedLine(firstQuestion?.prompt)}`;
   }
 
-  if (
-    payload.kind === "approval" &&
-    typeof payload.subject === "object" &&
-    payload.subject !== null
-  ) {
-    const subject = payload.subject as Record<string, unknown>;
-
+  const subject = payload.kind === "approval" ? objectValue(payload.subject) : null;
+  if (subject) {
     if (subject.kind === "command") {
       return `${kind}\0command\0${firstTrimmedLine(subject.command)}`;
     }
@@ -85,16 +81,7 @@ export function interactionPromptSignature(
     }
 
     if (subject.kind === "tool_use") {
-      const presentation =
-        typeof subject.presentation === "object" && subject.presentation !== null
-          ? (subject.presentation as Record<string, unknown>)
-          : null;
-      const label =
-        presentation &&
-        typeof presentation.label === "object" &&
-        presentation.label !== null
-          ? (presentation.label as Record<string, unknown>).pending
-          : undefined;
+      const label = objectValue(objectValue(subject.presentation)?.label)?.pending;
 
       return `${kind}\0tool_use\0${firstTrimmedLine(label) || (typeof subject.tool === "string" ? subject.tool : "")}`;
     }

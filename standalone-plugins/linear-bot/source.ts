@@ -1,7 +1,6 @@
 import type { BotSourceAdapter, PluginApi } from "@omnyo/plugin-sdk";
-import { createHash } from "node:crypto";
 import { z } from "zod";
-import { id } from "./model.js";
+import { id, digest } from "./model.js";
 import { LinearReader } from "./reader.js";
 
 const metadata = z.strictObject({
@@ -94,9 +93,7 @@ export function linearSource(api: PluginApi, ready: () => boolean): BotSourceAda
           accountLabel: accountId,
           resourceLabel: team.name,
           operations: [scope.operation],
-          connectionRevision: createHash("sha256")
-            .update(JSON.stringify([organizationId, accountId, resourceId, c.data]))
-            .digest("hex"),
+          connectionRevision: digest(organizationId, accountId, resourceId, c.data),
           validatedAt,
           validUntil: validatedAt + 60000,
         };

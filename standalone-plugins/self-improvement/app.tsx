@@ -222,9 +222,11 @@ function PickerLayer({ reviewing }: { reviewing: boolean }) {
     const options = { capture: true, signal: controller.signal };
 
     const block = (event: Event) => {
-      if (foregroundOwnsInput(document) || !selectable(event.target, reviewing)) return;
+      if (foregroundOwnsInput(document) || !selectable(event.target, reviewing)) return null;
       event.preventDefault();
       event.stopImmediatePropagation();
+
+      return event.target;
     };
 
     document.documentElement.setAttribute(
@@ -246,12 +248,11 @@ function PickerLayer({ reviewing }: { reviewing: boolean }) {
     document.addEventListener(
       "pointerup",
       (event) => {
-        if (foregroundOwnsInput(document) || !selectable(event.target, reviewing)) return;
-        block(event);
+        const target = block(event);
 
-        if (event.button === 0) {
+        if (target && event.button === 0) {
           setRect(null);
-          pick(event.target, threadId, sdk);
+          pick(target, threadId, sdk);
         }
       },
       options,
@@ -259,10 +260,9 @@ function PickerLayer({ reviewing }: { reviewing: boolean }) {
     document.addEventListener(
       "click",
       (event) => {
-        if (foregroundOwnsInput(document) || !selectable(event.target, reviewing)) return;
-        block(event);
+        const target = block(event);
 
-        if (event.detail === 0) pick(event.target, threadId, sdk);
+        if (target && event.detail === 0) pick(target, threadId, sdk);
       },
       options,
     );
@@ -400,6 +400,15 @@ function SaveFeedback({ status }: { status: SaveStatus }) {
   }
 }
 
+function folderOptions(targets: readonly Target[]) {
+  return targets.map((target) => (
+    <option key={target.id} value={target.id}>
+      {target.path}
+      {target.name !== target.path ? ` · ${target.name}` : ""}
+    </option>
+  ));
+}
+
 function DefaultsForm({ initial, targets }: { initial: Config; targets: Target[] }) {
   const rpc = useRpc<typeof rpcContract>();
   const [form, dispatch] = useReducer(transitionForm, initial, initialFormState);
@@ -450,12 +459,7 @@ function DefaultsForm({ initial, targets }: { initial: Config; targets: Target[]
               });
             }}
           >
-            {targets.map((target) => (
-              <option key={target.id} value={target.id}>
-                {target.path}
-                {target.name !== target.path ? ` · ${target.name}` : ""}
-              </option>
-            ))}
+            {folderOptions(targets)}
           </select>
           <Icon
             name="ChevronDown"
@@ -844,12 +848,7 @@ function Review({
               <option disabled value="">
                 Choose a chat folder
               </option>
-              {targets.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.path}
-                  {item.name !== item.path ? ` · ${item.name}` : ""}
-                </option>
-              ))}
+              {folderOptions(targets)}
             </select>
           </label>
         )}

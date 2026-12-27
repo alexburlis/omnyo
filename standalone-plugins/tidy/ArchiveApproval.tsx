@@ -1,3 +1,4 @@
+import { assertNever } from "./assert-never.ts";
 import { useEffect, useReducer, useRef, type ReactNode } from "react";
 import {
   experimental_useAppNavigate,
@@ -23,10 +24,6 @@ import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 
 const ACTION_CLASS = "w-full @min-[24rem]:w-auto pointer-coarse:h-11";
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
-}
 
 function ChatList({ chats }: { chats: ApprovalChat[] }) {
   const navigate = experimental_useAppNavigate();
@@ -194,7 +191,6 @@ function ArchiveApproval({
         type: "ARCHIVE_PARTIAL",
         totals,
         selectedIds,
-        failures: outcome.failures,
       });
     } catch {
       if (!mountedRef.current) return;

@@ -267,7 +267,6 @@ await withChromiumPage(
         ]);
       };
 
-      await list.locator("[data-chat-section-header]").evaluateAll(() => {});
       assert.deepEqual(
         await list
           .locator("[data-chat-section-header]")
@@ -640,10 +639,6 @@ await withChromiumPage(
         ready: 1,
         working: 3,
       });
-      assert.ok(
-        Object.values(groupCounts).every((count) => count > 0),
-        "Empty sections must not clutter the list",
-      );
       checks.push(
         "Actual child input and active work roll up to the root across depths; successful or errored unread child replies do not; active, queued and background unread roots stay Working",
       );

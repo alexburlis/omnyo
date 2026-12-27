@@ -260,9 +260,7 @@ function fixture(t: TestContext) {
 
 async function executable(f: ReturnType<typeof fixture>) {
   const preview = previewSchema.parse(await f.plans.preview(f.reference));
-  assert.equal(preview.kind, "plan");
-
-  if (preview.kind !== "plan") throw new Error("Expected plan");
+  assert.ok(preview.kind === "plan");
 
   return executeSchema.parse({
     ...f.reference,
@@ -436,9 +434,7 @@ test("one file on one host has one run across source chats, progress edits and s
   const reloaded = createPlanService(f.host.api, async () => {});
   const reference = { ...f.reference, sourceThreadId: "thr_other" };
   const preview = await reloaded.preview(reference);
-  assert.equal(preview.kind, "plan");
-
-  if (preview.kind !== "plan") throw new Error("Expected plan");
+  assert.ok(preview.kind === "plan");
   assert.deepEqual(preview.run, first);
   assert.equal(preview.execution.kind, "running");
   assert.deepEqual(
@@ -735,9 +731,7 @@ test("the Execute card lists project machines and routes the model and run to th
     includeMachines: true,
   });
 
-  assert.equal(preview.kind, "plan");
-
-  if (preview.kind !== "plan") throw new Error("Expected plan");
+  assert.ok(preview.kind === "plan");
   assert.deepEqual(preview.machines, {
     sourceHostId: "host_remote",
     choices: [
@@ -937,9 +931,7 @@ test("an unavailable saved default remains selectable without a substitute or au
     selection: { providerId: "other-provider", model: "missing-model", reasoningLevel: "ultra" },
   });
   const preview = await f.plans.preview(f.reference);
-  assert.equal(preview.kind, "plan");
-
-  if (preview.kind !== "plan") throw new Error("Expected plan");
+  assert.ok(preview.kind === "plan");
   assert.equal(preview.selection.model, "missing-model");
   assert.match(preview.selectionIssue ?? "", /unavailable/u);
   const input = await executable(f);

@@ -5,16 +5,13 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { planRpcContract } from "./plan-contract";
 import {
+  assertNever,
   executeSavePlanDefaults,
   reduceSettingsState,
   type SettingsAction,
   type SettingsState,
 } from "./plan-settings-state.ts";
 import { Button } from "@omnyo/shared-ui/button";
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
-}
 
 export function PlanSettings() {
   const rpc = useRpc<typeof planRpcContract>();

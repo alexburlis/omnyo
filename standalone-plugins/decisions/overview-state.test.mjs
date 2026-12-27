@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  coalesceRefresh,
   createRequestGate,
   deriveOverviewView,
   dispatchOpenIndexFetch,
@@ -13,38 +14,16 @@ import {
 } from "./overview-state.ts";
 
 function makeGroup(threadId, count = 1) {
-  const decisions = Array.from({ length: count }, (_, index) => ({
-    id: `decision-${threadId}-${index + 1}`,
-    threadId,
-    key: `D${index + 1}`,
-    question: `Question ${index + 1}?`,
-    context: null,
-    kind: "choice",
-    multiSelect: false,
-    allowText: true,
-    options: [
-      { id: "a", label: "First", description: null, recommended: true },
-      { id: "b", label: "Second", description: null, recommended: false },
-    ],
-    state: "open",
-    answer: null,
-    createdAt: 1,
-    answeredAt: null,
-    revision: 1,
-  }));
-
   return {
     threadId,
-    title: `Chat ${threadId}`,
+    title: "Chat " + threadId,
     projectName: "Omnyo",
-    decisions,
+    decisions: Array.from({ length: count }, (_, index) => ({ id: threadId + "-" + index })),
   };
 }
 
-async function flushMicrotasks() {
-  for (let index = 0; index < 10; index += 1) {
-    await Promise.resolve();
-  }
+function flushMicrotasks() {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 test("OverviewState prevents simultaneous alert and loading on initial failure and clears error on retry", () => {
@@ -284,4 +263,23 @@ test("dispatchOpenIndexFetch handles out-of-order rejection and suppresses unmou
   await flushMicrotasks();
 
   assert.equal(unmountedDispatches, 0);
+});
+
+test("a burst finishes its first read and schedules a single refresh for later changes", async () => {
+  const first = Promise.withResolvers();
+  let calls = 0;
+
+  const refresh = coalesceRefresh(async () => {
+    calls++;
+
+    if (calls === 1) await first.promise;
+  });
+
+  refresh();
+
+  for (let i = 0; i < 50; i++) refresh();
+  assert.equal(calls, 1);
+  first.resolve();
+  await flushMicrotasks();
+  assert.equal(calls, 2);
 });

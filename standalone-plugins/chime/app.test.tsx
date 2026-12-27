@@ -4,6 +4,49 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { resetAudioPlaybackForTests } from "./client-audio";
 import { DEFAULT_CONFIG, SOUND_IDS } from "./domain";
+import { createMockAudioContextClass, MockAudioContext } from "./mock-audio-context";
+
+async function previewSettings() {
+  const app = await loadPluginApp(() => import("./app"));
+  const slot = renderSlot(
+    app.settingsSections[0]!,
+    {},
+    {
+      pluginId: "chime-local",
+      rpc: {
+        getConfig: () => ({
+          config: DEFAULT_CONFIG,
+          projects: [],
+          serverPlaybackAvailable: false,
+        }),
+      },
+    },
+  );
+  return slot;
+}
+
+async function deferredSettings() {
+  let resolveSave!: (value: { config: typeof DEFAULT_CONFIG }) => void;
+  const savePromise = new Promise<{ config: typeof DEFAULT_CONFIG }>((resolve) => {
+    resolveSave = resolve;
+  });
+  const app = await loadPluginApp(() => import("./app"));
+  const slot = renderSlot(
+    app.settingsSections[0]!,
+    {},
+    {
+      rpc: {
+        getConfig: () => ({
+          config: DEFAULT_CONFIG,
+          projects: [],
+          serverPlaybackAvailable: false,
+        }),
+        updateConfig: () => savePromise,
+      },
+    },
+  );
+  return { slot, resolveSave };
+}
 
 describe("Chime settings UI", () => {
   afterEach(() => {
@@ -22,8 +65,6 @@ describe("Chime settings UI", () => {
             projects: [{ id: "project-1", name: "Example project" }],
             serverPlaybackAvailable: true,
           }),
-          updateConfig: (config) => ({ config }),
-          previewServer: () => ({ ok: true, error: null }),
         },
       },
     );
@@ -58,21 +99,7 @@ describe("Chime settings UI", () => {
         }
       },
     );
-    const app = await loadPluginApp(() => import("./app"));
-    const slot = renderSlot(
-      app.settingsSections[0]!,
-      {},
-      {
-        pluginId: "chime-local",
-        rpc: {
-          getConfig: () => ({
-            config: DEFAULT_CONFIG,
-            projects: [],
-            serverPlaybackAvailable: false,
-          }),
-        },
-      },
-    );
+    const slot = await previewSettings();
     try {
       fireEvent.click(await slot.findByRole("button", { name: "Preview completion" }));
       await waitFor(() =>
@@ -88,79 +115,28 @@ describe("Chime settings UI", () => {
     const audioCtor = vi.fn(() => {
       throw new Error("HTMLAudioElement should not be used");
     });
-    const started: number[] = [];
-    const gains: number[] = [];
     const fetched: string[] = [];
-    class MockAudioContext {
-      state: AudioContextState = "suspended";
-      destination = {};
-      resume = vi.fn(async () => {
-        this.state = "running";
-      });
-      suspend = vi.fn(async () => {
-        this.state = "suspended";
-      });
-      close = vi.fn(async () => {
-        this.state = "closed";
-      });
-      addEventListener() {}
-      decodeAudioData = vi.fn(async (raw: ArrayBuffer) => ({ raw }) as unknown as AudioBuffer);
-      createGain = vi.fn(() => {
-        const gainNode = {
-          gain: {
-            set value(next: number) {
-              gains.push(next);
-            },
-            get value() {
-              return gains.at(-1) ?? 0;
-            },
-          },
-          connect: vi.fn(),
-          disconnect: vi.fn(),
-        };
-        return gainNode as unknown as GainNode;
-      });
-      createBufferSource = vi.fn(() => {
-        const source = {
-          buffer: null as AudioBuffer | null,
-          onended: null as (() => void) | null,
-          connect: vi.fn(),
-          disconnect: vi.fn(),
-          start: vi.fn((when = 0) => {
-            started.push(when);
-            source.onended?.();
-          }),
-        };
-        return source as unknown as AudioBufferSourceNode;
-      });
-    }
-    vi.stubGlobal("AudioContext", MockAudioContext);
+    vi.stubGlobal("AudioContext", createMockAudioContextClass());
     vi.stubGlobal("Audio", audioCtor);
     vi.stubGlobal("fetch", async (url: string) => {
       fetched.push(url);
       return new Response(new Uint8Array([82, 73, 70, 70]), { status: 200 });
     });
 
-    const app = await loadPluginApp(() => import("./app"));
-    const slot = renderSlot(
-      app.settingsSections[0]!,
-      {},
-      {
-        pluginId: "chime-local",
-        rpc: {
-          getConfig: () => ({
-            config: DEFAULT_CONFIG,
-            projects: [],
-            serverPlaybackAvailable: false,
-          }),
-        },
-      },
-    );
+    const slot = await previewSettings();
     try {
       fireEvent.click(await slot.findByRole("button", { name: "Preview completion" }));
-      await waitFor(() => expect(started).toEqual([0]));
+      await waitFor(() =>
+        expect(
+          MockAudioContext.instances.flatMap((ctx) =>
+            ctx.sources.flatMap((source) => source.start.mock.calls),
+          ),
+        ).toEqual([[0]]),
+      );
       expect(fetched).toEqual(["/api/v1/plugins/chime-local/http/sound-omnyo-resolve"]);
-      expect(gains).toEqual([DEFAULT_CONFIG.volume]);
+      expect(MockAudioContext.instances.flatMap((ctx) => ctx.gainWrites)).toEqual([
+        DEFAULT_CONFIG.volume,
+      ]);
       expect(audioCtor).not.toHaveBeenCalled();
       expect(await slot.findByText("Client audio enabled")).toBeTruthy();
     } finally {
@@ -169,25 +145,7 @@ describe("Chime settings UI", () => {
   });
 
   it("preserves newer draft edits when SAVE_SUCCEEDED resolves for an older revision", async () => {
-    let resolveSave!: (value: { config: typeof DEFAULT_CONFIG }) => void;
-    const savePromise = new Promise<{ config: typeof DEFAULT_CONFIG }>((resolve) => {
-      resolveSave = resolve;
-    });
-    const app = await loadPluginApp(() => import("./app"));
-    const slot = renderSlot(
-      app.settingsSections[0]!,
-      {},
-      {
-        rpc: {
-          getConfig: () => ({
-            config: DEFAULT_CONFIG,
-            projects: [],
-            serverPlaybackAvailable: false,
-          }),
-          updateConfig: () => savePromise,
-        },
-      },
-    );
+    const { slot, resolveSave } = await deferredSettings();
 
     try {
       const enableCheckbox = (await slot.findByLabelText("Enable Chime")) as HTMLInputElement;
@@ -242,25 +200,7 @@ describe("Chime settings UI", () => {
   });
 
   it("ignores async save completion after unmount", async () => {
-    let resolveSave!: (value: { config: typeof DEFAULT_CONFIG }) => void;
-    const savePromise = new Promise<{ config: typeof DEFAULT_CONFIG }>((resolve) => {
-      resolveSave = resolve;
-    });
-    const app = await loadPluginApp(() => import("./app"));
-    const slot = renderSlot(
-      app.settingsSections[0]!,
-      {},
-      {
-        rpc: {
-          getConfig: () => ({
-            config: DEFAULT_CONFIG,
-            projects: [],
-            serverPlaybackAvailable: false,
-          }),
-          updateConfig: () => savePromise,
-        },
-      },
-    );
+    const { slot, resolveSave } = await deferredSettings();
 
     fireEvent.click(await slot.findByRole("button", { name: "Save settings" }));
     expect(await slot.findByText("Saving…")).toBeTruthy();

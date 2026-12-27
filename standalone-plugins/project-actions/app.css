@@ -41,14 +41,11 @@
 }
 .pa-button:hover,
 .pa-menu:hover,
+.pa-error-close:hover,
+.pa-inline-dismiss:hover,
 .pa-menu[aria-expanded="true"] {
   background: var(--state-hover);
   color: var(--foreground);
-}
-.pa-button:focus-visible,
-.pa-menu:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
 }
 .pa-group {
   position: relative;
@@ -212,10 +209,6 @@
   cursor: pointer;
   flex: none;
 }
-.pa-error-close:hover {
-  background: var(--state-hover);
-  color: var(--foreground);
-}
 .pa-error-message {
   margin: 0;
   font-size: var(--text-xs, 0.75rem);
@@ -245,12 +238,12 @@
   font-weight: 500;
   cursor: pointer;
 }
-.pa-error-button:hover {
-  background: var(--state-hover);
-}
+.pa-error-button:hover,
 .pa-error-retry {
   background: var(--state-hover);
 }
+.pa-button:focus-visible,
+.pa-menu:focus-visible,
 .pa-error-button:focus-visible,
 .pa-error-close:focus-visible,
 .pa-inline-dismiss:focus-visible {
@@ -284,10 +277,6 @@
   font: inherit;
   font-size: var(--text-xs, 0.75rem);
   cursor: pointer;
-}
-.pa-inline-dismiss:hover {
-  background: var(--state-hover);
-  color: var(--foreground);
 }
 .pa-dot {
   width: 7px;

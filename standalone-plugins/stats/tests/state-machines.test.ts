@@ -32,15 +32,7 @@ import {
   type TurnScope,
 } from "../contract.ts";
 
-function deferred() {
-  let resolve = () => {};
-
-  const done = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-
-  return { done, resolve };
-}
+import { deferred } from "./deferred.ts";
 
 function makeLedger(): FoldLedger {
   const scopes = new Map<string, TurnScope>();
@@ -550,80 +542,36 @@ function testFoldTaintedTurnBehavior() {
 
   assert.equal(state.turn?.kind, "measuring");
 
-  fold(
-    state,
-    {
-      id: "e4",
-      threadId: "c1",
-      seq: 4,
-      createdAt: 1100,
-      scope: { kind: "turn", turnId: "t1" },
-      type: "item/started",
-      data: {
-        providerThreadId: "s1",
-        item: {
-          type: "toolCall",
-          id: "tool-1",
-          server: "s",
-          tool: "t",
-          arguments: {},
-          status: "pending",
+  function toolEvent(id: string, seq: number, createdAt: number, tool: string, done: boolean) {
+    fold(
+      state,
+      {
+        id,
+        threadId: "c1",
+        seq,
+        createdAt,
+        scope: { kind: "turn", turnId: "t1" },
+        type: done ? "item/completed" : "item/started",
+        data: {
+          providerThreadId: "s1",
+          item: {
+            type: "toolCall",
+            id: tool,
+            server: "s",
+            tool: "t",
+            arguments: {},
+            status: done ? "completed" : "pending",
+          },
         },
       },
-    },
-    parts,
-    ledger,
-  );
+      parts,
+      ledger,
+    );
+  }
 
-  fold(
-    state,
-    {
-      id: "e5",
-      threadId: "c1",
-      seq: 5,
-      createdAt: 1200,
-      scope: { kind: "turn", turnId: "t1" },
-      type: "item/completed",
-      data: {
-        providerThreadId: "s1",
-        item: {
-          type: "toolCall",
-          id: "tool-1",
-          server: "s",
-          tool: "t",
-          arguments: {},
-          status: "completed",
-        },
-      },
-    },
-    parts,
-    ledger,
-  );
-
-  fold(
-    state,
-    {
-      id: "e5b",
-      threadId: "c1",
-      seq: 6,
-      createdAt: 1250,
-      scope: { kind: "turn", turnId: "t1" },
-      type: "item/started",
-      data: {
-        providerThreadId: "s1",
-        item: {
-          type: "toolCall",
-          id: "tool-open",
-          server: "s",
-          tool: "t",
-          arguments: {},
-          status: "pending",
-        },
-      },
-    },
-    parts,
-    ledger,
-  );
+  toolEvent("e4", 4, 1100, "tool-1", false);
+  toolEvent("e5", 5, 1200, "tool-1", true);
+  toolEvent("e5b", 6, 1250, "tool-open", false);
 
   assert.equal(state.turn?.kind, "measuring");
 

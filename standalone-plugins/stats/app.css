@@ -925,12 +925,10 @@
 @container (max-width: 1140px) {
   .stats-facet-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: calc(var(--spacing) * 4.5);
   }
   .stats-fabric-trunk {
     display: none;
-  }
-  .stats-facet-grid {
-    margin-top: calc(var(--spacing) * 4.5);
   }
   .stats-summary {
     grid-template-columns: repeat(4, minmax(0, 1fr));

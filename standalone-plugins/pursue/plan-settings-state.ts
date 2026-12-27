@@ -1,6 +1,6 @@
 import type { PlanDefaults, Selection } from "./plan-contract.ts";
 
-function assertNever(value: never): never {
+export function assertNever(value: never): never {
   throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
 }
 

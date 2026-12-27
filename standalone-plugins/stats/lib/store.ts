@@ -116,10 +116,6 @@ interface NumberRow {
   value: number;
 }
 
-interface KeyRow {
-  key: string;
-}
-
 interface IdRow {
   id: number;
 }
@@ -279,8 +275,7 @@ function rangeWindow(range: ReportInput["range"], asOf: number, start: number): 
       resolution: MINUTE,
     };
 
-  const duration =
-    range === "hour" ? 60 * MINUTE : range === "day" ? DAY : range === "week" ? 7 * DAY : 30 * DAY;
+  const duration = range === "hour" ? 60 * MINUTE : DAY;
 
   return {
     from: floor(asOf - duration, MINUTE),
@@ -625,15 +620,6 @@ export class StatsStore {
       this.db.prepare<[string]>("UPDATE chats SET deleted=1 WHERE id=?").run(threadId);
       this.markComplete(threadId);
     })();
-  }
-
-  pendingThreads(): string[] {
-    return this.db
-      .prepare<[], KeyRow>(
-        "SELECT threadId AS key FROM cursors WHERE complete=0 ORDER BY threadId LIMIT 1000",
-      )
-      .all()
-      .map((row) => row.key);
   }
 
   recordConcurrency(at: number, active: ActiveCohort[], coveredFrom: number): void {
@@ -1005,7 +991,6 @@ export class StatsStore {
       )
       .all(...query.parameters, cacheFrom, window.to);
 
-    const filtered = dimensions.some((dimension) => input.filters[dimension] !== undefined);
     const series: Point[] = [];
 
     for (
@@ -1028,7 +1013,7 @@ export class StatsStore {
         modelTps: value && value.modelMs > 0 ? (value.speedOutput * 1000) / value.modelMs : null,
         agents:
           observed && observed.observedMs > 0 ? (value?.agentMs ?? 0) / observed.observedMs : null,
-        peak: !filtered && observed && observed.observedMs > 0 ? observed.peak : null,
+        peak: !hasFilters && observed && observed.observedMs > 0 ? observed.peak : null,
         observedMs: observed?.observedMs ?? 0,
       });
     }

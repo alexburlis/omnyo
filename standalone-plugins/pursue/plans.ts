@@ -423,15 +423,11 @@ export function createPlanService(api: PluginApi) {
         try {
           const records = await promise;
 
-          if (legacyCache.kind === "loading" && legacyCache.promise === promise) {
-            legacyCache = { kind: "loaded", records };
-          }
+          legacyCache = { kind: "loaded", records };
 
           return records;
         } catch (error) {
-          if (legacyCache.kind === "loading" && legacyCache.promise === promise) {
-            legacyCache = { kind: "unloaded" };
-          }
+          legacyCache = { kind: "unloaded" };
 
           throw error;
         }

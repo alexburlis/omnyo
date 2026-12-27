@@ -45,6 +45,15 @@ export function extractClipboardImageFiles(dataTransfer: DataTransfer | null): F
   return [...dataTransfer.files].filter(isAcceptedScreenshotFile);
 }
 
+function dataUrl(blob: Blob, problem: string) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(problem));
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function compressUserImageFile(
   file: File,
   indexHint = 1,
@@ -57,13 +66,7 @@ export async function compressUserImageFile(
     throw new Error("Screenshot is larger than the 20 MB upload limit.");
   }
 
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-
-    reader.onerror = () => reject(new Error("Could not read image file."));
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.readAsDataURL(file);
-  });
+  const rawDataUrl = await dataUrl(file, "Could not read image file.");
 
   const loadedImage = await new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
@@ -112,13 +115,7 @@ export async function compressUserImageFile(
   const mimeType: "image/png" | "image/jpeg" =
     blob.type === "image/jpeg" ? "image/jpeg" : "image/png";
 
-  const previewUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-
-    reader.onerror = () => reject(new Error("Could not encode screenshot."));
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.readAsDataURL(blob);
-  });
+  const previewUrl = await dataUrl(blob, "Could not encode screenshot.");
 
   const comma = previewUrl.indexOf(",");
 

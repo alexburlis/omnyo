@@ -399,11 +399,7 @@ async function layoutAcceptance(width, view) {
       }));
     }
 
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ ok: true, result }),
-    });
+    await route.fulfill(jsonOk(result));
   };
 
   await page.route("**/plugins/stats/rpc/*", async (route) => {
@@ -416,15 +412,7 @@ async function layoutAcceptance(width, view) {
 
       if (hold) pending.push({ route, input });
       else await reply(route, input);
-    } else
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          ok: true,
-          result: rpcResult(method, input),
-        }),
-      });
+    } else await route.fulfill(jsonOk(rpcResult(method)));
   });
 
   const awaitPending = () =>
@@ -649,6 +637,13 @@ async function layoutAcceptance(width, view) {
 
     assert.equal(liveOnly.summary, 1, "100 coalesced live-only signals must make one summary read");
     assert.equal(liveOnly.report, 0, "live-only ticks must not redraw report/facets");
+    await page.waitForFunction(
+      (output) =>
+        document.querySelector('[data-testid="summary-generated"] span')?.getAttribute("title") ===
+        output.toLocaleString(),
+      summary().allTime.output,
+      { timeout: 10000 },
+    );
     const data = await triggerBurst(true, "report", "data signal burst did not update report");
 
     assert.equal(data.report, 1, "100 coalesced data signals must make one report read");
@@ -1391,12 +1386,7 @@ try {
         .waitFor();
       assert.ok(heldRoute);
       await heldRoute.fulfill(jsonOk(report({ range: "week", groupBy: "model" })));
-      await race.evaluate(
-        () =>
-          new Promise((resolveFrame) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolveFrame)),
-          ),
-      );
+      await frames(race);
       assert.equal(await range.inputValue(), "all");
       await race
         .getByTestId("stats-breakdown")

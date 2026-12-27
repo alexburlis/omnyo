@@ -3,6 +3,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 TARGET_LUFS = -17.8
 CEILING_DBTP = -1.0
@@ -48,28 +49,38 @@ def render(source: Path, destination: Path, gain: float, limit: bool) -> None:
 
 
 report = []
-for path in sorted(directory.glob("*.wav")):
-    before, peak = measure(path)
-    original = path.with_suffix(".source.wav")
-    path.rename(original)
-    gain = TARGET_LUFS - before
-    limit = False
-    for _ in range(4):
-        render(original, path, gain, limit)
-        after, peak_after = measure(path)
-        if peak_after > CEILING_DBTP and not limit:
-            limit = True
-            continue
-        if abs(after - TARGET_LUFS) <= TOLERANCE:
-            break
-        gain += TARGET_LUFS - after
-    after, peak_after = measure(path)
-    if peak_after > CEILING_DBTP:
+paths = sorted(directory.glob("*.wav"))
+if not paths:
+    raise SystemExit(f"No WAV files in {directory}")
+if any(path.name.endswith(".source.wav") for path in paths):
+    raise SystemExit("Previous normalization backup present. Preserve it and recover the original first.")
+
+with TemporaryDirectory(dir=directory) as staging:
+    for path in paths:
+        before, peak = measure(path)
+        candidate = Path(staging) / path.name
+        gain = TARGET_LUFS - before
         limit = False
-        gain = min(gain, CEILING_DBTP - 0.1 - peak)
-        render(original, path, gain, limit)
-    original.unlink()
-    after, peak_after = measure(path)
-    report.append({"file": path.name, "before": before, "after": after, "truePeak": peak_after, "limited": limit})
+        for _ in range(4):
+            render(path, candidate, gain, limit)
+            after, peak_after = measure(candidate)
+            if peak_after > CEILING_DBTP and not limit:
+                limit = True
+                continue
+            if abs(after - TARGET_LUFS) <= TOLERANCE:
+                break
+            gain += TARGET_LUFS - after
+        if peak_after > CEILING_DBTP:
+            limit = False
+            gain = min(gain, CEILING_DBTP - 0.1 - peak)
+            render(path, candidate, gain, limit)
+            after, peak_after = measure(candidate)
+        if not (abs(after - TARGET_LUFS) <= TOLERANCE and peak_after <= CEILING_DBTP):
+            raise SystemExit(f"{path.name} outside target: {after} LUFS, {peak_after} dBTP")
+        candidate.chmod(path.stat().st_mode & 0o777)
+        report.append({"file": path.name, "before": before, "after": after, "truePeak": peak_after, "limited": limit})
+
+    for path in paths:
+        (Path(staging) / path.name).replace(path)
 
 print(json.dumps(report, indent=1))

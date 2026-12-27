@@ -1,10 +1,8 @@
+import assert from "node:assert/strict";
+
 const baseUrl = process.env.CHIME_OMNYO_BASE_URL ?? "http://127.0.0.1:38886";
 const pluginUrl = `${baseUrl.replace(/\/$/, "")}/api/v1/plugins/chime-local/http`;
 const headers = { origin: new URL(baseUrl).origin };
-
-function assert(condition, message) {
-  if (!condition) throw new Error(message);
-}
 
 const presenceResponse = await fetch(`${pluginUrl}/presence?client=live-smoke&visibleThread=`, {
   headers,

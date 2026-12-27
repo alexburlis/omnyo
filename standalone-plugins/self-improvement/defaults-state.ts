@@ -26,36 +26,20 @@ export function transitionDefaults(state: DefaultsState, event: DefaultsEvent): 
       return state.kind === "idle" ? state : { kind: "idle" };
     case "LOAD":
       return state.kind === "loading" ? state : { kind: "loading" };
-    case "LOAD_OK":
-      switch (state.kind) {
-        case "loading":
-          return event.warning
-            ? {
-                kind: "loaded",
-                config: event.config,
-                targets: event.targets,
-                warning: event.warning,
-              }
-            : { kind: "loaded", config: event.config, targets: event.targets };
-        case "idle":
-        case "loaded":
-        case "failed":
-          return state;
-        default:
-          return assertNever(state);
-      }
-
     case "LOAD_ERR":
-      switch (state.kind) {
-        case "loading":
-          return { kind: "failed", error: event.error };
-        case "idle":
-        case "loaded":
-        case "failed":
-          return state;
-        default:
-          return assertNever(state);
-      }
+    case "LOAD_OK":
+      if (state.kind !== "loading") return state;
+
+      if (event.type === "LOAD_ERR") return { kind: "failed", error: event.error };
+
+      return event.warning
+        ? {
+            kind: "loaded",
+            config: event.config,
+            targets: event.targets,
+            warning: event.warning,
+          }
+        : { kind: "loaded", config: event.config, targets: event.targets };
 
     default:
       return assertNever(event);
@@ -127,33 +111,16 @@ export function transitionForm(state: FormState, event: FormEvent): FormState {
           return assertNever(state.status);
       }
 
-    case "SAVE_OK":
-      switch (state.status.kind) {
-        case "saving":
-          return state.status.requestId === event.requestId
-            ? { config: state.config, status: { kind: "saved" } }
-            : state;
-        case "idle":
-        case "saved":
-        case "failed":
-          return state;
-        default:
-          return assertNever(state.status);
-      }
-
     case "SAVE_ERR":
-      switch (state.status.kind) {
-        case "saving":
-          return state.status.requestId === event.requestId
-            ? { config: state.config, status: { kind: "failed", message: event.message } }
-            : state;
-        case "idle":
-        case "saved":
-        case "failed":
-          return state;
-        default:
-          return assertNever(state.status);
-      }
+    case "SAVE_OK":
+      if (state.status.kind !== "saving" || state.status.requestId !== event.requestId)
+        return state;
+
+      return {
+        config: state.config,
+        status:
+          event.type === "SAVE_OK" ? { kind: "saved" } : { kind: "failed", message: event.message },
+      };
 
     default:
       return assertNever(event);

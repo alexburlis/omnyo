@@ -71,14 +71,7 @@ export class StormBuffer<T> {
             return assertNever(event);
         }
       case "disposed":
-        switch (event.kind) {
-          case "push":
-          case "flush":
-          case "dispose":
-            return;
-          default:
-            return assertNever(event);
-        }
+        return;
       default:
         return assertNever(state);
     }

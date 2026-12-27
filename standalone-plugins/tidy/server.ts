@@ -1,3 +1,4 @@
+import { assertNever } from "./assert-never.ts";
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -167,10 +168,6 @@ export interface CoordinatorTransition {
   resolveWaiters: Array<() => void>;
 }
 
-function assertNever(value: never): never {
-  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
-}
-
 function withQueuedId(queued: CoordinatorQueuedWork, threadId: string): CoordinatorQueuedWork {
   const ids = new Set(queued.ids);
   ids.add(threadId);
@@ -298,29 +295,20 @@ export function transitionCoordinator(
     case "retry-wait":
       switch (event.type) {
         case "MARK_CHANGED":
-          runtime.clearRetry(state.timer);
-
-          return {
-            state: { kind: "draining", queued: withQueuedId(state.queued, event.threadId) },
-            startDrain: true,
-            resolveWaiters: [],
-          };
         case "REQUEST_FULL":
+        case "RETRY_FIRED": {
           runtime.clearRetry(state.timer);
 
-          return {
-            state: { kind: "draining", queued: withQueuedFull(state.queued, event.waiter) },
-            startDrain: true,
-            resolveWaiters: [],
-          };
-        case "RETRY_FIRED":
-          runtime.clearRetry(state.timer);
+          const queued =
+            event.type === "MARK_CHANGED"
+              ? withQueuedId(state.queued, event.threadId)
+              : event.type === "REQUEST_FULL"
+                ? withQueuedFull(state.queued, event.waiter)
+                : state.queued;
 
-          return {
-            state: { kind: "draining", queued: state.queued },
-            startDrain: true,
-            resolveWaiters: [],
-          };
+          return { state: { kind: "draining", queued }, startDrain: true, resolveWaiters: [] };
+        }
+
         case "BATCH_OK":
         case "BATCH_ERR":
           return { state, startDrain: false, resolveWaiters: [] };
@@ -695,6 +683,15 @@ export default async function plugin(api: PluginApi) {
     return wasReady;
   }
 
+  function unreadableWorkspace(reason: string): Caveat[] {
+    return [
+      {
+        code: "workspace-unreadable",
+        text: `the workspace state could not be read (${reason})`,
+      },
+    ];
+  }
+
   async function environmentCaveats(environmentId: string | null): Promise<Caveat[]> {
     if (environmentId === null) return [];
     let found: Caveat[] = [];
@@ -722,20 +719,10 @@ export default async function plugin(api: PluginApi) {
         }
       } else if (status.outcome === "unavailable") {
         // Say so rather than reading an unreadable workspace as a clean one.
-        found = [
-          {
-            code: "workspace-unreadable",
-            text: `the workspace state could not be read (${status.failure.code})`,
-          },
-        ];
+        found = unreadableWorkspace(status.failure.code);
       }
     } catch (cause) {
-      found = [
-        {
-          code: "workspace-unreadable",
-          text: `the workspace state could not be read (${errorText(cause)})`,
-        },
-      ];
+      found = unreadableWorkspace(errorText(cause));
     }
 
     return found;
@@ -990,6 +977,16 @@ export default async function plugin(api: PluginApi) {
 
   api.agents.contributeInstructions(() => COMPLETION_INSTRUCTIONS);
 
+  function formatEntry(item: Entry) {
+    const why = distinctOverviewReason(item.summary, item.reason);
+
+    return [
+      `${item.title} [${item.threadId}]`,
+      ...(item.summary === null ? [] : [`  ${item.summary}`]),
+      ...(why === null ? [] : [`  ${why}`]),
+    ].join("\n");
+  }
+
   function resolveThreadId(reference: string | undefined, contextThreadId?: string): string {
     const id = reference?.trim();
 
@@ -1075,15 +1072,7 @@ export default async function plugin(api: PluginApi) {
           const lines =
             entries.length === 0
               ? ["No chats are recommended Ready to archive."]
-              : entries.map((item) => {
-                  const why = distinctOverviewReason(item.summary, item.reason);
-
-                  return [
-                    `${item.title} [${item.threadId}]`,
-                    ...(item.summary === null ? [] : [`  ${item.summary}`]),
-                    ...(why === null ? [] : [`  ${why}`]),
-                  ].join("\n");
-                });
+              : entries.map(formatEntry);
 
           if (queue.omitted > 0) lines.push(`${queue.omitted} more not shown.`);
 
@@ -1145,17 +1134,10 @@ export default async function plugin(api: PluginApi) {
 
         if (command === "show") {
           const found = await readEntry(threadId, json);
-          const why = found === null ? null : distinctOverviewReason(found.summary, found.reason);
 
           return reply(
             { threadId, entry: found },
-            found === null
-              ? "That chat is not ready to archive."
-              : [
-                  `${found.title} [${threadId}]`,
-                  ...(found.summary === null ? [] : [`  ${found.summary}`]),
-                  ...(why === null ? [] : [`  ${why}`]),
-                ].join("\n"),
+            found === null ? "That chat is not ready to archive." : formatEntry(found),
           );
         }
 

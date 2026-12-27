@@ -102,23 +102,29 @@ function setupHost(
   return host;
 }
 
+async function listenForReports(receivedBodies: string[] = []) {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      receivedBodies.push(Buffer.concat(chunks).toString("utf8"));
+      res.statusCode = 200;
+      res.end("{}");
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const { port } = serverAddressSchema.parse(server.address());
+
+  return port;
+}
+
 describe("report-bug server RPC and CLI", () => {
   it("submits envelope to Sentry without leaking thread title or environment path", async () => {
     const receivedBodies: string[] = [];
 
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (chunk: Buffer) => chunks.push(chunk));
-      req.on("end", () => {
-        receivedBodies.push(Buffer.concat(chunks).toString("utf8"));
-        res.statusCode = 200;
-        res.end("{}");
-      });
-    });
-
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-    const { port } = serverAddressSchema.parse(server.address());
+    const port = await listenForReports(receivedBodies);
 
     const host = setupHost({
       pluginSettingDsn: `http://testkey@127.0.0.1:${port}/99`,
@@ -210,17 +216,7 @@ describe("report-bug server RPC and CLI", () => {
   });
 
   it("supports CLI status, send, and history", async () => {
-    const server = createServer((req, res) => {
-      req.resume();
-      req.on("end", () => {
-        res.statusCode = 200;
-        res.end("{}");
-      });
-    });
-
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-    const { port } = serverAddressSchema.parse(server.address());
+    const port = await listenForReports();
 
     const host = setupHost({
       serverDsn: `http://srvkey@127.0.0.1:${port}/55`,

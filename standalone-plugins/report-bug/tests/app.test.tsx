@@ -58,6 +58,15 @@ function makeDefaultHandlers(
   };
 }
 
+async function openReport(openPluginDetails: () => void = () => {}) {
+  const footerItem = captured.experimentalSidebarFooterItems[0]!;
+
+  if (footerItem.kind !== "action") throw new Error("Report action missing");
+  await act(async () => {
+    await footerItem.onActivate({ openPluginDetails });
+  });
+}
+
 describe("report-bug UI and optimistic submission", () => {
   it("keeps receipts visible while clearing, blocks repeats and recovers after failure", async () => {
     let reject!: (reason: Error) => void;
@@ -124,7 +133,6 @@ describe("report-bug UI and optimistic submission", () => {
     const submittedPayloads: SubmitBugReportInput[] = [];
 
     const overlay = captured.appOverlays[0]!;
-    const footerItem = captured.experimentalSidebarFooterItems[0]!;
 
     renderSlot<Record<string, never>, typeof rpcContract>(
       overlay,
@@ -151,11 +159,7 @@ describe("report-bug UI and optimistic submission", () => {
       },
     );
 
-    await act(async () => {
-      if (footerItem.kind === "action") {
-        await footerItem.onActivate({ openPluginDetails: () => {} });
-      }
-    });
+    await openReport();
 
     const notes = await screen.findByLabelText(/What happened\?/i);
     expect(notes).toBeDefined();
@@ -194,7 +198,6 @@ describe("report-bug UI and optimistic submission", () => {
 
   it("restores draft inline with error message if background send rejects while celebration is open", async () => {
     const overlay = captured.appOverlays[0]!;
-    const footerItem = captured.experimentalSidebarFooterItems[0]!;
 
     renderSlot<Record<string, never>, typeof rpcContract>(
       overlay,
@@ -211,11 +214,7 @@ describe("report-bug UI and optimistic submission", () => {
       },
     );
 
-    await act(async () => {
-      if (footerItem.kind === "action") {
-        await footerItem.onActivate({ openPluginDetails: () => {} });
-      }
-    });
+    await openReport();
 
     const notes = await screen.findByLabelText(/What happened\?/i);
     fireEvent.change(notes, {
@@ -238,7 +237,6 @@ describe("report-bug UI and optimistic submission", () => {
 
   it("shows disabled-by-setting state with Settings shortcut when sentryDsn is off", async () => {
     const overlay = captured.appOverlays[0]!;
-    const footerItem = captured.experimentalSidebarFooterItems[0]!;
 
     const openPluginDetails = vi.fn();
 
@@ -269,11 +267,7 @@ describe("report-bug UI and optimistic submission", () => {
       },
     );
 
-    await act(async () => {
-      if (footerItem.kind === "action") {
-        await footerItem.onActivate({ openPluginDetails });
-      }
-    });
+    await openReport(openPluginDetails);
 
     expect(await screen.findByText(/Bug reporting is turned off/i)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /Open plugin settings/i }));
@@ -282,7 +276,6 @@ describe("report-bug UI and optimistic submission", () => {
 
   it("hydrates KV-remembered email on first open and transitions cleanly when enabling redacted capture", async () => {
     const overlay = captured.appOverlays[0]!;
-    const footerItem = captured.experimentalSidebarFooterItems[0]!;
 
     renderSlot<Record<string, never>, typeof rpcContract>(
       overlay,
@@ -307,11 +300,7 @@ describe("report-bug UI and optimistic submission", () => {
       },
     );
 
-    await act(async () => {
-      if (footerItem.kind === "action") {
-        await footerItem.onActivate({ openPluginDetails: () => {} });
-      }
-    });
+    await openReport();
 
     const emailInput = await screen.findByLabelText(/Follow-up email/i);
 

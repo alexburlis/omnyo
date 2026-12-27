@@ -1,3 +1,4 @@
+import { assertNever } from "./assert-never.ts";
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 
 export interface Waiting {
@@ -125,10 +126,6 @@ export type QueueLoadEvent<T> =
   | { type: "FETCH_START"; seq: number }
   | { type: "FETCH_OK"; seq: number; queue: T }
   | { type: "FETCH_ERR"; seq: number; error: string };
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
-}
 
 export function transitionQueueLoad<T>(
   state: QueueLoadState<T>,

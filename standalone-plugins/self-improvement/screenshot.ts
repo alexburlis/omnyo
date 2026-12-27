@@ -1,3 +1,5 @@
+import { privacyMarkerSelector } from "./selection";
+
 // Serialize only the selected control's appearance. A page clone would include
 // unrelated chats, form values, URLs and Customizer notes.
 const masked = [
@@ -6,9 +8,7 @@ const masked = [
   "textarea",
   "[contenteditable]",
   "[data-self-improvement]",
-  "[data-redact-bug-report]",
-  "[data-private]",
-  "[data-sensitive]",
+  privacyMarkerSelector,
   "[data-promptbox]",
   ".monaco-editor",
   ".xterm",
@@ -153,7 +153,7 @@ export function selectionSvg(element: Element) {
 
   const isField =
     element.matches(field) &&
-    !element.matches("[data-private], [data-sensitive], [data-redact-bug-report]") &&
+    !element.matches(privacyMarkerSelector) &&
     !element.parentElement?.closest(masked);
 
   if (!win || (!isField && element.closest(masked))) throw new Error("Private selection");

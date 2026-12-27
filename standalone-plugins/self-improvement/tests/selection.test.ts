@@ -39,12 +39,6 @@ const rect = {
 };
 
 for (const element of dom.window.document.querySelectorAll("*")) {
-  element.getClientRects = () => ({
-    0: rect,
-    length: 1,
-    item: () => rect,
-    [Symbol.iterator]: () => [rect][Symbol.iterator](),
-  });
   element.getBoundingClientRect = () => rect;
 }
 

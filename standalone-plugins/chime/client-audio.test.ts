@@ -10,152 +10,31 @@ import {
   soundUrl,
 } from "./client-audio";
 
-interface MockSourceRecord {
-  buffer: AudioBuffer | null;
-  onended: (() => void) | null;
-  connect: ReturnType<typeof vi.fn>;
-  disconnect: ReturnType<typeof vi.fn>;
-  start: ReturnType<typeof vi.fn>;
-  triggerEnded: () => void;
+import { createMockAudioContextClass, MockAudioContext } from "./mock-audio-context";
+
+function recordHtmlPlayback() {
+  const played: string[] = [];
+  vi.stubGlobal(
+    "Audio",
+    class {
+      volume = 0;
+      constructor(private readonly url: string) {}
+      async play() {
+        played.push(this.url);
+      }
+    },
+  );
+  return played;
 }
 
-interface MockGainRecord {
-  value: number;
-  connect: ReturnType<typeof vi.fn>;
-  disconnect: ReturnType<typeof vi.fn>;
-}
-
-interface MockAudioContextOptions {
-  initialState?: AudioContextState | "interrupted";
-  resumeImpl?: (ctx: MockAudioContext) => Promise<void>;
-  autoEnd?: boolean;
-}
-
-class MockAudioContext {
-  static instances: MockAudioContext[] = [];
-  state: AudioContextState | "interrupted";
-  destination = {};
-  resumeCalls = 0;
-  suspendCalls = 0;
-  closeCalls = 0;
-  decodedLengths: number[] = [];
-  sources: MockSourceRecord[] = [];
-  gains: MockGainRecord[] = [];
-  private listeners = new Map<string, Set<() => void>>();
-  private readonly resumeImpl?: (ctx: MockAudioContext) => Promise<void>;
-  private readonly autoEnd: boolean;
-
-  constructor(options: MockAudioContextOptions = {}) {
-    this.state = options.initialState ?? "suspended";
-    this.resumeImpl = options.resumeImpl;
-    this.autoEnd = options.autoEnd ?? true;
-    MockAudioContext.instances.push(this);
-  }
-
-  addEventListener(type: string, listener: () => void): void {
-    let set = this.listeners.get(type);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(type, set);
-    }
-    set.add(listener);
-  }
-
-  emitStateChange(nextState: AudioContextState | "interrupted"): void {
-    this.state = nextState;
-    for (const listener of this.listeners.get("statechange") ?? []) listener();
-  }
-
-  async resume(): Promise<void> {
-    this.resumeCalls += 1;
-    if (this.resumeImpl) {
-      await this.resumeImpl(this);
-      return;
-    }
-    this.emitStateChange("running");
-  }
-
-  async suspend(): Promise<void> {
-    this.suspendCalls += 1;
-    this.emitStateChange("suspended");
-  }
-
-  async close(): Promise<void> {
-    this.closeCalls += 1;
-    this.emitStateChange("closed");
-  }
-
-  async decodeAudioData(buffer: ArrayBuffer): Promise<AudioBuffer> {
-    const length = buffer.byteLength;
-    this.decodedLengths.push(length);
-    structuredClone(buffer, { transfer: [buffer] });
-    return { length } as unknown as AudioBuffer;
-  }
-
-  createGain(): GainNode {
-    const record: MockGainRecord = {
-      value: 1,
-      connect: vi.fn(),
-      disconnect: vi.fn(),
-    };
-    this.gains.push(record);
-    return {
-      gain: {
-        get value() {
-          return record.value;
-        },
-        set value(next: number) {
-          record.value = next;
-        },
-      },
-      connect: record.connect,
-      disconnect: record.disconnect,
-    } as unknown as GainNode;
-  }
-
-  createBufferSource(): AudioBufferSourceNode {
-    const record: MockSourceRecord = {
-      buffer: null,
-      onended: null,
-      connect: vi.fn(),
-      disconnect: vi.fn(),
-      start: vi.fn(),
-      triggerEnded() {
-        record.onended?.();
-      },
-    };
-    record.start.mockImplementation(() => {
-      if (this.autoEnd) record.triggerEnded();
-    });
-    this.sources.push(record);
-    return {
-      get buffer() {
-        return record.buffer;
-      },
-      set buffer(next: AudioBuffer | null) {
-        record.buffer = next;
-      },
-      get onended() {
-        return record.onended;
-      },
-      set onended(next: (() => void) | null) {
-        record.onended = next;
-      },
-      connect: record.connect,
-      disconnect: record.disconnect,
-      start: record.start,
-    } as unknown as AudioBufferSourceNode;
-  }
-}
-
-function createMockAudioContextClass(options: MockAudioContextOptions = {}) {
-  MockAudioContext.instances = [];
-  return class extends MockAudioContext {
-    constructor() {
-      super(options);
-    }
-  };
-}
+afterEach(() => {
+  resetAudioPlaybackForTests();
+  document.body.replaceChildren();
+  localStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("audio client claims", () => {
   beforeEach(() => localStorage.clear());
@@ -174,14 +53,6 @@ describe("audio client claims", () => {
 });
 
 describe("completion audio", () => {
-  afterEach(() => {
-    resetAudioPlaybackForTests();
-    document.body.replaceChildren();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
   it.each([
     { name: "focused Mac", mac: true, settled: true, sounds: 1, flashes: 1 },
     { name: "older Mac with native sound", mac: true, legacy: true, settled: true, sounds: 0, flashes: 1 },
@@ -306,6 +177,12 @@ describe("completion audio", () => {
       );
       if (scenario.ios) {
         expect(audioCtor).not.toHaveBeenCalled();
+        const sources = MockAudioContext.instances.flatMap((ctx) => ctx.sources);
+        expect(sources).toHaveLength(scenario.sounds);
+        for (const source of sources) {
+          expect(source.start).toHaveBeenCalledExactlyOnceWith(0);
+          expect(source.disconnect).toHaveBeenCalledOnce();
+        }
       }
       expect(animateSource).toHaveBeenCalledTimes(scenario.flashes);
       expect(animateOther).not.toHaveBeenCalled();
@@ -344,17 +221,7 @@ describe("completion audio", () => {
   it("mutes notifications for the active visible thread", async () => {
     vi.useFakeTimers();
     localStorage.clear();
-    const played: string[] = [];
-    vi.stubGlobal(
-      "Audio",
-      class {
-        volume = 0;
-        constructor(private readonly url: string) {}
-        async play() {
-          played.push(this.url);
-        }
-      },
-    );
+    const played = recordHtmlPlayback();
     vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
 
@@ -397,18 +264,14 @@ describe("sound urls", () => {
     expect(soundUrl("chime-local", "soft-rise")).toBe(
       "/api/v1/plugins/chime-local/http/sound-soft-rise",
     );
+    resetAudioPlaybackForTests();
+    expect(soundUrl("chime-local", "warm-resolve")).toBe(
+      "/api/v1/plugins/chime-local/http/sound-warm-resolve",
+    );
   });
 });
 
 describe("audio client lifecycle state machine", () => {
-  afterEach(() => {
-    resetAudioPlaybackForTests();
-    localStorage.clear();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
   it("cancels in-flight completion verification, timers, and listeners on dispose()", async () => {
     vi.useFakeTimers();
     let resolveJson!: (value: unknown) => void;
@@ -416,17 +279,7 @@ describe("audio client lifecycle state machine", () => {
       resolveJson = resolve;
     });
     const fetchCalls: Array<{ url: string; signal?: AbortSignal; keepalive?: boolean }> = [];
-    const played: string[] = [];
-    vi.stubGlobal(
-      "Audio",
-      class {
-        volume = 0;
-        constructor(private readonly url: string) {}
-        async play() {
-          played.push(this.url);
-        }
-      },
-    );
+    const played = recordHtmlPlayback();
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       fetchCalls.push({ url, signal: init?.signal ?? undefined, keepalive: init?.keepalive });
       if (url.includes("/presence")) return new Response(null, { status: 204 });
@@ -477,14 +330,6 @@ describe("audio client lifecycle state machine", () => {
 });
 
 describe("Web Audio playback", () => {
-  afterEach(() => {
-    resetAudioPlaybackForTests();
-    localStorage.clear();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
   it("plays iOS notifications and gesture activation via Web Audio without HTMLAudioElement", async () => {
     vi.useFakeTimers();
     const audioCtor = vi.fn(() => {

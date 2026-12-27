@@ -79,6 +79,17 @@ function move(seconds: number, from: string, to: string): Issue {
 
 const signing = "local-fixture";
 
+function signedRequest(raw: string, delivery: string, signature?: string) {
+  return new Request("https://local.invalid/webhook", {
+    method: "POST",
+    body: raw,
+    headers: {
+      "Linear-Signature": signature ?? createHmac("sha256", signing).update(raw).digest("hex"),
+      "Linear-Delivery": delivery,
+    },
+  });
+}
+
 function signed(
   issue: Issue,
   delivery = "delivery",
@@ -105,14 +116,7 @@ function signed(
     2,
   );
 
-  return new Request("https://local.invalid/webhook", {
-    method: "POST",
-    body: raw,
-    headers: {
-      "Linear-Signature": signature ?? createHmac("sha256", signing).update(raw).digest("hex"),
-      "Linear-Delivery": delivery,
-    },
-  });
+  return signedRequest(raw, delivery, signature);
 }
 
 const databases: Database.Database[] = [];
@@ -258,14 +262,7 @@ describe("Linear private intake", () => {
     const delivery = await signed(current).json();
     const reordered = JSON.stringify(Object.fromEntries(Object.entries(delivery).reverse()));
 
-    const retry = new Request("https://local.invalid/webhook", {
-      method: "POST",
-      body: reordered,
-      headers: {
-        "Linear-Delivery": "delivery",
-        "Linear-Signature": createHmac("sha256", signing).update(reordered).digest("hex"),
-      },
-    });
+    const retry = signedRequest(reordered, "delivery");
 
     expect(await f.http(retry)).toBe(200);
     expect(await f.http(signed(current, "delivery", "other"))).toBe(409);
@@ -647,14 +644,7 @@ it("binds signed app notifications to the reviewed client and verifies the addre
       },
     });
 
-    return new Request("https://local.invalid/webhook", {
-      method: "POST",
-      body: raw,
-      headers: {
-        "Linear-Signature": createHmac("sha256", signing).update(raw).digest("hex"),
-        "Linear-Delivery": "note",
-      },
-    });
+    return signedRequest(raw, "note");
   };
 
   expect(await f.http(notification("other"))).toBe(403);

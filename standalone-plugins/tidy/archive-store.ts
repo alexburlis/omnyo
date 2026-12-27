@@ -1,3 +1,5 @@
+import { assertNever } from "./assert-never.ts";
+
 export interface ArchiveFailure {
   threadId: string;
   message: string;
@@ -11,10 +13,6 @@ export interface ArchiveSnapshot {
 export type ThreadArchiveState = { kind: "pending"; count: number } | { kind: "archived" };
 
 export type ArchiveFailureState = { kind: "none" } | { kind: "failed"; message: string };
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
-}
 
 function formatFailures(failures: readonly ArchiveFailure[]): string {
   return `Could not archive ${failures.length === 1 ? "that chat" : `${failures.length} chats`}: ${failures

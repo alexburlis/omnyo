@@ -118,7 +118,6 @@ async function resumeAudioContext(context: AudioContext): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const resumePromise = Promise.resolve(context.resume());
-    void resumePromise.catch(() => undefined);
     const timeoutPromise = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => {
         timer = undefined;
@@ -164,36 +163,35 @@ function discardInterruptedContext(context: AudioContext): void {
   void context.close?.().catch(() => undefined);
 }
 
-function loadSoundBytes(url: string): Promise<ArrayBuffer> {
-  const cached = soundBytesCache.get(url);
+function cachedSound<T>(cache: Map<string, Promise<T>>, url: string, load: () => Promise<T>) {
+  const cached = cache.get(url);
   if (cached) return cached;
-  if (soundBytesCache.size >= MAX_CACHED_SOUNDS) {
-    const oldest = soundBytesCache.keys().next().value;
-    if (oldest !== undefined) soundBytesCache.delete(oldest);
+  if (cache.size >= MAX_CACHED_SOUNDS) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
   }
-  const promise = fetch(url).then((response) => {
-    if (!response.ok) throw new Error(`sound fetch returned ${response.status}`);
-    return response.arrayBuffer();
-  });
-  soundBytesCache.set(url, promise);
+  const promise = load();
+  cache.set(url, promise);
   promise.catch(() => {
-    if (soundBytesCache.get(url) === promise) soundBytesCache.delete(url);
+    if (cache.get(url) === promise) cache.delete(url);
   });
   return promise;
+}
+
+function loadSoundBytes(url: string): Promise<ArrayBuffer> {
+  return cachedSound(soundBytesCache, url, () =>
+    fetch(url).then((response) => {
+      if (!response.ok) throw new Error(`sound fetch returned ${response.status}`);
+      return response.arrayBuffer();
+    }),
+  );
 }
 
 function decodeAudioBuffer(context: AudioContext, raw: ArrayBuffer): Promise<AudioBuffer> {
   const copy = raw.slice(0);
   return new Promise<AudioBuffer>((resolve, reject) => {
-    let settled = false;
-    const onSuccess = (buffer: AudioBuffer) => {
-      if (settled) return;
-      settled = true;
-      resolve(buffer);
-    };
+    const onSuccess = (buffer: AudioBuffer) => resolve(buffer);
     const onError = (error: unknown) => {
-      if (settled) return;
-      settled = true;
       reject(error instanceof Error ? error : new Error("Audio decode failed"));
     };
     try {
@@ -213,18 +211,9 @@ function loadAudioBuffer(context: AudioContext, url: string): Promise<AudioBuffe
     cache = new Map<string, Promise<AudioBuffer>>();
     decodedBuffers.set(context, cache);
   }
-  const cached = cache.get(url);
-  if (cached) return cached;
-  if (cache.size >= MAX_CACHED_SOUNDS) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
-  const promise = loadSoundBytes(url).then((raw) => decodeAudioBuffer(context, raw));
-  cache.set(url, promise);
-  promise.catch(() => {
-    if (cache.get(url) === promise) cache.delete(url);
-  });
-  return promise;
+  return cachedSound(cache, url, () =>
+    loadSoundBytes(url).then((raw) => decodeAudioBuffer(context, raw)),
+  );
 }
 
 async function playWithWebAudio(
@@ -249,7 +238,6 @@ async function playWithWebAudio(
     if (!resumed) {
       releaseOnce();
       if (wasInterrupted) discardInterruptedContext(context);
-      localStorage.setItem(AUDIO_STATUS_KEY, "blocked");
       throw new Error("Audio playback blocked");
     }
     if (webAudioState.kind === "ready" && webAudioState.context === context) {
@@ -357,6 +345,7 @@ export function resetAudioPlaybackForTests(): void {
   if (webAudioState.kind === "ready") {
     void webAudioState.context.close?.().catch(() => undefined);
   }
+  soundVersions.clear();
   webAudioState = { kind: "uninitialized" };
   soundBytesCache.clear();
 }
@@ -420,8 +409,6 @@ export function claimNotification(id: string): boolean {
   return true;
 }
 
-type AudioClientState = { kind: "active" } | { kind: "disposed" };
-
 export function createAudioClient(pluginId: string) {
   const clientId = crypto.randomUUID();
   const abort = new AbortController();
@@ -453,7 +440,6 @@ export function createAudioClient(pluginId: string) {
     return document.hasFocus();
   }
 
-  let state: AudioClientState = { kind: "active" };
   let threadId: string | null = null;
   let visibleLock: { threadId: string; release: () => void } | null = null;
   let reportedThreadId: string | null | undefined = undefined;
@@ -461,7 +447,7 @@ export function createAudioClient(pluginId: string) {
   const highlights = new Map<HTMLElement, Animation>();
 
   function isDisposed(): boolean {
-    return state.kind === "disposed" || clientSignal.aborted;
+    return clientSignal.aborted;
   }
 
   function highlightChat(targetThreadId: string): void {
@@ -621,18 +607,11 @@ export function createAudioClient(pluginId: string) {
       .catch(() => localStorage.setItem(AUDIO_STATUS_KEY, "blocked"));
   };
 
-  document.addEventListener("pointerdown", attemptAudioActivation, {
-    passive: true,
-    signal: clientSignal,
-  });
-  document.addEventListener("touchend", attemptAudioActivation, {
-    passive: true,
-    signal: clientSignal,
-  });
-  document.addEventListener("keydown", attemptAudioActivation, {
-    passive: true,
-    signal: clientSignal,
-  });
+  for (const name of ["pointerdown", "touchend", "keydown"] as const)
+    document.addEventListener(name, attemptAudioActivation, {
+      passive: true,
+      signal: clientSignal,
+    });
   document.addEventListener(
     "visibilitychange",
     () => {
@@ -660,8 +639,7 @@ export function createAudioClient(pluginId: string) {
       syncPresence();
     },
     dispose(): void {
-      if (state.kind === "disposed") return;
-      state = { kind: "disposed" };
+      if (isDisposed()) return;
       abort.abort();
       unsubscribe?.();
       if (presenceTimer) {

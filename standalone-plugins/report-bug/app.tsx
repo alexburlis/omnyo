@@ -35,6 +35,7 @@ import { SuccessCheck } from "@omnyo/shared-ui/success-check";
 import { Textarea } from "@omnyo/shared-ui/textarea";
 import { toast } from "sonner";
 import {
+  isSentrySettingDisabled,
   BUG_REPORT_MESSAGE_MAX_CHARS,
   MAX_SCREENSHOT_ATTACHMENTS,
   submitBugReportInputSchema,
@@ -88,20 +89,20 @@ let latestOpenSignal: OpenSignal = {
 
 const openListeners = new Set<() => void>();
 
+function prepareSnapshot(): PreparedDomSnapshot | null {
+  try {
+    return document.body !== null ? prepareRedactedDomSnapshot(document, window) : null;
+  } catch {
+    return null;
+  }
+}
+
 function requestOpenBugDialog(openPluginDetails?: () => void): void {
   if (openPluginDetails !== undefined) {
     cachedOpenPluginDetails = openPluginDetails;
   }
 
-  let preparedSnapshot: PreparedDomSnapshot | null = null;
-
-  try {
-    if (document.body !== null) {
-      preparedSnapshot = prepareRedactedDomSnapshot(document, window);
-    }
-  } catch {
-    preparedSnapshot = null;
-  }
+  const preparedSnapshot = prepareSnapshot();
 
   openSequence += 1;
   latestOpenSignal = {
@@ -133,19 +134,6 @@ function parseAutoScreenshotSetting(raw: SettingScalar): boolean {
 
 function parseDefaultEmailSetting(raw: SettingScalar): string {
   return raw === undefined ? "" : String(raw).trim();
-}
-
-function isSentryDisabledSetting(raw: SettingScalar): boolean {
-  if (raw === undefined) return false;
-
-  const normalized = String(raw).trim().toLowerCase();
-
-  return (
-    normalized === "off" ||
-    normalized === "disabled" ||
-    normalized === "false" ||
-    normalized === "none"
-  );
 }
 
 function ThankYouCelebration({
@@ -267,15 +255,7 @@ function ReportBugOverlay() {
     (sessionId: string, prepared: PreparedDomSnapshot | null) => {
       dispatch({ type: "AUTO_CAPTURE_STARTED", sessionId });
 
-      const target =
-        prepared ??
-        (() => {
-          try {
-            return document.body !== null ? prepareRedactedDomSnapshot(document, window) : null;
-          } catch {
-            return null;
-          }
-        })();
+      const target = prepared ?? prepareSnapshot();
 
       if (target === null) {
         dispatch({
@@ -369,7 +349,6 @@ function ReportBugOverlay() {
     startAutoCapture,
   ]);
 
-  // Autofocus notes cleanly whenever composing view mounts.
   useEffect(() => {
     if (state.kind !== "composing") return;
 
@@ -459,13 +438,7 @@ function ReportBugOverlay() {
             cancelAutoClose();
 
             if (stateKindRef.current === "thank-you") {
-              dispatch({
-                type: "RESTORE_DRAFT",
-                sessionId: snapshotForRetry.sessionId,
-                context: snapshotForRetry.context,
-                autoCapture: snapshotForRetry.autoCapture,
-                draft: snapshotForRetry.draft,
-              });
+              dispatch({ type: "RESTORE_DRAFT", ...snapshotForRetry });
             }
 
             toast.error("Bug reporting is disabled in plugin settings.");
@@ -483,13 +456,7 @@ function ReportBugOverlay() {
             error instanceof Error ? error.message : "Couldn't reach Sentry. Try again.";
 
           if (stateKindRef.current === "thank-you") {
-            dispatch({
-              type: "RESTORE_DRAFT",
-              sessionId: snapshotForRetry.sessionId,
-              context: snapshotForRetry.context,
-              autoCapture: snapshotForRetry.autoCapture,
-              draft: snapshotForRetry.draft,
-            });
+            dispatch({ type: "RESTORE_DRAFT", ...snapshotForRetry });
             dispatch({ type: "SET_VALIDATION_ERROR", error: detail });
 
             return;
@@ -517,13 +484,7 @@ function ReportBugOverlay() {
             cancel: {
               label: "Reopen",
               onClick: () => {
-                dispatch({
-                  type: "RESTORE_DRAFT",
-                  sessionId: snapshotForRetry.sessionId,
-                  context: snapshotForRetry.context,
-                  autoCapture: snapshotForRetry.autoCapture,
-                  draft: snapshotForRetry.draft,
-                });
+                dispatch({ type: "RESTORE_DRAFT", ...snapshotForRetry });
                 dispatch({ type: "SET_VALIDATION_ERROR", error: detail });
               },
             },
@@ -634,7 +595,7 @@ function ReportBugOverlay() {
   };
 
   const isDisabled =
-    isSentryDisabledSetting(settings.values?.sentryDsn) || serverStatus?.disabledBySetting === true;
+    isSentrySettingDisabled(settings.values?.sentryDsn) || serverStatus?.disabledBySetting === true;
 
   const isOpen = state.kind !== "closed";
 

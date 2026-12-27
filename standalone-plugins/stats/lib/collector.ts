@@ -21,6 +21,7 @@ import {
   fold,
   initialState,
   parseStateV2,
+  type ActiveTurn,
   type EventRow,
   type State,
   type Thread,
@@ -172,6 +173,16 @@ function rejectAll(acknowledgments: readonly Acknowledgment[], error: Error): vo
   for (const ack of acknowledgments) ack.reject(error);
 }
 
+function isTurnAttributed(turn: ActiveTurn) {
+  return (
+    turn.kind === "measuring" ||
+    turn.cohort.agentRole !== "unknown" ||
+    turn.cohort.model !== "" ||
+    turn.cohort.effort !== "" ||
+    turn.cohort.mode !== ""
+  );
+}
+
 export class Collector {
   readonly store: StatsStore;
   private readonly lifetime = new AbortController();
@@ -201,6 +212,15 @@ export class Collector {
   private readonly deleted = new Set<string>();
   private readonly touchFingerprints = new Map<string, string>();
 
+  private rememberEnvironment(id: string, hostId: string) {
+    this.environments.set(id, hostId);
+
+    if (this.environments.size > 512) {
+      const oldest = this.environments.keys().next().value;
+
+      if (oldest !== undefined) this.environments.delete(oldest);
+    }
+  }
   constructor(private readonly api: PluginApi) {
     this.store = new StatsStore(api);
     api.events.on(
@@ -247,7 +267,6 @@ export class Collector {
         resolveAll(this.worker.reading.pending.acknowledgments);
       this.readErrors.delete(thread.id);
       this.store.markDeleted(thread.id);
-      this.store.markComplete(thread.id);
       this.changed(true);
     });
     api.onDispose(async () => {
@@ -447,12 +466,7 @@ export class Collector {
     };
 
     if (state.turn) {
-      const turnAttributed =
-        state.turn.kind === "measuring" ||
-        state.turn.cohort.agentRole !== "unknown" ||
-        state.turn.cohort.model !== "" ||
-        state.turn.cohort.effort !== "" ||
-        state.turn.cohort.mode !== "";
+      const turnAttributed = isTurnAttributed(state.turn);
 
       state.turn.cohort = {
         ...state.turn.cohort,
@@ -749,13 +763,7 @@ export class Collector {
       if (this.isDisposed()) return;
 
       if (thread.environmentId && "environmentHostId" in thread && thread.environmentHostId)
-        this.environments.set(thread.environmentId, thread.environmentHostId);
-
-      if (this.environments.size > 512) {
-        const oldest = this.environments.keys().next().value;
-
-        if (oldest !== undefined) this.environments.delete(oldest);
-      }
+        this.rememberEnvironment(thread.environmentId, thread.environmentHostId);
 
       this.updateLive(thread, this.live.get(thread.id)?.cohort ?? undefined);
       void this.enqueue(thread.id, thread, 0, false);
@@ -806,13 +814,7 @@ export class Collector {
         signal,
       });
 
-      this.environments.set(thread.environmentId, environment.hostId);
-
-      if (this.environments.size > 512) {
-        const oldest = this.environments.keys().next().value;
-
-        if (oldest !== undefined) this.environments.delete(oldest);
-      }
+      this.rememberEnvironment(thread.environmentId, environment.hostId);
     }
 
     let cohort = this.cohort(thread);
@@ -912,14 +914,7 @@ export class Collector {
           if (state.turn) {
             state.turn.cohort.chatRole = role;
 
-            if (
-              state.turn.kind === "measuring" ||
-              state.turn.cohort.agentRole !== "unknown" ||
-              state.turn.cohort.model !== "" ||
-              state.turn.cohort.effort !== "" ||
-              state.turn.cohort.mode !== ""
-            )
-              state.turn.cohort.agentRole = role;
+            if (isTurnAttributed(state.turn)) state.turn.cohort.agentRole = role;
           }
 
           this.touch(thread, state.cohort, "checked");
@@ -1083,7 +1078,6 @@ export class Collector {
             if (errorStatus.safeParse(error).data?.status === 404) {
               this.flushConcurrency();
               this.store.markDeleted(id);
-              this.store.markComplete(id);
               this.live.delete(id);
               this.publishLive();
               this.readErrors.delete(id);

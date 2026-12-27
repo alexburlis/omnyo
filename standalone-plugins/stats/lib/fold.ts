@@ -115,34 +115,21 @@ export interface State {
 }
 
 function encodeTurnV2(turn: ActiveTurn): z.infer<typeof turnSchema> {
+  const common = {
+    id: turn.id,
+    session: turn.session,
+    at: turn.at,
+    output: turn.output,
+    usage: turn.output > 0,
+    attributed: true,
+    cohort: turn.cohort,
+  };
+
   switch (turn.kind) {
     case "measuring":
-      return {
-        id: turn.id,
-        session: turn.session,
-        at: turn.at,
-        output: turn.output,
-        usage: turn.output > 0,
-        uncertain: false,
-        attributed: true,
-        cohort: turn.cohort,
-        open: turn.open,
-        intervals: turn.intervals,
-      };
-
+      return { ...common, uncertain: false, open: turn.open, intervals: turn.intervals };
     case "tainted":
-      return {
-        id: turn.id,
-        session: turn.session,
-        at: turn.at,
-        output: turn.output,
-        usage: turn.output > 0,
-        uncertain: true,
-        attributed: true,
-        cohort: turn.cohort,
-        open: {},
-        intervals: [],
-      };
+      return { ...common, uncertain: true, open: {}, intervals: [] };
 
     default:
       return assertNever(turn);
@@ -150,57 +137,31 @@ function encodeTurnV2(turn: ActiveTurn): z.infer<typeof turnSchema> {
 }
 
 function decodeTurnV2(raw: z.infer<typeof turnSchema>): ActiveTurn {
-  if (raw.uncertain || !raw.attributed) {
-    return {
-      kind: "tainted",
-      id: raw.id,
-      session: raw.session,
-      at: raw.at,
-      output: raw.output,
-      cohort: raw.cohort,
-    };
-  }
-
-  return {
-    kind: "measuring",
+  const common = {
     id: raw.id,
     session: raw.session,
     at: raw.at,
     output: raw.output,
     cohort: raw.cohort,
-    open: raw.open,
-    intervals: raw.intervals,
   };
+
+  return raw.uncertain || !raw.attributed
+    ? { kind: "tainted", ...common }
+    : { kind: "measuring", ...common, open: raw.open, intervals: raw.intervals };
 }
 
 export function encodeStateV2(state: State): PersistedStateV2 {
   const requests: Record<string, z.infer<typeof executionSchema>> = {};
 
   for (const [id, request] of Object.entries(state.requests)) {
-    switch (request.kind) {
-      case "pending":
-        requests[id] = {
-          model: request.model,
-          effort: request.effort,
-          mode: request.mode,
-          steer: request.steer,
-          turnId: null,
-        };
-        break;
-
-      case "bound":
-        requests[id] = {
-          model: request.model,
-          effort: request.effort,
-          mode: request.mode,
-          steer: request.steer,
-          turnId: request.turnId,
-        };
-        break;
-
-      default:
-        assertNever(request);
-    }
+    const { model, effort, mode, steer } = request;
+    requests[id] = {
+      model,
+      effort,
+      mode,
+      steer,
+      turnId: request.kind === "pending" ? null : request.turnId,
+    };
   }
 
   return {
@@ -218,23 +179,9 @@ export function decodeStateV2(raw: PersistedStateV2): State {
   const requests: Record<string, RequestState> = {};
 
   for (const [id, request] of Object.entries(raw.requests)) {
+    const { turnId, ...execution } = request;
     requests[id] =
-      request.turnId === null
-        ? {
-            kind: "pending",
-            model: request.model,
-            effort: request.effort,
-            mode: request.mode,
-            steer: request.steer,
-          }
-        : {
-            kind: "bound",
-            model: request.model,
-            effort: request.effort,
-            mode: request.mode,
-            steer: request.steer,
-            turnId: request.turnId,
-          };
+      turnId === null ? { kind: "pending", ...execution } : { kind: "bound", ...execution, turnId };
   }
 
   return {

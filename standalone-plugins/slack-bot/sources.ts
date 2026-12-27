@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import type { PluginStorage } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
-const key = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u);
+export const key = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u);
 
-const userId = z.string().regex(/^[UW][A-Z0-9]+$/u);
+export const userId = z.string().regex(/^[UW][A-Z0-9]+$/u);
 
 export const timestamp = z.string().regex(/^\d{1,12}\.\d{1,6}$/u);
 
-const channelId = z.string().regex(/^[DCG][A-Z0-9]+$/u);
+export const channelId = z.string().regex(/^[DCG][A-Z0-9]+$/u);
 
 export const transportConfig = z.object({
   appId: key,

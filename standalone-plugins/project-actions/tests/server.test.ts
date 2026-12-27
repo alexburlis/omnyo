@@ -186,17 +186,12 @@ test("running action blocks duplicate execution and removal", async () => {
     finish = resolve;
   });
 
-  const { api, harness } = createFakePluginHost({
-    pluginId: "project-actions",
-    sdk: defaultSdk,
-    experimental_callHostRpc: async () => {
-      await gate;
+  const harness = startPlugin(async () => {
+    await gate;
 
-      return { exitCode: 0, signal: null, stopped: false, activity: null };
-    },
+    return { exitCode: 0, signal: null, stopped: false, activity: null };
   });
 
-  plugin(api);
   await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
   const pending = harness.behavior.callRpc("run", { projectId: "a", id: "launch" });
   await assert.rejects(harness.behavior.callRpc("run", { projectId: "a", id: "launch" }));
@@ -212,27 +207,22 @@ test("force quit marks the run stopping, then stopped, and rejects idle actions"
   let finish: ((stopped: boolean) => void) | undefined;
   const calls: string[] = [];
 
-  const { api, harness } = createFakePluginHost({
-    pluginId: "project-actions",
-    sdk: defaultSdk,
-    experimental_callHostRpc: async (call) => {
-      calls.push(call.method);
+  const harness = startPlugin(async (call) => {
+    calls.push(call.method);
 
-      if (call.method === "stop") {
-        finish?.(true);
+    if (call.method === "stop") {
+      finish?.(true);
 
-        return { stopped: true };
-      }
+      return { stopped: true };
+    }
 
-      const stopped = await new Promise<boolean>((resolve) => {
-        finish = resolve;
-      });
+    const stopped = await new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
 
-      return { exitCode: null, signal: "SIGTERM", stopped, activity: null };
-    },
+    return { exitCode: null, signal: "SIGTERM", stopped, activity: null };
   });
 
-  plugin(api);
   await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
   await assert.rejects(harness.behavior.callRpc("stop", { projectId: "a", id: "launch" }));
   const pending = harness.behavior.callRpc("run", { projectId: "a", id: "launch" });
@@ -245,12 +235,7 @@ test("force quit marks the run stopping, then stopped, and rejects idle actions"
 });
 
 test("native LLM tool edits only the caller project", async () => {
-  const { api, harness } = createFakePluginHost({
-    pluginId: "project-actions",
-    sdk: defaultSdk,
-  });
-
-  plugin(api);
+  const harness = startPlugin();
   await harness.behavior.callAgentTool(
     "project_actions",
     { operation: "replace", revision: 0, actions: [action] },
@@ -286,20 +271,15 @@ test("host activity reaches only its running action and clears when the run ends
   let finish: (() => void) | undefined;
   let runId = "";
 
-  const { api, harness } = createFakePluginHost({
-    pluginId: "project-actions",
-    sdk: defaultSdk,
-    experimental_callHostRpc: async (call) => {
-      runId = hostContract.execute.input.parse(call.input).runId;
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+  const harness = startPlugin(async (call) => {
+    runId = hostContract.execute.input.parse(call.input).runId;
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
 
-      return { exitCode: 0, signal: null, stopped: false, activity: null };
-    },
+    return { exitCode: 0, signal: null, stopped: false, activity: null };
   });
 
-  plugin(api);
   await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
   const pending = harness.behavior.callRpc("run", { projectId: "a", id: "launch" });
   await new Promise((resolve) => setImmediate(resolve));
@@ -764,33 +744,28 @@ test("stale stop rejection from an earlier runId does not restore a newer stoppi
   const rejectStop = new Map<string, (error: Error) => void>();
   const runIds: string[] = [];
 
-  const { api, harness } = createFakePluginHost({
-    pluginId: "project-actions",
-    sdk: defaultSdk,
-    experimental_callHostRpc: async (call) => {
-      if (call.method === "execute") {
-        const { runId } = hostContract.execute.input.parse(call.input);
-        runIds.push(runId);
-        await new Promise<void>((resolve) => {
-          finishExecute.set(runId, resolve);
-        });
+  const harness = startPlugin(async (call) => {
+    if (call.method === "execute") {
+      const { runId } = hostContract.execute.input.parse(call.input);
+      runIds.push(runId);
+      await new Promise<void>((resolve) => {
+        finishExecute.set(runId, resolve);
+      });
 
-        return { exitCode: 0, signal: null, stopped: false, activity: null };
-      }
+      return { exitCode: 0, signal: null, stopped: false, activity: null };
+    }
 
-      if (call.method === "stop") {
-        const { runId } = hostContract.stop.input.parse(call.input);
+    if (call.method === "stop") {
+      const { runId } = hostContract.stop.input.parse(call.input);
 
-        return new Promise<{ stopped: boolean }>((_, reject) => {
-          rejectStop.set(runId, reject);
-        });
-      }
+      return new Promise<{ stopped: boolean }>((_, reject) => {
+        rejectStop.set(runId, reject);
+      });
+    }
 
-      throw new Error(`Unexpected method ${call.method}`);
-    },
+    throw new Error(`Unexpected method ${call.method}`);
   });
 
-  plugin(api);
   await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
 
   const run1 = harness.behavior.callRpc("run", { projectId: "a", id: "launch" });
@@ -828,20 +803,15 @@ test("post-exit activity signal is ignored", async () => {
   let finish: (() => void) | undefined;
   let runId = "";
 
-  const { api, harness } = createFakePluginHost({
-    pluginId: "project-actions",
-    sdk: defaultSdk,
-    experimental_callHostRpc: async (call) => {
-      runId = hostContract.execute.input.parse(call.input).runId;
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+  const harness = startPlugin(async (call) => {
+    runId = hostContract.execute.input.parse(call.input).runId;
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
 
-      return { exitCode: 0, signal: null, stopped: false, activity: null };
-    },
+    return { exitCode: 0, signal: null, stopped: false, activity: null };
   });
 
-  plugin(api);
   await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
   const pending = harness.behavior.callRpc("run", { projectId: "a", id: "launch" });
   await new Promise((resolve) => setImmediate(resolve));

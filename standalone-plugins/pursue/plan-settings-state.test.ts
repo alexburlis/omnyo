@@ -74,27 +74,20 @@ test("PlanSettings save blocks double-submit and guards unmount", async () => {
     actions.push(action);
   };
 
-  const first = executeSavePlanDefaults({
-    stateRef,
-    mountedRef,
-    dispatch,
-    save: () => {
-      saveCalls += 1;
+  const save = () =>
+    executeSavePlanDefaults({
+      stateRef,
+      mountedRef,
+      dispatch,
+      save: () => {
+        saveCalls += 1;
 
-      return gate.promise;
-    },
-  });
+        return gate.promise;
+      },
+    });
 
-  const second = executeSavePlanDefaults({
-    stateRef,
-    mountedRef,
-    dispatch,
-    save: () => {
-      saveCalls += 1;
-
-      return gate.promise;
-    },
-  });
+  const first = save();
+  const second = save();
 
   assert.equal(saveCalls, 1);
   assert.equal(stateRef.current.kind === "ready" ? stateRef.current.save.kind : "", "saving");

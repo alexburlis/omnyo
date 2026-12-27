@@ -140,6 +140,19 @@ function applyExecPoll(state: ActiveExecState, event: PollEvent): ExecTransition
   }
 }
 
+function childStartFailed(state: ActiveExecState, code: string): ExecTransition {
+  const effects: ExecEffect[] = [];
+
+  if (state.kind === "terminating")
+    effects.push({ type: "CLEAR_GRACE_TIMER", timer: state.graceTimer });
+  effects.push(
+    { type: "CLEANUP_ALL" },
+    { type: "REJECT", message: "Command could not start on the selected machine (" + code + ")." },
+  );
+
+  return { state: { kind: "settled" }, effects };
+}
+
 export function transitionExec(
   state: ExecState,
   event: ExecEvent,
@@ -151,21 +164,11 @@ export function transitionExec(
     case "running":
       switch (event.type) {
         case "STOP":
-          return {
-            state: {
-              kind: "terminating",
-              reason: "stop",
-              graceTimer: startGraceTimer(),
-              reading: state.reading,
-              reported: state.reported,
-            },
-            effects: [{ type: "SIGNAL_TREE", signal: "SIGTERM" }],
-          };
         case "ABORT":
           return {
             state: {
               kind: "terminating",
-              reason: "abort",
+              reason: event.type === "STOP" ? "stop" : "abort",
               graceTimer: startGraceTimer(),
               reading: state.reading,
               reported: state.reported,
@@ -180,16 +183,7 @@ export function transitionExec(
         case "GRACE_ELAPSED":
           return { state, effects: [] };
         case "CHILD_ERROR":
-          return {
-            state: { kind: "settled" },
-            effects: [
-              { type: "CLEANUP_ALL" },
-              {
-                type: "REJECT",
-                message: `Command could not start on the selected machine (${event.code}).`,
-              },
-            ],
-          };
+          return childStartFailed(state, event.code);
         case "CHILD_CLOSE":
           return {
             state: { kind: "settled" },
@@ -230,17 +224,7 @@ export function transitionExec(
         case "GRACE_ELAPSED":
           return { state, effects: [{ type: "SIGNAL_TREE", signal: "SIGKILL" }] };
         case "CHILD_ERROR":
-          return {
-            state: { kind: "settled" },
-            effects: [
-              { type: "CLEAR_GRACE_TIMER", timer: state.graceTimer },
-              { type: "CLEANUP_ALL" },
-              {
-                type: "REJECT",
-                message: `Command could not start on the selected machine (${event.code}).`,
-              },
-            ],
-          };
+          return childStartFailed(state, event.code);
         case "CHILD_CLOSE":
           return {
             state: { kind: "settled" },
@@ -271,16 +255,7 @@ export function transitionExec(
         case "GRACE_ELAPSED":
           return { state, effects: [] };
         case "CHILD_ERROR":
-          return {
-            state: { kind: "settled" },
-            effects: [
-              { type: "CLEANUP_ALL" },
-              {
-                type: "REJECT",
-                message: `Command could not start on the selected machine (${event.code}).`,
-              },
-            ],
-          };
+          return childStartFailed(state, event.code);
         case "CHILD_CLOSE":
           return {
             state: { kind: "settled" },

@@ -186,9 +186,6 @@
 .cg-group-heading[data-chat-group-header$="ready"] {
   --cg-group-color: var(--success);
 }
-.cg-group-heading[data-chat-group-header="working"] {
-  --cg-group-color: var(--pr-merged);
-}
 .cg-group-icon {
   color: var(--cg-group-color);
 }
@@ -216,12 +213,7 @@
   color: var(--foreground);
 }
 .cg-row:hover,
-.cg-row:focus-within {
-  background: var(--accent);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
+.cg-row:focus-within,
 .cg-row[data-active="true"] {
   background: var(--accent);
 

@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { DomTreeNode, SnapshotPayload } from "./contract";
-import { visibleText, type Selection } from "./selection";
+import {
+  editableSelector,
+  privacyMarkerSelector,
+  privateSelector,
+  visibleText,
+  type Selection,
+} from "./selection";
 
 const MAX_ANCESTORS = 20;
 
@@ -23,11 +29,6 @@ const MAX_NODE_TEXT_LENGTH = 160;
 const MAX_DIAGNOSTIC_ENTRIES = 20;
 
 const MAX_SNAPSHOT_BYTES = 200_000;
-
-const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable]";
-
-const PRIVATE_SELECTOR =
-  'input, textarea, select, [contenteditable], [data-self-improvement], script, style, [hidden], [aria-hidden="true"]';
 
 const COMPUTED_STYLE_PROPERTIES: readonly [key: string, cssProperty: string][] = [
   ["display", "display"],
@@ -173,14 +174,14 @@ function elementRoleName(element: Element): string {
 }
 
 function isEditableElement(element: Element): boolean {
-  return element.matches(EDITABLE_SELECTOR) || element.closest(EDITABLE_SELECTOR) !== null;
+  return element.closest(editableSelector) !== null;
 }
 
-function isPluginMarkup(element: Element): boolean {
+function skipSnapshotElement(element: Element): boolean {
   return (
-    element.hasAttribute("data-self-improvement") ||
-    element.hasAttribute("data-self-improvement-dialog") ||
-    element.closest("[data-self-improvement], [data-self-improvement-dialog]") !== null
+    element.closest(
+      `${privacyMarkerSelector}, [data-self-improvement], [data-self-improvement-dialog]`,
+    ) !== null
   );
 }
 
@@ -381,7 +382,7 @@ export function captureReactComponentStack(
 }
 
 function safeDirectText(element: Element): string {
-  if (element.matches(PRIVATE_SELECTOR) || element.closest(PRIVATE_SELECTOR) !== null) return "";
+  if (element.closest(privateSelector) !== null) return "";
 
   const parts: string[] = [];
 
@@ -406,7 +407,7 @@ function captureSubtree(element: Element): SnapshotPayload["subtree"] {
     for (const child of Array.from(parent.children)) {
       if (siblings.length >= MAX_SIBLINGS) break;
 
-      if (isPluginMarkup(child)) continue;
+      if (skipSnapshotElement(child)) continue;
       const rect = roundedRect(child);
       const style = readComputedStyleProperties(child, [["display", "display"]]);
       siblings.push({
@@ -426,18 +427,7 @@ function captureSubtree(element: Element): SnapshotPayload["subtree"] {
   let visited = 0;
   let truncated = false;
 
-  function buildNode(node: Element, depth: number): DomTreeNode | null {
-    if (isPluginMarkup(node)) return null;
-
-    if (visited >= MAX_SUBTREE_NODES) {
-      truncated = true;
-
-      return null;
-    }
-
-    visited += 1;
-    const rect = roundedRect(node);
-    const elementChildren = Array.from(node.children).filter((child) => !isPluginMarkup(child));
+  function expand(elementChildren: Element[], depth: number) {
     const children: DomTreeNode[] = [];
     let nodeTruncated = false;
 
@@ -462,6 +452,27 @@ function captureSubtree(element: Element): SnapshotPayload["subtree"] {
       truncated = true;
     }
 
+    return { children, nodeTruncated };
+  }
+
+  function buildNode(node: Element, depth: number): DomTreeNode | null {
+    if (skipSnapshotElement(node)) return null;
+
+    if (visited >= MAX_SUBTREE_NODES) {
+      truncated = true;
+
+      return null;
+    }
+
+    visited += 1;
+    const rect = roundedRect(node);
+
+    const elementChildren = Array.from(node.children).filter(
+      (child) => !skipSnapshotElement(child),
+    );
+
+    const { children, nodeTruncated } = expand(elementChildren, depth);
+
     const builtNode: DomTreeNode = {
       tag: node.tagName.toLowerCase(),
       id: truncateText(node.id, 80),
@@ -480,23 +491,11 @@ function captureSubtree(element: Element): SnapshotPayload["subtree"] {
     return builtNode;
   }
 
-  const children: DomTreeNode[] = [];
-  const directChildren = Array.from(element.children).filter((child) => !isPluginMarkup(child));
+  const directChildren = Array.from(element.children).filter(
+    (child) => !skipSnapshotElement(child),
+  );
 
-  for (const child of directChildren) {
-    const built = buildNode(child, 1);
-
-    if (built === null) {
-      if (visited >= MAX_SUBTREE_NODES) {
-        truncated = true;
-        break;
-      }
-
-      continue;
-    }
-
-    children.push(built);
-  }
+  const { children } = expand(directChildren, 0);
 
   const totalDescendants = element.querySelectorAll("*").length;
 
@@ -675,6 +674,7 @@ export function captureClickSnapshot(
   selection: Selection,
   diagnostics?: RuntimeDiagnosticsSnapshot,
 ): SnapshotPayload {
+  if (element.closest(privacyMarkerSelector)) throw new Error("Private selection");
   const now = new Date();
   const doc = element.ownerDocument;
   const win = doc.defaultView;
@@ -712,7 +712,7 @@ export function captureClickSnapshot(
         htmlDataAttributes: dataAttributesOnly(doc.documentElement),
         bodyClasses: doc.body ? classNameOf(doc.body) : "",
         activeElement:
-          active && active !== doc.body && !isPluginMarkup(active)
+          active && active !== doc.body && !skipSnapshotElement(active)
             ? {
                 tag: active.tagName.toLowerCase(),
                 id: truncateText(active.id, 80),

@@ -1,28 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import plugin from "./server";
-import { NOTIFICATION_CHANNEL, SOUND_IDS } from "./domain";
+import { type ChimeNotification, NOTIFICATION_CHANNEL, SOUND_IDS } from "./domain";
 
 function publishedNotifications(harness: {
   inspection: { realtimeSignals: ReadonlyArray<{ channel: string; payload: unknown }> };
 }) {
   return harness.inspection.realtimeSignals
     .filter((signal) => signal.channel === NOTIFICATION_CHANNEL)
-    .map(
-      (signal) =>
-        (
-          signal.payload as {
-            notification: {
-              id: string;
-              kind: string;
-              threadId: string;
-              projectId: string;
-              interactionId?: string;
-              turnSeq?: number;
-            };
-          }
-        ).notification,
-    );
+    .map((signal) => (signal.payload as { notification: ChimeNotification }).notification);
 }
 
 describe("Chime backend", () => {
@@ -264,11 +250,9 @@ describe("Chime backend", () => {
     });
     await plugin(api);
 
-    const published = async () => publishedNotifications(harness);
-
     changed?.({ id: "thread-1", changes: ["interactions-changed"] });
-    await vi.waitFor(async () =>
-      expect(await published()).toEqual([
+    await vi.waitFor(() =>
+      expect(publishedNotifications(harness)).toEqual([
         expect.objectContaining({ kind: "question", interactionId: "question:optional" }),
       ]),
     );
@@ -277,8 +261,8 @@ describe("Chime backend", () => {
     changed?.({ id: "thread-1", changes: ["interactions-changed"] });
     await vi.waitFor(() => expect(scans).toBeGreaterThanOrEqual(2));
 
-    await vi.waitFor(async () =>
-      expect(await published()).toEqual([
+    await vi.waitFor(() =>
+      expect(publishedNotifications(harness)).toEqual([
         expect.objectContaining({ kind: "question", interactionId: "question:optional" }),
         expect.objectContaining({ kind: "question", interactionId: "question:required" }),
       ]),
@@ -286,6 +270,27 @@ describe("Chime backend", () => {
     await harness.lifecycle.dispose();
   });
 });
+
+function idleThread() {
+  return makeThreadResponse({
+    id: "thread-1",
+    projectId: "project-1",
+    status: "idle",
+    runtime: { displayStatus: "idle" },
+  });
+}
+
+async function completion(
+  harness: ReturnType<typeof createFakePluginHost>["harness"],
+  seq: number,
+) {
+  const response = await harness.behavior.fetchHttp(
+    "GET",
+    "/completion?threadId=thread-1&turnSeq=" + seq,
+  );
+  expect(response.status).toBe(200);
+  return response.json();
+}
 
 function completedTurnEvents(threadId: string, status: "completed" | "failed" = "completed") {
   return [
@@ -365,26 +370,14 @@ describe("completion delivery", () => {
     ["background work", { activeBackgroundAgentCount: 1 }],
   ] as const)("does not report completion for %s", async (_name, overrides) => {
     vi.useFakeTimers();
-    const idle = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    const idle = idleThread();
     const current = makeThreadResponse({ ...idle, ...overrides });
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
       sdk: {
         subscribe: () => () => {},
         ...sidebarSdk(() => current),
-        threads: {
-          get: async () => current,
-          interactions: { list: async () => [] },
-          events: {
-            list: async (args) =>
-              args.types?.includes("thread/goal/updated") ? [] : completedTurnEvents(idle.id),
-          },
-        },
+        threads: completedThreadsSdk(() => current),
       },
     });
     await plugin(api);
@@ -410,12 +403,7 @@ describe("completion delivery", () => {
     "active goal",
   ])("does not report completion for %s", async (scenario) => {
     vi.useFakeTimers();
-    const thread = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    const thread = idleThread();
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
       sdk: {
@@ -502,12 +490,7 @@ describe("completion delivery", () => {
 
   it("validates the same completed turn again at playback", async () => {
     vi.useFakeTimers();
-    let thread = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    let thread = idleThread();
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
       sdk: {
@@ -523,26 +506,14 @@ describe("completion delivery", () => {
       const notifications = publishedNotifications(harness);
       expect(notifications).toHaveLength(1);
       expect(notifications[0]).toMatchObject({ kind: "completed", turnSeq: 99 });
-      expect(
-        await (
-          await harness.behavior.fetchHttp("GET", "/completion?threadId=thread-1&turnSeq=99")
-        ).json(),
-      ).toEqual({ play: true });
-      expect(
-        await (
-          await harness.behavior.fetchHttp("GET", "/completion?threadId=thread-1&turnSeq=98")
-        ).json(),
-      ).toEqual({ play: false });
+      expect(await completion(harness, 99)).toEqual({ play: true });
+      expect(await completion(harness, 98)).toEqual({ play: false });
       thread = makeThreadResponse({
         ...thread,
         status: "active",
         runtime: { displayStatus: "active" },
       });
-      expect(
-        await (
-          await harness.behavior.fetchHttp("GET", "/completion?threadId=thread-1&turnSeq=99")
-        ).json(),
-      ).toEqual({ play: false });
+      expect(await completion(harness, 99)).toEqual({ play: false });
     } finally {
       await harness.lifecycle.dispose();
     }
@@ -567,12 +538,7 @@ describe("sidebar completion agreement", () => {
     "legacy needs-you enabled with zero RPCs",
     "settled unread success",
   ])("matches the green rule for %s", async (scenario) => {
-    const thread = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    const thread = idleThread();
     const base = sidebarSdk(() => thread);
     const originalBootstrap = base.projects.sidebarBootstrap;
     const pluginStates =
@@ -695,12 +661,7 @@ describe("completion after remaining work", () => {
           metadata?: { backgroundActivityChanged: boolean };
         }) => void)
       | undefined;
-    const thread = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    const thread = idleThread();
     const base = sidebarSdk(() => thread);
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
@@ -736,11 +697,7 @@ describe("completion after remaining work", () => {
       });
       await vi.waitFor(() => expect(publishedNotifications(harness)).toHaveLength(1));
       activeCommands = 1;
-      expect(
-        await (
-          await harness.behavior.fetchHttp("GET", "/completion?threadId=thread-1&turnSeq=99")
-        ).json(),
-      ).toEqual({ play: false });
+      expect(await completion(harness, 99)).toEqual({ play: false });
       activeCommands = 0;
       changed?.({
         id: thread.id,
@@ -775,12 +732,7 @@ describe("explicit state machine concurrency invariants", () => {
           metadata?: { backgroundActivityChanged: boolean };
         }) => void)
       | undefined;
-    const thread = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    const thread = idleThread();
     const base = sidebarSdk(() => thread);
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
@@ -835,12 +787,7 @@ describe("explicit state machine concurrency invariants", () => {
 
   it("drops stale thread.idle completion when thread.active fires mid-verification", async () => {
     const turnEventsGate = deferred<ReturnType<typeof completedTurnEvents>>();
-    const thread = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    const thread = idleThread();
     let changed: ((event: { id: string; changes: string[] }) => void) | undefined;
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
@@ -892,12 +839,7 @@ describe("explicit state machine concurrency invariants", () => {
       deferred<Array<{ id: string; status: string; payload: { kind: string } }>>();
     const completionGetGate = deferred<ReturnType<typeof makeThreadResponse>>();
     let changed: ((event: { id: string; changes: string[] }) => void) | undefined;
-    const thread = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    const thread = idleThread();
     let gatedGet = false;
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
@@ -944,12 +886,7 @@ describe("explicit state machine concurrency invariants", () => {
   it("suppresses post-dispose chimes when in-flight SDK work resolves after dispose", async () => {
     vi.useFakeTimers();
     const turnEventsGate = deferred<ReturnType<typeof completedTurnEvents>>();
-    const thread = makeThreadResponse({
-      id: "thread-1",
-      projectId: "project-1",
-      status: "idle",
-      runtime: { displayStatus: "idle" },
-    });
+    const thread = idleThread();
     let getCalls = 0;
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
@@ -997,35 +934,23 @@ describe("explicit state machine concurrency invariants", () => {
   it("suppresses duplicate chimes for active pending interactions with the same signature and re-chimes after resolution", async () => {
     let changed: ((event: { id?: string; changes: readonly string[] }) => void) | undefined;
     const thread = makeThreadResponse({ id: "thread-1", projectId: "project-1" });
+    const approval = (index: number) => ({
+      id: "interaction-" + index,
+      threadId: "thread-1",
+      status: "pending",
+      payload: {
+        kind: "approval",
+        reason: "Run command",
+        availableDecisions: ["allow_once", "deny"],
+        subject: { kind: "command", itemId: "item-" + index, command: "pnpm test" },
+      },
+    });
     let activeInteractions: Array<{
       id: string;
       threadId: string;
       status: string;
       payload: unknown;
-    }> = [
-      {
-        id: "interaction-1",
-        threadId: "thread-1",
-        status: "pending",
-        payload: {
-          kind: "approval",
-          reason: "Run command",
-          availableDecisions: ["allow_once", "deny"],
-          subject: { kind: "command", itemId: "item-1", command: "pnpm test" },
-        },
-      },
-      {
-        id: "interaction-2",
-        threadId: "thread-1",
-        status: "pending",
-        payload: {
-          kind: "approval",
-          reason: "Run command",
-          availableDecisions: ["allow_once", "deny"],
-          subject: { kind: "command", itemId: "item-2", command: "pnpm test" },
-        },
-      },
-    ];
+    }> = [approval(1), approval(2)];
 
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
@@ -1078,17 +1003,7 @@ describe("explicit state machine concurrency invariants", () => {
     changed?.({ id: "thread-1", changes: ["interactions-changed"] });
     await new Promise((resolve) => setTimeout(resolve, 25));
 
-    const postResolveRepeat = {
-      id: "interaction-4",
-      threadId: "thread-1",
-      status: "pending",
-      payload: {
-        kind: "approval",
-        reason: "Run command",
-        availableDecisions: ["allow_once", "deny"],
-        subject: { kind: "command", itemId: "item-4", command: "pnpm test" },
-      },
-    };
+    const postResolveRepeat = approval(4);
     activeInteractions = [postResolveRepeat];
     await harness.behavior.emitThreadEvent("interaction.pending", {
       thread,
