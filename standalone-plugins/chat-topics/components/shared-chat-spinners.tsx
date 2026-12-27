@@ -175,14 +175,30 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
     }
 
     rows.sort((a, b) => a.y - b.y);
-    const first = rows[0];
-    const last = rows[rows.length - 1];
+    const byX = new Map<number, Cell[]>();
 
-    if (
-      rows.length < 2 ||
-      rows.some((r, i) => r.x !== first.x || (i > 0 && r.y < rows[i - 1].y + TILE))
-    )
-      return clear();
+    for (const row of rows) {
+      let group = byX.get(row.x);
+
+      if (!group) {
+        group = [];
+        byX.set(row.x, group);
+      }
+
+      if (group.length === 0 || row.y >= group[group.length - 1].y + TILE) {
+        group.push(row);
+      }
+    }
+
+    let aligned: Cell[] = [];
+
+    for (const group of byX.values()) {
+      if (group.length > aligned.length) aligned = group;
+    }
+
+    if (aligned.length < 2) return clear();
+    const first = aligned[0];
+    const last = aligned[aligned.length - 1];
 
     const source = filmUrl(list);
 
@@ -202,8 +218,8 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
       return clear();
 
     if (
-      members.size === rows.length &&
-      rows.every(({ ring, row, x, y, color }) => {
+      members.size === aligned.length &&
+      aligned.every(({ ring, row, x, y, color }) => {
         const previous = members.get(ring);
 
         return (
@@ -225,7 +241,7 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
     track.style.height = BANDS * 100 + "%";
 
     for (let band = 0; band < BANDS; band++) {
-      for (const cell of rows) {
+      for (const cell of aligned) {
         const offset = Math.round(((cell.epoch - first.epoch) * COUNT) / TURN) - band * COLUMNS;
         const strip = doc.createElement("span");
         strip.style.top = cell.y - first.y + height * band + "px";
@@ -235,7 +251,7 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
       }
     }
 
-    for (const cell of rows) {
+    for (const cell of aligned) {
       cell.row.setAttribute(
         "data-shared-spinner",
         cell.color === "rgba(0, 0, 0, 0)" ? "clear" : "fill",

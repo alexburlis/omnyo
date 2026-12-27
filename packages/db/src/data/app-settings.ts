@@ -156,9 +156,34 @@ const prepareListAppSettingsValues = (db: DbQueryConnection) =>
     )
     .prepare();
 
+const appSettingsCache = new WeakMap<
+  DbConnection,
+  { rows: { key: string; value: string }[]; settings: AppSettings }
+>();
+
 export function getAppSettings(db: DbConnection): AppSettings {
-  const values: Record<string, unknown> = { ...defaultAppSettings };
   const rows = prepareCachedQuery(db, prepareListAppSettingsValues).all();
+  const cached = appSettingsCache.get(db);
+
+  if (cached !== undefined && cached.rows.length === rows.length) {
+    let same = true;
+
+    for (let i = 0; i < rows.length; i += 1) {
+      if (
+        cached.rows[i]!.key !== rows[i]!.key ||
+        cached.rows[i]!.value !== rows[i]!.value
+      ) {
+        same = false;
+        break;
+      }
+    }
+
+    if (same) {
+      return structuredClone(cached.settings);
+    }
+  }
+
+  const values: Record<string, unknown> = { ...defaultAppSettings };
 
   const legacyDiagnosticEvents = rows.find(
     (row) => row.key === LEGACY_DIAGNOSTIC_EVENTS_KEY,
@@ -203,7 +228,10 @@ export function getAppSettings(db: DbConnection): AppSettings {
     });
   }
 
-  return appSettingsSchema.parse(values);
+  const parsed = appSettingsSchema.parse(values);
+  appSettingsCache.set(db, { rows, settings: parsed });
+
+  return structuredClone(parsed);
 }
 
 export function migrateUsageConsent(db: DbConnection): void {
