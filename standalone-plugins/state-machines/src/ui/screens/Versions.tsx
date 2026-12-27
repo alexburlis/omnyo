@@ -46,6 +46,9 @@ export function VersionList({ machineId }: { machineId: string }) {
   const now = useNow(true, 60_000);
   const sorted = [...(versions.data ?? [])].sort((a, b) => b.number - a.number);
 
+  const openVersion = (versionId: string) =>
+    go({ screen: "version", machineId, versionId, compareWith: null, selection: null });
+
   return (
     <Page
       crumbs={crumbs}
@@ -67,7 +70,7 @@ export function VersionList({ machineId }: { machineId: string }) {
         <Skeleton rows={3} height={48} />
       ) : null}
       {versions.data !== undefined && versions.data.length === 0 ? (
-        <EmptyState title="Not published yet" body="Publish the draft to create v1." />
+        <EmptyState title="Not published yet" description="Publish the draft to create v1." />
       ) : null}
       {sorted.length > 0 ? (
         <div className="stm-table-frame">
@@ -93,14 +96,7 @@ export function VersionList({ machineId }: { machineId: string }) {
                     {
                       label: "Open version",
                       icon: "ArrowUpRight",
-                      onSelect: () =>
-                        go({
-                          screen: "version",
-                          machineId,
-                          versionId: version.versionId,
-                          compareWith: null,
-                          selection: null,
-                        }),
+                      onSelect: () => openVersion(version.versionId),
                     },
                     { kind: "separator" },
                     {
@@ -132,15 +128,7 @@ export function VersionList({ machineId }: { machineId: string }) {
                       <button
                         type="button"
                         className="stm-row-link stm-row-link--inline"
-                        onClick={() =>
-                          go({
-                            screen: "version",
-                            machineId,
-                            versionId: version.versionId,
-                            compareWith: null,
-                            selection: null,
-                          })
-                        }
+                        onClick={() => openVersion(version.versionId)}
                       >
                         <span className="stm-row-title">v{version.number}</span>
                         {index === 0 ? <Chip tone="success">Latest</Chip> : null}
@@ -443,7 +431,6 @@ export function VersionScreen({
                 stateTitles={stateTitles}
                 contextSchema={definition.contextSchema}
                 environments={[]}
-                projectId={null}
                 standingAuthority={null}
                 dispatch={NOOP}
                 onSelectTransition={(id) => select({ kind: "transition", id })}

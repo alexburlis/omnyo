@@ -33,8 +33,6 @@ export function toSmError(error: Error | SmError): SmError {
 }
 
 export function errorFromCatch(caught: Error | SmError | string | null | undefined): SmError {
-  if (caught instanceof SmError) return caught;
-
   if (caught instanceof Error) return toSmError(caught);
 
   return new SmError(TRANSPORT_ERROR, "The State machines service isn't responding.");

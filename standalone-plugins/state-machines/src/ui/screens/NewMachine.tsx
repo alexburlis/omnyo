@@ -65,6 +65,85 @@ const POLL_OPTIONS = [
   { value: 3_600_000, label: "Every 1 hour" },
 ] as const;
 
+interface SentryConfig {
+  deliveryMode: string;
+  targetBranch: string;
+  mergeMethod: string;
+  requireReproduction: boolean;
+  requireReview: boolean;
+  sentryTriage: string;
+  onFailure: string;
+  checkEveryMs: number;
+}
+
+interface GithubConfig {
+  triggers: string;
+  repoScope: string;
+  repoFilter: string;
+  branchScope: string;
+  ignoreDependabot: boolean;
+  reactionMode: string;
+  deliveryMode: string;
+  ciChangePolicy: string;
+  requireReview: boolean;
+  markNotificationRead: string;
+  onFailure: string;
+  customInstructions: string;
+  checkEveryMs: number;
+}
+
+interface ExecutionSelection {
+  environmentId: string | null;
+  onEnvironmentChange(next: string | null): void;
+  execution: Execution | null;
+  onExecutionChange(next: Execution | null): void;
+}
+
+function ExecutionPicker({
+  label,
+  environments,
+  environmentId,
+  onEnvironmentChange,
+  execution,
+  onExecutionChange,
+}: ExecutionSelection & { label: string; environments: ReturnType<typeof useEnvironments> }) {
+  return (
+    <>
+      {environments.data && environments.data.length > 0 ? (
+        <label className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">Workspace</span>
+          <select
+            className="stm-input"
+            aria-label={label}
+            value={environmentId ?? ""}
+            onChange={(event) =>
+              onEnvironmentChange(event.target.value.length > 0 ? event.target.value : null)
+            }
+          >
+            <option value="">Choose workspace (can pick later)</option>
+            {environments.data.map((env) => (
+              <option key={env.environmentId} value={env.environmentId} disabled={!env.available}>
+                {env.label}
+                {env.available ? "" : " (offline)"}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {execution ? (
+        <div className="stm-field">
+          <span className="text-xs font-medium text-muted-foreground">Default model</span>
+          <ProviderModelPicker
+            value={execution}
+            onChange={onExecutionChange}
+            routing={environmentId !== null ? { kind: "environment", environmentId } : undefined}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function SentryAutoSolveSetup({
   projectId,
   environmentId,
@@ -73,23 +152,10 @@ function SentryAutoSolveSetup({
   onExecutionChange,
   config,
   onConfigChange,
-}: {
+}: ExecutionSelection & {
   projectId: string | null;
-  environmentId: string | null;
-  onEnvironmentChange(next: string | null): void;
-  execution: Execution | null;
-  onExecutionChange(next: Execution | null): void;
-  config: {
-    deliveryMode: string;
-    targetBranch: string;
-    mergeMethod: string;
-    requireReproduction: boolean;
-    requireReview: boolean;
-    sentryTriage: string;
-    onFailure: string;
-    checkEveryMs: number;
-  };
-  onConfigChange(patch: Partial<typeof config>): void;
+  config: SentryConfig;
+  onConfigChange(patch: Partial<SentryConfig>): void;
 }) {
   const sdk = useSdk();
   const environments = useEnvironments(projectId);
@@ -258,37 +324,14 @@ function SentryAutoSolveSetup({
           <span>Run independent review before PR</span>
         </label>
       </div>
-      {environments.data && environments.data.length > 0 ? (
-        <label className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">Workspace</span>
-          <select
-            className="stm-input"
-            aria-label="Workspace"
-            value={environmentId ?? ""}
-            onChange={(event) =>
-              onEnvironmentChange(event.target.value.length > 0 ? event.target.value : null)
-            }
-          >
-            <option value="">Choose workspace (can pick later)</option>
-            {environments.data.map((env) => (
-              <option key={env.environmentId} value={env.environmentId} disabled={!env.available}>
-                {env.label}
-                {env.available ? "" : " (offline)"}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-      {execution ? (
-        <div className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">Default model</span>
-          <ProviderModelPicker
-            value={execution}
-            onChange={onExecutionChange}
-            routing={environmentId !== null ? { kind: "environment", environmentId } : undefined}
-          />
-        </div>
-      ) : null}
+      <ExecutionPicker
+        label="Workspace"
+        environments={environments}
+        environmentId={environmentId}
+        onEnvironmentChange={onEnvironmentChange}
+        execution={execution}
+        onExecutionChange={onExecutionChange}
+      />
     </div>
   );
 }
@@ -302,29 +345,11 @@ function GithubAutoSolveSetup({
   onExecutionChange,
   config,
   onConfigChange,
-}: {
+}: ExecutionSelection & {
   template: "github-watcher" | "github-auto-solve";
   projectId: string | null;
-  environmentId: string | null;
-  onEnvironmentChange(next: string | null): void;
-  execution: Execution | null;
-  onExecutionChange(next: Execution | null): void;
-  config: {
-    triggers: string;
-    repoScope: string;
-    repoFilter: string;
-    branchScope: string;
-    ignoreDependabot: boolean;
-    reactionMode: string;
-    deliveryMode: string;
-    ciChangePolicy: string;
-    requireReview: boolean;
-    markNotificationRead: string;
-    onFailure: string;
-    customInstructions: string;
-    checkEveryMs: number;
-  };
-  onConfigChange(patch: Partial<typeof config>): void;
+  config: GithubConfig;
+  onConfigChange(patch: Partial<GithubConfig>): void;
 }) {
   const sdk = useSdk();
   const environments = useEnvironments(projectId);
@@ -368,6 +393,36 @@ function GithubAutoSolveSetup({
     };
   }, [environmentId, execution, firstProvider, onExecutionChange, sdk.providers]);
 
+  function selectField(
+    key:
+      | "repoScope"
+      | "branchScope"
+      | "reactionMode"
+      | "deliveryMode"
+      | "ciChangePolicy"
+      | "markNotificationRead",
+  ) {
+    const field = GITHUB_AUTO_SOLVE_CONFIG_META[key];
+
+    return (
+      <label className="stm-field">
+        <span className="text-xs font-medium text-muted-foreground">{field.label}</span>
+        <select
+          className="stm-input"
+          aria-label={field.label}
+          value={config[key]}
+          onChange={(event) => onConfigChange({ [key]: event.target.value })}
+        >
+          {Object.entries(field.options ?? {}).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-3">
       <h2 className="m-0 text-sm font-semibold">
@@ -408,44 +463,8 @@ function GithubAutoSolveSetup({
             ))}
           </select>
         </label>
-        <label className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">
-            {GITHUB_AUTO_SOLVE_CONFIG_META.repoScope.label}
-          </span>
-          <select
-            className="stm-input"
-            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.repoScope.label}
-            value={config.repoScope}
-            onChange={(event) => onConfigChange({ repoScope: event.target.value })}
-          >
-            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.repoScope.options ?? {}).map(
-              ([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
-        <label className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">
-            {GITHUB_AUTO_SOLVE_CONFIG_META.branchScope.label}
-          </span>
-          <select
-            className="stm-input"
-            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.branchScope.label}
-            value={config.branchScope}
-            onChange={(event) => onConfigChange({ branchScope: event.target.value })}
-          >
-            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.branchScope.options ?? {}).map(
-              ([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
+        {selectField("repoScope")}
+        {selectField("branchScope")}
         {config.repoScope === "custom" || config.repoFilter.trim().length > 0 ? (
           <label className="stm-field sm:col-span-2">
             <span className="text-xs font-medium text-muted-foreground">
@@ -461,82 +480,10 @@ function GithubAutoSolveSetup({
             />
           </label>
         ) : null}
-        <label className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">
-            {GITHUB_AUTO_SOLVE_CONFIG_META.reactionMode.label}
-          </span>
-          <select
-            className="stm-input"
-            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.reactionMode.label}
-            value={config.reactionMode}
-            onChange={(event) => onConfigChange({ reactionMode: event.target.value })}
-          >
-            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.reactionMode.options ?? {}).map(
-              ([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
-        <label className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">
-            {GITHUB_AUTO_SOLVE_CONFIG_META.deliveryMode.label}
-          </span>
-          <select
-            className="stm-input"
-            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.deliveryMode.label}
-            value={config.deliveryMode}
-            onChange={(event) => onConfigChange({ deliveryMode: event.target.value })}
-          >
-            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.deliveryMode.options ?? {}).map(
-              ([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
-        <label className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">
-            {GITHUB_AUTO_SOLVE_CONFIG_META.ciChangePolicy.label}
-          </span>
-          <select
-            className="stm-input"
-            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.ciChangePolicy.label}
-            value={config.ciChangePolicy}
-            onChange={(event) => onConfigChange({ ciChangePolicy: event.target.value })}
-          >
-            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.ciChangePolicy.options ?? {}).map(
-              ([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
-        <label className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">
-            {GITHUB_AUTO_SOLVE_CONFIG_META.markNotificationRead.label}
-          </span>
-          <select
-            className="stm-input"
-            aria-label={GITHUB_AUTO_SOLVE_CONFIG_META.markNotificationRead.label}
-            value={config.markNotificationRead}
-            onChange={(event) => onConfigChange({ markNotificationRead: event.target.value })}
-          >
-            {Object.entries(GITHUB_AUTO_SOLVE_CONFIG_META.markNotificationRead.options ?? {}).map(
-              ([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
+        {selectField("reactionMode")}
+        {selectField("deliveryMode")}
+        {selectField("ciChangePolicy")}
+        {selectField("markNotificationRead")}
       </div>
       <div className="flex flex-wrap gap-4">
         <label className="stm-check">
@@ -569,37 +516,14 @@ function GithubAutoSolveSetup({
           onChange={(event) => onConfigChange({ customInstructions: event.target.value })}
         />
       </label>
-      {environments.data && environments.data.length > 0 ? (
-        <label className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">Workspace</span>
-          <select
-            className="stm-input"
-            aria-label="GitHub Workspace"
-            value={environmentId ?? ""}
-            onChange={(event) =>
-              onEnvironmentChange(event.target.value.length > 0 ? event.target.value : null)
-            }
-          >
-            <option value="">Choose workspace (can pick later)</option>
-            {environments.data.map((env) => (
-              <option key={env.environmentId} value={env.environmentId} disabled={!env.available}>
-                {env.label}
-                {env.available ? "" : " (offline)"}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-      {execution ? (
-        <div className="stm-field">
-          <span className="text-xs font-medium text-muted-foreground">Default model</span>
-          <ProviderModelPicker
-            value={execution}
-            onChange={onExecutionChange}
-            routing={environmentId !== null ? { kind: "environment", environmentId } : undefined}
-          />
-        </div>
-      ) : null}
+      <ExecutionPicker
+        label="GitHub Workspace"
+        environments={environments}
+        environmentId={environmentId}
+        onEnvironmentChange={onEnvironmentChange}
+        execution={execution}
+        onExecutionChange={onExecutionChange}
+      />
     </div>
   );
 }
@@ -629,16 +553,7 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
   const [execution, setExecution] = useState<Execution | null>(null);
   const [importedJson, setImportedJson] = useState("");
 
-  const [autoSolveConfig, setAutoSolveConfig] = useState<{
-    deliveryMode: string;
-    targetBranch: string;
-    mergeMethod: string;
-    requireReproduction: boolean;
-    requireReview: boolean;
-    sentryTriage: string;
-    onFailure: string;
-    checkEveryMs: number;
-  }>({
+  const [autoSolveConfig, setAutoSolveConfig] = useState<SentryConfig>({
     deliveryMode: SENTRY_AUTO_SOLVE_DEFAULTS.deliveryMode,
     targetBranch: SENTRY_AUTO_SOLVE_DEFAULTS.targetBranch,
     mergeMethod: SENTRY_AUTO_SOLVE_DEFAULTS.mergeMethod,
@@ -649,21 +564,7 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
     checkEveryMs: 900_000,
   });
 
-  const [githubConfig, setGithubConfig] = useState<{
-    triggers: string;
-    repoScope: string;
-    repoFilter: string;
-    branchScope: string;
-    ignoreDependabot: boolean;
-    reactionMode: string;
-    deliveryMode: string;
-    ciChangePolicy: string;
-    requireReview: boolean;
-    markNotificationRead: string;
-    onFailure: string;
-    customInstructions: string;
-    checkEveryMs: number;
-  }>({
+  const [githubConfig, setGithubConfig] = useState<GithubConfig>({
     triggers: GITHUB_WATCHER_DEFAULTS.triggers,
     repoScope:
       startTemplate === "github-auto-solve"

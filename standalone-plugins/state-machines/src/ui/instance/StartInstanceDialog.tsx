@@ -1,10 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useMountedRef } from "../useMountedRef.js";
 
-import {
-  GITHUB_AUTO_SOLVE_CONFIG_META,
-  GITHUB_WATCHER_CONFIG_META,
-} from "../../../templates/github-auto-solve.js";
-import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
+import { CONFIG_META_MAP } from "../data/config-meta.js";
 import { delegatedExternalWriteOwner } from "../attention/plain-copy.js";
 import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
 import type { JsonObject, JsonValue, ValueSchema } from "../data/contract.js";
@@ -12,17 +9,6 @@ import { useEnvironments, useVersion, useVersions } from "../data/hooks.js";
 import { useQueryStore } from "../data/query.js";
 import { Button, Dialog, ErrorAlert, Field, Skeleton } from "../primitives.js";
 import { useGo } from "../shell.js";
-
-const CONFIG_META_MAP = new Map<
-  string,
-  { label: string; hint: string; options?: Record<string, string> }
->(
-  Object.entries({
-    ...GITHUB_WATCHER_CONFIG_META,
-    ...GITHUB_AUTO_SOLVE_CONFIG_META,
-    ...SENTRY_AUTO_SOLVE_CONFIG_META,
-  }),
-);
 
 function valueText(value: JsonValue | undefined): string {
   if (value === undefined || value === null) return "";
@@ -72,15 +58,7 @@ export function StartInstanceDialog({
 
   const submitStateRef = useRef(submitState);
   submitStateRef.current = submitState;
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const versionField = useId();
   const environmentField = useId();

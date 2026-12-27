@@ -14,7 +14,7 @@ import { useQueryStore } from "../data/query.js";
 import { Button, Chip, Pill, Skeleton, useNow } from "../primitives.js";
 import { useAnnounce, useGo } from "../shell.js";
 import { refreshSidebarStore } from "../sidebar/project-sidebar.js";
-import { AttentionContext } from "./CauseSummary.js";
+import { AttentionContext, TechnicalDetails } from "./CauseSummary.js";
 import { DecisionActions } from "./DecisionActions.js";
 import { explainFailureText } from "./plain-copy.js";
 
@@ -477,22 +477,7 @@ export function TriageDeck({ machineId }: { machineId: string }) {
                 {explained.nextStep === null ? null : (
                   <p className="m-0 text-xs text-foreground">{explained.nextStep}</p>
                 )}
-                {explained.technicalDetail === null ? null : (
-                  <details className="stm-attention-details">
-                    <summary>
-                      <Icon
-                        name="ChevronRight"
-                        fallback="Circle"
-                        aria-hidden
-                        className="stm-disclosure-icon"
-                      />
-                      Technical details
-                    </summary>
-                    <div className="stm-attention-body">
-                      <code className="font-mono text-xs">{explained.technicalDetail}</code>
-                    </div>
-                  </details>
-                )}
+                <TechnicalDetails detail={explained.technicalDetail} />
               </div>
             );
           })()

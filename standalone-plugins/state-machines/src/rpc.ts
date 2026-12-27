@@ -11,12 +11,13 @@ import {
   type RpcEnvironment,
   type RpcHistoryEntry,
   type RpcInstanceView,
+  attentionViewSchema,
   githubOverlapRpc,
   stateMachinesRpc,
 } from "./contracts/rpc.js";
 import { type Machine, type Version } from "./data/records.js";
 import {
-  type DefinitionProblem,
+  draftProblems,
   canonicalJson,
   compileDraft,
   DefinitionValidationError,
@@ -25,7 +26,11 @@ import { type EditorDraft } from "./definition/draft.js";
 import { actorPrincipal, isLocalOwner, legacyOwnerPrincipal } from "./runtime/principal.js";
 import { type Actor } from "./runtime/adapter.js";
 import { StateMachineError, StateMachineService, type InstanceView } from "./service.js";
-import { buildCycleOverview, projectSidebarInstance } from "./cycle-overview.js";
+import {
+  ACTIVE_STEP_STATUSES,
+  buildCycleOverview,
+  projectSidebarInstance,
+} from "./cycle-overview.js";
 
 interface RpcError {
   code: string;
@@ -74,15 +79,6 @@ const SENTRY_WORKFLOW_PLUGINS = ["sentry", "workspace-github"] as const;
 const DISMISS_EXCEPTION_PLUGINS = ["glance"] as const;
 
 const MACHINE_LIST_PLUGINS = ["sentry", "workspace-github", "automations"] as const;
-
-const ACTIVE_STEP_STATUSES = new Set<string>([
-  "pending",
-  "dispatching",
-  "running",
-  "result-ready",
-  "cancel-requested",
-  "uncertain",
-]);
 
 function uniqueThreadIds(ids: readonly (string | null)[]): string[] {
   return [...new Set(ids.filter((value): value is string => value !== null))];
@@ -202,20 +198,6 @@ function changes(
   };
 }
 
-function problems(document: EditorDraft, items: DefinitionProblem[]): RpcDraftView["problems"] {
-  return items.map((problem) => {
-    const segments = problem.path.split("/");
-    const stateIndex = segments[1] === "states" ? Number(segments[2]) : -1;
-    const transitionIndex = segments[1] === "transitions" ? Number(segments[2]) : -1;
-
-    return {
-      ...problem,
-      stateId: document.states[stateIndex]?.id ?? null,
-      transitionId: document.transitions[transitionIndex]?.id ?? null,
-    };
-  });
-}
-
 function draftView(service: StateMachineService, machineId: string, actor?: Actor): RpcDraftView {
   const draft = service.getDraft({ machineId }, actor);
   const versions = service.listVersions({ machineId }, actor);
@@ -227,7 +209,7 @@ function draftView(service: StateMachineService, machineId: string, actor?: Acto
     draftRevision: draft.revision,
     baseVersionNumber: latest?.number ?? null,
     document: draft.document,
-    problems: problems(draft.document, validation.problems),
+    problems: draftProblems(draft.document, validation.problems),
     changeSummary: changes(draft.document, latest?.document ?? null),
     updatedAt: draft.updatedAt,
   };
@@ -367,18 +349,7 @@ export function attentionView(
   const version = service.getVersion({ versionId: instance.versionId }, actor);
   const state = version.document.states.find((candidate) => candidate.id === instance.stateId);
 
-  const kind = z
-    .enum([
-      "gate",
-      "uncertain",
-      "retries-exhausted",
-      "authority-required",
-      "instance-failed",
-      "non-yielding-cycle",
-      "capability-unavailable",
-      "agent-input",
-    ])
-    .parse(item.kind);
+  const kind = attentionViewSchema.shape.kind.parse(item.kind);
 
   return {
     attentionId: item.attentionId,
@@ -650,7 +621,7 @@ export function createStateMachineRpcHandlers(
 
       return {
         revision: draft.draftRevision,
-        problems: problems(draft.document, checked.problems),
+        problems: draftProblems(draft.document, checked.problems),
         nextVersionNumber: (draft.baseVersionNumber ?? 0) + 1,
         changeSummary: draft.changeSummary,
       };

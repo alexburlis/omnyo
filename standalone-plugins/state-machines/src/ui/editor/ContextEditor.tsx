@@ -2,11 +2,7 @@ import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { useState } from "react";
 import { z } from "zod";
 
-import {
-  GITHUB_AUTO_SOLVE_CONFIG_META,
-  GITHUB_WATCHER_CONFIG_META,
-} from "../../../templates/github-auto-solve.js";
-import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
+import { CONFIG_META_MAP } from "../data/config-meta.js";
 import type { ContextSchema, EditorDraft, JsonValue, ValueSchema } from "../data/contract.js";
 import { type EditOperation, updateMachineOperation } from "../graph/edit-model.js";
 import { IconButton, Section } from "../inspector/fields.js";
@@ -14,16 +10,9 @@ import { Button } from "../primitives.js";
 
 type VarType = "string" | "number" | "boolean";
 
-const CONFIG_META_MAP = new Map<
-  string,
-  { label: string; hint: string; options?: Record<string, string> }
->(
-  Object.entries({
-    ...GITHUB_WATCHER_CONFIG_META,
-    ...GITHUB_AUTO_SOLVE_CONFIG_META,
-    ...SENTRY_AUTO_SOLVE_CONFIG_META,
-  }),
-);
+const stringValue = z.string();
+
+const numberValue = z.number();
 
 function typeOf(schema: ValueSchema): string {
   if (schema.type === "string" && schema.enum) return "choice";
@@ -72,8 +61,7 @@ function ValueControl({
   }
 
   if (schema.type === "string" && schema.enum && schema.enum.length > 0) {
-    const parsedString = z.string().safeParse(value);
-    const current = parsedString.success ? parsedString.data : (schema.enum[0] ?? "");
+    const current = stringValue.safeParse(value).data ?? schema.enum[0] ?? "";
 
     return (
       <select
@@ -93,8 +81,7 @@ function ValueControl({
   }
 
   if (schema.type === "number" || schema.type === "integer") {
-    const parsedNum = z.number().safeParse(value);
-    const numeric = parsedNum.success ? parsedNum.data : 0;
+    const numeric = numberValue.safeParse(value).data ?? 0;
 
     return (
       <input
@@ -124,14 +111,12 @@ function ValueControl({
   }
 
   if (schema.type === "string") {
-    const parsedText = z.string().safeParse(value);
-
     return (
       <input
         type="text"
         className="stm-input"
         aria-label={label}
-        value={parsedText.success ? parsedText.data : ""}
+        value={stringValue.safeParse(value).data ?? ""}
         maxLength={schema.maxLength}
         disabled={!editable}
         placeholder={meta ? "Optional" : undefined}
@@ -174,12 +159,7 @@ export function ContextEditor({
     );
 
   const add = () => {
-    const property: ValueSchema =
-      type === "string"
-        ? { type: "string", readOnly: !writable }
-        : type === "number"
-          ? { type: "number", readOnly: !writable }
-          : { type: "boolean", readOnly: !writable };
+    const property: ValueSchema = { type, readOnly: !writable };
 
     const value = initialFor(type, initial);
 

@@ -190,39 +190,7 @@ export interface ServiceOptions {
   onChange?: (change: { kind: string; id: string; revision: number }) => void;
 }
 
-export interface InstanceView extends Omit<
-  Instance,
-  "starts" | "budget" | "sequence" | "context" | "quarantine"
-> {
-  latestVersionNumber: number;
-  asOf: number;
-  summary: string;
-  pendingResultCount: number;
-  context: { path: string; value: JsonValue; display: string }[];
-  budgets: { label: string; used: number; limit: number; subject: string }[];
-  steps: {
-    invocationId: string;
-    entryId: string;
-    attemptId: string;
-    generation: number;
-    specHash: string;
-    stateId: string;
-    kind: "agent" | "command";
-    status: AttemptStatus;
-    admissionReason: string | null;
-    attempt: number;
-    maxAttempts: number;
-    dispatchedAt: number | null;
-    deadlineAt: number | null;
-    nextRetryAt: number | null;
-    environmentId: string;
-    threadId: string | null;
-    confirmedLive: boolean;
-  }[];
-  unknownOutcomes: { invocationId: string; blocksRestartIn: string | null }[];
-  standingAuthority: { stateId: string; reference: string; scope: string }[];
-  quarantined: { code: string; reference: string } | null;
-}
+export interface InstanceView extends z.infer<typeof instanceViewSchema> {}
 
 const activeRowSchema = z.object({ instance_id: z.string(), document: z.string() });
 
@@ -578,63 +546,42 @@ export class StateMachineService {
           if (input.template === "local-check-loop")
             needString(input.environmentId ?? "", "environmentId");
 
-          const document =
+          const workflow =
             input.template === "github-watcher"
-              ? createGithubWatcherDraft({
+              ? createGithubWatcherDraft
+              : input.template === "github-auto-solve"
+                ? createGithubAutoSolveDraft
+                : input.template === "sentry-auto-solve"
+                  ? createSentryAutoSolveDraft
+                  : null;
+
+          const document = workflow
+            ? workflow({
+                machineId,
+                name: input.name,
+                description: input.description || undefined,
+                environmentId: input.environmentId,
+                defaultExecution: input.defaultExecution,
+                checkEveryMs: input.checkEveryMs,
+                initialContext: input.initialContext,
+              })
+            : input.template === "release-loop"
+              ? createReleaseLoopDraft({
                   machineId,
                   name: input.name,
-                  description:
-                    input.description && input.description.length > 0
-                      ? input.description
-                      : undefined,
                   environmentId: input.environmentId,
-                  defaultExecution: input.defaultExecution,
-                  checkEveryMs: input.checkEveryMs,
-                  initialContext: input.initialContext,
                 })
-              : input.template === "github-auto-solve"
-                ? createGithubAutoSolveDraft({
+              : input.template === "local-check-loop"
+                ? createLocalCheckLoop({
                     machineId,
                     name: input.name,
-                    description:
-                      input.description && input.description.length > 0
-                        ? input.description
-                        : undefined,
-                    environmentId: input.environmentId,
-                    defaultExecution: input.defaultExecution,
-                    checkEveryMs: input.checkEveryMs,
-                    initialContext: input.initialContext,
+                    environmentId: input.environmentId ?? "",
                   })
-                : input.template === "sentry-auto-solve"
-                  ? createSentryAutoSolveDraft({
-                      machineId,
-                      name: input.name,
-                      description:
-                        input.description && input.description.length > 0
-                          ? input.description
-                          : undefined,
-                      environmentId: input.environmentId,
-                      defaultExecution: input.defaultExecution,
-                      checkEveryMs: input.checkEveryMs,
-                      initialContext: input.initialContext,
-                    })
-                  : input.template === "release-loop"
-                    ? createReleaseLoopDraft({
-                        machineId,
-                        name: input.name,
-                        environmentId: input.environmentId,
-                      })
-                    : input.template === "local-check-loop"
-                      ? createLocalCheckLoop({
-                          machineId,
-                          name: input.name,
-                          environmentId: input.environmentId ?? "",
-                        })
-                      : createEmptyDraft({
-                          machineId,
-                          name: input.name,
-                          description: input.description,
-                        });
+                : createEmptyDraft({
+                    machineId,
+                    name: input.name,
+                    description: input.description,
+                  });
 
           if (input.description !== undefined && input.description.length > 0)
             document.description = input.description;
@@ -881,6 +828,14 @@ export class StateMachineService {
       return !pr || Number(pr[1]) === input.prNumber;
     });
   }
+  private requireResolvedEnvironment(environmentId: string): void {
+    if (
+      this.query(
+        "SELECT id FROM sm_invocations WHERE environment_id=? AND owned=1 AND status='uncertain' LIMIT 1",
+      ).get(environmentId)
+    )
+      fail("INVOCATION_UNCERTAIN", "An unresolved invocation still owns this environment.");
+  }
   async startInstance(
     input: {
       machineId: string;
@@ -923,12 +878,7 @@ export class StateMachineService {
     boundJson(context, 65_536);
     const checked = applyContextPatch(context, [], { context }, version.document.contextSchema);
 
-    if (
-      this.query(
-        "SELECT id FROM sm_invocations WHERE environment_id=? AND owned=1 AND status='uncertain' LIMIT 1",
-      ).get(input.environmentId)
-    )
-      fail("INVOCATION_UNCERTAIN", "An unresolved invocation still owns this environment.");
+    this.requireResolvedEnvironment(input.environmentId);
 
     const instanceId = id("ins");
 
@@ -972,12 +922,7 @@ export class StateMachineService {
 
     const result = this.tx(() =>
       this.request(`start:${input.machineId}`, input.requestId, input, instanceViewSchema, () => {
-        const blocked = this.query(
-          "SELECT id FROM sm_invocations WHERE environment_id=? AND owned=1 AND status='uncertain' LIMIT 1",
-        ).get(input.environmentId);
-
-        if (blocked)
-          fail("INVOCATION_UNCERTAIN", "An unresolved invocation still owns this environment.");
+        this.requireResolvedEnvironment(input.environmentId);
 
         const instance: Instance = {
           principal: actorPrincipal(actor),
@@ -1134,15 +1079,11 @@ export class StateMachineService {
       this.saveInvocation(invocation);
     }
 
-    const eventTypes = new Set(
-      this.definition(instance)
-        .transitions.filter(
-          (transition) => transition.from === state.id && transition.trigger.kind === "event",
-        )
-        .map((transition) =>
-          transition.trigger.kind === "event" ? transition.trigger.eventType : "",
-        ),
-    );
+    const eventTypes = new Set<string>();
+
+    for (const { from, trigger } of this.definition(instance).transitions) {
+      if (from === state.id && trigger.kind === "event") eventTypes.add(trigger.eventType);
+    }
 
     if (state.kind === "wait")
       for (const trigger of state.triggers)
@@ -1547,9 +1488,6 @@ export class StateMachineService {
         if (filters.length && !matches)
           fail("VALIDATION_FAILED", "The event payload does not match this subscription filter.");
       }
-
-      if (this.pendingEventCount(instance.instanceId) >= limits.pendingEvents)
-        fail("BACKPRESSURE", "The accepted event queue is full.");
 
       const event = this.enqueue(
         instance,
