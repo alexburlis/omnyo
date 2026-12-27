@@ -100,7 +100,9 @@ describe("omnyo thread show command output", () => {
         query: { summaryOnly: "true" },
       });
       const lines = collectLogLines(vi.mocked(console.log));
-      expect(lines.some((line) => line.includes(label))).toBe(true);
+      expect(lines).toContain(
+        `  ${label} ${new Date(1_700_000_000_000).toLocaleString()}`,
+      );
     },
   );
 
@@ -127,7 +129,18 @@ describe("omnyo thread show command output", () => {
       });
 
       const environmentGet = vi.fn(async () => environment);
-      const timelineGet = fixtures.makeEmptyTimelineGetMock();
+      const pullRequestGet = vi.fn(() => pullRequest);
+      let finishTimeline = () => {};
+
+      const timeline = new Promise<void>((resolve) => {
+        finishTimeline = resolve;
+      });
+
+      const timelineGet = vi.fn(async () => {
+        await timeline;
+
+        return fixtures.makeTimelineResponse([]);
+      });
 
       const statusGet = vi.fn(async () => ({
         outcome: "not_applicable",
@@ -145,7 +158,7 @@ describe("omnyo thread show command output", () => {
         "v1.environments.:id.$get": environmentGet,
         "v1.environments.:id.status.$get": statusGet,
         "v1.environments.:id.diff.$get": diffGet,
-        "v1.environments.:id.pull-request.$get": () => pullRequest,
+        "v1.environments.:id.pull-request.$get": pullRequestGet,
         "v1.threads.:id.$get": async () => thread,
         "v1.threads.:id.timeline.$get": timelineGet,
         "v1.threads.:id.default-execution-options.$get":
@@ -160,6 +173,7 @@ describe("omnyo thread show command output", () => {
       try {
         await vi.waitFor(() => {
           expect(environmentGet).toHaveBeenCalled();
+          expect(pullRequestGet).toHaveBeenCalled();
           expect(timelineGet).toHaveBeenCalled();
 
           if (flags.length > 0) {
@@ -169,6 +183,7 @@ describe("omnyo thread show command output", () => {
         });
         expect(collectLogLines(vi.mocked(console.log))).toEqual([]);
       } finally {
+        finishTimeline();
         finishPullRequest();
         await command;
       }
@@ -536,13 +551,13 @@ describe("omnyo thread show command output", () => {
       param: { id: "env-show-pr" },
     });
     const output = collectLogLines(vi.mocked(console.log)).join("\n");
+    expect(output).toContain("Environment:");
     expect(output.indexOf("Environment:")).toBeLessThan(
       output.indexOf("Pull request:"),
     );
     expect(output).toContain(
       "Pull request: #42 open - Show pull requests in thread show",
     );
-    expect(output).toContain("#42 open - Show pull requests in thread show");
     expect(output).toContain("https://github.com/example/omnyo/pull/42");
     expect(output).toContain("Branch:       omnyo/thread-show-pr -> main");
     expect(output).toContain(

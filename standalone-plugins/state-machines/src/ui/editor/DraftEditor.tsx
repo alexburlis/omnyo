@@ -216,7 +216,6 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
       editor={editor}
       draft={draft}
       selection={selection}
-      projectId={projectId}
       environments={environments.data}
       stateTitles={stateTitles}
       publishedOnce={publishedOnce}
@@ -569,7 +568,6 @@ function InspectorBody({
   editor,
   draft,
   selection,
-  projectId,
   environments,
   stateTitles,
   publishedOnce,
@@ -581,7 +579,6 @@ function InspectorBody({
   editor: DraftEditorController;
   draft: EditorDraft;
   selection: Selection;
-  projectId: string | null;
   environments: ReturnType<typeof useEnvironments>["data"];
   stateTitles: ReadonlyMap<string, string>;
   publishedOnce: boolean;
@@ -613,7 +610,6 @@ function InspectorBody({
           stateTitles={stateTitles}
           contextSchema={draft.contextSchema}
           environments={environments}
-          projectId={projectId}
           standingAuthority={null}
           dispatch={editor.dispatch}
           onSelectTransition={(id) => onSelect({ kind: "transition", id })}

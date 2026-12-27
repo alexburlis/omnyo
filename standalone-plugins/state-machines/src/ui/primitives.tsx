@@ -12,7 +12,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
-import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { Skeleton as SharedSkeleton } from "@omnyo/shared-ui/skeleton";
 import { type ReactNode, useEffect, useState } from "react";
 
@@ -119,17 +118,7 @@ export function Button({
   return button;
 }
 
-export function EmptyState({
-  title,
-  body,
-  actions,
-}: {
-  title: string;
-  body?: string;
-  actions?: ReactNode;
-}) {
-  return <EmptyStateBlock title={title} description={body} actions={actions} />;
-}
+export { EmptyStateBlock as EmptyState } from "@omnyo/shared-ui/empty-state";
 
 export function Alert({
   tone,

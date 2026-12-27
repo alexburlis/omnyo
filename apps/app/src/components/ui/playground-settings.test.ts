@@ -9,15 +9,59 @@ import { FLOATING_PANEL_CLASS, SPACE } from "@omnyo/shared-ui/surface-styles";
 import {
   DEFAULTS,
   GROUPS,
+  STRESS_SAMPLES,
+  composerSample,
+  toastSample,
   changedKeys,
   decodeSettings,
   encodeSettings,
   handoff,
 } from "../../../.ladle/playground/settings";
 
+import {
+  additionalChats,
+  childChats,
+  draftText,
+  history,
+  longQueue,
+  longTitle,
+  scenario,
+} from "../../../.ladle/playground/scenarios";
+
 const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
 
 describe("Onyx playground", () => {
+  it("keeps shareable presets and realistic text, queue and family sizes", () => {
+    for (const key of Object.keys(STRESS_SAMPLES)) {
+      expect(composerSample(key)).toBe(key);
+    }
+
+    expect(composerSample("constructor")).toBe("chat");
+    expect(toastSample("burst")).toBe("burst");
+    expect(scenario("pressure")).toEqual({
+      busy: true,
+      draft: true,
+      history: true,
+      labels: true,
+      question: true,
+      queued: true,
+    });
+    expect(longQueue).toHaveLength(18);
+    expect(new Set(longQueue).size).toBe(longQueue.length);
+    expect(additionalChats).toHaveLength(39);
+    expect(childChats).toHaveLength(72);
+    expect(childChats.filter(({ parent }) => parent === 0)).toHaveLength(68);
+    expect(history).toHaveLength(13);
+    expect(longTitle.length).toBeGreaterThanOrEqual(65);
+    expect(draftText.length).toBeGreaterThanOrEqual(800);
+    expect(
+      Math.max(...history.map(({ prompt }) => prompt.length)),
+    ).toBeGreaterThanOrEqual(1850);
+    expect(
+      Math.max(...history.map(({ reply }) => reply.length)),
+    ).toBeGreaterThanOrEqual(6500);
+  });
+
   it("uses the Onyx palette and the shared spacing and surface defaults", () => {
     const onyx = css
       .split(":root:where(.dark:not([data-app-palette])) {")[1]

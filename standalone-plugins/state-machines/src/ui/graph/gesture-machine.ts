@@ -8,7 +8,6 @@ export type CanvasGesture =
   | {
       kind: "node-press";
       pointerId: number;
-      id: string;
       startX: number;
       startY: number;
       ids: string[];

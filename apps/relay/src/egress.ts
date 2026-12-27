@@ -102,13 +102,17 @@ export function createEgressCounter(
     dirty = new Set();
   }
 
-  function current(): void {
-    const at = utcMonth(now());
+  function current(): number {
+    const at = now();
+    const next = utcMonth(at);
 
-    if (at === month) return;
-    flush();
-    month = at;
-    totals = load(month);
+    if (next !== month) {
+      flush();
+      totals = load(next);
+      month = next;
+    }
+
+    return at;
   }
 
   function limitFor(userId: string): number {
@@ -116,7 +120,7 @@ export function createEgressCounter(
   }
 
   function usage(userId: string): EgressUsage {
-    current();
+    const at = current();
     const total = totals.get(userId);
 
     return {
@@ -125,7 +129,7 @@ export function createEgressCounter(
       bytes: total?.bytes ?? 0,
       breakdown: { ...total?.breakdown },
       capBytes: limitFor(userId),
-      resetsAt: nextUtcMonthStart(now()),
+      resetsAt: nextUtcMonthStart(at),
     };
   }
 

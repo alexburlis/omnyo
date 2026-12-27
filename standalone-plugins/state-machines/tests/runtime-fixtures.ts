@@ -1,3 +1,4 @@
+import { expect } from "vitest";
 import Database from "better-sqlite3";
 import { createStateMachineService, type StartHome } from "../src/service.js";
 import type {
@@ -6,7 +7,7 @@ import type {
   HomeThreadRequest,
   InvocationObservation,
 } from "../src/runtime/adapter.js";
-import { createLocalCheckLoop } from "../templates/index.js";
+import { createLocalCheckLoop, createSentryAutoSolveDraft } from "../templates/index.js";
 import type { MachineDefinition, StateDefinition } from "../src/contracts/definition.js";
 
 export class ControlledAdapter implements StateMachineAdapter {
@@ -194,5 +195,108 @@ export function agentGraph(definition: MachineDefinition): MachineDefinition {
         to: definition.states.find((item) => item.kind === "manual")!.id,
       },
     ],
+  };
+}
+
+export function machineWithDraft(f: ReturnType<typeof setup>) {
+  const machine = f.service.createMachine({
+    projectId: "project",
+    name: "Fixture",
+    requestId: "create-fixture",
+  });
+
+  f.service.saveDraft({
+    machineId: machine.machineId,
+    expectedRevision: 0,
+    document: createLocalCheckLoop({ machineId: machine.machineId, environmentId: "environment" }),
+    requestId: "save-fixture",
+  });
+
+  return machine;
+}
+
+export async function startSentryMachine(
+  f: ReturnType<typeof setup>,
+  {
+    name,
+    requestSuffix,
+    environmentId,
+  }: { name: string; requestSuffix: string; environmentId: string },
+) {
+  const machine = f.service.createMachine({
+    projectId: "project",
+    name,
+    requestId: `create-${requestSuffix}`,
+  });
+
+  const draft = createSentryAutoSolveDraft({
+    machineId: machine.machineId,
+    environmentId,
+    defaultExecution: {
+      providerId: "codex",
+      model: "gpt-6.1-sol",
+      reasoningLevel: "max",
+    },
+  });
+
+  f.service.saveDraft({
+    machineId: machine.machineId,
+    expectedRevision: 0,
+    document: draft,
+    requestId: `save-${requestSuffix}`,
+  });
+
+  const version = f.service.publishVersion({
+    machineId: machine.machineId,
+    expectedRevision: 1,
+    requestId: `publish-${requestSuffix}`,
+  });
+
+  const inst = await f.service.startInstance({
+    machineId: machine.machineId,
+    versionId: version.versionId,
+    environmentId,
+    home: { kind: "none" },
+    requestId: `start-${requestSuffix}`,
+  });
+
+  return { machine, inst };
+}
+
+export async function failCheck(f: ReturnType<typeof setup>, instanceId: string, reason: string) {
+  signal(f.service, instanceId);
+  await f.service.tick();
+  const invocation = f.adapter.starts.at(-1);
+
+  if (invocation === undefined) throw new Error("Missing invocation");
+
+  f.adapter.settle(invocation, {
+    status: "quiescent",
+    confirmedLive: false,
+    result: { type: "failed", payload: { exitCode: 2, reason } },
+  });
+  f.advance();
+  await f.service.tick();
+
+  return invocation;
+}
+
+export function sentryStepDriver(f: ReturnType<typeof setup>) {
+  return async (
+    expectedStateId: string,
+    outcome: string,
+    payload: Record<string, string | number | boolean> = {},
+  ) => {
+    await f.service.tick();
+    const inv = f.adapter.starts.at(-1);
+    expect(inv?.state.id).toBe(expectedStateId);
+    f.adapter.settle(inv!, {
+      status: "quiescent",
+      confirmedLive: false,
+      result: { type: "result", outcome, payload },
+    });
+    f.advance(35_000);
+    await f.service.tick();
+    await f.service.tick();
   };
 }

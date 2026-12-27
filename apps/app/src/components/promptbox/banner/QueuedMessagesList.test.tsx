@@ -1726,10 +1726,15 @@ describe("QueuedMessagesList", () => {
     expect(container.querySelector('[data-icon="File"]')).not.toBeNull();
     expect(container.querySelector('[data-icon="UserRound"]')).not.toBeNull();
     expect(container.querySelector('[data-icon="MessageSquare"]')).toBeNull();
-    expect(container.textContent).toContain(
-      "Run goal and open foo.ts from Prompt pills QA",
+    const commandPill = getByText("goal").closest(".prompt-mention-pill");
+    expect(commandPill?.getAttribute("data-prompt-mention-kind")).toBe(
+      "command",
     );
-    expect(container.textContent).not.toContain(commandToken);
+    expect(commandPill?.className).toContain("prompt-mention-pill--command");
+    expect(commandPill?.textContent).toBe("/goalCommand");
+    expect(container.textContent).toContain(
+      "Run /goalCommand and open foo.ts from Prompt pills QA",
+    );
     expect(container.textContent).not.toContain(pathToken);
     expect(container.textContent).not.toContain(threadToken);
 

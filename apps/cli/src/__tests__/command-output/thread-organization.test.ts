@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { ThreadQueuedMessage } from "@omnyo/domain";
 import {
+  collectLogLines,
   runCommand,
   setupCommandOutputTestEnvironment,
   stubServerApi,
@@ -61,17 +62,11 @@ describe("omnyo thread organization commands", () => {
   });
 
   it("creates an explicitly queued message", async () => {
-    const create = vi.fn(async () => ({
-      id: "queued-1",
-      threadId: "thread-1",
-      position: 1,
-      groupBoundary: false,
-      payload: {
-        input: [{ type: "text", text: "next task", mentions: [] }],
-      },
-      createdAt: 1,
-      updatedAt: 1,
-    }));
+    const create = vi.fn(async () =>
+      queuedMessage({
+        content: [{ type: "text", text: "next task", mentions: [] }],
+      }),
+    );
 
     stubServerApi({ "v1.threads.:id.queued-messages.$post": create });
 
@@ -266,14 +261,14 @@ describe("omnyo thread organization commands", () => {
 
     await runCommand(["thread", "queue", "list"], register);
 
-    const output = vi
-      .mocked(console.log)
-      .mock.calls.map((args) => args.join(" "))
-      .join("\n");
+    const output = collectLogLines(vi.mocked(console.log)).join("\n");
 
     expect(output).toContain("Sender");
-    expect(output).toContain("thr_sender");
-    expect(output).toContain("System");
+    expect(output).toMatch(/^queued-user +thread-1 +Follow up\b/mu);
+    expect(output).toMatch(
+      /^queued-agent +thread-1 +thr_sender +Follow up\b/mu,
+    );
+    expect(output).toMatch(/^queued-system +thread-1 +System +Follow up\b/mu);
   });
 
   it.each([false, true])(
@@ -299,21 +294,133 @@ describe("omnyo thread organization commands", () => {
         register,
       );
 
-      const output = vi
-        .mocked(console.log)
-        .mock.calls.map((args) => args.join(" "))
-        .join("\n");
+      const output = collectLogLines(vi.mocked(console.log)).join("\n");
 
+      expect(list).toHaveBeenCalledExactlyOnceWith(
+        scoped ? { param: { id: "thread-1" } } : { query: {} },
+      );
       expect(output).toContain(`Failed queued-1: ${failureReason}`);
       expect(output).toContain("omnyo thread queue send thread-1 queued-1");
       expect(output).not.toContain("waiting for Michael-M4 to reconnect");
     },
   );
 
+  it.each([true, false])(
+    "filters a thread queue by the waiting plugin (json %s)",
+    async (json) => {
+      const held = queuedMessage({
+        id: "wanted",
+        waitingOn: { kind: "plugin", pluginId: "scheduler", reason: "later" },
+      });
+
+      const list = vi.fn(async () => [
+        queuedMessage({ id: "not-held" }),
+        held,
+        queuedMessage({
+          id: "different",
+          waitingOn: { kind: "plugin", pluginId: "another", reason: "later" },
+        }),
+      ]);
+
+      stubServerApi({ "v1.threads.:id.queued-messages.$get": list });
+
+      await runCommand(
+        [
+          "thread",
+          "queue",
+          "list",
+          "thread-1",
+          "--wait-holder",
+          "plugin:scheduler",
+          ...(json ? ["--json"] : []),
+        ],
+        register,
+      );
+
+      expect(list).toHaveBeenCalledExactlyOnceWith({
+        param: { id: "thread-1" },
+      });
+      const output = collectLogLines(vi.mocked(console.log)).join("\n");
+
+      if (json) expect(JSON.parse(output)).toEqual([held]);
+      else {
+        expect(output).toContain("wanted");
+        expect(output).not.toMatch(/not-held|different/u);
+      }
+    },
+  );
+
+  it("sends a global wait holder to the queue endpoint", async () => {
+    const list = vi.fn(async () => []);
+    stubServerApi({ "v1.queued-messages.$get": list });
+    await runCommand(
+      ["thread", "queue", "list", "--wait-holder", "plugin:scheduler"],
+      register,
+    );
+    expect(list).toHaveBeenCalledExactlyOnceWith({
+      query: { waitHolder: "plugin:scheduler" },
+    });
+  });
+
+  it.each([
+    ["queue", "list", "--wait-holder", ""],
+    ["queue", "list", "thread-1", "--wait-holder", "not-a-holder"],
+    ["group", "list", "--project", ""],
+    [
+      "tabs",
+      "set",
+      "thread-1",
+      "--tabs-json",
+      "[]",
+      "--expected-revision",
+      "  ",
+    ],
+  ])(
+    "rejects incomplete filters and revisions before transport (%s %s %s %s)",
+    async (...args) => {
+      const request = vi.fn(async () => []);
+      stubServerApi({
+        "v1.queued-messages.$get": request,
+        "v1.threads.:id.queued-messages.$get": request,
+        "v1.thread-groups.$get": request,
+        "v1.threads.:id.tabs.$put": request,
+      });
+      await expect(runCommand(["thread", ...args], register)).rejects.toThrow(
+        "process.exit:1",
+      );
+      expect(request).not.toHaveBeenCalled();
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining(args[args.length - 2]),
+      );
+    },
+  );
+
+  it("allows explicit revision zero when setting tabs", async () => {
+    const update = vi.fn(async () => ({ revision: 1, tabs: [] }));
+    stubServerApi({ "v1.threads.:id.tabs.$put": update });
+    await runCommand(
+      [
+        "thread",
+        "tabs",
+        "set",
+        "thread-1",
+        "--expected-revision",
+        "0",
+        "--tabs-json",
+        "[]",
+      ],
+      register,
+    );
+    expect(update).toHaveBeenCalledExactlyOnceWith({
+      param: { id: "thread-1" },
+      json: { expectedRevision: 0, tabs: [] },
+    });
+  });
+
   it("updates a queued message in place", async () => {
     const list = vi.fn(async () => [
-      { id: "queued-1", updatedAt: 42 },
       { id: "queued-2", updatedAt: 43 },
+      { id: "queued-1", updatedAt: 42 },
     ]);
 
     const update = vi.fn(async () => ({ id: "queued-1" }));

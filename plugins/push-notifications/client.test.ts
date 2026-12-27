@@ -2,39 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientDelivery, ensureNotificationClientId } from "./client.js";
 
-const originalNotificationLocks = Object.getOwnPropertyDescriptor(
-  navigator,
-  "locks",
-);
-
-function notificationLocksFixture() {
-  const pending = new Map<string, Promise<unknown>>();
-
-  return {
-    request: vi.fn(
-      <T>(name: string, callback: (lock: Lock) => T | PromiseLike<T>) => {
-        const lock: Lock = { name, mode: "exclusive" };
-
-        const operation = (pending.get(name) ?? Promise.resolve()).then(() =>
-          callback(lock),
-        );
-
-        pending.set(
-          name,
-          operation.catch(() => undefined),
-        );
-
-        return operation;
-      },
-    ),
-  };
-}
-
-function restoreNotificationLocks() {
-  if (originalNotificationLocks === undefined)
-    Reflect.deleteProperty(navigator, "locks");
-  else Object.defineProperty(navigator, "locks", originalNotificationLocks);
-}
+import {
+  notificationLocksFixture,
+  restoreNotificationLocks,
+} from "./notification-locks-fixture.js";
 
 class TestNotification {
   static permission: NotificationPermission = "granted";

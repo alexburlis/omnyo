@@ -166,7 +166,6 @@ const ACTION_DEFAULTS = {
   maxAttempts: 3,
   effect: "local-read",
   effectTarget: "workspace",
-  annotations: { category: null },
 } as const;
 
 export function blankState(kind: StateKind, id: string, title: string): DraftState {

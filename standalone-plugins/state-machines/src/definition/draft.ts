@@ -110,6 +110,19 @@ export const editorDraftSchema = draftSchema(
 
 export type EditorDraft = z.infer<typeof editorDraftSchema>;
 
+export function draftProblems(draft: EditorDraft, items: DefinitionProblem[]) {
+  return items.map((problem) => {
+    const match = /^\/(states|transitions)\/(0|[1-9]\d*)(?:\/|$)/.exec(problem.path);
+    const index = Number(match?.[2]);
+
+    return {
+      ...problem,
+      stateId: match?.[1] === "states" ? (draft.states[index]?.id ?? null) : null,
+      transitionId: match?.[1] === "transitions" ? (draft.transitions[index]?.id ?? null) : null,
+    };
+  });
+}
+
 export function createEmptyDraft(input: {
   machineId: string;
   name: string;
@@ -227,5 +240,3 @@ export function compileDraft(input: unknown): DefinitionValidation {
     problems,
   };
 }
-
-export const validateDraft = compileDraft;

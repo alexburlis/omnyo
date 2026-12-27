@@ -19,7 +19,7 @@ import {
   transitionInvocation,
   type InvocationPhase,
 } from "../src/runtime/invocation-lifecycle.js";
-import { publish, setup, signal } from "./runtime-fixtures.js";
+import { failCheck, publish, setup, signal } from "./runtime-fixtures.js";
 
 type RequestInput = PluginApi["ui"]["requestInput"];
 
@@ -45,24 +45,6 @@ afterEach(() => {
 
   for (const created of fixtures.splice(0)) created.database.close();
 });
-
-async function failCheck(f: ReturnType<typeof createFixture>, instanceId: string, reason: string) {
-  signal(f.service, instanceId);
-  await f.service.tick();
-  const invocation = f.adapter.starts.at(-1);
-
-  if (invocation === undefined) throw new Error("Missing invocation");
-
-  f.adapter.settle(invocation, {
-    status: "quiescent",
-    confirmedLive: false,
-    result: { type: "failed", payload: { exitCode: 2, reason } },
-  });
-  f.advance();
-  await f.service.tick();
-
-  return invocation;
-}
 
 async function flushMicrotasks() {
   for (let index = 0; index < 8; index++) await Promise.resolve();

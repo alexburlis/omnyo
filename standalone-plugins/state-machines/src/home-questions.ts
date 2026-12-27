@@ -8,12 +8,11 @@ import {
   type RunDecisionAnswer,
   type RunDecisionPayload,
 } from "./contracts/run-decision.js";
+import { HomeSyncRunner, syncEveryMs } from "./home-sync-runner.js";
 import { attentionView } from "./rpc.js";
 import type { AttentionItem, StateMachineService } from "./service.js";
 
 const formLifetimeMs = 7 * 24 * 60 * 60 * 1000;
-
-const syncEveryMs = 60_000;
 
 const failureBackoffMs = 5 * 60_000;
 
@@ -28,14 +27,6 @@ type HomeQuestionUi = Pick<PluginApi["ui"], "requestInput">;
 type HomeQuestionLog = Pick<PluginApi["log"], "warn">;
 
 type FormDescription = { title: string; detail?: string };
-
-type RunnerState =
-  | { kind: "stopped" }
-  | {
-      kind: "running";
-      interval: ReturnType<typeof setInterval>;
-      debounce: ReturnType<typeof setTimeout> | null;
-    };
 
 type QuestionState =
   | { kind: "open"; controller: AbortController; lastError: string | null }
@@ -52,7 +43,7 @@ type AskOutcome =
 
 export class HomeQuestions {
   private readonly questions = new Map<string, QuestionState>();
-  private runner: RunnerState = { kind: "stopped" };
+  private readonly runner = new HomeSyncRunner(() => this.sync());
 
   constructor(
     private readonly ui: HomeQuestionUi,
@@ -69,42 +60,18 @@ export class HomeQuestions {
   async run(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
 
-    const interval = setInterval(() => this.sync(), syncEveryMs);
-    this.runner = { kind: "running", interval, debounce: null };
-    this.sync();
-
-    await new Promise<void>((resolve) => {
-      if (signal.aborted) resolve();
-      else signal.addEventListener("abort", () => resolve(), { once: true });
-    });
-
-    if (this.runner.kind === "running") {
-      clearInterval(this.runner.interval);
-
-      if (this.runner.debounce !== null) clearTimeout(this.runner.debounce);
-    }
-
-    this.runner = { kind: "stopped" };
+    await this.runner.run(signal);
 
     for (const state of this.questions.values())
       if (state.kind === "open") state.controller.abort();
   }
 
   schedule(): void {
-    if (this.runner.kind !== "running" || this.runner.debounce !== null) return;
-
-    const debounce = setTimeout(() => {
-      if (this.runner.kind === "running") {
-        this.runner = { ...this.runner, debounce: null };
-        this.sync();
-      }
-    }, 250);
-
-    this.runner = { ...this.runner, debounce };
+    this.runner.schedule();
   }
 
   sync(): void {
-    if (this.runner.kind !== "running") return;
+    if (!this.runner.running) return;
 
     const current = this.service.listHomeAttention();
     const live = new Set(current.map(({ item }) => item.attentionId));

@@ -139,14 +139,20 @@ describe("wait sources host entry", () => {
 
     const harness = experimental_createHostEntryHarness(hostEntry);
 
-    try {
-      await expect(
+    const expectAncestry = (
+      commit: string,
+      status: "contained" | "pending" | "problem",
+    ) =>
+      expect(
         harness.experimental_call("gitContains", {
           repoPath: directory,
           ref: "HEAD",
-          commit: first,
+          commit,
         }),
-      ).resolves.toMatchObject({ status: "contained", headCommit: second });
+      ).resolves.toMatchObject({ status, headCommit: second });
+
+    try {
+      await expectAncestry(first, "contained");
 
       const unrelated = await runGit(
         "commit-tree",
@@ -155,43 +161,19 @@ describe("wait sources host entry", () => {
         "unrelated",
       );
 
-      await expect(
-        harness.experimental_call("gitContains", {
-          repoPath: directory,
-          ref: "HEAD",
-          commit: unrelated,
-        }),
-      ).resolves.toMatchObject({ status: "pending", headCommit: second });
+      await expectAncestry(unrelated, "pending");
 
       await runGit("replace", "--graft", second, unrelated);
-      await expect(
-        harness.experimental_call("gitContains", {
-          repoPath: directory,
-          ref: "HEAD",
-          commit: unrelated,
-        }),
-      ).resolves.toMatchObject({ status: "pending", headCommit: second });
+      await expectAncestry(unrelated, "pending");
 
       await runGit("replace", "-d", second);
       await writeFile(
         join(directory, ".git", "info", "grafts"),
         `${second} ${unrelated}\n`,
       );
-      await expect(
-        harness.experimental_call("gitContains", {
-          repoPath: directory,
-          ref: "HEAD",
-          commit: unrelated,
-        }),
-      ).resolves.toMatchObject({ status: "pending", headCommit: second });
+      await expectAncestry(unrelated, "pending");
 
-      await expect(
-        harness.experimental_call("gitContains", {
-          repoPath: directory,
-          ref: "HEAD",
-          commit: "f".repeat(40),
-        }),
-      ).resolves.toMatchObject({ status: "problem", headCommit: second });
+      await expectAncestry("f".repeat(40), "problem");
 
       for (const input of [
         { repoPath: directory, ref: "missing-ref", commit: first },

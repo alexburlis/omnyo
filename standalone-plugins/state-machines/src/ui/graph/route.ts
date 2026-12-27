@@ -1,5 +1,10 @@
 import { center, type Point, type Rect, type Side } from "./geometry.js";
-import { routeDiagnostics } from "./route-check.js";
+import {
+  boxesOverlap as overlaps,
+  routeDiagnostics,
+  segments as segmentsOf,
+  segmentCrossesBox as crossesBox,
+} from "./route-check.js";
 
 export interface EdgeInput {
   id: string;
@@ -21,7 +26,6 @@ export interface RoutedEdge {
   points: Point[];
   label: Point;
   labelBox: Rect;
-  labelSegmentHorizontal: boolean;
   overlapsNode: boolean;
   bundleSize: number;
   /** Shared by every member of a same-direction bundle; members share `points`. */
@@ -326,7 +330,6 @@ function loopLabelCandidate(points: readonly Point[], width: number, height: num
 
   return {
     box: { x: outer + LABEL_MARGIN + 2, y: middle - height / 2, width, height },
-    horizontal: false,
     cost: 0.95,
   };
 }
@@ -334,8 +337,6 @@ function loopLabelCandidate(points: readonly Point[], width: number, height: num
 function detourRoute(source: Rect, target: Rect, rects: ReadonlyMap<string, Rect>): Point[] | null {
   const all = [...rects.values()];
   const obstacles = all.filter((rect) => rect !== source && rect !== target);
-  const top = Math.min(...all.map((rect) => rect.y));
-  const bottom = Math.max(...all.map((rect) => rect.y + rect.height));
 
   for (let lane = 0; lane < 6; lane += 1) {
     for (const side of ["top", "bottom"] as const) {
@@ -344,18 +345,10 @@ function detourRoute(source: Rect, target: Rect, rects: ReadonlyMap<string, Rect
           ? Math.min(source.y, target.y) - 40 - lane * 16
           : Math.max(source.y + source.height, target.y + target.height) + 40 + lane * 16;
 
-      const clampedY =
-        side === "top" ? Math.max(y, top - 40 - lane * 16) : Math.min(y, bottom + 40 + lane * 16);
-
       const start = sidePoint(source, side, 0);
       const end = sidePoint(target, side, 0);
 
-      const candidate = simplify([
-        start,
-        { x: start.x, y: clampedY },
-        { x: end.x, y: clampedY },
-        end,
-      ]);
+      const candidate = simplify([start, { x: start.x, y }, { x: end.x, y }, end]);
 
       if (!pathCollides([start, ...candidate, end], obstacles)) return candidate;
     }
@@ -444,6 +437,15 @@ function fixedPortOffsets(
 ): Map<string, number[]> {
   const result = new Map<string, number[]>();
 
+  const add = (node: string, side: Side, offset: number) => {
+    const key = `${node}:${side}`;
+    const list = result.get(key) ?? [];
+
+    if (!list.includes(offset)) list.push(offset);
+
+    result.set(key, list);
+  };
+
   for (const edge of fixed) {
     const ends: [string, Point | undefined][] = [
       [edge.from, edge.points[0]],
@@ -459,13 +461,8 @@ function fixedPortOffsets(
 
       if (side === null) continue;
 
-      const key = `${node}:${side}`;
       const offset = (isHorizontalSide(side) ? point.y : point.x) - middleOf(rect, side);
-      const list = result.get(key) ?? [];
-
-      if (!list.includes(offset)) list.push(offset);
-
-      result.set(key, list);
+      add(node, side, offset);
     }
   }
 
@@ -475,14 +472,7 @@ function fixedPortOffsets(
         for (const side of SIDES) {
           const offset = approachOffset(rect, side, a, b);
 
-          if (offset === null) continue;
-
-          const key = `${node}:${side}`;
-          const list = result.get(key) ?? [];
-
-          if (!list.includes(offset)) list.push(offset);
-
-          result.set(key, list);
+          if (offset !== null) add(node, side, offset);
         }
 
   return result;
@@ -673,19 +663,6 @@ const SIDES: readonly Side[] = ["top", "right", "bottom", "left"];
 
 const OUTER_LANE = 32;
 
-function segmentsOf(points: readonly Point[]): [Point, Point][] {
-  const result: [Point, Point][] = [];
-
-  for (let index = 1; index < points.length; index += 1) {
-    const a = points[index - 1];
-    const b = points[index];
-
-    if (a !== undefined && b !== undefined) result.push([a, b]);
-  }
-
-  return result;
-}
-
 function crosses(a: [Point, Point], b: [Point, Point]): boolean {
   const [a1, a2] = a;
   const [b1, b2] = b;
@@ -710,26 +687,7 @@ function crosses(a: [Point, Point], b: [Point, Point]): boolean {
  * fine, while one that doubles back across its own state is caught.
  */
 function hitsOwnNode(points: readonly Point[], rects: readonly Rect[]): boolean {
-  const segments = segmentsOf(points);
-
-  return segments.some(([a, b]) =>
-    rects.some((rect) => {
-      if (a.y === b.y)
-        return (
-          a.y > rect.y &&
-          a.y < rect.y + rect.height &&
-          Math.max(a.x, b.x) > rect.x &&
-          Math.min(a.x, b.x) < rect.x + rect.width
-        );
-
-      return (
-        a.x > rect.x &&
-        a.x < rect.x + rect.width &&
-        Math.max(a.y, b.y) > rect.y &&
-        Math.min(a.y, b.y) < rect.y + rect.height
-      );
-    }),
-  );
+  return segmentsOf(points).some(([a, b]) => rects.some((rect) => crossesBox(a, b, rect)));
 }
 
 function outward(side: Side): Point {
@@ -1006,9 +964,7 @@ function pathCost(
     }
   }
 
-  if (fixedLabels.length > 0)
-    for (const [a, b] of segmentsOf(points))
-      for (const box of fixedLabels) if (crossesBox(a, b, box)) cost += weights.label;
+  if (fixedLabels.length > 0) cost += labelsCrossed(points, fixedLabels) * weights.label;
 
   return cost;
 }
@@ -1354,12 +1310,16 @@ function separateLanes(
   fixed: readonly Unit[],
   labels: readonly Rect[],
 ): void {
+  const labelObstacles = labels.map((box) => grow(box, LABEL_CLEARANCE));
+
   for (const vertical of [true, false]) {
     const groups = new Map<number, Run[]>();
     const movable = units.filter((unit) => !unit.manual && unit.from !== unit.to);
 
+    const fixedRuns = fixed.flatMap((unit) => interiorRuns(unit, vertical, true));
+
     const allRuns = [
-      ...fixed.flatMap((unit) => interiorRuns(unit, vertical, true)),
+      ...fixedRuns,
       ...movable.flatMap((unit) => interiorRuns(unit, vertical, false)),
     ];
 
@@ -1380,37 +1340,37 @@ function separateLanes(
         const distinct = [...new Map(cluster.map((run) => [run.unit.key, run])).values()];
         const pinned = distinct.filter((run) => run.fixed);
 
-        if (pinned.length > 0) {
+        if (distinct.length > 1) {
           const taken = pinned.map((run) => run.coord);
           const free = distinct.filter((run) => !run.fixed);
-
           free.sort((a, b) => a.unit.key.localeCompare(b.unit.key));
 
-          for (const run of free) {
-            const options = [0];
+          // A tall stack of earlier labels can span more lanes than this cluster has runs.
+          const steps = pinned.length
+            ? Math.max(
+                distinct.length + 1,
+                Math.ceil((LABEL_DODGE_REACH + LABEL_CLEARANCE) / LANE_GAP),
+              )
+            : distinct.length + 1;
 
-            for (let step = 1; step <= distinct.length + 1; step += 1)
-              options.push(step * LANE_GAP, -step * LANE_GAP);
-
-            taken.push(run.coord + shiftRun(run, options, taken, vertical, rects, labels));
-          }
-        } else if (distinct.length > 1) {
-          distinct.sort((a, b) => a.unit.key.localeCompare(b.unit.key));
-
-          const taken: number[] = [];
-
-          distinct.forEach((run, position) => {
+          for (const [position, run] of free.entries()) {
             const preferred = (position - (distinct.length - 1) / 2) * LANE_GAP;
+            const options = pinned.length ? [0] : [preferred, -preferred];
 
-            const options = [preferred, -preferred];
-
-            for (let step = 1; step <= distinct.length + 1; step += 1)
+            for (let step = 1; step <= steps; step += 1)
               options.push(step * LANE_GAP, -step * LANE_GAP);
 
-            const moved = shiftRun(run, options, taken, vertical, rects, labels);
+            // A shift can land in a neighbouring cluster's fixed lane.
+            const reserved = [...taken];
+
+            for (const other of fixedRuns)
+              if (Math.min(run.high, other.high) - Math.max(run.low, other.low) > 4)
+                reserved.push(other.coord);
+
+            const moved = shiftRun(run, options, reserved, vertical, rects, labelObstacles);
 
             taken.push(run.coord + moved);
-          });
+          }
         }
 
         cluster = [];
@@ -1599,8 +1559,6 @@ function dodgeShifts(a: Point, b: Point, boxes: readonly Rect[]): number[] {
   const clearing: number[] = [];
 
   for (const box of boxes) {
-    if (!crossesBox(a, b, box)) continue;
-
     const low = (vertical ? box.x : box.y) - LABEL_CLEARANCE - at;
     const high = (vertical ? box.x + box.width : box.y + box.height) + LABEL_CLEARANCE - at;
 
@@ -1816,7 +1774,7 @@ function dodgeFixedLabels(
       const vertical = a.x === b.x;
       let cleared = false;
 
-      for (const delta of dodgeShifts(a, b, labels)) {
+      for (const delta of dodgeShifts(a, b, under)) {
         const moved = moveRun(unit.points, index, vertical, delta);
 
         if (!movedRunFits(moved, index - 1, index + 2, own, obstacles, others)) continue;
@@ -2043,7 +2001,6 @@ function rerouteUnderLabels(
 
 interface Candidate {
   box: Rect;
-  horizontal: boolean;
   cost: number;
 }
 
@@ -2094,7 +2051,6 @@ function jogCandidates(points: readonly Point[], width: number, height: number):
 
     result.push({
       box: { x: cx - width / 2, y: cy - height / 2, width, height },
-      horizontal: horizontalRun,
       cost: horizontalRun ? 0.01 : 0.31,
     });
   }
@@ -2151,7 +2107,6 @@ function labelCandidates(
 
       result.push({
         box: { x: cx - width / 2, y: cy - height / 2, width, height },
-        horizontal,
         cost: (horizontal ? 0 : 0.3) + 0.05,
       });
     }
@@ -2165,7 +2120,6 @@ function labelCandidates(
 
       result.push({
         box: { x: cx - width / 2, y: cy - height / 2, width, height },
-        horizontal,
         cost: base,
       });
 
@@ -2182,34 +2136,12 @@ function labelCandidates(
       for (const corner of beside)
         result.push({
           box: { x: corner.x, y: corner.y, width, height },
-          horizontal,
           cost: base + 0.6,
         });
     });
   }
 
   return result;
-}
-
-function overlaps(a: Rect, b: Rect, margin: number): boolean {
-  return (
-    a.x < b.x + b.width + margin &&
-    a.x + a.width + margin > b.x &&
-    a.y < b.y + b.height + margin &&
-    a.y + a.height + margin > b.y
-  );
-}
-
-function crossesBox(a: Point, b: Point, box: Rect): boolean {
-  if (a.y === b.y) {
-    if (a.y <= box.y || a.y >= box.y + box.height) return false;
-
-    return Math.max(a.x, b.x) > box.x && Math.min(a.x, b.x) < box.x + box.width;
-  }
-
-  if (a.x <= box.x || a.x >= box.x + box.width) return false;
-
-  return Math.max(a.y, b.y) > box.y && Math.min(a.y, b.y) < box.y + box.height;
 }
 
 function crossingCount(box: Rect, paths: readonly (readonly Point[])[]): number {
@@ -2264,7 +2196,6 @@ function manualLabel(
 
   return {
     box: { x: cx - width / 2, y: cy - height / 2, width, height },
-    horizontal: a.y === b.y,
     cost: 0,
   };
 }
@@ -2658,7 +2589,7 @@ function slideOptions(
     const box = { x, y, width, height };
     const settled = settledCost(box, chunk.near, widths);
 
-    result.push({ candidate: { box, horizontal, cost }, base: settled + cost });
+    result.push({ candidate: { box, cost }, base: settled + cost });
 
     return settled;
   };
@@ -3107,13 +3038,25 @@ function settleLabels(
 
   const chosen = new Map<string, LabelOption>();
 
-  /** The cheapest option for a unit given the other labels, unless none beats `limit`. */
-  const cheapest = (unit: Unit, limit: number): LabelOption | null => {
-    const others = order.flatMap((other) => {
+  const otherBoxes = (unit: Unit) =>
+    order.flatMap((other) => {
       const option = other === unit ? undefined : chosen.get(other.key);
 
       return option === undefined ? [] : [option.candidate.box];
     });
+
+  const scoreOf = (option: LabelOption, others: readonly Rect[]): number => {
+    let score = option.base;
+
+    for (const box of others)
+      if (overlaps(option.candidate.box, box, LABEL_MARGIN)) score += LABEL_ON_LABEL;
+
+    return score;
+  };
+
+  /** The cheapest option for a unit given the other labels, unless none beats `limit`. */
+  const cheapest = (unit: Unit, limit: number): LabelOption | null => {
+    const others = otherBoxes(unit);
 
     let best: { option: LabelOption; score: number } | null = null;
 
@@ -3121,31 +3064,12 @@ function settleLabels(
       // Options are sorted by base cost and other labels only add to it.
       if (option.base >= (best?.score ?? limit)) break;
 
-      let score = option.base;
-
-      for (const box of others)
-        if (overlaps(option.candidate.box, box, LABEL_MARGIN)) score += LABEL_ON_LABEL;
+      const score = scoreOf(option, others);
 
       if (score < (best?.score ?? limit)) best = { option, score };
     }
 
     return best?.option ?? null;
-  };
-
-  const scoreOf = (unit: Unit, option: LabelOption): number => {
-    let score = option.base;
-
-    for (const other of order) {
-      const placed = other === unit ? undefined : chosen.get(other.key);
-
-      if (
-        placed !== undefined &&
-        overlaps(option.candidate.box, placed.candidate.box, LABEL_MARGIN)
-      )
-        score += LABEL_ON_LABEL;
-    }
-
-    return score;
   };
 
   const relax = (): void => {
@@ -3157,7 +3081,7 @@ function settleLabels(
 
         if (current === undefined) continue;
 
-        const better = cheapest(unit, scoreOf(unit, current) - LABEL_CLEAN);
+        const better = cheapest(unit, scoreOf(current, otherBoxes(unit)) - LABEL_CLEAN);
 
         if (better === null || better === current) continue;
 
@@ -3185,7 +3109,7 @@ function settleLabels(
     return (
       current !== undefined &&
       spots.get(unit.key)?.dense === false &&
-      scoreOf(unit, current) - current.candidate.cost >= LABEL_CLEAN
+      scoreOf(current, otherBoxes(unit)) - current.candidate.cost >= LABEL_CLEAN
     );
   });
 
@@ -3558,7 +3482,6 @@ function routeWith(
       points: unit.points,
       label: { x: cx, y: cy },
       labelBox: { x: cx - width / 2, y: cy - LABEL_HEIGHT / 2, width, height: LABEL_HEIGHT },
-      labelSegmentHorizontal: chosen.horizontal,
       overlapsNode: unit.overlapsNode,
       bundleSize: unit.members.length,
       bundle: unit.key,

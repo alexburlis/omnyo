@@ -94,10 +94,6 @@
 }
 
 .stm-meta-row {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--spacing) * 1.5);
-  min-width: 0;
   overflow: hidden;
 }
 
@@ -363,15 +359,6 @@
   font-weight: 600;
 }
 
-.stm-micro-label {
-  margin: 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 .stm-page-lede {
   max-width: 72ch;
   margin: 0;
@@ -390,18 +377,6 @@
   align-items: center;
   justify-content: space-between;
   gap: calc(var(--spacing) * 2);
-}
-
-.stm-card {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--spacing) * 3);
-  min-width: 0;
-  padding: calc(var(--spacing) * 4);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card);
-  box-shadow: var(--shadow-xs);
 }
 
 .stm-card-head {

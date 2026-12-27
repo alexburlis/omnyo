@@ -1,10 +1,12 @@
 import type {
   AgentAction,
+  ContextSchema,
   GuardExpression,
   JsonObject,
   PatchOperation,
   TransitionDefinition,
   Trigger,
+  TypedField,
 } from "../src/contracts/definition.js";
 import { githubAutoSolveEffects } from "../src/contracts/github-workflow.js";
 import {
@@ -13,9 +15,7 @@ import {
   type EditorDraft,
 } from "../src/definition/draft.js";
 
-export const GITHUB_WATCHER_DEFAULTS = {
-  triggers: "ci_activity",
-  repoScope: "all-tracked",
+const sharedPolicyDefaults = {
   repoFilter: "",
   branchScope: "default-branch",
   ignoreDependabot: true,
@@ -31,6 +31,12 @@ export const GITHUB_WATCHER_DEFAULTS = {
   dailyLimit: 5,
   cooldownHours: 24,
   customInstructions: "",
+} as const;
+
+export const GITHUB_WATCHER_DEFAULTS = {
+  triggers: "ci_activity",
+  repoScope: "all-tracked",
+  ...sharedPolicyDefaults,
   workerProviderId: "",
   workerModel: "",
   workerReasoningLevel: "",
@@ -40,21 +46,7 @@ export const GITHUB_AUTO_SOLVE_DEFAULTS = {
   runMode: "watch",
   triggers: "ci_activity",
   repoScope: "project",
-  repoFilter: "",
-  branchScope: "default-branch",
-  ignoreDependabot: true,
-  maxAgeDays: 7,
-  reactionMode: "auto-fix-pr",
-  deliveryMode: "draft-pr",
-  targetBranch: "",
-  mergeMethod: "squash",
-  ciChangePolicy: "draft-pr-broken-workflow-only",
-  requireReview: true,
-  markNotificationRead: "on-pr",
-  onFailure: "skip-and-continue",
-  dailyLimit: 5,
-  cooldownHours: 24,
-  customInstructions: "",
+  ...sharedPolicyDefaults,
 } as const;
 
 export const GITHUB_AUTO_SOLVE_CONFIG_META: Record<
@@ -256,58 +248,65 @@ function githubCommandState(input: {
   };
 }
 
+const blankEvent = {
+  runId: "",
+  eventKey: "",
+  eventKind: "",
+  eventReason: "",
+  notificationId: "",
+  githubRepository: "",
+  targetProjectId: "",
+  targetHostId: "",
+  targetRepoPath: "",
+  workflowName: "",
+  workflowRunId: "",
+  headBranch: "",
+  headSha: "",
+  baseBranch: "",
+  eventTitle: "",
+  eventUrl: "",
+  eventSummary: "",
+};
+
+const blankProgress = {
+  worktreePath: "",
+  branch: "",
+  baseSha: "",
+  classification: "",
+  rootCause: "",
+  reproCommand: "",
+  fixPlan: "",
+  ciSuggestions: "",
+  solveCiSuggestions: "",
+  commitSha: "",
+  fixSummary: "",
+  verificationReport: "",
+  reviewSummary: "",
+  reviewFeedback: "",
+  reviewAttempted: false,
+  prNumber: 0,
+  prUrl: "",
+  prHeadSha: "",
+  mergeCommit: "",
+};
+
+function resetFields(values: Record<string, string | number | boolean>): PatchOperation[] {
+  return Object.entries(values).map(([field, value]) => ({ op: "set", path: [field], value }));
+}
+
+function resultPatch(field: string, source = field): PatchOperation {
+  return { op: "set", path: [field], value: { root: "result", segments: [source] } };
+}
+
 function clearEventPatches(outcome: string): PatchOperation[] {
-  return [
-    { op: "set", path: ["runId"], value: "" },
-    { op: "set", path: ["eventKey"], value: "" },
-    { op: "set", path: ["eventKind"], value: "" },
-    { op: "set", path: ["eventReason"], value: "" },
-    { op: "set", path: ["notificationId"], value: "" },
-    { op: "set", path: ["githubRepository"], value: "" },
-    { op: "set", path: ["targetProjectId"], value: "" },
-    { op: "set", path: ["targetHostId"], value: "" },
-    { op: "set", path: ["targetRepoPath"], value: "" },
-    { op: "set", path: ["workflowName"], value: "" },
-    { op: "set", path: ["workflowRunId"], value: "" },
-    { op: "set", path: ["headBranch"], value: "" },
-    { op: "set", path: ["headSha"], value: "" },
-    { op: "set", path: ["baseBranch"], value: "" },
-    { op: "set", path: ["eventTitle"], value: "" },
-    { op: "set", path: ["eventUrl"], value: "" },
-    { op: "set", path: ["eventSummary"], value: "" },
-    { op: "set", path: ["lastOutcome"], value: outcome },
-  ];
+  return [...resetFields(blankEvent), { op: "set", path: ["lastOutcome"], value: outcome }];
 }
 
 function eventFoundPatches(): PatchOperation[] {
-  const fromResult = (field: string): PatchOperation => ({
-    op: "set",
-    path: [field],
-    value: { root: "result", segments: [field] },
-  });
-
-  return [
-    fromResult("runId"),
-    fromResult("eventKey"),
-    fromResult("eventKind"),
-    fromResult("eventReason"),
-    fromResult("notificationId"),
-    fromResult("githubRepository"),
-    fromResult("targetProjectId"),
-    fromResult("targetHostId"),
-    fromResult("targetRepoPath"),
-    fromResult("workflowName"),
-    fromResult("workflowRunId"),
-    fromResult("headBranch"),
-    fromResult("headSha"),
-    fromResult("baseBranch"),
-    fromResult("eventTitle"),
-    fromResult("eventUrl"),
-    fromResult("eventSummary"),
-  ];
+  return Object.keys(blankEvent).map((field) => resultPatch(field));
 }
 
-export function createGithubWatcherDraft(input: {
+interface GithubDraftInput {
   machineId: string;
   name?: string;
   description?: string;
@@ -315,7 +314,110 @@ export function createGithubWatcherDraft(input: {
   defaultExecution?: AgentAction["execution"] | null;
   checkEveryMs?: number;
   initialContext?: Partial<JsonObject>;
-}): EditorDraft {
+}
+
+function pollingEdges(): EdgeSpec[] {
+  return [
+    ["idle", "check-events", "watch", { kind: "result", outcome: "no-events" }, "no new events"],
+    ["check_err", "check-events", "handle-error", { kind: "failed" }, "check failed"],
+    ["check_timeout", "check-events", "handle-error", { kind: "timed-out" }, "check timed out"],
+    ["wake_timer", "watch", "check-events", { kind: "timer" }, "poll schedule"],
+    [
+      "wake_manual",
+      "watch",
+      "check-events",
+      { kind: "event", eventType: "github.check-now" },
+      "check now",
+    ],
+  ];
+}
+
+function watchState(checkEveryMs: number): EditorDraft["states"][number] {
+  return {
+    id: "watch",
+    kind: "wait",
+    title: "Watch GitHub",
+    subtitle: "poll + check-now",
+    triggers: [
+      { kind: "check", everyMs: checkEveryMs },
+      { kind: "event", eventType: "github.check-now", filter: {} },
+    ],
+  };
+}
+
+function policyFields(): ContextSchema["properties"] {
+  return {
+    triggers: { type: "string", maxLength: 500, readOnly: true },
+    repoScope: {
+      type: "string",
+      enum: ["all-tracked", "project", "custom"],
+      readOnly: true,
+    },
+    repoFilter: { type: "string", maxLength: 2000, readOnly: true },
+    branchScope: {
+      type: "string",
+      enum: ["default-branch", "default-and-prs", "all"],
+      readOnly: true,
+    },
+    ignoreDependabot: { type: "boolean", readOnly: true },
+    maxAgeDays: { type: "integer", minimum: 1, maximum: 90, readOnly: true },
+    reactionMode: {
+      type: "string",
+      enum: ["auto-fix-pr", "investigate-only"],
+      readOnly: true,
+    },
+    deliveryMode: {
+      type: "string",
+      enum: ["local", "draft-pr", "pr", "pr-auto-merge"],
+      readOnly: true,
+    },
+    targetBranch: { type: "string", maxLength: 200, readOnly: true },
+    mergeMethod: { type: "string", enum: ["squash", "merge", "rebase"], readOnly: true },
+    ciChangePolicy: {
+      type: "string",
+      enum: ["suggest-only", "draft-pr-broken-workflow-only", "allow-ci-pr"],
+      readOnly: true,
+    },
+    requireReview: { type: "boolean", readOnly: true },
+    markNotificationRead: {
+      type: "string",
+      enum: ["never", "on-pr", "on-handled"],
+      readOnly: true,
+    },
+    onFailure: {
+      type: "string",
+      enum: ["skip-and-continue", "pause-for-review"],
+      readOnly: true,
+    },
+    dailyLimit: { type: "integer", minimum: 1, maximum: 100, readOnly: true },
+    cooldownHours: { type: "integer", minimum: 1, maximum: 168, readOnly: true },
+    customInstructions: { type: "string", maxLength: 4000, readOnly: true },
+  };
+}
+
+function eventFields(): ContextSchema["properties"] {
+  return {
+    runId: { type: "string", maxLength: 160 },
+    eventKey: { type: "string", maxLength: 400 },
+    eventKind: { type: "string", maxLength: 64 },
+    eventReason: { type: "string", maxLength: 64 },
+    notificationId: { type: "string", maxLength: 120 },
+    githubRepository: { type: "string", maxLength: 200 },
+    targetProjectId: { type: "string", maxLength: 160 },
+    targetHostId: { type: "string", maxLength: 160 },
+    targetRepoPath: { type: "string", maxLength: 1000 },
+    workflowName: { type: "string", maxLength: 200 },
+    workflowRunId: { type: "string", maxLength: 64 },
+    headBranch: { type: "string", maxLength: 200 },
+    headSha: { type: "string", maxLength: 64 },
+    baseBranch: { type: "string", maxLength: 200 },
+    eventTitle: { type: "string", maxLength: 400 },
+    eventUrl: { type: "string", maxLength: 500 },
+    eventSummary: { type: "string", maxLength: 8192 },
+  };
+}
+
+export function createGithubWatcherDraft(input: GithubDraftInput): EditorDraft {
   const draft = createEmptyDraft({
     machineId: input.machineId,
     name: input.name ?? "GitHub Events Watcher",
@@ -342,17 +444,7 @@ export function createGithubWatcherDraft(input: {
         { op: "set", path: ["lastOutcome"], value: "event-found" },
       ],
     ],
-    ["idle", "check-events", "watch", { kind: "result", outcome: "no-events" }, "no new events"],
-    ["check_err", "check-events", "handle-error", { kind: "failed" }, "check failed"],
-    ["check_timeout", "check-events", "handle-error", { kind: "timed-out" }, "check timed out"],
-    ["wake_timer", "watch", "check-events", { kind: "timer" }, "poll schedule"],
-    [
-      "wake_manual",
-      "watch",
-      "check-events",
-      { kind: "event", eventType: "github.check-now" },
-      "check now",
-    ],
+    ...pollingEdges(),
     [
       "dispatched",
       "dispatch-project",
@@ -362,16 +454,8 @@ export function createGithubWatcherDraft(input: {
       null,
       [
         ...clearEventPatches("dispatched"),
-        {
-          op: "set",
-          path: ["dispatchedInstanceId"],
-          value: { root: "result", segments: ["dispatchedInstanceId"] },
-        },
-        {
-          op: "set",
-          path: ["dispatchedHomeThreadId"],
-          value: { root: "result", segments: ["dispatchedHomeThreadId"] },
-        },
+        resultPatch("dispatchedInstanceId"),
+        resultPatch("dispatchedHomeThreadId"),
       ],
     ],
     [
@@ -455,23 +539,7 @@ export function createGithubWatcherDraft(input: {
   const mergedInitialContext: JsonObject = {
     ...GITHUB_WATCHER_DEFAULTS,
     ...workerDefaults,
-    runId: "",
-    eventKey: "",
-    eventKind: "",
-    eventReason: "",
-    notificationId: "",
-    githubRepository: "",
-    targetProjectId: "",
-    targetHostId: "",
-    targetRepoPath: "",
-    workflowName: "",
-    workflowRunId: "",
-    headBranch: "",
-    headSha: "",
-    baseBranch: "",
-    eventTitle: "",
-    eventUrl: "",
-    eventSummary: "",
+    ...blankEvent,
     dispatchedInstanceId: "",
     dispatchedHomeThreadId: "",
     lastOutcome: "",
@@ -484,71 +552,11 @@ export function createGithubWatcherDraft(input: {
     contextSchema: {
       type: "object",
       properties: {
-        triggers: { type: "string", maxLength: 500, readOnly: true },
-        repoScope: {
-          type: "string",
-          enum: ["all-tracked", "project", "custom"],
-          readOnly: true,
-        },
-        repoFilter: { type: "string", maxLength: 2000, readOnly: true },
-        branchScope: {
-          type: "string",
-          enum: ["default-branch", "default-and-prs", "all"],
-          readOnly: true,
-        },
-        ignoreDependabot: { type: "boolean", readOnly: true },
-        maxAgeDays: { type: "integer", minimum: 1, maximum: 90, readOnly: true },
-        reactionMode: {
-          type: "string",
-          enum: ["auto-fix-pr", "investigate-only"],
-          readOnly: true,
-        },
-        deliveryMode: {
-          type: "string",
-          enum: ["local", "draft-pr", "pr", "pr-auto-merge"],
-          readOnly: true,
-        },
-        targetBranch: { type: "string", maxLength: 200, readOnly: true },
-        mergeMethod: { type: "string", enum: ["squash", "merge", "rebase"], readOnly: true },
-        ciChangePolicy: {
-          type: "string",
-          enum: ["suggest-only", "draft-pr-broken-workflow-only", "allow-ci-pr"],
-          readOnly: true,
-        },
-        requireReview: { type: "boolean", readOnly: true },
-        markNotificationRead: {
-          type: "string",
-          enum: ["never", "on-pr", "on-handled"],
-          readOnly: true,
-        },
-        onFailure: {
-          type: "string",
-          enum: ["skip-and-continue", "pause-for-review"],
-          readOnly: true,
-        },
-        dailyLimit: { type: "integer", minimum: 1, maximum: 100, readOnly: true },
-        cooldownHours: { type: "integer", minimum: 1, maximum: 168, readOnly: true },
-        customInstructions: { type: "string", maxLength: 4000, readOnly: true },
+        ...policyFields(),
         workerProviderId: { type: "string", maxLength: 120, readOnly: true },
         workerModel: { type: "string", maxLength: 160, readOnly: true },
         workerReasoningLevel: { type: "string", maxLength: 64, readOnly: true },
-        runId: { type: "string", maxLength: 160 },
-        eventKey: { type: "string", maxLength: 400 },
-        eventKind: { type: "string", maxLength: 64 },
-        eventReason: { type: "string", maxLength: 64 },
-        notificationId: { type: "string", maxLength: 120 },
-        githubRepository: { type: "string", maxLength: 200 },
-        targetProjectId: { type: "string", maxLength: 160 },
-        targetHostId: { type: "string", maxLength: 160 },
-        targetRepoPath: { type: "string", maxLength: 1000 },
-        workflowName: { type: "string", maxLength: 200 },
-        workflowRunId: { type: "string", maxLength: 64 },
-        headBranch: { type: "string", maxLength: 200 },
-        headSha: { type: "string", maxLength: 64 },
-        baseBranch: { type: "string", maxLength: 200 },
-        eventTitle: { type: "string", maxLength: 400 },
-        eventUrl: { type: "string", maxLength: 500 },
-        eventSummary: { type: "string", maxLength: 8192 },
+        ...eventFields(),
         dispatchedInstanceId: { type: "string", maxLength: 160 },
         dispatchedHomeThreadId: { type: "string", maxLength: 160 },
         lastOutcome: { type: "string", maxLength: 120 },
@@ -574,23 +582,7 @@ export function createGithubWatcherDraft(input: {
         "workerProviderId",
         "workerModel",
         "workerReasoningLevel",
-        "runId",
-        "eventKey",
-        "eventKind",
-        "eventReason",
-        "notificationId",
-        "githubRepository",
-        "targetProjectId",
-        "targetHostId",
-        "targetRepoPath",
-        "workflowName",
-        "workflowRunId",
-        "headBranch",
-        "headSha",
-        "baseBranch",
-        "eventTitle",
-        "eventUrl",
-        "eventSummary",
+        ...Object.keys(blankEvent),
         "dispatchedInstanceId",
         "dispatchedHomeThreadId",
         "lastOutcome",
@@ -599,16 +591,7 @@ export function createGithubWatcherDraft(input: {
     },
     initialContext: mergedInitialContext,
     states: [
-      {
-        id: "watch",
-        kind: "wait",
-        title: "Watch GitHub",
-        subtitle: "poll + check-now",
-        triggers: [
-          { kind: "check", everyMs: checkEveryMs },
-          { kind: "event", eventType: "github.check-now", filter: {} },
-        ],
-      },
+      watchState(checkEveryMs),
       githubCommandState({
         id: "check-events",
         title: "Check GitHub",
@@ -676,40 +659,107 @@ export function createGithubWatcherDraft(input: {
   };
 }
 
-function clearAutoSolveEventPatches(outcome: string): PatchOperation[] {
+function investigationPatches(
+  classification: "code-defect" | "both" | "ci-config-defect",
+): PatchOperation[] {
   return [
-    ...clearEventPatches(outcome),
-    { op: "set", path: ["worktreePath"], value: "" },
-    { op: "set", path: ["branch"], value: "" },
-    { op: "set", path: ["baseSha"], value: "" },
-    { op: "set", path: ["classification"], value: "" },
-    { op: "set", path: ["rootCause"], value: "" },
-    { op: "set", path: ["reproCommand"], value: "" },
-    { op: "set", path: ["fixPlan"], value: "" },
-    { op: "set", path: ["ciSuggestions"], value: "" },
-    { op: "set", path: ["solveCiSuggestions"], value: "" },
-    { op: "set", path: ["commitSha"], value: "" },
-    { op: "set", path: ["fixSummary"], value: "" },
-    { op: "set", path: ["verificationReport"], value: "" },
-    { op: "set", path: ["reviewSummary"], value: "" },
-    { op: "set", path: ["reviewFeedback"], value: "" },
-    { op: "set", path: ["reviewAttempted"], value: false },
-    { op: "set", path: ["prNumber"], value: 0 },
-    { op: "set", path: ["prUrl"], value: "" },
-    { op: "set", path: ["prHeadSha"], value: "" },
-    { op: "set", path: ["mergeCommit"], value: "" },
+    { op: "set", path: ["classification"], value: classification },
+    resultPatch("rootCause"),
+    resultPatch("reproCommand"),
+    resultPatch("fixPlan"),
+    resultPatch("ciSuggestions"),
   ];
 }
 
-export function createGithubAutoSolveDraft(input: {
-  machineId: string;
-  name?: string;
-  description?: string;
-  environmentId?: string | null;
-  defaultExecution?: AgentAction["execution"] | null;
-  checkEveryMs?: number;
-  initialContext?: Partial<JsonObject>;
-}): EditorDraft {
+function fixedPatches(): PatchOperation[] {
+  return [
+    resultPatch("commitSha"),
+    resultPatch("fixSummary", "summary"),
+    resultPatch("verificationReport"),
+    resultPatch("solveCiSuggestions", "ciSuggestions"),
+    { op: "set", path: ["lastOutcome"], value: "fixed" },
+  ];
+}
+
+function cannotFixPatches(): PatchOperation[] {
+  return [
+    resultPatch("fixSummary", "reason"),
+    { op: "set", path: ["lastOutcome"], value: "cannot-fix" },
+  ];
+}
+
+function investigationFields(suggestionMinLength: 0 | 1): TypedField[] {
+  return [
+    {
+      name: "rootCause",
+      schema: { type: "string", minLength: 1, maxLength: 4000 },
+      required: true,
+    },
+    {
+      name: "reproCommand",
+      schema: { type: "string", minLength: 1, maxLength: 2000 },
+      required: true,
+    },
+    {
+      name: "fixPlan",
+      schema: { type: "string", minLength: 1, maxLength: 4000 },
+      required: true,
+    },
+    {
+      name: "ciSuggestions",
+      schema: { type: "string", minLength: suggestionMinLength, maxLength: 4000 },
+      required: true,
+    },
+  ];
+}
+
+function solverResult(): AgentAction["result"] {
+  return {
+    outcomes: [
+      {
+        name: "fixed",
+        fields: [
+          {
+            name: "commitSha",
+            schema: { type: "string", minLength: 7, maxLength: 64 },
+            required: true,
+          },
+          {
+            name: "summary",
+            schema: { type: "string", minLength: 1, maxLength: 4000 },
+            required: true,
+          },
+          {
+            name: "verificationReport",
+            schema: { type: "string", minLength: 1, maxLength: 4000 },
+            required: true,
+          },
+          {
+            name: "ciSuggestions",
+            schema: { type: "string", minLength: 0, maxLength: 4000 },
+            required: true,
+          },
+        ],
+      },
+      {
+        name: "cannot-fix",
+        fields: [
+          {
+            name: "reason",
+            schema: { type: "string", minLength: 1, maxLength: 2000 },
+            required: true,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function clearAutoSolveEventPatches(outcome: string): PatchOperation[] {
+  return [...clearEventPatches(outcome), ...resetFields(blankProgress)];
+}
+
+export function createGithubAutoSolveDraft(input: GithubDraftInput): EditorDraft {
   const draft = createEmptyDraft({
     machineId: input.machineId,
     name: input.name ?? "GitHub Auto-Solve",
@@ -741,39 +791,11 @@ export function createGithubAutoSolveDraft(input: {
       null,
       [
         ...eventFoundPatches(),
-        { op: "set", path: ["worktreePath"], value: "" },
-        { op: "set", path: ["branch"], value: "" },
-        { op: "set", path: ["baseSha"], value: "" },
-        { op: "set", path: ["classification"], value: "" },
-        { op: "set", path: ["rootCause"], value: "" },
-        { op: "set", path: ["reproCommand"], value: "" },
-        { op: "set", path: ["fixPlan"], value: "" },
-        { op: "set", path: ["ciSuggestions"], value: "" },
-        { op: "set", path: ["solveCiSuggestions"], value: "" },
-        { op: "set", path: ["commitSha"], value: "" },
-        { op: "set", path: ["fixSummary"], value: "" },
-        { op: "set", path: ["verificationReport"], value: "" },
-        { op: "set", path: ["reviewSummary"], value: "" },
-        { op: "set", path: ["reviewFeedback"], value: "" },
-        { op: "set", path: ["reviewAttempted"], value: false },
-        { op: "set", path: ["prNumber"], value: 0 },
-        { op: "set", path: ["prUrl"], value: "" },
-        { op: "set", path: ["prHeadSha"], value: "" },
-        { op: "set", path: ["mergeCommit"], value: "" },
+        ...resetFields(blankProgress),
         { op: "set", path: ["lastOutcome"], value: "investigating" },
       ],
     ],
-    ["idle", "check-events", "watch", { kind: "result", outcome: "no-events" }, "no new events"],
-    ["check_err", "check-events", "handle-error", { kind: "failed" }, "check failed"],
-    ["check_timeout", "check-events", "handle-error", { kind: "timed-out" }, "check timed out"],
-    ["wake_timer", "watch", "check-events", { kind: "timer" }, "poll schedule"],
-    [
-      "wake_manual",
-      "watch",
-      "check-events",
-      { kind: "event", eventType: "github.check-now" },
-      "check now",
-    ],
+    ...pollingEdges(),
     [
       "wt_ready",
       "prepare-worktree",
@@ -782,14 +804,10 @@ export function createGithubAutoSolveDraft(input: {
       "worktree ready",
       null,
       [
-        {
-          op: "set",
-          path: ["worktreePath"],
-          value: { root: "result", segments: ["worktreePath"] },
-        },
-        { op: "set", path: ["branch"], value: { root: "result", segments: ["branch"] } },
-        { op: "set", path: ["baseBranch"], value: { root: "result", segments: ["baseBranch"] } },
-        { op: "set", path: ["baseSha"], value: { root: "result", segments: ["baseSha"] } },
+        resultPatch("worktreePath"),
+        resultPatch("branch"),
+        resultPatch("baseBranch"),
+        resultPatch("baseSha"),
         { op: "set", path: ["lastOutcome"], value: "investigating" },
       ],
     ],
@@ -820,21 +838,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "code-defect" },
       "code defect",
       null,
-      [
-        { op: "set", path: ["classification"], value: "code-defect" },
-        { op: "set", path: ["rootCause"], value: { root: "result", segments: ["rootCause"] } },
-        {
-          op: "set",
-          path: ["reproCommand"],
-          value: { root: "result", segments: ["reproCommand"] },
-        },
-        { op: "set", path: ["fixPlan"], value: { root: "result", segments: ["fixPlan"] } },
-        {
-          op: "set",
-          path: ["ciSuggestions"],
-          value: { root: "result", segments: ["ciSuggestions"] },
-        },
-      ],
+      investigationPatches("code-defect"),
     ],
     [
       "inv_both",
@@ -843,21 +847,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "both" },
       "code + CI note",
       null,
-      [
-        { op: "set", path: ["classification"], value: "both" },
-        { op: "set", path: ["rootCause"], value: { root: "result", segments: ["rootCause"] } },
-        {
-          op: "set",
-          path: ["reproCommand"],
-          value: { root: "result", segments: ["reproCommand"] },
-        },
-        { op: "set", path: ["fixPlan"], value: { root: "result", segments: ["fixPlan"] } },
-        {
-          op: "set",
-          path: ["ciSuggestions"],
-          value: { root: "result", segments: ["ciSuggestions"] },
-        },
-      ],
+      investigationPatches("both"),
     ],
     [
       "inv_ci",
@@ -866,21 +856,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "ci-config-defect" },
       "broken CI config",
       null,
-      [
-        { op: "set", path: ["classification"], value: "ci-config-defect" },
-        { op: "set", path: ["rootCause"], value: { root: "result", segments: ["rootCause"] } },
-        {
-          op: "set",
-          path: ["reproCommand"],
-          value: { root: "result", segments: ["reproCommand"] },
-        },
-        { op: "set", path: ["fixPlan"], value: { root: "result", segments: ["fixPlan"] } },
-        {
-          op: "set",
-          path: ["ciSuggestions"],
-          value: { root: "result", segments: ["ciSuggestions"] },
-        },
-      ],
+      investigationPatches("ci-config-defect"),
     ],
     [
       "inv_report",
@@ -891,12 +867,8 @@ export function createGithubAutoSolveDraft(input: {
       null,
       [
         { op: "set", path: ["classification"], value: "report-only" },
-        { op: "set", path: ["fixSummary"], value: { root: "result", segments: ["summary"] } },
-        {
-          op: "set",
-          path: ["ciSuggestions"],
-          value: { root: "result", segments: ["ciSuggestions"] },
-        },
+        resultPatch("fixSummary", "summary"),
+        resultPatch("ciSuggestions"),
       ],
     ],
     [
@@ -908,7 +880,7 @@ export function createGithubAutoSolveDraft(input: {
       null,
       [
         { op: "set", path: ["classification"], value: "transient-flake" },
-        { op: "set", path: ["fixSummary"], value: { root: "result", segments: ["reason"] } },
+        resultPatch("fixSummary", "reason"),
         { op: "set", path: ["lastOutcome"], value: "transient-flake" },
       ],
     ],
@@ -921,7 +893,7 @@ export function createGithubAutoSolveDraft(input: {
       null,
       [
         { op: "set", path: ["classification"], value: "not-actionable" },
-        { op: "set", path: ["fixSummary"], value: { root: "result", segments: ["reason"] } },
+        resultPatch("fixSummary", "reason"),
         { op: "set", path: ["lastOutcome"], value: "not-actionable" },
       ],
     ],
@@ -991,21 +963,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "fixed" },
       "code fixed",
       null,
-      [
-        { op: "set", path: ["commitSha"], value: { root: "result", segments: ["commitSha"] } },
-        { op: "set", path: ["fixSummary"], value: { root: "result", segments: ["summary"] } },
-        {
-          op: "set",
-          path: ["verificationReport"],
-          value: { root: "result", segments: ["verificationReport"] },
-        },
-        {
-          op: "set",
-          path: ["solveCiSuggestions"],
-          value: { root: "result", segments: ["ciSuggestions"] },
-        },
-        { op: "set", path: ["lastOutcome"], value: "fixed" },
-      ],
+      fixedPatches(),
     ],
     [
       "code_cannot_fix",
@@ -1014,10 +972,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "cannot-fix" },
       "cannot fix",
       null,
-      [
-        { op: "set", path: ["fixSummary"], value: { root: "result", segments: ["reason"] } },
-        { op: "set", path: ["lastOutcome"], value: "cannot-fix" },
-      ],
+      cannotFixPatches(),
     ],
     ["code_missing", "solve-code", "handle-error", { kind: "no-result" }, "no result"],
     ["code_err", "solve-code", "handle-error", { kind: "failed" }, "solve failed"],
@@ -1029,21 +984,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "fixed" },
       "CI config fixed",
       null,
-      [
-        { op: "set", path: ["commitSha"], value: { root: "result", segments: ["commitSha"] } },
-        { op: "set", path: ["fixSummary"], value: { root: "result", segments: ["summary"] } },
-        {
-          op: "set",
-          path: ["verificationReport"],
-          value: { root: "result", segments: ["verificationReport"] },
-        },
-        {
-          op: "set",
-          path: ["solveCiSuggestions"],
-          value: { root: "result", segments: ["ciSuggestions"] },
-        },
-        { op: "set", path: ["lastOutcome"], value: "fixed" },
-      ],
+      fixedPatches(),
     ],
     [
       "ci_cannot_fix",
@@ -1052,10 +993,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "cannot-fix" },
       "cannot fix CI",
       null,
-      [
-        { op: "set", path: ["fixSummary"], value: { root: "result", segments: ["reason"] } },
-        { op: "set", path: ["lastOutcome"], value: "cannot-fix" },
-      ],
+      cannotFixPatches(),
     ],
     ["ci_missing", "solve-ci", "handle-error", { kind: "no-result" }, "no result"],
     ["ci_err", "solve-ci", "handle-error", { kind: "failed" }, "solve CI failed"],
@@ -1076,7 +1014,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "approved" },
       "approved",
       null,
-      [{ op: "set", path: ["reviewSummary"], value: { root: "result", segments: ["summary"] } }],
+      [resultPatch("reviewSummary", "summary")],
     ],
     [
       "review_changes",
@@ -1085,7 +1023,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "changes-required" },
       "changes requested",
       null,
-      [{ op: "set", path: ["reviewFeedback"], value: { root: "result", segments: ["feedback"] } }],
+      [resultPatch("reviewFeedback", "feedback")],
     ],
     ["review_missing", "review", "handle-error", { kind: "no-result" }, "no result"],
     ["review_err", "review", "handle-error", { kind: "failed" }, "review failed"],
@@ -1141,9 +1079,9 @@ export function createGithubAutoSolveDraft(input: {
       "PR created",
       null,
       [
-        { op: "set", path: ["prNumber"], value: { root: "result", segments: ["prNumber"] } },
-        { op: "set", path: ["prUrl"], value: { root: "result", segments: ["prUrl"] } },
-        { op: "set", path: ["prHeadSha"], value: { root: "result", segments: ["headSha"] } },
+        resultPatch("prNumber"),
+        resultPatch("prUrl"),
+        resultPatch("prHeadSha", "headSha"),
         { op: "set", path: ["lastOutcome"], value: "pr-created" },
       ],
     ],
@@ -1170,10 +1108,7 @@ export function createGithubAutoSolveDraft(input: {
       { kind: "result", outcome: "merged" },
       "merged",
       null,
-      [
-        { op: "set", path: ["mergeCommit"], value: { root: "result", segments: ["mergeCommit"] } },
-        { op: "set", path: ["lastOutcome"], value: "merged" },
-      ],
+      [resultPatch("mergeCommit"), { op: "set", path: ["lastOutcome"], value: "merged" }],
     ],
     [
       "checks_wait",
@@ -1305,42 +1240,8 @@ export function createGithubAutoSolveDraft(input: {
 
   const mergedInitialContext: JsonObject = {
     ...GITHUB_AUTO_SOLVE_DEFAULTS,
-    runId: "",
-    eventKey: "",
-    eventKind: "",
-    eventReason: "",
-    notificationId: "",
-    githubRepository: "",
-    targetProjectId: "",
-    targetHostId: "",
-    targetRepoPath: "",
-    workflowName: "",
-    workflowRunId: "",
-    headBranch: "",
-    headSha: "",
-    baseBranch: "",
-    eventTitle: "",
-    eventUrl: "",
-    eventSummary: "",
-    worktreePath: "",
-    branch: "",
-    baseSha: "",
-    classification: "",
-    rootCause: "",
-    reproCommand: "",
-    fixPlan: "",
-    ciSuggestions: "",
-    solveCiSuggestions: "",
-    commitSha: "",
-    fixSummary: "",
-    verificationReport: "",
-    reviewSummary: "",
-    reviewFeedback: "",
-    reviewAttempted: false,
-    prNumber: 0,
-    prUrl: "",
-    prHeadSha: "",
-    mergeCommit: "",
+    ...blankEvent,
+    ...blankProgress,
     lastOutcome: "",
     ...input.initialContext,
   };
@@ -1353,68 +1254,8 @@ export function createGithubAutoSolveDraft(input: {
       properties: {
         runMode: { type: "string", enum: ["watch", "single-event"], readOnly: true },
         githubConnection: { type: "string", enum: ["app", "personal"], readOnly: true },
-        triggers: { type: "string", maxLength: 500, readOnly: true },
-        repoScope: {
-          type: "string",
-          enum: ["all-tracked", "project", "custom"],
-          readOnly: true,
-        },
-        repoFilter: { type: "string", maxLength: 2000, readOnly: true },
-        branchScope: {
-          type: "string",
-          enum: ["default-branch", "default-and-prs", "all"],
-          readOnly: true,
-        },
-        ignoreDependabot: { type: "boolean", readOnly: true },
-        maxAgeDays: { type: "integer", minimum: 1, maximum: 90, readOnly: true },
-        reactionMode: {
-          type: "string",
-          enum: ["auto-fix-pr", "investigate-only"],
-          readOnly: true,
-        },
-        deliveryMode: {
-          type: "string",
-          enum: ["local", "draft-pr", "pr", "pr-auto-merge"],
-          readOnly: true,
-        },
-        targetBranch: { type: "string", maxLength: 200, readOnly: true },
-        mergeMethod: { type: "string", enum: ["squash", "merge", "rebase"], readOnly: true },
-        ciChangePolicy: {
-          type: "string",
-          enum: ["suggest-only", "draft-pr-broken-workflow-only", "allow-ci-pr"],
-          readOnly: true,
-        },
-        requireReview: { type: "boolean", readOnly: true },
-        markNotificationRead: {
-          type: "string",
-          enum: ["never", "on-pr", "on-handled"],
-          readOnly: true,
-        },
-        onFailure: {
-          type: "string",
-          enum: ["skip-and-continue", "pause-for-review"],
-          readOnly: true,
-        },
-        dailyLimit: { type: "integer", minimum: 1, maximum: 100, readOnly: true },
-        cooldownHours: { type: "integer", minimum: 1, maximum: 168, readOnly: true },
-        customInstructions: { type: "string", maxLength: 4000, readOnly: true },
-        runId: { type: "string", maxLength: 160 },
-        eventKey: { type: "string", maxLength: 400 },
-        eventKind: { type: "string", maxLength: 64 },
-        eventReason: { type: "string", maxLength: 64 },
-        notificationId: { type: "string", maxLength: 120 },
-        githubRepository: { type: "string", maxLength: 200 },
-        targetProjectId: { type: "string", maxLength: 160 },
-        targetHostId: { type: "string", maxLength: 160 },
-        targetRepoPath: { type: "string", maxLength: 1000 },
-        workflowName: { type: "string", maxLength: 200 },
-        workflowRunId: { type: "string", maxLength: 64 },
-        headBranch: { type: "string", maxLength: 200 },
-        headSha: { type: "string", maxLength: 64 },
-        baseBranch: { type: "string", maxLength: 200 },
-        eventTitle: { type: "string", maxLength: 400 },
-        eventUrl: { type: "string", maxLength: 500 },
-        eventSummary: { type: "string", maxLength: 8192 },
+        ...policyFields(),
+        ...eventFields(),
         worktreePath: { type: "string", maxLength: 1000 },
         branch: { type: "string", maxLength: 200 },
         baseSha: { type: "string", maxLength: 64 },
@@ -1455,42 +1296,8 @@ export function createGithubAutoSolveDraft(input: {
         "dailyLimit",
         "cooldownHours",
         "customInstructions",
-        "runId",
-        "eventKey",
-        "eventKind",
-        "eventReason",
-        "notificationId",
-        "githubRepository",
-        "targetProjectId",
-        "targetHostId",
-        "targetRepoPath",
-        "workflowName",
-        "workflowRunId",
-        "headBranch",
-        "headSha",
-        "baseBranch",
-        "eventTitle",
-        "eventUrl",
-        "eventSummary",
-        "worktreePath",
-        "branch",
-        "baseSha",
-        "classification",
-        "rootCause",
-        "reproCommand",
-        "fixPlan",
-        "ciSuggestions",
-        "solveCiSuggestions",
-        "commitSha",
-        "fixSummary",
-        "verificationReport",
-        "reviewSummary",
-        "reviewFeedback",
-        "reviewAttempted",
-        "prNumber",
-        "prUrl",
-        "prHeadSha",
-        "mergeCommit",
+        ...Object.keys(blankEvent),
+        ...Object.keys(blankProgress),
         "lastOutcome",
       ],
       additionalProperties: false,
@@ -1503,16 +1310,7 @@ export function createGithubAutoSolveDraft(input: {
         title: "Entry mode",
         subtitle: "dispatched vs watch",
       },
-      {
-        id: "watch",
-        kind: "wait",
-        title: "Watch GitHub",
-        subtitle: "poll + check-now",
-        triggers: [
-          { kind: "check", everyMs: checkEveryMs },
-          { kind: "event", eventType: "github.check-now", filter: {} },
-        ],
-      },
+      watchState(checkEveryMs),
       githubCommandState({
         id: "check-events",
         title: "Check GitHub",
@@ -1556,78 +1354,15 @@ export function createGithubAutoSolveDraft(input: {
             outcomes: [
               {
                 name: "code-defect",
-                fields: [
-                  {
-                    name: "rootCause",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "reproCommand",
-                    schema: { type: "string", minLength: 1, maxLength: 2000 },
-                    required: true,
-                  },
-                  {
-                    name: "fixPlan",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "ciSuggestions",
-                    schema: { type: "string", minLength: 0, maxLength: 4000 },
-                    required: true,
-                  },
-                ],
+                fields: investigationFields(0),
               },
               {
                 name: "both",
-                fields: [
-                  {
-                    name: "rootCause",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "reproCommand",
-                    schema: { type: "string", minLength: 1, maxLength: 2000 },
-                    required: true,
-                  },
-                  {
-                    name: "fixPlan",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "ciSuggestions",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                ],
+                fields: investigationFields(1),
               },
               {
                 name: "ci-config-defect",
-                fields: [
-                  {
-                    name: "rootCause",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "reproCommand",
-                    schema: { type: "string", minLength: 1, maxLength: 2000 },
-                    required: true,
-                  },
-                  {
-                    name: "fixPlan",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "ciSuggestions",
-                    schema: { type: "string", minLength: 0, maxLength: 4000 },
-                    required: true,
-                  },
-                ],
+                fields: investigationFields(0),
               },
               {
                 name: "report-only",
@@ -1696,45 +1431,7 @@ export function createGithubAutoSolveDraft(input: {
           execution,
           permissionMode: DEFAULT_AGENT_PERMISSION_MODE,
           environmentId,
-          result: {
-            outcomes: [
-              {
-                name: "fixed",
-                fields: [
-                  {
-                    name: "commitSha",
-                    schema: { type: "string", minLength: 7, maxLength: 64 },
-                    required: true,
-                  },
-                  {
-                    name: "summary",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "verificationReport",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "ciSuggestions",
-                    schema: { type: "string", minLength: 0, maxLength: 4000 },
-                    required: true,
-                  },
-                ],
-              },
-              {
-                name: "cannot-fix",
-                fields: [
-                  {
-                    name: "reason",
-                    schema: { type: "string", minLength: 1, maxLength: 2000 },
-                    required: true,
-                  },
-                ],
-              },
-            ],
-          },
+          result: solverResult(),
         },
         deadlineMs: 1_800_000,
         maxAttempts: 1,
@@ -1758,45 +1455,7 @@ export function createGithubAutoSolveDraft(input: {
           execution,
           permissionMode: DEFAULT_AGENT_PERMISSION_MODE,
           environmentId,
-          result: {
-            outcomes: [
-              {
-                name: "fixed",
-                fields: [
-                  {
-                    name: "commitSha",
-                    schema: { type: "string", minLength: 7, maxLength: 64 },
-                    required: true,
-                  },
-                  {
-                    name: "summary",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "verificationReport",
-                    schema: { type: "string", minLength: 1, maxLength: 4000 },
-                    required: true,
-                  },
-                  {
-                    name: "ciSuggestions",
-                    schema: { type: "string", minLength: 0, maxLength: 4000 },
-                    required: true,
-                  },
-                ],
-              },
-              {
-                name: "cannot-fix",
-                fields: [
-                  {
-                    name: "reason",
-                    schema: { type: "string", minLength: 1, maxLength: 2000 },
-                    required: true,
-                  },
-                ],
-              },
-            ],
-          },
+          result: solverResult(),
         },
         deadlineMs: 1_800_000,
         maxAttempts: 1,

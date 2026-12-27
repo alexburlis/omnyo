@@ -1,5 +1,6 @@
 import { experimental_Icon as Icon, experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useMountedRef } from "../useMountedRef.js";
 
 import { errorFromCatch, type SmError, useSmClient } from "../data/client.js";
 import type { HistoryEntry, HistoryKind, LogPage } from "../data/contract.js";
@@ -85,17 +86,9 @@ export function InstanceLog({
   const listRef = useRef<HTMLOListElement>(null);
   const searchId = useId();
   const generationRef = useRef(0);
-  const mountedRef = useRef(true);
+  const mountedRef = useMountedRef();
   const logStateRef = useRef(logState);
   logStateRef.current = logState;
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const kinds = useMemo(() => {
     const selected = FILTERS.filter((filter) => filters.includes(filter.id)).flatMap(
@@ -479,7 +472,7 @@ function LogRow({
 export function OutputDialog({ invocationId, onClose }: { invocationId: string; onClose(): void }) {
   const client = useSmClient();
   const generationRef = useRef(0);
-  const mountedRef = useRef(true);
+  const mountedRef = useMountedRef();
 
   const [state, setState] = useState<OutputState>({
     kind: "loading",
@@ -487,14 +480,6 @@ export function OutputDialog({ invocationId, onClose }: { invocationId: string; 
     generation: 0,
     pages: [],
   });
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const loadPage = useCallback(
     async (targetId: string, generation: number, cursor: number) => {

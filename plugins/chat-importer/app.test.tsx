@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { useLayoutEffect } from "react";
+import { useRpc } from "@omnyo/plugin-sdk/app";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import {
   LIVE_CHANGED,
@@ -733,6 +735,40 @@ describe("External CLI chats", () => {
     await act(async () => first.resolve());
     expect(await slot.findByText("Answer at 40")).toBeTruthy();
     expect(reads).toEqual([10, 40]);
+  });
+
+  it("handles live list disconnects locally and recovers on Retry", async () => {
+    const Panel = app.navPanels[0]!.component;
+    let call: ReturnType<typeof vi.spyOn> | undefined;
+
+    function Probe() {
+      const rpc = useRpc();
+      useLayoutEffect(() => {
+        const spy = vi.spyOn(rpc, "call");
+        call = spy;
+
+        return () => spy.mockRestore();
+      }, [rpc]);
+
+      return <Panel subPath="" />;
+    }
+
+    const live = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue([]);
+
+    const slot = renderSlot({ component: Probe }, {}, { rpc: { live } });
+
+    await slot.findByText(/Couldn’t refresh CLI chats/);
+    expect(call).toHaveBeenNthCalledWith(1, "live", null, {
+      handlesConnectionFailure: true,
+    });
+
+    fireEvent.click(slot.getByRole("button", { name: "Retry" }));
+    await slot.findByText(/Turn on live CLI chats/);
+    expect(slot.queryByRole("alert")).toBeNull();
+    expect(live).toHaveBeenCalledTimes(2);
   });
 
   it("recovers missed changes on reconnect and hides old content when the machine goes offline", async () => {

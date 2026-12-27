@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
@@ -149,7 +149,6 @@ describe("finite host invocation ownership", () => {
     });
     await host.cancel(input.attemptId, input.specHash);
     await terminal(input);
-    await writeFile(join(directory, "closed-proof.json"), JSON.stringify({ closed: true }));
   });
 
   it("accounts settled journal bytes instead of retaining theoretical output reservations", async () => {

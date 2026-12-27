@@ -242,10 +242,12 @@ describe("parseRelayConfig", () => {
         "DATABASE_PATH is required",
         "PORT is required",
         "HEALTH_PORT is required",
+        "RELAY_CLIENT_IP_SOURCE must be one of proxy-protocol, xff-rightmost",
         "BETTER_AUTH_SECRET must be at least 32 characters",
       ]),
     );
     expect(found.join("\n")).not.toContain("short-value");
+    expect(found).not.toContain("BETTER_AUTH_SECRET is required");
   });
 
   it("requires every option P variable and refuses them under option R", () => {
@@ -333,13 +335,13 @@ describe("parseRelayConfig", () => {
     }
   });
 
-  it("opens GitHub sign-up on a public domain only when RELAY_SIGNUP says so", () => {
-    const publicEnv = {
-      ...proxyEnv,
-      BASE_DOMAIN: "omnyo.link",
-      APP_URL: "https://omnyo.link",
-    };
+  const publicEnv = {
+    ...proxyEnv,
+    BASE_DOMAIN: "omnyo.link",
+    APP_URL: "https://omnyo.link",
+  };
 
+  it("opens GitHub sign-up on a public domain only when RELAY_SIGNUP says so", () => {
     expect(
       parseRelayConfig({ ...publicEnv, RELAY_SIGNUP: "open" }).github,
     ).toEqual({
@@ -359,18 +361,9 @@ describe("parseRelayConfig", () => {
     expect(
       problems({ ...publicEnv, RELAY_SIGNUP: "allowlist" }).join("\n"),
     ).toContain("RELAY_ALLOWED_GITHUB_IDS or RELAY_ALLOWED_EMAILS is required");
-    expect(
-      problems({ ...publicEnv, RELAY_SIGNUP: "everyone" }).join("\n"),
-    ).toContain("RELAY_SIGNUP");
   });
 
   it("never opens sign-up on a public domain by accident", () => {
-    const publicEnv = {
-      ...proxyEnv,
-      BASE_DOMAIN: "omnyo.link",
-      APP_URL: "https://omnyo.link",
-    };
-
     for (const value of [undefined, "", "   ", "allowlist", " allowlist "]) {
       const github = parseRelayConfig({
         ...publicEnv,
@@ -397,6 +390,7 @@ describe("parseRelayConfig", () => {
       "Open",
       "OPEN",
       "opne",
+      "everyone",
       "true",
       "1",
       "yes",
@@ -437,6 +431,28 @@ describe("parseRelayConfig", () => {
       parseRelayConfig({ ...xffEnv, RELAY_ALLOWED_GITHUB_IDS: "1" }).github
         .allowedUserIds,
     ).toEqual(["1"]);
+  });
+
+  it("rejects positive sizes that round down to zero bytes", () => {
+    expect(
+      problems({
+        ...xffEnv,
+        RELAY_USER_EGRESS_GB_PER_MONTH: "1e-10",
+        RELAY_MAX_BUFFERED_MB: "1e-8",
+      }),
+    ).toEqual([
+      "RELAY_USER_EGRESS_GB_PER_MONTH must provide at least one byte",
+      "RELAY_MAX_BUFFERED_MB must provide at least one byte",
+    ]);
+
+    const config = parseRelayConfig({
+      ...xffEnv,
+      RELAY_USER_EGRESS_GB_PER_MONTH: "1e-9",
+      RELAY_MAX_BUFFERED_MB: String(1 / 1048576),
+    });
+
+    expect(config.userEgressBytesPerMonth).toBe(1);
+    expect(config.maxBufferedBytes).toBe(1);
   });
 
   it("rejects an unknown client IP source and invalid numbers", () => {

@@ -68,6 +68,33 @@ function skipOnFailureGraph(definition: MachineDefinition): MachineDefinition {
   };
 }
 
+async function failedHomeStep(title: string, issueId: string) {
+  const f = createFixture();
+  const { service, adapter, advance } = f;
+
+  const { instance } = await publish(f, skipOnFailureGraph, {
+    kind: "new",
+    title,
+  });
+
+  enqueueSignal(service, instance.instanceId, { shortId: `OMNYO-${issueId}` }, `ev-${issueId}`);
+
+  await service.tick();
+
+  const inv = adapter.starts[0]!;
+  adapter.settle(inv, {
+    status: "quiescent",
+    confirmedLive: false,
+    threadId: `thread-${inv.attemptId}`,
+    result: { type: "failed", payload: { reason: "Boom" } },
+    reason: "Boom",
+  });
+  advance();
+  await service.tick();
+
+  return service;
+}
+
 function enqueueSignal(
   service: ReturnType<typeof setup>["service"],
   instanceId: string,
@@ -209,28 +236,7 @@ describe("HomeWorkSync", () => {
   });
 
   it("falls back to v1 signal payload when an older server rejects notices with HTTP 400", async () => {
-    const f = createFixture();
-    const { service, adapter, advance } = f;
-
-    const { instance } = await publish(f, skipOnFailureGraph, {
-      kind: "new",
-      title: "Legacy Home",
-    });
-
-    enqueueSignal(service, instance.instanceId, { shortId: "OMNYO-2" }, "ev-2");
-
-    await service.tick();
-
-    const inv = adapter.starts[0]!;
-    adapter.settle(inv, {
-      status: "quiescent",
-      confirmedLive: false,
-      threadId: `thread-${inv.attemptId}`,
-      result: { type: "failed", payload: { reason: "Boom" } },
-      reason: "Boom",
-    });
-    advance();
-    await service.tick();
+    const service = await failedHomeStep("Legacy Home", "2");
 
     const host = createFakePluginHost({
       pluginId: "state-machines",
@@ -273,27 +279,7 @@ describe("HomeWorkSync", () => {
   });
 
   it("tombstones missing home threads on HTTP 404 for 24h with a single warning and retries after TTL or active-set exit", async () => {
-    const f = createFixture();
-    const { service, adapter, advance } = f;
-
-    const { instance } = await publish(f, skipOnFailureGraph, {
-      kind: "new",
-      title: "Deleted Home",
-    });
-
-    enqueueSignal(service, instance.instanceId, { shortId: "OMNYO-404" }, "ev-404");
-    await service.tick();
-
-    const inv = adapter.starts[0]!;
-    adapter.settle(inv, {
-      status: "quiescent",
-      confirmedLive: false,
-      threadId: `thread-${inv.attemptId}`,
-      result: { type: "failed", payload: { reason: "Boom" } },
-      reason: "Boom",
-    });
-    advance();
-    await service.tick();
+    const service = await failedHomeStep("Deleted Home", "404");
 
     let missing = true;
 

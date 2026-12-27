@@ -95,48 +95,30 @@ function literalText(value: JsonValue | undefined): string {
   return JSON.stringify(value).replace(/^"|"$/g, "");
 }
 
-function leafOperator(guard: EditorGuard): Operator | null {
-  for (const operator of OPERATORS) if (operator.value in guard) return operator.value;
-
-  return null;
+interface GuardLeafData {
+  operator: Operator;
+  path: Path;
+  value?: JsonValue;
 }
 
-function leafPath(guard: EditorGuard): Path | null {
-  if ("exists" in guard) return guard.exists;
+function projectLeaf(guard: EditorGuard): GuardLeafData {
+  if ("exists" in guard) return { operator: "exists", path: guard.exists };
 
-  if ("in" in guard) return guard.in[0];
+  if ("eq" in guard) return { operator: "eq", path: guard.eq[0], value: guard.eq[1] };
 
-  if ("eq" in guard) return guard.eq[0];
+  if ("ne" in guard) return { operator: "ne", path: guard.ne[0], value: guard.ne[1] };
 
-  if ("ne" in guard) return guard.ne[0];
+  if ("lt" in guard) return { operator: "lt", path: guard.lt[0], value: guard.lt[1] };
 
-  if ("lt" in guard) return guard.lt[0];
+  if ("lte" in guard) return { operator: "lte", path: guard.lte[0], value: guard.lte[1] };
 
-  if ("lte" in guard) return guard.lte[0];
+  if ("gt" in guard) return { operator: "gt", path: guard.gt[0], value: guard.gt[1] };
 
-  if ("gt" in guard) return guard.gt[0];
+  if ("gte" in guard) return { operator: "gte", path: guard.gte[0], value: guard.gte[1] };
 
-  if ("gte" in guard) return guard.gte[0];
+  if ("in" in guard) return { operator: "in", path: guard.in[0], value: guard.in[1] };
 
-  return null;
-}
-
-function leafValue(guard: EditorGuard): JsonValue | undefined {
-  if ("in" in guard) return guard.in[1];
-
-  if ("eq" in guard) return guard.eq[1];
-
-  if ("ne" in guard) return guard.ne[1];
-
-  if ("lt" in guard) return guard.lt[1];
-
-  if ("lte" in guard) return guard.lte[1];
-
-  if ("gt" in guard) return guard.gt[1];
-
-  if ("gte" in guard) return guard.gte[1];
-
-  return undefined;
+  return { operator: "eq", path: { root: "context", segments: ["value"] } };
 }
 
 function buildLeaf(operator: Operator, path: Path, valueText: string): EditorGuard {
@@ -346,13 +328,11 @@ function GuardLeaf({
   onChange(guard: EditorGuard): void;
   onRemove(): void;
 }) {
-  const operator = leafOperator(guard) ?? "eq";
-  const path = leafPath(guard) ?? { root: "context", segments: ["value"] };
-  const [pathText, setPathText] = useState(formatPath(path));
-  const [valueText, setValueText] = useState(literalText(leafValue(guard)));
-  const [pathError, setPathError] = useState<string | null>(null);
-
+  const { operator, path, value } = projectLeaf(guard);
   const pathKey = formatPath(path);
+  const [pathText, setPathText] = useState(pathKey);
+  const [valueText, setValueText] = useState(literalText(value));
+  const [pathError, setPathError] = useState<string | null>(null);
 
   useEffect(() => setPathText(pathKey), [pathKey]);
 

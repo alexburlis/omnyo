@@ -94,13 +94,16 @@ function contextJson(source: string): JsonObject {
   return value;
 }
 
-type StateMachineRpcResponse = Awaited<
-  ReturnType<StateMachineRpcHandlers[keyof StateMachineRpcHandlers]>
+type CliMethod = Exclude<
+  keyof typeof stateMachinesRpc,
+  "sm_sidebar_list" | "sm_exception_dismiss" | "sm_cycle_inspect"
 >;
+
+type StateMachineRpcResponse = Awaited<ReturnType<StateMachineRpcHandlers[CliMethod]>>;
 
 async function callLocalHandler(
   handlers: StateMachineRpcHandlers,
-  method: keyof typeof stateMachinesRpc,
+  method: CliMethod,
   input: JsonObject,
   context: PluginCliContext,
 ): Promise<StateMachineRpcResponse> {
@@ -115,11 +118,6 @@ async function callLocalHandler(
     case "sm_machine_list":
       return handlers.sm_machine_list(
         stateMachinesRpc.sm_machine_list.input.parse(input),
-        rpcContext,
-      );
-    case "sm_sidebar_list":
-      return handlers.sm_sidebar_list(
-        stateMachinesRpc.sm_sidebar_list.input.parse(input),
         rpcContext,
       );
     case "sm_machine_create":
@@ -219,16 +217,6 @@ async function callLocalHandler(
         stateMachinesRpc.sm_environment_list.input.parse(input),
         rpcContext,
       );
-    case "sm_exception_dismiss":
-      return handlers.sm_exception_dismiss(
-        stateMachinesRpc.sm_exception_dismiss.input.parse(input),
-        rpcContext,
-      );
-    case "sm_cycle_inspect":
-      return handlers.sm_cycle_inspect(
-        stateMachinesRpc.sm_cycle_inspect.input.parse(input),
-        rpcContext,
-      );
     default:
       return assertNever(method);
   }
@@ -236,7 +224,7 @@ async function callLocalHandler(
 
 async function invoke(
   api: PluginApi,
-  method: keyof typeof stateMachinesRpc,
+  method: CliMethod,
   input: JsonObject,
   context: PluginCliContext,
   exportDocument = false,
@@ -362,7 +350,7 @@ function controlCommand(
 
 export function registerStateMachineCli(api: PluginApi, handlers?: StateMachineRpcHandlers): void {
   const runRpc = (
-    method: keyof typeof stateMachinesRpc,
+    method: CliMethod,
     input: JsonObject,
     context: PluginCliContext,
     exportDocument = false,

@@ -11,7 +11,6 @@ export { isCheckoffAttention } from "../../contracts/rpc.js";
 
 export type {
   ContextSchema,
-  Decision,
   Effect,
   GraphLayout,
   GuardExpression,
@@ -24,7 +23,6 @@ export type {
   Trigger,
   TypedField,
   ValueSchema,
-  WaitTrigger,
 } from "../../contracts/definition.js";
 
 export type { AttemptStatus, Lifecycle, Phase } from "../../contracts/events.js";
@@ -44,8 +42,6 @@ export type SmEnvelope<Name extends SmMethodName> = StandardSchemaV1InferOutput<
 >;
 
 export type SmOutput<Name extends SmMethodName> = Extract<SmEnvelope<Name>, { ok: true }>["value"];
-
-export type SmErrorPayload = Extract<SmEnvelope<"sm_machine_list">, { ok: false }>["error"];
 
 export type MachineSummary = SmOutput<"sm_machine_list">[number];
 
@@ -105,8 +101,6 @@ export type DraftTransition = EditorDraft["transitions"][number];
 
 export type StateKind = DraftState["kind"];
 
-export type ActionDraftState = Extract<DraftState, { kind: "agent" | "command" }>;
-
 export type AgentDraftState = Extract<DraftState, { kind: "agent" }>;
 
 export type CommandDraftState = Extract<DraftState, { kind: "command" }>;
@@ -114,8 +108,6 @@ export type CommandDraftState = Extract<DraftState, { kind: "command" }>;
 export type WaitDraftState = Extract<DraftState, { kind: "wait" }>;
 
 export type ManualDraftState = Extract<DraftState, { kind: "manual" }>;
-
-export type EndDraftState = Extract<DraftState, { kind: "end" }>;
 
 export type ArgvPart = CommandDraftState["action"]["argv"][number];
 

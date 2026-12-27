@@ -157,10 +157,10 @@ export function liveChatNotice(
   sidebar: PluginSidebarThreadsState,
   threadId: string,
 ): LiveChatNotice {
+  if (sidebar.status !== "ready") return "quiet";
   const thread = sidebar.threads.find((entry) => entry.id === threadId);
 
-  if (thread === undefined || !canShowChatNotification(sidebar, threadId))
-    return "quiet";
+  if (thread === undefined || !canShowChatNotification(thread)) return "quiet";
 
   return chatNoticeTone(thread) ?? "silent";
 }
@@ -323,20 +323,21 @@ function reconcile(
     : { ...entry, phase: { ...phase, tone: live } };
 }
 
+function leave(
+  entry: ChatNoticeEntry,
+  tone: ChatNoticeTone,
+  now: number,
+): ChatNoticeEntry {
+  return { ...entry, phase: { kind: "leaving", tone, until: now + LEAVE_MS } };
+}
+
 function expire(entry: ChatNoticeEntry, now: number): ChatNoticeEntry | null {
   const due = deadline(entry.phase);
 
   if (due === null || now < due) return entry;
 
   return entry.phase.kind === "card"
-    ? {
-        ...entry,
-        phase: {
-          kind: "leaving",
-          tone: entry.phase.tone,
-          until: now + LEAVE_MS,
-        },
-      }
+    ? leave(entry, entry.phase.tone, now)
     : null;
 }
 
@@ -517,14 +518,7 @@ export function chatNoticeReducer(
     case "dismiss":
       return update(action.noticeId, (entry) =>
         entry.phase.kind === "card" || entry.phase.kind === "sending"
-          ? {
-              ...entry,
-              phase: {
-                kind: "leaving",
-                tone: entry.phase.tone,
-                until: now + LEAVE_MS,
-              },
-            }
+          ? leave(entry, entry.phase.tone, now)
           : entry,
       );
     case "cycle":
