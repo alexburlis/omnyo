@@ -193,9 +193,5 @@ export function orderInboxStatusRows(
     groups.set(group, ids);
   }
 
-  return previous !== null &&
-    previous.size === groups.size &&
-    [...groups].every(([group, ids]) => sameList(previous.get(group) ?? [], ids))
-    ? previous
-    : groups;
+  return previous !== null && sameStatusOrder(previous, groups) ? previous : groups;
 }

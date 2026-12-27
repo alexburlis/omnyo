@@ -30,6 +30,23 @@ function layout(tree: ChatTree, groups: readonly ChatGroup[]) {
 }
 
 describe("chat group folders", () => {
+  for (const companion of ["open", "needs-you"] as const) {
+    it(`keeps only failed retry targets when a folder includes ${companion}`, () => {
+      const tree = buildTree([
+        chat("failed-inside", "failed", { groupId: release.id }),
+        chat("healthy", companion, { groupId: release.id }),
+        chat("failed-outside", "failed"),
+      ]);
+
+      const project = groupProjects(tree)[0];
+      assert.ok(project);
+      const placed = placeProject(project, [release]);
+
+      assert.deepEqual(placed.failedThreadIds.slice().sort(), ["failed-inside", "failed-outside"]);
+      assert.equal(placed.retrySection, "failed");
+    });
+  }
+
   it("places a group once, in its most urgent member's section and position", () => {
     const tree = buildTree([
       chat("need-old", "needs-you", { createdAt: 1 }),
@@ -41,7 +58,7 @@ describe("chat group folders", () => {
 
     assert.deepEqual(layout(tree, [release]).sections, [
       ["Needs you", 4, [["Release", ["need-new", "open-a", "done-a"]], "need-old"]],
-      ["Open", 1, ["open-b"]],
+      ["Chats", 1, ["open-b"]],
     ]);
   });
 
@@ -53,7 +70,7 @@ describe("chat group folders", () => {
     ]);
 
     assert.deepEqual(layout(tree, [docs]).sections, [
-      ["Open", 3, ["open-new", ["Docs", ["open-mid", "open-old"]]]],
+      ["Chats", 3, ["open-new", ["Docs", ["open-mid", "open-old"]]]],
     ]);
   });
 
@@ -79,7 +96,7 @@ describe("chat group folders", () => {
       chat("archived", "open", { groupId: release.id, isArchived: true }),
     ]);
 
-    assert.deepEqual(layout(tree, [release]).sections, [["Open", 1, ["open"]]]);
+    assert.deepEqual(layout(tree, [release]).sections, [["Chats", 1, ["open"]]]);
   });
 
   it("treats unknown and other-project groups as ungrouped", () => {
@@ -90,7 +107,7 @@ describe("chat group folders", () => {
       chat("foreign", "open", { createdAt: 1, groupId: foreign.id }),
     ]);
 
-    assert.deepEqual(layout(tree, [foreign]).sections, [["Open", 2, ["unknown", "foreign"]]]);
+    assert.deepEqual(layout(tree, [foreign]).sections, [["Chats", 2, ["unknown", "foreign"]]]);
   });
 
   it("hides a sub-chat instead of pulling it into its source chat or group", () => {
@@ -101,7 +118,7 @@ describe("chat group folders", () => {
     ]);
 
     const placed = layout(tree, [release]);
-    assert.deepEqual(placed.sections, [["Open", 2, ["parent", ["Release", ["member"]]]]]);
+    assert.deepEqual(placed.sections, [["Chats", 2, ["parent", ["Release", ["member"]]]]]);
     assert.deepEqual(tree.nodes.get("parent")?.children, []);
     assert.equal(tree.nodes.get("child"), undefined);
   });

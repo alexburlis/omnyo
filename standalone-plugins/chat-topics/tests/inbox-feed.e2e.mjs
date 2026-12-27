@@ -20,7 +20,7 @@ const styles = installed ? null : await readFile(resolve("dist/app.css"), "utf8"
 
 const READ_POSTS = new Set(["/api/v1/threads/plugin-metadata", "/api/v1/files/list"]);
 
-const GROUP_ORDER = ["need", "run", "open", "waiting", "shelf"];
+const GROUP_ORDER = ["need", "failed", "run", "open", "waiting", "shelf"];
 
 const result = { origin, installed, at: new Date().toISOString(), checks: [], blocked: {} };
 
@@ -46,6 +46,10 @@ function pickChats(bootstrap) {
       thread.parentThreadId === null &&
       thread.sourceThreadId === null &&
       thread.shelvedAt === null &&
+      thread.deletedAt === null &&
+      thread.status === "idle" &&
+      thread.runtime?.displayStatus === "idle" &&
+      thread.queuedWork === "none" &&
       !related.has(thread.id),
   );
 }
@@ -61,7 +65,7 @@ try {
   const bootstrap = await (await page.request.get(`${origin}/api/v1/sidebar-bootstrap`)).json();
   const chats = pickChats(bootstrap);
 
-  assert.ok(chats.length >= 5, "Five unrelated visible chats are needed");
+  assert.ok(chats.length >= 5, "Five unrelated idle visible chats are needed");
   const [need, ready, finished, running, waits] = chats.slice(0, 5);
   const title = (thread) => `Inbox e2e ${thread.id}`;
 
@@ -152,6 +156,20 @@ try {
     const request = route.request();
     const path = new URL(request.url()).pathname;
 
+    const rpc = "/api/v1/plugins/chat-topics/rpc/";
+
+    if (path === rpc + "inbox.preferences.get")
+      return route.fulfill({ json: { ok: true, result: { sections: null, statusOrder: null } } });
+
+    if (path === rpc + "inbox.sections.set")
+      return route.fulfill({ json: { ok: true, result: { sections: request.postDataJSON() } } });
+
+    if (path === rpc + "inbox.statusOrder.set")
+      return route.fulfill({ json: { ok: true, result: request.postDataJSON() } });
+
+    if (path === rpc + "tags.list")
+      return route.fulfill({ json: { ok: true, result: { tags: [] } } });
+
     if (path === "/api/v1/inbox" && request.method() === "GET")
       return route.fulfill({ json: current() });
 
@@ -183,8 +201,7 @@ try {
     if (
       request.method() === "GET" ||
       READ_POSTS.has(path) ||
-      /^\/api\/v1\/hosts\/[^/]+\/paths\/exist$/u.test(path) ||
-      /^\/api\/v1\/plugins\/[^/]+\/rpc\//u.test(path)
+      /^\/api\/v1\/hosts\/[^/]+\/paths\/exist$/u.test(path)
     )
       return route.fallback();
 
@@ -236,7 +253,7 @@ try {
       .locator("[data-feed-group]")
       .evaluateAll((groups) => groups.map((group) => group.dataset.feedGroup));
 
-  const filledGroups = GROUP_ORDER.filter((key) => key !== "shelf");
+  const filledGroups = GROUP_ORDER.filter((key) => key !== "shelf" && key !== "failed");
 
   await card(need).waitFor();
   assert.deepEqual(
@@ -402,7 +419,11 @@ try {
   await showEmpty.click();
   await viewMenu.waitFor({ state: "detached" });
   await feed.locator('[data-feed-group="shelf"]').waitFor();
-  assert.deepEqual(await shownGroups(), GROUP_ORDER, "Show empty groups adds the empty Shelf");
+  assert.deepEqual(
+    await shownGroups(),
+    GROUP_ORDER,
+    "Show empty groups adds empty Failed and Shelf groups",
+  );
 
   await rightClickEmptySpace();
   await viewMenu.getByRole("menuitemcheckbox", { name: "Waiting" }).click();

@@ -31,19 +31,24 @@ function assertNever(value: never): never {
 export function transitionPopover(state: PopoverState, event: PopoverEvent): PopoverState {
   switch (event.type) {
     case "HOVER_ENTER":
+    case "TOUCH_HOLD_START": {
+      const trigger = event.type === "HOVER_ENTER" ? "hover" : "touch";
+
       switch (state.kind) {
         case "closed":
         case "exiting":
-          return { kind: "pending-open", trigger: "hover" };
         case "pending-open":
-          return state.trigger === "hover" ? state : { kind: "pending-open", trigger: "hover" };
+          return state.kind === "pending-open" && state.trigger === trigger
+            ? state
+            : { kind: "pending-open", trigger };
         case "open":
           return state;
         case "pending-close":
-          return { kind: "open" };
+          return trigger === "hover" ? { kind: "open" } : state;
         default:
           return assertNever(state);
       }
+    }
 
     case "HOVER_LEAVE":
       if (event.compact) return state.kind === "pending-open" ? { kind: "closed" } : state;
@@ -56,20 +61,6 @@ export function transitionPopover(state: PopoverState, event: PopoverEvent): Pop
         case "closed":
         case "pending-close":
         case "exiting":
-          return state;
-        default:
-          return assertNever(state);
-      }
-
-    case "TOUCH_HOLD_START":
-      switch (state.kind) {
-        case "closed":
-        case "exiting":
-          return { kind: "pending-open", trigger: "touch" };
-        case "pending-open":
-          return state.trigger === "touch" ? state : { kind: "pending-open", trigger: "touch" };
-        case "open":
-        case "pending-close":
           return state;
         default:
           return assertNever(state);
@@ -121,10 +112,6 @@ const listeners = new Set<() => void>();
 
 let enabled = readStored(KEY, z.boolean(), false);
 
-let footerHosts = 0;
-
-let lists = 0;
-
 function notify() {
   for (const listener of listeners) listener();
 }
@@ -151,38 +138,32 @@ export function useTaskManager() {
   );
 }
 
-export function hostTaskManagerFooter() {
-  footerHosts += 1;
-  notify();
+function createPresenceCounter() {
+  let count = 0;
 
-  return () => {
-    footerHosts -= 1;
+  function mount() {
+    count++;
     notify();
-  };
+
+    return () => {
+      count--;
+      notify();
+    };
+  }
+
+  function usePresent() {
+    return useSyncExternalStore(
+      subscribe,
+      () => count > 0,
+      () => false,
+    );
+  }
+
+  return { mount, usePresent };
 }
 
-export function useTaskManagerFooter() {
-  return useSyncExternalStore(
-    subscribe,
-    () => footerHosts > 0,
-    () => false,
-  );
-}
+export const { mount: hostTaskManagerFooter, usePresent: useTaskManagerFooter } =
+  createPresenceCounter();
 
-export function mountTaskManagerList() {
-  lists += 1;
-  notify();
-
-  return () => {
-    lists -= 1;
-    notify();
-  };
-}
-
-export function useTaskManagerList() {
-  return useSyncExternalStore(
-    subscribe,
-    () => lists > 0,
-    () => false,
-  );
-}
+export const { mount: mountTaskManagerList, usePresent: useTaskManagerList } =
+  createPresenceCounter();

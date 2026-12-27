@@ -15,7 +15,6 @@ import {
   resetInboxSections,
   setInboxSectionsPersister,
   setInboxShowEmpty,
-  stepSection,
 } from "../lib/inbox-order.ts";
 
 describe("inbox section order", () => {
@@ -78,20 +77,6 @@ describe("inbox section order", () => {
       ...INBOX_SECTION_KEYS,
     ]);
   });
-
-  it("steps a section one place and stops at either end", () => {
-    assert.deepEqual(stepSection(INBOX_SECTION_KEYS, "run", -1), [
-      "need",
-      "failed",
-      "finished",
-      "run",
-      "ready",
-      "waiting",
-      "shelf",
-    ]);
-    assert.deepEqual(stepSection(INBOX_SECTION_KEYS, "need", -1), [...INBOX_SECTION_KEYS]);
-    assert.deepEqual(stepSection(INBOX_SECTION_KEYS, "shelf", 1), [...INBOX_SECTION_KEYS]);
-  });
 });
 
 describe("inbox section visibility", () => {
@@ -108,19 +93,23 @@ describe("inbox section visibility", () => {
   });
 });
 
+function installStorage(stored: Map<string, string>) {
+  Object.assign(globalThis, {
+    window: {
+      localStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => stored.set(key, value),
+        removeItem: (key: string) => stored.delete(key),
+      },
+    },
+  });
+}
+
 describe("inbox section storage", () => {
   it("stores only the choice the owner changed, so later defaults still apply", () => {
     const stored = new Map<string, string>();
 
-    Object.assign(globalThis, {
-      window: {
-        localStorage: {
-          getItem: (key: string) => stored.get(key) ?? null,
-          setItem: (key: string, value: string) => stored.set(key, value),
-          removeItem: (key: string) => stored.delete(key),
-        },
-      },
-    });
+    installStorage(stored);
 
     try {
       moveInboxGroup("shelf", "need", "before");
@@ -141,15 +130,7 @@ describe("inbox section storage", () => {
     const stored = new Map<string, string>();
     const persisted: string[][] = [];
 
-    Object.assign(globalThis, {
-      window: {
-        localStorage: {
-          getItem: (key: string) => stored.get(key) ?? null,
-          setItem: (key: string, value: string) => stored.set(key, value),
-          removeItem: (key: string) => stored.delete(key),
-        },
-      },
-    });
+    installStorage(stored);
 
     setInboxSectionsPersister((next) => {
       persisted.push([...next.order]);

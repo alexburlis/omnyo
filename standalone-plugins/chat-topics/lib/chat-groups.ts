@@ -33,6 +33,8 @@ export interface PlacedSection {
 
 export interface PlacedProject {
   projectId: string;
+  failedThreadIds: string[];
+  retrySection: ProjectSectionKey;
   sections: PlacedSection[];
   shelf: PlacedSection | null;
 }
@@ -65,6 +67,10 @@ function countRows(rows: readonly SectionRow[]): number {
 function chatRows(section: ProjectSection): PlacedSection {
   const rows = section.entries.map((entry): SectionRow => ({ kind: "chat", entry }));
 
+  return placedSection(section, rows);
+}
+
+function placedSection(section: ProjectSection, rows: SectionRow[]): PlacedSection {
   return {
     key: section.key,
     label: section.label,
@@ -116,22 +122,19 @@ export function placeGroups(
 
     if (rows.length === 0) return [];
 
-    return [
-      {
-        key: section.key,
-        label: section.label,
-        folded: section.folded,
-        count: countRows(rows),
-        rows,
-      },
-    ];
+    return [placedSection(section, rows)];
   });
 }
 
 export function placeProject(project: ProjectGroup, groups: readonly ChatGroup[]): PlacedProject {
+  const sections = placeGroups(project.sections, groups);
+  const failed = project.sections.find((section) => section.key === "failed");
+
   return {
     projectId: project.projectId,
-    sections: placeGroups(project.sections, groups),
+    failedThreadIds: failed?.entries.map((entry) => entry.node.thread.id) ?? [],
+    retrySection: sections.some((section) => section.key === "failed") ? "failed" : "need",
+    sections,
     shelf: project.shelf === null ? null : chatRows(project.shelf),
   };
 }

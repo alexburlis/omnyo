@@ -207,18 +207,27 @@ async function lockDatabase(path: string) {
 
   const exited = once(locker, "exit");
   const ready = once(locker.stdout, "data");
-  await Promise.race([
-    ready.then(([value]) => assert.equal(String(value), "locked")),
-    exited.then(() => {
-      throw new Error("SQLite lock helper exited before acquiring the lock");
-    }),
-  ]);
 
-  return async () => {
+  const unlock = async () => {
     locker.stdin.end();
     const [code] = await exited;
     assert.equal(code, 0);
   };
+
+  try {
+    await Promise.race([
+      ready.then(([value]) => assert.equal(String(value), "locked")),
+      exited.then(() => {
+        throw new Error("SQLite lock helper exited before acquiring the lock");
+      }),
+    ]);
+  } catch (error) {
+    if (locker.exitCode === null && locker.signalCode === null && locker.pid !== undefined)
+      await unlock();
+    throw error;
+  }
+
+  return unlock;
 }
 
 async function assertRetiredFirstTurn(test: Awaited<ReturnType<typeof fixture>>) {
@@ -290,9 +299,7 @@ describe("first-turn naming", () => {
 
     try {
       assert.deepEqual(await test.dispatch(), { action: "proceed" });
-      assert.equal((await test.configure()).tools.length, 0);
-      assert.equal((await test.tool()).applied, false);
-      assert.equal(test.requests.length, 0);
+      await assertRetiredFirstTurn(test);
       assert.equal(
         test.host.harness.logEntries.filter((entry) => entry.level === "warn").length,
         1,
@@ -562,15 +569,9 @@ describe("first-turn naming", () => {
     await paused(entered.promise, naming);
     await test.host.harness.dispose();
     release.release();
-    const outcomes = await Promise.allSettled([naming]);
+    await assert.rejects(naming, { name: "AbortError" });
     assert.equal(test.current().title, null);
     assert.equal(test.requests.length, 0);
-    const outcome = outcomes[0];
-    assert.ok(outcome);
-    assert.equal(outcome.status, "rejected");
-
-    if (outcome.status === "rejected")
-      assert.equal(z.object({ name: z.string() }).parse(outcome.reason).name, "AbortError");
   });
 
   it("waits for already-issued writes before disposal completes", async () => {

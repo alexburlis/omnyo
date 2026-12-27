@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useRealtime, useRpc, useSdk } from "@omnyo/plugin-sdk/app";
-import { z } from "zod";
-import type { rpcContract } from "./contract.ts";
+import { rpcContract } from "./contract.ts";
 import {
-  inboxStatusOrderSchema,
   readInboxStatusOrder,
   sameStatusOrder,
   statusOrderFromEntries,
@@ -11,7 +9,6 @@ import {
 } from "./inbox-layout.ts";
 import {
   applySyncedInboxSections,
-  inboxSectionsPayloadSchema,
   isDefaultSections,
   readCurrentInboxSections,
   sameInboxSectionsPayload,
@@ -23,10 +20,7 @@ import { CHANGED_CHANNEL, changedPayloadSchema } from "./records.ts";
 
 type RpcClient = ReturnType<typeof useRpc<typeof rpcContract>>;
 
-const preferencesOutputSchema = z.object({
-  sections: inboxSectionsPayloadSchema.nullable(),
-  statusOrder: inboxStatusOrderSchema.nullable(),
-});
+let disconnect: (() => void) | null = null;
 
 let activeRpc: RpcClient | null = null;
 
@@ -112,7 +106,7 @@ function pushStatusOrderToServer(next: ReadonlyMap<string, readonly string[]>) {
     })
     .then(
       (response) => {
-        const parsed = z.object({ statusOrder: inboxStatusOrderSchema }).safeParse(response);
+        const parsed = rpcContract["inbox.statusOrder.set"].output.safeParse(response);
 
         if (parsed.success && lastServerStatusOrder === sent) {
           lastServerStatusOrder = statusOrderFromEntries(parsed.data.statusOrder);
@@ -128,7 +122,7 @@ function pushStatusOrderToServer(next: ReadonlyMap<string, readonly string[]>) {
 function syncPreferences(rpc: RpcClient) {
   void rpc.call("inbox.preferences.get", {}).then(
     (raw) => {
-      const parsed = preferencesOutputSchema.safeParse(raw);
+      const parsed = rpcContract["inbox.preferences.get"].output.safeParse(raw);
 
       if (!parsed.success) return;
       const { sections, statusOrder } = parsed.data;
@@ -143,9 +137,7 @@ function syncPreferences(rpc: RpcClient) {
 
           void rpc.call("inbox.sections.set", payload).then(
             (saved) => {
-              const savedParsed = z
-                .object({ sections: inboxSectionsPayloadSchema })
-                .safeParse(saved);
+              const savedParsed = rpcContract["inbox.sections.set"].output.safeParse(saved);
 
               if (
                 savedParsed.success &&
@@ -185,6 +177,12 @@ export function useInboxPreferencesSync(): void {
 
     if (mountCount === 1) {
       setInboxSectionsPersister(pushSectionsToServer);
+      disconnect = sdk.subscribe({
+        event: "realtime:connection",
+        callback: (event) => {
+          if (event.state === "connected" && activeRpc) syncPreferences(activeRpc);
+        },
+      });
       syncPreferences(rpc);
     }
 
@@ -194,21 +192,12 @@ export function useInboxPreferencesSync(): void {
       if (mountCount <= 0) {
         mountCount = 0;
         activeRpc = null;
+        disconnect?.();
+        disconnect = null;
         setInboxSectionsPersister(null);
       }
     };
-  }, [rpc]);
-
-  useEffect(
-    () =>
-      sdk.subscribe({
-        event: "realtime:connection",
-        callback: (event) => {
-          if (event.state === "connected") syncPreferences(rpc);
-        },
-      }),
-    [sdk, rpc],
-  );
+  }, [rpc, sdk]);
 
   useRealtime(CHANGED_CHANNEL, (payload) => {
     const parsed = changedPayloadSchema.safeParse(payload);
@@ -230,13 +219,9 @@ export function useSyncedInboxStatusOrder() {
     getStatusOrderSnapshot,
   );
 
-  const push = useCallback((next: ReadonlyMap<string, readonly string[]>) => {
-    pushStatusOrderToServer(next);
-  }, []);
-
   return {
     statusOrder: snapshot.statusOrder,
     hydrated: snapshot.hydrated,
-    push,
+    push: pushStatusOrderToServer,
   };
 }

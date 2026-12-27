@@ -146,13 +146,8 @@ export function resolveAnswer(
 
   if (option === null && note === null) return null;
 
-  const answer: QuestionAnswer =
-    note === null
-      ? { selected: option === null || option === undefined ? [] : [option.value] }
-      : {
-          selected: option === null || option === undefined ? [] : [option.value],
-          freeText: note,
-        };
+  const selected = option === null || option === undefined ? [] : [option.value];
+  const answer: QuestionAnswer = note === null ? { selected } : { selected, freeText: note };
 
   return { id: model.question.id, revision: model.question.revision, answer };
 }

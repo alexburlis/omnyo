@@ -2,16 +2,22 @@ import { z } from "zod";
 import type { ChoiceItem, InboxEntry, InboxSnapshot } from "./inbox.ts";
 
 export type FeedOverlay =
-  | { kind: "choose"; key: string; items: readonly ChoiceItem[] }
-  | { kind: "wait"; key: string; step: "menu" | "date" | "event" }
-  | { kind: "stop"; key: string }
+  | { kind: "choose"; key: string; latch: string; items: readonly ChoiceItem[] }
+  | { kind: "wait"; key: string; latch: string; step: "menu" | "date" | "event" }
+  | { kind: "stop"; key: string; latch: string }
   | { kind: "bulk"; entries: readonly InboxEntry[] };
 
 export function deriveActiveOverlay(
   overlay: FeedOverlay | null,
   cursorKey: string | null,
+  current: Pick<InboxEntry, "latch"> | undefined,
+  canConfirmBulk: boolean,
 ): FeedOverlay | null {
-  return overlay === null || overlay.kind === "bulk" || overlay.key === cursorKey ? overlay : null;
+  if (!overlay) return null;
+
+  if (overlay.kind === "bulk") return canConfirmBulk ? overlay : null;
+
+  return overlay.key === cursorKey && overlay.latch === current?.latch ? overlay : null;
 }
 
 export type ToastState =

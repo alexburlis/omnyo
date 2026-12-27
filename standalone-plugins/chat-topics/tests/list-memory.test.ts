@@ -2,21 +2,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { openIntentFromClick } from "../lib/list-memory.ts";
 
-function mouseClickEvent(
-  overrides: {
-    button?: number;
-    shiftKey?: boolean;
-    metaKey?: boolean;
-    ctrlKey?: boolean;
-    altKey?: boolean;
-  } = {},
-) {
+function mouseClickEvent(overrides: Partial<Parameters<typeof openIntentFromClick>[0]> = {}) {
   return {
-    button: overrides.button ?? 0,
-    shiftKey: overrides.shiftKey ?? false,
-    metaKey: overrides.metaKey ?? false,
-    ctrlKey: overrides.ctrlKey ?? false,
-    altKey: overrides.altKey ?? false,
+    button: 0,
+    shiftKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    ...overrides,
   };
 }
 

@@ -127,20 +127,21 @@ describe("shared work presentation", () => {
     assert.equal(item.thread.work?.requiredInput.length, 1);
   });
 
+  const reviewFixes = () =>
+    ({
+      id: "job",
+      kind: "workflow",
+      phase: "running",
+      label: "Review fixes",
+      actor: { kind: "agent", id: null, label: "Fixer" },
+    }) as const;
+
   it("surfaces an optional decision while retaining working activity and clears after resolution", () => {
     const item = node("working", {
       optionalInput: [
         { id: "optional", kind: "question", label: "Where should personal docs live?" },
       ],
-      activity: [
-        {
-          id: "job",
-          kind: "workflow",
-          phase: "running",
-          label: "Review fixes",
-          actor: { kind: "agent", id: null, label: "Fixer" },
-        },
-      ],
+      activity: [reviewFixes()],
     });
 
     assert.equal(item.state, "run");
@@ -158,15 +159,7 @@ describe("shared work presentation", () => {
       chat("job", "working", {
         parentThreadId: "root",
         work: work("working", {
-          activity: [
-            {
-              id: "job",
-              kind: "workflow",
-              phase: "running",
-              label: "Review fixes",
-              actor: { kind: "agent", id: null, label: "Fixer" },
-            },
-          ],
+          activity: [reviewFixes()],
         }),
       }),
       chat("choice", "open", {

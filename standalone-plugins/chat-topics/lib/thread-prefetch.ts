@@ -41,10 +41,6 @@ export function useThreadPrefetchHandlers({
     [cancel, disabled, prefetch, threadId],
   );
 
-  const onPointerLeave = useCallback(() => {
-    cancel();
-  }, [cancel]);
-
   const onPointerDown = useCallback(
     (event: PointerEvent<HTMLElement>) => {
       cancel();
@@ -62,5 +58,5 @@ export function useThreadPrefetchHandlers({
     prefetch(threadId);
   }, [cancel, disabled, prefetch, threadId]);
 
-  return { onPointerEnter, onPointerLeave, onPointerDown, onFocus };
+  return { onPointerEnter, onPointerLeave: cancel, onPointerDown, onFocus };
 }

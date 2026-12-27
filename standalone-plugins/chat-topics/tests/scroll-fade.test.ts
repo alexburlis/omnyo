@@ -6,18 +6,16 @@ const view = { clientHeight: 400, scrollHeight: 1000 };
 
 describe("sidebar scroll fades", () => {
   it("shows no fade when the content fits or overflows by a rounding sliver", () => {
-    assert.deepEqual(scrollFadeEdges({ scrollTop: 0, scrollHeight: 400, clientHeight: 400 }), {
-      top: false,
-      bottom: false,
-    });
-    assert.deepEqual(scrollFadeEdges({ scrollTop: 0, scrollHeight: 300, clientHeight: 400 }), {
-      top: false,
-      bottom: false,
-    });
-    assert.deepEqual(scrollFadeEdges({ scrollTop: 2, scrollHeight: 402, clientHeight: 400 }), {
-      top: false,
-      bottom: false,
-    });
+    for (const [scrollTop, scrollHeight] of [
+      [0, 400],
+      [0, 300],
+      [2, 402],
+    ] as const) {
+      assert.deepEqual(scrollFadeEdges({ scrollTop, scrollHeight, clientHeight: 400 }), {
+        top: false,
+        bottom: false,
+      });
+    }
   });
 
   it("fades only the edge that has content behind it", () => {

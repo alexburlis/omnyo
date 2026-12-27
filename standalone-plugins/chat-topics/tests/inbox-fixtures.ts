@@ -1,3 +1,4 @@
+import type { ThreadQuestion } from "../lib/questions.ts";
 import type {
   InboxCard,
   InboxCounts,
@@ -156,5 +157,37 @@ export function snapshot(change: Partial<InboxSnapshot> = {}): InboxSnapshot {
     counts: counts(),
     lastMove: null,
     ...change,
+  };
+}
+
+export function ask(
+  id: string,
+  threadId: string,
+  change: Partial<ThreadQuestion["question"]> = {},
+  createdAt = 1,
+): ThreadQuestion {
+  return {
+    id,
+    threadId,
+    revision: 3,
+    question: {
+      key: null,
+      prompt: `Prompt ${id}`,
+      context: null,
+      shortLabel: "Question",
+      mode: "required",
+      multiSelect: false,
+      allowFreeText: true,
+      additiveNotes: true,
+      options: [],
+      delegable: false,
+      ...change,
+    },
+    state: "open",
+    answer: null,
+    queuedMessageId: null,
+    answeredBy: null,
+    createdAt,
+    updatedAt: createdAt,
   };
 }

@@ -1,3 +1,4 @@
+import { ask } from "./inbox-fixtures.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -14,38 +15,6 @@ import {
 
 type Asked = ThreadQuestion["question"];
 
-function ask(
-  id: string,
-  threadId: string,
-  change: Partial<Asked> = {},
-  createdAt = 1,
-): ThreadQuestion {
-  return {
-    id,
-    threadId,
-    revision: 3,
-    question: {
-      key: null,
-      prompt: `Prompt ${id}`,
-      context: null,
-      shortLabel: "Question",
-      mode: "required",
-      multiSelect: false,
-      allowFreeText: true,
-      additiveNotes: true,
-      options: [],
-      delegable: false,
-      ...change,
-    },
-    state: "open",
-    answer: null,
-    queuedMessageId: null,
-    answeredBy: null,
-    createdAt,
-    updatedAt: createdAt,
-  };
-}
-
 const OPTIONS: Asked["options"] = [
   { value: "a", label: "Alpha", description: "First", preview: null, recommended: true },
   { value: "b", label: "Beta", description: null, preview: null, recommended: false },
@@ -55,8 +24,6 @@ function quick(question: ThreadQuestion): Extract<AnswerModel, { kind: "quick" }
   const model = answerModel({ questionIds: [question.id] }, question.threadId, [question]);
 
   assert.equal(model?.kind, "quick");
-
-  if (model?.kind !== "quick") throw new Error("Expected a quick answer model");
 
   return model;
 }

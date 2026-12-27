@@ -1,10 +1,5 @@
 import { useSyncExternalStore } from "react";
 
-export type DecisionPane =
-  | { kind: "card" }
-  | { kind: "queue" }
-  | { kind: "source"; target: string };
-
 export interface DecisionSelectionState {
   selectedId: string | null;
   pane: "card" | "queue" | "source";
@@ -43,10 +38,6 @@ function subscribe(listener: () => void) {
   };
 }
 
-function snapshot(): DecisionSelectionState {
-  return current;
-}
-
 export function selectDecisionThread(threadId: string | null) {
   emit({ selectedId: threadId, pane: "card", sourceTarget: null });
 }
@@ -70,5 +61,5 @@ export function getDecisionSelection(): DecisionSelectionState {
 }
 
 export function useDecisionSelection(): DecisionSelectionState {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(subscribe, getDecisionSelection, getDecisionSelection);
 }

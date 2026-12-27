@@ -52,11 +52,6 @@ export function groupThreadOf(thread: PluginSidebarThread): GroupThread {
   };
 }
 
-export interface RowMark {
-  icon: string;
-  label: string;
-}
-
 const STATE_OF_WORK: Readonly<Record<WorkSummary["primary"]["label"], ChatState>> = {
   "needs-you": "need",
   failed: "failed",
@@ -160,14 +155,6 @@ export function newestFirst(a: ChatNode, b: ChatNode): number {
   return threadActivityAt(b.thread) - threadActivityAt(a.thread) || newestCreatedFirst(a, b);
 }
 
-/**
- * Live child subchats always appear before historical earlier chats, with each
- * group ordered newest first so recent work and latest predecessors come first.
- */
-export function childOrder(a: ChatNode, b: ChatNode): number {
-  return Number(a.continuation) - Number(b.continuation) || newestFirst(a, b);
-}
-
 export interface ChatTree {
   roots: ChatNode[];
   shelf: ChatNode[];
@@ -241,16 +228,15 @@ function handoffPredecessorsResolver(
     if (cached !== undefined) return cached;
 
     const predecessors = new Set<string>();
-    const seen = new Set<string>([headId]);
     let current = allById.get(headId);
 
     while (
       current !== undefined &&
       current.originKind === "handoff" &&
       current.sourceThreadId !== null &&
-      !seen.has(current.sourceThreadId)
+      current.sourceThreadId !== headId &&
+      !predecessors.has(current.sourceThreadId)
     ) {
-      seen.add(current.sourceThreadId);
       predecessors.add(current.sourceThreadId);
       current = allById.get(current.sourceThreadId);
     }
@@ -342,15 +328,12 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
   }
 
   const settle = (node: ChatNode) => {
-    node.children.sort(childOrder);
+    node.children.sort(newestFirst);
 
     for (const child of node.children) {
       settle(child);
       node.descendants += 1 + child.descendants;
     }
-
-    node.family = [node.thread];
-    node.state = node.own;
   };
 
   for (const root of roots) settle(root);
@@ -558,10 +541,6 @@ export interface InboxSection {
   folded: boolean;
 }
 
-export function inboxRoots(tree: ChatTree): ChatNode[] {
-  return tree.roots;
-}
-
 const INBOX_SECTIONS: readonly { id: InboxSectionId; label: string; folded: boolean }[] = [
   { id: "run", label: "Running", folded: false },
   { id: "need", label: "Needs you", folded: false },
@@ -575,7 +554,7 @@ const INBOX_SECTIONS: readonly { id: InboxSectionId; label: string; folded: bool
 
 export function inboxSections(tree: ChatTree): InboxSection[] {
   return INBOX_SECTIONS.flatMap((section) => {
-    const roots = inboxRoots(tree)
+    const roots = tree.roots
       .filter((root) => rootAttention(root).state === section.id)
       .sort(section.id === "run" ? newestCreatedFirst : newestFirst);
 

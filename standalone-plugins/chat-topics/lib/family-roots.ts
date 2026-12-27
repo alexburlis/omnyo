@@ -1,8 +1,6 @@
 export interface FamilyThread {
   id: string;
-  projectId: string;
   parentThreadId: string | null;
-  shelvedAt: number | null;
 }
 
 export function familyRoots(threads: readonly FamilyThread[]): Map<string, string> {

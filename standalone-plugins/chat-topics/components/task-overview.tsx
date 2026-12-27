@@ -50,12 +50,10 @@ function ChatTasks({
   thread,
   title,
   query,
-  supported,
 }: {
   thread: HostUsage["threads"][number];
   title: string;
   query: string;
-  supported: boolean;
 }) {
   const titleMatches = title.toLowerCase().includes(query);
 
@@ -90,17 +88,15 @@ function ChatTasks({
       <details className="ct-task-chat" open={query && !titleMatches ? true : undefined}>
         <summary
           className="ct-task-chat-title"
-          aria-label={`${title}, CPU ${supported ? percent(thread.cpuPercent) : "unavailable"}, RAM ${supported ? memoryLabel(thread.memoryBytes) : "unavailable"}`}
+          aria-label={`${title}, CPU ${percent(thread.cpuPercent)}, RAM ${memoryLabel(thread.memoryBytes)}`}
         >
           <span className="ct-task-name">
             <Icon name="ChevronRight" aria-hidden className="ct-task-chevron" />
             <strong title={title}>{title}</strong>
           </span>
-          <span aria-label={`CPU ${percent(thread.cpuPercent)}`}>
-            {supported ? percent(thread.cpuPercent) : "—"}
-          </span>
+          <span aria-label={`CPU ${percent(thread.cpuPercent)}`}>{percent(thread.cpuPercent)}</span>
           <span aria-label={`RAM ${memoryLabel(thread.memoryBytes)}`}>
-            {supported ? memoryLabel(thread.memoryBytes) : "—"}
+            {memoryLabel(thread.memoryBytes)}
           </span>
         </summary>
         {tasks.length ? (
@@ -129,8 +125,8 @@ function ChatTasks({
                 >
                   {processName(task.name)} <small>{task.pid}</small>
                 </span>
-                <span>{supported ? percent(task.cpuPercent) : "—"}</span>
-                <span>{supported ? memoryLabel(task.memoryBytes) : "—"}</span>
+                <span>{percent(task.cpuPercent)}</span>
+                <span>{memoryLabel(task.memoryBytes)}</span>
               </div>
             </ResourceContextMenu>
           ))
@@ -177,8 +173,6 @@ export function TaskOverview({
               a.title.localeCompare(b.title) || a.thread.threadId.localeCompare(b.thread.threadId),
           )
       : [];
-
-  const supported = host?.coverage === "complete" || host?.coverage === "partial";
 
   const stateMessage =
     usage.kind === "failed"
@@ -277,13 +271,7 @@ export function TaskOverview({
         ) : (
           <>
             {threads.map(({ thread, title }) => (
-              <ChatTasks
-                key={thread.threadId}
-                thread={thread}
-                title={title}
-                query={query}
-                supported={supported}
-              />
+              <ChatTasks key={thread.threadId} thread={thread} title={title} query={query} />
             ))}
             {query && (
               <p className="ct-task-empty ct-task-no-match" role="status">

@@ -251,10 +251,8 @@ export function buildInboxFeedItems({
     roots.push({
       ...first,
       key: feedItemKey(first.section, id),
-      section: first.section,
       family: node,
       shown: own.length > 0 ? first.shown : null,
-      ready: first.ready,
     });
   }
 

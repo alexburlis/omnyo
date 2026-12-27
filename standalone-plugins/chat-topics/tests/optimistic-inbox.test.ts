@@ -39,14 +39,12 @@ function ids(entries: readonly { threadId: string }[]): string[] {
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => undefined;
-  let reject: (error: Error) => void = () => undefined;
 
-  const promise = new Promise<T>((done, fail) => {
+  const promise = new Promise<T>((done) => {
     resolve = done;
-    reject = fail;
   });
 
-  return { promise, resolve, reject };
+  return { promise, resolve };
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -267,7 +265,6 @@ describe("second command on a pending row", () => {
     first.resolve(DONE);
     assert.deepEqual(await one, DONE);
     assert.deepEqual(await two, DONE);
-    await tick();
     assert.deepEqual(sent, ["shelve", "unshelve"]);
     assert.deepEqual(idle, ["a"]);
   });

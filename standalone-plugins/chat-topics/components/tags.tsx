@@ -13,10 +13,6 @@ function hostChoice(tag: Tag, selected: boolean): PluginThreadActionChoice {
     : { id: tag.id, label: `${tag.icon} ${tag.label}`, selected };
 }
 
-function picked(value: string): string | null {
-  return value === NO_TAG ? null : value;
-}
-
 export function tagMenuItems(
   tags: readonly Tag[],
   current: Tag | null,
@@ -40,7 +36,7 @@ export function tagMenuItems(
           ],
         },
         run: ({ value }) => {
-          if (value !== undefined) pick(picked(value));
+          if (value !== undefined) pick(value === NO_TAG ? null : value);
         },
       },
     },

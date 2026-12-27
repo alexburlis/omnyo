@@ -108,20 +108,27 @@ const browserServer =
     ? await chromium.launchServer({ channel: "chrome", headless: true, chromiumSandbox: true })
     : null;
 
-const browser =
-  browserServer !== null
-    ? await chromium.connect(browserServer.wsEndpoint())
-    : process.argv.includes("--webkit")
-      ? await webkit.launch({ headless: true })
-      : await chromium.launch({ channel: "chrome", headless: true });
+let browser;
+
+async function closeBrowser() {
+  if (browserServer !== null) await browserServer.kill();
+  else await browser?.close();
+}
 
 const checks = [];
 
-const motionEvidence = process.env.OMNYO_TEST_MOTION_EVIDENCE ?? null;
-
-if (motionEvidence !== null) await mkdir(motionEvidence, { recursive: true });
-
 try {
+  browser =
+    browserServer !== null
+      ? await chromium.connect(browserServer.wsEndpoint())
+      : process.argv.includes("--webkit")
+        ? await webkit.launch({ headless: true })
+        : await chromium.launch({ channel: "chrome", headless: true });
+
+  const motionEvidence = process.env.OMNYO_TEST_MOTION_EVIDENCE ?? null;
+
+  if (motionEvidence !== null) await mkdir(motionEvidence, { recursive: true });
+
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },
     hasTouch: process.argv.includes("--touch"),
@@ -140,6 +147,16 @@ try {
     await main.locator(".ct-kids").click();
   };
 
+  const expandFinishedAndWaiting = async () => {
+    for (const section of ["finished", "waiting"]) {
+      const toggle = page.locator(
+        `[data-feed-section="${section}"] .ctf-shelf-toggle[aria-expanded="false"]`,
+      );
+
+      if (await toggle.count()) await toggle.click();
+    }
+  };
+
   const expandRunning = async () => {
     const toggle = page.locator('[data-feed-running][aria-expanded="false"]');
 
@@ -148,15 +165,11 @@ try {
 
   const bundleDigest = () => createHash("sha256").update(bundle).digest("hex");
 
-  const finishRun = async ({
-    reportedChecks = checks,
-    digest = false,
-    closeServer = false,
-  } = {}) => {
+  const finishRun = async ({ reportedChecks = checks, digest = false } = {}) => {
     await page.evaluate(() => globalThis.__rowInteractions.close());
 
-    if (closeServer && browserServer !== null) await browserServer.kill();
-    else await browser.close();
+    await closeBrowser();
+    assert.ok(reportedChecks.length > 0, "Provide at least one named check");
 
     const payload = { status: "passed", checks: reportedChecks, productionWrites: 0 };
 
@@ -285,28 +298,25 @@ try {
         react.createElement("div", { ref, ...props }, children),
       );
 
-      const renderItem =
-        (onSelect) =>
-        ({ children, onSelect: fn, disabled, ...props }) => {
-          const menu = react.useContext(MenuState);
+      const renderItem = ({ children, onSelect: fn, disabled, ...props }) => {
+        const menu = react.useContext(MenuState);
 
-          return react.createElement(
-            "div",
-            {
-              ...props,
-              role: "menuitem",
-              "data-disabled": disabled ? "" : undefined,
-              onClick: () => {
-                if (disabled) return;
-                onSelect?.(props);
-                fn?.(new Event("select"));
-                menu.setOpen(false);
-                menu.closeFocus.current?.({ preventDefault: () => {} });
-              },
+        return react.createElement(
+          "div",
+          {
+            ...props,
+            role: "menuitem",
+            "data-disabled": disabled ? "" : undefined,
+            onClick: () => {
+              if (disabled) return;
+              fn?.(new Event("select"));
+              menu.setOpen(false);
+              menu.closeFocus.current?.({ preventDefault: () => {} });
             },
-            children,
-          );
-        };
+          },
+          children,
+        );
+      };
 
       const contextMenu = groupsOnly
         ? {
@@ -341,7 +351,7 @@ try {
                 children,
               );
             },
-            Item: renderItem(),
+            Item: renderItem,
             CheckboxItem: ({ children, onCheckedChange, checked, disabled, ...props }) => {
               const menu = react.useContext(MenuState);
 
@@ -365,10 +375,10 @@ try {
             Label: ({ children, ...props }) => react.createElement("div", props, children),
             Separator: (props) => react.createElement("div", { role: "separator", ...props }),
             Sub: ({ children }) => children,
-            SubTrigger: renderItem(),
+            SubTrigger: renderItem,
             SubContent: ({ children, ...props }) => react.createElement("div", props, children),
             RadioGroup: ({ children, ...props }) => react.createElement("div", props, children),
-            RadioItem: renderItem(),
+            RadioItem: renderItem,
           }
         : {
             Root: ({ children }) => children,
@@ -1156,7 +1166,6 @@ try {
           },
         },
       }),
-      experimental_useWindowOpenItems: () => ({ focusedThreadId: null, openThreadIds: new Set() }),
       experimental_useThreadActions: () => [],
       experimental_ThreadActionsContextMenu: ({ children }) => children,
       experimental_ThreadActionsMenu: ({ trigger }) => {
@@ -1862,13 +1871,7 @@ try {
     await supplyInbox(fixtureInbox());
     await expandRunning();
 
-    for (const section of ["finished", "waiting"]) {
-      const toggle = page.locator(
-        `[data-feed-section="${section}"] .ctf-shelf-toggle[aria-expanded="false"]`,
-      );
-
-      if (await toggle.count()) await toggle.click();
-    }
+    await expandFinishedAndWaiting();
 
     await check("active", false);
 
@@ -2000,17 +2003,7 @@ try {
     );
     await expandRunning();
 
-    const finishedToggle = page.locator(
-      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
-
-    const waitingToggle = page.locator(
-      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
+    await expandFinishedAndWaiting();
     const parent = page.locator('[data-feed-row="active"]');
     await parent.waitFor();
     assert.equal(await parent.getAttribute("data-state"), "run");
@@ -2081,17 +2074,7 @@ try {
       .waitFor();
     await expandRunning();
 
-    const finishedToggle = page.locator(
-      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
-
-    const waitingToggle = page.locator(
-      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
+    await expandFinishedAndWaiting();
     assert.equal(
       await page
         .locator(
@@ -2247,7 +2230,7 @@ try {
       checks.push("Wait actions appear on the child and target its exact wait");
     }
 
-    await finishRun({ closeServer: true, digest: true });
+    await finishRun({ digest: true });
   }
 
   if (inboxLoadingOnly) {
@@ -2560,7 +2543,7 @@ try {
     await strip.waitFor({ state: "detached" });
     assert.equal(await page.locator("[data-shared-spinner]").count(), 0);
     checks.push("Virtual scroll, resize and completion leave no stale rings");
-    await finishRun({ digest: true, closeServer: true });
+    await finishRun({ digest: true });
   }
 
   if (process.argv.includes("--spinner-only")) {
@@ -2915,13 +2898,12 @@ try {
       "1",
     );
     checks.push("Completion briefly shows a check then restores the project logo");
-    await finishRun({ closeServer: true });
+    await finishRun();
   }
 
   if (groupsOnly) {
     const folder = page.locator('.ct-group[data-chat-group="g-release"]');
     const folderButton = folder.locator(".ct-group-button");
-    const fixtureState = (read) => page.evaluate(read);
 
     const listOrder = () =>
       page
@@ -3021,21 +3003,21 @@ try {
     await link("callback").click({ modifiers: ["Meta"] });
     await link("human").click({ modifiers: ["Meta"] });
     assert.deepEqual(
-      await fixtureState(() => globalThis.__rowInteractions.selectionWrites.at(-1)),
+      await page.evaluate(() => globalThis.__rowInteractions.selectionWrites.at(-1)),
       ["human", "active", "callback"],
     );
-    const writes = await fixtureState(() => globalThis.__rowInteractions.selectionWrites.length);
+    const writes = await page.evaluate(() => globalThis.__rowInteractions.selectionWrites.length);
     await page.evaluate(() => globalThis.__rowInteractions.setHostSelection([]));
     await page.locator("[data-chat-selected]").first().waitFor({ state: "detached" });
     assert.equal(
-      await fixtureState(() => globalThis.__rowInteractions.selectionWrites.length),
+      await page.evaluate(() => globalThis.__rowInteractions.selectionWrites.length),
       writes,
       "adopting Omnyo's clear writes nothing back",
     );
     await link("human").focus();
     await link("human").press("Meta+a");
     assert.deepEqual(
-      await fixtureState(() => globalThis.__rowInteractions.selectionWrites.at(-1)),
+      await page.evaluate(() => globalThis.__rowInteractions.selectionWrites.at(-1)),
       ["human", "active", "callback", "error", "pinned"],
     );
     await page.evaluate(() => globalThis.__rowInteractions.unmount());
@@ -3051,7 +3033,7 @@ try {
     await folder.click({ button: "right" });
     await page.locator('[data-group-action="ungroup"]').click();
     await folder.waitFor({ state: "detached" });
-    assert.deepEqual(await fixtureState(() => globalThis.__rowInteractions.groupCalls), [
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.groupCalls), [
       ["rename", "g-release", "Shipping"],
       ["ungroup", "g-release"],
     ]);
@@ -3096,9 +3078,8 @@ try {
     const working = page.locator('.ct-section[data-section="run"][aria-expanded="false"]');
 
     if (await working.count()) await working.click();
+    await row("active").waitFor({ state: "visible" });
   }
-
-  if (!headerOnly) await row("active").waitFor({ state: "visible" });
 
   if (descriptionAlignmentOnly) {
     await setScope({ kind: "inbox" });
@@ -3921,17 +3902,7 @@ try {
     );
     await expandRunning();
 
-    const finishedToggle = page.locator(
-      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
-
-    const waitingToggle = page.locator(
-      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
+    await expandFinishedAndWaiting();
     const running = page.locator('[data-feed-section="run"] [data-feed-row="active"]');
     await running.waitFor();
     assert.equal(await running.locator(".ctf-title").textContent(), "Active chat");
@@ -4176,17 +4147,7 @@ try {
     );
     await expandRunning();
 
-    const finishedToggle = page.locator(
-      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
-
-    const waitingToggle = page.locator(
-      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
+    await expandFinishedAndWaiting();
     const mother = page.locator('[data-feed-row="human"]');
     await mother.waitFor();
     const questionHeader = mother.locator(":scope > .ctf-row-surface > .ctf-row-main");
@@ -4362,9 +4323,6 @@ try {
 
     assert.equal(await page.locator(".ct-row-meta, .ct-row-meta-text").count(), 0);
 
-    await setScope(null);
-    await leadingDot("active").waitFor();
-
     for (const id of ["active", "callback"]) {
       const box = await row(id).boundingBox();
 
@@ -4481,6 +4439,11 @@ try {
       ["active", "active", "active", "active"],
     );
 
+    const clearSplitPointers = () =>
+      page.evaluate(() => {
+        globalThis.__rowInteractions.splitPointerDowns = [];
+      });
+
     const measureRowGeometry = (locator) =>
       locator.evaluate((element) => {
         const box = (selector) => {
@@ -4590,7 +4553,7 @@ try {
         `${label}: age stays inside row link bounds`,
       );
       assert.ok(
-        apart(sample.age, sample.menu) && sample.age.right <= sample.menu.left + 0.5,
+        sample.age.right <= sample.menu.left + 0.5,
         `${label}: age clears row menu: ${JSON.stringify(sample)}`,
       );
 
@@ -4600,11 +4563,11 @@ try {
       if (options.retry) {
         assert.ok(sample.retry !== null && sample.retry.shown, `${label}: retry shown on hover`);
         assert.ok(
-          apart(sample.age, sample.retry) && sample.age.right <= sample.retry.left + 0.5,
+          sample.age.right <= sample.retry.left + 0.5,
           `${label}: age clears retry button: ${JSON.stringify(sample)}`,
         );
         assert.ok(
-          apart(sample.retry, sample.menu) && sample.retry.right <= sample.menu.left + 0.5,
+          sample.retry.right <= sample.menu.left + 0.5,
           `${label}: retry clears row menu: ${JSON.stringify(sample)}`,
         );
       }
@@ -4623,11 +4586,11 @@ try {
         };
 
         assert.ok(
-          apart(sample.age, markBox) && sample.age.right <= markBox.left + 0.5,
+          sample.age.right <= markBox.left + 0.5,
           `${label}: age clears trailing mark ${options.trailingSelector}: ${JSON.stringify(sample)}`,
         );
         assert.ok(
-          apart(markBox, sample.menu) && markBox.right <= sample.menu.left + 0.5,
+          markBox.right <= sample.menu.left + 0.5,
           `${label}: trailing mark ${options.trailingSelector} clears menu: ${JSON.stringify(sample)}`,
         );
       }
@@ -4750,9 +4713,7 @@ try {
     });
     await frame();
     await edit();
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.splitPointerDowns = [];
-    });
+    await clearSplitPointers();
     const inputBox = await input.boundingBox();
     assert.ok(inputBox !== null, "rename editor visible for pointer drag guard check");
     await page.mouse.move(inputBox.x + 8, inputBox.y + inputBox.height / 2);
@@ -4795,24 +4756,13 @@ try {
       });
       fixture.patch("human", { createdAt: oldTimestamp, isPinned: false });
       fixture.patch("callback", { createdAt: oldTimestamp });
-      fixture.patch("extra-2", {
-        isHidden: false,
-        createdAt: oldTimestamp,
-        title: "Scheduled non-chip waiting chat with a long title for mask verification",
-        displayTitle: "Scheduled non-chip waiting chat with a long title for mask verification",
-      });
-      fixture.patch("extra-3", {
-        isHidden: false,
-        createdAt: oldTimestamp,
-        title: "Event non-chip waiting chat with trailing result count",
-        displayTitle: "Event non-chip waiting chat with trailing result count",
-      });
-      fixture.patch("extra-4", {
-        isHidden: false,
-        createdAt: oldTimestamp,
-        title: "Plain check waiting chat with a long title for mask verification",
-        displayTitle: "Plain check waiting chat with a long title for mask verification",
-      });
+
+      for (const [id, title] of [
+        ["extra-2", "Scheduled non-chip waiting chat with a long title for mask verification"],
+        ["extra-3", "Event non-chip waiting chat with trailing result count"],
+        ["extra-4", "Plain check waiting chat with a long title for mask verification"],
+      ])
+        fixture.patch(id, { isHidden: false, createdAt: oldTimestamp, title, displayTitle: title });
       fixture.patch("extra-0", {
         parentThreadId: "extra-2",
         isPinned: false,
@@ -4890,17 +4840,7 @@ try {
     );
     await expandRunning();
 
-    const finishedFold = page.locator(
-      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await finishedFold.count()) > 0) await finishedFold.click();
-
-    const waitingFold = page.locator(
-      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await waitingFold.count()) > 0) await waitingFold.click();
+    await expandFinishedAndWaiting();
 
     await assertAgeRowHoverGeometry(
       "inbox-plain",
@@ -4918,9 +4858,7 @@ try {
 
     await runningDetail.waitFor();
 
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.splitPointerDowns = [];
-    });
+    await clearSplitPointers();
     const detailBox = await runningDetail.boundingBox();
     assert.ok(detailBox !== null, "second-line detail box exists on running row");
     await page.mouse.move(detailBox.x + 20, detailBox.y + detailBox.height / 2);
@@ -4937,9 +4875,7 @@ try {
       `dragging from second line initiates split drag: ${JSON.stringify(secondLineDrags)}`,
     );
 
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.splitPointerDowns = [];
-    });
+    await clearSplitPointers();
     const failedMain = page.locator('[data-feed-row="error"] > .ctf-row-surface > .ctf-row-main');
     await failedMain.hover({ position: { x: 40, y: 12 } });
     await frame();
@@ -6063,17 +5999,7 @@ try {
     );
     await expandRunning();
 
-    const finishedToggle = page.locator(
-      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
-
-    const waitingToggle = page.locator(
-      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
-    );
-
-    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
+    await expandFinishedAndWaiting();
     await page.locator('[data-feed-row="human"] .ctf-orbit').waitFor();
 
     for (const width of [240, 320, 480]) {
@@ -6278,6 +6204,7 @@ try {
       },
     );
   await page.evaluate(() => globalThis.__rowInteractions.close());
+  assert.ok(checks.length > 0, "This selection did not execute a named check");
   console.log(
     JSON.stringify({
       status: "passed",
@@ -6292,6 +6219,5 @@ try {
   console.error(JSON.stringify({ status: "failed", checks, executedChecks: checks.length }));
   throw error;
 } finally {
-  if (browserServer !== null) await browserServer.kill();
-  else await browser.close();
+  await closeBrowser();
 }

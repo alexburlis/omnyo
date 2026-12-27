@@ -97,6 +97,7 @@ import {
   predictRetry,
   openTarget,
   pickedDate,
+  plural,
   primaryIntent,
   proposalOf,
   primaryLabel,
@@ -185,6 +186,7 @@ import {
 } from "./state-dot.tsx";
 import { tagMenuItems } from "./tags.tsx";
 import {
+  BotOriginMark,
   RemoteMachineIcon,
   RowAgeSlot,
   RowChip,
@@ -320,6 +322,7 @@ interface FeedContext {
   tags: readonly Tag[];
   tagOf: (threadId: string) => Tag | null;
   pickTag: (threadId: string, tagId: string | null) => void;
+  focusItem: (item: Item) => void;
   open: (item: Item, split: boolean | ExperimentalAppOpenIntent) => void;
   primary: (item: Item, focused: boolean) => void;
   decide: (item: Item, choice: "approve" | "deny") => void;
@@ -369,10 +372,6 @@ function trailingMark(item: Item, dot: DotKind): RowMark | null {
   return needsYou(item) && mark !== "failed" ? null : mark;
 }
 
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
-
 export { openIntentFromClick };
 
 export function openFromClick(
@@ -397,6 +396,15 @@ const ROW_CLICK_EXCLUDED =
 const ROW_POINTER_EXCLUDED =
   "a, button, input, textarea, select, [role='button'], [contenteditable], .ctf-card-body, .ctf-wait-peek";
 
+function acceptsRowTarget(event: MouseEvent<HTMLDivElement>, selector: string) {
+  const { target, currentTarget } = event;
+
+  if (!(target instanceof Element) || !currentTarget.contains(target)) return false;
+  const excluded = target.closest(selector);
+
+  return excluded === null || !currentTarget.contains(excluded);
+}
+
 function beginSurfaceSplitDrag(
   event: ReactPointerEvent<HTMLDivElement>,
   editing: boolean,
@@ -404,13 +412,7 @@ function beginSurfaceSplitDrag(
 ) {
   if (editing || onPointerDown === undefined) return;
 
-  const target = event.target;
-
-  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
-
-  const excluded = target.closest(ROW_POINTER_EXCLUDED);
-
-  if (excluded !== null && event.currentTarget.contains(excluded)) return;
+  if (!acceptsRowTarget(event, ROW_POINTER_EXCLUDED)) return;
 
   onPointerDown(event);
 }
@@ -419,13 +421,7 @@ function openRowFromClick(
   event: MouseEvent<HTMLDivElement>,
   open: (split: boolean, openIntent: ExperimentalAppOpenIntent) => void,
 ) {
-  const target = event.target;
-
-  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
-
-  const excluded = target.closest(ROW_CLICK_EXCLUDED);
-
-  if (excluded !== null && event.currentTarget.contains(excluded)) return;
+  if (!acceptsRowTarget(event, ROW_CLICK_EXCLUDED)) return;
 
   if (!(window.getSelection()?.isCollapsed ?? true)) return;
 
@@ -781,16 +777,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
             ) : null}
             {unread ? <UnreadDot /> : null}
             <span className="ctf-kid-text">
-              {thread.originPluginId !== null ? (
-                <span
-                  className="ct-bot-mark"
-                  data-bot-origin=""
-                  title="Started by a bot"
-                  aria-label="Started by a bot"
-                >
-                  <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
-                </span>
-              ) : null}
+              {thread.originPluginId !== null ? <BotOriginMark /> : null}
               {titleEdit.editor ?? <span className="ctf-kid-title">{thread.displayTitle}</span>}
               <ThreadUsage usage={context.usage} threadId={thread.id} status={thread.status} />
             </span>
@@ -803,26 +790,12 @@ function KidRow({ node, thread, context }: KidRowProps) {
             )}
             <ContinuationMark node={node} />
           </a>
-          <RowRail
-            kids={
-              node.children.length === 0 ? null : (
-                <SubChatToggle
-                  count={node.children.length}
-                  earlier={node.children.filter((child) => child.continuation).length}
-                  expanded={context.expanded.has(thread.id)}
-                  title={thread.displayTitle}
-                  onToggle={() => context.toggleSubchats(thread.id)}
-                />
-              )
-            }
-            menu={
-              <ChatActionsMenu
-                thread={thread}
-                inline={tagItems}
-                onOpenChange={setMenuOpen}
-                onRename={rename}
-              />
-            }
+          <RowMenu
+            thread={thread}
+            tag={tag}
+            context={context}
+            onOpenChange={setMenuOpen}
+            onRename={rename}
           />
         </div>
       </ChatRowMenu>
@@ -974,6 +947,7 @@ function ItemLink({
       }}
       onFocus={(event) => {
         trigger.onFocus?.(event);
+        context.focusItem(item);
         prefetchHandlers.onFocus();
       }}
       draggable={inboxSection(item.entry) === "need" ? false : undefined}
@@ -1005,14 +979,14 @@ function ItemLink({
   );
 }
 
-function CardChoices({
+function CardChoices<T extends { digit: number; label: string }>({
   label,
   choices,
   onPick,
 }: {
   label: string;
-  choices: readonly { digit: number; label: string }[];
-  onPick: (digit: number) => void;
+  choices: readonly T[];
+  onPick: (choice: T) => void;
 }) {
   return (
     <div className="ctf-choices" role="group" aria-label={label}>
@@ -1022,7 +996,7 @@ function CardChoices({
           type="button"
           className="ctf-choice"
           aria-keyshortcuts={String(choice.digit)}
-          onClick={() => onPick(choice.digit)}
+          onClick={() => onPick(choice)}
         >
           <kbd>{choice.digit}</kbd>
           {choice.label}
@@ -1050,11 +1024,7 @@ function WaitMenu({ step, item, card, context }: WaitMenuProps) {
       <CardChoices
         label="Wait"
         choices={choices}
-        onPick={(digit) => {
-          const choice = choices.find((entry) => entry.digit === digit);
-
-          if (choice !== undefined) context.pickWait(item, card, choice);
-        }}
+        onPick={(choice) => context.pickWait(item, card, choice)}
       />
     );
   }
@@ -1128,11 +1098,7 @@ function CardOverlay({
       <CardChoices
         label="Your call"
         choices={overlay.items}
-        onPick={(digit) => {
-          const choice = overlay.items.find((entry) => entry.digit === digit);
-
-          if (choice !== undefined) context.pick(choice, item);
-        }}
+        onPick={(choice) => context.pick(choice, item)}
       />
     );
 
@@ -1568,14 +1534,7 @@ function FeedRow({
             >
               <RowProject entry={entry} mark={mark} context={context} />
               {thread?.originPluginId !== null && thread?.originPluginId !== undefined ? (
-                <span
-                  className="ct-bot-mark"
-                  data-bot-origin=""
-                  title="Started by a bot"
-                  aria-label="Started by a bot"
-                >
-                  <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
-                </span>
+                <BotOriginMark />
               ) : null}
               {titleEdit.editor ?? <span className="ctf-title">{displayTitle}</span>}
               {showRunContext && !titleEdit.isEditing ? (
@@ -1815,7 +1774,6 @@ interface FeedHeadingProps {
   label: string;
   motionKey: string;
   groupKey?: InboxGroupKey;
-  subtitle?: string;
   lead?: ReactNode;
   whisper?: string | null;
   count: number;
@@ -1830,7 +1788,6 @@ function FeedHeading({
   label,
   motionKey,
   groupKey,
-  subtitle,
   lead = null,
   whisper = null,
   count,
@@ -1859,7 +1816,7 @@ function FeedHeading({
           className={isWaitBar ? "ctf-shelf-toggle ctf-wait-bar" : "ctf-shelf-toggle"}
           data-feed-running={groupKey === "run" ? "" : undefined}
           aria-expanded={open}
-          aria-label={[label, subtitle, plural(count, "chat"), whisper ?? undefined]
+          aria-label={[label, plural(count, "chat"), whisper ?? undefined]
             .filter(Boolean)
             .join(", ")}
           onClick={onToggle}
@@ -1875,7 +1832,6 @@ function FeedHeading({
           ) : (
             <>
               <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
-              {subtitle && <span className="ctf-heading-context">{subtitle}</span>}
               {groupKey === undefined && actions ? null : (
                 <span className="ctf-heading-count" data-tone={tone ?? undefined}>
                   {tone === "failed" ? <StatusDot tone="error" /> : null}
@@ -1889,14 +1845,6 @@ function FeedHeading({
       {actions}
     </Heading>
   );
-}
-
-function resolveOpenIntent(open: boolean | ExperimentalAppOpenIntent): ExperimentalAppOpenIntent {
-  if (open === true) return "beside";
-
-  if (open === false) return "here";
-
-  return open;
 }
 
 export interface InboxFeedProps {
@@ -2255,8 +2203,23 @@ export function InboxFeed({
   );
 
   const cursorKey = cursor === null ? null : keyOf(cursor.section, cursor.threadId);
-  const activeOverlay = deriveActiveOverlay(overlay, cursorKey);
   const current = items.find((item) => item.key === cursorKey) ?? null;
+
+  const bulkReady = bulkArchive(
+    cards.map((card) => card.entry),
+    busyFamilies,
+  );
+
+  const canConfirmBulk =
+    counts.ready > 1 &&
+    bulkReady.length > 0 &&
+    groupLayout.some(
+      (group) => group.open && group.sections.some(({ section }) => section === "ready"),
+    );
+
+  const activeOverlay = deriveActiveOverlay(overlay, cursorKey, current?.entry, canConfirmBulk);
+
+  if (overlay !== null && activeOverlay === null) setOverlay(null);
 
   const needItems = useMemo(() => items.filter(needsYou), [items]);
 
@@ -2337,12 +2300,10 @@ export function InboxFeed({
       setOverlay(null);
 
       if (show) {
-        const intent = resolveOpenIntent(open);
-
         onNavigate();
         navigate.toThread(
           item.family === null ? openTarget(entry, threads) : threadId,
-          userInitiated ? chatTapOptions(intent) : { split: intent === "beside", open: intent },
+          chatTapOptions(open, userInitiated),
         );
       }
 
@@ -2528,22 +2489,19 @@ export function InboxFeed({
         : [request.threadId],
     );
 
-    const toastId = Symbol();
-    const toastText = moveLabel(request, Date.now());
+    const base = { id: Symbol(), text: moveLabel(request, Date.now()) };
 
     const placed: Exclude<ToastState, { kind: "none" }> = offersUndo(request)
       ? {
           kind: "undoable",
-          id: toastId,
+          ...base,
           move,
           restore:
             before === null ? null : (snapshot) => restoreThreadRows(snapshot, before, threadIds),
-          text: toastText,
         }
       : {
           kind: "confirmed",
-          id: toastId,
-          text: toastText,
+          ...base,
         };
 
     dispatchToast({ type: "SHOW", toast: placed });
@@ -2569,7 +2527,13 @@ export function InboxFeed({
   const retryAll = async () => {
     setNotice(null);
     setOverlay(null);
-    const outcome = await inbox.retryAll();
+
+    const failedIds = rootItems
+      .filter((item) => !item.nested && feedItemSection(item) === "failed")
+      .map((item) => item.entry.threadId);
+
+    if (failedIds.length === 0) return;
+    const outcome = await inbox.retryAll(failedIds);
 
     if (outcome.kind === "refused") setNotice(outcome.message);
     else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
@@ -2580,13 +2544,8 @@ export function InboxFeed({
     open: boolean | ExperimentalAppOpenIntent = false,
     userInitiated = true,
   ) => {
-    const intent = resolveOpenIntent(open);
-
     onNavigate();
-    navigate.toThread(
-      threadId,
-      userInitiated ? chatTapOptions(intent) : { split: intent === "beside", open: intent },
-    );
+    navigate.toThread(threadId, chatTapOptions(open, userInitiated));
   };
 
   const member = (item: Item, run: InboxRun) => {
@@ -2634,7 +2593,7 @@ export function InboxFeed({
     if (card === null) return;
 
     if (card.questionMode === "required" || busyFamilies.has(item.entry.threadId))
-      openOverlay(item, { kind: "stop", key: item.key });
+      openOverlay(item, { kind: "stop", key: item.key, latch: item.entry.latch });
     else void send(item, archiveRequest(item.entry, focused, false));
   };
 
@@ -2669,7 +2628,7 @@ export function InboxFeed({
         return card !== null;
       case "wait":
         if (card === null || !card.actions.includes("wait")) return false;
-        openOverlay(item, { kind: "wait", key: item.key, step: "menu" });
+        openOverlay(item, { kind: "wait", key: item.key, latch: item.entry.latch, step: "menu" });
 
         return true;
       case "shelf":
@@ -2734,7 +2693,12 @@ export function InboxFeed({
       case "command":
         return command(intent.command, item, focused);
       case "choose":
-        openOverlay(item, { kind: "choose", key: item.key, items: intent.items });
+        openOverlay(item, {
+          kind: "choose",
+          key: item.key,
+          latch: item.entry.latch,
+          items: intent.items,
+        });
 
         return true;
       case "answer":
@@ -2748,6 +2712,7 @@ export function InboxFeed({
       openOverlay(item, {
         kind: "wait",
         key: item.key,
+        latch: item.entry.latch,
         step: choice.step === "pick" ? "date" : "event",
       });
   };
@@ -2828,7 +2793,7 @@ export function InboxFeed({
     const placed: Exclude<ToastState, { kind: "none" }> = {
       kind: "confirmed",
       id,
-      text: `Archived ${plural(entries.length, "chat")}`,
+      text: `Archiving ${plural(entries.length, "chat")}…`,
     };
 
     dispatchToast({ type: "SHOW", toast: placed });
@@ -2865,6 +2830,8 @@ export function InboxFeed({
         ? `Archived ${plural(archived, "chat")}`
         : `Archived ${archived} of ${entries.length}`;
 
+    if (archived < entries.length) setNotice(nextText);
+
     dispatchToast({
       type: "UPDATE_TOAST",
       id,
@@ -2882,14 +2849,8 @@ export function InboxFeed({
   };
 
   const openBulk = () => {
-    const entries = bulkArchive(
-      cards.map((shown) => shown.entry),
-      busyFamilies,
-    );
-
-    if (entries.length === 0 || !sectionOrder.includes("ready")) return;
-
-    setOverlay({ kind: "bulk", entries });
+    if (!canConfirmBulk) return;
+    setOverlay({ kind: "bulk", entries: bulkReady });
   };
 
   const reveal = () => {
@@ -3012,6 +2973,9 @@ export function InboxFeed({
       return;
     }
 
+    const linkKey = target.closest<HTMLElement>("[data-inbox-item]")?.dataset.inboxItem;
+
+    if (linkKey !== undefined && linkKey !== cursorKey) return;
     const result = keyCommand(event);
 
     if (result === null) return;
@@ -3118,6 +3082,11 @@ export function InboxFeed({
     pending,
     changes,
     overlay: activeOverlay,
+    focusItem: (item) => {
+      if (cursorKey === item.key) return;
+      setCursor({ section: item.section, threadId: itemThreadId(item) });
+      setOverlay(null);
+    },
     threads,
     byId,
     projectNames,
@@ -3203,11 +3172,6 @@ export function InboxFeed({
   const waitingRows = rowsOf("waiting");
   const mixedWaits = new Set(waitingRows.map((item) => waitingLane(item.entry.waiting))).size > 1;
 
-  const bulkReady = bulkArchive(
-    cards.map((card) => card.entry),
-    busyFamilies,
-  );
-
   const arrive = (key: InboxGroupKey | InboxSectionKey) => (arriving === key ? "" : undefined);
 
   const toolbar = (
@@ -3263,7 +3227,7 @@ export function InboxFeed({
           Archive {activeOverlay.entries.length}?
         </button>
       </span>
-    ) : counts.ready <= 1 || bulkReady.length === 0 ? null : (
+    ) : !canConfirmBulk ? null : (
       <button
         type="button"
         className="ctf-row-act ctf-heading-action"

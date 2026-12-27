@@ -64,7 +64,7 @@ await withChromiumPage(
 
     assert.deepEqual(
       groups,
-      ["need", "run", "open", "shelf"].filter((key) => groups.includes(key)),
+      ["need", "failed", "run", "open", "waiting", "shelf"].filter((key) => groups.includes(key)),
       "Working sits below Needs you and above open and shelved chats",
     );
     assert.ok(groups.includes("run"), "Working shows while chats run");

@@ -113,19 +113,6 @@ export function moveSection(
   return next;
 }
 
-export function stepSection(
-  order: readonly InboxSectionKey[],
-  key: InboxSectionKey,
-  step: -1 | 1,
-): InboxSectionKey[] {
-  const at = order.indexOf(key);
-  const target = at < 0 ? undefined : order[at + step];
-
-  if (target === undefined) return [...order];
-
-  return moveSection(order, key, target, step < 0 ? "before" : "after");
-}
-
 export function sameOrder(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((key, index) => key === right[index]);
 }
@@ -188,10 +175,6 @@ export function setInboxSectionsPersister(next: ((sections: InboxSections) => vo
   persister = next;
 }
 
-export function readCurrentInboxSections(): InboxSections {
-  return snapshot();
-}
-
 function readSections(): InboxSections {
   return {
     order: normalizeOrder(readStored(ORDER_KEY, keysSchema, [])),
@@ -200,7 +183,7 @@ function readSections(): InboxSections {
   };
 }
 
-function snapshot(): InboxSections {
+export function readCurrentInboxSections(): InboxSections {
   current ??= readSections();
 
   return current;
@@ -242,7 +225,7 @@ export function applySyncedInboxSections(payload: {
   if (next.showEmpty === DEFAULT_SHOW_EMPTY) removeStored(SHOW_EMPTY_KEY);
   else writeStored(SHOW_EMPTY_KEY, next.showEmpty);
 
-  if (sameInboxSections(snapshot(), next)) return;
+  if (sameInboxSections(readCurrentInboxSections(), next)) return;
   publish(next);
 }
 
@@ -264,7 +247,7 @@ function subscribe(listener: () => void) {
 }
 
 function reorder(order: InboxSectionKey[]) {
-  const sections = snapshot();
+  const sections = readCurrentInboxSections();
 
   if (sameOrder(order, sections.order)) return;
   writeStored(ORDER_KEY, order);
@@ -272,19 +255,19 @@ function reorder(order: InboxSectionKey[]) {
 }
 
 export function moveInboxGroup(moved: InboxGroupKey, target: InboxGroupKey, place: DropPlace) {
-  reorder(moveInboxGroupOrder(snapshot().order, moved, target, place));
+  reorder(moveInboxGroupOrder(readCurrentInboxSections().order, moved, target, place));
 }
 
 export function stepInboxGroup(key: InboxGroupKey, step: -1 | 1) {
-  reorder(stepInboxGroupOrder(snapshot().order, key, step));
+  reorder(stepInboxGroupOrder(readCurrentInboxSections().order, key, step));
 }
 
 export function stepInboxSection(key: InboxSectionKey, step: -1 | 1) {
-  reorder(stepInboxMemberOrder(snapshot().order, key, step));
+  reorder(stepInboxMemberOrder(readCurrentInboxSections().order, key, step));
 }
 
 export function setInboxSectionShown(key: InboxSectionKey, shown: boolean) {
-  const sections = snapshot();
+  const sections = readCurrentInboxSections();
 
   if (key === ALWAYS_SHOWN_SECTION || sections.hidden.has(key) !== shown) return;
   const hidden = new Set(sections.hidden);
@@ -296,7 +279,7 @@ export function setInboxSectionShown(key: InboxSectionKey, shown: boolean) {
 }
 
 export function setInboxShowEmpty(showEmpty: boolean) {
-  const sections = snapshot();
+  const sections = readCurrentInboxSections();
 
   if (sections.showEmpty === showEmpty) return;
   writeStored(SHOW_EMPTY_KEY, showEmpty);
@@ -313,5 +296,5 @@ export function resetInboxSections() {
 }
 
 export function useInboxSections(): InboxSections {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(subscribe, readCurrentInboxSections, readCurrentInboxSections);
 }

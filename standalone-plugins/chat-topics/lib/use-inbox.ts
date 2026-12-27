@@ -10,10 +10,6 @@ import { inboxLoad, inboxOutcome, type InboxLoad, type InboxOutcome } from "./in
 
 export type { InboxLoad, InboxOutcome } from "./inbox-store.ts";
 
-export function useInboxPrefetch(): void {
-  experimental_useInboxSnapshot();
-}
-
 export type InboxPrediction = (snapshot: InboxSnapshot) => InboxSnapshot;
 
 export interface InboxSource {

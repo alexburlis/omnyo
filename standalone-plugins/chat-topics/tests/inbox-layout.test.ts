@@ -95,6 +95,7 @@ describe("Inbox order", () => {
     assert.deepEqual(ids(layout), ["q", "a", "b"]);
     assert.deepEqual([...layout.above], ["q"]);
     assert.equal(arrangeInbox(layout, arrived, on("q")).above.size, 0);
+    assert.equal(arrangeInbox(layout, arrived, on("b", false)).above.size, 0);
   });
 
   it("shows a question in place without a pill while its slot is in view", () => {
@@ -104,15 +105,6 @@ describe("Inbox order", () => {
 
     assert.deepEqual(ids(layout), ["q", "a", "b"]);
     assert.equal(layout.above.size, 0);
-  });
-
-  it("drops the pill for a question above the cursor once its slot is in view", () => {
-    const first = [entry("a"), entry("b")];
-    const arrived = [entry("q", { card: question("x") }), entry("a"), entry("b")];
-    const layout = lay(first, [first, on("b")], [arrived, on("b")]);
-
-    assert.deepEqual([...layout.above], ["q"]);
-    assert.equal(arrangeInbox(layout, arrived, on("b", false)).above.size, 0);
   });
 });
 
@@ -190,13 +182,15 @@ describe("Inbox status group order", () => {
 
     const stalePrior = new Map([["ready", ["older-ready", "old-chat", "newer-ready"]]]);
 
-    const resynced = orderInboxStatusRows(stalePrior, [
+    const mixed = [
       ready("tie-b", 25),
       ready("tie-a", 25),
       ...existing,
       ready(oldChat.id, oldChat.at),
       ready("newest-later", 50),
-    ]);
+    ];
+
+    const resynced = orderInboxStatusRows(stalePrior, mixed);
 
     assert.deepEqual(resynced.get("ready"), [
       "newest-later",
@@ -206,16 +200,7 @@ describe("Inbox status group order", () => {
       "older-ready",
       "old-chat",
     ]);
-    assert.equal(
-      orderInboxStatusRows(resynced, [
-        ready("tie-b", 25),
-        ready("tie-a", 25),
-        ...existing,
-        ready(oldChat.id, oldChat.at),
-        ready("newest-later", 50),
-      ]),
-      resynced,
-    );
+    assert.equal(orderInboxStatusRows(resynced, [...mixed]), resynced);
   });
 
   it("normalizes and compares synced status order maps", () => {

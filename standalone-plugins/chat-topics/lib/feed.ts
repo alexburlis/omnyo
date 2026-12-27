@@ -20,14 +20,6 @@ export const PHASES = ["investigate", "build", "test", "ship", "done"] as const;
 
 export type Phase = (typeof PHASES)[number];
 
-export const PHASE_LABEL: Readonly<Record<Phase, string>> = {
-  investigate: "Investigate",
-  build: "Build",
-  test: "Test",
-  ship: "Ship",
-  done: "Done",
-};
-
 export interface GlanceFact {
   label: string;
   value: string;
@@ -51,27 +43,8 @@ export interface GlanceCard {
 
 const MINUTE = 60_000;
 
-function feedStateOf(state: ChatState): FeedState | null {
-  switch (state) {
-    case "failed":
-      return "failed";
-    case "need":
-      return "need";
-    case "blk":
-      return "blk";
-    case "run":
-      return "run";
-    case "que":
-      return "wait";
-    default:
-      return null;
-  }
-}
-
 export function cardStateOf(state: ChatState): CardState {
-  if (state === "done" || state === "ext") return state;
-
-  return feedStateOf(state) ?? "idle";
+  return state === "que" ? "wait" : state;
 }
 
 export interface RowLine {
@@ -143,25 +116,15 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
   const work = node.thread.work;
 
   if (asking && work !== null) {
-    const optionalQuestions = [
-      ...new Set(
-        work.optionalInput
+    for (const inputs of [work.optionalInput, work.requiredInput]) {
+      const questions = new Set(
+        inputs
           .map((input) => cleanNeedsYouSubtitle(input.label, node.thread.displayTitle))
           .filter((item): item is string => item !== null),
-      ),
-    ];
+      );
 
-    if (optionalQuestions.length > 0) return optionalQuestions.join(" · ");
-
-    const requiredQuestions = [
-      ...new Set(
-        work.requiredInput
-          .map((input) => cleanNeedsYouSubtitle(input.label, node.thread.displayTitle))
-          .filter((item): item is string => item !== null),
-      ),
-    ];
-
-    if (requiredQuestions.length > 0) return requiredQuestions.join(" · ");
+      if (questions.size > 0) return [...questions].join(" · ");
+    }
   }
 
   if (asking || node.state === "need" || node.state === "blk") {
@@ -263,12 +226,6 @@ export function upcomingLabel(now: number, at: number): string {
   if (days < 7) return `${upcomingDay(now, at)} ${clockOf(date)}`;
 
   return calendarDate(now, date);
-}
-
-export function cardPhase(card: GlanceCard | null): Phase | null {
-  if (card === null || card.stale || card.status === "done") return null;
-
-  return card.phase;
 }
 
 export function age(now: number, at: number): string {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Tag, TagRecord } from "../lib/tags.ts";
 import { createTagListController, createThreadTagsController } from "../lib/use-tags.ts";
-import { gate, paused } from "./gates.ts";
+import { gatedResult } from "./gates.ts";
 
 const TAG_A: Tag = { id: "fix", icon: "Bug", label: "Fix", description: "defects" };
 
@@ -12,10 +12,8 @@ function userRecord(tagId: string | null): TagRecord {
 
 describe("TagListLoad state machine (SM-105)", () => {
   it("retries once per failure, cancels retry on reconnect, and guards unmount", async () => {
-    const entered = gate();
-    const release = gate();
+    const pending = gatedResult([TAG_A]);
     let calls = 0;
-    let pausedCall: Promise<void> | null = null;
 
     const controller = createTagListController(
       {
@@ -24,16 +22,7 @@ describe("TagListLoad state machine (SM-105)", () => {
 
           if (calls === 1) return Promise.reject(new Error("unavailable"));
 
-          const run = (async () => {
-            entered.release();
-            await release.promise;
-
-            return [TAG_A];
-          })();
-
-          pausedCall = run.then(() => undefined);
-
-          return run;
+          return pending.run();
         },
       },
       20,
@@ -47,11 +36,10 @@ describe("TagListLoad state machine (SM-105)", () => {
 
     controller.start();
     assert.equal(controller.inspect(), "loading");
-    assert.ok(pausedCall !== null);
-    await paused(entered.promise, pausedCall);
+    await pending.paused();
 
     controller.dispose();
-    release.release();
+    pending.release();
     await new Promise((resolve) => setTimeout(resolve, 35));
     assert.equal(calls, 2);
     assert.deepEqual(controller.getSnapshot().tags, []);
@@ -60,12 +48,8 @@ describe("TagListLoad state machine (SM-105)", () => {
 
 describe("ThreadTagEntry state machine (SM-105)", () => {
   it("prevents out-of-order setTag overwrite and unguarded realtime overwrite", async () => {
-    const firstSetEntered = gate();
-    const firstSetRelease = gate();
-    const realtimeEntered = gate();
-    const realtimeRelease = gate();
-    let firstSetOp: Promise<void> | null = null;
-    let realtimeOp: Promise<void> | null = null;
+    const firstSet = gatedResult(userRecord("first"));
+    const realtime = gatedResult(new Map([["t1", userRecord("stale-rt")]]));
 
     let loadCalls = 0;
 
@@ -74,34 +58,12 @@ describe("ThreadTagEntry state machine (SM-105)", () => {
         loadMetadata: (ids) => {
           loadCalls += 1;
 
-          if (loadCalls === 2 && ids.includes("t1")) {
-            const run = (async () => {
-              realtimeEntered.release();
-              await realtimeRelease.promise;
-
-              return new Map([["t1", userRecord("stale-rt")]]);
-            })();
-
-            realtimeOp = run.then(() => undefined);
-
-            return run;
-          }
+          if (loadCalls === 2 && ids.includes("t1")) return realtime.run();
 
           return Promise.resolve(new Map([["t1", userRecord("initial")]]));
         },
         setThreadTag: (_threadId, tagId) => {
-          if (tagId === "first") {
-            const run = (async () => {
-              firstSetEntered.release();
-              await firstSetRelease.promise;
-
-              return userRecord("first");
-            })();
-
-            firstSetOp = run.then(() => undefined);
-
-            return run;
-          }
+          if (tagId === "first") return firstSet.run();
 
           return Promise.resolve(userRecord(tagId));
         },
@@ -115,20 +77,18 @@ describe("ThreadTagEntry state machine (SM-105)", () => {
     assert.equal(controller.inspect().load, "ready");
 
     controller.refreshThreads(["t1"]);
-    assert.ok(realtimeOp !== null);
-    await paused(realtimeEntered.promise, realtimeOp);
+    await realtime.paused();
 
     const p1 = controller.setTag("t1", "first");
-    assert.ok(firstSetOp !== null);
-    await paused(firstSetEntered.promise, firstSetOp);
+    await firstSet.paused();
 
     await controller.setTag("t1", "second");
     assert.equal(controller.getSnapshot().entries.get("t1")?.kind, "synced");
 
-    firstSetRelease.release();
+    firstSet.release();
     await p1;
 
-    realtimeRelease.release();
+    realtime.release();
     await new Promise((resolve) => setImmediate(resolve));
 
     const entry = controller.getSnapshot().entries.get("t1");
@@ -140,33 +100,19 @@ describe("ThreadTagEntry state machine (SM-105)", () => {
   });
 
   it("ignores stale metadata load after dispose", async () => {
-    const entered = gate();
-    const release = gate();
-    let loadOp: Promise<void> | null = null;
+    const pending = gatedResult(new Map([["t1", userRecord("fix")]]));
 
     const controller = createThreadTagsController({
-      loadMetadata: () => {
-        const run = (async () => {
-          entered.release();
-          await release.promise;
-
-          return new Map([["t1", userRecord("fix")]]);
-        })();
-
-        loadOp = run.then(() => undefined);
-
-        return run;
-      },
+      loadMetadata: pending.run,
       setThreadTag: async () => userRecord("fix"),
     });
 
     controller.mount();
     controller.setKeys("t1");
-    assert.ok(loadOp !== null);
-    await paused(entered.promise, loadOp);
+    await pending.paused();
 
     controller.dispose();
-    release.release();
+    pending.release();
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(controller.getSnapshot().entries.size, 0);
   });

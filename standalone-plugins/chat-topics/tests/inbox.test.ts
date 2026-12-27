@@ -63,6 +63,13 @@ function key(value: string, change: Partial<KeyInput> = {}): KeyInput {
   return { key: value, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, ...change };
 }
 
+function questionFamily() {
+  return [
+    { id: "root", experimental_work: { requiredInput: [], optionalInput: [] } },
+    { id: "kid", experimental_work: { requiredInput: [{ id: "q-7" }], optionalInput: [] } },
+  ];
+}
+
 describe("Inbox card primaries", () => {
   it("requires an explicit decision and binds both buttons to the reviewed proposal", () => {
     const shown = card(
@@ -417,40 +424,22 @@ describe("Inbox wait menu", () => {
 
 describe("Inbox keys", () => {
   it("maps the list keys to their actions and ignores shortcuts with modifiers", () => {
-    const commands = [
-      "j",
-      "k",
-      "ArrowDown",
-      "ArrowUp",
-      "Enter",
-      "Escape",
-      "r",
-      "e",
-      "w",
-      "s",
-      "h",
-      "o",
-      "z",
-    ].map((value) => keyCommand(key(value)));
-
-    assert.deepEqual(
-      commands.map((result) => (result?.kind === "command" ? result.command : null)),
-      [
-        "next",
-        "previous",
-        "next",
-        "previous",
-        "primary",
-        "escape",
-        "reply",
-        "archive",
-        "wait",
-        "shelf",
-        "happened",
-        "open",
-        "undo",
-      ],
-    );
+    for (const [value, command] of [
+      ["j", "next"],
+      ["k", "previous"],
+      ["ArrowDown", "next"],
+      ["ArrowUp", "previous"],
+      ["Enter", "primary"],
+      ["Escape", "escape"],
+      ["r", "reply"],
+      ["e", "archive"],
+      ["w", "wait"],
+      ["s", "shelf"],
+      ["h", "happened"],
+      ["o", "open"],
+      ["z", "undo"],
+    ] as const)
+      assert.deepEqual(keyCommand(key(value)), { kind: "command", command });
     assert.deepEqual(keyCommand(key("E", { shiftKey: true })), {
       kind: "command",
       command: "bulk",
@@ -891,20 +880,14 @@ describe("Inbox data from the server", () => {
 
     const asked = question("q-7", { questionFrom: "Release scope" });
 
-    const family = [
-      { id: "root", experimental_work: { requiredInput: [], optionalInput: [] } },
-      { id: "kid", experimental_work: { requiredInput: [{ id: "q-7" }], optionalInput: [] } },
-    ];
+    const family = questionFamily();
 
     assert.equal(questionThreadId(asked, "root", family), "kid");
     assert.equal(questionThreadId(question("q-8"), "root", family), "root");
   });
 
   it("opens a question card at the chat that asked and every other card at its own chat", () => {
-    const family = [
-      { id: "root", experimental_work: { requiredInput: [], optionalInput: [] } },
-      { id: "kid", experimental_work: { requiredInput: [{ id: "q-7" }], optionalInput: [] } },
-    ];
+    const family = questionFamily();
 
     assert.equal(openTarget(entry("root", { card: question("q-7") }), family), "kid");
     assert.equal(openTarget(entry("root", { card: question("q-8") }), family), "root");
@@ -1331,26 +1314,20 @@ describe("waiting autopilot helpers", () => {
       ),
       { text: "Checking now", checking: true },
     );
-    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + 12 * 60_000 })], NOW), {
-      text: "next in 12m",
-      checking: false,
-    });
-    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + 2 * 3_600_000 })], NOW), {
-      text: "next in 2h",
-      checking: false,
-    });
-    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + 3 * 86_400_000 })], NOW), {
-      text: "next in 3d",
-      checking: false,
-    });
-    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + 10_000 })], NOW), {
-      text: "due soon",
-      checking: false,
-    });
-    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW - 1_000 })], NOW), {
-      text: "check due",
-      checking: false,
-    });
+
+    for (const [offset, text] of [
+      [12 * 60_000, "next in 12m"],
+      [2 * 3_600_000, "next in 2h"],
+      [3 * 86_400_000, "next in 3d"],
+      [10_000, "due soon"],
+      [-1_000, "check due"],
+    ] as const) {
+      assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + offset })], NOW), {
+        text,
+        checking: false,
+      });
+    }
+
     assert.deepEqual(
       waitingWhisper([waiting("a", { kind: "chat", behind: "Key rotation" })], NOW),
       {

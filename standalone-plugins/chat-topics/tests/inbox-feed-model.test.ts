@@ -14,6 +14,15 @@ import { card, entry, question, snapshot, waiting } from "./inbox-fixtures.ts";
 import { chat } from "./work-fixtures.ts";
 
 describe("inbox-feed-model", () => {
+  const runningHead = () =>
+    entry("thr_head", {
+      view: "running",
+      state: "working",
+      card: null,
+      running: { label: "Working", progress: null },
+      reason: { kind: "activity", text: "Working", threadId: "thr_head" },
+    });
+
   it("keeps Working in creation order across activity updates and breaks ties by chat id", () => {
     const threads = [
       chat("old", "working", { createdAt: 1, lastMessageAt: 900 }),
@@ -53,13 +62,7 @@ describe("inbox-feed-model", () => {
       reason: { kind: "question", text: "Restore tool or defer?", threadId: "thr_source" },
     });
 
-    const headEntry = entry("thr_head", {
-      view: "running",
-      state: "working",
-      card: null,
-      running: { label: "Working", progress: null },
-      reason: { kind: "activity", text: "Working", threadId: "thr_head" },
-    });
+    const headEntry = runningHead();
 
     const snap = snapshot({ inbox: [sourceEntry], running: [headEntry] });
 
@@ -110,13 +113,7 @@ describe("inbox-feed-model", () => {
       card: card({ kind: "your-call" }),
     });
 
-    const headEntry = entry("thr_head", {
-      view: "running",
-      state: "working",
-      card: null,
-      running: { label: "Working", progress: null },
-      reason: { kind: "activity", text: "Working", threadId: "thr_head" },
-    });
+    const headEntry = runningHead();
 
     const snap = snapshot({ inbox: [sourceEntry], running: [headEntry] });
 

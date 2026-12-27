@@ -61,7 +61,10 @@ export function createDiagnosticsController<Target>({
 
   const startUpload = (closed: boolean) => {
     uploader = { kind: "uploading", dirtySinceSend: false, closed, lastSendAt: now() };
-    void upload().then(onUploadSuccess, onUploadFailure);
+    void upload().then(
+      () => finishUpload(false),
+      () => finishUpload(true),
+    );
   };
 
   const scheduleUpload = () => {
@@ -73,8 +76,10 @@ export function createDiagnosticsController<Target>({
     uploader = { kind: "scheduled", lastSendAt: uploader.lastSendAt, timer };
   };
 
-  function onUploadSuccess() {
+  function finishUpload(failed: boolean) {
     if (uploader.kind !== "uploading") return;
+
+    if (failed) warn();
 
     if (uploader.closed) {
       if (uploader.dirtySinceSend) startUpload(true);
@@ -83,16 +88,8 @@ export function createDiagnosticsController<Target>({
       return;
     }
 
-    if (uploader.dirtySinceSend) scheduleUpload();
+    if (failed || uploader.dirtySinceSend) scheduleUpload();
     else uploader = { kind: "clean", lastSendAt: uploader.lastSendAt };
-  }
-
-  function onUploadFailure() {
-    if (uploader.kind !== "uploading") return;
-    warn();
-
-    if (uploader.closed) uploader = { kind: "closed", lastSendAt: uploader.lastSendAt };
-    else scheduleUpload();
   }
 
   const markDirty = () => {
@@ -160,9 +157,7 @@ export function createDiagnosticsController<Target>({
         return;
       case "scheduled":
         clearTimeout(uploader.timer);
-
-        if (hasSamples) startUpload(true);
-        else uploader = { kind: "closed", lastSendAt: uploader.lastSendAt };
+        startUpload(true);
 
         return;
       case "uploading":
@@ -214,15 +209,11 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
 
     if (element === null) return;
 
-    let diagnosticsEnabled = false;
-
     try {
-      diagnosticsEnabled = localStorage.getItem(`${STORAGE_KEY}:enabled`) === "1";
+      if (localStorage.getItem(`${STORAGE_KEY}:enabled`) !== "1") return;
     } catch {
-      diagnosticsEnabled = false;
+      return;
     }
-
-    if (!diagnosticsEnabled) return;
 
     try {
       const previous = localStorage.getItem(STORAGE_KEY);
@@ -259,13 +250,12 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
 
     const id = (row: Element | null): number | null => {
       if (!(row instanceof HTMLElement)) return null;
-      const key = row;
-      const found = ids.get(key);
+      const found = ids.get(row);
 
       if (found !== undefined) return found;
 
       const value = nextId++;
-      ids.set(key, value);
+      ids.set(row, value);
 
       return value;
     };

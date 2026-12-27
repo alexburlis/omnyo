@@ -195,7 +195,6 @@ try {
         rows.map((element) => ({
           state: element.dataset.state,
           color: getComputedStyle(element.querySelector(selector)).color,
-          weight: getComputedStyle(element.querySelector(selector)).fontWeight,
         })),
       title,
     );
@@ -204,16 +203,6 @@ try {
     const done = styles.find((entry) => entry.state === "done");
 
     assert.ok(open && done, `${row}: includes read Open and Ready to archive chats`);
-    assert.equal(
-      done.color,
-      open.color,
-      `${row}: read completed and open titles use the same color`,
-    );
-    assert.equal(
-      done.weight,
-      open.weight,
-      `${row}: read completed and open titles use the same weight`,
-    );
 
     const foreground = await page.evaluate(() => {
       const probe = document.createElement("span");

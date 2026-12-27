@@ -116,8 +116,7 @@ export async function assertNotificationMarkers(page, list) {
       else {
         assert.equal(row.titleWeight, "650", `${row.id}: an unread title is bold`);
 
-        if (row.state !== "run")
-          assert.equal(row.title, row.foreground, `${row.id}: an unread title uses the foreground`);
+        assert.equal(row.title, row.foreground, `${row.id}: an unread title uses the foreground`);
       }
 
       if (row.state === "run")

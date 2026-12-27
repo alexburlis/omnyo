@@ -31,6 +31,7 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
   const { projectId } = experimental_useScope();
   const glance = useGlanceCards();
   const selection = useDecisionSelection();
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
   const archiveBusy = useRef(false);
 
@@ -77,10 +78,18 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
     archiveBusy.current = true;
     setArchiving(true);
 
+    setArchiveError(null);
+    let archived = 0;
+
     try {
       for (const entry of targets) {
-        await inbox.act(archiveRequest(entry, true, false));
+        const outcome = await inbox.act(archiveRequest(entry, true, false));
+
+        if (outcome.kind === "done") archived++;
       }
+
+      if (archived !== targets.length)
+        setArchiveError(`Archived ${archived} of ${targets.length}. Check the remaining chats.`);
     } finally {
       archiveBusy.current = false;
       setArchiving(false);
@@ -98,7 +107,7 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
     );
   }
 
-  if (load.status === "error" || stale || !groups) {
+  if (load.status === "error" || threadsStatus === "error" || stale || !groups) {
     return (
       <div className="ct-inbox-sidebar">
         <p className="ct-inbox-sidebar-state" role="alert">
@@ -115,10 +124,14 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
     waitingEntries.length > 0 ? waitingWhisper(waitingEntries, Date.now()).text : null;
 
   const archivableReadyCount = bulkArchive(groups.ready, new Set()).length;
-  const seen = new Set<string>();
 
   return (
     <nav className="ct-inbox-sidebar" aria-label="Inbox queue">
+      {archiveError && (
+        <p className="ct-inbox-sidebar-state" role="alert">
+          {archiveError}
+        </p>
+      )}
       {rows.length === 0 ? (
         <div className="ct-inbox-sidebar-empty">
           <span className="ct-decision-empty-icon" aria-hidden>
@@ -129,12 +142,7 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
       ) : (
         <div className="ct-inbox-sidebar-sections">
           {DECISION_SECTIONS.map((section) => {
-            const entries = groups[section].filter((entry) => {
-              if (seen.has(entry.threadId)) return false;
-              seen.add(entry.threadId);
-
-              return true;
-            });
+            const entries = rows.filter((row) => row.section === section).map((row) => row.entry);
 
             if (!entries.length) return null;
 

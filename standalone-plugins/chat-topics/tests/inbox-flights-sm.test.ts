@@ -33,7 +33,6 @@ describe("createInboxFlights state machine", () => {
     assert.deepEqual([...flights.snapshot()], ["a"]);
     release.release();
     await assert.rejects(op, { message: "network down" });
-    await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(flights.has("a"), false);
     assert.deepEqual([...flights.snapshot()], []);
@@ -61,13 +60,11 @@ describe("createInboxFlights state machine", () => {
 
     first.release();
     await p1;
-    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(flights.has("a"), true);
     assert.equal(notifications, 1);
 
     second.release();
     await p2;
-    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(flights.has("a"), false);
     assert.deepEqual([...flights.snapshot()], []);
     assert.equal(notifications, 2);
@@ -92,7 +89,6 @@ describe("createInboxFlights state machine", () => {
     await assert.rejects(first, { message: "boom" });
     assert.equal(await second, null);
     assert.equal(chainedRan, false);
-    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(flights.has("a"), false);
   });
 });
@@ -121,12 +117,17 @@ describe("ToastState and activeOverlay derivation", () => {
   });
 
   it("derives activeOverlay from cursorKey without cursor-sync effect", () => {
-    const choose = { kind: "choose" as const, key: "inbox:a", items: [] };
+    const choose = { kind: "choose" as const, key: "inbox:a", latch: "old", items: [] };
     const bulk = { kind: "bulk" as const, entries: [] };
+    const stop = { kind: "stop" as const, key: "inbox:a", latch: "old" };
 
-    assert.equal(deriveActiveOverlay(choose, "inbox:a"), choose);
-    assert.equal(deriveActiveOverlay(choose, "inbox:b"), null);
-    assert.equal(deriveActiveOverlay(choose, null), null);
-    assert.equal(deriveActiveOverlay(bulk, "inbox:b"), bulk);
+    assert.equal(deriveActiveOverlay(stop, "inbox:a", { latch: "new" }, true), null);
+    assert.equal(deriveActiveOverlay(choose, "inbox:a", { latch: "new" }, true), null);
+    assert.equal(deriveActiveOverlay(bulk, "inbox:a", undefined, false), null);
+
+    assert.equal(deriveActiveOverlay(choose, "inbox:a", { latch: "old" }, true), choose);
+    assert.equal(deriveActiveOverlay(choose, "inbox:b", { latch: "old" }, true), null);
+    assert.equal(deriveActiveOverlay(choose, null, { latch: "old" }, true), null);
+    assert.equal(deriveActiveOverlay(bulk, "inbox:b", { latch: "old" }, true), bulk);
   });
 });

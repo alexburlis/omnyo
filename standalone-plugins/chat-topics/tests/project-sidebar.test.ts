@@ -74,22 +74,7 @@ for (const row of [
     const claims = projectSidebarClaims(groups, new Set(["p1", "p2"]));
     const threads = rows.map((thread) => ({ ...thread, isPinned: row.isPinned }));
     const visible = unclaimedProjectThreads(threads, claims, row.view);
-    assert.equal(
-      visible.some((thread) => thread.id === "claimed" && thread.projectId === "p1"),
-      row.claimedRemains,
-    );
-    assert.equal(
-      visible.some((thread) => thread.id === "claimed" && thread.projectId === "p2"),
-      true,
-    );
-    assert.equal(
-      visible.some((thread) => thread.id === "normal"),
-      true,
-    );
-    assert.equal(
-      visible.some((thread) => thread.id === "unavailable"),
-      true,
-    );
+    assert.deepEqual(visible, row.claimedRemains ? threads : threads.slice(1));
     assert.equal(claims.has("missing"), false);
     assert.equal(claims.get("p2")?.size, 0);
   });

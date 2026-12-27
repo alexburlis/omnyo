@@ -3,6 +3,7 @@ import {
   archiveRequest,
   inboxAssessment,
   inboxSection,
+  plural,
   primaryIntent,
   primaryLabel,
   proposalOf,
@@ -63,10 +64,6 @@ function isActionableFinished(
   entry: InboxEntry,
   unreadByThread: ReadonlyMap<string, boolean> | undefined,
 ): boolean {
-  if (entry.card?.kind === "question" && entry.card.textOnly) return true;
-
-  if (proposalOf(entry) !== null) return true;
-
   if (entry.reason.kind === "ask") return true;
 
   if (entry.card?.kind === "returned" || entry.card?.kind === "chain") return true;
@@ -171,10 +168,6 @@ function uniqueCauses(entry: InboxEntry, exclude: readonly (string | null)[], li
   }
 
   return out;
-}
-
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
 export function decisionCardContent(
@@ -486,12 +479,14 @@ export function inboxOperation(
 
   const now = options?.now ?? Date.now();
 
-  if (card.kind === "runs" && card.primary.kind === "archive-runs") {
+  const primaryAction = (label: string): InboxOperation | null => {
     const intent = primaryIntent(entry, card, true, false);
 
-    return intent.kind === "act"
-      ? { kind: "act", label: primaryLabel(card.primary, now, false), request: intent.request }
-      : null;
+    return intent.kind === "act" ? { kind: "act", label, request: intent.request } : null;
+  };
+
+  if (card.kind === "runs" && card.primary.kind === "archive-runs") {
+    return primaryAction(primaryLabel(card.primary, now, false));
   }
 
   if (card.kind === "runs") return null;
@@ -506,11 +501,7 @@ export function inboxOperation(
   }
 
   if (section === "failed" && card.primary.kind === "resume") {
-    const intent = primaryIntent(entry, card, true, false);
-
-    return intent.kind === "act"
-      ? { kind: "act", label: "Retry turn", request: intent.request }
-      : null;
+    return primaryAction("Retry turn");
   }
 
   if (
@@ -526,19 +517,11 @@ export function inboxOperation(
     card.primary.kind === "remind-later" ||
     card.primary.kind === "continue-with-result"
   ) {
-    const intent = primaryIntent(entry, card, true, false);
-
-    return intent.kind === "act"
-      ? { kind: "act", label: primaryLabel(card.primary, now, false), request: intent.request }
-      : null;
+    return primaryAction(primaryLabel(card.primary, now, false));
   }
 
   if (section === "finished" && card.primary.kind === "ok") {
-    const intent = primaryIntent(entry, card, true, false);
-
-    return intent.kind === "act"
-      ? { kind: "act", label: "Mark reviewed", request: intent.request }
-      : null;
+    return primaryAction("Mark reviewed");
   }
 
   if (

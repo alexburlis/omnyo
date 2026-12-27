@@ -1,3 +1,4 @@
+import { ask as questionFixture } from "./inbox-fixtures.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -227,25 +228,10 @@ test("keeps the archive outcome and its reason distinct from a result recap", ()
 
 function ask(id: string, threadId: string, revision = 1): ThreadQuestion {
   return {
-    id,
-    threadId,
-    revision,
-    createdAt: 1,
-    updatedAt: 2,
-    state: "open",
-    answeredBy: null,
-    queuedMessageId: null,
-    answer: null,
-    question: {
-      key: null,
+    ...questionFixture(id, threadId, {
       prompt: "Which export?",
       shortLabel: "Export",
-      context: null,
-      mode: "required",
       multiSelect: true,
-      additiveNotes: true,
-      allowFreeText: true,
-      delegable: false,
       options: ["csv", "excel"].map((value) => ({
         value,
         label: value,
@@ -253,7 +239,9 @@ function ask(id: string, threadId: string, revision = 1): ThreadQuestion {
         preview: null,
         recommended: false,
       })),
-    },
+    }),
+    revision,
+    updatedAt: 2,
   };
 }
 

@@ -235,29 +235,25 @@ describe("SectionDragState (SM-112)", () => {
 
 describe("PointerGesture (SM-113)", () => {
   it("clears gesture to idle on pointercancel instead of leaving swallow-click", () => {
-    let state: PointerGesture = { kind: "idle" };
+    for (const [pointerId, type, expected] of [
+      [7, "POINTER_CANCEL", "idle"],
+      [8, "POINTER_UP", "swallow-click"],
+    ] as const) {
+      let state: PointerGesture = transitionPointerGesture(
+        { kind: "idle" },
+        {
+          type: "START_DRAG",
+          pointerId,
+          start: "a",
+          order: ["a", "b"],
+          base: null,
+        },
+      );
 
-    state = transitionPointerGesture(state, {
-      type: "START_DRAG",
-      pointerId: 7,
-      start: "a",
-      order: ["a", "b"],
-      base: null,
-    });
-    state = transitionPointerGesture(state, { type: "MOVE", pointerId: 7, id: "b" });
-    state = transitionPointerGesture(state, { type: "POINTER_CANCEL", pointerId: 7 });
-    assert.deepEqual(state, { kind: "idle" });
-
-    state = transitionPointerGesture(state, {
-      type: "START_DRAG",
-      pointerId: 8,
-      start: "a",
-      order: ["a", "b"],
-      base: null,
-    });
-    state = transitionPointerGesture(state, { type: "MOVE", pointerId: 8, id: "b" });
-    state = transitionPointerGesture(state, { type: "POINTER_UP", pointerId: 8 });
-    assert.deepEqual(state, { kind: "swallow-click" });
+      state = transitionPointerGesture(state, { type: "MOVE", pointerId, id: "b" });
+      state = transitionPointerGesture(state, { type, pointerId });
+      assert.deepEqual(state, { kind: expected });
+    }
   });
 });
 

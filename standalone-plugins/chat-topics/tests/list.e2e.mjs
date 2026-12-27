@@ -13,6 +13,7 @@ const threadSchema = z.object({
   id: z.string(),
   visibility: z.string(),
   archivedAt: z.number().nullable(),
+  shelvedAt: z.number().nullable(),
   deletedAt: z.number().nullable(),
 });
 
@@ -47,7 +48,10 @@ try {
   for (const project of catalog) {
     const ids = project.threads.filter(
       (thread) =>
-        thread.visibility === "visible" && thread.archivedAt === null && thread.deletedAt === null,
+        thread.visibility === "visible" &&
+        thread.archivedAt === null &&
+        thread.shelvedAt === null &&
+        thread.deletedAt === null,
     );
 
     liveByProject.set(project.id, ids.length);

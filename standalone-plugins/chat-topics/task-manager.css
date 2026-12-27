@@ -21,7 +21,6 @@
   background: var(--state-active, color-mix(in oklab, var(--foreground) 12%, transparent));
 }
 .ct-task-toggle[aria-checked="true"]:hover {
-  color: var(--foreground);
   background: color-mix(
     in oklab,
     var(--state-active, color-mix(in oklab, var(--foreground) 12%, transparent)) 94%,

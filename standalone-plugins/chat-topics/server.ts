@@ -9,7 +9,6 @@ import {
   inboxStatusOrderSchema,
   normalizeInboxStatusOrder,
   sameStatusOrder,
-  statusOrderFromEntries,
   type InboxStatusOrderEntries,
 } from "./lib/inbox-layout.ts";
 import {
@@ -190,10 +189,7 @@ export default async function plugin(api: PluginApi): Promise<void> {
     return mutateMetadata("inboxStatusOrder", async () => {
       const next = normalizeInboxStatusOrder(entries);
 
-      if (
-        inboxStatusOrder !== null &&
-        sameStatusOrder(statusOrderFromEntries(inboxStatusOrder), statusOrderFromEntries(next))
-      ) {
+      if (inboxStatusOrder !== null && sameStatusOrder(new Map(inboxStatusOrder), new Map(next))) {
         return { statusOrder: inboxStatusOrder };
       }
 

@@ -115,7 +115,7 @@ export function DecisionInbox() {
   const list = selection.pane === "queue";
   const deck = useRef<HTMLDivElement>(null);
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
-  const canMove = rows.length > (index === -1 ? 0 : 1);
+  const canMove = rows.length > 1;
 
   const open = (threadId: string) =>
     navigate.toThread(threadId, { experimental_userInitiated: true });
@@ -164,8 +164,7 @@ export function DecisionInbox() {
   function move(delta: number) {
     if (!canMove || busy) return;
 
-    const cursor = index === -1 ? (delta === 1 ? -1 : 0) : index;
-    const next = rows[(cursor + rows.length + delta) % rows.length];
+    const next = rows[(index + rows.length + delta) % rows.length];
 
     if (next) visit(next.entry.threadId);
   }
@@ -224,7 +223,7 @@ export function DecisionInbox() {
       );
     }
 
-    if (load.status === "error" || stale) {
+    if (load.status === "error" || threadsStatus === "error" || stale) {
       return (
         <div className="ct-decision-result">
           <h2 role="alert">{stale ? "This Inbox is out of date." : "Couldn’t load the Inbox."}</h2>
@@ -354,20 +353,17 @@ export function DecisionInbox() {
           </p>
         ) : (
           <>
+            {cardContent.eyebrow && (
+              <div className="ct-decision-eyebrow">{cardContent.eyebrow}</div>
+            )}
             {proposal ? (
               <>
-                {cardContent.eyebrow && (
-                  <div className="ct-decision-eyebrow">{cardContent.eyebrow}</div>
-                )}
                 <h2>{cardContent.headline}</h2>
                 {cardContent.detail && <p>{cardContent.detail}</p>}
                 <ProposalChecks checks={proposal.checks} />
               </>
             ) : items.length > 0 ? (
               <>
-                {cardContent.eyebrow && (
-                  <div className="ct-decision-eyebrow">{cardContent.eyebrow}</div>
-                )}
                 {items.map((item) => {
                   const draftKey = questionKey(item);
 
@@ -399,9 +395,6 @@ export function DecisionInbox() {
               </>
             ) : (
               <>
-                {cardContent.eyebrow && (
-                  <div className="ct-decision-eyebrow">{cardContent.eyebrow}</div>
-                )}
                 <h2>{cardContent.headline}</h2>
                 {cardContent.detail && <p>{cardContent.detail}</p>}
                 {asking && (

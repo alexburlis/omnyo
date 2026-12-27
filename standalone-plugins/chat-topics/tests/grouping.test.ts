@@ -4,7 +4,6 @@ import {
   buildTree,
   countReachable,
   groupProjects,
-  inboxRoots,
   inboxSections,
   isStopping,
   rootAttention,
@@ -225,7 +224,7 @@ describe("shared work grouping", () => {
     assert.equal(tree.nodes.get("root")?.own, "idle");
     assert.equal(tree.nodes.get("root")?.state, "idle");
     assert.deepEqual(
-      inboxRoots(tree).map((node) => node.thread.id),
+      tree.roots.map((node) => node.thread.id),
       ["root"],
     );
     assert.deepEqual(
@@ -238,7 +237,7 @@ describe("shared work grouping", () => {
     assert.deepEqual(tree.roots[0]?.children, []);
     assert.equal(tree.nodes.get("child"), undefined);
     assert.equal(tree.nodes.get("grandchild"), undefined);
-    assert.equal(countReachable(inboxRoots(tree)), 1);
+    assert.equal(countReachable(tree.roots), 1);
   });
 
   it("uses the shared family priority while retaining every child's evidence", () => {

@@ -119,8 +119,5 @@ export function inShelfOrder<Entry>(
 
   const at = (entry: Entry) => rank.get(threadIdOf(entry)) ?? Number.POSITIVE_INFINITY;
 
-  return entries
-    .map((entry, index) => ({ entry, index }))
-    .sort((a, b) => at(a.entry) - at(b.entry) || a.index - b.index)
-    .map(({ entry }) => entry);
+  return [...entries].sort((a, b) => at(a) - at(b));
 }

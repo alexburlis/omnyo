@@ -16,3 +16,25 @@ export async function paused(entered: Promise<void>, operation: Promise<unknown>
     operation.then(() => assert.fail("The operation finished before reaching its paused step")),
   ]);
 }
+
+export function gatedResult<T>(value: T) {
+  const entered = gate();
+  const release = gate();
+  let active: Promise<T> | undefined;
+
+  function run() {
+    entered.release();
+    active = release.promise.then(() => value);
+
+    return active;
+  }
+
+  return {
+    run,
+    release: release.release,
+    async paused() {
+      assert.ok(active);
+      await paused(entered.promise, active);
+    },
+  };
+}

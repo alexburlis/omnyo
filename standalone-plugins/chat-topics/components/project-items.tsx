@@ -5,8 +5,6 @@ import {
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   type ExperimentalProjectSidebarGroup,
   type ExperimentalProjectSidebarItem,
-  type ExperimentalProjectSidebarRowState,
-  type ExperimentalProjectSidebarSummaryBadge,
 } from "@omnyo/plugin-sdk/app";
 import {
   ContextMenu,
@@ -29,10 +27,18 @@ import {
 import { RenameAlert, useInlineTextEdit } from "./title-edit.tsx";
 import { RowAge } from "./row-rail.tsx";
 
-function containsSelected(items: readonly ExperimentalProjectSidebarItem[]): boolean {
-  return items.some(
-    (item) => item.experimental_selected === true || containsSelected(item.children ?? []),
-  );
+function selectedDescendant(items: readonly ExperimentalProjectSidebarItem[]): string | undefined {
+  for (const item of items) {
+    if (item.experimental_selected) return item.id;
+
+    const selected =
+      selectedDescendant(item.children ?? []) ??
+      selectedDescendant(item.experimental_finishedChildren ?? []);
+
+    if (selected !== undefined) return selected;
+  }
+
+  return undefined;
 }
 
 function showsUnread(item: ExperimentalProjectSidebarItem): boolean {
@@ -75,32 +81,6 @@ function resolvePresence(
   }
 }
 
-function inferCoworkerRowState(
-  item: ExperimentalProjectSidebarItem,
-  parentIsCoworker: boolean,
-): ExperimentalProjectSidebarRowState | undefined {
-  if (item.experimental_rowState !== undefined) return item.experimental_rowState;
-
-  if (!parentIsCoworker) return undefined;
-
-  switch (item.icon) {
-    case "CircleCheck":
-      return "checkoff";
-    case "AlertTriangle":
-      return "needs-input";
-    case "Loading":
-      return "running";
-    case "Check":
-      return "done";
-    default:
-      return item.indicator === "waiting-for-input" || item.indicator === "input-welcome"
-        ? "needs-input"
-        : item.indicator === "runtime"
-          ? "running"
-          : undefined;
-  }
-}
-
 function parseFinishedCompletedAt(item: ExperimentalProjectSidebarItem): number | undefined {
   if (item.experimental_completedAt !== undefined) return item.experimental_completedAt;
 
@@ -110,76 +90,11 @@ function parseFinishedCompletedAt(item: ExperimentalProjectSidebarItem): number 
   return undefined;
 }
 
-function resolveSummaryBadges(
-  item: ExperimentalProjectSidebarItem,
-  activeChildren: readonly ExperimentalProjectSidebarItem[],
-  parentIsCoworker: boolean,
-): readonly ExperimentalProjectSidebarSummaryBadge[] {
-  if (item.experimental_summaryBadges && item.experimental_summaryBadges.length > 0)
-    return item.experimental_summaryBadges;
-
-  if (!parentIsCoworker) return [];
-
-  let checkoff = 0;
-  let blocked = 0;
-
-  for (const child of activeChildren) {
-    const state = inferCoworkerRowState(child, true);
-
-    if (state === "checkoff") checkoff += 1;
-    else if (state === "needs-input") blocked += 1;
-  }
-
-  const badges: ExperimentalProjectSidebarSummaryBadge[] = [];
-
-  if (checkoff > 0) {
-    badges.push({
-      count: checkoff,
-      tone: "success",
-      label: `${checkoff} ready to check off`,
-    });
-  }
-
-  if (blocked > 0) {
-    badges.push({
-      count: blocked,
-      tone: "warning",
-      label: `${blocked} needs input or skipped`,
-    });
-  }
-
-  return badges;
-}
-
-function partitionCoworkerChildren(item: ExperimentalProjectSidebarItem) {
-  const rawChildren = item.children ?? [];
-  const activeChildren: ExperimentalProjectSidebarItem[] = [];
-  const inlineFinished: ExperimentalProjectSidebarItem[] = [];
-
-  for (const child of rawChildren) {
-    if (inferCoworkerRowState(child, true) === "done") inlineFinished.push(child);
-    else activeChildren.push(child);
-  }
-
-  const seenIds = new Set(inlineFinished.map((child) => child.id));
-  const mergedFinished = [...inlineFinished];
-
-  for (const child of item.experimental_finishedChildren ?? []) {
-    if (seenIds.has(child.id)) continue;
-    seenIds.add(child.id);
-    mergedFinished.push(child);
-  }
-
-  return { activeChildren, finishedChildren: mergedFinished };
-}
-
 function ItemRow({
   item,
   owner,
   depth,
-  parentIsCoworker = false,
   groupKey,
-  projectName: _projectName,
   siblings,
   onReorder,
   activeThreadId,
@@ -188,9 +103,7 @@ function ItemRow({
   item: ExperimentalProjectSidebarItem;
   owner: string;
   depth: number;
-  parentIsCoworker?: boolean;
   groupKey?: string;
-  projectName?: string;
   siblings: readonly ExperimentalProjectSidebarItem[];
   onReorder?: (ids: readonly string[]) => void | Promise<void>;
   activeThreadId: string | null;
@@ -226,22 +139,19 @@ function ItemRow({
     });
 
   const coworker = isCoworkerItem(item, groupKey, depth);
-  const partitioned = coworker ? partitionCoworkerChildren(item) : null;
-
-  const children = partitioned
-    ? partitioned.activeChildren
-    : projectSiblingOrder(item.children ?? [], order);
-
-  const finishedChildren = partitioned
-    ? partitioned.finishedChildren
-    : (item.experimental_finishedChildren ?? []);
+  const children = projectSiblingOrder(item.children ?? [], order);
+  const finishedChildren = item.experimental_finishedChildren ?? [];
+  const hasChildren = children.length > 0 || finishedChildren.length > 0;
 
   const selected = item.experimental_selected === true;
-  const revealsSelected = containsSelected(item.children ?? []);
+  const selectedActive = selectedDescendant(children);
+  const selectedFinished = selectedDescendant(finishedChildren);
 
   useEffect(() => {
-    if (revealsSelected) setCollapsed(false);
-  }, [revealsSelected]);
+    if (selectedActive !== undefined || selectedFinished !== undefined) setCollapsed(false);
+
+    if (selectedFinished !== undefined) setShowFinished(true);
+  }, [selectedActive, selectedFinished]);
 
   const setCollapsedPersisted = (next: boolean) => {
     writeProjectItemCollapsed(owner, item.id, next);
@@ -254,9 +164,8 @@ function ItemRow({
   const unread = item.unread === true && (!expanded || !children.some(showsUnread));
   const menuItems = item.menuItems ?? [];
   const presence = coworker ? resolvePresence(item) : undefined;
-  const rowState = inferCoworkerRowState(item, parentIsCoworker);
-  const isCoworkerChild = depth > 0 && (parentIsCoworker || rowState !== undefined);
-  const summaryBadges = coworker ? resolveSummaryBadges(item, children, true) : [];
+  const rowState = item.experimental_rowState;
+  const isCoworkerChild = depth > 0 && rowState !== undefined;
   const completedAt = parseFinishedCompletedAt(item);
   const subtitle = coworker ? undefined : item.experimental_subtitle;
   const badge = coworker || isCoworkerChild ? undefined : item.experimental_badge;
@@ -273,7 +182,7 @@ function ItemRow({
   });
 
   const toggle =
-    !coworker && children.length > 0 ? (
+    !coworker && hasChildren ? (
       <button
         type="button"
         className="ct-kids"
@@ -315,6 +224,21 @@ function ItemRow({
         return <Icon name={item.icon} aria-hidden className="size-3.5 shrink-0" />;
     }
   };
+
+  const renderChildren = (items: readonly ExperimentalProjectSidebarItem[]) =>
+    items.map((child) => (
+      <ItemRow
+        key={child.id}
+        item={child}
+        owner={owner}
+        depth={depth + 1}
+        groupKey={groupKey}
+        siblings={items}
+        onReorder={reorderChildren}
+        activeThreadId={activeThreadId}
+        onNavigate={onNavigate}
+      />
+    ));
 
   const row = (
     <div
@@ -383,7 +307,7 @@ function ItemRow({
             if (
               !coworker &&
               item.experimental_clickToToggle &&
-              children.length > 0 &&
+              hasChildren &&
               event.button === 0 &&
               !event.metaKey &&
               !event.ctrlKey &&
@@ -428,21 +352,6 @@ function ItemRow({
               </span>
             ) : null}
           </span>
-          {coworker && summaryBadges.length > 0 ? (
-            <span className="ct-summary-badges">
-              {summaryBadges.map((summary) => (
-                <span
-                  key={`${summary.tone}:${summary.count}`}
-                  className="ct-summary-circle"
-                  data-tone={summary.tone}
-                  title={summary.label}
-                  aria-label={summary.label}
-                >
-                  {summary.count}
-                </span>
-              ))}
-            </span>
-          ) : null}
           {badge ? (
             <span className="ct-item-badge" data-tone={badge.tone}>
               {badge.label}
@@ -471,13 +380,13 @@ function ItemRow({
   );
 
   return (
-    <div role="treeitem" aria-expanded={!coworker && children.length > 0 ? !collapsed : undefined}>
+    <div role="treeitem" aria-expanded={!coworker && hasChildren ? !collapsed : undefined}>
       <ContextMenu modal={false}>
         <ContextMenuTrigger asChild disabled={nameEdit.isEditing}>
           {row}
         </ContextMenuTrigger>
         <ContextMenuContent aria-label={`${item.label} actions`} size="compact">
-          {!coworker && children.length > 0 ? (
+          {!coworker && hasChildren ? (
             <ContextMenuItem onSelect={() => setCollapsedPersisted(!collapsed)}>
               <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} aria-hidden />
               {collapsed ? "Expand" : "Collapse"}
@@ -542,22 +451,9 @@ function ItemRow({
           ))}
         </ContextMenuContent>
       </ContextMenu>
-      {expanded && (children.length > 0 || finishedChildren.length > 0) ? (
+      {expanded && hasChildren ? (
         <div role="group">
-          {children.map((child) => (
-            <ItemRow
-              key={child.id}
-              item={child}
-              owner={owner}
-              depth={depth + 1}
-              parentIsCoworker={coworker}
-              groupKey={groupKey}
-              siblings={children}
-              onReorder={reorderChildren}
-              activeThreadId={activeThreadId}
-              onNavigate={onNavigate}
-            />
-          ))}
+          {renderChildren(children)}
           {finishedChildren.length > 0 ? (
             <>
               <button
@@ -571,22 +467,7 @@ function ItemRow({
                   ? "Hide finished runs"
                   : `Show finished runs (${finishedChildren.length})…`}
               </button>
-              {showFinished
-                ? finishedChildren.map((child) => (
-                    <ItemRow
-                      key={child.id}
-                      item={child}
-                      owner={owner}
-                      depth={depth + 1}
-                      parentIsCoworker={coworker}
-                      groupKey={groupKey}
-                      siblings={finishedChildren}
-                      onReorder={reorderChildren}
-                      activeThreadId={activeThreadId}
-                      onNavigate={onNavigate}
-                    />
-                  ))
-                : null}
+              {showFinished ? renderChildren(finishedChildren) : null}
             </>
           ) : null}
         </div>
@@ -622,7 +503,10 @@ function treeKeys(event: KeyboardEvent<HTMLDivElement>) {
 
   if (event.key === "ArrowRight") {
     event.preventDefault();
-    const expand = row?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+
+    const expand = row?.querySelector<HTMLButtonElement>(
+      ':scope > .ct-row > button.ct-kids[aria-expanded="false"]',
+    );
 
     if (expand) expand.click();
     else row?.querySelector<HTMLAnchorElement>('[role="group"] a[href]')?.focus();
@@ -630,7 +514,10 @@ function treeKeys(event: KeyboardEvent<HTMLDivElement>) {
 
   if (event.key === "ArrowLeft") {
     event.preventDefault();
-    const collapse = row?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]');
+
+    const collapse = row?.querySelector<HTMLButtonElement>(
+      ':scope > .ct-row > button.ct-kids[aria-expanded="true"]',
+    );
 
     if (collapse) collapse.click();
     else
@@ -644,16 +531,12 @@ function treeKeys(event: KeyboardEvent<HTMLDivElement>) {
 export function ProjectItems({
   groups,
   projectId,
-  heading,
-  projectNames,
   pinned,
   activeThreadId,
   onNavigate,
 }: {
   groups: readonly ExperimentalProjectSidebarGroup[];
   projectId?: string;
-  heading?: string;
-  projectNames?: ReadonlyMap<string, string>;
   pinned: boolean;
   activeThreadId: string | null;
   onNavigate(): void;
@@ -667,13 +550,12 @@ export function ProjectItems({
   return (
     <div
       role="tree"
-      aria-label={heading ?? "Project items"}
+      aria-label="Project items"
       className="ct-project-items"
       data-pinned={pinned ? "" : undefined}
       data-project-sidebar-items={projectId ?? "all"}
       onKeyDown={treeKeys}
     >
-      {heading ? <div className="ct-items-heading">{heading}</div> : null}
       {visibleGroups.map((group, index) => (
         <div key={group.key ?? `${group.projectId}/${index}`}>
           {group.items.map((item) => (
@@ -683,7 +565,6 @@ export function ProjectItems({
               owner={group.key ?? group.projectId}
               depth={0}
               groupKey={group.key}
-              projectName={projectNames?.get(group.projectId)}
               siblings={group.items}
               activeThreadId={activeThreadId}
               onNavigate={onNavigate}

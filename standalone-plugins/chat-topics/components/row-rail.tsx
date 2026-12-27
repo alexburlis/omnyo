@@ -14,6 +14,19 @@ import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { ChipHint } from "./hint.tsx";
 import type { DotKind } from "./state-dot.tsx";
 
+export function BotOriginMark() {
+  return (
+    <span
+      className="ct-bot-mark"
+      data-bot-origin=""
+      title="Started by a bot"
+      aria-label="Started by a bot"
+    >
+      <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
+    </span>
+  );
+}
+
 const MINUTE = 60_000;
 
 const listeners = new Set<() => void>();

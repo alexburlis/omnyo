@@ -3,18 +3,7 @@ import { ChatSpinner } from "./chat-spinner.tsx";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import { isStopping, rootAttention, type ChatNode, type ChatState } from "../lib/grouping.ts";
 
-export type DotKind = "need" | "failed" | "blk" | "run" | "stop" | "que" | "ext" | "done" | "idle";
-
-export const DOT_OF_STATE: Readonly<Record<ChatState, DotKind>> = {
-  need: "need",
-  failed: "failed",
-  blk: "blk",
-  run: "run",
-  que: "que",
-  ext: "ext",
-  done: "done",
-  idle: "idle",
-};
+export type DotKind = ChatState | "stop";
 
 export const DOT_LABEL: Readonly<Record<DotKind, string>> = {
   need: "Needs you",
@@ -36,7 +25,7 @@ export const SHARED_MARK: Readonly<Partial<Record<DotKind, StatusTone>>> = {
 };
 
 export function nodeDot(node: Pick<ChatNode, "state" | "thread">): DotKind {
-  return isStopping(node.thread, node.state) ? "stop" : DOT_OF_STATE[node.state];
+  return isStopping(node.thread, node.state) ? "stop" : node.state;
 }
 
 export function rootDot(node: ChatNode): DotKind {

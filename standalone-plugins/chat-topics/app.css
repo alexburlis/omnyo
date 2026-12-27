@@ -523,7 +523,6 @@
   cursor: pointer;
 }
 .ct-project-button {
-  flex: 1;
   height: 26px;
   padding: 0 var(--spacing) 0 calc(var(--spacing) * 1.5);
   font-size: 13px;
@@ -647,12 +646,17 @@
 }
 .ct-row {
   position: relative;
+}
+.ct-group,
+.ct-row {
   display: flex;
   align-items: center;
   min-height: 30px;
   border-radius: 10px;
   color: var(--foreground);
 }
+.ct-group:hover,
+.ct-group:focus-within,
 .ct-row:hover,
 .ct-row:focus-within {
   background: color-mix(in oklab, var(--accent) 55%, transparent);
@@ -751,20 +755,6 @@
 }
 .ct-row[data-active="true"] .ct-row-title {
   color: var(--foreground);
-}
-.ct-group {
-  display: flex;
-  align-items: center;
-  min-height: 30px;
-  border-radius: 10px;
-  color: var(--foreground);
-}
-.ct-group:hover,
-.ct-group:focus-within {
-  background: color-mix(in oklab, var(--accent) 55%, transparent);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ct-group-button {
   display: flex;
@@ -1224,10 +1214,6 @@
   padding-inline: calc(var(--spacing) * 1.5);
   line-height: 24px;
 }
-.ctf-heading-context {
-  font-weight: 500;
-  color: var(--ctf-label3);
-}
 .ctf-heading-label {
   letter-spacing: 0.01em;
 }
@@ -1581,23 +1567,6 @@
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
-.ctf-button:hover {
-  background: color-mix(in oklab, var(--foreground) 12%, transparent);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
-.ctf-row:has(> .ctf-kids) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  padding-inline-end: calc(var(--spacing) * 8.5);
-}
-.ctf-row:has(> .ctf-kids) > .ctf-row-link {
-  flex: 0 0 auto;
-  width: max-content;
-  max-width: 100%;
-}
 .ctf-kids-list {
   width: calc(100% - 27px);
   margin: 0 0 calc(var(--spacing) * 1.5) calc(var(--spacing) * 6.75);
@@ -1848,12 +1817,6 @@
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
-.ctf-choice:hover {
-  background: color-mix(in oklab, var(--foreground) 12%, transparent);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
 .ctf-input {
   flex: 1;
   min-width: 0;
@@ -1989,9 +1952,6 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--ctf-label2);
-}
-.ctf-wait-heading {
-  padding: calc(var(--spacing) * 1.5) var(--spacing) calc(var(--spacing) * 0.5);
 }
 .ctf-wait-cluster[data-open="true"] > .ctf-wait-heading {
   padding-bottom: 0;
@@ -2219,19 +2179,6 @@
   width: 11px;
   height: 11px;
 }
-.ctf-button[data-ghost] {
-  gap: calc(var(--spacing) * 1.5);
-  background: transparent;
-  box-shadow: none;
-  color: var(--muted-foreground);
-}
-.ctf-button[data-ghost]:hover {
-  background: var(--state-hover, var(--ctf-fill));
-  color: var(--foreground);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
 .ctf-button[data-approve],
 .ctf-button[data-primary] {
   background: var(--ctf-select);
@@ -2358,9 +2305,6 @@ html[data-reduced-transparency="true"] .ct-list:is([data-fade-top], [data-fade-b
   .ctf-section[data-arrive] > :is(.ctf-row, .ctf-group),
   .ctf-section[data-arrive] > [data-chat-row-menu] > .ctf-row {
     animation-name: ctf-arrive-fade;
-  }
-  .ctf-section[data-arrive] > :is(.ctf-row, .ctf-group),
-  .ctf-section[data-arrive] > [data-chat-row-menu] > .ctf-row {
     animation-delay: 0s;
   }
   .ctf-changed-flash {
@@ -2395,7 +2339,6 @@ html[data-reduced-transparency="true"] .ct-list:is([data-fade-top], [data-fade-b
   cursor: default;
 }
 .ctf-heading-label,
-.ctf-heading-context,
 .ctf-row-detail-text {
   min-width: 0;
   overflow: hidden;
@@ -2425,14 +2368,6 @@ html[data-reduced-transparency="true"] .ct-list:is([data-fade-top], [data-fade-b
   color: var(--muted-foreground);
 }
 
-.ct-items-heading {
-  padding: var(--spacing) calc(var(--spacing) * 2) calc(var(--spacing) * 0.75);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--subtle-foreground);
-}
 .ct-row[data-coworker="true"] {
   min-height: 40px;
   padding-inline-end: var(--spacing);
@@ -2502,20 +2437,11 @@ html[data-reduced-transparency="true"] .ct-list:is([data-fade-top], [data-fade-b
   background: var(--subtle-foreground);
 }
 .ct-row-text {
-  display: flex;
-  flex-direction: column;
   flex: 1 1 auto;
-  min-width: 0;
 }
 .ct-project-items .ct-row-summary {
   font-size: 11.5px;
   line-height: 15px;
-}
-.ct-row-project {
-  color: var(--subtle-foreground);
-}
-.ct-row-project:not(:last-child)::after {
-  content: " · ";
 }
 .ct-item-badge {
   flex-shrink: 0;
@@ -2542,37 +2468,6 @@ html[data-reduced-transparency="true"] .ct-list:is([data-fade-top], [data-fade-b
 .ct-item-badge[data-tone="success"] {
   color: var(--success-foreground, var(--success));
   background: color-mix(in oklab, var(--success) 14%, transparent);
-}
-.ct-summary-badges {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing);
-  flex-shrink: 0;
-  margin-inline-start: auto;
-}
-.ct-summary-circle {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 calc(var(--spacing) * 1.25);
-  border-radius: 9999px;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.ct-summary-circle[data-tone="success"] {
-  background: var(--success);
-  color: var(--material-on-success);
-}
-.ct-summary-circle[data-tone="warning"] {
-  background: var(--warning);
-  color: var(--material-on-attention);
-}
-.ct-summary-circle[data-tone="error"] {
-  background: var(--destructive);
-  color: var(--destructive-foreground);
 }
 .ct-run-icon {
   display: inline-flex;

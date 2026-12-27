@@ -33,6 +33,11 @@ export function OnYouChip() {
 
   const plain = composer.draft.mentions.length === 0 && composer.attachmentCount === 0;
 
+  const dismiss = () => {
+    setFailed(null);
+    setDismissed((current) => new Set([...current, match.waitId]));
+  };
+
   const sendThere = () => {
     const text = composer.text;
     setFailed(null);
@@ -73,10 +78,7 @@ export function OnYouChip() {
         {
           label: "Dismiss",
           icon: "X",
-          onSelect: () => {
-            setFailed(null);
-            setDismissed(new Set([...dismissed, match.waitId]));
-          },
+          onSelect: dismiss,
         },
       ]}
       shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
@@ -100,15 +102,7 @@ export function OnYouChip() {
                 <span className="min-w-0 truncate">Open {match.title}</span>
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Dismiss"
-              onClick={() => {
-                setFailed(null);
-                setDismissed(new Set([...dismissed, match.waitId]));
-              }}
-            >
+            <Button variant="ghost" size="icon-xs" aria-label="Dismiss" onClick={dismiss}>
               <Icon name="X" aria-hidden />
             </Button>
           </>

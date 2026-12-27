@@ -227,8 +227,7 @@ export class ListMotion extends Component<ListMotionProps> {
     this.paint();
   }
 
-  private shifted(before: ReadonlyMap<string, Captured> | null, rows = this.rows()) {
-    if (before === null) return false;
+  private shifted(before: ReadonlyMap<string, Captured>, rows = this.rows()) {
     const originTop = this.root.current?.getBoundingClientRect().top ?? 0;
 
     return rows.some((element) => {

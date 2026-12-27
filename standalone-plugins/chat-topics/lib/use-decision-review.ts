@@ -215,13 +215,17 @@ export function useDecisionReview(
 
       try {
         if (operation) {
-          if (operation.kind === "act") {
+          if (operation.kind === "act" || operation.kind === "retry") {
             sent = true;
-            const result = await inbox.act(operation.request);
+
+            const result =
+              operation.kind === "act"
+                ? await inbox.act(operation.request)
+                : await inbox.retry(operation.targetThreadId);
 
             if (result.kind === "done") {
               const undoTarget =
-                offersUndo(operation.request) && result.moveId
+                operation.kind === "act" && offersUndo(operation.request) && result.moveId
                   ? ({ kind: "move", moveId: result.moveId } as const)
                   : null;
 
@@ -242,34 +246,12 @@ export function useDecisionReview(
               return false;
             }
 
-            finish("unknown", "Couldn’t confirm the result. Check the chat before trying again.");
-
-            return false;
-          }
-
-          if (operation.kind === "retry") {
-            sent = true;
-            const result = await inbox.retry(operation.targetThreadId);
-
-            if (result.kind === "done") {
-              finish("accepted", actionMessage(operation), null);
-
-              return true;
-            }
-
-            if (result.kind === "updated") {
-              changed();
-
-              return false;
-            }
-
-            if (result.kind === "refused") {
-              setStep({ kind: "edit", notice: result.message });
-
-              return false;
-            }
-
-            finish("unknown", "Couldn’t confirm the retry. Check the chat before trying again.");
+            finish(
+              "unknown",
+              operation.kind === "act"
+                ? "Couldn’t confirm the result. Check the chat before trying again."
+                : "Couldn’t confirm the retry. Check the chat before trying again.",
+            );
 
             return false;
           }

@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
@@ -59,6 +60,7 @@ import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
 import {
   ViewerHostIdContext,
+  BotOriginMark,
   RemoteMachineIcon,
   RowRail,
   RowTrailing,
@@ -260,74 +262,36 @@ function rollEntries(entries: readonly RootEntry[]): Roll {
   return roll;
 }
 
+const ROLL_BADGES = [
+  ["failed", "AlertCircle", "failed chats"],
+  ["blk", "AlertCircle", "blocked chats"],
+  ["need", "MessageQuestion", "chats that need you"],
+  ["run", "Spinner", "running or queued chats"],
+  ["fresh", "Circle", "chats with new results"],
+] as const;
+
 function RollBadges({ roll, onInspect }: { roll: Roll; onInspect: (state: keyof Roll) => void }) {
   return (
     <span className="ct-roll">
-      {roll.failed > 0 ? (
-        <button
-          type="button"
-          onClick={() => onInspect("failed")}
-          className="ct-roll-item"
-          data-state="failed"
-          title={`Show ${roll.failed} failed chats`}
-          aria-label={`Show ${roll.failed} failed chats`}
-        >
-          <Icon name="AlertCircle" aria-hidden className="size-3" />
-          {roll.failed}
-        </button>
-      ) : null}
-      {roll.blk > 0 ? (
-        <button
-          type="button"
-          onClick={() => onInspect("blk")}
-          className="ct-roll-item"
-          data-state="blk"
-          title={`Show ${roll.blk} blocked chats`}
-          aria-label={`Show ${roll.blk} blocked chats`}
-        >
-          <Icon name="AlertCircle" aria-hidden className="size-3" />
-          {roll.blk}
-        </button>
-      ) : null}
-      {roll.need > 0 ? (
-        <button
-          type="button"
-          onClick={() => onInspect("need")}
-          className="ct-roll-item"
-          data-state="need"
-          title={`Show ${roll.need} chats that need you`}
-          aria-label={`Show ${roll.need} chats that need you`}
-        >
-          <Icon name="MessageQuestion" aria-hidden className="size-3" />
-          {roll.need}
-        </button>
-      ) : null}
-      {roll.run > 0 ? (
-        <button
-          type="button"
-          onClick={() => onInspect("run")}
-          className="ct-roll-item"
-          data-state="run"
-          title={`Show ${roll.run} running or queued chats`}
-          aria-label={`Show ${roll.run} running or queued chats`}
-        >
-          <Icon name="Spinner" aria-hidden className="size-3" />
-          {roll.run}
-        </button>
-      ) : null}
-      {roll.fresh > 0 ? (
-        <button
-          type="button"
-          onClick={() => onInspect("fresh")}
-          className="ct-roll-item"
-          data-state="unread"
-          title={`Show ${roll.fresh} chats with new results`}
-          aria-label={`Show ${roll.fresh} chats with new results`}
-        >
-          <Icon name="Circle" aria-hidden className="size-2.5" />
-          {roll.fresh}
-        </button>
-      ) : null}
+      {ROLL_BADGES.map(([state, icon, text]) => {
+        if (roll[state] <= 0) return null;
+        const label = `Show ${roll[state]} ${text}`;
+
+        return (
+          <button
+            key={state}
+            type="button"
+            onClick={() => onInspect(state)}
+            className="ct-roll-item"
+            data-state={state === "fresh" ? "unread" : state}
+            title={label}
+            aria-label={label}
+          >
+            <Icon name={icon} aria-hidden className={state === "fresh" ? "size-2.5" : "size-3"} />
+            {roll[state]}
+          </button>
+        );
+      })}
     </span>
   );
 }
@@ -461,16 +425,10 @@ const ChatRow = memo(function ChatRow({
 
   const rowFailure = titleEdit.error ?? failure;
 
-  const run = (work: () => Promise<void>, text: string) => {
+  const tagItems = tagMenuItems(tags, tag, (tagId) => {
     setFailure(null);
-
-    work().catch(() => setFailure(text));
-  };
-
-  const pickTag = (tagId: string | null) =>
-    run(() => onTag(thread.id, tagId), "Could not change the tag.");
-
-  const tagItems = tagMenuItems(tags, tag, pickTag);
+    onTag(thread.id, tagId).catch(() => setFailure("Could not change the tag."));
+  });
 
   const renameInline = () => {
     onHintEnd();
@@ -563,16 +521,7 @@ const ChatRow = memo(function ChatRow({
             <StateDot thread={thread} kind="run" label="Working" agents={childCount} />
           ) : null}
           {unread ? <UnreadDot /> : null}
-          {thread.originPluginId !== null ? (
-            <span
-              className="ct-bot-mark"
-              data-bot-origin=""
-              title="Started by a bot"
-              aria-label="Started by a bot"
-            >
-              <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
-            </span>
-          ) : null}
+          {thread.originPluginId !== null ? <BotOriginMark /> : null}
           <span className="ct-row-text">
             {titleEdit.editor ?? (
               <span className="omnyo-thread-title ct-row-title">{displayTitle}</span>
@@ -860,7 +809,8 @@ function ChatList(props: PluginThreadListProps) {
   const [inspectTarget, setInspectTarget] = useState<string | null>(null);
   const [composerFor, setComposerFor] = useState<string | null>(null);
   const [peekedWaitId, setPeekedWaitId] = useState<string | null>(null);
-  const [pendingWaitId, setPendingWaitId] = useState<string | null>(null);
+  const pendingWaits = useRef(new Set<string>());
+  const [pendingWaitIds, setPendingWaitIds] = useState<ReadonlySet<string>>(new Set());
   const [waitError, setWaitError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const endReply = useCallback(() => setComposerFor(null), []);
@@ -917,8 +867,10 @@ function ChatList(props: PluginThreadListProps) {
 
   const runWaitAction = useCallback(
     (request: InboxActRequest) => {
+      if (pendingWaits.current.has(request.threadId)) return;
+      pendingWaits.current.add(request.threadId);
+      setPendingWaitIds(new Set(pendingWaits.current));
       setWaitError(null);
-      setPendingWaitId(request.threadId);
       void sdk.experimental_inbox
         .act({ request })
         .then(() => {
@@ -929,7 +881,8 @@ function ChatList(props: PluginThreadListProps) {
           setWaitError("Couldn't update that wait.");
         })
         .finally(() => {
-          setPendingWaitId((current) => (current === request.threadId ? null : current));
+          pendingWaits.current.delete(request.threadId);
+          setPendingWaitIds(new Set(pendingWaits.current));
         });
     },
     [sdk, refreshInbox],
@@ -952,7 +905,6 @@ function ChatList(props: PluginThreadListProps) {
     [tags, tagIdOf],
   );
 
-  const groupThreads = allThreads;
   useLayoutEffect(mountTaskManagerList, []);
   const taskManager = useTaskManager();
   const taskManagerInFooter = useTaskManagerFooter();
@@ -963,10 +915,10 @@ function ChatList(props: PluginThreadListProps) {
   const tree = useMemo(
     () =>
       withHeldShelf(
-        buildTree(unclaimedProjectThreads(groupThreads, claims, view)),
+        buildTree(unclaimedProjectThreads(allThreads, claims, view)),
         shelfReorder.order,
       ),
-    [groupThreads, claims, view, shelfReorder.order],
+    [allThreads, claims, view, shelfReorder.order],
   );
 
   const { expanded, toggle: toggleSubchats } = useSubchatExpansion(tree, effectiveActiveThreadId);
@@ -1104,34 +1056,27 @@ function ChatList(props: PluginThreadListProps) {
       appendNode(entry.node, 0, section, draggable ? list : null, null);
     };
 
-    const appendSection = (projectId: string, section: PlacedSection, pages: ShelfPages | null) => {
+    const appendSection = (
+      projectId: string,
+      section: PlacedSection,
+      pages: ShelfPages | null,
+      failedThreadIds: readonly string[] = [],
+    ) => {
       const key = `section:${projectId}:${section.key}`;
       const collapsed = isFolded(key, section.folded);
       const more = pages !== null && pages.hasNextPage;
 
       const isFailedSection = section.key === "failed";
 
-      const failedThreadIds = isFailedSection
-        ? section.rows
-            .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
-            .map((entry) => entry.node.thread.id)
-        : [];
-
       const waits = section.key === "need" && scopedGroup !== null;
       const waitEntries: InboxEntry[] = [];
 
       if (section.key === "waiting") {
         for (const row of section.rows) {
-          if (row.kind === "chat") {
-            const match = waitingByThreadId.get(row.entry.node.thread.id);
+          for (const entry of row.kind === "chat" ? [row.entry] : row.members) {
+            const match = waitingByThreadId.get(entry.node.thread.id);
 
             if (match !== undefined) waitEntries.push(match);
-          } else {
-            for (const member of row.members) {
-              const match = waitingByThreadId.get(member.node.thread.id);
-
-              if (match !== undefined) waitEntries.push(match);
-            }
           }
         }
       }
@@ -1215,7 +1160,13 @@ function ChatList(props: PluginThreadListProps) {
     const appendSections = (group: ProjectGroup) => {
       const placed = placeProject(group, chatGroups);
 
-      for (const section of placed.sections) appendSection(group.projectId, section, null);
+      for (const section of placed.sections)
+        appendSection(
+          group.projectId,
+          section,
+          null,
+          section.key === placed.retrySection ? placed.failedThreadIds : [],
+        );
 
       if (placed.shelf !== null) appendSection(group.projectId, placed.shelf, shelfPages);
     };
@@ -1429,26 +1380,26 @@ function ChatList(props: PluginThreadListProps) {
 
   const total = useMemo(
     () =>
-      groupThreads.filter(
+      allThreads.filter(
         (thread) =>
           thread.shelvedAt === null &&
           (scopeProjectId === null || thread.projectId === scopeProjectId),
       ).length,
-    [groupThreads, scopeProjectId],
+    [allThreads, scopeProjectId],
   );
 
   const reachable = useMemo(
     () =>
       countReachable(scopedRoots, scopeProjectId) +
       (view === "projects"
-        ? groupThreads.filter(
+        ? allThreads.filter(
             (thread) =>
               thread.shelvedAt === null &&
               (scopeProjectId === null || thread.projectId === scopeProjectId) &&
               claims.get(thread.projectId)?.has(thread.id),
           ).length
         : 0),
-    [scopedRoots, scopeProjectId, view, groupThreads, claims],
+    [scopedRoots, scopeProjectId, view, allThreads, claims],
   );
 
   const listLabel =
@@ -1459,8 +1410,15 @@ function ChatList(props: PluginThreadListProps) {
         : "Chats by project and state";
 
   const retryOne = useCallback(
-    (threadId: string) => {
-      void sdk.threads.experimental_continue({ threadId, now: true }).catch(() => {});
+    async (threadId: string) => {
+      try {
+        const response = await sdk.threads.experimental_continue({ threadId, now: true });
+
+        if (response.outcome === "blocked")
+          toast.error(response.message ?? "Could not continue this chat.");
+      } catch {
+        toast.error("Could not continue this chat.");
+      }
     },
     [sdk],
   );
@@ -1476,17 +1434,13 @@ function ChatList(props: PluginThreadListProps) {
 
           if (id === undefined) break;
 
-          try {
-            await sdk.threads.experimental_continue({ threadId: id, now: true });
-          } catch {
-            // Continuation cache owner already rolls back failed items individually.
-          }
+          await retryOne(id);
         }
       });
 
       await Promise.all(workers);
     },
-    [sdk],
+    [retryOne],
   );
 
   const selectionOrder = useMemo(
@@ -1666,7 +1620,7 @@ function ChatList(props: PluginThreadListProps) {
                           peekedWaitId === item.thread.id
                         }
                         waitNow={item.section === "waiting" && item.depth === 0 ? now : 0}
-                        waitActionPending={pendingWaitId === item.thread.id}
+                        waitActionPending={pendingWaitIds.has(item.thread.id)}
                         onToggleWaitPeek={toggleWaitPeek}
                         onWaitAction={runWaitAction}
                       />

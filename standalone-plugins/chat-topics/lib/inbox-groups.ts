@@ -40,13 +40,11 @@ export function inboxGroupOf(section: InboxSectionKey): InboxGroupKey {
 }
 
 function groupPosition(key: InboxGroupKey, order: readonly InboxSectionKey[]): number {
-  let best = Number.POSITIVE_INFINITY;
-
   for (const [index, section] of order.entries()) {
-    if (GROUP_OF[section] === key && index < best) best = index;
+    if (GROUP_OF[section] === key) return index;
   }
 
-  return best;
+  return Number.POSITIVE_INFINITY;
 }
 
 export function inboxGroups(

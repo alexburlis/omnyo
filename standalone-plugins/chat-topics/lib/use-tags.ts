@@ -336,9 +336,23 @@ export function createThreadTagsController(client: ThreadTagsClient, retryMs = R
   };
 }
 
+function useTagReconnect(reconnect: () => void) {
+  const sdk = useSdk();
+
+  useEffect(
+    () =>
+      sdk.subscribe({
+        event: "realtime:connection",
+        callback: (event) => {
+          if (event.state === "connected") reconnect();
+        },
+      }),
+    [sdk, reconnect],
+  );
+}
+
 export function useTagList() {
   const rpc = useRpc<typeof rpcContract>();
-  const sdk = useSdk();
 
   const controller = useMemo(
     () =>
@@ -361,23 +375,8 @@ export function useTagList() {
     controller.getSnapshot,
   );
 
-  useEffect(
-    () =>
-      sdk.subscribe({
-        event: "realtime:connection",
-        callback: (event) => {
-          if (event.state === "connected") controller.start();
-        },
-      }),
-    [sdk, controller],
-  );
-
-  const replace = useCallback(
-    (next: readonly Tag[]) => {
-      controller.replace(next);
-    },
-    [controller],
-  );
+  useTagReconnect(controller.start);
+  const { replace } = controller;
 
   useRealtime(CHANGED_CHANNEL, (payload) => {
     const parsed = changedPayloadSchema.safeParse(payload);
@@ -440,16 +439,7 @@ export function useTags(threadIds: readonly string[]): TagState {
     controller.getSnapshot,
   );
 
-  useEffect(
-    () =>
-      sdk.subscribe({
-        event: "realtime:connection",
-        callback: (event) => {
-          if (event.state === "connected") controller.reconnect();
-        },
-      }),
-    [sdk, controller],
-  );
+  useTagReconnect(controller.reconnect);
 
   useRealtime(CHANGED_CHANNEL, (payload) => {
     const parsed = changedPayloadSchema.safeParse(payload);
@@ -459,10 +449,7 @@ export function useTags(threadIds: readonly string[]): TagState {
     controller.refreshThreads(parsed.data.threadIds);
   });
 
-  const setTag = useCallback(
-    (threadId: string, tagId: string | null) => controller.setTag(threadId, tagId),
-    [controller],
-  );
+  const { setTag } = controller;
 
   const { tags } = list;
 

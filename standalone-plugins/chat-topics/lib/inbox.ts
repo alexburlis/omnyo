@@ -175,7 +175,7 @@ function chatsWaitingPhrase(titles: readonly string[]): string {
   return `${names} ${titles.length > 1 ? "are" : "is"} waiting`;
 }
 
-function plural(count: number, word: string): string {
+export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
@@ -1182,7 +1182,7 @@ export function leavesInbox(
 }
 
 export function busyRoots(threads: readonly StatusThread[]): ReadonlySet<string> {
-  const roots = familyRoots(threads.map((thread) => ({ ...thread, shelvedAt: null })));
+  const roots = familyRoots(threads);
   const busy = new Set<string>();
 
   for (const thread of threads)
