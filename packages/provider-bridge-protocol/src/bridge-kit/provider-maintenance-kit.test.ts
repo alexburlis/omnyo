@@ -7,8 +7,11 @@ import {
   downloadedInstallerCommand,
   formatCommand,
   installationVerification,
+  npmGlobalInstallCommand,
   npmGlobalInstallSource,
+  providerCliFallbackPaths,
   readCliVersion,
+  resolveExecutablePath,
   versionFrom,
 } from "./provider-maintenance-kit.js";
 
@@ -266,5 +269,50 @@ describe("provider maintenance kit", () => {
         npmBin,
       }),
     ).toBe("npmGlobal");
+  });
+
+  it("supports unified fallback paths and honors env in resolveExecutablePath", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "omnyo-cli-fallbacks-"));
+
+    try {
+      const dataDir = path.join(dir, "data");
+      const toolsBin = path.join(dataDir, "tools", "bin");
+      const { mkdir } = await import("node:fs/promises");
+      await mkdir(toolsBin, { recursive: true });
+      const codexPath = path.join(toolsBin, "codex");
+      await writeFile(codexPath, "#!/bin/sh\necho codex 1.0.0\n");
+      await chmod(codexPath, 0o755);
+
+      const env = {
+        PATH: "",
+        HOME: path.join(dir, "home"),
+        OMNYO_DATA_DIR: dataDir,
+      };
+
+      expect(providerCliFallbackPaths("codex", env, "linux")).toContain(
+        codexPath,
+      );
+      expect(
+        await resolveExecutablePath("codex", { env, platform: "linux" }),
+      ).toBe(codexPath);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("appends --prefix to npmGlobalInstallCommand when requested", () => {
+    expect(
+      npmGlobalInstallCommand("@openai/codex", { prefix: "/tmp/omnyo/npm" }),
+    ).toEqual({
+      command: process.platform === "win32" ? "npm.cmd" : "npm",
+      args: [
+        "install",
+        "-g",
+        "--prefix",
+        "/tmp/omnyo/npm",
+        "@openai/codex@latest",
+      ],
+      displayCommand: `${process.platform === "win32" ? "npm.cmd" : "npm"} install -g --prefix /tmp/omnyo/npm @openai/codex@latest`,
+    });
   });
 });

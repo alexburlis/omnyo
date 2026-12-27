@@ -530,6 +530,117 @@ async function installPackage({ dataDir, npmPrefix, source }) {
   }
 }
 
+export function windowsCliShimDirectory({
+  dataDir,
+  localAppData = process.env.LOCALAPPDATA,
+}) {
+  return localAppData && localAppData.trim().length > 0
+    ? join(localAppData.trim(), "Omnyo", "bin")
+    : join(dataDir, "bin");
+}
+
+function escapeBatchQuoted(value) {
+  return value.replaceAll("%", "%%").replaceAll('"', '""');
+}
+
+export function buildWindowsCliShimContent({
+  cliEntryPath,
+  dataDir,
+  nodePath,
+}) {
+  const escapedNode = escapeBatchQuoted(nodePath);
+  const escapedCli = escapeBatchQuoted(cliEntryPath);
+  const escapedDataDir = escapeBatchQuoted(dataDir);
+
+  return [
+    "@echo off",
+    "setlocal",
+    "if defined OMNYO_DATA_DIR (",
+    `  "${escapedNode}" "${escapedCli}" %*`,
+    "  exit /b %ERRORLEVEL%",
+    ")",
+    `set "OMNYO_DATA_DIR=${escapedDataDir}"`,
+    `"${escapedNode}" "${escapedCli}" %*`,
+    "exit /b %ERRORLEVEL%",
+    "",
+  ].join("\r\n");
+}
+
+function isOwnedOmnyoShim(filePath) {
+  try {
+    const content = readFileSync(filePath, "utf8");
+
+    return content.includes("OMNYO_DATA_DIR") && content.includes("omnyo.js");
+  } catch {
+    return false;
+  }
+}
+
+async function addDirectoryToWindowsUserPath(shimDir) {
+  const script = [
+    "$target = $env:OMNYO_SHIM_DIR",
+    "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)",
+    "if (-not $key) { throw 'HKCU\\Environment is unavailable' }",
+    "try {",
+    "  $current = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)",
+    "  $kind = if ($null -ne $key.GetValue('Path', $null)) { $key.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }",
+    "  $entries = @()",
+    "  if ($current) { $entries = ([string]$current) -split ';' | Where-Object { $_ -and $_.Trim().Length -gt 0 } }",
+    "  $exists = $entries | Where-Object { $_.TrimEnd('\\').ToLowerInvariant() -eq $target.TrimEnd('\\').ToLowerInvariant() }",
+    "  if (-not $exists) {",
+    "    $updated = (@($entries) + $target) -join ';'",
+    "    $key.SetValue('Path', $updated, $kind)",
+    "  }",
+    "} finally { $key.Close() }",
+  ].join("; ");
+
+  await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      env: { ...process.env, OMNYO_SHIM_DIR: shimDir },
+      timeout: 15_000,
+      windowsHide: true,
+    },
+  );
+}
+
+export async function installWindowsCliShim({
+  cliEntryPath,
+  dataDir,
+  localAppData = process.env.LOCALAPPDATA,
+  nodePath = process.execPath,
+  skipPathUpdate = false,
+}) {
+  const shimDir = windowsCliShimDirectory({ dataDir, localAppData });
+  const shimPath = join(shimDir, "omnyo.cmd");
+  mkdirSync(shimDir, { recursive: true });
+
+  if (existsSync(shimPath) && !isOwnedOmnyoShim(shimPath)) {
+    return { installed: false, pathUpdated: false, shimPath };
+  }
+
+  writeFileAtomic(
+    shimPath,
+    buildWindowsCliShimContent({ cliEntryPath, dataDir, nodePath }),
+  );
+
+  let pathUpdated = false;
+
+  if (!skipPathUpdate && process.platform === "win32") {
+    try {
+      await addDirectoryToWindowsUserPath(shimDir);
+      pathUpdated = true;
+    } catch {
+      warn(
+        `Could not add ${shimDir} to your Windows user PATH. Add it manually to run 'omnyo' from any terminal.`,
+      );
+    }
+  }
+
+  return { installed: true, pathUpdated, shimPath };
+}
+
 export function packageRoot(npmPrefix) {
   return join(npmPrefix, "node_modules", "omnyo-app");
 }
@@ -4091,8 +4202,26 @@ async function runInstall(options) {
       }
     }
 
+    const cliEntryPath = join(root, "dist", "omnyo.js");
+
+    try {
+      const shimResult = await installWindowsCliShim({
+        cliEntryPath,
+        dataDir: canonicalDataDir,
+        nodePath: process.execPath,
+      });
+
+      if (shimResult.installed) {
+        done(`Installed omnyo CLI shim at ${shimResult.shimPath}`);
+      }
+    } catch {
+      warn(
+        "Could not install the omnyo PATH shim. You can still invoke it with the command below.",
+      );
+    }
+
     detail(
-      `Omnyo CLI for this machine: & ${quotePowerShell(process.execPath)} ${quotePowerShell(join(root, "dist", "omnyo.js"))}`,
+      `Omnyo CLI for this machine: & ${quotePowerShell(process.execPath)} ${quotePowerShell(cliEntryPath)}`,
     );
     detail(
       `To remove this machine: ${removalCommand(installerCopy, bootstrap.hostId)}`,

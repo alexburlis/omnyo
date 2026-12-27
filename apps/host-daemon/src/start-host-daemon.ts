@@ -24,7 +24,7 @@ import { loadHostIdentity, persistHostId } from "./identity.js";
 import { acquireDaemonLock } from "./lock.js";
 import { resolveHostDaemonLocalApiConfig } from "./local-api-config.js";
 import {
-  createUserShellPathResolver,
+  createUserShellEnvResolver,
   prepareRuntimeShellEnv,
   resolvePowerShellExecutionPolicyDefault,
   resolveOmnyoExecutablePathInDirectory,
@@ -206,21 +206,25 @@ export async function startHostDaemon(
       });
     }
 
-    const resolveUserShellPath = createUserShellPathResolver();
+    const resolveUserShellEnv = createUserShellEnvResolver();
 
-    const resolveRuntimeShellEnv = async () =>
-      prepareRuntimeShellEnv({
+    const resolveRuntimeShellEnv = async () => {
+      const resolvedShellEnv = await resolveUserShellEnv();
+
+      return prepareRuntimeShellEnv({
         cliExecutableDirectory: omnyoExecutableDirectory,
         cliExecutablePath: omnyoExecutablePath,
         ...(machineAuthProxy === null && isLoopbackServerUrl(serverUrl)
           ? { dataDir }
           : {}),
         hostDaemonPort: localApiConfig.port,
-        inheritedPath: (await resolveUserShellPath()) ?? process.env.PATH,
+        inheritedPath: resolvedShellEnv.path ?? process.env.PATH,
+        inheritedShellVars: resolvedShellEnv.vars,
         powershellExecutionPolicy:
           await resolvePowerShellExecutionPolicyDefault(),
         serverUrl: machineAuthProxy?.serverUrl ?? serverUrl,
       });
+    };
 
     const runtimeShellEnv = await resolveRuntimeShellEnv();
     const runtimeShellEnvResolvedAtMs = Date.now();

@@ -376,24 +376,95 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if ! command -v node >/dev/null 2>&1; then
-  fail_step "omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested), but node is not on PATH."
-  exit 1
-fi
-node_version=$(node -p 'process.versions.node')
-# Open-ended floor rather than an allow-list of tested majors: Pi only requires
-# >=22.19, and a closed list turns every future release line into a hard
-# install failure on the day it ships.
-node_supported=$(node -e '
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  const supported = major > 22 || (major === 22 && minor >= 19);
-  process.exit(supported ? 0 : 1);
-' && echo yes || echo no)
-if [ "$node_supported" != yes ]; then
-  fail_step "Node.js $node_version is too old; omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested)."
-  exit 1
-fi
-node_bin=$(node -p 'process.execPath')
+bootstrap_node_if_missing() {
+  if command -v node >/dev/null 2>&1; then
+    return 0
+  fi
+
+  node_release=v24.24.0
+  case "$(uname -s)" in
+    Darwin) node_os=darwin ;;
+    Linux) node_os=linux ;;
+    *)
+      fail_step "omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested), but node is not on PATH."
+      exit 1
+      ;;
+  esac
+  case "$(uname -m)" in
+    arm64|aarch64) node_arch=arm64 ;;
+    x86_64|amd64) node_arch=x64 ;;
+    *)
+      fail_step "omnyo-app requires Node.js 22.19 or newer, and automatic setup supports x64 and arm64 only."
+      exit 1
+      ;;
+  esac
+  case "${node_os}-${node_arch}" in
+    darwin-arm64) node_sha256=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 ;;
+    darwin-x64) node_sha256=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272 ;;
+    linux-arm64) node_sha256=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8 ;;
+    linux-x64) node_sha256=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 ;;
+    *)
+      fail_step "omnyo-app requires Node.js 22.19 or newer, but node is not on PATH."
+      exit 1
+      ;;
+  esac
+
+  node_home=${XDG_DATA_HOME:-$HOME/.local/share}/omnyo
+  node_name="node-${node_release}-${node_os}-${node_arch}"
+  node_target="${node_home}/${node_name}"
+  if [ -x "${node_target}/bin/node" ]; then
+    PATH="${node_target}/bin:${PATH}"
+    export PATH
+    return 0
+  fi
+  if [ -e "${node_target}" ]; then
+    fail_step "The Node.js installation in ${node_target} is incomplete. Move it aside and run setup again."
+    exit 1
+  fi
+  if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
+    fail_step "omnyo-app requires Node.js 22.19 or newer, but node is not on PATH and curl/tar are unavailable to bootstrap it."
+    exit 1
+  fi
+
+  active_step "Installing Node.js ${node_release} for this user"
+  mkdir -p "${node_home}"
+  node_stage=$(mktemp -d "${node_home}/.node-bootstrap.XXXXXX")
+  trap 'rm -rf "${node_stage:-}"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  node_archive="${node_stage}/${node_name}.tar.gz"
+  node_url="https://nodejs.org/dist/${node_release}/${node_name}.tar.gz"
+  if ! curl -fsSL --connect-timeout 10 --max-time 180 -o "${node_archive}" "${node_url}"; then
+    fail_step "Could not download Node.js ${node_release} from ${node_url}."
+    exit 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual_node_sha256=$(sha256sum "${node_archive}" | awk '{print $1}')
+  elif command -v shasum >/dev/null 2>&1; then
+    actual_node_sha256=$(shasum -a 256 "${node_archive}" | awk '{print $1}')
+  else
+    fail_step "Cannot verify the downloaded Node.js archive (sha256sum/shasum not found)."
+    exit 1
+  fi
+  if [ "${actual_node_sha256}" != "${node_sha256}" ]; then
+    fail_step "The downloaded Node.js archive failed SHA-256 verification. Run setup again."
+    exit 1
+  fi
+  if ! tar -xzf "${node_archive}" -C "${node_stage}"; then
+    fail_step "Could not extract the downloaded Node.js archive."
+    exit 1
+  fi
+  if [ ! -x "${node_stage}/${node_name}/bin/node" ] || [ ! -x "${node_stage}/${node_name}/bin/npm" ]; then
+    fail_step "The downloaded Node.js runtime or npm is unusable."
+    exit 1
+  fi
+  mv "${node_stage}/${node_name}" "${node_target}"
+  rm -rf "${node_stage}"
+  trap - EXIT INT TERM
+  PATH="${node_target}/bin:${PATH}"
+  export PATH
+  complete_step "Installed Node.js ${node_release} for this user"
+}
 
 if [ -n "$artifact_path$artifact_sha256" ]; then
   if [ "$adopt" != yes ] || [ -z "$artifact_path" ] || [ -z "$artifact_sha256" ] || [ -n "$lifecycle_action" ]; then
@@ -411,6 +482,38 @@ elif [ "$adopt" = yes ]; then
 else
   [ -n "$bootstrap_env" ] || usage
   if [ -n "$host_id$server_url" ]; then usage; fi
+  case "$bootstrap_env" in
+    [A-Za-z_]*) ;;
+    *) usage ;;
+  esac
+  case "$bootstrap_env" in
+    *[!A-Za-z0-9_]*) usage ;;
+  esac
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  if [ -n "$lifecycle_action" ]; then
+    fail_step "omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested), but node is not on PATH."
+    exit 1
+  fi
+  bootstrap_node_if_missing
+fi
+node_version=$(node -p 'process.versions.node')
+# Open-ended floor rather than an allow-list of tested majors: Pi only requires
+# >=22.19, and a closed list turns every future release line into a hard
+# install failure on the day it ships.
+node_supported=$(node -e '
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  const supported = major > 22 || (major === 22 && minor >= 19);
+  process.exit(supported ? 0 : 1);
+' && echo yes || echo no)
+if [ "$node_supported" != yes ]; then
+  fail_step "Node.js $node_version is too old; omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested)."
+  exit 1
+fi
+node_bin=$(node -p 'process.execPath')
+
+if [ -z "$lifecycle_action" ] && [ "$adopt" = no ]; then
   host_id=$(node -e '
     const name = process.argv[1];
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)) process.exit(2);
@@ -1452,6 +1555,21 @@ EOF
     detail "Inspect it with: journalctl $systemd_scope -u $service_name.service" >&2
     exit 1
   fi
+  linger_enabled=no
+  if [ "$systemd_host" = yes ] && [ "$systemd_scope" = --user ] && command -v loginctl >/dev/null 2>&1; then
+    linger_state=$(loginctl show-user "$(id -u)" --property=Linger --value 2>/dev/null || true)
+    if [ "$linger_state" = yes ]; then
+      linger_enabled=yes
+    else
+      linger_user=$(id -un 2>/dev/null || id -u)
+      if loginctl enable-linger "$linger_user" >/dev/null 2>&1; then
+        linger_enabled=yes
+        complete_step "Enabled systemd lingering for ${linger_user}"
+      else
+        warning_step "Could not enable systemd lingering for ${linger_user}. Run 'sudo loginctl enable-linger ${linger_user}' so the daemon stays running after logout and starts at boot."
+      fi
+    fi
+  fi
   if ! wait_for_daemon_connection "the systemd service"; then
     fail_step "The Omnyo host-daemon systemd service started but did not connect to $server_url."
     detail "Inspect it with: journalctl $systemd_scope -u $service_name.service" >&2
@@ -1466,7 +1584,7 @@ EOF
   ready_row "data" "$data_dir"
   ready_row "service" "$service_file"
   printf '\n'
-  if [ "$systemd_scope" = --system ]; then
+  if [ "$systemd_scope" = --system ] || [ "$linger_enabled" = yes ]; then
     detail "Starts automatically when this machine boots."
   else
     detail "Starts with your systemd user session."

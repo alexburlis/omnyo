@@ -166,6 +166,11 @@ describe("ACP provider maintenance", () => {
       currentVersion: "1.5.0",
       minimumSupportedVersion: "1.5.1",
       versionUnsupported: true,
+      needsUpdate: true,
+      installAction: {
+        kind: "update",
+        label: "Update",
+      },
     });
 
     const usage = await getAcpProviderUsage({
@@ -327,6 +332,38 @@ describe("ACP provider maintenance", () => {
       currentVersion: "1.5.20",
       minimumSupportedVersion: "1.5.1",
       versionUnsupported: false,
+      needsUpdate: false,
+      installAction: null,
     });
+  });
+
+  it("uses PowerShell installer URL for Cursor on Windows", () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      process,
+      "platform",
+    );
+
+    if (!originalDescriptor) throw new Error("Missing platform descriptor");
+
+    Object.defineProperty(process, "platform", {
+      configurable: true,
+      value: "win32",
+    });
+
+    try {
+      expect(CURSOR_ACP_MAINTENANCE.installer()).toEqual({
+        command: "powershell.exe",
+        args: [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-Command",
+          "irm 'https://cursor.com/install?win32=true' | iex",
+        ],
+        displayCommand: "irm 'https://cursor.com/install?win32=true' | iex",
+      });
+    } finally {
+      Object.defineProperty(process, "platform", originalDescriptor);
+    }
   });
 });
