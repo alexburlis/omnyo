@@ -2420,7 +2420,7 @@ describe("slow query index plans", () => {
       const details = queryPlanDetails(db, warm.sql, warm.params);
       expect(
         details.match(
-          /USING (?:COVERING )?INDEX events_thread_state_thread_sequence_idx \(thread_id=\? AND sequence>\?\)/gu,
+          /USING COVERING INDEX events_thread_state_thread_sequence_idx \(thread_id=\? AND sequence>\?\)/gu,
         ),
       ).toHaveLength(1);
       expect(details).not.toMatch(

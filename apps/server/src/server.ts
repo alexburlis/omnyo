@@ -400,6 +400,11 @@ const ACCOUNT_POOL_HTTP_PATH_PATTERN =
 const OMNYO_ACCOUNT_WAIT_STATUS_RPC_PATH_PATTERN =
   /^\/api\/v1\/plugins\/omnyo-account\/rpc\/omnyo-account\.v1\.waitForStatusChange$/u;
 
+const PLUGIN_CLI_PATH_PATTERN = /^\/api\/v1\/plugins\/[^/]+\/cli$/u;
+
+const PLUGIN_API_PATH_PATTERN =
+  /^\/api\/v1\/plugins\/([^/]+)(?:\/(rpc|http|cli)(?:\/([^/?#]+))?)?(?:\/|$)/u;
+
 const PLUGIN_APP_ASSET_PATH_PATTERN =
   /^\/api\/v1\/(?:plugins\/[^/]+\/assets|plugin-app-assets\/[a-f0-9]{16})\/app\.(?:js|css)$/u;
 
@@ -410,6 +415,7 @@ const PRECOMPRESSED_STATIC_FILES = [
 
 interface ShouldLogSlowApiRequestArgs {
   durationMs: number;
+  method?: string;
   path: string;
   thresholdMs: number;
 }
@@ -421,11 +427,45 @@ export function shouldLogSlowApiRequest(
     return false;
   }
 
+  if (
+    PLUGIN_CLI_PATH_PATTERN.test(args.path) &&
+    (args.method === undefined || args.method === "POST")
+  ) {
+    return false;
+  }
+
   return (
     !THREAD_EVENT_WAIT_PATH_PATTERN.test(args.path) &&
     !ACCOUNT_POOL_HTTP_PATH_PATTERN.test(args.path) &&
     !OMNYO_ACCOUNT_WAIT_STATUS_RPC_PATH_PATTERN.test(args.path)
   );
+}
+
+function decodePluginPathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function resolveSlowApiRequestPluginFields(path: string): {
+  pluginId?: string;
+  rpcMethod?: string;
+} {
+  const match = PLUGIN_API_PATH_PATTERN.exec(path);
+
+  if (!match?.[1]) return {};
+
+  const fields: { pluginId?: string; rpcMethod?: string } = {
+    pluginId: decodePluginPathSegment(match[1]),
+  };
+
+  if (match[2] === "rpc" && match[3]) {
+    fields.rpcMethod = decodePluginPathSegment(match[3]);
+  }
+
+  return fields;
 }
 
 export function shouldVerifyDaemonBearerForRequest(
@@ -2217,6 +2257,7 @@ export function createApp(
     if (
       shouldLogSlowApiRequest({
         durationMs,
+        method: context.req.method,
         path,
         thresholdMs: diagnosticsEnabled ? 100 : slowApiRequestLogThresholdMs,
       })
@@ -2234,6 +2275,7 @@ export function createApp(
             matchedRoutes(context),
             context.req.method,
           ),
+          ...resolveSlowApiRequestPluginFields(path),
           status: context.res.status,
         },
         "Slow API request",

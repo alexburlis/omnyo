@@ -5,6 +5,10 @@ import { ExpectedCommandDispatchError } from "../command-errors.js";
 
 const DISCOVERY_RETRY_BACKOFF_MS = [150, 400] as const;
 
+const INVALIDATION_SETTLE_DEBOUNCE_MS = 300;
+
+const MAX_INVALIDATION_SETTLE_MS = 1_500;
+
 type Observe = (filePath: string, shallow?: boolean) => Promise<void>;
 
 export interface CatalogWatch {
@@ -45,6 +49,7 @@ interface Entry<T> {
   version: number;
   rescanVersion: number;
   builtRescanVersion: number;
+  lastInvalidatedAt: number;
   snapshot: CatalogSnapshot<T> | undefined;
   bytes: number;
   pending: Promise<CatalogSnapshot<T>> | null;
@@ -80,6 +85,7 @@ export class CatalogCache<T> {
 
       entry.version++;
       entry.rescanVersion++;
+      entry.lastInvalidatedAt = Date.now();
     }
   }
 
@@ -119,6 +125,7 @@ export class CatalogCache<T> {
         version: 0,
         rescanVersion: 0,
         builtRescanVersion: -1,
+        lastInvalidatedAt: 0,
         snapshot: undefined,
         bytes: 0,
         pending: null,
@@ -152,7 +159,29 @@ export class CatalogCache<T> {
           watches: cachedWatches,
         };
 
+      const settleDeadline = Date.now() + MAX_INVALIDATION_SETTLE_MS;
+
+      const waitForInvalidationSettle = async (): Promise<void> => {
+        for (;;) {
+          if (current.lastInvalidatedAt === 0) return;
+
+          const now = Date.now();
+
+          const remainingMs = Math.min(
+            current.lastInvalidatedAt + INVALIDATION_SETTLE_DEBOUNCE_MS - now,
+            settleDeadline - now,
+          );
+
+          if (remainingMs <= 0) return;
+
+          await new Promise((resolve) => setTimeout(resolve, remainingMs));
+
+          if (this.disposed) throw new Error("Command catalog is closed");
+        }
+      };
+
       for (let attempt = 0; attempt < 3; attempt++) {
+        await waitForInvalidationSettle();
         const rescanVersion = current.rescanVersion;
         const stamps = new Map<string, { shallow: boolean; value: string }>();
         const roots = new Map<string, ObservedRoot>();

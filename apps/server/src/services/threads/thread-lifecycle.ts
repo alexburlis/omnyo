@@ -308,7 +308,7 @@ class InFlightRpcGuard {
 
 const inFlightThreadRpcGuard = new InFlightRpcGuard();
 
-const MAX_THREAD_STORAGE_DELETES_PER_HOST = 4;
+const MAX_THREAD_STORAGE_DELETES_PER_HOST = 2;
 
 const threadStorageDeleteSlotsByHostId = new Map<
   string,
@@ -1871,13 +1871,18 @@ function isThreadStorageDeletionBackoffError(
   code: string | null | undefined,
   message: string | null | undefined,
 ): boolean {
-  if (code === "native_cleanup_pending") return true;
+  if (code === "native_cleanup_pending" || code === "command_timeout") {
+    return true;
+  }
+
   const text = message ?? "";
 
   return (
     text.includes("Native session may still be in use") ||
     text.includes("Thread storage may still be in use") ||
-    text.includes("Missing Codex rollout")
+    text.includes("Missing Codex rollout") ||
+    text.includes("EBUSY") ||
+    text.includes("EPERM")
   );
 }
 

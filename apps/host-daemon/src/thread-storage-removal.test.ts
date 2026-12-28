@@ -9,6 +9,7 @@ const fixture = vi.hoisted(() => ({
   missing: false,
   unreadable: false,
   processState: "idle" as "idle" | "busy" | "unknown",
+  processMessage: "process holding directory" as string | undefined,
   replaceDuringInspection: false,
   inode: 1,
   calls: [] as string[],
@@ -57,7 +58,12 @@ vi.mock("@omnyo/process-utils", async (original) => ({
 
     if (fixture.replaceDuringInspection) fixture.inode++;
 
-    return { kind: fixture.processState };
+    return fixture.processState === "idle"
+      ? { kind: "idle" as const }
+      : {
+          kind: fixture.processState,
+          message: fixture.processMessage,
+        };
   }),
   killProcessesWithCwdUnder: vi.fn(async () => {
     fixture.calls.push("kill");
@@ -75,6 +81,7 @@ beforeEach(() => {
     missing: false,
     unreadable: false,
     processState: "idle",
+    processMessage: "process holding directory",
     replaceDuringInspection: false,
     inode: 1,
     calls: [],
@@ -159,9 +166,10 @@ it.each(["busy", "unknown"] as const)(
   "holds %s deferred storage without terminating a process",
   async (kind) => {
     fixture.processState = kind;
+    fixture.processMessage = `${kind} detail`;
     await expect(removeThreadStorage(deferred)).rejects.toMatchObject({
       code: "command_failed",
-      message: "Thread storage may still be in use",
+      message: `Thread storage may still be in use (${kind}: ${kind} detail)`,
     });
     expect(fixture.calls).toEqual(["receipt", "inspect"]);
   },

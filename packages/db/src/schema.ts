@@ -1022,7 +1022,12 @@ export const events = sqliteTable(
       .on(table.itemKind, table.createdAt, table.id)
       .where(sql`${table.type} = 'item/completed'`),
     index("events_thread_state_thread_sequence_idx")
-      .on(table.threadId, table.sequence)
+      .on(
+        table.threadId,
+        table.sequence,
+        table.type,
+        sql`CASE WHEN json_valid(${table.data}) THEN json_extract(${table.data}, '$.kind') END`,
+      )
       .where(
         sql`${table.type} IN ('thread/goal/updated', 'thread/goal/cleared', 'thread/extensionState/updated')`,
       ),

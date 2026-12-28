@@ -395,6 +395,7 @@ export interface StartMoveTargetProbe {
     hostId: string;
     providerId: string;
     ownerUserId?: string;
+    probeOnUnknown?: boolean;
   }): Promise<boolean>;
   modelOffered(args: {
     hostId: string;
@@ -408,25 +409,37 @@ export interface StartMoveTargetProbe {
 
 export function hostRpcTargetProbe(deps: AppDeps): StartMoveTargetProbe {
   return {
-    async agentReady({ hostId, providerId, ownerUserId }) {
+    async agentReady({
+      hostId,
+      providerId,
+      ownerUserId,
+      probeOnUnknown = true,
+    }) {
       const readiness = getMachineReadinessService(deps.db);
 
-      if (
-        readiness.isFreshReady({
-          hostId,
-          providerId,
-          ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
-        })
-      ) {
+      const readinessKey = {
+        hostId,
+        providerId,
+        ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+      };
+
+      if (readiness.isFreshReady(readinessKey)) {
         return true;
       }
 
       const preflight = await checkMachineReadinessForPreflight(deps, {
-        hostId,
-        providerId,
-        ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
-        probeOnUnknown: true,
+        ...readinessKey,
+        probeOnUnknown,
       });
+
+      if (
+        !probeOnUnknown &&
+        preflight.kind === "skipped" &&
+        preflight.reason === "health_unsupported" &&
+        readiness.get(readinessKey).phase === "unknown"
+      ) {
+        return true;
+      }
 
       return preflight.kind === "ready";
     },
@@ -602,18 +615,53 @@ async function prepareMove(
   const selections = resolvePendingThreadSessionOptions(deps.db, args.threadId);
   let binding: ClaudeProfileBinding | null;
 
+  const source = getProjectSourceByHost(
+    deps.db,
+    projectId,
+    args.expectedHostId,
+  );
+
+  const folderPromise =
+    target.route.kind === "explicit"
+      ? folderSourceId(deps, movable, args.expectedHostId, source)
+      : Promise.resolve(undefined);
+
+  folderPromise.catch(() => undefined);
+
+  const agentReadyPromise = probe.agentReady({
+    hostId,
+    providerId,
+    ownerUserId,
+    probeOnUnknown: purpose === "move",
+  });
+
+  const resolvedProfilePromise = resolveNewThreadClaudeProfile(deps, {
+    hostId,
+    providerId,
+    projectId,
+    callerUserId: ownerUserId,
+    selection: movable.context.unprofiled ? { kind: "unprofiled" } : undefined,
+  });
+
+  const modelOfferedPromise = resolvedProfilePromise.then((resolved) => {
+    if (movable.thread.claudeProfileBinding && !resolved) return false;
+
+    return probe.modelOffered({
+      hostId,
+      providerId,
+      ownerUserId,
+      model: movable.startRow.model,
+      selections,
+      ...(resolved ? { claudeProfileId: resolved.profileId } : {}),
+    });
+  });
+
+  modelOfferedPromise.catch(() => undefined);
+
   try {
     const [agentReady, resolved] = await Promise.all([
-      probe.agentReady({ hostId, providerId, ownerUserId }),
-      resolveNewThreadClaudeProfile(deps, {
-        hostId,
-        providerId,
-        projectId,
-        callerUserId: ownerUserId,
-        selection: movable.context.unprofiled
-          ? { kind: "unprofiled" }
-          : undefined,
-      }),
+      agentReadyPromise,
+      resolvedProfilePromise,
     ]);
 
     if (!agentReady) {
@@ -634,16 +682,7 @@ async function prepareMove(
         "That machine needs an available Claude profile.",
       );
 
-    if (
-      !(await probe.modelOffered({
-        hostId,
-        providerId,
-        ownerUserId,
-        model: movable.startRow.model,
-        selections,
-        ...(binding ? { claudeProfileId: binding.profileId } : {}),
-      }))
-    ) {
+    if (!(await modelOfferedPromise)) {
       return refuse(
         "model_unavailable",
         "That machine doesn't offer this chat's model and settings.",
@@ -655,16 +694,7 @@ async function prepareMove(
     throw error;
   }
 
-  const source = getProjectSourceByHost(
-    deps.db,
-    projectId,
-    args.expectedHostId,
-  );
-
-  const folder =
-    target.route.kind === "explicit"
-      ? await folderSourceId(deps, movable, args.expectedHostId, source)
-      : undefined;
+  const folder = await folderPromise;
 
   if (
     movable.existing?.provider ===
