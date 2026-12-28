@@ -1757,17 +1757,55 @@ export function ThreadDetailPromptArea({
         promptDraft.storageKey,
       );
 
+      const currentDraft = promptDraft.getCurrent();
+      const capturedUploads = captureBottomUploads();
+
       if (isHandoffSelection) {
         await createHandoffThread(
-          promptDraft.getCurrent(),
+          currentDraft,
           undefined,
           undefined,
-          captureBottomUploads(),
+          capturedUploads,
           undefined,
           capturedVoice,
         ).catch(ignoreToastedCreateThreadError);
 
         return;
+      }
+
+      if (
+        capturedVoice === null &&
+        capturedUploads === null &&
+        isPromptDraftInputEmpty(currentDraft)
+      ) {
+        const queuedShortcut = buildFollowUpShortcutRequest({
+          execution: followUpExecutionSelection,
+          input: [],
+          queuedMessages: queuedMessagesRef.current,
+          threadId: thread.id,
+          allowEmptyInput: false,
+        });
+
+        if (queuedShortcut?.kind === "queued") {
+          const queuedMessageId = queuedShortcut.request.queuedMessageId;
+
+          if (queuedMessagesRef.current[0]?.id !== queuedMessageId) {
+            return;
+          }
+
+          await runWhileFollowUpShortcutSending(
+            setIsFollowUpShortcutSending,
+            async () => {
+              await sendQueuedMessageById({
+                guard: "current-head",
+                messageId: queuedMessageId,
+                mode: queuedShortcut.request.mode,
+              });
+            },
+          );
+
+          return;
+        }
       }
 
       const shortcutRef: {
@@ -1776,8 +1814,8 @@ export function ThreadDetailPromptArea({
 
       await runComposerDraftSubmission({
         scope: { kind: "thread", projectId, threadId: thread.id },
-        draft: promptDraft.getCurrent(),
-        uploads: captureBottomUploads(),
+        draft: currentDraft,
+        uploads: capturedUploads,
         pendingVoice: capturedVoice,
         clearDraft: {
           kind: "match",

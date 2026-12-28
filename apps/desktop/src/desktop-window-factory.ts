@@ -161,6 +161,11 @@ interface LoadDesktopWindowsUrlArgs {
   webContentsId?: number;
 }
 
+export interface DesktopWindowVibrancy {
+  enabled: boolean;
+  backgroundColor?: string;
+}
+
 export interface DesktopWindowFactory {
   createWindow(args: CreateDesktopWindowArgs): Promise<DesktopBrowserWindow>;
   focusFirstWindow(): boolean;
@@ -172,11 +177,16 @@ export interface DesktopWindowFactory {
   restoreSavedWindows(
     args: RestoreDesktopWindowsArgs,
   ): Promise<DesktopBrowserWindow[]>;
+  setWindowVibrancy(
+    browserWindow: DesktopBrowserWindow,
+    vibrancy: DesktopWindowVibrancy,
+  ): void;
 }
 
 interface DesktopWindowEntry {
   browserWindow: DesktopBrowserWindow;
   navigation: ReturnType<typeof createDesktopWindowNavigation>;
+  vibrancy?: DesktopWindowVibrancy;
 }
 
 interface ResolveWindowStateKeyArgs {
@@ -193,7 +203,35 @@ interface CreateWindowOptionsArgs {
   isLinuxTransparent: boolean;
   isMac: boolean;
   isLinuxFrameless: boolean;
+  macVibrancyEnabled: boolean;
   preloadPath: string;
+}
+
+function vibrancyFromPersistedState(state: {
+  backgroundColor?: string;
+  vibrancyEnabled?: boolean;
+}): DesktopWindowVibrancy | undefined {
+  if (
+    state.vibrancyEnabled === undefined &&
+    state.backgroundColor === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    enabled: state.vibrancyEnabled ?? true,
+    ...(state.backgroundColor === undefined
+      ? {}
+      : { backgroundColor: state.backgroundColor }),
+  };
+}
+
+function normalizeVibrancy(
+  vibrancy: DesktopWindowVibrancy,
+): DesktopWindowVibrancy {
+  return vibrancy.backgroundColor === undefined
+    ? { enabled: vibrancy.enabled }
+    : { enabled: vibrancy.enabled, backgroundColor: vibrancy.backgroundColor };
 }
 
 function resolveWindowStateKey(
@@ -235,8 +273,12 @@ function createWindowOptions(
       : {}),
     ...(args.isMac
       ? {
-          vibrancy: "sidebar",
-          visualEffectState: "followWindow",
+          ...(args.macVibrancyEnabled
+            ? {
+                vibrancy: "sidebar" as const,
+                visualEffectState: "followWindow" as const,
+              }
+            : {}),
           titleBarStyle: "hiddenInset" as const,
           trafficLightPosition: MACOS_TRAFFIC_LIGHT_POSITION,
         }
@@ -249,7 +291,13 @@ function createWindowOptions(
     title: "Omnyo",
     webPreferences: {
       ...(args.isMac
-        ? { additionalArguments: ["--omnyo-window-vibrancy=sidebar"] }
+        ? {
+            additionalArguments: [
+              args.macVibrancyEnabled
+                ? "--omnyo-window-vibrancy=sidebar"
+                : "--omnyo-window-vibrancy=supported",
+            ],
+          }
         : {}),
       contextIsolation: true,
       nodeIntegration: false,
@@ -263,12 +311,42 @@ function createWindowOptions(
   };
 }
 
+const VIBRANCY_PERSIST_DEBOUNCE_MS = 100;
+
 export function createDesktopWindowFactory(
   args: CreateDesktopWindowFactoryArgs,
 ): DesktopWindowFactory {
   const activeWindows = new Map<WindowStateKey, DesktopWindowEntry>();
   const pendingStateKeys = new Set<WindowStateKey>();
   let lastLoadedHttpOrigin: string | null = null;
+  let lastKnownVibrancy: DesktopWindowVibrancy | undefined;
+  let persistVibrancyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function resolveFallbackBackgroundColor(): string {
+    return args.shouldUseDarkColors()
+      ? DESKTOP_STARTUP_BACKGROUND.dark
+      : DESKTOP_STARTUP_BACKGROUND.light;
+  }
+
+  function clearPersistVibrancyTimer(): void {
+    if (persistVibrancyTimer !== null) {
+      clearTimeout(persistVibrancyTimer);
+      persistVibrancyTimer = null;
+    }
+  }
+
+  function schedulePersistOpenWindows(): void {
+    clearPersistVibrancyTimer();
+    persistVibrancyTimer = setTimeout(() => {
+      persistVibrancyTimer = null;
+      void persistOpenWindows().catch((error: unknown) => {
+        args.logWarning(
+          `Could not persist desktop window vibrancy state: ${String(error)}`,
+        );
+      });
+    }, VIBRANCY_PERSIST_DEBOUNCE_MS);
+    persistVibrancyTimer.unref?.();
+  }
 
   function resolveAllowedAppOrigin(): string | null {
     return (
@@ -322,17 +400,28 @@ export function createDesktopWindowFactory(
         userDataPath: args.userDataPath,
       });
 
+      const entryVibrancy = vibrancyFromPersistedState(restoredState);
+
+      if (entryVibrancy !== undefined && lastKnownVibrancy === undefined) {
+        lastKnownVibrancy = entryVibrancy;
+      }
+
+      const resolvedVibrancy = entryVibrancy ?? lastKnownVibrancy;
+      const macVibrancyEnabled = resolvedVibrancy?.enabled !== false;
+
       const options = createWindowOptions({
         backgroundColor: args.isMac
-          ? null
-          : args.shouldUseDarkColors()
-            ? DESKTOP_STARTUP_BACKGROUND.dark
-            : DESKTOP_STARTUP_BACKGROUND.light,
+          ? macVibrancyEnabled
+            ? null
+            : (resolvedVibrancy?.backgroundColor ??
+              resolveFallbackBackgroundColor())
+          : resolveFallbackBackgroundColor(),
         bounds: restoredState.bounds,
         icon: args.icon,
         isLinuxTransparent: args.isLinuxTransparent,
         isMac: args.isMac,
         isLinuxFrameless: args.isLinuxFrameless,
+        macVibrancyEnabled,
         preloadPath: args.preloadPath,
       });
 
@@ -360,7 +449,13 @@ export function createDesktopWindowFactory(
         logWarning: args.logWarning,
       });
 
-      activeWindows.set(stateKey, { browserWindow, navigation });
+      activeWindows.set(stateKey, {
+        browserWindow,
+        navigation,
+        ...(resolvedVibrancy === undefined
+          ? {}
+          : { vibrancy: resolvedVibrancy }),
+      });
 
       const onWillFrameNavigate = (
         event: DesktopWillFrameNavigateEvent,
@@ -429,6 +524,10 @@ export function createDesktopWindowFactory(
         navigation.stop();
         activeWindows.delete(stateKey);
 
+        if (activeWindows.size === 0 || args.isQuitting()) {
+          clearPersistVibrancyTimer();
+        }
+
         if (!args.isQuitting()) {
           void removePersistedWindowState({
             stateKey,
@@ -488,6 +587,23 @@ export function createDesktopWindowFactory(
           stateKey: PRIMARY_WINDOW_STATE_KEY,
         }),
       ];
+    }
+
+    for (const entry of entries) {
+      const entryVibrancy = vibrancyFromPersistedState(entry);
+
+      if (entryVibrancy !== undefined) {
+        if (
+          entry.stateKey === PRIMARY_WINDOW_STATE_KEY ||
+          lastKnownVibrancy === undefined
+        ) {
+          lastKnownVibrancy = entryVibrancy;
+        }
+
+        if (entry.stateKey === PRIMARY_WINDOW_STATE_KEY) {
+          break;
+        }
+      }
     }
 
     const restoredWindows: DesktopBrowserWindow[] = [];
@@ -568,11 +684,77 @@ export function createDesktopWindowFactory(
     }
   }
 
+  function findEntryByWindow(
+    browserWindow: DesktopBrowserWindow,
+  ): DesktopWindowEntry | undefined {
+    for (const entry of activeWindows.values()) {
+      if (entry.browserWindow === browserWindow) {
+        return entry;
+      }
+    }
+
+    return undefined;
+  }
+
+  function setWindowVibrancy(
+    browserWindow: DesktopBrowserWindow,
+    vibrancy: DesktopWindowVibrancy,
+  ): void {
+    if (browserWindow.isDestroyed()) return;
+
+    const nextVibrancy = normalizeVibrancy(vibrancy);
+    const entry = findEntryByWindow(browserWindow);
+    const currentVibrancy = entry?.vibrancy ?? { enabled: true };
+
+    if (
+      currentVibrancy.enabled === nextVibrancy.enabled &&
+      currentVibrancy.backgroundColor === nextVibrancy.backgroundColor
+    ) {
+      return;
+    }
+
+    if (entry !== undefined) {
+      entry.vibrancy = nextVibrancy;
+    }
+
+    lastKnownVibrancy = nextVibrancy;
+
+    if (nextVibrancy.enabled) {
+      browserWindow.setVibrancy?.("sidebar");
+      browserWindow.setBackgroundColor(TRANSPARENT_WINDOW_BACKGROUND);
+    } else {
+      browserWindow.setVibrancy?.(null);
+      browserWindow.setBackgroundColor(
+        nextVibrancy.backgroundColor ?? resolveFallbackBackgroundColor(),
+      );
+    }
+
+    if (entry !== undefined) {
+      schedulePersistOpenWindows();
+    }
+  }
+
   async function persistOpenWindows(): Promise<void> {
+    clearPersistVibrancyTimer();
+
     const snapshots: PersistBrowserWindowStateSnapshot[] = [];
 
-    for (const [stateKey, { browserWindow }] of activeWindows.entries()) {
-      snapshots.push({ browserWindow, stateKey });
+    for (const [
+      stateKey,
+      { browserWindow, vibrancy },
+    ] of activeWindows.entries()) {
+      snapshots.push({
+        browserWindow,
+        stateKey,
+        ...(vibrancy === undefined
+          ? {}
+          : {
+              ...(vibrancy.backgroundColor === undefined
+                ? {}
+                : { backgroundColor: vibrancy.backgroundColor }),
+              vibrancyEnabled: vibrancy.enabled,
+            }),
+      });
     }
 
     await persistBrowserWindowStates({
@@ -592,5 +774,6 @@ export function createDesktopWindowFactory(
     openDevTools,
     persistOpenWindows,
     restoreSavedWindows,
+    setWindowVibrancy,
   };
 }

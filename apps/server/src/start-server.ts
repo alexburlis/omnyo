@@ -667,6 +667,7 @@ async function runServerWithDataDirLock(
   const idleMemoryMaintenance = createIdleMemoryMaintenance({
     db,
     countRunningThreads: () => countRunningThreadsForAppUpdate({ db, hub }),
+    listPluginDatabases: () => pluginServiceRef?.listPluginDatabases() ?? [],
     shrinkPluginDatabases: () => pluginServiceRef?.shrinkPluginDatabases() ?? 0,
   });
 
@@ -858,7 +859,7 @@ async function runServerWithDataDirLock(
               void macosRepair.maybeRun();
             }
 
-            idleMemoryMaintenance.maybeRun();
+            void idleMemoryMaintenance.runStepAsync();
             void runPeriodicSweeps(sweepDeps);
             void sweepAutomaticProviderCliUpdates(sweepDeps, Date.now());
           }

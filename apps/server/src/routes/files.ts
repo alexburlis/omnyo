@@ -264,7 +264,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
 
   const fileListCache = createAsyncTtlMemo<
     string,
-    Awaited<ReturnType<typeof callHostRetryableOnlineRpc<"host.list_files">>>
+    { files: { path: string; name: string }[]; truncated: boolean }
   >({
     ttlMs: FILE_LIST_CACHE_TTL_MS,
     maxEntries: 512,

@@ -1,5 +1,14 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import type { PromptTextMention } from "@omnyo/domain";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  promptInputHasCommandMention,
+  type PromptTextMention,
+} from "@omnyo/domain";
 import type {
   PromptDraftAttachment,
   PromptDraftState,
@@ -8,6 +17,7 @@ import {
   arePromptDraftStatesEqual,
   emptyPromptDraftState,
   isPromptDraftEmpty,
+  isPromptImageAnchorMention,
   withPromptImageAliasHighWater,
   parsePromptDraftStorage,
   parseRecoverablePromptDraftStorage,
@@ -37,13 +47,28 @@ type PromptDraftListener = () => void;
 interface PromptDraftWriteOptions {
   persist: "immediate" | "async" | "deferred";
   imageAliases?: "keep" | "reset";
+  editorSync?: boolean;
 }
 
 const EMPTY_PROMPT_DRAFT = emptyPromptDraftState();
 
 const promptDraftCache = new Map<string, PromptDraftCacheEntry>();
 
+const externalRevisionByKey = new Map<string, number>();
+
+const lastEditorTokenByKey = new Map<string, symbol>();
+
 const promptDraftSubscribers = new Map<string, Set<PromptDraftListener>>();
+
+function readExternalRevision(storageKey: string | null): number {
+  if (!storageKey) return 0;
+
+  return externalRevisionByKey.get(storageKey) ?? 0;
+}
+
+function bumpExternalRevision(storageKey: string): void {
+  externalRevisionByKey.set(storageKey, readExternalRevision(storageKey) + 1);
+}
 
 const pendingPromptDraftStorageKeys = new Set<string>();
 
@@ -186,6 +211,7 @@ function ensurePromptDraftStorageObserver(): void {
     if (pendingPromptDraftStorageKeys.has(event.key)) return;
     failedPromptDraftStorageKeys.delete(event.key);
     promptDraftCache.delete(event.key);
+    bumpExternalRevision(event.key);
     emitPromptDraftChange(event.key);
   });
   window.addEventListener("beforeunload", flushPendingPromptDraftPersists);
@@ -225,6 +251,7 @@ function subscribePromptDraft(
 
     if (existingListeners.size === 0) {
       promptDraftSubscribers.delete(storageKey);
+      lastEditorTokenByKey.delete(storageKey);
     }
   };
 }
@@ -251,6 +278,10 @@ function writePromptDraft(
         ? EMPTY_PROMPT_DRAFT
         : draft,
   });
+
+  if (!options.editorSync) {
+    bumpExternalRevision(storageKey);
+  }
 
   if (options.persist === "deferred") {
     schedulePromptDraftPersist(storageKey, PROMPT_DRAFT_PERSIST_DEBOUNCE_MS);
@@ -327,6 +358,7 @@ export function restoreFailedPromptDraft(
 
     if (previousPersistFailed) failedPromptDraftStorageKeys.add(storageKey);
     else failedPromptDraftStorageKeys.delete(storageKey);
+    bumpExternalRevision(storageKey);
     emitPromptDraftChange(storageKey);
     throw new Error(
       "Could not persist the recovered draft. Its recovery journal was retained.",
@@ -365,11 +397,17 @@ function getPromptDraftStorageKey(scope: PromptDraftScope): string {
 export interface PromptDraftController {
   storageKey: string;
   getCurrent: () => PromptDraftState;
+  getExternalRevision: () => number;
   subscribe: (listener: () => void) => () => void;
   setDraft: (draft: PromptDraftState) => void;
   setTextAndMentions: (
     nextText: string,
     nextMentions: PromptTextMention[],
+  ) => void;
+  syncEditorTextAndMentions: (
+    nextText: string,
+    nextMentions: PromptTextMention[],
+    editorToken?: symbol,
   ) => void;
   setAttachments: (attachments: PromptDraftAttachment[]) => void;
   addAttachment: (attachment: PromptDraftAttachment) => void;
@@ -382,12 +420,115 @@ export interface PromptDraftController {
   restoreFailedDraft: (nextDraft: PromptDraftState) => void;
 }
 
+export interface PromptDraftStructuralSnapshot {
+  attachments: PromptDraftAttachment[];
+  hasAnyText: boolean;
+  hasNonWhitespaceText: boolean;
+  hasAnyMention: boolean;
+  hasPlanCommandMention: boolean;
+  imageAnchorSignature: string;
+  externalRevision: number;
+}
+
+const EMPTY_PROMPT_DRAFT_STRUCTURAL_SNAPSHOT: PromptDraftStructuralSnapshot = {
+  attachments: EMPTY_PROMPT_DRAFT.attachments,
+  hasAnyText: false,
+  hasNonWhitespaceText: false,
+  hasAnyMention: false,
+  hasPlanCommandMention: false,
+  imageAnchorSignature: "",
+  externalRevision: 0,
+};
+
+function computeImageAnchorSignature(draft: PromptDraftState): string {
+  if (draft.mentions.length === 0) return "";
+
+  let hasAttachmentMention = false;
+
+  for (const mention of draft.mentions) {
+    if (mention.resource.kind === "attachment") {
+      hasAttachmentMention = true;
+      break;
+    }
+  }
+
+  if (!hasAttachmentMention) return "";
+
+  const imageAnchorMentions: Array<{
+    start: number;
+    label: string;
+    path: string;
+  }> = [];
+
+  for (const mention of draft.mentions) {
+    if (
+      mention.resource.kind !== "attachment" ||
+      !isPromptImageAnchorMention(mention, draft.text)
+    ) {
+      continue;
+    }
+
+    imageAnchorMentions.push({
+      start: mention.start,
+      label: mention.resource.label ?? "",
+      path: mention.resource.path,
+    });
+  }
+
+  if (imageAnchorMentions.length === 0) return "";
+
+  imageAnchorMentions.sort((left, right) => left.start - right.start);
+
+  return imageAnchorMentions
+    .map((mention) => `${mention.label}\0${mention.path}`)
+    .join("\n");
+}
+
+export function buildPromptDraftStructuralSnapshot(
+  draft: PromptDraftState,
+  externalRevision: number,
+): PromptDraftStructuralSnapshot {
+  const hasAnyText = draft.text.length > 0;
+  const hasAnyMention = draft.mentions.length > 0;
+
+  return {
+    attachments: draft.attachments,
+    hasAnyText,
+    hasNonWhitespaceText: hasAnyText && /\S/u.test(draft.text),
+    hasAnyMention,
+    hasPlanCommandMention:
+      hasAnyMention &&
+      promptInputHasCommandMention(
+        [{ type: "text", text: draft.text, mentions: draft.mentions }],
+        { trigger: "/", name: "plan" },
+      ),
+    imageAnchorSignature: computeImageAnchorSignature(draft),
+    externalRevision,
+  };
+}
+
+function arePromptDraftStructuralSnapshotsEqual(
+  left: PromptDraftStructuralSnapshot,
+  right: PromptDraftStructuralSnapshot,
+): boolean {
+  return (
+    Object.is(left.attachments, right.attachments) &&
+    Object.is(left.hasAnyText, right.hasAnyText) &&
+    Object.is(left.hasNonWhitespaceText, right.hasNonWhitespaceText) &&
+    Object.is(left.hasAnyMention, right.hasAnyMention) &&
+    Object.is(left.hasPlanCommandMention, right.hasPlanCommandMention) &&
+    Object.is(left.imageAnchorSignature, right.imageAnchorSignature) &&
+    Object.is(left.externalRevision, right.externalRevision)
+  );
+}
+
 function createPromptDraftController(
   storageKey: string,
 ): PromptDraftController {
   return {
     storageKey,
     getCurrent: () => readPromptDraft(storageKey),
+    getExternalRevision: () => readExternalRevision(storageKey),
     subscribe: (listener) => subscribePromptDraft(storageKey, listener),
     setDraft: (draft) =>
       writePromptDraft(storageKey, draft, { persist: "async" }),
@@ -400,6 +541,26 @@ function createPromptDraftController(
           mentions: nextMentions,
         },
         { persist: "deferred" },
+      );
+    },
+    syncEditorTextAndMentions: (nextText, nextMentions, editorToken) => {
+      let sharedWithAnotherEditor = false;
+
+      if (editorToken !== undefined) {
+        const previousToken = lastEditorTokenByKey.get(storageKey);
+        lastEditorTokenByKey.set(storageKey, editorToken);
+        sharedWithAnotherEditor =
+          previousToken !== undefined && previousToken !== editorToken;
+      }
+
+      writePromptDraft(
+        storageKey,
+        {
+          ...readPromptDraft(storageKey),
+          text: nextText,
+          mentions: nextMentions,
+        },
+        { persist: "deferred", editorSync: !sharedWithAnotherEditor },
       );
     },
     setAttachments: (attachments) => {
@@ -498,6 +659,47 @@ export function usePromptDraftSnapshot(
     source.subscribe,
     source.getCurrent,
     () => EMPTY_PROMPT_DRAFT,
+  );
+}
+
+type PromptDraftStructuralSource = Pick<
+  PromptDraftController,
+  "getCurrent" | "subscribe" | "getExternalRevision"
+>;
+
+export function usePromptDraftStructuralSnapshot(
+  source: PromptDraftStructuralSource,
+): PromptDraftStructuralSnapshot {
+  const cacheRef = useRef<{
+    source: PromptDraftStructuralSource;
+    snapshot: PromptDraftStructuralSnapshot;
+  } | null>(null);
+
+  const getSnapshot = useCallback(() => {
+    const next = buildPromptDraftStructuralSnapshot(
+      source.getCurrent(),
+      source.getExternalRevision(),
+    );
+
+    const prev = cacheRef.current;
+
+    if (
+      prev !== null &&
+      prev.source === source &&
+      arePromptDraftStructuralSnapshotsEqual(prev.snapshot, next)
+    ) {
+      return prev.snapshot;
+    }
+
+    cacheRef.current = { source, snapshot: next };
+
+    return next;
+  }, [source]);
+
+  return useSyncExternalStore(
+    source.subscribe,
+    getSnapshot,
+    () => EMPTY_PROMPT_DRAFT_STRUCTURAL_SNAPSHOT,
   );
 }
 

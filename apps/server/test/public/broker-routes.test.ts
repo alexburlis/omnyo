@@ -147,6 +147,7 @@ describe("coordinator credential broker routes", () => {
         installUrl: vi.fn(async () => "https://example.test/install"),
         configure: vi.fn(async () => undefined),
         remove: vi.fn(async () => undefined),
+        clearTokenCache: vi.fn(),
         forPlugin: () => undefined,
       };
 

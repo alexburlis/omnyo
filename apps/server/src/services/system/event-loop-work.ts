@@ -92,7 +92,10 @@ function ensureGcObserver(): void {
   try {
     const observer = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
-        const detail = entry.detail as { kind?: number } | undefined;
+        const detail = (
+          entry as PerformanceEntry & { detail?: { kind?: number } }
+        ).detail;
+
         recordGcPauseForEventLoopWork(entry.duration, detail?.kind);
       }
     });

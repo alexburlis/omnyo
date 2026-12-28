@@ -5,24 +5,30 @@ import {
   PluginComposerHostProvider,
   PluginComposerViewProvider,
   type PluginComposerHost,
+  type PluginComposerStaticView,
 } from "./plugin-composer-host";
 
-interface ComposerExtensionController {
+type ComposerExtensionController = {
   host: PluginComposerHost | null;
-  view: ComposerView;
   focus(): void;
-}
+} & (
+  | { view: ComposerView; staticView?: undefined }
+  | { view?: undefined; staticView: PluginComposerStaticView }
+);
 
-interface UseComposerExtensionControllerOptions {
+type UseComposerExtensionControllerOptions = {
   host: PluginComposerHost | null;
-  view: ComposerView;
   collapseIfFocused?(): boolean;
   focusDefault(): void;
-}
+} & (
+  | { view: ComposerView; staticView?: undefined }
+  | { view?: undefined; staticView: PluginComposerStaticView }
+);
 
 export function useComposerExtensionController({
   host,
   view,
+  staticView,
   collapseIfFocused,
   focusDefault,
 }: UseComposerExtensionControllerOptions): ComposerExtensionController {
@@ -40,7 +46,13 @@ export function useComposerExtensionController({
 
   useAppCommandContext("promptAvailable", true);
 
-  return useMemo(() => ({ host, view, focus }), [focus, host, view]);
+  return useMemo(
+    () =>
+      staticView !== undefined
+        ? { host, staticView, focus }
+        : { host, view: view!, focus },
+    [focus, host, staticView, view],
+  );
 }
 
 export function ComposerExtensionHost({
@@ -50,7 +62,13 @@ export function ComposerExtensionHost({
   controller: ComposerExtensionController;
   defaultRenderer: ReactNode;
 }) {
-  return (
+  return controller.staticView !== undefined ? (
+    <PluginComposerViewProvider staticView={controller.staticView}>
+      <PluginComposerHostProvider value={controller.host}>
+        {defaultRenderer}
+      </PluginComposerHostProvider>
+    </PluginComposerViewProvider>
+  ) : (
     <PluginComposerViewProvider value={controller.view}>
       <PluginComposerHostProvider value={controller.host}>
         {defaultRenderer}

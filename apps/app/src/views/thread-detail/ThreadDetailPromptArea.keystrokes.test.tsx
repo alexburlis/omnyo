@@ -35,7 +35,11 @@ import {
 } from "@/components/plugin/plugin-composer-host";
 import { LazyFollowUpPromptBox } from "@/components/promptbox/LazyFollowUpPromptBox";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
-import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
+import {
+  getPromptDraftAccessor,
+  usePromptDraftSnapshot,
+  type PromptDraftController,
+} from "@/hooks/usePromptDraftStorage";
 import { ThreadDetailPromptArea } from "./ThreadDetailPromptArea";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -62,45 +66,89 @@ vi.mock("@/components/thread/ThreadContinueControl", () => ({
   ThreadContinueControl: () => null,
 }));
 
-vi.mock("@/components/promptbox/FollowUpPromptBox", () => ({
-  FollowUpPromptBox: ({
+vi.mock("@/components/promptbox/FollowUpPromptBox", () => {
+  function MockLiveComposerInput({
+    controller,
+    onChangeMessage,
+  }: {
+    controller: PromptDraftController;
+    onChangeMessage: (message: string, mentions: []) => void;
+  }) {
+    const value = usePromptDraftSnapshot(controller).text;
+
+    return (
+      <input
+        aria-label="Composer message"
+        value={value}
+        onChange={(event) => onChangeMessage(event.currentTarget.value, [])}
+      />
+    );
+  }
+
+  function MockComposerInput({
     composer,
-    pendingInteraction = null,
-    stack,
-    queue = null,
   }: {
     composer: {
+      draftController?: PromptDraftController;
       message: string;
       onChangeMessage: (message: string, mentions: []) => void;
-      onSubmit: () => void;
-    } | null;
-    pendingInteraction?: ReactNode;
-    stack: ReactNode;
-    queue?: ReactNode;
-  }) => (
-    <div data-testid="follow-up-prompt-box">
-      <div data-testid="prompt-stack">
-        {stack}
-        {queue}
-        {pendingInteraction}
-      </div>
-      {composer ? (
-        <div hidden={pendingInteraction !== null}>
-          <input
-            aria-label="Composer message"
-            value={composer.message}
-            onChange={(event) =>
-              composer.onChangeMessage(event.currentTarget.value, [])
-            }
-          />
-          <button type="button" onClick={composer.onSubmit}>
-            Submit composer
-          </button>
+    };
+  }) {
+    if (composer.draftController) {
+      return (
+        <MockLiveComposerInput
+          controller={composer.draftController}
+          onChangeMessage={composer.onChangeMessage}
+        />
+      );
+    }
+
+    return (
+      <input
+        aria-label="Composer message"
+        value={composer.message}
+        onChange={(event) =>
+          composer.onChangeMessage(event.currentTarget.value, [])
+        }
+      />
+    );
+  }
+
+  return {
+    FollowUpPromptBox: ({
+      composer,
+      pendingInteraction = null,
+      stack,
+      queue = null,
+    }: {
+      composer: {
+        draftController?: PromptDraftController;
+        message: string;
+        onChangeMessage: (message: string, mentions: []) => void;
+        onSubmit: () => void;
+      } | null;
+      pendingInteraction?: ReactNode;
+      stack: ReactNode;
+      queue?: ReactNode;
+    }) => (
+      <div data-testid="follow-up-prompt-box">
+        <div data-testid="prompt-stack">
+          {stack}
+          {queue}
+          {pendingInteraction}
         </div>
-      ) : null}
-    </div>
-  ),
-}));
+        {composer ? (
+          <div hidden={pendingInteraction !== null}>
+            <MockComposerInput composer={composer} />
+            <button type="button" onClick={composer.onSubmit}>
+              Submit composer
+            </button>
+          </div>
+        ) : null}
+      </div>
+    ),
+  };
+});
 
 vi.mock("@/components/promptbox/banner/QueuedMessagesList", () => ({
   QueuedMessagesList: ({

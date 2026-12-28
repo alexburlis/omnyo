@@ -202,6 +202,25 @@ const PluginComposerHostContext = createContext<
 
 export type PluginComposerStaticView = Omit<ComposerView, "draft">;
 
+export function usePluginComposerStaticViewModel({
+  scope,
+  layout,
+  isRunning,
+  isSubmitting,
+}: Omit<
+  PluginComposerViewModelInput,
+  "text" | "attachmentCount"
+>): PluginComposerStaticView {
+  return useMemo(
+    () => ({
+      scope,
+      layout,
+      run: { isRunning, isSubmitting },
+    }),
+    [isRunning, isSubmitting, layout, scope],
+  );
+}
+
 const PluginComposerStaticViewContext = createContext<
   PluginComposerStaticView | undefined
 >(undefined);
@@ -210,15 +229,22 @@ const PluginComposerDraftViewContext = createContext<
   ComposerView["draft"] | undefined
 >(undefined);
 
+type PluginComposerViewProviderProps =
+  | { children: ReactNode; value: ComposerView; staticView?: undefined }
+  | {
+      children: ReactNode;
+      value?: undefined;
+      staticView: PluginComposerStaticView;
+    };
+
 export function PluginComposerViewProvider({
   children,
   value,
-}: {
-  children: ReactNode;
-  value: ComposerView;
-}) {
-  const { isRunning, isSubmitting } = value.run;
-  const scope = value.scope;
+  staticView: staticViewProp,
+}: PluginComposerViewProviderProps) {
+  const source = value ?? staticViewProp;
+  const { isRunning, isSubmitting } = source.run;
+  const scope = source.scope;
   const scopeKind = scope.kind;
   const scopeProjectId = scope.kind === "new-thread" ? scope.projectId : null;
 
@@ -248,15 +274,15 @@ export function PluginComposerViewProvider({
   const staticView = useMemo<PluginComposerStaticView>(
     () => ({
       scope: stableScope,
-      layout: value.layout,
+      layout: source.layout,
       run: { isRunning, isSubmitting },
     }),
-    [isRunning, isSubmitting, stableScope, value.layout],
+    [isRunning, isSubmitting, source.layout, stableScope],
   );
 
   return (
     <PluginComposerStaticViewContext.Provider value={staticView}>
-      <PluginComposerDraftViewContext.Provider value={value.draft}>
+      <PluginComposerDraftViewContext.Provider value={value?.draft}>
         {children}
       </PluginComposerDraftViewContext.Provider>
     </PluginComposerStaticViewContext.Provider>
@@ -269,17 +295,40 @@ export function useOptionalPluginComposerStaticView():
   return useContext(PluginComposerStaticViewContext);
 }
 
-export function useOptionalPluginComposerView(): ComposerView | undefined {
+export function useOptionalPluginComposerView(options?: {
+  subscribeHostDraft?: boolean;
+}): ComposerView | undefined {
   const staticView = useContext(PluginComposerStaticViewContext);
   const draft = useContext(PluginComposerDraftViewContext);
+  const host = usePluginComposerHost();
 
-  return useMemo(
-    () =>
-      staticView === undefined || draft === undefined
-        ? undefined
-        : { ...staticView, draft },
-    [draft, staticView],
+  const shouldSubscribeHostDraft =
+    (options?.subscribeHostDraft ?? true) &&
+    staticView !== undefined &&
+    draft === undefined;
+
+  const hostDraft = usePluginComposerHostDraft(
+    shouldSubscribeHostDraft ? host : null,
   );
+
+  return useMemo(() => {
+    if (staticView === undefined) return undefined;
+
+    if (draft !== undefined) return { ...staticView, draft };
+
+    if (hostDraft === null) return undefined;
+
+    const attachmentCount = hostDraft.attachments.length;
+
+    return {
+      ...staticView,
+      draft: {
+        text: hostDraft.text,
+        isEmpty: isComposerDraftEmpty(hostDraft.text, attachmentCount),
+        attachmentCount,
+      },
+    };
+  }, [draft, hostDraft, staticView]);
 }
 
 interface PluginComposerHostStore {

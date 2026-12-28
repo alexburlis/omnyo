@@ -29,8 +29,13 @@ import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import {
   type PluginComposerHost,
+  usePluginComposerStaticViewModel,
   usePluginComposerViewModel,
 } from "@/components/plugin/plugin-composer-host";
+import type {
+  PromptDraftController,
+  PromptDraftStructuralSnapshot,
+} from "@/hooks/usePromptDraftStorage";
 import {
   ComposerExtensionHost,
   useComposerExtensionController,
@@ -132,6 +137,8 @@ interface NewThreadPromptBoxUIProps {
   value: string;
   mentionRanges: readonly PromptTextMention[];
   onChange: (value: string, mentionRanges: PromptTextMention[]) => void;
+  draftController?: PromptDraftController;
+  draftStructure?: PromptDraftStructuralSnapshot;
   onSubmit: () => void;
   focusRequest?: string;
   isSubmitting: boolean;
@@ -166,6 +173,8 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   value,
   mentionRanges,
   onChange,
+  draftController,
+  draftStructure,
   onSubmit,
   focusRequest,
   isSubmitting,
@@ -204,6 +213,13 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   const voice = usePromptVoice(promptBoxRef, pluginComposerHost ?? undefined);
   const attachmentCount = attachments.items?.length ?? 0;
 
+  const composerStaticView = usePluginComposerStaticViewModel({
+    scope: pluginComposerHost?.scope ?? DEFAULT_COMPOSER_SCOPE,
+    layout: "expanded",
+    isRunning: false,
+    isSubmitting,
+  });
+
   const composerView = usePluginComposerViewModel({
     scope: pluginComposerHost?.scope ?? DEFAULT_COMPOSER_SCOPE,
     layout: "expanded",
@@ -213,11 +229,19 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
     isSubmitting,
   });
 
-  const controller = useComposerExtensionController({
-    host: pluginComposerHost ?? null,
-    view: composerView,
-    focusDefault,
-  });
+  const controller = useComposerExtensionController(
+    draftController !== undefined
+      ? {
+          host: pluginComposerHost ?? null,
+          staticView: composerStaticView,
+          focusDefault,
+        }
+      : {
+          host: pluginComposerHost ?? null,
+          view: composerView,
+          focusDefault,
+        },
+  );
 
   return (
     <ComposerExtensionHost
@@ -228,6 +252,8 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
           value={value}
           mentionRanges={mentionRanges}
           onChange={onChange}
+          draftController={draftController}
+          draftStructure={draftStructure}
           onSubmit={onSubmit}
           promptBoxRef={promptBoxRef}
           isSubmitting={isSubmitting}
@@ -268,6 +294,8 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
   value,
   mentionRanges,
   onChange,
+  draftController,
+  draftStructure,
   onSubmit,
   promptBoxRef,
   isSubmitting,
@@ -300,6 +328,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       execution,
       value,
       mentionRanges,
+      hasPlanCommandMention: draftStructure?.hasPlanCommandMention,
       activePromptMode: null,
     });
 
@@ -342,6 +371,8 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       value={value}
       mentionRanges={mentionRanges}
       onChange={onChange}
+      draftController={draftController}
+      draftStructure={draftStructure}
       onSubmit={onSubmit}
       textEffects={textEffects}
       history={history}

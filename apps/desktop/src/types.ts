@@ -32,9 +32,11 @@ export interface WindowBounds {
 }
 
 export interface PersistedWindowState {
+  backgroundColor?: string;
   bounds: WindowBounds;
   isFullScreen: boolean;
   isMaximized: boolean;
+  vibrancyEnabled?: boolean;
 }
 
 export interface PersistedWindowStateEntry extends PersistedWindowState {

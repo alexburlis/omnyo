@@ -32,7 +32,10 @@ import {
   threadQueryKey,
   threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
-import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
+import {
+  getPromptDraftAccessor,
+  usePromptDraftSnapshot,
+} from "@/hooks/usePromptDraftStorage";
 import {
   getPendingChatSnapshot,
   isPendingChatId,
@@ -64,36 +67,60 @@ vi.mock("@/components/dialogs/ProjectMachineSetupDialog", () => ({
   ProjectMachineSetupDialog: () => null,
 }));
 
-vi.mock("@/components/promptbox/NewThreadPromptBox", () => ({
-  NewThreadPromptBox: (props: Record<string, any>) => {
-    mocks.promptBoxProps.push(props);
-
-    const roleKey =
-      props.placeholder === "What should change?"
-        ? "customizer-composer"
-        : "pending-composer";
+vi.mock("@/components/promptbox/NewThreadPromptBox", () => {
+  function MockLiveTextarea({ props }: { props: Record<string, any> }) {
+    const value = usePromptDraftSnapshot(props.draftController).text;
 
     return (
-      <form
-        data-promptbox=""
-        data-testid={roleKey}
-        onSubmit={(event) => {
-          event.preventDefault();
-          props.onSubmit?.();
-        }}
-      >
-        <textarea
-          aria-label={props.placeholder ?? "Prompt"}
-          value={props.value ?? ""}
-          onChange={(event) => props.onChange?.(event.target.value, [])}
-        />
-        <button type="submit" disabled={Boolean(props.disabled)}>
-          Send
-        </button>
-      </form>
+      <textarea
+        aria-label={props.placeholder ?? "Prompt"}
+        value={value}
+        onChange={(event) => props.onChange?.(event.target.value, [])}
+      />
     );
-  },
-}));
+  }
+
+  function MockTextarea({ props }: { props: Record<string, any> }) {
+    if (props.draftController) {
+      return <MockLiveTextarea props={props} />;
+    }
+
+    return (
+      <textarea
+        aria-label={props.placeholder ?? "Prompt"}
+        value={props.value ?? ""}
+        onChange={(event) => props.onChange?.(event.target.value, [])}
+      />
+    );
+  }
+
+  return {
+    NewThreadPromptBox: (props: Record<string, any>) => {
+      mocks.promptBoxProps.push(props);
+
+      const roleKey =
+        props.placeholder === "What should change?"
+          ? "customizer-composer"
+          : "pending-composer";
+
+      return (
+        <form
+          data-promptbox=""
+          data-testid={roleKey}
+          onSubmit={(event) => {
+            event.preventDefault();
+            props.onSubmit?.();
+          }}
+        >
+          <MockTextarea props={props} />
+          <button type="submit" disabled={Boolean(props.disabled)}>
+            Send
+          </button>
+        </form>
+      );
+    },
+  };
+});
 
 vi.mock("@/hooks/queries/environment-provider-queries", () => ({
   useSystemEnvironmentProviders: () => ({

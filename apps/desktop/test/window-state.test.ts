@@ -143,4 +143,144 @@ describe("window state helpers", () => {
       readPersistedWindowStateEntries({ userDataPath: tempDir.path }),
     ).resolves.toEqual(persistedStates);
   });
+
+  it("omits vibrancy fields when undefined during persistence and restore", async () => {
+    const tempDir = await createTempDir();
+
+    const entry: PersistedWindowStateEntry = {
+      bounds: {
+        height: 720,
+        width: 1100,
+        x: 40,
+        y: 60,
+      },
+      isFullScreen: false,
+      isMaximized: false,
+      stateKey: "main",
+    };
+
+    await writePersistedWindowStateEntries({
+      entries: [entry],
+      userDataPath: tempDir.path,
+    });
+
+    const [readEntry] = await readPersistedWindowStateEntries({
+      userDataPath: tempDir.path,
+    });
+
+    expect(readEntry).toEqual(entry);
+    expect("vibrancyEnabled" in (readEntry ?? {})).toBe(false);
+    expect("backgroundColor" in (readEntry ?? {})).toBe(false);
+
+    const restored = restoreWindowState({
+      displayWorkAreas,
+      persistedState: {
+        bounds: {
+          height: 700,
+          width: 1024,
+          x: 10_000,
+          y: 10_000,
+        },
+        isFullScreen: false,
+        isMaximized: false,
+      },
+    });
+
+    expect(restored).toEqual(DEFAULT_WINDOW_STATE);
+    expect("vibrancyEnabled" in restored).toBe(false);
+    expect("backgroundColor" in restored).toBe(false);
+  });
+
+  it("preserves vibrancy settings when persisted bounds are offscreen", () => {
+    expect(
+      restoreWindowState({
+        displayWorkAreas,
+        persistedState: {
+          backgroundColor: "#141418",
+          bounds: {
+            height: 700,
+            width: 1024,
+            x: 10_000,
+            y: 10_000,
+          },
+          isFullScreen: false,
+          isMaximized: true,
+          vibrancyEnabled: false,
+        },
+      }),
+    ).toEqual({
+      ...DEFAULT_WINDOW_STATE,
+      backgroundColor: "#141418",
+      vibrancyEnabled: false,
+    });
+
+    expect(
+      restoreWindowState({
+        displayWorkAreas,
+        persistedState: {
+          bounds: {
+            height: 700,
+            width: 1024,
+            x: 10_000,
+            y: 10_000,
+          },
+          isFullScreen: false,
+          isMaximized: false,
+          vibrancyEnabled: true,
+        },
+      }),
+    ).toEqual({
+      ...DEFAULT_WINDOW_STATE,
+      vibrancyEnabled: true,
+    });
+
+    expect(
+      restoreWindowState({
+        displayWorkAreas,
+        persistedState: {
+          backgroundColor: "#112233",
+          bounds: {
+            height: 700,
+            width: 1024,
+            x: 10_000,
+            y: 10_000,
+          },
+          isFullScreen: false,
+          isMaximized: false,
+        },
+      }),
+    ).toEqual({
+      ...DEFAULT_WINDOW_STATE,
+      backgroundColor: "#112233",
+    });
+  });
+
+  it("round-trips valid vibrancy fields across restart", async () => {
+    const tempDir = await createTempDir();
+
+    const persistedStates: PersistedWindowStateEntry[] = [
+      {
+        backgroundColor: "#0e0e10ff",
+        bounds: {
+          height: 720,
+          width: 1100,
+          x: 40,
+          y: 60,
+        },
+        isFullScreen: false,
+        isMaximized: false,
+        stateKey: "main",
+        vibrancyEnabled: false,
+      },
+    ];
+
+    await writePersistedWindowStateEntries({
+      entries: persistedStates,
+      userDataPath: tempDir.path,
+    });
+
+    await expect(
+      readPersistedWindowStateEntries({ userDataPath: tempDir.path }),
+    ).resolves.toEqual(persistedStates);
+  });
 });

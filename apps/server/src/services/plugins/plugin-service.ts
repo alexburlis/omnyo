@@ -12,6 +12,7 @@ import type {
 import { watch } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
+import type Database from "better-sqlite3";
 import type { Context } from "hono";
 import {
   CUSTOM_THEME_CSS_MAX_LENGTH,
@@ -532,6 +533,7 @@ export interface PluginService {
     strict?: boolean;
   }): Promise<string[]>;
   resumeSuspendedPlugins(): Promise<string[]>;
+  listPluginDatabases(): Database.Database[];
   shrinkPluginDatabases(): number;
   sweepDueSchedules(now: number): Promise<void>;
 }
@@ -3516,6 +3518,16 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
         return resumed;
       });
+    },
+
+    listPluginDatabases() {
+      const databases: Database.Database[] = [];
+
+      for (const plugin of loaded.values()) {
+        databases.push(...plugin.handle.databaseHandles);
+      }
+
+      return databases;
     },
 
     shrinkPluginDatabases() {
