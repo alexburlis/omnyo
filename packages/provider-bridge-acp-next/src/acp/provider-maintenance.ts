@@ -1,3 +1,7 @@
+import {
+  nativeAntigravity,
+  inspectAntigravityApprovals,
+} from "./antigravity-approvals.js";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -176,17 +180,6 @@ export interface AcpMaintenanceDialect {
   readUsage(): Promise<ProviderUsageResult>;
 }
 
-function nativeAntigravity(args: {
-  dialectId?: string;
-  command: string | null;
-}) {
-  return (
-    args.dialectId === "antigravity" &&
-    args.command !== null &&
-    /^agy(?:\.exe)?$/iu.test(path.basename(args.command))
-  );
-}
-
 function installerFor(args: {
   command: string | null;
   dialectId?: string;
@@ -307,20 +300,27 @@ export async function getAcpProviderHealth(args: {
       });
 
       if (result.supported) {
-        const status =
+        const [status, permissionNotice] =
           versionUnsupported || !nativeAntigravity(args)
-            ? null
-            : await antigravityLoginStatus(
-                resolvedCommand,
-                args.env ?? process.env,
-                version,
-              );
+            ? [null, null]
+            : await Promise.all([
+                antigravityLoginStatus(
+                  resolvedCommand,
+                  args.env ?? process.env,
+                  version,
+                ),
+                inspectAntigravityApprovals(),
+              ]);
 
         return {
           supported: true,
           health: {
             ...result.health,
             status: status ?? result.health.status,
+            statusMessage:
+              status && status !== "ready"
+                ? result.health.statusMessage
+                : (result.health.statusMessage ?? permissionNotice),
             loginCommand: "agy acp --login",
           },
         };

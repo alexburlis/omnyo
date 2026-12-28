@@ -2786,6 +2786,22 @@ describe("acp bridge", () => {
       });
     }
 
+    const antigravity = await env.startThread({
+      dialectId: "antigravity",
+      permissionMode: "accept-edits",
+      dynamicTools: [{ ...checkUi, name: "glance_set" }],
+    });
+
+    for (const call of [
+      { name: "mcp_omnyo-bridge_glance_set", kind: "other" },
+      { title: "MCP Tool glance_set", kind: "execute" },
+    ]) {
+      expect(await runTurn(antigravity.providerThreadId, call)).toEqual({
+        asked: true,
+        reply: "permission:deny",
+      });
+    }
+
     const withoutTools = await env.startThread({
       permissionMode: "accept-edits",
       permissionEscalation: "ask",
