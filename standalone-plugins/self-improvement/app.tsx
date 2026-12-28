@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -6,6 +7,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { z } from "zod";
 import { createPortal } from "react-dom";
@@ -14,23 +16,20 @@ import {
   experimental_ImageComposer as ImageComposer,
   experimental_ProviderModelPicker as ProviderModelPicker,
   experimental_useAppContext,
-  experimental_useAppNavigate,
-  experimental_useVisibleAppContext,
+  useRealtime,
   useRpc,
   useSdk,
+  experimental_useAppNavigate,
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
+import { Badge } from "@omnyo/shared-ui/badge";
 import { Button } from "@omnyo/shared-ui/button";
-import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
-import { foregroundOwnsInput, hasActiveChildLayer } from "./overlay-ownership";
 import { Icon } from "@omnyo/shared-ui/icon";
-import {
-  MAX_STORED_SNAPSHOTS,
-  configSchema,
-  type Config,
-  type Target,
-  type rpcContract,
-} from "./contract";
+import { Kbd } from "@omnyo/shared-ui/kbd";
+import { usePortalScopeProps } from "@omnyo/shared-ui/lib/portal-scope";
+import { Notice } from "@omnyo/shared-ui/notice";
+import { blockingModalOwnsInput, hasActiveChildLayer } from "./overlay-ownership";
+import { MAX_STORED_SNAPSHOTS, type Config, type Target, type rpcContract } from "./contract";
 import {
   assertNever,
   initialDefaultsState,
@@ -42,6 +41,7 @@ import {
   type DefaultsState,
   type SaveStatus,
 } from "./defaults-state";
+import { FolderPicker } from "./folder-picker";
 import {
   editorImages,
   reviewAction,
@@ -56,8 +56,10 @@ import {
   classifyCustomizerRoute,
   extractPromptText,
   pickTarget,
+  roleLabel,
   sanitizeElementTag,
   selectionSummary,
+  walkPickParent,
 } from "./selection";
 import {
   captureClickSnapshot,
@@ -72,11 +74,14 @@ import {
   prepareBatch,
   sendFailureMessage,
 } from "./submission";
+import { pickDefaultTarget } from "./target-ranking";
 import "./app.css";
 
 const icon = "self-improvement/improve";
 
 const launchError = z.object({ code: z.string() });
+
+const PANEL_MARGIN_PX = 12;
 
 let state: PickerState = { kind: "idle", notes: [] };
 
@@ -111,7 +116,7 @@ function usePicker() {
 
 function toggle(target?: HTMLElement) {
   if (state.kind === "idle") {
-    if (foregroundOwnsInput(document)) return;
+    if (blockingModalOwnsInput(document)) return;
     opener =
       target ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   }
@@ -122,6 +127,71 @@ function toggle(target?: HTMLElement) {
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     opener = null;
   }
+}
+
+function buildConfig(
+  value: {
+    providerId: string;
+    model: string;
+    reasoningLevel: string;
+    serviceTier?: string;
+  },
+  environmentId: string,
+): Config {
+  const next: Config = {
+    environmentId,
+    providerId: value.providerId,
+    model: value.model,
+    reasoningLevel: value.reasoningLevel,
+  };
+
+  if (value.serviceTier && value.serviceTier.length > 0) {
+    next.serviceTier = value.serviceTier;
+  }
+
+  return next;
+}
+
+function isCompleteConfig(config: Config | null): config is Config {
+  return Boolean(
+    config &&
+    config.environmentId.length > 0 &&
+    config.providerId.length > 0 &&
+    config.model.length > 0 &&
+    config.reasoningLevel.length > 0,
+  );
+}
+
+function configsEqual(a: Config | null, b: Config | null): boolean {
+  if (a === b) return true;
+
+  if (a === null || b === null) return false;
+
+  return (
+    a.environmentId === b.environmentId &&
+    a.providerId === b.providerId &&
+    a.model === b.model &&
+    a.reasoningLevel === b.reasoningLevel &&
+    (a.serviceTier ?? "") === (b.serviceTier ?? "")
+  );
+}
+
+function resolveInitialConfig(saved: Config | null, targets: Target[]): Config {
+  if (saved !== null && targets.some((target) => target.id === saved.environmentId)) {
+    return saved;
+  }
+
+  const fallback = pickDefaultTarget(targets);
+
+  return buildConfig(
+    {
+      providerId: saved?.providerId ?? "",
+      model: saved?.model ?? "",
+      reasoningLevel: saved?.reasoningLevel ?? "medium",
+      serviceTier: saved?.serviceTier,
+    },
+    fallback?.id ?? "",
+  );
 }
 
 function SidebarAction() {
@@ -152,8 +222,7 @@ function SidebarAction() {
 
 function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof useSdk>) {
   try {
-    const target = pickTarget(element);
-    const existing = state.notes.find((note) => note.element === target);
+    const existing = state.notes.find((note) => note.element === element);
 
     if (existing) {
       dispatch({ type: "edit", id: existing.id });
@@ -169,15 +238,15 @@ function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof 
       return;
     }
 
-    const selection = captureSelection(target, location.pathname, threadId);
-    const snapshot = captureClickSnapshot(target, selection, diagnosticsCollector?.snapshot());
+    const selection = captureSelection(element, location.pathname, threadId);
+    const snapshot = captureClickSnapshot(element, selection, diagnosticsCollector?.snapshot());
     const id = ++nextId;
-    const capture = captureScreenshot(target);
+    const capture = captureScreenshot(element);
     dispatch({
       type: "pick",
       note: {
         id,
-        element: target,
+        element,
         snapshot,
         comment: "",
         screenshot: { kind: "capturing" },
@@ -202,56 +271,145 @@ function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof 
   }
 }
 
-const textFields = "input, textarea, [contenteditable]:not([contenteditable='false'])";
-
-// While a comment is open, text fields on the page stay usable. "Pick next" picks them.
-function selectable(target: EventTarget | null, reviewing: boolean): target is Element {
+function selectable(target: EventTarget | null): target is Element {
   return (
     target instanceof Element &&
-    !target.closest("[data-self-improvement], [data-sidebar-mobile-backdrop]") &&
-    !(reviewing && (target.closest(textFields) || hasActiveChildLayer(document)))
+    !target.closest("[data-self-improvement], [data-sidebar-mobile-backdrop]")
   );
 }
 
-function PickerLayer({ reviewing }: { reviewing: boolean }) {
+interface HoverPreview {
+  rect: DOMRect;
+  label: string;
+  size: string;
+  depth: number;
+}
+
+function describeHoverElement(element: Element, rect: DOMRect, depth: number): HoverPreview {
+  const tag = element.tagName.toLowerCase();
+  const explicitRole = element.getAttribute("role")?.trim().split(/\s+/)[0];
+  const roleWord = explicitRole ? roleLabel(explicitRole.toLowerCase()) : roleLabel(tag);
+
+  let name =
+    element.getAttribute("aria-label")?.trim() || element.getAttribute("title")?.trim() || "";
+
+  if (
+    !name &&
+    element.matches(
+      'button, a[href], [role="button"], [role="link"], [role="tab"], [role="menuitem"], h1, h2, h3, h4, h5, h6',
+    ) &&
+    !element.closest("input, textarea, select, [contenteditable], [data-private], [data-sensitive]")
+  ) {
+    name = element.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  }
+
+  const trimmedName = name.length > 28 ? `${name.slice(0, 27)}…` : name;
+
+  return {
+    rect,
+    label: trimmedName ? `${roleWord} · ${trimmedName}` : roleWord,
+    size: `${Math.round(rect.width)}×${Math.round(rect.height)}`,
+    depth,
+  };
+}
+
+function PickerLayer() {
   const sdk = useSdk();
   const { threadId } = experimental_useAppContext();
-  const [rect, setRect] = useState<DOMRect | null>(null);
+  const [hover, setHover] = useState<HoverPreview | null>(null);
+  const rawTargetRef = useRef<Element | null>(null);
+  const parentDepthRef = useRef(0);
+  const altHeldRef = useRef(false);
+
   useEffect(() => {
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
 
+    const setPickingCursor = (enabled: boolean) => {
+      if (enabled) {
+        document.documentElement.setAttribute("data-self-improvement-picking", "");
+      } else {
+        document.documentElement.removeAttribute("data-self-improvement-picking");
+      }
+    };
+
+    const updateHover = (raw: Element | null, depth: number) => {
+      if (altHeldRef.current || !raw || !selectable(raw)) {
+        setHover(null);
+
+        return;
+      }
+
+      const target = walkPickParent(raw, depth);
+      setHover(describeHoverElement(target, target.getBoundingClientRect(), depth));
+    };
+
     const block = (event: Event) => {
-      if (foregroundOwnsInput(document) || !selectable(event.target, reviewing)) return;
+      if (altHeldRef.current || blockingModalOwnsInput(document) || !selectable(event.target)) {
+        return;
+      }
+
       event.preventDefault();
       event.stopImmediatePropagation();
     };
 
-    document.documentElement.setAttribute(
-      "data-self-improvement-picking",
-      reviewing ? "reviewing" : "",
-    );
+    const resetAlt = () => {
+      if (!altHeldRef.current) return;
+      altHeldRef.current = false;
+      setPickingCursor(true);
+    };
+
+    setPickingCursor(true);
     document.addEventListener(
       "pointermove",
       (event) => {
-        const target = document.elementFromPoint(event.clientX, event.clientY);
-        setRect(selectable(target, reviewing) ? pickTarget(target).getBoundingClientRect() : null);
+        if (altHeldRef.current || blockingModalOwnsInput(document)) {
+          setHover(null);
+
+          return;
+        }
+
+        const raw = document.elementFromPoint(event.clientX, event.clientY);
+
+        if (!raw || !selectable(raw)) {
+          rawTargetRef.current = null;
+          parentDepthRef.current = 0;
+          setHover(null);
+
+          return;
+        }
+
+        if (rawTargetRef.current !== raw) {
+          rawTargetRef.current = raw;
+          parentDepthRef.current = 0;
+        }
+
+        updateHover(raw, parentDepthRef.current);
       },
       options,
     );
-    document.addEventListener("scroll", () => setRect(null), options);
+    document.addEventListener("scroll", () => setHover(null), options);
 
-    for (const type of ["pointerdown", "mousedown", "mouseup", "dblclick", "contextmenu"])
+    for (const type of ["pointerdown", "mousedown", "mouseup", "dblclick", "contextmenu"]) {
       document.addEventListener(type, block, options);
+    }
+
     document.addEventListener(
       "pointerup",
       (event) => {
-        if (foregroundOwnsInput(document) || !selectable(event.target, reviewing)) return;
+        if (altHeldRef.current || blockingModalOwnsInput(document) || !selectable(event.target)) {
+          return;
+        }
+
         block(event);
 
         if (event.button === 0) {
-          setRect(null);
-          pick(event.target, threadId, sdk);
+          const raw = rawTargetRef.current ?? event.target;
+          const target = walkPickParent(raw, parentDepthRef.current);
+          rawTargetRef.current = null;
+          parentDepthRef.current = 0;
+          setHover(null);
+          pick(target, threadId, sdk);
         }
       },
       options,
@@ -259,43 +417,106 @@ function PickerLayer({ reviewing }: { reviewing: boolean }) {
     document.addEventListener(
       "click",
       (event) => {
-        if (foregroundOwnsInput(document) || !selectable(event.target, reviewing)) return;
+        if (altHeldRef.current || blockingModalOwnsInput(document) || !selectable(event.target)) {
+          return;
+        }
+
         block(event);
 
-        if (event.detail === 0) pick(event.target, threadId, sdk);
+        if (event.detail === 0) {
+          setHover(null);
+          pick(pickTarget(event.target), threadId, sdk);
+        }
       },
       options,
     );
     document.addEventListener(
       "keydown",
       (event) => {
-        if (
-          event.key !== "Escape" ||
-          event.isComposing ||
-          foregroundOwnsInput(document) ||
-          (reviewing && hasActiveChildLayer(document))
-        )
+        if (blockingModalOwnsInput(document)) return;
+
+        if (event.key === "Alt") {
+          altHeldRef.current = true;
+          setPickingCursor(false);
+          setHover(null);
+
           return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        toggle();
+        }
+
+        if (event.isComposing) return;
+
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          dispatch({ type: "cancel-pick" });
+
+          return;
+        }
+
+        if (!altHeldRef.current && rawTargetRef.current) {
+          if (event.key === "ArrowUp" || event.key === "[") {
+            const current = walkPickParent(rawTargetRef.current, parentDepthRef.current);
+            const next = walkPickParent(rawTargetRef.current, parentDepthRef.current + 1);
+
+            if (next !== current) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              parentDepthRef.current += 1;
+              updateHover(rawTargetRef.current, parentDepthRef.current);
+            }
+          } else if (event.key === "ArrowDown" || event.key === "]") {
+            if (parentDepthRef.current > 0) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              parentDepthRef.current -= 1;
+              updateHover(rawTargetRef.current, parentDepthRef.current);
+            }
+          }
+        }
       },
       options,
     );
+    document.addEventListener(
+      "keyup",
+      (event) => {
+        if (event.key === "Alt") resetAlt();
+      },
+      options,
+    );
+    window.addEventListener("blur", resetAlt, { signal: controller.signal });
 
     return () => {
       controller.abort();
-      document.documentElement.removeAttribute("data-self-improvement-picking");
+      setPickingCursor(false);
     };
-  }, [threadId, sdk, reviewing]);
+  }, [threadId, sdk]);
+
+  if (!hover) return null;
+  const { rect, label, size, depth } = hover;
+  const placeBelow = rect.top < 36;
+
+  const tagTop = placeBelow
+    ? Math.min(window.innerHeight - 28, rect.bottom + 6)
+    : Math.max(8, rect.top - 26);
+
+  const tagLeft = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - 260));
 
   return (
-    rect && (
+    <>
       <div
         className="self-improvement-outline"
         style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
       />
-    )
+      <div
+        aria-hidden
+        className="self-improvement-hover-tag"
+        style={{ left: tagLeft, top: tagTop }}
+      >
+        <span className="truncate font-medium">{label}</span>
+        <span className="shrink-0 opacity-75">{size}</span>
+        {depth > 0 ? <span className="shrink-0 opacity-85">↑{depth}</span> : null}
+      </div>
+    </>
   );
 }
 
@@ -303,6 +524,8 @@ function useDefaults(active: boolean) {
   const rpc = useRpc<typeof rpcContract>();
   const [defaults, dispatch] = useReducer(transitionDefaults, active, initialDefaultsState);
   const [attempt, setAttempt] = useState(0);
+
+  const reload = useCallback(() => setAttempt((count) => count + 1), []);
 
   useEffect(() => {
     if (!active) {
@@ -325,10 +548,18 @@ function useDefaults(active: boolean) {
     };
   }, [active, rpc, attempt]);
 
-  return { defaults, reload: () => setAttempt((count) => count + 1) };
+  return { defaults, reload };
 }
 
-function PickedElementRing({ element, number }: { element: Element; number: number }) {
+function PickedElementRing({
+  element,
+  number,
+  highlighted,
+}: {
+  element: Element;
+  number: number;
+  highlighted: boolean;
+}) {
   const [rect, setRect] = useState<DOMRect | null>(null);
 
   useEffect(() => {
@@ -369,6 +600,7 @@ function PickedElementRing({ element, number }: { element: Element; number: numb
     <div
       aria-hidden
       className="self-improvement-outline"
+      data-highlighted={highlighted ? "true" : undefined}
       style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
     >
       <span>{number}</span>
@@ -376,35 +608,65 @@ function PickedElementRing({ element, number }: { element: Element; number: numb
   );
 }
 
-function SaveFeedback({ status }: { status: SaveStatus }) {
+function SaveFeedback({ status, onRetry }: { status: SaveStatus; onRetry: () => void }) {
   switch (status.kind) {
     case "idle":
-    case "saving":
       return null;
+    case "saving":
+      return (
+        <p role="status" className="text-xs text-muted-foreground">
+          Saving…
+        </p>
+      );
     case "saved":
       return (
-        <p role="status" className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <Icon name="CircleCheck" aria-hidden="true" className="size-4 text-success-foreground" />
-          Defaults saved.
+        <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Icon
+            name="CircleCheck"
+            aria-hidden="true"
+            className="size-3.5 text-success-foreground"
+          />
+          Saved
         </p>
       );
     case "failed":
       return (
-        <p role="status" className="flex items-center gap-1.5 text-sm text-destructive-text">
-          <Icon name="AlertCircle" aria-hidden="true" className="size-4" />
+        <Notice
+          tone="error"
+          role="status"
+          actions={
+            <Button type="button" size="xs" variant="soft" onClick={onRetry}>
+              Retry
+            </Button>
+          }
+        >
           {status.message}
-        </p>
+        </Notice>
       );
     default:
       return assertNever(status);
   }
 }
 
-function DefaultsForm({ initial, targets }: { initial: Config; targets: Target[] }) {
+function DefaultsForm({
+  initial,
+  savedConfig,
+  targets,
+}: {
+  initial: Config;
+  savedConfig: Config | null;
+  targets: Target[];
+}) {
   const rpc = useRpc<typeof rpcContract>();
   const [form, dispatch] = useReducer(transitionForm, initial, initialFormState);
+
+  const [hasSaved, setHasSaved] = useState(
+    savedConfig !== null && configsEqual(initial, savedConfig),
+  );
+
   const mountedRef = useRef(true);
   const nextRequestId = useRef(0);
+  const lastSubmittedRef = useRef<Config | null>(savedConfig);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -414,97 +676,104 @@ function DefaultsForm({ initial, targets }: { initial: Config; targets: Target[]
     };
   }, []);
 
+  const persist = useCallback(
+    async (config: Config) => {
+      if (!isCompleteConfig(config)) return;
+      const requestId = nextRequestId.current + 1;
+      nextRequestId.current = requestId;
+      lastSubmittedRef.current = config;
+
+      await submitDefaultsForm(
+        (next) => rpc.call("save", next),
+        config,
+        requestId,
+        () => mountedRef.current,
+        (event) => {
+          if (event.type === "SAVE_OK" && event.requestId === requestId) {
+            setHasSaved(true);
+          }
+
+          dispatch(event);
+        },
+      );
+    },
+    [rpc],
+  );
+
+  const handleEdit = useCallback(
+    (next: Config, autoSave: boolean) => {
+      if (configsEqual(next, form.config)) return;
+      dispatch({ type: "EDIT", config: next });
+
+      if (
+        autoSave &&
+        hasSaved &&
+        isCompleteConfig(next) &&
+        !configsEqual(next, lastSubmittedRef.current)
+      ) {
+        void persist(next);
+      }
+    },
+    [form.config, hasSaved, persist],
+  );
+
   return (
     <form
       className="flex max-w-xl flex-col gap-5"
       onSubmit={async (event) => {
         event.preventDefault();
 
-        if (form.status.kind === "saving" || form.config.model === "") return;
-        const requestId = nextRequestId.current + 1;
-        nextRequestId.current = requestId;
-
-        await submitDefaultsForm(
-          (config) => rpc.call("save", config),
-          form.config,
-          requestId,
-          () => mountedRef.current,
-          dispatch,
-        );
+        if (form.status.kind === "saving" || !isCompleteConfig(form.config)) return;
+        await persist(form.config);
       }}
     >
       <p className="text-sm leading-relaxed text-muted-foreground">
         Customizer sends all your comments to one new chat in this folder with this model.
       </p>
-      <label className="flex flex-col gap-1.5 text-sm">
+      <div className="flex flex-col gap-1.5 text-sm">
         <span className="font-medium text-foreground">Chat folder</span>
-        <span className="relative flex">
-          <select
-            aria-label="Chat folder"
-            className="h-9 w-full cursor-pointer appearance-none truncate rounded-md border border-input bg-background pr-9 pl-3 text-sm text-foreground hover:border-ring/40 focus-visible:border-ring/60 focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-ring/15"
-            value={form.config.environmentId}
-            onChange={(event) => {
-              dispatch({
-                type: "EDIT",
-                config: { ...form.config, environmentId: event.target.value },
-              });
-            }}
-          >
-            {targets.map((target) => (
-              <option key={target.id} value={target.id}>
-                {target.path}
-                {target.name !== target.path ? ` · ${target.name}` : ""}
-              </option>
-            ))}
-          </select>
-          <Icon
-            name="ChevronDown"
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-        </span>
+        <FolderPicker
+          variant="field"
+          targets={targets}
+          value={form.config.environmentId}
+          onChange={(environmentId) => handleEdit(buildConfig(form.config, environmentId), true)}
+        />
         <span className="text-xs text-muted-foreground">
           In a folder that is not Omnyo&rsquo;s source, the chat is asked to make the change with
           settings, a theme or a plugin.
         </span>
-      </label>
+      </div>
       <div className="flex flex-col gap-1.5 text-sm">
         <span className="font-medium text-foreground">Default model</span>
         <ProviderModelPicker
-          routing={{ kind: "environment", environmentId: form.config.environmentId }}
+          routing={
+            form.config.environmentId
+              ? { kind: "environment", environmentId: form.config.environmentId }
+              : undefined
+          }
           value={form.config}
-          onChange={(value) => {
-            dispatch({
-              type: "EDIT",
-              config: configSchema.parse({ ...value, environmentId: form.config.environmentId }),
-            });
+          onChange={(value) => handleEdit(buildConfig(value, form.config.environmentId), true)}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+        {!hasSaved ? (
+          <Button
+            type="submit"
+            className="w-fit"
+            disabled={form.status.kind === "saving" || !isCompleteConfig(form.config)}
+          >
+            {form.status.kind === "saving" ? "Saving…" : "Save defaults"}
+          </Button>
+        ) : null}
+        <SaveFeedback
+          status={form.status}
+          onRetry={() => {
+            void persist(form.config);
           }}
         />
       </div>
-      <div className="flex items-center gap-3 border-t border-border pt-4">
-        <Button
-          type="submit"
-          className="w-fit"
-          disabled={form.status.kind === "saving" || form.config.model === ""}
-        >
-          {form.status.kind === "saving" ? "Saving…" : "Save defaults"}
-        </Button>
-        <SaveFeedback status={form.status} />
-      </div>
     </form>
   );
-}
-
-function initialConfig(saved: Config | null, targets: Target[]): Config {
-  if (saved !== null && targets.some((target) => target.id === saved.environmentId)) return saved;
-
-  return {
-    environmentId: targets[0]?.id ?? "",
-    providerId: saved?.providerId ?? "",
-    model: saved?.model ?? "",
-    reasoningLevel: saved?.reasoningLevel ?? "medium",
-    serviceTier: saved?.serviceTier,
-  };
 }
 
 function Settings() {
@@ -513,21 +782,31 @@ function Settings() {
   switch (defaults.kind) {
     case "idle":
     case "loading":
-      return <p role="status">Loading…</p>;
+      return (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading…
+        </p>
+      );
     case "failed":
       return <LoadError message={defaults.error} retry={reload} />;
     case "loaded":
-      if (defaults.targets.length === 0)
-        return <p role="status">Add a project folder to Omnyo, then choose it here.</p>;
+      if (defaults.targets.length === 0) {
+        return (
+          <p role="status" className="text-sm text-muted-foreground">
+            Add a project folder to Omnyo, then choose it here.
+          </p>
+        );
+      }
 
       return (
-        <>
+        <div className="flex flex-col gap-4">
           {defaults.warning && <LoadError message={defaults.warning} retry={reload} />}
           <DefaultsForm
-            initial={initialConfig(defaults.config, defaults.targets)}
+            initial={resolveInitialConfig(defaults.config, defaults.targets)}
+            savedConfig={defaults.config}
             targets={defaults.targets}
           />
-        </>
+        </div>
       );
     default:
       return assertNever(defaults);
@@ -536,15 +815,17 @@ function Settings() {
 
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return (
-    <div
+    <Notice
+      tone="error"
       role="alert"
-      className="flex items-center justify-between gap-2 px-1 text-xs text-muted-foreground"
+      actions={
+        <Button size="xs" variant="soft" onClick={retry}>
+          Retry
+        </Button>
+      }
     >
       {message}
-      <Button size="xs" variant="soft" onClick={retry}>
-        Retry
-      </Button>
-    </div>
+    </Notice>
   );
 }
 
@@ -553,7 +834,6 @@ function NoteEditor({
   note,
   busy,
   config,
-  onConfig,
   onSubmit,
   disabled,
   count,
@@ -562,7 +842,6 @@ function NoteEditor({
   note: Note;
   busy: boolean;
   config: Config | null;
-  onConfig: (config: Config) => void;
   onSubmit: () => void;
   disabled: boolean;
   count: number;
@@ -578,22 +857,26 @@ function NoteEditor({
 
   return (
     <>
-      {(screenshot.kind === "capturing" || failed) && (
+      {screenshot.kind === "capturing" ? (
         <div
           role="status"
           className="flex items-center justify-between gap-2 px-1 text-xs text-muted-foreground"
         >
-          {failed ? "Couldn’t capture this element." : "Capturing…"}
+          Capturing preview…
           <Button
             size="xs"
             variant="soft"
             disabled={busy}
             onClick={() => dispatch({ type: "exclude", id: note.id })}
           >
-            Skip screenshot
+            Skip
           </Button>
         </div>
-      )}
+      ) : failed ? (
+        <p role="status" className="px-1 text-xs text-muted-foreground">
+          DOM snapshot captured · Paste an image if helpful
+        </p>
+      ) : null}
       <div className="self-improvement-editor" inert={busy || undefined}>
         <ImageComposer
           target={
@@ -608,21 +891,6 @@ function NoteEditor({
           busy={busy}
           submitDisabled={disabled}
           onSubmit={onSubmit}
-          controls={
-            config && (
-              <ProviderModelPicker
-                className="min-w-32 max-w-full"
-                disabled={busy}
-                routing={
-                  config.environmentId
-                    ? { kind: "environment", environmentId: config.environmentId }
-                    : undefined
-                }
-                value={config}
-                onChange={(value) => onConfig({ ...value, environmentId: config.environmentId })}
-              />
-            )
-          }
         />
       </div>
     </>
@@ -633,12 +901,10 @@ function ReviewFeedback({ action, active }: { action: ReviewAction; active: numb
   if (action.kind === "empty" || action.kind === "send" || action.id === active) return null;
 
   return (
-    <div role="status" className="flex items-center justify-between gap-2 text-xs">
+    <div role="status" className="flex items-center justify-between gap-2 px-1 text-xs">
       {action.kind === "comment"
         ? `Add a comment to change #${action.number}.`
-        : action.kind === "failed"
-          ? `Screenshot #${action.number} failed.`
-          : `Capturing screenshot #${action.number}…`}
+        : `Capturing preview #${action.number}…`}
       <Button size="xs" variant="soft" onClick={() => dispatch({ type: "edit", id: action.id })}>
         Go to #{action.number}
       </Button>
@@ -652,12 +918,14 @@ function Review({
   config,
   onConfig,
   reload,
+  onHoverNote,
 }: {
   picker: Extract<PickerState, { kind: "editing" | "sending" }>;
   defaults: DefaultsState;
   config: Config | null;
   onConfig: (config: Config) => void;
   reload: () => void;
+  onHoverNote: (id: number | null) => void;
 }) {
   const sdk = useSdk();
   const rpc = useRpc<typeof rpcContract>();
@@ -671,6 +939,7 @@ function Review({
   const activeNote = notes.find((item) => item.id === picker.active);
   const selectedRow = useRef<HTMLButtonElement>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [savingDefault, setSavingDefault] = useState(false);
 
   const prepared = useRef<{
     notes: Note[];
@@ -692,6 +961,30 @@ function Review({
   }, [picker.active]);
 
   if (!activeNote) throw new Error("Missing active Customizer change.");
+
+  const savedConfig = defaults.kind === "loaded" ? defaults.config : null;
+
+  const canSetDefault =
+    !busy &&
+    !savingDefault &&
+    isCompleteConfig(config) &&
+    targets.some((item) => item.id === config.environmentId) &&
+    !configsEqual(config, savedConfig);
+
+  async function saveAsDefault() {
+    if (!config || !canSetDefault) return;
+    setSavingDefault(true);
+
+    try {
+      await rpc.call("save", config);
+      toast.success("Customizer defaults updated.");
+      reload();
+    } catch {
+      toast.error("Couldn’t save defaults. Try again.");
+    } finally {
+      setSavingDefault(false);
+    }
+  }
 
   async function send() {
     if (!route || state !== picker || busy || action.kind !== "send") return;
@@ -752,9 +1045,18 @@ function Review({
           const active = picker.active === note.id;
           const { name, role, context } = selectionSummary(note.snapshot.selection);
           const title = name ?? role;
+          const otherRoute = note.snapshot.selection.pathname !== location.pathname;
 
           return (
-            <div key={note.id} className="self-improvement-note" data-active={active}>
+            <div
+              key={note.id}
+              className="self-improvement-note"
+              data-active={active}
+              onPointerEnter={() => onHoverNote(note.id)}
+              onPointerLeave={() => onHoverNote(null)}
+              onFocus={() => onHoverNote(note.id)}
+              onBlur={() => onHoverNote(null)}
+            >
               <button
                 type="button"
                 className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-1.5 text-left"
@@ -764,16 +1066,26 @@ function Review({
                 onClick={() => dispatch({ type: "edit", id: note.id })}
               >
                 <span className="self-improvement-number">{index + 1}</span>
-                <span className="min-w-0">
-                  <span className="flex items-baseline gap-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-baseline gap-1.5">
                     <span className="truncate font-medium">{title}</span>
                     {context && context !== title && (
                       <span className="truncate text-xs text-muted-foreground">{context}</span>
                     )}
+                    {otherRoute ? (
+                      <Badge
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 text-subtle-foreground"
+                      >
+                        {note.snapshot.selection.pathname}
+                      </Badge>
+                    ) : null}
                   </span>
                   {!active && (
                     <span className="block truncate text-xs text-muted-foreground">
-                      {note.comment.trim() || "Add a comment"}
+                      {note.comment.trim() ||
+                        (notes.length > 1 ? "Reference only" : "Add a comment")}
                     </span>
                   )}
                 </span>
@@ -808,7 +1120,6 @@ function Review({
         disabled={!route || action.kind !== "send"}
         onSubmit={send}
         config={config}
-        onConfig={changeConfig}
       />
       {sendError && (
         <p role="alert" className="px-1 text-xs text-destructive-text">
@@ -819,94 +1130,104 @@ function Review({
       {defaults.kind === "loaded" && defaults.warning && !target && (
         <LoadError message={defaults.warning} retry={reload} />
       )}
-      <div className="flex min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-        {defaults.kind === "loading" && <span role="status">Loading folders…</span>}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-border pt-2">
+        {defaults.kind === "loading" && (
+          <span role="status" className="px-1 text-xs text-muted-foreground">
+            Loading folders…
+          </span>
+        )}
         {defaults.kind === "loaded" && !targets.length && (
           <Button size="xs" variant="soft" onClick={reload}>
             No ready folders · Retry
           </Button>
         )}
         {config && targets.length > 0 && (
-          <label className="self-improvement-folder" title={target?.path ?? "Choose a chat folder"}>
-            <Icon name="Folder" className="size-3.5 shrink-0" aria-hidden />
-            <span className="truncate">
-              {target?.path.split(/[\\/]/).filter(Boolean).at(-1) ??
-                target?.name ??
-                "Choose folder"}
-            </span>
-            <Icon name="ChevronDown" className="size-3 shrink-0" aria-hidden />
-            <select
-              aria-label="Chat folder"
-              value={target?.id ?? ""}
-              disabled={busy}
-              onChange={(event) => changeConfig({ ...config, environmentId: event.target.value })}
-            >
-              <option disabled value="">
-                Choose a chat folder
-              </option>
-              {targets.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.path}
-                  {item.name !== item.path ? ` · ${item.name}` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
+          <FolderPicker
+            variant="compact"
+            targets={targets}
+            value={target?.id ?? ""}
+            disabled={busy}
+            onChange={(environmentId) => changeConfig(buildConfig(config, environmentId))}
+          />
         )}
-        <Button
-          variant="ghost"
-          size="xs"
-          className="ml-auto shrink-0"
-          disabled={busy}
-          onClick={() => dispatch({ type: "next" })}
-        >
-          <Icon name="Target" aria-hidden className="size-3.5" /> Pick next
-        </Button>
+        {config && (
+          <ProviderModelPicker
+            className="min-w-0 max-w-full"
+            disabled={busy}
+            routing={
+              config.environmentId
+                ? { kind: "environment", environmentId: config.environmentId }
+                : undefined
+            }
+            value={config}
+            onChange={(value) => changeConfig(buildConfig(value, config.environmentId))}
+          />
+        )}
+        {canSetDefault ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="ml-auto shrink-0 text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              void saveAsDefault();
+            }}
+          >
+            Set default
+          </Button>
+        ) : null}
       </div>
     </>
   );
 }
 
+interface PanelPosition {
+  x: number;
+  y: number;
+}
+
+function clampPanelPosition(position: PanelPosition, panel: HTMLElement | null): PanelPosition {
+  const width = panel?.offsetWidth || 360;
+  const height = panel?.offsetHeight || 160;
+  const maxX = Math.max(PANEL_MARGIN_PX, window.innerWidth - width - PANEL_MARGIN_PX);
+  const maxY = Math.max(PANEL_MARGIN_PX, window.innerHeight - height - PANEL_MARGIN_PX);
+
+  return {
+    x: Math.min(Math.max(PANEL_MARGIN_PX, position.x), maxX),
+    y: Math.min(Math.max(PANEL_MARGIN_PX, position.y), maxY),
+  };
+}
+
 function Overlay() {
   const picker = usePicker();
-  const { defaults, reload } = useDefaults(picker.kind !== "idle");
-  const [above, setAbove] = useState(false);
+  const active = picker.kind !== "idle";
+  const { defaults, reload } = useDefaults(active);
   const [blocked, setBlocked] = useState(false);
   const [choice, setChoice] = useState<Config | null>(null);
-  const visible = experimental_useVisibleAppContext();
-
-  const owner = JSON.stringify([
-    visible.view,
-    visible.projectId,
-    visible.threadId,
-    visible.panel?.kind,
-    visible.panel?.resourceId,
-  ]);
-
-  const ownerRef = useRef(owner);
+  const [hoveredNoteId, setHoveredNoteId] = useState<number | null>(null);
+  const [position, setPosition] = useState<PanelPosition | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const dragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null);
   const scope = usePortalScopeProps("self-improvement");
-  const active = picker.kind !== "idle";
+
+  useRealtime("config-changed", () => {
+    if (active) reload();
+  });
 
   useEffect(() => {
-    if (!picker.notes.length) setChoice(null);
+    if (!picker.notes.length) {
+      setChoice(null);
+      setHoveredNoteId(null);
+    }
   }, [picker.notes.length]);
 
   const config =
-    choice ?? (defaults.kind === "loaded" ? (defaults.config ?? initialConfig(null, [])) : null);
-
-  useLayoutEffect(() => {
-    if (ownerRef.current === owner) return;
-    ownerRef.current = owner;
-
-    if (state.kind !== "idle" && state.kind !== "sending") {
-      dispatch({ type: "toggle" });
-      opener = null;
-    }
-  }, [owner]);
+    choice ??
+    (defaults.kind === "loaded" ? resolveInitialConfig(defaults.config, defaults.targets) : null);
 
   useLayoutEffect(() => {
     if (!active) return;
-    const check = () => setBlocked(foregroundOwnsInput(document));
+    const check = () => setBlocked(blockingModalOwnsInput(document));
     const observer = new MutationObserver(check);
     observer.observe(document.body, {
       childList: true,
@@ -924,6 +1245,19 @@ function Overlay() {
 
     return () => observer.disconnect();
   }, [active]);
+
+  useEffect(() => {
+    if (!position) return;
+
+    const clamp = () => {
+      setPosition((current) => (current ? clampPanelPosition(current, panelRef.current) : null));
+    };
+
+    window.addEventListener("resize", clamp);
+
+    return () => window.removeEventListener("resize", clamp);
+  }, [position]);
+
   useEffect(() => {
     const collector = createRuntimeDiagnosticsCollector(window);
     diagnosticsCollector = collector;
@@ -939,28 +1273,84 @@ function Overlay() {
   const picking = picker.kind === "picking";
   const busy = picker.kind === "sending";
 
+  const onHeaderPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, a, input, select, textarea, [role='button']")
+    ) {
+      return;
+    }
+
+    const panel = panelRef.current;
+
+    if (!panel) return;
+    const rect = panel.getBoundingClientRect();
+    dragRef.current = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onHeaderPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setPosition(
+      clampPanelPosition(
+        { x: event.clientX - drag.offsetX, y: event.clientY - drag.offsetY },
+        panelRef.current,
+      ),
+    );
+  };
+
+  const endHeaderDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const panelStyle = position
+    ? { left: position.x, top: position.y, right: "auto", bottom: "auto" }
+    : undefined;
+
   return createPortal(
     <div
       data-omnyo-plugin="self-improvement"
       data-self-improvement=""
       className="self-improvement-picker"
     >
-      {/* Keep the editor mounted while its portaled model picker or preview owns input. */}
-      {!busy && !blocked && <PickerLayer reviewing={!picking} />}
+      {picking && !busy && !blocked && <PickerLayer />}
       {!blocked &&
         notes.map((note, index) => (
-          <PickedElementRing element={note.element} number={index + 1} key={note.id} />
+          <PickedElementRing
+            element={note.element}
+            number={index + 1}
+            highlighted={hoveredNoteId === note.id}
+            key={note.id}
+          />
         ))}
       <section
+        ref={panelRef}
         aria-label="Omnyo Customizer"
         {...scope}
         className="self-improvement-panel omnyo-glass-popover"
+        style={panelStyle}
         data-blocked={blocked}
         onKeyDown={(event) => {
           if (
             !busy &&
             !picking &&
             !blocked &&
+            !hasActiveChildLayer(document) &&
             event.target instanceof Node &&
             event.currentTarget.contains(event.target) &&
             !event.defaultPrevented &&
@@ -972,28 +1362,77 @@ function Overlay() {
             toggle();
           }
         }}
-        data-above={above}
         data-picking={picking}
       >
-        <div className="flex items-center gap-1 px-1 text-muted-foreground">
-          <Icon name={icon} className="mr-1 size-4 shrink-0" aria-hidden />
-          <strong role="status" className="min-w-0 flex-1 text-sm font-medium text-foreground">
-            {picking ? "Pick an element" : "Customize Omnyo"}
+        <div
+          className="self-improvement-header flex items-center gap-1 px-1 text-muted-foreground"
+          title="Drag to move · Double-click to reset position"
+          onPointerDown={onHeaderPointerDown}
+          onPointerMove={onHeaderPointerMove}
+          onPointerUp={endHeaderDrag}
+          onPointerCancel={endHeaderDrag}
+          onDoubleClick={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest("button, a, input, select, textarea, [role='button']")
+            ) {
+              return;
+            }
+
+            setPosition(null);
+          }}
+        >
+          <Icon
+            name="DragDropHorizontal"
+            className="size-3.5 shrink-0 text-subtle-foreground"
+            aria-hidden
+          />
+          <Icon name={icon} className="mr-0.5 size-4 shrink-0" aria-hidden />
+          <strong
+            role="status"
+            className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
+          >
+            {picking
+              ? notes.length > 0
+                ? "Pick another element"
+                : "Pick an element"
+              : "Customize Omnyo"}
           </strong>
-          {picking && notes.length > 0 && (
+          {picking ? (
+            <span className="hidden items-center gap-1 px-1 text-xs whitespace-nowrap text-muted-foreground md:inline-flex">
+              <Kbd variant="soft">↑↓</Kbd> parent · <Kbd variant="soft">⌥</Kbd> interact
+            </span>
+          ) : notes.length > 1 ? (
+            <Badge variant="secondary" size="sm" className="shrink-0">
+              {notes.length}
+            </Badge>
+          ) : null}
+          {picking && notes.length > 0 ? (
             <Button
               variant="soft"
               size="xs"
-              onClick={() => dispatch({ type: "edit", id: notes[notes.length - 1].id })}
+              className="shrink-0"
+              onClick={() => dispatch({ type: "cancel-pick" })}
             >
-              Review ({notes.length})
+              Done ({notes.length})
             </Button>
-          )}
-          {notes.length > 0 && (
+          ) : null}
+          {!picking ? (
+            <Button
+              variant="soft"
+              size="xs"
+              className="shrink-0"
+              disabled={busy}
+              onClick={() => dispatch({ type: "next" })}
+            >
+              <Icon name="Target" aria-hidden className="size-3.5" /> Pick
+            </Button>
+          ) : null}
+          {!picking && notes.length > 0 ? (
             <Button
               size="icon"
               variant="ghost"
-              className="size-7"
+              className="size-7 shrink-0"
               aria-label="Download draft with comments, screenshots and diagnostics"
               onClick={async () => {
                 try {
@@ -1005,20 +1444,23 @@ function Overlay() {
             >
               <Icon name="Download" aria-hidden className="size-4" />
             </Button>
-          )}
+          ) : null}
+          {!picking && notes.length > 1 ? (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 shrink-0"
+              aria-label="Clear all changes"
+              disabled={busy}
+              onClick={() => dispatch({ type: "clear" })}
+            >
+              <Icon name="Trash2" aria-hidden className="size-4" />
+            </Button>
+          ) : null}
           <Button
             size="icon"
             variant="ghost"
-            className="size-7"
-            aria-label={above ? "Move to bottom" : "Move to top"}
-            onClick={() => setAbove(!above)}
-          >
-            <Icon name={above ? "ArrowDown" : "ArrowUp"} className="size-4" aria-hidden />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-7"
+            className="size-7 shrink-0"
             aria-label={notes.length ? "Pause Customizer" : "Close Customizer"}
             disabled={busy}
             aria-keyshortcuts="Escape"
@@ -1034,6 +1476,7 @@ function Overlay() {
             config={config}
             onConfig={setChoice}
             reload={reload}
+            onHoverNote={setHoveredNoteId}
           />
         )}
       </section>

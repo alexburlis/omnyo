@@ -471,7 +471,8 @@ describe("useThreadCreationOptions", () => {
       claudeExecutionOptionsResponse(),
     );
     const profileId = "11111111-1111-4111-8111-111111111111";
-    mountCreationOptions({
+
+    const { result } = mountCreationOptions({
       ...claudeThreadCreationArgs("profile-thread", "claude-opus-4-8[1m]"),
       environmentHostId: "host-native",
       claudeProjectId: PROJECT_ID,
@@ -480,6 +481,7 @@ describe("useThreadCreationOptions", () => {
     await waitFor(() =>
       expect(sdk.providers.claudeProfiles.list).toHaveBeenCalled(),
     );
+    expect(result.current.isLoadingModels).toBe(true);
     expect(sdk.system.executionOptions).not.toHaveBeenCalled();
     await act(async () =>
       pending.resolve({
@@ -504,6 +506,38 @@ describe("useThreadCreationOptions", () => {
         }),
       ),
     );
+  });
+
+  it("omits empty projectId when listing native Claude profiles", async () => {
+    vi.mocked(sdk.providers.claudeProfiles.list).mockResolvedValue({
+      action: "list",
+      supported: false,
+      profiles: [],
+      defaultSelection: { kind: "unprofiled" },
+    });
+    vi.mocked(sdk.system.executionOptions).mockResolvedValue(
+      claudeExecutionOptionsResponse(),
+    );
+
+    const { result } = mountCreationOptions({
+      ...claudeThreadCreationArgs("no-project-thread", "claude-opus-4-8[1m]"),
+      environmentHostId: "host-native",
+      preferenceProjectId: undefined,
+      claudeProjectId: undefined,
+    });
+
+    await waitFor(() =>
+      expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledWith({
+        hostId: "host-native",
+      }),
+    );
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        vi.mocked(sdk.providers.claudeProfiles.list).mock.calls[0]?.[0] ?? {},
+        "projectId",
+      ),
+    ).toBe(false);
+    await waitFor(() => expect(result.current.isLoadingModels).toBe(false));
   });
 
   it("shows each new model's approval default and keeps explicit choices local to that model", async () => {

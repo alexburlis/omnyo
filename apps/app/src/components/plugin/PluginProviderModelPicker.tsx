@@ -11,7 +11,9 @@ import {
   type ModelPickerSelection,
 } from "@/components/pickers/model-picker-selection";
 import { useModelPickerCatalogs } from "@/components/pickers/useModelPickerCatalogs";
+import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
+import { sdk } from "@/lib/sdk";
 import { resolvePluginExecutionRouting } from "./plugin-execution-routing";
 
 function selectionKey(value: ExperimentalProviderModelPickerValue): string {
@@ -40,7 +42,22 @@ export function PluginProviderModelPicker({
     [routing],
   );
 
+  const routedEnvironmentId =
+    routing?.kind === "environment" ? routing.environmentId : undefined;
+
+  const canLookupEnvironment =
+    routedEnvironmentId !== undefined && sdk.environments?.get !== undefined;
+
+  const routedEnvironment = useEnvironment(routedEnvironmentId, {
+    enabled: canLookupEnvironment,
+  });
+
   const controlledKey = `${resolvedRouting.key}\0${selectionKey(value)}`;
+
+  const resolveClaudeProfileHostId = useCallback(
+    () => routedEnvironment.data?.hostId ?? null,
+    [routedEnvironment.data?.hostId],
+  );
 
   const controller = useThreadCreationOptions({
     scope: "component-local",
@@ -48,6 +65,12 @@ export function PluginProviderModelPicker({
     initialModel: value.model,
     initialReasoningLevel: value.reasoningLevel,
     initialServiceTier: value.serviceTier,
+    automaticClaudeProfile: true,
+    environmentHostId: routedEnvironment.data?.hostId,
+    claudeProjectId: routedEnvironment.data?.projectId,
+    resolveClaudeProfileHostId: canLookupEnvironment
+      ? resolveClaudeProfileHostId
+      : undefined,
     excludeInteractiveOnly,
     resetKey: controlledKey,
     resolveProviderRouting: () => resolvedRouting.query,

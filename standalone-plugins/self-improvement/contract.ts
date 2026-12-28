@@ -18,6 +18,12 @@ export const targetSchema = z.object({
   projectId: z.string(),
   path: z.string(),
   name: z.string(),
+  projectName: z.string().optional(),
+  hostId: z.string().optional(),
+  hostName: z.string().optional(),
+  isWorktree: z.boolean().optional(),
+  branchName: z.string().nullable().optional(),
+  environmentProviderId: z.string().optional(),
 });
 
 export type Target = z.infer<typeof targetSchema>;

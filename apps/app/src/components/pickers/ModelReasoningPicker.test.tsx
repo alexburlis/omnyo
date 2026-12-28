@@ -1944,7 +1944,7 @@ describe("ModelReasoningPicker", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("overlays an unavailable favorite's reason only while that chip has focus", () => {
+  it("shows an unavailable favorite's reason in-flow inside favorites only while that chip has focus", () => {
     renderPicker({
       favorites: [
         favoriteOf("gpt-9", "medium"),
@@ -1964,7 +1964,10 @@ describe("ModelReasoningPicker", () => {
 
     act(() => missing.focus());
     expect(reason()?.textContent).toBe("Not on this machine");
-    expect(reason()?.className).toContain("absolute");
+    expect(reason()?.className).not.toContain("absolute");
+    expect(reason()?.closest('[role="rowgroup"]')).toBe(
+      screen.getByRole("rowgroup", { name: "Favorites" }),
+    );
     expect(missing.getAttribute("aria-describedby")).toBe(reason()?.id);
 
     act(() =>

@@ -350,6 +350,17 @@ export const overlayRegistry = [
     trigger: '[aria-label="Open Slack import"]',
   },
   {
+    id: "CustomizerFolderPicker",
+    kind: "surface",
+    sites: [
+      "standalone-plugins/self-improvement/folder-picker.tsx#FolderPicker PopoverContent",
+    ],
+    selector: '[role="listbox"][aria-label="Chat folder"]',
+    text: "Primary folders",
+    minActions: 2,
+    trigger: '[aria-label="Chat folder"]',
+  },
+  {
     id: "StateMachineUpgradeDialog",
     kind: "flow",
     minActions: 2,
