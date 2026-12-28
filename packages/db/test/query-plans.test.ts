@@ -24,6 +24,7 @@ import {
   getLastStoredProviderThreadId,
   getLastStoredTurnRequestEvent,
   getLatestStoredThreadEventOfTypes,
+  getStoredConversationOutlineProjectionState,
   getTimelineGroupingContextChangesInRange,
   hasStoredSpawnAgentToolCall,
   hasStoredTerminalClientTurnRequestEvent,
@@ -39,6 +40,8 @@ import {
   listStoredEventRowsInSequenceRange,
   listStoredItemLifecycleRowsByItems,
   listStoredTurnCompletedKeys,
+  listStoredTurnInputAcceptedRowsByClientRequestIds,
+  listStoredTurnRejectedRowsByClientRequestIds,
   listThreadEventSuffixBackgroundSettlementRows,
   listTodoSnapshotEventRowsForThread,
   pruneContextWindowUsageEventsInTransaction,
@@ -2479,6 +2482,71 @@ describe("slow query index plans", () => {
       expect(queryPlanDetails(db, statement!.sql, statement!.params)).toContain(
         "events_thread_turn_type_item_sequence_idx",
       );
+    });
+  });
+
+  it("looks up client turn request rows via thread/type/sequence index without a temp B-tree", () => {
+    withQueryPlanDb(({ db, thread }) => {
+      const requestId = "creq_23456789aa" as ClientTurnRequestId;
+
+      const captured = captureStatements(db, () => {
+        expect(
+          listStoredTurnInputAcceptedRowsByClientRequestIds(db, {
+            afterSequence: 0,
+            clientRequestIds: [requestId],
+            threadId: thread.id,
+          }),
+        ).toEqual([]);
+        expect(
+          listStoredTurnRejectedRowsByClientRequestIds(db, {
+            afterSequence: 0,
+            clientRequestIds: [requestId],
+            threadId: thread.id,
+          }),
+        ).toEqual([]);
+      });
+
+      expect(captured).toHaveLength(2);
+
+      for (const query of captured) {
+        const details = queryPlanDetails(db, query.sql, query.params);
+        expect(details).toContain(
+          "SEARCH events USING INDEX events_thread_type_sequence_idx (thread_id=? AND type=? AND sequence>?)",
+        );
+        expect(details).not.toContain("TEMP B-TREE");
+      }
+    });
+  });
+
+  it("checks outline cross-turn state through the covering partial item-kind index", () => {
+    withQueryPlanDb(({ db, thread }) => {
+      const captured = captureStatements(db, () => {
+        getStoredConversationOutlineProjectionState(db, {
+          classificationSequenceStart: 0,
+          sequenceStart: 0,
+          summaryCompactionDeltaThreshold: 100,
+          threadId: thread.id,
+        });
+      });
+
+      const crossTurnQuery = captured.find((query) =>
+        query.sql.includes("events_thread_type_item_kind_sequence_idx"),
+      );
+
+      if (!crossTurnQuery) {
+        throw new Error("Expected outline crossTurnState query");
+      }
+
+      const details = queryPlanDetails(
+        db,
+        crossTurnQuery.sql,
+        crossTurnQuery.params,
+      );
+
+      expect(details).toContain(
+        "USING COVERING INDEX events_thread_type_item_kind_sequence_idx",
+      );
+      expect(details).not.toContain("TEMP B-TREE");
     });
   });
 

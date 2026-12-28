@@ -51,13 +51,13 @@ import {
   isInteractiveOnlyProvider,
   newThreadPermissionMode,
   permissionModeRank,
-  providerModelCatalogDependsOnWorkspace,
   reconcileServiceTier,
   resolveServiceTierOptions,
 } from "@omnyo/domain";
 import { selectPrimaryHost, useHosts } from "./queries/host-queries";
 import { allSystemExecutionOptionsQueryKeyPrefix } from "./queries/query-keys";
 import {
+  threadModelCatalogRouting,
   useKnownProviderModelCatalogScope,
   useSystemProviderStates,
   useSystemConfig,
@@ -204,18 +204,11 @@ function resolveThreadCreationProviderRouting({
   scope,
 }: ResolveThreadCreationProviderRoutingArgs): SystemProvidersQuery {
   if (scope === "component-local") {
-    if (environmentId === undefined) {
-      return {};
-    }
-
-    if (
-      environmentHostId !== undefined &&
-      !providerModelCatalogDependsOnWorkspace(modelCatalogScope)
-    ) {
-      return { hostId: environmentHostId };
-    }
-
-    return { environmentId };
+    return threadModelCatalogRouting(
+      environmentId,
+      environmentHostId,
+      modelCatalogScope,
+    );
   }
 
   const parsed = parseEnvironmentValue(environmentSelectionValue);
@@ -557,13 +550,8 @@ export function useThreadCreationOptions(
       ? claudeProfileSelection.profileId
       : undefined;
 
-  const profileModelsReady =
-    rawSelectedProviderId !== "claude-code" ||
-    claudeProfile !== undefined ||
-    (claudeAccounts.ready && (automaticClaudeProfile || !claudeAccounts.error));
-
   const executionOptionsQuery = useSystemExecutionOptions({
-    enabled: executionOptionsQueryEnabled && profileModelsReady,
+    enabled: executionOptionsQueryEnabled,
     ...executionOptionsRouting,
     providerId: executionOptionsProviderId,
     claudeProfileId,
@@ -583,8 +571,7 @@ export function useThreadCreationOptions(
 
   const isLoadingModels =
     executionOptionsQueryEnabled &&
-    ((!profileModelsReady && !claudeAccounts.error) ||
-      executionOptionsQuery.isLoading ||
+    (executionOptionsQuery.isLoading ||
       (executionOptionsQuery.isPlaceholderData &&
         (executionOptionsQuery.data?.models.length ?? 0) === 0));
 
@@ -953,10 +940,7 @@ export function useThreadCreationOptions(
     baseCatalogSelection.activeModel?.reasoningDiscovery === "unknown";
 
   const selectedModelQuery = useSystemExecutionOptions({
-    enabled:
-      executionOptionsQueryEnabled &&
-      profileModelsReady &&
-      needsSelectedModelDiscovery,
+    enabled: executionOptionsQueryEnabled && needsSelectedModelDiscovery,
     ...executionOptionsRouting,
     providerId: effectiveProviderId,
     claudeProfileId,

@@ -7,7 +7,6 @@ interface ChatSpinnerProps {
   thread?: PluginSidebarThread;
 }
 
-// Observe the fixed slot, since the bounds of a rotating mark change on every frame.
 const slots =
   typeof IntersectionObserver === "undefined"
     ? null
@@ -16,8 +15,8 @@ const slots =
           target.toggleAttribute("data-ct-offscreen", !isIntersecting);
       });
 
-function useWorkingMark() {
-  const ref = useRef<HTMLSpanElement>(null);
+function useWorkingMark<T extends Element = HTMLSpanElement>() {
+  const ref = useRef<T>(null);
 
   useLayoutEffect(() => {
     const slot = ref.current?.parentElement;
@@ -48,13 +47,30 @@ export function ProjectOrbit() {
             animation.startTime = 0;
         }
       }}
-    />
+    >
+      <svg className="ctf-orbit-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle
+          cx="12"
+          cy="12"
+          r="10.75"
+          stroke="currentColor"
+          strokeOpacity="0.16"
+          strokeWidth="1.25"
+        />
+        <path
+          d="M12 1.25a10.75 10.75 0 0 1 10.75 10.75"
+          stroke="var(--timeline-accent, currentColor)"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
   );
 }
 
 /** CSS runs at 90%. Only observed advances temporarily change playback rate. */
 export function ChatSpinner({ thread }: ChatSpinnerProps) {
-  const ref = useWorkingMark();
+  const ref = useWorkingMark<HTMLSpanElement>();
   const previous = useRef<ChatSpinnerProps | null>(null);
   const boost = useRef<{ at: number; stop: () => void } | null>(null);
 
@@ -121,7 +137,26 @@ export function ChatSpinner({ thread }: ChatSpinnerProps) {
     motion.addEventListener("change", stop);
     boost.current = { at, stop };
     setPace(repeated ? 120 : 105);
-  }, [thread]);
+  }, [thread, ref]);
 
-  return <span ref={ref} aria-hidden className="ct-dot-ring omnyo-spinner" />;
+  return (
+    <span ref={ref} className="ct-dot-ring omnyo-spinner" aria-hidden>
+      <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
+        <circle
+          cx="5"
+          cy="5"
+          r="4.1"
+          stroke="currentColor"
+          strokeOpacity="0.16"
+          strokeWidth="1.3"
+        />
+        <path
+          d="M5 .9A4.1 4.1 0 0 1 9.1 5"
+          stroke="var(--timeline-accent, currentColor)"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
+  );
 }

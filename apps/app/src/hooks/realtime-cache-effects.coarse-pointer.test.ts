@@ -35,6 +35,14 @@ describe("createRealtimeCacheEffects on coarse pointers", () => {
       const timelineKey = threadTimelineQueryKey("thr_1");
       queryClient.setQueryData(timelineKey, { rows: [] });
 
+      const foregroundObserver = new QueryObserver(queryClient, {
+        queryKey: timelineKey,
+        queryFn: async () => ({ rows: [] }),
+        staleTime: Infinity,
+      });
+
+      const stopForeground = foregroundObserver.subscribe(() => {});
+
       effects.handleChanged({
         type: "changed",
         entity: "thread",
@@ -52,6 +60,7 @@ describe("createRealtimeCacheEffects on coarse pointers", () => {
       );
       vi.advanceTimersByTime(100);
       expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
+      stopForeground();
 
       const activeKey = threadTimelineQueryKey("thr_active");
       const fetchTimeline = vi.fn(async () => ({ rows: [], maxSeq: 2 }));

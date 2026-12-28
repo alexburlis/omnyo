@@ -21,6 +21,10 @@ const CHUNK_TIMEOUT_MS = 2 * 60 * 1000;
 
 const REMOVE_TIMEOUT_MS = 15 * 60 * 1000;
 
+const CAPABILITIES_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const PREREQUISITES_CACHE_TTL_MS = 15_000;
+
 const COPY_KEY_PREFIX = "copy:";
 
 const JSON_OPTION = {
@@ -211,6 +215,160 @@ export default async function temporaryCopyPlugin(
   const records = new Map<string, CopyRecord>();
   const hostNames = new Map<string, string>();
 
+  type CapabilitiesResponse = Awaited<
+    ReturnType<typeof host.call<"capabilities">>
+  >;
+
+  type PrerequisitesResponse = Awaited<
+    ReturnType<typeof host.call<"checkPrerequisites">>
+  >;
+
+  const capabilitiesCache = new Map<
+    string,
+    { value: CapabilitiesResponse; expiresAt: number }
+  >();
+
+  const capabilitiesInFlight = new Map<string, Promise<CapabilitiesResponse>>();
+
+  const prerequisitesCache = new Map<
+    string,
+    { value: PrerequisitesResponse; expiresAt: number }
+  >();
+
+  const prerequisitesInFlight = new Map<
+    string,
+    Promise<PrerequisitesResponse>
+  >();
+
+  if (typeof api.sdk.subscribe === "function") {
+    try {
+      const unsubscribeHost = api.sdk.subscribe({
+        event: "host:changed",
+        callback: (event) => {
+          if (
+            !event.changes.includes("host-connected") &&
+            !event.changes.includes("host-disconnected")
+          ) {
+            return;
+          }
+
+          if (event.id === undefined) {
+            capabilitiesCache.clear();
+            capabilitiesInFlight.clear();
+            prerequisitesCache.clear();
+            prerequisitesInFlight.clear();
+
+            return;
+          }
+
+          const prefix = `${event.id}\0`;
+
+          for (const key of capabilitiesCache.keys()) {
+            if (key.startsWith(prefix)) capabilitiesCache.delete(key);
+          }
+
+          for (const key of capabilitiesInFlight.keys()) {
+            if (key.startsWith(prefix)) capabilitiesInFlight.delete(key);
+          }
+
+          for (const key of prerequisitesCache.keys()) {
+            if (key.startsWith(prefix)) prerequisitesCache.delete(key);
+          }
+
+          for (const key of prerequisitesInFlight.keys()) {
+            if (key.startsWith(prefix)) prerequisitesInFlight.delete(key);
+          }
+        },
+      });
+
+      api.onDispose(() => unsubscribeHost());
+    } catch {
+      void 0;
+    }
+  }
+
+  function fetchCapabilities(
+    hostId: string,
+    flags: { simulator: boolean; xcode: boolean },
+    signal?: AbortSignal,
+  ): Promise<CapabilitiesResponse> {
+    const key = `${hostId}\0${flags.simulator ? 1 : 0}\0${flags.xcode ? 1 : 0}`;
+    const existing = capabilitiesInFlight.get(key);
+
+    if (existing !== undefined) return existing;
+
+    const pending = host
+      .call("capabilities", flags, {
+        hostId,
+        timeoutMs: 15_000,
+        ...(signal ? { signal } : {}),
+      })
+      .then((value) => {
+        if (capabilitiesInFlight.get(key) === pending) {
+          capabilitiesCache.set(key, {
+            value,
+            expiresAt: Date.now() + CAPABILITIES_CACHE_TTL_MS,
+          });
+        }
+
+        return value;
+      })
+      .finally(() => {
+        if (capabilitiesInFlight.get(key) === pending) {
+          capabilitiesInFlight.delete(key);
+        }
+      });
+
+    capabilitiesInFlight.set(key, pending);
+
+    return pending;
+  }
+
+  function checkPrerequisitesCached(
+    sourceHostId: string,
+    input: {
+      sourcePath: string;
+      branch: z.infer<typeof branchSelectionSchema>;
+      includeLocalEdits: boolean;
+    },
+  ): Promise<PrerequisitesResponse> {
+    const key = `${sourceHostId}\0${JSON.stringify([input.sourcePath, input.branch, input.includeLocalEdits])}`;
+    const cached = prerequisitesCache.get(key);
+
+    if (cached !== undefined && cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.value);
+    }
+
+    const existing = prerequisitesInFlight.get(key);
+
+    if (existing !== undefined) return existing;
+
+    const pending = host
+      .call("checkPrerequisites", input, {
+        hostId: sourceHostId,
+        timeoutMs: 15_000,
+      })
+      .then((value) => {
+        if (prerequisitesInFlight.get(key) === pending) {
+          prerequisitesCache.set(key, {
+            value,
+            expiresAt: Date.now() + PREREQUISITES_CACHE_TTL_MS,
+          });
+        }
+
+        return value;
+      })
+      .finally(() => {
+        if (prerequisitesInFlight.get(key) === pending) {
+          prerequisitesInFlight.delete(key);
+        }
+      });
+
+    prerequisitesInFlight.set(key, pending);
+
+    return pending;
+  }
+
   async function capabilities(
     hostId: string,
     command = "",
@@ -221,18 +379,26 @@ export default async function temporaryCopyPlugin(
     );
 
     const xcode = simulator || /\b(?:xcodebuild|devicectl)\b/iu.test(command);
-    let response;
+    const key = `${hostId}\0${simulator ? 1 : 0}\0${xcode ? 1 : 0}`;
+    const cached = capabilitiesCache.get(key);
+    let response: CapabilitiesResponse;
 
     try {
-      response = await host.call(
-        "capabilities",
-        { simulator, xcode },
-        {
+      if (cached !== undefined) {
+        response = cached.value;
+
+        if (cached.expiresAt <= Date.now() && !capabilitiesInFlight.has(key)) {
+          void fetchCapabilities(hostId, { simulator, xcode }).catch(
+            () => undefined,
+          );
+        }
+      } else {
+        response = await fetchCapabilities(
           hostId,
-          timeoutMs: 15_000,
-          ...(signal ? { signal } : {}),
-        },
-      );
+          { simulator, xcode },
+          signal,
+        );
+      }
     } catch (error) {
       throw new Error(
         `Could not verify temporary copy support on ${hostNames.get(hostId) ?? hostId}. Check the connection and update Omnyo on that machine. ${errorMessage(error)}`,
@@ -873,18 +1039,11 @@ export default async function temporaryCopyPlugin(
           const [destination, , prerequisites] = await Promise.all([
             capabilities(context.host.id),
             capabilities(context.inputs.sourceHostId),
-            host.call(
-              "checkPrerequisites",
-              {
-                sourcePath: context.inputs.sourcePath,
-                branch: context.inputs.worktree.branch,
-                includeLocalEdits: context.inputs.includeLocalEdits,
-              },
-              {
-                hostId: context.inputs.sourceHostId,
-                timeoutMs: 15_000,
-              },
-            ),
+            checkPrerequisitesCached(context.inputs.sourceHostId, {
+              sourcePath: context.inputs.sourcePath,
+              branch: context.inputs.worktree.branch,
+              includeLocalEdits: context.inputs.includeLocalEdits,
+            }),
           ]);
 
           if (!prerequisites.ok) {

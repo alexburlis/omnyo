@@ -22,24 +22,50 @@ let now = Date.now();
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
+function notifyAll() {
+  now = Date.now();
+
+  for (const notify of listeners) notify();
+}
+
+function isDocumentHidden() {
+  return (
+    typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")
+  );
+}
+
+function syncTimer() {
+  if (timer !== null) {
+    clearInterval(timer);
+    timer = null;
+  }
+
+  if (listeners.size > 0 && !isDocumentHidden()) {
+    notifyAll();
+    timer = setInterval(notifyAll, MINUTE);
+  }
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
 
-  if (timer === null) {
-    now = Date.now();
-    timer = setInterval(() => {
-      now = Date.now();
+  if (listeners.size === 1) {
+    syncTimer();
 
-      for (const notify of listeners) notify();
-    }, MINUTE);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", syncTimer);
   }
 
   return () => {
     listeners.delete(listener);
 
-    if (listeners.size === 0 && timer !== null) {
-      clearInterval(timer);
-      timer = null;
+    if (listeners.size === 0) {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+
+      if (typeof document !== "undefined")
+        document.removeEventListener("visibilitychange", syncTimer);
     }
   };
 }

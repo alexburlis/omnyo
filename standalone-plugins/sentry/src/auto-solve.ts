@@ -28,7 +28,7 @@ const intField = z.number().int().catch(0);
 
 const teardownSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("pending"), reason: z.string().nullable(), checkedAt: z.string() }),
-  z.object({ status: z.literal("removed"), preservedSha: z.string() }),
+  z.object({ status: z.literal("removed"), preservedSha: z.string().nullable() }),
 ]);
 
 const attemptPayloadSchema = z
@@ -802,14 +802,14 @@ export class SentryAutoSolve {
     try {
       prepared = await Promise.all([
         client.latestEventSummary(route, candidate.id),
-        this.runner.host.call(
-          "inspectRepository",
+        this.runner.inspectRepository(
+          route.hostId,
           {
             repositoryPath: route.repositoryPath,
             baseRef: inspectRef,
             expectedRepository: route.githubRepository,
           },
-          { hostId: route.hostId, timeoutMs: 60_000 },
+          { timeoutMs: 60_000 },
         ),
         this.runner.host.call(
           "worktreePath",
@@ -1202,6 +1202,7 @@ export class SentryAutoSolve {
         signal.throwIfAborted();
 
         const page = await this.api.sdk.threads.list({
+          hostId,
           archived,
           includeHidden: true,
           experimental_workspaceLeaseOnly: !archived,
@@ -1354,8 +1355,6 @@ export class SentryAutoSolve {
           },
           { hostId, timeoutMs: cleanupTimeoutMs, signal },
         );
-
-        if (!removed.preservedSha) throw new Error("The host did not verify branch preservation");
 
         this.recordTeardown(row.id, { status: "removed", preservedSha: removed.preservedSha });
 

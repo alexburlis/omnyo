@@ -187,12 +187,20 @@ export function useInitialTimelineWindow({
   );
 
   useLayoutEffect(() => {
-    const viewport = anchor?.getScrollElement();
+    if (start === 0 || !anchor || count - start >= SCROLL_BUFFER_ROWS) return;
 
-    if (!viewport || start === 0 || viewport.clientHeight === 0) return;
+    const viewport =
+      anchor.getScrollElement() ??
+      listRef.current?.closest<HTMLElement>("[data-page-scroll-viewport]");
 
-    if (viewport.scrollHeight <= viewport.clientHeight) reveal();
-  }, [anchor, reveal, start]);
+    if (
+      viewport &&
+      viewport.clientHeight > 0 &&
+      viewport.scrollHeight <= viewport.clientHeight &&
+      readIsAtBottom(anchor)
+    )
+      reveal();
+  }, [anchor, count, listRef, reveal, start]);
 
   useLayoutEffect(() => {
     if (

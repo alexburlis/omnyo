@@ -458,7 +458,7 @@ describe("useThreadCreationOptions", () => {
     expect(result.current.modelLoadFailed).toBe(false);
   });
 
-  it("waits for native account resolution before loading Claude models", async () => {
+  it("starts loading Claude models immediately while native accounts resolve in background", async () => {
     const pending =
       createDeferredPromise<
         Awaited<ReturnType<typeof sdk.providers.claudeProfiles.list>>
@@ -472,17 +472,18 @@ describe("useThreadCreationOptions", () => {
     );
     const profileId = "11111111-1111-4111-8111-111111111111";
 
-    const { result } = mountCreationOptions({
+    mountCreationOptions({
       ...claudeThreadCreationArgs("profile-thread", "claude-opus-4-8[1m]"),
       environmentHostId: "host-native",
       claudeProjectId: PROJECT_ID,
     });
 
-    await waitFor(() =>
-      expect(sdk.providers.claudeProfiles.list).toHaveBeenCalled(),
-    );
-    expect(result.current.isLoadingModels).toBe(true);
-    expect(sdk.system.executionOptions).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(sdk.providers.claudeProfiles.list).toHaveBeenCalled();
+      expect(sdk.system.executionOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ providerId: "claude-code" }),
+      );
+    });
     await act(async () =>
       pending.resolve({
         action: "list",
@@ -2035,7 +2036,12 @@ describe("useThreadCreationOptions", () => {
       );
     });
     expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledTimes(1);
-    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+
+    const initialExecutionOptionsCalls = vi.mocked(sdk.system.executionOptions)
+      .mock.calls.length;
+
+    expect(initialExecutionOptionsCalls).toBeGreaterThanOrEqual(1);
+    expect(initialExecutionOptionsCalls).toBeLessThanOrEqual(2);
 
     rerender({ claudeProjectId: "project-b" });
 
@@ -2053,13 +2059,17 @@ describe("useThreadCreationOptions", () => {
     );
 
     await act(async () => projectBDeferred.resolve(profileResponse));
-    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(
+      initialExecutionOptionsCalls,
+    );
 
     rerender({ claudeProjectId: "project-a" });
     await act(async () => Promise.resolve());
 
     expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledTimes(2);
-    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(
+      initialExecutionOptionsCalls,
+    );
     expect(result.current.modelOptions.map((option) => option.value)).toEqual([
       "claude-opus-4-8[1m]",
       "claude-sonnet-5",

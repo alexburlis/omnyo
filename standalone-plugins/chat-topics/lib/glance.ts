@@ -18,6 +18,37 @@ export interface GlanceState {
   cards: ReadonlyMap<string, GlanceCard>;
 }
 
+export interface GlanceThreadChangedEvent {
+  changes: readonly string[];
+  metadata?: {
+    backgroundActivityChanged?: boolean;
+    hasPendingInteraction?: boolean;
+    eventTypes?: readonly string[];
+  };
+}
+
+const RELEVANT_EVENT_TYPES = new Set<string>(["turn/completed"]);
+
+export function isRelevantGlanceThreadChange(event: GlanceThreadChangedEvent): boolean {
+  if (event.changes.length === 0) return true;
+
+  if (
+    event.changes.some((change) => change !== "events-appended" && change !== "history-compacted")
+  ) {
+    return true;
+  }
+
+  const metadata = event.metadata;
+
+  if (metadata === undefined) return false;
+
+  return (
+    metadata.backgroundActivityChanged === true ||
+    metadata.hasPendingInteraction !== undefined ||
+    metadata.eventTypes?.some((type) => RELEVANT_EVENT_TYPES.has(type)) === true
+  );
+}
+
 export interface GlanceClient {
   plugins: {
     callRpc: (options: {
@@ -29,7 +60,7 @@ export interface GlanceClient {
   };
   subscribe: (
     options:
-      | { event: "thread:changed"; callback: () => void }
+      | { event: "thread:changed"; callback: (event: GlanceThreadChangedEvent) => void }
       | { event: "realtime:connection"; callback: (event: { state: string }) => void },
   ) => () => void;
 }
@@ -173,8 +204,8 @@ export function createGlanceStore(getCardTarget?: () => EventTarget | null) {
 
     const stopThreads = sdk.subscribe({
       event: "thread:changed",
-      callback: () => {
-        if (loop.kind === "active") pending.schedule();
+      callback: (event) => {
+        if (loop.kind === "active" && isRelevantGlanceThreadChange(event)) pending.schedule();
       },
     });
 

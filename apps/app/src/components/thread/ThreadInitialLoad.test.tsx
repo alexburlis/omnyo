@@ -220,7 +220,8 @@ describe("ThreadInitialLoad", () => {
     );
   });
 
-  it("commits the answer before a warm editor without waiting for another frame", async () => {
+  it("commits the answer before a warm editor without waiting for a timer", () => {
+    const onPlaceholder = vi.fn();
     const preload = vi.fn();
     render(
       <ThreadInitialLoad threadId="thr_warm" initiallyReady fallback={null}>
@@ -228,7 +229,7 @@ describe("ThreadInitialLoad", () => {
         <AfterThreadReadPaint
           isEditorLoaded={() => true}
           preload={preload}
-          fallback={<p>Loading editor</p>}
+          fallback={<p ref={onPlaceholder}>Loading editor</p>}
         >
           <p>Mounted editor</p>
         </AfterThreadReadPaint>
@@ -237,11 +238,10 @@ describe("ThreadInitialLoad", () => {
     expect(
       getComputedStyle(screen.getByText("Conversation and notices")).visibility,
     ).toBe("visible");
-    expect(screen.queryByText("Mounted editor")).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.queryByText("Mounted editor")).toBeTruthy();
+    expect(onPlaceholder).toHaveBeenCalledWith(
+      expect.any(HTMLParagraphElement),
+    );
+    expect(screen.getByText("Mounted editor")).toBeTruthy();
     expect(preload).not.toHaveBeenCalled();
   });
 
@@ -264,7 +264,7 @@ describe("ThreadInitialLoad", () => {
     expect(preload).not.toHaveBeenCalled();
   });
 
-  it("uses the next task when the editor loads while the answer is pending", async () => {
+  it("mounts a preloaded editor as soon as the pending answer commits", async () => {
     const preload = vi.fn();
     const isEditorLoaded = vi.fn(() => false);
 
@@ -291,11 +291,7 @@ describe("ThreadInitialLoad", () => {
     isEditorLoaded.mockReturnValue(true);
     view.rerender(content(false));
     expect(screen.queryByText("Loading chat")).toBeNull();
-    expect(screen.queryByText("Mounted editor")).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.queryByText("Mounted editor")).toBeTruthy();
+    expect(screen.getByText("Mounted editor")).toBeTruthy();
     expect(preload).not.toHaveBeenCalled();
   });
 

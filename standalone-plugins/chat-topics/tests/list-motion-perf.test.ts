@@ -95,17 +95,15 @@ describe("ListMotion update fast paths", () => {
         measuredScrollTop: 0,
       });
 
-      // Unchanged order at scrollTop === 0 should skip paint() and getBoundingClientRect().
       motion.componentDidUpdate({ scopeKey: "inbox" });
       assert.equal(rafCalls, 0);
       assert.equal(rectCalls, 0);
 
-      // Unchanged order and positions while scrolled at measuredScrollTop should skip paint().
       scroll.scrollTop = 120;
       Object.assign(motion, { lastScrollTop: 120, measuredScrollTop: 120 });
       motion.componentDidUpdate({ scopeKey: "inbox" });
       assert.equal(rafCalls, 0);
-      assert.equal(rectCalls, 2); // origin + row inside shifted()
+      assert.equal(rectCalls, 0);
     } finally {
       globalThis.requestAnimationFrame = prevRaf;
 

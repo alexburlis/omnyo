@@ -946,16 +946,37 @@ li.stm-token {
   vertical-align: middle;
 }
 
+.stm-now-dot--breathing {
+  position: relative;
+}
+
+.stm-now-dot--breathing::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  background: var(--stm-now-ring);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .stm-now-dot--breathing {
+  .stm-now-dot--breathing::after {
     animation: stm-now-breathe calc(var(--motion-duration-slow) * 8) var(--motion-ease-in-out)
       infinite;
   }
 }
 
 @keyframes stm-now-breathe {
+  0%,
+  100% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+
   50% {
-    box-shadow: 0 0 0 5px color-mix(in oklab, var(--stm-now-color) 8%, transparent);
+    transform: scale(1.2);
+    opacity: 0.25;
   }
 }
 

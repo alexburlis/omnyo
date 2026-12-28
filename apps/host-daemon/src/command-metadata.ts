@@ -43,8 +43,8 @@ export class CommandMetadataCatalog {
     this.cache = new CatalogCache(options ?? { mode: "observation-only" });
   }
 
-  invalidate(): void {
-    this.cache.invalidate();
+  invalidate(scope?: CatalogCacheScope): void {
+    this.cache.invalidate(scope);
   }
 
   retain(scopes: readonly CatalogCacheScope[]): Promise<void> {
@@ -76,9 +76,10 @@ export class CommandMetadataCatalog {
             ...command.nativeRoots.skills.user,
             ...command.nativeRoots.commands.user,
           ]) {
-            const parent = path.dirname(path.resolve(os.homedir(), root.path));
+            const resolvedPath = path.resolve(os.homedir(), root.path);
 
-            if (parent !== os.homedir()) await observe(parent, true);
+            if (resolvedPath !== os.homedir())
+              await observe(resolvedPath, false);
           }
         } else {
           for (const target of command.nativeRoots.resolved.watchPaths)
@@ -263,15 +264,15 @@ export class WatchedCommandMetadataCatalog {
   ) {
     this.watches = new CatalogWatchOwner(
       watcher,
-      () => {
-        this.catalog.invalidate();
+      (scope) => {
+        this.catalog.invalidate(scope);
       },
       onChange,
     );
   }
 
-  invalidate(): void {
-    this.catalog.invalidate();
+  invalidate(scope?: CatalogCacheScope): void {
+    this.catalog.invalidate(scope);
   }
 
   list(command: CommandOf<"host.list_command_metadata">): Promise<Metadata> {

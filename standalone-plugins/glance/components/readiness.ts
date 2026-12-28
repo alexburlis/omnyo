@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 import { z } from "zod";
 import {
   experimental_useSidebarThreads,
+  experimental_useThreadWork,
   useRealtimeConnectionState,
   useSdk,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
-import type { ServerView } from "./inbox-views";
+import { useInboxStates, type ServerView } from "./inbox-views";
+import { archiveOverview } from "./overview";
 import { serverStatus } from "./presentation";
 
 export type Readiness = "loading" | "unavailable" | "absent" | "ready" | "not-ready";
@@ -274,13 +276,26 @@ function readinessOf(current: ReadinessData, ready: boolean): Readiness {
   return ready ? "ready" : "not-ready";
 }
 
-export function useReadiness(threadId: string): Readiness {
+export function useThreadReadiness(threadId: string) {
   useReadinessSource();
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   const { threads } = experimental_useSidebarThreads();
   const thread = threads.find((entry) => entry.id === threadId);
 
-  return readinessOf(current, current.ids.has(threadId) && !hasOpenWork(thread));
+  const work = experimental_useThreadWork(threadId);
+  const serverView = useInboxStates().get(threadId) ?? null;
+  const tidy = readinessOf(current, current.ids.has(threadId) && !hasOpenWork(thread));
+  const readiness = archiveReadiness(tidy, work, serverView);
+
+  const overview =
+    readiness === "ready" && thread && !thread.isArchived
+      ? archiveOverview({
+          summary: work?.assessment.recap ?? serverView?.recap,
+          reason: work?.primary.reason.text ?? serverView?.reason.text,
+        })
+      : null;
+
+  return { thread, work, serverView, readiness, overview };
 }
 
 export function useReadinessMap(threads: ReadonlyMap<string, PluginSidebarThread>) {

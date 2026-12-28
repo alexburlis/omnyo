@@ -1083,6 +1083,7 @@ function WorkspaceMenu({
 }) {
   const isCompactAbove = variant === "compact-above";
   const [open, setOpen] = useState(false);
+  const [prefetched, setPrefetched] = useState(false);
   const [branchesDeferredReady, setBranchesDeferredReady] = useState(false);
   const [query, setQuery] = useState("");
 
@@ -1108,7 +1109,7 @@ function WorkspaceMenu({
 
   const branches = useProjectSourceBranches(projectId, host.id, {
     limit: 1,
-    enabled: open || branchesDeferredReady,
+    enabled: open || branchesDeferredReady || prefetched,
   });
 
   const list = useWorktreeList({
@@ -1116,7 +1117,7 @@ function WorkspaceMenu({
     hostId: host.id,
     hostName: host.name,
     environments: worktreeOptions,
-    enabled: open,
+    enabled: open || prefetched,
   });
 
   const checkout = branches.data?.checkout;
@@ -1159,6 +1160,8 @@ function WorkspaceMenu({
         <button
           type="button"
           aria-label={`Start in: ${label}`}
+          onPointerEnter={() => setPrefetched(true)}
+          onFocus={() => setPrefetched(true)}
           className={isCompactAbove ? COMPACT_CHIP_CLASS_NAME : CHIP_CLASS_NAME}
         >
           <Icon

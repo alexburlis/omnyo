@@ -1,4 +1,12 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  isInaccessible,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadPluginApp,
@@ -3027,6 +3035,114 @@ describe("shared Inbox archive readiness", () => {
           expect(screen.queryByRole("group", { name: "Ready to archive" })).toBeNull(),
         );
       }
+    },
+  );
+
+  it.each(["live", "saved", "compact", "phone", "status only"] as const)(
+    "shows one archive status and each available detail once in the %s composer",
+    async (mode) => {
+      phoneViewport = mode === "phone";
+      const compact = mode === "compact";
+      const saved = mode === "saved";
+      const statusOnly = mode === "status only";
+      const { data, rpc, view } = fixtures();
+      const summary = "Updated the desktop player";
+      const reason = "The shortcut and build match";
+      data.view = saved
+        ? {
+            ...view,
+            card: cardSchema.parse({
+              status: "done",
+              phase: "done",
+              goal: view.card.goal,
+              facts: view.card.facts,
+              headline: reason,
+            }),
+          }
+        : null;
+
+      const work = serverWork(
+        "ready-to-archive",
+        statusOnly ? "Ready to archive" : reason + ". (reported by the agent)",
+      );
+
+      work.assessment.recap = statusOnly ? null : summary;
+      const snapshot = statusSnapshot("finished", statusOnly ? "Ready to archive" : reason);
+      snapshot.inbox[0]!.archiveReady = true;
+      snapshot.inbox[0]!.reason.kind = "recap";
+      const Companion = companion().component;
+      const Banner = composerReadiness().component;
+
+      function Composer() {
+        const [open, setOpen] = useState(false);
+
+        return (
+          <div data-app-composer="">
+            <style>{readFileSync(resolve(process.cwd(), "components/glance.css"), "utf8")}</style>
+            <Companion
+              {...companionProps("inline")}
+              experimental_panel={({ title, status, summary, children }) => (
+                <div data-composer-panels="" data-composer-panels-compact={compact || undefined}>
+                  {open ? <section aria-label={title}>{children}</section> : null}
+                  <button
+                    type="button"
+                    aria-label={title}
+                    aria-expanded={open}
+                    onClick={() => setOpen(!open)}
+                  >
+                    {status}
+                    <span data-panel-summary="" hidden={compact}>
+                      {summary}
+                    </span>
+                  </button>
+                </div>
+              )}
+            />
+            <Banner />
+          </div>
+        );
+      }
+
+      renderSlot(
+        { component: Composer },
+        {},
+        {
+          pluginId: "glance",
+          rpc,
+          sdk: tidy({ ids: ["thr_one"], fails: false }),
+          composer: { scope: { kind: "thread", threadId: "thr_one" } },
+          sidebarThreads: { threads: [thread("thr_one")] },
+          experimental_threadWork: { thr_one: work },
+          inboxSnapshot: { snapshot },
+        },
+      );
+      const toggle = () => screen.getByRole("button", { name: "Glance" });
+
+      const visible = (text: string) =>
+        screen.queryAllByText(text, { exact: false }).filter((node) => !isInaccessible(node));
+
+      const checkOverview = () => {
+        const row = screen.queryByRole("group", { name: "Ready to archive" });
+        expect(visible("Ready to archive")).toHaveLength(1);
+        expect((compact ? row : toggle())?.contains(visible("Ready to archive")[0]!)).toBe(true);
+        expect(visible(summary)).toHaveLength(statusOnly || phoneViewport ? 0 : 1);
+        expect(visible(reason)).toHaveLength(statusOnly ? 0 : 1);
+
+        if (phoneViewport) {
+          expect(row).toBeNull();
+        } else {
+          expect(screen.getAllByRole("button", { name: "Archive" })).toHaveLength(1);
+        }
+      };
+
+      await waitFor(checkOverview);
+      fireEvent.click(toggle());
+
+      if (saved) await screen.findByText("12 passed");
+      expect(screen.getByRole("region", { name: "Glance" })).toBeTruthy();
+      checkOverview();
+      fireEvent.click(toggle());
+      checkOverview();
     },
   );
 

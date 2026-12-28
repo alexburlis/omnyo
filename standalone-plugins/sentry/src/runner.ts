@@ -147,10 +147,15 @@ type RunnerLifecycle =
     }
   | { kind: "disposed" };
 
+const NON_GIT_REPOSITORY_TTL_MS = 5 * 60_000;
+
+const NON_GIT_REPOSITORY_MAX_ENTRIES = 512;
+
 export class SentryRunner {
   readonly store: SentryStore;
   readonly host;
   private serial: Promise<void> = Promise.resolve();
+  private readonly nonGitRepositories = new Map<string, number>();
   private lifecycle: RunnerLifecycle = {
     kind: "running",
     sync: null,
@@ -286,6 +291,49 @@ export class SentryRunner {
 
     return spawned.id;
   }
+  async inspectRepository(
+    hostId: string,
+    input: {
+      repositoryPath: string;
+      baseRef: string;
+      expectedRepository: string | null;
+    },
+    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ) {
+    const key = JSON.stringify([hostId, input.repositoryPath]);
+    const expiresAt = this.nonGitRepositories.get(key);
+
+    if (expiresAt !== undefined) {
+      if (Date.now() < expiresAt) throw new Error("Git validation failed: rev-parse");
+      this.nonGitRepositories.delete(key);
+    }
+
+    try {
+      const result = await this.host.call("inspectRepository", input, {
+        hostId,
+        ...options,
+      });
+
+      this.nonGitRepositories.delete(key);
+
+      return result;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("Git validation failed: rev-parse")) {
+        this.nonGitRepositories.delete(key);
+        this.nonGitRepositories.set(key, Date.now() + NON_GIT_REPOSITORY_TTL_MS);
+
+        while (this.nonGitRepositories.size > NON_GIT_REPOSITORY_MAX_ENTRIES) {
+          const oldest = this.nonGitRepositories.keys().next();
+
+          if (oldest.done) break;
+          this.nonGitRepositories.delete(oldest.value);
+        }
+      }
+
+      throw error;
+    }
+  }
+
   async modelAvailable(selection: ModelSelection, hostId: string) {
     const catalog = await this.api.sdk.providers.models({
       providerId: selection.providerId,
@@ -382,14 +430,14 @@ export class SentryRunner {
                 ? solver.model + " doesn't offer " + solver.reasoningLevel + " reasoning here"
                 : "Selected machine and " + modelLabel(solver) + " are available",
         });
-        await this.host.call(
-          "inspectRepository",
+        await this.inspectRepository(
+          route.hostId,
           {
             repositoryPath: route.repositoryPath,
             baseRef: route.baseRef,
             expectedRepository: route.githubRepository,
           },
-          { hostId: route.hostId, timeoutMs: 120000 },
+          { timeoutMs: 120000 },
         );
         checks.push({
           name: route.name + " repository",
@@ -1138,14 +1186,14 @@ export class SentryRunner {
           return { status: "failed", message: "Run target changed" };
         this.store.bindThread(run.id, context.thread.id, context.thread.environmentId);
 
-        const source = await this.host.call(
-          "inspectRepository",
+        const source = await this.inspectRepository(
+          context.host.id,
           {
             repositoryPath: run.route.repositoryPath,
             baseRef: run.route.baseRef,
             expectedRepository: run.route.githubRepository,
           },
-          { hostId: context.host.id, signal: context.signal, timeoutMs: 120000 },
+          { signal: context.signal, timeoutMs: 120000 },
         );
 
         const destination = await this.worktreeDestination(

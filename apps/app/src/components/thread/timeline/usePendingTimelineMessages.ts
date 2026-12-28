@@ -10,6 +10,7 @@ import { useCachedQueryData } from "@/hooks/queries/useCachedQueryData";
 import {
   threadQueryKey,
   threadQueuedMessagesQueryKey,
+  threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
 import { invalidateThreadTimelineAfterDelivery } from "@/hooks/cache-owners/outbox-thread-state-cache-owner";
 import {
@@ -18,11 +19,15 @@ import {
   subscribePendingSentMessages,
 } from "@/hooks/cache-owners/pending-sent-messages";
 import type { ThreadQueuedMessage } from "@omnyo/domain";
-import type { ThreadResponse } from "@omnyo/server-contract";
+import type {
+  ThreadResponse,
+  ThreadTimelineResponse,
+} from "@omnyo/server-contract";
 import {
   pendingTimelineSubmissions,
   queuedSubmissionIds,
 } from "@/lib/send-outbox/timeline-submissions";
+import { wsManager } from "@/lib/ws";
 import {
   readSendOutboxSnapshot,
   subscribeSendOutbox,
@@ -106,15 +111,42 @@ export function usePendingTimelineMessages(threadId: string) {
   useEffect(() => {
     let current = true;
 
-    const missing = retained.some(
+    const missingEntries = retained.filter(
       (entry) =>
         entry.row.threadId === threadId &&
         !submissions.some((item) => item.row.id === entry.row.id),
     );
 
-    if (!missing) {
+    if (missingEntries.length === 0) {
       setRetained(submissions);
-    } else {
+
+      return;
+    }
+
+    const reconcile = () => {
+      const timeline = queryClient.getQueryData<ThreadTimelineResponse>(
+        threadTimelineQueryKey(threadId),
+      );
+
+      if (
+        timeline !== undefined &&
+        missingEntries.every((missing) =>
+          timeline.rows.some(
+            (row) =>
+              row.id === missing.row.id ||
+              (row.kind === "conversation" &&
+                row.role === "user" &&
+                missing.row.turnRequest.submissionId != null &&
+                row.turnRequest.submissionId ===
+                  missing.row.turnRequest.submissionId),
+          ),
+        )
+      ) {
+        if (current) setRetained(submissions);
+
+        return;
+      }
+
       void invalidateThreadTimelineAfterDelivery(queryClient, threadId)
         .then(() => {
           if (current) setRetained(submissions);
@@ -125,10 +157,23 @@ export function usePendingTimelineMessages(threadId: string) {
             error,
           ),
         );
+    };
+
+    if (wsManager.getConnectionState() !== "connected") {
+      reconcile();
+
+      return () => {
+        current = false;
+      };
     }
+
+    const timer = window.setTimeout(() => {
+      if (current) reconcile();
+    }, 400);
 
     return () => {
       current = false;
+      window.clearTimeout(timer);
     };
   }, [queryClient, retained, submissions, threadId]);
 

@@ -14,7 +14,10 @@ import {
   type DesktopWindowWebContents,
 } from "../src/desktop-window-factory.js";
 import type { DesktopContextMenuWebContents } from "../src/desktop-context-menu.js";
-import { readPersistedWindowStateEntries } from "../src/window-state.js";
+import {
+  readPersistedWindowStateEntries,
+  writePersistedWindowStateEntries,
+} from "../src/window-state.js";
 import {
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
@@ -138,6 +141,10 @@ class FakeDesktopWindow implements DesktopBrowserWindow {
   public readonly options: BrowserWindowConstructorOptions;
   private readonly contents: FakeDesktopWindowWebContents;
   public backgroundColor: string;
+  public readonly setBackgroundColorCalls: string[] = [];
+  public readonly setVibrancyCalls: Array<
+    BrowserWindowConstructorOptions["vibrancy"] | null
+  > = [];
   public fullScreen = false;
   public maximized = false;
   public minimized = false;
@@ -290,6 +297,11 @@ class FakeDesktopWindow implements DesktopBrowserWindow {
 
   setBackgroundColor(color: string): void {
     this.backgroundColor = color;
+    this.setBackgroundColorCalls.push(color);
+  }
+
+  setVibrancy(type: BrowserWindowConstructorOptions["vibrancy"] | null): void {
+    this.setVibrancyCalls.push(type);
   }
 
   setFullScreen(isFullScreen: boolean): void {
@@ -808,6 +820,206 @@ describe("desktop window factory", () => {
       }
     },
   );
+
+  it("boots macOS windows natively opaque from persisted vibrancy state and keeps capability flag", async () => {
+    const { createdWindows, factory, userDataPath } =
+      await createFactoryHarness({
+        createWindowStateKey: () => "window-2",
+        isMac: true,
+        shouldUseDarkColors: () => true,
+      });
+
+    await writePersistedWindowStateEntries({
+      entries: [
+        {
+          backgroundColor: "#141418",
+          bounds: { height: 800, width: 1200, x: 40, y: 40 },
+          isFullScreen: false,
+          isMaximized: false,
+          stateKey: "main",
+          vibrancyEnabled: false,
+        },
+      ],
+      userDataPath,
+    });
+
+    await factory.restoreSavedWindows({ initialUrl: null });
+    const restoredWindow = createdWindows[0];
+
+    expect(restoredWindow?.options).not.toHaveProperty("vibrancy");
+    expect(restoredWindow?.options).not.toHaveProperty("visualEffectState");
+    expect(restoredWindow?.options.backgroundColor).toBe("#141418");
+    expect(restoredWindow?.options.titleBarStyle).toBe("hiddenInset");
+    expect(restoredWindow?.options.trafficLightPosition).toEqual({
+      x: 18,
+      y: 24,
+    });
+    expect(restoredWindow?.options.webPreferences?.additionalArguments).toEqual(
+      ["--omnyo-window-vibrancy=supported"],
+    );
+
+    await factory.createWindow({ initialUrl: null, stateKey: null });
+    const secondWindow = createdWindows[1];
+
+    expect(secondWindow?.options).not.toHaveProperty("vibrancy");
+    expect(secondWindow?.options).not.toHaveProperty("visualEffectState");
+    expect(secondWindow?.options.backgroundColor).toBe("#141418");
+    expect(secondWindow?.options.webPreferences?.additionalArguments).toEqual([
+      "--omnyo-window-vibrancy=supported",
+    ]);
+
+    await factory.persistOpenWindows();
+    await expect(
+      readPersistedWindowStateEntries({ userDataPath }),
+    ).resolves.toEqual([
+      {
+        backgroundColor: "#141418",
+        bounds: { height: 800, width: 1200, x: 40, y: 40 },
+        isFullScreen: false,
+        isMaximized: false,
+        stateKey: "main",
+        vibrancyEnabled: false,
+      },
+      {
+        backgroundColor: "#141418",
+        bounds: { height: 900, width: 1280, x: 80, y: 80 },
+        isFullScreen: false,
+        isMaximized: false,
+        stateKey: "window-2",
+        vibrancyEnabled: false,
+      },
+    ]);
+  });
+
+  it("falls back to startup background for opaque macOS boot without persisted color", async () => {
+    const { createdWindows, factory, userDataPath } =
+      await createFactoryHarness({
+        isMac: true,
+        shouldUseDarkColors: () => true,
+      });
+
+    await writePersistedWindowStateEntries({
+      entries: [
+        {
+          bounds: { height: 800, width: 1200, x: 40, y: 40 },
+          isFullScreen: false,
+          isMaximized: false,
+          stateKey: "main",
+          vibrancyEnabled: false,
+        },
+      ],
+      userDataPath,
+    });
+
+    await factory.restoreSavedWindows({ initialUrl: null });
+    expect(createdWindows[0]?.options.backgroundColor).toBe(
+      DESKTOP_STARTUP_BACKGROUND.dark,
+    );
+    expect(
+      createdWindows[0]?.options.webPreferences?.additionalArguments,
+    ).toEqual(["--omnyo-window-vibrancy=supported"]);
+  });
+
+  it("no-ops setWindowVibrancy when unchanged and updates lastKnownVibrancy for new windows", async () => {
+    vi.useFakeTimers();
+
+    const { createdWindows, factory, userDataPath } =
+      await createFactoryHarness({
+        createWindowStateKey: () => "window-2",
+        isMac: true,
+      });
+
+    await factory.createWindow({ initialUrl: null, stateKey: null });
+    const firstWindow = createdWindows[0];
+
+    if (!firstWindow) throw new Error("Expected window");
+
+    factory.setWindowVibrancy(firstWindow, { enabled: true });
+    expect(firstWindow.setVibrancyCalls).toEqual([]);
+    expect(firstWindow.setBackgroundColorCalls).toEqual([]);
+
+    factory.setWindowVibrancy(firstWindow, {
+      backgroundColor: "#0c0c0e",
+      enabled: false,
+    });
+    expect(firstWindow.setVibrancyCalls).toEqual([null]);
+    expect(firstWindow.setBackgroundColorCalls).toEqual(["#0c0c0e"]);
+
+    factory.setWindowVibrancy(firstWindow, {
+      backgroundColor: "#0c0c0e",
+      enabled: false,
+    });
+    expect(firstWindow.setVibrancyCalls).toEqual([null]);
+    expect(firstWindow.setBackgroundColorCalls).toEqual(["#0c0c0e"]);
+
+    await vi.advanceTimersByTimeAsync(150);
+    vi.useRealTimers();
+    await vi.waitFor(async () => {
+      await expect(
+        readPersistedWindowStateEntries({ userDataPath }),
+      ).resolves.toMatchObject([
+        {
+          backgroundColor: "#0c0c0e",
+          stateKey: "main",
+          vibrancyEnabled: false,
+        },
+      ]);
+    });
+
+    factory.setWindowVibrancy(firstWindow, { enabled: true });
+    expect(firstWindow.setVibrancyCalls).toEqual([null, "sidebar"]);
+    expect(firstWindow.setBackgroundColorCalls).toEqual([
+      "#0c0c0e",
+      "#00000000",
+    ]);
+
+    await factory.createWindow({ initialUrl: null, stateKey: null });
+    const secondWindow = createdWindows[1];
+
+    expect(secondWindow?.options.vibrancy).toBe("sidebar");
+    expect(secondWindow?.options.webPreferences?.additionalArguments).toEqual([
+      "--omnyo-window-vibrancy=sidebar",
+    ]);
+  });
+
+  it("prefers primary window vibrancy for lastKnownVibrancy when restoring mixed windows", async () => {
+    const { createdWindows, factory, userDataPath } =
+      await createFactoryHarness({
+        createWindowStateKey: () => "window-3",
+        isMac: true,
+      });
+
+    await writePersistedWindowStateEntries({
+      entries: [
+        {
+          backgroundColor: "#141418",
+          bounds: { height: 800, width: 1200, x: 40, y: 40 },
+          isFullScreen: false,
+          isMaximized: false,
+          stateKey: "window-2",
+          vibrancyEnabled: false,
+        },
+        {
+          bounds: { height: 800, width: 1200, x: 80, y: 80 },
+          isFullScreen: false,
+          isMaximized: false,
+          stateKey: "main",
+          vibrancyEnabled: true,
+        },
+      ],
+      userDataPath,
+    });
+
+    await factory.restoreSavedWindows({ initialUrl: null });
+    expect(createdWindows[0]?.options.backgroundColor).toBe("#141418");
+    expect(createdWindows[1]?.options.vibrancy).toBe("sidebar");
+
+    await factory.createWindow({ initialUrl: null, stateKey: null });
+    expect(createdWindows[2]?.options.vibrancy).toBe("sidebar");
+    expect(
+      createdWindows[2]?.options.webPreferences?.additionalArguments,
+    ).toEqual(["--omnyo-window-vibrancy=sidebar"]);
+  });
 });
 
 describe("desktop window navigation recovery", () => {

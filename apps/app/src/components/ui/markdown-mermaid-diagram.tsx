@@ -302,7 +302,17 @@ function resolveThemeColor(probe: HTMLElement, varName: string): string {
   return toSrgbColor(getComputedStyle(probe).color);
 }
 
-function resolveMermaidThemePalette(): MermaidThemePalette {
+const mermaidThemePaletteCache = new Map<string, MermaidThemePalette>();
+
+function resolveMermaidThemePalette(
+  preferredTheme: Theme,
+  appThemeEpoch: number,
+): MermaidThemePalette {
+  const cacheKey = `${preferredTheme}:${appThemeEpoch}`;
+  const cached = mermaidThemePaletteCache.get(cacheKey);
+
+  if (cached !== undefined) return cached;
+
   const probe = document.createElement("span");
   probe.style.position = "absolute";
   probe.style.visibility = "hidden";
@@ -343,11 +353,15 @@ function resolveMermaidThemePalette(): MermaidThemePalette {
   };
 
   probe.remove();
+  mermaidThemePaletteCache.set(cacheKey, palette);
 
   return palette;
 }
 
-function buildMermaidConfig(preferredTheme: Theme): MermaidConfig {
+function buildMermaidConfig(
+  preferredTheme: Theme,
+  appThemeEpoch: number,
+): MermaidConfig {
   return {
     darkMode: preferredTheme === "dark",
     fontFamily: "Inter, sans-serif",
@@ -355,7 +369,7 @@ function buildMermaidConfig(preferredTheme: Theme): MermaidConfig {
     startOnLoad: false,
     suppressErrorRendering: true,
     theme: MERMAID_THEME,
-    themeVariables: resolveMermaidThemePalette(),
+    themeVariables: resolveMermaidThemePalette(preferredTheme, appThemeEpoch),
   };
 }
 
@@ -1112,7 +1126,7 @@ export function MarkdownMermaidDiagram({
             return null;
           }
 
-          mermaid.initialize(buildMermaidConfig(preferredTheme));
+          mermaid.initialize(buildMermaidConfig(preferredTheme, appThemeEpoch));
 
           return mermaid.render(
             `${renderId}-${++renderAttemptRef.current}`,

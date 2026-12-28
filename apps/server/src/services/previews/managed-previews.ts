@@ -32,6 +32,7 @@ import { requireWorkspaceCommandTarget } from "../environments/workspace-command
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
 import { resolveHostEnvironment } from "../hosts/host-environment.js";
 import { recordPreviewStartedActivity } from "./preview-activity.js";
+import { createAsyncTtlMemo } from "../lib/async-ttl-memo.js";
 import { emitPluginPreviewChanged } from "../plugins/plugin-thread-events.js";
 
 function parseEndpoint(href: string): { url: URL; endpoint: string } {
@@ -253,7 +254,33 @@ export function listPreviews(
   };
 }
 
-const pendingStatus = new Map<string, Promise<PreviewStatus>>();
+const PREVIEW_STATUS_CACHE_TTL_MS = 4_000;
+
+const previewStatusCaches = new WeakMap<
+  object,
+  ReturnType<typeof createAsyncTtlMemo<string, PreviewStatus>>
+>();
+
+function getPreviewStatusCache(deps: Pick<AppDeps, "db">) {
+  let cache = previewStatusCaches.get(deps.db);
+
+  if (cache === undefined) {
+    cache = createAsyncTtlMemo<string, PreviewStatus>({
+      ttlMs: PREVIEW_STATUS_CACHE_TTL_MS,
+      maxEntries: 512,
+      staleWhileRevalidate: true,
+    });
+    previewStatusCaches.set(deps.db, cache);
+  }
+
+  return cache;
+}
+
+function invalidatePreviewStatus(deps: Pick<AppDeps, "db">, id: string): void {
+  previewStatusCaches
+    .get(deps.db)
+    ?.invalidateWhere((candidate) => candidate === id);
+}
 
 export async function previewStatus(
   deps: AppDeps,
@@ -273,27 +300,18 @@ export async function previewStatus(
     };
   }
 
-  const key = `${deps.config.dataDir}:${id}`;
-  const pending = pendingStatus.get(key);
-
-  if (pending) return pending;
-
-  const probe = callHostOnlineRpc(deps, {
-    hostId: row.hostId,
-    command: { type: "host.preview.status", preview: previewLaunch(row) },
-    timeoutMs: 5000,
-  })
-    .catch((): PreviewStatus => ({
+  return getPreviewStatusCache(deps).run(id, () =>
+    callHostOnlineRpc(deps, {
+      hostId: row.hostId,
+      command: { type: "host.preview.status", preview: previewLaunch(row) },
+      timeoutMs: 5000,
+    }).catch((): PreviewStatus => ({
       state: "unknown",
       checkedAt: Date.now(),
       detail: "Could not check the preview on its computer",
       runId: null,
-    }))
-    .finally(() => pendingStatus.delete(key));
-
-  pendingStatus.set(key, probe);
-
-  return probe;
+    })),
+  );
 }
 
 export async function restartPreview(
@@ -380,6 +398,7 @@ async function restartPreviewOnce(
   );
 
   requireConnectedHostSession(deps, row.hostId);
+  invalidatePreviewStatus(deps, row.id);
   const key = `${deps.config.dataDir}:${row.id}`;
   restartingPreviews.set(key, (restartingPreviews.get(key) ?? 0) + 1);
 
@@ -407,6 +426,7 @@ async function restartPreviewOnce(
         ...(ownerUserId === undefined ? {} : { ownerUserId }),
       });
 
+    invalidatePreviewStatus(deps, row.id);
     emitPluginPreviewChanged({
       preview: publicPreview(deps, row),
       action: "status-changed",
@@ -462,6 +482,7 @@ export async function removePreview(
   requireNoPreviewRestart(deps, row.id);
   const binding = publicPreview(deps, row);
   deleteManagedPreview(deps.db, row.id);
+  invalidatePreviewStatus(deps, row.id);
   emitPluginPreviewChanged({
     preview: binding,
     action: "removed",
@@ -478,6 +499,7 @@ export function emitDaemonPreviewStatusChanged(
   previewId: string,
   status: PreviewStatus,
 ): void {
+  invalidatePreviewStatus(deps, previewId);
   const row = getManagedPreview(deps.db, previewId);
 
   if (!row || row.hostId !== hostId || !getHost(deps.db, row.hostId)) {
@@ -502,6 +524,10 @@ export function notifyHostPreviewsChanged(
   const rows = listManagedPreviewsForHost(deps.db, hostId);
 
   if (rows.length === 0) return;
+
+  for (const row of rows) {
+    invalidatePreviewStatus(deps, row.id);
+  }
 
   const offlineStatus: PreviewStatus | null =
     connectivity === "offline"

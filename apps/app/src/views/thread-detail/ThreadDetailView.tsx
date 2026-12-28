@@ -99,10 +99,11 @@ import {
   useMarkThreadRead,
   useUpdateThread,
 } from "../../hooks/mutations/thread-state-mutations";
+import { hasWarmPromptEditor } from "@/components/promptbox/editor/prompt-editor-pool";
 import {
   useCreateThreadQueuedMessage,
   useEditThreadMessage,
-  useSendThreadMessage,
+  useSendThreadMessageActions,
 } from "../../hooks/mutations/thread-runtime-mutations";
 import { useUpdateEnvironment } from "../../hooks/mutations/environment-mutations";
 import {
@@ -133,10 +134,8 @@ import {
   THREAD_TIMELINE_SHELL_PROPS,
   threadPageFrameClassName,
 } from "@/components/ui/page-shell.js";
-import {
-  ThreadComposerPlaceholder,
-  ThreadDetailPromptArea,
-} from "./LazyThreadDetailPromptArea";
+import { ThreadDetailPromptArea } from "./LazyThreadDetailPromptArea";
+import { ThreadComposerPlaceholder } from "./ThreadComposerPlaceholder";
 import { seedMarkdownImageBoxes } from "@/components/ui/markdown-image-box-memory";
 import {
   recallComposerPanelsHeight,
@@ -1114,7 +1113,7 @@ function ThreadDetailViewContent(
 
   const [shouldAutoFocusNewTab, setShouldAutoFocusNewTab] = useState(false);
 
-  const hasTeam = Boolean(useTeamMe().data?.hasTeam);
+  const hasTeam = useTeamMe().data?.hasTeam;
   const requestRenameDialog = useDefaultRequestRename();
   const [compactShareOpen, setCompactShareOpen] = useState(false);
 
@@ -1339,7 +1338,7 @@ function ThreadDetailViewContent(
       ? completionWork
       : undefined;
 
-  const sendMessage = useSendThreadMessage();
+  const sendMessage = useSendThreadMessageActions();
 
   const goalCommands = useProjectCommandCatalog(
     {
@@ -1507,7 +1506,6 @@ function ThreadDetailViewContent(
     thread.deletedAt === null &&
     !hasPendingInteraction &&
     sentMessageEditSession === null &&
-    !sendMessage.isPending &&
     !createQueuedMessage.isPending &&
     !editMessage.isPending &&
     !(timelineLoading && timelineRows.length === 0) &&
@@ -3520,20 +3518,52 @@ function ThreadDetailViewContent(
       })
     : null;
 
+  const loadingComposer = (
+    <ThreadComposerPlaceholder
+      threadId={thread.id}
+      hasComposer={hasComposer}
+      isCompactViewport={renderSecondaryPanelAsDrawer}
+      isCoarsePointer={isCoarsePointer}
+      isRoomyPane={!isBoundedPane}
+      includePanelsSlot={hasComposer}
+      models={
+        hasComposer &&
+        timelineEnabled &&
+        !isPlaceholderData &&
+        thread.id === threadId &&
+        thread.deletedAt === null &&
+        !executionUnavailable
+          ? {
+              environmentId: thread.environmentId,
+              environmentHostId: environment?.hostId,
+              providerId: thread.providerId,
+              claudeProfileId: thread.claudeProfileBinding?.profileId,
+            }
+          : undefined
+      }
+      reply={
+        hasComposer &&
+        thread.deletedAt === null &&
+        !isPlaceholderData &&
+        !hasPendingInteraction &&
+        !(
+          renderSecondaryPanelAsDrawer &&
+          (pendingInteractions.length > 0 || inboxReasonData.needsYou !== null)
+        )
+          ? { thread, draft: selectionPromptDraft, hasTeam }
+          : undefined
+      }
+    />
+  );
+
   const composerFooter = (
     <AfterThreadReadPaint
-      fallback={
-        <ThreadComposerPlaceholder
-          threadId={thread.id}
-          hasComposer={hasComposer}
-          isCompactViewport={renderSecondaryPanelAsDrawer}
-          isCoarsePointer={isCoarsePointer}
-          isRoomyPane={!isBoundedPane}
-          includePanelsSlot={hasComposer}
-        />
-      }
+      fallback={loadingComposer}
       preload={ThreadDetailPromptArea.preload}
       isEditorLoaded={ThreadDetailPromptArea.isLoaded}
+      isEditorWarm={() =>
+        ThreadDetailPromptArea.isLoaded() && hasWarmPromptEditor()
+      }
     >
       <MountedFooterHeightRecorder
         threadId={thread.id}
@@ -3549,6 +3579,7 @@ function ThreadDetailViewContent(
         value={hasComposer ? chatDetails : null}
       >
         <ThreadDetailPromptArea
+          loadingComposer={loadingComposer}
           goalBanner={null}
           activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
           contextWindowUsage={contextWindowUsage}
@@ -4043,19 +4074,21 @@ function ThreadDetailViewContent(
                       placement="composer"
                       commands={goalSkills}
                       pendingStatus={sendMessage.isPending}
-                      onStatusChange={(action) =>
-                        sendMessage.mutate({
-                          id: thread.id,
-                          mode: "steer-if-active",
-                          input: [
-                            {
-                              type: "text",
-                              text: "/goal " + action,
-                              mentions: [],
-                            },
-                          ],
-                        })
-                      }
+                      onStatusChange={(action) => {
+                        void sendMessage
+                          .mutateAsync({
+                            id: thread.id,
+                            mode: "steer-if-active",
+                            input: [
+                              {
+                                type: "text",
+                                text: "/goal " + action,
+                                mentions: [],
+                              },
+                            ],
+                          })
+                          .catch(() => {});
+                      }}
                       goal={goal}
                       threadId={thread.id}
                       activity={
@@ -4205,7 +4238,9 @@ function MountedFooterHeightRecorder({
           rememberComposerPanelsHeight(threadId, bucket, 0);
         }
 
-        const bodyHeight = roleHeight - panelsHeight;
+        const bodyHeight = isCompactViewport
+          ? roleHeight
+          : roleHeight - panelsHeight;
 
         if (bodyHeight <= 0) return;
 
@@ -4216,9 +4251,10 @@ function MountedFooterHeightRecorder({
           ((toggle !== null && anchor.contains(toggle)) ||
             (panels !== null && anchor.contains(panels)));
 
-        const anchorBodyHeight = panelsInAnchor
-          ? anchorHeight - panelsHeight
-          : anchorHeight;
+        const anchorBodyHeight =
+          panelsInAnchor && !isCompactViewport
+            ? anchorHeight - panelsHeight
+            : anchorHeight;
 
         const bandHeight = band?.getBoundingClientRect().height ?? 0;
 

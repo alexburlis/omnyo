@@ -26,6 +26,7 @@ import {
   callHostOnlineRpcForWork,
   callHostRetryableOnlineRpc,
 } from "../services/hosts/online-rpc.js";
+import { createAsyncTtlMemo } from "../services/lib/async-ttl-memo.js";
 import {
   createDaemonFileContentResponse,
   parseDaemonIfNoneMatch,
@@ -53,6 +54,8 @@ import {
 } from "./route-helpers.js";
 
 const HOST_FILE_LIST_LIMIT_DEFAULT = 1000;
+
+const FILE_LIST_CACHE_TTL_MS = 5_000;
 
 const FILE_PREVIEW_TTL_MS = 10 * 60 * 1000;
 
@@ -259,6 +262,34 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     });
   }
 
+  const fileListCache = createAsyncTtlMemo<
+    string,
+    { files: { path: string; name: string }[]; truncated: boolean }
+  >({
+    ttlMs: FILE_LIST_CACHE_TTL_MS,
+    maxEntries: 512,
+    staleWhileRevalidate: true,
+  });
+
+  const invalidateFileListHost = (hostId: string): void => {
+    const prefix = `${hostId}\0`;
+    fileListCache.invalidateWhere((key) => key.startsWith(prefix));
+  };
+
+  if (typeof deps.hub?.onChangedMessage === "function") {
+    deps.hub.onChangedMessage((message) => {
+      if (
+        message.entity === "host" &&
+        message.changes.some(
+          (change) =>
+            change === "host-connected" || change === "host-disconnected",
+        )
+      ) {
+        invalidateFileListHost(message.id);
+      }
+    });
+  }
+
   const runHostFileMutation = async <T>(
     hostId: string,
     run: () => Promise<T>,
@@ -266,6 +297,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     try {
       return await run();
     } finally {
+      invalidateFileListHost(hostId);
       deps.workspaceReadCaches.invalidateHost(hostId);
     }
   };
@@ -438,24 +470,41 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       "read",
       "list files",
       async (hostId) => {
-        const result = await callHostRetryableOnlineRpc(deps, {
-          hostId,
-          timeoutMs: COMMAND_TIMEOUT_MS,
-          command: {
-            type: "host.list_files",
-            discovery: payload.discovery,
-            followRootSymlink: false,
-            path: payload.path,
-            limit: payload.limit ?? HOST_FILE_LIST_LIMIT_DEFAULT,
-            includeHidden:
-              payload.includeHidden ?? WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-            respectGitIgnore: false,
-            excludeNames: [
-              ...(payload.excludeNames ?? DEFAULT_PATH_LIST_EXCLUDE_NAMES),
-            ],
-            ...(payload.query !== undefined ? { query: payload.query } : {}),
-          },
-        });
+        const limit = payload.limit ?? HOST_FILE_LIST_LIMIT_DEFAULT;
+
+        const includeHidden =
+          payload.includeHidden ?? WORKSPACE_PATH_LIST_INCLUDE_HIDDEN;
+
+        const excludeNames = [
+          ...(payload.excludeNames ?? DEFAULT_PATH_LIST_EXCLUDE_NAMES),
+        ];
+
+        const cacheKey = `${hostId}\0${JSON.stringify([
+          payload.discovery,
+          payload.path,
+          limit,
+          includeHidden,
+          excludeNames,
+          payload.query ?? null,
+        ])}`;
+
+        const result = await fileListCache.run(cacheKey, () =>
+          callHostRetryableOnlineRpc(deps, {
+            hostId,
+            timeoutMs: COMMAND_TIMEOUT_MS,
+            command: {
+              type: "host.list_files",
+              discovery: payload.discovery,
+              followRootSymlink: false,
+              path: payload.path,
+              limit,
+              includeHidden,
+              respectGitIgnore: false,
+              excludeNames,
+              ...(payload.query !== undefined ? { query: payload.query } : {}),
+            },
+          }),
+        );
 
         return context.json(result);
       },

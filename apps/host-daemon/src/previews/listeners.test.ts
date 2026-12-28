@@ -20,7 +20,8 @@ function netstatRows(...rows: Array<[number, string]>): string {
 }
 
 describe("Darwin preview listener inspections", () => {
-  it("uses one OS snapshot for scheduled checks across ports and refreshes the next check", async () => {
+  it("reuses one OS snapshot within the TTL and refreshes after it expires", async () => {
+    let clock = 1_000;
     let netstatOutput = netstatRows([3211, "101"], [3212, "201"]);
 
     const execute = vi.fn<typeof execPortableFile>(async (command) => ({
@@ -31,7 +32,10 @@ describe("Darwin preview listener inspections", () => {
       stderr: "",
     }));
 
-    const inspect = createDarwinListenerInspector(execute);
+    const inspect = createDarwinListenerInspector(execute, {
+      now: () => clock,
+      ttlMs: 1_500,
+    });
 
     const [first, second, missing] = await Promise.all([
       inspect(3211),
@@ -51,7 +55,13 @@ describe("Darwin preview listener inspections", () => {
     expect(listenersBelongToPreview(100, missing)).toBe(false);
 
     netstatOutput = netstatRows([3211, "201"]);
+    clock += 1_499;
 
+    const cached = await inspect(3211);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(cached.listenerPids).toEqual([101]);
+
+    clock += 1;
     const after = await inspect(3211);
 
     expect(execute.mock.calls.map(([command]) => command)).toEqual([
@@ -64,7 +74,7 @@ describe("Darwin preview listener inspections", () => {
     expect(listenersBelongToPreview(100, after)).toBe(false);
   });
 
-  it("starts a fresh snapshot for checks arriving during an inspection", async () => {
+  it("coalesces checks arriving during an in-flight inspection", async () => {
     const firstStarted = createDeferredPromise<void>();
     const resumeFirst = createDeferredPromise<void>();
     let netstatRuns = 0;
@@ -84,21 +94,21 @@ describe("Darwin preview listener inspections", () => {
       return { stdout: netstatRows([3211, "201"]), stderr: "" };
     });
 
-    const inspect = createDarwinListenerInspector(execute);
-    const before = inspect(3211);
+    const inspect = createDarwinListenerInspector(execute, { ttlMs: 1_500 });
+    const first = inspect(3211);
 
     try {
       await firstStarted.promise;
 
-      const after = inspect(3211);
+      const concurrent = inspect(3212);
+      resumeFirst.resolve();
 
-      await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(4));
-      await expect(after).resolves.toMatchObject({ listenerPids: [201] });
+      await expect(first).resolves.toMatchObject({ listenerPids: [101] });
+      await expect(concurrent).resolves.toMatchObject({ listenerPids: [] });
+      expect(execute).toHaveBeenCalledTimes(2);
     } finally {
       resumeFirst.resolve();
     }
-
-    await expect(before).resolves.toMatchObject({ listenerPids: [101] });
   });
 
   it("reports a shared command failure and resumes with a fresh snapshot", async () => {

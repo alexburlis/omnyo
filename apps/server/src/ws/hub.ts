@@ -52,7 +52,7 @@ const TERMINAL_SOCKET_DRAIN_POLL_MS = 10;
 
 const CLIENT_SOCKET_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 
-const THREAD_LIST_EVENTS_APPENDED_COALESCE_MS = 1_000;
+const THREAD_LIST_EVENTS_APPENDED_COALESCE_MS = 5_000;
 
 const LIST_RELEVANT_THREAD_EVENT_TYPES: ReadonlySet<ThreadEventType> =
   new Set<ThreadEventType>(["client/turn/requested", "turn/completed"]);

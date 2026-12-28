@@ -112,6 +112,11 @@
   }
 }
 
+.omnyo-new-chat-launcher[data-state="closed"] {
+  visibility: hidden;
+  transition: visibility 0s linear var(--motion-duration-dismiss);
+}
+
 /* Scrim stays below toasts (49) and shared portaled overlays (50) while avoiding a second blur pass. */
 .omnyo-new-chat-backdrop {
   position: fixed;

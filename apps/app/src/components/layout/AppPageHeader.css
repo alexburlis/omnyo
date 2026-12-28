@@ -14,7 +14,7 @@
 }
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .chat-page-header::before {
+  .chat-page-header[data-scrolled="true"]::before {
     background: var(--material-header-tint);
     -webkit-backdrop-filter: var(--material-header-filter);
     backdrop-filter: var(--material-header-filter);
@@ -93,7 +93,7 @@
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     [data-chat-scroll-under]
-      [data-sticky-user-message]
+      [data-sticky-user-message][data-state="open"]
       > [data-sticky-user-strip] {
       background: transparent;
 

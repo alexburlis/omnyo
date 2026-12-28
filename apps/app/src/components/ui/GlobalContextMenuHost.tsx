@@ -527,22 +527,21 @@ function SurfaceMenuItems({ target }: { target: SurfaceTarget }) {
     ? "⌘C"
     : "Ctrl+C";
 
-  const canNewChat =
-    !target.inDialog && commands.isCommandAvailable("thread.new", null);
+  const availability = target.inDialog
+    ? null
+    : commands.buildAvailabilitySnapshot(null);
 
-  const canPalette =
-    !target.inDialog && commands.isCommandAvailable("palette.open", null);
+  const canNewChat = availability?.isAvailable("thread.new") ?? false;
+
+  const canPalette = availability?.isAvailable("palette.open") ?? false;
 
   const canFind = Boolean(desktop?.openWindowFind);
 
-  const canBack =
-    !target.inDialog && commands.isCommandAvailable("history.back", null);
+  const canBack = availability?.isAvailable("history.back") ?? false;
 
-  const canForward =
-    !target.inDialog && commands.isCommandAvailable("history.forward", null);
+  const canForward = availability?.isAvailable("history.forward") ?? false;
 
-  const canToggleSidebar =
-    !target.inDialog && commands.isCommandAvailable("sidebar.toggle", null);
+  const canToggleSidebar = availability?.isAvailable("sidebar.toggle") ?? false;
 
   const hasSelectionGroup = Boolean(target.selection || target.readableScope);
   const hasWorkspaceGroup = canNewChat || canPalette || canFind;

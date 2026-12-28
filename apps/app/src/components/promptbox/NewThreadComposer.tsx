@@ -10,6 +10,7 @@ import { registerNewChatStagedCallback } from "@/lib/send-outbox/new-chat-stagin
 import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import type { CapturedAttachmentUploads } from "./usePendingAttachmentUploads";
+import { withPendingImageAlias } from "./useAttachmentHistory";
 import { useDraftAttachmentUploads } from "@/components/thread/embedded-chat/useComposerAttachmentUploads";
 import { useInitialPromptDraft } from "./mentions/initial-prompt-draft";
 import { ProviderRequirementBanner } from "./banner/ProviderRequirementBanner";
@@ -127,12 +128,14 @@ import { useSystemConfig } from "@/hooks/queries/system-queries";
 import {
   usePromptDraftController,
   usePromptDraftInputEmpty,
-  usePromptDraftSnapshot,
+  usePromptDraftStructuralSnapshot,
   restoreFailedPromptDraft,
   getPromptDraftAccessor,
   type PromptDraftController,
   type PromptDraftScope,
 } from "@/hooks/usePromptDraftStorage";
+import { emptyPromptDraftState } from "@omnyo/client-core";
+import type { PromptTextMention } from "@omnyo/domain";
 import { promptDraftStorageKeyV1 } from "@/lib/prompt-draft-recovery-v1";
 import {
   usePendingCheckout,
@@ -355,21 +358,27 @@ type LiveDraftNewThreadPromptBoxProps = Omit<
   promptDraft: PromptDraftController;
 };
 
+const EMPTY_PROMPT_DRAFT = emptyPromptDraftState();
+
+const EMPTY_MENTIONS: readonly PromptTextMention[] = [];
+
 function LiveDraftNewThreadPromptBox({
   attachments,
   history,
   promptDraft,
   ...promptBoxProps
 }: LiveDraftNewThreadPromptBoxProps) {
-  const draft = usePromptDraftSnapshot(promptDraft);
+  const draftStructure = usePromptDraftStructuralSnapshot(promptDraft);
 
   return (
     <NewThreadPromptBox
       {...promptBoxProps}
-      value={draft.text}
-      mentionRanges={draft.mentions}
-      history={{ ...history, currentDraft: draft }}
-      attachments={{ ...attachments, items: draft.attachments }}
+      value=""
+      mentionRanges={EMPTY_MENTIONS}
+      draftController={promptDraft}
+      draftStructure={draftStructure}
+      history={{ ...history, currentDraft: EMPTY_PROMPT_DRAFT }}
+      attachments={{ ...attachments, items: draftStructure.attachments }}
     />
   );
 }
@@ -1780,7 +1789,7 @@ export function NewThreadComposer({
     (attachment: PromptDraftAttachment) => {
       getPromptDraftAccessor(
         resolvePendingThreadDraftScope(draftStorage),
-      ).addAttachment(attachment);
+      ).addAttachment(withPendingImageAlias(attachment));
     },
     [draftStorage],
   );

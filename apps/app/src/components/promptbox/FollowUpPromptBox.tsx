@@ -76,8 +76,13 @@ import {
   PluginComposerViewProvider,
   type PluginComposerHost,
   usePluginComposerHostDraft,
+  usePluginComposerStaticViewModel,
   usePluginComposerViewModel,
 } from "@/components/plugin/plugin-composer-host";
+import type {
+  PromptDraftController,
+  PromptDraftStructuralSnapshot,
+} from "@/hooks/usePromptDraftStorage";
 import {
   ComposerExtensionHost,
   useComposerExtensionController,
@@ -187,6 +192,8 @@ export interface FollowUpComposerProps {
   message: string;
   mentionRanges: readonly PromptTextMention[];
   onChangeMessage: (value: string, mentionRanges: PromptTextMention[]) => void;
+  draftController?: PromptDraftController;
+  draftStructure?: PromptDraftStructuralSnapshot;
   onModifierSubmit: (options?: PromptSubmitOptions) => void;
   onSubmit: (options?: PromptSubmitOptions) => void;
   onEscape?: () => void;
@@ -399,7 +406,11 @@ function FollowUpPromptBoxWithComposer({
   const isShellMode =
     composerTerminal?.shellMode === true && attachmentCount === 0;
 
-  const shellCommand = isShellMode ? composer.message.trim() : null;
+  const hasShellCommand = composer.draftStructure
+    ? composer.draftStructure.hasNonWhitespaceText
+    : /\S/u.test(composer.message);
+
+  const shellCommandReady = isShellMode && hasShellCommand;
 
   const setShellMode = composerTerminal?.setShellMode ?? null;
 
@@ -429,6 +440,13 @@ function FollowUpPromptBoxWithComposer({
     setTerminalWasShown(isTerminalShown);
     setReturnedFromTerminal(!isTerminalShown);
   }
+
+  const composerStaticView = usePluginComposerStaticViewModel({
+    scope: composerScope ?? DEFAULT_COMPOSER_SCOPE,
+    layout: "expanded",
+    isRunning: canStopRuntime || isStopping,
+    isSubmitting: composer.isFollowUpSubmitting,
+  });
 
   const composerView = usePluginComposerViewModel({
     scope: composerScope ?? DEFAULT_COMPOSER_SCOPE,
@@ -526,8 +544,12 @@ function FollowUpPromptBoxWithComposer({
         const arrivalText = takeArrivalText();
 
         if (arrivalText !== "") {
-          composer.onChangeMessage(`${composer.message}${arrivalText}`, [
-            ...composer.mentionRanges,
+          const currentDraft = composer.draftController
+            ? composer.draftController.getCurrent()
+            : { text: composer.message, mentions: composer.mentionRanges };
+
+          composer.onChangeMessage(`${currentDraft.text}${arrivalText}`, [
+            ...currentDraft.mentions,
           ]);
         }
       }
@@ -550,12 +572,21 @@ function FollowUpPromptBoxWithComposer({
     return true;
   }, []);
 
-  const extensionController = useComposerExtensionController({
-    host: pluginComposerHost ?? null,
-    view: composerView,
-    collapseIfFocused,
-    focusDefault,
-  });
+  const extensionController = useComposerExtensionController(
+    composer.draftController !== undefined
+      ? {
+          host: pluginComposerHost ?? null,
+          staticView: composerStaticView,
+          collapseIfFocused,
+          focusDefault,
+        }
+      : {
+          host: pluginComposerHost ?? null,
+          view: composerView,
+          collapseIfFocused,
+          focusDefault,
+        },
+  );
 
   const steerOnPrimarySubmit =
     submitMode.kind === "queue" && composer.steerActiveThreadOnEnter;
@@ -641,15 +672,29 @@ function FollowUpPromptBoxWithComposer({
   ]);
 
   const runShellCommand = useCallback(() => {
-    if (composerTerminal === null || !shellCommand) return;
+    if (composerTerminal === null || !isShellMode) return;
+
+    const command = (
+      composer.draftController
+        ? composer.draftController.getCurrent().text
+        : composer.message
+    ).trim();
+
+    if (!command) return;
     void composerTerminal
-      .run(shellCommand)
+      .run(command)
       .then(() => {
         composerTerminal.setShellMode(false);
         changeComposerMessage("", []);
       })
       .catch(() => composerTerminal.hide());
-  }, [changeComposerMessage, composerTerminal, shellCommand]);
+  }, [
+    changeComposerMessage,
+    composer.draftController,
+    composer.message,
+    composerTerminal,
+    isShellMode,
+  ]);
 
   const handleTerminalSelectionAddToChat = useCallback(
     (text: string) => {
@@ -671,19 +716,44 @@ function FollowUpPromptBoxWithComposer({
   const executionControlsDisabled =
     (executionReadOnly ?? false) || hasPendingInteraction;
 
+  const missingModels =
+    isPrimaryComposer &&
+    execution.model.isLoading &&
+    !execution.model.loadFailed &&
+    execution.model.options.length === 0 &&
+    execution.model.moreOptions.length === 0;
+
+  const [hasShownControls, setHasShownControls] = useState(!missingModels);
+
+  if (!hasShownControls && !missingModels) setHasShownControls(true);
+  const loadingControls = !hasShownControls && missingModels;
+
   const footerStart = useMemo(
-    () => (
-      <>
-        <ExecutionControls
-          {...execution}
-          disabled={executionControlsDisabled}
+    () =>
+      loadingControls ? (
+        <span
+          role="status"
+          aria-label="Loading model controls"
+          data-loading-model-controls=""
+          className="h-4 w-40 min-w-0 rounded bg-muted md:w-60"
         />
-        <ComposerControl name="Session options" fold>
-          {sessionOptionsControl}
-        </ComposerControl>
-      </>
-    ),
-    [execution, executionControlsDisabled, sessionOptionsControl],
+      ) : (
+        <>
+          <ExecutionControls
+            {...execution}
+            disabled={executionControlsDisabled}
+          />
+          <ComposerControl name="Session options" fold>
+            {sessionOptionsControl}
+          </ComposerControl>
+        </>
+      ),
+    [
+      execution,
+      executionControlsDisabled,
+      loadingControls,
+      sessionOptionsControl,
+    ],
   );
 
   const { permissionDisplayOverride, permissionPickerDisabledByPlanMode } =
@@ -691,6 +761,7 @@ function FollowUpPromptBoxWithComposer({
       execution,
       value: composer.message,
       mentionRanges: composer.mentionRanges,
+      hasPlanCommandMention: composer.draftStructure?.hasPlanCommandMention,
       activePromptMode,
     });
 
@@ -825,6 +896,8 @@ function FollowUpPromptBoxWithComposer({
           value={composer.message}
           mentionRanges={composer.mentionRanges}
           onChange={changeComposerMessage}
+          draftController={composer.draftController}
+          draftStructure={composer.draftStructure}
           onSubmit={isShellMode ? runShellCommand : submitComposer}
           onEscape={composer.onEscape}
           blurOnPointerSubmit={isCompactViewport && isPointerCoarse}
@@ -850,8 +923,11 @@ function FollowUpPromptBoxWithComposer({
                   title: "Run in terminal (Enter)",
                   isSubmitting: composerTerminal?.isStarting ?? false,
                   disabled:
-                    !shellCommand || (composerTerminal?.isStarting ?? false),
-                  disabledReason: shellCommand ? undefined : "Type a command",
+                    !shellCommandReady ||
+                    (composerTerminal?.isStarting ?? false),
+                  disabledReason: shellCommandReady
+                    ? undefined
+                    : "Type a command",
                   onModifierSubmit: chatCanSubmit
                     ? sendShellTextToChat
                     : undefined,

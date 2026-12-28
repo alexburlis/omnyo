@@ -20,7 +20,10 @@ import type {
 } from "@/components/promptbox/FollowUpPromptBox";
 import type { ThreadTimelineSurfaceProps } from "@/components/thread/timeline";
 import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
-import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
+import {
+  getPromptDraftAccessor,
+  usePromptDraftSnapshot,
+} from "@/hooks/usePromptDraftStorage";
 import { makeProviderInfo } from "@omnyo/test-helpers/domain-fixtures";
 import {
   pendingInteraction,
@@ -90,6 +93,76 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
     return <div data-testid="embedded-host-draft">{draft?.text ?? ""}</div>;
   }
 
+  function MockLiveComposerInput({
+    controller,
+    composer,
+    pendingInteraction,
+    working,
+  }: {
+    controller: NonNullable<FollowUpComposerProps["draftController"]>;
+    composer: Pick<FollowUpComposerProps, "onChangeMessage" | "submitMode">;
+    pendingInteraction?: ReactNode;
+    working?: FollowUpPromptBoxProps["working"];
+  }) {
+    const value = usePromptDraftSnapshot(controller).text;
+
+    return (
+      <input
+        data-testid="embedded-chat-composer"
+        data-timeline-working={working === "timeline" ? "" : undefined}
+        data-submit-mode={composer.submitMode.kind}
+        data-submit-reason={
+          composer.submitMode.kind === "blocked"
+            ? composer.submitMode.reason
+            : undefined
+        }
+        hidden={pendingInteraction !== undefined && pendingInteraction !== null}
+        value={value}
+        onChange={(event) => composer.onChangeMessage(event.target.value, [])}
+      />
+    );
+  }
+
+  function MockComposerInput({
+    composer,
+    pendingInteraction,
+    working,
+  }: {
+    composer: Pick<
+      FollowUpComposerProps,
+      "draftController" | "message" | "onChangeMessage" | "submitMode"
+    >;
+    pendingInteraction?: ReactNode;
+    working?: FollowUpPromptBoxProps["working"];
+  }) {
+    if (composer.draftController) {
+      return (
+        <MockLiveComposerInput
+          controller={composer.draftController}
+          composer={composer}
+          pendingInteraction={pendingInteraction}
+          working={working}
+        />
+      );
+    }
+
+    return (
+      <input
+        data-testid="embedded-chat-composer"
+        data-timeline-working={working === "timeline" ? "" : undefined}
+        data-submit-mode={composer.submitMode.kind}
+        data-submit-reason={
+          composer.submitMode.kind === "blocked"
+            ? composer.submitMode.reason
+            : undefined
+        }
+        hidden={pendingInteraction !== undefined && pendingInteraction !== null}
+        value={composer.message}
+        onChange={(event) => composer.onChangeMessage(event.target.value, [])}
+      />
+    );
+  }
+
   return {
     FollowUpPromptBox: ({
       composer,
@@ -101,6 +174,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
     }: {
       composer: Pick<
         FollowUpComposerProps,
+        | "draftController"
         | "message"
         | "onChangeMessage"
         | "onSubmit"
@@ -117,20 +191,10 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
         {stack}
         {queue}
         {pendingInteraction}
-        <input
-          data-testid="embedded-chat-composer"
-          data-timeline-working={working === "timeline" ? "" : undefined}
-          data-submit-mode={composer.submitMode.kind}
-          data-submit-reason={
-            composer.submitMode.kind === "blocked"
-              ? composer.submitMode.reason
-              : undefined
-          }
-          hidden={
-            pendingInteraction !== undefined && pendingInteraction !== null
-          }
-          value={composer.message}
-          onChange={(event) => composer.onChangeMessage(event.target.value, [])}
+        <MockComposerInput
+          composer={composer}
+          pendingInteraction={pendingInteraction}
+          working={working}
         />
         <button type="button" onClick={() => composer.onSubmit()}>
           Send

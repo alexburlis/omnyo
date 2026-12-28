@@ -23,26 +23,36 @@ export interface ArchiveOverview {
   reason: string | null;
 }
 
-/**
- * Returns what a chat did (`summary`) and a distinct non-redundant verification
- * reason (`reason`) for compact CTO-glanceable archive cards.
- */
+export const readyLabel = "Ready to archive";
+
+function comparisonKey(text: string) {
+  return text
+    .replace(/[.!?]+$/u, "")
+    .trim()
+    .toLowerCase();
+}
+
+function distinctOverviewText(
+  value: string | null | undefined,
+  ...shown: (string | null)[]
+): string | null {
+  const clean = cleanOverviewText(value);
+
+  if (!clean) return null;
+  const key = comparisonKey(clean);
+
+  return shown.some((line) => line && comparisonKey(line) === key) ? null : clean;
+}
+
 export function archiveOverview({ summary, reason }: ArchiveOverviewInput): ArchiveOverview {
-  const cleanSummary = cleanOverviewText(summary);
-  const cleanReason = cleanOverviewText(reason);
+  const result = distinctOverviewText(summary, readyLabel);
 
-  if (cleanSummary === null || cleanReason === null) {
-    return { summary: cleanSummary, reason: cleanReason };
-  }
+  return { summary: result, reason: distinctOverviewText(reason, readyLabel, result) };
+}
 
-  const normalize = (text: string) =>
-    text
-      .replace(/[.!?]+$/u, "")
-      .trim()
-      .toLowerCase();
-
-  return {
-    summary: cleanSummary,
-    reason: normalize(cleanSummary) === normalize(cleanReason) ? null : cleanReason,
-  };
+export function repeatsOverview(overview: ArchiveOverview | null, text: string | null) {
+  return (
+    overview !== null &&
+    distinctOverviewText(text, readyLabel, overview.summary, overview.reason) === null
+  );
 }

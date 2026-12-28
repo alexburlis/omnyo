@@ -213,7 +213,33 @@ export function ChatNotices({
         )
       : null;
 
+  const lastSyncRef = useRef<{
+    live: Map<string, LiveChatNotice> | null;
+    openThreadId: string | null;
+    mode: ChatNoticePlacement["mode"];
+  } | null>(null);
+
   useLayoutEffect(() => {
+    const prev = lastSyncRef.current;
+
+    const sameLive =
+      prev !== null &&
+      ((prev.live === null && live === null) ||
+        (prev.live !== null &&
+          live !== null &&
+          prev.live.size === live.size &&
+          [...live].every(([id, next]) => prev.live?.get(id) === next)));
+
+    if (
+      prev !== null &&
+      prev.openThreadId === openThreadId &&
+      prev.mode === placement.mode &&
+      sameLive
+    ) {
+      return;
+    }
+
+    lastSyncRef.current = { live, openThreadId, mode: placement.mode };
     send({
       type: "sync",
       context: {

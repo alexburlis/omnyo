@@ -24,6 +24,7 @@ import {
   GitHubAppError,
 } from "@omnyo/server-contract/github-app-issuer";
 import { createKeyedLock } from "../lib/async-deduper.js";
+import { createAsyncTtlMemo } from "../lib/async-ttl-memo.js";
 import type { AppDeps } from "../../types.js";
 import { createPluginSecretStore } from "../plugins/plugin-secrets.js";
 import {
@@ -90,11 +91,33 @@ export const BROKER_GITHUB_OPERATIONS: ReadonlySet<GitHubAppOperation> =
     "publish",
   ]);
 
+const TOKEN_CACHE_EXPIRY_BUFFER_MS = 5 * 60_000;
+
+const STATUS_CACHE_TTL_MS = 60_000;
+
 export function createIntegration(
   storage: IntegrationStorage,
   transport: typeof fetch = fetch,
 ) {
   const withCustomLock = createKeyedLock<"custom">();
+
+  const tokenCache = new Map<
+    string,
+    { token: GitHubAppToken; refreshBeforeMs: number }
+  >();
+
+  const tokenInFlight = new Map<string, Promise<GitHubAppToken>>();
+
+  const statusMemo = createAsyncTtlMemo<string, GitHubAppStatus>({
+    ttlMs: STATUS_CACHE_TTL_MS,
+    maxEntries: 8,
+  });
+
+  function clearTokenCache(): void {
+    tokenCache.clear();
+    tokenInFlight.clear();
+    statusMemo.clear();
+  }
 
   async function credential() {
     const raw = await storage.credential();
@@ -161,6 +184,14 @@ export function createIntegration(
   }
 
   async function status(reconcile = false): Promise<GitHubAppStatus> {
+    if (reconcile) {
+      return loadStatus(true);
+    }
+
+    return statusMemo.run("status", () => loadStatus(false));
+  }
+
+  async function loadStatus(reconcile: boolean): Promise<GitHubAppStatus> {
     const config = await custom();
 
     if (config) {
@@ -252,49 +283,86 @@ export function createIntegration(
   async function issue(input: GitHubAppTokenRequest) {
     const request = gitHubAppTokenRequestSchema.parse(input);
     const config = await custom();
-    let token: GitHubAppToken;
+    const account = config ? null : await credential();
 
-    if (config) {
-      const name = request.repository.toLowerCase();
-      const pin = config.repositoryIds[name];
+    if (!config && !account)
+      throw new GitHubAppError("github-app-disconnected", 409);
 
-      if (!config.repositories.includes(name) || !pin)
-        throw new GitHubAppError("github-repository-denied", 403);
-      const client = clientFor(config, transport);
-      await client.repository(config.installationId, name);
-      token = await client.issue(
-        config.installationId,
-        name,
-        request.operation,
-        pin,
-      );
+    const normalizedRepo = request.repository.toLowerCase();
 
-      if (JSON.stringify(config) !== JSON.stringify(await custom()))
-        throw new GitHubAppError("github-app-configuration-changed", 409);
-    } else {
-      const account = await credential();
+    const configFingerprint = config
+      ? `custom:${config.appId}:${config.installationId}:${JSON.stringify(config.repositories)}`
+      : `relay:${account!.serverId}:${account!.baseUrl}:${account!.credential}`;
 
-      if (!account) throw new GitHubAppError("github-app-disconnected", 409);
-      token = gitHubAppTokenSchema.parse(
-        await relay(account, "token", request),
-      );
-      await assertCurrent(account);
+    const cacheKey = `${configFingerprint}\0${normalizedRepo}\0${request.operation}`;
+    const cached = tokenCache.get(cacheKey);
+
+    if (cached !== undefined && cached.refreshBeforeMs > Date.now()) {
+      return cached.token;
     }
 
-    const expires = Date.parse(token.expiresAt);
+    const pending = tokenInFlight.get(cacheKey);
 
-    if (
-      !Number.isFinite(expires) ||
-      expires <= Date.now() ||
-      expires > Date.now() + 65 * 60_000
-    )
-      throw new GitHubAppError("github-token-expiry-invalid", 502);
+    if (pending !== undefined) {
+      return pending;
+    }
 
-    return token;
+    const flight = (async () => {
+      let token: GitHubAppToken;
+
+      if (config) {
+        const pin = config.repositoryIds[normalizedRepo];
+
+        if (!config.repositories.includes(normalizedRepo) || !pin)
+          throw new GitHubAppError("github-repository-denied", 403);
+        const client = clientFor(config, transport);
+        await client.repository(config.installationId, normalizedRepo);
+        token = await client.issue(
+          config.installationId,
+          normalizedRepo,
+          request.operation,
+          pin,
+        );
+
+        if (JSON.stringify(config) !== JSON.stringify(await custom()))
+          throw new GitHubAppError("github-app-configuration-changed", 409);
+      } else {
+        token = gitHubAppTokenSchema.parse(
+          await relay(account!, "token", request),
+        );
+        await assertCurrent(account!);
+      }
+
+      const expires = Date.parse(token.expiresAt);
+
+      if (
+        !Number.isFinite(expires) ||
+        expires <= Date.now() ||
+        expires > Date.now() + 65 * 60_000
+      )
+        throw new GitHubAppError("github-token-expiry-invalid", 502);
+
+      const refreshBeforeMs = expires - TOKEN_CACHE_EXPIRY_BUFFER_MS;
+
+      if (refreshBeforeMs > Date.now()) {
+        tokenCache.set(cacheKey, { token, refreshBeforeMs });
+      }
+
+      return token;
+    })().finally(() => {
+      if (tokenInFlight.get(cacheKey) === flight) {
+        tokenInFlight.delete(cacheKey);
+      }
+    });
+
+    tokenInFlight.set(cacheKey, flight);
+
+    return flight;
   }
 
   return {
     status,
+    clearTokenCache,
     async issueReadToken(repository: string) {
       const request = {
         repository,
@@ -356,9 +424,14 @@ export function createIntegration(
         await storage.save(
           JSON.stringify({ ...config, repositories, repositoryIds }),
         );
+        clearTokenCache();
       });
     },
-    remove: () => withCustomLock("custom", () => storage.remove()),
+    remove: () =>
+      withCustomLock("custom", async () => {
+        await storage.remove();
+        clearTokenCache();
+      }),
     forPlugin(id: string, source: string): GitHubAppTokenProvider | undefined {
       if (
         (id !== "tasks" && id !== "workspace-github") ||

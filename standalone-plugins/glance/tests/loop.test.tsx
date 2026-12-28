@@ -40,14 +40,15 @@ function LoopHarness({ threadId }: { threadId: string }) {
 
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Loop state machines", () => {
-  it("keeps the 1s countdown interval stable across 30s poll updates", async () => {
+  it("schedules countdown ticks at the display-unit boundary across 30s polls", async () => {
     vi.useFakeTimers();
-    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const fixedNextAtMs = Date.now() + 120_000;
     let count = 0;
 
     const sdk: PluginSdkTestFakes = {
@@ -56,7 +57,7 @@ describe("Loop state machines", () => {
           count += 1;
 
           return args.outputSchema.parse({
-            loop: makeLoop({ iterations: count }),
+            loop: makeLoop({ iterations: count, nextAtMs: fixedNextAtMs }),
           });
         },
       },
@@ -66,20 +67,33 @@ describe("Loop state machines", () => {
     await act(async () => {});
     expect(screen.getByLabelText("Loop prompt").textContent).toBe("Check CI");
 
-    const intervalCountAfterMount = setIntervalSpy.mock.calls.filter(
+    const oneSecondCallsAfterMount = setTimeoutSpy.mock.calls.filter(
       (call) => call[1] === 1_000,
     ).length;
 
-    expect(intervalCountAfterMount).toBe(1);
+    const minuteCallsAfterMount = setTimeoutSpy.mock.calls.filter(
+      (call) => call[1] === 60_000,
+    ).length;
+
+    expect(oneSecondCallsAfterMount).toBe(0);
+    expect(minuteCallsAfterMount).toBe(1);
 
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(count).toBeGreaterThanOrEqual(2);
 
-    const intervalCountAfterPoll = setIntervalSpy.mock.calls.filter(
+    const minuteCallsAfterPoll = setTimeoutSpy.mock.calls.filter(
+      (call) => call[1] === 60_000,
+    ).length;
+
+    expect(minuteCallsAfterPoll).toBe(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(35_000));
+
+    const oneSecondCallsBelowMinute = setTimeoutSpy.mock.calls.filter(
       (call) => call[1] === 1_000,
     ).length;
 
-    expect(intervalCountAfterPoll).toBe(1);
+    expect(oneSecondCallsBelowMinute).toBeGreaterThanOrEqual(1);
   });
 
   it("ignores stale poll responses that resolve after an edit", async () => {

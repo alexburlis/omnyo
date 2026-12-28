@@ -1366,11 +1366,26 @@ function selectStandardTimelineEventRows(
         })
       : knownBudgetFloor.sequence;
 
+  const hintedSequenceStartBeforeByteBudget =
+    contentCursor !== undefined && page.kind === "older"
+      ? page.beforeCursor.anchorSeq
+      : selectTimelineWindowStart(
+          hints,
+          eventFloor,
+          page.segmentLimit,
+          epochSequenceStart,
+        );
+
+  const byteBudgetSequenceStart = Math.max(
+    eventFloor ?? epochSequenceStart,
+    hintedSequenceStartBeforeByteBudget,
+  );
+
   const dataFloor =
     knownBudgetFloor === null
       ? findStoredTimelineWindowByteBudgetFloor(db, {
           threadId: thread.id,
-          sequenceStart: eventFloor ?? epochSequenceStart,
+          sequenceStart: byteBudgetSequenceStart,
           beforeSequence,
           excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
           excludeDiagnosticEvents,
@@ -2141,6 +2156,7 @@ function buildThreadTimelineInternal(
 
   const projectionKey = JSON.stringify([
     snapshot.surface,
+    snapshot.status,
     options.planCommand ?? null,
     thread.providerId,
     eventSelection.orderingBoundarySequence,

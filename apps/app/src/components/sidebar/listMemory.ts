@@ -1,6 +1,6 @@
 export const LIST_MEMORY_STORAGE_KEY = "omnyo.listMemory.v1";
 
-export const LIST_MEMORY_MAX_MOUNTED = 4;
+export const LIST_MEMORY_MAX_MOUNTED = 2;
 
 export const LIST_MEMORY_SCROLL_DEBOUNCE_MS = 150;
 

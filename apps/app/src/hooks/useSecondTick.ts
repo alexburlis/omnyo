@@ -4,13 +4,57 @@ import {
   subscribeToDocumentVisibility,
 } from "@/lib/document-visibility";
 
+const FAST_TICK_MS = 1_000;
+
+const SLOW_TICK_MS = 5_000;
+
+const SLOW_AFTER_MS = 60_000;
+
 const listeners = new Set<() => void>();
 
 let lastTickMs = 0;
 
-let intervalId: ReturnType<typeof setInterval> | null = null;
+let activeSinceMs = 0;
+
+let timerId: ReturnType<typeof setTimeout> | null = null;
 
 let unsubscribeVisibility: (() => void) | null = null;
+
+let focusObserver: MutationObserver | null = null;
+
+function currentIntervalMs(): number {
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.windowFocused === "false"
+  ) {
+    return SLOW_TICK_MS;
+  }
+
+  if (activeSinceMs > 0 && Date.now() - activeSinceMs >= SLOW_AFTER_MS) {
+    return SLOW_TICK_MS;
+  }
+
+  return FAST_TICK_MS;
+}
+
+function stopTimer(): void {
+  if (timerId !== null) {
+    clearTimeout(timerId);
+    timerId = null;
+  }
+}
+
+function scheduleNextTick(): void {
+  stopTimer();
+
+  if (listeners.size === 0 || !isDocumentVisible()) return;
+
+  timerId = setTimeout(() => {
+    timerId = null;
+    tick();
+    scheduleNextTick();
+  }, currentIntervalMs());
+}
 
 function tick(): void {
   lastTickMs = Date.now();
@@ -18,39 +62,42 @@ function tick(): void {
   for (const listener of listeners) listener();
 }
 
-function startInterval(): void {
-  if (intervalId === null && isDocumentVisible()) {
-    intervalId = setInterval(tick, 1_000);
-  }
-}
-
-function stopInterval(): void {
-  if (intervalId !== null) {
-    clearInterval(intervalId);
-    intervalId = null;
-  }
-}
-
 function handleVisibilityChange(): void {
   if (!isDocumentVisible()) {
-    stopInterval();
+    stopTimer();
 
     return;
   }
 
-  if (listeners.size > 0 && intervalId === null) {
+  if (listeners.size > 0 && timerId === null) {
     tick();
-    startInterval();
+    scheduleNextTick();
   }
 }
 
 function subscribe(listener: () => void): () => void {
   if (listeners.size === 0) {
-    lastTickMs = Date.now();
+    const now = Date.now();
+    lastTickMs = now;
+    activeSinceMs = now;
     unsubscribeVisibility = subscribeToDocumentVisibility(
       handleVisibilityChange,
     );
-    startInterval();
+
+    if (
+      typeof document !== "undefined" &&
+      typeof MutationObserver !== "undefined"
+    ) {
+      focusObserver = new MutationObserver(() => {
+        if (listeners.size > 0 && isDocumentVisible()) scheduleNextTick();
+      });
+      focusObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-window-focused"],
+      });
+    }
+
+    scheduleNextTick();
   }
 
   listeners.add(listener);
@@ -59,9 +106,12 @@ function subscribe(listener: () => void): () => void {
     listeners.delete(listener);
 
     if (listeners.size === 0) {
-      stopInterval();
+      stopTimer();
+      activeSinceMs = 0;
       unsubscribeVisibility?.();
       unsubscribeVisibility = null;
+      focusObserver?.disconnect();
+      focusObserver = null;
     }
   };
 }

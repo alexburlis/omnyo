@@ -447,12 +447,14 @@ function listPromptBannerActivityCandidateRows(
   deps: ThreadPromptBannerDeps,
   threads: readonly Thread[],
 ): StoredEventRow[] {
+  const threadIds = threads.map((thread) => thread.id);
+
   const latestGoalRows = [
     LEGACY_CODEX_GOAL_EXTENSION_KIND,
     CLAUDE_GOAL_EXTENSION_KIND,
   ].flatMap((kind) =>
     listLatestThreadStateEventRowsByThreadIds(deps.db, {
-      threadIds: threads.map((thread) => thread.id),
+      threadIds,
       kind,
     }),
   );

@@ -11,6 +11,14 @@ import {
   resolveHostEnvironment,
   mergeHostAndProviderEnvironment,
 } from "../hosts/host-environment.js";
+import {
+  getEnvironment,
+  getHost,
+  getNativeClaudeProfilesOwnerPilot,
+  getThread,
+  getProject,
+  listLatestThreadStateEventRowsByThreadIds,
+} from "@omnyo/db";
 import { decodeStoredEventRowCached } from "./stored-event-decode-cache.js";
 import {
   CLAUDE_GOAL_EXTENSION_KIND,
@@ -19,13 +27,6 @@ import {
   codexGoalPayloadSchema,
   parseGoalPrompt,
 } from "@omnyo/domain";
-import {
-  getEnvironment,
-  getHost,
-  getThread,
-  getProject,
-  listLatestThreadStateEventRowsByThreadIds,
-} from "@omnyo/db";
 import { PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS } from "@omnyo/plugin-sdk/internal/host-policy";
 import type {
   DynamicTool,
@@ -87,9 +88,12 @@ import { resolveDeprecatedWorkspaceProvisionType } from "../environments/environ
 import { markTurnTraceSpan } from "../system/turn-trace.js";
 import { agentWorkspaceInstructions } from "./automatic-overflow.js";
 import { resolveQuestionOwnerThread } from "./thread-parent.js";
-import { requireThreadClaudeProfile } from "../providers/claude-profiles.js";
+import {
+  hostSupportStatus,
+  requireThreadClaudeProfile,
+} from "../providers/claude-profiles.js";
 
-const MAX_FROZEN_INSTRUCTION_THREADS = 2_000;
+const MAX_FROZEN_INSTRUCTION_THREADS = 256;
 
 interface FrozenPluginInstruction {
   pluginId: string;
@@ -499,23 +503,24 @@ export async function resolveThreadRuntimeCommandConfig(
       actorUserId,
     );
 
-    const providerEnv = await resolvePluginProviderEnv({
-      providerId: args.thread.providerId,
-      context: {
-        purpose: "thread",
+    const [providerEnv, workspace] = await Promise.all([
+      resolvePluginProviderEnv({
+        providerId: args.thread.providerId,
+        context: {
+          purpose: "thread",
+          threadId: args.thread.id,
+          projectId: project.id,
+          hostId: host.id,
+          sharedRun: true,
+        },
+      }),
+      prepareSharedRunWorkspace(deps, {
+        actorUserId,
         threadId: args.thread.id,
-        projectId: project.id,
-        hostId: host.id,
-        sharedRun: true,
-      },
-    });
-
-    const workspace = await prepareSharedRunWorkspace(deps, {
-      actorUserId,
-      threadId: args.thread.id,
-      environment,
-      sessionId: shared.sessionId,
-    });
+        environment,
+        sessionId: shared.sessionId,
+      }),
+    ]);
 
     clearThreadContextCatalogs(args.thread.id);
 
@@ -536,11 +541,30 @@ export async function resolveThreadRuntimeCommandConfig(
   }
 
   const claudeProfileBinding = args.thread.claudeProfileBinding;
-  await requireThreadClaudeProfile(deps, {
-    binding: claudeProfileBinding,
-    hostId: host.id,
-    providerId: args.thread.providerId,
-  });
+
+  if (claudeProfileBinding !== null) {
+    if (
+      args.thread.providerId !== "claude-code" ||
+      claudeProfileBinding.hostId !== host.id
+    ) {
+      throw new ApiError(
+        409,
+        "claude_profile_host_changed",
+        "This chat must run on the machine assigned to its Claude profile.",
+      );
+    }
+
+    if (
+      !getNativeClaudeProfilesOwnerPilot(deps.db) ||
+      hostSupportStatus(deps, host.id) !== "supported"
+    ) {
+      throw new ApiError(
+        409,
+        "claude_profiles_unavailable",
+        "Native Claude profiles are unavailable on this machine.",
+      );
+    }
+  }
 
   const daemonSessionId =
     deps.hub.getDaemonSessionIdForHost?.(args.environment.hostId) ?? null;
@@ -669,25 +693,31 @@ export async function resolveThreadRuntimeCommandConfig(
       ? [...(args.input ?? []), ...goalInput]
       : args.input;
 
-  const shouldRefreshDeviceSkills =
-    skillInput?.some(
-      (chunk) =>
-        chunk.type === "text" &&
-        (chunk.mentions.length > 0 ||
-          /(?:^|[\s(])[/$][a-z0-9][a-z0-9-]*(?=[\s.,;:!?)]|$)/u.test(
-            chunk.text,
-          )),
-    ) ?? false;
+  const explicitSkillMentions = new Set<string>();
+
+  for (const chunk of skillInput ?? []) {
+    if (chunk.type !== "text") continue;
+
+    for (const mention of chunk.mentions) {
+      if (
+        mention.resource.kind === "command" &&
+        mention.resource.source === "skill" &&
+        typeof mention.resource.name === "string"
+      ) {
+        explicitSkillMentions.add(mention.resource.name);
+      }
+    }
+  }
 
   const deviceSkillsPromise = resolveDeviceSkills(
     deps,
     targetHostId,
     actorUserId,
     [],
-    shouldRefreshDeviceSkills,
+    false,
   );
 
-  const [
+  let [
     workspaceAgentContext,
     conditionalConfiguration,
     contributedEnv,
@@ -702,6 +732,11 @@ export async function resolveThreadRuntimeCommandConfig(
       threadId: args.thread.id,
     }),
     deviceSkillsPromise,
+    requireThreadClaudeProfile(deps, {
+      binding: claudeProfileBinding,
+      hostId: host.id,
+      providerId: args.thread.providerId,
+    }),
   ]);
 
   const skillCatalogEntries = resolveSkillCatalog(deps, {
@@ -717,6 +752,27 @@ export async function resolveThreadRuntimeCommandConfig(
   const occupiedSkillNames = new Set(
     injectedSkillSources.map((skill) => skill.name),
   );
+
+  if (explicitSkillMentions.size > 0) {
+    const cachedDeviceSkillNames = new Set(
+      allDeviceSkills.map((skill) => skill.name),
+    );
+
+    const missingExplicitSkill = [...explicitSkillMentions].some(
+      (name) =>
+        !occupiedSkillNames.has(name) && !cachedDeviceSkillNames.has(name),
+    );
+
+    if (missingExplicitSkill) {
+      allDeviceSkills = await resolveDeviceSkills(
+        deps,
+        targetHostId,
+        actorUserId,
+        [],
+        true,
+      );
+    }
+  }
 
   const sources = allDeviceSkills.filter(
     (skill) => !occupiedSkillNames.has(skill.name),
@@ -740,24 +796,30 @@ export async function resolveThreadRuntimeCommandConfig(
     environment,
   );
 
-  const deviceInstructions: string[] = workspaceInstructions
-    ? [workspaceInstructions]
-    : [];
-
-  for (const name of selected) {
+  const selectedDeviceSkills = selected.flatMap((name) => {
     const skill = deviceSkills.find((item) => item.name === name);
 
-    if (!skill) continue;
-    const loaded = await skill.load();
-    deviceInstructions.push(
-      "Use the explicitly requested skill " +
+    return skill ? [{ name, skill }] : [];
+  });
+
+  const skillInstructions = await Promise.all(
+    selectedDeviceSkills.map(async ({ name, skill }) => {
+      const loaded = await skill.load();
+
+      return (
+        "Use the explicitly requested skill " +
         name +
         ". Resolve relative files under " +
         loaded.basePath +
         ". Keep generated files outside this cached directory.\n\n" +
-        loaded.content,
-    );
-  }
+        loaded.content
+      );
+    }),
+  );
+
+  const deviceInstructions = workspaceInstructions
+    ? [workspaceInstructions, ...skillInstructions]
+    : skillInstructions;
 
   const dataDirAgentInstructions = readDataDirAgentInstructions(
     deps.logger,

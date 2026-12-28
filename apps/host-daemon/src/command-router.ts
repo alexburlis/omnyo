@@ -309,6 +309,12 @@ export class CommandRouter {
         this.logger.warn(
           {
             type: message.command.type,
+            ...(message.command.type === "plugin.host.call"
+              ? {
+                  pluginId: message.command.pluginId,
+                  method: message.command.method,
+                }
+              : {}),
             err: error,
           },
           "online host RPC failed",

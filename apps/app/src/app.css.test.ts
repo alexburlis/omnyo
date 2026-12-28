@@ -39,12 +39,14 @@ describe("chat style invalidation", () => {
     const workingRule = css.match(/\[data-composer-working\] \{([^}]*)\}/)?.[1];
 
     expect(workingRule).toContain("contain: layout style paint;");
+    expect(workingRule).not.toContain("mask-composite: exclude");
 
-    const workingPseudoRule = css.match(
-      /\[data-composer-working\]::before,\s*\[data-composer-working\]::after \{([^}]*)\}/,
+    const workingMotionRule = css.match(
+      /@media \(prefers-reduced-motion: no-preference\) and \(forced-colors: none\) \{\s*\[data-composer-working\] \{([^}]*)\}/,
     )?.[1];
 
-    expect(workingPseudoRule).toContain("will-change: transform;");
+    expect(workingMotionRule).toContain("will-change: opacity;");
+    expect(workingMotionRule).toContain("omnyo-composer-rim-breathe");
   });
 
   it("limits the footer sibling queries to rendered Glance elements", () => {
@@ -67,16 +69,7 @@ describe("chat style invalidation", () => {
     )?.[0];
 
     expect(rule).toBeDefined();
-    expect(rule).toContain(
-      ":root[data-document-hidden] [data-composer-working]::before",
-    );
-    expect(rule).toContain(
-      ":root[data-document-hidden] [data-composer-working]::after",
-    );
-    expect(rule).toContain(
-      ":root[data-document-hidden] .omnyo-spinner::before",
-    );
-    expect(rule).toContain(":root[data-document-hidden] .omnyo-spinner::after");
+    expect(rule).toContain("[data-composer-working]");
     expect(rule).toContain(".omnyo-spinner");
     expect(rule).toContain(".animate-spin");
     expect(rule).toContain(".motion-safe\\:animate-spin");
@@ -122,16 +115,10 @@ describe("chat style invalidation", () => {
       );
 
       expect(compiled).toMatch(
-        /:root\[data-document-hidden\] \[data-composer-working\]:{1,2}before/,
+        /:root\[data-document-hidden\][^{]*\[data-composer-working\]/,
       );
       expect(compiled).toMatch(
-        /:root\[data-document-hidden\] \[data-composer-working\]:{1,2}after/,
-      );
-      expect(compiled).toMatch(
-        /:root\[data-document-hidden\] \.omnyo-spinner:{1,2}before/,
-      );
-      expect(compiled).toMatch(
-        /:root\[data-document-hidden\] \.omnyo-spinner:{1,2}after/,
+        /:root\[data-document-hidden\][^{]*\.omnyo-spinner/,
       );
     }
 
@@ -144,7 +131,7 @@ describe("chat style invalidation", () => {
     );
 
     expect(chatTopicsCss).toContain(
-      ":root[data-document-hidden] .ctf-orbit::before",
+      ":root[data-document-hidden] .ctf-orbit-svg",
     );
     expect(chatTopicsCss).toContain(
       ":root[data-document-hidden] .ctf-wait-pulse",
@@ -171,10 +158,19 @@ describe("app.css compact prompt controls", () => {
   it("matches the resting composer height on mobile and desktop without layout shift", () => {
     const rules = css.replace(/\s+/gu, " ");
     expect(rules).toContain(
-      ".thread-composer-placeholder { min-height: calc( 71px + clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px) ); }",
+      "[data-composer-prompt-placeholder] .thread-composer-placeholder { min-height: calc(35px + 3rem); }",
+    );
+    expect(rules).toContain(
+      "[data-composer-placeholder-strip] { min-height: 2.5rem; }",
+    );
+    expect(rules).toContain(
+      ".thread-route-loading .thread-composer-placeholder { min-height: calc(35px + 3rem + 2.5rem); }",
     );
     expect(rules).toContain(
       "@media (width >= 48rem) { .thread-composer-placeholder { min-height: 87.5px; }",
+    );
+    expect(rules).toContain(
+      "[data-follow-up-composer] [data-promptbox-editor-content]:empty { min-height: 1.7em; }",
     );
 
     const panelsCss = readFileSync(

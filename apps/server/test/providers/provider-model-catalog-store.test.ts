@@ -779,6 +779,21 @@ describe("provider model catalog store", () => {
 
       answer = () => catalogAnswer(modelList("gemini-ready"));
 
+      const blockedValidation = await resolveSystemProviderModels(
+        harness.deps,
+        {
+          hostId: host.hostId,
+          providerId: "acp-antigravity",
+        },
+      );
+
+      expect(blockedValidation.modelLoadError?.code).toBe("auth_required");
+      expect(host.listRequests("acp-antigravity")).toHaveLength(
+        expectedRequests,
+      );
+
+      host.clock.now += 5 * MINUTE;
+
       const validated = await resolveSystemProviderModels(harness.deps, {
         hostId: host.hostId,
         providerId: "acp-antigravity",

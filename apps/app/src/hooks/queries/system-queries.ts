@@ -1,4 +1,9 @@
-import { useCallback, useContext, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useSyncExternalStore,
+} from "react";
 import {
   QueryClientContext,
   notifyManager,
@@ -18,7 +23,10 @@ import type {
   ProviderModelCatalogScope,
 } from "@omnyo/domain";
 import { SYSTEM_EXECUTION_OPTIONS_QUERY_KEY } from "@/hooks/queries/query-keys";
-import { permissionModeValues } from "@omnyo/domain";
+import {
+  permissionModeValues,
+  providerModelCatalogDependsOnWorkspace,
+} from "@omnyo/domain";
 import type {
   SystemCliSkillsStatusResponse,
   SystemExecutionOptionsResponse,
@@ -525,6 +533,73 @@ export function systemExecutionOptionsQueryOptions({
   });
 }
 
+export function threadModelCatalogRouting(
+  environmentId: string | undefined,
+  environmentHostId: string | undefined,
+  scope: ProviderModelCatalogScope | undefined,
+): SystemProviderRoutingArgs {
+  if (environmentId === undefined) return {};
+
+  if (
+    environmentHostId !== undefined &&
+    !providerModelCatalogDependsOnWorkspace(scope)
+  )
+    return { hostId: environmentHostId };
+
+  return { environmentId };
+}
+
+export interface ThreadComposerModelSource {
+  providerId: string;
+  environmentId: string | null;
+  environmentHostId?: string;
+  claudeProfileId?: string;
+}
+
+export function usePreloadThreadComposerModels({
+  providerId,
+  environmentId,
+  environmentHostId,
+  claudeProfileId,
+}: ThreadComposerModelSource) {
+  const queryClient = useQueryClient();
+  const scope = useKnownProviderModelCatalogScope(providerId);
+
+  useEffect(() => {
+    if (!providerId) return;
+
+    if (
+      environmentId !== null &&
+      (scope === undefined || (scope === "host" && !environmentHostId))
+    )
+      return;
+
+    const routing = threadModelCatalogRouting(
+      environmentId ?? undefined,
+      environmentHostId,
+      scope,
+    );
+
+    void queryClient.prefetchQuery(
+      systemExecutionOptionsQueryOptions({
+        environmentId: routing.environmentId ?? null,
+        hostId: routing.hostId ?? null,
+        providerId,
+        claudeProfileId:
+          providerId === "claude-code" ? claudeProfileId : undefined,
+        writeLastKnown: true,
+      }),
+    );
+  }, [
+    claudeProfileId,
+    environmentHostId,
+    environmentId,
+    providerId,
+    queryClient,
+    scope,
+  ]);
+}
+
 export function prefetchSystemExecutionOptions(
   queryClient: QueryClient,
   args: { routing: SystemProvidersQuery; providerIds: readonly string[] },
@@ -677,7 +752,7 @@ export function useHostProviderCliStatus({
     enabled: (enabled ?? true) && hostId !== null,
     ...SESSION_STATIC_QUERY_POLICY,
 
-    ...(refreshOnOpen ? { refetchOnMount: true, staleTime: 5 * 60_000 } : {}),
+    ...(refreshOnOpen ? { refetchOnMount: false, staleTime: 5 * 60_000 } : {}),
   });
 }
 

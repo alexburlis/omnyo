@@ -45,3 +45,52 @@ describe("schedulePluginFrontendReconcile", () => {
     expect(() => schedulePluginFrontendReconcile()).not.toThrow();
   });
 });
+
+it.each([
+  { delay: 6_200, superseded: false },
+  { delay: 16_200, superseded: false },
+  { delay: 16_200, superseded: true },
+])(
+  "resumes a slow runtime import only while current ($delay ms, superseded=$superseded)",
+  async ({ delay, superseded }) => {
+    vi.resetModules();
+
+    const [{ bootPluginFrontends }, { setPluginFrontendErrors }] =
+      await Promise.all([
+        import("./plugin-frontend-lazy"),
+        import("./plugin-frontend-boot-state"),
+      ]);
+
+    const boot = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let release!: () => void;
+
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    vi.doMock("./plugin-frontend", async () => {
+      await pending;
+
+      return { bootPluginFrontends: boot };
+    });
+    vi.useFakeTimers();
+
+    try {
+      const loading = bootPluginFrontends();
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(warn).toHaveBeenCalledTimes(delay > 15_000 ? 1 : 0);
+
+      if (superseded) setPluginFrontendErrors(new Map());
+      release();
+      await loading;
+      await vi.dynamicImportSettled();
+      expect(boot).toHaveBeenCalledTimes(superseded ? 0 : 1);
+    } finally {
+      release();
+      vi.useRealTimers();
+      vi.doUnmock("./plugin-frontend");
+      warn.mockRestore();
+    }
+  },
+);

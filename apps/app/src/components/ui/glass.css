@@ -121,7 +121,7 @@
     @media (prefers-reduced-motion: no-preference) {
       .omnyo-glass-lens:is(:hover, :focus-visible) {
         background-color: color-mix(in oklab, var(--canvas) 82%, transparent);
-        backdrop-filter: blur(2px) var(--latest-lens) saturate(130%);
+        backdrop-filter: blur(2px) saturate(130%);
       }
     }
   }

@@ -20,7 +20,7 @@ function handleVisibilityChange(): void {
 
   if (
     typeof document === "undefined" ||
-    document.visibilityState !== "hidden"
+    (!document.hidden && document.visibilityState !== "hidden")
   ) {
     tick();
     ticker = setInterval(tick, 30_000);

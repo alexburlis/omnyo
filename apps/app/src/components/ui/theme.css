@@ -2566,32 +2566,15 @@ body.sidebar-resizing [data-sidebar="panel"] {
   }
 
   /*
-   * The working sweep is an animated image used as a mask: `shine-sweep.png`
-   * is a 128x2 APNG whose alpha band travels left to right once a second,
-   * stretched over the label or glyph (`apps/app/scripts/generate-shine-sweep.mjs`
-   * writes it). Chromium advances animated images on the compositor, with no
-   * style, paint, or commit on the main thread, so an agent working costs the
-   * main thread nothing; an engine that animates images on the main thread
-   * repaints this one small layer at the file's 30 fps.
-   * A `background-position` / `mask-position` keyframe sweep looks the same but
-   * cannot leave the main thread: at 60 fps it cost a full rendering pass per
-   * frame, growing with the weight of the page around the label. The mask only
-   * carries alpha, so one file serves every theme, label, and icon;
-   * `-webkit-text-fill-color` keeps labels at full `--foreground` strength at
-   * the peak whatever text color utility they carry. `will-change: transform`
-   * gives the element its own layer while the class is present, so each frame
-   * re-rasters the small label instead of the scroller tile it sits in. The
-   * file stays under Vite's 4 KB inline limit, so production CSS embeds it.
+   * Compositor-only opacity pulse for active labels and icons. Replaces the
+   * 30fps `shine-sweep.png` APNG mask so working indicators never trigger
+   * APNG decoding or a masked RenderPass while still remaining alive in
+   * unfocused-but-visible windows.
    */
   .animate-shine,
   .animate-shine-icon {
-    -webkit-mask-image: url("./shine-sweep.png");
-    mask-image: url("./shine-sweep.png");
-    -webkit-mask-size: 100% 100%;
-    mask-size: 100% 100%;
-    -webkit-mask-repeat: no-repeat;
-    mask-repeat: no-repeat;
-    will-change: transform;
+    animation: omnyo-shine-pulse 1.8s ease-in-out infinite;
+    will-change: opacity;
   }
 
   .animate-shine {
@@ -2600,11 +2583,9 @@ body.sidebar-resizing [data-sidebar="panel"] {
   }
 
   /*
-   * Hidden hosts keep shimmering rows mounted: the closed sidebar drawer's
+   * Hidden hosts keep pulsing rows mounted: the closed sidebar drawer's
    * inert panel, a collapsed `aria-hidden` banner body, a retained overlay.
-   * Drop the mask and release the layer there so nothing off-screen draws.
-   * The rightmost compound is a class, so toggling `inert` or
-   * `aria-hidden` on the host invalidates only these elements.
+   * Stop the animation and release the layer there so nothing off-screen draws.
    */
   [inert] .animate-shine,
   [inert] .animate-shine-icon,
@@ -2614,15 +2595,13 @@ body.sidebar-resizing [data-sidebar="panel"] {
   [hidden] .animate-shine-icon,
   [data-omnyo-retention-hidden] .animate-shine,
   [data-omnyo-retention-hidden] .animate-shine-icon {
-    -webkit-mask-image: none;
-    mask-image: none;
+    animation: none;
     will-change: auto;
   }
 
   :root[data-document-hidden] .animate-shine,
   :root[data-document-hidden] .animate-shine-icon {
-    -webkit-mask-image: none;
-    mask-image: none;
+    animation-play-state: paused;
     will-change: auto;
   }
 
@@ -2636,7 +2615,7 @@ body.sidebar-resizing [data-sidebar="panel"] {
     animation: indeterminate-progress 1.5s var(--motion-ease-in-out) infinite;
   }
 
-  /* Reduced motion: drop the sweep and render the active cue as plain
+  /* Reduced motion: drop the pulse and render the active cue as plain
      full-strength text/glyph. */
   @media (prefers-reduced-motion: reduce) {
     /* A static half-width fill still reads as "busy" without the sweep. */
@@ -2648,14 +2627,24 @@ body.sidebar-resizing [data-sidebar="panel"] {
 
     .animate-shine,
     .animate-shine-icon {
-      -webkit-mask-image: none;
-      mask-image: none;
+      animation: none;
+      opacity: 1;
       will-change: auto;
     }
 
     .animate-shine {
       -webkit-text-fill-color: currentColor;
     }
+  }
+}
+
+@keyframes omnyo-shine-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
   }
 }
 

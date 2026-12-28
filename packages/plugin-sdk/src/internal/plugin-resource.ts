@@ -5,6 +5,8 @@ import type {
   PluginResourceState,
 } from "../plugin-resource-contract.js";
 
+export class PluginStartupPending extends Error {}
+
 /** Host-owned identity includes the plugin generation; QueryClient owns the session. */
 export function usePluginResourceQuery<T>(
   options: PluginResourceOptions<T>,
@@ -21,7 +23,7 @@ export function usePluginResourceQuery<T>(
       enabled,
       staleTime: options.staleTime ?? Infinity,
       gcTime: 5 * 60 * 1000,
-      retry: false,
+      retry: (_count, error) => error instanceof PluginStartupPending,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
     },

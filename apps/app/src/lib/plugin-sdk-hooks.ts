@@ -1,3 +1,4 @@
+import { PluginStartupPending } from "@omnyo/plugin-sdk/internal/plugin-resource";
 import type { ComposerDraftSnapshot } from "@omnyo/plugin-sdk";
 import {
   beginThreadInitialLoad,
@@ -282,6 +283,14 @@ async function callPluginRpcAttempt(
         pageLoad,
         attempt + 1,
       );
+    }
+
+    if (
+      stillStarting &&
+      pageLoad?.retryOnServiceUnavailable === "resource" &&
+      !timedOut
+    ) {
+      throw new PluginStartupPending(cause.message, { cause });
     }
 
     if (timedOut) {

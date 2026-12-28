@@ -3,11 +3,9 @@ import {
   memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -31,8 +29,13 @@ import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import {
   type PluginComposerHost,
+  usePluginComposerStaticViewModel,
   usePluginComposerViewModel,
 } from "@/components/plugin/plugin-composer-host";
+import type {
+  PromptDraftController,
+  PromptDraftStructuralSnapshot,
+} from "@/hooks/usePromptDraftStorage";
 import {
   ComposerExtensionHost,
   useComposerExtensionController,
@@ -134,6 +137,8 @@ interface NewThreadPromptBoxUIProps {
   value: string;
   mentionRanges: readonly PromptTextMention[];
   onChange: (value: string, mentionRanges: PromptTextMention[]) => void;
+  draftController?: PromptDraftController;
+  draftStructure?: PromptDraftStructuralSnapshot;
   onSubmit: () => void;
   focusRequest?: string;
   isSubmitting: boolean;
@@ -168,6 +173,8 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   value,
   mentionRanges,
   onChange,
+  draftController,
+  draftStructure,
   onSubmit,
   focusRequest,
   isSubmitting,
@@ -206,6 +213,13 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   const voice = usePromptVoice(promptBoxRef, pluginComposerHost ?? undefined);
   const attachmentCount = attachments.items?.length ?? 0;
 
+  const composerStaticView = usePluginComposerStaticViewModel({
+    scope: pluginComposerHost?.scope ?? DEFAULT_COMPOSER_SCOPE,
+    layout: "expanded",
+    isRunning: false,
+    isSubmitting,
+  });
+
   const composerView = usePluginComposerViewModel({
     scope: pluginComposerHost?.scope ?? DEFAULT_COMPOSER_SCOPE,
     layout: "expanded",
@@ -215,11 +229,19 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
     isSubmitting,
   });
 
-  const controller = useComposerExtensionController({
-    host: pluginComposerHost ?? null,
-    view: composerView,
-    focusDefault,
-  });
+  const controller = useComposerExtensionController(
+    draftController !== undefined
+      ? {
+          host: pluginComposerHost ?? null,
+          staticView: composerStaticView,
+          focusDefault,
+        }
+      : {
+          host: pluginComposerHost ?? null,
+          view: composerView,
+          focusDefault,
+        },
+  );
 
   return (
     <ComposerExtensionHost
@@ -230,6 +252,8 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
           value={value}
           mentionRanges={mentionRanges}
           onChange={onChange}
+          draftController={draftController}
+          draftStructure={draftStructure}
           onSubmit={onSubmit}
           promptBoxRef={promptBoxRef}
           isSubmitting={isSubmitting}
@@ -256,46 +280,6 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   );
 });
 
-interface PromptBoxSlotStore {
-  getSnapshot(): ReactNode;
-  subscribe(listener: () => void): () => void;
-  publish(node: ReactNode): void;
-}
-
-function createPromptBoxSlotStore(initial: ReactNode): PromptBoxSlotStore {
-  let current = initial;
-  const listeners = new Set<() => void>();
-
-  return {
-    getSnapshot: () => current,
-    subscribe: (listener) => {
-      listeners.add(listener);
-
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    publish: (node) => {
-      if (Object.is(current, node)) return;
-      current = node;
-
-      for (const listener of [...listeners]) listener();
-    },
-  };
-}
-
-function LivePromptBoxSlot({ store }: { store: PromptBoxSlotStore }) {
-  return (
-    <>
-      {useSyncExternalStore(
-        store.subscribe,
-        store.getSnapshot,
-        store.getSnapshot,
-      )}
-    </>
-  );
-}
-
 interface DefaultNewThreadComposerProps extends Omit<
   NewThreadPromptBoxUIProps,
   "pluginComposerHost"
@@ -310,6 +294,8 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
   value,
   mentionRanges,
   onChange,
+  draftController,
+  draftStructure,
   onSubmit,
   promptBoxRef,
   isSubmitting,
@@ -342,6 +328,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       execution,
       value,
       mentionRanges,
+      hasPlanCommandMention: draftStructure?.hasPlanCommandMention,
       activePromptMode: null,
     });
 
@@ -384,6 +371,8 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       value={value}
       mentionRanges={mentionRanges}
       onChange={onChange}
+      draftController={draftController}
+      draftStructure={draftStructure}
       onSubmit={onSubmit}
       textEffects={textEffects}
       history={history}
@@ -439,22 +428,6 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
     />
   );
 
-  const [promptBoxSlotStore] = useState(() =>
-    createPromptBoxSlotStore(promptBox),
-  );
-
-  const latestPromptBoxRef = useRef(promptBox);
-  latestPromptBoxRef.current = promptBox;
-
-  useLayoutEffect(() => {
-    promptBoxSlotStore.publish(latestPromptBoxRef.current);
-  });
-
-  const stablePromptBoxSlot = useMemo(
-    () => <LivePromptBoxSlot store={promptBoxSlotStore} />,
-    [promptBoxSlotStore],
-  );
-
   return (
     <div
       data-app-composer=""
@@ -479,7 +452,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
           }
           machineProviderInputsSlot={modeConfig.machineProviderInputsSlot}
         >
-          {stablePromptBoxSlot}
+          {promptBox}
         </NewChatDock>
       ) : (
         promptBox

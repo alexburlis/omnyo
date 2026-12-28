@@ -34,8 +34,6 @@ const css = await readFile(resolve(bundlePaths[1] ?? "dist/app.css"), "utf8");
 
 const taskManagerOnly = process.argv.includes("--task-manager-only");
 
-// The overview must leave the sidebar's flex layout and handle focus and Escape
-// through the same popover implementation the host supplies.
 if (taskManagerOnly) {
   const ui = createRequire(createRequire(import.meta.url).resolve("@omnyo/shared-ui/popover"));
 
@@ -1650,7 +1648,7 @@ try {
     await machine.focus();
     await page.keyboard.press("Escape");
     await popup.waitFor({ state: "hidden" });
-    // Radix returns focus after the portal unmounts.
+
     await toggle.and(page.locator(":focus")).waitFor();
     assert.ok(await toggle.evaluate((el) => el === document.activeElement));
     assert.equal(await toggle.evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
@@ -2418,7 +2416,6 @@ try {
   await page.locator(".ct-list").waitFor({ state: "visible" });
 
   if (process.argv.includes("--shared-spinners") || process.argv.includes("--spinner-only")) {
-    // The isolated plugin bundle consumes these tokens from the host theme.
     await page.addStyleTag({
       content: `:root {
         --motion-ease-spinner: cubic-bezier(0.37, 0, 0.63, 1);
@@ -2435,136 +2432,33 @@ try {
     await page.mouse.move(800, 700);
     await page.evaluate(() => {
       document.documentElement.style.colorScheme = "dark";
-
-      for (const theme of ["light", "dark"])
-        document.documentElement.style.setProperty(
-          "--omnyo-chat-spinner-2x-" + theme,
-          "url(/chat-spinner-" + theme + ".webp)",
-        );
       const fixture = globalThis.__rowInteractions;
       fixture.append(35);
 
       for (const id of ["extra-0", "extra-1", "extra-2"]) fixture.patch(id, { status: "active" });
     });
-    const target = row("active");
-    const strip = page.locator(".ct-spinner-track");
 
-    const shared = async () => {
-      await strip.waitFor({ state: "visible" });
-      await page.waitForFunction(
-        () => document.querySelectorAll(".ct-row[data-shared-spinner]").length >= 3,
+    await page.waitForFunction(() => {
+      const rings = [...document.querySelectorAll(".ct-dot-ring.omnyo-spinner")];
+
+      return (
+        rings.length >= 3 &&
+        rings.every(
+          (ring) =>
+            ring.tagName.toLowerCase() === "span" &&
+            ring.querySelector("svg") !== null &&
+            getComputedStyle(ring).opacity === "1" &&
+            ring.getAnimations({ subtree: true }).length === 1 &&
+            ring.getAnimations({ subtree: true }).every((a) => a.playState === "running"),
+        )
       );
-
-      return page.evaluate(() => {
-        const track = document.querySelector(".ct-spinner-track");
-        const rect = track.parentElement.getBoundingClientRect();
-        const cells = [...track.children];
-        const rings = [...document.querySelectorAll(".ct-row[data-shared-spinner] .ct-dot-ring")];
-        const animation = track.getAnimations()[0];
-
-        return {
-          count: cells.length,
-          active: animation.playState,
-          rate: animation.effect.getTiming().duration,
-          aligned: rings.every((ring, i) => {
-            const b = ring.parentElement.getBoundingClientRect();
-
-            return (
-              b.left + 8 === rect.left + 6 &&
-              b.top + 8 === rect.top + cells[i].offsetTop + 6 &&
-              getComputedStyle(ring).opacity === "0" &&
-              ring.getAnimations({ subtree: true }).every((a) => a.playState === "paused") &&
-              ring.closest(".ct-row").contains(document.elementFromPoint(b.left + 8, b.top + 8))
-            );
-          }),
-        };
-      });
-    };
-
-    const first = await shared();
-    assert.deepEqual([...spinnerArtwork], ["/chat-spinner-dark.webp"]);
-    assert.equal(first.active, "running");
-    assert.equal(first.aligned, true);
-    assert.ok(Math.abs(first.rate - 1720 / 0.9) < 0.001);
-    const before = await strip.evaluate((track) => getComputedStyle(track).transform);
-    await page.waitForFunction(
-      (t) => getComputedStyle(document.querySelector(".ct-spinner-track")).transform !== t,
-      before,
-    );
-    checks.push("One moving film, original row hit targets and paused sources");
-
-    const local = async () => {
-      await page.waitForFunction(() => {
-        const ring = document.querySelector('[data-sidebar-thread-id="active"] .ct-dot-ring');
-
-        return (
-          getComputedStyle(ring).opacity === "1" &&
-          ring.getAnimations({ subtree: true }).every((a) => a.playState === "running")
-        );
-      });
-    };
-
-    await target.hover();
-    await local();
-    await page.mouse.move(800, 700);
-    await page.waitForFunction(() =>
-      document
-        .querySelector('[data-sidebar-thread-id="active"]')
-        .parentElement.hasAttribute("data-shared-spinner"),
-    );
-
-    const advance = async (backgroundCommands, pace) => {
-      await patchThread("active", {
-        activity: { workflows: 0, backgroundAgents: 0, backgroundCommands, planMode: 0, goals: 0 },
-      });
-      await local();
-      await page.waitForFunction(
-        (rate) =>
-          document
-            .querySelector('[data-sidebar-thread-id="active"] .ct-dot-ring')
-            .getAnimations({ subtree: true })
-            .every((a) => Math.abs(a.playbackRate * 90 - rate) < 0.01),
-        pace,
-      );
-    };
-
-    await advance(1, 105);
-    await advance(2, 120);
-    assert.ok((await shared()).count < first.count);
-    await page.waitForFunction(
-      () =>
-        document
-          .querySelector('[data-sidebar-thread-id="active"]')
-          .parentElement.hasAttribute("data-shared-spinner"),
-      undefined,
-      { timeout: 6500 },
-    );
-    assert.deepEqual(await shared(), first);
-
-    const phaseError = await strip.evaluate((track) => {
-      const turns = [...document.querySelectorAll(".ct-row[data-shared-spinner] .ct-dot-ring")].map(
-        (ring) =>
-          ring.getAnimations().find((a) => a.animationName === "omnyo-spinner-turn").currentTime,
-      );
-
-      const turn = track.getAnimations()[0].effect.getTiming().duration;
-
-      const errors = turns.map((value, i) => {
-        const offset = parseFloat(track.children[i].style.backgroundPositionX) / 12;
-        const rotations = (value - turns[0]) / turn + offset / 256;
-
-        return Math.abs(rotations - Math.round(rotations));
-      });
-
-      return { drift: Math.max(...errors), stagger: Math.max(...turns) - Math.min(...turns) };
     });
-
-    assert.ok(phaseError.stagger > 100);
-    assert.ok(phaseError.drift < 1 / 256);
-    checks.push("Hover, independent 105% and 120% boosts and phase-preserving return");
+    assert.equal(await page.locator(".ct-spinner-track").count(), 0);
+    assert.equal(await page.locator("[data-shared-spinner]").count(), 0);
+    assert.deepEqual([...spinnerArtwork], []);
+    checks.push("Working rows use lightweight SVG arc spinners with no shared sprite strip");
 
     const stopped = async () => {
-      await strip.waitFor({ state: "detached" });
       await page.waitForFunction(() => {
         const rings = [...document.querySelectorAll(".ct-dot-ring.omnyo-spinner")];
 
@@ -2579,64 +2473,31 @@ try {
       });
     };
 
+    const running = async () => {
+      await page.waitForFunction(() => {
+        const rings = [...document.querySelectorAll(".ct-dot-ring.omnyo-spinner")];
+
+        return (
+          rings.length >= 3 &&
+          rings.every(
+            (ring) =>
+              getComputedStyle(ring).opacity === "1" &&
+              ring.getAnimations({ subtree: true }).every((a) => a.playState === "running"),
+          )
+        );
+      });
+    };
+
     await page.emulateMedia({ reducedMotion: "reduce" });
     await stopped();
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    assert.deepEqual(await shared(), first);
-
-    const visibility = (hidden) =>
-      page.evaluate((hidden) => {
-        if (hidden) Object.defineProperty(document, "hidden", { configurable: true, value: true });
-        else Reflect.deleteProperty(document, "hidden");
-        document.dispatchEvent(new Event("visibilitychange"));
-      }, hidden);
-
-    await visibility(true);
-    await stopped();
-    await visibility(false);
-    assert.deepEqual(await shared(), first);
-
-    await page.emulateMedia({ forcedColors: "active" });
-    await strip.waitFor({ state: "detached" });
-    await local();
-    await page.emulateMedia({ forcedColors: "none" });
-    assert.deepEqual(await shared(), first);
-    checks.push("Reduced motion and document visibility stop every ring and restore sharing");
-
-    await page.evaluate(() => (document.documentElement.style.colorScheme = "light"));
-    await frame();
-    assert.deepEqual(await shared(), first);
-    assert.deepEqual([...spinnerArtwork], ["/chat-spinner-dark.webp", "/chat-spinner-light.webp"]);
-    await page.evaluate(() =>
-      document.documentElement.style.removeProperty("--omnyo-chat-spinner-2x-light"),
-    );
-    await strip.waitFor({ state: "detached" });
-    await local();
-    await page.evaluate(() =>
-      document.documentElement.style.setProperty(
-        "--omnyo-chat-spinner-2x-light",
-        "url(/chat-spinner-light.webp)",
-      ),
-    );
-    assert.deepEqual(await shared(), first);
-    checks.push("Forced colors, missing assets and lazy theme changes");
-
-    await page.locator(".ct-list").evaluate((list) => (list.scrollTop = list.scrollHeight));
-    await strip.waitFor({ state: "detached" });
-    await page.locator(".ct-list").evaluate((list) => (list.scrollTop = 0));
-    assert.deepEqual(await shared(), first);
-    await page
-      .locator("main > div")
-      .first()
-      .evaluate((panel) => (panel.style.width = "284px"));
-    await frame();
-    assert.deepEqual(await shared(), first);
+    await running();
+    checks.push("Reduced motion pauses and restores SVG spinner rings");
 
     for (const id of ["extra-0", "extra-1", "extra-2", "active", "callback"])
       await patchThread(id, { status: "idle" });
-    await strip.waitFor({ state: "detached" });
     assert.equal(await page.locator("[data-shared-spinner]").count(), 0);
-    checks.push("Virtual scroll, resize and completion leave no stale rings");
+    checks.push("Completion leaves no stale spinner rings");
     await finishRun({ digest: true, closeServer: true });
   }
 
@@ -2748,7 +2609,7 @@ try {
       await frame();
     };
 
-    await expectPace(round, 90, 3);
+    await expectPace(round, 90, 1);
 
     const dot = row("active").locator('[data-dot="run"]');
     await dot.evaluate((node) => (node.style.translate = "-200vw"));
@@ -2774,20 +2635,15 @@ try {
     );
     checks.push("Clipped chat rings pause without boosting and resume on return");
 
-    const arcs = await ring.evaluate((node) =>
-      ["::before", "::after"].map((pseudo) => getComputedStyle(node, pseudo).backgroundImage),
-    );
-
-    assert.ok(arcs.every((image) => image.startsWith("conic-gradient")));
-    assert.notEqual(arcs[0], arcs[1]);
+    assert.equal(await ring.evaluate((node) => node.tagName.toLowerCase()), "svg");
     await commands(1);
-    await expectPace(round, 105, 3);
+    await expectPace(round, 105, 1);
     await commands(1);
     await commands(0);
-    await expectPace(round, 105, 3);
+    await expectPace(round, 105, 1);
     await commands(1);
-    await expectPace(round, 120, 3);
-    await expectPace(round, 90, 3);
+    await expectPace(round, 120, 1);
+    await expectPace(round, 90, 1);
     checks.push("Only activity increases boost both trails and rotation, then reset");
     await page.evaluate(() => {
       const drawer = document.querySelector("main");
@@ -3412,17 +3268,30 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
     await frame();
 
-    const summaryMask = () =>
+    const summaryStyle = () =>
       row("pinned")
         .locator(".ct-row-summary")
-        .evaluate((element) => getComputedStyle(element).maskImage);
+        .evaluate((element) => {
+          const style = getComputedStyle(element);
 
-    const restingMask = await summaryMask();
+          return {
+            maskImage: style.maskImage,
+            textOverflow: style.textOverflow,
+            paddingInlineEnd: parseFloat(style.paddingInlineEnd),
+          };
+        });
+
+    const restingSummary = await summaryStyle();
     await row("pinned").hover();
     await frame();
-    const hoverMask = await summaryMask();
-    assert.notEqual(hoverMask, restingMask, "hover fades the summary under the time and menu");
-    assert.match(hoverMask, /linear-gradient/u);
+    const hoverSummary = await summaryStyle();
+    assert.equal(restingSummary.maskImage, "none", "resting summary avoids GPU mask layers");
+    assert.equal(hoverSummary.maskImage, "none", "hovered summary avoids GPU mask layers");
+    assert.equal(hoverSummary.textOverflow, "ellipsis");
+    assert.ok(
+      hoverSummary.paddingInlineEnd > restingSummary.paddingInlineEnd,
+      "hover reserves room for the time and menu",
+    );
     await page.mouse.move(0, 0);
 
     await patchThread("pinned", {

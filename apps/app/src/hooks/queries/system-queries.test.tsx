@@ -26,6 +26,7 @@ import {
 } from "./query-keys";
 import {
   prefetchSystemExecutionOptions,
+  usePreloadThreadComposerModels,
   useKnownProviderModelCatalogScope,
   useHostProviderCliStatus,
   useSystemExecutionOptions,
@@ -299,6 +300,90 @@ describe("useSystemProviders", () => {
 
     expect(result.current.isPlaceholderData).toBe(true);
     expect(result.current.data).toEqual([usageProvider]);
+  });
+});
+
+describe("thread composer model preload", () => {
+  it.each(["host", "workspace"] as const)(
+    "shares the %s request with the mounted editor",
+    async (scope) => {
+      const { queryClient, wrapper } = createQueryClientTestHarness();
+
+      const provider = makeProviderInfo({
+        id: "codex",
+        capabilities: { modelCatalogScope: scope },
+      });
+
+      vi.mocked(sdk.system.executionOptions).mockResolvedValue({
+        ...EXECUTION_OPTIONS_RESPONSE,
+        providers: [provider],
+      });
+
+      const preload = renderHook(
+        () =>
+          usePreloadThreadComposerModels({
+            providerId: provider.id,
+            environmentId: "env-chat",
+            environmentHostId: "host-chat",
+          }),
+        { wrapper },
+      );
+
+      expect(sdk.system.executionOptions).not.toHaveBeenCalled();
+      queryClient.setQueryData(systemProvidersQueryKey(), [provider]);
+      await waitFor(() =>
+        expect(sdk.system.executionOptions).toHaveBeenCalledOnce(),
+      );
+      preload.unmount();
+
+      const routing =
+        scope === "host"
+          ? { hostId: "host-chat" }
+          : { environmentId: "env-chat" };
+
+      const { result } = renderHook(
+        () =>
+          useSystemExecutionOptions({ ...routing, providerId: provider.id }),
+        { wrapper },
+      );
+
+      expect(result.current.isSuccess).toBe(true);
+      expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+      expect(sdk.system.executionOptions).toHaveBeenCalledWith(
+        expect.objectContaining(routing),
+      );
+    },
+  );
+
+  it("keeps the active thread profile out of the unprofiled cache", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    vi.mocked(sdk.system.executionOptions).mockResolvedValue(
+      EXECUTION_OPTIONS_RESPONSE,
+    );
+
+    const route = {
+      environmentId: null,
+      hostId: null,
+      providerId: "claude-code",
+    };
+
+    renderHook(
+      () =>
+        usePreloadThreadComposerModels({
+          ...route,
+          claudeProfileId: "bound",
+        }),
+      { wrapper },
+    );
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(
+      queryClient.getQueryData(
+        systemExecutionOptionsQueryKey({ ...route, claudeProfileId: "bound" }),
+      ),
+    ).toEqual(EXECUTION_OPTIONS_RESPONSE);
+    expect(
+      queryClient.getQueryData(systemExecutionOptionsQueryKey(route)),
+    ).toBeUndefined();
   });
 });
 

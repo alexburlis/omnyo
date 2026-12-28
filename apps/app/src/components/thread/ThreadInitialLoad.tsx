@@ -1,5 +1,6 @@
 import {
   createContext,
+  startTransition,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -106,31 +107,39 @@ export function useThreadInitialLoadRevealed() {
   );
 }
 
-/** Commit the conversation first. A warm editor can follow in the next task. */
+/** Commit the conversation first. Only a cold editor needs a paint head start. */
 export function AfterThreadReadPaint({
   children,
   fallback,
   preload,
   isEditorLoaded,
+  isEditorWarm,
 }: {
   children: ReactNode;
   fallback: ReactNode;
   preload: () => void;
   isEditorLoaded?: () => boolean;
+  isEditorWarm?: () => boolean;
 }) {
   const revealed = useThreadInitialLoadRevealed();
 
   const [mounted, setMounted] = useState(false);
 
+  const warmNow = revealed && !mounted && isEditorWarm?.() === true;
+
+  if (warmNow) {
+    setMounted(true);
+  }
+
   useEffect(() => {
-    if (!revealed || mounted) return;
+    if (!revealed || mounted || warmNow) return;
 
     const mount = () => setMounted(true);
 
     if (isEditorLoaded?.()) {
-      const task = window.setTimeout(mount, 0);
+      startTransition(mount);
 
-      return () => window.clearTimeout(task);
+      return;
     }
 
     preload();
@@ -152,9 +161,9 @@ export function AfterThreadReadPaint({
       cancelAnimationFrame(frame);
       window.clearTimeout(task);
     };
-  }, [isEditorLoaded, mounted, preload, revealed]);
+  }, [isEditorLoaded, mounted, preload, revealed, warmNow]);
 
-  return mounted ? children : fallback;
+  return mounted || warmNow ? children : fallback;
 }
 
 export function useThreadInitialLoadPending(

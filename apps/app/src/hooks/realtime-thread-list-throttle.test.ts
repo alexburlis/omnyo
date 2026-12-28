@@ -7,6 +7,7 @@ import {
   shelvedThreadsListQueryKey,
   sidebarNavigationQueryKey,
   threadListQueryKey,
+  threadTimelineQueryKey,
 } from "./queries/query-keys";
 
 afterEach(() => {
@@ -60,6 +61,14 @@ it.each([
     );
 
     const stops = observers.map((observer) => observer.subscribe(() => {}));
+
+    stops.push(
+      new QueryObserver(queryClient, {
+        queryKey: threadTimelineQueryKey("thr_child"),
+        queryFn: async () => ({ rows: [] }),
+        staleTime: Infinity,
+      }).subscribe(() => {}),
+    );
 
     const inactiveKey = threadListQueryKey({
       archived: false,
@@ -168,6 +177,14 @@ it.each([
     }).subscribe(() => {}),
   );
 
+  stops.push(
+    new QueryObserver(queryClient, {
+      queryKey: threadTimelineQueryKey("thr_child"),
+      queryFn: async () => ({ rows: [] }),
+      staleTime: Infinity,
+    }).subscribe(() => {}),
+  );
+
   try {
     await vi.advanceTimersByTimeAsync(0);
     reads.forEach((read) => read.mockClear());
@@ -220,6 +237,14 @@ it("shares one background list refresh interval across structural and active-onl
     new QueryObserver(queryClient, {
       queryKey,
       queryFn: reads[index],
+      staleTime: Infinity,
+    }).subscribe(() => {}),
+  );
+
+  stops.push(
+    new QueryObserver(queryClient, {
+      queryKey: threadTimelineQueryKey("thr_child"),
+      queryFn: async () => ({ rows: [] }),
       staleTime: Infinity,
     }).subscribe(() => {}),
   );
@@ -286,7 +311,7 @@ it("refreshes visible membership on the next task even inside the background coo
     revision++;
     change("archived-changed");
     change("shelf-state-changed");
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(150);
     expect(observer.getCurrentResult().data).toBe(revision);
     expect(read).toHaveBeenCalledTimes(1);
   } finally {
@@ -332,7 +357,7 @@ it("finishes the current sidebar read and catches up once after a burst of backg
     await vi.advanceTimersByTimeAsync(1500);
     expect(read).toHaveBeenCalledTimes(1);
     finish?.();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(250);
     expect(observer.getCurrentResult().data).toBe(2);
     expect(read).toHaveBeenCalledTimes(2);
     move();

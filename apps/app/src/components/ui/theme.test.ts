@@ -909,79 +909,42 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     return source.slice(at, source.indexOf("}", at));
   }
 
-  const sweepPng = readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), "shine-sweep.png"),
-  );
-
-  function sweepChunks(png: Buffer): { type: string; data: Buffer }[] {
-    const chunks: { type: string; data: Buffer }[] = [];
-    let at = 8;
-
-    while (at < png.length) {
-      const length = png.readUInt32BE(at);
-      chunks.push({
-        type: png.toString("ascii", at + 4, at + 8),
-        data: png.subarray(at + 8, at + 8 + length),
-      });
-      at += length + 12;
-    }
-
-    return chunks;
-  }
-
-  it("promotes shimmering elements to their own layer only while active", () => {
+  it("promotes pulsing elements to their own opacity layer only while active", () => {
     expect(ruleBody("  .animate-shine-icon")).toMatch(
-      /will-change:\s*transform;/,
+      /will-change:\s*opacity;/,
     );
   });
 
-  it("sweeps with the animated mask image instead of a CSS animation", () => {
+  it("pulses with a compositor-only opacity keyframe instead of an APNG mask", () => {
     const shared = ruleBody("  .animate-shine-icon");
 
     expect(css).toMatch(/ {2}\.animate-shine,\n {2}\.animate-shine-icon \{/);
     expect(shared).toMatch(
-      /-webkit-mask-image:\s*url\("\.\/shine-sweep\.png"\);/,
+      /animation:\s*omnyo-shine-pulse 1\.8s ease-in-out infinite;/,
     );
-    expect(shared).toMatch(
-      /(?<!-)mask-image:\s*url\("\.\/shine-sweep\.png"\);/,
-    );
-    expect(shared).toMatch(/(?<!-)mask-size:\s*100% 100%;/);
-    expect(shared).toMatch(/(?<!-)mask-repeat:\s*no-repeat;/);
-    expect(shared).not.toMatch(/animation/);
+    expect(shared).not.toMatch(/mask-image|shine-sweep\.png/);
     expect(ruleBody("  .animate-shine")).not.toMatch(/animation|background/);
-    expect(css).not.toMatch(/@keyframes shine/);
+
+    const keyframes = css.match(
+      /@keyframes omnyo-shine-pulse \{[\s\S]*?\n\}/,
+    )?.[0];
+
+    expect(keyframes).toBeDefined();
+    expect(keyframes).toContain("opacity: 0.55;");
+    expect(keyframes).toContain("opacity: 1;");
   });
 
-  it("ships a looping one-second sweep small enough for Vite to inline", () => {
-    const chunks = sweepChunks(sweepPng);
-    const control = chunks.find((chunk) => chunk.type === "acTL")?.data;
-    const frames = chunks.filter((chunk) => chunk.type === "fcTL");
-
-    const seconds = frames.reduce(
-      (total, frame) =>
-        total + frame.data.readUInt16BE(20) / frame.data.readUInt16BE(22),
-      0,
-    );
-
-    expect(sweepPng.length).toBeLessThan(4096);
-    expect(control?.readUInt32BE(0)).toBe(frames.length);
-    expect(control?.readUInt32BE(4)).toBe(0);
-    expect(frames.length).toBeGreaterThanOrEqual(20);
-    expect(seconds).toBeCloseTo(1, 5);
-  });
-
-  it("drops the mask and releases the layer under inert, aria-hidden, hidden, or retention-hidden hosts", () => {
+  it("stops the pulse and releases the layer under inert, aria-hidden, hidden, or retention-hidden hosts", () => {
     const rule = css.match(
       /\[inert\] \.animate-shine,\s*\[inert\] \.animate-shine-icon,\s*\[aria-hidden="true"\] \.animate-shine,\s*\[aria-hidden="true"\] \.animate-shine-icon,\s*\[hidden\] \.animate-shine,\s*\[hidden\] \.animate-shine-icon,\s*\[data-omnyo-retention-hidden\] \.animate-shine,\s*\[data-omnyo-retention-hidden\] \.animate-shine-icon \{([^}]*)\}/,
     )?.[1];
 
     expect(rule).toBeDefined();
-    expect(rule).toMatch(/(?<!-)mask-image:\s*none;/);
-    expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+    expect(rule).toMatch(/animation:\s*none;/);
     expect(rule).toMatch(/will-change:\s*auto;/);
   });
 
-  it("drops the sweep under reduced motion", () => {
+  it("drops the pulse under reduced motion", () => {
     const reduced = css.slice(
       css.lastIndexOf(
         "@media (prefers-reduced-motion: reduce)",
@@ -994,18 +957,17 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     )?.[1];
 
     expect(rule).toBeDefined();
-    expect(rule).toMatch(/(?<!-)mask-image:\s*none;/);
-    expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+    expect(rule).toMatch(/animation:\s*none;/);
+    expect(rule).toMatch(/opacity:\s*1;/);
   });
 
-  it("drops the shimmer mask only when hidden and omits the SVG glass edge lens", () => {
+  it("pauses the pulse only when hidden and omits the SVG glass edge lens", () => {
     const rule = css.match(
       /:root\[data-document-hidden\] \.animate-shine,\s*:root\[data-document-hidden\] \.animate-shine-icon \{([^}]*)\}/,
     )?.[1];
 
     expect(rule).toBeDefined();
-    expect(rule).toMatch(/(?<!-)mask-image:\s*none;/);
-    expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+    expect(rule).toMatch(/animation-play-state:\s*paused;/);
     expect(rule).toMatch(/will-change:\s*auto;/);
     expect(css).not.toMatch(
       /html\[data-window-focused="false"\] \.animate-shine/,

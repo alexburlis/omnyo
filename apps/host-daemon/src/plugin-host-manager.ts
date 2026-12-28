@@ -8,6 +8,7 @@ import type { Readable } from "node:stream";
 import type {
   HostDaemonOnlineRpcCommand,
   HostDaemonOnlineRpcResult,
+  MemoryPressureSample,
 } from "@omnyo/host-daemon-contract";
 import type { HostPathWatchChange, HostWatcher } from "./watcher/index.js";
 import { jsonValueSchema, type JsonValue } from "@omnyo/domain";
@@ -129,7 +130,9 @@ interface PluginHostManagerOptions {
   }) => void;
   shellEnv?: () => NodeJS.ProcessEnv;
   hostWatcher?: Pick<HostWatcher, "watchPathRoot">;
+  getMemoryPressure?: () => MemoryPressureSample | undefined;
   workerIdleTimeoutMs?: number;
+  pressureWorkerIdleTimeoutMs?: number;
   workerStopGraceMs?: number;
   supersededLimitMs?: number;
   maxActiveCallsPerPlugin?: number;
@@ -151,7 +154,9 @@ const SUPERSEDED_LEASE_LIMIT_MS = 25 * 60 * 60_000;
 
 export const PLUGIN_HOST_REPLACING_ERROR_CODE = "plugin_host_replacing";
 
-const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 60_000;
+const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 10 * 60_000;
+
+const PRESSURE_WORKER_IDLE_TIMEOUT_MS = 60_000;
 
 const MAX_ACTIVE_CALLS_PER_PLUGIN = 256;
 
@@ -1445,8 +1450,28 @@ export class PluginHostManager {
 
         await this.stopWorker(worker, "host plugin worker became idle");
       });
-    }, this.options.workerIdleTimeoutMs ?? DEFAULT_WORKER_IDLE_TIMEOUT_MS);
+    }, this.resolveWorkerIdleTimeoutMs());
     worker.idleTimer.unref?.();
+  }
+
+  private resolveWorkerIdleTimeoutMs(): number {
+    if (this.options.workerIdleTimeoutMs !== undefined) {
+      return this.options.workerIdleTimeoutMs;
+    }
+
+    const pressure = this.options.getMemoryPressure?.();
+
+    if (
+      pressure?.status === "observed" &&
+      (pressure.level === "warning" || pressure.level === "critical")
+    ) {
+      return (
+        this.options.pressureWorkerIdleTimeoutMs ??
+        PRESSURE_WORKER_IDLE_TIMEOUT_MS
+      );
+    }
+
+    return DEFAULT_WORKER_IDLE_TIMEOUT_MS;
   }
 
   private callKey(command: {
@@ -1633,7 +1658,10 @@ export class PluginHostManager {
 
   private cancelledCallError(callId: string): Error {
     return Object.assign(
-      new Error(`host plugin call ${callId} was cancelled`),
+      new ExpectedCommandDispatchError(
+        "plugin_call_cancelled",
+        `host plugin call ${callId} was cancelled`,
+      ),
       { name: "AbortError" },
     );
   }

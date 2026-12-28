@@ -862,7 +862,7 @@ describe("createRealtimeCacheEffects", () => {
       expect(invalidated(firstProjectHistoryKey)).not.toBe(true);
       expect(invalidated(secondProjectHistoryKey)).not.toBe(true);
 
-      vi.advanceTimersByTime(50);
+      vi.advanceTimersByTime(1_500);
       expect(invalidated(firstProjectHistoryKey)).toBe(true);
       expect(invalidated(secondProjectHistoryKey)).toBe(true);
     },
@@ -879,7 +879,7 @@ describe("createRealtimeCacheEffects", () => {
     } = createRealtimeEffectsTestContext();
 
     emitThread("thr_1", ["thread-created"], { projectId: "project-1" });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(firstProjectHistoryKey)).toBe(true);
     expect(invalidated(secondProjectHistoryKey)).not.toBe(true);
   });
@@ -898,7 +898,7 @@ describe("createRealtimeCacheEffects", () => {
     ]);
 
     emitThread("thr_1", ["shelf-state-changed"], { projectId: "project-1" });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(shelvedListKey)).toBe(true);
     expect(invalidated(otherProjectListKey)).not.toBe(true);
   });
@@ -921,7 +921,7 @@ describe("createRealtimeCacheEffects", () => {
     ]);
 
     emitThread("thr_1", ["title-changed"], { projectId: "project-1" });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(p1List)).toBe(true);
     expect(invalidated(p1Archived)).toBe(true);
     expect(invalidated(globalList)).toBe(true);
@@ -948,7 +948,7 @@ describe("createRealtimeCacheEffects", () => {
       eventTypes: ["item/completed", "turn/completed"],
       projectId: "project-1",
     });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(threadSearchKey)).toBe(true);
   });
 
@@ -989,7 +989,7 @@ describe("createRealtimeCacheEffects", () => {
         JSON.stringify([threadSearchKey[0]]),
     );
 
-    expect(searchInvalidations).toHaveLength(2);
+    expect(searchInvalidations).toHaveLength(1);
     expect(searchInvalidations[0]?.[1]).toEqual({ cancelRefetch: false });
     expect(signals[0]?.aborted).toBe(false);
     expect(searchQueryFn).toHaveBeenCalledTimes(1);
@@ -1090,7 +1090,7 @@ describe("createRealtimeCacheEffects", () => {
         });
       }
 
-      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(1_500);
       expect(invalidated(unviewedTimelineKey)).toBe(false);
       expect(hasThreadTimelineUnseenEvents(queryClient, "thr_unviewed")).toBe(
         isBehind,
@@ -1244,10 +1244,10 @@ describe("createRealtimeCacheEffects", () => {
 
     for (const change of ["status-changed", "title-changed"] as const) {
       emitThread("thr_1", [change], { projectId: "project-1" });
-      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(1_500);
     }
 
-    expect(activeListQueryFn).toHaveBeenCalledTimes(1);
+    expect(activeListQueryFn).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(activeListQueryFn).toHaveBeenCalledTimes(2);
     expect(archivedListQueryFn).not.toHaveBeenCalled();
@@ -1256,7 +1256,7 @@ describe("createRealtimeCacheEffects", () => {
     expect(invalidated(globalArchivedListKey)).toBe(true);
 
     emitThread("thr_1", ["archived-changed"], { projectId: "project-1" });
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(archivedListQueryFn).toHaveBeenCalledTimes(1);
     expect(globalArchivedListQueryFn).toHaveBeenCalledTimes(1);
   });
@@ -1292,7 +1292,7 @@ describe("createRealtimeCacheEffects", () => {
       emitThread("thr_1", ["events-appended"], {
         eventTypes: ["turn/completed"],
       });
-      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(1_500);
       expect(pullRequestQueryFn).toHaveBeenCalledTimes(1);
       expect(queryClient.getQueryData(pullRequestKey)).toEqual(nextPullRequest);
     },
@@ -1321,7 +1321,7 @@ describe("createRealtimeCacheEffects", () => {
       [p2, []],
     ]);
     emitThread("thr_1", ["title-changed"]);
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(p1)).toBe(true);
     expect(invalidated(p2)).toBe(true);
   });
@@ -1371,7 +1371,7 @@ describe("createRealtimeCacheEffects", () => {
     sidebarFn.mockClear();
 
     emitThread("thr_1", ["read-state-changed"]);
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(threadFn).not.toHaveBeenCalled();
     expect(listFn).not.toHaveBeenCalled();
     expect(sidebarFn).not.toHaveBeenCalled();
@@ -1588,14 +1588,14 @@ describe("createRealtimeCacheEffects", () => {
     emitThread("thr_1", ["events-appended"], {
       eventTypes: ["item/agentMessage/delta"],
     });
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(queryFn).toHaveBeenCalledTimes(1);
     expect(signals[0]?.aborted).toBe(false);
 
     emitThread("thr_1", ["events-appended"], {
       eventTypes: ["client/turn/requested"],
     });
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(signals[0]?.aborted).toBe(true);
     expect(queryFn).toHaveBeenCalledTimes(2);
     resolvers[1]?.({ serviceTier: "default" });
@@ -1650,7 +1650,7 @@ describe("createRealtimeCacheEffects", () => {
     expect(invalidated(flippedThreadKey)).toBe(true);
     expect(invalidated(streamingTimelineKey)).not.toBe(true);
 
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(streamingTimelineKey)).toBe(true);
   });
 
@@ -1693,7 +1693,7 @@ describe("createRealtimeCacheEffects", () => {
       eventTypes: ["system/error"],
       projectId: "project-1",
     });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(timelineKey)).toBe(true);
     expect(invalidated(threadKey)).not.toBe(true);
     expect(invalidated(promptHistoryKey)).not.toBe(true);
@@ -1714,7 +1714,7 @@ describe("createRealtimeCacheEffects", () => {
       eventTypes: ["item/started"],
       projectId: "project-1",
     });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(threadKey)).toBe(true);
 
     seed([[threadKey, { activeBackgroundAgentCount: 1, id: "thr_1" }]]);
@@ -1723,7 +1723,7 @@ describe("createRealtimeCacheEffects", () => {
       eventTypes: ["item/completed"],
       projectId: "project-1",
     });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(threadKey)).toBe(true);
   });
 
@@ -1888,7 +1888,7 @@ describe("createRealtimeCacheEffects", () => {
       eventTypes: ["client/turn/requested"],
     });
     emitThread("thr_1", ["events-appended"], { eventTypes: ["system/error"] });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(promptHistoryKey)).toBe(true);
   });
 
@@ -1908,7 +1908,7 @@ describe("createRealtimeCacheEffects", () => {
     ]);
 
     emitThread("thr_1", ["queue-changed"], { projectId: "project-1" });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(queuedMessagesKey)).toBe(true);
     expect(invalidated(promptHistoryKey)).toBe(true);
     expect(invalidated(threadKey)).not.toBe(true);
@@ -1935,7 +1935,7 @@ describe("createRealtimeCacheEffects", () => {
     expect(queryFn).toHaveBeenCalledTimes(1);
 
     emitThread("thr_1", ["queue-changed"], { projectId: "project-1" });
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(1_500);
 
     expect(queryFn).toHaveBeenCalledTimes(1);
     expect(signals[0]?.aborted).toBe(false);
@@ -1968,7 +1968,7 @@ describe("createRealtimeCacheEffects", () => {
     fn2.mockClear();
 
     emitThread("thr_1", ["read-state-changed"], { projectId: "project-1" });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(fn1).not.toHaveBeenCalled();
     expect(fn2).not.toHaveBeenCalled();
     expect(invalidated(p1)).toBe(true);
@@ -1999,7 +1999,7 @@ describe("createRealtimeCacheEffects", () => {
       hasPendingInteraction: true,
       projectId: "project-1",
     });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
 
     expect(
       queryClient
@@ -2202,7 +2202,7 @@ describe("createRealtimeCacheEffects", () => {
     expect(sidebarFn).toHaveBeenCalledTimes(1);
 
     emitThread("thr_1", ["title-changed"], { projectId: "project-1" });
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(sidebarFn).toHaveBeenCalledTimes(2);
     const staleResponse = responses.shift();
 
@@ -2241,7 +2241,7 @@ describe("createRealtimeCacheEffects", () => {
     ]);
 
     emitThread("thr_1", ["parent-changed"], { projectId: "project-1" });
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(threadKey)).toBe(true);
     expect(invalidated(p1)).toBe(true);
     expect(invalidated(p2)).not.toBe(true);
@@ -2350,7 +2350,7 @@ describe("createRealtimeCacheEffects", () => {
     ]);
 
     emitThread("thr_1", ["history-compacted"]);
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(invalidated(timelineKey)).toBe(true);
     expect(queryClient.getQueryData(turnDetailsKey)).toBeUndefined();
     expect(queryClient.getQueryState(turnDetailsKey)).toBeUndefined();
@@ -2380,7 +2380,7 @@ describe("createRealtimeCacheEffects", () => {
     ]);
 
     emitThread("thr_1", ["thread-deleted"]);
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(queryClient.getQueryData(timelineKey)).toBeUndefined();
     expect(queryClient.getQueryData(turnDetailsKey)).toBeUndefined();
   });
@@ -2393,7 +2393,7 @@ describe("createRealtimeCacheEffects", () => {
 
     emitThread("thr_1", ["terminals-changed"]);
     expect(invalidated(terminalKey)).not.toBe(true);
-    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(terminalKey)).toBe(true);
   });
 
@@ -2958,7 +2958,7 @@ describe("createRealtimeCacheEffects", () => {
 
       emitThread("thr_1", ["events-appended"]);
       visibility.setVisible(false);
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(1_500);
       emitEnv("env-1", ["work-status-changed"]);
       emitHost(["host-connected"]);
       emitSystem(["config-changed"]);
@@ -2996,7 +2996,7 @@ describe("createRealtimeCacheEffects", () => {
         vi.advanceTimersByTime(250);
         expect(invalidated(timelineKey)).toBe(false);
 
-        vi.advanceTimersByTime(1_000);
+        vi.advanceTimersByTime(1_250);
         expect(invalidated(timelineKey)).toBe(true);
       } finally {
         vi.unstubAllGlobals();

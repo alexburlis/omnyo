@@ -86,7 +86,16 @@ function readEntries(): Entry[] {
   }
 }
 
-function persist(): void {
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+let flushListenerRegistered = false;
+
+function flushPersist(): void {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+
   const key = storageKey();
 
   if (key === null) return;
@@ -100,6 +109,21 @@ function persist(): void {
   } catch (error) {
     console.warn("Pending messages are retained in memory only", error);
   }
+}
+
+function ensureFlushListener(): void {
+  if (flushListenerRegistered || typeof window === "undefined") return;
+  flushListenerRegistered = true;
+  window.addEventListener("beforeunload", flushPersist);
+  window.addEventListener("pagehide", flushPersist);
+}
+
+function persist(): void {
+  if (typeof window === "undefined") return;
+  ensureFlushListener();
+
+  if (persistTimer !== null) return;
+  persistTimer = setTimeout(flushPersist, 0);
 }
 
 export function beginComposerSubmission({

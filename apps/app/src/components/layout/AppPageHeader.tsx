@@ -122,7 +122,7 @@ export function AppPageHeader({
       data-dense-row={denseRow ? "" : undefined}
       data-type-scale="chrome"
       data-scroll-under={scrollUnder ? "" : undefined}
-      data-scrolled={scrollUnder && toolbarScrolled ? "" : undefined}
+      data-scrolled={toolbarScrolled ? "true" : undefined}
       onClick={
         isCompactViewport
           ? (event) => {

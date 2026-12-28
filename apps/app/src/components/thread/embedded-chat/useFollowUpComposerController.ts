@@ -274,13 +274,15 @@ export function useFollowUpInlineQueuedEditor({
     ],
   );
 
+  const onSaveInlineQueuedMessageRef = useLatestRef(onSaveInlineQueuedMessage);
+
   const handleInlineComposerSubmit = useCallback(() => {
-    void onSaveInlineQueuedMessage();
-  }, [onSaveInlineQueuedMessage]);
+    void onSaveInlineQueuedMessageRef.current();
+  }, [onSaveInlineQueuedMessageRef]);
 
   const handleQueuedHostSubmit = useCallback(async () => {
-    await onSaveInlineQueuedMessage();
-  }, [onSaveInlineQueuedMessage]);
+    await onSaveInlineQueuedMessageRef.current();
+  }, [onSaveInlineQueuedMessageRef]);
 
   const {
     host: queuedPluginComposerHost,

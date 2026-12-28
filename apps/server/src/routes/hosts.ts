@@ -92,6 +92,10 @@ import {
   callHostRetryableOnlineRpc,
 } from "../services/hosts/online-rpc.js";
 import {
+  createAsyncTtlMemo,
+  type AsyncTtlMemo,
+} from "../services/lib/async-ttl-memo.js";
+import {
   countBlockingActiveThreadsForMacosRepair,
   dismissCaughtMacosPermission,
   isMacosLaunchAgentRepairPending,
@@ -128,6 +132,54 @@ const PROVIDER_CLI_INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
 const FOLDER_PICKER_TIMEOUT_MS = 10 * 60 * 1000;
 
 const SPOTLIGHT_ADMIN_ACTION_TIMEOUT_MS = 5 * 60 * 1000;
+
+const MACOS_PERMISSIONS_CACHE_TTL_MS = 60_000;
+
+const macosPermissionsCaches = new WeakMap<
+  object,
+  AsyncTtlMemo<string, HostDaemonOnlineRpcResult<"host.macos_permissions">>
+>();
+
+function getMacosPermissionsCache(
+  deps: Pick<ServerAppDeps, "db" | "hub">,
+): AsyncTtlMemo<string, HostDaemonOnlineRpcResult<"host.macos_permissions">> {
+  let cache = macosPermissionsCaches.get(deps.db);
+
+  if (cache === undefined) {
+    cache = createAsyncTtlMemo<
+      string,
+      HostDaemonOnlineRpcResult<"host.macos_permissions">
+    >({
+      ttlMs: MACOS_PERMISSIONS_CACHE_TTL_MS,
+      maxEntries: 128,
+      staleWhileRevalidate: true,
+    });
+    macosPermissionsCaches.set(deps.db, cache);
+
+    if (typeof deps.hub.onChangedMessage === "function") {
+      deps.hub.onChangedMessage((message) => {
+        if (
+          message.entity === "host" &&
+          message.changes.some(
+            (change) =>
+              change === "host-connected" || change === "host-disconnected",
+          )
+        ) {
+          cache!.invalidateWhere((key) => key === message.id);
+        }
+      });
+    }
+  }
+
+  return cache;
+}
+
+function invalidateMacosPermissionsCache(
+  deps: Pick<ServerAppDeps, "db" | "hub">,
+  hostId: string,
+): void {
+  macosPermissionsCaches.get(deps.db)?.invalidateWhere((key) => key === hostId);
+}
 
 function providerCliInstallEventsToNdjson(events: readonly unknown[]): string {
   return events.map((event) => `${JSON.stringify(event)}\n`).join("");
@@ -846,11 +898,18 @@ export function registerHostRoutes(
     assertHostAllowedForCaller(context, hostId, "inspect macOS permissions");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
-    const result = await callHostRetryableOnlineRpc(deps, {
+    const refresh = context.req.query("refresh") === "true";
+
+    const result = await getMacosPermissionsCache(deps).run(
       hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: { type: "host.macos_permissions" },
-    });
+      () =>
+        callHostRetryableOnlineRpc(deps, {
+          hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: { type: "host.macos_permissions" },
+        }),
+      refresh,
+    );
 
     // INVARIANT: Only the idle repair path can verify whether a queued restart is still needed.
     const caughtIssues = reconcileCaughtMacosPermissions(
@@ -889,6 +948,8 @@ export function registerHostRoutes(
       hostId,
       payload.mode,
     );
+
+    invalidateMacosPermissionsCache(deps, hostId);
 
     if (result === null) {
       throw new ApiError(
@@ -950,6 +1011,8 @@ export function registerHostRoutes(
       hostId,
       permission: payload.permission,
     });
+
+    invalidateMacosPermissionsCache(deps, hostId);
 
     return context.json({ dismissed });
   });

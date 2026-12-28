@@ -1,6 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { Editor, type EditorOptions } from "@tiptap/react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Editor, type EditorOptions, type JSONContent } from "@tiptap/react";
 import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
+import {
+  claimPromptEditor,
+  type ClaimedPromptEditor,
+  type PromptEditorDynamicBindings,
+} from "./prompt-editor-pool";
 
 type HandleDomEvents = NonNullable<
   EditorOptions["editorProps"]["handleDOMEvents"]
@@ -125,23 +130,50 @@ function buildStableEditorOptions(optionsRef: {
 
 export function usePersistentTipTapEditor(
   options: Partial<EditorOptions>,
+  poolConfig?: {
+    bindings: PromptEditorDynamicBindings;
+    initialContent: JSONContent | string;
+  },
 ): Editor | null {
   const latestOptionsRef = useRef(options);
   latestOptionsRef.current = options;
+  const latestBindingsRef = useRef(poolConfig?.bindings ?? null);
+  latestBindingsRef.current = poolConfig?.bindings ?? null;
+  const initialContentRef = useRef(poolConfig?.initialContent ?? "");
+  initialContentRef.current = poolConfig?.initialContent ?? "";
   const keptLifecycle = useKeptThreadLifecycle();
   const editorRef = useRef<Editor | null>(null);
+  const claimedRef = useRef<ClaimedPromptEditor | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const destroyTimerRef = useRef<number | null>(null);
   const unregisterEvictionRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
+  if (claimedRef.current !== null && poolConfig !== undefined) {
+    claimedRef.current.updateBindings(poolConfig.bindings);
+  }
+
+  useLayoutEffect(() => {
     if (destroyTimerRef.current !== null) {
       window.clearTimeout(destroyTimerRef.current);
       destroyTimerRef.current = null;
     }
 
     if (editorRef.current === null || editorRef.current.isDestroyed) {
-      const instance = new Editor(buildStableEditorOptions(latestOptionsRef));
+      let instance: Editor;
+      let claimed: ClaimedPromptEditor | null = null;
+
+      if (latestBindingsRef.current !== null) {
+        claimed = claimPromptEditor(
+          latestBindingsRef.current,
+          initialContentRef.current,
+        );
+        instance = claimed.editor;
+        claimedRef.current = claimed;
+      } else {
+        instance = new Editor(buildStableEditorOptions(latestOptionsRef));
+        claimedRef.current = null;
+      }
+
       editorRef.current = instance;
       setEditor(instance);
 
@@ -153,9 +185,12 @@ export function usePersistentTipTapEditor(
 
           if (editorRef.current === instance) {
             editorRef.current = null;
+            claimedRef.current = null;
           }
 
-          if (!instance.isDestroyed) {
+          if (claimed !== null) {
+            claimed.destroy();
+          } else if (!instance.isDestroyed) {
             instance.destroy();
           }
         });
@@ -166,6 +201,7 @@ export function usePersistentTipTapEditor(
 
     return () => {
       const current = editorRef.current;
+      const currentClaimed = claimedRef.current;
 
       if (keptLifecycle !== null) {
         if (
@@ -182,12 +218,15 @@ export function usePersistentTipTapEditor(
       destroyTimerRef.current = window.setTimeout(() => {
         destroyTimerRef.current = null;
 
-        if (current && !current.isDestroyed) {
+        if (currentClaimed !== null) {
+          currentClaimed.destroy();
+        } else if (current && !current.isDestroyed) {
           current.destroy();
         }
 
         if (editorRef.current === current) {
           editorRef.current = null;
+          claimedRef.current = null;
           setEditor(null);
         }
       }, 1);

@@ -167,6 +167,13 @@ import {
 } from "./desktop-platform.js";
 import { STARTUP_ACTION_CHANNEL } from "./local-view.js";
 
+function supportsWindowVibrancy(): boolean {
+  return (
+    process.argv.includes("--omnyo-window-vibrancy=sidebar") ||
+    process.argv.includes("--omnyo-window-vibrancy=supported")
+  );
+}
+
 function createInitialDesktopInfo(): OmnyoDesktopInfo {
   return {
     downloadState: "idle",
@@ -174,7 +181,7 @@ function createInitialDesktopInfo(): OmnyoDesktopInfo {
     latestVersion: null,
     pendingVersion: null,
     platform: resolveDesktopPlatform(process.platform),
-    windowVibrancy: process.argv.includes("--omnyo-window-vibrancy=sidebar"),
+    windowVibrancy: supportsWindowVibrancy(),
     updateAvailable: false,
     updateDownloaded: false,
     version: getDesktopVersion(process.env.OMNYO_DESKTOP_VERSION),
@@ -650,7 +657,7 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     return currentInfo.pendingVersion;
   },
   platform: resolveDesktopPlatform(process.platform),
-  windowVibrancy: process.argv.includes("--omnyo-window-vibrancy=sidebar"),
+  windowVibrancy: supportsWindowVibrancy(),
   get serverDaemonLogsAvailable() {
     return currentInfo.serverDaemonLogsAvailable;
   },

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   BottomAnchorActionsContext,
   BottomAnchorContext,
+  BottomAnchoredScrollBody,
   type BottomAnchorContextValue,
 } from "@/components/ui/bottom-anchored-scroll-body";
 import {
@@ -93,6 +94,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -146,6 +148,7 @@ it("builds scroll range for short rows in the first deferred pass without delayi
   const view = draw({ count: 200, onCommit });
 
   expect(mounted).toHaveLength(12);
+  expect(onCommit).toHaveBeenCalledTimes(2);
   const list = screen.getByText("Message 199").parentElement;
   Object.defineProperty(list, "offsetHeight", {
     get: () => mounted.length * 68 + 48,
@@ -211,13 +214,32 @@ it("progressively prepends after first paint and preserves a reader's existing a
   );
 });
 
-it("fills oversized viewports and leaves restored or targeted history fully mounted", () => {
+it("fills a short chat before paint when the scroll body mounts with its list", () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(934);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(934);
+  const onCommit = vi.fn();
+  render(
+    <BottomAnchoredScrollBody footer={null} maxWidthClassName="max-w-none">
+      <Timeline count={20} onCommit={onCommit} />
+    </BottomAnchoredScrollBody>,
+  );
+  expect(mounted).toHaveLength(20);
+  expect(onCommit).toHaveBeenCalledTimes(4);
+  expect(
+    screen.queryByRole("button", { name: "Show earlier messages" }),
+  ).toBeNull();
+});
+
+it("bounds work on oversized viewports and leaves restored history fully mounted", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   Object.defineProperty(viewport, "scrollHeight", {
     configurable: true,
-    value: 200,
+    value: 500,
   });
-  const view = draw({ count: 40 });
-  expect(mounted).toHaveLength(40);
+  const view = draw({ count: 400 });
+  expect(mounted).toHaveLength(24);
+  flushBackground();
+  expect(mounted).toHaveLength(30);
   view.unmount();
   mounted = [];
   anchor.initialRestoreRowId = "0";

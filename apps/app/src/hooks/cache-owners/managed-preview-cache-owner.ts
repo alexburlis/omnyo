@@ -114,5 +114,8 @@ export function invalidateManagedPreviews(
   void args.queryClient.invalidateQueries({
     queryKey: managedPreviewsQueryKey(args.threadId),
   });
-  void invalidateManagedPreviewStatus(args);
+
+  if (args.previewId !== undefined) {
+    void invalidateManagedPreviewStatus(args);
+  }
 }

@@ -53,8 +53,6 @@ import {
 } from "./lib/inbox.ts";
 import { type NeedsYouTone } from "./lib/needs-you.ts";
 import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
-import { SharedChatSpinners } from "./components/shared-chat-spinners.tsx";
-import "./components/shared-chat-spinners.css";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
 import {
@@ -825,7 +823,6 @@ function ChatList(props: PluginThreadListProps) {
     [collectedProjectItems, projects],
   );
 
-  // Coworkers live in the Bots space. Their claims still keep their runs out of the list.
   const projectItems = useMemo(() => withoutCoworkerItems(knownProjectItems), [knownProjectItems]);
 
   const claims = useMemo(
@@ -1480,9 +1477,7 @@ function ChatList(props: PluginThreadListProps) {
 
           try {
             await sdk.threads.experimental_continue({ threadId: id, now: true });
-          } catch {
-            // Continuation cache owner already rolls back failed items individually.
-          }
+          } catch {}
         }
       });
 
@@ -1491,12 +1486,22 @@ function ChatList(props: PluginThreadListProps) {
     [sdk],
   );
 
+  const [inboxVisibleOrder, setInboxVisibleOrder] = useState<readonly string[]>([]);
+
+  const handleInboxVisibleOrder = useCallback((next: readonly string[]) => {
+    setInboxVisibleOrder((previous) =>
+      previous.length === next.length && previous.every((id, index) => id === next[index])
+        ? previous
+        : next,
+    );
+  }, []);
+
   const selectionOrder = useMemo(
     () =>
       view === "projects"
         ? items.flatMap((item) => (item.kind === "chat" ? [item.thread.id] : []))
-        : null,
-    [items, view],
+        : inboxVisibleOrder,
+    [items, view, inboxVisibleOrder],
   );
 
   const replyTo = useCallback(
@@ -1583,6 +1588,7 @@ function ChatList(props: PluginThreadListProps) {
               tagOf={tagOf}
               onTag={setTag}
               onToggleSection={toggleInboxSection}
+              onVisibleOrderChange={handleInboxVisibleOrder}
               onNavigate={onNavigate}
             />
           ) : scopedGroup !== null &&
@@ -1805,7 +1811,6 @@ function ChatList(props: PluginThreadListProps) {
           {hint === null ? null : <HoverHint hint={hint} onDismiss={endHint} />}
         </ChatSelection>
       </InboxViewMenu>
-      {status === "ready" && view !== "inbox" && items.length > 1 ? <SharedChatSpinners /> : null}
       <OverlayScrollbar target={scrollRef} topInset={toolbarHeight} />
       {taskManagerInFooter ? null : (
         <div className="ct-task-footer">
