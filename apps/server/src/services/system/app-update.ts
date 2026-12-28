@@ -39,6 +39,8 @@ import {
 
 const SOURCE_CHECK_TTL_MS = 60 * 60 * 1000;
 
+const PUBLIC_CHECK_FAILURE_RETRY_MS = 30_000;
+
 const FIRST_STATUS_WAIT_MS = 1_000;
 
 const RESTART_RECHECK_MS = 2_000;
@@ -1097,7 +1099,14 @@ export function createAppUpdateService(
           return publicCheck;
         }
 
+        const changed =
+          JSON.stringify(publicCheck) !== JSON.stringify(parsed.data);
+
         publicCheck = parsed.data;
+
+        if (changed) {
+          args.notifyChanged();
+        }
 
         return parsed.data;
       } catch (error) {
@@ -1126,11 +1135,16 @@ export function createAppUpdateService(
       return refreshPublicCheck(launcher);
     }
 
+    const effectiveTtlMs =
+      publicCheck === null || publicCheck.blocked?.reason === "fetch-failed"
+        ? Math.min(sourceCheckTtlMs, PUBLIC_CHECK_FAILURE_RETRY_MS)
+        : sourceCheckTtlMs;
+
     if (
       lastPublicCheckAttemptAt === null ||
-      now() - lastPublicCheckAttemptAt >= sourceCheckTtlMs
+      now() - lastPublicCheckAttemptAt >= effectiveTtlMs
     ) {
-      void refreshPublicCheck(launcher).then(() => args.notifyChanged());
+      void refreshPublicCheck(launcher);
     }
 
     return publicCheck;

@@ -4,7 +4,13 @@ import {
   retireCompletedOmnyoStateAdmissionV1,
 } from "@omnyo/config/omnyo-state-startup";
 import { ProjectCommandCatalogs } from "./services/threads/project-command-catalogs.js";
+import { setDefaultResultOrder } from "node:dns";
 import { randomUUID } from "node:crypto";
+
+try {
+  setDefaultResultOrder("ipv4first");
+} catch {}
+
 import { ApiError } from "./errors.js";
 import { OWNER_AUDIENCE } from "./ws/audience.js";
 import { readPrimaryHostIdFromDataDir } from "./services/hosts/primary-host-id.js";

@@ -878,3 +878,61 @@ it("preserves a verified downloaded update when updater emits error during artif
   expect(owner.getInfo().pendingVersion).toBe("1.0.1");
   owner.stop();
 });
+
+it("times out a hung updater check without locking future checks", async () => {
+  const updater = new DesktopAutoUpdaterAdapterStub();
+  const messages = createLoggerMessages();
+
+  const pending: {
+    resolve: ((value: UpdateCheckResult | null) => void) | null;
+  } = { resolve: null };
+
+  const pendingCheck = new Promise<UpdateCheckResult | null>((resolve) => {
+    pending.resolve = resolve;
+  });
+
+  let callCount = 0;
+
+  updater.checkForUpdates = () => {
+    callCount += 1;
+
+    if (callCount === 1) {
+      return pendingCheck;
+    }
+
+    return Promise.resolve(
+      createUpdateCheckResult("1.0.0", {
+        isUpdateAvailable: false,
+        runtimeVersion: "1.0.0",
+      }),
+    );
+  };
+
+  const owner = createDesktopAutoUpdateService({
+    checkTimeoutMs: 25,
+    currentVersion: "1.0.0",
+    enabled: true,
+    feedConfig: {
+      provider: "generic",
+      channel: "latest",
+      url: "https://fixture.invalid/releases/",
+    },
+    forceDevUpdateConfig: false,
+    inspectArtifact: inspectFixtureArtifact,
+    logger: createLogger(messages),
+    platform: "macos",
+    updater,
+  });
+
+  const timedOutInfo = await owner.checkForUpdates();
+  expect(callCount).toBe(1);
+  expect(timedOutInfo.downloadState).toBe("idle");
+  expect(messages.warnings.join(" ")).toContain("timed out after 25ms");
+
+  const recoveredInfo = await owner.checkForUpdates();
+  expect(callCount).toBe(2);
+  expect(recoveredInfo.latestVersion).toBe("1.0.0");
+
+  pending.resolve?.(null);
+  owner.stop();
+});

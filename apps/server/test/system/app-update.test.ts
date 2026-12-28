@@ -2636,4 +2636,71 @@ describe("public coordinator updates", () => {
       service.dispose();
     }
   });
+
+  it("retries transient fetch-failed public checks after 30s and notifies on forceRefresh change", async () => {
+    let clock = 1_000_000;
+    const launcher = new FakeLauncher();
+    let checkCalls = 0;
+
+    launcher.respond = async (request) => {
+      if (request.type === "check-public") {
+        checkCalls += 1;
+
+        if (checkCalls === 1) {
+          return {
+            blocked: {
+              message: "Could not fetch public release feed: fetch failed",
+              reason: "fetch-failed",
+            },
+            currentVersion: "1.0.0",
+            incoming: null,
+          };
+        }
+
+        return {
+          blocked: null,
+          currentVersion: "1.0.0",
+          incoming: publicIncoming,
+        };
+      }
+
+      return null;
+    };
+
+    const { service, notifyChanged } = createService({
+      launcher,
+      mode: "public",
+      now: () => clock,
+    });
+
+    try {
+      const first = await service.getStatus({ forceRefresh: true });
+      expect(first.blocked?.reason).toBe("fetch-failed");
+      const notificationsAfterFail = notifyChanged.mock.calls.length;
+
+      clock += 10_000;
+      await service.getStatus({ forceRefresh: false });
+      expect(checkCalls).toBe(1);
+
+      clock += 25_000;
+      await service.getStatus({ forceRefresh: false });
+      await vi.waitFor(() => expect(checkCalls).toBe(2));
+      await vi.waitFor(() =>
+        expect(notifyChanged.mock.calls.length).toBeGreaterThan(
+          notificationsAfterFail,
+        ),
+      );
+
+      const cleared = await service.getStatus({ forceRefresh: false });
+      expect(cleared.blocked).toBeNull();
+      expect(cleared.available?.version).toBe("1.0.1");
+
+      const beforeForce = notifyChanged.mock.calls.length;
+      checkCalls = 0;
+      await service.getStatus({ forceRefresh: true });
+      expect(notifyChanged.mock.calls.length).toBeGreaterThan(beforeForce);
+    } finally {
+      service.dispose();
+    }
+  });
 });

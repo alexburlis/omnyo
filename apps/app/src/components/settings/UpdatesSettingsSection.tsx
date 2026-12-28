@@ -639,10 +639,12 @@ export function OmnyoAppUpdateRows({
         installKind={systemVersion?.installKind ?? null}
         status={appUpdate}
         applyPending={applyPending}
+        isChecking={isChecking}
         settledStatus={settledStatus}
         row={row}
         onApply={onApplyAppUpdate}
         onCancel={onCancelAppUpdate}
+        onRetryAppCheck={onRetryAppCheck}
         cancelPending={cancelPending}
         onShowResult={onShowAppUpdateResult}
       />
@@ -757,10 +759,12 @@ function InAppUpdateRow({
   status,
   installKind,
   applyPending,
+  isChecking,
   settledStatus,
   row,
   onApply,
   onCancel,
+  onRetryAppCheck,
   cancelPending,
   onShowResult,
 }: {
@@ -768,10 +772,12 @@ function InAppUpdateRow({
   status: SystemAppUpdateStatus;
   installKind: SystemVersionResponse["installKind"];
   applyPending: boolean;
+  isChecking: boolean;
   settledStatus: ReactNode;
   row: OmnyoAppRowRenderer;
   onApply: ((intent: AppUpdateIntent) => void) | null;
   onCancel: (() => void) | null;
+  onRetryAppCheck: (() => void) | null;
   cancelPending: boolean;
   onShowResult: ((result: SystemAppUpdateResult) => void) | null;
 }) {
@@ -995,7 +1001,15 @@ function InAppUpdateRow({
   if (status.blocked !== null) {
     return row(
       name,
-      null,
+      status.blocked.reason === "fetch-failed" && onRetryAppCheck !== null ? (
+        <RowStateControl
+          state="failed"
+          buttonLabel="Retry"
+          actionLabel="Retry the release check"
+          loading={isChecking}
+          onClick={onRetryAppCheck}
+        />
+      ) : null,
       undefined,
       <div className="space-y-1.5">
         <span>{status.blocked.message}</span>
@@ -2129,11 +2143,9 @@ export function UpdatesSettingsSection() {
         hydrateSystemVersionCache({ queryClient, version: appCheck.value });
       }
 
-      await Promise.all(
-        connectedHostIds.map((hostId) =>
-          invalidateHostProviderCliStatus({ queryClient, hostId }),
-        ),
-      );
+      for (const hostId of connectedHostIds) {
+        void invalidateHostProviderCliStatus({ queryClient, hostId });
+      }
     });
   }
 

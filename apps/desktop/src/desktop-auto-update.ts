@@ -59,6 +59,7 @@ interface PreparedUpdate extends DownloadedUpdate {
 }
 
 interface CreateDesktopAutoUpdateServiceArgs {
+  checkTimeoutMs?: number;
   inspectArtifact(candidate: DownloadedUpdate): Promise<PrivateUpdateArtifact>;
   currentVersion: string;
   enabled: boolean;
@@ -227,6 +228,15 @@ function describeUpdateFailure(
     : `Desktop update ${stage} failed${detail}; installation is unavailable.`;
 }
 
+const DEFAULT_CHECK_TIMEOUT_MS = 15_000;
+
+class UpdateCheckTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Desktop update check timed out after ${timeoutMs}ms`);
+    this.name = "UpdateCheckTimeoutError";
+  }
+}
+
 function feedHostLabel(url: string): string {
   try {
     return new URL(url).hostname;
@@ -359,8 +369,21 @@ export function createDesktopAutoUpdateService(
 
     let stage: "check" | "download" = "check";
 
+    const checkTimeoutMs = args.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
+
     try {
-      const result = await args.updater.checkForUpdates();
+      let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
+      const result = await Promise.race([
+        args.updater.checkForUpdates(),
+        new Promise<never>((_resolve, reject) => {
+          timeoutHandle = setTimeout(() => {
+            reject(new UpdateCheckTimeoutError(checkTimeoutMs));
+          }, checkTimeoutMs);
+        }),
+      ]).finally(() => {
+        if (timeoutHandle !== null) clearTimeout(timeoutHandle);
+      });
 
       if (checkId !== checkSequence || isInstalling()) return;
 
@@ -439,6 +462,18 @@ export function createDesktopAutoUpdateService(
       await args.updater.downloadUpdate();
     } catch (error) {
       if (checkId !== checkSequence) return;
+
+      if (error instanceof UpdateCheckTimeoutError) {
+        if (!isInstalling()) {
+          args.logger.warn(error.message);
+
+          if (previousDownloaded !== null) {
+            publishPreparedUpdate(previousDownloaded, checkedAt);
+          }
+        }
+
+        return;
+      }
 
       const state = currentCandidateState();
 

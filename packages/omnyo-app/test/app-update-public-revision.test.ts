@@ -257,10 +257,52 @@ describe("checkPublicMacRelease", () => {
       currentVersion: "1.0.345",
       fetchImpl: async () => new Response("nope", { status: 503 }),
       minProtocolVersion: 271,
+      retryDelayMs: 0,
     });
 
     expect(httpError.blocked?.reason).toBe("fetch-failed");
     expect(httpError.incoming).toBeNull();
+  });
+
+  it("retries once after a transient fetch failure and succeeds", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(new Response(makeFeedYaml(), { status: 200 }));
+
+    const check = await checkPublicMacRelease({
+      currentVersion: "1.0.345",
+      fetchImpl,
+      minProtocolVersion: 271,
+      retryDelayMs: 0,
+    });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(check.blocked).toBeNull();
+    expect(check.incoming?.version).toBe("1.0.346");
+  });
+
+  it("aborts a hung public feed fetch after the per-attempt timeout", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(
+      (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason ?? new Error("aborted"));
+          });
+        }),
+    );
+
+    const check = await checkPublicMacRelease({
+      currentVersion: "1.0.345",
+      fetchImpl,
+      minProtocolVersion: 271,
+      retryDelayMs: 0,
+      timeoutMs: 15,
+    });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(check.blocked?.reason).toBe("fetch-failed");
+    expect(check.incoming).toBeNull();
   });
 });
 

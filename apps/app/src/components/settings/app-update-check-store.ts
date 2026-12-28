@@ -30,15 +30,35 @@ export function checkErrorDescription(error: unknown): string {
   return "The update check did not complete.";
 }
 
-export function startAppUpdateCheck(check: () => Promise<void>): void {
+export const DEFAULT_APP_UPDATE_CHECK_TIMEOUT_MS = 20_000;
+
+export function startAppUpdateCheck(
+  check: () => Promise<void>,
+  options: { timeoutMs?: number } = {},
+): void {
   if (isChecking) {
     return;
   }
 
+  const timeoutMs = options.timeoutMs ?? DEFAULT_APP_UPDATE_CHECK_TIMEOUT_MS;
+
   isChecking = true;
   notify();
 
-  void check()
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
+  const timedCheck = Promise.race([
+    check(),
+    new Promise<never>((_resolve, reject) => {
+      timeoutHandle = setTimeout(() => {
+        reject(new Error("Timed out checking for updates."));
+      }, timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timeoutHandle !== null) clearTimeout(timeoutHandle);
+  });
+
+  void timedCheck
     .catch((error: unknown) => {
       appToast.error("Update check failed", {
         description: checkErrorDescription(error),
