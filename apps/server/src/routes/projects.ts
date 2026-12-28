@@ -1589,8 +1589,6 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       storedPath,
     );
 
-    authorize();
-
     const thumbnailWidth =
       query.thumbnailWidth === undefined ? null : Number(query.thumbnailWidth);
 
@@ -1643,8 +1641,6 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
             },
           );
 
-    authorize();
-
     const responseEtag =
       thumbnail !== null && thumbnailEtag !== null
         ? thumbnailEtag
@@ -1668,7 +1664,6 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     }
 
     const content = thumbnail?.content ?? (await readAttachmentBytes(metadata));
-    authorize();
     headers.set("content-length", String(content.byteLength));
 
     return new Response(new Uint8Array(content), {

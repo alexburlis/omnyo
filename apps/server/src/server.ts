@@ -392,6 +392,14 @@ const SLOW_API_REQUEST_LOG_THRESHOLD_MS = 300;
 const THREAD_EVENT_WAIT_PATH_PATTERN =
   /^\/api\/v1\/threads\/[^/]+\/events\/wait$/u;
 
+const ACCOUNT_POOL_HTTP_PATH_PATTERN =
+  /^\/api\/v1\/plugins\/account-pool\/http(?:\/|$)/u;
+
+const OMNYO_ACCOUNT_WAIT_STATUS_RPC_PATH_PATTERN =
+  /^\/api\/v1\/plugins\/omnyo-account\/rpc\/omnyo-account\.v1\.waitForStatusChange$/u;
+
+const DAEMON_HOST_KEY_PREFIX = "omnyodh_";
+
 const PLUGIN_APP_ASSET_PATH_PATTERN =
   /^\/api\/v1\/(?:plugins\/[^/]+\/assets|plugin-app-assets\/[a-f0-9]{16})\/app\.(?:js|css)$/u;
 
@@ -406,12 +414,65 @@ interface ShouldLogSlowApiRequestArgs {
   thresholdMs: number;
 }
 
-function shouldLogSlowApiRequest(args: ShouldLogSlowApiRequestArgs): boolean {
+export function shouldLogSlowApiRequest(
+  args: ShouldLogSlowApiRequestArgs,
+): boolean {
   if (args.durationMs < args.thresholdMs) {
     return false;
   }
 
-  return !THREAD_EVENT_WAIT_PATH_PATTERN.test(args.path);
+  return (
+    !THREAD_EVENT_WAIT_PATH_PATTERN.test(args.path) &&
+    !ACCOUNT_POOL_HTTP_PATH_PATTERN.test(args.path) &&
+    !OMNYO_ACCOUNT_WAIT_STATUS_RPC_PATH_PATTERN.test(args.path)
+  );
+}
+
+export function shouldVerifyDaemonBearerForRequest(
+  reqPath: string,
+  bearerToken: string,
+): boolean {
+  if (PLUGIN_WIRE_HTTP_PATH.test(reqPath)) {
+    return false;
+  }
+
+  const allowsDaemonBearer =
+    reqPath.startsWith("/api/v1/") ||
+    reqPath === "/ws" ||
+    reqPath.startsWith("/ws/");
+
+  return (
+    allowsDaemonBearer &&
+    bearerToken.length > 0 &&
+    bearerToken.startsWith(DAEMON_HOST_KEY_PREFIX)
+  );
+}
+
+export function resolveSlowApiRequestRoutePath(
+  routes: ReadonlyArray<{ method: string; path: string }>,
+  method: string,
+): string {
+  const reversed = [...routes].reverse();
+
+  const exactMatch = reversed.find(
+    (route) => route.method === method && !route.path.endsWith("/*"),
+  );
+
+  if (exactMatch !== undefined) {
+    return exactMatch.path;
+  }
+
+  const pluginHttpMatch = reversed.find(
+    (route) =>
+      (route.method === method || route.method === "ALL") &&
+      route.path.endsWith("/plugins/:id/http/*"),
+  );
+
+  if (pluginHttpMatch !== undefined) {
+    return pluginHttpMatch.path;
+  }
+
+  return "unmatched";
 }
 
 function staticCacheControlForPath(urlPath: string): string {
@@ -1386,15 +1447,10 @@ export function createApp(
       const authorization = context.req.header("authorization");
       const reqPath = context.req.path;
 
-      const allowsDaemonBearer =
-        reqPath.startsWith("/api/v1/") ||
-        reqPath === "/ws" ||
-        reqPath.startsWith("/ws/");
-
-      if (allowsDaemonBearer && authorization?.startsWith("Bearer ")) {
+      if (authorization?.startsWith("Bearer ")) {
         const bearerToken = authorization.slice("Bearer ".length).trim();
 
-        if (bearerToken.length > 0) {
+        if (shouldVerifyDaemonBearerForRequest(reqPath, bearerToken)) {
           const verified =
             await deps.machineAuth.verifyDaemonHostKey(bearerToken);
 
@@ -2174,14 +2230,10 @@ export function createApp(
         {
           durationMs: roundDurationMs(durationMs),
           method: context.req.method,
-          path:
-            matchedRoutes(context)
-              .reverse()
-              .find(
-                (route) =>
-                  route.method === context.req.method &&
-                  !route.path.endsWith("/*"),
-              )?.path ?? "unmatched",
+          path: resolveSlowApiRequestRoutePath(
+            matchedRoutes(context),
+            context.req.method,
+          ),
           status: context.res.status,
         },
         "Slow API request",

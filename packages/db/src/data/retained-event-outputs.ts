@@ -707,19 +707,144 @@ export interface RetainedEventOutputsStats {
   totalBytes: number;
 }
 
+export interface RetainedEventOutputsStatsState extends RetainedEventOutputsStats {
+  initialized: boolean;
+  backfillLastEventId: string | null;
+}
+
+export const RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE = 500;
+
+export function readRetainedEventOutputsStats(
+  db: DbQueryConnection,
+): RetainedEventOutputsStatsState {
+  const row = db.get<{
+    rowCount: number;
+    totalBytes: number;
+    initialized: number;
+    backfillLastEventId: string | null;
+  }>(sql`
+    SELECT
+      row_count AS rowCount,
+      total_bytes AS totalBytes,
+      initialized AS initialized,
+      backfill_last_event_id AS backfillLastEventId
+    FROM retained_event_output_stats
+    WHERE id = 1
+  `);
+
+  if (!row) {
+    return {
+      initialized: false,
+      rowCount: 0,
+      totalBytes: 0,
+      backfillLastEventId: null,
+    };
+  }
+
+  return {
+    initialized: row.initialized === 1,
+    rowCount: row.rowCount,
+    totalBytes: row.totalBytes,
+    backfillLastEventId: row.backfillLastEventId,
+  };
+}
+
+export interface BackfillRetainedEventOutputStatsBatchResult extends RetainedEventOutputsStatsState {
+  scanned: number;
+}
+
+export function backfillRetainedEventOutputStatsBatch(
+  db: DbQueryConnection,
+  options: { limit?: number } = {},
+): BackfillRetainedEventOutputStatsBatchResult {
+  const limit = Math.max(
+    1,
+    options.limit ?? RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
+  );
+
+  const runBatch = (conn: DbQueryConnection) => {
+    const state = readRetainedEventOutputsStats(conn);
+
+    if (state.initialized) {
+      return { ...state, scanned: 0 };
+    }
+
+    const batch = conn.get<{
+      scanned: number;
+      batchBytes: number;
+      maxEventId: string | null;
+    }>(sql`
+      SELECT
+        COUNT(*) AS scanned,
+        COALESCE(SUM(octet_length(value)), 0) AS batchBytes,
+        MAX(event_id) AS maxEventId
+      FROM (
+        SELECT event_id, value
+        FROM retained_event_outputs
+        ${
+          state.backfillLastEventId === null
+            ? sql.empty()
+            : sql`WHERE event_id > ${state.backfillLastEventId}`
+        }
+        ORDER BY event_id ASC
+        LIMIT ${limit}
+      )
+    `);
+
+    const scanned = batch?.scanned ?? 0;
+    const batchBytes = batch?.batchBytes ?? 0;
+    const nextCursor = batch?.maxEventId ?? state.backfillLastEventId;
+    const nextInitialized = scanned < limit ? 1 : 0;
+
+    conn.run(sql`
+      INSERT INTO retained_event_output_stats (
+        id,
+        row_count,
+        total_bytes,
+        initialized,
+        backfill_last_event_id
+      )
+      VALUES (1, ${scanned}, ${batchBytes}, ${nextInitialized}, ${nextCursor})
+      ON CONFLICT(id) DO UPDATE SET
+        row_count = retained_event_output_stats.row_count + ${scanned},
+        total_bytes = retained_event_output_stats.total_bytes + ${batchBytes},
+        initialized = ${nextInitialized},
+        backfill_last_event_id = ${nextCursor}
+    `);
+
+    return {
+      ...readRetainedEventOutputsStats(conn),
+      scanned,
+    };
+  };
+
+  if ("transaction" in db && typeof db.transaction === "function") {
+    return db.transaction((tx) => runBatch(tx), { behavior: "immediate" });
+  }
+
+  return runBatch(db);
+}
+
 export function getRetainedEventOutputsStats(
   db: DbQueryConnection,
 ): RetainedEventOutputsStats {
-  const row = db.get<{ rowCount: number; totalBytes: number }>(sql`
-    SELECT
-      COUNT(*) AS rowCount,
-      COALESCE(SUM(octet_length(value)), 0) AS totalBytes
-    FROM retained_event_outputs
-  `);
+  let state = readRetainedEventOutputsStats(db);
+
+  while (!state.initialized) {
+    const step = backfillRetainedEventOutputStatsBatch(db, {
+      limit: RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
+    });
+
+    state = step;
+
+    if (step.scanned === 0 && !step.initialized) {
+      break;
+    }
+  }
 
   return {
-    rowCount: row?.rowCount ?? 0,
-    totalBytes: row?.totalBytes ?? 0,
+    rowCount: state.rowCount,
+    totalBytes: state.totalBytes,
   };
 }
 
@@ -737,9 +862,9 @@ export function deleteRetainedEventOutputsOverByteCap(
   }
 
   const effectiveMaxBytes = Math.max(0, args.maxBytes);
-  const stats = getRetainedEventOutputsStats(db);
+  const stats = readRetainedEventOutputsStats(db);
 
-  if (stats.totalBytes <= effectiveMaxBytes) {
+  if (!stats.initialized || stats.totalBytes <= effectiveMaxBytes) {
     return { deleted: 0, deletedBytes: 0, threadIds: [] };
   }
 

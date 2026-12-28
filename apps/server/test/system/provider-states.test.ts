@@ -613,4 +613,58 @@ describe("getProviderStates", () => {
       }
     });
   });
+
+  it("keeps installed provider cache warm on unrelated system broadcasts", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps);
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: (request) => {
+          if (request.command.type !== "provider.health") {
+            throw new Error(`Unexpected command ${request.command.type}`);
+          }
+
+          return {
+            ok: true,
+            result: {
+              supported: true,
+              health: healthForInstalledOnlyProvider(
+                request.command.providerId,
+                new Set(["acp-opencode"]),
+              ),
+            },
+          };
+        },
+      });
+
+      const forgetAll = vi.spyOn(
+        harness.deps.providerRegistry,
+        "forgetAllInstalled",
+      );
+
+      await getProviderStates(harness.deps, { hostId: host.id });
+      forgetAll.mockClear();
+
+      harness.hub.notifySystem(["ui-preferences-changed"], { kind: "all" });
+      harness.hub.notifySystem(["command-catalog-changed"], { kind: "all" });
+      harness.hub.notifySystem(["environment-availability-changed"], {
+        kind: "all",
+      });
+      harness.hub.notifySystem(["app-update-changed"], { kind: "all" });
+      harness.hub.notifySystem(["team-changed"], { kind: "all" });
+      expect(forgetAll).not.toHaveBeenCalled();
+
+      harness.hub.notifySystem(["config-changed"], { kind: "all" });
+      expect(forgetAll).toHaveBeenCalledTimes(1);
+
+      harness.hub.notifySystem(["plugins-changed"], { kind: "all" });
+      expect(forgetAll).toHaveBeenCalledTimes(2);
+
+      harness.hub.notifySystem(["provider-registrations-changed"], {
+        kind: "all",
+      });
+      expect(forgetAll).toHaveBeenCalledTimes(3);
+    });
+  });
 });

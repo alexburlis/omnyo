@@ -266,6 +266,42 @@ function isRegenerableIgnoredPath(relPath: string): boolean {
   );
 }
 
+const REV_PARSE_NEGATIVE_CACHE_TTL_MS = 5 * 60_000;
+
+const REV_PARSE_NEGATIVE_CACHE_MAX_ENTRIES = 512;
+
+const revParseNegativeCache = new Map<string, number>();
+
+export function clearRevParseNegativeCacheForTests(): void {
+  revParseNegativeCache.clear();
+}
+
+function getCachedRevParseFailure(cwd: string, nowMs = Date.now()): boolean {
+  const expiresAt = revParseNegativeCache.get(cwd);
+
+  if (expiresAt === undefined) return false;
+
+  if (nowMs >= expiresAt) {
+    revParseNegativeCache.delete(cwd);
+
+    return false;
+  }
+
+  return true;
+}
+
+function cacheRevParseFailure(cwd: string, nowMs = Date.now()): void {
+  revParseNegativeCache.delete(cwd);
+  revParseNegativeCache.set(cwd, nowMs + REV_PARSE_NEGATIVE_CACHE_TTL_MS);
+
+  while (revParseNegativeCache.size > REV_PARSE_NEGATIVE_CACHE_MAX_ENTRIES) {
+    const oldest = revParseNegativeCache.keys().next();
+
+    if (oldest.done) break;
+    revParseNegativeCache.delete(oldest.value);
+  }
+}
+
 export class GitHost {
   constructor(
     private signal?: AbortSignal,
@@ -274,12 +310,27 @@ export class GitHost {
   ) {}
 
   private async gitRawWithSignal(cwd: string, signal: AbortSignal | undefined, ...args: string[]) {
+    const isRevParseToplevel = args[0] === "rev-parse" && args[1] === "--show-toplevel";
+
+    if (isRevParseToplevel && getCachedRevParseFailure(cwd)) {
+      throw new Error("Git validation failed: rev-parse");
+    }
+
     // Removing a populated checkout can take longer than the read-only Git probes.
     const timeoutMs = args[0] === "worktree" && args[1] === "remove" ? 240_000 : 60_000;
     const result = await this.runCommand("git", args, cwd, timeoutMs, true, signal);
 
-    if (result.exitCode !== 0)
+    if (result.exitCode !== 0) {
+      if (isRevParseToplevel) {
+        cacheRevParseFailure(cwd);
+      }
+
       throw new Error("Git validation failed: " + (args[0] ?? "operation"));
+    }
+
+    if (isRevParseToplevel) {
+      revParseNegativeCache.delete(cwd);
+    }
 
     return result.output;
   }
@@ -299,17 +350,25 @@ export class GitHost {
   async discoverRepositories(rootPath: string) {
     const root = await realpath(rootPath);
 
-    const ownership = await execute(
-      "git",
-      ["rev-parse", "--show-toplevel"],
-      root,
-      15000,
-      true,
-      this.signal,
-    );
+    let isRepository = false;
 
-    const isRepository =
-      ownership.exitCode === 0 && (await realpath(ownership.output.trim())) === root;
+    if (!getCachedRevParseFailure(root)) {
+      const ownership = await this.runCommand(
+        "git",
+        ["rev-parse", "--show-toplevel"],
+        root,
+        15000,
+        true,
+        this.signal,
+      );
+
+      if (ownership.exitCode === 0) {
+        revParseNegativeCache.delete(root);
+        isRepository = (await realpath(ownership.output.trim())) === root;
+      } else {
+        cacheRevParseFailure(root);
+      }
+    }
 
     const paths = isRepository
       ? [root]

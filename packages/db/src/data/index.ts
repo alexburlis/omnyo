@@ -508,6 +508,7 @@ export {
 } from "./timeline-history-epoch.js";
 
 export {
+  backfillRetainedEventOutputStatsBatch,
   canHydrateRetainedEventOutputRowsWithinDataByteLimit,
   DEFAULT_RETAINED_EVENT_OUTPUTS_MAX_BYTES,
   deleteArchivedRetainedEventOutputs,
@@ -518,13 +519,17 @@ export {
   hydrateRetainedEventOutputRowsWithinDataByteLimit,
   prepareCompletedEventOutputData,
   prepareCompletedEventOutputDataAsync,
+  readRetainedEventOutputsStats,
+  RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
   insertPreparedRetainedEventOutput,
 } from "./retained-event-outputs.js";
 
 export type {
+  BackfillRetainedEventOutputStatsBatchResult,
   DeleteRetainedEventOutputsOverByteCapArgs,
   PreparedCompletedEventOutputData,
   RetainedEventOutputsStats,
+  RetainedEventOutputsStatsState,
 } from "./retained-event-outputs.js";
 
 export {

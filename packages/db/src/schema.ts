@@ -1060,6 +1060,20 @@ export const retainedEventOutputs = sqliteTable(
   ],
 );
 
+export const retainedEventOutputStats = sqliteTable(
+  "retained_event_output_stats",
+  {
+    id: integer("id").primaryKey(),
+    rowCount: integer("row_count").notNull().default(0),
+    totalBytes: integer("total_bytes").notNull().default(0),
+    initialized: integer("initialized").notNull().default(0),
+    backfillLastEventId: text("backfill_last_event_id"),
+  },
+  (table) => [
+    check("retained_event_output_stats_singleton_check", sql`${table.id} = 1`),
+  ],
+);
+
 export const threadPruningCursors = sqliteTable(
   "thread_pruning_cursors",
   {
