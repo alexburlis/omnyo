@@ -1,4 +1,8 @@
-import { ComposerToolbar, ComposerControl } from "./ComposerToolbar";
+import {
+  ComposerToolbar,
+  ComposerControl,
+  ComposerLane,
+} from "./ComposerToolbar";
 import { PromptStopButton } from "./PromptStopButton";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
@@ -4947,6 +4951,8 @@ export function PromptBoxInternal({
 
             <PluginComposerViewProvider value={composerView}>
               <ComposerToolbar
+                rowRef={actionRowRef}
+                arranged
                 enabled={
                   !showCompactLayout && !replyField && plusMenu === "inline"
                 }
@@ -5000,6 +5006,7 @@ export function PromptBoxInternal({
                   {!showCompactLayout ? (
                     <div
                       data-promptbox-expanded-only=""
+                      data-composer-side="left"
                       data-promptbox-standard-actions=""
                       className={cn(
                         "flex min-w-0 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
@@ -5030,6 +5037,7 @@ export function PromptBoxInternal({
                           <Icon name="Plus" className="size-4" aria-hidden />
                         </Button>
                       )}
+                      <ComposerLane side="left" />
                       {plusButton && (
                         <ComposerControl name="Add">
                           {plusButton}
@@ -5039,6 +5047,7 @@ export function PromptBoxInternal({
                     </div>
                   ) : null}
                   <div
+                    data-composer-side="right"
                     data-promptbox-standard-actions=""
                     className={cn(
                       "ml-auto flex shrink-0 flex-row flex-nowrap items-center justify-end gap-1 transition-[opacity,translate] motion-reduce:transition-none max-md:flex-nowrap max-md:gap-0",
@@ -5047,6 +5056,8 @@ export function PromptBoxInternal({
                         : narrowActionRow
                           ? "min-w-0 shrink basis-full"
                           : "md:flex-auto",
+                      !showCompactLayout &&
+                        "min-w-0 overflow-x-auto [scrollbar-width:none] justify-end-safe",
                       !showCompactLayout &&
                         isCompactViewport &&
                         threadDetails &&
@@ -5057,6 +5068,7 @@ export function PromptBoxInternal({
                     )}
                     inert={showVoiceActionGroup ? true : undefined}
                   >
+                    <ComposerLane side="right" />
                     {machine ? (
                       <ComposerControl name="Machine" fold>
                         <div
@@ -5128,101 +5140,108 @@ export function PromptBoxInternal({
                       </ComposerControl>
                     ) : null}
                     {!replyField && (
-                      <div
-                        data-promptbox-submit-group=""
-                        className="flex shrink-0 flex-row items-center"
+                      <ComposerControl
+                        name="Send"
+                        required={Boolean(stopRun || showStop)}
                       >
-                        {showStop ? (
-                          <PromptStopButton
-                            onStop={stopRun}
-                            hint={stopHint}
-                            className={
-                              showCompactLayout
-                                ? COMPACT_PROMPT_SEND_BUTTON_CLASS
-                                : cn("ml-1", COMPOSER_SEND_BUTTON_CLASS)
-                            }
-                          />
-                        ) : showVoiceAsPrimaryAction ? (
-                          <VoiceInputButton
-                            warning={voice?.microphoneWarning ?? null}
-                            data-promptbox-submit-action=""
-                            type="button"
-                            size={showCompactLayout ? "icon" : "sm"}
-                            variant="default"
-                            aria-label="Start voice input"
-                            onPointerDown={handleVoicePointerDown}
-                            onClick={startVoiceInput}
-                            className={cn(
-                              showCompactLayout
-                                ? COMPACT_PROMPT_SEND_BUTTON_CLASS
-                                : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
-                            )}
-                          >
-                            <Icon name="Mic" className="size-4" />
-                          </VoiceInputButton>
-                        ) : (
-                          <>
-                            {stopRun ? (
-                              <PromptStopButton
-                                inline
-                                onStop={stopRun}
-                                hint={stopHint}
-                                className={
-                                  showCompactLayout
-                                    ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
-                                    : COMPOSER_TOOL_BUTTON_CLASS
-                                }
-                              />
-                            ) : null}
-                            <ComposerSendMenu
-                              actions={canSubmit ? menuActions : undefined}
-                              isPointerCoarse={isPointerCoarse}
-                              includePluginContributions={
-                                !suppressPluginComposerCustomizations
+                        <div
+                          data-promptbox-submit-group=""
+                          className="flex shrink-0 flex-row items-center"
+                        >
+                          {showStop ? (
+                            <PromptStopButton
+                              onStop={stopRun}
+                              hint={stopHint}
+                              className={
+                                showCompactLayout
+                                  ? COMPACT_PROMPT_SEND_BUTTON_CLASS
+                                  : cn("ml-1", COMPOSER_SEND_BUTTON_CLASS)
                               }
-                              queue={swapSubmitActions}
-                              hasInput={hasSubmittableInput}
-                              canSubmit={canSubmit}
-                              canSend={canSubmit || canSendSuggestion}
-                              onSubmit={
-                                showModifierSubmitAction && onModifierSubmit
-                                  ? submitModifierPrompt
-                                  : undefined
-                              }
+                            />
+                          ) : showVoiceAsPrimaryAction ? (
+                            <VoiceInputButton
+                              warning={voice?.microphoneWarning ?? null}
+                              data-promptbox-submit-action=""
+                              type="button"
+                              size={showCompactLayout ? "icon" : "sm"}
+                              variant="default"
+                              aria-label="Start voice input"
+                              onPointerDown={handleVoicePointerDown}
+                              onClick={startVoiceInput}
+                              className={cn(
+                                showCompactLayout
+                                  ? COMPACT_PROMPT_SEND_BUTTON_CLASS
+                                  : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
+                              )}
                             >
-                              <PromptSubmitButton
-                                canSubmit={canSubmit || canSendSuggestion}
-                                icon={submitIcon}
-                                label={
-                                  canSendSuggestion ? undefined : submitLabel
+                              <Icon name="Mic" className="size-4" />
+                            </VoiceInputButton>
+                          ) : (
+                            <>
+                              {stopRun ? (
+                                <PromptStopButton
+                                  inline
+                                  onStop={stopRun}
+                                  hint={stopHint}
+                                  className={
+                                    showCompactLayout
+                                      ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
+                                      : COMPOSER_TOOL_BUTTON_CLASS
+                                  }
+                                />
+                              ) : null}
+                              <ComposerSendMenu
+                                actions={canSubmit ? menuActions : undefined}
+                                isPointerCoarse={isPointerCoarse}
+                                includePluginContributions={
+                                  !suppressPluginComposerCustomizations
                                 }
-                                className={cn(
-                                  showCompactLayout
-                                    ? COMPACT_PROMPT_SEND_BUTTON_CLASS
-                                    : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
-                                )}
-                                disabledReason={
-                                  !canSubmit && !canSendSuggestion
-                                    ? uploadsBlockSubmission
-                                      ? attachmentUploadTitle
-                                      : submitDisabledReason
+                                queue={swapSubmitActions}
+                                hasInput={hasSubmittableInput}
+                                canSubmit={canSubmit}
+                                canSend={canSubmit || canSendSuggestion}
+                                onSubmit={
+                                  showModifierSubmitAction && onModifierSubmit
+                                    ? submitModifierPrompt
                                     : undefined
                                 }
-                                isBusy={isSubmitting || uploadsBlockSubmission}
-                                isCompact={showCompactLayout}
-                                onPointerDown={handleSubmitPointerDown}
-                                onClick={handleSubmitClick}
-                                onTouchSubmit={handleTouchSubmit}
-                                title={
-                                  readySuggestion !== null
-                                    ? "Send suggestion"
-                                    : effectiveSubmitTitle
-                                }
-                              />
-                            </ComposerSendMenu>
-                          </>
-                        )}
-                      </div>
+                              >
+                                <PromptSubmitButton
+                                  canSubmit={canSubmit || canSendSuggestion}
+                                  icon={submitIcon}
+                                  label={
+                                    canSendSuggestion ? undefined : submitLabel
+                                  }
+                                  className={cn(
+                                    showCompactLayout
+                                      ? COMPACT_PROMPT_SEND_BUTTON_CLASS
+                                      : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
+                                  )}
+                                  disabledReason={
+                                    !canSubmit && !canSendSuggestion
+                                      ? uploadsBlockSubmission
+                                        ? attachmentUploadTitle
+                                        : submitDisabledReason
+                                      : undefined
+                                  }
+                                  isBusy={
+                                    isSubmitting || uploadsBlockSubmission
+                                  }
+                                  isCompact={showCompactLayout}
+                                  onPointerDown={handleSubmitPointerDown}
+                                  onClick={handleSubmitClick}
+                                  onTouchSubmit={handleTouchSubmit}
+                                  title={
+                                    readySuggestion !== null
+                                      ? "Send suggestion"
+                                      : effectiveSubmitTitle
+                                  }
+                                />
+                              </ComposerSendMenu>
+                            </>
+                          )}
+                        </div>
+                      </ComposerControl>
                     )}
                   </div>
                 </div>

@@ -742,7 +742,7 @@ describe("FollowUpPromptBox", () => {
       screen.getByTestId("prompt-box"),
     );
     fireEvent.click(machine);
-    expect(await screen.findByText(/Connected\. This chat runs/)).toBeTruthy();
+    expect(await screen.findByText(/Connected · Current machine/)).toBeTruthy();
     expect(screen.getByTestId("prompt-box").dataset.compact).not.toBe("true");
   });
 

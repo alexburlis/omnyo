@@ -270,7 +270,7 @@ describe("NewThreadPromptBoxUI desktop composer", () => {
       name: "Prompt actions",
     });
 
-    fireEvent.pointerDown(promptActions, { button: 0 });
+    fireEvent.click(promptActions);
     expect(screen.getByText("Approvals")).toBeTruthy();
   });
 });

@@ -1,3 +1,4 @@
+import { ControlPreferences } from "./ComposerToolbar";
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -183,6 +184,7 @@ export function ComposerSendMenu({
       <ContextMenuContent size="compact" aria-label="Send options">
         {renderItems("context")}
         <InterfaceOptions group="Composer" surface="context" />
+        <ControlPreferences name="Send" />
       </ContextMenuContent>
     </ContextMenu>
   );

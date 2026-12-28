@@ -1,4 +1,5 @@
-import { useCallback, useRef } from "react";
+import { useComposerToolbar } from "./ComposerToolbar";
+import { useCallback, useRef, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -117,6 +118,8 @@ export function PromptBoxActionsMenu({
   pluginItems = [],
 }: PromptBoxActionsMenuProps) {
   const isCompactViewport = useIsCompactViewport();
+  const draggable = useComposerToolbar()?.arranged && !isCompactViewport;
+  const [open, setOpen] = useState(false);
   const approvals = menuApprovals ?? chat?.approvals ?? null;
   const selectedItemRef = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -186,7 +189,10 @@ export function PromptBoxActionsMenu({
   return (
     <DropdownMenu
       modal={false}
+      open={open}
       onOpenChange={(open) => {
+        setOpen(open);
+
         if (!open) {
           clearSelectedActionAfterClose();
         }
@@ -199,7 +205,15 @@ export function PromptBoxActionsMenu({
           size="icon"
           variant="ghost"
           aria-label="Prompt actions"
-          className={cn(COMPOSER_TOOL_BUTTON_CLASS, "-ml-1.5")}
+          onPointerDown={
+            draggable
+              ? (event) => {
+                  if (event.button === 0) event.preventDefault();
+                }
+              : undefined
+          }
+          onClick={draggable ? () => setOpen((current) => !current) : undefined}
+          className={cn(COMPOSER_TOOL_BUTTON_CLASS, !draggable && "-ml-1.5")}
         >
           <Icon name="Plus" className="size-4" />
         </Button>

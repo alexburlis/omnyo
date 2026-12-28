@@ -1,3 +1,4 @@
+import { ControlPreferences } from "./ComposerToolbar";
 import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -125,6 +126,7 @@ export function VoiceInputButton({
             onCaptureReady={handleCaptureReady}
           />
           <ContextMenuSeparator />
+          <ControlPreferences name="Voice" />
           <ContextMenuItem>
             <Icon name="X" />
             Close voice preferences

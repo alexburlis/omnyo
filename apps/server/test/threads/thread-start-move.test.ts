@@ -888,44 +888,82 @@ describe("moveWaitingThreadStart", () => {
       expect(readThreadProvisionContext(h.db, thread.id)).toBeNull();
     });
   });
-  it("attaches on the destination and starts a fresh session under the same chat ID", async () => {
+  it("requires the existing transfer grant even for a manual move", async () => {
     await withTestHarness(async (h) => {
       const { thread, args } = followUp(h, true);
+      configureOverflow(h, false);
+      const manual = { ...args, initiator: { kind: "person" as const } };
+
+      const listing = await listWaitingStartMachines(
+        h.deps,
+        manual,
+        readyProbe,
+      );
+
+      expect(listing.machines.some((machine) => machine.eligible)).toBe(false);
       expect(
-        await moveWaitingThreadStart(h.deps, args, readyProbe),
-      ).toMatchObject({ kind: "moved" });
-
-      const attach = await waitForQueuedCommand(
-        h,
-        (q) => q.command.type === "environment.attach",
-        4000,
-      );
-
-      expect(attach.row.hostId).toBe(TARGET);
-      await reportNextEnvironmentAttachSuccess(h, thread.id);
-
-      const start = await waitForQueuedCommand(
-        h,
-        (q) => q.command.type === "thread.start",
-        4000,
-      );
-
-      expect(start.row.hostId).toBe(TARGET);
-      expect(start.command).toMatchObject({
-        threadId: thread.id,
-        input: [
-          { text: expect.stringContaining("User message 1") },
-          { text: "Next question" },
-        ],
-      });
-      expect(getThread(h.db, thread.id)?.environmentId).not.toBe(
+        await moveWaitingThreadStart(h.deps, manual, readyProbe),
+      ).toMatchObject({ kind: "refused" });
+      expect(getThread(h.db, thread.id)?.environmentId).toBe(
         thread.environmentId,
       );
-      await reportQueuedCommandSuccess(h, start, {
-        providerThreadId: "destination-session",
-      });
     });
   });
+  it.each([PLUGIN, { kind: "person" as const }])(
+    "attaches on the destination and starts a fresh session under the same chat ID for $kind",
+    async (initiator) => {
+      await withTestHarness(async (h) => {
+        const fixture = followUp(h, true);
+        const { thread } = fixture;
+        const args = { ...fixture.args, initiator };
+
+        const listing = await listWaitingStartMachines(
+          h.deps,
+          args,
+          readyProbe,
+        );
+
+        expect(listing.originHostId).toBe(ORIGIN);
+        expect(
+          listing.machines.find((machine) => machine.hostId === TARGET)
+            ?.eligible,
+        ).toBe(true);
+        expect(
+          await moveWaitingThreadStart(h.deps, args, readyProbe),
+        ).toMatchObject({ kind: "moved" });
+
+        const attach = await waitForQueuedCommand(
+          h,
+          (q) => q.command.type === "environment.attach",
+          4000,
+        );
+
+        expect(attach.row.hostId).toBe(TARGET);
+        await reportNextEnvironmentAttachSuccess(h, thread.id);
+
+        const start = await waitForQueuedCommand(
+          h,
+          (q) => q.command.type === "thread.start",
+          4000,
+        );
+
+        expect(start.row.hostId).toBe(TARGET);
+        expect(start.command).toMatchObject({
+          threadId: thread.id,
+          input: [
+            { text: expect.stringContaining("User message 1") },
+            { text: "Next question" },
+          ],
+        });
+        expect(getThread(h.db, thread.id)?.environmentId).not.toBe(
+          thread.environmentId,
+        );
+        await reportQueuedCommandSuccess(h, start, {
+          providerThreadId: "destination-session",
+        });
+      });
+    },
+  );
   it.each(["inline", "retry"])(
     "admits a waiting %s once with prior text only in the provider input",
     async (kind) => {

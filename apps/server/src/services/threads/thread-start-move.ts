@@ -244,6 +244,12 @@ function readPendingContext(
   return { raw, context: pendingThreadStartContextSchema.parse(value) };
 }
 
+function canRequestFollowUp(initiator: ThreadStartMoveInitiator) {
+  return (
+    initiator.kind === "person" || initiator.pluginId === OVERFLOW_PLUGIN_ID
+  );
+}
+
 function checkMovableThread(
   deps: AppDeps,
   args: MoveWaitingThreadStartArgs,
@@ -258,8 +264,7 @@ function checkMovableThread(
 
   if (
     (thread.status === "idle" || thread.status === "error") &&
-    args.initiator.kind === "plugin" &&
-    args.initiator.pluginId === OVERFLOW_PLUGIN_ID
+    canRequestFollowUp(args.initiator)
   ) {
     const existing = existingCandidate(deps, thread, args.hostId);
 
@@ -439,6 +444,7 @@ function checkTarget(
   deps: AppDeps,
   args: MoveWaitingThreadStartArgs,
   startRow: QueuedThreadMessageRow,
+  followUp: boolean,
 ) {
   const ownerUserId = getThread(deps.db, args.threadId)?.ownerUserId;
 
@@ -462,8 +468,9 @@ function checkTarget(
   }
 
   const route =
-    args.initiator.kind === "plugin" &&
-    args.initiator.pluginId === OVERFLOW_PLUGIN_ID
+    followUp ||
+    (args.initiator.kind === "plugin" &&
+      args.initiator.pluginId === OVERFLOW_PLUGIN_ID)
       ? overflowRoute(deps.db, args.expectedHostId, args.hostId)
       : { kind: "legacy" as const };
 
@@ -556,6 +563,7 @@ async function prepareMove(
   deps: AppDeps,
   probe: StartMoveTargetProbe,
   args: MoveWaitingThreadStartArgs,
+  purpose: "list" | "move",
 ): Promise<PreparedMove | WaitingStartMoveRefusal> {
   const movable = checkMovableThread(deps, args);
 
@@ -568,7 +576,7 @@ async function prepareMove(
     );
   }
 
-  const target = checkTarget(deps, args, movable.startRow);
+  const target = checkTarget(deps, args, movable.startRow, !!movable.existing);
 
   if (target.kind === "refused") return target;
   const { ownerUserId } = target;
@@ -592,7 +600,8 @@ async function prepareMove(
     ]);
 
     if (!agentReady) {
-      requestAutomaticProviderCliInstall(deps, hostId, providerId);
+      if (purpose === "move")
+        requestAutomaticProviderCliInstall(deps, hostId, providerId);
 
       return refuse(
         "agent_not_ready",
@@ -711,7 +720,7 @@ function commitMove(
   const current = checkMovableThread(deps, args);
 
   if (current.kind === "refused") return current;
-  const target = checkTarget(deps, args, current.startRow);
+  const target = checkTarget(deps, args, current.startRow, !!current.existing);
 
   if (target.kind === "refused") return target;
   const inputs = prepared.targetIntent.inputs;
@@ -832,7 +841,7 @@ export async function moveWaitingThreadStart(
   args: MoveWaitingThreadStartArgs,
   probe: StartMoveTargetProbe = hostRpcTargetProbe(deps),
 ): Promise<ThreadStartMachineResponse> {
-  const prepared = await prepareMove(deps, probe, args);
+  const prepared = await prepareMove(deps, probe, args, "move");
 
   if (prepared.kind === "refused") return prepared;
 
@@ -889,9 +898,7 @@ export async function listWaitingStartMachines(
   const thread = getThread(deps.db, args.threadId);
 
   const existing =
-    thread &&
-    args.initiator.kind === "plugin" &&
-    args.initiator.pluginId === OVERFLOW_PLUGIN_ID
+    thread && canRequestFollowUp(args.initiator)
       ? existingOrigin(deps, thread)
       : null;
 
@@ -913,16 +920,21 @@ export async function listWaitingStartMachines(
             name: host.name,
             eligible: false,
             environmentProviderId: null,
-            reason: "Only a waiting new chat can move.",
+            reason: "No eligible message is waiting to move.",
           };
         }
 
-        const prepared = await prepareMove(deps, probe, {
-          threadId: args.threadId,
-          hostId: host.id,
-          expectedHostId: originHostId,
-          initiator: args.initiator,
-        }).catch(() =>
+        const prepared = await prepareMove(
+          deps,
+          probe,
+          {
+            threadId: args.threadId,
+            hostId: host.id,
+            expectedHostId: originHostId,
+            initiator: args.initiator,
+          },
+          "list",
+        ).catch(() =>
           refuse("target_unavailable", "Could not verify this machine."),
         );
 
