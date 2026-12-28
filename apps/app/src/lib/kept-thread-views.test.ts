@@ -51,10 +51,7 @@ describe("kept thread views", () => {
       store.useKeptThreadViews("pane-1", view("first")),
     );
 
-    expect(result.current.map((entry) => entry.threadId)).toEqual([
-      "first",
-      "second",
-    ]);
+    expect(result.current.map((entry) => entry.threadId)).toEqual(["first"]);
   });
 
   it("renders the routed chat before the store has recorded it", async () => {
@@ -90,7 +87,6 @@ describe("kept thread views", () => {
     ]);
     expect(right.result.current.map((entry) => entry.threadId)).toEqual([
       "right-chat",
-      "hovered",
     ]);
 
     store.releaseThreadViewScope("right");

@@ -90,11 +90,11 @@ const RENDERER_RECOVERY_DELAY_MS = 250;
 
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 2;
 
-export const MAX_HIDDEN_LIVE_BROWSER_VIEWS = 3;
+export const MAX_HIDDEN_LIVE_BROWSER_VIEWS = 1;
 
-export const HIDDEN_VIEW_SUSPEND_DELAY_MS = 5 * 60_000;
+export const HIDDEN_VIEW_SUSPEND_DELAY_MS = 60_000;
 
-export const AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS = 5 * 60_000;
+export const AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS = 60_000;
 
 function truncate(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) : value;

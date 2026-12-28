@@ -3599,8 +3599,8 @@ describe("DesktopBrowserViewManager", () => {
 
     const firstView = requireFakeView(1);
     expect(firstView.webContents.isDestroyed()).toBe(true);
-    expect(requireFakeView(2).webContents.isDestroyed()).toBe(false);
-    expect(requireFakeView(3).webContents.isDestroyed()).toBe(false);
+    expect(requireFakeView(2).webContents.isDestroyed()).toBe(true);
+    expect(requireFakeView(3).webContents.isDestroyed()).toBe(true);
     expect(requireFakeView(4).webContents.isDestroyed()).toBe(false);
 
     expect(
@@ -3634,7 +3634,7 @@ describe("DesktopBrowserViewManager", () => {
         .listTabs({ hostWebContentsId: 99, threadId: "thread-lru" })
         .find((tab) => tab.tabId === "browser:tab-0")?.generation,
     ).toBe(initialGeneration);
-    expect(requireFakeView(2).webContents.isDestroyed()).toBe(false);
+    expect(requireFakeView(4).webContents.isDestroyed()).toBe(false);
   });
 
   it("suspends a single hidden view after the idle delay without a second hide call", () => {
@@ -3653,7 +3653,7 @@ describe("DesktopBrowserViewManager", () => {
       });
 
       expect(view.webContents.isDestroyed()).toBe(false);
-      vi.advanceTimersByTime(5 * 60_000 + 1_000);
+      vi.advanceTimersByTime(60_000 + 1_000);
       expect(view.webContents.isDestroyed()).toBe(true);
       expect(
         manager.listTabs({

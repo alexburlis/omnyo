@@ -710,7 +710,7 @@ function KeptThreadDetailViews({
       <KeptThreadDetailView
         projectId={view.projectId}
         threadId={view.threadId}
-        timelineEnabled={timelineEnabled}
+        timelineEnabled={visible && timelineEnabled}
       />
     </KeptThreadLifecycleScope>
   ));

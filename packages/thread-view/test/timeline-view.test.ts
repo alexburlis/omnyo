@@ -985,4 +985,125 @@ describe("foldLiveTimelineActivity", () => {
 
     expect(foldLiveTimelineActivity([failed])).toEqual([failed]);
   });
+
+  it("reuses folded prefix objects on streaming tail appends and updates while matching uncached output", () => {
+    const cache = createTimelineViewRowsCache();
+
+    const cmd1 = commandRow({
+      id: "cmd-1",
+      command: "pnpm lint",
+      sourceSeqStart: 1,
+      sourceSeqEnd: 1,
+      startedAt: 100,
+    });
+
+    const cmd2 = commandRow({
+      id: "cmd-2",
+      command: "pnpm test",
+      sourceSeqStart: 2,
+      sourceSeqEnd: 2,
+      startedAt: 200,
+    });
+
+    const msg1 = assistantRow({
+      id: "msg-1",
+      text: "Checked lint and tests.",
+      sourceSeqStart: 3,
+      sourceSeqEnd: 3,
+      startedAt: 300,
+    });
+
+    const msg2Chunk1 = assistantRow({
+      id: "msg-2",
+      text: "Streaming",
+      sourceSeqStart: 4,
+      sourceSeqEnd: 4,
+      startedAt: 400,
+    });
+
+    const firstInput = [cmd1, cmd2, msg1, msg2Chunk1];
+    const first = buildTimelineViewRows(firstInput, { cache });
+    expect(first).toEqual(buildTimelineViewRows(firstInput));
+
+    const msg2Chunk2 = assistantRow({
+      id: "msg-2",
+      text: "Streaming more tokens",
+      sourceSeqStart: 4,
+      sourceSeqEnd: 4,
+      startedAt: 400,
+    });
+
+    const secondInput = [cmd1, cmd2, msg1, msg2Chunk2];
+    const second = buildTimelineViewRows(secondInput, { cache });
+    expect(second).toEqual(buildTimelineViewRows(secondInput));
+    expect(second[0]).toBe(first[0]);
+    expect(second[1]).toBe(first[1]);
+
+    const cmd3 = commandRow({
+      id: "cmd-3",
+      command: "pnpm build",
+      status: "pending",
+      sourceSeqStart: 5,
+      sourceSeqEnd: 5,
+      startedAt: 500,
+    });
+
+    const thirdInput = [cmd1, cmd2, msg1, msg2Chunk2, cmd3];
+    const third = buildTimelineViewRows(thirdInput, { cache });
+    expect(third).toEqual(buildTimelineViewRows(thirdInput));
+    expect(third[0]).toBe(first[0]);
+    expect(third[1]).toBe(first[1]);
+    expect(third[2]).toBe(second[2]);
+  });
+
+  it("folds earlier preview restart commands when a preview activity row arrives at the tail", () => {
+    const cache = createTimelineViewRowsCache();
+
+    const restart = commandRow({
+      id: "restart-1",
+      command: "omnyo preview restart prv_lab",
+      sourceSeqStart: 1,
+      sourceSeqEnd: 1,
+      startedAt: 100,
+      createdAt: 100,
+    });
+
+    const note = assistantRow({
+      id: "note-1",
+      text: "Restarting preview…",
+      sourceSeqStart: 2,
+      sourceSeqEnd: 2,
+      startedAt: 200,
+      createdAt: 200,
+    });
+
+    const before = buildTimelineViewRows([restart, note], { cache });
+    expect(before).toHaveLength(2);
+
+    const previewActivity: TimelineSystemRow = {
+      ...baseRow("activity-1", {
+        sourceSeqStart: 3,
+        sourceSeqEnd: 3,
+        startedAt: 300,
+        createdAt: 300,
+      }),
+      kind: "system",
+      systemKind: "operation",
+      operationKind: "generic",
+      status: "completed",
+      title: "Started localhost:4317/lab",
+      detail: "Dev server on Studio",
+      activityRef: {
+        kind: "preview",
+        previewId: "prv_lab",
+        url: "http://127.0.0.1:4317/lab",
+        hostName: "Studio",
+      },
+    };
+
+    const withActivityInput = [restart, note, previewActivity];
+    const withActivity = buildTimelineViewRows(withActivityInput, { cache });
+    expect(withActivity).toEqual(buildTimelineViewRows(withActivityInput));
+    expect(withActivity.map((row) => row.id)).toEqual(["note-1", "activity-1"]);
+  });
 });

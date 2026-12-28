@@ -37,7 +37,9 @@ import {
 
 export const THREAD_OPEN_CACHE_GC_MS = 5 * 60_000;
 
-export const THREAD_OPEN_CACHE_MAX_THREADS = 6;
+export const THREAD_OPEN_CACHE_MAX_THREADS = 4;
+
+const STREAMING_BUDGET_COALESCE_MS = 2_000;
 
 export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 3;
 
@@ -224,6 +226,8 @@ interface ThreadOpenBudgetOwner {
   entries: Map<string, LatestTimelineBudgetEntry>;
   cold: Map<string, number>;
   listeners: Set<(event: ThreadOpenBudgetEvent) => void>;
+  pendingEstimates: Map<string, ThreadTimelineResponse>;
+  budgetTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const latestBudgetsByClient = new WeakMap<QueryClient, ThreadOpenBudgetOwner>();
@@ -600,6 +604,29 @@ export function estimateThreadTimelineBytes(
   return total;
 }
 
+function flushPendingTimelineBudget(
+  queryClient: QueryClient,
+  owner: ThreadOpenBudgetOwner,
+): void {
+  if (owner.budgetTimer !== null) {
+    clearTimeout(owner.budgetTimer);
+    owner.budgetTimer = null;
+  }
+
+  if (owner.pendingEstimates.size === 0) return;
+
+  for (const [threadId, response] of owner.pendingEstimates) {
+    owner.entries.delete(threadId);
+    owner.entries.set(threadId, {
+      response,
+      bytes: estimateThreadTimelineBytes(response),
+    });
+  }
+
+  owner.pendingEstimates.clear();
+  enforceThreadTimelineBudget(queryClient, owner);
+}
+
 function latestTimelineBudget(queryClient: QueryClient): ThreadOpenBudgetOwner {
   const previous = latestBudgetsByClient.get(queryClient);
 
@@ -609,6 +636,8 @@ function latestTimelineBudget(queryClient: QueryClient): ThreadOpenBudgetOwner {
     entries: new Map(),
     cold: new Map(),
     listeners: new Set(),
+    pendingEstimates: new Map(),
+    budgetTimer: null,
   };
 
   latestBudgetsByClient.set(queryClient, owner);
@@ -623,30 +652,61 @@ function latestTimelineBudget(queryClient: QueryClient): ThreadOpenBudgetOwner {
 
     if (event.type === "removed") {
       owner.entries.delete(threadId);
+      owner.pendingEstimates.delete(threadId);
 
       return;
     }
+
+    let isStreamingDelta = false;
+    let shouldFlush = false;
 
     if (event.type === "updated" && event.action.type === "success") {
       const response = queryClient.getQueryData<ThreadTimelineResponse>(
         threadTimelineQueryKey(threadId),
       );
 
-      if (response && owner.entries.get(threadId)?.response !== response) {
+      const previous = owner.entries.get(threadId);
+
+      if (response && previous?.response !== response) {
         admitThreadTimelineHistory(queryClient, threadId, response);
-        owner.entries.delete(threadId);
-        owner.entries.set(threadId, {
-          response,
-          bytes: estimateThreadTimelineBytes(response),
-        });
+
+        isStreamingDelta =
+          previous !== undefined &&
+          response.timelinePage.historySnapshot ===
+            previous.response.timelinePage.historySnapshot &&
+          response.rows.length >= previous.response.rows.length &&
+          response.rows.length - previous.response.rows.length <= 4;
+
+        if (isStreamingDelta) {
+          owner.entries.delete(threadId);
+          owner.entries.set(threadId, { response, bytes: previous.bytes });
+          owner.pendingEstimates.set(threadId, response);
+
+          if (owner.budgetTimer === null) {
+            owner.budgetTimer = setTimeout(() => {
+              flushPendingTimelineBudget(queryClient, owner);
+            }, STREAMING_BUDGET_COALESCE_MS);
+          }
+        } else {
+          owner.pendingEstimates.delete(threadId);
+          owner.entries.delete(threadId);
+          owner.entries.set(threadId, {
+            response,
+            bytes: estimateThreadTimelineBytes(response),
+          });
+          shouldFlush = true;
+        }
       }
     }
 
     if (
+      !isStreamingDelta &&
       event.type !== "observerResultsUpdated" &&
       event.type !== "observerOptionsUpdated"
-    )
+    ) {
+      if (shouldFlush) flushPendingTimelineBudget(queryClient, owner);
       enforceThreadTimelineBudget(queryClient, owner);
+    }
   });
 
   for (const query of queryClient.getQueryCache().getAll()) {
@@ -1671,6 +1731,7 @@ export function retainThreadOpenPreloadTargets(
 
   for (const threadId of budget.cold.keys())
     if (!threadIds.has(threadId)) budget.cold.delete(threadId);
+  flushPendingTimelineBudget(queryClient, budget);
   enforceThreadTimelineBudget(queryClient, budget);
   const touched = threadOpenCacheTouchesByClient.get(queryClient);
 

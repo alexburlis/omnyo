@@ -30,9 +30,9 @@ describe("chat style invalidation", () => {
     expect(rule).not.toContain(".animate-out");
   });
 
-  it("keeps looping indicators running when the window is unfocused and isolates the working composer rim", () => {
+  it("keeps live spinners running when unfocused while pausing the working composer rim and dropping glance blur", () => {
     expect(css).not.toMatch(
-      /html\[data-window-focused="false"\][^{]*\{\s*animation-play-state:\s*paused;\s*\}/,
+      /html\[data-window-focused="false"\][^{]*\.(?:omnyo-spinner|ctf-orbit|ct-dot-ring|ctf-wait-watch)[^{]*\{\s*animation-play-state:\s*paused;\s*\}/,
     );
     expect(css).not.toContain(":root[data-slow-frames]");
 
@@ -45,8 +45,17 @@ describe("chat style invalidation", () => {
       /@media \(prefers-reduced-motion: no-preference\) and \(forced-colors: none\) \{\s*\[data-composer-working\] \{([^}]*)\}/,
     )?.[1];
 
-    expect(workingMotionRule).toContain("will-change: opacity;");
+    expect(workingMotionRule).not.toContain("will-change: opacity;");
     expect(workingMotionRule).toContain("omnyo-composer-rim-breathe");
+    expect(css).toMatch(
+      /html\[data-window-focused="false"\] \[data-composer-working\],[\s\S]*?animation-play-state:\s*paused;/,
+    );
+    expect(css).toMatch(
+      /\[data-scroll-footer\] > \[data-page-shell-footer\] \[data-glance-glass\] \{\s*@container chat-footer scroll-state\(stuck: none\) \{[^}]*backdrop-filter:\s*none;/,
+    );
+    expect(css).toMatch(
+      /html\[data-window-focused="false"\] \[data-glance-glass\] \{[^}]*backdrop-filter:\s*none;/,
+    );
   });
 
   it("limits the footer sibling queries to rendered Glance elements", () => {

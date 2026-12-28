@@ -1395,7 +1395,11 @@
 .ctf-row-project > .ct-speed {
   inset: auto -2px -2px auto;
   translate: none;
-  filter: drop-shadow(0 0 1px var(--background));
+  overflow: visible;
+  stroke: var(--background);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
 }
 .ctf-row-project-icon {
   width: 18px;

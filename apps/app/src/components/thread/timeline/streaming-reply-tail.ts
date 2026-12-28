@@ -13,9 +13,14 @@ const STREAMING_WORD_FADE_MS = MOTION_DURATION_MS.base;
 
 const STREAMING_WORD_STAGGER_MS = STREAMING_WORD_FADE_MS / STREAMING_WORD_LIMIT;
 
+const STREAMING_WORD_BURST_MIN_INTERVAL_MS = 48;
+
+const STREAMING_WORD_BURST_MAX_WORDS = 8;
+
 interface StreamingReplyTailState {
   arrivals: Map<number, number>;
   lastArrival: number;
+  lastObserveAt: number;
   observed: boolean;
   tailKey: string | null;
 }
@@ -28,6 +33,7 @@ function observeStreamingWords(
   if (state.tailKey !== tailKey) {
     state.arrivals.clear();
     state.lastArrival = Number.NEGATIVE_INFINITY;
+    state.lastObserveAt = Number.NEGATIVE_INFINITY;
     state.tailKey = tailKey;
   }
 
@@ -35,23 +41,40 @@ function observeStreamingWords(
     STREAMING_WORD_SELECTOR,
   );
 
-  const hidden = typeof document !== "undefined" && document.hidden;
+  const inactive =
+    typeof document !== "undefined" &&
+    (document.hidden ||
+      document.documentElement.dataset.windowFocused === "false");
+
   const now = performance.now();
+
+  const rapidBurst =
+    now - state.lastObserveAt < STREAMING_WORD_BURST_MIN_INTERVAL_MS;
+
   const present = new Set<number>();
+  const unseen: { word: HTMLElement; ordinal: number }[] = [];
 
   for (const word of words) {
     const ordinal = Number(word.getAttribute(STREAMING_WORD_ATTRIBUTE));
     present.add(ordinal);
 
     if (state.arrivals.has(ordinal)) continue;
+    unseen.push({ word, ordinal });
+  }
 
-    const arrival =
-      state.observed && !hidden
-        ? Math.min(
-            now + STREAMING_WORD_FADE_MS / 4,
-            Math.max(now, state.lastArrival + STREAMING_WORD_STAGGER_MS),
-          )
-        : Number.NEGATIVE_INFINITY;
+  const animate =
+    state.observed &&
+    !inactive &&
+    !rapidBurst &&
+    unseen.length <= STREAMING_WORD_BURST_MAX_WORDS;
+
+  for (const { word, ordinal } of unseen) {
+    const arrival = animate
+      ? Math.min(
+          now + STREAMING_WORD_FADE_MS / 4,
+          Math.max(now, state.lastArrival + STREAMING_WORD_STAGGER_MS),
+        )
+      : Number.NEGATIVE_INFINITY;
 
     state.arrivals.set(ordinal, arrival);
     state.lastArrival = arrival;
@@ -67,6 +90,7 @@ function observeStreamingWords(
     if (!present.has(ordinal)) state.arrivals.delete(ordinal);
   }
 
+  state.lastObserveAt = now;
   state.observed = true;
 }
 
@@ -74,6 +98,7 @@ function createStreamingReplyTailState(): StreamingReplyTailState {
   return {
     arrivals: new Map(),
     lastArrival: Number.NEGATIVE_INFINITY,
+    lastObserveAt: Number.NEGATIVE_INFINITY,
     observed: false,
     tailKey: null,
   };
@@ -86,6 +111,7 @@ function resetStreamingWords(state: StreamingReplyTailState): void {
 
   state.arrivals.clear();
   state.lastArrival = Number.NEGATIVE_INFINITY;
+  state.lastObserveAt = Number.NEGATIVE_INFINITY;
   state.observed = false;
   state.tailKey = null;
 }

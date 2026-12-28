@@ -2568,13 +2568,12 @@ body.sidebar-resizing [data-sidebar="panel"] {
   /*
    * Compositor-only opacity pulse for active labels and icons. Replaces the
    * 30fps `shine-sweep.png` APNG mask so working indicators never trigger
-   * APNG decoding or a masked RenderPass while still remaining alive in
-   * unfocused-but-visible windows.
+   * APNG decoding or a masked RenderPass. Pauses when unfocused or hidden
+   * while live spinners keep spinning.
    */
   .animate-shine,
   .animate-shine-icon {
     animation: omnyo-shine-pulse 1.8s ease-in-out infinite;
-    will-change: opacity;
   }
 
   .animate-shine {
@@ -2599,6 +2598,8 @@ body.sidebar-resizing [data-sidebar="panel"] {
     will-change: auto;
   }
 
+  html[data-window-focused="false"] .animate-shine,
+  html[data-window-focused="false"] .animate-shine-icon,
   :root[data-document-hidden] .animate-shine,
   :root[data-document-hidden] .animate-shine-icon {
     animation-play-state: paused;
