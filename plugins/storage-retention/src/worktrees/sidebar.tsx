@@ -184,10 +184,13 @@ export function SidebarStatus() {
       for (let index = 0; index < nodes.length; index += 1) {
         const node = nodes[index];
 
+        if (!(node instanceof Element)) continue;
+
+        if (node.hasAttribute("data-sidebar-project-id")) return true;
+
         if (
-          node instanceof Element &&
-          (node.matches("[data-sidebar-project-id]") ||
-            node.querySelector("[data-sidebar-project-id]") !== null)
+          node.firstElementChild !== null &&
+          node.querySelector("[data-sidebar-project-id]") !== null
         ) {
           return true;
         }
@@ -216,7 +219,10 @@ export function SidebarStatus() {
     const observer = new MutationObserver((records) => {
       if (observedRoot && !observedRoot.isConnected) {
         syncObserverRoot();
-      } else if (observedRoot === document.body) {
+      } else if (
+        observedRoot === document.body &&
+        records.some((record) => record.addedNodes.length > 0)
+      ) {
         const panel = document.querySelector('[data-sidebar="panel"]');
 
         if (panel) syncObserverRoot();
@@ -225,12 +231,26 @@ export function SidebarStatus() {
       if (frame) return;
 
       let relevant = false;
+      let removedAny = false;
 
       for (const record of records) {
         if (record.type === "attributes") {
-          relevant = true;
-          break;
+          relevant = record.attributeName === "data-sidebar-project-id";
+
+          if (relevant) break;
+          continue;
         }
+
+        if (
+          record.target instanceof Element &&
+          record.target.closest(
+            "a[data-sidebar-thread-id], .wt-sidebar-project-status",
+          ) !== null
+        ) {
+          continue;
+        }
+
+        if (record.removedNodes.length > 0) removedAny = true;
 
         if (
           nodeTouchesSidebarProjectGroup(record.addedNodes) ||
@@ -241,7 +261,7 @@ export function SidebarStatus() {
         }
       }
 
-      if (!relevant) {
+      if (!relevant && removedAny) {
         for (const [parent, mount] of owned) {
           if (!parent.isConnected || !mount.element.isConnected) {
             relevant = true;

@@ -2,6 +2,7 @@ import { Component, createRef, type ComponentPropsWithoutRef } from "react";
 
 interface ListMotionProps extends ComponentPropsWithoutRef<"div"> {
   scopeKey: string | null;
+  motionOrder?: string;
 }
 
 interface Captured {
@@ -165,6 +166,19 @@ export class ListMotion extends Component<ListMotionProps> {
       !this.direct() &&
       this.scroll !== null &&
       this.lastScrollTop > 0;
+
+    const orderUnchanged =
+      !rescoped &&
+      !hiddenOrClosing &&
+      before !== null &&
+      this.props.motionOrder !== undefined &&
+      this.props.motionOrder === previousProps.motionOrder;
+
+    if (orderUnchanged) {
+      if (canAnchor && this.lastScrollTop !== this.measuredScrollTop) this.paint();
+
+      return;
+    }
 
     if (!canAnchor) {
       if (!recentThreadClick && (!hiddenOrClosing || rescoped || before === null)) {

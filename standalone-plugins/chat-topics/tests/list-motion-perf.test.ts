@@ -23,8 +23,11 @@ async function loadListMotion() {
 
   // SAFETY: Transpiled directly from ../components/list-motion.tsx which exports ListMotion.
   return (await import(moduleUrl)) as {
-    ListMotion: new (props: { scopeKey: string | null }) => {
-      componentDidUpdate: (previousProps: { scopeKey: string | null }) => void;
+    ListMotion: new (props: { scopeKey: string | null; motionOrder?: string }) => {
+      componentDidUpdate: (previousProps: {
+        scopeKey: string | null;
+        motionOrder?: string;
+      }) => void;
     };
   };
 }
@@ -104,6 +107,73 @@ describe("ListMotion update fast paths", () => {
       motion.componentDidUpdate({ scopeKey: "inbox" });
       assert.equal(rafCalls, 0);
       assert.equal(rectCalls, 0);
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+
+      if (prevDoc !== undefined) Object.defineProperty(globalThis, "document", prevDoc);
+      else Reflect.deleteProperty(globalThis, "document");
+
+      if (prevElement !== undefined) Object.defineProperty(globalThis, "Element", prevElement);
+      else Reflect.deleteProperty(globalThis, "Element");
+    }
+  });
+
+  it("skips querySelectorAll and getBoundingClientRect when motionOrder is unchanged", async () => {
+    const { ListMotion } = await loadListMotion();
+    let queryCalls = 0;
+    let rectCalls = 0;
+    let rafCalls = 0;
+
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const prevElement = Object.getOwnPropertyDescriptor(globalThis, "Element");
+
+    const root = {
+      closest: () => null,
+      querySelectorAll: () => {
+        queryCalls += 1;
+
+        return [];
+      },
+      getBoundingClientRect: () => {
+        rectCalls += 1;
+
+        return { top: 0, bottom: 400, height: 400, left: 0, right: 200, width: 200 };
+      },
+    };
+
+    globalThis.requestAnimationFrame = () => {
+      rafCalls += 1;
+
+      return rafCalls;
+    };
+
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { hidden: false, body: { dataset: {} } },
+    });
+
+    Object.defineProperty(globalThis, "Element", {
+      configurable: true,
+      value: class FakeElement {},
+    });
+
+    try {
+      const motion = new ListMotion({ scopeKey: "inbox", motionOrder: "row-1\nrow-2" });
+
+      Object.assign(motion, {
+        root: { current: root },
+        scroll: { scrollTop: 0 },
+        painted: new Map([["row-1", { top: 10, height: 40 }]]),
+        ordered: "row-1\nrow-2",
+        lastScrollTop: 0,
+        measuredScrollTop: 0,
+      });
+
+      motion.componentDidUpdate({ scopeKey: "inbox", motionOrder: "row-1\nrow-2" });
+      assert.equal(queryCalls, 0);
+      assert.equal(rectCalls, 0);
+      assert.equal(rafCalls, 0);
     } finally {
       globalThis.requestAnimationFrame = prevRaf;
 

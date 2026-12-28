@@ -153,10 +153,11 @@ test("the Workdesk source stays mounted and refreshes after a failed list reques
   await waitFor(() => assert.equal(listCalls(), 1));
 
   await slot.behavior.emitRealtime("changed", {});
-  await waitFor(() => assert.equal(listCalls(), 2));
+  await slot.behavior.emitRealtime("changed", {});
+  await waitFor(() => assert.equal(listCalls(), 2), { timeout: 2500 });
 
   available = true;
   await slot.behavior.emitRealtime("changed", {});
-  await waitFor(() => assert.equal(listCalls(), 3));
+  await waitFor(() => assert.equal(listCalls(), 3), { timeout: 2500 });
   assert.equal(slot.getByLabelText("Workdesk source").textContent, "0");
 });

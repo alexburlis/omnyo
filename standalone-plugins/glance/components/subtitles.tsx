@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { experimental_useSidebarThreads } from "@omnyo/plugin-sdk/app";
 import type { PluginContentScriptContext, PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import type { CardIndexEntry } from "../contract";
@@ -25,18 +25,38 @@ let desired = new Map<string, string>();
 
 let applied = new Map<string, string>();
 
+function subtitlesEqual(
+  left: ReadonlyMap<string, string>,
+  right: ReadonlyMap<string, string>,
+): boolean {
+  if (left.size !== right.size) return false;
+
+  for (const [threadId, text] of left) {
+    if (right.get(threadId) !== text) return false;
+  }
+
+  return true;
+}
+
 function sync() {
   if (setter === null) return;
+  let changed = false;
 
   for (const threadId of applied.keys()) {
-    if (!desired.has(threadId)) setter(threadId, null);
+    if (!desired.has(threadId)) {
+      setter(threadId, null);
+      changed = true;
+    }
   }
 
   for (const [threadId, text] of desired) {
-    if (applied.get(threadId) !== text) setter(threadId, { text });
+    if (applied.get(threadId) !== text) {
+      setter(threadId, { text });
+      changed = true;
+    }
   }
 
-  applied = new Map(desired);
+  if (changed) applied = new Map(desired);
 }
 
 export function mountSubtitles(context: SubtitleContext) {
@@ -56,6 +76,7 @@ export function finishedSubtitles(
   threads: readonly PluginSidebarThread[],
   views: ReadonlyMap<string, ServerView>,
 ): Map<string, string> {
+  if (cards.length === 0) return new Map();
   const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
   const subtitles = new Map<string, string>();
 
@@ -90,14 +111,20 @@ export function SubtitleSync() {
   const { cards } = useIndex();
   const { threads } = experimental_useSidebarThreads();
   const serverViews = useInboxStates();
+  const lastPublishedRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
-    desired = finishedSubtitles(cards ?? [], threads, serverViews);
+    const next = finishedSubtitles(cards ?? [], threads, serverViews);
+
+    if (subtitlesEqual(lastPublishedRef.current, next)) return;
+    lastPublishedRef.current = next;
+    desired = next;
     sync();
   }, [cards, threads, serverViews]);
 
   useEffect(
     () => () => {
+      lastPublishedRef.current = new Map();
       desired = new Map();
       sync();
     },
