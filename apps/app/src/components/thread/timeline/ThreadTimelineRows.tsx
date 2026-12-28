@@ -3729,6 +3729,8 @@ function TimelineRowsList({
           ref={isTopLevelList ? attachList : undefined}
           className={cn(
             "flex min-w-0 flex-col gap-0 [&_button:not(:disabled)]:cursor-pointer",
+
+            initialWindow.start > 0 && "mt-auto",
             className,
           )}
           data-timeline-row-list={spacing}

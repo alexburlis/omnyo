@@ -666,19 +666,44 @@ function FollowUpPromptBoxWithComposer({
   const executionControlsDisabled =
     (executionReadOnly ?? false) || hasPendingInteraction;
 
+  const missingModels =
+    isPrimaryComposer &&
+    execution.model.isLoading &&
+    !execution.model.loadFailed &&
+    execution.model.options.length === 0 &&
+    execution.model.moreOptions.length === 0;
+
+  const [hasShownControls, setHasShownControls] = useState(!missingModels);
+
+  if (!hasShownControls && !missingModels) setHasShownControls(true);
+  const loadingControls = !hasShownControls && missingModels;
+
   const footerStart = useMemo(
-    () => (
-      <>
-        <ExecutionControls
-          {...execution}
-          disabled={executionControlsDisabled}
+    () =>
+      loadingControls ? (
+        <span
+          role="status"
+          aria-label="Loading model controls"
+          data-loading-model-controls=""
+          className="h-4 w-40 min-w-0 rounded bg-muted md:w-60"
         />
-        <ComposerControl name="Session options" fold>
-          {sessionOptionsControl}
-        </ComposerControl>
-      </>
-    ),
-    [execution, executionControlsDisabled, sessionOptionsControl],
+      ) : (
+        <>
+          <ExecutionControls
+            {...execution}
+            disabled={executionControlsDisabled}
+          />
+          <ComposerControl name="Session options" fold>
+            {sessionOptionsControl}
+          </ComposerControl>
+        </>
+      ),
+    [
+      execution,
+      executionControlsDisabled,
+      loadingControls,
+      sessionOptionsControl,
+    ],
   );
 
   const { permissionDisplayOverride, permissionPickerDisabledByPlanMode } =

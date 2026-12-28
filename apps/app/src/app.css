@@ -874,11 +874,27 @@
   }
 }
 
-/* Reserve room for the editor and toolbar so the sticky footer matches the resting composer without shifting. */
 .thread-composer-placeholder {
   min-height: calc(
     71px + clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px)
   );
+}
+
+@media (width < 48rem) {
+  /* The compact editor has a 35px input and a 3rem action row. The footer
+     already accounts for the safe area around the dock. */
+  [data-composer-prompt-placeholder] .thread-composer-placeholder {
+    min-height: calc(35px + 3rem);
+  }
+
+  /* The Archive action and panel toggles share one row. */
+  [data-composer-placeholder-strip] {
+    min-height: 2.5rem;
+  }
+
+  .thread-route-loading .thread-composer-placeholder {
+    min-height: calc(35px + 3rem + 2.5rem);
+  }
 }
 
 @media (width >= 48rem) {
@@ -886,10 +902,17 @@
     min-height: 87.5px;
   }
 
-  @container thread-pane (width > 30rem) and (height > 26rem) {
-    .thread-composer-placeholder {
-      min-height: 87.5px;
-    }
+  /* Keep the same line box while ProseMirror attaches. A shorter empty
+     grid cell clamps the scroll position even between two layout effects. */
+  [data-follow-up-composer] [data-promptbox-editor-content]:empty {
+    min-height: 1.7em;
+  }
+
+  /* The inline machine chip follows the model group. Mount them together
+     so the chip never slides out from under the pointer. */
+  [data-promptbox-action-row]:has([data-loading-model-controls])
+    [data-composer-machine] {
+    display: none;
   }
 }
 
@@ -1339,6 +1362,7 @@
 }
 
 [data-follow-up-composer-anchor][data-composer-prompt-visible],
+[data-follow-up-composer-anchor][data-composer-prompt-placeholder],
 [data-follow-up-composer-anchor][data-composer-mobile-action],
 [data-follow-up-composer-anchor]:has(
   [data-composer-banner-attached]
@@ -1390,6 +1414,7 @@
 
     :is(
       [data-follow-up-composer-anchor][data-composer-prompt-visible],
+      [data-follow-up-composer-anchor][data-composer-prompt-placeholder],
       [data-follow-up-composer-anchor][data-composer-mobile-action]
     ) {
       --muted-foreground: var(--muted-foreground-on-fill);

@@ -119,7 +119,7 @@ function readDefaultHeight(
   return stored;
 }
 
-/** Recalls the last settled composer body height (excluding `[data-composer-panels]`). */
+/** Recalls the last settled composer body height, including the shared Archive/panel strip on compact screens. */
 export function recallComposerBoxHeight(
   threadId: string,
   bucket: ComposerLayoutBucket,
@@ -209,7 +209,7 @@ export function rememberComposerPanelsHeight(
   }
 }
 
-/** Records a settled composer body height for a thread (excluding `[data-composer-panels]`). */
+/** Records a settled composer body height for a thread, excluding separate desktop panel toggles. */
 export function rememberComposerBoxHeight(
   threadId: string,
   bucket: ComposerLayoutBucket,

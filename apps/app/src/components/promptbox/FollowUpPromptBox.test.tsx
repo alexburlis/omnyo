@@ -490,6 +490,36 @@ beforeEach(() => {
 });
 
 describe("FollowUpPromptBox", () => {
+  it("keeps the editor mounted while the first model controls resolve or fail", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    const model = { ...props.execution.model, selected: "", isLoading: true };
+    const pending = { ...props.execution, model };
+
+    const view = render(<FollowUpPromptBox {...props} execution={pending} />);
+    const editor = screen.getByRole("textbox", { name: "Follow-up prompt" });
+    expect(
+      screen.getByRole("status", { name: "Loading model controls" }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("execution-controls")).toBeNull();
+
+    view.rerender(
+      <FollowUpPromptBox
+        {...props}
+        execution={{ ...pending, model: { ...model, loadFailed: true } }}
+      />,
+    );
+    expect(screen.getByTestId("execution-controls")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Follow-up prompt" })).toBe(
+      editor,
+    );
+
+    view.rerender(<FollowUpPromptBox {...props} execution={pending} />);
+    expect(screen.getByTestId("execution-controls")).toBeTruthy();
+    expect(
+      screen.queryByRole("status", { name: "Loading model controls" }),
+    ).toBeNull();
+  });
+
   it("keeps the empty composer one height while stack cards come and go", () => {
     render(
       <FollowUpPromptBox

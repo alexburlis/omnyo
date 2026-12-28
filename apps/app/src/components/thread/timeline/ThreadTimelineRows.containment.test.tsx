@@ -95,6 +95,13 @@ describe("ThreadTimelineRows row containment", () => {
     expect(
       view.container.querySelectorAll("[data-timeline-row-id]"),
     ).toHaveLength(6);
+
+    const list = view.container.querySelector<HTMLElement>(
+      '[data-timeline-row-list="top-level"]',
+    )!;
+
+    expect(list.classList).toContain("mt-auto");
+    const latest = rowWrapper(view.container, "initial-39");
     expect(screen.queryByText("Real message 0")).toBeNull();
     expect(screen.getByText("Real message 39")).toBeTruthy();
     fireEvent.click(
@@ -103,6 +110,8 @@ describe("ThreadTimelineRows row containment", () => {
     expect(
       view.container.querySelectorAll("[data-timeline-row-id]"),
     ).toHaveLength(40);
+    expect(list.classList).not.toContain("mt-auto");
+    expect(rowWrapper(view.container, "initial-39")).toBe(latest);
     expect(screen.getByText("Real message 0")).toBeTruthy();
     view.unmount();
     client.clear();
@@ -142,14 +151,14 @@ describe("ThreadTimelineRows row containment", () => {
 
     const client = new QueryClient();
 
-    const tree = (paged: boolean) => (
+    const tree = (paged: boolean, messages = rows) => (
       <MemoryRouter>
         <QueryClientProvider client={client}>
           <TooltipProvider>
             <div className="thread-scrollbar">
               <ThreadTimelineRows
                 threadId="thr_main"
-                timelineRows={rows}
+                timelineRows={messages}
                 hasPagedHistory={paged}
                 workspaceRootPath={undefined}
               />
@@ -159,11 +168,14 @@ describe("ThreadTimelineRows row containment", () => {
       </MemoryRouter>
     );
 
-    const view = render(tree(false));
+    const short = rows.slice(0, 40);
+    const view = render(tree(false, short));
     const row = rowWrapper(view.container, "old-20");
     expect(observe).not.toHaveBeenCalledWith(row);
-    view.rerender(tree(true));
+    view.rerender(tree(true, short));
     expect(observe).toHaveBeenCalledWith(row);
+    view.rerender(tree(false));
+    expect(rowWrapper(view.container, "old-20")).toBe(row);
     act(() => report(row, false));
     expect(
       row.querySelector<HTMLElement>("[data-history-spacer]")?.style.height,

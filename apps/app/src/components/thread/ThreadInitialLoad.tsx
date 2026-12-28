@@ -1,5 +1,6 @@
 import {
   createContext,
+  startTransition,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -106,7 +107,7 @@ export function useThreadInitialLoadRevealed() {
   );
 }
 
-/** Commit the conversation first. A warm editor can follow in the next task. */
+/** Commit the conversation first. Only a cold editor needs a paint head start. */
 export function AfterThreadReadPaint({
   children,
   fallback,
@@ -128,9 +129,9 @@ export function AfterThreadReadPaint({
     const mount = () => setMounted(true);
 
     if (isEditorLoaded?.()) {
-      const task = window.setTimeout(mount, 0);
+      startTransition(mount);
 
-      return () => window.clearTimeout(task);
+      return;
     }
 
     preload();

@@ -14,6 +14,7 @@ import {
 import { INBOX_SNAPSHOT_QUERY_KEY } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
 import { sdk } from "@/lib/sdk";
+import { shouldOfferMobileArchive } from "../follow-up-placeholder";
 
 type ArchiveThread = ThreadWithRuntime & { work?: ThreadWorkSummary | null };
 
@@ -29,13 +30,7 @@ export function useMobileArchiveReadinessRow(
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const work = thread.work;
 
-  if (
-    !enabled ||
-    thread.archivedAt !== null ||
-    work?.primary.label !== "ready-to-archive" ||
-    !work.archive.recommended ||
-    !work.archive.eligible
-  )
+  if (!enabled || thread.archivedAt !== null || !shouldOfferMobileArchive(work))
     return null;
 
   const key = JSON.stringify([thread.id, work.basis]);
