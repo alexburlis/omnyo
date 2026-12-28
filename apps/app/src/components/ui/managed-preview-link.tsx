@@ -352,13 +352,9 @@ export function ManagedPreviewLink({
 
   const freshStatus = freshManagedPreviewStatus(observed);
 
-  const state =
-    freshStatus?.state ??
-    (restart.isPending
-      ? "starting"
-      : restart.isError && restart.submittedAt > observed.dataUpdatedAt
-        ? "unknown"
-        : "unknown");
+  const state = restart.isPending
+    ? "starting"
+    : (freshStatus?.state ?? "unknown");
 
   const detail =
     restart.isError && restart.submittedAt > observed.dataUpdatedAt
@@ -406,51 +402,44 @@ export function ManagedPreviewLink({
     viewerHostId: localDaemonHostId,
   });
 
-  const label = unmanaged
-    ? local
-      ? ""
-      : "Only on " + host
-    : state === "host-offline"
-      ? `${host} offline${lastSeen}`
-      : state === "stopped"
-        ? "Stopped"
-        : state === "conflict"
-          ? `Port ${port} in use`
-          : state === "error"
-            ? "Didn't start"
-            : state === "unknown" && detail
-              ? "Status unknown"
-              : "";
-
-  const reason =
-    state === "conflict"
-      ? "by another app"
-      : state === "error" || state === "unknown"
-        ? detail
-        : null;
+  const descriptions = {
+    online: `Running on ${host}`,
+    starting: `Starting on ${host}`,
+    stopped: `Stopped on ${host}`,
+    conflict: `Port ${port} in use by another app on ${host}`,
+    error: `Didn’t start on ${host}`,
+    "host-offline": `${host} offline${lastSeen}`,
+    unknown:
+      detail || observed.isError ? "Status unknown" : "Checking server status",
+  };
 
   const description = unmanaged
     ? local
       ? `No saved start command on ${host}`
       : `Only on ${host}`
-    : state === "online"
-      ? `Running on ${host}`
-      : starting
-        ? `Starting on ${host}`
-        : state === "stopped"
-          ? `Stopped on ${host}`
-          : label || "Checking server status";
+    : descriptions[state];
+
+  const reason = state === "error" || state === "unknown" ? detail : null;
 
   const canRestart =
     binding !== undefined &&
     (state === "stopped" || state === "error" || starting);
 
-  const dot =
+  const tone =
     state === "online"
-      ? "bg-success"
+      ? "text-success-foreground"
       : red
-        ? "bg-destructive"
-        : "ring-1 ring-inset ring-subtle-foreground";
+        ? "text-destructive-text"
+        : "text-muted-foreground";
+
+  const hint = [
+    description,
+    reason,
+    state === "conflict" ? null : `Port ${port}`,
+    canRestart && !starting ? "Click to restart" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const action = (
     <button
@@ -459,7 +448,8 @@ export function ManagedPreviewLink({
       aria-label={`Restart server on ${host}`}
       aria-disabled={starting}
       aria-busy={starting}
-      className="relative inline-flex items-center gap-1 h-5 px-1.5 rounded-md border border-border bg-background text-xs font-medium text-foreground hover:bg-(--state-hover) active:bg-(--state-active) focus-visible:ring-2 focus-visible:ring-ring aria-disabled:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-background pointer-coarse:h-9 pointer-coarse:px-3 pointer-coarse:gap-1.5 before:absolute before:inset-x-0 before:-inset-y-0.5 pointer-coarse:before:-inset-y-1"
+      aria-describedby={descriptionId}
+      className="inline-flex size-5 items-center justify-center rounded hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default pointer-coarse:size-8"
       onClick={() => {
         if (starting) return;
         initiated.current = true;
@@ -469,10 +459,9 @@ export function ManagedPreviewLink({
     >
       <Icon
         name={starting ? "Spinner" : "RotateCcw"}
-        className={`size-3 pointer-coarse:size-3.5 ${starting ? "animate-spin" : ""}`}
+        className={`size-3.5 pointer-coarse:size-4 ${starting ? "motion-safe:animate-spin" : ""}`}
         aria-hidden="true"
       />
-      {starting ? "Starting…" : "Restart"}
     </button>
   );
 
@@ -500,37 +489,25 @@ export function ManagedPreviewLink({
         </a>
       ) : (
         <span>{children}</span>
-      )}{" "}
+      )}
       <Tooltip>
         <TooltipTrigger asChild>
           <span
             ref={clusterRef}
-            className="text-xs font-medium text-muted-foreground"
+            tabIndex={canRestart || (unmanaged && local) ? undefined : 0}
+            className={`ml-0.5 inline-flex items-center align-middle rounded focus-visible:ring-2 focus-visible:ring-ring ${tone}`}
           >
             <span id={descriptionId} className="sr-only">
-              {description}
+              {hint}
             </span>
-            {starting || (unmanaged && local) ? null : (
-              <span className="whitespace-nowrap">
-                <span
-                  aria-hidden="true"
-                  className={`inline-block size-1.5 pointer-coarse:size-2 rounded-full align-middle ${unmanaged ? "ring-1 ring-inset ring-subtle-foreground" : dot}`}
-                />
-                {label ? <span className="ml-1.5">{label}</span> : null}
-              </span>
+            {canRestart ? (
+              action
+            ) : unmanaged && local ? null : (
+              <Icon name="Server" className="size-3.5" aria-hidden="true" />
             )}
-            {reason ? (
-              <span className="font-normal text-subtle-foreground">
-                {" "}
-                · {reason}
-              </span>
-            ) : null}
-            {canRestart ? <> {action}</> : null}
           </span>
         </TooltipTrigger>
-        <TooltipContent>
-          {description} · port {port}
-        </TooltipContent>
+        <TooltipContent>{hint}</TooltipContent>
       </Tooltip>
     </>
   );

@@ -1,5 +1,8 @@
 import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
-import { ComposerControl } from "@/components/promptbox/ComposerToolbar";
+import {
+  ComposerControl,
+  useComposerToolbar,
+} from "@/components/promptbox/ComposerToolbar";
 import { useComposerPanel } from "@/components/promptbox/ComposerPanels";
 import { getComposerEditorBridge } from "@/lib/composer-editor-registry";
 import { memo, useMemo, useState, type ReactNode } from "react";
@@ -147,29 +150,44 @@ const PluginComposerStatusActionList = memo(
 
     return (
       <>
-        {statusActions.map(({ key, pluginId, customizationId, action }) => (
-          <div
-            key={`${key}/${scopeKey}`}
-            data-plugin-composer-status=""
-            data-plugin-composer-action-plugin={pluginId}
-            className="flex h-8 max-w-full min-w-0 shrink-0 items-center has-[>[data-omnyo-plugin-root]:empty]:hidden"
-          >
-            <PluginSlotMount
-              pluginId={pluginId}
-              slotKind="composerAction"
-              slotId={`${customizationId}/${action.id}`}
-              crashFallback={<></>}
+        {statusActions.map(({ key, pluginId, customizationId, action }) => {
+          const isPanel = action.experimental_panelTrigger && panel;
+
+          const content = (
+            <div
+              key={`${key}/${scopeKey}`}
+              data-plugin-composer-status=""
+              data-plugin-composer-action-plugin={pluginId}
+              className="flex h-8 max-w-full min-w-0 shrink-0 items-center has-[>[data-omnyo-plugin-root]:empty]:hidden"
             >
-              {action.experimental_panelTrigger && panel ? (
-                <action.component experimental_panel={panel} />
-              ) : (
-                <ComposerControl name={actionLabel(action.id)}>
+              <PluginSlotMount
+                pluginId={pluginId}
+                slotKind="composerAction"
+                slotId={`${customizationId}/${action.id}`}
+                crashFallback={<></>}
+              >
+                {isPanel ? (
+                  <action.component experimental_panel={panel} />
+                ) : (
                   <action.component />
-                </ComposerControl>
-              )}
-            </PluginSlotMount>
-          </div>
-        ))}
+                )}
+              </PluginSlotMount>
+            </div>
+          );
+
+          return isPanel ? (
+            content
+          ) : (
+            <ComposerControl
+              fold
+              key={`${key}/${scopeKey}`}
+              id={key}
+              name={actionLabel(action.id)}
+            >
+              {content}
+            </ComposerControl>
+          );
+        })}
       </>
     );
   },
@@ -185,6 +203,7 @@ const PluginComposerActionList = memo(function PluginComposerActionList({
   includeStatusActions: boolean;
 }) {
   const usageCounts = usePluginComposerActionUsage();
+  const toolbar = useComposerToolbar();
 
   const statusActions = useMemo(
     () =>
@@ -246,7 +265,16 @@ const PluginComposerActionList = memo(function PluginComposerActionList({
           scopeKey={scopeKey}
         />
       ))}
-      {overflowGroups.length > 0 ? (
+      {toolbar?.arranged ? (
+        overflowGroups.map((group) => (
+          <PluginComposerActionGroupMount
+            key={group.pluginId}
+            group={group}
+            placement="overflow"
+            scopeKey={scopeKey}
+          />
+        ))
+      ) : overflowGroups.length > 0 ? (
         <Popover
           open={overflowOpen}
           onOpenChange={(open) => {
@@ -305,38 +333,44 @@ function PluginComposerActionGroupMount({
   placement: "inline" | "overflow";
   scopeKey: string;
 }) {
+  const toolbar = useComposerToolbar();
+
   return (
     <div
       data-plugin-composer-action-plugin={group.pluginId}
       data-plugin-composer-action-placement={placement}
       className={
-        placement === "inline"
+        placement === "inline" || toolbar?.arranged
           ? "contents"
           : "flex min-w-0 flex-wrap items-center gap-1 rounded-sm px-1 py-0.5"
       }
       onClickCapture={() => recordPluginComposerActionUse(group.pluginId)}
     >
       {group.actions.map(({ key, pluginId, customizationId, action }) => (
-        <div
+        <ComposerControl
           key={`${key}/${scopeKey}`}
-          data-plugin-composer-action=""
-          className={cn(
-            "flex h-8 max-h-8 min-w-0 max-w-full shrink-0 items-center overflow-hidden has-[>[data-omnyo-plugin-root]:empty]:hidden has-[>[data-omnyo-plugin-root]>[data-composer-control]:empty]:hidden max-md:h-9 max-md:max-h-9 max-md:pointer-coarse:h-10 max-md:pointer-coarse:max-h-10",
-            placement === "inline" &&
-              "[&>[data-omnyo-plugin-root]>button]:rounded-md [&>[data-omnyo-plugin-root]>button]:border-transparent [&>[data-omnyo-plugin-root]>[data-composer-control]>button]:rounded-md [&>[data-omnyo-plugin-root]>[data-composer-control]>button]:border-transparent",
-          )}
+          id={key}
+          name={actionLabel(action.id)}
+          overflow={placement === "overflow"}
         >
-          <PluginSlotMount
-            pluginId={pluginId}
-            slotKind="composerAction"
-            slotId={`${customizationId}/${action.id}`}
-            crashFallback={<></>}
+          <div
+            data-plugin-composer-action=""
+            className={cn(
+              "flex h-8 max-h-8 min-w-0 max-w-full shrink-0 items-center overflow-hidden has-[>[data-omnyo-plugin-root]:empty]:hidden max-md:h-9 max-md:max-h-9 max-md:pointer-coarse:h-10 max-md:pointer-coarse:max-h-10",
+              placement === "inline" &&
+                "[&>[data-omnyo-plugin-root]>button]:rounded-md [&>[data-omnyo-plugin-root]>button]:border-transparent",
+            )}
           >
-            <ComposerControl name={actionLabel(action.id)}>
+            <PluginSlotMount
+              pluginId={pluginId}
+              slotKind="composerAction"
+              slotId={`${customizationId}/${action.id}`}
+              crashFallback={<></>}
+            >
               <action.component />
-            </ComposerControl>
-          </PluginSlotMount>
-        </div>
+            </PluginSlotMount>
+          </div>
+        </ComposerControl>
       ))}
     </div>
   );
