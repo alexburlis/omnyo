@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from "react";
-import { boundedFrontendRead } from "./plugin-request-error";
+import {
+  boundedFrontendRead,
+  identifyPluginError,
+} from "./plugin-request-error";
 import type { PluginRequestError } from "@omnyo/plugin-sdk";
 
 let activeFrontendIds: ReadonlySet<string> = new Set();
@@ -125,6 +128,7 @@ export async function readPluginStartup<T>(
   request: Promise<T>,
   operation: string,
   resume: () => void,
+  resumeFailure?: (cause: unknown) => boolean,
 ): Promise<T> {
   try {
     return await boundedFrontendRead(
@@ -134,12 +138,32 @@ export async function readPluginStartup<T>(
     );
   } catch (error) {
     if (error instanceof Error && Reflect.get(error, "code") === "timeout") {
+      // INVARIANT: Only the boot that still owns this timeout can handle a late result.
+      const currentTimeout = () => {
+        const failure = frontendErrors.get("*");
+
+        return loadFailed && failure === error ? failure : undefined;
+      };
+
       void request.then(
         () => {
-          // INVARIANT: A late read can resume only the boot that still owns its timeout.
-          if (loadFailed && frontendErrors.get("*") === error) resume();
+          if (currentTimeout()) resume();
         },
-        () => {},
+        (cause: unknown) => {
+          const timeout = currentTimeout();
+
+          if (!timeout || resumeFailure?.(cause)) return;
+
+          const failure = identifyPluginError(
+            "plugins",
+            "frontend",
+            cause,
+            "frontend",
+            { reportedErrorId: timeout.errorId },
+          );
+
+          setPluginFrontendErrors(new Map([["*", failure]]));
+        },
       );
     }
 
@@ -148,7 +172,11 @@ export async function readPluginStartup<T>(
 }
 
 export function markPluginFrontendBootStarted(): void {
-  if (phase !== "idle") return;
+  if (
+    phase !== "idle" &&
+    !(phase === "complete" && loadFailed && !inventoryLoaded)
+  )
+    return;
   phase = "booting";
   notify();
 }
