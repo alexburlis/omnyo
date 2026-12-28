@@ -172,7 +172,7 @@ async function probePlatformGpuPercent(signal: AbortSignal): Promise<number | nu
   return null;
 }
 
-export async function readGpuPercent(
+export function readGpuPercent(
   signal: AbortSignal,
   options?: {
     probe?: (signal: AbortSignal) => Promise<number | null>;
@@ -186,7 +186,7 @@ export async function readGpuPercent(
   const probe = options?.probe ?? probePlatformGpuPercent;
 
   if (gpuCache !== null && gpuCache.platform === platform && now() - gpuCache.atMs < ttlMs) {
-    return gpuCache.value;
+    return Promise.resolve(gpuCache.value);
   }
 
   if (gpuPending !== null && gpuPending.platform === platform) {

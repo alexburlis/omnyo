@@ -1091,6 +1091,7 @@ describe("foldLiveTimelineActivity", () => {
       systemKind: "operation",
       operationKind: "generic",
       status: "completed",
+      completedAt: null,
       title: "Started localhost:4317/lab",
       detail: "Dev server on Studio",
       activityRef: {

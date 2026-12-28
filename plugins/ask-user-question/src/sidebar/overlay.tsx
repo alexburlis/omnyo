@@ -232,8 +232,6 @@ class SidebarDecorator {
           this.observedRoots.length > 0 &&
           this.observedRoots.every((root) => root.isConnected)
         ) {
-          this.shellObserver?.disconnect();
-
           return;
         }
 
@@ -329,7 +327,17 @@ class SidebarDecorator {
     if (roots.length > 0) {
       this.shellObserver?.disconnect();
 
-      for (const root of roots) observer.observe(root, OBSERVER_INIT);
+      const parents = new Set<Element>();
+
+      for (const root of roots) {
+        observer.observe(root, OBSERVER_INIT);
+
+        if (root.parentElement !== null) parents.add(root.parentElement);
+      }
+
+      for (const parent of parents) {
+        this.shellObserver?.observe(parent, { childList: true });
+      }
     } else if (document.body) {
       this.shellObserver?.observe(document.body, BODY_OBSERVER_INIT);
     }

@@ -318,13 +318,8 @@ function hasCachedNegativeEntry(
 
   if (entry === undefined) return false;
 
-  if (nowMs >= entry.expiresAt) {
-    cache.delete(key);
-
-    return false;
-  }
-
-  return true;
+  // Keep the expired entry so recordNegativeEntry can double its backoff on repeat failures.
+  return nowMs < entry.expiresAt;
 }
 
 function recordNegativeEntry(
@@ -348,6 +343,10 @@ function recordNegativeEntry(
     if (oldest.done) break;
     cache.delete(oldest.value);
   }
+}
+
+async function canonicalCachePath(cwd: string): Promise<string> {
+  return realpath(cwd).catch(() => cwd);
 }
 
 function getCachedRevParseFailure(cwd: string, nowMs = Date.now()): boolean {
@@ -390,7 +389,9 @@ export class GitHost {
   ) {}
 
   async probeRepositoryRoot(cwd: string, timeoutMs = 60_000): Promise<RevParseProbeOutcome> {
-    if (getCachedRevParseFailure(cwd)) {
+    const cacheKey = await canonicalCachePath(cwd);
+
+    if (getCachedRevParseFailure(cacheKey)) {
       return { kind: "not-git-repository", path: cwd };
     }
 
@@ -404,12 +405,12 @@ export class GitHost {
     );
 
     if (result.exitCode !== 0) {
-      cacheRevParseFailure(cwd);
+      cacheRevParseFailure(cacheKey);
 
       return { kind: "not-git-repository", path: cwd };
     }
 
-    revParseNegativeCache.delete(cwd);
+    revParseNegativeCache.delete(cacheKey);
 
     return { kind: "ok", value: result.output.trim() };
   }
@@ -419,7 +420,9 @@ export class GitHost {
     ref: string,
     timeoutMs = 60_000,
   ): Promise<RevParseProbeOutcome> {
-    if (getCachedMissingRefFailure(cwd, ref)) {
+    const cacheKey = await canonicalCachePath(cwd);
+
+    if (getCachedMissingRefFailure(cacheKey, ref)) {
       return { kind: "missing-ref", path: cwd, ref };
     }
 
@@ -433,20 +436,21 @@ export class GitHost {
     );
 
     if (result.exitCode !== 0) {
-      cacheMissingRefFailure(cwd, ref);
+      cacheMissingRefFailure(cacheKey, ref);
 
       return { kind: "missing-ref", path: cwd, ref };
     }
 
-    missingRefNegativeCache.delete(missingRefCacheKey(cwd, ref));
+    missingRefNegativeCache.delete(missingRefCacheKey(cacheKey, ref));
 
     return { kind: "ok", value: result.output.trim() };
   }
 
   private async gitRawWithSignal(cwd: string, signal: AbortSignal | undefined, ...args: string[]) {
     const isRevParseToplevel = args[0] === "rev-parse" && args[1] === "--show-toplevel";
+    const cacheKey = isRevParseToplevel ? await canonicalCachePath(cwd) : cwd;
 
-    if (isRevParseToplevel && getCachedRevParseFailure(cwd)) {
+    if (isRevParseToplevel && getCachedRevParseFailure(cacheKey)) {
       throw new GitValidationError("not-git-repository", `Not a git repository: ${cwd}`);
     }
 
@@ -456,7 +460,7 @@ export class GitHost {
 
     if (result.exitCode !== 0) {
       if (isRevParseToplevel) {
-        cacheRevParseFailure(cwd);
+        cacheRevParseFailure(cacheKey);
 
         throw new GitValidationError("not-git-repository", `Not a git repository: ${cwd}`);
       }
@@ -465,7 +469,7 @@ export class GitHost {
     }
 
     if (isRevParseToplevel) {
-      revParseNegativeCache.delete(cwd);
+      revParseNegativeCache.delete(cacheKey);
     }
 
     return result.output;

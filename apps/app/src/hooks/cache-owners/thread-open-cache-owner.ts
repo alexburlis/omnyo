@@ -677,7 +677,7 @@ function latestTimelineBudget(queryClient: QueryClient): ThreadOpenBudgetOwner {
           response.rows.length >= previous.response.rows.length &&
           response.rows.length - previous.response.rows.length <= 4;
 
-        if (isStreamingDelta) {
+        if (isStreamingDelta && previous !== undefined) {
           owner.entries.delete(threadId);
           owner.entries.set(threadId, { response, bytes: previous.bytes });
           owner.pendingEstimates.set(threadId, response);
