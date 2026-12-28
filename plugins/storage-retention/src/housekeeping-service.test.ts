@@ -1058,7 +1058,7 @@ it("clears a stale unknown currentRun when the host reports it unknown instead o
   await f.service.reconcile();
   const status = await f.service.status();
   expect(status.hosts[0]?.currentRun).toBeNull();
-  expect(status.hosts[0]?.lastError).toBeNull();
+  expect(status.failures).toEqual([]);
 
   const runCallsBefore = f.calls.filter(
     (name) => name === "housekeepingHostRun",
