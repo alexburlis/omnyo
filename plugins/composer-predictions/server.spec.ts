@@ -109,6 +109,7 @@ async function setup(
       started: { seq: number; type: string; scope: unknown; data: unknown }[];
       requests: unknown[];
       accepted: unknown[];
+      updates?: { seq: number; type: string }[];
     } | null,
     hasPendingInteraction: false,
     queuedWork: "none" as "none" | "waiting" | "failed",
@@ -320,6 +321,7 @@ async function setup(
             types?: readonly string[];
             limit?: string;
             beforeSeq?: string;
+            afterSeq?: string;
           }) => {
             if (source.reportEvents) {
               const page = (events: { seq: number }[]) => {
@@ -334,6 +336,21 @@ async function setup(
                   )
                   .slice(0, Number(input.limit));
               };
+
+              if (input.types?.includes("thread/extensionState/updated")) {
+                return [
+                  ...source.reportEvents.started,
+                  ...source.events,
+                  ...(source.reportEvents.updates ?? []),
+                ]
+                  .filter(
+                    (event) =>
+                      event.seq > Number(input.afterSeq) &&
+                      event.seq < Number(input.beforeSeq),
+                  )
+                  .sort((a, b) => a.seq - b.seq)
+                  .slice(0, Math.min(3, Number(input.limit)));
+              }
 
               switch (input.types?.[0]) {
                 case "turn/started":
@@ -1820,6 +1837,135 @@ describe("prediction server public boundaries", () => {
       expect(test.source.thread.work?.archive.recommended).toBe(false);
     });
   });
+
+  it.each([
+    "continued",
+    "new input",
+    "no goal",
+    "paused goal",
+    "different session",
+    "failed turn",
+    "wrong turn",
+    "context reset",
+  ])(
+    "binds automatic goal reports to the current turn: %s",
+    async (scenario) => {
+      const test = await setup({});
+      const [completed] = test.source.events.splice(0);
+      const scope = (turnId: string) => ({ kind: "turn", turnId });
+      const first = scope("initial");
+      const middle = scope("next");
+
+      const goal = (seq: number, status: string) => ({
+        seq,
+        type: "thread/extensionState/updated",
+        scope: { kind: "thread" },
+        data: {
+          providerThreadId: "native_one",
+          kind: "provider-codex/goal",
+          payload: { status },
+        },
+      });
+
+      const start = (seq: number, turnScope: typeof first) => ({
+        seq,
+        type: "turn/started",
+        scope: turnScope,
+        data: { providerThreadId: "native_one" },
+      });
+
+      const finish = (seq: number, turnScope: typeof first) => ({
+        ...completed,
+        data: { ...completed.data },
+        seq,
+        scope: turnScope,
+      });
+
+      const prior = finish(20, first);
+
+      if (scenario === "different session")
+        prior.data.providerThreadId = "other";
+
+      if (scenario === "failed turn") prior.data.status = "failed";
+      test.source.events.push(finish(30, middle), prior);
+      test.source.reportEvents = {
+        started: [
+          start(31, completed.scope),
+          start(21, middle),
+          start(11, first),
+        ],
+        requests: [
+          {
+            seq: 12,
+            type: "client/turn/requested",
+            data: { requestId: "request" },
+          },
+        ],
+        accepted: [
+          {
+            seq: 13,
+            type: "turn/input/accepted",
+            scope: scenario === "wrong turn" ? scope("other") : first,
+            data: {
+              clientRequestId: "request",
+              providerThreadId: "native_one",
+            },
+          },
+        ],
+        updates: [
+          ...(scenario === "no goal" ? [] : [goal(19, "active")]),
+          ...(scenario === "paused goal" ? [goal(25, "paused")] : []),
+          ...(scenario === "context reset"
+            ? [{ seq: 26, type: "thread/context/cleared" }]
+            : []),
+          goal(35, "blocked"),
+        ],
+      };
+
+      const submit = test.harness.callAgentTool(
+        "report_chat_outcome",
+        {
+          report: {
+            status: "open",
+            blocker: "Waiting for review.",
+            next: "Review the change.",
+          },
+          suggestedReply: "Show me the change.",
+          alternateReply: "What needs review?",
+        },
+        { threadId: "thr_one" },
+      );
+
+      if (scenario !== "continued" && scenario !== "new input") {
+        await expect(submit).rejects.toThrow("No active chat turn");
+
+        return;
+      }
+
+      await expect(submit).resolves.toBe('{"ok":true}');
+
+      if (scenario === "new input")
+        test.source.reportEvents.requests = [
+          {
+            seq: 37,
+            type: "client/turn/requested",
+            data: { requestId: "new" },
+          },
+        ];
+      test.source.events.unshift(completed);
+      await expect(test.request()).resolves.toMatchObject({
+        text: scenario === "continued" ? "Show me the change." : null,
+        archiveReadiness:
+          scenario === "continued" ? { ready: false, kind: "open" } : null,
+      });
+
+      if (scenario === "continued")
+        await expect(
+          test.harness.callRpc("request", { threadId: "thr_one", force: true }),
+        ).resolves.toMatchObject({ text: "What needs review?" });
+      expect(poolCalls(test)).toEqual([]);
+    },
+  );
 
   it("uses single-row lookups until a child hides a root start or completion", async () => {
     const test = await setup({});
