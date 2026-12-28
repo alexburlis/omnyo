@@ -313,6 +313,53 @@ function isSelectedPromptCommandMention(
   );
 }
 
+/** Match complete skill names in objectives, excluding paths and URLs. */
+export function goalSkillTokens(text: string) {
+  return text.matchAll(
+    /(?:^|[\s(])([/$])([\w.-]+?)(?=[\s,;:!?)\]]|\.(?:\s|$)|$)/gu,
+  );
+}
+
+/** Parse the persisted draft before native providers receive the text command. */
+export function parseGoalPrompt(
+  text: string,
+  mentions: readonly PromptTextMention[],
+) {
+  const match = /^(\s*)\/goal(\s|$)/u.exec(text);
+
+  if (!match) return null;
+  const prefix = match[0];
+  const start = match[1]!.length;
+
+  const leading = mentions.find(
+    (mention) =>
+      mention.start === start &&
+      mention.end === start + 5 &&
+      isSelectedPromptCommandMention(mention, { trigger: "/", name: "goal" }),
+  );
+
+  const conflict = mentions.find((mention) => {
+    if (mention === leading) return false;
+    const { resource } = mention;
+
+    return (
+      resource.kind !== "command" ||
+      resource.source !== "skill" ||
+      mention.start < prefix.length ||
+      mention.end > text.length ||
+      text.slice(mention.start, mention.end) !==
+        resource.trigger + resource.name
+    );
+  });
+
+  return {
+    prefix,
+    leading,
+    conflict,
+    objective: text.slice(prefix.length).trim(),
+  };
+}
+
 function isStandaloneBuiltinCommand(
   input: readonly PromptInput[],
   name: string,

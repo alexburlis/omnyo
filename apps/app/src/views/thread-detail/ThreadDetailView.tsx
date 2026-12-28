@@ -5,6 +5,7 @@ import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
+import { useProjectCommandCatalog } from "@/hooks/queries/project-queries";
 import { useSidebarThreadEntry } from "@/lib/plugin-sidebar-hooks";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -1339,6 +1340,22 @@ function ThreadDetailViewContent(
       : undefined;
 
   const sendMessage = useSendThreadMessage();
+
+  const goalCommands = useProjectCommandCatalog(
+    {
+      projectId,
+      providerId: thread?.providerId,
+      environmentId: thread?.environmentId ?? null,
+      hostId: null,
+    },
+    { enabled: Boolean(goal && /[/$]/u.test(goal.objective)) },
+  );
+
+  const goalSkills = useMemo(
+    () => [...(goalCommands.data?.commands ?? []), ...(providerCommands ?? [])],
+    [goalCommands.data?.commands, providerCommands],
+  );
+
   const editMessage = useEditThreadMessage();
   const createQueuedMessage = useCreateThreadQueuedMessage();
   const requestEnvironmentAction = useRequestEnvironmentAction();
@@ -3428,6 +3445,7 @@ function ThreadDetailViewContent(
             <ThreadGoal
               key={thread.id}
               placement="header"
+              commands={goalSkills}
               goal={goal}
               threadId={thread.id}
             />
@@ -4023,6 +4041,21 @@ function ThreadDetailViewContent(
                     <ThreadGoal
                       key={thread.id}
                       placement="composer"
+                      commands={goalSkills}
+                      pendingStatus={sendMessage.isPending}
+                      onStatusChange={(action) =>
+                        sendMessage.mutate({
+                          id: thread.id,
+                          mode: "steer-if-active",
+                          input: [
+                            {
+                              type: "text",
+                              text: "/goal " + action,
+                              mentions: [],
+                            },
+                          ],
+                        })
+                      }
                       goal={goal}
                       threadId={thread.id}
                       activity={

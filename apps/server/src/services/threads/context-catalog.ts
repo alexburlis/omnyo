@@ -1,3 +1,4 @@
+import { goalSkillTokens, parseGoalPrompt } from "@omnyo/domain";
 import { createHash } from "node:crypto";
 import type {
   DynamicTool,
@@ -266,9 +267,15 @@ export function extractExplicitSkillNames(
       }
     }
 
-    for (const match of chunk.text.matchAll(
-      /(?:^|[\s(])([/$])([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\b/gu,
-    )) {
+    const goal = parseGoalPrompt(chunk.text, chunk.mentions);
+
+    const matches = goal
+      ? goalSkillTokens(goal.objective)
+      : chunk.text.matchAll(
+          /(?:^|[\s(])([/$])([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\b/gu,
+        );
+
+    for (const match of matches) {
       if (match[2]) {
         push(match[2]);
       }

@@ -7,6 +7,8 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import * as workspaceAgentContext from "../../src/services/threads/workspace-agent-context.js";
 import * as hostEnvironment from "../../src/services/hosts/host-environment.js";
 import {
+  appendStoredThreadEvent,
+  noopNotifier,
   createResourceGrant,
   getEnvironment,
   getThread,
@@ -20,6 +22,8 @@ import {
   threadQuestions,
 } from "@omnyo/db";
 import {
+  LEGACY_CODEX_GOAL_EXTENSION_KIND,
+  threadScope,
   defaultExperiments,
   encodeClientTurnRequestIdNumber,
   normalizeProviderNativeRoots,
@@ -2627,6 +2631,65 @@ describe("thread runtime config", () => {
               name: "asset-skill",
               skillFilePath: path.join(skillDir, "SKILL.md"),
             }),
+          );
+
+          const resolveGoal = (
+            text: string,
+            contextMode: "legacy" | "compact" = "compact",
+          ) =>
+            resolveThreadRuntimeCommandConfig(harness.deps, {
+              thread,
+              model: "test-model",
+              environment,
+              contextMode,
+              input: [{ type: "text", text, mentions: [] }],
+            });
+
+          const skill = 'explicitly referenced skill "asset-skill"';
+          expect(
+            (await resolveGoal("/goal Use /asset-skill", "legacy"))
+              .instructions,
+          ).toContain(skill);
+
+          const recordGoal = (status: "active" | "paused" | null) =>
+            appendStoredThreadEvent(harness.deps.db, noopNotifier, {
+              threadId: thread.id,
+              scope: threadScope(),
+              type: "thread/extensionState/updated",
+              data: {
+                providerThreadId: "provider-goal",
+                kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
+                payload: status
+                  ? {
+                      objective: "Use /asset-skill",
+                      status,
+                      tokensUsed: 0,
+                      tokenBudget: null,
+                      timeUsedSeconds: 0,
+                    }
+                  : null,
+              },
+            });
+
+          expect(
+            (await resolveGoal("/goal Read /asset-skill/examples"))
+              .instructions,
+          ).not.toContain(skill);
+          recordGoal("active");
+          expect((await resolveGoal("Continue")).instructions).toContain(skill);
+          expect(
+            (await resolveGoal("/goal New objective")).instructions,
+          ).not.toContain(skill);
+          recordGoal("paused");
+          expect((await resolveGoal("Continue")).instructions).not.toContain(
+            skill,
+          );
+          expect((await resolveGoal("/goal resume")).instructions).toContain(
+            skill,
+          );
+          recordGoal(null);
+          expect((await resolveGoal("Continue")).instructions).not.toContain(
+            skill,
           );
           expect(getThread(harness.deps.db, thread.id)?.title).toBe(
             "Resumed task",

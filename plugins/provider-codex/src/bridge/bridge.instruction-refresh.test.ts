@@ -193,6 +193,27 @@ function injectedTexts(): string[] {
     );
 }
 
+it("refreshes skill instructions before setting a goal without starting a second turn", async () => {
+  const providerThreadId = await construct("thread/start", OLD_RULE);
+  await turn(providerThreadId, NEW_RULE, [
+    { type: "text", text: "/goal Use /review", mentions: [] },
+  ]);
+  expect(injectedTexts()[0]).toContain(NEW_RULE);
+
+  const methods = readFileSync(requestLogPath, "utf8")
+    .trim()
+    .split("\n")
+    .map(
+      (line) => z.object({ method: z.string() }).parse(JSON.parse(line)).method,
+    );
+
+  expect(
+    methods.filter((method) =>
+      ["thread/inject_items", "thread/goal/set", "turn/start"].includes(method),
+    ),
+  ).toEqual(["thread/inject_items", "thread/goal/set"]);
+});
+
 it("sends only the instruction sections that changed since the thread last saw them", async () => {
   const providerThreadId = await construct("thread/start", OLD_RULE);
 

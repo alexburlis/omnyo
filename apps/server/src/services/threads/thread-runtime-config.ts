@@ -11,7 +11,21 @@ import {
   resolveHostEnvironment,
   mergeHostAndProviderEnvironment,
 } from "../hosts/host-environment.js";
-import { getEnvironment, getHost, getThread, getProject } from "@omnyo/db";
+import { decodeStoredEventRowCached } from "./stored-event-decode-cache.js";
+import {
+  CLAUDE_GOAL_EXTENSION_KIND,
+  LEGACY_CODEX_GOAL_EXTENSION_KIND,
+  claudeGoalPayloadSchema,
+  codexGoalPayloadSchema,
+  parseGoalPrompt,
+} from "@omnyo/domain";
+import {
+  getEnvironment,
+  getHost,
+  getThread,
+  getProject,
+  listLatestThreadStateEventRowsByThreadIds,
+} from "@omnyo/db";
 import { PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS } from "@omnyo/plugin-sdk/internal/host-policy";
 import type {
   DynamicTool,
@@ -49,6 +63,7 @@ import {
   clearThreadContextCatalogs,
   deriveThreadContextCatalog,
   extractExplicitSkillNames,
+  resolveExplicitSkillReferences,
   type DeviceSkillReference,
   setThreadContextCatalog,
   type ProviderDiscoveryStrategy,
@@ -382,6 +397,44 @@ export function resolveAutomaticThreadContextPolicy(args: {
   };
 }
 
+function goalSkillInput(
+  deps: LoggedWorkSessionDeps,
+  { thread, input }: ResolveThreadRuntimeCommandConfigArgs,
+): readonly PromptInput[] {
+  const codex = thread.providerId === "codex";
+
+  if (!codex && thread.providerId !== "claude-code") return [];
+  const first = input?.[0];
+
+  const command =
+    first?.type === "text" ? parseGoalPrompt(first.text, first.mentions) : null;
+
+  if (command && command.objective !== "resume") return input ?? [];
+
+  const kind = codex
+    ? LEGACY_CODEX_GOAL_EXTENSION_KIND
+    : CLAUDE_GOAL_EXTENSION_KIND;
+
+  const [row] = listLatestThreadStateEventRowsByThreadIds(deps.db, {
+    threadIds: [thread.id],
+    kind,
+  });
+
+  if (!row) return [];
+  const event = decodeStoredEventRowCached(deps.db, row);
+
+  if (event.type !== "thread/extensionState/updated" || event.kind !== kind)
+    return [];
+
+  const goal = (
+    codex ? codexGoalPayloadSchema : claudeGoalPayloadSchema
+  ).safeParse(event.payload);
+
+  if (!goal.success || (goal.data.status !== "active" && !command)) return [];
+
+  return [{ type: "text", text: "/goal " + goal.data.objective, mentions: [] }];
+}
+
 export async function resolveThreadRuntimeCommandConfig(
   deps: LoggedWorkSessionDeps,
   args: ResolveThreadRuntimeCommandConfigArgs,
@@ -609,8 +662,15 @@ export async function resolveThreadRuntimeCommandConfig(
   const targetHostId = host.id;
   const threadId = args.thread.id;
 
+  const goalInput = goalSkillInput(deps, args);
+
+  const skillInput =
+    goalInput.length && goalInput !== args.input
+      ? [...(args.input ?? []), ...goalInput]
+      : args.input;
+
   const shouldRefreshDeviceSkills =
-    args.input?.some(
+    skillInput?.some(
       (chunk) =>
         chunk.type === "text" &&
         (chunk.mentions.length > 0 ||
@@ -671,7 +731,7 @@ export async function resolveThreadRuntimeCommandConfig(
   }));
 
   const selected = extractExplicitSkillNames(
-    args.input,
+    skillInput,
     new Set(deviceSkills.map((skill) => skill.name)),
   );
 
@@ -802,7 +862,7 @@ export async function resolveThreadRuntimeCommandConfig(
       skillTreeRegistry: deps.skillTreeRegistry,
       dataDirAgentInstructions,
       workspaceAgentInstructions: workspaceAgentContext.agentInstructions,
-      input: args.input,
+      input: skillInput,
     });
 
     setThreadContextCatalog(catalog);
@@ -887,6 +947,16 @@ export async function resolveThreadRuntimeCommandConfig(
     instructionSections.push(
       `The following workspace instructions come from ${WORKSPACE_AGENT_INSTRUCTIONS_RELATIVE_PATH}:`,
       workspaceAgentContext.agentInstructions,
+    );
+  }
+
+  if (goalInput.length) {
+    instructionSections.push(
+      ...resolveExplicitSkillReferences({
+        input: goalInput,
+        catalogEntries: skillCatalogEntries,
+        skillTreeRegistry: deps.skillTreeRegistry,
+      }),
     );
   }
 
