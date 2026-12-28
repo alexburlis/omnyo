@@ -1,8 +1,14 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { PassThrough, Readable } from "node:stream";
+import {
+  INBOX_CALLER_THREAD_HEADER,
+  MACHINE_ACCESS_REQUEST_HEADER,
+} from "@omnyo/domain";
+import { Command } from "commander";
 import { Agent } from "undici";
 import { afterEach, expect, it, vi } from "vitest";
+import { makeHost } from "./helpers/command-output-fixtures.js";
 
 const servers: Server[] = [];
 
@@ -232,4 +238,106 @@ it("keeps the configured tunnel for a machine access request", async () => {
     { ok: true },
   );
   expect(tunnels).toEqual([target]);
+});
+
+it.each([
+  { name: "requests access by default", requestAccess: true, denied: false },
+  { name: "uses existing access", requestAccess: false, denied: false },
+  { name: "stops on denial", requestAccess: false, denied: true },
+])("omnyo run $name", async ({ requestAccess, denied }) => {
+  stubProxyEnv("");
+  stubInteractiveCaller();
+  vi.stubEnv("OMNYO_PROJECT_ID", "project");
+  vi.stubEnv("OMNYO_CLI_ERROR_LOG", "0");
+  vi.stubEnv(
+    "OMNYO_SERVER_HEADERS",
+    JSON.stringify({
+      authorization: "Bearer fixture",
+      ...(!requestAccess && {
+        [MACHINE_ACCESS_REQUEST_HEADER.toUpperCase()]: "1",
+      }),
+    }),
+  );
+  vi.spyOn(process, "exit").mockImplementation((code) => {
+    throw new Error("process.exit:" + code);
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const calls: { path: string; headers: IncomingHttpHeaders }[] = [];
+
+  const source = {
+    id: "folder",
+    hostId: "origin",
+    type: "local_path",
+    path: "/project",
+  };
+
+  const responses: Record<string, unknown> = {
+    "/api/v1/hosts": [
+      makeHost({ id: "origin", name: "Origin", executionEnabled: true }),
+    ],
+    "/api/v1/projects/project": { id: "project", sources: [source] },
+    "/api/v1/terminals": denied
+      ? { code: "cross_host_access_forbidden", message: "Access denied" }
+      : { id: "term" },
+    "/api/v1/terminals/term/output": {
+      status: "exited",
+      exitCode: 0,
+      nextSeq: 0,
+      chunks: [],
+    },
+  };
+
+  const target = await listen(
+    createServer((req, res) => {
+      req.resume();
+      const path = new URL(req.url ?? "/", "http://server").pathname;
+      calls.push({ path, headers: req.headers });
+      res.setHeader("content-type", "application/json");
+
+      if (path === "/api/v1/terminals" && denied) res.statusCode = 403;
+      else if (!(path in responses)) res.statusCode = 404;
+      res.end(JSON.stringify(responses[path] ?? {}));
+    }),
+  );
+
+  const { registerRunCommand } = await import("../commands/terminal.js");
+  const program = new Command();
+  registerRunCommand(program, () => "http://" + target);
+  const previous = process.exitCode;
+
+  try {
+    const run = program.parseAsync([
+      "node",
+      "omnyo",
+      "run",
+      "--machine",
+      source.hostId,
+      "--source",
+      source.id,
+      ...(requestAccess ? [] : ["--no-request-access"]),
+      "--",
+      "pwd",
+    ]);
+
+    if (denied) await expect(run).rejects.toThrow("process.exit:1");
+    else await run;
+  } finally {
+    process.exitCode = previous;
+  }
+
+  expect(calls.filter(({ path }) => path === "/api/v1/terminals")).toHaveLength(
+    1,
+  );
+  expect(calls.filter(({ path }) => path.endsWith("/output"))).toHaveLength(
+    denied ? 0 : 1,
+  );
+
+  for (const { headers } of calls) {
+    expect(headers[MACHINE_ACCESS_REQUEST_HEADER]).toBe(
+      requestAccess ? "1" : undefined,
+    );
+    expect(headers[INBOX_CALLER_THREAD_HEADER]).toBe("thr_parent");
+    expect(headers.authorization).toBe("Bearer fixture");
+  }
 });

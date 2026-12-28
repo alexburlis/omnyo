@@ -32,12 +32,21 @@ export const temporaryCopyInputsSchema = z
     sourceHostId: z.string().min(1),
     sourcePath: z.string().min(1),
     includeLocalEdits: z.boolean().optional(),
+    folderSourceId: z.string().min(1).optional(),
     worktree: z
       .object({ branch: branchSelectionSchema.default({ kind: "default" }) })
       .strict()
       .default({ branch: { kind: "default" } }),
   })
   .strict();
+
+const agentWorkspaceSchema = z.strictObject({
+  kind: z.literal("agent-workspace"),
+  targetHostId: z.string().min(1),
+  pathKey: z.string().min(1),
+  path: z.string().min(1),
+  identity: z.string().min(1),
+});
 
 const copyRecordSchema = z.object({
   threadId: z.string().min(1),
@@ -779,6 +788,35 @@ export default async function temporaryCopyPlugin(
         };
       }
 
+      if (context.inputs.folderSourceId) {
+        if (context.inputs.includeLocalEdits === undefined)
+          return {
+            action: "refuse",
+            message: "A project folder requires a trusted overflow route.",
+          };
+
+        try {
+          const receiver = await host.call(
+            "capabilities",
+            { simulator: false, xcode: false, agentWorkspace: true },
+            { hostId: context.host.id, timeoutMs: 15000 },
+          );
+
+          if (receiver.agentWorkspace) return { action: "accept" };
+        } catch {
+          return {
+            action: "refuse",
+            message:
+              "Could not verify agent workspace support on this machine.",
+          };
+        }
+
+        return {
+          action: "refuse",
+          message: "This machine needs an update to host the agent workspace.",
+        };
+      }
+
       if (context.inputs.includeLocalEdits !== undefined) {
         try {
           const [destination, , prerequisites] = await Promise.all([
@@ -826,6 +864,67 @@ export default async function temporaryCopyPlugin(
     async create(context) {
       const { sourceHostId, sourcePath, worktree, includeLocalEdits } =
         context.inputs;
+
+      if (context.inputs.folderSourceId) {
+        const {
+          pathKey,
+          experimental_assertCopyAllowed: check,
+          signal,
+        } = context;
+
+        const targetHostId = context.host.id;
+
+        if (
+          !check ||
+          includeLocalEdits === undefined ||
+          targetHostId === sourceHostId
+        )
+          return {
+            status: "failed",
+            message: "An authorized overflow route is required.",
+          };
+
+        try {
+          check();
+          context.report.step(
+            "Starting the agent here. Project files stay on the original machine.",
+          );
+
+          const directory = await host.call(
+            "createAgentWorkspace",
+            { pathKey },
+            { hostId: targetHostId, signal },
+          );
+
+          try {
+            check();
+
+            return {
+              status: "created",
+              ownsPath: true,
+              path: directory.path,
+              mergeBaseBranch: null,
+              resource: {
+                kind: "agent-workspace",
+                targetHostId,
+                pathKey,
+                ...directory,
+              },
+            };
+          } catch (error) {
+            await host.call(
+              "removeAgentWorkspace",
+              { pathKey, ...directory },
+              { hostId: targetHostId },
+            );
+            throw error;
+          }
+        } catch (error) {
+          if (signal.aborted) throw error;
+
+          return { status: "failed", message: errorMessage(error) };
+        }
+      }
 
       const snapshotId = `${context.pathKey}-${context.attempt}`;
       const baseRef = `omnyo-base/${context.thread.id}`;
@@ -981,6 +1080,40 @@ export default async function temporaryCopyPlugin(
       }
     },
     async remove(context) {
+      const agent = agentWorkspaceSchema.safeParse(context.resource);
+
+      if (agent.success) {
+        const { targetHostId, pathKey, path, identity } = agent.data;
+
+        if (
+          context.hostId !== targetHostId ||
+          context.path !== path ||
+          context.pathKey !== pathKey
+        )
+          return {
+            status: "failed",
+            message:
+              "The agent workspace no longer matches this cleanup request.",
+          };
+
+        try {
+          await host.call(
+            "removeAgentWorkspace",
+            { pathKey, path, identity },
+            { hostId: targetHostId, signal: context.signal },
+          );
+
+          return { status: "removed" };
+        } catch (error) {
+          if (context.signal.aborted) throw error;
+
+          return {
+            status: "failed",
+            message: `Kept the agent workspace: ${errorMessage(error)}`,
+          };
+        }
+      }
+
       const parsed = copyRecordSchema.safeParse(context.resource);
 
       if (!parsed.success && context.resource !== null) {

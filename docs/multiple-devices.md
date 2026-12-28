@@ -341,6 +341,12 @@ Use the exact machine name or ID. If several checkouts are ready, choose
 one with `--environment <id>` before `--`. Omnyo prints the output and returns
 the command's exit code.
 
+Use `omnyo run --no-request-access --machine <id> --source <source-id> -- <argv...>`
+to run in the current project's registered folder using existing access.
+If permission is missing, the command fails without opening an approval prompt.
+A chat that overflows from a non-Git project folder receives this command
+with the original machine and source selected.
+
 The 30-second wait starts after the command launches. If the wait times out,
 the command can still be running. Set `TERMINAL_ID` to the reported ID in the same
 chat to wait for completion and read its output without launching it again.

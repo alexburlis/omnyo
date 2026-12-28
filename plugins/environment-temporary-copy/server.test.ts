@@ -276,6 +276,74 @@ function prepareInput(harness: FakePluginHarness) {
 }
 
 describe("temporary copy provider", () => {
+  it("provisions a non-Git chat with no snapshot, file relay or Git copy-back", async () => {
+    const { provider, createContext, removeContext, harness } = await setup(
+      hostResponder({
+        capabilities: () => ({ ...CAPABILITIES, agentWorkspace: true }),
+        createAgentWorkspace: () => ({ path: COPY_PATH, identity: "verified" }),
+        removeAgentWorkspace: () => ({ ok: true }),
+      }),
+    );
+
+    const context = {
+      ...createContext,
+      inputs: {
+        ...createContext.inputs,
+        folderSourceId: "src_root",
+        includeLocalEdits: true,
+      },
+    };
+
+    expect(await provider.validate!(context)).toEqual({ action: "accept" });
+    const created = await provider.create(context);
+    expect(created).toMatchObject({
+      status: "created",
+      path: COPY_PATH,
+      ownsPath: true,
+    });
+
+    if (created.status !== "created") throw new Error("Missing workspace");
+    expect(
+      await provider.remove({
+        ...removeContext,
+        resource: created.resource ?? null,
+        hostId: ORIGIN,
+      }),
+    ).toMatchObject({ status: "failed" });
+    expect(
+      await provider.remove({
+        ...removeContext,
+        resource: created.resource ?? null,
+      }),
+    ).toEqual({ status: "removed" });
+    expect(calls(harness)).toEqual([
+      `capabilities@${TARGET}`,
+      `createAgentWorkspace@${TARGET}`,
+      `removeAgentWorkspace@${TARGET}`,
+    ]);
+  });
+
+  it("refuses an older receiver or missing authorization without copying a folder", async () => {
+    const { provider, createContext, harness } = await setup();
+
+    const context = {
+      ...createContext,
+      inputs: {
+        ...createContext.inputs,
+        folderSourceId: "src_root",
+        includeLocalEdits: false,
+      },
+    };
+
+    expect(await provider.validate!(context)).toMatchObject({
+      action: "refuse",
+    });
+    const { experimental_assertCopyAllowed: _check, ...untrusted } = context;
+    expect(await provider.create(untrusted)).toMatchObject({
+      status: "failed",
+    });
+    expect(calls(harness)).toEqual([`capabilities@${TARGET}`]);
+  });
   it("checks workspace support before selecting a destination", async () => {
     const { provider, createContext, harness } = await setup(
       hostResponder({
