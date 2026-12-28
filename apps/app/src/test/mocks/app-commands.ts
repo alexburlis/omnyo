@@ -33,6 +33,7 @@ export function createAppCommandMock({
       });
     },
     useAppCommandRunner: () => ({
+      buildAvailabilitySnapshot: () => ({ isAvailable: () => false }),
       dispatch,
       getShortcutCommand: () => shortcut,
       isCommandAvailable: () => false,
