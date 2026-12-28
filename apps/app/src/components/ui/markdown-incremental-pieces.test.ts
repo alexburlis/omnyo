@@ -454,7 +454,7 @@ describe("resolveMarkdownPieces", () => {
     }
   }, 60_000);
 
-  it("returns fresh elements, hast node props, and directive attributes for reused pieces on every new body", () => {
+  it("reuses stable elements and hast node props for unchanged pieces while refreshing directive mounts", () => {
     const linkConfig: MarkdownPieceRenderConfig = {
       ...config,
       components: { a: MarkdownLinkComponent },
@@ -483,10 +483,9 @@ describe("resolveMarkdownPieces", () => {
       throw new Error("Expected a rendered link component");
     }
 
-    expect(second.children[0]).not.toBe(first.children[0]);
-    expect(secondLink).not.toBe(firstLink);
-    expect(secondLink.props.node).not.toBe(firstLink.props.node);
-    expect(secondLink.props.node).toEqual(firstLink.props.node);
+    expect(second.children[0]).toBe(first.children[0]);
+    expect(secondLink).toBe(firstLink);
+    expect(secondLink.props.node).toBe(firstLink.props.node);
     expect(second.mounts[0]).not.toBe(first.mounts[0]);
     expect(second.mounts[0]?.attributes).not.toBe(first.mounts[0]?.attributes);
     expect(second.mounts[0]).toEqual(first.mounts[0]);

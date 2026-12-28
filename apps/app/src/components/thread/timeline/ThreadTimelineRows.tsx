@@ -3184,6 +3184,26 @@ type RowArrival = "sent" | "live";
 
 const NO_ROW_ARRIVALS: ReadonlyMap<string, RowArrival> = new Map();
 
+const MAX_TRACKED_ARRIVED_ROWS = 256;
+
+function capSetSize<T>(set: Set<T>, maxSize: number): void {
+  while (set.size > maxSize) {
+    const oldest = set.values().next().value;
+
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
+function capMapSize<K, V>(map: Map<K, V>, maxSize: number): void {
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 function useArrivedRowIds(
   rows: readonly ThreadTimelineViewRow[],
   isTopLevel: boolean,
@@ -3215,10 +3235,12 @@ function useArrivedRowIds(
       else known.add(key);
       previous.latestSeq = Math.max(previous.latestSeq, row.sourceSeqEnd);
     });
+    capSetSize(known, MAX_TRACKED_ARRIVED_ROWS);
     previous.active = active;
 
     if (lastKnownIndex < 0 || lastKnownIndex === rows.length - 1) return;
-    let next: Map<string, RowArrival> | undefined;
+
+    const additions: Array<[string, RowArrival]> = [];
 
     for (const row of rows.slice(lastKnownIndex + 1)) {
       if (row.kind === "system" && row.systemKind === "error") continue;
@@ -3227,12 +3249,24 @@ function useArrivedRowIds(
 
       if (!sent && (!live || row.sourceSeqEnd <= latestSeq)) continue;
 
-      next ??= new Map(arrived);
-      next.set(row.id, sent ? "sent" : "live");
+      additions.push([row.id, sent ? "sent" : "live"]);
     }
 
-    if (next) setArrived(next);
-  }, [active, arrived, isTopLevel, rows]);
+    if (additions.length === 0) return;
+
+    setArrived((current) => {
+      const next = new Map(current);
+
+      for (const [id, arrival] of additions) {
+        next.delete(id);
+        next.set(id, arrival);
+      }
+
+      capMapSize(next, MAX_TRACKED_ARRIVED_ROWS);
+
+      return next;
+    });
+  }, [active, isTopLevel, rows]);
 
   return arrived;
 }
@@ -3323,7 +3357,6 @@ function timelineStepLink(
 
 function TimelineRowsList({
   compactActivityIntents,
-  hasPagedHistory,
   hasOlderTimelineRows,
   isLoadingOlderTimelineRows,
   onLoadOlderRows,
@@ -3595,9 +3628,7 @@ function TimelineRowsList({
   });
 
   const windowEnabled =
-    initialWindow.start === 0 &&
-    isTopLevelList &&
-    (hasPagedHistory === true ? items.length >= 24 : items.length >= 48);
+    initialWindow.start === 0 && isTopLevelList && items.length >= 24;
 
   const observedHeights = useHistoryRowWindow(listRef, windowEnabled);
 

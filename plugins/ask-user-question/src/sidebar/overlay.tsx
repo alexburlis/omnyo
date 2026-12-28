@@ -35,6 +35,11 @@ const SCROLL_ROOT = '[data-sidebar="content"]';
 
 const OBSERVER_INIT: MutationObserverInit = { childList: true, subtree: true };
 
+const BODY_OBSERVER_INIT: MutationObserverInit = {
+  childList: true,
+  subtree: false,
+};
+
 type HookMark =
   | "needs-input"
   | "unread-failed"
@@ -192,12 +197,14 @@ class SidebarDecorator {
           this.observedRoots.length > 0 &&
           this.observedRoots.every((root) => root.isConnected)
         ) {
+          this.shellObserver?.disconnect();
+
           return;
         }
 
         this.schedule();
       });
-      this.shellObserver.observe(document.body, OBSERVER_INIT);
+      this.reobserve();
       this.schedule();
     } catch (cause) {
       this.fail(cause);
@@ -279,11 +286,18 @@ class SidebarDecorator {
       roots.length === this.observedRoots.length &&
       roots.every((root, index) => root === this.observedRoots[index]);
 
-    if (unchanged) return;
+    if (unchanged && (roots.length > 0 || this.observedRoots.length > 0))
+      return;
     observer.disconnect();
     this.observedRoots = roots;
 
-    for (const root of roots) observer.observe(root, OBSERVER_INIT);
+    if (roots.length > 0) {
+      this.shellObserver?.disconnect();
+
+      for (const root of roots) observer.observe(root, OBSERVER_INIT);
+    } else if (document.body) {
+      this.shellObserver?.observe(document.body, BODY_OBSERVER_INIT);
+    }
   }
   private sync(): void {
     this.reobserve();

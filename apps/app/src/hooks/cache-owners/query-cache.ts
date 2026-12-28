@@ -286,13 +286,34 @@ export function getCachedGlobalThreadListInvalidationQueryKeys({
   return queryKeys;
 }
 
+function haveSameArrayElements<T>(
+  previous: readonly T[],
+  next: readonly T[],
+): boolean {
+  if (previous === next) return true;
+
+  if (previous.length !== next.length) return false;
+
+  for (let index = 0; index < previous.length; index += 1) {
+    if (previous[index] !== next[index]) return false;
+  }
+
+  return true;
+}
+
 function mapSidebarNavigationProjectThreads(
   project: SidebarNavigationProject,
   mapper: SidebarNavigationThreadMapper,
 ): SidebarNavigationProject {
+  const nextThreads = mapper(project.threads, project.id);
+
+  if (haveSameArrayElements(project.threads, nextThreads)) {
+    return project;
+  }
+
   return {
     ...project,
-    threads: mapper(project.threads, project.id),
+    threads: nextThreads,
   };
 }
 
@@ -300,26 +321,44 @@ export function applyToCachedSidebarNavigationThreads({
   mapper,
   queryClient,
 }: ApplyToCachedSidebarNavigationThreadsArgs): void {
-  patchCachedQueryData<SidebarBootstrapResponse>(
-    queryClient,
-    sidebarNavigationQueryKey(),
-    (currentNavigation) => {
-      if (!currentNavigation) {
-        return currentNavigation;
-      }
+  const queryKey = sidebarNavigationQueryKey();
 
-      return {
-        ...currentNavigation,
-        projects: currentNavigation.projects.map((project) =>
-          mapSidebarNavigationProjectThreads(project, mapper),
-        ),
-        personalProject: mapSidebarNavigationProjectThreads(
-          currentNavigation.personalProject,
-          mapper,
-        ),
-      };
-    },
+  const currentNavigation =
+    queryClient.getQueryData<SidebarBootstrapResponse>(queryKey);
+
+  if (!currentNavigation) {
+    return;
+  }
+
+  let projectsChanged = false;
+
+  const nextProjects = currentNavigation.projects.map((project) => {
+    const nextProject = mapSidebarNavigationProjectThreads(project, mapper);
+
+    if (nextProject !== project) {
+      projectsChanged = true;
+    }
+
+    return nextProject;
+  });
+
+  const nextPersonalProject = mapSidebarNavigationProjectThreads(
+    currentNavigation.personalProject,
+    mapper,
   );
+
+  if (
+    !projectsChanged &&
+    nextPersonalProject === currentNavigation.personalProject
+  ) {
+    return;
+  }
+
+  patchCachedQueryData<SidebarBootstrapResponse>(queryClient, queryKey, {
+    ...currentNavigation,
+    projects: projectsChanged ? nextProjects : currentNavigation.projects,
+    personalProject: nextPersonalProject,
+  });
 }
 
 export function applyToCachedThreadListsAndSidebarNavigation(

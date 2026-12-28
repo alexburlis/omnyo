@@ -18,8 +18,13 @@ type SnapshotInvalidationState =
   | { kind: "waiting-for-active"; unsubscribe: () => void }
   | { kind: "canceling-active" };
 
+const BACKGROUND_SNAPSHOT_INVALIDATION_DEBOUNCE_MS = 250;
+
+const BACKGROUND_SNAPSHOT_INVALIDATION_MIN_INTERVAL_MS = 750;
+
 export function createSnapshotInvalidator(queryKey: QueryKey) {
   const refreshStates = new WeakMap<QueryClient, SnapshotInvalidationState>();
+  const lastBackgroundRefetchAt = new WeakMap<QueryClient, number>();
   const filters = { queryKey, exact: true };
 
   function scheduleVisibilityDeferredRefetch(
@@ -56,6 +61,15 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
     queryClient: QueryClient,
     supersedeActive: boolean,
   ): void {
+    const delayMs = supersedeActive
+      ? 0
+      : Math.max(
+          BACKGROUND_SNAPSHOT_INVALIDATION_DEBOUNCE_MS,
+          BACKGROUND_SNAPSHOT_INVALIDATION_MIN_INTERVAL_MS -
+            (Date.now() -
+              (lastBackgroundRefetchAt.get(queryClient) ?? -Infinity)),
+        );
+
     const entry: Extract<SnapshotInvalidationState, { kind: "debouncing" }> = {
       kind: "debouncing",
       timer: setTimeout(() => {
@@ -126,11 +140,12 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
         }
 
         refreshStates.delete(queryClient);
+        lastBackgroundRefetchAt.set(queryClient, Date.now());
         void queryClient.refetchQueries(
           { ...filters, type: "active" },
           { cancelRefetch: false },
         );
-      }, 0),
+      }, delayMs),
       supersedeActive,
     };
 
@@ -183,8 +198,9 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
 
     switch (current.kind) {
       case "debouncing":
-        if (supersedeActive) {
-          current.supersedeActive = true;
+        if (supersedeActive && !current.supersedeActive) {
+          clearTimeout(current.timer);
+          scheduleDebouncedRefetch(queryClient, true);
         }
 
         return;

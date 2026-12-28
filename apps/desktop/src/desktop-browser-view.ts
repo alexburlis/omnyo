@@ -94,6 +94,8 @@ export const MAX_HIDDEN_LIVE_BROWSER_VIEWS = 3;
 
 export const HIDDEN_VIEW_SUSPEND_DELAY_MS = 5 * 60_000;
 
+export const AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS = 5 * 60_000;
+
 function truncate(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) : value;
 }
@@ -1221,11 +1223,16 @@ export function createDesktopBrowserViewManager(
   function isSuspendEligible(entry: BrowserViewEntry): boolean {
     return (
       !entry.visible &&
-      !entry.agentOwned &&
       !leasedPages.has(entry.webContents) &&
       !automationControlled.has(entry.webContents) &&
       !entry.webContents.isDestroyed()
     );
+  }
+
+  function suspendDelayForEntry(entry: BrowserViewEntry): number {
+    return entry.agentOwned
+      ? AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS
+      : HIDDEN_VIEW_SUSPEND_DELAY_MS;
   }
 
   function suspendEntry(
@@ -1289,24 +1296,37 @@ export function createDesktopBrowserViewManager(
     eligible.sort((left, right) => left.hiddenAtMs - right.hiddenAtMs);
 
     const remaining: typeof eligible = [];
+    const remainingUserOwned: typeof eligible = [];
 
     for (const item of eligible) {
-      if (now - item.hiddenAtMs >= HIDDEN_VIEW_SUSPEND_DELAY_MS) {
+      if (now - item.hiddenAtMs >= suspendDelayForEntry(item.entry)) {
         suspendEntry(hostWindow, item.key, item.tabId, item.entry);
       } else {
         remaining.push(item);
+
+        if (!item.entry.agentOwned) {
+          remainingUserOwned.push(item);
+        }
       }
     }
 
-    while (remaining.length > MAX_HIDDEN_LIVE_BROWSER_VIEWS) {
-      const oldest = remaining.shift();
+    while (remainingUserOwned.length > MAX_HIDDEN_LIVE_BROWSER_VIEWS) {
+      const oldest = remainingUserOwned.shift();
 
       if (!oldest) break;
+      const index = remaining.indexOf(oldest);
+
+      if (index >= 0) remaining.splice(index, 1);
       suspendEntry(hostWindow, oldest.key, oldest.tabId, oldest.entry);
     }
 
     if (remaining.length > 0 && !hostWindow.isDestroyed()) {
-      const nextDueAt = remaining[0]!.hiddenAtMs + HIDDEN_VIEW_SUSPEND_DELAY_MS;
+      const nextDueAt = Math.min(
+        ...remaining.map(
+          (item) => item.hiddenAtMs + suspendDelayForEntry(item.entry),
+        ),
+      );
+
       const delayMs = Math.max(1_000, nextDueAt - now);
 
       const timer = setTimeout(() => {

@@ -47,15 +47,46 @@ export function* iterateThreadListCacheEntries(
   }
 }
 
+function haveSameArrayElements<T>(
+  previous: readonly T[],
+  next: readonly T[],
+): boolean {
+  if (previous === next) return true;
+
+  if (previous.length !== next.length) return false;
+
+  for (let index = 0; index < previous.length; index += 1) {
+    if (previous[index] !== next[index]) return false;
+  }
+
+  return true;
+}
+
 function mapThreadListCacheData<T extends ThreadListCacheData>(
   data: T,
   mapper: (list: ThreadListEntry[], pageIndex: number) => ThreadListEntry[],
 ): T {
   if (isThreadListEntryArray(data)) {
-    return mapper(data, 0) as T;
+    const nextList = mapper(data, 0);
+
+    return (haveSameArrayElements(data, nextList) ? data : nextList) as T;
   }
 
-  return { ...data, pages: data.pages.map(mapper) } as T;
+  let pagesChanged = false;
+
+  const nextPages = data.pages.map((page, pageIndex) => {
+    const nextPage = mapper(page, pageIndex);
+
+    if (haveSameArrayElements(page, nextPage)) {
+      return page;
+    }
+
+    pagesChanged = true;
+
+    return nextPage;
+  });
+
+  return pagesChanged ? ({ ...data, pages: nextPages } as T) : data;
 }
 
 function isThreadListCacheData(value: unknown): value is ThreadListCacheData {
@@ -165,10 +196,10 @@ export function applyToCachedThreadLists(
   for (const { queryKey, data } of getCachedThreadLists(queryClient, {
     queryKey: options.queryKey,
   })) {
-    patchCachedQueryData(
-      queryClient,
-      queryKey,
-      mapThreadListCacheData(data, options.mapper),
-    );
+    const next = mapThreadListCacheData(data, options.mapper);
+
+    if (next !== data) {
+      patchCachedQueryData(queryClient, queryKey, next);
+    }
   }
 }

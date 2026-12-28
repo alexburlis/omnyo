@@ -122,12 +122,12 @@ it("queues one trailing refetch when invalidated while a background read is acti
   try {
     invalidator.invalidate(client);
     invalidator.invalidate(client);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(250);
     expect(read).toHaveBeenCalledTimes(1);
 
     resolveFirst("stale");
     await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(250);
     expect(read).toHaveBeenCalledTimes(2);
     expect(client.getQueryData(key)).toBe("trailing");
   } finally {

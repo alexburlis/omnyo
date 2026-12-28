@@ -1,6 +1,5 @@
 import {
   Fragment,
-  cloneElement,
   isValidElement,
   type ReactElement,
   type ReactNode,
@@ -62,15 +61,10 @@ interface MarkdownPieceSummary {
   lastTopLevelType: string | null;
 }
 
-interface ResolvedMarkdownPieces {
+export interface ResolvedMarkdownPieces {
   children: readonly ReactNode[];
   hasHtml: boolean;
   mounts: readonly MountedMessageDirective[];
-}
-
-interface MarkdownElementProps {
-  children?: ReactNode;
-  node?: object;
 }
 
 interface MarkdownPieceEntry {
@@ -696,33 +690,6 @@ function resolveIncrementalMarkdownPieceEntries(
   return entries;
 }
 
-function refreshMarkdownElementTree(child: ReactNode): ReactNode {
-  if (Array.isArray(child)) {
-    return child.map(refreshMarkdownElementTree);
-  }
-
-  if (!isValidElement<MarkdownElementProps>(child)) {
-    return child;
-  }
-
-  const { children, node } = child.props;
-  const props = node === undefined ? undefined : { node: { ...node } };
-
-  if (children === undefined) {
-    return cloneElement(child, props);
-  }
-
-  if (Array.isArray(children)) {
-    return cloneElement(
-      child,
-      props,
-      ...children.map(refreshMarkdownElementTree),
-    );
-  }
-
-  return cloneElement(child, props, refreshMarkdownElementTree(children));
-}
-
 function buildResolvedMarkdownPieces(
   entries: readonly MarkdownPieceEntry[],
   previousEntries: readonly MarkdownPieceEntry[],
@@ -742,7 +709,7 @@ function buildResolvedMarkdownPieces(
       }
 
       for (const child of entry.children) {
-        children.push(reused ? refreshMarkdownElementTree(child) : child);
+        children.push(child);
       }
     }
 

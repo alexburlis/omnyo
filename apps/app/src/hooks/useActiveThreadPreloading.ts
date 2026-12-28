@@ -682,7 +682,8 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
         (thread) =>
           thread.archivedAt === null &&
           thread.deletedAt === null &&
-          thread.visibility !== "hidden",
+          thread.visibility !== "hidden" &&
+          (thread.status !== "active" || isTimelineActive(thread.id)),
       );
 
       eligible.sort((a, b) => b.latestAttentionAt - a.latestAttentionAt);
@@ -693,29 +694,58 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
         ? MOBILE_BACKGROUND_PRELOAD_LIMIT
         : DESKTOP_BACKGROUND_PRELOAD_LIMIT;
 
-      targets = !shouldPreloadOtherChats()
-        ? new Set()
+      const nextTargets = !shouldPreloadOtherChats()
+        ? new Set<string>()
         : new Set(eligible.slice(0, targetLimit).map((thread) => thread.id));
 
-      olderTargets =
+      const nextOlderTargets =
         !canPreloadLocalContent() || isMobile
-          ? new Set()
+          ? new Set<string>()
           : new Set(
               eligible
                 .slice(0, DESKTOP_OLDER_PAGE_PRELOAD_LIMIT)
                 .map((thread) => thread.id),
             );
 
-      for (const threadId of olderAttempted.keys()) {
-        if (!olderTargets.has(threadId)) olderAttempted.delete(threadId);
+      const sameSet = (
+        left: ReadonlySet<string>,
+        right: ReadonlySet<string>,
+      ): boolean => {
+        if (left.size !== right.size) return false;
+
+        for (const value of left) {
+          if (!right.has(value)) return false;
+        }
+
+        return true;
+      };
+
+      const targetsUnchanged = sameSet(targets, nextTargets);
+      const olderTargetsUnchanged = sameSet(olderTargets, nextOlderTargets);
+
+      if (targetsUnchanged && olderTargetsUnchanged) {
+        return;
       }
 
-      for (const threadId of olderQueued) {
-        if (!olderTargets.has(threadId)) olderQueued.delete(threadId);
+      targets = nextTargets;
+      olderTargets = nextOlderTargets;
+
+      if (!olderTargetsUnchanged) {
+        for (const threadId of olderAttempted.keys()) {
+          if (!olderTargets.has(threadId)) olderAttempted.delete(threadId);
+        }
+
+        for (const threadId of olderQueued) {
+          if (!olderTargets.has(threadId)) olderQueued.delete(threadId);
+        }
+
+        if (olderFlight !== null && !olderTargets.has(olderFlight.threadId)) {
+          cancelOlder(olderFlight.threadId);
+        }
       }
 
-      if (olderFlight !== null && !olderTargets.has(olderFlight.threadId)) {
-        cancelOlder(olderFlight.threadId);
+      if (targetsUnchanged) {
+        return;
       }
 
       retainThreadOpenPreloadTargets(queryClient, targets);

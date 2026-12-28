@@ -1004,7 +1004,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
       },
     });
 
-    vi.advanceTimersByTime(999);
+    vi.advanceTimersByTime(4_999);
     expect(listSocket.messages).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(listSocket.messages).toHaveLength(2);
@@ -1091,7 +1091,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     const waiter = hub.registerThreadEventWaiter("thread-1", 10_000).promise;
     hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
     await expect(waiter).resolves.toEqual(["events-appended"]);
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(5_000);
     expect(listSocket.messages).toHaveLength(3);
     expect(messagesOf(listSocket)[2]).toEqual({
       type: "changed",

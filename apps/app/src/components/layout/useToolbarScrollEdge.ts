@@ -148,10 +148,29 @@ export function useToolbarScrollEdge(
       let removedElement = false;
 
       for (const record of records) {
+        if (
+          record.addedNodes.length === 0 &&
+          record.removedNodes.length === 0
+        ) {
+          continue;
+        }
+
+        const targetElement =
+          record.target instanceof HTMLElement ? record.target : null;
+
+        if (
+          targetElement !== null &&
+          targetElement.closest(
+            "[data-timeline-row-id], [data-markdown-preview]",
+          ) !== null
+        ) {
+          continue;
+        }
+
         const insideKnownViewport =
-          record.target instanceof HTMLElement &&
+          targetElement !== null &&
           (() => {
-            const nearest = record.target.closest<HTMLElement>(
+            const nearest = targetElement.closest<HTMLElement>(
               "[data-toolbar-scroll-edge]",
             );
 
@@ -205,8 +224,27 @@ export function useToolbarScrollEdge(
           }
         }
 
-        for (const node of record.removedNodes) {
-          if (node instanceof HTMLElement) removedElement = true;
+        if (known.size > 0) {
+          for (const node of record.removedNodes) {
+            if (!(node instanceof HTMLElement)) continue;
+
+            if (
+              known.has(node) ||
+              node.hasAttribute("data-toolbar-scroll-edge")
+            ) {
+              removedElement = true;
+              continue;
+            }
+
+            if (node.firstElementChild === null) continue;
+
+            for (const viewport of known) {
+              if (node.contains(viewport)) {
+                removedElement = true;
+                break;
+              }
+            }
+          }
         }
       }
 
