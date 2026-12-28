@@ -106,9 +106,8 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
 
 @keyframes needs-you-link-in { from { opacity: 0; } }
 @keyframes needs-you-link-pulse {
-  0% { stroke-dashoffset: 18; opacity: 0; }
-  15%, 85% { opacity: 1; }
-  100% { stroke-dashoffset: -100; opacity: 0; }
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 0.9; }
 }
 
 .needs-you-links-host {
@@ -144,9 +143,7 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   stroke: var(--needs-you-tone);
   stroke-width: 2.5;
   stroke-linecap: round;
-  stroke-dasharray: 18 100;
-  stroke-dashoffset: 18;
-  opacity: 0;
+  opacity: 0.15;
   animation: needs-you-link-pulse ${PULSE_MS}ms var(--motion-ease-in-out) infinite both;
 }
 .needs-you-links-layer .nyl-pulse.settle { animation-iteration-count: ${ACTIVE_PULSES}; }

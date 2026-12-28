@@ -57,18 +57,7 @@ describe("Icon core/extended split", () => {
 
       expect(keyframes.map((rule) => rule.name)).toEqual([
         "omnyo-spinner-turn",
-        "omnyo-spinner-trail",
       ]);
-
-      const trail = keyframes.find(
-        (rule) => rule.name === "omnyo-spinner-trail",
-      )!;
-
-      const transforms = Array.from(trail.cssRules, (step) =>
-        (step as CSSKeyframeRule).style.getPropertyValue("transform"),
-      );
-
-      expect(new Set(transforms).size).toBeGreaterThan(1);
 
       const animatedProperties = keyframes.flatMap((rule) =>
         Array.from(rule.cssRules).flatMap((step) =>

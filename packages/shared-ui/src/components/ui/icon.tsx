@@ -440,15 +440,32 @@ function BuiltinIcon({
     /(?:^|\s)(?:motion-safe:)?animate-spin(?:\s|$)/u.test(className ?? "")
   ) {
     return (
-      <span
+      <svg
         className={cn("inline-block size-6 shrink-0 omnyo-spinner", className)}
+        viewBox="0 0 24 24"
+        fill="none"
         style={style}
         aria-hidden={ariaHidden ?? (ariaLabel ? undefined : true)}
         aria-label={ariaLabel}
         role={ariaLabel ? "img" : undefined}
         data-icon={name}
         data-icon-root=""
-      />
+      >
+        <circle
+          cx="12"
+          cy="12"
+          r="9.5"
+          stroke="currentColor"
+          strokeOpacity="0.16"
+          strokeWidth="2.2"
+        />
+        <path
+          d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+      </svg>
     );
   }
 

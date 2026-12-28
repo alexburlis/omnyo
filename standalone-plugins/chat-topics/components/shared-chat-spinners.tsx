@@ -10,13 +10,19 @@ const COLUMNS = 32;
 
 const BANDS = COUNT / COLUMNS;
 
+const SAMPLE_STEPS = 48;
+
 let frames: Keyframe[] | undefined;
 
 function steps() {
-  return (frames ??= Array.from({ length: COUNT + 1 }, (_, i) => ({
-    transform: `translate3d(${-(i % COLUMNS) * TILE}px, ${(-Math.floor((i % COUNT) / COLUMNS) * 100) / BANDS}%, 0)`,
-    easing: "steps(1, end)",
-  })));
+  return (frames ??= Array.from({ length: SAMPLE_STEPS + 1 }, (_, step) => {
+    const i = Math.floor((step * COUNT) / SAMPLE_STEPS) % COUNT;
+
+    return {
+      transform: `translate3d(${-(i % COLUMNS) * TILE}px, ${(-Math.floor(i / COLUMNS) * 100) / BANDS}%, 0)`,
+      easing: "steps(1, end)",
+    };
+  }));
 }
 
 const ELIGIBLE =

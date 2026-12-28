@@ -1478,6 +1478,10 @@
         color-mix(in oklab, var(--canvas) 42%, transparent) 62%,
         color-mix(in oklab, var(--canvas) 78%, transparent) 100%
       );
+    }
+
+    .omnyo-compact-composer-dock::before {
+      inset: -0.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));
       -webkit-backdrop-filter: var(--footer-fade-filter);
       backdrop-filter: var(--footer-fade-filter);
       -webkit-mask-image: linear-gradient(
@@ -1494,10 +1498,6 @@
         black 48%,
         black 100%
       );
-    }
-
-    .omnyo-compact-composer-dock::before {
-      inset: -0.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));
     }
 
     .omnyo-compact-home-top-fade {
@@ -1737,88 +1737,53 @@ html[data-window-vibrancy]
 }
 
 [data-composer-working] {
-  --composer-sweep-duration: 4s;
+  --composer-sweep-duration: 2.4s;
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  overflow: hidden;
   contain: layout style paint;
-  padding: calc(var(--spacing) * 0.5);
-  mask:
-    linear-gradient(black 0 0) content-box,
-    linear-gradient(black 0 0);
-  mask-composite: exclude;
+  border: 1.5px solid
+    color-mix(in oklab, var(--timeline-accent) 72%, transparent);
+  box-shadow:
+    inset 0 0 0 0.5px
+      color-mix(in oklab, var(--timeline-accent) 28%, transparent),
+    0 0 12px color-mix(in oklab, var(--timeline-accent) 24%, transparent);
+  opacity: 0.72;
 }
 
-/* Two opposing highlights in the sidebar spinner's inks. Move their centers
-   in box-relative coordinates so editor growth never restarts the lap. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  [data-composer-working]::before,
-  [data-composer-working]::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(
-      ellipse 32% 50%,
-      var(--end) 3%,
-      var(--mid) 18%,
-      var(--tail) 55%,
-      transparent
-    );
-    animation: omnyo-composer-sweep var(--composer-sweep-duration) linear
-      infinite;
-    will-change: transform;
+  [data-composer-working] {
+    animation: omnyo-composer-rim-breathe var(--composer-sweep-duration)
+      var(--motion-ease-in-out) infinite;
+    will-change: opacity;
   }
 
-  [data-composer-working]::after {
-    animation-delay: calc(var(--composer-sweep-duration) / -2);
-  }
-
-  :is([inert], [aria-hidden="true"]) [data-composer-working]::before,
-  :is([inert], [aria-hidden="true"]) [data-composer-working]::after {
+  :is([inert], [aria-hidden="true"]) [data-composer-working] {
     animation-play-state: paused;
   }
 }
 
-@keyframes omnyo-composer-sweep {
+@keyframes omnyo-composer-rim-breathe {
   0%,
   100% {
-    transform: translate(-50%, -50%) scaleX(0.55);
-  }
-  20% {
-    transform: translate(0, -50%) scaleX(1.2);
-  }
-  40% {
-    transform: translate(50%, -50%) scaleX(0.55);
-  }
-  45% {
-    transform: translate(50%, 0) scaleX(0.35);
+    opacity: 0.4;
   }
   50% {
-    transform: translate(50%, 50%) scaleX(0.55);
-  }
-  70% {
-    transform: translate(0, 50%) scaleX(1.2);
-  }
-  90% {
-    transform: translate(-50%, 50%) scaleX(0.55);
-  }
-  95% {
-    transform: translate(-50%, 0) scaleX(0.35);
+    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   [data-composer-working] {
-    background: var(--timeline-accent);
+    opacity: 0.85;
   }
 }
 
 @media (forced-colors: active) {
   [data-composer-working] {
-    mask: none;
     border: 2px solid Highlight;
+    box-shadow: none;
     forced-color-adjust: none;
   }
 }
@@ -2212,7 +2177,13 @@ html[data-window-vibrancy]
 @keyframes omnyo-streaming-block-enter {
   from {
     opacity: 0;
-    filter: blur(3px);
+    transform: translateY(2px);
+  }
+}
+
+@keyframes omnyo-streaming-word-enter {
+  from {
+    opacity: 0.08;
   }
 }
 
@@ -2221,6 +2192,11 @@ html[data-window-vibrancy]
     [data-streaming-block-enter] {
       animation: omnyo-streaming-block-enter var(--motion-duration-base)
         var(--motion-ease-out);
+    }
+
+    [data-streaming-word-fade] {
+      animation: omnyo-streaming-word-enter var(--motion-duration-base)
+        cubic-bezier(0.215, 0.61, 0.355, 1) backwards;
     }
   }
 }
@@ -2527,14 +2503,10 @@ html[data-window-vibrancy]
 
 /* Pause only looping indicators while the document is hidden so finite
    overlay/transition animations (Radix animate-in/animate-out, Vaul drawers,
-   and hidden-window overlay checks) can still finish cleanly. Pseudo-elements
-   sit outside :is() because CSS Selectors Level 4 drops them inside :is(). */
-:root[data-document-hidden] [data-composer-working]::before,
-:root[data-document-hidden] [data-composer-working]::after,
-:root[data-document-hidden] .omnyo-spinner::before,
-:root[data-document-hidden] .omnyo-spinner::after,
+   and hidden-window overlay checks) can still finish cleanly. */
 :root[data-document-hidden]
   :is(
+    [data-composer-working],
     .omnyo-rail-wiggle,
     .omnyo-hero-chip,
     .omnyo-voice-eq-bar,
