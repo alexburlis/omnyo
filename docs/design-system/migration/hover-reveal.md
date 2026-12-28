@@ -1,15 +1,18 @@
 # Hover reveal
 
+For a group of controls at the end of a row, use [RowActions](../components/resource-list.md#rowactions).
+It handles spacing, visibility and touch expansion. The class below handles visibility for individual controls.
+
 Actions hidden until hover that write their touch fallback by hand (`[@media(hover:none)]:opacity-100`, `pointer-coarse:opacity-100`) or have none move onto the shared class. Target: [`HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS`](../foundations/touch.md#hover-reveal).
 
-`HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` is `[@media(hover:none)]:opacity-100`. Put it beside `opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`, and the action stays visible where the primary input cannot hover ([States](../foundations/states.md#class-tokens-hover-reveal-and-sidebar-hover-actions)). 13 places use it today, among them `copy-button.tsx`, `disclosure.tsx`, `ResourceRow` and `plugins/tasks/views/manage/manage-panel.tsx`. Fifteen lines in 10 files write it out or use `pointer-coarse:` instead, and four places hide an action from touch with no fallback at all.
+`HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` is `[@media(hover:none)]:opacity-100`. Put it beside `opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`, and the action stays visible where the primary input cannot hover ([States](../foundations/states.md#class-tokens-hover-reveal-and-sidebar-hover-actions)). See `RowActions` and the queue's drag handles for examples. The inventory below lists the remaining inline fallbacks.
 
 ## Spot it
 
 | Variant | What it looks like | Lines | Sites |
 | --- | --- | --- | --- |
-| A. The class written out | `opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100` | 7 | `apps/app/src/views/home-orientation/HomeOrientation.tsx:249`, `apps/app/src/components/notifications/NotificationCenter.tsx:65`, `apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx` 1045, 1245, 1386, `apps/app/src/components/secondary-panel/NewTabActions.tsx:79`, `apps/app/src/components/secondary-panel/info/info-list.tsx:125` |
-| B. `pointer-coarse:` instead of `hover:none` | `opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100` | 6 | `apps/app/src/components/sidebar/RailToolsLauncher.tsx:257`, `plugins/inline-vis/app.tsx:621`, `plugins/tasks/views/work/sidebar.tsx` 79, 85, `standalone-plugins/report-bug/app.tsx` 872, 947 |
+| A. The class written out | `opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100` | 4 | `HomeOrientation`, `NotificationCenter`, `NewTabActions`, `info-list` |
+| B. `pointer-coarse:` instead of `hover:none` | `opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100` | 5 | `inline-vis`, `tasks`, `report-bug` |
 | C. Both on one line | `[@media(hover:none)]:opacity-100 pointer-coarse:opacity-100` | 2 | `plugins/team-chat/app/ChatSidebar.tsx` 1130, 1145 |
 | D. No fallback | `opacity-0 … group-hover/rail:opacity-100`, `visibility: hidden` until `:hover`, or a plugin CSS rule whose touch selector no longer matches | 4 sites | `standalone-plugins/workspace-github/components/workbench.tsx:229`, `standalone-plugins/workspace-github/workbench.css:71`, `standalone-plugins/canvas/project.css:1427`, `standalone-plugins/state-machines/src/styles/graph.css:642` |
 
@@ -86,7 +89,7 @@ cn(
 | `[@media(hover:none)]:opacity-100` | `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` |
 | `pointer-coarse:opacity-100` | `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` |
 | Both on one line (`ChatSidebar.tsx`) | `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` once |
-| `[@media(hover:none)]:pointer-events-auto` next to it (`HomeOrientation.tsx:249`, `QueuedMessagesList.tsx:1245`) | Keep. The class sets only opacity; a reveal that also blocks clicks at rest still needs its own `pointer-events` line. |
+| `[@media(hover:none)]:pointer-events-auto` next to it (`HomeOrientation.tsx:249`) | Keep. The class sets only opacity; a reveal that also blocks clicks at rest still needs its own `pointer-events` line. |
 | `pointer-coarse:opacity-100!` (`plugins/tasks/views/work/sidebar.tsx:85`, the row's count that gives way to its action on hover) | `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS`. The class has no `!`, so `group-has-[[data-state=open]]/row:opacity-0` now hides the count while the row menu is open on touch, as it does with a mouse. On touch the count and the action share the row's right edge on purpose: `rowWithActionClass` (`pointer-coarse:pr-8`, line 87) keeps room for both, as the comment at line 83 says. Change it to `[@media(hover:none)]:pr-8` in the same commit so the room follows the same media query as the two reveals. Check the row on Touch. |
 | A class with no fallback (`workbench.tsx:229`) | Add `HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS` through `cn()`. |
 | Plugin CSS, stale selector (`canvas/project.css:1427`) | `.cnv-project-row-menu > summary` → `.cnv-project-row-menu` |
@@ -123,7 +126,7 @@ Plain plugin CSS has no class. Write `@media (hover: none)`, the media query the
 | Site | Why |
 | --- | --- |
 | `apps/app/src/components/thread/timeline/MessageActionBar.tsx:130` (`HOVER_REVEAL_CLASS`) | On a coarse pointer the bar shows no hover actions at all: `usePointerCoarse()` swaps `rowActions` for `NO_MESSAGE_ACTIONS` (line 405) and touch gets its own path. |
-| `apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx:1152` | The row actions open from the toggle at line 1245, which is visible where nothing can hover (`mobileActionsExpanded`). |
+| `apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx` | `RowActions` supplies the More button and keeps it visible on devices without hover. |
 | `plugins/team-chat/app/ChannelTimeline.tsx:823` | A "Message actions" button (line 813, `[@media(hover:none)]:inline-flex`) opens the same toolbar on touch. |
 | `apps/app/src/components/thread/timeline/StickyUserMessage.tsx:394`, `standalone-plugins/workdesk/app.css:504` (`.wd-expand`), `standalone-plugins/chat-topics/app.css:485` (`.ct-section-fold`) | A hint or chevron inside a control that is itself visible. Nothing is lost on touch. |
 | `standalone-plugins/glance/components/card.tsx:313` (`pointer-coarse:opacity-60` on an `aria-hidden` arrow) | Decoration, dimmed on touch by choice. |
@@ -192,20 +195,19 @@ The catalog cannot show this: its Tablet and Phone frames change sizes, not `hov
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**14 matching lines in 9 files** (app 7 · plugins 5 · standalone plugins 2), plus 4 listed by hand.
+**11 matching lines in 8 files** (app 4 · plugins 5 · standalone plugins 2), plus 4 listed by hand.
 
-### `hand-written-no-hover-fallback` — 14 lines in 9 files
+### `hand-written-no-hover-fallback` — 11 lines in 8 files
 
 The no-hover fallback written by hand, or asked as pointer-coarse. Variants A to C.
 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/notifications/NotificationCenter.tsx](../../../apps/app/src/components/notifications/NotificationCenter.tsx) | 55 |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1060, 1286, 1428 |
 | [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | 125 |
 | [apps/app/src/components/secondary-panel/NewTabActions.tsx](../../../apps/app/src/components/secondary-panel/NewTabActions.tsx) | 79 |
 | [apps/app/src/views/home-orientation/HomeOrientation.tsx](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) | 249 |
-| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 574 |
+| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 580 |
 | [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | 80, 86 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1130, 1145 |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 839, 914 |

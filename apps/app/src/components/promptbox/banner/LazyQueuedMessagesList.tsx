@@ -71,7 +71,7 @@ function QueuedMessagesCardFrame({
         aria-label="Queued messages"
         data-composer-queue-section=""
         style={{ height }}
-        className="relative flex min-h-0 flex-col overflow-hidden bg-[color-mix(in_oklab,var(--ink)_2%,transparent)]"
+        className="relative flex min-h-0 flex-col overflow-hidden"
       >
         {children}
       </section>

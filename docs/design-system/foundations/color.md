@@ -54,7 +54,7 @@ The chat title uses `--material-header-tint` over the chat background. Apply `--
 | Labels on filled status marks | `--material-on-success`, `--material-on-attention` |
 | Composer surface, reflection and controls | `--material-composer-glass`, `--material-composer-filter`, `--material-composer-face`, `--material-composer-reflection`, `--material-composer-shadow`, `--material-composer-button` |
 | Glass labels and buttons | `--material-glass-label`, `--material-glass-control` |
-| Glass lighting and edges | `--material-glass-sheen`, `--material-glass-rim`, `--material-glass-bevel`, `--glass-edge-filter`, `--composer-rim` |
+| Glass lighting and edges | `--material-glass-sheen`, `--material-glass-rim`, `--material-glass-rim-width`, `--material-glass-bevel`, `--glass-edge-filter`, `--composer-rim` |
 | Composer status edge | `--material-status-fade` |
 | Slider and switch | `--material-knob`, `--material-knob-shadow` |
 | Surface highlights | `--material-reflection`, `--material-glint`, `--material-glint-soft`, `--material-glint-medium`, `--material-glint-strong` |

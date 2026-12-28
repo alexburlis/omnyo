@@ -19,6 +19,7 @@ import { Skeleton } from "../skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import { cn } from "../../../lib/utils";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "../hover-reveal";
+import { RowActions } from "../row-actions";
 
 export function targetsResourceAction(event: {
   currentTarget: Element;
@@ -312,7 +313,7 @@ export function ResourceRow({
     <div
       data-resource-row
       className={cn(
-        "group grid min-w-0 cursor-pointer items-center gap-3 bg-transparent py-3 text-left focus-visible:outline-none",
+        "group group/action-row grid min-w-0 cursor-pointer items-center gap-3 bg-transparent py-3 text-left focus-visible:outline-none",
         hasLeading
           ? "grid-cols-[1.5rem_minmax(0,1fr)_auto]"
           : "grid-cols-[minmax(0,1fr)_auto]",
@@ -350,26 +351,10 @@ export function ResourceRow({
             <span className="flex shrink-0 items-center">{trailingMeta}</span>
           ) : null}
           {persistentActions ? (
-            <span
-              data-row-action
-              className="flex shrink-0 cursor-default items-center gap-0.5"
-            >
-              {persistentActions}
-            </span>
+            <RowActions visibility="always">{persistentActions}</RowActions>
           ) : null}
           {actions ? (
-            <span
-              data-row-action
-              className={cn(
-                "flex shrink-0 cursor-default items-center gap-0.5",
-                actionsVisibility === "hover" && [
-                  "opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
-                  HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
-                ],
-              )}
-            >
-              {actions}
-            </span>
+            <RowActions visibility={actionsVisibility}>{actions}</RowActions>
           ) : null}
           {trailingVisual ? (
             <span className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md">
