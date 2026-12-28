@@ -147,6 +147,7 @@ describe("PromptBoxActionsMenu", () => {
       expect(menuItems.map((item) => item.textContent)).toEqual([
         "Skills",
         "Plan",
+        "Create a bot",
         "Automation",
         "Plugin",
       ]);
@@ -154,7 +155,7 @@ describe("PromptBoxActionsMenu", () => {
         menuItems.map((item) =>
           item.querySelector("[data-icon]")?.getAttribute("data-icon"),
         ),
-      ).toEqual(["Zap", "ListTodo", "Repeat", "Plug02"]);
+      ).toEqual(["Zap", "ListTodo", "Bot", "Repeat", "Plug02"]);
     },
   );
 

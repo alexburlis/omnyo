@@ -172,7 +172,7 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "apps/app/src/components/promptbox/ComposerPanels.tsx":
       "ComposerPanel createPortal@scope.target",
     "apps/app/src/components/promptbox/ComposerToolbar.tsx":
-      "ComposerControl createPortal@toolbar.target",
+      "ComposerControl createPortal@target",
     "apps/app/src/components/promptbox/ComposerPopupHost.tsx":
       "AnchoredComposerPopup Portal@placementTarget.portalContainer, AnchoredComposerPopup z=APP_OVERLAY_LAYER.sharedPortaledOverlay",
     "apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx":

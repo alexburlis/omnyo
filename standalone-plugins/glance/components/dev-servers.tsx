@@ -1051,25 +1051,29 @@ function DevServerChips({
     return (
       <Panel
         title="Dev servers"
-        icon={<Icon name="Terminal" className="size-4" aria-hidden="true" />}
+        icon={<Icon name="Server" className="size-4" aria-hidden="true" />}
         triggerLabel={label + " Show dev servers"}
         trigger={
-          <>
-            {error ? (
-              <StatusDot tone="warning" />
-            ) : (
-              views
-                .slice(0, 3)
-                .map(({ row, view }) => (
-                  <StatusDot
-                    key={row.preview.id}
-                    tone={statusTones[view.state]}
-                    className="size-1.5"
-                  />
-                ))
-            )}
-            <span className="tabular-nums">{views.length}</span>
-          </>
+          <span title={label} className="inline-flex items-center gap-1">
+            <Icon name="Server" className="size-4" aria-hidden="true" />
+            <StatusDot
+              tone={
+                error
+                  ? "warning"
+                  : views.some(({ view }) => statusTones[view.state] === "error")
+                    ? "error"
+                    : unavailable
+                      ? "neutral"
+                      : single
+                        ? statusTones[single.view.state]
+                        : running === views.length
+                          ? "active"
+                          : "warning"
+              }
+              className="size-2"
+            />
+            {views.length > 1 && <span className="tabular-nums">{views.length}</span>}
+          </span>
         }
       >
         <div className="p-2">

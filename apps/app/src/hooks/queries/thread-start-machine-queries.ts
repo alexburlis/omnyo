@@ -1,3 +1,4 @@
+import { appToast } from "@/components/ui/app-toast";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { sdk } from "@/lib/sdk";
 import { threadStartMachinesQueryKey } from "./query-keys";
@@ -35,10 +36,13 @@ export function useMoveThreadStart() {
         queryClient,
         threadId: request.threadId,
       }),
-    onError: (_error, _request, transaction) =>
-      rollbackMoveThreadStartTransaction({ queryClient, transaction }),
+    onError: (_error, _request, transaction) => {
+      rollbackMoveThreadStartTransaction({ queryClient, transaction });
+      appToast.error("Couldn't move this chat. Try again.");
+    },
     onSuccess: (result, _request, transaction) => {
       if (result.kind === "refused") {
+        appToast.error(result.message);
         rollbackMoveThreadStartTransaction({ queryClient, transaction });
       }
     },
