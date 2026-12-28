@@ -1,3 +1,4 @@
+import type { AntigravityLogin } from "./antigravity-login.js";
 import type { AgentProcessContainment } from "./agent-process-containment.js";
 import type { SharedAgentExecution } from "./shared-agent-execution.js";
 import type { IsolatedFilesystemMutator } from "./workspace-read-client.js";
@@ -65,6 +66,7 @@ export type CommandOf<TType extends DispatchCommand["type"]> = Extract<
 >;
 
 export interface CommandDispatchOptions {
+  antigravityLogin?: Pick<AntigravityLogin, "handle">;
   sharedExecution?: SharedAgentExecution;
   sharedRun?: ReturnType<SharedAgentExecution["require"]>;
   managedPreviews?: ManagedPreviewManager;

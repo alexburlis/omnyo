@@ -108,6 +108,7 @@ vi.mock("@/lib/sdk", async () => {
         list: createPendingMethod(),
         providerCliStatus: createPendingMethod(),
         installProviderCli: createPendingMethod(),
+        antigravityLogin: createPendingMethod(),
       },
     },
     OmnyoHttpError: MockOmnyoHttpError,
@@ -870,7 +871,158 @@ describe("ModelReasoningPicker", () => {
     fireEvent.click(pick);
     expect(onSelectionChange).not.toHaveBeenCalled();
     expect(screen.queryByText("Install Antigravity")).toBeNull();
+
+    const button = screen.getByRole("button", {
+      name: "Sign in to Antigravity on Worker",
+    });
+
+    expect(sdk.hosts.antigravityLogin).not.toHaveBeenCalled();
+    vi.mocked(sdk.hosts.antigravityLogin).mockResolvedValueOnce({
+      status: "ready",
+    });
+    fireEvent.click(button);
+    expect(await screen.findByText("Signed in to Antigravity.")).toBeTruthy();
+    expect(screen.queryByLabelText("Antigravity sign-in code")).toBeNull();
+    expect(onSelectionChange).not.toHaveBeenCalled();
   });
+
+  it("recovers a signed-out sibling in place on the environment's host, preserving the current selection", async () => {
+    const host = makeHost({ id: "worker", name: "Worker" });
+    const environment = makeEnvironment({ hostId: host.id });
+    const providerId = "acp-antigravity";
+
+    const provider = makeProviderInfo({
+      id: providerId,
+      displayName: "Antigravity",
+    });
+
+    const { queryClient, onSelectionChange, onSelectedProviderChange } =
+      renderPicker({
+        providerRouting: { environmentId: environment.id },
+        pickerProviderOptions: [
+          providerOptions[0],
+          { value: providerId, label: "Antigravity" },
+        ],
+        alternateProvider: provider,
+      });
+
+    queryClient.setQueryData(hostsQueryKey(false), [makeHost(), host]);
+    queryClient.setQueryData(environmentQueryKey(environment.id), environment);
+    queryClient.setQueryData(
+      systemExecutionOptionsQueryKey({
+        environmentId: environment.id,
+        hostId: null,
+        providerId,
+      }),
+      {
+        ...executionOptions({ providers: [provider], models: [] }),
+        modelLoadError: { providerId, code: "auth_required", detail: null },
+      },
+    );
+
+    const otherHostKey = systemExecutionOptionsQueryKey({
+      environmentId: null,
+      hostId: "other",
+      providerId,
+    });
+
+    queryClient.setQueryData(
+      otherHostKey,
+      executionOptions({ providers: [provider], models: [] }),
+    );
+
+    const login = vi.mocked(sdk.hosts.antigravityLogin);
+    login
+      .mockResolvedValueOnce({
+        status: "challenge",
+        url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture",
+      })
+      .mockResolvedValueOnce({ status: "ready" });
+    vi.mocked(sdk.system.executionOptions).mockResolvedValueOnce(
+      executionOptions({
+        providers: [provider],
+        models: [
+          availableModel({ value: "gemini-4-neon", label: "Gemini 4 Neon" }),
+        ],
+      }),
+    );
+
+    openPicker();
+    const search = screen.getByPlaceholderText("Search models");
+
+    const action = () =>
+      screen.queryByRole("button", {
+        name: "Sign in to Antigravity on Worker",
+      });
+
+    expect(action()).toBeTruthy();
+    fireEvent.change(search, { target: { value: "unrelated" } });
+    expect(action()).toBeNull();
+    fireEvent.change(search, { target: { value: "agy" } });
+    expect(action()).toBeTruthy();
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(action()!);
+    const input = await screen.findByLabelText("Antigravity sign-in code");
+    const attemptId = login.mock.calls[0]![0].request.attemptId;
+    expect(login).toHaveBeenCalledExactlyOnceWith({
+      hostId: host.id,
+      request: { action: "start", attemptId },
+    });
+    expect(input).toHaveProperty("type", "password");
+    fireEvent.change(input, { target: { value: "  sample-code  " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveProperty("value", "");
+    expect(login).toHaveBeenLastCalledWith({
+      hostId: host.id,
+      request: { action: "submit", attemptId, code: "sample-code" },
+    });
+
+    expect(await screen.findByText("Gemini 4 Neon")).toBeTruthy();
+    expect(action()).toBeNull();
+    expect(queryClient.getQueryState(otherHostKey)?.isInvalidated).toBe(false);
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(onSelectedProviderChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { code: "timeout", executionEnabled: true, shared: false },
+    { code: "auth_required", executionEnabled: false, shared: false },
+    { code: "auth_required", executionEnabled: true, shared: true },
+  ] as const)(
+    "does not offer sign-in for $code with execution enabled $executionEnabled and shared $shared",
+    ({ code, executionEnabled, shared }) => {
+      const host = makeHost({
+        name: "Worker",
+        executionEnabled,
+        ...(shared
+          ? {
+              sharing: {
+                audience: "workspace" as const,
+                sandboxed: true,
+                allowedUserIds: [],
+              },
+            }
+          : {}),
+      });
+
+      const providerId = "acp-antigravity";
+
+      const { queryClient } = renderPicker({
+        selectedProviderId: providerId,
+        providerRouting: { hostId: host.id },
+        pickerProviderOptions: [{ value: providerId, label: "Antigravity" }],
+        modelOptions: [],
+        modelLoadError: { providerId, code, detail: null },
+      });
+
+      queryClient.setQueryData(hostsQueryKey(false), [host]);
+      openPicker();
+      expect(
+        screen.queryByRole("button", { name: /Sign in to Antigravity/ }),
+      ).toBeNull();
+      expect(sdk.hosts.antigravityLogin).not.toHaveBeenCalled();
+    },
+  );
 
   it("blocks an unpinned current pick while its CLI is missing", () => {
     const host = makeHost({ name: "Laptop" });

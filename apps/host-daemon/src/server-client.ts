@@ -461,6 +461,7 @@ const OPTIONAL_SESSION_OPEN_FIELDS = [
   "openThreadWork",
   "contentSearchVersion",
   "supportsCatalogRevision",
+  "supportsAntigravityLogin",
   "supportsForcedUpdateStop",
 ] as const;
 
@@ -605,6 +606,7 @@ export function createServerClient(
         activeThreads: await args.activeThreads,
         contentSearchVersion: 1,
         supportsCatalogRevision: true,
+        supportsAntigravityLogin: true,
         supportsForcedUpdateStop: true,
         openThreadWork: args.openThreadWork,
         undeliveredEventThreadIds: args.undeliveredEventThreadIds,

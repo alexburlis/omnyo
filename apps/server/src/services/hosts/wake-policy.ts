@@ -112,6 +112,7 @@ const hostCommandWakePolicy = {
   "host.write_file": "work",
   "provider.list_models": "work",
   "provider.health": "work",
+  "provider.antigravity_login": "never",
   "provider.installation.status": "work",
   "provider.installation.run": "work",
   "provider.usage": "work",

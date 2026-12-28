@@ -288,5 +288,15 @@ export function usePickerCliContext(
     status.isFetching,
   ]);
 
-  return { installs, hostName: host?.name };
+  const loginHost =
+    enabled &&
+    connected &&
+    host.availability !== "away" &&
+    host.type !== "ephemeral" &&
+    (!host.sharing || host.sharing.audience === "personal") &&
+    (!routing.environmentId || !environment.isPlaceholderData)
+      ? { hostId: host.id, hostName: host.name }
+      : null;
+
+  return { installs, hostName: host?.name, loginHost };
 }

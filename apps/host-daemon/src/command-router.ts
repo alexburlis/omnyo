@@ -74,6 +74,7 @@ interface ReadWriteLaneIdleArgs {
 type CommandRouterTask = Promise<HostDaemonCommandResultForCommand>;
 
 export interface CommandRouterOptions {
+  antigravityLogin?: CommandDispatchOptions["antigravityLogin"];
   sharedExecution?: CommandDispatchOptions["sharedExecution"];
   managedPreviews?: CommandDispatchOptions["managedPreviews"];
   terminals?: CommandDispatchOptions["terminals"];
@@ -589,6 +590,7 @@ export class CommandRouter {
       desktopBrowserBroker: this.options.desktopBrowserBroker,
       dataDir: this.options.dataDir,
       eventSink: this.options.eventSink,
+      antigravityLogin: this.options.antigravityLogin,
       listModels: this.options.listModels,
       providerHealth: this.options.providerHealth,
       providerUsage: this.options.providerUsage,

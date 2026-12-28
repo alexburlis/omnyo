@@ -94,6 +94,7 @@ export interface UseModelFavoritesArgs {
 }
 
 export interface ModelFavorites {
+  antigravityLogin: { hostId: string; hostName: string } | null;
   installs: ReadonlyMap<string, PickerCliInstall>;
   catalogs: ReadonlyMap<string, ModelPickerProviderCatalog>;
   siblingCatalogs: readonly ModelPickerProviderCatalog[];
@@ -147,7 +148,7 @@ export function useModelFavorites({
 
   const { registered, disabledProviders } = useModelPickerRegistry();
 
-  const { installs, hostName } = usePickerCliContext(
+  const { installs, hostName, loginHost } = usePickerCliContext(
     routing,
     checkCliStatus,
     disabledProviders,
@@ -483,7 +484,17 @@ export function useModelFavorites({
     [isFavorite, isFull, items, loadState, remove, toggle],
   );
 
+  const agy = catalogs.get("acp-antigravity");
+
   return {
+    antigravityLogin:
+      agy?.status === "failed" &&
+      agy.loadError?.providerId === agy.providerId &&
+      agy.loadError.code === "auth_required" &&
+      !disabledProviders.has(agy.providerId) &&
+      !installs.has(agy.providerId)
+        ? loginHost
+        : null,
     installs,
     catalogs,
     siblingCatalogs,

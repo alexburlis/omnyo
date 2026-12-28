@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { joinHostPathSegments } from "../services/lib/host-path.js";
 import {
   serverAccess,
@@ -50,6 +51,10 @@ import { requestQueuedMessageDispatch } from "../services/threads/queued-message
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { withMachineAccess } from "../services/hosts/machine-access.js";
+import { getRequestCallerSurface } from "../caller-surface.js";
+import { browserRequestProblem } from "../browser-request-guard.js";
+import { resolveSystemProviderModels } from "../services/system/execution-options.js";
+import { invalidateProviderStatesCache } from "../services/system/provider-states.js";
 import { ApiError } from "../errors.js";
 import { audienceForHost } from "../ws/audience.js";
 import {
@@ -57,6 +62,7 @@ import {
   assertNotMachineGate,
   assertNotThreadCaller,
   canManageMachines,
+  getRequestAuthSource,
   getRequestPrincipal,
   isMachineCredentialRequest,
   requireOwnerRole,
@@ -81,6 +87,7 @@ import {
   withHostsSharing,
 } from "../services/hosts/host-sharing.js";
 import {
+  callHostOnlineRpc,
   callHostOnlineRpcForWork,
   callHostRetryableOnlineRpc,
 } from "../services/hosts/online-rpc.js";
@@ -198,6 +205,18 @@ async function revokeConnectMachineCredential(
     );
   }
 }
+
+const nativeAntigravity = z.object({
+  pluginId: z.literal("omnyo--provider-acp-next"),
+  providerOptions: z.object({
+    acpDialect: z.literal("antigravity"),
+    acpLaunchSpec: z.object({
+      command: z.literal("agy"),
+      args: z.tuple([z.literal("acp")]),
+      env: z.strictObject({}),
+    }),
+  }),
+});
 
 export function registerHostRoutes(
   app: Hono,
@@ -1121,6 +1140,134 @@ export function registerHostRoutes(
           acpPluginId: configuration.acpPluginId,
         });
       },
+    );
+  });
+
+  const loginAttempts = new Map<
+    string,
+    { sessionId: string; attemptId: string; expiresAt: number }
+  >();
+
+  post(routes.antigravityLogin, async (context, request) => {
+    context.header("Cache-Control", "no-store");
+    const { userId } = requireOwnerRole(context, "sign in to Antigravity");
+    const auth = getRequestAuthSource(context);
+
+    if (
+      getRequestCallerSurface(context) !== "app" ||
+      (auth !== "local-owner" && auth !== "gate-session")
+    ) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Sign in from the owner's Omnyo app.",
+      );
+    }
+
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem)
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+
+    const hostId = context.req.param("id");
+    requireMutableHost(deps, hostId, userId);
+
+    const host = withHostSharing(
+      deps,
+      requireNonDestroyedHostWithStatus(deps, hostId, userId),
+    );
+
+    if (host.sharing?.audience !== "personal") {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Antigravity sign-in requires a personal machine.",
+      );
+    }
+
+    const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
+
+    if (
+      !sessionId ||
+      !deps.hub.supportsAntigravityLogin(hostId) ||
+      !host.executionEnabled ||
+      host.availability !== "available" ||
+      host.status !== "connected" ||
+      host.lifecycle.phase !== "active"
+    ) {
+      return context.json({ status: "unavailable" });
+    }
+
+    const providerId = "acp-antigravity";
+    const launch = resolveBridgeLaunchForProviderId(deps, providerId);
+
+    if (!nativeAntigravity.safeParse(launch).success)
+      return context.json({ status: "unavailable" });
+
+    // SAFETY: An authorization code is single-use and bound to the issuing worker session.
+    const pending = loginAttempts.get(hostId);
+
+    if (
+      request.action === "submit" &&
+      (pending?.attemptId !== request.attemptId ||
+        pending.sessionId !== sessionId ||
+        pending.expiresAt <= Date.now())
+    )
+      return context.json({ status: "expired" });
+
+    if (request.action !== "start" && pending?.attemptId === request.attemptId)
+      loginAttempts.delete(hostId);
+
+    const result = await callHostOnlineRpc(deps, {
+      hostId,
+      expectedSessionId: sessionId,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      command: { type: "provider.antigravity_login", request },
+    }).catch(() => null);
+
+    if (!result) return context.json({ status: "unavailable" });
+
+    if (result.status === "challenge" && request.action === "start") {
+      loginAttempts.set(hostId, {
+        sessionId,
+        attemptId: request.attemptId,
+        expiresAt: Date.now() + 5 * 60_000,
+      });
+    }
+
+    if (result.status !== "ready") return context.json(result);
+    loginAttempts.delete(hostId);
+
+    invalidateProviderStatesCache(deps, { hostId, providerId });
+    deps.lifecycleDedupers.providerModelCatalogs.forgetProvider(
+      deps,
+      hostId,
+      providerId,
+    );
+
+    // INVARIANT: Only retry transient model reads. Never replay a login request.
+    const readModels = () =>
+      resolveSystemProviderModels(deps, {
+        hostId,
+        providerId,
+        ownerUserId: userId,
+      }).catch(() => null);
+
+    let catalog = await readModels();
+
+    if (
+      catalog?.modelLoadError?.code === "timeout" ||
+      catalog?.modelLoadError?.code === "failed"
+    ) {
+      catalog = await readModels();
+    }
+
+    return context.json(
+      catalog && !catalog.modelLoadError && catalog.models.length > 0
+        ? result
+        : { status: "unavailable" },
     );
   });
 

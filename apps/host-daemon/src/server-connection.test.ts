@@ -1332,6 +1332,46 @@ describe("ServerConnection", () => {
     }
   });
 
+  it("keeps login material out of malformed command and frame diagnostics", async () => {
+    const { connection, logger, webSocket } = createConnectionFixture();
+
+    try {
+      await connection.start();
+      const socket = webSocket.sockets[0];
+
+      if (!socket) throw new Error("Expected test socket");
+
+      const frame = JSON.stringify({
+        type: "host-rpc.request",
+        requestId: "login",
+        command: {
+          type: "provider.antigravity_login",
+          request: {
+            action: "submit",
+            attemptId: "invalid",
+            code: "private-fixture",
+          },
+        },
+      });
+
+      socket.onmessage?.({ data: frame });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ commandType: "provider.antigravity_login" }),
+        "Rejected invalid host RPC command",
+      );
+      socket.onmessage?.({ data: frame.slice(0, -1) });
+      expect(logger.error).toHaveBeenCalledWith(
+        { reason: "invalid_json", payloadLength: frame.length - 1 },
+        "Invalid server websocket message; closing connection",
+      );
+      expect(
+        JSON.stringify([...logger.warn.mock.calls, ...logger.error.mock.calls]),
+      ).not.toContain("private-fixture");
+    } finally {
+      await connection.shutdown();
+    }
+  });
+
   it("rejects a malformed host RPC command without disconnecting", async () => {
     const { connection, logger, setSession, webSocket } =
       createConnectionFixture();

@@ -1,4 +1,7 @@
-import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
+import {
+  HOST_DAEMON_PROTOCOL_VERSION,
+  hostDaemonSessionOpenResponseSchema,
+} from "@omnyo/host-daemon-contract";
 import { describe, expect, it } from "vitest";
 import { internalAuthHeaders } from "../helpers/commands.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
@@ -7,8 +10,12 @@ import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
 async function reopenSession(
   harness: TestAppHarness,
-  session: { hostId: string; instanceId: string },
-): Promise<void> {
+  session: {
+    hostId: string;
+    instanceId: string;
+    supportsAntigravityLogin?: true;
+  },
+): Promise<string> {
   const response = await harness.app.request("/internal/session/open", {
     method: "POST",
     headers: internalAuthHeaders(harness, { hostId: session.hostId }),
@@ -22,10 +29,14 @@ async function reopenSession(
       localApiPort: null,
       protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
       activeThreads: [],
+      supportsAntigravityLogin: session.supportsAntigravityLogin,
     }),
   });
 
   expect(response.status).toBe(201);
+
+  return hostDaemonSessionOpenResponseSchema.parse(await response.json())
+    .sessionId;
 }
 
 async function leaveUnansweredHostRpc(
@@ -51,6 +62,30 @@ async function leaveUnansweredHostRpc(
 }
 
 describe("outstanding host RPCs across daemon sessions", () => {
+  it("only allows Antigravity login on the connected daemon that advertised it", () =>
+    withTestHarness(async (harness) => {
+      const host = seedHost(harness.deps);
+      const { hub } = harness.deps;
+
+      const current = await reopenSession(harness, {
+        hostId: host.id,
+        instanceId: "current",
+        supportsAntigravityLogin: true,
+      });
+
+      expect(hub.supportsAntigravityLogin(host.id)).toBe(false);
+      hub.registerDaemon(current, host.id, createMockHubSocket());
+      expect(hub.supportsAntigravityLogin(host.id)).toBe(true);
+
+      const legacy = await reopenSession(harness, {
+        hostId: host.id,
+        instanceId: "legacy",
+      });
+
+      hub.registerDaemon(legacy, host.id, createMockHubSocket());
+      expect(hub.supportsAntigravityLogin(host.id)).toBe(false);
+    }));
+
   it("forgets requests that a replaced daemon instance can no longer answer", () =>
     withTestHarness(async (harness) => {
       const host = seedHost(harness.deps);

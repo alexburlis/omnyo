@@ -293,6 +293,7 @@ type ExpectedFilesKey =
 type ExpectedGuideKey = "render";
 
 type ExpectedHostsKey =
+  | "antigravityLogin"
   | "health"
   | "experimental_housekeeping"
   | "convertToDirect"

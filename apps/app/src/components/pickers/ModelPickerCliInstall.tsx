@@ -9,7 +9,13 @@ import type { ModelFavoriteChipItem } from "./model-favorites";
 import type { PickerCliInstall } from "./useModelPickerCatalogs";
 
 export function matchesCliSearch(
-  { issue: { provider, status } }: PickerCliInstall,
+  {
+    provider,
+    status,
+  }: {
+    provider: string;
+    status: { displayName: string; executableName: string };
+  },
   search: string,
   favorites: readonly ModelFavoriteChipItem[],
 ): boolean {
