@@ -856,80 +856,33 @@ describe("QueuedMessagesList", () => {
     }
   });
 
-  it("keeps the composer visible through scheduled message controls", () => {
-    const { container, getByRole } = renderQueuedMessages([
-      {
-        ...makeQueuedMessage("q_scheduled", "Scheduled message"),
-        waitingOn: { kind: "time" },
-        sendAt: Date.now() + 60_000,
-      },
-    ]);
-
-    const actions = container.querySelector("[data-queued-message-actions]");
-    const more = getByRole("button", { name: "Queued message 1 actions" });
-
-    expect(
-      actions?.contains(getByRole("button", { name: "Edit queued message 1" })),
-    ).toBe(true);
-
-    for (const control of [actions, more]) {
-      expect(control?.className).not.toContain("bg-surface-raised-solid");
-      expect(control?.className).not.toContain(
-        "before:to-surface-raised-solid",
-      );
-    }
-  });
-
-  it("limits collapsed action hiding to compact widths", () => {
-    const { container } = renderQueuedMessages([
-      makeQueuedMessage("q_one", "First queued message"),
-    ]);
-
-    const actions = container.querySelector("[data-queued-message-actions]");
-
-    expect(actions?.classList.contains("max-md:hidden")).toBe(true);
-    expect(actions?.classList.contains("hidden")).toBe(false);
-    expect(actions?.classList.contains("md:flex")).toBe(true);
-  });
-
-  it("keeps row actions pinned to the right edge and the header in flow across queue sizes", () => {
-    const assertFixedRowActions = (container: HTMLElement) => {
+  it("keeps each action group beside its message and before the queue toggle", () => {
+    const assertRowActions = (container: HTMLElement) => {
       const rows = container.querySelectorAll<HTMLElement>(
         "[data-queued-message-row]",
       );
 
+      const toggle = container.querySelector("[data-queued-messages-toggle]");
+
       expect(rows.length).toBeGreaterThan(0);
 
       for (const row of rows) {
-        expect(row.classList.contains("px-2.5")).toBe(true);
-        expect(row.classList.contains("pr-16")).toBe(false);
+        const actions = row.querySelector("[data-queued-message-actions]");
+
+        expect(
+          actions?.querySelector('button[aria-label^="Edit queued message"]'),
+        ).toBeTruthy();
+        expect(
+          actions?.querySelector('button[aria-label$=" actions"]'),
+        ).toBeTruthy();
       }
 
-      const actionGroups = container.querySelectorAll<HTMLElement>(
-        "[data-queued-message-actions]",
-      );
-
-      expect(actionGroups.length).toBe(rows.length);
-
-      const hasToggle =
-        container.querySelector("[data-queued-messages-toggle]") !== null;
-
-      for (const [index, group] of [...actionGroups].entries()) {
-        const clearsToggle = hasToggle && index === 0;
-        expect(group.classList.contains("right-16")).toBe(clearsToggle);
-        expect(group.classList.contains("right-2.5")).toBe(!clearsToggle);
-      }
-
-      const moreButtons = container.querySelectorAll<HTMLButtonElement>(
-        'button[aria-label$="actions"]',
-      );
-
-      expect(moreButtons.length).toBe(rows.length);
-
-      for (const [index, button] of [...moreButtons].entries()) {
-        const clearsToggle = hasToggle && index === 0;
-        expect(button.classList.contains("right-16")).toBe(clearsToggle);
-        expect(button.classList.contains("right-2.5")).toBe(!clearsToggle);
+      if (toggle) {
+        expect(
+          toggle.previousElementSibling?.hasAttribute(
+            "data-queued-message-actions",
+          ),
+        ).toBe(true);
       }
     };
 
@@ -941,7 +894,7 @@ describe("QueuedMessagesList", () => {
       <QueuedMessagesList queuedMessages={[one]} />,
     );
 
-    assertFixedRowActions(container);
+    assertRowActions(container);
 
     rerender(
       <QueuedMessagesList queuedMessages={[one, two, three]} defaultExpanded />,
@@ -962,10 +915,10 @@ describe("QueuedMessagesList", () => {
       (header?.compareDocumentPosition(scrollFrame as Node) ?? 0) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    assertFixedRowActions(container);
+    assertRowActions(container);
 
     rerender(<QueuedMessagesList queuedMessages={[one]} />);
-    assertFixedRowActions(container);
+    assertRowActions(container);
 
     rerender(
       <QueuedMessagesList
@@ -978,7 +931,7 @@ describe("QueuedMessagesList", () => {
         }}
       />,
     );
-    assertFixedRowActions(container);
+    assertRowActions(container);
   });
 
   it("expands one row's actions inline and resets them outside the queue", () => {
@@ -1767,50 +1720,67 @@ describe("QueuedMessagesList", () => {
     expect(openPath).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a bottom fade when the expanded queue overflows", async () => {
-    const { container } = renderQueuedMessages(
-      Array.from({ length: 8 }, (_, index) =>
-        makeQueuedMessage(
-          `q_${index}`,
-          `Queued follow-up ${index}: check the compact scroll fade.`,
+  it.each([true, false])(
+    "fades overflowing rows on the attached (%s) queue surface",
+    async (attached) => {
+      const { container } = renderQueuedMessages(
+        Array.from({ length: 8 }, (_, index) =>
+          makeQueuedMessage(
+            `q_${index}`,
+            `Queued follow-up ${index}: check the compact scroll fade.`,
+          ),
         ),
-      ),
-    );
-
-    expandQueue();
-
-    const scroll = container.querySelector<HTMLDivElement>(
-      "[data-queued-messages-scroll]",
-    );
-
-    expect(scroll).not.toBeNull();
-
-    if (!scroll) return;
-
-    Object.defineProperty(scroll, "clientHeight", {
-      configurable: true,
-      value: 96,
-    });
-    Object.defineProperty(scroll, "scrollHeight", {
-      configurable: true,
-      value: 240,
-    });
-    Object.defineProperty(scroll, "scrollTop", {
-      configurable: true,
-      value: 0,
-      writable: true,
-    });
-
-    fireEvent.scroll(scroll);
-
-    await waitFor(() => {
-      const fade = container.querySelector(
-        '[data-overflow-fade="below"][data-overflow-fade-tone="surface-raised"][data-overflow-fade-inset]',
+        attached,
       );
 
-      expect(fade).not.toBeNull();
-    });
-  });
+      expandQueue();
+
+      const scroll = container.querySelector<HTMLDivElement>(
+        "[data-queued-messages-scroll]",
+      );
+
+      expect(scroll).not.toBeNull();
+
+      if (!scroll) return;
+
+      Object.defineProperty(scroll, "clientHeight", {
+        configurable: true,
+        value: 96,
+      });
+      Object.defineProperty(scroll, "scrollHeight", {
+        configurable: true,
+        value: 240,
+      });
+      Object.defineProperty(scroll, "scrollTop", {
+        configurable: true,
+        value: 0,
+        writable: true,
+      });
+
+      fireEvent.scroll(scroll);
+
+      await waitFor(() => {
+        const paintedFade = container.querySelector(
+          '[data-overflow-fade="below"][data-overflow-fade-tone="surface-raised"][data-overflow-fade-inset]',
+        );
+
+        expect(scroll.hasAttribute("data-fade-bottom")).toBe(attached);
+        expect(scroll.hasAttribute("data-fade-top")).toBe(false);
+        expect(paintedFade === null).toBe(attached);
+      });
+
+      if (attached) {
+        scroll.scrollTop = 144;
+        fireEvent.scroll(scroll);
+
+        await waitFor(() => {
+          expect(scroll.hasAttribute("data-fade-top")).toBe(true);
+          expect(scroll.hasAttribute("data-fade-bottom")).toBe(false);
+          expect(container.querySelector("[data-overflow-fade]")).toBeNull();
+        });
+      }
+    },
+  );
 
   it("renders the draggable group divider without filling grouped rows", () => {
     const { container, getByLabelText } = renderQueuedMessages(
@@ -2190,6 +2160,8 @@ describe("QueuedMessagesList", () => {
       ]);
     });
 
+    expect(scroll.hasAttribute("data-fade-top")).toBe(false);
+    expect(scroll.hasAttribute("data-fade-bottom")).toBe(false);
     expect(container.querySelector('[data-overflow-fade="above"]')).toBeNull();
     expect(container.querySelector('[data-overflow-fade="below"]')).toBeNull();
   });

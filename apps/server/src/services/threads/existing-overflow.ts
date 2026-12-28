@@ -82,7 +82,6 @@ export function existingOrigin(deps: Deps, thread: Thread, target?: string) {
   if (
     provider !== providers.personalWorkspace &&
     (provider !== providers.projectCheckout ||
-      !environment.isGitRepo ||
       environment.path !==
         getProjectSourceByHost(db, thread.projectId, origin)?.path)
   )
@@ -166,6 +165,7 @@ export function existingCandidate(
     thread.environmentId,
     thread.providerId,
     source.environment.path,
+    source.environment.isGitRepo,
     source.origin,
     source.route,
     row.id,
@@ -190,6 +190,7 @@ export type ExistingCandidate = NonNullable<
 export async function sourceReady(deps: AppDeps, source: ExistingCandidate) {
   if (
     source.provider === providers.personalWorkspace ||
+    !source.environment.isGitRepo ||
     source.route.includeLocalEdits
   )
     return true;

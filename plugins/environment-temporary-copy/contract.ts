@@ -53,7 +53,11 @@ export type WorkspaceSnapshot = z.infer<typeof workspaceSchema>;
 
 export const temporaryCopyHostContract = defineRpcContract({
   capabilities: {
-    input: z.object({ simulator: z.boolean(), xcode: z.boolean() }).strict(),
+    input: z.strictObject({
+      simulator: z.boolean(),
+      xcode: z.boolean(),
+      agentWorkspace: z.literal(true).optional(),
+    }),
     output: z
       .object({
         version: z.literal(2),
@@ -61,8 +65,24 @@ export const temporaryCopyHostContract = defineRpcContract({
         setupShell: z.string().min(1).nullable(),
         xcode: z.boolean(),
         iosSimulator: z.boolean(),
+        agentWorkspace: z.literal(true).optional(),
       })
       .strict(),
+  },
+  createAgentWorkspace: {
+    input: z.strictObject({ pathKey: fileKeySchema }),
+    output: z.strictObject({
+      path: z.string().min(1),
+      identity: z.string().min(1),
+    }),
+  },
+  removeAgentWorkspace: {
+    input: z.strictObject({
+      pathKey: fileKeySchema,
+      path: z.string().min(1),
+      identity: z.string().min(1),
+    }),
+    output: ok,
   },
   checkPrerequisites: {
     input: z

@@ -14,7 +14,11 @@ import type {
   ProviderInfo,
   ReasoningLevel,
 } from "@omnyo/domain";
-import { makeProviderInfo } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeEnvironment,
+  makeHost,
+  makeProviderInfo,
+} from "@omnyo/test-helpers/domain-fixtures";
 import type { SystemExecutionOptionsResponse } from "@omnyo/server-contract";
 import type { ExperimentalProviderModelPickerValue } from "@omnyo/plugin-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -50,6 +54,8 @@ vi.mock("@/components/commands/AppCommandProvider", async (importOriginal) => ({
 vi.mock("@/lib/sdk", () => ({
   sdk: {
     hosts: { list: vi.fn().mockResolvedValue([]) },
+    environments: { get: vi.fn() },
+    providers: { claudeProfiles: { list: vi.fn() } },
     system: {
       config: vi.fn().mockResolvedValue({
         primaryHostId: null,
@@ -965,5 +971,141 @@ describe("PluginProviderModelPicker", () => {
     openPicker();
     expect(screen.queryByText("Antigravity")).toBeNull();
     expect(screen.getByText("Codex")).toBeDefined();
+  });
+
+  it("loads Claude models via environment routing without sending an empty projectId", async () => {
+    const { queryClient, wrapper } = createPickerTestHarness();
+    const envId = "env-omnyo";
+    const hostId = "host-mac";
+    const projectId = "proj-omnyo";
+
+    vi.mocked(sdk.environments.get).mockResolvedValue(
+      makeEnvironment({
+        id: envId,
+        projectId,
+        hostId,
+        path: "/Users/alex/projects/omnyo",
+        name: "Omnyo",
+        status: "ready",
+      }),
+    );
+    vi.mocked(sdk.providers.claudeProfiles.list).mockResolvedValue({
+      action: "list",
+      supported: false,
+      profiles: [],
+      defaultSelection: { kind: "unprofiled" },
+    });
+    vi.mocked(sdk.system.executionOptions).mockResolvedValue(
+      executionOptions([
+        model("claude-opus-5-5", "Claude Opus 5.5", ["medium", "high"], true),
+      ]),
+    );
+    queryClient.setQueryData(
+      systemExecutionOptionsQueryKey({
+        environmentId: envId,
+        hostId: null,
+        providerId: "claude-code",
+      }),
+      executionOptions([
+        model("claude-opus-5-5", "Claude Opus 5.5", ["medium", "high"], true),
+      ]),
+    );
+
+    const onChange = vi.fn();
+
+    render(
+      <PluginProviderModelPicker
+        routing={{ kind: "environment", environmentId: envId }}
+        value={{
+          providerId: "claude-code",
+          model: "claude-opus-5-5",
+          reasoningLevel: "medium",
+        }}
+        onChange={onChange}
+      />,
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledWith({
+        hostId,
+        projectId,
+      }),
+    );
+
+    for (const call of vi.mocked(sdk.providers.claudeProfiles.list).mock
+      .calls) {
+      expect(call[0].projectId).not.toBe("");
+    }
+
+    openPicker();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Opus 5.5, High reasoning" }),
+    );
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith({
+        providerId: "claude-code",
+        model: "claude-opus-5-5",
+        reasoningLevel: "high",
+      }),
+    );
+  });
+
+  it("still loads Claude models when claudeProfiles.list rejects", async () => {
+    const { wrapper } = createPickerTestHarness();
+
+    vi.mocked(sdk.hosts.list).mockResolvedValue([
+      makeHost({
+        id: "host-primary",
+        name: "Mac Pro",
+        status: "connected",
+        lifecycle: {
+          phase: "active",
+          suspendedAt: null,
+          message: null,
+          pendingLog: "",
+          teardown: null,
+        },
+      }),
+    ]);
+    vi.mocked(sdk.providers.claudeProfiles.list).mockRejectedValue(
+      new Error("profiles failed"),
+    );
+    vi.mocked(sdk.system.executionOptions).mockResolvedValue(
+      executionOptions([
+        model("claude-opus-5-5", "Claude Opus 5.5", ["medium", "high"], true),
+      ]),
+    );
+
+    const onChange = vi.fn();
+
+    render(
+      <PluginProviderModelPicker
+        value={{
+          providerId: "claude-code",
+          model: "claude-opus-5-5",
+          reasoningLevel: "medium",
+        }}
+        onChange={onChange}
+      />,
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledWith({
+        hostId: "host-primary",
+      }),
+    );
+    openPicker();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Opus 5.5, High reasoning" }),
+    );
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith({
+        providerId: "claude-code",
+        model: "claude-opus-5-5",
+        reasoningLevel: "high",
+      }),
+    );
   });
 });

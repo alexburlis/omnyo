@@ -25,6 +25,7 @@ import type { ServerRuntimeConfig } from "../types.js";
 import { ApiError } from "../errors.js";
 import {
   assertNotMachineGate,
+  isMachineCredentialRequest,
   assertNotThreadCaller,
   getGateAuthKind,
   getOptionalRequestPrincipal,
@@ -651,6 +652,16 @@ export function registerPluginRoutes(
   installJobs: PluginInstallJobs,
   updateJobs: PluginUpdateJobs,
   upgradeWebSocket?: UpgradeWebSocket,
+  authorizeHandoff?: (
+    context: Context,
+    argv: string[],
+    caller: { threadId?: unknown; projectId?: unknown },
+  ) => Required<
+    Pick<
+      PluginCliContext,
+      "threadId" | "projectId" | "experimental_copyHandoff"
+    >
+  >,
 ): void {
   const appAssetCompressionCache = createPluginAppAssetCompressionCache();
 
@@ -836,7 +847,14 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/:id/cli", async (context) => {
-    assertNotMachineGate(context, "run plugin CLI commands");
+    const machine = isMachineCredentialRequest(context);
+
+    const handoff =
+      machine && context.req.param("id") === "environment-temporary-copy"
+        ? authorizeHandoff
+        : undefined;
+
+    if (!handoff) assertNotMachineGate(context, "run plugin CLI commands");
     const authProblem = localAuthProblem(context, deps);
 
     if (authProblem) {
@@ -880,14 +898,17 @@ export function registerPluginRoutes(
     const ctx: PluginCliContext = {
       callerSurface: callerSurface === "app" ? "cli" : callerSurface,
       experimental_callerUser: principal,
+      signal: context.req.raw.signal,
+      ...(handoff ? handoff(context, argv, body ?? {}) : {}),
     };
 
-    if (typeof body?.cwd === "string") ctx.cwd = body.cwd;
+    if (!machine) {
+      if (typeof body?.cwd === "string") ctx.cwd = body.cwd;
 
-    if (typeof body?.threadId === "string") ctx.threadId = body.threadId;
+      if (typeof body?.threadId === "string") ctx.threadId = body.threadId;
 
-    if (typeof body?.projectId === "string") ctx.projectId = body.projectId;
-    ctx.signal = context.req.raw.signal;
+      if (typeof body?.projectId === "string") ctx.projectId = body.projectId;
+    }
 
     return pluginCliResponse(
       plugins.runCliCommand(

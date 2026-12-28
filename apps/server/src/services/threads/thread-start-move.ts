@@ -1,4 +1,5 @@
 import {
+  findProjectEnvironmentByHostPath,
   getHost,
   getProjectSourceByHost,
   getQueuedThreadStartMessage,
@@ -41,6 +42,7 @@ import type { AppDeps } from "../../types.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-provider-ids.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
+import { callHostRetryableOnlineRpcForWork } from "../hosts/online-rpc.js";
 import { getProviderStates } from "../system/provider-states.js";
 import { requestAutomaticProviderCliInstall } from "../system/provider-cli-startup.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
@@ -94,6 +96,7 @@ export interface MoveRouteContext {
   targetHasCheckout: boolean;
   temporaryCopyAvailable: boolean;
   includeLocalEdits?: boolean;
+  folderSourceId?: string;
 }
 
 export interface MoveRoute {
@@ -141,6 +144,9 @@ function temporaryCopy(
     inputs: {
       sourceHostId: context.originHostId,
       sourcePath: context.originSourcePath,
+      ...(context.folderSourceId
+        ? { folderSourceId: context.folderSourceId }
+        : {}),
       worktree,
       ...(context.includeLocalEdits === undefined
         ? {}
@@ -507,6 +513,52 @@ function checkTarget(
   return { kind: "allowed" as const, ownerUserId, route };
 }
 
+async function folderSourceId(
+  deps: AppDeps,
+  movable: Pick<PreparedMove, "thread" | "intent" | "existing">,
+  origin: string,
+  source: ReturnType<typeof getProjectSourceByHost>,
+) {
+  if (
+    !source?.path ||
+    movable.intent.environmentProviderId !==
+      DEFAULT_ENVIRONMENT_PROVIDER_ID.projectCheckout ||
+    !isDefaultCheckout(movable.intent.inputs, source.path)
+  )
+    return undefined;
+
+  const environment =
+    movable.existing?.environment ??
+    findProjectEnvironmentByHostPath(
+      deps.db,
+      movable.thread.projectId,
+      origin,
+      source.path,
+    );
+
+  if (
+    environment?.status === "ready" &&
+    environment.environmentProviderId ===
+      DEFAULT_ENVIRONMENT_PROVIDER_ID.projectCheckout
+  )
+    return environment.isGitRepo ? undefined : source.id;
+
+  const path = source.path.replace(/[\\/]+$/u, "");
+  const sep = path.includes("\\") ? "\\" : "/";
+  const folder = path + sep + ".";
+  const git = path + sep + ".git";
+
+  const { existence } = await callHostRetryableOnlineRpcForWork(deps, {
+    hostId: origin,
+    timeoutMs: 5000,
+    command: { type: "host.paths_exist", paths: [folder, git] },
+  });
+
+  return existence[folder] === true && existence[git] === false
+    ? source.id
+    : undefined;
+}
+
 async function prepareMove(
   deps: AppDeps,
   probe: StartMoveTargetProbe,
@@ -586,18 +638,33 @@ async function prepareMove(
     throw error;
   }
 
+  const source = getProjectSourceByHost(
+    deps.db,
+    projectId,
+    args.expectedHostId,
+  );
+
+  const folder =
+    target.route.kind === "explicit"
+      ? await folderSourceId(deps, movable, args.expectedHostId, source)
+      : undefined;
+
+  if (
+    movable.existing?.provider ===
+      DEFAULT_ENVIRONMENT_PROVIDER_ID.projectCheckout &&
+    !movable.existing.environment.isGitRepo &&
+    !folder
+  )
+    return refuse("no_checkout", "The original project folder changed.");
+
   const route = routeWaitingStartMove(movable.intent.environmentProviderId, {
     inputs: movable.intent.inputs,
     ...(target.route.kind === "explicit"
       ? { includeLocalEdits: target.route.includeLocalEdits }
       : {}),
     originHostId: args.expectedHostId,
-    originSourcePath:
-      getProjectSourceByHost(
-        deps.db,
-        movable.thread.projectId,
-        args.expectedHostId,
-      )?.path ?? null,
+    originSourcePath: source?.path ?? null,
+    ...(folder ? { folderSourceId: folder } : {}),
     targetHasCheckout:
       getProjectSourceByHost(deps.db, movable.thread.projectId, args.hostId) !==
       null,
@@ -867,6 +934,8 @@ export async function listWaitingStartMachines(
             initiator: args.initiator,
           },
           "list",
+        ).catch(() =>
+          refuse("target_unavailable", "Could not verify this machine."),
         );
 
         return prepared.kind === "refused"

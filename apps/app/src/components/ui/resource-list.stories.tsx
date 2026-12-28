@@ -34,6 +34,8 @@ import {
   Specimen,
   Stage,
 } from "../../../.ladle/catalog/catalog-page";
+import { RowActionsExample } from "../../../.ladle/catalog/examples/row-actions";
+import rowActionsSource from "../../../.ladle/catalog/examples/row-actions.tsx?raw";
 import { ResourceListExample } from "../../../.ladle/catalog/examples/resource-list";
 import resourceListSource from "../../../.ladle/catalog/examples/resource-list.tsx?raw";
 
@@ -182,6 +184,13 @@ export function Overview() {
       <Example source={resourceListSource}>
         <ResourceListExample />
       </Example>
+      <Example
+        title="Actions in a custom row"
+        source={rowActionsSource}
+        note="The row owns the background. Hover or tab into the row to reveal the actions. On touch, tap More to show them."
+      >
+        <RowActionsExample />
+      </Example>
       <Section
         title="A row"
         note="The title is a button that opens the thing, and a click anywhere else on the row does the same, except on a link, a button or anything marked data-row-action."
@@ -280,7 +289,7 @@ export function Overview() {
       </Section>
       <Section
         title="States"
-        note="Actions show while the pointer is over the row, while one of them has focus, and while one of their menus is open. The chevron shows while the pointer is over the row or focus is anywhere in it."
+        note="Actions show while the pointer is over the row, while the row contains focus, and while one of their menus is open. The chevron shows while the pointer is over the row or focus is anywhere in it."
       >
         <Stage className="flex flex-col gap-4">
           <Specimen label="Rest">

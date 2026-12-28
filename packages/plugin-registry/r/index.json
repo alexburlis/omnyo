@@ -366,6 +366,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "row-actions",
+      "type": "registry:ui"
+    },
+    {
       "name": "scroll-area",
       "type": "registry:ui"
     },

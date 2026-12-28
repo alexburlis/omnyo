@@ -56,7 +56,7 @@ function updateDraft(note: Note, update: (draft: Draft) => Draft): Note {
 
 export type PickerState =
   | { kind: "idle"; notes: Note[] }
-  | { kind: "picking"; notes: Note[] }
+  | { kind: "picking"; notes: Note[]; returnTo?: number }
   | { kind: "editing"; notes: Note[]; active: number }
   | { kind: "sending"; notes: Note[]; active: number };
 
@@ -64,6 +64,8 @@ type Event =
   | { type: "toggle" }
   | { type: "pick"; note: Note }
   | { type: "next" }
+  | { type: "cancel-pick" }
+  | { type: "clear" }
   | { type: "edit"; id: number }
   | { type: "remove"; id: number }
   | { type: "exclude"; id: number }
@@ -76,37 +78,44 @@ type Event =
 export type ReviewAction =
   | { kind: "empty" }
   | { kind: "send" }
-  | { kind: "comment" | "capturing" | "failed"; id: number; number: number };
+  | { kind: "comment" | "capturing"; id: number; number: number };
+
+function noteHasDescription(note: Note): boolean {
+  let description = note.comment;
+
+  for (const mention of (note.mentions ?? []).slice().reverse()) {
+    if (mention.resource.kind === "attachment") {
+      description = description.slice(0, mention.start) + description.slice(mention.end);
+    }
+  }
+
+  return description.trim().length > 0;
+}
 
 export function reviewAction(notes: Note[]): ReviewAction {
   if (!notes.length) return { kind: "empty" };
 
-  for (const [index, { id, comment, mentions, screenshot, pasted }] of notes.entries()) {
+  for (const [index, { id, screenshot }] of notes.entries()) {
     const number = index + 1;
 
-    let description = comment;
-
-    for (const mention of (mentions ?? []).slice().reverse()) {
-      if (mention.resource.kind === "attachment") {
-        description = description.slice(0, mention.start) + description.slice(mention.end);
-      }
-    }
-
-    if (!description.trim()) return { kind: "comment", id, number };
-
     switch (screenshot.kind) {
-      case "failed":
-        if (pasted.length > 0) break;
-
-        return { kind: "failed", id, number };
       case "capturing":
         return { kind: "capturing", id, number };
+      case "failed":
       case "ready":
       case "excluded":
         break;
       default:
         return assertNever(screenshot);
     }
+  }
+
+  if (notes.length === 1) {
+    if (!noteHasDescription(notes[0])) {
+      return { kind: "comment", id: notes[0].id, number: 1 };
+    }
+  } else if (!notes.some(noteHasDescription)) {
+    return { kind: "comment", id: notes[0].id, number: 1 };
   }
 
   return { kind: "send" };
@@ -148,6 +157,10 @@ export function transition(state: PickerState, event: Event): PickerState {
     };
   }
 
+  if (event.type === "clear") {
+    return state.kind === "idle" ? { kind: "idle", notes: [] } : { kind: "picking", notes: [] };
+  }
+
   if (state.kind === "idle") return state;
 
   switch (event.type) {
@@ -158,7 +171,22 @@ export function transition(state: PickerState, event: Event): PickerState {
         ? { kind: "editing", active: event.id, notes }
         : state;
     case "next":
-      return { kind: "picking", notes };
+      return state.kind === "editing"
+        ? { kind: "picking", notes, returnTo: state.active }
+        : { kind: "picking", notes };
+    case "cancel-pick": {
+      if (state.kind !== "picking") return state;
+
+      if (notes.length === 0) return { kind: "idle", notes: [] };
+
+      const target =
+        state.returnTo !== undefined && notes.some((note) => note.id === state.returnTo)
+          ? state.returnTo
+          : notes[notes.length - 1].id;
+
+      return { kind: "editing", notes, active: target };
+    }
+
     case "remove": {
       const remaining = notes.filter((note) => note.id !== event.id);
 

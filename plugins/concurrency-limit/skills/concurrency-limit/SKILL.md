@@ -50,7 +50,11 @@ prefers the same system and architecture. Needs are comma-separated from
 `nvidia-gpu` and `tag:<name>`. Use `auto` to clear explicit requirements.
 Legacy routing still applies source and first-message filters.
 
-Pinned chats, forks, child chats and chats in a machine's own checkout stay
-on their machine. Use `omnyo thread start-on <thread-id>` to inspect targets
-and reasons. Add `--machine <machine>` for a requested manual move. Use
+For a default project folder outside Git, automatic overflow starts the
+agent on the receiver without transferring files. Use the supplied
+`omnyo run --no-request-access` command for steps on the original machine,
+or work in a verified local checkout.
+
+Pinned chats, forks, child chats and custom checkouts stay on their machine. Use `omnyo thread start-on <thread-id>` to inspect targets
+and reasons. Add `--machine <machine>` for a requested manual move. For a temporary Git copy, use
 `omnyo temporary-copy run` for authorized steps on the original machine.

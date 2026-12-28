@@ -211,7 +211,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "resource-list",
     "Resource list",
     "Browse, search and filter a collection on a full page.",
-    ["resource-list", "resource-pagination"],
+    ["resource-list", "resource-pagination", "row-actions"],
   ),
   component(
     "Rows and lists",

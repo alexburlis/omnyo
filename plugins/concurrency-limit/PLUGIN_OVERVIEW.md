@@ -16,7 +16,7 @@ Legacy settings keep old filters and send committed files only. **Use per-machin
 
 Enable **Move waiting follow-ups and retries** per origin to share visible conversation text with trusted destinations and continue in a fresh session under the same chat ID. **Include older chats** also covers chats with no recorded machine choice. Known pins stay put.
 
-Running turns finish in place. Only a single queued text follow-up or retry from a personal workspace or clean default Git checkout (unless local edits are on) can move. Attachments, background work, pending interactions, and chats over 1 MiB or 10,000 messages stay put. Destinations use a temporary copy; provider sessions and credentials stay on the origin.
+Running turns finish in place. A single queued text follow-up or retry can move from a personal workspace or the default project folder. Git checkouts must be clean unless local edits are enabled. Attachments, background work, pending interactions, and chats over 1 MiB or 10,000 messages stay put. Provider sessions and credentials stay on the original machine.
 
 ## Where a chat starts
 
@@ -24,7 +24,7 @@ A new chat can move once before its first turn when the origin is full, overload
 
 Under **Project needs**, leave blank for automatic matching or enter comma-separated tags (`macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`, `nvidia-gpu`, `tag:<name>`). Per-machine rules allow cross-OS by default; iOS simulator requests still require a Mac runtime.
 
-Explicit machine choices, forks, child chats and machine-bound checkouts stay put. Moved Git chats use a [temporary copy](../environment-temporary-copy/PLUGIN_OVERVIEW.md); run origin-only steps via `omnyo temporary-copy run`.
+Explicit machine choices, forks, child chats and machine-bound checkouts stay put. Moved Git chats use a [temporary copy](../environment-temporary-copy/PLUGIN_OVERVIEW.md). For a default project folder outside Git, the agent starts in an empty workspace on the trusted machine. It can reuse a verified local checkout, clone an authorized repository, install dependencies, or run commands on the original machine using existing access. Omnyo leaves the original folder and any nested repositories in place.
 
 ## For agents and scripts
 

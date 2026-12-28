@@ -31,7 +31,10 @@ import { defaultFeatureFlags } from "@omnyo/domain";
 import { initDb } from "../../src/db.js";
 import { createApp } from "../../src/server.js";
 import { PendingInteractionLifecycle } from "../../src/services/interactions/pending-interactions.js";
-import { createMachineAuthService } from "../../src/services/machine-auth.js";
+import {
+  createMachineAuthService,
+  DAEMON_HOST_KEY_PREFIX,
+} from "../../src/services/machine-auth.js";
 import { createProviderRegistryService } from "../../src/services/providers/provider-registry.js";
 import { registerFirstPartyProviders } from "./provider-registry.js";
 import { validatePluginProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
@@ -68,7 +71,7 @@ import {
   setPluginToolCallRegistry,
 } from "../../src/services/plugins/plugin-tool-calls.js";
 
-const TEST_MACHINE_KEY_PREFIX = "test-daemon-key";
+const TEST_MACHINE_KEY_PREFIX = `${DAEMON_HOST_KEY_PREFIX}test-daemon-key`;
 
 const TEST_SERVER_HOST = "127.0.0.1";
 

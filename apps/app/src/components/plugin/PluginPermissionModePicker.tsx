@@ -1,7 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import type { ExperimentalPermissionModePickerProps } from "@omnyo/plugin-sdk";
 import { PermissionModePicker } from "@/components/pickers/PermissionModePicker";
+import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
+import { sdk } from "@/lib/sdk";
 import { resolvePluginExecutionRouting } from "./plugin-execution-routing";
 
 export function PluginPermissionModePicker({
@@ -18,12 +20,33 @@ export function PluginPermissionModePicker({
     [routing],
   );
 
+  const routedEnvironmentId =
+    routing?.kind === "environment" ? routing.environmentId : undefined;
+
+  const canLookupEnvironment =
+    routedEnvironmentId !== undefined && sdk.environments?.get !== undefined;
+
+  const routedEnvironment = useEnvironment(routedEnvironmentId, {
+    enabled: canLookupEnvironment,
+  });
+
+  const resolveClaudeProfileHostId = useCallback(
+    () => routedEnvironment.data?.hostId ?? null,
+    [routedEnvironment.data?.hostId],
+  );
+
   const controlledKey = `${resolvedRouting.key}\0${providerId}\0${value}`;
 
   const controller = useThreadCreationOptions({
     scope: "component-local",
     initialProviderId: providerId,
     initialPermissionMode: value,
+    automaticClaudeProfile: true,
+    environmentHostId: routedEnvironment.data?.hostId,
+    claudeProjectId: routedEnvironment.data?.projectId,
+    resolveClaudeProfileHostId: canLookupEnvironment
+      ? resolveClaudeProfileHostId
+      : undefined,
     resetKey: controlledKey,
     resolveProviderRouting: () => resolvedRouting.query,
   });

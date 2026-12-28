@@ -6,9 +6,20 @@ description: "Use a temporary Git copy on another machine, sync commits back and
 # Temporary copies
 
 Check the chat's instructions for the original machine and copy location.
+If the agent started in an empty workspace for a project folder outside Git,
+choose local work or use the supplied `omnyo run --no-request-access` command.
+Reuse a verified checkout or clone an authorized repository under the user's
+projects folder. Preserve local changes and install ordinary dependencies as
+needed. No files sync automatically in this mode. The Git copy commands below
+only apply to a temporary Git repository.
+
 Keep work in the temporary copy. Check Git status before editing. The copy
 may include the user's staged, unstaged and untracked files. Preserve them.
 Commit only your own changes. Omnyo sends commits back after each turn.
+
+On a worker, use these commands only for the current chat. They use existing
+command access to the original machine. If access is missing or revoked, keep
+the local commit and report the gap. Automatic commit return still runs.
 
 If project setup left dependencies missing, prepare and verify them within
 your permissions. For a step that needs the original machine, verify that

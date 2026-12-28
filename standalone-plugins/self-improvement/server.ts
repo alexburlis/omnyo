@@ -8,6 +8,7 @@ import {
   snapshotPayloadSchema,
   snapshotSectionNames,
   snapshotSectionSchema,
+  targetSchema,
   type Config,
   type SavedSnapshotRef,
   type SnapshotPayload,
@@ -213,20 +214,55 @@ export default function plugin(api: PluginApi) {
     config: read,
     save,
     targets: async () => {
-      const environments = await api.sdk.environments.list({ status: "ready" });
+      const [environments, projectsResult, hostsResult] = await Promise.all([
+        api.sdk.environments.list({ status: "ready" }),
+        api.sdk.projects?.list
+          ? api.sdk.projects.list().then(
+              (value) => value,
+              () => [],
+            )
+          : Promise.resolve([]),
+        api.sdk.hosts?.list
+          ? api.sdk.hosts.list().then(
+              (value) => value,
+              () => [],
+            )
+          : Promise.resolve([]),
+      ]);
 
-      return environments.flatMap((environment) =>
-        environment.path === null
-          ? []
-          : [
-              {
-                id: environment.id,
-                projectId: environment.projectId,
-                path: environment.path,
-                name: environment.name ?? environment.path,
-              },
-            ],
-      );
+      const projectNameById = new Map(projectsResult.map((project) => [project.id, project.name]));
+
+      const hostNameById = new Map(hostsResult.map((host) => [host.id, host.name]));
+
+      return environments.flatMap((environment) => {
+        if (environment.path === null) return [];
+
+        const projectName = projectNameById.get(environment.projectId);
+        const hostName = hostNameById.get(environment.hostId);
+
+        const target: z.infer<typeof targetSchema> = {
+          id: environment.id,
+          projectId: environment.projectId,
+          path: environment.path,
+          name: environment.name ?? environment.path,
+        };
+
+        if (projectName !== undefined) target.projectName = projectName;
+
+        if (environment.hostId) target.hostId = environment.hostId;
+
+        if (hostName !== undefined) target.hostName = hostName;
+
+        if (environment.isWorktree !== undefined) target.isWorktree = environment.isWorktree;
+
+        if (environment.branchName !== undefined) target.branchName = environment.branchName;
+
+        if (environment.environmentProviderId) {
+          target.environmentProviderId = environment.environmentProviderId;
+        }
+
+        return [target];
+      });
     },
     saveSnapshot: (payload) => saveSnapshot(payload),
     snapshot: ({ id }) => getSnapshot(id),

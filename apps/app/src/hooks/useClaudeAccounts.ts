@@ -25,23 +25,29 @@ export function useClaudeAccounts({
   enabled,
 }: {
   hostId: string | null;
-  projectId: string;
+  projectId?: string;
   enabled: boolean;
 }) {
   const queryClient = useQueryClient();
 
+  const normalizedProjectId = projectId?.trim() || undefined;
+
   const active =
     enabled && Boolean(hostId) && sdk.providers?.claudeProfiles !== undefined;
 
-  const key = `${hostId ?? ""}:${projectId}`;
+  const key = `${hostId ?? ""}:${normalizedProjectId ?? ""}`;
 
   const query = useQuery<ProfileList | null>({
-    queryKey: claudeProfilesQueryKey(hostId, projectId),
+    queryKey: claudeProfilesQueryKey(hostId, normalizedProjectId ?? ""),
     queryFn: async () => {
       if (hostId === null) return null;
 
       try {
-        return await sdk.providers.claudeProfiles.list({ hostId, projectId });
+        return await sdk.providers.claudeProfiles.list(
+          normalizedProjectId === undefined
+            ? { hostId }
+            : { hostId, projectId: normalizedProjectId },
+        );
       } catch (error) {
         if (error instanceof OmnyoHttpError && error.status === 404) {
           return null;

@@ -70,6 +70,7 @@ import {
 import { readWorkspaceAgentContext } from "./workspace-agent-context.js";
 import { resolveDeprecatedWorkspaceProvisionType } from "../environments/environment-response.js";
 import { markTurnTraceSpan } from "../system/turn-trace.js";
+import { agentWorkspaceInstructions } from "./automatic-overflow.js";
 import { resolveQuestionOwnerThread } from "./thread-parent.js";
 import { requireThreadClaudeProfile } from "../providers/claude-profiles.js";
 
@@ -674,7 +675,14 @@ export async function resolveThreadRuntimeCommandConfig(
     new Set(deviceSkills.map((skill) => skill.name)),
   );
 
-  const deviceInstructions: string[] = [];
+  const workspaceInstructions = agentWorkspaceInstructions(
+    deps.db,
+    environment,
+  );
+
+  const deviceInstructions: string[] = workspaceInstructions
+    ? [workspaceInstructions]
+    : [];
 
   for (const name of selected) {
     const skill = deviceSkills.find((item) => item.name === name);
