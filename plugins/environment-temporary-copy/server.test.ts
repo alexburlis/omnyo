@@ -276,6 +276,74 @@ function prepareInput(harness: FakePluginHarness) {
 }
 
 describe("temporary copy provider", () => {
+  it("provisions a non-Git chat with no snapshot, file relay or Git copy-back", async () => {
+    const { provider, createContext, removeContext, harness } = await setup(
+      hostResponder({
+        capabilities: () => ({ ...CAPABILITIES, agentWorkspace: true }),
+        createAgentWorkspace: () => ({ path: COPY_PATH, identity: "verified" }),
+        removeAgentWorkspace: () => ({ ok: true }),
+      }),
+    );
+
+    const context = {
+      ...createContext,
+      inputs: {
+        ...createContext.inputs,
+        folderSourceId: "src_root",
+        includeLocalEdits: true,
+      },
+    };
+
+    expect(await provider.validate!(context)).toEqual({ action: "accept" });
+    const created = await provider.create(context);
+    expect(created).toMatchObject({
+      status: "created",
+      path: COPY_PATH,
+      ownsPath: true,
+    });
+
+    if (created.status !== "created") throw new Error("Missing workspace");
+    expect(
+      await provider.remove({
+        ...removeContext,
+        resource: created.resource ?? null,
+        hostId: ORIGIN,
+      }),
+    ).toMatchObject({ status: "failed" });
+    expect(
+      await provider.remove({
+        ...removeContext,
+        resource: created.resource ?? null,
+      }),
+    ).toEqual({ status: "removed" });
+    expect(calls(harness)).toEqual([
+      `capabilities@${TARGET}`,
+      `createAgentWorkspace@${TARGET}`,
+      `removeAgentWorkspace@${TARGET}`,
+    ]);
+  });
+
+  it("refuses an older receiver or missing authorization without copying a folder", async () => {
+    const { provider, createContext, harness } = await setup();
+
+    const context = {
+      ...createContext,
+      inputs: {
+        ...createContext.inputs,
+        folderSourceId: "src_root",
+        includeLocalEdits: false,
+      },
+    };
+
+    expect(await provider.validate!(context)).toMatchObject({
+      action: "refuse",
+    });
+    const { experimental_assertCopyAllowed: _check, ...untrusted } = context;
+    expect(await provider.create(untrusted)).toMatchObject({
+      status: "failed",
+    });
+    expect(calls(harness)).toEqual([`capabilities@${TARGET}`]);
+  });
   it("checks workspace support before selecting a destination", async () => {
     const { provider, createContext, harness } = await setup(
       hostResponder({
@@ -1070,6 +1138,183 @@ describe("running a step on the original machine", () => {
     expect(harness.sdk.callsTo("terminals.close")).toEqual([
       [{ terminalId: "term_old", mode: "force" }],
     ]);
+  });
+});
+
+describe("scoped worker handoff", () => {
+  function worker() {
+    const launch = vi.fn(async () => ({ id: "term_bound" }));
+
+    const assertAllowed = vi.fn((record: unknown) => {
+      if (
+        !z.object({ sourceHostId: z.literal(ORIGIN) }).safeParse(record).success
+      )
+        throw new Error("Unexpected origin");
+    });
+
+    const ctx = {
+      threadId: THREAD_ID,
+      experimental_copyHandoff: { assertAllowed, launch },
+    };
+
+    return { ctx, launch, assertAllowed };
+  }
+
+  it.each(["sync", "run", "pull"])(
+    "checks the serialized copy record before any %s operations",
+    async (verb) => {
+      const { api, harness } = await setup();
+      const { ctx, launch, assertAllowed } = worker();
+
+      const args = [
+        verb,
+        THREAD_ID,
+        ...(verb === "run" ? ["--", "build"] : []),
+      ];
+
+      const key = `copy:${THREAD_ID}`;
+
+      await api.storage.kv.set(key, {
+        ...RECORD,
+        sourceHostId: "another-host",
+      });
+      const refused = await harness.behavior.runCli(args, ctx);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain("Unexpected origin");
+      expect(assertAllowed).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceHostId: "another-host" }),
+      );
+
+      await api.storage.kv.set(key, { ...RECORD, removalConfirmedAt: 1 });
+      expect((await harness.behavior.runCli(args, ctx)).stderr).toContain(
+        "being removed",
+      );
+
+      await api.storage.kv.set(key, RECORD);
+      expect(
+        (await harness.behavior.runCli(args, { ...ctx, threadId: "thr_other" }))
+          .stderr,
+      ).toContain("different chat");
+      expect(calls(harness)).toEqual([]);
+      expect(launch).not.toHaveBeenCalled();
+      expect(harness.sdk.callsTo("terminals.create")).toEqual([]);
+    },
+  );
+
+  it("uses the bound launcher and follows only the returned terminal", async () => {
+    const { api, harness } = await setup(hostResponder(), {
+      output: "ready",
+      exitCode: 0,
+      status: "exited",
+    });
+
+    const { ctx, launch } = worker();
+    await api.storage.kv.set(`copy:${THREAD_ID}`, RECORD);
+
+    const result = await harness.behavior.runCli(
+      ["run", THREAD_ID, "--", "build", "two words"],
+      ctx,
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("ready");
+    expect(launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...RECORD,
+        originCheckout: ORIGIN_CHECKOUT,
+        originBase: TIP,
+      }),
+      {
+        mode: "command",
+        command: expect.stringContaining("build 'two words'"),
+      },
+    );
+    expect(harness.sdk.callsTo("terminals.create")).toEqual([]);
+    expect(harness.sdk.callsTo("terminals.output")).toEqual([
+      [{ terminalId: "term_bound", sinceSeq: 0 }],
+    ]);
+    expect(calls(harness)).toContain(`readOriginCheckout@${ORIGIN}`);
+  });
+
+  it("retains a detached worker step for a subsequent authorized pull", async () => {
+    const { api, harness } = await setup();
+    const { ctx, launch } = worker();
+    const key = `copy:${THREAD_ID}`;
+    await api.storage.kv.set(key, RECORD);
+
+    const started = await harness.behavior.runCli(
+      ["run", THREAD_ID, "--detach", "--", "build"],
+      ctx,
+    );
+
+    expect(started.stdout).toContain("term_bound");
+    expect(harness.sdk.callsTo("terminals.output")).toEqual([]);
+    await expect(api.storage.kv.get(key)).resolves.toMatchObject({
+      originTerminalId: "term_bound",
+    });
+    const pulled = await harness.behavior.runCli(["pull", THREAD_ID], ctx);
+    expect(pulled.exitCode).toBe(0);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(calls(harness)).toContain(`readOriginCheckout@${ORIGIN}`);
+  });
+
+  it("stops a revoked step between checkout preparation and launch", async () => {
+    const { ctx, launch, assertAllowed } = worker();
+
+    const { api, harness } = await setup(
+      hostResponder({
+        prepareOriginCheckout: () => {
+          assertAllowed.mockImplementation(() => {
+            throw new Error("access revoked");
+          });
+
+          return { path: ORIGIN_CHECKOUT, kept: null };
+        },
+      }),
+    );
+
+    await api.storage.kv.set(`copy:${THREAD_ID}`, RECORD);
+
+    const result = await harness.behavior.runCli(
+      ["run", THREAD_ID, "--", "build"],
+      ctx,
+    );
+
+    expect(result.stderr).toContain("access revoked");
+    expect(launch).not.toHaveBeenCalled();
+    expect(harness.sdk.callsTo("terminals.create")).toEqual([]);
+  });
+
+  it("withholds terminal output on revocation and preserves the step for recovery", async () => {
+    const { ctx, assertAllowed } = worker();
+
+    const { api, harness } = await setup(hostResponder(), {
+      get output() {
+        assertAllowed.mockImplementation(() => {
+          throw new Error("access revoked");
+        });
+
+        return "withheld output";
+      },
+      exitCode: 0,
+      status: "exited",
+    });
+
+    const key = `copy:${THREAD_ID}`;
+    await api.storage.kv.set(key, RECORD);
+
+    const result = await harness.behavior.runCli(
+      ["run", THREAD_ID, "--", "build"],
+      ctx,
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("access revoked");
+    expect(result.stdout).not.toContain("withheld output");
+    expect(calls(harness)).not.toContain(`readOriginCheckout@${ORIGIN}`);
+    await expect(api.storage.kv.get(key)).resolves.toMatchObject({
+      originTerminalId: "term_bound",
+    });
   });
 });
 

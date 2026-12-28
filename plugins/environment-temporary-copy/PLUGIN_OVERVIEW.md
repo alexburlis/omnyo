@@ -1,5 +1,9 @@
 Run a new chat on another machine without changing either machine's existing checkout. Omnyo builds a temporary Git repository for the chat and sends its commits back to the original repository.
 
+## Project folders outside Git
+
+Outside Git, the agent starts in an empty directory on a trusted machine. It can reuse or clone a checkout, install dependencies, or run authorized commands on the original machine. Files stay in place. There is no copy-back. Cleanup keeps nonempty directories.
+
 ## What gets copied
 
 With [per-machine overflow](../concurrency-limit/PLUGIN_OVERVIEW.md), Omnyo uses a fresh copy even when the destination already has the project. Legacy overflow uses this provider when the destination lacks the project.
@@ -18,7 +22,7 @@ Archiving deletes the copy only after the original machine confirms every ref. I
 
 ## Steps on the original machine
 
-For a later task that needs the original machine, use `omnyo temporary-copy run` with an authorized command. Check that the original machine has the required tools and device. Stop if it can't perform the step.
+On a worker, `run`, `pull` and `sync` require the active owner chat’s Git copy and existing command access to its original machine. A saved rule for this chat is enough. Each `run` starts one command with the original account’s OS permissions. Check the tools and device first.
 
 Omnyo prepares a separate checkout on that machine with the chat's current commits and edits. The command's commits come back to the copy. Recover any uncommitted changes left in that checkout before running another step or cleaning up. If a step is still running or reconnecting, follow its existing terminal and use `pull` when it finishes.
 

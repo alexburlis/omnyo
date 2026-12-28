@@ -1140,6 +1140,16 @@ export interface PluginCliCommandInfo {
 
 /** Context forwarded from the invoking CLI when known; all fields optional. */
 export interface PluginCliContext {
+  /** Internal to the built-in temporary copy. Bound to one authenticated worker request. */
+  readonly experimental_copyHandoff?: {
+    assertAllowed(record: unknown): void;
+    launch(
+      record: unknown,
+      start:
+        | { mode: "command"; command: string }
+        | { mode: "argv"; argv: string[] },
+    ): Promise<{ id: string }>;
+  };
   readonly callerSurface?: ExperimentalPluginCallerSurface;
   readonly experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
   cwd?: string;
@@ -1237,6 +1247,8 @@ export interface PluginCliExecutionResult {
 }
 
 export interface PluginCliRegistration {
+  /** Only the built-in temporary copy can opt in to scoped origin commands. */
+  experimental_supportsCopyHandoff?: boolean;
   /** Preferred top-level command name (`Omnyo <name> …`): lowercase [a-z0-9-]+.
    * A core collision logs an activation warning and remains available through
    * `omnyo plugin run <plugin-id>`. */

@@ -1,8 +1,12 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { Writable } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Agent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import {
+  INBOX_CALLER_THREAD_HEADER,
+  MACHINE_ACCESS_REQUEST_HEADER,
+} from "@omnyo/domain";
 import { RESERVED_CORE_CLI_COMMANDS } from "@omnyo/domain/plugin-cli";
 
 import {
@@ -483,6 +487,65 @@ describe("findPluginCliCommand", () => {
 describe("runPluginCliCommand", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["environment-temporary-copy", "thr_caller", "thr_caller"],
+    ["environment-temporary-copy", "", null],
+    ["fixture", "thr_caller", null],
+  ] as const)(
+    "sends only the temporary copy caller from context for %s with thread %s",
+    async (pluginId, threadId, expectedCaller) => {
+      vi.stubEnv("OMNYO_THREAD_ID", threadId);
+      vi.stubEnv("OMNYO_PROJECT_ID", "proj_copy");
+
+      const request = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({ exitCode: 0 }),
+      );
+
+      vi.stubGlobal("fetch", request);
+      const argv = ["run", "thr_argument", "--", "git", "status"];
+      await expect(
+        runPluginCliCommand("http://localhost", pluginId, argv),
+      ).resolves.toBe(0);
+      expect(request).toHaveBeenCalledTimes(1);
+      const init = request.mock.calls[0]![1];
+      const headers = new Headers(init.headers);
+      expect(headers.get(INBOX_CALLER_THREAD_HEADER)).toBe(expectedCaller);
+      expect(headers.has(MACHINE_ACCESS_REQUEST_HEADER)).toBe(false);
+
+      if (expectedCaller) expect(init.redirect).toBe("error");
+      expect(JSON.parse(String(init.body))).toEqual({
+        argv,
+        cwd: process.cwd(),
+        projectId: "proj_copy",
+        ...(threadId ? { threadId } : {}),
+      });
+    },
+  );
+
+  it("reports the server's structured access denial", async () => {
+    const message = "Machine credentials cannot run plugin CLI commands";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { code: "machine_host_management_forbidden", message },
+          { status: 403 },
+        ),
+      ),
+    );
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    await expect(
+      runPluginCliCommand("http://localhost", "fixture", [], {
+        stdout,
+        stderr,
+      }),
+    ).resolves.toBe(1);
+    expect(stdout.read()).toBeNull();
+    expect(stderr.read().toString()).toBe(`${message}\n`);
   });
 
   it("waits for output larger than 64 KiB to flush before returning", async () => {
