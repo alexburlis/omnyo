@@ -13,6 +13,7 @@ import { PluginPanelView } from "./PluginPanelView";
 import {
   resetPluginFrontendBootStateForTest,
   setPluginFrontendActiveIds,
+  markPluginFrontendBootStarted,
   markPluginFrontendsSettled,
   setPluginFrontendErrors,
 } from "@/lib/plugin-frontend-boot-state";
@@ -184,6 +185,20 @@ describe("missing plugin panels", () => {
     });
     expect(screen.queryByText(/late failure/)).toBeNull();
     expect(screen.getByText("Loading plugin")).toBeDefined();
+  });
+
+  it("waits for startup discovery before timing a missing panel", async () => {
+    vi.useFakeTimers();
+    markPluginFrontendBootStarted();
+    render(view());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_200);
+    });
+    expect(screen.getByText("Loading plugin")).toBeDefined();
+    act(() => markPluginFrontendsSettled());
+    expect(
+      screen.getByText("This plugin panel is not available"),
+    ).toBeDefined();
   });
 
   it("bounds a missing registration with an identified error and recovery controls", async () => {

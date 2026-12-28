@@ -1,4 +1,8 @@
 import { useSyncExternalStore } from "react";
+import {
+  boundedFrontendRead,
+  identifyPluginError,
+} from "./plugin-request-error";
 import type { PluginRequestError } from "@omnyo/plugin-sdk";
 
 let activeFrontendIds: ReadonlySet<string> = new Set();
@@ -106,8 +110,73 @@ function rebuildDiscoverySnapshot(): boolean {
   return true;
 }
 
+export function isPluginFrontendDiscovering(): boolean {
+  return phase === "booting" && !inventoryLoaded;
+}
+
+export function usePluginFrontendDiscovering(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    isPluginFrontendDiscovering,
+    isPluginFrontendDiscovering,
+  );
+}
+
+const PLUGIN_STARTUP_READ_DEADLINE_MS = 15_000;
+
+export async function readPluginStartup<T>(
+  request: Promise<T>,
+  operation: string,
+  resume: () => void,
+  resumeFailure?: (cause: unknown) => boolean,
+): Promise<T> {
+  try {
+    return await boundedFrontendRead(
+      request,
+      operation,
+      PLUGIN_STARTUP_READ_DEADLINE_MS,
+    );
+  } catch (error) {
+    if (error instanceof Error && Reflect.get(error, "code") === "timeout") {
+      // INVARIANT: Only the boot that still owns this timeout can handle a late result.
+      const currentTimeout = () => {
+        const failure = frontendErrors.get("*");
+
+        return loadFailed && failure === error ? failure : undefined;
+      };
+
+      void request.then(
+        () => {
+          if (currentTimeout()) resume();
+        },
+        (cause: unknown) => {
+          const timeout = currentTimeout();
+
+          if (!timeout || resumeFailure?.(cause)) return;
+
+          const failure = identifyPluginError(
+            "plugins",
+            "frontend",
+            cause,
+            "frontend",
+            { reportedErrorId: timeout.errorId },
+          );
+
+          setPluginFrontendErrors(new Map([["*", failure]]));
+        },
+      );
+    }
+
+    throw error;
+  }
+}
+
 export function markPluginFrontendBootStarted(): void {
-  if (phase !== "idle") return;
+  if (
+    phase !== "idle" &&
+    !(phase === "complete" && loadFailed && !inventoryLoaded)
+  )
+    return;
   phase = "booting";
   notify();
 }

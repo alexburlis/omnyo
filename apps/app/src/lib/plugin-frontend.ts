@@ -65,6 +65,10 @@ import {
   clearPluginFrontendDiscoveryOnAuthError,
   finishPluginFrontendDiscoveryPass,
   getPluginFrontendDiscoverySnapshot,
+  isPluginFrontendDiscovering,
+  markPluginFrontendBootStarted,
+  markPluginFrontendsSettled,
+  readPluginStartup,
   setPluginFrontendLoadFailed,
   setPluginFrontendErrors,
   setPluginFrontendActiveIds,
@@ -336,13 +340,64 @@ export function installPluginRuntime(): void {
 
 const PLUGIN_INVENTORY_DEADLINE_MS = 10_000;
 
-async function fetchEnabledPluginList(queryClient: QueryClient) {
-  let requestedAuthRefresh = false;
+interface ResumedInventory {
+  request: Promise<InstalledPlugin[]>;
+  requestedAuthRefresh: boolean;
+}
+
+function isInventoryAuthError(error: unknown): error is OmnyoHttpError {
+  return (
+    error instanceof OmnyoHttpError &&
+    (error.status === 401 || error.status === 403)
+  );
+}
+
+async function fetchEnabledPluginList(
+  queryClient: QueryClient,
+  resumed?: ResumedInventory,
+) {
+  let requestedAuthRefresh = resumed?.requestedAuthRefresh ?? false;
 
   for (;;) {
     try {
+      if (resumed) {
+        const { request } = resumed;
+        resumed = undefined;
+
+        return await request;
+      }
+
+      const request = queryClient.fetchQuery(
+        pluginListQueryOptions({ enabled: true }),
+      );
+
+      if (isPluginFrontendDiscovering()) {
+        const resume = () => {
+          if (state.tornDown || bootPromise !== null) return;
+          markPluginFrontendBootStarted();
+          void startPluginFrontends({ request, requestedAuthRefresh }).finally(
+            markPluginFrontendsSettled,
+          );
+        };
+
+        return await readPluginStartup(
+          request,
+          "Plugin inventory",
+          resume,
+          (cause) => {
+            if (state.tornDown || bootPromise !== null) return true;
+
+            if (!isInventoryAuthError(cause) && !isCancelledError(cause))
+              return false;
+            resume();
+
+            return true;
+          },
+        );
+      }
+
       return await boundedFrontendRead(
-        queryClient.fetchQuery(pluginListQueryOptions({ enabled: true })),
+        request,
         "Plugin inventory",
         PLUGIN_INVENTORY_DEADLINE_MS,
       );
@@ -366,17 +421,14 @@ async function fetchEnabledPluginList(queryClient: QueryClient) {
 
 export async function fetchFrontendCandidates(
   queryClient: QueryClient = appQueryClient,
-  options?: { clearStartingWhenEmpty?: boolean },
+  options?: { clearStartingWhenEmpty?: boolean; resumed?: ResumedInventory },
 ): Promise<PluginFrontendInventoryEntry[]> {
   let plugins;
 
   try {
-    plugins = await fetchEnabledPluginList(queryClient);
+    plugins = await fetchEnabledPluginList(queryClient, options?.resumed);
   } catch (error) {
-    if (
-      error instanceof OmnyoHttpError &&
-      (error.status === 401 || error.status === 403)
-    ) {
+    if (isInventoryAuthError(error)) {
       clearPluginFrontendDiscoveryOnAuthError();
       setPluginLogoUrls(new Map());
       setPluginAssetIcons(new Map());
@@ -1897,9 +1949,15 @@ export function resolvePluginModuleUrl(
   }
 }
 
+function fetchBrowserCandidates(resumed?: ResumedInventory) {
+  return fetchFrontendCandidates(appQueryClient, {
+    clearStartingWhenEmpty: false,
+    resumed,
+  });
+}
+
 const browserReconcileDeps: PluginFrontendReconcileDeps = {
-  fetchCandidates: () =>
-    fetchFrontendCandidates(appQueryClient, { clearStartingWhenEmpty: false }),
+  fetchCandidates: fetchBrowserCandidates,
   importModule: (url) => import(/* @vite-ignore */ resolvePluginModuleUrl(url)),
   applyCss: applyPluginCss,
   preloadStylesheet: (url) =>
@@ -1992,9 +2050,18 @@ function installPluginFrontendPageLifecycle(): void {
   window.addEventListener("pageshow", (event) => lifecycle.onPageShow(event));
 }
 
-async function reconcileBrowserFrontends(): Promise<void> {
+async function reconcileBrowserFrontends(
+  resumed?: ResumedInventory,
+): Promise<void> {
   try {
-    await reconcilePluginFrontends(state, browserReconcileDeps);
+    const deps = resumed
+      ? {
+          ...browserReconcileDeps,
+          fetchCandidates: () => fetchBrowserCandidates(resumed),
+        }
+      : browserReconcileDeps;
+
+    await reconcilePluginFrontends(state, deps);
     publishBrowserDiagnostics();
   } finally {
     startupRecovery.afterPass(
@@ -2005,6 +2072,10 @@ async function reconcileBrowserFrontends(): Promise<void> {
 }
 
 export function bootPluginFrontends(): Promise<void> {
+  return startPluginFrontends();
+}
+
+function startPluginFrontends(resumed?: ResumedInventory): Promise<void> {
   if (
     typeof window !== "undefined" &&
     window.location.pathname.startsWith("/settings")
@@ -2018,7 +2089,7 @@ export function bootPluginFrontends(): Promise<void> {
     installPluginRuntime();
     installPluginFrontendPageLifecycle();
     requestToaster();
-    await reconcileBrowserFrontends();
+    await reconcileBrowserFrontends(resumed);
   })().catch((error: unknown) => {
     bootPromise = null;
     setPluginFrontendLoadFailed(true);

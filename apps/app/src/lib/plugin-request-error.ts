@@ -117,7 +117,10 @@ export function identifyPluginError(
   operation: string,
   cause: unknown,
   fallbackStage: Stage,
-  reporting?: "handled-disconnect" | "private-bot-status",
+  reporting?:
+    | "handled-disconnect"
+    | "private-bot-status"
+    | { reportedErrorId: string },
 ): PluginRequestError {
   const original =
     cause instanceof Error
@@ -143,7 +146,11 @@ export function identifyPluginError(
       : null;
 
   const code: unknown = Reflect.get(original, "code");
-  const errorId = createRandomUuid().replaceAll("-", "");
+
+  const errorId =
+    typeof reporting === "object"
+      ? reporting.reportedErrorId
+      : createRandomUuid().replaceAll("-", "");
 
   const detail = redactCredentialText(
     original.message + validationDetail(original),
@@ -183,7 +190,7 @@ export function identifyPluginError(
   )
     return failure;
 
-  if (!reporter) return failure;
+  if (!reporter || typeof reporting === "object") return failure;
 
   if (
     reporting === "private-bot-status" &&
