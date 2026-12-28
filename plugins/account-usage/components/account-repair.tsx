@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   experimental_copyToClipboard,
-  experimental_Icon as Icon,
   experimental_useAppNavigate,
   useRpc,
   useSdk,
@@ -586,12 +585,7 @@ export function AccountRepair({
   const problem = accountProblem(error, row.canSignInAgain);
 
   return (
-    <div className="mt-1 flex items-start gap-1.5 rounded-md border border-surface-destructive-border bg-surface-destructive px-2 py-1.5 text-2xs leading-4">
-      <Icon
-        name="AlertCircle"
-        aria-hidden="true"
-        className="mt-px size-3 shrink-0 text-destructive-text"
-      />
+    <div className="mt-0.5 flex items-center gap-2 text-2xs leading-4">
       <span className="min-w-0 flex-1 break-words" title={problem.raw}>
         <span className="font-medium text-destructive-text">
           {problem.title}
@@ -604,7 +598,7 @@ export function AccountRepair({
         !row.nativeProfile) ? (
         <button
           type="button"
-          className={ROW_PRIMARY_ACTION_CLASS}
+          className={BUTTON_CLASS}
           disabled={signIn.state?.step === "starting"}
           onClick={() => signIn.start(row.id, row.claudeTarget)}
         >

@@ -1058,6 +1058,54 @@ describe("account usage details", () => {
     return row;
   }
 
+  it("groups failures across providers without hiding limits, totals or cached readings", async () => {
+    const claude = withBars("claude", [
+      { status: "error", remainingPercent: null },
+    ]);
+
+    claude.readyCount = 0;
+
+    const codex = withBars("codex", [
+      { remainingPercent: 80 },
+      { status: "exhausted", remainingPercent: 0 },
+      { status: "error", remainingPercent: 42 },
+    ]);
+
+    codex.totalCount = 3;
+
+    for (const row of [claude.accounts[0]!, codex.accounts[2]!]) {
+      row.status = "error";
+      row.error = "OAuth refresh failed with HTTP 401. token_revoked.";
+    }
+
+    const dialog = await openDetails(() => snapshot([claude, codex]));
+    const details = within(dialog);
+    expect(dialog.querySelector("[data-usage-legend]")).toBeNull();
+    expect(details.getByText("0 of 1 ready")).toBeDefined();
+    expect(details.getByText(/Partial.*2 of 3 plans/)).toBeDefined();
+    expect(details.getAllByRole("listitem")).toHaveLength(2);
+    expect(details.getByText("0%")).toBeDefined();
+
+    const toggle = details.getByRole("button", {
+      name: /needs attention.*2 signed out/i,
+    });
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(details.queryByRole("button", { name: "Sign in again" })).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      details.getByRole("region", { name: /claude issues/i }),
+    ).toBeDefined();
+    const issues = details.getByRole("region", { name: /codex issues/i });
+    expect(within(issues).getByText("42%")).toBeDefined();
+    expect(
+      details.getAllByRole("button", { name: "Sign in again" }),
+    ).toHaveLength(2);
+    fireEvent.click(toggle);
+    expect(details.getAllByRole("listitem")).toHaveLength(2);
+  });
+
   it("ends each account line with the next change that matters to it", async () => {
     const now = Date.now();
 
@@ -1114,6 +1162,9 @@ describe("account usage details", () => {
       expect(within(row).getByText(spoken)).toBeDefined();
     }
 
+    fireEvent.click(
+      within(details).getByRole("button", { name: /needs attention/i }),
+    );
     const failed = accountRow(details, "claude 6");
     expect(within(failed).queryByText("error")).toBeNull();
     expect(within(failed).getByText("Error")).toBeDefined();
@@ -1143,6 +1194,22 @@ describe("account usage details", () => {
     ).toBe("one@acme.test");
     expect(within(details).getByText("two")).toBeDefined();
     expect(within(details).queryByText("one@acme.test")).toBeNull();
+  });
+
+  it("keeps the machine name when shortening a shared email domain", async () => {
+    const claude = withBars("claude", [{ name: "work@acme.test · Mac Pro" }]);
+    const codex = withBars("codex", [{ name: "personal@acme.test" }]);
+    const details = await openDetails(() => snapshot([claude, codex]));
+    expect(
+      within(details)
+        .getByText("work · Mac Pro")
+        .closest("[title]")
+        ?.getAttribute("title"),
+    ).toBe("work@acme.test · Mac Pro");
+    expect(within(details).getByText("personal")).toBeDefined();
+    expect(
+      within(details).queryByRole("button", { name: /needs attention/i }),
+    ).toBeNull();
   });
 
   it("keeps full account names when their domains differ", async () => {

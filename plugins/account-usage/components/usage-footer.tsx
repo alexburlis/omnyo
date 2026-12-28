@@ -1,5 +1,5 @@
 import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_ProviderIcon as ProviderIcon,
@@ -30,7 +30,12 @@ import {
   type Tone,
 } from "./usage-rail.tsx";
 import { CreditBalance, type CreditEmphasis } from "./credit-balance.tsx";
-import { CreditGlyph, RefreshGlyph, RestingGlyph } from "./glyphs.tsx";
+import {
+  DisclosureGlyph,
+  CreditGlyph,
+  RefreshGlyph,
+  RestingGlyph,
+} from "./glyphs.tsx";
 import { ResetCredits } from "./reset-credits.tsx";
 import {
   AccountRepair,
@@ -41,6 +46,7 @@ import { weeklyCapacity } from "./weekly-capacity.ts";
 import { fiveHourLabel } from "./weekly-strip.tsx";
 import { SpeedAllowance } from "./speed-allowance.tsx";
 import {
+  DISCLOSURE_CHEVRON_TRANSITION,
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
   HOVER_DELAY_MS,
@@ -171,12 +177,18 @@ export function providerTotal(group: Group, providerName: string, now: number) {
 
 type ProviderTotal = ReturnType<typeof providerTotal>;
 
-function capacityLabel(total: ProviderTotal): string {
-  const { percent, volume, estimated, partial, counted } = total;
+function weeklyLabel({ percent, estimated }: ProviderTotal): string {
+  return percent === null
+    ? "No current weekly reading"
+    : `${estimated ? "≈" : ""}${percent}% left this week`;
+}
 
-  if (percent === null) return "No current weekly reading";
+function capacityDetail(total: ProviderTotal): string {
+  const { volume, partial, counted } = total;
 
-  const parts = [`${estimated ? "≈" : ""}${percent}% left this week`];
+  if (total.percent === null) return "";
+
+  const parts: string[] = [];
 
   if (volume) {
     const amount = Number(volume.remaining.toFixed(2));
@@ -193,6 +205,12 @@ function capacityLabel(total: ProviderTotal): string {
     parts.push(`Partial · ${counted.length} of ${total.total} plans`);
 
   return parts.join(" · ");
+}
+
+function capacityLabel(total: ProviderTotal): string {
+  return [weeklyLabel(total), capacityDetail(total)]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function totalCredits(
@@ -910,6 +928,9 @@ function meterLabel(
     );
   }
 
+  if (meter.pace !== null)
+    parts.push(`Tick: ${Math.round(meter.pace)}% of the week remaining`);
+
   if (meter.overPace)
     parts.push("Over pace: using the week faster than it passes");
 
@@ -945,7 +966,9 @@ function sharedDomain(groups: readonly Group[]): string | null {
   );
 
   const domains = new Set(
-    names.map((name) => /^[^@\s]+(@[^@\s]+)$/.exec(name)?.[1] ?? null),
+    names.map(
+      (name) => /^[^@\s]+(@[^@\s]+)(?: · .+)?$/u.exec(name)?.[1] ?? null,
+    ),
   );
 
   const [domain] = domains;
@@ -956,59 +979,7 @@ function sharedDomain(groups: readonly Group[]): string | null {
 }
 
 const DETAIL_COLUMNS =
-  "grid-cols-[0.375rem_minmax(0,1fr)_4rem_2.25rem_3.25rem]";
-
-function DetailColumns(): React.ReactElement {
-  return (
-    <p
-      aria-hidden={true}
-      data-usage-columns=""
-      className={`m-0 grid items-end gap-x-2 px-2 pt-1 text-2xs leading-4 text-subtle-foreground ${DETAIL_COLUMNS}`}
-    >
-      <span />
-      <span>Account</span>
-      <span className="col-span-2 text-right">Week left</span>
-      <span />
-    </p>
-  );
-}
-
-function UsageLegend(): React.ReactElement {
-  return (
-    <p
-      data-usage-legend=""
-      className="m-0 mx-2 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-sidebar-border pt-2 text-2xs leading-4 text-muted-foreground"
-    >
-      <span className="flex items-center gap-1.5">
-        <span
-          aria-hidden={true}
-          className="size-1.5 rounded-full bg-success ring-[3px] ring-success/25"
-        />
-        Serving now
-      </span>
-      <span className="flex items-center gap-1.5">
-        <span
-          aria-hidden={true}
-          className="relative block h-1.5 w-4 rounded-full bg-sidebar-foreground/12"
-        >
-          <span className="absolute -top-0.75 -bottom-0.75 left-1/2 w-px bg-sidebar-foreground/45" />
-        </span>
-        Time left this week
-      </span>
-      <span className="flex items-center gap-1.5">
-        <span
-          aria-hidden={true}
-          className="block h-1.5 w-4 overflow-hidden rounded-full bg-warning/35"
-        />
-        Using it faster than time passes
-      </span>
-      <span className="flex items-center gap-1">
-        <RestingGlyph />
-        Back in
-      </span>
-    </p>
-  );
-}
+  "grid-cols-[0.375rem_minmax(0,1fr)_4rem_2.25rem_3.25rem] max-[23rem]:grid-cols-[0.375rem_minmax(0,1fr)_2.5rem_2.25rem_3.25rem] max-[23rem]:gap-x-1";
 
 function DetailAccount({
   entry,
@@ -1027,14 +998,17 @@ function DetailAccount({
   resetCreditsRevision: number;
   signIn: AccountSignIn;
 }): React.ReactElement {
-  const { bar, reading } = entry;
-  const row = group.accounts.find((account) => account.id === bar.accountId);
+  const { bar, reading, row } = entry;
   const windows = reading.disabled ? [] : usageWindows(group, row);
   const fiveHour = fiveHourState(entry, now);
   const meter = meterModel(entry, fiveHour, row?.status === "error", now);
   const note = accountNote(entry, row, windows, fiveHour, now);
   const value = accountValue(entry, meter);
   const label = meterLabel(entry, windows, meter);
+
+  const noReading =
+    needsAttention(entry) && meter.percent === null && !note.text;
+
   const used = formatAgo(row?.lastUsedAt ?? null, now);
 
   const statusTitle =
@@ -1067,8 +1041,13 @@ function DetailAccount({
             : ""
         }`}
       />
-      <span className="flex min-w-0 items-center gap-1.5" title={nameTitle}>
-        <span className="min-w-0 truncate text-xs leading-4 font-medium text-sidebar-foreground">
+      <span
+        className={`flex min-w-0 items-center gap-1.5 ${noReading ? "col-span-4" : ""}`}
+        title={nameTitle}
+      >
+        <span
+          className={`min-w-0 text-xs leading-4 font-medium text-sidebar-foreground ${noReading ? "break-all" : "truncate"}`}
+        >
           {displayName}
         </span>
         {bar.plan !== null ? (
@@ -1094,24 +1073,32 @@ function DetailAccount({
           <CreditBalance row={row} now={now} emphasis={creditEmphasis(entry)} />
         ) : null}
       </span>
-      <span role="img" aria-label={label} title={label}>
-        <DetailMeter meter={meter} />
-      </span>
-      <span
-        className={`text-right text-xs leading-4 font-semibold tabular-nums ${value.className}`}
-      >
-        {value.text}
-      </span>
-      <span
-        className={`flex min-w-0 items-center justify-end gap-0.5 text-2xs leading-4 tabular-nums ${NOTE_TONE[note.tone]}`}
-        title={note.spoken}
-      >
-        {note.clock ? <RestingGlyph /> : null}
-        <span aria-hidden={true} className="truncate">
-          {note.text}
+      {noReading ? (
+        <span className="sr-only">
+          {label} · {note.spoken}
         </span>
-        <span className="sr-only">{note.spoken}</span>
-      </span>
+      ) : (
+        <>
+          <span role="img" aria-label={label} title={label}>
+            <DetailMeter meter={meter} />
+          </span>
+          <span
+            className={`text-right text-xs leading-4 font-semibold tabular-nums ${value.className}`}
+          >
+            {value.text}
+          </span>
+          <span
+            className={`flex min-w-0 items-center justify-end gap-0.5 text-2xs leading-4 tabular-nums ${NOTE_TONE[note.tone]}`}
+            title={note.spoken}
+          >
+            {note.clock ? <RestingGlyph /> : null}
+            <span aria-hidden={true} className="truncate">
+              {note.text}
+            </span>
+            <span className="sr-only">{note.spoken}</span>
+          </span>
+        </>
+      )}
       {row === undefined ? null : (
         <div className="col-[2/-1] empty:hidden">
           <AccountRepair
@@ -1139,29 +1126,70 @@ function DetailAccount({
   );
 }
 
-function DetailGroup({
-  group,
-  provider,
-  total,
-  domain,
-  now,
-  onUsageChanged,
-  resetCreditsRevision,
-  signIn,
-}: {
-  group: Group;
-  provider: ProviderRecord;
-  total: ProviderTotal;
+function needsAttention({ row, bar }: BarReading): boolean {
+  const status = row?.status ?? bar.status;
+
+  return status === "error" || status === "no-access";
+}
+
+interface AccountListProps {
   domain: string | null;
   now: number;
   onUsageChanged: () => Promise<void>;
   resetCreditsRevision: number;
   signIn: AccountSignIn;
-}): React.ReactElement | null {
-  if (group.weeklyBars.length === 0) return null;
+}
+
+function AccountList({
+  group,
+  entries,
+  domain,
+  now,
+  onUsageChanged,
+  resetCreditsRevision,
+  signIn,
+}: AccountListProps & { group: Group; entries: BarReading[] }) {
+  if (!entries.length) return null;
+
+  return (
+    <ul className="m-0 flex list-none flex-col p-0">
+      {entries.map((entry) => (
+        <DetailAccount
+          key={entry.bar.accountId}
+          entry={entry}
+          group={group}
+          displayName={
+            domain !== null
+              ? entry.bar.name.replace(domain, "")
+              : entry.bar.name
+          }
+          now={now}
+          onUsageChanged={onUsageChanged}
+          resetCreditsRevision={resetCreditsRevision}
+          signIn={signIn}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function DetailGroup({
+  now,
+  group,
+  provider,
+  total,
+  children,
+}: {
+  group: Group;
+  provider: ProviderRecord;
+  total: ProviderTotal;
+  now: number;
+  children: React.ReactNode;
+}) {
   const providerName = providerDisplayName(provider);
   const next = formatUntil(group.nextCapacityAt, now);
 
+  const detail = total.entries.length > 1 ? capacityDetail(total) : "";
   const routingOff = !group.routingEnabled && !group.nativeProfiles;
 
   const summary = routingOff
@@ -1174,7 +1202,7 @@ function DetailGroup({
 
   return (
     <section aria-label={providerName} className="flex flex-col">
-      <h3 className="m-0 flex items-center gap-1.5 px-2 pt-2 pb-1 text-xs leading-4 font-semibold">
+      <h3 className="m-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2 pt-1.5 pb-0.5 text-xs leading-4 font-semibold">
         <ProviderIcon
           providerKind="agent"
           provider={provider}
@@ -1184,13 +1212,7 @@ function DetailGroup({
         />
         <span className="text-sidebar-foreground">{providerName}</span>
         <span
-          className={`ml-auto inline-flex h-4 items-center rounded-full px-1.5 text-2xs font-medium tabular-nums ${
-            routingOff
-              ? "bg-state-hover text-muted-foreground"
-              : group.readyCount === 0
-                ? "bg-destructive/10 text-destructive-text"
-                : "bg-state-hover text-muted-foreground"
-          }`}
+          className="text-2xs font-normal text-muted-foreground tabular-nums"
           title={
             group.nativeProfiles
               ? "Claude accounts with capacity"
@@ -1201,30 +1223,67 @@ function DetailGroup({
         >
           {summary}
         </span>
+        <span
+          className={`ml-auto text-2xs tabular-nums ${total.percent === null ? "font-normal text-muted-foreground" : "font-medium text-sidebar-foreground"}`}
+        >
+          {weeklyLabel(total)}
+        </span>
       </h3>
-      {total.entries.length > 1 ? (
+      {detail ? (
         <p className="m-0 px-2 pb-1 text-2xs leading-4 text-muted-foreground tabular-nums">
-          {capacityLabel(total)}
+          {detail}
         </p>
       ) : null}
-      <ul className="m-0 flex list-none flex-col p-0">
-        {total.entries.map((entry) => (
-          <DetailAccount
-            key={entry.bar.accountId}
-            entry={entry}
-            group={group}
-            displayName={
-              domain !== null && entry.bar.name.endsWith(domain)
-                ? entry.bar.name.slice(0, -domain.length)
-                : entry.bar.name
-            }
-            now={now}
-            onUsageChanged={onUsageChanged}
-            resetCreditsRevision={resetCreditsRevision}
-            signIn={signIn}
+
+      {children}
+    </section>
+  );
+}
+
+function AccountIssues({
+  entries,
+  signIn,
+  children,
+}: {
+  entries: BarReading[];
+  signIn: AccountSignIn;
+  children: React.ReactNode;
+}) {
+  const id = useId();
+
+  const [expanded, setExpanded] = useState(() =>
+    entries.some(({ bar }) => signIn.state?.accountId === bar.accountId),
+  );
+
+  const count = entries.length;
+  const allSignedOut = entries.every(({ row }) => row && signedOut(row));
+
+  return (
+    <section className="border-t border-sidebar-border">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded(!expanded)}
+        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring pointer-coarse:min-h-10"
+      >
+        <DisclosureGlyph
+          className={`size-2.5 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${expanded ? "rotate-90" : ""}`}
+        />
+        Needs attention
+        <span className="ml-auto flex items-center gap-1 text-2xs font-normal text-destructive-text tabular-nums">
+          <Icon
+            name="AlertCircle"
+            aria-hidden="true"
+            className="size-3 shrink-0"
           />
-        ))}
-      </ul>
+          {count}{" "}
+          {allSignedOut ? "signed out" : count === 1 ? "account" : "accounts"}
+        </span>
+      </button>
+      <div id={id} hidden={!expanded}>
+        {children}
+      </div>
     </section>
   );
 }
@@ -1263,8 +1322,22 @@ export function FooterUsage({
     const provider = providerFor(group.providerId);
     const name = providerDisplayName(provider);
 
-    return { group, provider, name, total: providerTotal(group, name, now) };
+    const total = providerTotal(group, name, now);
+    const issues = total.entries.filter(needsAttention);
+    const regular = total.entries.filter((entry) => !needsAttention(entry));
+
+    return { group, provider, name, total, issues, regular };
   });
+
+  const issues = providers.flatMap((item) => item.issues);
+
+  const listProps = {
+    domain,
+    now,
+    onUsageChanged,
+    resetCreditsRevision,
+    signIn,
+  };
 
   const readings = providers
     .map(({ name, total }) => {
@@ -1437,21 +1510,35 @@ export function FooterUsage({
               <span className="min-w-0 break-words">{message}</span>
             </p>
           ) : null}
-          {shown.length > 0 ? <DetailColumns /> : null}
-          {providers.map(({ group, provider, total }) => (
+          {providers.map(({ group, provider, total, regular }) => (
             <DetailGroup
+              now={now}
               key={group.providerId}
               group={group}
               provider={provider}
               total={total}
-              domain={domain}
-              now={now}
-              onUsageChanged={onUsageChanged}
-              resetCreditsRevision={resetCreditsRevision}
-              signIn={signIn}
-            />
+            >
+              <AccountList {...listProps} group={group} entries={regular} />
+            </DetailGroup>
           ))}
-          {shown.length > 0 ? <UsageLegend /> : null}
+          {issues.length > 0 ? (
+            <AccountIssues entries={issues} signIn={signIn}>
+              {providers.map(({ group, name, issues }) =>
+                issues.length ? (
+                  <section key={group.providerId} aria-label={`${name} issues`}>
+                    <h4 className="m-0 px-2 pt-1 text-2xs font-medium text-muted-foreground">
+                      {name}
+                    </h4>
+                    <AccountList
+                      {...listProps}
+                      group={group}
+                      entries={issues}
+                    />
+                  </section>
+                ) : null,
+              )}
+            </AccountIssues>
+          ) : null}
           {details.open &&
           groups.some((group) => group.poolProvider === "codex") ? (
             <SpeedAllowance
