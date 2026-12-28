@@ -7,7 +7,6 @@ interface ChatSpinnerProps {
   thread?: PluginSidebarThread;
 }
 
-// Observe the fixed slot, since the bounds of a rotating mark change on every frame.
 const slots =
   typeof IntersectionObserver === "undefined"
     ? null
@@ -16,8 +15,8 @@ const slots =
           target.toggleAttribute("data-ct-offscreen", !isIntersecting);
       });
 
-function useWorkingMark() {
-  const ref = useRef<HTMLSpanElement>(null);
+function useWorkingMark<T extends Element = HTMLSpanElement>() {
+  const ref = useRef<T>(null);
 
   useLayoutEffect(() => {
     const slot = ref.current?.parentElement;
@@ -71,7 +70,7 @@ export function ProjectOrbit() {
 
 /** CSS runs at 90%. Only observed advances temporarily change playback rate. */
 export function ChatSpinner({ thread }: ChatSpinnerProps) {
-  const ref = useWorkingMark();
+  const ref = useWorkingMark<SVGSVGElement>();
   const previous = useRef<ChatSpinnerProps | null>(null);
   const boost = useRef<{ at: number; stop: () => void } | null>(null);
 
@@ -138,7 +137,23 @@ export function ChatSpinner({ thread }: ChatSpinnerProps) {
     motion.addEventListener("change", stop);
     boost.current = { at, stop };
     setPace(repeated ? 120 : 105);
-  }, [thread]);
+  }, [thread, ref]);
 
-  return <span ref={ref} aria-hidden className="ct-dot-ring omnyo-spinner" />;
+  return (
+    <svg
+      ref={ref}
+      className="ct-dot-ring omnyo-spinner"
+      viewBox="0 0 10 10"
+      fill="none"
+      aria-hidden
+    >
+      <circle cx="5" cy="5" r="4.1" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.3" />
+      <path
+        d="M5 .9A4.1 4.1 0 0 1 9.1 5"
+        stroke="var(--timeline-accent, currentColor)"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
 }

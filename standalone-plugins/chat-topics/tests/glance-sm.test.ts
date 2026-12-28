@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { createGlanceStore, type GlanceClient } from "../lib/glance.ts";
+import { describe, it, mock } from "node:test";
+import {
+  createGlanceStore,
+  isRelevantGlanceThreadChange,
+  type GlanceClient,
+  type GlanceThreadChangedEvent,
+} from "../lib/glance.ts";
 import { CARD_CHANGED_EVENT } from "../lib/glance-changes.ts";
 import { gate, paused } from "./gates.ts";
 
@@ -10,7 +15,7 @@ describe("GlanceLoop state machine (SM-101)", () => {
     const store = createGlanceStore(() => target);
     let subscriptions = 0;
     let activeSubscriptions = 0;
-    let threadCallback: (() => void) | null = null;
+    let threadCallback: ((event: GlanceThreadChangedEvent) => void) | null = null;
     let rpcCalls = 0;
 
     const sdk: GlanceClient = {
@@ -215,5 +220,90 @@ describe("GlanceLoop state machine (SM-101)", () => {
         Reflect.deleteProperty(globalThis, "document");
       }
     }
+  });
+
+  it("ignores pure events-appended and history-compacted changes and refreshes on relevant changes", async (t) => {
+    assert.equal(isRelevantGlanceThreadChange({ changes: ["events-appended"] }), false);
+    assert.equal(isRelevantGlanceThreadChange({ changes: ["history-compacted"] }), false);
+    assert.equal(
+      isRelevantGlanceThreadChange({
+        changes: ["events-appended"],
+        metadata: { eventTypes: ["assistant/delta"] },
+      }),
+      false,
+    );
+    assert.equal(
+      isRelevantGlanceThreadChange({
+        changes: ["events-appended"],
+        metadata: { eventTypes: ["turn/completed"] },
+      }),
+      true,
+    );
+    assert.equal(
+      isRelevantGlanceThreadChange({
+        changes: ["events-appended"],
+        metadata: { backgroundActivityChanged: true },
+      }),
+      true,
+    );
+    assert.equal(
+      isRelevantGlanceThreadChange({
+        changes: ["events-appended"],
+        metadata: { hasPendingInteraction: true },
+      }),
+      true,
+    );
+
+    for (const change of ["status-changed", "work-changed", "archived-changed", "title-changed"]) {
+      assert.equal(isRelevantGlanceThreadChange({ changes: [change] }), true);
+    }
+
+    mock.timers.enable({ apis: ["setTimeout"] });
+    t.after(() => mock.timers.reset());
+
+    const target = new EventTarget();
+    const store = createGlanceStore(() => target);
+    let threadCallback: ((event: GlanceThreadChangedEvent) => void) | null = null;
+    let rpcCalls = 0;
+
+    const sdk: GlanceClient = {
+      plugins: {
+        callRpc: async () => {
+          rpcCalls += 1;
+
+          return { cards: [] };
+        },
+      },
+      subscribe: (options) => {
+        if (options.event === "thread:changed") threadCallback = options.callback;
+
+        return () => {};
+      },
+    };
+
+    const release = store.acquire(sdk);
+    t.after(release);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(rpcCalls, 1);
+    assert.ok(threadCallback !== null);
+
+    threadCallback({ changes: ["events-appended"] });
+    threadCallback({ changes: ["history-compacted"] });
+    mock.timers.tick(3000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(rpcCalls, 1);
+
+    threadCallback({
+      changes: ["events-appended"],
+      metadata: { eventTypes: ["turn/completed"] },
+    });
+    mock.timers.tick(3000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(rpcCalls, 2);
+
+    threadCallback({ changes: ["status-changed"] });
+    mock.timers.tick(3000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(rpcCalls, 3);
   });
 });

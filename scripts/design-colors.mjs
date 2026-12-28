@@ -176,8 +176,6 @@ const masksAndComputedColorChecks = {
   "apps/app/src/hooks/useTheme.ts": "rgba(0, 0, 0, 0)",
   "packages/shared-ui/src/components/ui/chart.tsx": "#ccc|#fff|#ccc|#ccc|#fff",
   "plugins/theme-preview/theme-utils.ts": "rgb(255, 255, 255)",
-  "standalone-plugins/chat-topics/components/shared-chat-spinners.tsx":
-    "rgba(0, 0, 0, 0)",
 };
 
 const samplesAndFixtures = {
