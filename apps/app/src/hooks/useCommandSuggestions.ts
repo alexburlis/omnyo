@@ -27,6 +27,7 @@ interface UseCommandSuggestionsArgs {
 interface UseCommandSuggestionsResult {
   triggers: readonly PromptMentionCommandTrigger[];
   suggestions: ProviderCommandSuggestion[];
+  skillCatalog: readonly ProviderCommandSuggestion[];
   isLoading: boolean;
   isError: boolean;
   errorMessage: string | null;
@@ -70,7 +71,10 @@ export function promptActionCommandSuggestions({
           name: action.command.name,
           source: "command",
           origin: "user",
-          description: null,
+          description:
+            action.command.name === "goal" && trigger === "/"
+              ? "Type your objective after /goal"
+              : null,
           argumentHint: null,
         },
       ];
@@ -203,6 +207,17 @@ export function useCommandSuggestions(
     ],
   );
 
+  const skillCatalog = useMemo(
+    () =>
+      mergeCommandSuggestions(
+        (args.threadProviderCommands ?? [])
+          .filter((item) => item.source === "skill")
+          .map(toProviderCommandSuggestion),
+        catalogSuggestions.filter((item) => item.source === "skill"),
+      ),
+    [args.threadProviderCommands, catalogSuggestions],
+  );
+
   const suggestions = useMemo<ProviderCommandSuggestion[]>(() => {
     if (!isActive) {
       return [];
@@ -260,6 +275,7 @@ export function useCommandSuggestions(
 
   return {
     triggers: args.skillsTriggers,
+    skillCatalog,
     suggestions,
     isLoading: false,
     isError,
