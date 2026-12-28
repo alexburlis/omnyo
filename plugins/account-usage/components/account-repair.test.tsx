@@ -134,6 +134,10 @@ async function mountPanel(
     name: /account usage details/i,
   });
 
+  fireEvent.click(
+    await within(details).findByRole("button", { name: /needs attention/i }),
+  );
+
   return { mounted, details, harness, poolCalls };
 }
 
@@ -319,6 +323,10 @@ describe("repairing an account from the usage details", () => {
       await mounted.findByRole("dialog", { name: /account usage details/i }),
     );
 
+    if (["expired", "unavailable", "blocked"].includes(failure))
+      fireEvent.click(
+        await details.findByRole("button", { name: /needs attention/i }),
+      );
     expect(details.queryByText(/private diagnostic/)).toBeNull();
 
     if (failure === "expired")
@@ -457,6 +465,9 @@ describe("repairing an account from the usage details", () => {
       );
 
       fireEvent.click(
+        await details.findByRole("button", { name: /needs attention/i }),
+      );
+      fireEvent.click(
         await details.findByRole("button", { name: /^Sign in again/ }),
       );
 
@@ -589,6 +600,9 @@ describe("repairing an account from the usage details", () => {
     await waitFor(() =>
       expect(within(details).queryByText("Unavailable")).toBeNull(),
     );
+    expect(
+      within(details).queryByRole("button", { name: /needs attention/i }),
+    ).toBeNull();
     expect(poolCalls).toContainEqual({
       method: "account.refreshUsage",
       input: { accountId: ACCOUNT_ID },

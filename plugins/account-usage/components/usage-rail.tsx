@@ -312,6 +312,7 @@ function AccountGauge({
 }
 
 export interface BarReading {
+  row: Group["accounts"][number] | undefined;
   bar: WeeklyBar;
   reading: Reading;
   observedAt: number | null;
@@ -332,6 +333,7 @@ export function readGroup(
 
     return {
       bar,
+      row: account,
       observedAt: account?.observedAt ?? null,
       reading: readGauge(
         bar,

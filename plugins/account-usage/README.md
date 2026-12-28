@@ -70,8 +70,9 @@ Failed reads log their operation, method, elapsed time and bounded socket error
 causes, including native error codes and connection addresses. Credentials,
 headers and request or response bodies are excluded.
 
-An account in error gets one plain line under it instead of the raw provider
-message, which stays in the line's tooltip. A dead subscription login, such as
+**Needs attention** groups accounts with errors or missing access by provider.
+Expand it to see each account’s last reading, when available, and repair options.
+Hover over a reason for the original provider message. A dead subscription login, such as
 an OAuth refresh rejected with `invalid_grant` or `refresh_token_expired`, reads
 **Signed out** with **Sign in again**. That starts Account Pooler's re-login
 for the same Codex account inside the details. It shows the device code with
