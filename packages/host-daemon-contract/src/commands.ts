@@ -71,6 +71,8 @@ import {
   FILE_LIST_QUERY_MAX_LENGTH,
   fileLineRangeSchema,
   flattenPromptInputGroups,
+  antigravityLoginRequestSchema,
+  antigravityLoginResultSchema,
 } from "@omnyo/domain";
 import { z } from "zod";
 import {
@@ -1191,6 +1193,13 @@ const providerHealthCommandSchema = z
     providerId: z.string().min(1),
     bridgeLaunch: hostDaemonBridgeLaunchSchema,
     cwd: z.string().min(1).optional(),
+  })
+  .strict();
+
+const providerAntigravityLoginCommandSchema = z
+  .object({
+    type: z.literal("provider.antigravity_login"),
+    request: antigravityLoginRequestSchema,
   })
   .strict();
 
@@ -2541,6 +2550,11 @@ export const hostDaemonCommandRegistry = {
     providerHealthCommandSchema,
     providerHealthResultSchema,
     true,
+  ),
+  "provider.antigravity_login": onlineRpc(
+    "provider.antigravity_login",
+    providerAntigravityLoginCommandSchema,
+    antigravityLoginResultSchema,
   ),
   "provider.installation.status": onlineRpc(
     "provider.installation.status",

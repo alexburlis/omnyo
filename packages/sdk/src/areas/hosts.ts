@@ -1,5 +1,11 @@
 import { hostProviderCliInstallEventSchema } from "@omnyo/server-contract";
-import type { Host, HostType, MachineHealth } from "@omnyo/domain";
+import type {
+  AntigravityLoginRequest,
+  AntigravityLoginResult,
+  Host,
+  HostType,
+  MachineHealth,
+} from "@omnyo/domain";
 import type {
   CreateHostJoinCodeResponse,
   CreateMachineRequest,
@@ -218,6 +224,9 @@ export interface HostsArea {
   cloneDefaultPath(
     args: HostCloneDefaultPathArgs,
   ): Promise<HostCloneDefaultPathResult>;
+  antigravityLogin(
+    args: HostGetArgs & { request: AntigravityLoginRequest },
+  ): Promise<AntigravityLoginResult>;
   installProviderCli(
     args: HostProviderCliInstallArgs,
   ): Promise<HostProviderCliInstallResult>;
@@ -399,6 +408,23 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
             query: { projectId: input.projectId },
           },
           ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async antigravityLogin(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["antigravity-login"].$post(
+          {
+            param: { id: encodeURIComponent(input.hostId) },
+            json: input.request,
+          },
+          {
+            init: {
+              cache: "no-store",
+              redirect: "error",
+              ...(input.signal ? { signal: input.signal } : {}),
+            },
+          },
         ),
       );
     },

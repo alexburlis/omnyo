@@ -39,6 +39,7 @@ import {
   openProviderCliInstallLog,
   providerCliJobKey,
 } from "@/components/provider-cli/provider-cli-install-store";
+import { AntigravitySignIn } from "@/components/pickers/AntigravitySignIn";
 import { ThreadTerminalView } from "@/components/thread/terminal/ThreadTerminalView";
 import { appToast } from "@/components/ui/app-toast";
 import { useCreateProject } from "@/hooks/mutations/project-mutations";
@@ -325,6 +326,7 @@ interface SignInSession {
 type SignInFlowState =
   | { kind: "idle" }
   | { kind: "active"; signIn: SignInSession }
+  | { kind: "antigravity"; hostId: string }
   | { kind: "failed"; providerId: string };
 
 const accountPoolStatusSchema = z.object({
@@ -512,6 +514,10 @@ function AgentStepContainer({
   }, [refetchStates, signIn]);
 
   const states = statesQuery.data?.providers;
+
+  const agySignIn =
+    signInFlow.kind === "antigravity" && signInFlow.hostId === hostId;
+
   const signingInProviderId = signIn?.providerId ?? null;
 
   const signingInProviderReady =
@@ -549,6 +555,13 @@ function AgentStepContainer({
       name: "onboarding_sign_in",
       properties: { entry, outcome: "started" },
     });
+
+    if (providerId === "acp-antigravity") {
+      setSignInFlow({ kind: "antigravity", hostId });
+
+      return;
+    }
+
     const title = `Sign in to ${state.displayName}`;
     await closeAbandonedSignInTerminals({ hostId, title });
     let session: TerminalSession;
@@ -637,7 +650,12 @@ function AgentStepContainer({
           );
 
           const jobKey = providerCliJobKey(hostId, health.providerId);
-          const signingIn = signIn?.providerId === health.providerId;
+
+          const privateSignIn =
+            agySignIn && health.providerId === "acp-antigravity";
+
+          const signingIn =
+            privateSignIn || signIn?.providerId === health.providerId;
 
           return {
             id: health.providerId,
@@ -658,31 +676,45 @@ function AgentStepContainer({
                 signInFlow.providerId === health.providerId,
               installInfoPending: cliStatusQuery.isPending,
             }),
-            expanded:
-              signingIn && signIn !== null ? (
-                <AgentSignInContainer
-                  key={signIn.session.id}
-                  agentName={health.displayName}
-                  session={signIn.session}
-                  alternate={
-                    signIn.hasAlternateMethod
-                      ? signIn.method === "local"
-                        ? {
-                            label: "Use a one-time code instead",
-                            method: "remote",
-                          }
-                        : {
-                            label: "Use browser sign-in instead",
-                            method: "local",
-                          }
-                      : null
-                  }
-                  onUseAlternate={(method) =>
-                    void startSignIn(health.providerId, method)
-                  }
-                  onExit={handleSignInExit}
-                />
-              ) : undefined,
+            expanded: privateSignIn ? (
+              <AntigravitySignIn
+                key={hostId}
+                hostId={hostId}
+                hostName={hostName ?? undefined}
+                autoStart
+                onSuccess={() => {
+                  setSignInFlow({ kind: "idle" });
+                  onEmitEvent({
+                    name: "onboarding_sign_in",
+                    properties: { entry, outcome: "ready" },
+                  });
+                  void refetchStates();
+                }}
+              />
+            ) : signingIn && signIn !== null ? (
+              <AgentSignInContainer
+                key={signIn.session.id}
+                agentName={health.displayName}
+                session={signIn.session}
+                alternate={
+                  signIn.hasAlternateMethod
+                    ? signIn.method === "local"
+                      ? {
+                          label: "Use a one-time code instead",
+                          method: "remote",
+                        }
+                      : {
+                          label: "Use browser sign-in instead",
+                          method: "local",
+                        }
+                    : null
+                }
+                onUseAlternate={(method) =>
+                  void startSignIn(health.providerId, method)
+                }
+                onExit={handleSignInExit}
+              />
+            ) : undefined,
           };
         });
 

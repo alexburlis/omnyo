@@ -20,6 +20,7 @@ export const PROVIDER_UPDATE_COMMAND_CLASS = {
   "environment.attach.cancel": "conflict",
   "host.agent_processes.terminate": "conflict",
 
+  "provider.antigravity_login": "conflict",
   "provider.list_models": "conflict",
   "provider.health": "conflict",
   "provider.usage": "conflict",
@@ -146,6 +147,7 @@ export const PROVIDER_MAINTENANCE_PROBE_COMMANDS: ReadonlySet<HostDaemonRpcComma
 
 export const PROVIDER_SCOPED_UPDATE_COMMANDS: ReadonlySet<HostDaemonRpcCommandType> =
   new Set([
+    "provider.antigravity_login",
     "provider.list_models",
     "provider.health",
     "provider.usage",
@@ -171,6 +173,9 @@ export function isProviderUpdateConflictingCommand(
 
 export function extractCommandProviderId(command: unknown): string | undefined {
   if (command === null || typeof command !== "object") return undefined;
+
+  if (Reflect.get(command, "type") === "provider.antigravity_login")
+    return "acp-antigravity";
 
   const providerId: unknown = Reflect.get(command, "providerId");
 

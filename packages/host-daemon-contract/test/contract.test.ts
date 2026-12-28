@@ -723,6 +723,7 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     ],
     truncated: false,
   },
+  "provider.antigravity_login": { status: "ready" },
   "provider.installation.status": {
     executableName: "codex",
     executablePath: null,
@@ -1779,6 +1780,23 @@ function makeEventBatchRequest(events: unknown[]) {
 }
 
 describe("host-daemon command schemas", () => {
+  it("only sends Antigravity login over non-retryable online RPC", () => {
+    const command = {
+      type: "provider.antigravity_login",
+      request: {
+        action: "submit",
+        attemptId: "829a6edd-38d1-401a-8c3d-ecbd1c28437f",
+        code: "fixture-code",
+      },
+    } as const;
+
+    expect(hostDaemonOnlineRpcCommandSchema.parse(command)).toEqual(command);
+    expect(hostDaemonCommandSchema.safeParse(command).success).toBe(false);
+    expect(contract.hostDaemonCommandRegistry[command.type].retryable).toBe(
+      false,
+    );
+  });
+
   it("keeps thread storage deletion host-owned without caller paths", () => {
     const command = {
       type: "host.delete_thread_storage",

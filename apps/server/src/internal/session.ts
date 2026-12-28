@@ -267,6 +267,10 @@ export function registerInternalSessionRoutes(
       deps.hub.recordDaemonSeatbeltVerification(session.id);
     }
 
+    if (payload.supportsAntigravityLogin) {
+      deps.hub.recordAntigravityLoginSupport(session.id);
+    }
+
     if (payload.supportsForcedUpdateStop) {
       deps.hub.recordForcedUpdateStopSupport(session.id);
     }

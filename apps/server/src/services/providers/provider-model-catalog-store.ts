@@ -94,6 +94,11 @@ export interface ProviderModelCatalogStore {
   ): Promise<void>;
   clearFailure(hostId: string, providerId: string): void;
   clearFailuresForHost(hostId: string): void;
+  forgetProvider(
+    deps: WorkSessionDeps,
+    hostId: string,
+    providerId: string,
+  ): void;
   forgetClaudeProfile(
     deps: WorkSessionDeps,
     hostId: string,
@@ -1101,6 +1106,22 @@ export function createProviderModelCatalogStore(options: {
           entry.lastError = null;
         }
       }
+    },
+
+    forgetProvider(deps, hostId, providerId) {
+      // SAFETY: Supersede reads from the old identity before dropping its cached models.
+      for (const [mapKey, entry] of entries) {
+        if (
+          entry.key.hostId === hostId &&
+          entry.key.providerId === providerId
+        ) {
+          entry.refresh = null;
+          entry.selectedModels.clear();
+          entries.delete(mapKey);
+        }
+      }
+
+      deleteStoredProviderModelCatalogsForHost(deps.db, hostId, providerId);
     },
 
     forgetClaudeProfile(deps, hostId, profileId) {

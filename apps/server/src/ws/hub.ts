@@ -987,6 +987,17 @@ export class NotificationHub implements DbNotifier {
 
   private readonly catalogRevisionSessions = new Set<string>();
   private readonly forcedUpdateStopSessions = new Set<string>();
+  private readonly antigravityLoginSessions = new Set<string>();
+
+  recordAntigravityLoginSupport(sessionId: string): void {
+    this.antigravityLoginSessions.add(sessionId);
+  }
+
+  supportsAntigravityLogin(hostId: string): boolean {
+    const sessionId = this.getDaemonSessionIdForHost(hostId);
+
+    return sessionId !== null && this.antigravityLoginSessions.has(sessionId);
+  }
 
   recordForcedUpdateStopSupport(sessionId: string): void {
     this.forcedUpdateStopSessions.add(sessionId);
@@ -1105,6 +1116,7 @@ export class NotificationHub implements DbNotifier {
     this.seatbeltSessions.delete(sessionId);
     this.catalogRevisionSessions.delete(sessionId);
     this.forcedUpdateStopSessions.delete(sessionId);
+    this.antigravityLoginSessions.delete(sessionId);
     this.daemonSessionLocalApiPortsBySessionId.delete(sessionId);
     this.daemonSessionPlatformsBySessionId.delete(sessionId);
     this.daemonSessionRuntimeUpdatesBySessionId.delete(sessionId);

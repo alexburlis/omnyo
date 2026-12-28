@@ -106,6 +106,8 @@ describe("provider model catalogs data", () => {
       catalogRow("h2", "pi", "/w/b"),
     ]);
 
+    deleteStoredProviderModelCatalogsForHost(db, "h1", "pi");
+    expect(listRowKeys(db)).toEqual(["h1|codex|", "h2|codex|", "h2|pi|/w/b"]);
     deleteStoredProviderModelCatalogsForHost(db, "h1");
     expect(listRowKeys(db)).toEqual(["h2|codex|", "h2|pi|/w/b"]);
 

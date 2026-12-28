@@ -120,6 +120,13 @@ describe("createServerClient", () => {
 
   it.each([
     {
+      server: "predates Antigravity login",
+      olderServerRequestSchema: hostDaemonSessionOpenRequestSchema.omit({
+        supportsAntigravityLogin: true,
+      }),
+      unsupportedFields: ["supportsAntigravityLogin"],
+    },
+    {
       server: "predates forced update stops",
       olderServerRequestSchema: hostDaemonSessionOpenRequestSchema.omit({
         supportsForcedUpdateStop: true,
@@ -211,6 +218,7 @@ describe("createServerClient", () => {
       expect(bodies).toHaveLength(2);
       expect(bodies[0]).toMatchObject({
         contentSearchVersion: 1,
+        supportsAntigravityLogin: true,
         supportsForcedUpdateStop: true,
         openThreadWork: [{ threadId: "thr_123" }],
       });
@@ -218,6 +226,7 @@ describe("createServerClient", () => {
       for (const field of [
         "openThreadWork",
         "contentSearchVersion",
+        "supportsAntigravityLogin",
         "supportsForcedUpdateStop",
       ]) {
         if (unsupportedFields.includes(field)) {
