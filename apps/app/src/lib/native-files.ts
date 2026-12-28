@@ -4,6 +4,18 @@ import type {
 } from "@omnyo/plugin-sdk";
 import { getOmnyoDesktopInfo } from "./omnyo-desktop";
 
+export function hasNativeFilePaths(files: readonly File[]): boolean {
+  const desktop = getOmnyoDesktopInfo();
+
+  if (desktop?.resolveNativeFiles === undefined) return false;
+
+  if (desktop.hasNativePaths !== undefined) {
+    return desktop.hasNativePaths(files);
+  }
+
+  return true;
+}
+
 export function getNativeFileResolver(): ExperimentalNativeFileResolver | null {
   const desktop = getOmnyoDesktopInfo();
 

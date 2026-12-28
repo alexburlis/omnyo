@@ -24,6 +24,7 @@ import {
 } from "./data-dir-retention.js";
 import {
   ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
+  backfillRetainedEventOutputStatsBatch,
   CLOSED_SESSION_ROW_RETENTION_MS,
   DATABASE_INCREMENTAL_VACUUM_MAX_PAGES,
   DATABASE_INCREMENTAL_VACUUM_MIN_FREELIST_PAGES,
@@ -44,6 +45,8 @@ import {
   migrateNextLegacyImageGenerationOutput,
   environments,
   pruneClosedSessions,
+  readRetainedEventOutputsStats,
+  RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
   RETAINED_EVENT_OUTPUT_TARGETS,
   runIncrementalVacuum,
   shouldRunIncrementalVacuum,
@@ -139,6 +142,7 @@ interface RetentionAdvance {
   bytes: number;
   complete: boolean;
   threadIds: readonly string[];
+  yield?: boolean;
 }
 
 function runRetentionBatch(
@@ -167,6 +171,7 @@ function runRetentionBatch(
 
         if (
           complete ||
+          result.yield === true ||
           bytes >= RETENTION_TRANSACTION_MAX_BYTES ||
           performance.now() - startedAt >= RETENTION_TRANSACTION_BUDGET_MS
         )
@@ -741,6 +746,31 @@ export async function runRetainedEventOutputExpirySweep(
             }
 
             case "over-cap": {
+              let stats = readRetainedEventOutputsStats(deps.db);
+
+              if (!stats.initialized) {
+                stats = runEventLoopWorkSync(
+                  "sweep:retained-event-output-expiry:backfill-stats",
+                  () =>
+                    backfillRetainedEventOutputStatsBatch(deps.db, {
+                      limit: RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
+                    }),
+                );
+
+                if (!stats.initialized) {
+                  return {
+                    bytes: 0,
+                    complete: false,
+                    threadIds: [],
+                    yield: true,
+                  };
+                }
+              }
+
+              if (stats.totalBytes <= maxTotalBytes) {
+                return { bytes: 0, complete: true, threadIds: [] };
+              }
+
               const evicted = runEventLoopWorkSync(
                 "sweep:retained-event-output-expiry:evict-over-cap",
                 () =>

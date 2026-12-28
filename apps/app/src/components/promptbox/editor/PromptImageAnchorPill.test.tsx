@@ -320,4 +320,62 @@ describe("PromptImageAnchorPill preview", () => {
     expect(chipsWithClass(selected)).toEqual([]);
     expect(chipsWithClass("ring-2")).toEqual([]);
   });
+
+  it("renders async-decoded thumbnails for bound and pending previews", async () => {
+    await renderComposer();
+
+    const boundImg = chip("Img1").querySelector("img");
+    expect(boundImg?.getAttribute("decoding")).toBe("async");
+
+    let pendingEditor: Editor | null = null;
+
+    function PendingComposer() {
+      const anchors = useMemo<PromptImageAnchorState>(
+        () => ({
+          activeKey: null,
+          setActiveKey: () => undefined,
+          resolve: () => ({
+            status: "pending",
+            previewSrc: "blob:pending-preview",
+          }),
+        }),
+        [],
+      );
+
+      const instance = useEditor({
+        extensions: [Document, Paragraph, Text, PromptMentionExtension],
+        content: {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                promptImageAnchorContent({
+                  label: "Img1",
+                  path: "pending-image:batch:0",
+                }),
+              ],
+            },
+          ],
+        },
+      });
+
+      pendingEditor = instance;
+
+      return (
+        <PromptImageAnchorContext.Provider value={anchors}>
+          <EditorContent editor={instance} />
+        </PromptImageAnchorContext.Provider>
+      );
+    }
+
+    cleanup();
+    render(<PendingComposer />);
+    await flush();
+
+    const pendingImg = chip("Img1").querySelector("img");
+    expect(pendingImg?.getAttribute("src")).toBe("blob:pending-preview");
+    expect(pendingImg?.getAttribute("decoding")).toBe("async");
+    expect(pendingEditor).not.toBeNull();
+  });
 });

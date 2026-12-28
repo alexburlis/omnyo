@@ -347,7 +347,10 @@ export function ComposerPanel({
         {title}
       </span>
       {status ? (
-        <span data-panel-status="" className="flex shrink-0 items-center gap-1">
+        <span
+          data-panel-status=""
+          className="flex shrink-0 items-center gap-1.5"
+        >
           {status}
         </span>
       ) : null}

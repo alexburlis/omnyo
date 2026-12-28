@@ -315,6 +315,7 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   setWindowPalette?(palette: OmnyoDesktopWindowPalette): void;
   setWindowVibrancy?(options: OmnyoDesktopWindowVibrancy): void;
   writeClipboard?(content: OmnyoDesktopClipboardContent): Promise<void>;
+  hasNativePaths?(files: readonly File[]): boolean;
   resolveNativeFiles?(
     files: readonly File[],
   ): Promise<readonly OmnyoDesktopNativeFileClassification[]>;

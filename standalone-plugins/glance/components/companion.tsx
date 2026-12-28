@@ -336,6 +336,10 @@ export function ToolbarCardView({
             >
               <span className="block h-full w-1/3 animate-indeterminate-progress rounded-full bg-timeline-accent" />
             </span>
+          ) : statusTones[status] === "active" ? (
+            <span className="flex size-3.5 shrink-0 items-center justify-center">
+              <StatusDot tone="active" spin />
+            </span>
           ) : (
             <StatusDot tone={statusTones[status]} />
           )}
@@ -410,9 +414,17 @@ function InlineCard({
     const presentationStatus = card.presentation.status;
     const changed = card.kind === "card" && card.changed;
 
+    const dotTone = card.updating ? "active" : statusTones[presentationStatus];
+
     panelStatus = (
       <>
-        <StatusDot tone={card.updating ? "active" : statusTones[presentationStatus]} />
+        {dotTone === "active" ? (
+          <span className="flex size-3.5 shrink-0 items-center justify-center">
+            <StatusDot tone="active" spin />
+          </span>
+        ) : (
+          <StatusDot tone={dotTone} />
+        )}
         {changed ? (
           <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-timeline-accent" />
         ) : null}

@@ -167,6 +167,19 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
   const setEditMenuState = useCallback(
     (state: Pick<OmnyoDesktopMenuState, "undo" | "redo">) => {
+      const previous = editMenuRef.current;
+
+      if (
+        previous.undo.target === state.undo.target &&
+        previous.undo.title === state.undo.title &&
+        previous.undo.enabled === state.undo.enabled &&
+        previous.redo.target === state.redo.target &&
+        previous.redo.title === state.redo.title &&
+        previous.redo.enabled === state.redo.enabled
+      ) {
+        return;
+      }
+
       editMenuRef.current = state;
       notifyMenu();
     },
@@ -358,10 +371,11 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     [isDesktop],
   );
 
-  const isCommandAvailable = useCallback(
+  const isCommandAvailableWithContext = useCallback(
     (
       command: KeyboardCommandId,
       target: EventTarget | null,
+      baseContext: AppCommandContext,
       allowEditableFocus = false,
     ): boolean => {
       const registrations = handlersRef.current.get(command);
@@ -385,9 +399,10 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       );
 
       if (applicable.length === 0) return false;
-      const context = currentContext(target);
 
-      if (allowEditableFocus) context.editableFocus = false;
+      const context = allowEditableFocus
+        ? { ...baseContext, editableFocus: false }
+        : baseContext;
 
       return applicable.some(
         (binding) =>
@@ -396,7 +411,34 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
             binding.when.none.every((key) => !context[key])),
       );
     },
-    [currentContext, defaultKeybindings, isDesktop],
+    [defaultKeybindings, isDesktop],
+  );
+
+  const isCommandAvailable = useCallback(
+    (
+      command: KeyboardCommandId,
+      target: EventTarget | null,
+      allowEditableFocus = false,
+    ): boolean => {
+      const registrations = handlersRef.current.get(command);
+
+      if (
+        registrations === undefined ||
+        ![...registrations.values()].some((registration) =>
+          registration.isAvailable({ target }),
+        )
+      ) {
+        return false;
+      }
+
+      return isCommandAvailableWithContext(
+        command,
+        target,
+        currentContext(target),
+        allowEditableFocus,
+      );
+    },
+    [currentContext, isCommandAvailableWithContext],
   );
 
   const getShortcut = useCallback(
@@ -572,6 +614,12 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     const publish = () => {
       frame = null;
       const commands: OmnyoDesktopMenuState["commands"] = {};
+      const activeElement = document.activeElement;
+      const shortcutsSuspended = shortcutSuspensionsRef.current !== 0;
+
+      const sharedContext = shortcutsSuspended
+        ? null
+        : currentContext(activeElement);
 
       const railTargets = document.querySelectorAll<HTMLButtonElement>(
         "button[data-rail-scope-target]",
@@ -591,8 +639,14 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
         commands[command] = {
           enabled:
-            shortcutSuspensionsRef.current === 0 &&
-            isCommandAvailable(command, document.activeElement, true),
+            !shortcutsSuspended &&
+            sharedContext !== null &&
+            isCommandAvailableWithContext(
+              command,
+              activeElement,
+              sharedContext,
+              true,
+            ),
           ...(title ? { title } : {}),
         };
       }
@@ -626,7 +680,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
       for (const event of events) window.removeEventListener(event, schedule);
     };
-  }, [isCommandAvailable, keybindings]);
+  }, [currentContext, isCommandAvailableWithContext, keybindings]);
 
   const suspendShortcuts = useCallback(() => {
     shortcutSuspensionsRef.current += 1;

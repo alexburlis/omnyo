@@ -1027,3 +1027,48 @@ it("recovers a dangling running worktrees coordinator stage to held without repl
     reason: "The previous coordinator stopped before its receipt.",
   });
 });
+
+it("clears a stale unknown currentRun when the host reports it unknown instead of retrying forever", async () => {
+  const f = await fixture();
+
+  const staleRun = {
+    id: "00000000-0000-4000-8000-000000000001",
+    mode: "apply" as const,
+    state: "held" as const,
+    startedAt: 500,
+    finishedAt: null,
+    registrationRevision: null,
+    bindingsDigest: null,
+    budget: { ...defaultHousekeepingBudget },
+    reserved: { items: 0, bytes: 0 },
+    stages: [],
+    reason: "lost",
+  };
+
+  await f.host.api.storage.kv.set("housekeeping.hosts.v1", [
+    {
+      hostId: "host_test",
+      registration: null,
+      currentRun: staleRun,
+      lastRun: null,
+      nextRunAt: Date.now() + 60_000,
+    },
+  ]);
+
+  await f.service.reconcile();
+  const status = await f.service.status();
+  expect(status.hosts[0]?.currentRun).toBeNull();
+  expect(status.failures).toEqual([]);
+
+  const runCallsBefore = f.calls.filter(
+    (name) => name === "housekeepingHostRun",
+  ).length;
+
+  await f.service.reconcile();
+
+  const runCallsAfter = f.calls.filter(
+    (name) => name === "housekeepingHostRun",
+  ).length;
+
+  expect(runCallsAfter).toBe(runCallsBefore);
+});

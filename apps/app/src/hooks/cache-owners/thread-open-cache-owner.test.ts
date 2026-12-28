@@ -545,6 +545,24 @@ describe("persisted display writes for opened chats", () => {
     ).toMatchObject({ text: "newest-wins" });
   });
 
+  it("skips redundant localStorage writes when the persisted display snapshot is unchanged", () => {
+    const client = new QueryClient();
+    clients.push(client);
+    rememberThreadOpenRuntimeId(client, "runtime");
+
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+
+    try {
+      schedule("unchanged", "runtime", "same text", client);
+      expect(setItem).toHaveBeenCalledTimes(1);
+
+      schedule("unchanged", "runtime", "same text", client);
+      expect(setItem).toHaveBeenCalledTimes(1);
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
   it("triggers registered UI state cleanup listeners when forgetting a thread cache", () => {
     const client = warmThread();
     const cleanup = vi.fn();

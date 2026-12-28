@@ -1387,6 +1387,13 @@
       "when": 1798039000000,
       "tag": "0197_partial_delegation_event_index",
       "breakpoints": true
+    },
+    {
+      "idx": 198,
+      "version": "6",
+      "when": 1798450145359,
+      "tag": "0198_retained_event_output_stats",
+      "breakpoints": true
     }
   ]
 }

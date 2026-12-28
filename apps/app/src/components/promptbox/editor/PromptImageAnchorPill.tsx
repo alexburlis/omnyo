@@ -254,7 +254,16 @@ export function PromptImageAnchorPill({
         <img
           src={state.previewSrc}
           alt=""
+          decoding="async"
           className="-ml-0.5 size-4 shrink-0 self-center rounded-sm object-cover"
+          draggable={false}
+        />
+      ) : state.status === "pending" && state.previewSrc ? (
+        <img
+          src={state.previewSrc}
+          alt=""
+          decoding="async"
+          className="-ml-0.5 size-4 shrink-0 self-center rounded-sm object-cover opacity-70"
           draggable={false}
         />
       ) : (
@@ -309,6 +318,7 @@ export function PromptImageAnchorPill({
     <img
       src={state.previewSrc}
       alt={state.attachment.name}
+      decoding="async"
       className="block max-h-[min(24rem,calc(var(--radix-hover-card-content-available-height)_-_0.5rem))] max-w-[min(32rem,calc(var(--radix-hover-card-content-available-width)_-_0.5rem))] rounded-lg object-contain"
     />
   );

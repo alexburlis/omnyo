@@ -50,12 +50,29 @@ const promptEditorMentionAttrsSchema = z.object({
   serializedText: z.string().min(1),
 });
 
+const parsedMentionAttrsCache = new WeakMap<
+  object,
+  PromptEditorMentionAttrs | null
+>();
+
 export function parsePromptEditorMentionAttrs(
   attrs: ProseMirrorNode["attrs"],
 ): PromptEditorMentionAttrs | null {
-  const result = promptEditorMentionAttrsSchema.safeParse(attrs);
+  if (typeof attrs !== "object" || attrs === null) {
+    return null;
+  }
 
-  return result.success ? result.data : null;
+  const cached = parsedMentionAttrsCache.get(attrs);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const result = promptEditorMentionAttrsSchema.safeParse(attrs);
+  const parsed = result.success ? result.data : null;
+  parsedMentionAttrsCache.set(attrs, parsed);
+
+  return parsed;
 }
 
 const WORD_CHARACTER_AT_START = /^[\p{L}\p{N}]/u;

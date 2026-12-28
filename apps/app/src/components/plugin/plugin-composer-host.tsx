@@ -218,14 +218,40 @@ export function PluginComposerViewProvider({
   value: ComposerView;
 }) {
   const { isRunning, isSubmitting } = value.run;
+  const scope = value.scope;
+  const scopeKind = scope.kind;
+  const scopeProjectId = scope.kind === "new-thread" ? scope.projectId : null;
+
+  const scopeThreadId =
+    scope.kind === "thread" || scope.kind === "queued-message"
+      ? scope.threadId
+      : null;
+
+  const scopeQueuedMessageId =
+    scope.kind === "queued-message" ? scope.queuedMessageId : null;
+
+  const stableScope = useMemo<ComposerView["scope"]>(() => {
+    switch (scopeKind) {
+      case "thread":
+        return { kind: "thread", threadId: scopeThreadId! };
+      case "queued-message":
+        return {
+          kind: "queued-message",
+          threadId: scopeThreadId!,
+          queuedMessageId: scopeQueuedMessageId!,
+        };
+      case "new-thread":
+        return { kind: "new-thread", projectId: scopeProjectId };
+    }
+  }, [scopeKind, scopeProjectId, scopeQueuedMessageId, scopeThreadId]);
 
   const staticView = useMemo<PluginComposerStaticView>(
     () => ({
-      scope: value.scope,
+      scope: stableScope,
       layout: value.layout,
       run: { isRunning, isSubmitting },
     }),
-    [isRunning, isSubmitting, value.layout, value.scope],
+    [isRunning, isSubmitting, stableScope, value.layout],
   );
 
   return (
