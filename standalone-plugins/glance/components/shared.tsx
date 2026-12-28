@@ -63,8 +63,12 @@ export function GlanceStatusMark({ kind }: { kind: GlanceKind }) {
     case "working":
     case "waiting":
       return (
-        <span data-glance-mark={kind} aria-hidden="true" className="inline-flex shrink-0">
-          <StatusDot tone={kind === "working" ? "active" : "pending"} />
+        <span
+          data-glance-mark={kind}
+          aria-hidden="true"
+          className="flex size-3.5 shrink-0 items-center justify-center"
+        >
+          <StatusDot tone={kind === "working" ? "active" : "pending"} spin={kind === "working"} />
         </span>
       );
     case "needs-you":

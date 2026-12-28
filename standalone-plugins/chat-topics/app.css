@@ -92,6 +92,11 @@
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-wait-watch {
   animation: none;
 }
+:root[data-document-hidden] .ctf-orbit::before,
+:root[data-document-hidden] .ctf-wait-pulse,
+:root[data-document-hidden] .ctf-wait-watch[data-checking] {
+  animation-play-state: paused;
+}
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
   background: color-mix(in oklab, var(--sidebar, var(--background)) 88%, transparent);
 

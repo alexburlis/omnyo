@@ -97,9 +97,11 @@ function TodoStatusIcon({
 }: {
   status: ThreadTimelinePendingTodoItemStatus;
 }) {
+  const tone = TODO_STATUS_TONE[status];
+
   return (
     <span className="flex size-3.5 shrink-0 items-center justify-center">
-      <StatusDot tone={TODO_STATUS_TONE[status]} />
+      <StatusDot tone={tone} spin={tone === "active"} />
     </span>
   );
 }

@@ -54,7 +54,7 @@ export function WorkingTodoStepMarker({
   return (
     <>
       <span className="sr-only">{label}</span>
-      <StatusDot tone={tone} />
+      <StatusDot tone={tone} spin={tone === "active"} />
     </>
   );
 }

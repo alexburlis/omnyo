@@ -58,10 +58,12 @@ const STATUS_DOT_SHAPE: Record<StatusTone, ReactNode> = {
 /** Its own file, so a small part can draw the mark without the row and the menus it brings. */
 export function StatusDot({
   tone,
+  spin = false,
   label,
   className,
 }: {
   tone: StatusTone;
+  spin?: boolean;
   label?: string;
   className?: string;
 }) {
@@ -78,6 +80,7 @@ export function StatusDot({
       className={cn(
         "inline-block size-3 shrink-0 overflow-visible forced-colors:text-[CanvasText]",
         STATUS_DOT_CLASS[tone],
+        spin && "motion-safe:animate-spin",
         className,
       )}
     >

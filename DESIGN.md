@@ -575,7 +575,7 @@ One mark per meaning, drawn by `StatusDot`, so a state reads the same in a chat 
 | Neither   | `neutral`    | Small dot         | `text-subtle-foreground`                                |
 
 - Keep green for a result worth seeing, such as a deploy going live. A `Notice` counts as one, so its `success` draws the green check.
-- The arc stays still in lists. It spins only where live work is the subject: the chat timeline, a workflow’s running agent and a sidebar row.
+- The arc stays still in lists. It spins only where live work is the subject: the chat timeline, live chatbox and Glance working indicators, active to-do steps, a workflow’s running agent and a sidebar row.
 - Leave the mark out when the heading above already says it: no dashed ring under Waiting, no amber dot under Needs you.
 - Never draw a coloured circle by hand for one of these meanings. A dot that means something else, such as unread, a machine or person online, or a tag colour, keeps its own style.
 
