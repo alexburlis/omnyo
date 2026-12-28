@@ -77,12 +77,7 @@
     box-shadow:
       inset 0 1px var(--material-glint-strong),
       var(--material-shadow-float);
-    backdrop-filter: blur(22px) var(--new-chat-lens,) saturate(165%);
-
-    /* Only Chromium composites an SVG lens into the backdrop. */
-    @supports (-webkit-app-region: drag) {
-      --new-chat-lens: url("#omnyo-new-chat-pane");
-    }
+    backdrop-filter: blur(22px) saturate(165%);
   }
 
   .dark .omnyo-new-chat-launcher {
@@ -115,10 +110,18 @@
     outline-offset: -1px;
     font-weight: 500;
   }
+}
 
-  /* Fade the filtered layer once. Input can change the slow-frame flag mid-fade. */
+/* Scrim stays below toasts (49) and shared portaled overlays (50) while avoiding a second blur pass. */
+.omnyo-new-chat-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  background-color: var(--material-overlay);
+}
+
+@media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
   .omnyo-new-chat-backdrop {
-    backdrop-filter: blur(3px);
     --spotlight-enter-opacity: 0.25;
     --spotlight-backdrop-duration: var(--motion-duration-fast);
 

@@ -998,21 +998,35 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
   });
 
-  it("drops the shimmer mask when hidden or unfocused and disables the glass edge lens while unfocused", () => {
+  it("drops the shimmer mask only when hidden and omits the SVG glass edge lens", () => {
     const rule = css.match(
-      /:root\[data-document-hidden\] \.animate-shine,\s*:root\[data-document-hidden\] \.animate-shine-icon,\s*html\[data-window-focused="false"\] \.animate-shine,\s*html\[data-window-focused="false"\] \.animate-shine-icon \{([^}]*)\}/,
+      /:root\[data-document-hidden\] \.animate-shine,\s*:root\[data-document-hidden\] \.animate-shine-icon \{([^}]*)\}/,
     )?.[1];
 
     expect(rule).toBeDefined();
     expect(rule).toMatch(/(?<!-)mask-image:\s*none;/);
     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
     expect(rule).toMatch(/will-change:\s*auto;/);
+    expect(css).not.toMatch(
+      /html\[data-window-focused="false"\] \.animate-shine/,
+    );
+    expect(css).not.toContain("--glass-edge-filter");
+    expect(css).not.toContain("#omnyo-glass-edge");
+    expect(css).toMatch(
+      /--material-composer-filter:\s*blur\(var\(--glass-composer-blur\)\)\s+saturate\(180%\);/,
+    );
+    expect(css).not.toMatch(/\[class\*="(?:disabled|focus|active|open):bg-"/);
+    expect(css).not.toContain(
+      '[class*="pointer-fine:active:not-data-[state=open]:bg-"]',
+    );
 
-    const unfocusedBlock = css.match(
-      /html\[data-window-focused="false"\] \{([^}]*)\}/,
-    )?.[1];
+    const glassCss = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "glass.css"),
+      "utf8",
+    );
 
-    expect(unfocusedBlock).toMatch(/--glass-edge-filter:\s*none;/);
+    expect(glassCss).not.toContain("#omnyo-glass-edge");
+    expect(glassCss).not.toContain("data-slow-frames");
   });
 });
 

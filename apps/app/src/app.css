@@ -2074,28 +2074,6 @@ html[data-window-vibrancy]
   }
 }
 
-/* Don't hold focus for an exit too short to show an intermediate frame. */
-@media (width >= 48rem) {
-  :root[data-slow-frames]
-    [data-radix-popper-content-wrapper]
-    > [data-state="closed"]:is(
-      [role="menu"],
-      [role="dialog"],
-      [role="listbox"]
-    ),
-  :root[data-slow-frames]
-    .omnyo-spotlight[data-state="closed"]:not([data-launcher-exit="send"]),
-  :root[data-slow-frames] .omnyo-spotlight-backdrop[data-state="closed"] {
-    animation: none;
-  }
-
-  :root[data-slow-frames]
-    [data-collapsible="rail"]
-    [data-sidebar="collapsible-body"] {
-    transition: none;
-  }
-}
-
 @keyframes omnyo-spotlight-fade-in {
   from {
     opacity: var(--spotlight-enter-opacity, 0);
@@ -2561,6 +2539,7 @@ html[data-window-vibrancy]
   :is(
     .omnyo-spinner,
     .animate-spin,
+    .motion-safe\:animate-spin,
     .animate-pulse,
     .animate-indeterminate-progress,
     .omnyo-voice-eq-bar
@@ -2568,37 +2547,24 @@ html[data-window-vibrancy]
   animation-play-state: paused;
 }
 
-html[data-window-focused="false"]
-  :is(
-    .omnyo-spinner,
-    .omnyo-spinner::before,
-    .omnyo-spinner::after,
-    .animate-spin,
-    .animate-pulse,
-    .animate-indeterminate-progress,
-    .omnyo-voice-eq-bar,
-    [data-composer-working]::before,
-    [data-composer-working]::after
-  ) {
-  animation-play-state: paused;
-}
-
 /* Pause only looping indicators while the document is hidden so finite
    overlay/transition animations (Radix animate-in/animate-out, Vaul drawers,
-   and hidden-window overlay checks) can still finish cleanly. */
+   and hidden-window overlay checks) can still finish cleanly. Pseudo-elements
+   sit outside :is() because CSS Selectors Level 4 drops them inside :is(). */
+:root[data-document-hidden] [data-composer-working]::before,
+:root[data-document-hidden] [data-composer-working]::after,
+:root[data-document-hidden] .omnyo-spinner::before,
+:root[data-document-hidden] .omnyo-spinner::after,
 :root[data-document-hidden]
   :is(
-    [data-composer-working]::before,
-    [data-composer-working]::after,
     .omnyo-rail-wiggle,
     .omnyo-hero-chip,
     .omnyo-voice-eq-bar,
     .omnyo-spinner,
-    .omnyo-spinner::before,
-    .omnyo-spinner::after,
     .animate-shine,
     .animate-shine-icon,
     .animate-spin,
+    .motion-safe\:animate-spin,
     .animate-pulse,
     .animate-ping,
     .animate-bounce,

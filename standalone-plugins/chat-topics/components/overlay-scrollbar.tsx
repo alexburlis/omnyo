@@ -41,6 +41,12 @@ export function OverlayScrollbar({
     let hovered = false;
     let idle = 0;
     let frame = 0;
+    let needsSync = true;
+    let lastTop = -1;
+    let lastTrack = -1;
+    let lastHidden: boolean | null = null;
+    let lastThumbSize = -1;
+    let lastThumbOffset = -1;
 
     const dispatch = (event: ScrollbarEvent) => {
       phase = transitionScrollbar(phase, event);
@@ -49,27 +55,61 @@ export function OverlayScrollbar({
 
     const sync = () => {
       frame = 0;
+      needsSync = false;
       const top = list.offsetTop + insetRef.current + RAIL_GAP;
       const track = Math.max(0, list.clientHeight - insetRef.current - RAIL_GAP * 2);
-      rail.style.top = `${top}px`;
-      rail.style.height = `${track}px`;
+
+      if (top !== lastTop) {
+        lastTop = top;
+        rail.style.top = `${top}px`;
+      }
+
+      if (track !== lastTrack) {
+        lastTrack = track;
+        rail.style.height = `${track}px`;
+      }
+
       const geometry = thumbGeometry(list, track);
-      rail.hidden = geometry === null;
+      const nextHidden = geometry === null;
+
+      if (nextHidden !== lastHidden) {
+        lastHidden = nextHidden;
+        rail.hidden = nextHidden;
+      }
 
       if (geometry === null) return;
 
-      thumb.style.height = `${geometry.size}px`;
-      thumb.style.transform = `translateY(${geometry.offset}px)`;
+      if (geometry.size !== lastThumbSize) {
+        lastThumbSize = geometry.size;
+        thumb.style.height = `${geometry.size}px`;
+      }
+
+      if (geometry.offset !== lastThumbOffset) {
+        lastThumbOffset = geometry.offset;
+        thumb.style.transform = `translateY(${geometry.offset}px)`;
+      }
     };
 
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(sync);
     };
 
+    const scheduleIfActive = () => {
+      if (phase.kind === "hidden" && !hovered) {
+        needsSync = true;
+
+        return;
+      }
+
+      schedule();
+    };
+
     syncRef.current = schedule;
 
     const wake = () => {
       dispatch({ type: "SCROLL" });
+
+      if (needsSync) schedule();
       window.clearTimeout(idle);
       idle = window.setTimeout(() => dispatch({ type: "IDLE", hovered }), IDLE_MS);
     };
@@ -81,6 +121,8 @@ export function OverlayScrollbar({
 
     const onRailEnter = () => {
       hovered = true;
+
+      if (needsSync) schedule();
       wake();
     };
 
@@ -128,13 +170,13 @@ export function OverlayScrollbar({
 
     const resize = new ResizeObserver(schedule);
     resize.observe(list);
-    const mutation = new MutationObserver(schedule);
+    const mutation = new MutationObserver(scheduleIfActive);
 
     mutation.observe(list, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["style", "hidden"],
+      attributeFilter: ["hidden"],
     });
     list.addEventListener("scroll", onScroll, { passive: true });
     rail.addEventListener("pointerenter", onRailEnter);

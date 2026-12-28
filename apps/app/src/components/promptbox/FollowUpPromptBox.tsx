@@ -122,7 +122,7 @@ type PromptBoxWithScrollAnchorProps = ComponentProps<
   scrollToBottomOnSubmit?: boolean;
 };
 
-function PromptBoxWithScrollAnchor({
+const PromptBoxWithScrollAnchor = memo(function PromptBoxWithScrollAnchor({
   onSubmit,
   scrollToBottomOnSubmit = true,
   submission,
@@ -130,31 +130,42 @@ function PromptBoxWithScrollAnchor({
 }: PromptBoxWithScrollAnchorProps) {
   const bottomAnchor = useBottomAnchoredScrollActions();
 
-  const handleSubmit = (options?: PromptSubmitOptions) => {
-    onSubmit(options);
+  const handleSubmit = useCallback(
+    (options?: PromptSubmitOptions) => {
+      onSubmit(options);
 
-    if (scrollToBottomOnSubmit) {
-      bottomAnchor?.scrollToBottom();
-    }
-  };
+      if (scrollToBottomOnSubmit) {
+        bottomAnchor?.scrollToBottom();
+      }
+    },
+    [bottomAnchor, onSubmit, scrollToBottomOnSubmit],
+  );
 
-  const handleModifierSubmit =
-    submission?.onModifierSubmit === undefined
-      ? undefined
-      : (options?: PromptSubmitOptions) => {
-          submission.onModifierSubmit?.(options);
-          bottomAnchor?.scrollToBottom();
-        };
+  const onModifierSubmit = submission?.onModifierSubmit;
 
-  const anchoredSubmission =
-    submission === undefined
-      ? undefined
-      : {
-          ...submission,
-          ...(handleModifierSubmit
-            ? { onModifierSubmit: handleModifierSubmit }
-            : {}),
-        };
+  const handleModifierSubmit = useMemo(
+    () =>
+      onModifierSubmit === undefined
+        ? undefined
+        : (options?: PromptSubmitOptions) => {
+            onModifierSubmit(options);
+            bottomAnchor?.scrollToBottom();
+          },
+    [bottomAnchor, onModifierSubmit],
+  );
+
+  const anchoredSubmission = useMemo(
+    () =>
+      submission === undefined
+        ? undefined
+        : {
+            ...submission,
+            ...(handleModifierSubmit
+              ? { onModifierSubmit: handleModifierSubmit }
+              : {}),
+          },
+    [handleModifierSubmit, submission],
+  );
 
   return (
     <PromptBoxInternal
@@ -163,7 +174,7 @@ function PromptBoxWithScrollAnchor({
       submission={anchoredSubmission}
     />
   );
-}
+});
 
 export type { FollowUpSubmitMode } from "@omnyo/client-core";
 
@@ -1183,7 +1194,7 @@ interface DefaultFollowUpComposerProps {
   queue: ReactNode | null;
 }
 
-function DefaultFollowUpComposer({
+const DefaultFollowUpComposer = memo(function DefaultFollowUpComposer({
   threadId,
   resetKey,
   active,
@@ -1352,7 +1363,7 @@ function DefaultFollowUpComposer({
       />
     </MobilePendingInteractionProvider>
   );
-}
+});
 
 export const FollowUpPromptBox = memo(function FollowUpPromptBox(
   props: FollowUpPromptBoxProps,

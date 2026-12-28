@@ -22,7 +22,7 @@ import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { CompactLongPressMenu } from "@omnyo/shared-ui/compact-long-press-menu";
 import { PluginComposerPlusMenuEntry } from "@/components/plugin/PluginComposerActions";
 import { useResolvedComposerSendMenuItems } from "@/components/plugin/composer-slot-hooks";
-import { useOptionalPluginComposerView } from "@/components/plugin/plugin-composer-host";
+import { useOptionalPluginComposerStaticView } from "@/components/plugin/plugin-composer-host";
 
 export interface ComposerSendMenuAction {
   key: string;
@@ -54,7 +54,7 @@ export function ComposerSendMenu({
   onSubmit: (() => void) | undefined;
 }) {
   const isCompactViewport = useIsCompactViewport();
-  const view = useOptionalPluginComposerView();
+  const view = useOptionalPluginComposerStaticView();
 
   const contributions = useResolvedComposerSendMenuItems(
     includePluginContributions ? (view?.scope.kind ?? null) : null,

@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useId,
   useRef,
@@ -76,7 +77,7 @@ function buildStripGridColumns({
   return columns.join(" ");
 }
 
-export function ComposerUnifiedStrip({
+export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
   showPanelsSlot,
   trailingAction = null,
   resetKey,
@@ -325,4 +326,4 @@ export function ComposerUnifiedStrip({
       ) : null}
     </div>
   );
-}
+});

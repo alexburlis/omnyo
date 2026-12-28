@@ -1,4 +1,6 @@
 import {
+  memo,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -197,7 +199,7 @@ function useHostScopedPicks() {
   };
 }
 
-export function NewChatDockPanel({
+export const NewChatDockPanel = memo(function NewChatDockPanel({
   dock,
   project,
   environment,
@@ -290,9 +292,9 @@ export function NewChatDockPanel({
       )}
     </div>
   );
-}
+});
 
-export function NewChatDock({
+export const NewChatDock = memo(function NewChatDock({
   dock,
   project,
   environment,
@@ -371,7 +373,7 @@ export function NewChatDock({
       {placement === "below" ? panel : null}
     </div>
   );
-}
+});
 
 function DockProjectSettingsMenuItem({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
@@ -1081,8 +1083,33 @@ function WorkspaceMenu({
 }) {
   const isCompactAbove = variant === "compact-above";
   const [open, setOpen] = useState(false);
+  const [branchesDeferredReady, setBranchesDeferredReady] = useState(false);
   const [query, setQuery] = useState("");
-  const branches = useProjectSourceBranches(projectId, host.id, { limit: 1 });
+
+  useEffect(() => {
+    if (open || branchesDeferredReady) return;
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.requestIdleCallback === "function"
+    ) {
+      const id = window.requestIdleCallback(
+        () => setBranchesDeferredReady(true),
+        { timeout: 1500 },
+      );
+
+      return () => window.cancelIdleCallback(id);
+    }
+
+    const timer = window.setTimeout(() => setBranchesDeferredReady(true), 250);
+
+    return () => window.clearTimeout(timer);
+  }, [branchesDeferredReady, open]);
+
+  const branches = useProjectSourceBranches(projectId, host.id, {
+    limit: 1,
+    enabled: open || branchesDeferredReady,
+  });
 
   const list = useWorktreeList({
     projectId,

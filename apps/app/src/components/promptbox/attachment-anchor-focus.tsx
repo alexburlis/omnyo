@@ -9,7 +9,11 @@ export type PromptImageAnchorStatus =
       key: string;
       previewSrc: string;
     }
-  | { status: "pending"; upload?: PendingAttachmentUpload }
+  | {
+      status: "pending";
+      upload?: PendingAttachmentUpload;
+      previewSrc?: string;
+    }
   | { status: "ambiguous" }
   | { status: "missing" };
 

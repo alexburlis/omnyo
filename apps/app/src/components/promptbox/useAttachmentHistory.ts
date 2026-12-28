@@ -14,7 +14,10 @@ import {
 } from "@omnyo/client-core";
 import { appToast } from "@/components/ui/app-toast";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import { registerLocalAttachmentPreview } from "@/lib/attachment-local-previews";
+import {
+  registerLocalAttachmentPreview,
+  releaseLocalAttachmentPreview,
+} from "@/lib/attachment-local-previews";
 import {
   carryAttachmentObservation,
   noteAttachmentNativePath,
@@ -64,7 +67,26 @@ const settledPendingImageAnchors = new Map<
 
 const livePendingImageBatches = new Set<string>();
 
-const pendingImageAnchorListeners = new Set<() => void>();
+const pendingImageAnchorListenersByDraft = new Map<
+  string | null,
+  Set<() => void>
+>();
+
+function notifyPendingImageAnchorListeners(draftKey: string | null): void {
+  const listeners = pendingImageAnchorListenersByDraft.get(draftKey);
+
+  if (!listeners) return;
+
+  for (const listener of listeners) listener();
+}
+
+function schedulePendingPreviewRelease(path: string): void {
+  if (typeof window !== "undefined") {
+    window.setTimeout(() => releaseLocalAttachmentPreview(path), 100);
+  } else {
+    releaseLocalAttachmentPreview(path);
+  }
+}
 
 export const UNCLEAR_IMAGE_MESSAGE =
   "An image link is unclear. Remove it and add the image again.";
@@ -393,11 +415,15 @@ export function useAttachmentHistory({
           });
 
           reserved.push(label);
+
+          const anchorPath = localImages
+            ? `draft-image:${id}:${index}`
+            : pendingImageAnchorPath(id, index);
+
+          if (!localImages) registerLocalAttachmentPreview(anchorPath, file);
           anchors[index] = {
             label,
-            path: localImages
-              ? `draft-image:${id}:${index}`
-              : pendingImageAnchorPath(id, index),
+            path: anchorPath,
           };
         });
       }
@@ -471,13 +497,19 @@ export function useAttachmentHistory({
 
         if (finished)
           anchors.forEach((anchor) => {
-            if (anchor && !pendingImageAnchorsRef.current.has(anchor.path))
+            if (!anchor) return;
+
+            if (!pendingImageAnchorsRef.current.has(anchor.path)) {
               pendingImageAnchorsRef.current.set(anchor.path, "failed");
+              releaseLocalAttachmentPreview(anchor.path);
+            } else {
+              schedulePendingPreviewRelease(anchor.path);
+            }
           });
 
         if (finished) livePendingImageBatches.delete(id);
 
-        for (const listener of pendingImageAnchorListeners) listener();
+        notifyPendingImageAnchorListeners(entry.draftKey);
       };
 
       const targetHostId = attachmentTargetHostIdRef.current;
@@ -852,12 +884,25 @@ export function useAttachmentHistory({
         editor.view.dispatch(markPromptImageAnchorSync(editor.state.tr));
     };
 
-    pendingImageAnchorListeners.add(resolvePendingAnchors);
+    let listeners = pendingImageAnchorListenersByDraft.get(draftKey);
+
+    if (!listeners) {
+      listeners = new Set();
+      pendingImageAnchorListenersByDraft.set(draftKey, listeners);
+    }
+
+    listeners.add(resolvePendingAnchors);
 
     return () => {
-      pendingImageAnchorListeners.delete(resolvePendingAnchors);
+      const existing = pendingImageAnchorListenersByDraft.get(draftKey);
+
+      if (!existing) return;
+      existing.delete(resolvePendingAnchors);
+
+      if (existing.size === 0)
+        pendingImageAnchorListenersByDraft.delete(draftKey);
     };
-  }, [editorRef]);
+  }, [draftKey, editorRef]);
 
   return {
     nativeFilePathsRef,

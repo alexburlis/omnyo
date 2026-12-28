@@ -213,8 +213,10 @@ import {
   readMessageClipboardImage,
 } from "@/lib/message-clipboard";
 import { appToast } from "@/components/ui/app-toast";
+import { getLocalAttachmentPreviewSrc } from "@/lib/attachment-local-previews";
 import {
   getNativeFileResolver,
+  hasNativeFilePaths,
   partitionNativeFiles,
 } from "@/lib/native-files";
 import { observePastedFiles } from "@/lib/attachment-diagnostics";
@@ -1469,30 +1471,36 @@ export function PromptBoxInternal({
   const { localHostId } = useHostDaemon();
   const openAttachment = useAttachmentOpener();
 
-  const resolveEditorMentionLink: PromptMentionLinkResolver = (resource) => {
-    if (resource.kind !== "attachment") {
-      return mentionResolveLink?.(resource) ?? null;
-    }
+  const resolveEditorMentionLink = useCallback<PromptMentionLinkResolver>(
+    (resource) => {
+      if (resource.kind !== "attachment") {
+        return mentionResolveLink?.(resource) ?? null;
+      }
 
-    const attachment = attachments.find((item) => item.path === resource.path);
-    const projectId = attachment?.sourceProjectId ?? attachmentProjectId;
+      const attachment = attachments.find(
+        (item) => item.path === resource.path,
+      );
 
-    if (
-      !attachment ||
-      !openAttachment ||
-      !projectId ||
-      !isProjectAttachmentPath(attachment)
-    ) {
-      return null;
-    }
+      const projectId = attachment?.sourceProjectId ?? attachmentProjectId;
 
-    return () =>
-      openAttachment({
-        name: attachment.name,
-        path: attachment.path,
-        projectId,
-      });
-  };
+      if (
+        !attachment ||
+        !openAttachment ||
+        !projectId ||
+        !isProjectAttachmentPath(attachment)
+      ) {
+        return null;
+      }
+
+      return () =>
+        openAttachment({
+          name: attachment.name,
+          path: attachment.path,
+          projectId,
+        });
+    },
+    [attachmentProjectId, attachments, mentionResolveLink, openAttachment],
+  );
 
   const isPointerCoarse = usePointerCoarse();
   const isIPadOSWebKitDevice = useMemo(() => isIPadOSWebKit(), []);
@@ -2106,12 +2114,23 @@ export function PromptBoxInternal({
         pasteWithoutFormattingRef.current = false;
         const html = event.clipboardData?.getData("text/html") ?? "";
 
-        const richClipboard = html.trim()
-          ? promptEditorValueFromRichHtml(html)
-          : null;
+        let richClipboardCache:
+          | ReturnType<typeof promptEditorValueFromRichHtml>
+          | null
+          | undefined;
+
+        const getRichClipboard = () => {
+          if (richClipboardCache === undefined) {
+            richClipboardCache = html.trim()
+              ? promptEditorValueFromRichHtml(html)
+              : null;
+          }
+
+          return richClipboardCache;
+        };
 
         const threadLinkMetadata = (pastedValue: PromptEditorValue) => {
-          const links = richClipboard?.threadLinks ?? [];
+          const links = getRichClipboard()?.threadLinks ?? [];
 
           if (!links.some((link) => link.literal))
             return { skip: skipThreadLinks };
@@ -2160,7 +2179,8 @@ export function PromptBoxInternal({
           attachFiles !== "local-images" &&
           nativeResolver !== null &&
           pastedFiles.length > 0 &&
-          !nativePasteFormattingRef.current.has(event)
+          !nativePasteFormattingRef.current.has(event) &&
+          hasNativeFilePaths(pastedFiles)
         ) {
           event.preventDefault();
 
@@ -2277,6 +2297,13 @@ export function PromptBoxInternal({
         if (attachFiles && pastedFiles.length > 0) {
           event.preventDefault();
           attachFilesWithHistoryRef.current(pastedFiles);
+
+          if (
+            plainText.length === 0 &&
+            pastedFiles.every((file) => file.type.startsWith("image/"))
+          ) {
+            return true;
+          }
         } else if (
           attachFiles &&
           attachFiles !== "local-images" &&
@@ -2350,7 +2377,7 @@ export function PromptBoxInternal({
         const pastedValue = promptEditorValueFromClipboardPaste(
           event.clipboardData ?? null,
           promptActions,
-          richClipboard,
+          getRichClipboard(),
         );
 
         if (pastedValue === null) {
@@ -2783,6 +2810,20 @@ export function PromptBoxInternal({
     ? removeAttachment
     : attachmentConfig.onRemoveReference;
 
+  const imageAnchorLayoutRef = useRef<{
+    signature: string;
+    attachments: readonly PromptDraftAttachment[];
+    imagePreviews: typeof imagePreviews;
+    pendingUploads: readonly PendingAttachmentUpload[] | undefined;
+    result: {
+      orderedAttachments: PromptDraftAttachment[];
+      inlineImages: Set<PromptDraftAttachment> | undefined;
+      inlineUploads: Map<string, PendingAttachmentUpload> | undefined;
+      trayUploads: readonly PendingAttachmentUpload[] | undefined;
+      hasUnclearImages: boolean;
+    };
+  } | null>(null);
+
   const {
     orderedAttachments,
     inlineImages,
@@ -2793,8 +2834,20 @@ export function PromptBoxInternal({
     if (
       (!attachments.length && !pendingUploads?.length) ||
       !mentionRanges.length
-    )
-      return {
+    ) {
+      const prev = imageAnchorLayoutRef.current;
+
+      if (
+        prev !== null &&
+        prev.signature === "" &&
+        prev.attachments === attachments &&
+        prev.imagePreviews === imagePreviews &&
+        prev.pendingUploads === pendingUploads
+      ) {
+        return prev.result;
+      }
+
+      const result = {
         orderedAttachments: attachments,
         inlineImages: undefined,
         inlineUploads: undefined,
@@ -2802,9 +2855,21 @@ export function PromptBoxInternal({
         hasUnclearImages: false,
       };
 
-    const pendingPaths = new Set<string>();
-    let hasUnclearImages = false;
-    const firstAnchor = new Map<PromptDraftAttachment, number>();
+      imageAnchorLayoutRef.current = {
+        signature: "",
+        attachments,
+        imagePreviews,
+        pendingUploads,
+        result,
+      };
+
+      return result;
+    }
+
+    const imageAnchorMentions: Array<{
+      start: number;
+      resource: { kind: "attachment"; path: string; label: string };
+    }> = [];
 
     for (const mention of mentionRanges) {
       if (
@@ -2813,6 +2878,39 @@ export function PromptBoxInternal({
       )
         continue;
 
+      imageAnchorMentions.push({
+        start: mention.start,
+        resource: {
+          kind: "attachment",
+          path: mention.resource.path,
+          label: mention.resource.label ?? "",
+        },
+      });
+    }
+
+    imageAnchorMentions.sort((left, right) => left.start - right.start);
+
+    const signature = imageAnchorMentions
+      .map((mention) => `${mention.resource.label}\0${mention.resource.path}`)
+      .join("\n");
+
+    const prev = imageAnchorLayoutRef.current;
+
+    if (
+      prev !== null &&
+      prev.signature === signature &&
+      prev.attachments === attachments &&
+      prev.imagePreviews === imagePreviews &&
+      prev.pendingUploads === pendingUploads
+    ) {
+      return prev.result;
+    }
+
+    const pendingPaths = new Set<string>();
+    let hasUnclearImages = false;
+    const firstAnchor = new Map<PromptDraftAttachment, number>();
+
+    for (const mention of imageAnchorMentions) {
       if (isPendingImageAnchorPath(mention.resource.path)) {
         pendingPaths.add(mention.resource.path);
         continue;
@@ -2844,40 +2942,59 @@ export function PromptBoxInternal({
       ),
     );
 
-    if (pendingPaths.size === 0)
-      return {
+    let result: {
+      orderedAttachments: PromptDraftAttachment[];
+      inlineImages: Set<PromptDraftAttachment> | undefined;
+      inlineUploads: Map<string, PendingAttachmentUpload> | undefined;
+      trayUploads: readonly PendingAttachmentUpload[] | undefined;
+      hasUnclearImages: boolean;
+    };
+
+    if (pendingPaths.size === 0) {
+      result = {
         orderedAttachments,
         inlineImages,
         inlineUploads: undefined,
         trayUploads: pendingUploads,
         hasUnclearImages,
       };
+    } else {
+      for (const item of attachments) {
+        const path = pendingImageAnchorPathFor(item);
 
-    for (const item of attachments) {
-      const path = pendingImageAnchorPathFor(item);
+        if (item.type === "localImage" && path && pendingPaths.has(path))
+          inlineImages.add(item);
+      }
 
-      if (item.type === "localImage" && path && pendingPaths.has(path))
-        inlineImages.add(item);
+      const inlineUploads = new Map<string, PendingAttachmentUpload>();
+      const trayUploads: PendingAttachmentUpload[] = [];
+
+      for (const upload of pendingUploads ?? []) {
+        const path = pendingImageAnchorPathFor(upload.file);
+
+        if (path && pendingPaths.has(path) && upload.status !== "failed")
+          inlineUploads.set(path, upload);
+        else trayUploads.push(upload);
+      }
+
+      result = {
+        orderedAttachments,
+        inlineImages,
+        inlineUploads,
+        trayUploads,
+        hasUnclearImages,
+      };
     }
 
-    const inlineUploads = new Map<string, PendingAttachmentUpload>();
-    const trayUploads: PendingAttachmentUpload[] = [];
-
-    for (const upload of pendingUploads ?? []) {
-      const path = pendingImageAnchorPathFor(upload.file);
-
-      if (path && pendingPaths.has(path) && upload.status !== "failed")
-        inlineUploads.set(path, upload);
-      else trayUploads.push(upload);
-    }
-
-    return {
-      orderedAttachments,
-      inlineImages,
-      inlineUploads,
-      trayUploads,
-      hasUnclearImages,
+    imageAnchorLayoutRef.current = {
+      signature,
+      attachments,
+      imagePreviews,
+      pendingUploads,
+      result,
     };
+
+    return result;
   }, [attachments, imagePreviews, mentionRanges, pendingUploads, value]);
 
   const imageAnchorContext = useMemo<PromptImageAnchorState>(
@@ -2894,7 +3011,11 @@ export function PromptBoxInternal({
       setActiveKey: setActiveImageKey,
       resolve: (anchor) => {
         if (isPendingImageAnchorPath(anchor.path))
-          return { status: "pending", upload: inlineUploads?.get(anchor.path) };
+          return {
+            status: "pending",
+            upload: inlineUploads?.get(anchor.path),
+            previewSrc: getLocalAttachmentPreviewSrc(anchor.path) ?? undefined,
+          };
         const binding = resolvePromptImageAnchor(attachments, anchor);
 
         if (binding.status !== "bound") return binding;

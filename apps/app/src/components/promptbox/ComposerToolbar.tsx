@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -63,17 +64,15 @@ export function ComposerToolbar({
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
 
-  return (
-    <Context.Provider
-      value={
-        enabled
-          ? { hidden, target, setTarget, moreOpen, setMoreOpen, narrow }
-          : null
-      }
-    >
-      {children}
-    </Context.Provider>
+  const value = useMemo<Toolbar | null>(
+    () =>
+      enabled
+        ? { hidden, target, setTarget, moreOpen, setMoreOpen, narrow }
+        : null,
+    [enabled, hidden, moreOpen, narrow, target],
   );
+
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 export function ComposerControl({

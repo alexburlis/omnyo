@@ -941,8 +941,7 @@ html[data-native-platform="ios"]
     transparent
   );
   --material-composer-frost: blur(var(--glass-composer-blur)) saturate(180%);
-  --material-composer-filter: blur(var(--glass-composer-blur))
-    var(--glass-edge-filter,) saturate(180%);
+  --material-composer-filter: blur(var(--glass-composer-blur)) saturate(180%);
   --material-composer-face:
     radial-gradient(
       ellipse 66% 6rem at 0% 0%,
@@ -2054,31 +2053,102 @@ html[data-native-platform="ios"]
   [data-on-fill],
   .omnyo-sidebar-selected-row,
   [data-highlighted],
-  [class*="data-[highlighted]:bg-"][data-highlighted],
+  [class~="data-[highlighted]:bg-(--system-accent)"][data-highlighted],
+  [class~="data-[highlighted]:bg-destructive"][data-highlighted],
   [data-selected="true"],
   [aria-selected="true"],
   [data-last-hovered],
-  [class*="data-[last-hovered]:bg-"][data-last-hovered],
-  [class*="hover:bg-"]:hover,
-  [class*="focus:bg-"]:focus,
-  [class*="focus-visible:bg-"]:focus-visible,
-  [class*="focus-within:bg-"]:focus-within,
-  [class*="active:bg-"]:active,
-  [class*="aria-pressed:bg-"][aria-pressed="true"],
-  [class*="aria-expanded:bg-"][aria-expanded="true"],
-  [class*="aria-[current=page]:bg-"][aria-current="page"],
-  [class*="data-[state=open]:bg-"][data-state="open"],
-  [class*="data-[state=on]:bg-"][data-state="on"],
-  [class*="data-[state=active]:bg-"][data-state="active"],
-  [class*="data-[state=selected]:bg-"][data-state="selected"],
-  [class*="data-[state=unchecked]:bg-"][data-state="unchecked"],
-  [class*="data-[editing=true]:bg-"][data-editing="true"],
-  [class*="data-[dragging=true]:bg-"][data-dragging="true"],
-  [class*="data-[range-middle=true]:bg-"][data-range-middle="true"],
-  [class*="disabled:bg-"]:disabled,
-  [class*="open:bg-"][open],
-  [class*="data-dragging:bg-"][data-dragging],
-  [class*="data-[dragging]:bg-"][data-dragging]
+  [class~="data-[last-hovered]:bg-(--system-accent)"][data-last-hovered],
+  [class~="data-[last-hovered]:bg-destructive"][data-last-hovered],
+  [class~="data-[last-hovered]:bg-state-hover"][data-last-hovered],
+  [class~="hover:bg-(--state-hover)"]:hover,
+  [class~="hover:bg-(--system-accent)"]:hover,
+  [class~="hover:bg-(--timeline-accent)/18"]:hover,
+  [class~="hover:bg-[color-mix(in_oklab,var(--ink)_2.5%,transparent)]"]:hover,
+  [class~="hover:bg-[color-mix(in_oklab,var(--material-raised),var(--ink)_5%)]"]:hover,
+  [class~="hover:bg-accent"]:hover,
+  [class~="hover:bg-accent/50"]:hover,
+  [class~="hover:bg-accent-foreground/35"]:hover,
+  [class~="hover:bg-background/80"]:hover,
+  [class~="hover:bg-black/60"]:hover,
+  [class~="hover:bg-black/70"]:hover,
+  [class~="hover:bg-card"]:hover,
+  [class~="hover:bg-control-primary-hover"]:hover,
+  [class~="hover:bg-destructive/12"]:hover,
+  [class~="hover:bg-destructive/90"]:hover,
+  [class~="hover:bg-foreground/10"]:hover,
+  [class~="hover:bg-foreground/3"]:hover,
+  [class~="hover:bg-foreground/8"]:hover,
+  [class~="hover:bg-foreground/86"]:hover,
+  [class~="hover:bg-foreground/90"]:hover,
+  [class~="hover:bg-muted"]:hover,
+  [class~="hover:bg-muted/35"]:hover,
+  [class~="hover:bg-muted/40"]:hover,
+  [class~="hover:bg-muted/50"]:hover,
+  [class~="hover:bg-muted/60"]:hover,
+  [class~="hover:bg-popover"]:hover,
+  [class~="hover:bg-primary/14"]:hover,
+  [class~="hover:bg-primary/90"]:hover,
+  [class~="hover:bg-ring/40"]:hover,
+  [class~="hover:bg-sidebar-accent"]:hover,
+  [class~="hover:bg-sidebar-accent/50"]:hover,
+  [class~="hover:bg-state-active"]:hover,
+  [class~="hover:bg-state-hover"]:hover,
+  [class~="hover:bg-state-hover/50"]:hover,
+  [class~="hover:bg-status-needs-you/24"]:hover,
+  [class~="hover:bg-success/10"]:hover,
+  [class~="hover:bg-success/90"]:hover,
+  [class~="hover:bg-surface-destructive"]:hover,
+  [class~="hover:bg-surface-raised"]:hover,
+  [class~="hover:bg-surface-raised-solid"]:hover,
+  [class~="hover:bg-surface-recessed"]:hover,
+  [class~="hover:bg-surface-selected"]:hover,
+  [class~="hover:bg-warning/10"]:hover,
+  [class~="hover:bg-warning/20"]:hover,
+  [class~="focus:bg-(--system-accent)"]:focus,
+  [class~="focus:bg-accent"]:focus,
+  [class~="focus:bg-destructive"]:focus,
+  [class~="focus:bg-destructive/15"]:focus,
+  [class~="focus:bg-state-hover"]:focus,
+  [class~="focus-visible:bg-(--system-accent)"]:focus-visible,
+  [class~="focus-visible:bg-accent"]:focus-visible,
+  [class~="focus-visible:bg-ring"]:focus-visible,
+  [class~="focus-visible:bg-sidebar"]:focus-visible,
+  [class~="focus-visible:bg-state-active"]:focus-visible,
+  [class~="focus-visible:bg-state-hover"]:focus-visible,
+  [class~="focus-within:bg-sidebar-accent"]:focus-within,
+  [class~="focus-within:bg-state-hover"]:focus-within,
+  [class~="active:bg-(--state-active)"]:active,
+  [class~="active:bg-destructive/20"]:active,
+  [class~="active:bg-sidebar-accent"]:active,
+  [class~="active:bg-state-active"]:active,
+  [class~="aria-pressed:bg-primary/10"][aria-pressed="true"],
+  [class~="aria-pressed:bg-state-active"][aria-pressed="true"],
+  [class~="aria-pressed:bg-warning/5"][aria-pressed="true"],
+  [class~="aria-expanded:bg-state-active"][aria-expanded="true"],
+  [class~="aria-expanded:bg-state-hover"][aria-expanded="true"],
+  [class~="aria-[current=page]:bg-muted"][aria-current="page"],
+  [class~="aria-[current=page]:bg-state-active"][aria-current="page"],
+  [class~="data-[state=open]:bg-(--system-accent)"][data-state="open"],
+  [class~="data-[state=open]:bg-[image:linear-gradient(var(--state-active),var(--state-active))]"][data-state="open"],
+  [class~="data-[state=open]:bg-accent"][data-state="open"],
+  [class~="data-[state=open]:bg-accent/50"][data-state="open"],
+  [class~="data-[state=open]:bg-muted"][data-state="open"],
+  [class~="data-[state=open]:bg-secondary"][data-state="open"],
+  [class~="data-[state=open]:bg-state-active"][data-state="open"],
+  [class~="data-[state=open]:bg-state-hover"][data-state="open"],
+  [class~="data-[state=open]:bg-warning/10"][data-state="open"],
+  [class~="data-[state=on]:bg-accent"][data-state="on"],
+  [class~="data-[state=on]:bg-state-active"][data-state="on"],
+  [class~="data-[state=active]:bg-surface-thumb"][data-state="active"],
+  [class~="data-[state=selected]:bg-muted"][data-state="selected"],
+  [class~="data-[state=unchecked]:bg-input"][data-state="unchecked"],
+  [class~="data-[editing=true]:bg-muted/10"][data-editing="true"],
+  [class~="data-[dragging=true]:bg-state-active"][data-dragging="true"],
+  [class~="data-[range-middle=true]:bg-accent"][data-range-middle="true"],
+  [class~="disabled:bg-surface-recessed"]:disabled,
+  [class~="data-dragging:bg-state-active"][data-dragging],
+  [class~="data-[dragging]:bg-ring/40"][data-dragging]
 ) {
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
@@ -2154,7 +2224,7 @@ html[data-native-platform="ios"]
 
 @media (pointer: fine) {
   :where(
-    [class*="pointer-fine:active:not-data-[state=open]:bg-"][class*="--state-active"]:active:not(
+    [class~="pointer-fine:active:not-data-[state=open]:bg-[image:linear-gradient(var(--state-active),var(--state-active))]"]:active:not(
         [data-state="open"]
       )
   ) {
@@ -2193,7 +2263,6 @@ html[data-window-focused="false"] {
   --system-selection-foreground: var(--sidebar-foreground);
   --ring: var(--primary);
   --chrome-foreground: var(--subtle-foreground);
-  --glass-edge-filter: none;
 }
 @media (prefers-contrast: more) {
   :root,
@@ -2215,8 +2284,6 @@ html[data-window-focused="false"] {
     --material-composer-filter: none;
     --material-composer-frost: none;
     --footer-fade-filter: none;
-    --glass-edge-filter: none;
-    --new-chat-lens: none;
     --material-drawer-surface: var(--sidebar);
   }
 
@@ -2233,8 +2300,6 @@ html[data-window-focused="false"] {
     --material-composer-filter: none;
     --material-composer-frost: none;
     --footer-fade-filter: none;
-    --glass-edge-filter: none;
-    --new-chat-lens: none;
     --material-drawer-surface: var(--sidebar);
   }
 }
@@ -2252,8 +2317,6 @@ html[data-reduced-transparency="true"] {
   --material-composer-filter: none;
   --material-composer-frost: none;
   --footer-fade-filter: none;
-  --glass-edge-filter: none;
-  --new-chat-lens: none;
   --material-drawer-surface: var(--sidebar);
 }
 
@@ -2557,9 +2620,7 @@ body.sidebar-resizing [data-sidebar="panel"] {
   }
 
   :root[data-document-hidden] .animate-shine,
-  :root[data-document-hidden] .animate-shine-icon,
-  html[data-window-focused="false"] .animate-shine,
-  html[data-window-focused="false"] .animate-shine-icon {
+  :root[data-document-hidden] .animate-shine-icon {
     -webkit-mask-image: none;
     mask-image: none;
     will-change: auto;

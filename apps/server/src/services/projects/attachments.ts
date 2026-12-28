@@ -1,5 +1,3 @@
-// oxlint-disable-next-line no-restricted-imports
-import { renameSync } from "node:fs";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   getProjectAttachment,
@@ -23,6 +21,7 @@ import {
   open,
   opendir,
   readFile,
+  rename,
   rm,
   stat,
   writeFile,
@@ -616,10 +615,14 @@ async function writeInventoriedAttachment(
     storedPath,
   );
 
+  let moved = false;
+
   try {
     await mkdir(dirname(pendingPath), { recursive: true });
     await mkdir(dirname(outputPath), { recursive: true });
     await writeFile(pendingPath, content, { flag: "wx" });
+    await rename(pendingPath, outputPath);
+    moved = true;
     db.transaction(
       (tx) => {
         const current = getProjectAttachment(tx, projectId, storedPath);
@@ -631,7 +634,6 @@ async function writeInventoriedAttachment(
           current.readyAt !== null
         )
           throw attachmentUnavailable(storedPath);
-        renameSync(pendingPath, outputPath);
         tx.update(projectAttachments)
           .set({ readyAt: Date.now() })
           .where(eq(projectAttachments.id, row.id))
@@ -640,7 +642,11 @@ async function writeInventoriedAttachment(
       { behavior: "immediate" },
     );
   } catch (error) {
-    await rm(pendingPath, { force: true });
+    if (moved) {
+      await rm(outputPath, { force: true }).catch(() => undefined);
+    }
+
+    await rm(pendingPath, { force: true }).catch(() => undefined);
     db.update(projectAttachments)
       .set({ deletionClaimedAt: Date.now() })
       .where(
