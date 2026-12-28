@@ -1,12 +1,10 @@
-import {
-  boundedFrontendRead,
-  identifyPluginError,
-} from "./plugin-request-error";
+import { identifyPluginError } from "./plugin-request-error";
 import type { PluginDeferredSurface } from "@omnyo/server-contract";
 import {
   markPluginFrontendBootStarted,
   markPluginFrontendLoadingDeadlineReached,
   markPluginFrontendsSettled,
+  readPluginStartup,
   setPluginFrontendLoadFailed,
   setPluginFrontendErrors,
 } from "./plugin-frontend-boot-state";
@@ -32,9 +30,10 @@ export function createRetryingModuleLoader<T>(
 
 const loadPluginFrontend = createRetryingModuleLoader<PluginFrontendModule>(
   () =>
-    boundedFrontendRead(
+    readPluginStartup(
       import("./plugin-frontend"),
       "Loading the plugin runtime",
+      () => void bootPluginFrontends(),
     ),
 );
 

@@ -65,6 +65,8 @@ import {
   clearPluginFrontendDiscoveryOnAuthError,
   finishPluginFrontendDiscoveryPass,
   getPluginFrontendDiscoverySnapshot,
+  isPluginFrontendDiscovering,
+  readPluginStartup,
   setPluginFrontendLoadFailed,
   setPluginFrontendErrors,
   setPluginFrontendActiveIds,
@@ -341,8 +343,19 @@ async function fetchEnabledPluginList(queryClient: QueryClient) {
 
   for (;;) {
     try {
+      const request = queryClient.fetchQuery(
+        pluginListQueryOptions({ enabled: true }),
+      );
+
+      if (isPluginFrontendDiscovering()) {
+        return await readPluginStartup(request, "Plugin inventory", () => {
+          if (!state.tornDown && bootPromise === null)
+            void bootPluginFrontends();
+        });
+      }
+
       return await boundedFrontendRead(
-        queryClient.fetchQuery(pluginListQueryOptions({ enabled: true })),
+        request,
         "Plugin inventory",
         PLUGIN_INVENTORY_DEADLINE_MS,
       );

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { boundedFrontendRead } from "./plugin-request-error";
 import type { PluginRequestError } from "@omnyo/plugin-sdk";
 
 let activeFrontendIds: ReadonlySet<string> = new Set();
@@ -104,6 +105,46 @@ function rebuildDiscoverySnapshot(): boolean {
   });
 
   return true;
+}
+
+export function isPluginFrontendDiscovering(): boolean {
+  return phase === "booting" && !inventoryLoaded;
+}
+
+export function usePluginFrontendDiscovering(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    isPluginFrontendDiscovering,
+    isPluginFrontendDiscovering,
+  );
+}
+
+const PLUGIN_STARTUP_READ_DEADLINE_MS = 15_000;
+
+export async function readPluginStartup<T>(
+  request: Promise<T>,
+  operation: string,
+  resume: () => void,
+): Promise<T> {
+  try {
+    return await boundedFrontendRead(
+      request,
+      operation,
+      PLUGIN_STARTUP_READ_DEADLINE_MS,
+    );
+  } catch (error) {
+    if (error instanceof Error && Reflect.get(error, "code") === "timeout") {
+      void request.then(
+        () => {
+          // INVARIANT: A late read can resume only the boot that still owns its timeout.
+          if (loadFailed && frontendErrors.get("*") === error) resume();
+        },
+        () => {},
+      );
+    }
+
+    throw error;
+  }
 }
 
 export function markPluginFrontendBootStarted(): void {

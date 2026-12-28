@@ -6,6 +6,8 @@ import {
 } from "@/lib/plugin-request-error";
 import {
   usePluginFrontendActive,
+  usePluginFrontendDiscovering,
+  usePluginFrontendsSettled,
   usePluginFrontendError,
 } from "@/lib/plugin-frontend-boot-state";
 import { retryPluginFrontends } from "@/lib/plugin-frontend-lazy";
@@ -22,7 +24,6 @@ import {
   PluginPanelLoading,
 } from "@/components/plugin/PluginPageLoad";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
-import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { getPluginsRoutePath } from "@/lib/route-paths";
 
@@ -87,6 +88,7 @@ export function PluginPanelView({
 }: PluginPanelViewProps) {
   const navigate = useNavigate();
   const { navPanels } = usePluginSlots();
+  const discovering = usePluginFrontendDiscovering();
   const pluginsSettled = usePluginFrontendsSettled();
 
   const graphSubPath = getMergedGraphSubPath(
@@ -126,7 +128,13 @@ export function PluginPanelView({
   useEffect(() => {
     setMissingError(null);
 
-    if (panel || frontendError || (pluginsSettled && !frontendActive)) return;
+    if (
+      panel ||
+      discovering ||
+      frontendError ||
+      (pluginsSettled && !frontendActive)
+    )
+      return;
 
     if (pluginsSettled && frontendActive) {
       setMissingError(
@@ -165,6 +173,7 @@ export function PluginPanelView({
     address.path,
     panel,
     attempt,
+    discovering,
     frontendError,
     frontendActive,
     pluginsSettled,

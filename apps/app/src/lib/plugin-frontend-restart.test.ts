@@ -4,6 +4,7 @@ import {
   beginPluginFrontendDiscoveryPass,
   finishPluginFrontendDiscoveryPass,
   getPluginFrontendDiscoverySnapshot,
+  markPluginFrontendBootStarted,
   resetPluginFrontendBootStateForTest,
   settlePluginFrontendDiscoveryPlugin,
 } from "./plugin-frontend-boot-state";
@@ -147,30 +148,36 @@ describe("plugin frontends across a server restart", () => {
 
   it("finishes discovery from a slow initial inventory without a second request", async () => {
     vi.useFakeTimers();
+    markPluginFrontendBootStarted();
     const harness = makeHarness();
     vi.mocked(fetch).mockImplementationOnce(
       () =>
         new Promise<Response>((resolve) => {
           setTimeout(
             () => resolve(Response.json({ plugins: [running] })),
-            6_200,
+            11_200,
           );
         }),
     );
 
     const discovery = harness.reconcile();
-    await Promise.all([discovery, vi.advanceTimersByTimeAsync(6_200)]);
+    await Promise.all([discovery, vi.advanceTimersByTimeAsync(11_200)]);
 
     expect(fetch).toHaveBeenCalledOnce();
     expect(getPluginFrontendDiscoverySnapshot().inventoryLoaded).toBe(true);
     expect(harness.state.activeGenerations.has(running.id)).toBe(true);
   });
 
-  it.each([true, false])(
-    "bounds a stalled inventory at ten seconds (initial=%s)",
-    async (initial) => {
+  it.each([
+    { initial: true, seconds: 15 },
+    { initial: false, seconds: 10 },
+  ])(
+    "bounds a stalled inventory at $seconds seconds (initial=$initial)",
+    async ({ initial, seconds }) => {
       vi.useFakeTimers();
       const harness = makeHarness();
+
+      markPluginFrontendBootStarted();
 
       if (!initial) await harness.reconcile();
       vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>(() => {}));
@@ -178,9 +185,9 @@ describe("plugin frontends across a server restart", () => {
       await Promise.all([
         expect(harness.reconcile()).rejects.toMatchObject({
           code: "timeout",
-          message: "Plugin inventory timed out after 10 seconds.",
+          message: `Plugin inventory timed out after ${seconds} seconds.`,
         }),
-        vi.advanceTimersByTimeAsync(10_000),
+        vi.advanceTimersByTimeAsync(seconds * 1_000),
       ]);
       expect(getPluginFrontendDiscoverySnapshot().inventoryLoaded).toBe(
         !initial,
