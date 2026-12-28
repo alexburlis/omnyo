@@ -33,6 +33,26 @@ describe("server bearer auth and slow request logging guards", () => {
     ).toBe(true);
   });
 
+  it("sends legacy host keys to the verifier on daemon routes only", () => {
+    const legacy = "bbdh_legacyFixture";
+    expect(
+      shouldVerifyDaemonBearerForRequest(
+        "/api/v1/plugins/environment-temporary-copy/cli",
+        legacy,
+      ),
+    ).toBe(true);
+    expect(shouldVerifyDaemonBearerForRequest("/ws", legacy)).toBe(true);
+    expect(
+      shouldVerifyDaemonBearerForRequest(
+        "/api/v1/plugins/account-pool/http/status",
+        legacy,
+      ),
+    ).toBe(false);
+    expect(
+      shouldVerifyDaemonBearerForRequest("/api/v1/threads", "bbde_enrollment"),
+    ).toBe(false);
+  });
+
   it("resolves plugin HTTP wildcard routes instead of logging unmatched", () => {
     expect(
       resolveSlowApiRequestRoutePath(

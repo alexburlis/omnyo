@@ -443,8 +443,8 @@ export function shouldVerifyDaemonBearerForRequest(
 
   return (
     allowsDaemonBearer &&
-    bearerToken.length > 0 &&
-    bearerToken.startsWith(DAEMON_HOST_KEY_PREFIX)
+    (bearerToken.startsWith(DAEMON_HOST_KEY_PREFIX) ||
+      bearerToken.startsWith("bbdh_"))
   );
 }
 
