@@ -248,4 +248,77 @@ describe("DesktopToastOverlayBridge", () => {
     unmount();
     unregister();
   });
+
+  it("attaches no body observers or scroll listeners when no live browser view exists and avoids subtree body observation", async () => {
+    const observeCalls: Array<{
+      target: Node;
+      options: MutationObserverInit | undefined;
+    }> = [];
+
+    const originalObserve = MutationObserver.prototype.observe;
+
+    const observeSpy = vi
+      .spyOn(MutationObserver.prototype, "observe")
+      .mockImplementation(function (
+        this: MutationObserver,
+        target: Node,
+        options?: MutationObserverInit,
+      ) {
+        observeCalls.push({ target, options });
+        originalObserve.call(this, target, options);
+      });
+
+    const addListenerSpy = vi.spyOn(window, "addEventListener");
+    const removeListenerSpy = vi.spyOn(window, "removeEventListener");
+
+    try {
+      const { unmount } = render(<DesktopToastOverlayBridge />);
+      await flushFrame();
+
+      expect(
+        observeCalls.filter((call) => call.target === document.body),
+      ).toHaveLength(0);
+      expect(
+        addListenerSpy.mock.calls.filter(([type]) => type === "scroll"),
+      ).toHaveLength(0);
+
+      const browser = document.body.appendChild(document.createElement("div"));
+      placeAt(browser, { left: 700, top: 0, width: 580, height: 800 });
+      const unregister = registerLiveBrowserView(browser);
+      await flushFrame();
+
+      const bodyCalls = observeCalls.filter(
+        (call) => call.target === document.body,
+      );
+
+      expect(bodyCalls.length).toBeGreaterThan(0);
+
+      for (const call of bodyCalls) {
+        expect(call.options?.subtree).not.toBe(true);
+        expect(call.options?.characterData).not.toBe(true);
+        expect(call.options?.attributes).not.toBe(true);
+      }
+
+      expect(
+        addListenerSpy.mock.calls.filter(
+          ([type, , capture]) => type === "scroll" && capture === true,
+        ),
+      ).toHaveLength(1);
+
+      unregister();
+      await flushFrame();
+
+      expect(
+        removeListenerSpy.mock.calls.filter(
+          ([type, , capture]) => type === "scroll" && capture === true,
+        ),
+      ).toHaveLength(1);
+
+      unmount();
+    } finally {
+      observeSpy.mockRestore();
+      addListenerSpy.mockRestore();
+      removeListenerSpy.mockRestore();
+    }
+  });
 });

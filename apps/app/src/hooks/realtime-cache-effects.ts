@@ -73,6 +73,17 @@ const ENVIRONMENT_INVALIDATION_DEBOUNCE_MS = 250;
 
 const ENVIRONMENT_INVALIDATION_MAX_WAIT_MS = 500;
 
+const UNFOCUSED_THREAD_INVALIDATION_DEBOUNCE_MS = 1_000;
+
+const UNFOCUSED_THREAD_INVALIDATION_MAX_WAIT_MS = 2_500;
+
+function isWindowUnfocused(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.windowFocused === "false"
+  );
+}
+
 type RealtimeConnectedEvent =
   | { reconnected: false }
   | { reconnected: true; disconnectedAt: number };
@@ -455,6 +466,7 @@ export function createRealtimeCacheEffects({
   // INVARIANT: Only the first visible delta in a burst can bypass the debounce.
   const lastReplyAt = new WeakMap<object, number>();
   const threadChangeState = createThreadChangeState();
+  const unfocusedThreadChangeState = createThreadChangeState();
   const deferredNonThreadChanges = createDeferredNonThreadChanges();
 
   const invalidationScheduler = createDebouncedCallbackScheduler({
@@ -462,6 +474,14 @@ export function createRealtimeCacheEffects({
     maxWaitMs: INVALIDATION_MAX_WAIT_MS,
     onFlush: () => {
       flushThreadInvalidations(queryClient, threadChangeState);
+    },
+  });
+
+  const unfocusedInvalidationScheduler = createDebouncedCallbackScheduler({
+    debounceMs: UNFOCUSED_THREAD_INVALIDATION_DEBOUNCE_MS,
+    maxWaitMs: UNFOCUSED_THREAD_INVALIDATION_MAX_WAIT_MS,
+    onFlush: () => {
+      flushThreadInvalidations(queryClient, unfocusedThreadChangeState);
     },
   });
 
@@ -560,20 +580,36 @@ export function createRealtimeCacheEffects({
     }
   };
 
+  const flushUnfocusedThreadChanges = (): void => {
+    unfocusedInvalidationScheduler.flush();
+  };
+
   const unsubscribeVisibility = visibility.subscribe(() => {
     if (visibility.isDocumentVisible()) {
+      flushUnfocusedThreadChanges();
       flushDeferredChanges();
     }
   });
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", flushUnfocusedThreadChanges);
+  }
 
   return {
     dispose: () => {
       disposed = true;
       unsubscribeVisibility();
+
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", flushUnfocusedThreadChanges);
+      }
+
       invalidationScheduler.dispose();
+      unfocusedInvalidationScheduler.dispose();
       environmentInvalidator.dispose();
       disposeTrailingActiveRefetches(queryClient);
       resetThreadChangeState(threadChangeState);
+      resetThreadChangeState(unfocusedThreadChangeState);
     },
     handleChanged: (message) => {
       const documentVisible = visibility.isDocumentVisible();
@@ -607,6 +643,17 @@ export function createRealtimeCacheEffects({
             });
           }
 
+          const windowUnfocused = isWindowUnfocused();
+
+          const activeTimelineQuery =
+            message.id !== undefined
+              ? queryClient
+                  .getQueryCache()
+                  .get(hashKey(threadTimelineQueryKey(message.id)))
+              : undefined;
+
+          const isActiveThread = activeTimelineQuery?.isActive() === true;
+
           if (
             message.metadata?.eventTypes?.some(
               (eventType) =>
@@ -615,6 +662,7 @@ export function createRealtimeCacheEffects({
                 eventType === "client/turn/requested",
             )
           ) {
+            unfocusedInvalidationScheduler.flush();
             recordThreadChange(threadChangeState, message);
             invalidationScheduler.flush();
             break;
@@ -622,6 +670,7 @@ export function createRealtimeCacheEffects({
 
           if (
             documentVisible &&
+            !windowUnfocused &&
             message.id &&
             message.changes.length === 1 &&
             message.changes[0] === "events-appended" &&
@@ -630,14 +679,13 @@ export function createRealtimeCacheEffects({
               message.metadata?.timelineSequence,
             )
           ) {
-            const query = queryClient
-              .getQueryCache()
-              .get(hashKey(threadTimelineQueryKey(message.id)));
-
-            if (query?.isActive()) {
+            if (isActiveThread && activeTimelineQuery !== undefined) {
               const now = Date.now();
-              const gap = now - (lastReplyAt.get(query) ?? -Infinity);
-              lastReplyAt.set(query, now);
+
+              const gap =
+                now - (lastReplyAt.get(activeTimelineQuery) ?? -Infinity);
+
+              lastReplyAt.set(activeTimelineQuery, now);
 
               if (gap >= INVALIDATION_MAX_WAIT_MS) {
                 applyImmediateThreadChanges({
@@ -655,11 +703,19 @@ export function createRealtimeCacheEffects({
             partitionThreadChangesByFlushPriority(message.changes);
 
           if (debounced) {
-            recordThreadChange(threadChangeState, {
-              ...message,
-              changes: debounced,
-            });
-            invalidationScheduler.schedule();
+            if (windowUnfocused && !isActiveThread) {
+              recordThreadChange(unfocusedThreadChangeState, {
+                ...message,
+                changes: debounced,
+              });
+              unfocusedInvalidationScheduler.schedule();
+            } else {
+              recordThreadChange(threadChangeState, {
+                ...message,
+                changes: debounced,
+              });
+              invalidationScheduler.schedule();
+            }
           }
 
           if (immediate) {

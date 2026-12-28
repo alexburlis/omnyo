@@ -255,4 +255,29 @@ describe("useIsBrowserViewOccluded", () => {
     expect(element?.hasAttribute("data-omnyo-native-overlap")).toBe(false);
     expect(result.current).toBe(false);
   });
+
+  it("does not poll animation frames when no native view bounds exist", async () => {
+    vi.useFakeTimers();
+    const portal = mountOverlay({ left: 0, top: 0, width: 300, height: 200 });
+    const overlay = portal.firstElementChild as HTMLElement;
+
+    const getAnimations = vi.fn(() => [
+      {
+        playState: "running",
+        effect: { getTiming: () => ({ iterations: 1 }) },
+      } as unknown as Animation,
+    ]);
+
+    overlay.getAnimations = getAnimations;
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+    const publish = vi.fn();
+
+    const stop = observeNativeViewOcclusion(() => undefined, publish);
+
+    await flushChecks();
+    expect(getAnimations).not.toHaveBeenCalled();
+    expect(rafSpy).not.toHaveBeenCalled();
+    stop();
+    rafSpy.mockRestore();
+  });
 });

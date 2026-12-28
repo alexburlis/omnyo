@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { PromptMentionCommandTrigger } from "@omnyo/domain";
 import type { ProviderCommand } from "@omnyo/server-contract";
 import {
@@ -145,11 +145,32 @@ export function useCommandSuggestions(
     [args.promptActions, isActive, trigger, trimmedQuery],
   );
 
+  const [idleReady, setIdleReady] = useState(false);
+
   const catalogEnabled =
     (args.enabled ?? true) &&
     args.projectId !== undefined &&
     args.providerId !== undefined &&
     args.skillsTriggers.length > 0;
+
+  useEffect(() => {
+    if (!catalogEnabled || isActive || idleReady) return;
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.requestIdleCallback === "function"
+    ) {
+      const id = window.requestIdleCallback(() => setIdleReady(true), {
+        timeout: 500,
+      });
+
+      return () => window.cancelIdleCallback(id);
+    }
+
+    const timer = window.setTimeout(() => setIdleReady(true), 150);
+
+    return () => window.clearTimeout(timer);
+  }, [catalogEnabled, isActive, idleReady]);
 
   const systemConfigQuery = useSystemConfig({ enabled: catalogEnabled });
 
@@ -161,7 +182,7 @@ export function useCommandSuggestions(
       hostId: args.hostId ?? null,
     },
     {
-      enabled: catalogEnabled,
+      enabled: catalogEnabled && (isActive || idleReady),
     },
   );
 

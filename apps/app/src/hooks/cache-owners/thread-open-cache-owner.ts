@@ -994,11 +994,53 @@ function writeDisplayCache(cache: PersistedDisplayCache): void {
 
   try {
     const serialized = JSON.stringify(cache);
+
+    if (decodedDisplayCache?.serialized === serialized) {
+      decodedDisplayCache = { serialized, cache };
+
+      return;
+    }
+
+    if (
+      serialized.length > THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES ||
+      (serialized.length * 3 > THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES &&
+        serializedByteLength(serialized) >
+          THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES)
+    ) {
+      return;
+    }
+
     storage.setItem(DISPLAY_CACHE_STORAGE_KEY, serialized);
     decodedDisplayCache = { serialized, cache };
   } catch {
     return;
   }
+}
+
+function samePersistedDisplayRows(
+  left: readonly TimelineRow[],
+  right: readonly TimelineRow[],
+): boolean {
+  if (left === right) return true;
+
+  if (left.length !== right.length) return false;
+
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index];
+    const b = right[index];
+
+    if (a === b) continue;
+
+    if (!a || !b || a.id !== b.id || rowUtf8Bytes(a) !== rowUtf8Bytes(b)) {
+      return false;
+    }
+
+    if (JSON.stringify(a) !== JSON.stringify(b)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function persistedDisplayRecordBytes(record: PersistedDisplayRecord): number {
@@ -1434,6 +1476,22 @@ export function schedulePersistedThreadTimelineDisplay({
       const cache = cacheForRuntime(runtimeId);
 
       if (cache.runtimeId !== runtimeId) return;
+
+      const latest = cache.records[0];
+
+      if (
+        latest !== undefined &&
+        latest.origin === origin &&
+        latest.threadId === threadId &&
+        latest.runtimeId === runtimeId &&
+        latest.historySnapshot === options.historySnapshot &&
+        latest.surfaceKey === options.surfaceKey &&
+        latest.contextBoundarySeq === timeline.contextBoundarySeq &&
+        samePersistedDisplayRows(latest.rows, rows)
+      ) {
+        return;
+      }
+
       persistDisplayRecords(
         runtimeId,
         [

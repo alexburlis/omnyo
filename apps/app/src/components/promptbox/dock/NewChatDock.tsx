@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -1081,8 +1082,33 @@ function WorkspaceMenu({
 }) {
   const isCompactAbove = variant === "compact-above";
   const [open, setOpen] = useState(false);
+  const [branchesDeferredReady, setBranchesDeferredReady] = useState(false);
   const [query, setQuery] = useState("");
-  const branches = useProjectSourceBranches(projectId, host.id, { limit: 1 });
+
+  useEffect(() => {
+    if (open || branchesDeferredReady) return;
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.requestIdleCallback === "function"
+    ) {
+      const id = window.requestIdleCallback(
+        () => setBranchesDeferredReady(true),
+        { timeout: 1500 },
+      );
+
+      return () => window.cancelIdleCallback(id);
+    }
+
+    const timer = window.setTimeout(() => setBranchesDeferredReady(true), 250);
+
+    return () => window.clearTimeout(timer);
+  }, [branchesDeferredReady, open]);
+
+  const branches = useProjectSourceBranches(projectId, host.id, {
+    limit: 1,
+    enabled: open || branchesDeferredReady,
+  });
 
   const list = useWorktreeList({
     projectId,
