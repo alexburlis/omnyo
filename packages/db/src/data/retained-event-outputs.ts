@@ -712,7 +712,7 @@ export interface RetainedEventOutputsStatsState extends RetainedEventOutputsStat
   backfillLastEventId: string | null;
 }
 
-export const RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE = 500;
+export const RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE = 100;
 
 export function readRetainedEventOutputsStats(
   db: DbQueryConnection,
