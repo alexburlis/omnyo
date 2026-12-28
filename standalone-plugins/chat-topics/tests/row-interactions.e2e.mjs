@@ -1789,7 +1789,7 @@ try {
   if (process.argv.includes("--unread-only")) {
     const checkSpeed = async (id, tier) => {
       const row = page.locator(`[data-sidebar-thread-id="${id}"]`);
-      const speed = row.locator(":scope > .ct-speed");
+      const speed = row.locator(":scope > .ct-speed, :scope > .ctf-row-project > .ct-speed");
 
       if (tier === null) {
         await speed.waitFor({ state: "detached" });
@@ -1809,6 +1809,22 @@ try {
         await speed.evaluate((el) => {
           const box = el.getBoundingClientRect();
           const link = el.parentElement;
+
+          if (el.closest(".ctf-row-link")) {
+            const icon = link.querySelector(".ctf-row-project-icon")?.getBoundingClientRect();
+
+            return (
+              icon !== undefined &&
+              box.width === 7 &&
+              box.left > icon.left &&
+              box.left < icon.right &&
+              box.top > icon.top &&
+              box.top < icon.bottom &&
+              box.right >= icon.right &&
+              box.bottom >= icon.bottom
+            );
+          }
+
           const lead = link.querySelector(":scope > :not(.ct-speed)").getBoundingClientRect();
 
           return (
@@ -1817,7 +1833,7 @@ try {
             box.right <= lead.left
           );
         }),
-        `${id}: speed fits in the leading gutter`,
+        `${id}: speed overlaps the lower right of the project icon or fits the child gutter`,
       );
     };
 
@@ -1922,6 +1938,10 @@ try {
 
     await check("active", false);
     await checkSpeed("active", "fast");
+    await patchThread("active", { experimental_serviceTier: "ultrafast" });
+    await checkSpeed("active", "ultrafast");
+    await patchThread("active", { experimental_serviceTier: "fast" });
+    await checkSpeed("active", "fast");
 
     for (const id of ["human", "callback", "pinned"]) await check(id, true);
     await toggleFeedChildren(page.locator('[data-feed-row="active"]'));
@@ -1932,7 +1952,7 @@ try {
     await checkSpeed("extra-0", "ultrafast");
     await checkSpeed("active", "fast");
     checks.push(
-      "Working chats show one or two speed bolts in the unread gutter in Projects and Inbox",
+      "Speed bolts sit on Inbox project icons and stay in the gutter for rows without icons",
     );
     await patchThread("human", { isUnread: false });
     await check("human", false);

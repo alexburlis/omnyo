@@ -493,12 +493,13 @@ function useJustFinished(entries: readonly InboxEntry[]) {
 }
 
 interface RowProjectProps {
+  marker: ChatMarker;
   entry: InboxEntry;
   mark: RowMark | null;
   context: FeedContext;
 }
 
-function RowProject({ entry, mark, context }: RowProjectProps) {
+function RowProject({ entry, mark, marker, context }: RowProjectProps) {
   return (
     <span className="ctf-row-project" aria-hidden>
       <ProjectIcon projectId={entry.projectId} className="ctf-row-project-icon" />
@@ -513,6 +514,7 @@ function RowProject({ entry, mark, context }: RowProjectProps) {
           <path d="M4.6 9.1 7.7 12.2 13.8 5.7" pathLength="1" />
         </svg>
       ) : null}
+      {marker !== "unread" && <ChatRowMarker marker={marker} />}
     </span>
   );
 }
@@ -1004,7 +1006,7 @@ function ItemLink({
         openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
       }
     >
-      <ChatRowMarker marker={marker} />
+      {marker === "unread" && <ChatRowMarker marker={marker} />}
       {children}
     </a>
   );
@@ -1486,6 +1488,7 @@ function FeedRow({
   const rename = context.touch ? undefined : titleEdit.start;
   const mark = trailingMark(item, dot);
   const unread = node !== undefined && entry.state !== "working" && showsUnread(node);
+  const marker = chatMarker(thread, mark === "run" && node?.own === "run", unread);
   const shelfRoot = !item.nested && item.section === "shelf" && context.shelfRoots.has(threadId);
 
   const menuItems =
@@ -1562,7 +1565,7 @@ function FeedRow({
             <ItemLink
               item={item}
               aria-current={active ? "page" : undefined}
-              marker={chatMarker(thread, mark === "run" && node?.own === "run", unread)}
+              marker={marker}
               editing={titleEdit.isEditing}
               splitProps={splitProps}
               label={[displayTitle, dotLabel, description, assessment?.text]
@@ -1571,7 +1574,7 @@ function FeedRow({
               summary={assessment?.text ?? summary}
               context={context}
             >
-              <RowProject entry={entry} mark={mark} context={context} />
+              <RowProject entry={entry} mark={mark} marker={marker} context={context} />
               {thread?.originPluginId !== null && thread?.originPluginId !== undefined ? (
                 <span
                   className="ct-bot-mark"
