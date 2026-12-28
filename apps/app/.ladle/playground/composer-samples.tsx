@@ -118,7 +118,12 @@ function makeQueue(long: boolean) {
       id: "qmsg_scene_" + index,
       threadId: "thr_scene",
       content: [{ type: "text", text, mentions: [] }],
-      waitingOn: { kind: "thread-busy" },
+      ...(long && index === 1
+        ? {
+            waitingOn: { kind: "time" as const },
+            sendAt: Date.now() + 3_600_000,
+          }
+        : { waitingOn: { kind: "thread-busy" as const } }),
       groupWithNext: long && index === 0,
     }),
   );

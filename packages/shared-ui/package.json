@@ -269,6 +269,11 @@
       "types": "./src/components/ui/resource-route-label.ts",
       "default": "./src/components/ui/resource-route-label.ts"
     },
+    "./row-actions": {
+      "source": "./src/components/ui/row-actions.tsx",
+      "types": "./src/components/ui/row-actions.tsx",
+      "default": "./src/components/ui/row-actions.tsx"
+    },
     "./resource-list": {
       "source": "./src/components/ui/resource-list.tsx",
       "types": "./src/components/ui/resource-list.tsx",

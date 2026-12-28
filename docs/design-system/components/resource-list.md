@@ -225,6 +225,17 @@ The trigger is a `SlidersHorizontal` icon button named "Filters" or "Filters: St
 
 The row sets `data-resource-row`, which `useResourceViewportPageSize` measures.
 
+### `RowActions`
+
+`ResourceRow` already places its controls in [`RowActions`](../../../packages/shared-ui/src/components/ui/row-actions.tsx).
+For a custom row, start with the [catalog example](../../../apps/app/.ladle/catalog/examples/row-actions.tsx).
+Import from `@omnyo/shared-ui/row-actions` in the app or `@/components/ui/row-actions` in a plugin.
+
+- Put `group/action-row relative` on the row. Its surface stays visible between the controls. Individual buttons still show hover and focus feedback.
+- By default the actions reserve space and appear on hover, focus, an open menu or a device without hover. Pass `visibility="always"` for persistent controls.
+- For a fluid row, pass `overflow` with a button label, size, expanded state and expansion handler. Below 48rem or without hover, a More button reveals the controls. Keyboard expansion focuses the first enabled button. The caller decides when to collapse the row.
+- Give the adjacent text `min-w-0 flex-1` and `rowActionContentFade(expanded)` to fade its edge as actions appear. Keep fills and gradients off the action group.
+
 ### `ResourceOverflowMenuItem`
 
 `{ kind?: "item"; label: string; icon?: IconName; tone?: "default" | "destructive"; disabled?: boolean; disabledReason?: string; onSelect: () => void } | { kind: "separator" }`. A disabled item with a `disabledReason` stays focusable in a dropdown, shows the reason in a tooltip on its left and does nothing when chosen.
@@ -420,7 +431,7 @@ Menu content: `align="end"`, `w-max`, 128 to 288 px wide.
 | Rest | Row | No fill; `actions` and chevron hidden (opacity 0) | `actionsVisibility="hover"` |
 | Hover | Row | `actions` and chevron appear; no row fill | `group-hover` |
 | Hover | Card | Darker border, faint fill, small shadow | `onOpen` present |
-| Focus | Title button, card button, toolbar buttons | 2 px `ring/80` outline, 2 px offset (`FOCUS_RING_CLASS`); for the row, the chevron appears and `actions` appear once focus is inside them. The search field uses the field ring instead (`FIELD_FOCUS_RING_CLASS`: `ring` border and a 2 px `ring/35` outline) | `:focus-visible`, `focus-within` |
+| Focus | Title button, card button, toolbar buttons | 2 px `ring/80` outline, 2 px offset (`FOCUS_RING_CLASS`); the chevron and `actions` appear when focus enters the row. The search field uses the field ring instead (`FIELD_FOCUS_RING_CLASS`: `ring` border and a 2 px `ring/35` outline) | `:focus-visible`, `focus-within` |
 | Menu open | Row | `actions` stay visible while a menu in them is open | `has-[[data-state=open]]` |
 | Muted | Row | 60 % opacity | `muted` |
 | Busy | `ResourceActionButton`, `ResourceInstallControl` | Spinning `Loading` glyph, `aria-busy` | `loading`, `pending` |
