@@ -372,15 +372,16 @@ describe("desktop popup entry", () => {
     expect(rule?.[2]).toBe("--tw-enter-opacity: 1;");
   });
 
-  it("keeps both New chat filters stable while input changes the frame rate", () => {
+  it("keeps the New chat launcher on a single pure CSS backdrop blur without stacked backdrop blur or data-slow-frames", () => {
     const launcher = readFileSync(
       new URL("./components/new-chat-launcher/new-chat.css", import.meta.url),
       "utf8",
     ).replace(/\s+/gu, " ");
 
     expect(launcher).not.toContain("data-slow-frames");
-    expect(launcher).toMatch(
-      /\.omnyo-new-chat-backdrop \{ [^}]*backdrop-filter: blur\(3px\)/u,
+    expect(launcher).not.toContain("omnyo-new-chat-pane");
+    expect(launcher).not.toMatch(
+      /\.omnyo-new-chat-backdrop \{ [^}]*backdrop-filter:/u,
     );
     expect(launcher).toMatch(
       /\.omnyo-new-chat-launcher \{ [^}]*backdrop-filter: blur\(22px\)/u,
