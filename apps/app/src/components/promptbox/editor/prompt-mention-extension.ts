@@ -78,11 +78,9 @@ export const PromptMentionExtension = Mention.extend({
     });
   },
   addProseMirrorPlugins() {
-    const parentPlugins = this.parent?.() ?? [];
     const mentionName = this.name;
 
     return [
-      ...parentPlugins,
       new Plugin({
         props: {
           decorations(state) {

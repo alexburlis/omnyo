@@ -206,16 +206,25 @@ export function ComposerEditorSlot({
       return;
     }
 
-    const measure = () => {
-      if (!scroller.clientHeight || form.style.height) return;
+    let lastChromeHeight: number | null = null;
 
-      const chrome = form.offsetHeight - scroller.offsetHeight;
-      scroller.style.setProperty("--composer-chrome-height", `${chrome}px`);
+    const measure = () => {
+      const clientHeight = scroller.clientHeight;
+
+      if (!clientHeight || form.style.height) return;
+
+      const formOffsetHeight = form.offsetHeight;
+      const scrollerOffsetHeight = scroller.offsetHeight;
+      const scrollHeight = scroller.scrollHeight;
+      const chrome = formOffsetHeight - scrollerOffsetHeight;
+
+      if (chrome !== lastChromeHeight) {
+        lastChromeHeight = chrome;
+        scroller.style.setProperty("--composer-chrome-height", `${chrome}px`);
+      }
 
       if (heightMode !== "expanded") {
-        setHeightMode(
-          scroller.scrollHeight > scroller.clientHeight ? "limited" : "fits",
-        );
+        setHeightMode(scrollHeight > clientHeight ? "limited" : "fits");
       }
     };
 

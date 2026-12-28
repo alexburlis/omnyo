@@ -409,17 +409,25 @@ function createPromptDraftController(
 
       if (alreadyExists) return;
 
-      writePromptDraft(storageKey, {
-        ...currentDraft,
-        attachments: [...currentDraft.attachments, attachment],
-      });
+      writePromptDraft(
+        storageKey,
+        {
+          ...currentDraft,
+          attachments: [...currentDraft.attachments, attachment],
+        },
+        { persist: "deferred" },
+      );
     },
     updateAttachments: (update) => {
       const currentDraft = readPromptDraft(storageKey);
-      writePromptDraft(storageKey, {
-        ...currentDraft,
-        attachments: update(currentDraft.attachments),
-      });
+      writePromptDraft(
+        storageKey,
+        {
+          ...currentDraft,
+          attachments: update(currentDraft.attachments),
+        },
+        { persist: "deferred" },
+      );
     },
     clear: () =>
       writePromptDraft(storageKey, EMPTY_PROMPT_DRAFT, {

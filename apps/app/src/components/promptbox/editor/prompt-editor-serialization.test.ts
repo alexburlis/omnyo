@@ -5,6 +5,7 @@ import { Node, Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import type { PromptTextMention } from "@omnyo/domain";
 import {
+  parsePromptEditorMentionAttrs,
   promptCommandResourceFromSuggestion,
   promptEditorClipboardTextFromSlice,
   promptEditorContentFromValue,
@@ -517,5 +518,22 @@ describe("prompt editor blockquote offset mapping", () => {
         .filter((segment) => segment.text.startsWith("@a"))
         .map((segment) => segment.text),
     );
+  });
+
+  it("caches parsed mention attributes by attrs object reference", () => {
+    const attrs = {
+      resource: {
+        kind: "attachment",
+        path: "uploads/shot.png",
+        label: "Img1",
+      },
+      serializedText: "[Img1]",
+    };
+
+    const first = parsePromptEditorMentionAttrs(attrs);
+    const second = parsePromptEditorMentionAttrs(attrs);
+
+    expect(first).not.toBeNull();
+    expect(second).toBe(first);
   });
 });

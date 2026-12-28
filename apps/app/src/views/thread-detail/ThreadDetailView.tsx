@@ -4096,6 +4096,38 @@ function MountedFooterHeightRecorder({
     };
 
     let observer: ResizeObserver | null = null;
+    let pendingBoxHeight: number | null = null;
+    let pendingDefaultBoxHeight: number | null = null;
+    let boxHeightTimer: number | null = null;
+
+    const flushPendingBoxHeight = () => {
+      if (boxHeightTimer !== null) {
+        window.clearTimeout(boxHeightTimer);
+        boxHeightTimer = null;
+      }
+
+      if (pendingBoxHeight !== null) {
+        rememberComposerBoxHeight(threadId, bucket, pendingBoxHeight);
+        pendingBoxHeight = null;
+      }
+
+      if (pendingDefaultBoxHeight !== null) {
+        rememberDefaultComposerBoxHeight(bucket, pendingDefaultBoxHeight);
+        pendingDefaultBoxHeight = null;
+      }
+    };
+
+    const scheduleBoxHeightPersist = (
+      bodyHeight: number,
+      defaultHeight: number | null,
+    ) => {
+      pendingBoxHeight = bodyHeight;
+
+      if (defaultHeight !== null) pendingDefaultBoxHeight = defaultHeight;
+
+      if (boxHeightTimer !== null) window.clearTimeout(boxHeightTimer);
+      boxHeightTimer = window.setTimeout(flushPendingBoxHeight, 250);
+    };
 
     const record = () => {
       if (document.documentElement.hasAttribute("data-software-keyboard")) {
@@ -4143,7 +4175,6 @@ function MountedFooterHeightRecorder({
         const bodyHeight = roleHeight - panelsHeight;
 
         if (bodyHeight <= 0) return;
-        rememberComposerBoxHeight(threadId, bucket, bodyHeight);
 
         const anchorHeight = anchor?.getBoundingClientRect().height ?? 0;
 
@@ -4163,17 +4194,19 @@ function MountedFooterHeightRecorder({
 
         const editor = anchor?.querySelector<HTMLElement>(".ProseMirror");
 
-        if (
+        const isDefaultBaseline =
           anchor !== null &&
           anchor.hasAttribute("data-composer-prompt-visible") &&
           Math.abs(bodyHeight - anchorBodyHeight) < 1 &&
           !hasExtraBanner &&
           (editor === null ||
             editor === undefined ||
-            (editor.textContent ?? "").trim().length === 0)
-        ) {
-          rememberDefaultComposerBoxHeight(bucket, bodyHeight);
-        }
+            (editor.textContent ?? "").trim().length === 0);
+
+        scheduleBoxHeightPersist(
+          bodyHeight,
+          isDefaultBaseline ? bodyHeight : null,
+        );
 
         return;
       }
@@ -4222,7 +4255,10 @@ function MountedFooterHeightRecorder({
 
     record();
 
-    return () => observer?.disconnect();
+    return () => {
+      observer?.disconnect();
+      flushPendingBoxHeight();
+    };
   }, [
     hasComposer,
     isCoarsePointer,
