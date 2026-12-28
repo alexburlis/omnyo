@@ -444,6 +444,27 @@ export function pickTarget(element: Element): Element {
   return base.closest(controlSelector) ?? base;
 }
 
+export function walkPickParent(element: Element, steps: number): Element {
+  let current = pickTarget(element);
+
+  for (let i = 0; i < steps; i += 1) {
+    const parent = current.parentElement;
+
+    if (
+      !parent ||
+      parent === current.ownerDocument.body ||
+      parent === current.ownerDocument.documentElement ||
+      parent.closest("[data-self-improvement]") !== null
+    ) {
+      break;
+    }
+
+    current = parent;
+  }
+
+  return current;
+}
+
 function shorten(value: string): string {
   return value.length > 80 ? `${value.slice(0, 79)}…` : value;
 }
@@ -583,7 +604,12 @@ export function batchInput(changes: ChangeContext[]): NewThreadRequest["input"] 
     }
 
     if (!cursor) cursor = comment.length - comment.trimStart().length;
-    append(comment.trimEnd().length);
+
+    if (!anchors.length && comment.trim().length === 0) {
+      text += `(Referenced element — see UI context ${index + 1})`;
+    } else {
+      append(comment.trimEnd().length);
+    }
   }
 
   input.push({

@@ -49,6 +49,7 @@ import { ProjectActionsBarView } from "../../../standalone-plugins/project-actio
 import "../../../standalone-plugins/project-actions/app.css";
 import { QueryProvider } from "../../../standalone-plugins/state-machines/src/ui/data/query";
 import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machines/src/ui/instance/UpgradeInstanceDialog";
+import { FolderPicker } from "../../../standalone-plugins/self-improvement/folder-picker";
 import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
 import { PreviewMenu } from "../../../plugins/inline-vis/preview-menu";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
@@ -1116,6 +1117,54 @@ export function OnboardingSlackImport() {
           <button type="button">Select export</button>
         </div>
       </OnboardingSlackImportDialog>
+    </div>
+  );
+}
+
+export function CustomizerFolderPicker() {
+  const [value, setValue] = useState("omnyo-main");
+
+  return (
+    <div style={strip}>
+      <FolderPicker
+        variant="field"
+        value={value}
+        onChange={setValue}
+        targets={[
+          {
+            id: "omnyo-main",
+            projectId: "proj-omnyo",
+            projectName: "Omnyo",
+            hostId: "host-mac",
+            hostName: "Mac Pro",
+            path: "/Users/alex/projects/omnyo",
+            name: "omnyo",
+            isWorktree: false,
+            branchName: "main",
+          },
+          {
+            id: "paraspeech-main",
+            projectId: "proj-ps",
+            projectName: "Paraspeech",
+            hostId: "host-mac",
+            hostName: "Mac Pro",
+            path: "/Users/alex/projects/paraspeech",
+            name: "paraspeech",
+            isWorktree: false,
+          },
+          {
+            id: "omnyo-wt",
+            projectId: "proj-omnyo",
+            projectName: "Omnyo",
+            hostId: "host-mac",
+            hostName: "Mac Pro",
+            path: "/Users/alex/worktrees/omnyo/feat-picker",
+            name: "feat-picker",
+            isWorktree: true,
+            branchName: "feat/picker",
+          },
+        ]}
+      />
     </div>
   );
 }
