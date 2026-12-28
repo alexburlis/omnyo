@@ -17,6 +17,10 @@ Keep work in the temporary copy. Check Git status before editing. The copy
 may include the user's staged, unstaged and untracked files. Preserve them.
 Commit only your own changes. Omnyo sends commits back after each turn.
 
+On a worker, use these commands only for the current chat. They use existing
+command access to the original machine. If access is missing or revoked, keep
+the local commit and report the gap. Automatic commit return still runs.
+
 If project setup left dependencies missing, prepare and verify them within
 your permissions. For a step that needs the original machine, verify that
 the required tools or device are available there and that the step is

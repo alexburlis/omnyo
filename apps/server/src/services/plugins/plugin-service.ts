@@ -2852,6 +2852,22 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         return fail(`plugin "${id}" registers no CLI command`);
       }
 
+      if (ctx.experimental_copyHandoff) {
+        const row = getInstalledPlugin(deps.db, id);
+
+        if (
+          id !== "environment-temporary-copy" ||
+          row?.sourceKind !== "builtin" ||
+          row.sourceBuiltinName !== id ||
+          !row.enabled ||
+          row.removedAt !== null ||
+          !registration.experimental_supportsCopyHandoff
+        )
+          return fail(
+            "The built-in Temporary Copy plugin must support scoped handoff.",
+          );
+      }
+
       const outcome = await invokeWrapped(
         plugin,
         `cli ${registration.name}`,

@@ -22,7 +22,7 @@ Archiving deletes the copy only after the original machine confirms every ref. I
 
 ## Steps on the original machine
 
-For a later task that needs the original machine, use `omnyo temporary-copy run` with an authorized command. Check that the original machine has the required tools and device. Stop if it can't perform the step.
+On a worker, `run`, `pull` and `sync` require the active owner chat’s Git copy and existing command access to its original machine. A saved rule for this chat is enough. Each `run` starts one command with the original account’s OS permissions. Check the tools and device first.
 
 Omnyo prepares a separate checkout on that machine with the chat's current commits and edits. The command's commits come back to the copy. Recover any uncommitted changes left in that checkout before running another step or cleaning up. If a step is still running or reconnecting, follow its existing terminal and use `pull` when it finishes.
 

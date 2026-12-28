@@ -309,6 +309,12 @@ Automatic access excludes unattended jobs, machine credentials, sandboxed
 workers and child chat launches. Review permissions and history under **Saved
 rules**, **Automation access** and **Recent decisions**.
 
+### Commands from a temporary Git copy
+
+An active owner chat on a worker can run `omnyo temporary-copy run "$OMNYO_THREAD_ID" -- git status` with existing command access to its original machine. A saved command grant for this chat is enough. The same check applies to manual `pull` and `sync`. These commands never request broader access. Automatic commit return runs independently.
+
+Omnyo checks the worker, project, Git copy and original machine at dispatch and again before launch. The command starts in a separate checkout with the original account’s OS permissions. It can access files outside that directory. Revoking the grant stops further launches and access to output. An already running command continues.
+
 ### Cross-project commands
 
 In **Settings → Machines**, the signed-in owner can turn on **Allow cross-project

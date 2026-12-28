@@ -985,6 +985,22 @@ export async function approveChildLaunch(
   );
 }
 
+/** Worker handoffs must never turn a missing grant into a permission prompt. */
+export function existingMachineCommand(
+  context: Pick<Context<{}>, "get" | "req">,
+  deps: AppDeps,
+  targetHostId: string,
+): Access | null {
+  const subject = resolveSubject(context, deps, targetHostId, "command");
+
+  if (subject?.kind !== "interactive") return null;
+  const grant = findGrant(deps, subject);
+
+  return grant
+    ? { threadId: subject.threadId, decisionId: grant.id, runId: null }
+    : null;
+}
+
 export async function requestMachineAccess(
   context: Pick<Context<{}>, "get" | "req">,
   deps: AppDeps,
