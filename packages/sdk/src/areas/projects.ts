@@ -514,6 +514,7 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
       const file =
         typeof Blob !== "undefined" &&
         input.clientFile instanceof Blob &&
+        !("name" in input.clientFile) &&
         input.clientFile.type === mimeType
           ? input.clientFile
           : new Blob([await attachmentBytes(input.clientFile)], {
