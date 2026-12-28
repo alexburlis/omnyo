@@ -2,7 +2,10 @@ import { identifyPluginError } from "./plugin-request-error";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 import type { PluginResourceOptions } from "@omnyo/plugin-sdk";
-import { usePluginResourceQuery } from "@omnyo/plugin-sdk/internal/plugin-resource";
+import {
+  PluginStartupPending,
+  usePluginResourceQuery,
+} from "@omnyo/plugin-sdk/internal/plugin-resource";
 import { usePluginId } from "@/components/plugin/plugin-context";
 import { useThreadInitialLoadPending } from "@/components/thread/ThreadInitialLoad";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
@@ -35,6 +38,8 @@ export function usePluginResource<T>(options: PluginResourceOptions<T>) {
         try {
           return await options.load();
         } catch (cause) {
+          if (cause instanceof PluginStartupPending) throw cause;
+
           throw identifyPluginError(pluginId, "resource", cause, "resource");
         }
       },
