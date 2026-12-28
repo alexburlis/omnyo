@@ -688,6 +688,7 @@ export async function runRetainedEventOutputExpirySweep(
   const changedThreadIds = new Set<string>();
   const sweepStartedAt = performance.now();
   let phase: RetainedEventOutputSweepPhase = "expired";
+  const isOverCapPhase = (): boolean => phase === "over-cap";
 
   try {
     let statsReady = false;
@@ -696,7 +697,7 @@ export async function runRetainedEventOutputExpirySweep(
       let advance = 0;
       advance < RETAINED_EVENT_OUTPUT_EXPIRY_MAX_ADVANCES_PER_SWEEP;
     ) {
-      if (phase === "over-cap") {
+      if (isOverCapPhase()) {
         let stats = readRetainedEventOutputsStats(deps.db);
 
         if (!stats.initialized) {

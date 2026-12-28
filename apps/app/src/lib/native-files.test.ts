@@ -7,7 +7,7 @@ afterEach(() => {
 
 describe("hasNativeFilePaths", () => {
   it("returns false when no desktop resolver is installed", () => {
-    vi.stubGlobal("omnyoDesktop", undefined);
+    vi.stubGlobal("window", {});
 
     expect(
       hasNativeFilePaths([new File(["x"], "shot.png", { type: "image/png" })]),
@@ -16,10 +16,12 @@ describe("hasNativeFilePaths", () => {
 
   it("uses the synchronous desktop fast-path when available", () => {
     const hasNativePaths = vi.fn(() => false);
-    vi.stubGlobal("omnyoDesktop", {
-      platform: "macos",
-      hasNativePaths,
-      resolveNativeFiles: vi.fn(),
+    vi.stubGlobal("window", {
+      omnyoDesktop: {
+        platform: "macos",
+        hasNativePaths,
+        resolveNativeFiles: vi.fn(),
+      },
     });
 
     const files = [new File(["x"], "shot.png", { type: "image/png" })];
@@ -29,9 +31,11 @@ describe("hasNativeFilePaths", () => {
   });
 
   it("falls back to true when the desktop bridge only exposes resolveNativeFiles", () => {
-    vi.stubGlobal("omnyoDesktop", {
-      platform: "macos",
-      resolveNativeFiles: vi.fn(),
+    vi.stubGlobal("window", {
+      omnyoDesktop: {
+        platform: "macos",
+        resolveNativeFiles: vi.fn(),
+      },
     });
 
     expect(

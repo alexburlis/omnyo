@@ -2979,7 +2979,9 @@ describe("createRealtimeCacheEffects", () => {
 
     it("throttles non-active background thread invalidations while the window is unfocused", () => {
       vi.useFakeTimers();
-      document.documentElement.dataset.windowFocused = "false";
+      vi.stubGlobal("document", {
+        documentElement: { dataset: { windowFocused: "false" } },
+      });
 
       try {
         const visibility = createFakeVisibility();
@@ -2997,7 +2999,7 @@ describe("createRealtimeCacheEffects", () => {
         vi.advanceTimersByTime(1_000);
         expect(invalidated(timelineKey)).toBe(true);
       } finally {
-        delete document.documentElement.dataset.windowFocused;
+        vi.unstubAllGlobals();
       }
     });
   });

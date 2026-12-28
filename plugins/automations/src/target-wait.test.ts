@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
-import { createAutomation } from "./data.js";
+import { createAutomation, migrations } from "./data.js";
 import { recoverTargetWaits, syncTargetWait } from "./target-wait.js";
 
 function seedAutomationWithTarget(
@@ -9,6 +9,8 @@ function seedAutomationWithTarget(
   >,
   args: { name: string; targetThreadId: string },
 ) {
+  for (const migration of migrations) db.exec(migration);
+
   const row = createAutomation(db, {
     projectId: "proj_1",
     name: args.name,

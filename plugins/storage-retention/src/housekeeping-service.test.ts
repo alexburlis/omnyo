@@ -1032,7 +1032,7 @@ it("clears a stale unknown currentRun when the host reports it unknown instead o
   const f = await fixture();
 
   const staleRun = {
-    id: "missing-run-id",
+    id: "00000000-0000-4000-8000-000000000001",
     mode: "apply" as const,
     state: "held" as const,
     startedAt: 500,

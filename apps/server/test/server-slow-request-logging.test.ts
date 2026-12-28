@@ -3,7 +3,7 @@ import {
   resolveSlowApiRequestRoutePath,
   shouldLogSlowApiRequest,
   shouldVerifyDaemonBearerForRequest,
-} from "../../src/server.js";
+} from "../src/server.js";
 
 describe("server bearer auth and slow request logging guards", () => {
   it("skips daemon host key verification for plugin wire HTTP routes and non-daemon tokens", () => {

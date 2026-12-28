@@ -2116,6 +2116,7 @@ export function PromptBoxInternal({
 
         let richClipboardCache:
           | ReturnType<typeof promptEditorValueFromRichHtml>
+          | null
           | undefined;
 
         const getRichClipboard = () => {
@@ -2815,7 +2816,7 @@ export function PromptBoxInternal({
     imagePreviews: typeof imagePreviews;
     pendingUploads: readonly PendingAttachmentUpload[] | undefined;
     result: {
-      orderedAttachments: readonly PromptDraftAttachment[];
+      orderedAttachments: PromptDraftAttachment[];
       inlineImages: Set<PromptDraftAttachment> | undefined;
       inlineUploads: Map<string, PendingAttachmentUpload> | undefined;
       trayUploads: readonly PendingAttachmentUpload[] | undefined;
@@ -2942,7 +2943,7 @@ export function PromptBoxInternal({
     );
 
     let result: {
-      orderedAttachments: readonly PromptDraftAttachment[];
+      orderedAttachments: PromptDraftAttachment[];
       inlineImages: Set<PromptDraftAttachment> | undefined;
       inlineUploads: Map<string, PendingAttachmentUpload> | undefined;
       trayUploads: readonly PendingAttachmentUpload[] | undefined;
