@@ -8,6 +8,8 @@ export * from "./active-thinking.js";
 
 export * from "./acp-cli.js";
 
+export * from "./antigravity-login.js";
+
 export * from "./native-roots.js";
 
 export * from "./ai-services.js";

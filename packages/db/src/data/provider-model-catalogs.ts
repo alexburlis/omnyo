@@ -76,9 +76,17 @@ export function replaceStoredProviderModelCatalog(
 export function deleteStoredProviderModelCatalogsForHost(
   db: DbConnection,
   hostId: string,
+  providerId?: string,
 ): void {
   db.delete(providerModelCatalogs)
-    .where(eq(providerModelCatalogs.hostId, hostId))
+    .where(
+      and(
+        eq(providerModelCatalogs.hostId, hostId),
+        providerId === undefined
+          ? undefined
+          : eq(providerModelCatalogs.providerId, providerId),
+      ),
+    )
     .run();
 }
 

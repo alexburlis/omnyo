@@ -1,4 +1,9 @@
-import type { Host, MachineHealth } from "@omnyo/domain";
+import {
+  antigravityLoginRequestSchema,
+  type AntigravityLoginResult,
+  type Host,
+  type MachineHealth,
+} from "@omnyo/domain";
 import {
   binaryResponse,
   deleteRoute,
@@ -379,6 +384,11 @@ export const hostsRoutes = {
     "/hosts/:id/pick-folder",
     jsonRequest(hostPickFolderRequestSchema),
     jsonResponse<HostPickFolderResponse>(),
+  ),
+  antigravityLogin: postRoute(
+    "/hosts/:id/antigravity-login",
+    jsonRequest(antigravityLoginRequestSchema),
+    jsonResponse<AntigravityLoginResult>(),
   ),
   providerCliStatus: getRoute(
     "/hosts/:id/provider-clis/status",

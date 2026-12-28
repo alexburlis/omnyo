@@ -20,6 +20,7 @@ import { createAgentProcessContainment } from "./agent-process-containment.js";
 import { SharedAgentExecution } from "./shared-agent-execution.js";
 import { startDesktopBrowserBroker } from "./desktop-browser-broker.js";
 import { MachineEnvironment } from "./machine-environment.js";
+import { AntigravityLogin } from "./antigravity-login.js";
 import { CommandRouter } from "./command-router.js";
 import { createServerSpotlightOffer } from "./macos-server-spotlight.js";
 import { createMacosWorkerSetup } from "./macos-worker-setup.js";
@@ -1182,6 +1183,12 @@ export async function createHostDaemonApp(
 
   const updateOwner = `self-update:${options.instanceId}`;
 
+  const antigravityLogin = new AntigravityLogin();
+
+  const waitingForLogin = (providerId?: string | null) =>
+    antigravityLogin.waiting &&
+    (!providerId || providerId === "acp-antigravity");
+
   const serverMove = new ServerMoveService({
     ...defaultServerMoveServiceOptions(),
     instanceId: options.instanceId,
@@ -1193,6 +1200,7 @@ export async function createHostDaemonApp(
       pluginHosts: pluginHostManager.getDirectAccessActivityCount(),
       interactions:
         interactiveRequestRegistry.getDirectAccessActivityCount() +
+        Number(waitingForLogin()) +
         pendingInteractiveInterrupts.size,
     }),
     getRuntimeUpdateActivity: ({ ownerId, scope, providerId }) => ({
@@ -1205,6 +1213,7 @@ export async function createHostDaemonApp(
       pluginHosts: pluginHostManager.getRuntimeUpdateActivityCount(),
       interactions:
         interactiveRequestRegistry.getDirectAccessActivityCount() +
+        Number(waitingForLogin(providerId)) +
         (ownerId === updateOwner ? 0 : pendingInteractiveInterrupts.size),
     }),
     canReserveProviderUpdateDrain: ({ ownCommands, providerId }) =>
@@ -1212,6 +1221,7 @@ export async function createHostDaemonApp(
       runtimeManager.getProviderExecutionActivityCount("provider") === 0 &&
       (sharedExecution?.runtimeActivity("provider") ?? 0) === 0 &&
       interactiveRequestRegistry.getDirectAccessActivityCount() === 0 &&
+      !waitingForLogin(providerId) &&
       pendingInteractiveInterrupts.size === 0,
     dataDir: options.dataDir,
     hostId: options.hostId,
@@ -1278,6 +1288,7 @@ export async function createHostDaemonApp(
   });
 
   const router = new CommandRouter({
+    antigravityLogin,
     macosWorkerSetup,
     sharedExecution,
     workspaceReads,
@@ -1611,6 +1622,7 @@ export async function createHostDaemonApp(
       desktopBrowserBroker.setConnected(session !== null);
 
       if (session === null) {
+        antigravityLogin.cancel();
         terminalManager.releaseOutputStreams();
         clearInteractiveInterruptRetry();
         interactiveInterruptRetryDelayMs = INTERACTIVE_INTERRUPT_RETRY_DELAY_MS;
@@ -1686,6 +1698,7 @@ export async function createHostDaemonApp(
       await eventSink.flush();
     },
     shutdownRuntimes: async () => {
+      antigravityLogin.dispose();
       previewTransport.dispose();
       idleProviderSessionReaper.stop();
       eventLoopStallMonitor.stop();

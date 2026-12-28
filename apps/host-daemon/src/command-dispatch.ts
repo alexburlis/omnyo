@@ -1082,6 +1082,11 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
   "host.write_file": mutateIsolatedHostCommand,
   "claude-profile/manage": (command, options) =>
     manageClaudeProfiles(command.request, options),
+  "provider.antigravity_login": async (command, options) =>
+    options.antigravityLogin?.handle(
+      command.request,
+      options.runtimeManager.getShellEnv().PATH,
+    ) ?? { status: "unavailable" },
   "provider.list_models": (command, options) =>
     withResolvedBridgeLaunch(command, options, async (args) =>
       options.listModels({

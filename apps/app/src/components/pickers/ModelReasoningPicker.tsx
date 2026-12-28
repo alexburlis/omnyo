@@ -698,7 +698,9 @@ export function ModelReasoningPicker({
       error: selectedLoadError,
       notice: selectedNotice,
       committable:
-        !modelIsLoading && (!requireVerifiedCatalog || modelCatalogIsVerified),
+        !modelIsLoading &&
+        selectedLoadError?.code !== "auth_required" &&
+        (!requireVerifiedCatalog || modelCatalogIsVerified),
       rows: modelOptions,
       moreRows: moreModelOptions,
       catalogRows: catalogModelOptions,
@@ -1894,6 +1896,7 @@ export function ModelReasoningPicker({
           matrix={{
             cli: {
               installs,
+              antigravityLogin: favorites.antigravityLogin,
               allowOtherProviders,
               selectedProviderId,
               searchQuery,

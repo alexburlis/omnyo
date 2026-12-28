@@ -78,12 +78,21 @@ function setupCatalogHost(
   let answer: ListModelsAnswer = (command) =>
     catalogAnswer(modelList(`${command.providerId}-model`));
 
+  const login = vi.fn((_action: string): HostRpcHandlerResult => ({
+    ok: true,
+    result: { status: "ready" },
+  }));
+
   const connect = (sessionId: string) => {
+    harness.deps.hub.recordAntigravityLoginSupport(sessionId);
+
     const responder = registerHostRpcResponder(harness, {
       hostId: host.id,
       sessionId,
       handle: (request) => {
         switch (request.command.type) {
+          case "provider.antigravity_login":
+            return login(request.command.request.action);
           case "provider.health":
             return healthAnswer("not_installed");
           case "provider.list_models":
@@ -124,6 +133,7 @@ function setupCatalogHost(
     hostId: host.id,
     sessionId: session.id,
     connect,
+    login,
     listRequests: connect(session.id),
     setAnswer(next: ListModelsAnswer) {
       answer = next;
@@ -137,6 +147,29 @@ function setupCatalogHost(
       );
     },
   };
+}
+
+const attemptId = "30ed5154-740d-4c28-9ee5-271192bd4dfc";
+
+function postLogin(
+  harness: TestAppHarness,
+  hostId: string,
+  input: object,
+  headers: Record<string, string> = {},
+) {
+  return harness.app.request(`/api/v1/hosts/${hostId}/antigravity-login`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-omnyo-gate-user-role": "owner",
+      "x-omnyo-gate-user-id": "relay-owner",
+      "x-omnyo-gate-auth": "session",
+      "x-omnyo-gate-caller-surface": "app",
+      "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+      ...headers,
+    },
+    body: JSON.stringify({ attemptId, ...input }),
+  });
 }
 
 function modelIds(response: { models: readonly { model: string }[] }) {
@@ -1045,6 +1078,177 @@ describe("provider model catalog store", () => {
           scopeKey: "",
         })?.modelsJson,
       ).toContain("model-two");
+    });
+  });
+
+  it("consumes a private challenge once and recovers immediately from a cached AGY failure", async () => {
+    await withTestHarness(async (harness) => {
+      const host = setupCatalogHost(harness, { id: "host-agy" });
+      const provider = "acp-antigravity";
+      host.setAnswer(() => errorAnswer("auth_required"));
+      expect((await host.read(provider)).modelLoadError?.code).toBe(
+        "auth_required",
+      );
+      host.login.mockReturnValueOnce({
+        ok: true,
+        result: {
+          status: "challenge",
+          url: "https://accounts.google.com/o/oauth2/v2/auth?state=synthetic",
+        },
+      });
+      const post = (body: object) => postLogin(harness, host.hostId, body);
+      const submit = { action: "submit", code: "synthetic-onetime-code" };
+      expect(await (await post(submit)).json()).toEqual({ status: "expired" });
+      const start = await post({ action: "start" });
+      expect(start.status).toBe(200);
+      expect(start.headers.get("cache-control")).toContain("no-store");
+      expect(await start.json()).toMatchObject({ status: "challenge" });
+      expect((await host.read(provider)).modelLoadError?.code).toBe(
+        "auth_required",
+      );
+      let attempts = 0;
+      host.setAnswer(() =>
+        ++attempts === 1
+          ? errorAnswer("command_failed")
+          : catalogAnswer(modelList("gemini-ready")),
+      );
+      expect(await (await post(submit)).json()).toEqual({ status: "ready" });
+      expect(await (await post(submit)).json()).toEqual({ status: "expired" });
+      expect(host.login.mock.calls).toEqual([["start"], ["submit"]]);
+      expect(modelIds(await host.read(provider))).toEqual(["gemini-ready"]);
+      expect(host.listRequests(provider)).toHaveLength(3);
+    });
+  });
+
+  it("ignores an older in-flight AGY failure after successful sign-in", async () => {
+    await withTestHarness(async (harness) => {
+      const host = setupCatalogHost(harness, { id: "host-agy-race" });
+      const held = createDeferredPromise<HostRpcHandlerResult>();
+      host.setAnswer(() => held.promise);
+      const old = host.read("acp-antigravity");
+      await vi.waitFor(() => expect(host.listRequests()).toHaveLength(1));
+      host.setAnswer(() => catalogAnswer(modelList("gemini-ready")));
+
+      const response = await postLogin(harness, host.hostId, {
+        action: "start",
+      });
+
+      held.resolve(errorAnswer("auth_required"));
+      await old;
+      expect(await response.json()).toEqual({ status: "ready" });
+      expect(modelIds(await host.read("acp-antigravity"))).toEqual([
+        "gemini-ready",
+      ]);
+    });
+  });
+
+  it("does not send an unknown login command to a legacy worker", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps, {
+        id: "host-agy-legacy",
+      });
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: () => errorAnswer("command_failed"),
+      });
+
+      const response = await postLogin(harness, host.id, { action: "start" });
+      expect(await response.json()).toEqual({ status: "unavailable" });
+      expect(responder.requests).toHaveLength(0);
+    });
+  });
+
+  it("requires a fresh model list even when the AGY CLI is already signed in", async () => {
+    await withTestHarness(async (harness) => {
+      const host = setupCatalogHost(harness, { id: "host-agy-warm" });
+      const provider = "acp-antigravity";
+      await host.read(provider);
+      await host.read("codex");
+      host.setAnswer(() => errorAnswer("auth_required"));
+
+      const response = await postLogin(harness, host.hostId, {
+        action: "start",
+      });
+
+      expect(await response.json()).toEqual({ status: "unavailable" });
+      expect((await host.read(provider)).modelLoadError?.code).toBe(
+        "auth_required",
+      );
+      expect(host.listRequests(provider)).toHaveLength(2);
+      await host.read("codex");
+      expect(host.listRequests("codex")).toHaveLength(1);
+    });
+  });
+
+  it("does not deliver an AGY code to a replacement worker or return raw worker errors", async () => {
+    await withTestHarness(async (harness) => {
+      const host = setupCatalogHost(harness, { id: "host-agy-changed" });
+      host.login.mockReturnValueOnce({
+        ok: true,
+        result: {
+          status: "challenge",
+          url: "https://accounts.google.com/o/oauth2/auth?state=synthetic",
+        },
+      });
+      const post = (input: object) => postLogin(harness, host.hostId, input);
+      expect(await (await post({ action: "start" })).json()).toMatchObject({
+        status: "challenge",
+      });
+
+      const replacement = seedSession(harness.deps, host.hostId, {
+        instanceId: "replacement",
+      });
+
+      host.connect(replacement.id);
+      expect(
+        await (await post({ action: "submit", code: "synthetic-code" })).json(),
+      ).toEqual({ status: "expired" });
+      expect(host.login).toHaveBeenCalledTimes(1);
+      host.login.mockReturnValueOnce({
+        ok: false,
+        errorCode: "command_failed",
+        errorMessage: "synthetic-private-output",
+      });
+      expect(await (await post({ action: "start" })).json()).toEqual({
+        status: "unavailable",
+      });
+    });
+  });
+
+  it("rejects non-app callers, cross-origin submissions and malformed codes before worker dispatch", async () => {
+    await withTestHarness(async (harness) => {
+      const host = setupCatalogHost(harness, { id: "host-agy-access" });
+
+      const denied: Record<string, string>[] = [
+        { "x-omnyo-gate-caller-surface": "cli" },
+        {
+          "x-omnyo-gate-auth": "machine",
+          "x-omnyo-gate-machine-id": "machine",
+        },
+        { origin: "https://other.invalid" },
+      ];
+
+      for (const headers of denied) {
+        const response = await postLogin(
+          harness,
+          host.hostId,
+          { action: "start" },
+          headers,
+        );
+
+        expect(response.status).toBe(403);
+      }
+
+      const invalid = await postLogin(harness, host.hostId, {
+        action: "submit",
+        code: "synthetic secret",
+      });
+
+      expect(invalid.status).toBe(400);
+      expect(await invalid.text()).not.toContain("synthetic");
+      expect(host.login).not.toHaveBeenCalled();
     });
   });
 

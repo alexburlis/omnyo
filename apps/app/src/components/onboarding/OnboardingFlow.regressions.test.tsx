@@ -168,6 +168,23 @@ vi.mock("@/components/provider-cli/provider-cli-install-store", () => ({
     `${hostId}:${providerId}`,
 }));
 
+vi.mock("@/components/pickers/AntigravitySignIn", () => ({
+  AntigravitySignIn: ({
+    hostId,
+    autoStart,
+    onSuccess,
+  }: {
+    hostId: string;
+    autoStart: boolean;
+    onSuccess: () => void;
+  }) =>
+    autoStart ? (
+      <button type="button" onClick={onSuccess}>
+        Verify {hostId}
+      </button>
+    ) : null,
+}));
+
 vi.mock("@/components/thread/terminal/ThreadTerminalView", () => ({
   ThreadTerminalView: () => <div data-testid="terminal" />,
 }));
@@ -835,6 +852,30 @@ describe("OnboardingFlow P0 & P1 regression checks", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open Omnyo anyway" }));
     expect(screen.getByText("App shell")).toBeTruthy();
+  });
+
+  it("opens Antigravity sign-in on the selected worker without creating a replayable terminal", async () => {
+    state.providerStates = [
+      {
+        providerId: "acp-antigravity",
+        displayName: "Antigravity",
+        status: "unauthenticated",
+        statusMessage: null,
+        accountEmail: null,
+        planLabel: null,
+        loginCommand: "agy acp --login",
+        localLoginCommand: null,
+        minimumSupportedVersion: null,
+      },
+    ];
+    renderFlow("agent", "first_run");
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+    const verify = await screen.findByRole("button", { name: "Verify host_1" });
+    expect(state.createTerminalMutateAsync).not.toHaveBeenCalled();
+    state.refetchStates.mockClear();
+    fireEvent.click(verify);
+    expect(state.refetchStates).toHaveBeenCalled();
+    expect(screen.queryByText("Verify host_1")).toBeNull();
   });
 
   it("U1: Account Pooler marks unauthenticated CLI Ready via Account Pooler and advances", async () => {

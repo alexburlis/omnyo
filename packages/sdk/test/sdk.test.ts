@@ -356,6 +356,41 @@ describe("@omnyo/sdk", () => {
     ]);
   });
 
+  it("submits the Antigravity code only in an uncached, non-redirectable POST body", async () => {
+    const { signal } = new AbortController();
+
+    const request = {
+      action: "submit",
+      attemptId: "829a6edd-38d1-401a-8c3d-ecbd1c28437f",
+      code: "fixture-code",
+    } as const;
+
+    const sdk = createOmnyoSdk({
+      transport: createHttpTransport({
+        baseUrl: "http://omnyo.test",
+        runtime: "node",
+        fetch: async (url, init) => {
+          expect(String(url)).toBe(
+            "http://omnyo.test/api/v1/hosts/host%2Ftest/antigravity-login",
+          );
+          expect(init?.signal).toBe(signal);
+          expect(init).toMatchObject({
+            method: "POST",
+            cache: "no-store",
+            redirect: "error",
+            body: JSON.stringify(request),
+          });
+
+          return Response.json({ status: "ready" });
+        },
+      }),
+    });
+
+    await expect(
+      sdk.hosts.antigravityLogin({ hostId: "host/test", request, signal }),
+    ).resolves.toEqual({ status: "ready" });
+  });
+
   it("reads provider installation events through the response instance", async () => {
     const events = [
       {

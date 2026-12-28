@@ -29,7 +29,6 @@ import {
   type ServerConnectionOptions,
 } from "./server-connection-support.js";
 import { isLikelySystemSuspensionDelay } from "@omnyo/process-utils";
-import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import { normalizeCaughtError, runtimeErrorLogFields } from "./error-utils.js";
 import { ServerResponseError } from "./server-client.js";
 import {
@@ -40,11 +39,6 @@ import { StreamSendWindow } from "./stream-send-window.js";
 
 export type { CreateReconnectingWebSocket } from "./server-connection-support.js";
 
-interface InvalidServerMessageArgs {
-  data: unknown;
-  error: Error;
-}
-
 const invalidHostRpcRequestEnvelopeSchema = z
   .object({
     type: z.literal("host-rpc.request"),
@@ -52,12 +46,6 @@ const invalidHostRpcRequestEnvelopeSchema = z
     command: z.object({ type: hostDaemonRpcCommandTypeSchema }).passthrough(),
   })
   .passthrough();
-
-interface ServerMessagePayloadSummary {
-  payloadLength: number;
-  payloadPreview: string;
-  payloadTruncated: boolean;
-}
 
 export type ServerSessionInvalidationSource =
   | "callTool"
@@ -77,8 +65,6 @@ export interface HandleServerSessionInvalidatedArgs {
 type SessionCloseHandler = (
   reason: HostDaemonSessionCloseReason,
 ) => void | Promise<void>;
-
-const SERVER_MESSAGE_PAYLOAD_PREVIEW_CHARS = 512;
 
 const BULK_SOCKET_HIGH_WATER_BYTES = 512 * 1024;
 
@@ -107,22 +93,12 @@ function recoverableMessageKey(
     case "terminal.exited":
       return `terminal.exited\u0000${message.terminalId}`;
     case "host-rpc.response":
+      if (message.commandType === "provider.antigravity_login") return null;
+
       return `host-rpc.response\u0000${message.requestId}`;
     default:
       return null;
   }
-}
-
-function summarizeServerMessagePayload(
-  data: unknown,
-): ServerMessagePayloadSummary {
-  const text = decodeWebSocketMessageData(data);
-
-  return {
-    payloadLength: text.length,
-    payloadPreview: sliceUtf16Head(text, SERVER_MESSAGE_PAYLOAD_PREVIEW_CHARS),
-    payloadTruncated: text.length > SERVER_MESSAGE_PAYLOAD_PREVIEW_CHARS,
-  };
 }
 
 interface HeartbeatState {
@@ -968,11 +944,8 @@ export class ServerConnection {
 
     try {
       decoded = JSON.parse(text);
-    } catch (error) {
-      this.handleInvalidServerMessage({
-        data,
-        error: normalizeCaughtError(error),
-      });
+    } catch {
+      this.handleInvalidServerMessage(text.length, "invalid_json");
 
       return;
     }
@@ -987,7 +960,7 @@ export class ServerConnection {
         this.options.logger.warn(
           {
             commandType: invalidRpcRequest.data.command.type,
-            err: message.error,
+            issueCode: message.error.issues[0]?.code,
             requestId: invalidRpcRequest.data.requestId,
           },
           "Rejected invalid host RPC command",
@@ -1004,7 +977,7 @@ export class ServerConnection {
         return;
       }
 
-      this.handleInvalidServerMessage({ data, error: message.error });
+      this.handleInvalidServerMessage(text.length, "invalid_message");
 
       return;
     }
@@ -1221,12 +1194,13 @@ export class ServerConnection {
     );
   }
 
-  private handleInvalidServerMessage(args: InvalidServerMessageArgs): void {
+  private handleInvalidServerMessage(
+    payloadLength: number,
+    reason: "invalid_json" | "invalid_message",
+  ): void {
+    // SAFETY: Malformed frames and parser errors can contain private login codes.
     this.options.logger.error(
-      {
-        err: args.error,
-        ...summarizeServerMessagePayload(args.data),
-      },
+      { reason, payloadLength },
       "Invalid server websocket message; closing connection",
     );
 

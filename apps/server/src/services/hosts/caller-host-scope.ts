@@ -37,6 +37,7 @@ const DIRECT_HOST_SCOPED_RPC_COMMANDS: ReadonlySet<string> = new Set([
   "host.delete_thread_storage",
   "thread.storage.delete",
   "claude-profile/manage",
+  "provider.antigravity_login",
 ]);
 
 const DIRECT_HOST_SCOPED_RPC_PREFIXES = [

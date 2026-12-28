@@ -48,7 +48,9 @@ import {
   ModelPickerCliInstall,
   matchesCliSearch,
 } from "./ModelPickerCliInstall";
+import { AntigravitySignIn } from "./AntigravitySignIn";
 import type { PickerCliInstall } from "./useModelPickerCatalogs";
+import type { ModelFavorites } from "./useModelFavorites";
 import type { ModelFavoriteChipItem } from "./model-favorites";
 import { favoriteUnavailableReason } from "./model-favorites";
 import { SpeedBolt } from "./ModelSpeedControl";
@@ -97,6 +99,7 @@ export interface ModelPickerMatrixFavorites {
 
 export interface ModelPickerMatrixProps {
   cli?: {
+    antigravityLogin?: ModelFavorites["antigravityLogin"];
     installs: ReadonlyMap<string, PickerCliInstall>;
     allowOtherProviders: boolean;
     selectedProviderId: string;
@@ -251,6 +254,22 @@ export function ModelPickerMatrix({
   onPointerNavigation,
 }: ModelPickerMatrixProps) {
   const installs = editing ? undefined : cli?.installs;
+  const login = editing ? null : cli?.antigravityLogin;
+  const agy = "acp-antigravity";
+
+  const extraLogin =
+    login &&
+    cli &&
+    allModels === null &&
+    !groups.some((group) => group.providerId === agy) &&
+    matchesCliSearch(
+      {
+        provider: agy,
+        status: { displayName: "Antigravity", executableName: "agy" },
+      },
+      cli.searchQuery,
+      cli.favoriteItems,
+    );
 
   const extraInstalls =
     !cli || !installs || allModels !== null
@@ -262,10 +281,20 @@ export function ModelPickerMatrix({
             !groups.some(
               (group) => group.providerId === install.issue.provider,
             ) &&
-            matchesCliSearch(install, cli.searchQuery, cli.favoriteItems),
+            matchesCliSearch(install.issue, cli.searchQuery, cli.favoriteItems),
         );
 
-  const installFor = (provider: string) => {
+  const actionFor = (provider: string) => {
+    if (login && provider === agy) {
+      return (
+        <div role="row" className="col-span-full">
+          <div role="gridcell" className="px-2 py-1">
+            <AntigravitySignIn key={login.hostId} {...login} />
+          </div>
+        </div>
+      );
+    }
+
     const install = installs?.get(provider);
 
     return install ? <ModelPickerCliInstall install={install} /> : null;
@@ -428,7 +457,7 @@ export function ModelPickerMatrix({
                 claimMenu={claimMenu}
               />
               {lastFavoriteByProvider.get(row.providerId) === row
-                ? installFor(row.providerId)
+                ? actionFor(row.providerId)
                 : null}
             </Fragment>
           )}
@@ -449,8 +478,10 @@ export function ModelPickerMatrix({
           {group.notice === null ? null : (
             <MatrixGroupNotice notice={group.notice} />
           )}
-          {installFor(group.providerId)}
-          {!installs?.has(group.providerId) || group.body.kind === "rows" ? (
+          {actionFor(group.providerId)}
+          {(!installs?.has(group.providerId) &&
+            !(login && group.providerId === agy)) ||
+          group.body.kind === "rows" ? (
             <MatrixGroupBody
               group={group}
               renderRow={renderRow}
@@ -464,7 +495,11 @@ export function ModelPickerMatrix({
       {extraInstalls.map((install) => (
         <ModelPickerCliInstall key={install.issue.provider} install={install} />
       ))}
-      {isSearching && groups.length === 0 && extraInstalls.length === 0 ? (
+      {extraLogin ? actionFor(agy) : null}
+      {isSearching &&
+      groups.length === 0 &&
+      extraInstalls.length === 0 &&
+      !extraLogin ? (
         <div
           className={cn(
             "col-span-full px-2 text-muted-foreground",
