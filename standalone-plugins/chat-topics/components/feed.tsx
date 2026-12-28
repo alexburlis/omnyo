@@ -2380,7 +2380,15 @@ export function InboxFeed({
   const navigate = experimental_useAppNavigate();
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const sectionContainersRef = useRef<Record<InboxSectionKey, RefObject<HTMLElement | null>>>({
+  const sectionContainersRef = useRef<{
+    need: RefObject<HTMLDivElement | null>;
+    failed: RefObject<HTMLDivElement | null>;
+    run: RefObject<HTMLElement | null>;
+    finished: RefObject<HTMLElement | null>;
+    ready: RefObject<HTMLElement | null>;
+    waiting: RefObject<HTMLDivElement | null>;
+    shelf: RefObject<HTMLElement | null>;
+  }>({
     need: { current: null },
     failed: { current: null },
     run: { current: null },
@@ -2801,7 +2809,7 @@ export function InboxFeed({
       let threadId: string | null = itemThreadId(target);
 
       while (threadId !== null) {
-        const parentId = tree.nodes.get(threadId)?.thread.parentThreadId ?? null;
+        const parentId: string | null = tree.nodes.get(threadId)?.thread.parentThreadId ?? null;
 
         if (parentId === null) break;
 

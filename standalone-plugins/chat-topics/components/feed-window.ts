@@ -96,26 +96,25 @@ export function computeSectionWindow(
     };
   }
 
-  const heights = new Array<number>(n);
-  const offsets = new Array<number>(n + 1);
-  offsets[0] = 0;
+  const heights: number[] = [];
+  const offsets: number[] = [0];
 
   for (let i = 0; i < n; i++) {
     const item = items[i];
     const estimated = validHeight(item.estimatedHeight, DEFAULT_ROW_HEIGHT);
     const height = validHeight(input.measuredHeights.get(item.key), estimated);
-    heights[i] = height;
-    offsets[i + 1] = offsets[i] + height;
+    heights.push(height);
+    offsets.push(offsets[i] + height);
   }
 
   const totalHeight = offsets[n];
 
   if (n <= threshold) {
-    const segments: SectionWindowSegment[] = new Array(n);
-
-    for (let i = 0; i < n; i++) {
-      segments[i] = { kind: "item", index: i, key: items[i].key };
-    }
+    const segments: SectionWindowSegment[] = Array.from({ length: n }, (_, i) => ({
+      kind: "item",
+      index: i,
+      key: items[i].key,
+    }));
 
     return {
       virtualized: false,
