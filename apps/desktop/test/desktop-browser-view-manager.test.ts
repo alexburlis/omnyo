@@ -2010,7 +2010,7 @@ describe("DesktopBrowserViewManager", () => {
         threadId: "thread-other",
         url: "https://example.com/other",
         bounds: { x: 0, y: 0, width: 100, height: 100 },
-        visible: false,
+        visible: true,
       },
     });
 
