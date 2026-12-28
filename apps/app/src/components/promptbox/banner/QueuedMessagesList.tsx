@@ -112,7 +112,6 @@ import {
   cancelVoiceTranscriptionJob,
   useOptimisticVoiceMeta,
 } from "@/lib/voice-transcription-store";
-import { PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS } from "@/components/promptbox/banner/prompt-banner-actions";
 import { QueuedMessageStartOnMenu } from "@/components/promptbox/banner/QueuedMessageStartOnMenu";
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
 import { OverflowFade } from "@/components/ui/overflow-fade";
@@ -913,6 +912,9 @@ function QueuedMessageProcessingLine({ label }: { label: string }) {
   );
 }
 
+const QUEUE_ACTIONS_CLASS =
+  "pointer-events-none absolute z-20 -my-1 shrink-0 opacity-0 group-hover/dispatch-row:static group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:static group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100";
+
 const QueuedMessageRow = memo(function QueuedMessageRow({
   senderLabel,
   queuedMessage,
@@ -1073,6 +1075,13 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
             <div
               className={cn(
                 "min-w-0 flex-1 py-1",
+                !pendingVoice &&
+                  !isProcessing && [
+                    "[--queue-fade:linear-gradient(to_left,transparent,black_1rem)]",
+                    mobileActionsExpanded
+                      ? "mask-(--queue-fade)"
+                      : "group-hover/dispatch-row:mask-(--queue-fade) group-focus-within/dispatch-row:mask-(--queue-fade) [@media(hover:none)]:mask-(--queue-fade)",
+                  ],
                 (senderLabel !== null || hasWaitLine || isProcessing) &&
                   "py-1.5",
               )}
@@ -1193,13 +1202,12 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                   ref={actionsRef}
                   data-queued-message-actions=""
                   className={cn(
-                    PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                    "pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
+                    QUEUE_ACTIONS_CLASS,
+                    "items-center gap-0.5 md:flex",
                     trailingToggle !== null ? "right-16" : "right-2.5",
                     mobileActionsExpanded
-                      ? "flex pointer-events-auto opacity-100"
+                      ? "static flex pointer-events-auto opacity-100"
                       : "max-md:hidden",
-                    "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
                   )}
                 >
                   {startOnThreadId === null ? null : (
@@ -1288,11 +1296,10 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                   size="icon"
                   variant="ghost"
                   className={cn(
-                    PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                    "pointer-events-none absolute top-1/2 z-20 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
+                    QUEUE_ACTIONS_CLASS,
+                    "text-muted-foreground md:[@media(hover:hover)]:hidden",
                     trailingToggle !== null ? "right-16" : "right-2.5",
-                    "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
-                    "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+                    "[@media(hover:none)]:static [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
                     compact ? "size-7" : "size-8",
                     mobileActionsExpanded && "hidden",
                   )}

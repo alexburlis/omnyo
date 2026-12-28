@@ -856,6 +856,30 @@ describe("QueuedMessagesList", () => {
     }
   });
 
+  it("keeps the composer visible through scheduled message controls", () => {
+    const { container, getByRole } = renderQueuedMessages([
+      {
+        ...makeQueuedMessage("q_scheduled", "Scheduled message"),
+        waitingOn: { kind: "time" },
+        sendAt: Date.now() + 60_000,
+      },
+    ]);
+
+    const actions = container.querySelector("[data-queued-message-actions]");
+    const more = getByRole("button", { name: "Queued message 1 actions" });
+
+    expect(
+      actions?.contains(getByRole("button", { name: "Edit queued message 1" })),
+    ).toBe(true);
+
+    for (const control of [actions, more]) {
+      expect(control?.className).not.toContain("bg-surface-raised-solid");
+      expect(control?.className).not.toContain(
+        "before:to-surface-raised-solid",
+      );
+    }
+  });
+
   it("limits collapsed action hiding to compact widths", () => {
     const { container } = renderQueuedMessages([
       makeQueuedMessage("q_one", "First queued message"),
