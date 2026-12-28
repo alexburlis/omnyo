@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -203,15 +204,18 @@ export function ChatNotices({
     };
   }, [placement, shown.length]);
 
-  const live =
-    sidebar.status === "ready"
-      ? new Map<string, LiveChatNotice>(
-          stack.entries.map((entry) => [
-            entry.notice.threadId,
-            liveChatNotice(sidebar, entry.notice.threadId),
-          ]),
-        )
-      : null;
+  const live = useMemo(
+    () =>
+      stack.entries.length > 0 && sidebar.status === "ready"
+        ? new Map<string, LiveChatNotice>(
+            stack.entries.map((entry) => [
+              entry.notice.threadId,
+              liveChatNotice(sidebar, entry.notice.threadId),
+            ]),
+          )
+        : null,
+    [sidebar, stack.entries],
+  );
 
   useLayoutEffect(() => {
     send({
@@ -222,7 +226,7 @@ export function ChatNotices({
         mode: placement.mode,
       },
     });
-  });
+  }, [live, openThreadId, placement.mode, send]);
 
   useEffect(() => {
     const due = nextChatNoticeDeadline(stack);

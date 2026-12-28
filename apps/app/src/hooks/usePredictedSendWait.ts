@@ -6,6 +6,27 @@ import { predictCachedThreadSendWait } from "@/hooks/cache-owners/thread-runtime
 
 const NO_SUBSCRIPTION = (): (() => void) => () => {};
 
+function isRelevantSendWaitQueryKey(
+  queryKey: readonly unknown[],
+  threadId: string,
+): boolean {
+  const prefix = queryKey[0];
+
+  if (
+    prefix === "thread" ||
+    prefix === "threadPluginBootstrap" ||
+    prefix === "threadQueuedMessages"
+  ) {
+    return queryKey[1] === threadId;
+  }
+
+  return (
+    prefix === "hosts" ||
+    prefix === "systemAppUpdate" ||
+    prefix === "environment"
+  );
+}
+
 export function usePredictedSendWait({
   enabled,
   mode,
@@ -18,8 +39,13 @@ export function usePredictedSendWait({
   const queryClient = useQueryClient();
 
   const subscribe = useCallback(
-    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
-    [queryClient],
+    (onChange: () => void) =>
+      queryClient.getQueryCache().subscribe((event) => {
+        if (isRelevantSendWaitQueryKey(event.query.queryKey, threadId)) {
+          onChange();
+        }
+      }),
+    [queryClient, threadId],
   );
 
   const readSnapshot = useCallback(() => {

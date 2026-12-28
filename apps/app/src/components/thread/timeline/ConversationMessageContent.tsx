@@ -759,6 +759,7 @@ function AssistantConversationMessage({
         content={
           streamingSplit === null ? liveMarkdown : streamingSplit.settled
         }
+        disableGlobalCache={streaming}
         incrementalBlocks
         streamingTail={streaming && streamingSplit === null}
         streamingTailOwner={`${threadId}:${id}:${turnId ?? ""}`}

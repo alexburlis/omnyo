@@ -73,9 +73,22 @@ const ENVIRONMENT_INVALIDATION_DEBOUNCE_MS = 250;
 
 const ENVIRONMENT_INVALIDATION_MAX_WAIT_MS = 500;
 
-const UNFOCUSED_THREAD_INVALIDATION_DEBOUNCE_MS = 1_000;
+const BACKGROUND_THREAD_INVALIDATION_DEBOUNCE_MS = 1_500;
 
-const UNFOCUSED_THREAD_INVALIDATION_MAX_WAIT_MS = 2_500;
+const BACKGROUND_THREAD_INVALIDATION_MAX_WAIT_MS = 2_500;
+
+const BACKGROUND_THREAD_PATCH_COALESCE_MS = 150;
+
+function hasRealtimeThreadPatch(
+  message: Extract<ChangedMessage, { entity: "thread" }>,
+): boolean {
+  if (message.metadata?.listEntry !== undefined) return true;
+
+  return message.changes.some(
+    (changeKind) =>
+      (REALTIME_THREAD_CHANGE_REGISTRY[changeKind]?.patch?.length ?? 0) > 0,
+  );
+}
 
 function isWindowUnfocused(): boolean {
   return (
@@ -477,9 +490,79 @@ export function createRealtimeCacheEffects({
     },
   });
 
+  const pendingBackgroundThreadPatches = new Map<
+    string,
+    {
+      changes: Set<ThreadChangeKind>;
+      hasPendingInteraction: ThreadChangeMetadata["hasPendingInteraction"];
+      listEntry: ThreadChangeMetadata["listEntry"];
+      statusChange: ThreadChangeMetadata["statusChange"];
+    }
+  >();
+
+  const flushBackgroundThreadPatches = (): void => {
+    if (pendingBackgroundThreadPatches.size === 0) return;
+
+    const batch = Array.from(pendingBackgroundThreadPatches.entries());
+    pendingBackgroundThreadPatches.clear();
+
+    for (const [threadId, patch] of batch) {
+      applyRealtimeThreadPatches(Array.from(patch.changes), {
+        hasPendingInteraction: patch.hasPendingInteraction,
+        listEntry: patch.listEntry,
+        queryClient,
+        statusChange: patch.statusChange,
+        threadId,
+      });
+    }
+  };
+
+  const backgroundPatchScheduler = createDebouncedCallbackScheduler({
+    debounceMs: BACKGROUND_THREAD_PATCH_COALESCE_MS,
+    maxWaitMs: BACKGROUND_THREAD_PATCH_COALESCE_MS,
+    onFlush: flushBackgroundThreadPatches,
+  });
+
+  const scheduleBackgroundThreadPatch = (
+    threadId: string,
+    message: Extract<ChangedMessage, { entity: "thread" }>,
+  ): void => {
+    const existing = pendingBackgroundThreadPatches.get(threadId);
+    const metadata = message.metadata;
+
+    if (existing) {
+      addAll(existing.changes, message.changes);
+
+      if (metadata?.hasPendingInteraction !== undefined) {
+        existing.hasPendingInteraction = metadata.hasPendingInteraction;
+      }
+
+      if (metadata?.listEntry !== undefined) {
+        existing.listEntry = metadata.listEntry;
+      }
+
+      if (metadata?.statusChange !== undefined) {
+        existing.statusChange =
+          existing.statusChange !== undefined &&
+          existing.statusChange.updatedAt > metadata.statusChange.updatedAt
+            ? existing.statusChange
+            : metadata.statusChange;
+      }
+    } else {
+      pendingBackgroundThreadPatches.set(threadId, {
+        changes: new Set(message.changes),
+        hasPendingInteraction: metadata?.hasPendingInteraction,
+        listEntry: metadata?.listEntry,
+        statusChange: metadata?.statusChange,
+      });
+    }
+
+    backgroundPatchScheduler.schedule();
+  };
+
   const unfocusedInvalidationScheduler = createDebouncedCallbackScheduler({
-    debounceMs: UNFOCUSED_THREAD_INVALIDATION_DEBOUNCE_MS,
-    maxWaitMs: UNFOCUSED_THREAD_INVALIDATION_MAX_WAIT_MS,
+    debounceMs: BACKGROUND_THREAD_INVALIDATION_DEBOUNCE_MS,
+    maxWaitMs: BACKGROUND_THREAD_INVALIDATION_MAX_WAIT_MS,
     onFlush: () => {
       flushThreadInvalidations(queryClient, unfocusedThreadChangeState);
     },
@@ -581,6 +664,7 @@ export function createRealtimeCacheEffects({
   };
 
   const flushUnfocusedThreadChanges = (): void => {
+    backgroundPatchScheduler.flush();
     unfocusedInvalidationScheduler.flush();
   };
 
@@ -605,9 +689,11 @@ export function createRealtimeCacheEffects({
       }
 
       invalidationScheduler.dispose();
+      backgroundPatchScheduler.dispose();
       unfocusedInvalidationScheduler.dispose();
       environmentInvalidator.dispose();
       disposeTrailingActiveRefetches(queryClient);
+      pendingBackgroundThreadPatches.clear();
       resetThreadChangeState(threadChangeState);
       resetThreadChangeState(unfocusedThreadChangeState);
     },
@@ -633,16 +719,6 @@ export function createRealtimeCacheEffects({
         case "thread": {
           applyUrgentThreadChanges(message.changes, { queryClient });
 
-          if (message.id) {
-            applyRealtimeThreadPatches(message.changes, {
-              hasPendingInteraction: message.metadata?.hasPendingInteraction,
-              listEntry: message.metadata?.listEntry,
-              queryClient,
-              statusChange: message.metadata?.statusChange,
-              threadId: message.id,
-            });
-          }
-
           const windowUnfocused = isWindowUnfocused();
 
           const activeTimelineQuery =
@@ -654,6 +730,52 @@ export function createRealtimeCacheEffects({
 
           const isActiveThread = activeTimelineQuery?.isActive() === true;
 
+          const { debounced, immediate } =
+            partitionThreadChangesByFlushPriority(message.changes);
+
+          if (message.id) {
+            if (isActiveThread || immediate !== null) {
+              const priorPatch = pendingBackgroundThreadPatches.get(message.id);
+
+              if (priorPatch !== undefined) {
+                pendingBackgroundThreadPatches.delete(message.id);
+                const mergedChanges = new Set(priorPatch.changes);
+                addAll(mergedChanges, message.changes);
+
+                const statusChange =
+                  message.metadata?.statusChange !== undefined
+                    ? priorPatch.statusChange !== undefined &&
+                      priorPatch.statusChange.updatedAt >
+                        message.metadata.statusChange.updatedAt
+                      ? priorPatch.statusChange
+                      : message.metadata.statusChange
+                    : priorPatch.statusChange;
+
+                applyRealtimeThreadPatches(Array.from(mergedChanges), {
+                  hasPendingInteraction:
+                    message.metadata?.hasPendingInteraction ??
+                    priorPatch.hasPendingInteraction,
+                  listEntry:
+                    message.metadata?.listEntry ?? priorPatch.listEntry,
+                  queryClient,
+                  statusChange,
+                  threadId: message.id,
+                });
+              } else {
+                applyRealtimeThreadPatches(message.changes, {
+                  hasPendingInteraction:
+                    message.metadata?.hasPendingInteraction,
+                  listEntry: message.metadata?.listEntry,
+                  queryClient,
+                  statusChange: message.metadata?.statusChange,
+                  threadId: message.id,
+                });
+              }
+            } else if (hasRealtimeThreadPatch(message)) {
+              scheduleBackgroundThreadPatch(message.id, message);
+            }
+          }
+
           if (
             message.metadata?.eventTypes?.some(
               (eventType) =>
@@ -662,9 +784,15 @@ export function createRealtimeCacheEffects({
                 eventType === "client/turn/requested",
             )
           ) {
-            unfocusedInvalidationScheduler.flush();
-            recordThreadChange(threadChangeState, message);
-            invalidationScheduler.flush();
+            if (isActiveThread) {
+              unfocusedInvalidationScheduler.flush();
+              recordThreadChange(threadChangeState, message);
+              invalidationScheduler.flush();
+            } else {
+              recordThreadChange(unfocusedThreadChangeState, message);
+              unfocusedInvalidationScheduler.schedule();
+            }
+
             break;
           }
 
@@ -699,11 +827,8 @@ export function createRealtimeCacheEffects({
             }
           }
 
-          const { debounced, immediate } =
-            partitionThreadChangesByFlushPriority(message.changes);
-
           if (debounced) {
-            if (windowUnfocused && !isActiveThread) {
+            if (!isActiveThread) {
               recordThreadChange(unfocusedThreadChangeState, {
                 ...message,
                 changes: debounced,

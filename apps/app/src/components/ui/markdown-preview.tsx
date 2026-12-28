@@ -133,8 +133,8 @@ import {
   findMarkdownPieceCandidates,
   resolveMarkdownPieces,
   resolveMarkdownPiecesUnlessHtml,
-  type MarkdownPieceCache,
   type MarkdownPieceRenderConfig,
+  type ResolvedMarkdownPieces,
 } from "./markdown-incremental-pieces.js";
 import { wrapStreamingTailWords } from "./markdown-streaming-words.js";
 import {
@@ -170,6 +170,7 @@ interface MarkdownPreviewProps {
   allowHtml?: boolean;
   className?: string;
   content: string;
+  disableGlobalCache?: boolean;
   sourcePrefix?: string;
   imagePolicy?: MarkdownImagePolicy;
   incrementalBlocks?: boolean;
@@ -527,6 +528,8 @@ const areMarkdownPreviewPropsEqual: MarkdownPreviewPropsEqual = (
   (previous.allowHtml ?? false) === (next.allowHtml ?? false) &&
   previous.className === next.className &&
   previous.content === next.content &&
+  (previous.disableGlobalCache ?? false) ===
+    (next.disableGlobalCache ?? false) &&
   (previous.sourcePrefix ?? "") === (next.sourcePrefix ?? "") &&
   (previous.imagePolicy ?? "render") === (next.imagePolicy ?? "render") &&
   (previous.incrementalBlocks ?? false) === (next.incrementalBlocks ?? false) &&
@@ -2583,9 +2586,18 @@ function MarkdownFrontmatter({ source }: { source: string }) {
   );
 }
 
-const MARKDOWN_PIECE_LRU_MAX = 256;
+const MARKDOWN_PIECE_LRU_MAX = 32;
 
-const markdownPieceLru = new Map<string, MarkdownPieceCache>();
+const MARKDOWN_PIECE_LRU_MAX_CHARS = 2_000_000;
+
+interface MarkdownPieceLruEntry {
+  charLength: number;
+  result: ResolvedMarkdownPieces | null;
+}
+
+const markdownPieceLru = new Map<string, MarkdownPieceLruEntry>();
+
+let markdownPieceLruChars = 0;
 
 const markdownConfigObjectIds = new WeakMap<object, number>();
 
@@ -2604,7 +2616,9 @@ function getMarkdownConfigObjectId(value: object | null | undefined): number {
   return id;
 }
 
-function getMarkdownPieceLruEntry(key: string): MarkdownPieceCache | undefined {
+function getMarkdownPieceLruEntry(
+  key: string,
+): MarkdownPieceLruEntry | undefined {
   const existing = markdownPieceLru.get(key);
 
   if (existing === undefined) return undefined;
@@ -2616,18 +2630,30 @@ function getMarkdownPieceLruEntry(key: string): MarkdownPieceCache | undefined {
 
 function setMarkdownPieceLruEntry(
   key: string,
-  entry: MarkdownPieceCache,
+  charLength: number,
+  result: ResolvedMarkdownPieces | null,
 ): void {
-  if (markdownPieceLru.has(key)) {
+  const previous = markdownPieceLru.get(key);
+
+  if (previous !== undefined) {
+    markdownPieceLruChars -= previous.charLength;
     markdownPieceLru.delete(key);
   }
 
-  markdownPieceLru.set(key, entry);
+  if (charLength > MARKDOWN_PIECE_LRU_MAX_CHARS) return;
 
-  if (markdownPieceLru.size > MARKDOWN_PIECE_LRU_MAX) {
-    const oldest = markdownPieceLru.keys().next().value;
+  markdownPieceLru.set(key, { charLength, result });
+  markdownPieceLruChars += charLength;
 
-    if (oldest !== undefined) markdownPieceLru.delete(oldest);
+  while (
+    markdownPieceLru.size > MARKDOWN_PIECE_LRU_MAX ||
+    markdownPieceLruChars > MARKDOWN_PIECE_LRU_MAX_CHARS
+  ) {
+    const oldest = markdownPieceLru.entries().next().value;
+
+    if (oldest === undefined) break;
+    markdownPieceLruChars -= oldest[1].charLength;
+    markdownPieceLru.delete(oldest[0]);
   }
 }
 
@@ -2635,6 +2661,7 @@ function MarkdownPreviewComponent({
   allowHtml = false,
   className,
   content,
+  disableGlobalCache = false,
   sourcePrefix = "",
   imagePolicy = "render",
   incrementalBlocks = false,
@@ -2969,7 +2996,13 @@ function MarkdownPreviewComponent({
   ]);
 
   const markdownPieceLruKey = useMemo(() => {
-    if (!usesIncrementalBlocks || usesWorker || streamingTail) return null;
+    if (
+      !usesIncrementalBlocks ||
+      usesWorker ||
+      streamingTail ||
+      disableGlobalCache
+    )
+      return null;
 
     return [
       preferredTheme,
@@ -2990,6 +3023,7 @@ function MarkdownPreviewComponent({
   }, [
     body,
     codeFenceRegistry,
+    disableGlobalCache,
     hasMessageDirectives,
     imagePolicy,
     linkRouting,
@@ -3010,18 +3044,27 @@ function MarkdownPreviewComponent({
     if (!usesIncrementalBlocks || usesWorker) return null;
 
     if (markdownPieceLruKey !== null) {
-      let cached = getMarkdownPieceLruEntry(markdownPieceLruKey);
+      const cached = getMarkdownPieceLruEntry(markdownPieceLruKey);
 
-      if (cached === undefined) {
-        cached = createMarkdownPieceCache();
-        setMarkdownPieceLruEntry(markdownPieceLruKey, cached);
+      if (cached !== undefined) {
+        return cached.result;
       }
 
-      const config = cached.config ?? markdownPieceRenderConfig;
+      const result = mayRenderHtml
+        ? resolveMarkdownPiecesUnlessHtml(
+            markdownPieceCache,
+            markdownPieceRenderConfig,
+            body,
+          )
+        : resolveMarkdownPieces(
+            markdownPieceCache,
+            markdownPieceRenderConfig,
+            body,
+          );
 
-      return mayRenderHtml
-        ? resolveMarkdownPiecesUnlessHtml(cached, config, body)
-        : resolveMarkdownPieces(cached, config, body);
+      setMarkdownPieceLruEntry(markdownPieceLruKey, body.length, result);
+
+      return result;
     }
 
     return mayRenderHtml

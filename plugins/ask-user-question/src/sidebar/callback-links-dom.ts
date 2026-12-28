@@ -66,6 +66,11 @@ const ACTIVE_PULSES = 2;
 
 const OBSERVER_INIT: MutationObserverInit = { childList: true, subtree: true };
 
+const BODY_OBSERVER_INIT: MutationObserverInit = {
+  childList: true,
+  subtree: false,
+};
+
 const SOURCE_STATE: Record<
   LinkEdge["sourceState"],
   {
@@ -494,13 +499,17 @@ export class CallbackLinksDecorator {
         if (
           this.roots.length > 0 &&
           this.roots.every((root) => root.isConnected)
-        )
+        ) {
+          this.shellObserver?.disconnect();
+
           return;
+        }
+
         this.schedule();
       });
-      this.shellObserver.observe(document.body, OBSERVER_INIT);
       this.ancestorAttrObserver = new MutationObserver(() => this.schedule());
       this.resizeObserver = new ResizeObserver(() => this.schedule());
+      this.reobserve();
       document.addEventListener("pointerover", this.onPointerBoundary, true);
       document.addEventListener("pointerout", this.onPointerBoundary, true);
       document.addEventListener("pointermove", this.onPointerMove, true);
@@ -599,11 +608,11 @@ export class CallbackLinksDecorator {
   private reobserve(): void {
     const roots = Array.from(document.querySelectorAll(SCROLL_ROOT));
 
-    if (
+    const unchanged =
       roots.length === this.roots.length &&
-      roots.every((root, i) => root === this.roots[i])
-    )
-      return;
+      roots.every((root, i) => root === this.roots[i]);
+
+    if (unchanged && roots.length > 0) return;
 
     for (const root of this.roots)
       root.removeEventListener("scroll", this.onLayout);
@@ -611,6 +620,16 @@ export class CallbackLinksDecorator {
     this.ancestorAttrObserver?.disconnect();
     this.resizeObserver?.disconnect();
     this.roots = roots;
+
+    if (roots.length === 0) {
+      if (document.body) {
+        this.shellObserver?.observe(document.body, BODY_OBSERVER_INIT);
+      }
+
+      return;
+    }
+
+    this.shellObserver?.disconnect();
 
     const ancestors = new Set<Element>();
 

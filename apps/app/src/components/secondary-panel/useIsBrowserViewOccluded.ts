@@ -304,7 +304,21 @@ export function observeNativeViewOcclusion(
     return false;
   }
 
-  const mutations = new MutationObserver((records) => {
+  const PORTAL_OBSERVER_INIT: MutationObserverInit = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: [
+      "data-omnyo-portaled-overlay",
+      "aria-modal",
+      "open",
+      "popover",
+    ],
+  };
+
+  const portalObservers = new Map<Element, MutationObserver>();
+
+  const onMutations = (records: MutationRecord[]) => {
     for (const record of records) {
       if (record.type === "attributes") {
         dirty = true;
@@ -323,19 +337,82 @@ export function observeNativeViewOcclusion(
         return;
       }
     }
+  };
+
+  function isPortalRootCandidate(node: Node): node is Element {
+    return (
+      node instanceof Element &&
+      node.id !== "root" &&
+      node !== content &&
+      (content == null || !node.contains(content)) &&
+      node.querySelector("[data-app-content-shell]") === null
+    );
+  }
+
+  function observePortalRoot(root: Element): void {
+    if (portalObservers.has(root)) return;
+    const observer = new MutationObserver(onMutations);
+    observer.observe(root, PORTAL_OBSERVER_INIT);
+    portalObservers.set(root, observer);
+  }
+
+  function unobservePortalRoot(root: Node): void {
+    if (!(root instanceof Element)) return;
+    const observer = portalObservers.get(root);
+
+    if (observer === undefined) return;
+    observer.disconnect();
+    portalObservers.delete(root);
+  }
+
+  const mutations = new MutationObserver((records) => {
+    let changed = false;
+
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (isPortalRootCandidate(node)) {
+          observePortalRoot(node);
+        }
+      }
+
+      for (const node of record.removedNodes) {
+        unobservePortalRoot(node);
+      }
+
+      if (
+        touchesOverlayNode(record.addedNodes) ||
+        touchesOverlayNode(record.removedNodes)
+      ) {
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      dirty = true;
+      schedule();
+    }
   });
 
   mutations.observe(document.body, {
     childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: [
-      "data-omnyo-portaled-overlay",
-      "aria-modal",
-      "open",
-      "popover",
-    ],
+    subtree: false,
   });
+
+  const shelf =
+    content?.closest('[data-testid="secondary-panel-shelf"]') ?? null;
+
+  if (shelf !== null && shelf !== document.body) {
+    mutations.observe(shelf, {
+      childList: true,
+      subtree: false,
+    });
+  }
+
+  for (const child of document.body.children) {
+    if (isPortalRootCandidate(child)) {
+      observePortalRoot(child);
+    }
+  }
 
   const onFilteredAnimationEvent = (event: Event) => {
     if (
@@ -402,6 +479,9 @@ export function observeNativeViewOcclusion(
 
   return () => {
     mutations.disconnect();
+
+    for (const observer of portalObservers.values()) observer.disconnect();
+    portalObservers.clear();
     overlayAttrObserver.disconnect();
     observedOverlayAttrs.clear();
 

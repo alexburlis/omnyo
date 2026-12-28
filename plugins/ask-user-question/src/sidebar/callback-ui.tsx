@@ -7,7 +7,13 @@ type CallbackSnapshot = {
   status: "loading" | "ready" | "error";
 };
 
-const CALLBACK_CHANGE_DEBOUNCE_MS = 500;
+const CALLBACK_CHANGE_DEBOUNCE_MS = 1_500;
+
+const CALLBACK_RELEVANT_CHANGES = new Set([
+  "interactions-changed",
+  "work-changed",
+  "status-changed",
+]);
 
 export function useCallbackWaits(enabled = true): CallbackSnapshot {
   const [snapshot, setSnapshot] = useState<CallbackSnapshot>({
@@ -55,7 +61,17 @@ export function useCallbackWaits(enabled = true): CallbackSnapshot {
 
     const stop = sdk.subscribe({
       event: "thread:changed",
-      callback: scheduleRefresh,
+      callback: (event) => {
+        const hasRelevantChange = event.changes.some((change) =>
+          CALLBACK_RELEVANT_CHANGES.has(change),
+        );
+
+        const hasTurnCompleted =
+          event.metadata?.eventTypes?.includes("turn/completed") === true;
+
+        if (!hasRelevantChange && !hasTurnCompleted) return;
+        scheduleRefresh();
+      },
     });
 
     return () => {
