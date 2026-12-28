@@ -3,28 +3,48 @@ import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { createAutomation } from "./data.js";
 import { recoverTargetWaits, syncTargetWait } from "./target-wait.js";
 
-describe("target wait retry classification", () => {
-  it("treats HTTP 409 archived thread responses as terminal and stops retrying", async () => {
-    const host = createFakePluginHost({ pluginId: "automations" });
-    const db = host.api.storage.database();
-
-    const row = createAutomation(db, {
-      projectId: "proj_1",
-      name: "Archived target",
-      enabled: true,
-      triggerType: "once",
-      intervalMs: null,
-      cronExpression: null,
-      timezone: null,
-      nextRunAt: Date.now() + 60_000,
+function seedAutomationWithTarget(
+  db: ReturnType<
+    ReturnType<typeof createFakePluginHost>["api"]["storage"]["database"]
+  >,
+  args: { name: string; targetThreadId: string },
+) {
+  const row = createAutomation(db, {
+    projectId: "proj_1",
+    name: args.name,
+    enabled: true,
+    trigger: { triggerType: "schedule", cron: "0 9 * * *", timezone: "UTC" },
+    runMode: "agent",
+    execution: {
+      mode: "agent",
       prompt: "check",
       providerId: "codex",
       model: "gpt-5",
       reasoningLevel: "high",
       permissionMode: "accept-edits",
-      environmentTargetJson: JSON.stringify({ type: "project-default" }),
+      environment: { type: "project-default" },
+    },
+    origin: "human",
+    createdByThreadId: null,
+    nextRunAt: Date.now() + 60_000,
+  });
+
+  db.prepare("UPDATE automations SET target_thread_id = ? WHERE id = ?").run(
+    args.targetThreadId,
+    row.id,
+  );
+
+  return row;
+}
+
+describe("target wait retry classification", () => {
+  it("treats HTTP 409 archived thread responses as terminal and stops retrying", async () => {
+    const host = createFakePluginHost({ pluginId: "automations" });
+    const db = host.api.storage.database();
+
+    const row = seedAutomationWithTarget(db, {
+      name: "Archived target",
       targetThreadId: "thr_archived",
-      origin: "human",
     });
 
     const waits = vi.fn(async () => ({ waits: [] }));
@@ -55,23 +75,9 @@ describe("target wait retry classification", () => {
     const host = createFakePluginHost({ pluginId: "automations" });
     const db = host.api.storage.database();
 
-    const row = createAutomation(db, {
-      projectId: "proj_1",
+    const row = seedAutomationWithTarget(db, {
       name: "Transient target",
-      enabled: true,
-      triggerType: "once",
-      intervalMs: null,
-      cronExpression: null,
-      timezone: null,
-      nextRunAt: Date.now() + 60_000,
-      prompt: "check",
-      providerId: "codex",
-      model: "gpt-5",
-      reasoningLevel: "high",
-      permissionMode: "accept-edits",
-      environmentTargetJson: JSON.stringify({ type: "project-default" }),
       targetThreadId: "thr_live",
-      origin: "human",
     });
 
     const waits = vi.fn(async () => ({ waits: [] }));
