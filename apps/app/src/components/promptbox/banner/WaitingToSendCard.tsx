@@ -248,11 +248,7 @@ export function WaitingToSendCard({
       data-composer-outbox-section={attachedToComposer ? "" : undefined}
       data-composer-card={attachedToComposer ? undefined : ""}
       data-composer-card-tone={attachedToComposer ? undefined : "neutral"}
-      className={
-        attachedToComposer
-          ? "min-w-0 bg-[color-mix(in_oklab,var(--ink)_2%,transparent)]"
-          : CONTEXT_CARD_CLASS
-      }
+      className={attachedToComposer ? "min-w-0" : CONTEXT_CARD_CLASS}
     >
       {content}
     </section>

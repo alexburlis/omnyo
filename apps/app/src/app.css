@@ -1440,7 +1440,7 @@
         inset: 0;
         border-radius: inherit;
         pointer-events: none;
-        padding: 1px;
+        padding: var(--material-glass-rim-width);
         background: var(--composer-rim, var(--material-glass-rim));
         mask:
           linear-gradient(black 0 0) content-box,
@@ -1677,6 +1677,28 @@ html[data-window-vibrancy]
 }
 
 /* Flush queue sections inside the glass dock share the composer's border and radius. */
+[data-composer-queue-section] {
+  background-color: color-mix(in oklab, var(--ink) 2%, transparent);
+}
+
+[data-queued-messages-scroll]:is([data-fade-top], [data-fade-bottom]) {
+  --edge-size: min(1.5rem, 20%);
+  mask-image: linear-gradient(
+    transparent,
+    black var(--fade-top, 0px),
+    black calc(100% - var(--fade-bottom, 0px)),
+    transparent
+  );
+
+  &[data-fade-top] {
+    --fade-top: var(--edge-size);
+  }
+
+  &[data-fade-bottom] {
+    --fade-bottom: var(--edge-size);
+  }
+}
+
 [data-composer-queue-section] + [data-composer-queue-section] {
   border-top: var(--hairline) solid var(--border-hairline);
 }

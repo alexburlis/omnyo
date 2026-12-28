@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { checkRowActions } from "./row-actions.mjs";
 
 /**
  * A computed blur can still sample an empty backdrop. Solid fields should
@@ -115,6 +116,8 @@ const browser = await chromium.launch({
 });
 
 try {
+  await checkRowActions(browser, url, expect);
+
   const page = await browser.newPage({
     viewport: { width: 1440, height: 880 },
     reducedMotion: "no-preference",
@@ -889,16 +892,17 @@ try {
   const queueScroll = queue.locator("[data-queued-messages-scroll]");
 
   async function checkQueueEdges(...edges) {
-    const markers = queue.locator(
-      "[data-queued-messages-scroll-frame] > [data-overflow-fade]",
-    );
-
     await expect
       .poll(() =>
-        markers.evaluateAll((els) => els.map((el) => el.dataset.overflowFade)),
+        queueScroll.evaluate((el) =>
+          [
+            el.hasAttribute("data-fade-top") && "above",
+            el.hasAttribute("data-fade-bottom") && "below",
+          ].filter(Boolean),
+        ),
       )
       .toEqual(edges);
-    await expect(markers.filter({ visible: true })).toHaveCount(0);
+    await expect(queue.locator("[data-overflow-fade]")).toHaveCount(0);
     await expect(queueScroll).toHaveCSS(
       "mask-image",
       edges.length ? /linear-gradient/ : "none",

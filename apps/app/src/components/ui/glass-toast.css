@@ -106,7 +106,7 @@
         position: absolute;
         inset: 0;
         z-index: 1;
-        padding: 1px;
+        padding: var(--material-glass-rim-width);
         border-radius: calc(var(--radius) + 10px);
         pointer-events: none;
         background: var(--material-glass-rim);

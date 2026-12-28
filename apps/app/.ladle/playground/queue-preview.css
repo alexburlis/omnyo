@@ -45,30 +45,6 @@
       border-bottom: var(--hairline) solid var(--border-hairline);
     }
 
-    /* Fade the scrolling rows into the glass. The list already tracks which
-       edges overflow, so the first and last rows stay clear at the ends. */
-    & [data-queued-messages-scroll-frame] > [data-overflow-fade] {
-      display: none;
-    }
-
-    & [data-queued-messages-scroll]:has(~ [data-overflow-fade]) {
-      --edge-size: min(1.5rem, 20%);
-      mask-image: linear-gradient(
-        transparent,
-        black var(--fade-top, 0px),
-        black calc(100% - var(--fade-bottom, 0px)),
-        transparent
-      );
-
-      &:has(~ [data-overflow-fade="above"]) {
-        --fade-top: var(--edge-size);
-      }
-
-      &:has(~ [data-overflow-fade="below"]) {
-        --fade-bottom: var(--edge-size);
-      }
-    }
-
     & [data-composer-queue-section] {
       max-height: calc(var(--queue-limit) - var(--queue-tools-height));
     }
@@ -82,16 +58,8 @@
     display: none;
   }
 
-  /* Reserve the same trailing column in every row. The glass itself is
-     the backdrop, including under the touch overflow button. */
-  & [data-queued-message-actions],
-  & [data-queued-message-actions] + button {
+  & [data-queued-message-actions] {
     position: static;
-    translate: none;
-    background: transparent;
-    &::before {
-      content: none;
-    }
   }
 
   & [data-queued-message-row]:is(:hover, :has(:focus-visible)) {
@@ -111,19 +79,9 @@
   }
 
   @media (width < 48rem) {
-    & [data-queued-message-actions] + button {
-      opacity: 1;
-      pointer-events: auto;
-    }
-  }
-
-  @media (width >= 48rem) and (hover: none) {
     & [data-queued-message-actions] {
       opacity: 1;
       pointer-events: auto;
-    }
-    & [data-queued-message-actions] + button {
-      display: none;
     }
   }
 

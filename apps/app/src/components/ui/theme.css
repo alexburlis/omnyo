@@ -988,6 +988,7 @@ html[data-native-platform="ios"]
   );
   /* Angle the edge lights across opposite corners. They occupy only the
      perimeter, so the colour in the centre comes from the actual backdrop. */
+  --material-glass-rim-width: 1px;
   --material-glass-rim: linear-gradient(
     118deg,
     color-mix(in oklab, var(--material-glint) 24%, transparent),
