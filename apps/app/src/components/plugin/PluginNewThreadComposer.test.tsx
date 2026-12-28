@@ -2766,7 +2766,10 @@ describe("PluginNewThreadComposer seeding", () => {
         input: [{ type: "text", text: "captured transcript", mentions: [] }],
       }),
     );
-    expect(latestPromptBoxProps().value).toBe("next typed draft");
+    expect(
+      latestPromptBoxProps().draftController?.getCurrent().text ??
+        latestPromptBoxProps().value,
+    ).toBe("next typed draft");
   });
 
   it("restores the optimistically cleared draft when submission fails", async () => {
@@ -2793,7 +2796,10 @@ describe("PluginNewThreadComposer seeding", () => {
     await waitFor(() => {
       expect(latestPromptBoxProps().isSubmitting).toBe(false);
     });
-    expect(latestPromptBoxProps().value).toBe("review every PR for slop");
+    expect(
+      latestPromptBoxProps().draftController?.getCurrent().text ??
+        latestPromptBoxProps().value,
+    ).toBe("review every PR for slop");
   });
 
   it("preserves a new draft and recovers the failed submission after it", async () => {
@@ -2822,9 +2828,10 @@ describe("PluginNewThreadComposer seeding", () => {
     await waitFor(() => {
       expect(latestPromptBoxProps().isSubmitting).toBe(false);
     });
-    expect(latestPromptBoxProps().value).toBe(
-      "next thread\n\nreview every PR for slop",
-    );
+    expect(
+      latestPromptBoxProps().draftController?.getCurrent().text ??
+        latestPromptBoxProps().value,
+    ).toBe("next thread\n\nreview every PR for slop");
   });
 
   it("accepts overlapping uploads and stays busy until every batch settles", async () => {
@@ -2918,7 +2925,10 @@ describe("PluginNewThreadComposer seeding", () => {
     ]);
     expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty("capturedUploads");
     expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty("prepareInput");
-    expect(latestPromptBoxProps().value).toBe("next draft");
+    expect(
+      latestPromptBoxProps().draftController?.getCurrent().text ??
+        latestPromptBoxProps().value,
+    ).toBe("next draft");
     expect(latestPromptBoxProps().attachments.items).toHaveLength(0);
   });
 

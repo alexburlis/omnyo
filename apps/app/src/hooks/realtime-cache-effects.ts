@@ -84,10 +84,11 @@ function hasRealtimeThreadPatch(
 ): boolean {
   if (message.metadata?.listEntry !== undefined) return true;
 
-  return message.changes.some(
-    (changeKind) =>
-      (REALTIME_THREAD_CHANGE_REGISTRY[changeKind]?.patch?.length ?? 0) > 0,
-  );
+  return message.changes.some((changeKind) => {
+    const entry = REALTIME_THREAD_CHANGE_REGISTRY[changeKind];
+
+    return "patch" in entry && entry.patch.length > 0;
+  });
 }
 
 function isWindowUnfocused(): boolean {

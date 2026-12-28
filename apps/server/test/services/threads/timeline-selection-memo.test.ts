@@ -1457,20 +1457,7 @@ describe("latest timeline selection memo", () => {
     });
   });
 
-  it.each([
-    {
-      name: "resolved deltas are pruned",
-      rewrite: (testThread: TestThread) =>
-        advanceThreadPruning(testThread.db, "resolved-items").removed,
-    },
-    {
-      name: "another connection deletes a delta",
-      rewrite: (testThread: TestThread, sequence: number) =>
-        testThread.coldDb.$client
-          .prepare("DELETE FROM events WHERE thread_id = ? AND sequence = ?")
-          .run(testThread.thread.id, sequence).changes,
-    },
-  ])("rebuilds after $name", ({ rewrite }) => {
+  it("keeps the warm selection valid after resolved deltas are pruned", () => {
     withTestThread((testThread) => {
       const args = latestArgs("nested");
       append(testThread, [
@@ -1478,13 +1465,7 @@ describe("latest timeline selection memo", () => {
         messageStarted("turn-1", "message-1"),
         messageStarted("turn-1", "message-2"),
         messageDelta("turn-1", "message-1", "one\n"),
-      ]);
-
-      const deletedSeq = append(testThread, [
         messageDelta("turn-1", "message-1", "two\n"),
-      ]);
-
-      append(testThread, [
         itemRow("item/completed", "turn-1", {
           id: "message-1",
           text: "one\ntwo\n",
@@ -1493,7 +1474,61 @@ describe("latest timeline selection memo", () => {
       ]);
       expectWarmEqualsCold(testThread, args, "completed");
 
-      expect(rewrite(testThread, deletedSeq)).toBe(1);
+      expect(
+        advanceThreadPruning(testThread.db, "resolved-items").removed,
+      ).toBe(1);
+      append(testThread, [messageDelta("turn-1", "message-2", "three")]);
+
+      const warm = buildRouteTimelinePage({
+        ...args,
+        db: testThread.db,
+        registry,
+        thread: testThread.thread,
+      });
+
+      clearCrossBuildTimelineCaches(testThread.coldDb);
+      clearTimelineOrderingContextCache(testThread.coldDb);
+
+      const cold = buildRouteTimelinePage({
+        ...args,
+        db: testThread.coldDb,
+        registry,
+        thread: testThread.thread,
+      });
+
+      expect(JSON.stringify(warm.response)).toBe(JSON.stringify(cold.response));
+      expect(selectionWasReused(warm.profile)).toBe(true);
+    });
+  });
+
+  it("rebuilds after another connection deletes a non-superseded delta", () => {
+    withTestThread((testThread) => {
+      const args = latestArgs("nested");
+      append(testThread, [
+        ...startTurn(initialState()),
+        messageStarted("turn-1", "message-1"),
+        messageStarted("turn-1", "message-2"),
+      ]);
+
+      const deletedSeq = append(testThread, [
+        messageDelta("turn-1", "message-1", "one\n"),
+      ]);
+
+      append(testThread, [
+        messageDelta("turn-1", "message-1", "two\n"),
+        itemRow("item/completed", "turn-1", {
+          id: "message-1",
+          text: "one\ntwo\n",
+          type: "agentMessage",
+        }),
+      ]);
+      expectWarmEqualsCold(testThread, args, "completed");
+
+      expect(
+        testThread.coldDb.$client
+          .prepare("DELETE FROM events WHERE thread_id = ? AND sequence = ?")
+          .run(testThread.thread.id, deletedSeq).changes,
+      ).toBe(1);
       append(testThread, [messageDelta("turn-1", "message-2", "three")]);
       const rewritten = expectWarmEqualsCold(testThread, args, "rewritten");
       expect(selectionWasReused(rewritten.profile)).toBe(false);

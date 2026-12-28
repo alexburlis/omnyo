@@ -228,20 +228,7 @@ export function ChatNotices({
         (prev.live !== null &&
           live !== null &&
           prev.live.size === live.size &&
-          [...live].every(([id, next]) => {
-            const prior = prev.live?.get(id);
-
-            return (
-              prior !== undefined &&
-              prior.status === next.status &&
-              prior.displayTitle === next.displayTitle &&
-              prior.read === next.read &&
-              prior.archived === next.archived &&
-              prior.deleted === next.deleted &&
-              prior.pendingInteraction === next.pendingInteraction &&
-              prior.failed === next.failed
-            );
-          })));
+          [...live].every(([id, next]) => prev.live?.get(id) === next)));
 
     if (
       prev !== null &&

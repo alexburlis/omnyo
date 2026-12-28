@@ -226,7 +226,7 @@ function applyInitialAttributes(
   const dom = editor.view.dom;
 
   for (const [key, value] of Object.entries(attributes)) {
-    if (value === undefined || value === null || value === false) {
+    if (value === undefined || value === null) {
       dom.removeAttribute(key);
     } else if (dom.getAttribute(key) !== String(value)) {
       dom.setAttribute(key, String(value));
