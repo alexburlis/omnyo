@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { z } from "zod";
 import {
   experimental_useSidebarThreads,
@@ -317,14 +324,23 @@ const refreshReadiness = () => readiness().resync();
  * a render storm that starves route transitions while a chat is running.
  */
 export function useNotReadyAction() {
+  useReadinessSource();
+  const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   const { threads } = experimental_useSidebarThreads();
+  const threadsByIdRef = useRef<Map<string, PluginSidebarThread>>(new Map());
 
-  const threadsById = useMemo(
-    () => new Map(threads.map((thread) => [thread.id, thread])),
-    [threads],
+  useLayoutEffect(() => {
+    threadsByIdRef.current = new Map(threads.map((thread) => [thread.id, thread]));
+  }, [threads]);
+
+  const ready = useCallback(
+    (threadId: string) =>
+      readinessOf(
+        current,
+        current.ids.has(threadId) && !hasOpenWork(threadsByIdRef.current.get(threadId)),
+      ),
+    [current],
   );
-
-  const ready = useReadinessMap(threadsById);
 
   return useMemo(() => ({ ready, refresh: refreshReadiness }), [ready]);
 }

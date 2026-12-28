@@ -2586,9 +2586,9 @@ function MarkdownFrontmatter({ source }: { source: string }) {
   );
 }
 
-const MARKDOWN_PIECE_LRU_MAX = 32;
+const MARKDOWN_PIECE_LRU_MAX = 20;
 
-const MARKDOWN_PIECE_LRU_MAX_CHARS = 2_000_000;
+const MARKDOWN_PIECE_LRU_MAX_CHARS = 500_000;
 
 interface MarkdownPieceLruEntry {
   charLength: number;

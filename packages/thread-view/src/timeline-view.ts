@@ -13,7 +13,10 @@ import type {
 } from "@omnyo/server-contract";
 import { assertNever } from "@omnyo/domain/core-ui";
 import { parseSentThreadMessage } from "./tool-call-parsing.js";
-import { foldActivityCommandRows } from "./timeline-activity.js";
+import {
+  foldActivityCommandRows,
+  isTimelineActivityRow,
+} from "./timeline-activity.js";
 import {
   getFileChangeAction,
   type FileChangeAction,
@@ -1113,10 +1116,23 @@ function flushOpenStepAsBundles(
   return out;
 }
 
+interface TimelineViewPrefixCheckpoint {
+  inputEnd: number;
+  resultEnd: number;
+}
+
+interface TimelineViewPrefixState {
+  rows: readonly TimelineRow[];
+  result: ThreadTimelineViewRow[];
+  checkpoints: TimelineViewPrefixCheckpoint[];
+}
+
 interface TimelineViewRowsCache {
   openRows: WeakMap<readonly TimelineRow[], ThreadTimelineViewRow[]>;
   closedRows: WeakMap<readonly TimelineRow[], ThreadTimelineViewRow[]>;
   convertedRows: WeakMap<TimelineRow, ThreadTimelineViewRow>;
+  openPrefix: TimelineViewPrefixState | null;
+  closedPrefix: TimelineViewPrefixState | null;
 }
 
 export function createTimelineViewRowsCache(): TimelineViewRowsCache {
@@ -1124,6 +1140,8 @@ export function createTimelineViewRowsCache(): TimelineViewRowsCache {
     openRows: new WeakMap(),
     closedRows: new WeakMap(),
     convertedRows: new WeakMap(),
+    openPrefix: null,
+    closedPrefix: null,
   };
 }
 
@@ -1146,7 +1164,11 @@ function toTimelineViewWorkRow(
     childRows:
       row.childRows === null
         ? null
-        : buildTimelineViewRows(row.childRows, { cache, closedScope }),
+        : buildTimelineViewRowsInternal(
+            row.childRows,
+            { cache, closedScope },
+            false,
+          ),
   };
 
   cache.convertedRows.set(row, converted);
@@ -1172,10 +1194,14 @@ function toTimelineViewRow(
       const converted: ThreadTimelineViewRow = {
         ...row,
         children: row.children
-          ? buildTimelineViewRows(row.children, {
-              cache,
-              closedScope: true,
-            })
+          ? buildTimelineViewRowsInternal(
+              row.children,
+              {
+                cache,
+                closedScope: true,
+              },
+              false,
+            )
           : null,
       };
 
@@ -1194,12 +1220,14 @@ export interface BuildTimelineViewRowsOptions {
   cache?: TimelineViewRowsCache;
 }
 
-export function buildTimelineViewRows(
+function buildTimelineViewRowsInternal(
   rows: readonly TimelineRow[],
-  options: BuildTimelineViewRowsOptions = {},
+  options: BuildTimelineViewRowsOptions,
+  allowPrefixReuse: boolean,
 ): ThreadTimelineViewRow[] {
   const cache = options.cache;
-  const scopeCache = options.closedScope ? cache?.closedRows : cache?.openRows;
+  const closedScope = options.closedScope ?? false;
+  const scopeCache = closedScope ? cache?.closedRows : cache?.openRows;
 
   if (scopeCache) {
     const cached = scopeCache.get(rows);
@@ -1208,15 +1236,65 @@ export function buildTimelineViewRows(
   }
 
   const childCache = cache ?? createTimelineViewRowsCache();
+  const canReusePrefix = allowPrefixReuse && cache !== undefined;
 
-  const viewRows = foldActivityCommandRows(rows).map((row) =>
-    toTimelineViewRow(row, childCache),
-  );
+  let reuseInputEnd = 0;
+  let result: ThreadTimelineViewRow[] = [];
+  let checkpoints: TimelineViewPrefixCheckpoint[] = [];
+  let useFoldedRows = false;
 
-  const result: ThreadTimelineViewRow[] = [];
+  if (canReusePrefix) {
+    const prefix = closedScope ? cache.closedPrefix : cache.openPrefix;
+
+    if (prefix !== null) {
+      const maxPrefix = Math.min(prefix.rows.length, rows.length);
+      let commonPrefixLen = 0;
+
+      while (
+        commonPrefixLen < maxPrefix &&
+        prefix.rows[commonPrefixLen] === rows[commonPrefixLen]
+      ) {
+        commonPrefixLen += 1;
+      }
+
+      for (let i = prefix.checkpoints.length - 1; i >= 0; i -= 1) {
+        const checkpoint = prefix.checkpoints[i]!;
+
+        if (checkpoint.inputEnd <= commonPrefixLen) {
+          reuseInputEnd = checkpoint.inputEnd;
+          result = prefix.result.slice(0, checkpoint.resultEnd);
+          checkpoints = prefix.checkpoints.slice(0, i + 1);
+          break;
+        }
+      }
+    }
+
+    for (let i = reuseInputEnd; i < rows.length; i += 1) {
+      if (isTimelineActivityRow(rows[i]!)) {
+        useFoldedRows = true;
+        break;
+      }
+    }
+  } else {
+    useFoldedRows = true;
+  }
+
+  let inputRows: readonly TimelineRow[];
+
+  if (useFoldedRows) {
+    inputRows = foldActivityCommandRows(rows);
+    reuseInputEnd = 0;
+    result = [];
+    checkpoints = [];
+  } else {
+    inputRows = rows;
+  }
+
   let openStep: TimelineWorkSummaryChild[] = [];
 
-  for (const row of viewRows) {
+  for (let i = reuseInputEnd; i < inputRows.length; i += 1) {
+    const row = toTimelineViewRow(inputRows[i]!, childCache);
+
     if (isSummarizableActivityRow(row)) {
       openStep.push(row);
       continue;
@@ -1226,15 +1304,18 @@ export function buildTimelineViewRows(
       result.push(...closeOpenStepAtBoundary(openStep));
       openStep = [];
       result.push(row);
-      continue;
+    } else {
+      result.push(...flushOpenStepAsBundles(openStep));
+      openStep = [];
+      result.push(row);
     }
 
-    result.push(...flushOpenStepAsBundles(openStep));
-    openStep = [];
-    result.push(row);
+    if (canReusePrefix && !useFoldedRows) {
+      checkpoints.push({ inputEnd: i + 1, resultEnd: result.length });
+    }
   }
 
-  if (options.closedScope) {
+  if (closedScope) {
     result.push(...closeOpenStepAtBoundary(openStep));
   } else {
     result.push(...flushOpenStepAsBundles(openStep));
@@ -1242,5 +1323,22 @@ export function buildTimelineViewRows(
 
   scopeCache?.set(rows, result);
 
+  if (canReusePrefix) {
+    const nextPrefix = useFoldedRows ? null : { rows, result, checkpoints };
+
+    if (closedScope) {
+      cache.closedPrefix = nextPrefix;
+    } else {
+      cache.openPrefix = nextPrefix;
+    }
+  }
+
   return result;
+}
+
+export function buildTimelineViewRows(
+  rows: readonly TimelineRow[],
+  options: BuildTimelineViewRowsOptions = {},
+): ThreadTimelineViewRow[] {
+  return buildTimelineViewRowsInternal(rows, options, true);
 }

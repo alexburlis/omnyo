@@ -1,10 +1,11 @@
-import type {
-  SystemExecutionOptionsModelLoadErrorCode,
-  SystemExecutionOptionsModelLoadError,
-  SystemExecutionOptionsModelNotice,
-  SystemExecutionOptionsQuery,
-  SystemExecutionOptionsResponse,
-  SystemProvidersQuery,
+import {
+  hostUnavailableErrorDetailsSchema,
+  type SystemExecutionOptionsModelLoadErrorCode,
+  type SystemExecutionOptionsModelLoadError,
+  type SystemExecutionOptionsModelNotice,
+  type SystemExecutionOptionsQuery,
+  type SystemExecutionOptionsResponse,
+  type SystemProvidersQuery,
 } from "@omnyo/server-contract";
 import { type CustomProviderModel } from "@omnyo/config/managed-app-config";
 import {
@@ -177,6 +178,29 @@ function includeRequestedRegisteredProvider(
     : [...providers, registration.info];
 }
 
+const HOST_DISCOVERY_STARTUP_GRACE_MS = 60_000;
+
+function isDisconnectedHostUnavailableDuringStartupGrace(
+  deps: Pick<LoggedWorkSessionDeps, "hub">,
+  error: ApiError,
+): boolean {
+  if (error.body.code !== "host_unavailable") return false;
+  const startedAt = deps.hub.startedAt;
+
+  if (
+    typeof startedAt !== "number" ||
+    Date.now() - startedAt >= HOST_DISCOVERY_STARTUP_GRACE_MS
+  ) {
+    return false;
+  }
+
+  const parsed = hostUnavailableErrorDetailsSchema.safeParse(
+    error.body.details,
+  );
+
+  return parsed.success && parsed.data.reason === "disconnected";
+}
+
 function canOmitProviderDiscoveryForError(error: unknown): error is ApiError {
   return (
     error instanceof ApiError && (error.status === 502 || error.status === 504)
@@ -263,14 +287,23 @@ async function listInstalledPluginProviderInfos(
         }
 
         if (!isSuspendedHostUnavailableError(error)) {
-          deps.logger.warn(
-            {
-              ...expectedFallbackErrorLogFields(error),
-              hostId,
-              providerId: registration.info.id,
-            },
-            "Failed to resolve installed-only provider status",
-          );
+          const logFields = {
+            ...expectedFallbackErrorLogFields(error),
+            hostId,
+            providerId: registration.info.id,
+          };
+
+          if (isDisconnectedHostUnavailableDuringStartupGrace(deps, error)) {
+            deps.logger.debug(
+              logFields,
+              "Failed to resolve installed-only provider status during startup grace",
+            );
+          } else {
+            deps.logger.warn(
+              logFields,
+              "Failed to resolve installed-only provider status",
+            );
+          }
         }
 
         return null;
@@ -336,10 +369,17 @@ function resolveSystemProviderInfosPlan(
     }
 
     if (!isSuspendedHostUnavailableError(error)) {
-      deps.logger.warn(
-        expectedFallbackErrorLogFields(error),
-        "Failed to resolve host for provider discovery",
-      );
+      if (isDisconnectedHostUnavailableDuringStartupGrace(deps, error)) {
+        deps.logger.debug(
+          expectedFallbackErrorLogFields(error),
+          "Failed to resolve host for provider discovery during startup grace",
+        );
+      } else {
+        deps.logger.warn(
+          expectedFallbackErrorLogFields(error),
+          "Failed to resolve host for provider discovery",
+        );
+      }
     }
 
     return {

@@ -309,7 +309,7 @@ describe("active chat message preloading", () => {
           metadata: { timelineSequence: 2 },
         }),
       );
-      await act(async () => vi.advanceTimersByTimeAsync(1_100));
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
       expect(sdk.threads.timeline).toHaveBeenCalledTimes(2);
       act(() =>
         realtime.handleChanged({
@@ -322,7 +322,7 @@ describe("active chat message preloading", () => {
       );
       await act(async () => vi.advanceTimersByTimeAsync(100));
       await act(async () => release(timeline(2)));
-      await act(async () => vi.advanceTimersByTimeAsync(1_100));
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
       expect(
         queryClient.getQueryData<ThreadTimelineResponse>(
           threadTimelineQueryKey("thread-0"),
@@ -813,11 +813,11 @@ describe("active chat message preloading", () => {
         ({ threadId }) =>
           new Promise((resolve) => {
             pending.push(() =>
-              resolve(timeline(threadId === "thread-3" ? 2 : 1)),
+              resolve(timeline(threadId === "thread-2" ? 2 : 1)),
             );
           }),
       );
-      queryClient.setQueryData(threadTimelineQueryKey("thread-3"), timeline(1));
+      queryClient.setQueryData(threadTimelineQueryKey("thread-2"), timeline(1));
 
       try {
         renderHook(() => useActiveThreadPreloading(activeThreads.slice(0, 4)), {
@@ -831,7 +831,7 @@ describe("active chat message preloading", () => {
           realtime.handleChanged({
             type: "changed",
             entity: "thread",
-            id: "thread-3",
+            id: "thread-2",
             changes: [change],
             metadata:
               change === "events-appended"
@@ -839,27 +839,27 @@ describe("active chat message preloading", () => {
                 : undefined,
           }),
         );
-        await act(async () => vi.advanceTimersByTimeAsync(250));
+        await act(async () => vi.advanceTimersByTimeAsync(2_000));
         await act(async () => pending.shift()?.());
         await act(async () => vi.advanceTimersByTimeAsync(100));
         expect(
           vi.mocked(sdk.threads.timeline).mock.calls[2]?.[0].threadId,
-        ).toBe("thread-3");
+        ).toBe("thread-2");
         act(() =>
           realtime.handleChanged({
             type: "changed",
             entity: "thread",
-            id: "thread-3",
+            id: "thread-2",
             changes: ["events-appended"],
             metadata: { timelineSequence: 3 },
           }),
         );
-        await act(async () => vi.advanceTimersByTimeAsync(1_100));
+        await act(async () => vi.advanceTimersByTimeAsync(1_500));
         await act(async () => pending.pop()?.());
         await act(async () => vi.advanceTimersByTimeAsync(100));
         expect(
           queryClient.getQueryData<ThreadTimelineResponse>(
-            threadTimelineQueryKey("thread-3"),
+            threadTimelineQueryKey("thread-2"),
           )?.maxSeq,
         ).toBe(2);
         expect(
@@ -1082,18 +1082,18 @@ describe("active chat message preloading", () => {
         );
 
         await waitFor(() => {
-          expect(sdk.threads.timeline).toHaveBeenCalledTimes(6);
+          expect(sdk.threads.timeline).toHaveBeenCalledTimes(4);
         });
         await new Promise((resolve) => setTimeout(resolve, 30));
 
         expect(maxConcurrentTimelines).toBe(1);
-        expect(sdk.threads.timeline).toHaveBeenCalledTimes(6);
-        expect(sdk.threads.get).toHaveBeenCalledTimes(6);
+        expect(sdk.threads.timeline).toHaveBeenCalledTimes(4);
+        expect(sdk.threads.get).toHaveBeenCalledTimes(4);
         expect(
           vi
             .mocked(sdk.threads.timeline)
             .mock.calls.map(([args]) => args.threadId),
-        ).toEqual(activeThreads.slice(0, 6).map((thread) => thread.id));
+        ).toEqual(activeThreads.slice(0, 4).map((thread) => thread.id));
         expect(
           vi
             .mocked(sdk.threads.timeline)
@@ -1104,7 +1104,7 @@ describe("active chat message preloading", () => {
             ),
         ).toBe(true);
 
-        for (const thread of activeThreads.slice(0, 6)) {
+        for (const thread of activeThreads.slice(0, 4)) {
           expect(
             queryClient.getQueryData(threadTimelineQueryKey(thread.id)),
           ).toBeDefined();
@@ -1247,7 +1247,7 @@ describe("active chat message preloading", () => {
         },
       });
       const { wrapper } = harness();
-      const threads = activeThreads.slice(0, 4);
+      const threads = activeThreads.slice(0, 3);
       renderHook(() => useActiveThreadPreloading(threads), { wrapper });
       await act(async () => vi.advanceTimersByTimeAsync(1_000));
       expect(

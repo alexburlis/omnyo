@@ -77,7 +77,7 @@ const BACKGROUND_THREAD_INVALIDATION_DEBOUNCE_MS = 1_500;
 
 const BACKGROUND_THREAD_INVALIDATION_MAX_WAIT_MS = 2_500;
 
-const BACKGROUND_THREAD_PATCH_COALESCE_MS = 150;
+const BACKGROUND_THREAD_PATCH_COALESCE_MS = 400;
 
 function hasRealtimeThreadPatch(
   message: Extract<ChangedMessage, { entity: "thread" }>,

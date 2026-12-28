@@ -909,8 +909,8 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     return source.slice(at, source.indexOf("}", at));
   }
 
-  it("promotes pulsing elements to their own opacity layer only while active", () => {
-    expect(ruleBody("  .animate-shine-icon")).toMatch(
+  it("avoids permanent will-change layers on pulsing elements", () => {
+    expect(ruleBody("  .animate-shine-icon")).not.toMatch(
       /will-change:\s*opacity;/,
     );
   });
@@ -961,16 +961,16 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     expect(rule).toMatch(/opacity:\s*1;/);
   });
 
-  it("pauses the pulse only when hidden and omits the SVG glass edge lens", () => {
+  it("pauses the pulse when unfocused or hidden and omits the SVG glass edge lens", () => {
     const rule = css.match(
-      /:root\[data-document-hidden\] \.animate-shine,\s*:root\[data-document-hidden\] \.animate-shine-icon \{([^}]*)\}/,
+      /html\[data-window-focused="false"\] \.animate-shine,\s*html\[data-window-focused="false"\] \.animate-shine-icon,\s*:root\[data-document-hidden\] \.animate-shine,\s*:root\[data-document-hidden\] \.animate-shine-icon \{([^}]*)\}/,
     )?.[1];
 
     expect(rule).toBeDefined();
     expect(rule).toMatch(/animation-play-state:\s*paused;/);
     expect(rule).toMatch(/will-change:\s*auto;/);
     expect(css).not.toMatch(
-      /html\[data-window-focused="false"\] \.animate-shine/,
+      /html\[data-window-focused="false"\][^{]*\.(?:omnyo-spinner|ctf-orbit|ct-dot-ring|ctf-wait-watch)/,
     );
     expect(css).not.toContain("--glass-edge-filter");
     expect(css).not.toContain("#omnyo-glass-edge");

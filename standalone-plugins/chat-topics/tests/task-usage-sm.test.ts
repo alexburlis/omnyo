@@ -197,4 +197,35 @@ describe("UsageRunner state machine (SM-103)", () => {
       }
     }
   });
+
+  it("tightens polling while a faster consumer is active and slows back down on release", async () => {
+    const store = createTaskUsageStore(200);
+    let calls = 0;
+
+    const sdk: TaskUsageSdk = {
+      plugins: {
+        callRpc: async () => {
+          calls += 1;
+
+          return emptySnapshot("adaptive-host");
+        },
+      },
+      threads: { list: async () => [] },
+    };
+
+    const releaseSlow = store.acquire(sdk, 200);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls, 1);
+
+    const releaseFast = store.acquire(sdk, 15);
+    await new Promise((resolve) => setTimeout(resolve, 55));
+    const afterFast = calls;
+    assert.equal(afterFast >= 2, true);
+
+    releaseFast();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(calls, afterFast);
+
+    releaseSlow();
+  });
 });

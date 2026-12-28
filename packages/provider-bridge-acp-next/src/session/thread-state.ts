@@ -13,23 +13,113 @@ import type {
 
 const MAX_COMMANDS = 500;
 
+const MAX_COMMAND_DESCRIPTION_CHARS = 200;
+
+const MAX_COMMAND_INPUT_HINT_CHARS = 200;
+
+export const MAX_PROVIDER_COMMANDS_PAYLOAD_BYTES = 60 * 1024;
+
 const MAX_OPTIONS = 64;
 
 const MAX_OPTION_VALUES = 1000;
 
+const utf8Encoder = new TextEncoder();
+
+function truncateText(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+
+  const chars = Array.from(value);
+
+  if (chars.length <= maxChars) return value;
+
+  return `${chars.slice(0, maxChars - 1).join("")}…`;
+}
+
+function serializedByteLength(value: unknown): number {
+  return utf8Encoder.encode(JSON.stringify(value)).byteLength;
+}
+
 export function toThreadProviderCommandsState(
   commands: readonly AcpAvailableCommand[],
 ): ThreadProviderCommandsState {
-  return {
-    commands: commands
-      .filter((command) => command.name.trim() !== "")
-      .slice(0, MAX_COMMANDS)
-      .map((command) => ({
+  const entries = commands
+    .filter((command) => command.name.trim() !== "")
+    .slice(0, MAX_COMMANDS)
+    .map((command) => {
+      const description = truncateText(
+        command.description,
+        MAX_COMMAND_DESCRIPTION_CHARS,
+      );
+
+      const inputHint = command.inputHint
+        ? truncateText(command.inputHint, MAX_COMMAND_INPUT_HINT_CHARS)
+        : undefined;
+
+      return {
         name: command.name,
-        description: command.description,
-        ...(command.inputHint ? { inputHint: command.inputHint } : {}),
-      })),
-  };
+        description,
+        ...(inputHint ? { inputHint } : {}),
+      };
+    });
+
+  // INVARIANT: exact UTF-8 JSON bytes = '{"commands":[' (13) + ']}' (2) + commas (n - 1).
+  const entrySizes = entries.map((entry) => serializedByteLength(entry));
+
+  let totalBytes =
+    15 +
+    entrySizes.reduce((sum, size) => sum + size, 0) +
+    Math.max(0, entries.length - 1);
+
+  if (totalBytes > MAX_PROVIDER_COMMANDS_PAYLOAD_BYTES) {
+    for (
+      let index = entries.length - 1;
+      index >= 0 && totalBytes > MAX_PROVIDER_COMMANDS_PAYLOAD_BYTES;
+      index -= 1
+    ) {
+      const entry = entries[index]!;
+
+      if (entry.description === "") continue;
+      const updated = { ...entry, description: "" };
+      const nextSize = serializedByteLength(updated);
+      totalBytes -= entrySizes[index]! - nextSize;
+      entrySizes[index] = nextSize;
+      entries[index] = updated;
+    }
+
+    for (
+      let index = entries.length - 1;
+      index >= 0 && totalBytes > MAX_PROVIDER_COMMANDS_PAYLOAD_BYTES;
+      index -= 1
+    ) {
+      const entry = entries[index]!;
+
+      if (entry.inputHint === undefined) continue;
+      const updated = { name: entry.name, description: entry.description };
+      const nextSize = serializedByteLength(updated);
+      totalBytes -= entrySizes[index]! - nextSize;
+      entrySizes[index] = nextSize;
+      entries[index] = updated;
+    }
+
+    while (
+      entries.length > 0 &&
+      totalBytes > MAX_PROVIDER_COMMANDS_PAYLOAD_BYTES
+    ) {
+      entries.pop();
+      const removed = entrySizes.pop()!;
+      totalBytes -= removed + (entries.length > 0 ? 1 : 0);
+    }
+  }
+
+  while (
+    entries.length > 0 &&
+    serializedByteLength({ commands: entries }) >
+      MAX_PROVIDER_COMMANDS_PAYLOAD_BYTES
+  ) {
+    entries.pop();
+  }
+
+  return { commands: entries };
 }
 
 function selectValues(

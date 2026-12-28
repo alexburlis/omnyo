@@ -1,5 +1,9 @@
 import fs from "node:fs/promises";
-import { inspectDirectoryProcesses } from "@omnyo/process-utils";
+import {
+  inspectDirectoryProcesses,
+  type DirectoryProcessInspection,
+  type DirectoryProcessInspectionSession,
+} from "@omnyo/process-utils";
 
 export async function checkedPath(target: string, directory = false) {
   const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
@@ -19,11 +23,25 @@ export async function checkedPath(target: string, directory = false) {
   return stat;
 }
 
-export async function requireIdle(target: string) {
+function formatInspectionReason(
+  inspection: Exclude<DirectoryProcessInspection, { kind: "idle" }>,
+): string {
+  const message = inspection.message?.trim();
+
+  return message ? `${inspection.kind}: ${message}` : inspection.kind;
+}
+
+export async function requireIdle(
+  target: string,
+  session?: DirectoryProcessInspectionSession,
+) {
   const inspection = await inspectDirectoryProcesses(target, undefined, {
     allowFile: true,
+    ...(session === undefined ? {} : { session }),
   });
 
   if (inspection.kind !== "idle")
-    throw new Error("Native session may still be in use");
+    throw new Error(
+      `Native session may still be in use (${formatInspectionReason(inspection)})`,
+    );
 }

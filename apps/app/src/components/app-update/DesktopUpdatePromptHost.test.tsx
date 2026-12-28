@@ -18,6 +18,7 @@ import { AppToasterView } from "@/components/AppToasterView";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import {
   DesktopUpdatePromptHost,
+  hasActiveDesktopUpdatePrompt,
   relaunchIntoDesktopUpdate,
 } from "./DesktopUpdatePromptHost";
 
@@ -276,6 +277,43 @@ describe("DesktopUpdatePromptHost", () => {
     await settle();
 
     expect(screen.queryByText(/^Desktop .* ready$/)).toBeNull();
+  });
+
+  it("reports an active desktop prompt for non-deferred downloads or active installs", async () => {
+    expect(hasActiveDesktopUpdatePrompt(null)).toBe(false);
+    expect(
+      hasActiveDesktopUpdatePrompt({
+        ...downloaded,
+        downloadState: "downloading",
+        updateDownloaded: false,
+      }),
+    ).toBe(false);
+    expect(hasActiveDesktopUpdatePrompt(downloaded)).toBe(true);
+    expect(
+      hasActiveDesktopUpdatePrompt({
+        ...downloaded,
+        pendingVersion: null,
+      }),
+    ).toBe(true);
+
+    window.localStorage.setItem("omnyo.desktopUpdateLaterVersion", "0.46.20");
+    expect(hasActiveDesktopUpdatePrompt(downloaded)).toBe(false);
+
+    const desktop = installDesktop(downloaded);
+    let rejectInstall!: (error: Error) => void;
+    desktop.installUpdate.mockReturnValue(
+      new Promise<void>((_, reject) => {
+        rejectInstall = reject;
+      }),
+    );
+
+    const api = window.omnyoDesktop!;
+    act(() => relaunchIntoDesktopUpdate(api));
+    expect(hasActiveDesktopUpdatePrompt(downloaded, api)).toBe(true);
+    expect(hasActiveDesktopUpdatePrompt(null, api)).toBe(true);
+
+    await act(async () => rejectInstall(new Error("cancelled")));
+    expect(hasActiveDesktopUpdatePrompt(downloaded, api)).toBe(false);
   });
 });
 

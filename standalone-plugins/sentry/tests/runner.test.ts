@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import { SentryRunner, WorkerNotStarted } from "../src/runner";
 import { SentryStore } from "../src/store";
@@ -479,4 +479,98 @@ it("drains in-flight finish and idle work before dispose resolves and rejects la
   expect(idleFinished).toBe(true);
   expect(finishSettled).toBe(true);
   await expect(runner.sync(false)).rejects.toThrow("stopping");
+});
+
+it("caches non-git and missing-ref outcomes separately with backoff on the coordinator", async () => {
+  vi.useFakeTimers();
+
+  try {
+    let calls = 0;
+
+    const host = createFakePluginHost({
+      pluginId: "sentry",
+      experimental_callHostRpc: async (call) => {
+        calls += 1;
+        // SAFETY: fake RPC only receives inspectRepository input from this test.
+        const input = call.input as { repositoryPath: string; baseRef: string };
+
+        if (input.repositoryPath === "/not-a-repo") {
+          throw new Error("Not a git repository: /not-a-repo");
+        }
+
+        if (input.baseRef === "missing") {
+          throw new Error("Git ref not found: missing");
+        }
+
+        return {
+          repositoryPath: input.repositoryPath,
+          commonDirectory: `${input.repositoryPath}/.git`,
+          baseSha: "a".repeat(40),
+          branch: input.baseRef,
+          remoteUrl: null,
+          dirtyPaths: [],
+        };
+      },
+    });
+
+    disposers.push(() => host.harness.lifecycle.dispose());
+    const runner = new SentryRunner(host.api, async () => ({ apiOrigin: "https://de.sentry.io" }));
+
+    const firstNonGit = await runner.probeRepository("host_mac", {
+      repositoryPath: "/not-a-repo",
+      baseRef: "main",
+      expectedRepository: null,
+    });
+
+    expect(firstNonGit).toMatchObject({ kind: "not-git-repository", cached: false });
+    expect(calls).toBe(1);
+
+    vi.advanceTimersByTime(60_000);
+
+    const cachedNonGit = await runner.probeRepository("host_mac", {
+      repositoryPath: "/not-a-repo",
+      baseRef: "main",
+      expectedRepository: null,
+    });
+
+    expect(cachedNonGit).toMatchObject({ kind: "not-git-repository", cached: true });
+    expect(calls).toBe(1);
+
+    const firstMissingRef = await runner.probeRepository("host_mac", {
+      repositoryPath: "/real-repo",
+      baseRef: "missing",
+      expectedRepository: null,
+    });
+
+    expect(firstMissingRef).toMatchObject({
+      kind: "missing-ref",
+      baseRef: "missing",
+      cached: false,
+    });
+    expect(calls).toBe(2);
+
+    const validRef = await runner.probeRepository("host_mac", {
+      repositoryPath: "/real-repo",
+      baseRef: "main",
+      expectedRepository: null,
+    });
+
+    expect(validRef).toMatchObject({ kind: "ok" });
+    expect(calls).toBe(3);
+
+    const cachedMissingRef = await runner.probeRepository("host_mac", {
+      repositoryPath: "/real-repo",
+      baseRef: "missing",
+      expectedRepository: null,
+    });
+
+    expect(cachedMissingRef).toMatchObject({
+      kind: "missing-ref",
+      baseRef: "missing",
+      cached: true,
+    });
+    expect(calls).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -2254,6 +2254,12 @@ interface LatestThreadStateCacheEntry {
   scannedThroughSequence: number;
   row: StoredEventRow | null;
   totalChanges: number;
+  bytes: number;
+}
+
+interface LatestThreadStateCache {
+  entries: Map<string, LatestThreadStateCacheEntry>;
+  totalBytes: number;
 }
 
 interface LatestThreadStateScanRow {
@@ -2275,7 +2281,9 @@ interface LatestThreadStateRead {
   states: LatestThreadStates;
 }
 
-const LATEST_THREAD_STATE_CACHE_LIMIT = 50_000;
+const LATEST_THREAD_STATE_CACHE_LIMIT = 8_000;
+
+const LATEST_THREAD_STATE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 
 const LATEST_THREAD_STATE_CACHED_ROW_MAX_DATA_CHARS = 16_384;
 
@@ -2295,14 +2303,31 @@ const THREAD_STATE_TYPES_PREDICATE = sql.raw(
 
 const latestThreadStateCaches = new WeakMap<
   DbConnection,
-  Map<string, LatestThreadStateCacheEntry>
+  LatestThreadStateCache
 >();
+
+function estimateLatestThreadStateCacheEntryBytes(
+  key: string,
+  rewriteEpoch: string,
+  row: StoredEventRow | null,
+): number {
+  const rowChars = row
+    ? row.data.length +
+      row.id.length +
+      row.threadId.length +
+      (row.turnId?.length ?? 0) +
+      (row.itemId?.length ?? 0) +
+      row.type.length
+    : 0;
+
+  return (key.length + rewriteEpoch.length + rowChars) * 2 + 128;
+}
 
 function threadStateKindPredicate(alias: SQL, kind: string): SQL {
   return sql`${alias}.type ${THREAD_STATE_TYPES_PREDICATE}
     AND (
       ${alias}.type <> 'thread/extensionState/updated'
-      OR json_extract(${alias}.data, '$.kind') IN (SELECT value FROM json_each(${JSON.stringify(legacyCoreThreadStateInputKindsV1(kind))}))
+      OR CASE WHEN json_valid(${alias}.data) THEN json_extract(${alias}.data, '$.kind') END IN (SELECT value FROM json_each(${JSON.stringify(legacyCoreThreadStateInputKindsV1(kind))}))
     )`;
 }
 
@@ -2602,7 +2627,7 @@ export function listLatestThreadStateEventRowsByThreadIds(
   let cache = latestThreadStateCaches.get(db);
 
   if (cache === undefined) {
-    cache = new Map();
+    cache = { entries: new Map(), totalBytes: 0 };
     latestThreadStateCaches.set(db, cache);
   }
 
@@ -2613,7 +2638,7 @@ export function listLatestThreadStateEventRowsByThreadIds(
   const cached = new Map<string, LatestThreadStateCacheEntry>();
 
   for (const threadId of threadIds) {
-    const entry = cache.get(cacheKey(threadId));
+    const entry = cache.entries.get(cacheKey(threadId));
     const rewriteEpoch = rewriteEpochs.get(threadId);
 
     if (
@@ -2639,19 +2664,41 @@ export function listLatestThreadStateEventRowsByThreadIds(
 
     if (rewriteEpoch === undefined) continue;
     const key = cacheKey(threadId);
+    const previous = cache.entries.get(key);
 
-    cache.delete(key);
-    cache.set(key, {
+    if (previous !== undefined) {
+      cache.totalBytes = Math.max(0, cache.totalBytes - previous.bytes);
+      cache.entries.delete(key);
+    }
+
+    const bytes = estimateLatestThreadStateCacheEntryBytes(
+      key,
+      rewriteEpoch,
+      state.row,
+    );
+
+    if (bytes > LATEST_THREAD_STATE_CACHE_MAX_BYTES) continue;
+
+    cache.entries.set(key, {
       ...state,
       dataVersion,
       rewriteEpoch,
       totalChanges,
+      bytes,
     });
+    cache.totalBytes += bytes;
   }
 
-  for (const key of cache.keys()) {
-    if (cache.size <= LATEST_THREAD_STATE_CACHE_LIMIT) break;
-    cache.delete(key);
+  for (const [key, entry] of cache.entries) {
+    if (
+      cache.entries.size <= LATEST_THREAD_STATE_CACHE_LIMIT &&
+      cache.totalBytes <= LATEST_THREAD_STATE_CACHE_MAX_BYTES
+    ) {
+      break;
+    }
+
+    cache.totalBytes = Math.max(0, cache.totalBytes - entry.bytes);
+    cache.entries.delete(key);
   }
 
   return read.rows;
@@ -2705,7 +2752,7 @@ export function listLatestTimelineHeadStateEventRows(
           candidate.type AS type,
           CASE
             WHEN candidate.type = 'thread/extensionState/updated'
-              THEN json_extract(candidate.data, '$.kind')
+              THEN CASE WHEN json_valid(candidate.data) THEN json_extract(candidate.data, '$.kind') END
             ELSE NULL
           END AS stateKind
         FROM ${events} AS candidate INDEXED BY events_thread_state_thread_sequence_idx

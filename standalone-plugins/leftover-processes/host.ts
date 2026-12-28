@@ -2,7 +2,8 @@ import { nativeDevices } from "./device-runtime";
 import { deviceGroups, inventory, protectedPids } from "./device-inventory";
 import { summarizeUsage } from "./usage";
 import { cpus, hostname } from "node:os";
-import { readGpuPercent, systemCpuPercent, systemMemory } from "./system-usage";
+import { readGpuPercent, systemCpuPercent, systemMemory, type CpuSample } from "./system-usage";
+import { identityKey } from "./policy";
 import { performance } from "node:perf_hooks";
 import { inspectCuaRuntime, stopCuaRuntime, reconcileCuaRuntime } from "./cua-runtime";
 import { spawn } from "node:child_process";
@@ -20,24 +21,28 @@ import {
 } from "./contract";
 import {
   classifyProcesses,
+  combinedToProcessRow,
   daemonDataDir,
   detectOrphanDaemons,
   joinProcessRows,
+  parseCombinedUsageRow,
   parseCommandRow,
   parseExecutableRow,
   parseLineageRow,
-  parseUsageRow,
   parseTagRow,
   parseTagFailureRow,
   parseTopRow,
   READ_TAGS_PERL,
+  toUsageRow,
   withMemory,
   withAcpUsageOwners,
+  type CombinedProcessRow,
   type CommandRow,
   type ExecutableRow,
   type LineageRow,
   type UsageRow,
   type ProcessTags,
+  type ProcessRow,
 } from "./process-table";
 
 const PS = "/bin/ps";
@@ -54,7 +59,141 @@ const TOP_BATCH_SIZE = 64;
 
 const POLL_INTERVAL_MS = 100;
 
+export const USAGE_CACHE_TTL_MS = 3_000;
+
+export const COLD_SAMPLE_DELAY_MS = 100;
+
 const KILL_WAIT_MS = 2000;
+
+export type CachedProcessTags = {
+  tags: ProcessTags | null;
+  acpThreadId: string | null;
+  unverified: boolean;
+};
+
+export type TagReadResult = {
+  tags: Map<number, ProcessTags>;
+  proxyThreads: Map<number, string>;
+  unverifiedPids: Set<number>;
+  perlSpawned: boolean;
+};
+
+export async function readTagsWithCache(
+  lineage: readonly LineageRow[],
+  cache: Map<string, CachedProcessTags>,
+  signal: AbortSignal,
+  runPerl: (
+    pids: readonly number[],
+    signal: AbortSignal,
+    onLine: (line: string) => void,
+  ) => Promise<void>,
+): Promise<TagReadResult> {
+  const liveKeys = new Set<string>();
+  const unseen: LineageRow[] = [];
+  const unseenKeyByPid = new Map<number, string>();
+
+  for (const row of lineage) {
+    const key = identityKey(row);
+    liveKeys.add(key);
+
+    if (!cache.has(key) && !unseenKeyByPid.has(row.pid)) {
+      unseen.push(row);
+      unseenKeyByPid.set(row.pid, key);
+    }
+  }
+
+  for (const key of cache.keys()) {
+    if (!liveKeys.has(key)) cache.delete(key);
+  }
+
+  if (unseen.length > 0) {
+    const fetched = new Map<string, CachedProcessTags>();
+
+    for (const row of unseen) {
+      const key = unseenKeyByPid.get(row.pid)!;
+      fetched.set(key, { tags: null, acpThreadId: null, unverified: false });
+    }
+
+    await runPerl(
+      unseen.map((row) => row.pid),
+      signal,
+      (line) => {
+        const proxy = /^!acp\t(\d+)\t([A-Za-z0-9_-]{1,128})$/.exec(line);
+
+        if (proxy?.[2]) {
+          const key = unseenKeyByPid.get(Number(proxy[1]));
+          const entry = key === undefined ? undefined : fetched.get(key);
+
+          if (entry !== undefined) entry.acpThreadId = proxy[2];
+
+          return;
+        }
+
+        const failedPid = parseTagFailureRow(line);
+
+        if (failedPid !== null) {
+          const key = unseenKeyByPid.get(failedPid);
+          const entry = key === undefined ? undefined : fetched.get(key);
+
+          if (entry !== undefined) entry.unverified = true;
+        }
+
+        const row = parseTagRow(line);
+
+        if (row !== null) {
+          const key = unseenKeyByPid.get(row.pid);
+          const entry = key === undefined ? undefined : fetched.get(key);
+
+          if (entry !== undefined) {
+            entry.tags = {
+              threadId: row.threadId,
+              storage: row.storage,
+              keepRequested: row.keepRequested,
+            };
+          }
+        }
+      },
+    );
+
+    // INVARIANT: commit only after Perl exits cleanly so aborted scans never poison the cache.
+    for (const [key, entry] of fetched) {
+      cache.set(key, entry);
+    }
+  }
+
+  const tags = new Map<number, ProcessTags>();
+  const proxyThreads = new Map<number, string>();
+  const unverifiedPids = new Set<number>();
+
+  for (const row of lineage) {
+    const entry = cache.get(identityKey(row));
+
+    if (entry === undefined) continue;
+
+    if (entry.tags !== null) tags.set(row.pid, entry.tags);
+
+    if (entry.acpThreadId !== null) proxyThreads.set(row.pid, entry.acpThreadId);
+
+    if (entry.unverified) unverifiedPids.add(row.pid);
+  }
+
+  return { tags, proxyThreads, unverifiedPids, perlSpawned: unseen.length > 0 };
+}
+
+const sharedTagCache = new Map<string, CachedProcessTags>();
+
+async function runTagsPerl(
+  pids: readonly number[],
+  signal: AbortSignal,
+  onLine: (line: string) => void,
+): Promise<void> {
+  await readLines(
+    PERL,
+    ["-e", READ_TAGS_PERL, "--", "--usage", ...pids.map((pid) => String(pid))],
+    signal,
+    onLine,
+  );
+}
 
 const IDENTITY_ROW =
   /^\s*(\d+)\s+(\S+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s*$/;
@@ -186,40 +325,26 @@ async function scan(
     }),
   ]);
 
-  const tags = new Map<number, ProcessTags>();
-  const proxyThreads = new Map<number, string>();
-  const unverifiedPids = new Set<number>();
-
-  await readLines(
-    PERL,
-    [
-      "-e",
-      READ_TAGS_PERL,
-      "--",
-      ...(mode === "usage" ? ["--usage"] : []),
-      ...lineage.map((row) => String(row.pid)),
-    ],
+  const { tags, proxyThreads, unverifiedPids } = await readTagsWithCache(
+    lineage,
+    sharedTagCache,
     signal,
-    (line) => {
-      const proxy = /^!acp\t(\d+)\t([A-Za-z0-9_-]{1,128})$/.exec(line);
-
-      if (proxy?.[2]) {
-        proxyThreads.set(Number(proxy[1]), proxy[2]);
-
-        return;
-      }
-
-      const failedPid = parseTagFailureRow(line);
-
-      if (failedPid !== null) unverifiedPids.add(failedPid);
-      const row = parseTagRow(line);
-
-      if (row !== null) tags.set(row.pid, row);
-    },
+    runTagsPerl,
   );
 
   const rows = joinProcessRows(lineage, tags, executables, commands);
 
+  return buildScanResult(rows, proxyThreads, unverifiedPids, dataDir, mode, signal);
+}
+
+async function buildScanResult(
+  rows: ProcessRow[],
+  proxyThreads: ReadonlyMap<number, string>,
+  unverifiedPids: ReadonlySet<number>,
+  dataDir: string,
+  mode: "cleanup" | "usage",
+  signal: AbortSignal,
+): Promise<ScanResult> {
   const guards = deviceGroups(rows);
 
   const classified = classifyProcesses(
@@ -284,76 +409,252 @@ async function scan(
   return result;
 }
 
-async function cpuSample(signal: AbortSignal) {
-  const rows: UsageRow[] = [];
+export type UsageSnapshot = {
+  rows: CombinedProcessRow[];
+  usageRows: UsageRow[];
+  at: number;
+};
+
+async function readUsageSnapshot(signal: AbortSignal): Promise<UsageSnapshot> {
+  const rows: CombinedProcessRow[] = [];
+  const usageRows: UsageRow[] = [];
 
   await readLines(
     PS,
-    ["-axww", ...columns("pid", "ppid", "lstart", "time", "ucomm")],
+    [
+      "-axww",
+      ...columns("pid", "ppid", "pgid", "lstart", "time", "rss", "stat", "ucomm", "command"),
+    ],
     signal,
     (line) => {
-      const row = parseUsageRow(line);
+      const row = parseCombinedUsageRow(line);
 
-      if (row !== null) rows.push(row);
+      if (row === null) return;
+
+      rows.push(row);
+      usageRows.push(toUsageRow(row));
     },
   );
 
-  return { rows, at: performance.now() };
+  return { rows, usageRows, at: performance.now() };
 }
 
-async function collectUsage(context: ExperimentalHostRpcContext): Promise<HostUsage> {
-  const signal = AbortSignal.any([context.lifecycle.signal, AbortSignal.timeout(8000)]);
-  const hostName = hostname();
+type PreviousUsageSample = {
+  atMs: number;
+  cpus: CpuSample;
+  rows: UsageRow[];
+};
 
-  const system = (async () => {
-    const before = cpus();
+export type UsageControllerDeps = {
+  platform?: () => NodeJS.Platform;
+  hostName?: () => string;
+  now?: () => number;
+  readCpus?: () => CpuSample;
+  readMemory?: () => ReturnType<typeof systemMemory>;
+  readGpu?: (signal: AbortSignal) => Promise<number | null>;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  snapshot?: (signal: AbortSignal) => Promise<UsageSnapshot>;
+  readTags?: (
+    lineage: readonly LineageRow[],
+    cache: Map<string, CachedProcessTags>,
+    signal: AbortSignal,
+  ) => Promise<TagReadResult>;
+  cacheTtlMs?: number;
+  coldDelayMs?: number;
+};
 
-    await delay(250, undefined, { signal });
+export function createHostUsageController(deps: UsageControllerDeps = {}) {
+  const platform = deps.platform ?? (() => process.platform);
+  const readHostName = deps.hostName ?? hostname;
+  const now = deps.now ?? (() => performance.now());
+  const readCpus = deps.readCpus ?? cpus;
+  const readMemory = deps.readMemory ?? systemMemory;
+  const readGpu = deps.readGpu ?? readGpuPercent;
 
-    return { ...systemMemory(), cpuPercent: systemCpuPercent(before, cpus()) };
-  })();
+  const sleep =
+    deps.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
 
-  const gpu = readGpuPercent(signal);
+  const snapshot = deps.snapshot ?? readUsageSnapshot;
 
-  const processes = (async () => {
-    try {
-      const initial = await scan(context, "usage", signal);
+  const tagCache = deps.readTags ? new Map<string, CachedProcessTags>() : sharedTagCache;
 
-      if (!initial.supported) {
-        await delay(250, undefined, { signal });
+  const readTags =
+    deps.readTags ??
+    ((lineage: readonly LineageRow[], cache: Map<string, CachedProcessTags>, signal: AbortSignal) =>
+      readTagsWithCache(lineage, cache, signal, runTagsPerl));
 
-        return { coverage: "unsupported" as const, threads: [] };
+  const cacheTtlMs = deps.cacheTtlMs ?? USAGE_CACHE_TTL_MS;
+  const coldDelayMs = deps.coldDelayMs ?? COLD_SAMPLE_DELAY_MS;
+
+  let prevSample: PreviousUsageSample | null = null;
+  let prevScope = "";
+  let cachedUsage: { scope: string; atMs: number; value: HostUsage } | null = null;
+  let pendingUsage: { scope: string; promise: Promise<HostUsage> } | null = null;
+
+  function scopeOf(context: ExperimentalHostRpcContext): string {
+    return `${platform()}:${context.experimental_paths.dataDir}`;
+  }
+
+  async function collectUsage(
+    context: ExperimentalHostRpcContext,
+    scope: string,
+  ): Promise<HostUsage> {
+    const signal = AbortSignal.any([context.lifecycle.signal, AbortSignal.timeout(8000)]);
+    const hostName = readHostName();
+    const isDarwin = platform() === "darwin";
+    const dataDir = isDarwin ? daemonDataDir(context.experimental_paths.dataDir) : null;
+    const gpuPromise = readGpu(signal);
+
+    if (prevScope !== scope) {
+      prevSample = null;
+      prevScope = scope;
+    }
+
+    if (!isDarwin || dataDir === null) {
+      let beforeCpus: CpuSample;
+
+      if (prevSample !== null && now() - prevSample.atMs > 0) {
+        beforeCpus = prevSample.cpus;
+      } else {
+        beforeCpus = readCpus();
+        await sleep(coldDelayMs, signal);
       }
 
-      const before = await cpuSample(signal);
+      const afterCpus = readCpus();
+      const afterAt = now();
+      prevSample = { atMs: afterAt, cpus: afterCpus, rows: [] };
+      const gpuPercent = await gpuPromise;
 
-      await delay(250, undefined, { signal });
-
-      const after = await cpuSample(signal);
-
-      return summarizeUsage(initial, before.rows, after.rows, after.at - before.at);
-    } catch {
-      return { coverage: "failed" as const, threads: [] };
+      return {
+        hostName,
+        system: {
+          ...readMemory(),
+          cpuPercent: systemCpuPercent(beforeCpus, afterCpus),
+          gpuPercent,
+        },
+        coverage: "unsupported",
+        threads: [],
+      };
     }
-  })();
 
-  const [usage, gpuPercent, systemUsage] = await Promise.all([processes, gpu, system]);
+    try {
+      let beforeCpus: CpuSample;
+      let beforeRows: UsageRow[];
+      let beforeAt: number;
+      let currentSnapshot: UsageSnapshot;
+      let afterCpus: CpuSample;
+      let afterAt: number;
+
+      if (prevSample !== null && now() - prevSample.atMs > 0) {
+        beforeCpus = prevSample.cpus;
+        beforeRows = prevSample.rows;
+        beforeAt = prevSample.atMs;
+        currentSnapshot = await snapshot(signal);
+        afterCpus = readCpus();
+        afterAt = currentSnapshot.at;
+      } else {
+        beforeCpus = readCpus();
+        const firstSnapshot = await snapshot(signal);
+        beforeRows = firstSnapshot.usageRows;
+        beforeAt = firstSnapshot.at;
+        await sleep(coldDelayMs, signal);
+        currentSnapshot = await snapshot(signal);
+        afterCpus = readCpus();
+        afterAt = currentSnapshot.at;
+      }
+
+      const { tags, proxyThreads, unverifiedPids } = await readTags(
+        currentSnapshot.rows,
+        tagCache,
+        signal,
+      );
+
+      const processRows = currentSnapshot.rows.map((row) =>
+        combinedToProcessRow(row, tags.get(row.pid)),
+      );
+
+      const scanResult = await buildScanResult(
+        processRows,
+        proxyThreads,
+        unverifiedPids,
+        dataDir,
+        "usage",
+        signal,
+      );
+
+      prevSample = { atMs: afterAt, cpus: afterCpus, rows: currentSnapshot.usageRows };
+      const gpuPercent = await gpuPromise;
+
+      const summary = scanResult.supported
+        ? summarizeUsage(scanResult, beforeRows, currentSnapshot.usageRows, afterAt - beforeAt)
+        : { coverage: "unsupported" as const, threads: [] };
+
+      return {
+        hostName,
+        system: {
+          ...readMemory(),
+          cpuPercent: systemCpuPercent(beforeCpus, afterCpus),
+          gpuPercent,
+        },
+        ...summary,
+      };
+    } catch {
+      const gpuPercent = await gpuPromise.catch(() => null);
+
+      return {
+        hostName,
+        system: { ...readMemory(), cpuPercent: null, gpuPercent },
+        coverage: "failed",
+        threads: [],
+      };
+    }
+  }
 
   return {
-    hostName,
-    system: { ...systemUsage, gpuPercent },
-    ...usage,
+    usage(context: ExperimentalHostRpcContext): Promise<HostUsage> {
+      const scope = scopeOf(context);
+      const current = now();
+
+      if (
+        cachedUsage !== null &&
+        cachedUsage.scope === scope &&
+        current - cachedUsage.atMs < cacheTtlMs
+      ) {
+        return Promise.resolve(cachedUsage.value);
+      }
+
+      if (pendingUsage !== null && pendingUsage.scope === scope) {
+        return pendingUsage.promise;
+      }
+
+      const promise = collectUsage(context, scope)
+        .then((value) => {
+          cachedUsage = { scope, atMs: now(), value };
+
+          return value;
+        })
+        .finally(() => {
+          if (pendingUsage?.promise === promise) pendingUsage = null;
+        });
+
+      pendingUsage = { scope, promise };
+
+      return promise;
+    },
+    resetCache() {
+      prevSample = null;
+      prevScope = "";
+      cachedUsage = null;
+      pendingUsage = null;
+      tagCache.clear();
+    },
   };
 }
 
-let pendingUsage: Promise<HostUsage> | null = null;
+const defaultUsageController = createHostUsageController();
 
 function usage(context: ExperimentalHostRpcContext): Promise<HostUsage> {
-  pendingUsage ??= collectUsage(context).finally(() => {
-    pendingUsage = null;
-  });
-
-  return pendingUsage;
+  return defaultUsageController.usage(context);
 }
 
 async function readIdentities(

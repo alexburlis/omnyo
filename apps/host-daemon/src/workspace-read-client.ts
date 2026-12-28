@@ -97,14 +97,22 @@ class WorkspaceReadProcess {
   private readonly unsent = new Map<number, ReadRequest>();
   private nextId = 0;
   private timedOut = false;
+  private slotReleased = false;
 
   constructor(
     private readonly onChange: () => void = () => undefined,
     private readonly options: {
       mutating?: boolean;
       qosClamp?: WorkloadQosClamp | null;
+      onSlotReleased?: () => void;
     } = {},
   ) {}
+
+  private releaseSlot(): void {
+    if (this.slotReleased) return;
+    this.slotReleased = true;
+    this.options.onSlotReleased?.();
+  }
 
   request(
     input:
@@ -253,17 +261,30 @@ class WorkspaceReadProcess {
       return;
     }
 
-    if (this.phase === "stopped" && this.child === null) return;
+    if (this.phase === "stopped" && this.child === null) {
+      this.releaseSlot();
+
+      return;
+    }
+
     this.phase = "stopped";
     this.rejectPending(new Error("Workspace reader stopped"));
     const child = this.child;
     this.child = null;
 
-    if (child === null) return;
+    if (child === null) {
+      this.releaseSlot();
 
-    await shutdownManagedIpcChild(child, STOP_TIMEOUT_MS, {
-      kind: "shutdown",
-    });
+      return;
+    }
+
+    try {
+      await shutdownManagedIpcChild(child, STOP_TIMEOUT_MS, {
+        kind: "shutdown",
+      });
+    } finally {
+      this.releaseSlot();
+    }
   }
 
   private ensureChild(): void {
@@ -419,7 +440,18 @@ class WorkspaceReadProcess {
         if (child.connected) child.disconnect();
         child.stderr?.destroy();
         child.unref();
-      } else abandonManagedChild(child);
+        this.releaseSlot();
+      } else {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          this.releaseSlot();
+        } else {
+          child.once("exit", () => this.releaseSlot());
+        }
+
+        abandonManagedChild(child);
+      }
+    } else {
+      this.releaseSlot();
     }
 
     this.onChange();
@@ -446,6 +478,65 @@ class WorkspaceReadProcess {
 
 const MAX_METADATA_READERS = 2;
 
+const MAX_READONLY_WORKSPACE_CHILDREN = 2;
+
+interface ReadonlyPoolParticipant {
+  evictIdle(): Promise<void> | undefined;
+  hasWaiters(): boolean;
+  onSlotAvailable(): void;
+}
+
+class ReadonlyProcessLimiter {
+  private live = 0;
+  private readonly participants = new Set<ReadonlyPoolParticipant>();
+
+  register(participant: ReadonlyPoolParticipant): () => void {
+    this.participants.add(participant);
+
+    return () => {
+      this.participants.delete(participant);
+    };
+  }
+
+  tryReserve(): (() => void) | null {
+    if (this.live >= MAX_READONLY_WORKSPACE_CHILDREN) return null;
+
+    this.live += 1;
+    let released = false;
+
+    return () => {
+      if (released) return;
+      released = true;
+      this.live = Math.max(0, this.live - 1);
+
+      for (const participant of this.participants) {
+        participant.onSlotAvailable();
+      }
+    };
+  }
+
+  evictIdle(skip?: ReadonlyPoolParticipant): Promise<void> | undefined {
+    for (const participant of this.participants) {
+      if (participant === skip) continue;
+      const evicted = participant.evictIdle();
+
+      if (evicted !== undefined) return evicted;
+    }
+
+    return undefined;
+  }
+
+  hasOtherWaiters(skip?: ReadonlyPoolParticipant): boolean {
+    for (const participant of this.participants) {
+      if (participant !== skip && participant.hasWaiters()) return true;
+    }
+
+    return false;
+  }
+}
+
+const readonlyProcessLimiter = new ReadonlyProcessLimiter();
+
 interface KeyedProcessEntry<TKey> {
   key: TKey;
   process: WorkspaceReadProcess;
@@ -463,14 +554,33 @@ class KeyedWorkspaceProcessPool<TKey> {
   }[] = [];
   private readonly pendingDisposals = new Set<Promise<void>>();
   private disposed = false;
+  private readonly readonlyParticipant: ReadonlyPoolParticipant;
+  private readonly unregisterReadonly: (() => void) | null;
 
   constructor(
     private readonly options: {
       maxEntries: number;
       disposedMessage: string;
-      createProcess: () => WorkspaceReadProcess;
+      createProcess: (onSlotReleased?: () => void) => WorkspaceReadProcess;
+      readonlyLimiter?: ReadonlyProcessLimiter;
     },
-  ) {}
+  ) {
+    this.readonlyParticipant = {
+      evictIdle: () => {
+        const entry = this.findEvictable();
+
+        return entry === undefined ? undefined : this.evictEntry(entry);
+      },
+      hasWaiters: () => this.waiters.length > 0,
+      onSlotAvailable: () => {
+        if (!this.disposed && this.waiters.length > 0) {
+          this.pumpWaiters();
+        }
+      },
+    };
+    this.unregisterReadonly =
+      options.readonlyLimiter?.register(this.readonlyParticipant) ?? null;
+  }
 
   getProcess(key: TKey): WorkspaceReadProcess | undefined {
     return this.entries.get(key)?.process;
@@ -563,21 +673,46 @@ class KeyedWorkspaceProcessPool<TKey> {
       }
 
       let ready: Promise<void> | null = null;
+      let releaseSlot: (() => void) | undefined;
 
-      if (existing !== undefined) {
-        ready = this.evictEntry(existing);
-      } else if (this.entries.size >= this.options.maxEntries) {
-        const evictable = this.findEvictable();
+      if (this.options.readonlyLimiter !== undefined) {
+        if (existing !== undefined) {
+          this.evictEntry(existing);
+          break;
+        }
 
-        if (evictable === undefined) break;
-        ready = this.evictEntry(evictable);
+        if (this.entries.size >= this.options.maxEntries) {
+          const evictable = this.findEvictable();
+
+          if (evictable === undefined) break;
+          this.evictEntry(evictable);
+          break;
+        }
+
+        const reserved = this.options.readonlyLimiter.tryReserve();
+
+        if (reserved === null) {
+          this.options.readonlyLimiter.evictIdle(this.readonlyParticipant);
+          break;
+        }
+
+        releaseSlot = reserved;
+      } else {
+        if (existing !== undefined) {
+          ready = this.evictEntry(existing);
+        } else if (this.entries.size >= this.options.maxEntries) {
+          const evictable = this.findEvictable();
+
+          if (evictable === undefined) break;
+          ready = this.evictEntry(evictable);
+        }
       }
 
       this.waiters.shift();
 
       const created: KeyedProcessEntry<TKey> = {
         key: first.key,
-        process: this.options.createProcess(),
+        process: this.options.createProcess(releaseSlot),
         active: 1,
         idleTimer: null,
         ready,
@@ -600,29 +735,58 @@ class KeyedWorkspaceProcessPool<TKey> {
     }
 
     let ready: Promise<void> | null = null;
+    let releaseSlot: (() => void) | undefined;
 
-    if (existing !== undefined) {
-      ready = this.evictEntry(existing);
-    }
+    if (this.options.readonlyLimiter !== undefined) {
+      if (existing !== undefined) {
+        this.evictEntry(existing);
 
-    if (this.entries.size >= this.options.maxEntries) {
-      const evictable = this.findEvictable();
-
-      if (evictable !== undefined) {
-        const evictedDisposal = this.evictEntry(evictable);
-        ready = ready
-          ? Promise.all([ready, evictedDisposal]).then(() => undefined)
-          : evictedDisposal;
+        return undefined;
       }
-    }
 
-    if (this.entries.size >= this.options.maxEntries) {
-      return undefined;
+      if (this.entries.size >= this.options.maxEntries) {
+        const evictable = this.findEvictable();
+
+        if (evictable !== undefined) {
+          this.evictEntry(evictable);
+        }
+
+        return undefined;
+      }
+
+      const reserved = this.options.readonlyLimiter.tryReserve();
+
+      if (reserved === null) {
+        this.options.readonlyLimiter.evictIdle(this.readonlyParticipant);
+
+        return undefined;
+      }
+
+      releaseSlot = reserved;
+    } else {
+      if (existing !== undefined) {
+        ready = this.evictEntry(existing);
+      }
+
+      if (this.entries.size >= this.options.maxEntries) {
+        const evictable = this.findEvictable();
+
+        if (evictable !== undefined) {
+          const evictedDisposal = this.evictEntry(evictable);
+          ready = ready
+            ? Promise.all([ready, evictedDisposal]).then(() => undefined)
+            : evictedDisposal;
+        }
+      }
+
+      if (this.entries.size >= this.options.maxEntries) {
+        return undefined;
+      }
     }
 
     const created: KeyedProcessEntry<TKey> = {
       key,
-      process: this.options.createProcess(),
+      process: this.options.createProcess(releaseSlot),
       active: 1,
       idleTimer: null,
       ready,
@@ -670,7 +834,10 @@ class KeyedWorkspaceProcessPool<TKey> {
 
     if (this.waiters.length > 0) {
       this.pumpWaiters();
-    } else if (entry.process.isStopped()) {
+    } else if (
+      entry.process.isStopped() ||
+      this.options.readonlyLimiter?.hasOtherWaiters(this.readonlyParticipant)
+    ) {
       this.entries.delete(entry.key);
       void this.trackDisposal(entry.process.dispose());
     } else {
@@ -688,6 +855,7 @@ class KeyedWorkspaceProcessPool<TKey> {
     extraProcesses: readonly WorkspaceReadProcess[] = [],
   ): Promise<void> {
     this.disposed = true;
+    this.unregisterReadonly?.();
 
     for (const waiter of this.waiters.splice(0)) {
       waiter.reject(new Error(this.options.disposedMessage));
@@ -713,7 +881,9 @@ export class IsolatedCommandMetadataCatalog {
   private readonly pool = new KeyedWorkspaceProcessPool<string>({
     maxEntries: MAX_METADATA_READERS,
     disposedMessage: "Command metadata catalog is disposed",
-    createProcess: () => new WorkspaceReadProcess(),
+    readonlyLimiter: readonlyProcessLimiter,
+    createProcess: (onSlotReleased) =>
+      new WorkspaceReadProcess(() => undefined, { onSlotReleased }),
   });
   private readonly pending = new Map<
     string,
@@ -900,16 +1070,53 @@ class FilesystemReaderPool {
   private readonly waiters: ReaderWaiter[] = [];
   private activeCount = 0;
   private drainEpoch = 0;
+  private readonly readonlyParticipant: ReadonlyPoolParticipant;
 
   constructor(
     private readonly idleLimit: number,
     private readonly activeLimit: number = READER_POOL_ACTIVE_LIMIT,
-  ) {}
+  ) {
+    this.readonlyParticipant = {
+      evictIdle: () => this.evictIdleProcess(),
+      hasWaiters: () => this.waiters.length > 0,
+      onSlotAvailable: () => this.pumpWaiters(),
+    };
+    readonlyProcessLimiter.register(this.readonlyParticipant);
+  }
+
+  private evictIdleProcess(): Promise<void> | undefined {
+    const entry = this.idle.pop();
+
+    if (entry !== undefined) {
+      clearTimeout(entry.timer);
+
+      return entry.process.dispose();
+    }
+
+    if (
+      this.standby &&
+      !this.standby.isStopped() &&
+      !this.chunkReaders.has(this.standby) &&
+      this.standby.pendingCount === 0
+    ) {
+      this.clearStandbyIdleTimer();
+      const standby = this.standby;
+      this.standby = null;
+
+      return standby.dispose();
+    }
+
+    return undefined;
+  }
 
   start(): void {
     if (this.standby && !this.standby.isStopped()) return;
+    const releaseSlot = readonlyProcessLimiter.tryReserve();
+
+    if (releaseSlot === null) return;
     this.standby = new WorkspaceReadProcess(() => undefined, {
       qosClamp: null,
+      onSlotReleased: releaseSlot,
     });
     this.standby.startIdle();
     this.scheduleStandbyIdleTimer(this.standby);
@@ -951,11 +1158,20 @@ class FilesystemReaderPool {
         liveChunkReaderCount < MAX_CHUNK_READERS)
     ) {
       if (liveChunkReaderCount < MAX_CHUNK_READERS) {
-        reader = new WorkspaceReadProcess(() => undefined, { qosClamp: null });
+        const releaseSlot = readonlyProcessLimiter.tryReserve();
+
+        if (releaseSlot !== null) {
+          reader = new WorkspaceReadProcess(() => undefined, {
+            qosClamp: null,
+            onSlotReleased: releaseSlot,
+          });
+        }
       }
     }
 
-    reader ??= this.acquire();
+    if (reader === undefined) {
+      return this.run(perform);
+    }
 
     if (reader === this.standby) this.clearStandbyIdleTimer();
     reader.setReferenced(true);
@@ -967,13 +1183,31 @@ class FilesystemReaderPool {
       if (reader.pendingCount === 0 && this.chunkReaders.delete(reader)) {
         if (epoch !== this.drainEpoch) {
           void reader.dispose();
-        } else if (reader === this.standby && reader.isReusable()) {
+        } else if (
+          reader === this.standby &&
+          reader.isReusable() &&
+          !readonlyProcessLimiter.hasOtherWaiters(this.readonlyParticipant)
+        ) {
           reader.setReferenced(false);
           this.scheduleStandbyIdleTimer(reader);
         } else {
+          if (reader === this.standby) this.standby = null;
           void reader.dispose();
         }
       }
+    }
+  }
+
+  private pumpWaiters(): void {
+    while (this.waiters.length > 0 && this.activeCount < this.activeLimit) {
+      const reader = this.acquireOrReserve();
+
+      if (reader === null) break;
+
+      const waiter = this.waiters.shift()!;
+      waiter.cleanup();
+      this.activeCount += 1;
+      waiter.grant(reader);
     }
   }
 
@@ -986,12 +1220,17 @@ class FilesystemReaderPool {
     }
 
     const epoch = this.drainEpoch;
-    let reader: WorkspaceReadProcess;
+    let reader: WorkspaceReadProcess | null = null;
 
     if (this.activeCount < this.activeLimit) {
-      this.activeCount += 1;
-      reader = this.acquire();
-    } else {
+      reader = this.acquireOrReserve();
+
+      if (reader !== null) {
+        this.activeCount += 1;
+      }
+    }
+
+    if (reader === null) {
       reader = await this.waitForSlot(signal);
     }
 
@@ -1005,14 +1244,15 @@ class FilesystemReaderPool {
         const nextWaiter = this.waiters.shift();
 
         if (nextWaiter !== undefined) {
-          nextWaiter.cleanup();
-
-          const reused = reader.isReusable()
-            ? reader
-            : (void reader.dispose(), this.acquire());
-
-          reused.setReferenced(true);
-          nextWaiter.grant(reused);
+          if (reader.isReusable()) {
+            nextWaiter.cleanup();
+            reader.setReferenced(true);
+            nextWaiter.grant(reader);
+          } else {
+            this.activeCount = Math.max(0, this.activeCount - 1);
+            this.waiters.unshift(nextWaiter);
+            void reader.dispose();
+          }
         } else {
           this.activeCount = Math.max(0, this.activeCount - 1);
           this.release(reader);
@@ -1074,7 +1314,7 @@ class FilesystemReaderPool {
     ]);
   }
 
-  private acquire(): WorkspaceReadProcess {
+  private acquireOrReserve(): WorkspaceReadProcess | null {
     for (let entry = this.idle.pop(); entry; entry = this.idle.pop()) {
       clearTimeout(entry.timer);
 
@@ -1087,7 +1327,21 @@ class FilesystemReaderPool {
       void entry.process.dispose();
     }
 
-    return new WorkspaceReadProcess();
+    const releaseSlot = readonlyProcessLimiter.tryReserve();
+
+    if (releaseSlot === null) {
+      if (
+        readonlyProcessLimiter.evictIdle(this.readonlyParticipant) === undefined
+      ) {
+        this.evictIdleProcess();
+      }
+
+      return null;
+    }
+
+    return new WorkspaceReadProcess(() => undefined, {
+      onSlotReleased: releaseSlot,
+    });
   }
 
   private release(reader: WorkspaceReadProcess): void {
@@ -1100,7 +1354,8 @@ class FilesystemReaderPool {
 
     if (
       !reader.isReusable() ||
-      this.idle.length + standbyIdle >= this.idleLimit
+      this.idle.length + standbyIdle >= this.idleLimit ||
+      readonlyProcessLimiter.hasOtherWaiters(this.readonlyParticipant)
     ) {
       void reader.dispose();
 

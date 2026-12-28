@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -6,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import type {
   SystemAppUpdateResult,
@@ -27,6 +29,10 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { useAcknowledgeAppUpdate } from "@/hooks/mutations/app-update-mutations";
 import { useAppUpdateStatus } from "@/hooks/queries/app-update-queries";
 import { systemAppUpdateQueryKey } from "@/hooks/queries/query-keys";
+import { useDesktopUpdateInfo } from "@/hooks/useDesktopUpdateInfo";
+import { withLocalStorage } from "@/lib/browser-storage";
+import { nativeShellServerSummary } from "@/lib/native-shell";
+import { getSettingsRoutePath } from "@/lib/route-paths";
 import {
   closeAppUpdateResultDetails,
   dismissAppUpdateResultDetails,
@@ -37,32 +43,92 @@ import {
 import {
   appUpdateRevisionKey,
   describeAppUpdateResult,
+  formatAppUpdateTarget,
   pendingAppUpdateResult,
+  promptableServerUpdate,
   restartingActivity,
+  serverUpdatePromptTitle,
+  updateNowDescription,
 } from "./app-update-presentation";
+import { hasActiveDesktopUpdatePrompt } from "./DesktopUpdatePromptHost";
+import { UpdateOmnyoNowDialog } from "./UpdateOmnyoNowDialog";
 
 const FAILURE_TOAST_DURATION_MS = 60_000;
 
 const RESTART_PATIENCE_MS = 3 * 60 * 1000;
 
+const SERVER_UPDATE_TOAST_ID = "server-update-available";
+
+const SERVER_UPDATE_LATER_VERSION_STORAGE_KEY =
+  "omnyo.serverUpdateLaterVersion";
+
+function readServerLaterVersion(): string | null {
+  return withLocalStorage(
+    (storage) => storage.getItem(SERVER_UPDATE_LATER_VERSION_STORAGE_KEY),
+    null,
+  );
+}
+
+function rememberServerLater(version: string): void {
+  withLocalStorage(
+    (storage) =>
+      storage.setItem(SERVER_UPDATE_LATER_VERSION_STORAGE_KEY, version),
+    undefined,
+  );
+}
+
 function reloadPage(): void {
   window.location.reload();
 }
 
-export function AppUpdateHost({
-  onRevisionChanged = reloadPage,
-  restartPatienceMs = RESTART_PATIENCE_MS,
-}: {
+interface AppUpdateHostProps {
   onRevisionChanged?: () => void;
   restartPatienceMs?: number;
-} = {}) {
+}
+
+export function AppUpdateHost(props: AppUpdateHostProps = {}) {
+  const inRouter = useInRouterContext();
+
+  if (inRouter) {
+    return <AppUpdateHostWithRouter {...props} />;
+  }
+
+  return <AppUpdateHostContent {...props} onOpenUpdatesRoute={null} />;
+}
+
+function AppUpdateHostWithRouter(props: AppUpdateHostProps) {
+  const navigate = useNavigate();
+
+  const handleOpenUpdatesRoute = useCallback(() => {
+    void navigate(getSettingsRoutePath("updates"));
+  }, [navigate]);
+
+  return (
+    <AppUpdateHostContent
+      {...props}
+      onOpenUpdatesRoute={handleOpenUpdatesRoute}
+    />
+  );
+}
+
+function AppUpdateHostContent({
+  onOpenUpdatesRoute,
+  onRevisionChanged = reloadPage,
+  restartPatienceMs = RESTART_PATIENCE_MS,
+}: AppUpdateHostProps & {
+  onOpenUpdatesRoute: (() => void) | null;
+}) {
   const status = useAppUpdateStatus();
+  const { desktopApi, desktopInfo } = useDesktopUpdateInfo();
   const queryClient = useQueryClient();
   const acknowledge = useAcknowledgeAppUpdate();
   const announcedResultIds = useRef(new Set<string>());
   const loadedRevision = useRef<string | null>(null);
   const reloading = useRef(false);
+  const promptedServerUpdate = useRef<string | null>(null);
+  const suppressLaterOnDismiss = useRef(false);
   const [dismissedRestart, setDismissedRestart] = useState<string | null>(null);
+  const [confirmingUpdateNow, setConfirmingUpdateNow] = useState(false);
 
   const detailsResult = useSyncExternalStore(
     subscribeAppUpdateResultDetails,
@@ -71,6 +137,17 @@ export function AppUpdateHost({
 
   const pendingResult = pendingAppUpdateResult(status.data);
   const restart = restartingActivity(status.data);
+  const promptableAvailable = promptableServerUpdate(status.data);
+
+  const desktopPromptActive = hasActiveDesktopUpdatePrompt(
+    desktopInfo,
+    desktopApi,
+  );
+
+  const canKeepUpdateNowDialogOpen =
+    status.data !== undefined &&
+    status.data.available !== null &&
+    status.data.activity.phase === "idle";
 
   const revision =
     status.data === undefined ? null : appUpdateRevisionKey(status.data);
@@ -91,6 +168,87 @@ export function AppUpdateHost({
       onRevisionChanged();
     }
   }, [onRevisionChanged, revision]);
+
+  useEffect(() => {
+    if (confirmingUpdateNow && !canKeepUpdateNowDialogOpen) {
+      setConfirmingUpdateNow(false);
+    }
+  }, [canKeepUpdateNowDialogOpen, confirmingUpdateNow]);
+
+  useEffect(() => {
+    const statusData = status.data;
+
+    if (
+      statusData === undefined ||
+      promptableAvailable === null ||
+      reloading.current ||
+      desktopPromptActive ||
+      readServerLaterVersion() === promptableAvailable.version
+    ) {
+      if (promptedServerUpdate.current === null) return;
+      suppressLaterOnDismiss.current = true;
+      promptedServerUpdate.current = null;
+      appToast.dismiss(SERVER_UPDATE_TOAST_ID);
+
+      return;
+    }
+
+    const isConnectMobile = nativeShellServerSummary()?.mode === "connect";
+    const target = formatAppUpdateTarget(promptableAvailable);
+    const description = updateNowDescription(statusData);
+
+    const key = `${promptableAvailable.version}/${target}/${description}/${isConnectMobile ? "connect" : "direct"}`;
+
+    if (promptedServerUpdate.current === key) return;
+
+    const rememberLater = () => {
+      rememberServerLater(promptableAvailable.version);
+      promptedServerUpdate.current = key;
+    };
+
+    suppressLaterOnDismiss.current = false;
+    promptedServerUpdate.current = key;
+    appToast.message(serverUpdatePromptTitle(target), {
+      action: isConnectMobile
+        ? {
+            label: "View",
+            onClick: () => {
+              suppressLaterOnDismiss.current = true;
+              onOpenUpdatesRoute?.();
+            },
+          }
+        : {
+            label: "Update",
+            onClick: () => {
+              suppressLaterOnDismiss.current = true;
+              setConfirmingUpdateNow(true);
+            },
+          },
+      cancel: { label: "Later", onClick: rememberLater },
+      description,
+      duration: Infinity,
+      id: SERVER_UPDATE_TOAST_ID,
+      onCloseClick: rememberLater,
+      onDismiss: () => {
+        if (suppressLaterOnDismiss.current) return;
+        rememberLater();
+      },
+    });
+  }, [
+    desktopPromptActive,
+    onOpenUpdatesRoute,
+    promptableAvailable,
+    status.data,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (promptedServerUpdate.current === null) return;
+      suppressLaterOnDismiss.current = true;
+      promptedServerUpdate.current = null;
+      appToast.dismiss(SERVER_UPDATE_TOAST_ID);
+    };
+  }, []);
 
   useEffect(() => {
     if (pendingResult === null || reloading.current) return;
@@ -164,6 +322,13 @@ export function AppUpdateHost({
             });
         }}
       />
+      {status.data === undefined ? null : (
+        <UpdateOmnyoNowDialog
+          open={confirmingUpdateNow && canKeepUpdateNowDialogOpen}
+          status={status.data}
+          onOpenChange={setConfirmingUpdateNow}
+        />
+      )}
     </>
   );
 }

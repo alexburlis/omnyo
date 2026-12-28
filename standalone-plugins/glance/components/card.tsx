@@ -864,6 +864,7 @@ function GlanceStatusBar({
 }: GlanceStatusBarProps) {
   return (
     <div
+      data-glance-glass=""
       data-glance-kind={display.kind}
       data-kind={display.kind}
       className={`absolute inset-x-0 bottom-0 flex h-8 w-full min-w-0 items-center gap-1 rounded-xl border border-border-hairline bg-(--material-raised) px-2 text-xs backdrop-blur-xl transition-colors duration-(--motion-duration-fast) ease-(--motion-ease-standard) hover:bg-state-hover active:bg-state-active pointer-coarse:h-9 data-[kind=needs-you]:border-warning/30 data-[kind=blocked]:border-destructive/30 data-[kind=failed]:border-destructive/30 ${attentionPulse ? "motion-safe:animate-[glance-attention_calc(var(--motion-duration-slow)*3)_var(--motion-ease-out)]" : ""}`}
@@ -1067,6 +1068,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
   if (card.kind === "failed") {
     return (
       <div
+        data-glance-glass=""
         className="flex min-h-8 items-center gap-2 rounded-xl border border-border-hairline bg-(--material-raised) px-3 py-1.5 text-xs text-destructive-text backdrop-blur-xl"
         role="alert"
       >

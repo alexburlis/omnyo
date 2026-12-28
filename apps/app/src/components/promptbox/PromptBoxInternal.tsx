@@ -2129,20 +2129,20 @@ export function PromptBoxInternal({
     const currentEditor = editorRef.current;
     const scrollContainer = editorScrollContainerRef.current;
 
-    if (!currentEditor || currentEditor.isDestroyed || !scrollContainer) return;
-
-    revealPromptEditorSelection(currentEditor, scrollContainer);
-  }, []);
-
-  const scheduleRevealEditorSelection = useCallback(() => {
-    const scrollContainer = editorScrollContainerRef.current;
-
     if (
+      !currentEditor ||
+      currentEditor.isDestroyed ||
       !scrollContainer ||
       scrollContainer.scrollHeight <= scrollContainer.clientHeight
     ) {
       return;
     }
+
+    revealPromptEditorSelection(currentEditor, scrollContainer);
+  }, []);
+
+  const scheduleRevealEditorSelection = useCallback(() => {
+    if (!editorScrollContainerRef.current) return;
 
     if (typeof requestAnimationFrame !== "function") {
       revealEditorSelection();
@@ -2150,9 +2150,7 @@ export function PromptBoxInternal({
       return;
     }
 
-    if (revealSelectionFrameRef.current !== null) {
-      cancelAnimationFrame(revealSelectionFrameRef.current);
-    }
+    if (revealSelectionFrameRef.current !== null) return;
 
     revealSelectionFrameRef.current = requestAnimationFrame(() => {
       revealSelectionFrameRef.current = null;
@@ -2632,6 +2630,8 @@ export function PromptBoxInternal({
           const pastedContent =
             promptEditorContentFromValue(pastedValue).content ?? [];
 
+          const previousSynced = lastSyncedEditorValueRef.current;
+
           currentEditor
             ?.chain()
             .focus()
@@ -2641,11 +2641,25 @@ export function PromptBoxInternal({
             .run();
 
           if (currentEditor && !currentEditor.isDestroyed) {
-            syncEditorValue(
-              trimTrailingPromptNewlines(
-                promptEditorValueFromDoc(currentEditor.state.doc),
-              ),
-            );
+            const nextSynced = lastSyncedEditorValueRef.current;
+
+            const updatedDuringRun =
+              nextSynced !== null && nextSynced !== previousSynced;
+
+            if (!updatedDuringRun) {
+              syncEditorValue(
+                trimTrailingPromptNewlines(
+                  promptEditorValueFromDoc(currentEditor.state.doc),
+                ),
+              );
+            } else if (nextSynced.text.endsWith("\n")) {
+              syncEditorValue(
+                trimTrailingPromptNewlines({
+                  text: nextSynced.text,
+                  mentions: [...nextSynced.mentions],
+                }),
+              );
+            }
           }
 
           return true;
@@ -5448,7 +5462,7 @@ export function PromptBoxInternal({
                       inert={isVoiceActionVisible ? undefined : true}
                       aria-hidden={isVoiceActionVisible ? undefined : true}
                       className={cn(
-                        "absolute inset-0 z-10 min-w-0 origin-center transition-[opacity,translate,scale] will-change-[opacity,transform] motion-reduce:transition-none",
+                        "absolute inset-0 z-10 min-w-0 origin-center transition-[opacity,translate,scale] motion-reduce:transition-none",
                         isVoiceActionVisible
                           ? "pointer-events-auto translate-y-0 scale-100 opacity-100 duration-(--motion-duration-base)"
                           : "pointer-events-none translate-y-1 scale-[0.985] opacity-0 duration-(--motion-duration-fast)",

@@ -6,7 +6,7 @@ import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { threadDetailBootstrapQueryKey } from "@/hooks/queries/query-keys";
 
-export const KEPT_THREAD_VIEW_LIMIT = 2;
+export const KEPT_THREAD_VIEW_LIMIT = 1;
 
 export const COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT = 1;
 

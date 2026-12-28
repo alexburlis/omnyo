@@ -94,6 +94,28 @@ export function hasActionableAppUpdate(
   );
 }
 
+export function promptableServerUpdate(
+  status: SystemAppUpdateStatus | undefined,
+): SystemAppUpdateAvailable | null {
+  if (
+    status === undefined ||
+    !hasActionableAppUpdate(status) ||
+    status.available === null ||
+    status.activity.phase !== "idle" ||
+    status.newTurnsPausedForUpdate ||
+    pendingAppUpdateResult(status) !== null ||
+    currentAppUpdateFailure(status) !== null
+  ) {
+    return null;
+  }
+
+  return status.available;
+}
+
+export function serverUpdatePromptTitle(target: string): string {
+  return `Server ${target} available`;
+}
+
 export type OmnyoUpdateNowState = "offer" | "updating" | "none";
 
 export function appUpdateProgressLabel(status: SystemAppUpdateStatus): string {

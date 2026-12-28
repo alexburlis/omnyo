@@ -3,10 +3,11 @@ import {
   createFakePluginHost,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { makeSystemConfig } from "../../../../apps/app/src/test/fixtures/system-config.js";
 import plugin from "../server.js";
 import { hostContract } from "./host-contract.js";
+import { INITIAL_SCAN_DELAY_MS } from "./server.js";
 
 type ListInput = Parameters<PluginApi["sdk"]["threads"]["list"]>[0];
 
@@ -76,7 +77,17 @@ for (const supportsFilter of [true, false]) {
     plugin(api);
 
     try {
-      await harness.behavior.runService("initial-scan").done;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      try {
+        const initialScan = harness.behavior.runService("initial-scan").done;
+
+        await vi.advanceTimersByTimeAsync(INITIAL_SCAN_DELAY_MS);
+        await initialScan;
+      } finally {
+        vi.useRealTimers();
+      }
+
       expect(inputs).toHaveLength(2);
       expect(inputs.find((input) => input?.archived === false)).toMatchObject({
         includeHidden: true,

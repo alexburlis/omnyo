@@ -40,16 +40,23 @@ export interface TaskUsageSdk {
   };
 }
 
+interface UsageConsumer {
+  sdk: TaskUsageSdk;
+  intervalMs: number;
+}
+
 export type UsageRunner =
   | { kind: "stopped"; generation: number }
-  | { kind: "polling"; generation: number; consumers: Map<symbol, TaskUsageSdk> }
+  | { kind: "polling"; generation: number; consumers: Map<symbol, UsageConsumer> }
   | {
       kind: "waiting";
       generation: number;
-      consumers: Map<symbol, TaskUsageSdk>;
+      consumers: Map<symbol, UsageConsumer>;
       timer: ReturnType<typeof setTimeout>;
+      intervalMs: number;
+      scheduledAt: number;
     }
-  | { kind: "paused-hidden"; generation: number; consumers: Map<symbol, TaskUsageSdk> };
+  | { kind: "paused-hidden"; generation: number; consumers: Map<symbol, UsageConsumer> };
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
@@ -57,9 +64,24 @@ function assertNever(value: never): never {
 
 const OFF = { kind: "off" } as const;
 
-const POLL_INTERVAL_MS = 5000;
+const SIDEBAR_POLL_INTERVAL_MS = 15_000;
 
-export function createTaskUsageStore(pollIntervalMs = POLL_INTERVAL_MS) {
+const POPOVER_POLL_INTERVAL_MS = 5_000;
+
+function activePollIntervalMs(
+  consumers: ReadonlyMap<symbol, UsageConsumer>,
+  fallbackMs: number,
+): number {
+  let min = Number.POSITIVE_INFINITY;
+
+  for (const consumer of consumers.values()) {
+    if (consumer.intervalMs < min) min = consumer.intervalMs;
+  }
+
+  return Number.isFinite(min) ? min : fallbackMs;
+}
+
+export function createTaskUsageStore(pollIntervalMs = SIDEBAR_POLL_INTERVAL_MS) {
   const listeners = new Set<() => void>();
   const titles = new Map<string, string>();
   let sidebarTitles = new Map<string, string>();
@@ -122,19 +144,18 @@ export function createTaskUsageStore(pollIntervalMs = POLL_INTERVAL_MS) {
 
   const isDocumentHidden = () => typeof document !== "undefined" && document.hidden;
 
-  const scheduleNext = (generation: number) => {
-    if (runner.kind !== "polling" || runner.generation !== generation) return;
-    const consumers = runner.consumers;
+  const firstSdk = (consumers: ReadonlyMap<symbol, UsageConsumer>): TaskUsageSdk | undefined =>
+    consumers.values().next().value?.sdk;
 
-    if (isDocumentHidden()) {
-      runner = { kind: "paused-hidden", generation, consumers };
-
-      return;
-    }
-
+  const scheduleWaiting = (
+    generation: number,
+    consumers: Map<symbol, UsageConsumer>,
+    intervalMs: number,
+    delayMs = intervalMs,
+  ) => {
     const timer = setTimeout(() => {
       if (runner.kind !== "waiting" || runner.generation !== generation) return;
-      const nextSdk = runner.consumers.values().next().value;
+      const nextSdk = firstSdk(runner.consumers);
 
       if (nextSdk === undefined) return;
 
@@ -146,9 +167,29 @@ export function createTaskUsageStore(pollIntervalMs = POLL_INTERVAL_MS) {
 
       runner = { kind: "polling", generation, consumers: runner.consumers };
       void poll(generation, nextSdk);
-    }, pollIntervalMs);
+    }, delayMs);
 
-    runner = { kind: "waiting", generation, consumers, timer };
+    runner = {
+      kind: "waiting",
+      generation,
+      consumers,
+      timer,
+      intervalMs,
+      scheduledAt: Date.now(),
+    };
+  };
+
+  const scheduleNext = (generation: number) => {
+    if (runner.kind !== "polling" || runner.generation !== generation) return;
+    const consumers = runner.consumers;
+
+    if (isDocumentHidden()) {
+      runner = { kind: "paused-hidden", generation, consumers };
+
+      return;
+    }
+
+    scheduleWaiting(generation, consumers, activePollIntervalMs(consumers, pollIntervalMs));
   };
 
   const handleVisibilityChange = () => {
@@ -166,7 +207,7 @@ export function createTaskUsageStore(pollIntervalMs = POLL_INTERVAL_MS) {
     }
 
     if (runner.kind === "paused-hidden") {
-      const nextSdk = runner.consumers.values().next().value;
+      const nextSdk = firstSdk(runner.consumers);
 
       if (nextSdk === undefined) return;
       const nextGeneration = runner.generation + 1;
@@ -224,13 +265,13 @@ export function createTaskUsageStore(pollIntervalMs = POLL_INTERVAL_MS) {
     }
   };
 
-  const acquire = (sdk: TaskUsageSdk) => {
+  const acquire = (sdk: TaskUsageSdk, intervalMs = pollIntervalMs) => {
     const token = Symbol();
 
     switch (runner.kind) {
       case "stopped": {
         const generation = runner.generation + 1;
-        const consumers = new Map([[token, sdk]]);
+        const consumers = new Map([[token, { sdk, intervalMs }]]);
 
         if (typeof document !== "undefined") {
           document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -251,10 +292,29 @@ export function createTaskUsageStore(pollIntervalMs = POLL_INTERVAL_MS) {
       }
 
       case "polling":
-      case "waiting":
       case "paused-hidden":
-        runner.consumers.set(token, sdk);
+        runner.consumers.set(token, { sdk, intervalMs });
         break;
+      case "waiting": {
+        runner.consumers.set(token, { sdk, intervalMs });
+
+        if (intervalMs < runner.intervalMs) {
+          clearTimeout(runner.timer);
+          const remaining = intervalMs - (Date.now() - runner.scheduledAt);
+
+          if (remaining <= 0) {
+            const nextGeneration = runner.generation + 1;
+            const nextSdk = firstSdk(runner.consumers) ?? sdk;
+            runner = { kind: "polling", generation: nextGeneration, consumers: runner.consumers };
+            void poll(nextGeneration, nextSdk);
+          } else {
+            scheduleWaiting(runner.generation, runner.consumers, intervalMs, remaining);
+          }
+        }
+
+        break;
+      }
+
       default:
         return assertNever(runner);
     }
@@ -262,7 +322,25 @@ export function createTaskUsageStore(pollIntervalMs = POLL_INTERVAL_MS) {
     return () => {
       if (runner.kind === "stopped" || !runner.consumers.delete(token)) return;
 
-      if (runner.consumers.size > 0) return;
+      if (runner.consumers.size > 0) {
+        if (runner.kind === "waiting") {
+          const nextIntervalMs = activePollIntervalMs(runner.consumers, pollIntervalMs);
+
+          if (nextIntervalMs > runner.intervalMs) {
+            clearTimeout(runner.timer);
+            const remaining = nextIntervalMs - (Date.now() - runner.scheduledAt);
+
+            scheduleWaiting(
+              runner.generation,
+              runner.consumers,
+              nextIntervalMs,
+              Math.max(1, remaining),
+            );
+          }
+        }
+
+        return;
+      }
 
       if (runner.kind === "waiting") clearTimeout(runner.timer);
 
@@ -326,7 +404,12 @@ export function useTaskUsage(
     if (threads !== undefined) defaultStore.setSidebarThreads(threads);
   }, [threads]);
 
-  useEffect(() => (enabled ? defaultStore.acquire(sdk) : undefined), [enabled, sdk]);
+  const intervalMs = threads === undefined ? POPOVER_POLL_INTERVAL_MS : SIDEBAR_POLL_INTERVAL_MS;
+
+  useEffect(
+    () => (enabled ? defaultStore.acquire(sdk, intervalMs) : undefined),
+    [enabled, sdk, intervalMs],
+  );
 
   return enabled ? usage : OFF;
 }

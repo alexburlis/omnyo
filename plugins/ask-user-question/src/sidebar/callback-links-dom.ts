@@ -450,6 +450,7 @@ export class CallbackLinksDecorator {
   } | null = null;
   private stopped = false;
   private failed = false;
+  private pointerListenersAttached = false;
   private readonly onLayout = () => this.schedule();
   private readonly onSidebarTransition = (event: Event) => {
     const target = event.target;
@@ -489,6 +490,28 @@ export class CallbackLinksDecorator {
     this.pointer = null;
     this.schedule();
   };
+  private hasActiveLinks(): boolean {
+    return this.data !== null && this.data.graph.linked.size > 0;
+  }
+  private syncPointerListeners(): void {
+    const needed = !this.stopped && !this.failed && this.hasActiveLinks();
+
+    if (needed === this.pointerListenersAttached) return;
+    this.pointerListenersAttached = needed;
+
+    if (needed) {
+      document.addEventListener("pointerover", this.onPointerBoundary, true);
+      document.addEventListener("pointerout", this.onPointerBoundary, true);
+      document.addEventListener("pointermove", this.onPointerMove, true);
+      window.addEventListener("blur", this.onPointerExit);
+    } else {
+      document.removeEventListener("pointerover", this.onPointerBoundary, true);
+      document.removeEventListener("pointerout", this.onPointerBoundary, true);
+      document.removeEventListener("pointermove", this.onPointerMove, true);
+      window.removeEventListener("blur", this.onPointerExit);
+      this.pointer = null;
+    }
+  }
   start(): void {
     try {
       this.injectStyle();
@@ -510,10 +533,7 @@ export class CallbackLinksDecorator {
       this.ancestorAttrObserver = new MutationObserver(() => this.schedule());
       this.resizeObserver = new ResizeObserver(() => this.schedule());
       this.reobserve();
-      document.addEventListener("pointerover", this.onPointerBoundary, true);
-      document.addEventListener("pointerout", this.onPointerBoundary, true);
-      document.addEventListener("pointermove", this.onPointerMove, true);
-      window.addEventListener("blur", this.onPointerExit);
+      this.syncPointerListeners();
       window.addEventListener("resize", this.onLayout);
       window.visualViewport?.addEventListener("resize", this.onLayout);
       window.visualViewport?.addEventListener("scroll", this.onLayout);
@@ -529,6 +549,7 @@ export class CallbackLinksDecorator {
   }
   setData(data: LinkData | null): void {
     this.data = data;
+    this.syncPointerListeners();
     this.schedule();
   }
   /** The chat the window shows; its chain stays visible without hovering. */
@@ -561,10 +582,7 @@ export class CallbackLinksDecorator {
     for (const root of this.roots)
       root.removeEventListener("scroll", this.onLayout);
     this.roots = [];
-    document.removeEventListener("pointerover", this.onPointerBoundary, true);
-    document.removeEventListener("pointerout", this.onPointerBoundary, true);
-    document.removeEventListener("pointermove", this.onPointerMove, true);
-    window.removeEventListener("blur", this.onPointerExit);
+    this.syncPointerListeners();
     window.removeEventListener("resize", this.onLayout);
     window.visualViewport?.removeEventListener("resize", this.onLayout);
     window.visualViewport?.removeEventListener("scroll", this.onLayout);

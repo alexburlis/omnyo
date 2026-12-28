@@ -86,11 +86,17 @@ export async function removeThreadStorage(args: {
   const before = await fs.lstat(storagePath);
   await requireUnretained();
 
-  if ((await inspectDirectoryProcesses(storagePath)).kind !== "idle")
+  const inspection = await inspectDirectoryProcesses(storagePath);
+
+  if (inspection.kind !== "idle") {
+    const message = inspection.message?.trim();
+
     throw new ExpectedCommandDispatchError(
       "command_failed",
-      "Thread storage may still be in use",
+      `Thread storage may still be in use (${message ? `${inspection.kind}: ${message}` : inspection.kind})`,
     );
+  }
+
   await requireUnretained();
   const currentPath = await resolveThreadStoragePath(args);
 

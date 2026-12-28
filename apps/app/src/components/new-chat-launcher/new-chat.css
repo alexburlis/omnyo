@@ -114,6 +114,8 @@
 
 .omnyo-new-chat-launcher[data-state="closed"] {
   visibility: hidden;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   transition: visibility 0s linear var(--motion-duration-dismiss);
 }
 

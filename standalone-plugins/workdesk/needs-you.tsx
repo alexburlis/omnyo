@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
 import {
   experimental_useAppNavigate,
@@ -14,6 +14,8 @@ const dismissedSchema = z.array(z.string());
 const storageKey = "workdesk:needs-you:dismissed-approvals";
 
 const changeEvent = "workdesk:changed";
+
+const CHANGED_REFETCH_DEBOUNCE_MS = 1_000;
 
 const readDismissed = () => {
   const raw = window.localStorage.getItem(storageKey);
@@ -31,7 +33,7 @@ export function useWorkdeskNeedsYouItems(): readonly ExperimentalNeedsYouItem[] 
 
   const resource = usePluginResource({
     key: ["needs-you", "open-actions"],
-    staleTime: 0,
+    staleTime: 5_000,
     load: async () => {
       const page = (offset: number) =>
         rpc.call("list", {
@@ -60,12 +62,35 @@ export function useWorkdeskNeedsYouItems(): readonly ExperimentalNeedsYouItem[] 
   });
 
   const { invalidate } = resource;
-  useRealtime("changed", invalidate);
-  useEffect(() => {
-    window.addEventListener(changeEvent, invalidate);
+  const changeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    return () => window.removeEventListener(changeEvent, invalidate);
-  }, [invalidate]);
+  const cancelPendingInvalidate = useCallback(() => {
+    if (changeTimerRef.current !== null) {
+      clearTimeout(changeTimerRef.current);
+      changeTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleInvalidate = useCallback(() => {
+    cancelPendingInvalidate();
+    changeTimerRef.current = setTimeout(() => {
+      changeTimerRef.current = null;
+      invalidate();
+    }, CHANGED_REFETCH_DEBOUNCE_MS);
+  }, [cancelPendingInvalidate, invalidate]);
+
+  const invalidateNow = useCallback(() => {
+    cancelPendingInvalidate();
+    invalidate();
+  }, [cancelPendingInvalidate, invalidate]);
+
+  useEffect(() => cancelPendingInvalidate, [cancelPendingInvalidate]);
+  useRealtime("changed", scheduleInvalidate);
+  useEffect(() => {
+    window.addEventListener(changeEvent, invalidateNow);
+
+    return () => window.removeEventListener(changeEvent, invalidateNow);
+  }, [invalidateNow]);
 
   const dismissed = useMemo(() => {
     void revision;

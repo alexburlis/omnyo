@@ -28,6 +28,11 @@ export function UpdateOmnyoNowDialog({
   const target =
     status.available === null ? null : formatAppUpdateTarget(status.available);
 
+  const canUpdateWhenIdle =
+    status.support.kind === "supported" &&
+    (status.support.mode === "public" || status.support.mode === "private") &&
+    status.runningThreadCount > 0;
+
   return (
     <Dialog
       open={open}
@@ -54,6 +59,21 @@ export function UpdateOmnyoNowDialog({
           >
             Cancel
           </Button>
+          {canUpdateWhenIdle ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={apply.isPending}
+              onClick={() =>
+                apply.mutate(
+                  { confirmInterruptingThreads: false },
+                  { onSuccess: () => onOpenChange(false) },
+                )
+              }
+            >
+              Update when idle
+            </Button>
+          ) : null}
           <Button
             type="button"
             disabled={apply.isPending}

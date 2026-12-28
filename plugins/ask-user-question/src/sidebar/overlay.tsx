@@ -33,7 +33,42 @@ const ROW_ANCHOR = "a[data-sidebar-thread-id]";
 
 const SCROLL_ROOT = '[data-sidebar="content"]';
 
-const OBSERVER_INIT: MutationObserverInit = { childList: true, subtree: true };
+const OBSERVER_INIT: MutationObserverInit = {
+  childList: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["data-sidebar-thread-id"],
+};
+
+function nodeTouchesRowAnchor(node: Node): boolean {
+  return (
+    node instanceof Element &&
+    (node.matches(ROW_ANCHOR) || node.querySelector(ROW_ANCHOR) !== null)
+  );
+}
+
+function isRelevantRowMutation(record: MutationRecord): boolean {
+  if (record.type === "attributes") {
+    return (
+      record.attributeName === "data-sidebar-thread-id" &&
+      record.target instanceof Element
+    );
+  }
+
+  for (let index = 0; index < record.addedNodes.length; index += 1) {
+    const node = record.addedNodes[index];
+
+    if (node !== undefined && nodeTouchesRowAnchor(node)) return true;
+  }
+
+  for (let index = 0; index < record.removedNodes.length; index += 1) {
+    const node = record.removedNodes[index];
+
+    if (node !== undefined && nodeTouchesRowAnchor(node)) return true;
+  }
+
+  return false;
+}
 
 const BODY_OBSERVER_INIT: MutationObserverInit = {
   childList: true,
@@ -189,16 +224,14 @@ class SidebarDecorator {
   start(): void {
     try {
       this.injectStyle();
-      this.rowObserver = new MutationObserver(() => {
-        this.schedule();
+      this.rowObserver = new MutationObserver((records) => {
+        if (records.some(isRelevantRowMutation)) this.schedule();
       });
       this.shellObserver = new MutationObserver(() => {
         if (
           this.observedRoots.length > 0 &&
           this.observedRoots.every((root) => root.isConnected)
         ) {
-          this.shellObserver?.disconnect();
-
           return;
         }
 
@@ -294,7 +327,17 @@ class SidebarDecorator {
     if (roots.length > 0) {
       this.shellObserver?.disconnect();
 
-      for (const root of roots) observer.observe(root, OBSERVER_INIT);
+      const parents = new Set<Element>();
+
+      for (const root of roots) {
+        observer.observe(root, OBSERVER_INIT);
+
+        if (root.parentElement !== null) parents.add(root.parentElement);
+      }
+
+      for (const parent of parents) {
+        this.shellObserver?.observe(parent, { childList: true });
+      }
     } else if (document.body) {
       this.shellObserver?.observe(document.body, BODY_OBSERVER_INIT);
     }
