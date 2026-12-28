@@ -688,46 +688,12 @@ export async function runRetainedEventOutputExpirySweep(
   const changedThreadIds = new Set<string>();
   const sweepStartedAt = performance.now();
   let phase: RetainedEventOutputSweepPhase = "expired";
-  const isOverCapPhase = (): boolean => phase === "over-cap";
 
   try {
-    let statsReady = false;
-
     for (
       let advance = 0;
       advance < RETAINED_EVENT_OUTPUT_EXPIRY_MAX_ADVANCES_PER_SWEEP;
     ) {
-      if (isOverCapPhase()) {
-        let stats = readRetainedEventOutputsStats(deps.db);
-
-        if (!stats.initialized) {
-          stats = runEventLoopWorkSync(
-            "sweep:retained-event-output-expiry:backfill-stats",
-            () =>
-              backfillRetainedEventOutputStatsBatch(deps.db, {
-                limit: RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
-              }),
-          );
-          advance += 1;
-
-          if (!stats.initialized) {
-            if (
-              performance.now() - sweepStartedAt >=
-              RETAINED_EVENT_OUTPUT_EXPIRY_ELAPSED_BUDGET_MS
-            )
-              break;
-            await new Promise<void>((resolve) => setImmediate(resolve));
-            continue;
-          }
-        }
-
-        statsReady = true;
-
-        if (stats.totalBytes <= maxTotalBytes) {
-          break;
-        }
-      }
-
       const batch = runRetentionBatch(
         deps.db,
         RETAINED_EVENT_OUTPUT_EXPIRY_MAX_ADVANCES_PER_SWEEP - advance,
@@ -776,17 +742,33 @@ export async function runRetainedEventOutputExpirySweep(
 
               phase = "over-cap";
 
-              return { bytes: 0, complete: false, threadIds: [], yield: true };
+              return { bytes: 0, complete: false, threadIds: [] };
             }
 
             case "over-cap": {
-              if (!statsReady) {
-                return {
-                  bytes: 0,
-                  complete: false,
-                  threadIds: [],
-                  yield: true,
-                };
+              let stats = readRetainedEventOutputsStats(deps.db);
+
+              if (!stats.initialized) {
+                stats = runEventLoopWorkSync(
+                  "sweep:retained-event-output-expiry:backfill-stats",
+                  () =>
+                    backfillRetainedEventOutputStatsBatch(deps.db, {
+                      limit: RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
+                    }),
+                );
+
+                if (!stats.initialized) {
+                  return {
+                    bytes: 0,
+                    complete: false,
+                    threadIds: [],
+                    yield: true,
+                  };
+                }
+              }
+
+              if (stats.totalBytes <= maxTotalBytes) {
+                return { bytes: 0, complete: true, threadIds: [] };
               }
 
               const evicted = runEventLoopWorkSync(

@@ -7,7 +7,7 @@ import {
   type ThreadEventType,
 } from "@omnyo/domain";
 import { sliceUtf16HeadAndTail } from "@omnyo/domain/text-utils";
-import type { DbQueryConnection } from "../connection.js";
+import { getSqliteClient, type DbQueryConnection } from "../connection.js";
 import {
   COMPLETED_EVENT_OUTPUT_RETAINED_HEAD_CHARS,
   COMPLETED_EVENT_OUTPUT_RETAINED_TAIL_CHARS,
@@ -818,7 +818,13 @@ export function backfillRetainedEventOutputStatsBatch(
     };
   };
 
-  if ("transaction" in db && typeof db.transaction === "function") {
+  const inTransaction = getSqliteClient(db).inTransaction;
+
+  if (
+    !inTransaction &&
+    "transaction" in db &&
+    typeof db.transaction === "function"
+  ) {
     return db.transaction((tx) => runBatch(tx), { behavior: "immediate" });
   }
 
