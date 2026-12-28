@@ -70,6 +70,7 @@ interface PaneContentSplitOptions {
   onNavigate?: () => void;
   onEngage?: () => void;
   fromContent?: boolean;
+  canEngage?: () => boolean;
 }
 
 export function useOpenBesideLabel(): "Open beside" | "Replace this chat" {
@@ -109,6 +110,7 @@ export function usePaneContentSplitActions() {
         onNavigate,
         onEngage,
         fromContent,
+        canEngage,
       }: PaneContentSplitOptions,
     ) => {
       if (!enabled || isCompact || event.button !== 0) return;
@@ -121,6 +123,7 @@ export function usePaneContentSplitActions() {
         onNavigate,
         onEngage,
         fromContent,
+        canEngage,
       });
     },
     [isCompact, navigate, store],
@@ -144,6 +147,7 @@ interface BeginSidebarPaneContentSplitDragArgs {
   onNavigate?: () => void;
   onEngage?: () => void;
   fromContent?: boolean;
+  canEngage?: () => boolean;
 }
 
 export function beginSidebarPaneContentSplitDrag({
@@ -155,6 +159,7 @@ export function beginSidebarPaneContentSplitDrag({
   onNavigate,
   onEngage,
   fromContent = false,
+  canEngage,
 }: BeginSidebarPaneContentSplitDragArgs): void {
   const rowEl = event.currentTarget;
   const sidebarEl = rowEl.closest(SIDEBAR_SELECTOR);
@@ -180,7 +185,8 @@ export function beginSidebarPaneContentSplitDrag({
     ...(onEngage ? { onEngage } : {}),
     ...(fallback ? { fallback } : {}),
     shouldEngage: (x, y) =>
-      fromContent
+      (canEngage?.() ?? true) &&
+      (fromContent
         ? Math.hypot(x - startX, y - startY) > CONTENT_DRAG_ENGAGE_DISTANCE_PX
         : shouldEngageSidebarSplitDrag({
             startX,
@@ -188,7 +194,7 @@ export function beginSidebarPaneContentSplitDrag({
             x,
             y,
             sidebarRightEdge,
-          }),
+          })),
     decide: (_paneId, zone) => {
       const layout = store.get(splitLayoutAtom);
 
