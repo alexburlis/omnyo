@@ -313,6 +313,26 @@ function isSelectedPromptCommandMention(
   );
 }
 
+/** A goal is a single text command. Only its leading pill is metadata. */
+export function parseGoalPrompt(
+  text: string,
+  mentions: readonly PromptTextMention[],
+) {
+  const trimmed = text.trimStart();
+
+  if (!/^\/goal(?:\s|$)/u.test(trimmed)) return null;
+
+  const start = text.length - trimmed.length;
+
+  const conflict = mentions.find(
+    (mention) =>
+      mention.start !== start ||
+      !isSelectedPromptCommandMention(mention, { trigger: "/", name: "goal" }),
+  );
+
+  return { objective: trimmed.slice("/goal".length).trim(), conflict };
+}
+
 function isStandaloneBuiltinCommand(
   input: readonly PromptInput[],
   name: string,

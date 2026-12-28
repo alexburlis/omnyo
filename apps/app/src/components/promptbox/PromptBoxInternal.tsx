@@ -41,6 +41,7 @@ import {
 import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
 import {
   matchesAppShortcutKey,
+  parseGoalPrompt,
   type PromptMentionCommandTrigger,
   type PromptMentionResource,
   type PromptTextMention,
@@ -774,6 +775,20 @@ export function arePromptEditorValuesEqual(
   return true;
 }
 
+function goalPromptHint(objective: string): string {
+  switch (objective) {
+    case "":
+      return "Type your objective after /goal. Send /goal alone to view the current goal.";
+    case "clear":
+      return "Send to clear the current goal.";
+    case "pause":
+    case "resume":
+      return `Send to ${objective} the current goal.`;
+    default:
+      return "Everything after /goal becomes your objective. Send skills separately to run them.";
+  }
+}
+
 function normalizePastedPlainText(text: string): string {
   return text.replace(/\r\n?/gu, "\n");
 }
@@ -1416,8 +1431,8 @@ export function PromptBoxInternal({
 
   const {
     isSubmitting = false,
-    disabled: submitDisabled = false,
-    disabledReason: submitDisabledReason,
+    disabled: submissionDisabled = false,
+    disabledReason: submissionDisabledReason,
     label: submitLabel,
     icon: submitIcon,
     title: submitTitle = "Submit (Enter)",
@@ -1793,6 +1808,7 @@ export function PromptBoxInternal({
     typeahead,
     attachments,
     composerScopeKind: composerView.scope.kind,
+    replyField: Boolean(replyField),
     showVoiceActionGroup,
   });
 
@@ -2312,7 +2328,9 @@ export function PromptBoxInternal({
           attachFiles &&
           attachFiles !== "local-images" &&
           !replyField &&
-          plainText.length >= PASTED_TEXT_ATTACHMENT_MIN_LENGTH
+          plainText.length >= PASTED_TEXT_ATTACHMENT_MIN_LENGTH &&
+          !parseGoalPrompt(valueRef.current, []) &&
+          !(valueRef.current.trim() === "" && parseGoalPrompt(plainText, []))
         ) {
           event.preventDefault();
 
@@ -3730,6 +3748,26 @@ export function PromptBoxInternal({
     ],
   );
 
+  const goal = replyField ? null : parseGoalPrompt(value, mentionRanges);
+  const conflict = goal?.conflict;
+
+  const goalHasFiles =
+    goal !== null &&
+    (attachments.length > 0 || (pendingUploads?.length ?? 0) > 0);
+
+  const goalError = goalHasFiles
+    ? "Remove attachments and send them after setting the goal."
+    : conflict
+      ? conflict.resource.kind === "command"
+        ? `Send ${conflict.resource.trigger}${conflict.resource.name} separately to run it, or keep its name as plain text.`
+        : "Remove mentions and send them after setting the goal."
+      : typeahead.providerId === "claude-code" &&
+          (goal?.objective === "pause" || goal?.objective === "resume")
+        ? "Claude Code can set or clear goals. It cannot pause or resume them."
+        : undefined;
+
+  const submitDisabled = submissionDisabled || goalError !== undefined;
+  const submitDisabledReason = goalError ?? submissionDisabledReason;
   const uploadsBlockSubmission = isAttaching && !acceptWhileUploading;
 
   const canSubmitAction = (action: typeof immediateSubmitAction) =>
@@ -4303,7 +4341,12 @@ export function PromptBoxInternal({
               event.key === "Enter" &&
               selected.kind === "command" &&
               !replyField &&
-              selected.origin === "builtin"
+              selected.origin === "builtin" &&
+              !(
+                selected.name === "goal" &&
+                selected.source === "command" &&
+                activeTrigger?.char === "/"
+              )
             ) {
               setPendingCommandSubmit(true);
             }
@@ -4444,6 +4487,7 @@ export function PromptBoxInternal({
       canSendSuggestion,
       sendSuggestion,
       activeSuggestions,
+      activeTrigger,
       activeTriggerKind,
       applyHistoryDraft,
       applyTrigger,
@@ -4933,6 +4977,35 @@ export function PromptBoxInternal({
                   onExpandedImageIndexChange={setExpandedImageIndex}
                   onRemoveAttachment={onRemoveAttachment}
                 />
+              </div>
+            ) : null}
+            {goal && !showVoiceActionGroup ? (
+              <div
+                role={goalError ? "alert" : "status"}
+                className={cn(
+                  "mx-3 mb-1 wrap-anywhere text-xs",
+                  goalError
+                    ? "text-destructive-text"
+                    : "text-subtle-foreground",
+                )}
+              >
+                {goalError ?? goalPromptHint(goal.objective)}
+                {conflict?.resource.kind === "command" && !goalHasFiles ? (
+                  <button
+                    type="button"
+                    className="ml-1 font-medium text-foreground underline"
+                    onClick={() => {
+                      onChange(
+                        value,
+                        mentionRanges.filter((mention) => mention !== conflict),
+                      );
+
+                      if (editor) focusAfterPromptAction(editor, "end");
+                    }}
+                  >
+                    Keep as text
+                  </button>
+                ) : null}
               </div>
             ) : null}
             {attachmentError || hasUnclearImages ? (

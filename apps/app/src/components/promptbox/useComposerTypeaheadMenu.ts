@@ -8,7 +8,11 @@ import {
 } from "react";
 import type { Editor } from "@tiptap/react";
 import type { ComposerView } from "@omnyo/plugin-sdk";
-import type { PromptMentionCommandTrigger } from "@omnyo/domain";
+import {
+  parseGoalPrompt,
+  type PromptMentionCommandTrigger,
+} from "@omnyo/domain";
+import { promptEditorValueFromDoc } from "./editor/prompt-editor-serialization";
 import {
   DEFAULT_PLUGIN_MENTION_TRIGGER,
   findActiveTrigger,
@@ -95,6 +99,7 @@ export interface TypeaheadCommandConfig {
 }
 
 export interface TypeaheadConfig {
+  providerId?: string;
   projectPicker?: {
     projects: readonly ProjectSelectorOption[];
     onChange: (projectId: string) => void | Promise<void>;
@@ -127,6 +132,7 @@ interface UseComposerTypeaheadMenuArgs {
   attachments: readonly PromptDraftAttachment[];
   composerScopeKind: ComposerView["scope"]["kind"];
   showVoiceActionGroup: boolean;
+  replyField: boolean;
 }
 
 export function useComposerTypeaheadMenu({
@@ -135,6 +141,7 @@ export function useComposerTypeaheadMenu({
   attachments,
   composerScopeKind,
   showVoiceActionGroup,
+  replyField,
 }: UseComposerTypeaheadMenuArgs) {
   const {
     triggers: mentionTriggerChars = DEFAULT_TYPEAHEAD_MENTION_TRIGGERS,
@@ -308,7 +315,13 @@ export function useComposerTypeaheadMenu({
       const isRestoringAppliedMention =
         isRestoringAppliedMentionRef.current && dismissedTrigger !== null;
 
-      const detectedTrigger = findActiveTrigger(editor, triggers);
+      let detectedTrigger = findActiveTrigger(editor, triggers);
+
+      if (detectedTrigger && !replyField) {
+        const { text } = promptEditorValueFromDoc(editor.state.doc);
+
+        if (parseGoalPrompt(text, [])?.objective) detectedTrigger = null;
+      }
 
       const reopensUnmatchedTrigger =
         dismissedTrigger !== null &&
@@ -389,7 +402,7 @@ export function useComposerTypeaheadMenu({
 
       dispatchTriggerQuery(nextTrigger);
     },
-    [dispatchTriggerQuery, setComposerMenu, triggers],
+    [dispatchTriggerQuery, replyField, setComposerMenu, triggers],
   );
 
   const syncTriggerStateRef = useLatestRef(syncTriggerState);

@@ -1,4 +1,8 @@
-import type { PromptInput, ProviderInfo } from "@omnyo/domain";
+import {
+  parseGoalPrompt,
+  type PromptInput,
+  type ProviderInfo,
+} from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
 
 export function nativeGoalInput(
@@ -13,24 +17,30 @@ export function nativeGoalInput(
 
   if (first?.type !== "text") return unchanged;
 
+  const goal = parseGoalPrompt(first.text, first.mentions);
+
+  if (!goal) return unchanged;
+
   const text = first.text.trim();
+  const resource = goal.conflict?.resource;
 
-  if (!/^\/goal(?:\s|$)/u.test(text)) return unchanged;
-
-  if (
-    input.length !== 1 ||
-    (inputGroups?.length ?? 0) > 1 ||
-    first.mentions.some(
-      ({ resource }) =>
-        resource.kind !== "command" ||
-        resource.trigger !== "/" ||
-        resource.name !== "goal",
-    )
-  ) {
+  if (resource) {
     throw new ApiError(
       400,
       "invalid_request",
-      "Send /goal by itself, without attachments or other commands.",
+      resource.kind === "command"
+        ? `Send ${resource.trigger}${resource.name} separately. Only plain text can follow /goal.`
+        : "Remove mentions from the goal and send them in a follow-up message.",
+    );
+  }
+
+  if (input.length !== 1 || (inputGroups?.length ?? 0) > 1) {
+    throw new ApiError(
+      400,
+      "invalid_request",
+      input.some((item) => item.type !== "text")
+        ? "Remove attachments from the goal and send them in a follow-up message."
+        : "Send the goal by itself as one message, with the objective after /goal.",
     );
   }
 
