@@ -48,6 +48,17 @@ function hostRecord(
   return makeHostResponse({ id, name, status, executionEnabled: true });
 }
 
+function teamMembers(...ids: string[]) {
+  return ids.map((userId) => ({
+    userId,
+    role: "member" as const,
+    displayName: userId,
+    handle: userId,
+    avatarUrl: null,
+    githubLogin: null,
+  }));
+}
+
 function running(overrides: Partial<RunningThread> = {}): RunningThread {
   return { id: "thr_running", hostId: "host-a", ...overrides };
 }
@@ -530,17 +541,6 @@ describe("configuration", () => {
 });
 
 describe("message.dispatch", () => {
-  function teamMembers(...ids: string[]) {
-    return ids.map((userId) => ({
-      userId,
-      role: "member" as const,
-      displayName: userId,
-      handle: userId,
-      avatarUrl: null,
-      githubLogin: null,
-    }));
-  }
-
   it("reserves distinct members' shares across concurrent dispatch and read-only readiness polls", async () => {
     const { harness, hook } = await setup({
       configuration: {
@@ -1310,6 +1310,221 @@ describe("overflow", () => {
       });
     } finally {
       await stop();
+    }
+  });
+
+  const twoDestinations = {
+    ...explicit,
+    origins: [
+      {
+        ...grant,
+        destinationHostIds: ["host-b", "host-c"],
+        existingChats: "automatic",
+      },
+    ],
+  };
+
+  it.each(["expired", "held", "late"] as const)(
+    "reconsiders a follow-up when its destination offer is %s and the coordinator reports the origin again",
+    async (scenario) => {
+      vi.useFakeTimers();
+      const recorder = recordMoves();
+      let release!: () => void;
+
+      const response = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      let busy = false;
+
+      const { hook, harness, stop } = await nativeSetup({
+        configuration: overflowConfiguration({
+          globalLimit: 1,
+          overflow: twoDestinations,
+        }),
+        moveStart: async (args) => {
+          const result = recorder.moveStart(args);
+
+          if (scenario === "late" && recorder.moves.length === 1)
+            await response;
+
+          return result;
+        },
+        hostsHealth: async () => ({
+          hosts: [
+            health("host-a", true),
+            health("host-b", busy),
+            health("host-c"),
+          ],
+        }),
+      });
+
+      try {
+        const follow = (placement: "movable" | "moved") =>
+          makeMessageDispatchHookContext({
+            thread: { id: "thr_1", status: "idle" },
+            project: { id: "proj-a" },
+            host: placement === "moved" ? air : laptop,
+            input: { text: "Continue the review" },
+            experimental_startPlacement: placement,
+          });
+
+        await vi.advanceTimersByTimeAsync(0);
+        await expect(hook(follow("movable"))).resolves.toMatchObject({
+          action: "wait",
+        });
+        await queueWaitingChat(harness);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(recorder.moves.map((move) => move.hostId)).toEqual(["host-b"]);
+        busy = true;
+        await vi.advanceTimersByTimeAsync(
+          scenario === "expired" ? 31_000 : 3_000,
+        );
+
+        if (scenario === "held")
+          await expect(hook(follow("moved"))).resolves.toMatchObject({
+            action: "wait",
+          });
+
+        await queueWaitingChat(harness);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(recorder.moves).toHaveLength(1);
+        await expect(hook(follow("movable"))).resolves.toMatchObject({
+          action: "wait",
+        });
+        release();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(recorder.moves.map((move) => move.hostId)).toEqual([
+          "host-b",
+          "host-c",
+        ]);
+      } finally {
+        release();
+        await stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["refused", "full", "unknown", "changed"] as const)(
+    "checks another trusted machine only on a definite destination refusal with spare capacity (%s)",
+    async (scenario) => {
+      vi.useFakeTimers();
+      const recorder = recordMoves("refused");
+      const fallback = recordMoves();
+      const active: RunningThread[] = [];
+
+      const { harness, stop } = await nativeSetup({
+        configuration: overflowConfiguration({ overflow: twoDestinations }),
+        running: active,
+        moveStart(args) {
+          if (args.hostId === "host-c") return fallback.moveStart(args);
+          const refusal = recorder.moveStart(args);
+
+          if (scenario === "unknown")
+            throw new Error("Move result unavailable");
+
+          if (scenario === "changed")
+            return {
+              kind: "refused",
+              code: "machine_changed",
+              message: "Already moved",
+            };
+
+          if (scenario === "full")
+            active.push(
+              running({ id: "first", hostId: "host-c" }),
+              running({ id: "second", hostId: "host-c" }),
+            );
+
+          return refusal;
+        },
+      });
+
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        await queueWaitingChat(harness);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(recorder.moves.map((move) => move.hostId)).toEqual(["host-b"]);
+        expect(fallback.moves.map((move) => move.hostId)).toEqual(
+          scenario === "refused" ? ["host-c"] : [],
+        );
+      } finally {
+        await stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([null, 2])(
+    "can overflow a full host share while enforcing the global share (limit %s)",
+    async (globalLimit) => {
+      vi.useFakeTimers();
+
+      const { hook, harness, moves, stop } = await nativeSetup({
+        configuration: overflowConfiguration({
+          hostOverrides: [{ hostId: "host-a", limit: 2 }],
+          globalLimit,
+          overflow: explicit,
+        }),
+        running: [running()],
+        hostsHealth: async () => ({
+          hosts: [health("host-a"), health("host-b")],
+        }),
+      });
+
+      try {
+        harness.experimental_setTeamMembers(teamMembers("one", "two"));
+        harness.experimental_setThreadOwner("thr_running", "one");
+        harness.experimental_setThreadOwner("thr_1", "one");
+        await vi.advanceTimersByTimeAsync(0);
+        await expect(hook(pending("Refactor the app"))).resolves.toMatchObject({
+          action: "wait",
+          reason: "Waiting for your share of concurrent runs",
+        });
+        await queueWaitingChat(harness);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(moves.map((move) => move.hostId)).toEqual(
+          globalLimit === null ? ["host-b"] : [],
+        );
+      } finally {
+        await stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("recovers from a transient machine facts failure even if capacity-only discovery worked", async () => {
+    vi.useFakeTimers();
+    const recorder = recordMoves();
+
+    const options: SetupOptions = {
+      configuration: overflowConfiguration({ overflow: explicit }),
+      hosts: [laptop, air],
+      running: [running()],
+      detectedFacts: null,
+      startMachines: listing({ hostId: "host-b", name: "Air" }),
+      moveStart: recorder.moveStart,
+      hostsHealth: async () => ({
+        hosts: [health("host-a"), health("host-b")],
+      }),
+    };
+
+    const { harness } = await setup(options);
+    const detector = harness.behavior.runService("capacity-detector");
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await queueWaitingChat(harness);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(recorder.moves).toHaveLength(0);
+      options.detectedFacts = MAC_FACTS;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(recorder.moves.map((move) => move.hostId)).toEqual(["host-b"]);
+    } finally {
+      detector.controller.abort();
+      await detector.done;
+      vi.useRealTimers();
     }
   });
 

@@ -32,6 +32,7 @@ import {
 import { requireConnectedHostSession } from "./services/lib/entity-lookup.js";
 import { registerBrokerRoutes } from "./routes/broker.js";
 import { registerGitHubAppRoutes } from "./routes/github-app.js";
+import { DAEMON_HOST_KEY_PREFIX } from "./services/machine-auth.js";
 import { registerMachineGitProvider } from "./services/machines/git-credentials.js";
 import { createServerGitHubAppIntegration } from "./services/github-app/provider.js";
 import { registerPreviewRoutes } from "./routes/previews.js";
@@ -122,6 +123,7 @@ import { registerTerminalRoutes } from "./routes/terminals.js";
 import { registerThreadRoutes } from "./routes/threads/index.js";
 import { registerQueueRoutes } from "./routes/queue.js";
 import { registerPluginRoutes } from "./routes/plugins.js";
+import { authorizeCopyHandoff } from "./services/plugins/temporary-copy-handoff.js";
 import { registerPluginCatalogRoutes } from "./routes/plugin-catalog.js";
 import { registerPluginInstallJobRoutes } from "./routes/plugin-install-jobs.js";
 import { createPluginInstallJobs } from "./services/plugins/plugin-install-jobs.js";
@@ -398,8 +400,6 @@ const ACCOUNT_POOL_HTTP_PATH_PATTERN =
 const OMNYO_ACCOUNT_WAIT_STATUS_RPC_PATH_PATTERN =
   /^\/api\/v1\/plugins\/omnyo-account\/rpc\/omnyo-account\.v1\.waitForStatusChange$/u;
 
-const DAEMON_HOST_KEY_PREFIX = "omnyodh_";
-
 const PLUGIN_APP_ASSET_PATH_PATTERN =
   /^\/api\/v1\/(?:plugins\/[^/]+\/assets|plugin-app-assets\/[a-f0-9]{16})\/app\.(?:js|css)$/u;
 
@@ -443,8 +443,8 @@ export function shouldVerifyDaemonBearerForRequest(
 
   return (
     allowsDaemonBearer &&
-    bearerToken.length > 0 &&
-    bearerToken.startsWith(DAEMON_HOST_KEY_PREFIX)
+    (bearerToken.startsWith(DAEMON_HOST_KEY_PREFIX) ||
+      bearerToken.startsWith("bbdh_"))
   );
 }
 
@@ -2693,6 +2693,7 @@ export function createApp(
     pluginInstallJobs,
     pluginUpdateJobs,
     upgradeWebSocket,
+    authorizeCopyHandoff.bind(null, deps),
   );
   registerSkillsRegistryRoutes(publicApi);
   registerServerMoveRoutes(publicApi, deps, serverMove);

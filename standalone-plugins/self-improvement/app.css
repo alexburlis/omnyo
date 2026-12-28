@@ -7,10 +7,6 @@ html[data-self-improvement-picking]
   ) {
   cursor: crosshair !important;
 }
-html[data-self-improvement-picking="reviewing"]
-  :is(input, textarea, [contenteditable]):not([data-self-improvement], [data-self-improvement] *) {
-  cursor: text !important;
-}
 .self-improvement-action {
   flex-shrink: 0;
   color: var(--sidebar-foreground);
@@ -30,7 +26,7 @@ html[data-self-improvement-picking="reviewing"]
   position: absolute;
   bottom: calc(16px + env(safe-area-inset-bottom));
   right: 16px;
-  width: min(408px, calc(100vw - 32px));
+  width: min(448px, calc(100vw - 24px));
   max-height: min(
     640px,
     calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 60px)
@@ -52,13 +48,16 @@ html[data-self-improvement-picking="reviewing"]
   visibility: hidden;
 }
 .self-improvement-panel[data-picking="true"] {
-  width: min(310px, calc(100vw - 32px));
-  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2) calc(var(--spacing) * 1.5)
-    calc(var(--spacing) * 3.5);
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
 }
-.self-improvement-panel[data-above="true"] {
-  bottom: auto;
-  top: calc(44px + env(safe-area-inset-top));
+.self-improvement-header {
+  cursor: grab;
+  user-select: none;
+}
+.self-improvement-header:active {
+  cursor: grabbing;
 }
 .self-improvement-notes {
   overflow-y: auto;
@@ -84,27 +83,6 @@ html[data-self-improvement-picking="reviewing"]
 .self-improvement-editor {
   min-width: 0;
 }
-.self-improvement-folder {
-  position: relative;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: calc(var(--spacing) * 1.5);
-  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 1.5);
-  border-radius: 6px;
-}
-.self-improvement-folder:hover,
-.self-improvement-folder:focus-within {
-  color: var(--foreground);
-  background: var(--state-hover);
-}
-.self-improvement-folder select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
 .self-improvement-outline {
   position: fixed;
   border-radius: 4px;
@@ -112,6 +90,25 @@ html[data-self-improvement-picking="reviewing"]
   outline-offset: 1px;
   background: color-mix(in oklab, var(--primary) 10%, transparent);
   pointer-events: none;
+}
+.self-improvement-outline[data-highlighted="true"] {
+  outline-width: 3px;
+  background: color-mix(in oklab, var(--primary) 20%, transparent);
+}
+.self-improvement-hover-tag {
+  position: fixed;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+  box-shadow: 0 2px 8px color-mix(in oklab, var(--foreground) 18%, transparent);
 }
 .self-improvement-outline span,
 .self-improvement-number {

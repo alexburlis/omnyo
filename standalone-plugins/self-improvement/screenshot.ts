@@ -147,6 +147,9 @@ function paintField(element: Element, view: Window & typeof globalThis) {
   return copy;
 }
 
+const strictPrivateSelector =
+  "textarea, input, [contenteditable], [data-private], [data-sensitive], [data-redact-bug-report]";
+
 export function selectionSvg(element: Element) {
   const doc = element.ownerDocument;
   const win = doc.defaultView;
@@ -156,7 +159,19 @@ export function selectionSvg(element: Element) {
     !element.matches("[data-private], [data-sensitive], [data-redact-bug-report]") &&
     !element.parentElement?.closest(masked);
 
-  if (!win || (!isField && element.closest(masked))) throw new Error("Private selection");
+  const isPromptboxControl =
+    !isField &&
+    element.closest("[data-promptbox]") !== null &&
+    !element.matches(masked) &&
+    element.querySelector(strictPrivateSelector) === null &&
+    element.closest("[data-private], [data-sensitive], [data-redact-bug-report]") === null;
+
+  const closestMasked = element.closest(masked);
+
+  if (!win || (!isField && !isPromptboxControl && closestMasked !== null)) {
+    throw new Error("Private selection");
+  }
+
   const rect = element.getBoundingClientRect();
   const width = Math.ceil(rect.width);
   const height = Math.ceil(rect.height);

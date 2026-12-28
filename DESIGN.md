@@ -292,6 +292,11 @@ keeps its own timeline and expo curve with its keyframes.
 
 ## Components
 
+**Give each row one background.** The row or its parent paints the surface.
+Use [RowActions](docs/design-system/components/resource-list.md#rowactions)
+for trailing controls. Let text shrink or fade as controls appear. Painting
+a matching color over text breaks when the parent becomes translucent.
+
 Shared components live in `packages/shared-ui/src/components/ui` and are
 imported as `@omnyo/shared-ui/<name>` in the app and `@/components/ui/<name>`
 in plugins. Separately built plugins copy them from

@@ -13,7 +13,11 @@ import {
 import { destination, prepareBatch } from "../submission";
 import { serializeDraft } from "../draft";
 import { selectionSvg } from "../screenshot";
-import { foregroundOwnsInput, hasActiveChildLayer } from "../overlay-ownership";
+import {
+  blockingModalOwnsInput,
+  foregroundOwnsInput,
+  hasActiveChildLayer,
+} from "../overlay-ownership";
 
 const sampleSelection = {
   tag: "button",
@@ -125,6 +129,17 @@ test("pick, comment, switch, pause, resume and remove keep the right notes", () 
   assert.deepEqual(transition(remaining, { type: "remove", id: 2 }), picking);
 });
 
+test("cancel-pick returns to the previous note or closes when empty, and clear resets notes", () => {
+  const first = transition(batch, { type: "edit", id: 1 });
+  const pickAnother = transition(first, { type: "next" });
+  assert.deepEqual(pickAnother, { kind: "picking", notes: batch.notes, returnTo: 1 });
+  const cancelled = transition(pickAnother, { type: "cancel-pick" });
+  assert.equal(cancelled.kind === "editing" && cancelled.active, 1);
+  assert.deepEqual(transition(picking, { type: "cancel-pick" }), start);
+  assert.deepEqual(transition(batch, { type: "clear" }), picking);
+  assert.deepEqual(transition(transition(batch, { type: "toggle" }), { type: "clear" }), start);
+});
+
 test("late screenshot results cannot restore removed or excluded images", () => {
   const ready = { type: "capture", id: 2, result: { kind: "ready", url: "old" } } as const;
   const removed = transition(batch, { type: "remove", id: 2 });
@@ -133,17 +148,17 @@ test("late screenshot results cannot restore removed or excluded images", () => 
   assert.deepEqual(transition(excluded, ready), excluded);
 });
 
-test("failed capture needs explicit exclusion, submission freezes edits and failure restores them", () => {
+test("failed capture is non-blocking, submission freezes edits and failure restores them", () => {
   const commented = transition(batch, editComment(2, "Fix this"));
   const failed = transition(commented, { type: "capture", id: 2, result: { kind: "failed" } });
-  assert.equal(transition(failed, { type: "send" }), failed);
-  const ready = transition(failed, { type: "exclude", id: 2 });
-  const sending = transition(ready, { type: "send" });
+  assert.equal(canSend(failed.notes), true);
+  const sending = transition(failed, { type: "send" });
   assert.equal(sending.kind, "sending");
   assert.equal(transition(sending, { type: "send" }), sending);
   assert.equal(transition(sending, { type: "toggle" }), sending);
   assert.equal(transition(sending, { type: "remove", id: 1 }), sending);
-  assert.deepEqual(transition(sending, { type: "failed" }), ready);
+  assert.equal(transition(sending, { type: "clear" }), sending);
+  assert.deepEqual(transition(sending, { type: "failed" }), failed);
   assert.deepEqual(transition(sending, { type: "sent" }), start);
 });
 
@@ -262,7 +277,7 @@ test("a picked text field shows its box and placeholder but never its value", ()
   assert.throws(() => svg("private"), /Private/);
 });
 
-test("pasted screenshots join the change, stand in for a failed capture and can be removed", async () => {
+test("pasted screenshots join the change and can be removed without blocking on failed capture", async () => {
   const image = {
     type: "localImage" as const,
     path: "draft-image:9",
@@ -272,7 +287,7 @@ test("pasted screenshots join the change, stand in for a failed capture and can 
 
   const commented = transition(batch, editComment(2, "Fix this"));
   const failed = transition(commented, { type: "capture", id: 2, result: { kind: "failed" } });
-  assert.equal(canSend(failed.notes), false);
+  assert.equal(canSend(failed.notes), true);
 
   const paste = (id: number) => ({
     type: "draft" as const,
@@ -292,7 +307,7 @@ test("pasted screenshots join the change, stand in for a failed capture and can 
     update: (draft) => ({ ...draft, images: [] }),
   });
 
-  assert.equal(canSend(removed.notes), false);
+  assert.equal(canSend(removed.notes), true);
   assert.deepEqual(transition(failed, paste(99)), failed);
 
   const request = await prepareBatch(
@@ -313,7 +328,7 @@ test("pasted screenshots join the change, stand in for a failed capture and can 
   );
 });
 
-test("a long review points to the exact missing comment and failed screenshot before sending", async () => {
+test("multi-element batches allow reference notes without comments and only fail if all are blank", async () => {
   const notes: Note[] = Array.from({ length: 22 }, (_, index) => ({
     ...sampleDraft,
     id: 100 + index * 2,
@@ -322,17 +337,10 @@ test("a long review points to the exact missing comment and failed screenshot be
   }));
 
   const review: PickerState = { kind: "editing", notes, active: notes[21].id };
-  assert.deepEqual(reviewAction(review.notes), { kind: "comment", number: 13, id: notes[12].id });
-  assert.equal(transition(review, { type: "send" }), review);
-  const updated = transition(review, editComment(notes[12].id, "Filled"));
-  assert.deepEqual(reviewAction(updated.notes), { kind: "failed", number: 21, id: notes[20].id });
-  assert.equal(transition(updated, { type: "send" }), updated);
-  const ready = transition(updated, { type: "exclude", id: notes[20].id });
-  assert.deepEqual(reviewAction(ready.notes), { kind: "send" });
-  const sending = transition(ready, { type: "send" });
+  assert.deepEqual(reviewAction(review.notes), { kind: "send" });
+  const sending = transition(review, { type: "send" });
   assert.equal(sending.kind, "sending");
   assert.equal(sending.notes.length, notes.length);
-  assert.equal(sending.notes[20].comment, "Change 21");
 
   const request = await prepareBatch(sending.notes, route, {
     save: async ({ capturedAt }) => ({ id: "snap", capturedAt }),
@@ -342,10 +350,10 @@ test("a long review points to the exact missing comment and failed screenshot be
   assert.equal(request.input.filter((part) => part.type === "localImage").length, 21);
   const first = request.input[0];
   assert(first?.type === "text");
-  assert.deepEqual(
-    first.text.split("\n").slice(0, 22),
-    notes.map((note, i) => `${i + 1}. ${i === 12 ? "Filled" : note.comment}`),
-  );
+  assert.equal(first.text.split("\n")[12], "13. (Referenced element — see UI context 13)");
+
+  const allBlank = notes.map((note) => ({ ...note, comment: "  " }));
+  assert.deepEqual(reviewAction(allBlank), { kind: "comment", number: 1, id: allBlank[0].id });
 });
 
 test("capture and pending comment actions track row numbers after removal", () => {
@@ -381,7 +389,19 @@ test("draft export preserves unsent comments, click snapshots and screenshot sta
       },
     ],
   });
-  assert.equal(transition(review, { type: "send" }), review);
+  assert.equal(transition(review, { type: "send" }).kind, "sending");
+});
+
+test("blocking modals suppress picking while non-modal popovers stay inspectable", () => {
+  const { document } = new JSDOM(`
+    <div id="popover" role="dialog" data-omnyo-portaled-overlay data-state="open"></div>
+    <div id="modal" aria-modal="true" data-state="closed"></div>
+  `).window;
+
+  assert.equal(blockingModalOwnsInput(document), false);
+  assert.equal(foregroundOwnsInput(document), true);
+  document.getElementById("modal")!.setAttribute("data-state", "open");
+  assert.equal(blockingModalOwnsInput(document), true);
 });
 
 test("a failed batch drains in-flight work and identifies the broken screenshot", async () => {

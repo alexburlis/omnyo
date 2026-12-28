@@ -3697,6 +3697,7 @@ export function normalizeCliRegistration(
   summary: string;
   commands: PluginCliCommandInfo[];
   rendersHelp: boolean;
+  experimental_supportsCopyHandoff?: boolean;
   run: PluginCliRegistration["run"];
 } {
   if (alreadyRegistered) {
@@ -3754,6 +3755,9 @@ export function normalizeCliRegistration(
     summary: registration.summary,
     commands: validatedCommands,
     rendersHelp: registration.rendersHelp === true,
+    ...(registration.experimental_supportsCopyHandoff === true
+      ? { experimental_supportsCopyHandoff: true }
+      : {}),
     run: registration.run.bind(registration),
   };
 }

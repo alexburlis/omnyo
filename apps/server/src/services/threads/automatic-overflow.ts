@@ -2,6 +2,7 @@ import {
   getPluginKvValue,
   getProjectSourceByHost,
   type DbConnection,
+  type EnvironmentRow,
 } from "@omnyo/db";
 import { pathLooksRuntimeReadable, type JsonValue } from "@omnyo/domain";
 import { z } from "zod";
@@ -174,6 +175,73 @@ export function isAdoptFormWorktreeInputs(inputs: JsonValue | null): boolean {
   );
 }
 
+export function agentWorkspaceInstructions(
+  db: DbConnection,
+  environment: EnvironmentRow,
+): string | null {
+  if (
+    environment.environmentProviderId !==
+      TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID ||
+    environment.environmentProviderPluginId !== "environment-temporary-copy"
+  )
+    return null;
+
+  const inputs = environment.environmentProviderSelection?.inputs;
+
+  if (
+    !inputs ||
+    typeof inputs !== "object" ||
+    Array.isArray(inputs) ||
+    inputs.folderSourceId === undefined
+  )
+    return null;
+
+  const { sourceHostId, folderSourceId } = inputs;
+  const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u;
+
+  if (
+    typeof sourceHostId !== "string" ||
+    !safeId.test(sourceHostId) ||
+    typeof folderSourceId !== "string" ||
+    !safeId.test(folderSourceId)
+  )
+    throw new ApiError(
+      409,
+      "placement_refused",
+      "Invalid project folder reference.",
+    );
+
+  const source = getProjectSourceByHost(
+    db,
+    environment.projectId,
+    sourceHostId,
+  );
+
+  if (
+    source?.id !== folderSourceId ||
+    source.path !== inputs.sourcePath ||
+    sourceHostId === environment.hostId
+  )
+    throw new ApiError(
+      409,
+      "placement_refused",
+      "The original project folder changed.",
+    );
+
+  return [
+    "This agent started on a free machine in an empty workspace. The project folder remains on the original machine. There is no automatic file sync.",
+    "Choose where to run each step based on project state, available tools and hardware. Prefer local work when possible.",
+    "For authorized project commands on the original machine use `omnyo run --no-request-access --machine " +
+      sourceHostId +
+      " --source " +
+      folderSourceId +
+      " -- <argv...>`. This uses existing grants only. Respect denials.",
+    "Before editing, verify the intended repository, branch and base revision and read applicable project instructions, including AGENTS.md. Keep machine-specific state and uncommitted changes on their original machine.",
+    "For repeat work, reuse a verified checkout in the user's projects directory or clone an authorized repository there from its trusted remote. Fetch first, preserve local work and use a separate worktree when needed. Install ordinary dependencies with the project's documented commands. Keep approval, spending and launch limits in effect.",
+    "Deliver changes using the project's normal workflow. Do not leave work only in the empty workspace or assume another machine has received it.",
+  ].join(" ");
+}
+
 export function verifyCopySource(
   deps: Pick<AppDeps, "db" | "config" | "hub">,
   args: {
@@ -203,10 +271,13 @@ export function verifyCopySource(
     throw invalid();
   const source = inputs.sourceHostId;
 
+  const registered = getProjectSourceByHost(deps.db, projectId, source);
+
   if (
     source === hostId ||
-    getProjectSourceByHost(deps.db, projectId, source)?.path !==
-      inputs.sourcePath
+    registered?.path !== inputs.sourcePath ||
+    (inputs.folderSourceId !== undefined &&
+      (!automaticOrigin || inputs.folderSourceId !== registered.id))
   )
     throw invalid();
 

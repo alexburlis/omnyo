@@ -76,6 +76,7 @@ import {
 import { readWorkspaceAgentContext } from "./workspace-agent-context.js";
 import { resolveDeprecatedWorkspaceProvisionType } from "../environments/environment-response.js";
 import { markTurnTraceSpan } from "../system/turn-trace.js";
+import { agentWorkspaceInstructions } from "./automatic-overflow.js";
 import { resolveQuestionOwnerThread } from "./thread-parent.js";
 import {
   hostSupportStatus,
@@ -735,13 +736,18 @@ export async function resolveThreadRuntimeCommandConfig(
     new Set(deviceSkills.map((skill) => skill.name)),
   );
 
+  const workspaceInstructions = agentWorkspaceInstructions(
+    deps.db,
+    environment,
+  );
+
   const selectedDeviceSkills = selected.flatMap((name) => {
     const skill = deviceSkills.find((item) => item.name === name);
 
     return skill ? [{ name, skill }] : [];
   });
 
-  const deviceInstructions = await Promise.all(
+  const skillInstructions = await Promise.all(
     selectedDeviceSkills.map(async ({ name, skill }) => {
       const loaded = await skill.load();
 
@@ -755,6 +761,10 @@ export async function resolveThreadRuntimeCommandConfig(
       );
     }),
   );
+
+  const deviceInstructions = workspaceInstructions
+    ? [workspaceInstructions, ...skillInstructions]
+    : skillInstructions;
 
   const dataDirAgentInstructions = readDataDirAgentInstructions(
     deps.logger,

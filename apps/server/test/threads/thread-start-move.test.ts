@@ -372,6 +372,12 @@ describe("automatic placement", () => {
       expect(() =>
         verifyCopySource(harness.deps, {
           ...moved,
+          inputs: { ...inputs, folderSourceId: "src_changed" },
+        }),
+      ).toThrow();
+      expect(() =>
+        verifyCopySource(harness.deps, {
+          ...moved,
           inputs: { ...inputs, sourcePath: "/other" },
         }),
       ).toThrow();
@@ -382,6 +388,240 @@ describe("automatic placement", () => {
 });
 
 describe("moveWaitingThreadStart", () => {
+  it("moves an unpinned follow-up from a non-Git project root without copying the folder", async () => {
+    await withTestHarness(async (h) => {
+      seedMachines(h);
+      holdStartsOn(ORIGIN);
+      configureOverflow(h, true, "automatic", false);
+      h.hub.machineHealth.ping(TARGET, idle);
+
+      const { project, source } = seedProjectWithSource(h.deps, {
+        hostId: ORIGIN,
+      });
+
+      const environment = seedEnvironment(h.deps, {
+        hostId: ORIGIN,
+        projectId: project.id,
+        path: source.path,
+        isGitRepo: false,
+        environmentProviderId: "project-checkout",
+        environmentProviderPluginId: "environment-project-checkout",
+      });
+
+      const thread = seedThread(h.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      seedTimelineTurns(h.db, thread, {
+        itemsPerTurn: [0],
+        completeLastTurn: true,
+      });
+      seedQueuedMessage(h.deps, {
+        threadId: thread.id,
+        content: textInput("Next question"),
+        waitingOn: {
+          kind: "plugin",
+          pluginId: PLUGIN.pluginId,
+          reason: "6 of 6 running",
+        },
+      });
+      expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
+      patchThreadPluginMetadata(h.db, {
+        threadId: thread.id,
+        pluginId: PLUGIN.pluginId,
+        set: { machinePinned: false },
+        remove: [],
+      });
+
+      const provider = installFakeEnvironmentProvider({
+        id: "temporary-copy",
+        pluginId: "environment-temporary-copy",
+        displayName: "Copy",
+        requires: {
+          projectCheckout: false,
+          gitCheckout: false,
+          gitRemote: false,
+          projectless: false,
+        },
+        inputs: z.object({}).passthrough(),
+        decide: () => ({
+          action: "ready",
+          environment: {
+            type: "host",
+            hostId: TARGET,
+            path: "/tmp/agent-workspace",
+            ownsPath: true,
+          },
+        }),
+      });
+
+      const args = {
+        threadId: thread.id,
+        initiator: PLUGIN,
+        expectedHostId: ORIGIN,
+        hostId: TARGET,
+      };
+
+      expect(
+        await moveWaitingThreadStart(h.deps, args, readyProbe),
+      ).toMatchObject({ kind: "moved" });
+      expect(await provider.waitForProvision()).toMatchObject({
+        host: { id: TARGET },
+        inputs: { sourceHostId: ORIGIN, folderSourceId: source.id },
+      });
+
+      const attach = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "environment.attach",
+        4000,
+      );
+
+      expect(attach.row.hostId).toBe(TARGET);
+      await reportQueuedCommandSuccess(h, attach, {
+        path: "/tmp/agent-workspace",
+        isGitRepo: false,
+        isWorktree: false,
+        branchName: null,
+        defaultBranch: null,
+        transcript: [],
+      });
+
+      const start = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "thread.start",
+        4000,
+      );
+
+      expect(start.row.hostId).toBe(TARGET);
+      expect(start.command).toMatchObject({
+        threadId: thread.id,
+        instructions: expect.stringContaining(
+          `omnyo run --no-request-access --machine ${ORIGIN} --source ${source.id}`,
+        ),
+        input: [
+          { text: expect.stringContaining("User message 1") },
+          { text: "Next question" },
+        ],
+      });
+      expect(
+        listQueuedThreadMessages(h.db, thread.id, { includeClaimed: true }),
+      ).toHaveLength(0);
+      await reportQueuedCommandSuccess(h, start, {
+        providerThreadId: "destination-session",
+      });
+    });
+  });
+  it.each([false, true])(
+    "selects agent-only or Git provisioning for a new default project (Git: %s)",
+    async (git) => {
+      await withTestHarness(async (h) => {
+        seedMachines(h);
+        holdStartsOn(ORIGIN, TARGET);
+        configureOverflow(h);
+        h.hub.machineHealth.ping(TARGET, idle);
+
+        const { project, source } = seedProjectWithSource(h.deps, {
+          hostId: ORIGIN,
+        });
+
+        const thread = await createThreadFromRequest(h.deps, {
+          environment: {
+            type: "provider",
+            environmentProviderId: "project-checkout",
+            machine: { type: "existing", hostId: ORIGIN },
+            machineChoice: "default",
+            inputs: { path: source.path },
+          },
+          input: textInput("Investigate the issue"),
+          origin: "app",
+          projectId: project.id,
+          providerId: "codex",
+          startedOnBehalfOf: null,
+        });
+
+        installFakeEnvironmentProvider({
+          id: "temporary-copy",
+          pluginId: "environment-temporary-copy",
+          displayName: "Copy",
+          requires: {
+            projectCheckout: false,
+            gitCheckout: false,
+            gitRemote: false,
+            projectless: false,
+          },
+          inputs: z.object({}).passthrough(),
+          decide: () => ({ action: "wait", reason: "Testing" }),
+        });
+
+        const move = moveWaitingThreadStart(
+          h.deps,
+          {
+            threadId: thread.id,
+            hostId: TARGET,
+            expectedHostId: ORIGIN,
+            initiator: PLUGIN,
+          },
+          readyProbe,
+        );
+
+        const check = await waitForQueuedCommand(
+          h,
+          (q) => q.command.type === "host.paths_exist",
+        );
+
+        expect(check.row.hostId).toBe(ORIGIN);
+        await reportQueuedCommandSuccess(h, check, {
+          existence: {
+            [source.path + "/."]: true,
+            [source.path + "/.git"]: git,
+          },
+        });
+        expect(await move).toMatchObject({ kind: "moved" });
+
+        const intent = readPendingThreadStartContext(
+          h.deps,
+          thread.id,
+        )?.environmentIntent;
+
+        expect(intent).toMatchObject({
+          automaticOrigin: ORIGIN,
+          inputs: { sourcePath: source.path, sourceHostId: ORIGIN },
+        });
+
+        if (git) expect(intent).not.toHaveProperty("inputs.folderSourceId");
+        else expect(intent).toHaveProperty("inputs.folderSourceId", source.id);
+      });
+    },
+  );
+  it("isolates a failed host probe from other destinations", async () => {
+    await withTestHarness(async (h) => {
+      const thread = await waitingChat(h);
+      seedHostSession(h.deps, { id: "host-broken", name: "Broken" });
+
+      const listing = await listWaitingStartMachines(
+        h.deps,
+        { threadId: thread.id, initiator: PLUGIN },
+        {
+          ...readyProbe,
+          agentReady: async ({ hostId }) => {
+            if (hostId === "host-broken") throw new Error("private diagnostic");
+
+            return true;
+          },
+        },
+      );
+
+      expect(listing.machines).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ hostId: TARGET, eligible: true }),
+          expect.objectContaining({ hostId: "host-broken", eligible: false }),
+        ]),
+      );
+      expect(JSON.stringify(listing)).not.toContain("private diagnostic");
+    });
+  });
+
   function followUp(
     h: TestAppHarness,
     ready = false,

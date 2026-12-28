@@ -6,6 +6,10 @@ import { z } from "zod";
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
 import { temporaryCopyHostContract } from "./contract.js";
 import {
+  createAgentWorkspace,
+  removeAgentWorkspace,
+} from "./host/agent-workspace.js";
+import {
   appendChunk,
   applyCopyBack,
   applyOriginPack,
@@ -108,7 +112,16 @@ export default experimental_defineHostEntry({
         setupShell: shell,
         xcode: developer !== null && !developer.includes("CommandLineTools"),
         iosSimulator,
+        ...(input.agentWorkspace ? { agentWorkspace: true as const } : {}),
       };
+    },
+    createAgentWorkspace({ pathKey }, context) {
+      return createAgentWorkspace(context.experimental_paths.dataDir, pathKey);
+    },
+    async removeAgentWorkspace(input, context) {
+      await removeAgentWorkspace(context.experimental_paths.dataDir, input);
+
+      return { ok: true as const };
     },
     async checkPrerequisites(input) {
       try {

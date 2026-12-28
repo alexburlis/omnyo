@@ -571,16 +571,14 @@ function FavoritesRowGroup({
         renderRow(row, reason === null ? undefined : reasonId),
       )}
       {reason === null ? null : (
-        <div role="row" className={cn("col-span-full", compact && "px-2 pb-1")}>
+        <div role="row" className="col-span-full px-2 pt-0.5 pb-1">
           <div role="gridcell">
             <p
               id={reasonId}
               data-model-favorite-reason=""
               className={cn(
                 "truncate text-xs text-subtle-foreground",
-                compact
-                  ? "max-md:pointer-coarse:text-sm"
-                  : "pointer-events-none absolute left-2 top-full z-20 mt-0.5 max-w-[calc(100%-1rem)] rounded-sm omnyo-glass-popover px-1.5 py-0.5",
+                compact && "max-md:pointer-coarse:text-sm",
               )}
             >
               {reason}

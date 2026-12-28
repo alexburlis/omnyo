@@ -524,7 +524,7 @@ export function useThreadCreationOptions(
 
   const claudeAccounts = useClaudeAccounts({
     hostId: claudeHostId,
-    projectId: claudeProjectId ?? preferenceProjectId ?? "",
+    projectId: claudeProjectId || preferenceProjectId || undefined,
     enabled: enabled && rawSelectedProviderId === "claude-code",
   });
 
@@ -578,7 +578,8 @@ export function useThreadCreationOptions(
 
   const isLoadingModels =
     executionOptionsQueryEnabled &&
-    (executionOptionsQuery.isLoading ||
+    ((!profileModelsReady && !claudeAccounts.error) ||
+      executionOptionsQuery.isLoading ||
       (executionOptionsQuery.isPlaceholderData &&
         (executionOptionsQuery.data?.models.length ?? 0) === 0));
 
