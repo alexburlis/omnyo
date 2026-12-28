@@ -28,6 +28,41 @@
   container-type: inline-size;
 }
 
+.omnyo-app-rail.omnyo-app-rail-dragging {
+  overflow: visible;
+}
+
+.omnyo-app-rail [data-rail-slot] > span {
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  border-radius: var(--nav-strip-item-radius);
+  transition:
+    scale var(--motion-duration-fast) var(--motion-ease-smooth),
+    background-color var(--motion-duration-fast) var(--motion-ease-smooth),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-smooth);
+}
+
+.omnyo-app-rail [data-rail-slot][data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.omnyo-app-rail [data-rail-slot][data-dragging="true"] > span {
+  scale: 1.08;
+  background-color: var(--rail-thumb);
+  box-shadow: var(--rail-thumb-shadow, var(--shadow-thumb));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omnyo-app-rail [data-rail-slot] > span {
+    transition: none;
+  }
+
+  .omnyo-app-rail [data-rail-slot][data-dragging="true"] > span {
+    scale: 1;
+  }
+}
+
 .omnyo-app-rail :is([data-slot="nav-strip-item"], [data-slot="nav-action"]) {
   width: 100%;
   min-width: 0;

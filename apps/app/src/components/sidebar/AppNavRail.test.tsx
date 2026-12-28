@@ -2725,3 +2725,420 @@ describe("space Open beside", () => {
     expect(within(tools).getByText("Docs")).toBeDefined();
   });
 });
+
+function mockRailSlotRects() {
+  const slots = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-rail-slot]"),
+  );
+
+  const originals = slots.map((slot) => ({
+    slot,
+    descriptor: Object.getOwnPropertyDescriptor(slot, "getBoundingClientRect"),
+  }));
+
+  slots.forEach((slot, index) => {
+    const left = index * 40;
+    Object.defineProperty(slot, "getBoundingClientRect", {
+      configurable: true,
+      value: () =>
+        ({
+          left,
+          right: left + 36,
+          top: 0,
+          bottom: 36,
+          width: 36,
+          height: 36,
+          x: left,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect,
+    });
+  });
+
+  return () => {
+    for (const { slot, descriptor } of originals) {
+      if (descriptor)
+        Object.defineProperty(slot, "getBoundingClientRect", descriptor);
+      else
+        delete (slot as { getBoundingClientRect?: unknown })
+          .getBoundingClientRect;
+    }
+  };
+}
+
+function finishFakeTimers() {
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
+  vi.useRealTimers();
+}
+
+describe("Hold-to-reorder and reset order", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("navigates on quick click without starting a drag", () => {
+    registerSpacePanels();
+    vi.useFakeTimers();
+
+    try {
+      renderRail(THREAD_PATH);
+      const restoreRects = mockRailSlotRects();
+
+      try {
+        const team = railButton("Team");
+        fireEvent.mouseDown(team, { button: 0, clientX: 90, clientY: 16 });
+        act(() => {
+          vi.advanceTimersByTime(100);
+        });
+        expect(
+          document
+            .querySelector('[data-rail-slot="team"]')
+            ?.hasAttribute("data-dragging"),
+        ).toBe(false);
+        fireEvent.mouseUp(document, { clientX: 90, clientY: 16 });
+        fireEvent.click(team);
+        expect(pathname()).toBe(spaceRoots.Team);
+      } finally {
+        restoreRects();
+      }
+    } finally {
+      finishFakeTimers();
+    }
+  });
+
+  it("reorders after a 200ms hold, suppresses split drag and drop click, and hides tooltips", () => {
+    registerSpacePanels();
+    vi.useFakeTimers();
+
+    try {
+      const { store } = renderRail(THREAD_PATH);
+      const restoreRects = mockRailSlotRects();
+
+      try {
+        const bots = railButton("Bots");
+        fireEvent.pointerDown(bots, { button: 0, clientX: 56, clientY: 16 });
+        fireEvent.mouseDown(bots, { button: 0, clientX: 56, clientY: 16 });
+        act(() => {
+          vi.advanceTimersByTime(200);
+        });
+
+        const slot = document.querySelector('[data-rail-slot="bots"]');
+        expect(slot?.getAttribute("data-dragging")).toBe("true");
+        expect(screen.queryByRole("tooltip")).toBeNull();
+
+        const splitConfig = mocks.beginSplitDrag.mock.calls[0]?.[0];
+        expect(splitConfig?.shouldEngage(400, 16)).toBe(false);
+
+        fireEvent.mouseMove(document, { clientX: 136, clientY: 16 });
+        fireEvent.mouseUp(document, { clientX: 136, clientY: 16 });
+        fireEvent.click(bots);
+
+        expect(pathname()).toBe(THREAD_PATH);
+        expect(railLabels()).toEqual([
+          "Chats",
+          "Team",
+          "Tasks",
+          "Bots",
+          "Canvas",
+          "Docs",
+          "Skills",
+          "Tools",
+        ]);
+        expect(store.get(railItemsAtom)).toEqual([
+          "inbox",
+          "agents",
+          "team",
+          "work",
+          "bots",
+          "canvas",
+          "garden/docs",
+          "__core__/skills",
+          "tools",
+        ]);
+      } finally {
+        restoreRects();
+      }
+    } finally {
+      finishFakeTimers();
+    }
+  });
+
+  it("aborts hold-reorder on early movement past tolerance so split drag still engages", () => {
+    registerSpacePanels();
+    vi.useFakeTimers();
+
+    try {
+      renderRail(THREAD_PATH);
+      const restoreRects = mockRailSlotRects();
+
+      try {
+        const bots = railButton("Bots");
+        fireEvent.pointerDown(bots, { button: 0, clientX: 56, clientY: 16 });
+        fireEvent.mouseDown(bots, { button: 0, clientX: 56, clientY: 16 });
+        fireEvent.mouseMove(document, { clientX: 66, clientY: 16 });
+        act(() => {
+          vi.advanceTimersByTime(250);
+        });
+
+        expect(
+          document
+            .querySelector('[data-rail-slot="bots"]')
+            ?.hasAttribute("data-dragging"),
+        ).toBe(false);
+        const splitConfig = mocks.beginSplitDrag.mock.calls[0]?.[0];
+        expect(splitConfig?.shouldEngage(400, 16)).toBe(true);
+        fireEvent.mouseUp(document, { clientX: 66, clientY: 16 });
+      } finally {
+        restoreRects();
+      }
+    } finally {
+      finishFakeTimers();
+    }
+  });
+
+  it("cancels an active hold drag on Escape without changing order", () => {
+    registerSpacePanels();
+    vi.useFakeTimers();
+
+    try {
+      const { store } = renderRail(THREAD_PATH);
+      const restoreRects = mockRailSlotRects();
+
+      try {
+        const initialLabels = railLabels();
+        const bots = railButton("Bots");
+        fireEvent.mouseDown(bots, { button: 0, clientX: 56, clientY: 16 });
+        act(() => {
+          vi.advanceTimersByTime(200);
+        });
+        expect(
+          document
+            .querySelector('[data-rail-slot="bots"]')
+            ?.getAttribute("data-dragging"),
+        ).toBe("true");
+        fireEvent.mouseMove(document, { clientX: 136, clientY: 16 });
+        fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
+        fireEvent.mouseUp(document, { clientX: 136, clientY: 16 });
+        expect(railLabels()).toEqual(initialLabels);
+        expect(store.get(railItemsAtom)).toBeNull();
+      } finally {
+        restoreRects();
+      }
+    } finally {
+      finishFakeTimers();
+    }
+  });
+
+  it("ignores modifier and secondary mouse buttons for hold-reorder", () => {
+    registerSpacePanels();
+    vi.useFakeTimers();
+
+    try {
+      renderRail(THREAD_PATH);
+      const restoreRects = mockRailSlotRects();
+
+      try {
+        const bots = railButton("Bots");
+
+        for (const init of [
+          { button: 2, clientX: 56, clientY: 16 },
+          { button: 0, ctrlKey: true, clientX: 56, clientY: 16 },
+          { button: 0, metaKey: true, clientX: 56, clientY: 16 },
+        ]) {
+          fireEvent.mouseDown(bots, init);
+          act(() => {
+            vi.advanceTimersByTime(250);
+          });
+          expect(
+            document
+              .querySelector('[data-rail-slot="bots"]')
+              ?.hasAttribute("data-dragging"),
+          ).toBe(false);
+          fireEvent.mouseUp(document, { clientX: 56, clientY: 16 });
+        }
+      } finally {
+        restoreRects();
+      }
+    } finally {
+      finishFakeTimers();
+    }
+  });
+
+  it("reorders directly on the desktop strip with Alt+Arrow keys", () => {
+    registerSpacePanels();
+    const { store } = renderRail(THREAD_PATH);
+    fireEvent.keyDown(railButton("Docs"), { key: "ArrowLeft", altKey: true });
+    expect(railLabels()).toEqual([
+      "Chats",
+      "Bots",
+      "Team",
+      "Tasks",
+      "Docs",
+      "Canvas",
+      "Skills",
+      "Tools",
+    ]);
+    expect(store.get(railItemsAtom)).toEqual([
+      "inbox",
+      "agents",
+      "bots",
+      "team",
+      "work",
+      "garden/docs",
+      "canvas",
+      "__core__/skills",
+      "tools",
+    ]);
+  });
+
+  it.each(["Team", "Docs", "Tools", "background"] as const)(
+    "resets order from the %s context menu and disables when already default",
+    async (target) => {
+      registerSpacePanels();
+      const { store } = renderRail(THREAD_PATH);
+
+      const openMenu = async () => {
+        if (target === "background") {
+          fireEvent.contextMenu(
+            screen.getByRole("navigation", { name: "Primary navigation" }),
+            { button: 2 },
+          );
+        } else {
+          fireEvent.contextMenu(railButton(target), { button: 2 });
+        }
+
+        return screen.findByRole("menuitem", {
+          name: "Reset to default order",
+        });
+      };
+
+      const disabledItem = await openMenu();
+      expect(disabledItem.hasAttribute("data-disabled")).toBe(true);
+      fireEvent.keyDown(disabledItem, { key: "Escape" });
+
+      fireEvent.keyDown(railButton("Docs"), { key: "ArrowLeft", altKey: true });
+      expect(store.get(railItemsAtom)).not.toBeNull();
+
+      const enabledItem = await openMenu();
+      expect(enabledItem.hasAttribute("data-disabled")).toBe(false);
+      fireEvent.click(enabledItem);
+
+      await waitFor(() => {
+        expect(railLabels()).toEqual([
+          "Chats",
+          "Bots",
+          "Team",
+          "Tasks",
+          "Canvas",
+          "Docs",
+          "Skills",
+          "Tools",
+        ]);
+      });
+      expect(store.get(railItemsAtom)).toBeNull();
+    },
+  );
+
+  it("preserves custom pins and unpinned spaces when resetting order", async () => {
+    registerSpacePanels();
+    setPluginSlotRegistrations(
+      "extra-zeta",
+      registrationSet({
+        navPanels: [
+          {
+            id: "zeta",
+            title: "Zeta",
+            path: "zeta",
+            icon: "Zap",
+            component: () => null,
+          },
+        ],
+      }),
+    );
+    setPluginSlotRegistrations(
+      "extra-alpha",
+      registrationSet({
+        navPanels: [
+          {
+            id: "alpha",
+            title: "Alpha",
+            path: "alpha",
+            icon: "Zap",
+            component: () => null,
+          },
+        ],
+      }),
+    );
+
+    const { store } = renderRail(THREAD_PATH);
+    act(() => {
+      store.set(railItemsAtom, [
+        "tools",
+        "extra-zeta/zeta",
+        "team",
+        "__core__/skills",
+        "extra-alpha/alpha",
+        "agents",
+        "garden/docs",
+      ]);
+    });
+
+    expect(railLabels()).toEqual([
+      "Tools",
+      "Zeta",
+      "Team",
+      "Skills",
+      "Alpha",
+      "Chats",
+      "Docs",
+    ]);
+
+    fireEvent.contextMenu(railButton("Team"), { button: 2 });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Reset to default order" }),
+    );
+
+    await waitFor(() => {
+      expect(railLabels()).toEqual([
+        "Chats",
+        "Team",
+        "Docs",
+        "Skills",
+        "Alpha",
+        "Zeta",
+        "Tools",
+      ]);
+    });
+    expect(store.get(railItemsAtom)).toEqual([
+      "agents",
+      "team",
+      "garden/docs",
+      "__core__/skills",
+      "extra-alpha/alpha",
+      "extra-zeta/zeta",
+      "tools",
+    ]);
+  });
+
+  it("hides Reset to default order for chat-only members and launcher popover rows", async () => {
+    registerSpacePanels();
+    renderRail("/plugins/team-chat/chat", { teamRole: "member" });
+    fireEvent.contextMenu(railButton("Team"), { button: 2 });
+    await screen.findByRole("menu", { name: "Team panel options" });
+    expect(
+      screen.queryByRole("menuitem", { name: "Reset to default order" }),
+    ).toBeNull();
+    cleanup();
+
+    renderRail(THREAD_PATH, { pinnedKeys: [] });
+    fireEvent.click(railButton("Tools"));
+    const docsRow = await screen.findByText("Docs");
+    fireEvent.contextMenu(docsRow, { button: 2 });
+    await screen.findByRole("menu", { name: "Docs options" });
+    expect(
+      screen.queryByRole("menuitem", { name: "Reset to default order" }),
+    ).toBeNull();
+  });
+});

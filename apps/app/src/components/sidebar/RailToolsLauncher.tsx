@@ -75,6 +75,9 @@ interface RailToolsLauncherProps {
   ) => void;
   onOpenPlugins: () => void;
   onCustomize: () => void;
+  onResetOrder?: () => void;
+  resetOrderDisabled?: boolean;
+  isRailDragging?: boolean;
   buttonRef?: React.Ref<HTMLButtonElement>;
   handlesShortcut?: boolean;
   onUnpin?: () => void;
@@ -92,6 +95,9 @@ export function RailToolsLauncher({
   onOpenTool,
   onOpenPlugins,
   onCustomize,
+  onResetOrder,
+  resetOrderDisabled = false,
+  isRailDragging = false,
   buttonRef,
   handlesShortcut,
   onUnpin,
@@ -604,7 +610,7 @@ export function RailToolsLauncher({
   return (
     <Popover open={open} onOpenChange={changeOpen}>
       <ContextMenu nativeMenu={isCompact}>
-        <ContextMenuTrigger asChild>
+        <ContextMenuTrigger asChild disabled={isRailDragging}>
           <span className="flex min-w-0">
             <PopoverTrigger asChild>
               <NavAction
@@ -612,7 +618,11 @@ export function RailToolsLauncher({
                 icon={<Icon name={NAVIGATION_ICONS.tools} aria-hidden="true" />}
                 label="Tools"
                 aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
-                tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
+                tooltip={
+                  isRailDragging
+                    ? null
+                    : `Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`
+                }
                 badge={railToolBadge(triggerBadge)}
                 data-nav-rail-tools=""
                 aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
@@ -645,6 +655,15 @@ export function RailToolsLauncher({
             <Icon name="SlidersHorizontal" aria-hidden="true" />
             Customize apps
           </ContextMenuItem>
+          {onResetOrder && (
+            <ContextMenuItem
+              disabled={resetOrderDisabled}
+              onSelect={onResetOrder}
+            >
+              <Icon name="RotateCcw" aria-hidden="true" />
+              Reset to default order
+            </ContextMenuItem>
+          )}
           {!isCompact && <RailIconSize />}
         </ContextMenuContent>
       </ContextMenu>
