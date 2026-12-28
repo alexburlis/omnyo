@@ -221,46 +221,48 @@ export function observeNativeViewOcclusion(
     let covered = false;
     let moving = false;
 
-    for (const element of overlays) {
-      // INVARIANT: The hosting shelf cannot occlude its own native child.
-      if (
-        (content && element.contains(content)) ||
-        element.dataset.state === "closed" ||
-        element.closest("[hidden], [inert], [data-omnyo-retention-hidden]")
-      )
-        continue;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      for (const element of overlays) {
+        // INVARIANT: The hosting shelf cannot occlude its own native child.
+        if (
+          (content && element.contains(content)) ||
+          element.dataset.state === "closed" ||
+          element.closest("[hidden], [inert], [data-omnyo-retention-hidden]")
+        )
+          continue;
 
-      if (
-        element
-          .getAnimations?.()
-          .some(
-            (animation) =>
-              animation.playState === "running" &&
-              animation.effect?.getTiming().iterations !== Infinity,
-          )
-      )
-        moving = true;
+        if (
+          element
+            .getAnimations?.()
+            .some(
+              (animation) =>
+                animation.playState === "running" &&
+                animation.effect?.getTiming().iterations !== Infinity,
+            )
+        )
+          moving = true;
 
-      const box = element.getBoundingClientRect();
+        const box = element.getBoundingClientRect();
 
-      if (!rect || box.width <= 0 || box.height <= 0) continue;
+        if (box.width <= 0 || box.height <= 0) continue;
 
-      const intersects = rectsIntersect(rect, box);
-      const mode = element.dataset.omnyoNativeOcclusion;
+        const intersects = rectsIntersect(rect, box);
+        const mode = element.dataset.omnyoNativeOcclusion;
 
-      // INVARIANT: A passive hint must not hide a browser or interrupt media.
-      if (isPassiveNativeHint(element)) {
-        if (intersects) hints.add(element);
-        continue;
+        // INVARIANT: A passive hint must not hide a browser or interrupt media.
+        if (isPassiveNativeHint(element)) {
+          if (intersects) hints.add(element);
+          continue;
+        }
+
+        // INVARIANT: Pane dialogs only own their bounds. A window modal owns all native input.
+        if (
+          (intersects || mode === "window") &&
+          (hiddenByViews.has(element) ||
+            getComputedStyle(element).visibility === "visible")
+        )
+          covered = true;
       }
-
-      // INVARIANT: Pane dialogs only own their bounds. A window modal owns all native input.
-      if (
-        (intersects || mode === "window") &&
-        (hiddenByViews.has(element) ||
-          getComputedStyle(element).visibility === "visible")
-      )
-        covered = true;
     }
 
     for (const hint of hints) if (!hiddenHints.has(hint)) markHint(hint, true);
@@ -277,6 +279,7 @@ export function observeNativeViewOcclusion(
   }
 
   function schedule() {
+    if (content != null && !content.isConnected) return;
     frame ??= requestAnimationFrame(check);
   }
 
@@ -335,7 +338,13 @@ export function observeNativeViewOcclusion(
   });
 
   const onFilteredAnimationEvent = (event: Event) => {
-    if (overlays.size === 0 || !(event.target instanceof Node)) return;
+    if (
+      overlays.size === 0 ||
+      (content != null && !content.isConnected) ||
+      !(event.target instanceof Node)
+    ) {
+      return;
+    }
 
     for (const overlay of overlays) {
       if (event.target.contains(overlay) || overlay.contains(event.target)) {
