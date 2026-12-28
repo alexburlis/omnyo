@@ -8,7 +8,11 @@ import {
   act,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ComposerToolbar, ComposerControl } from "./ComposerToolbar";
+import {
+  ComposerToolbar,
+  ComposerControl,
+  ComposerLane,
+} from "./ComposerToolbar";
 import { ComposerRailExtras } from "./ComposerRailExtras";
 import { ThreadContextWindowIndicator } from "../thread/timeline/ThreadContextWindowIndicator";
 
@@ -17,6 +21,7 @@ afterEach(() => {
   vi.useRealTimers();
   localStorage.removeItem("omnyo.composer.unpinned");
   localStorage.removeItem("omnyo.contextPercentage");
+  localStorage.removeItem("omnyo.composer.layout");
 });
 
 function renderToolbar(narrow = false) {
@@ -108,4 +113,131 @@ it("distinguishes a long touch from a tap", () => {
   fireEvent.click(model);
   expect(screen.getByRole("menuitem", { name: "Unpin Model" })).toBeTruthy();
   expect(click).not.toHaveBeenCalled();
+});
+
+function arranged() {
+  return render(
+    <Provider>
+      <ComposerToolbar enabled arranged narrow={false}>
+        <div data-promptbox-action-row="">
+          <div data-composer-side="left">
+            <ComposerLane side="left" />
+          </div>
+          <div data-composer-side="right">
+            <ComposerLane side="right" />
+          </div>
+          <ComposerControl name="Add">
+            <button type="button">Attach</button>
+          </ComposerControl>
+          <ComposerControl name="Model">
+            <button type="button">Choose model</button>
+          </ComposerControl>
+          <ComposerControl name="Machine">
+            <button type="button">Computer</button>
+          </ComposerControl>
+          <ComposerRailExtras>{null}</ComposerRailExtras>
+        </div>
+      </ComposerToolbar>
+    </Provider>,
+  );
+}
+
+it("moves controls between sides, hides them from More and restores them", () => {
+  const view = arranged();
+  fireEvent.contextMenu(button("Computer"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Move left" }));
+  expect(
+    button("Computer").closest('[data-composer-side="left"]'),
+  ).toBeTruthy();
+  fireEvent.contextMenu(button("Attach"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Hide Add" }));
+  expect(screen.queryByText("Attach")).toBeNull();
+  view.unmount();
+  arranged();
+  expect(
+    button("Computer").closest('[data-composer-side="left"]'),
+  ).toBeTruthy();
+  fireEvent.click(button("More composer controls"));
+  expect(screen.queryByText("Attach")).toBeNull();
+  fireEvent.click(button("Customize toolbar…"));
+  fireEvent.change(screen.getByLabelText("Placement for Add"), {
+    target: { value: "more" },
+  });
+  fireEvent.click(button("Done"));
+  fireEvent.click(button("More composer controls"));
+  expect(button("Attach").closest('[role="dialog"]')).toBeTruthy();
+});
+
+it("drags before the target in DOM order and cancels on Escape", () => {
+  arranged();
+  const row = button("Attach").closest("[data-promptbox-action-row]")!;
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 500, 40),
+  );
+
+  for (const [name, x] of [
+    ["Attach", 0],
+    ["Choose model", 50],
+    ["Computer", 350],
+  ] as const) {
+    const node = button(name).closest<HTMLElement>("[data-tool-id]")!;
+    vi.spyOn(node, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(x, 0, 40, 40),
+    );
+    Object.defineProperty(node, "offsetWidth", { value: 40 });
+  }
+
+  const pointer = (type: string, x: number) =>
+    fireEvent(
+      button("Computer"),
+      new MouseEvent(type, {
+        bubbles: true,
+        clientX: x,
+        clientY: 20,
+        button: 0,
+      }),
+    );
+
+  pointer("pointerdown", 360);
+  pointer("pointermove", 55);
+  fireEvent.keyDown(document, { key: "Escape" });
+  pointer("pointerup", 55);
+  expect(
+    button("Computer").closest('[data-composer-side="right"]'),
+  ).toBeTruthy();
+  pointer("pointerdown", 360);
+  pointer("pointermove", 55);
+  pointer("pointerup", 55);
+  expect(row.querySelector('[data-composer-side="left"]')?.textContent).toBe(
+    "AttachComputerChoose model",
+  );
+});
+
+it("opens the sidebar customization panel from a control and recovers after reset", () => {
+  arranged();
+  fireEvent.contextMenu(button("Computer"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Customize toolbar…" }));
+  const select = screen.getByLabelText("Placement for Machine");
+  fireEvent.change(select, { target: { value: "hidden" } });
+  expect(screen.queryByText("Computer")).toBeNull();
+  fireEvent.click(button("Reset toolbar"));
+  fireEvent.click(button("Done"));
+  expect(
+    button("Computer").closest('[data-composer-side="right"]'),
+  ).toBeTruthy();
+});
+
+it("reorders in the same lane from the keyboard without losing focus", () => {
+  arranged();
+  const attach = button("Attach");
+  attach.focus();
+  fireEvent.keyDown(attach, {
+    key: "ArrowRight",
+    altKey: true,
+    shiftKey: true,
+  });
+  expect(attach.closest('[data-composer-side="left"]')?.textContent).toBe(
+    "Choose modelAttach",
+  );
+  expect(document.activeElement).toBe(attach);
 });

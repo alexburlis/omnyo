@@ -643,6 +643,8 @@ async function selectPromptAction(label: string) {
   );
   const trigger = screen.getByRole("button", { name: "Prompt actions" });
   fireEvent.pointerDown(trigger, { button: 0 });
+  fireEvent.pointerUp(trigger, { button: 0 });
+  fireEvent.click(trigger);
   const menu = await screen.findByRole("menu", { name: "Prompt actions" });
   const menuItem = within(menu).getByRole("menuitem", { name: label });
   fireEvent.click(menuItem);
@@ -1300,10 +1302,7 @@ describe("PromptBoxInternal composer popups", () => {
   }
 
   async function openPopupFromMenu() {
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Prompt actions" }),
-      { button: 0 },
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Prompt actions" }));
     const menu = await screen.findByRole("menu", { name: "Prompt actions" });
     fireEvent.click(
       within(menu).getByRole("menuitem", { name: "Saved prompts" }),
@@ -5704,6 +5703,17 @@ describe("PromptBoxInternal mention triggers", () => {
   });
 });
 
+function mockScrollableEditor(scrollContainer: HTMLElement) {
+  Object.defineProperties(scrollContainer, {
+    clientHeight: { value: 100, configurable: true },
+    scrollHeight: { value: 800, configurable: true },
+  });
+
+  return vi
+    .spyOn(scrollContainer, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, 320, 100));
+}
+
 describe("PromptBoxInternal selection reveal", () => {
   async function nextAnimationFrame() {
     await act(
@@ -5733,9 +5743,7 @@ describe("PromptBoxInternal selection reveal", () => {
       },
     });
 
-    const scrollRectSpy = vi
-      .spyOn(scrollContainer, "getBoundingClientRect")
-      .mockReturnValue(new DOMRect(0, 0, 320, 100));
+    const scrollRectSpy = mockScrollableEditor(scrollContainer);
 
     let view: EditorView | null = null;
 
@@ -6418,9 +6426,7 @@ describe("PromptBoxInternal prompt actions", () => {
       throw new Error("Prompt editor scroll container was not rendered");
     }
 
-    const scrollRectSpy = vi
-      .spyOn(scrollContainer, "getBoundingClientRect")
-      .mockReturnValue(new DOMRect(0, 0, 320, 100));
+    const scrollRectSpy = mockScrollableEditor(scrollContainer);
 
     const coordsAtPosSpy = vi
       .spyOn(EditorView.prototype, "coordsAtPos")

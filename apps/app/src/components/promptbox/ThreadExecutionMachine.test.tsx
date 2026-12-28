@@ -2,12 +2,40 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ThreadExecutionMachine } from "./ThreadExecutionMachine";
+import { ThreadExecutionMachine, machineTag } from "./ThreadExecutionMachine";
+
+const move = vi.hoisted(() => vi.fn());
+
+vi.mock("@/hooks/queries/thread-start-machine-queries", () => ({
+  useMoveThreadStart: () => ({ mutate: move }),
+  useThreadStartMachines: () => ({
+    data: {
+      originHostId: "mac",
+      machines: [
+        { hostId: "linux", name: "3090 Fedora", eligible: true },
+        { hostId: "win", name: "5080", eligible: false, reason: "Offline" },
+      ],
+    },
+  }),
+}));
 
 vi.mock("@/hooks/queries/host-queries", () => ({
   usePrimaryHost: () => ({ id: "viewer" }),
   useHosts: () => ({
     data: [
+      {
+        id: "mac",
+        name: "Mac Studio M4",
+        platform: "darwin",
+        status: "connected",
+      },
+      {
+        id: "linux",
+        name: "3090 Fedora",
+        platform: "linux",
+        status: "connected",
+      },
+      { id: "win", name: "5080", platform: "win32", status: "disconnected" },
       { id: "viewer", name: "Viewer machine", status: "connected" },
       { id: "session", name: "Execution machine", status: "disconnected" },
     ],
@@ -40,4 +68,43 @@ it("identifies the bound execution machine and its disconnected state", () => {
     "Execution machine",
   );
   expect(screen.queryByText("Viewer machine")).toBeNull();
+});
+
+it.each([
+  ["Mac mini", "mini"],
+  ["MacBook Air M3", "Air M3"],
+  ["Mac Pro", "Pro"],
+  ["Studio M4 Max", "Studio M4"],
+])("identifies %s without hover", (name, tag) => {
+  expect(machineTag({ name, platform: "darwin", status: "connected" })).toBe(
+    tag,
+  );
+});
+
+it("shows OS marks and submits the bound origin and selected destination in one click", () => {
+  render(<ThreadExecutionMachine hostId="mac" threadId="chat" />);
+
+  const button = screen.getByRole("button", {
+    name: "Execution machine: Mac Studio M4",
+  });
+
+  expect(button.querySelector('[data-platform="darwin"]')).toBeTruthy();
+  expect(button.textContent).toContain("Studio M4");
+  fireEvent.click(button);
+  expect(screen.getByText("Mac Studio M4")).toBeTruthy();
+  const unavailable = screen.getByRole("button", { name: "Move to 5080" });
+  expect(unavailable.querySelector('[data-platform="win32"]')).toBeTruthy();
+  expect(unavailable.hasAttribute("disabled")).toBe(true);
+
+  const destination = screen.getByRole("button", {
+    name: "Move to 3090 Fedora",
+  });
+
+  expect(destination.querySelector('[data-platform="linux"]')).toBeTruthy();
+  fireEvent.click(destination);
+  expect(move).toHaveBeenCalledExactlyOnceWith({
+    threadId: "chat",
+    expectedHostId: "mac",
+    hostId: "linux",
+  });
 });

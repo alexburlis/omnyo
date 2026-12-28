@@ -1,3 +1,4 @@
+import { ComposerControl } from "./ComposerToolbar";
 import {
   memo,
   useCallback,
@@ -428,7 +429,11 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       footerStart={
         <>
           <ExecutionControls {...execution} />
-          {docked ? modeConfig.sessionOptionsControl : null}
+          {docked ? (
+            <ComposerControl name="Session options">
+              {modeConfig.sessionOptionsControl}
+            </ComposerControl>
+          ) : null}
         </>
       }
     />

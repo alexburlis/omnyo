@@ -116,6 +116,7 @@ export const EXTENDED_ICON_NAMES = [
   "RotateCcw",
   "Rows2",
   "SecurityCheck",
+  "Server",
   "Sent",
   "ShieldCheck",
   "ShieldOff",

@@ -1,5 +1,9 @@
 import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
-import { useDefaultMachineId } from "@/components/promptbox/ThreadExecutionMachine";
+import {
+  useDefaultMachineId,
+  MachineBadge,
+  MachineDestinations,
+} from "@/components/promptbox/ThreadExecutionMachine";
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { MobileNeedsYouHeaderButton } from "@/components/thread/mobile-needs-you";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
@@ -550,7 +554,7 @@ export function createThreadComposerDetails({
   threadId,
   host,
 }: ThreadComposerDetailsProps & {
-  host: Pick<Host, "id" | "name" | "status"> | null;
+  host: Pick<Host, "id" | "name" | "status" | "platform"> | null;
 }): ComposerThreadDetails {
   const environmentName = environmentLabel ?? host?.name;
   const machine = !checkout && host?.name === environmentName ? host : null;
@@ -574,7 +578,7 @@ function ThreadComposerDetails({
   threadId,
   machine,
 }: ThreadComposerDetailsProps & {
-  machine: Pick<Host, "id" | "name" | "status"> | null;
+  machine: Pick<Host, "id" | "name" | "status" | "platform"> | null;
 }) {
   const defaultMachineId = useDefaultMachineId();
   const alwaysName = useInterfaceOption("machineName");
@@ -629,15 +633,28 @@ function ThreadComposerDetails({
           aria-label={`${summary.text}, chat details`}
           className="inline-flex h-7 max-w-48 min-w-8 shrink cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-state-hover aria-expanded:text-foreground"
         >
-          <Icon
-            name={summary.icon}
-            className="size-3.5 shrink-0"
-            aria-hidden="true"
-          />
-          {!iconOnly && (
-            <span title={summary.text} className="truncate">
-              {summary.text}
-            </span>
+          {machine ? (
+            <MachineBadge
+              host={machine}
+              showName={
+                alwaysName ||
+                (!iconOnly &&
+                  (!machine.platform || machine.platform === "unknown"))
+              }
+            />
+          ) : (
+            <>
+              <Icon
+                name={summary.icon}
+                className="size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              {!iconOnly && (
+                <span title={summary.text} className="truncate">
+                  {summary.text}
+                </span>
+              )}
+            </>
           )}
         </button>
       </PopoverTrigger>
@@ -645,7 +662,7 @@ function ThreadComposerDetails({
         align="start"
         sideOffset={FLOATING_PLACEMENT.gap.loose}
         mobileTitle="Chat details"
-        className="w-64 p-1.5 data-[state=closed]:animate-none!"
+        className="max-h-[min(26rem,70dvh)] overflow-y-auto w-64 p-1.5 data-[state=closed]:animate-none!"
       >
         <dl
           data-testid="thread-composer-meta"
@@ -685,6 +702,13 @@ function ThreadComposerDetails({
             </Fragment>
           ))}
         </dl>
+        {machine && (
+          <MachineDestinations
+            key={machine.id}
+            threadId={threadId}
+            hostId={machine.id}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );

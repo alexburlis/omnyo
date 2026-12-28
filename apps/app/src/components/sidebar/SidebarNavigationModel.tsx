@@ -426,7 +426,10 @@ export function useSidebarNavigation(): SidebarNavigationState {
 
 const PLACEHOLDER_SPLIT_CONTENT = { kind: "new-thread" } as const;
 
-export function useSidebarNavigationSplit(itemId: string): {
+export function useSidebarNavigationSplit(
+  itemId: string,
+  splitOptions?: { canEngage?: () => boolean },
+): {
   splitProps: {
     onPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void;
   };
@@ -443,6 +446,7 @@ export function useSidebarNavigationSplit(itemId: string): {
 
   const enabled = target !== null && model.splitEnabled;
   const onNavigate = model.onNavigate;
+  const canEngage = splitOptions?.canEngage;
 
   const options = useMemo(
     () => ({
@@ -450,8 +454,9 @@ export function useSidebarNavigationSplit(itemId: string): {
       enabled,
       label: target?.label ?? "",
       ...(onNavigate ? { onNavigate } : {}),
+      ...(canEngage ? { canEngage } : {}),
     }),
-    [enabled, onNavigate, target],
+    [canEngage, enabled, onNavigate, target],
   );
 
   const { onPointerDown } = usePaneContentSplitDrag(options);

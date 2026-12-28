@@ -4,11 +4,14 @@ import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
 import {
@@ -16,15 +19,21 @@ import {
   SPACE_OPEN_APP_COMMAND_IDS,
 } from "@omnyo/domain";
 import {
+  closestCenter,
   DndContext,
+  MouseSensor,
   pointerWithin,
   useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
   type DragEndEvent,
+  type MouseSensorOptions,
 } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
 import { isSettingsRoutePath } from "@/hooks/useAppSettingsRouteMemory";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useAtom, useAtomValue, useStore } from "jotai";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -123,7 +132,9 @@ import { RailIconSize, railScaleAtom } from "./RailIconSize";
 import "./app-rail.css";
 import type { SidebarVisibilityItem } from "@omnyo/shared-ui/sidebar-visibility-customize";
 import { RailToolContextMenuItems } from "./rail-context-menus";
+import { hoveredRailSpaceAtom } from "./rail-hover-outline";
 import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
+import { haveSameOrder } from "@/lib/stored-order";
 import { RailSpaceTile } from "./RailSpaceTile";
 import {
   aggregateRailBadges,
@@ -195,6 +206,10 @@ export function PrimaryPluginNavUnreadDot() {
 interface RailItemProps {
   item: SidebarNavigationItem;
   onCustomize: () => void;
+  onResetOrder?: () => void;
+  resetOrderDisabled?: boolean;
+  isRailDragging?: boolean;
+  canEngageSplitDrag?: () => boolean;
   onMenuCloseAutoFocus: (event: Event) => void;
   badge?: ExperimentalPluginNavPanelBadge;
   onUnpin: () => void;
@@ -203,12 +218,20 @@ interface RailItemProps {
 function RailItem({
   item,
   onCustomize,
+  onResetOrder,
+  resetOrderDisabled = false,
+  isRailDragging = false,
+  canEngageSplitDrag,
   onMenuCloseAutoFocus,
   badge,
   onUnpin,
 }: RailItemProps) {
   const { activeItemId, actions } = useSidebarNavigation();
-  const split = useSidebarNavigationSplit(item.id);
+
+  const split = useSidebarNavigationSplit(item.id, {
+    canEngage: canEngageSplitDrag,
+  });
+
   const besideLabel = useOpenBesideLabel();
   const [disablePending, setDisablePending] = useState(false);
   const isPluginItem = item.pluginId !== null;
@@ -226,7 +249,7 @@ function RailItem({
 
   return (
     <ContextMenu nativeMenu={false}>
-      <ContextMenuTrigger asChild>
+      <ContextMenuTrigger asChild disabled={isRailDragging}>
         <span className="flex" data-nav-rail-item={item.id}>
           <NavStripItem
             icon={
@@ -237,7 +260,7 @@ function RailItem({
             }
             label=""
             aria-label={nameWithBadge}
-            tooltip={nameWithBadge}
+            tooltip={isRailDragging ? null : nameWithBadge}
             badge={railToolBadge(badge)}
             selected={item.id === activeItemId}
             aria-current={item.id === activeItemId ? "page" : undefined}
@@ -289,6 +312,8 @@ function RailItem({
           togglePinLabel="Unpin"
           onTogglePin={onUnpin}
           onCustomize={onCustomize}
+          onResetOrder={onResetOrder}
+          resetOrderDisabled={resetOrderDisabled}
           disablePending={disablePending}
           onDisable={
             isPluginItem
@@ -311,6 +336,100 @@ function RailItem({
 const RAIL_WIGGLE_PHASES_MS = [0, -90, -40, -130] as const;
 
 const RAIL_REORDER_KEY_SHORTCUTS = "Alt+ArrowLeft Alt+ArrowRight";
+
+const RAIL_HOLD_SENSOR_OPTIONS = {
+  activationConstraint: { delay: 200, tolerance: 6 },
+};
+
+class RailMouseSensor extends MouseSensor {
+  static override activators = [
+    {
+      eventName: "onMouseDown" as const,
+      handler: (
+        { nativeEvent: event }: ReactMouseEvent,
+        { onActivation }: MouseSensorOptions,
+      ) => {
+        if (
+          event.button !== 0 ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.altKey ||
+          event.shiftKey
+        ) {
+          return false;
+        }
+
+        onActivation?.({ event });
+
+        return true;
+      },
+    },
+  ];
+}
+
+const railCollisionDetection: CollisionDetection = (args) => {
+  const pointerCollisions = pointerWithin(args);
+
+  if (pointerCollisions.length > 0) return pointerCollisions;
+
+  if (String(args.active.id).startsWith("list:")) return [];
+
+  return closestCenter({
+    ...args,
+    droppableContainers: args.droppableContainers.filter(
+      (container) => container.id !== "rail-list",
+    ),
+  });
+};
+
+type RailDragState =
+  | { phase: "idle" }
+  | { phase: "dragging"; activeId: string; allowOverflowVisible: boolean };
+
+function SortableRailSlot({
+  id,
+  disabled,
+  onMove,
+  children,
+}: {
+  id: string;
+  disabled: boolean;
+  onMove: (direction: -1 | 1) => void;
+  children: ReactNode;
+}) {
+  const { dragBindings, setNodeRef, style } = useSidebarSortable({
+    id,
+    disabled,
+  });
+
+  const pointerListeners = Object.fromEntries(
+    Object.entries(dragBindings.listeners ?? {}).filter(
+      ([name]) => name !== "onKeyDown",
+    ),
+  );
+
+  return (
+    <span
+      ref={setNodeRef}
+      style={{ ...style, opacity: undefined }}
+      {...pointerListeners}
+      onKeyDown={(event) => {
+        if (!event.altKey) return;
+
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          event.stopPropagation();
+          onMove(event.key === "ArrowLeft" ? -1 : 1);
+        }
+      }}
+      data-rail-slot={id}
+      data-dragging={dragBindings.isDragging || undefined}
+      className="flex min-w-0 rounded-(--nav-strip-item-radius)"
+    >
+      {children}
+    </span>
+  );
+}
 
 function ArrangeableRailItem({
   item,
@@ -469,15 +588,46 @@ export function AppNavRail({
   const navPanelChrome = usePluginNavPanelChrome();
 
   const size = useAtomValue(railScaleAtom);
-  const { keys, togglePin, movePin } = useRailItems();
+
+  const toolItems = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          item.action.kind === "open-plugin-panel" && isRailToolKey(item.id),
+      ),
+    [items],
+  );
+
+  const toolTitles = useMemo(
+    () => new Map(toolItems.map((item) => [item.id, item.label])),
+    [toolItems],
+  );
+
+  const { keys, defaultOrderedKeys, togglePin, movePin, resetOrder } =
+    useRailItems(toolTitles);
 
   const { badges: pluginBadges, observers } =
     useRailPluginBadges(navPanelChrome);
 
-  const toolItems = items.filter(
-    (item) =>
-      item.action.kind === "open-plugin-panel" && isRailToolKey(item.id),
+  const [railDrag, setRailDrag] = useState<RailDragState>({ phase: "idle" });
+  const railDragPhaseRef = useRef<RailDragState["phase"]>("idle");
+  const setHoveredRailSpace = useSetAtom(hoveredRailSpaceAtom);
+
+  const canEngageSplitDrag = useCallback(
+    () => railDragPhaseRef.current === "idle",
+    [],
   );
+
+  useEffect(() => {
+    return () => {
+      railDragPhaseRef.current = "idle";
+    };
+  }, []);
+
+  const isDraggingRail = railDrag.phase === "dragging";
+
+  const allowStripOverflow =
+    railDrag.phase === "dragging" && railDrag.allowOverflowVisible;
 
   const toolsById = new Map(toolItems.map((item) => [item.id, item]));
   const pinnedKeys = keys.filter((id) => toolsById.has(id));
@@ -740,13 +890,44 @@ export function AppNavRail({
 
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const visibleEntries = keys.flatMap((id) => byId.get(id) ?? []);
+  const visibleIds = visibleEntries.map((entry) => entry.id);
+
+  const defaultVisibleIds = defaultOrderedKeys.filter((id) => byId.has(id));
+
+  const canResetOrder = !haveSameOrder(visibleIds, defaultVisibleIds);
   const showLauncher = isCompactViewport || keys.includes("tools");
+
+  const holdSensors = useSensors(
+    useSensor(RailMouseSensor, RAIL_HOLD_SENSOR_OPTIONS),
+    useSensor(SidebarTouchSensor, RAIL_HOLD_SENSOR_OPTIONS),
+  );
 
   const { dndContextProps, onClickCapture } = useSidebarReorderDnd({
     axis: "free",
     touchSensor: SidebarTouchSensor,
-    collisionDetection: pointerWithin,
+    collisionDetection: railCollisionDetection,
+    onDragStart: ({ active }) => {
+      railDragPhaseRef.current = "dragging";
+      setHoveredRailSpace(null);
+      const strip = stripRef.current;
+
+      const allowOverflowVisible =
+        strip === null || strip.scrollHeight <= strip.clientHeight;
+
+      setRailDrag({
+        phase: "dragging",
+        activeId: String(active.id),
+        allowOverflowVisible,
+      });
+    },
+    onDragCancel: () => {
+      railDragPhaseRef.current = "idle";
+      setRailDrag({ phase: "idle" });
+    },
     onDragEnd: ({ active, over }: DragEndEvent) => {
+      railDragPhaseRef.current = "idle";
+      setRailDrag({ phase: "idle" });
+
       if (!over || typeof active.id !== "string" || typeof over.id !== "string")
         return;
       const id = active.id.replace(/^list:/, "");
@@ -920,6 +1101,10 @@ export function AppNavRail({
     <RailSpaceTile
       key={space.id}
       onCustomize={isChatOnlyMember ? undefined : requestCustomize}
+      onResetOrder={isChatOnlyMember ? undefined : resetOrder}
+      resetOrderDisabled={!canResetOrder}
+      isRailDragging={isDraggingRail}
+      canEngageSplitDrag={canEngageSplitDrag}
       onUnpin={isChatOnlyMember ? undefined : () => togglePin(space.id)}
       onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
       id={space.id}
@@ -959,6 +1144,9 @@ export function AppNavRail({
       triggerBadge={foldedBadge}
       buttonRef={moreButtonRef}
       onUnpin={isCompactViewport ? undefined : () => togglePin("tools")}
+      onResetOrder={isChatOnlyMember ? undefined : resetOrder}
+      resetOrderDisabled={!canResetOrder}
+      isRailDragging={isDraggingRail}
     />
   );
 
@@ -1003,6 +1191,7 @@ export function AppNavRail({
       <ContextMenuTrigger
         asChild
         shouldOpen={(event) =>
+          !isDraggingRail &&
           isContainerContextMenuTarget(
             event.target,
             'button:not([data-app-disclosure]), a, [role="button"], [role="link"]',
@@ -1046,7 +1235,10 @@ export function AppNavRail({
               open={customize.isOpen}
               onOpenChange={customize.onOpenChange}
             >
-              <DndContext {...dndContextProps}>
+              <DndContext
+                {...dndContextProps}
+                sensors={isArranging ? dndContextProps.sensors : holdSensors}
+              >
                 <PopoverAnchor asChild>
                   <div
                     ref={destinationsRef}
@@ -1086,9 +1278,11 @@ export function AppNavRail({
                     <NavStrip
                       ref={stripRef}
                       label="Apps"
-                      className={
-                        isCompactViewport ? undefined : "omnyo-app-rail"
-                      }
+                      scopeKey={visibleIds.join("\0")}
+                      className={cn(
+                        isCompactViewport ? undefined : "omnyo-app-rail",
+                        allowStripOverflow && "omnyo-app-rail-dragging",
+                      )}
                       variant={isCompactViewport ? "captioned" : "inline"}
                       trailing={
                         isCompactViewport && !isChatOnlyMember
@@ -1117,26 +1311,60 @@ export function AppNavRail({
                           Add apps
                         </button>
                       ) : (
-                        visibleEntries.map(({ id }) => {
-                          if (id === "tools") return launcher;
-                          const space = spacesById.get(id);
+                        <SortableContext
+                          items={visibleIds}
+                          strategy={rectSortingStrategy}
+                        >
+                          {visibleEntries.map(({ id }, index) => {
+                            let tile: ReactNode = null;
 
-                          if (space) return renderSpace(space);
-                          const item = toolsById.get(id);
+                            if (id === "tools") tile = launcher;
+                            else {
+                              const space = spacesById.get(id);
 
-                          return (
-                            item && (
-                              <RailItem
+                              if (space) tile = renderSpace(space);
+                              else {
+                                const item = toolsById.get(id);
+
+                                if (item) {
+                                  tile = (
+                                    <RailItem
+                                      item={item}
+                                      badge={badges.get(id)}
+                                      onUnpin={() => togglePin(id)}
+                                      onCustomize={requestCustomize}
+                                      onResetOrder={resetOrder}
+                                      resetOrderDisabled={!canResetOrder}
+                                      isRailDragging={isDraggingRail}
+                                      canEngageSplitDrag={canEngageSplitDrag}
+                                      onMenuCloseAutoFocus={
+                                        handleMenuCloseAutoFocus
+                                      }
+                                    />
+                                  );
+                                }
+                              }
+                            }
+
+                            if (tile === null) return null;
+
+                            return (
+                              <SortableRailSlot
                                 key={id}
-                                item={item}
-                                badge={badges.get(id)}
-                                onUnpin={() => togglePin(id)}
-                                onCustomize={requestCustomize}
-                                onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
-                              />
-                            )
-                          );
-                        })
+                                id={id}
+                                disabled={visibleIds.length < 2}
+                                onMove={(direction) => {
+                                  const neighbor =
+                                    visibleIds[index + direction];
+
+                                  if (neighbor) movePin(id, neighbor);
+                                }}
+                              >
+                                {tile}
+                              </SortableRailSlot>
+                            );
+                          })}
+                        </SortableContext>
                       )}
                     </NavStrip>
                   </div>
@@ -1215,6 +1443,10 @@ export function AppNavRail({
             <ContextMenuItem onSelect={() => customize.onOpenChange(true)}>
               <Icon name="SlidersHorizontal" aria-hidden="true" />
               Customize apps
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!canResetOrder} onSelect={resetOrder}>
+              <Icon name="RotateCcw" aria-hidden="true" />
+              Reset to default order
             </ContextMenuItem>
             <ContextMenuItem
               onSelect={() =>

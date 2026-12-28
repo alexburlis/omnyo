@@ -1,4 +1,8 @@
-import { ToolbarPreferences, useComposerToolbar } from "./ComposerToolbar";
+import {
+  ComposerControl,
+  ToolbarPreferences,
+  useComposerToolbar,
+} from "./ComposerToolbar";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -69,7 +73,9 @@ function OverflowingComposerRailExtras({
   const extrasWidthRef = useRef(0);
   const toolbar = useComposerToolbar();
   const isCompactViewport = useIsCompactViewport();
-  const compact = isCompactViewport && toolbar?.narrow !== false;
+
+  const compact =
+    !toolbar?.arranged && isCompactViewport && toolbar?.narrow !== false;
 
   const [mode, setMode] = useState<RailLayoutMode>(() =>
     compact ? "all-collapsed" : "inline",
@@ -81,7 +87,12 @@ function OverflowingComposerRailExtras({
   const setOpen = toolbar?.setMoreOpen ?? setLocalOpen;
 
   const forceMenu =
-    !!toolbar && (toolbar.hidden.length > 0 || toolbar.narrow || open);
+    !!toolbar &&
+    (toolbar.arranged ||
+      toolbar.layout.more.length > 0 ||
+      toolbar.layout.hidden.length > 0 ||
+      toolbar.narrow ||
+      open);
 
   const showMenu = mode !== "inline" || forceMenu;
   const [measuredFillsRow, setMeasuredFillsRow] = useState(fillsRow);
@@ -100,7 +111,7 @@ function OverflowingComposerRailExtras({
   useLayoutEffect(() => {
     const container = containerRef.current;
 
-    if (!container) return;
+    if (!container || toolbar?.arranged) return;
 
     const measure = () => {
       if (!hasPinnedProp) {
@@ -148,6 +159,7 @@ function OverflowingComposerRailExtras({
     return () => observer.disconnect();
   }, [
     compact,
+    toolbar?.arranged,
     hasPinnedProp,
     measuresExtrasInHidden,
     measuresPinnedInHidden,
@@ -158,7 +170,11 @@ function OverflowingComposerRailExtras({
     <div
       ref={containerRef}
       data-composer-rail-extras=""
-      className="relative flex min-w-7 flex-1 items-center justify-end [contain:inline-size] pointer-coarse:min-w-9 max-md:pointer-coarse:min-w-10"
+      className={
+        toolbar?.arranged
+          ? "contents"
+          : "relative flex min-w-7 flex-1 items-center justify-end [contain:inline-size] pointer-coarse:min-w-9 max-md:pointer-coarse:min-w-10"
+      }
     >
       {hasPinnedProp && mode !== "all-collapsed" ? (
         <div
@@ -167,66 +183,82 @@ function OverflowingComposerRailExtras({
           className={cn(
             "flex w-max max-w-full min-w-0 shrink-0 items-center gap-1",
             hasPinnedContent && "mr-1",
+            toolbar?.arranged && "contents",
           )}
         >
           {pinned}
         </div>
       ) : null}
       {mode === "inline" ? (
-        <div ref={extrasRef} className="flex w-max shrink-0 items-center gap-1">
+        <div
+          ref={extrasRef}
+          className={
+            toolbar?.arranged
+              ? "contents"
+              : "flex w-max shrink-0 items-center gap-1"
+          }
+        >
           {children}
         </div>
       ) : null}
       {showMenu && (
         <>
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                ref={overflowTriggerRef}
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label="More composer controls"
-                className={cn(COMPOSER_TOOL_BUTTON_CLASS, "relative")}
-              >
-                <Icon
-                  name={
-                    isCompactViewport ? "SlidersHorizontal" : "MoreHorizontal"
-                  }
-                  className="size-4"
-                />
-                {mode === "all-collapsed" && hasPinnedContent ? (
-                  <span
-                    data-composer-rail-pinned-indicator=""
-                    aria-hidden="true"
-                    className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground/60"
+          <ComposerControl name="More" required>
+            <Popover open={open} onOpenChange={setOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  ref={overflowTriggerRef}
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label="More composer controls"
+                  className={cn(COMPOSER_TOOL_BUTTON_CLASS, "relative")}
+                >
+                  <Icon
+                    name={
+                      isCompactViewport ? "SlidersHorizontal" : "MoreHorizontal"
+                    }
+                    className="size-4"
                   />
-                ) : null}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              side="top"
-              aria-label="Composer controls"
-              onInteractOutside={(event) => {
-                if (
-                  event.target instanceof Element &&
-                  event.target.closest("[data-composer-control-menu]")
-                )
-                  event.preventDefault();
-              }}
-              className="flex w-max max-w-[min(28rem,calc(100vw-2rem))] flex-wrap items-center gap-2 p-2"
-            >
-              {mode === "all-collapsed" ? pinned : null}
-              {mode !== "inline" && children}
-              {toolbar && (
-                <>
-                  <div className="contents" ref={toolbar.setTarget} />
-                  <ToolbarPreferences />
-                </>
-              )}
-            </PopoverContent>
-          </Popover>
+                  {mode === "all-collapsed" && hasPinnedContent ? (
+                    <span
+                      data-composer-rail-pinned-indicator=""
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground/60"
+                    />
+                  ) : null}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                side="top"
+                aria-label="Composer controls"
+                onInteractOutside={(event) => {
+                  if (
+                    event.target instanceof Element &&
+                    event.target.closest("[data-composer-control-menu]")
+                  )
+                    event.preventDefault();
+                }}
+                className={cn(
+                  "flex w-max max-h-[min(26rem,70dvh)] overflow-y-auto max-w-[min(28rem,calc(100vw-2rem))] flex-wrap items-center gap-2 p-2",
+                  toolbar?.panel === "customize" &&
+                    "w-72 flex-col flex-nowrap items-stretch",
+                )}
+              >
+                {mode === "all-collapsed" ? pinned : null}
+                {mode !== "inline" && children}
+                {toolbar && (
+                  <>
+                    {toolbar.panel !== "customize" && (
+                      <div className="contents" ref={toolbar.setTarget} />
+                    )}
+                    <ToolbarPreferences />
+                  </>
+                )}
+              </PopoverContent>
+            </Popover>
+          </ComposerControl>
           {measuresExtrasInHidden ? (
             <div
               aria-hidden
