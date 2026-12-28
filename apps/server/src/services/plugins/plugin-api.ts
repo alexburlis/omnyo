@@ -336,6 +336,7 @@ interface PluginScheduleRecord {
 }
 
 interface PluginCliRegistrationRecord {
+  experimental_supportsCopyHandoff?: boolean;
   name: string;
   summary: string;
   commands: PluginCliCommandInfo[];

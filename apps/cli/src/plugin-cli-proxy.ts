@@ -1,4 +1,5 @@
 import type { Writable } from "node:stream";
+import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
 import {
   resolveContextProjectId,
   resolveContextThreadId,
@@ -449,11 +450,20 @@ export async function runPluginCliCommand(
   const threadId = resolveContextThreadId();
   const projectId = resolveContextProjectId();
 
+  const handoffThreadId =
+    pluginId === "environment-temporary-copy" ? threadId : undefined;
+
   const response = await cliFetch(
     `${baseUrl}/api/v1/plugins/${encodeURIComponent(pluginId)}/cli`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(handoffThreadId
+          ? { [INBOX_CALLER_THREAD_HEADER]: handoffThreadId }
+          : {}),
+      },
+      ...(handoffThreadId ? { redirect: "error" } : {}),
       body: JSON.stringify({
         argv: resolvedArgv,
         cwd: process.cwd(),
@@ -469,13 +479,17 @@ export async function runPluginCliCommand(
     stdout?: unknown;
     stderr?: unknown;
     error?: unknown;
+    message?: unknown;
   } | null;
 
   if (result === null || typeof result.exitCode !== "number") {
+    const message =
+      typeof result?.error === "string" ? result.error : result?.message;
+
     await writePluginCliOutput(
       streams.stderr,
-      typeof result?.error === "string"
-        ? result.error
+      typeof message === "string" && message.length > 0
+        ? message
         : `Unexpected response from the plugin CLI endpoint (HTTP ${response.status})`,
     );
 

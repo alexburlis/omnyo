@@ -18,6 +18,8 @@ export const DAEMON_ENROLL_CONFIG_ID = "daemon-enroll";
 
 export const DAEMON_HOST_CONFIG_ID = "daemon-host";
 
+export const DAEMON_HOST_KEY_PREFIX = "omnyodh_";
+
 const ENROLL_KEY_TTL_SECONDS = 60 * 15;
 
 const DAEMON_KEY_CACHE_TTL_MS = 30_000;
@@ -186,7 +188,7 @@ export async function createMachineAuthService(
         },
         {
           configId: DAEMON_HOST_CONFIG_ID,
-          defaultPrefix: "omnyodh_",
+          defaultPrefix: DAEMON_HOST_KEY_PREFIX,
           enableMetadata: true,
           references: "user",
           requireName: false,

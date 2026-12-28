@@ -101,6 +101,7 @@ type TerminalStartResolution =
   | { mode: "argv"; argv: string[] };
 
 interface RunOptions {
+  requestAccess: boolean;
   source?: string;
   machine: string;
   environment?: string;
@@ -207,6 +208,10 @@ export function registerRunCommand(
     )
     .requiredOption("--machine <id-or-name>", "Execution machine")
     .option(
+      "--no-request-access",
+      "Use existing machine access only. Fail without requesting approval.",
+    )
+    .option(
       "--source <id>",
       "Use this project’s registered folder on the selected machine without a checkout.",
     )
@@ -216,8 +221,10 @@ export function registerRunCommand(
     )
     .action(
       action(async (argv: string[], opts: RunOptions) => {
-        const baseUrl = getUrl();
-        const sdk = createCliOmnyoSdk(baseUrl);
+        const sdk = createCliOmnyoSdk(getUrl(), {
+          requestAccess: opts.requestAccess,
+        });
+
         const scope = await resolveRunScope(sdk, opts);
 
         const { id: terminalId } = await sdk.terminals.create({
@@ -228,7 +235,7 @@ export function registerRunCommand(
         });
 
         const result = await waitForTerminal({
-          baseUrl,
+          sdk,
           terminalId,
           opts: { exit: true, fromStart: true },
           stream: true,
@@ -567,7 +574,7 @@ export function registerTerminalCommands(
     .action(
       action(async (terminalId: string, opts: TerminalWaitOptions) => {
         const result = await waitForTerminal({
-          baseUrl: getUrl(),
+          sdk: createCliOmnyoSdk(getUrl()),
           opts,
           terminalId,
         });
@@ -1058,7 +1065,7 @@ function decodeChunks(chunks: readonly { dataBase64: string }[]): string {
 
 async function waitForTerminal(args: {
   stream?: boolean;
-  baseUrl: string;
+  sdk: ReturnType<typeof createCliOmnyoSdk>;
   opts: TerminalWaitOptions;
   terminalId: string;
 }): Promise<TerminalWaitResult> {
@@ -1074,7 +1081,7 @@ async function waitForTerminal(args: {
     });
   }
 
-  const sdk = createCliOmnyoSdk(args.baseUrl);
+  const { sdk } = args;
 
   const timeoutMs = parseDurationMs({
     allowZero: false,

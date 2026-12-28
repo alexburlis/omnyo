@@ -3,6 +3,7 @@ import {
   defineCli,
   PluginCliError,
   type PluginApi,
+  type PluginCliContext,
 } from "@omnyo/plugin-sdk";
 import type { PluginEnvironmentProviderRemoveResult } from "@omnyo/plugin-sdk/environment-provider";
 import { z } from "zod";
@@ -32,12 +33,21 @@ export const temporaryCopyInputsSchema = z
     sourceHostId: z.string().min(1),
     sourcePath: z.string().min(1),
     includeLocalEdits: z.boolean().optional(),
+    folderSourceId: z.string().min(1).optional(),
     worktree: z
       .object({ branch: branchSelectionSchema.default({ kind: "default" }) })
       .strict()
       .default({ branch: { kind: "default" } }),
   })
   .strict();
+
+const agentWorkspaceSchema = z.strictObject({
+  kind: z.literal("agent-workspace"),
+  targetHostId: z.string().min(1),
+  pathKey: z.string().min(1),
+  path: z.string().min(1),
+  identity: z.string().min(1),
+});
 
 const copyRecordSchema = z.object({
   threadId: z.string().min(1),
@@ -55,6 +65,8 @@ const copyRecordSchema = z.object({
 });
 
 type CopyRecord = z.infer<typeof copyRecordSchema>;
+
+type CopyHandoff = PluginCliContext["experimental_copyHandoff"];
 
 interface CopyBackResult {
   refs: CopyRefPayload[];
@@ -297,6 +309,8 @@ export default async function temporaryCopyPlugin(
       const length = Math.min(MAX_CHUNK_BYTES, args.size - offset);
 
       for (let attempt = 1; ; attempt += 1) {
+        args.assertCopyAllowed?.();
+
         try {
           const chunk = await host.call(
             "readRelay",
@@ -342,7 +356,9 @@ export default async function temporaryCopyPlugin(
   async function copyBackNow(
     record: CopyRecord,
     options: { recordUnsaved: boolean },
+    handoff?: CopyHandoff,
   ): Promise<CopyBackResult> {
+    handoff?.assertAllowed(record);
     const snapshotId = `sync-${record.threadId}-${Date.now()}`;
 
     try {
@@ -351,6 +367,8 @@ export default async function temporaryCopyPlugin(
         { sourcePath: record.sourcePath, threadId: record.threadId },
         { hostId: record.sourceHostId, timeoutMs: SNAPSHOT_TIMEOUT_MS },
       );
+
+      handoff?.assertAllowed(record);
 
       const prepared = await host.call(
         "prepareCopyBack",
@@ -370,7 +388,10 @@ export default async function temporaryCopyPlugin(
         toHostId: record.sourceHostId,
         snapshotId,
         size: prepared.size,
+        assertCopyAllowed: () => handoff?.assertAllowed(record),
       });
+
+      handoff?.assertAllowed(record);
 
       const applied = await host.call(
         "applyCopyBack",
@@ -403,7 +424,12 @@ export default async function temporaryCopyPlugin(
     return serialized(record.threadId, () => copyBackNow(record, options));
   }
 
-  async function pullNow(record: CopyRecord): Promise<PullResult> {
+  async function pullNow(
+    record: CopyRecord,
+    handoff?: CopyHandoff,
+  ): Promise<PullResult> {
+    handoff?.assertAllowed(record);
+
     if (
       record.originCheckout === undefined ||
       record.originBase === undefined
@@ -432,6 +458,8 @@ export default async function temporaryCopyPlugin(
     const snapshotId = `pull-${record.threadId}-${Date.now()}`;
 
     try {
+      handoff?.assertAllowed(record);
+
       const packed = await host.call(
         "writeOriginPack",
         {
@@ -448,7 +476,10 @@ export default async function temporaryCopyPlugin(
         toHostId: record.targetHostId,
         snapshotId,
         size: packed.size,
+        assertCopyAllowed: () => handoff?.assertAllowed(record),
       });
+
+      handoff?.assertAllowed(record);
 
       const { fastForwarded } = await host.call(
         "applyOriginPack",
@@ -596,8 +627,30 @@ export default async function temporaryCopyPlugin(
     return record;
   }
 
-  async function recoverPreviousStep(record: CopyRecord) {
-    const pull = await pullNow(record);
+  async function stepRecord(threadId: string, ctx: PluginCliContext) {
+    const record = await requireRecord(threadId);
+    refuseDuringRemoval(record);
+
+    if (ctx.experimental_copyHandoff) {
+      if (threadId !== ctx.threadId || threadId !== record.threadId) {
+        throw new PluginCliError(
+          "The temporary copy belongs to a different chat.",
+          { code: "wrong_copy" },
+        );
+      }
+
+      ctx.experimental_copyHandoff.assertAllowed(record);
+    }
+
+    return record;
+  }
+
+  async function recoverPreviousStep(
+    record: CopyRecord,
+    handoff?: CopyHandoff,
+  ) {
+    const pull = await pullNow(record, handoff);
+    handoff?.assertAllowed(record);
 
     if (pull.changes.length !== 0) {
       throw new PluginCliError(
@@ -609,7 +662,10 @@ export default async function temporaryCopyPlugin(
     return pull;
   }
 
-  async function prepareRun(current: CopyRecord): Promise<{
+  async function prepareRun(
+    current: CopyRecord,
+    handoff?: CopyHandoff,
+  ): Promise<{
     record: CopyRecord;
     path: string;
     earlier: EarlierStep | null;
@@ -619,13 +675,13 @@ export default async function temporaryCopyPlugin(
 
     if (record.originCheckout !== undefined) {
       const sessions = await stepTerminals(record, record.originCheckout);
-      pull = await recoverPreviousStep(record);
+      pull = await recoverPreviousStep(record, handoff);
       await closeTerminals(record, sessions);
 
       record = (await readRecord(record.threadId)) ?? record;
     }
 
-    const synced = await copyBackNow(record, { recordUnsaved: true });
+    const synced = await copyBackNow(record, { recordUnsaved: true }, handoff);
     const head = synced.refs.find((ref) => ref.name === "HEAD")?.sha;
 
     if (head === undefined) {
@@ -634,6 +690,8 @@ export default async function temporaryCopyPlugin(
         { code: "no_head" },
       );
     }
+
+    handoff?.assertAllowed(record);
 
     const { path, kept } = await host.call(
       "prepareOriginCheckout",
@@ -665,7 +723,7 @@ export default async function temporaryCopyPlugin(
     };
   }
 
-  async function followTerminal(terminalId: string) {
+  async function followTerminal(terminalId: string, check: () => void) {
     const output: Buffer[] = [];
     let bytes = 0;
     let truncated = false;
@@ -673,7 +731,9 @@ export default async function temporaryCopyPlugin(
     const deadline = Date.now() + RUN_LIMIT_MS;
 
     for (;;) {
+      check();
       const page = await api.sdk.terminals.output({ terminalId, sinceSeq });
+      check();
 
       for (const chunk of page.chunks) {
         const data = Buffer.from(chunk.dataBase64, "base64");
@@ -779,6 +839,35 @@ export default async function temporaryCopyPlugin(
         };
       }
 
+      if (context.inputs.folderSourceId) {
+        if (context.inputs.includeLocalEdits === undefined)
+          return {
+            action: "refuse",
+            message: "A project folder requires a trusted overflow route.",
+          };
+
+        try {
+          const receiver = await host.call(
+            "capabilities",
+            { simulator: false, xcode: false, agentWorkspace: true },
+            { hostId: context.host.id, timeoutMs: 15000 },
+          );
+
+          if (receiver.agentWorkspace) return { action: "accept" };
+        } catch {
+          return {
+            action: "refuse",
+            message:
+              "Could not verify agent workspace support on this machine.",
+          };
+        }
+
+        return {
+          action: "refuse",
+          message: "This machine needs an update to host the agent workspace.",
+        };
+      }
+
       if (context.inputs.includeLocalEdits !== undefined) {
         try {
           const [destination, , prerequisites] = await Promise.all([
@@ -826,6 +915,67 @@ export default async function temporaryCopyPlugin(
     async create(context) {
       const { sourceHostId, sourcePath, worktree, includeLocalEdits } =
         context.inputs;
+
+      if (context.inputs.folderSourceId) {
+        const {
+          pathKey,
+          experimental_assertCopyAllowed: check,
+          signal,
+        } = context;
+
+        const targetHostId = context.host.id;
+
+        if (
+          !check ||
+          includeLocalEdits === undefined ||
+          targetHostId === sourceHostId
+        )
+          return {
+            status: "failed",
+            message: "An authorized overflow route is required.",
+          };
+
+        try {
+          check();
+          context.report.step(
+            "Starting the agent here. Project files stay on the original machine.",
+          );
+
+          const directory = await host.call(
+            "createAgentWorkspace",
+            { pathKey },
+            { hostId: targetHostId, signal },
+          );
+
+          try {
+            check();
+
+            return {
+              status: "created",
+              ownsPath: true,
+              path: directory.path,
+              mergeBaseBranch: null,
+              resource: {
+                kind: "agent-workspace",
+                targetHostId,
+                pathKey,
+                ...directory,
+              },
+            };
+          } catch (error) {
+            await host.call(
+              "removeAgentWorkspace",
+              { pathKey, ...directory },
+              { hostId: targetHostId },
+            );
+            throw error;
+          }
+        } catch (error) {
+          if (signal.aborted) throw error;
+
+          return { status: "failed", message: errorMessage(error) };
+        }
+      }
 
       const snapshotId = `${context.pathKey}-${context.attempt}`;
       const baseRef = `omnyo-base/${context.thread.id}`;
@@ -981,6 +1131,40 @@ export default async function temporaryCopyPlugin(
       }
     },
     async remove(context) {
+      const agent = agentWorkspaceSchema.safeParse(context.resource);
+
+      if (agent.success) {
+        const { targetHostId, pathKey, path, identity } = agent.data;
+
+        if (
+          context.hostId !== targetHostId ||
+          context.path !== path ||
+          context.pathKey !== pathKey
+        )
+          return {
+            status: "failed",
+            message:
+              "The agent workspace no longer matches this cleanup request.",
+          };
+
+        try {
+          await host.call(
+            "removeAgentWorkspace",
+            { pathKey, path, identity },
+            { hostId: targetHostId, signal: context.signal },
+          );
+
+          return { status: "removed" };
+        } catch (error) {
+          if (context.signal.aborted) throw error;
+
+          return {
+            status: "failed",
+            message: `Kept the agent workspace: ${errorMessage(error)}`,
+          };
+        }
+      }
+
       const parsed = copyRecordSchema.safeParse(context.resource);
 
       if (!parsed.success && context.resource !== null) {
@@ -1152,8 +1336,8 @@ export default async function temporaryCopyPlugin(
     },
   });
 
-  api.cli.register(
-    defineCli({
+  api.cli.register({
+    ...defineCli({
       name: "temporary-copy",
       summary:
         "Work from a temporary copy with its original machine: sync commits, run steps there",
@@ -1171,18 +1355,23 @@ export default async function temporaryCopyPlugin(
             },
           ],
           options: { json: JSON_OPTION },
-          async run(input) {
+          async run(input, ctx) {
             const threadId = input.positionals["thread-id"];
-            const record = await readRecord(threadId);
+            const handoff = ctx.experimental_copyHandoff;
 
-            if (record === null) {
-              throw new PluginCliError(
-                `Thread ${threadId} is not running in a temporary copy`,
-                { code: "not_a_copy" },
+            const { record, result } = await serialized(threadId, async () => {
+              const current = await stepRecord(threadId, ctx);
+
+              const result = await copyBackNow(
+                current,
+                { recordUnsaved: false },
+                handoff,
               );
-            }
 
-            const result = await copyBack(record, { recordUnsaved: false });
+              handoff?.assertAllowed(current);
+
+              return { record: current, result };
+            });
 
             const summary = result.branchUpdated
               ? `Copied to ${record.branch} in ${record.sourcePath} on the original machine.`
@@ -1224,8 +1413,9 @@ export default async function temporaryCopyPlugin(
             },
             json: JSON_OPTION,
           },
-          async run(input) {
+          async run(input, ctx) {
             const threadId = input.positionals["thread-id"];
+            const handoff = ctx.experimental_copyHandoff;
             const command = shellCommand(input.passthrough);
 
             if (command.trim() === "") {
@@ -1236,8 +1426,7 @@ export default async function temporaryCopyPlugin(
             }
 
             return serialized(threadId, async () => {
-              const record = await requireRecord(threadId);
-              refuseDuringRemoval(record);
+              const record = await stepRecord(threadId, ctx);
               const origin = await capabilities(record.sourceHostId, command);
               await capabilities(record.targetHostId);
 
@@ -1247,7 +1436,8 @@ export default async function temporaryCopyPlugin(
                 );
               }
 
-              const prepared = await prepareRun(record);
+              handoff?.assertAllowed(record);
+              const prepared = await prepareRun(record, handoff);
               const originName = machineName(prepared.record.sourceHostId);
 
               const before =
@@ -1257,31 +1447,38 @@ export default async function temporaryCopyPlugin(
 
               const step = originCommand(threadId, command);
 
-              const terminal = await api.sdk.terminals.create({
-                cols: 160,
-                rows: 48,
-                title: `Step for ${threadId}`,
-                scope: {
-                  kind: "host_path",
-                  hostId: prepared.record.sourceHostId,
-                  cwd: prepared.path,
-                },
-                start:
-                  origin.platform === "win32"
-                    ? {
-                        mode: "argv",
-                        argv: [origin.setupShell, "-c", step],
-                      }
-                    : {
-                        mode: "command",
-                        command: step,
-                      },
-              });
+              const start =
+                origin.platform === "win32"
+                  ? {
+                      mode: "argv" as const,
+                      argv: [origin.setupShell, "-c", step],
+                    }
+                  : { mode: "command" as const, command: step };
+
+              const check = () => handoff?.assertAllowed(prepared.record);
+
+              check();
+
+              const terminal = handoff
+                ? await handoff.launch(prepared.record, start)
+                : await api.sdk.terminals.create({
+                    cols: 160,
+                    rows: 48,
+                    title: `Step for ${threadId}`,
+                    scope: {
+                      kind: "host_path",
+                      hostId: prepared.record.sourceHostId,
+                      cwd: prepared.path,
+                    },
+                    start,
+                  });
 
               await saveRecord({
                 ...prepared.record,
                 originTerminalId: terminal.id,
               });
+              // SAFETY: Keep a launched step recoverable even if access was revoked during launch.
+              check();
 
               const lines = (parts: ReadonlyArray<string | null>) =>
                 parts.filter((line) => line !== null && line !== "").join("\n");
@@ -1304,7 +1501,7 @@ export default async function temporaryCopyPlugin(
                 };
               }
 
-              const followed = await followTerminal(terminal.id);
+              const followed = await followTerminal(terminal.id, check);
 
               if (!followed.finished) {
                 return {
@@ -1332,10 +1529,12 @@ export default async function temporaryCopyPlugin(
               await saveRecord(prepared.record);
 
               try {
-                pulled = await pullNow(prepared.record);
+                pulled = await pullNow(prepared.record, handoff);
               } catch (error) {
                 pullError = errorMessage(error);
               }
+
+              check();
 
               const exitCode = followed.exitCode ?? 1;
 
@@ -1378,20 +1577,24 @@ export default async function temporaryCopyPlugin(
             },
           ],
           options: { json: JSON_OPTION },
-          async run(input) {
+          async run(input, ctx) {
             const threadId = input.positionals["thread-id"];
+            const handoff = ctx.experimental_copyHandoff;
 
             const { record, result } = await serialized(threadId, async () => {
-              const current = await requireRecord(threadId);
-              refuseDuringRemoval(current);
+              const current = await stepRecord(threadId, ctx);
 
               if (current.originCheckout !== undefined) {
                 await capabilities(current.sourceHostId);
+                handoff?.assertAllowed(current);
                 await stepTerminals(current, current.originCheckout);
               }
 
               try {
-                return { record: current, result: await pullNow(current) };
+                const result = await pullNow(current, handoff);
+                handoff?.assertAllowed(current);
+
+                return { record: current, result };
               } catch (error) {
                 throw new PluginCliError(
                   `Could not bring back the commits: ${errorMessage(error)}`,
@@ -1411,5 +1614,6 @@ export default async function temporaryCopyPlugin(
         }),
       },
     }),
-  );
+    experimental_supportsCopyHandoff: true,
+  });
 }

@@ -248,6 +248,7 @@ function callerFetch(
   caller: readonly [string, string][],
   baseUrl: string,
   preResolvedAuthHeaders: Record<string, string>,
+  requestAccess: boolean,
 ): typeof cliFetch {
   const baseOrigin = new URL(baseUrl).origin;
   const apiPath = new URL(baseUrl + "/api/v1").pathname;
@@ -274,9 +275,11 @@ function callerFetch(
       init?.method ?? (input instanceof Request ? input.method : "GET")
     ).toUpperCase();
 
-    const machineAccess = target.origin === baseOrigin && threadCaller;
+    const machineAccess =
+      requestAccess && target.origin === baseOrigin && threadCaller;
 
     if (machineAccess) headers.set(MACHINE_ACCESS_REQUEST_HEADER, "1");
+    else if (!requestAccess) headers.delete(MACHINE_ACCESS_REQUEST_HEADER);
 
     const eligible =
       target.origin === baseOrigin &&
@@ -321,7 +324,10 @@ function callerFetch(
   };
 }
 
-export function createCliOmnyoSdk(baseUrl: string): OmnyoSdk {
+export function createCliOmnyoSdk(
+  baseUrl: string,
+  { requestAccess = true }: { requestAccess?: boolean } = {},
+): OmnyoSdk {
   const headers = callerHeaders();
   const consent = readCliUsageConsent(baseUrl);
 
@@ -337,9 +343,16 @@ export function createCliOmnyoSdk(baseUrl: string): OmnyoSdk {
 
   const authHeaders = resolveCliServerAuthHeaders(baseUrl);
 
+  if (!requestAccess) {
+    for (const name of Object.keys(authHeaders)) {
+      if (name.toLowerCase() === MACHINE_ACCESS_REQUEST_HEADER)
+        delete authHeaders[name];
+    }
+  }
+
   const sdk = createNodeOmnyoSdk({
     baseUrl,
-    fetch: callerFetch(headers, baseUrl, authHeaders),
+    fetch: callerFetch(headers, baseUrl, authHeaders, requestAccess),
     headers: authHeaders,
     websocket: createNodeWebsocketFactory({ headers: authHeaders }),
   });
