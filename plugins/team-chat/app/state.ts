@@ -176,7 +176,7 @@ export function beginBootstrapOptimistic(
 export const teamChatStartupRead = {
   pageLoad: true,
   timeoutMs: 10_000,
-  retryOnServiceUnavailable: true,
+  retryOnServiceUnavailable: "resource",
 } as const;
 
 export function useTeamChatBootstrap() {

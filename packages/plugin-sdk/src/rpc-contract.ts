@@ -217,8 +217,11 @@ export interface PluginRpcPageLoadOptions {
   readonly retryOnBodyTimeout?: true;
   /** Retry a safe read once with a fresh deadline if fetch fails before headers. */
   readonly retryOnConnectionError?: true;
-  /** Retry a safe read once after HTTP 503, or up to three times while the server confirms startup. */
-  readonly retryOnServiceUnavailable?: true;
+  /**
+   * Retry a safe read once after HTTP 503, or up to three times during startup.
+   * In a resource loader, "resource" lets the query retry continued startup with backoff.
+   */
+  readonly retryOnServiceUnavailable?: true | "resource";
 }
 
 export type PluginRpcCallOptions =
