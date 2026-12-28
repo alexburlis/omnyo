@@ -240,6 +240,7 @@ function recordImageAnchorHistory(
     .run();
   tr.step(new AttachmentHistoryStep(id, true));
   view.dispatch(markPromptImageAnchorSync(tr));
+  view.dispatch(closeHistory(view.state.tr));
 }
 
 type AttachFiles =

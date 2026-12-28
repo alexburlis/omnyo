@@ -183,7 +183,7 @@ const builders = new WeakMap<DbConnection, PageBuilder>();
 
 const MAX_QUEUED_JOBS = 32;
 
-const IDLE_MS = 5 * 60_000;
+const IDLE_MS = 45_000;
 
 const ACTIVE_JOB_MS = 60_000;
 
@@ -1083,6 +1083,7 @@ export async function loadTimelineTurnSummaryDetails(
     };
   }
 
+  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1115,6 +1116,7 @@ export async function loadThreadEventListBody(
       ),
     };
 
+  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1156,6 +1158,7 @@ export async function loadThreadConversationBody(
     };
   }
 
+  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1193,6 +1196,7 @@ export async function loadThreadMessageBody(
     };
   }
 
+  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1221,6 +1225,7 @@ export async function findThreadSearchMatchesInWorker(
       ownerUserId: args.ownerUserId,
     });
 
+  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {

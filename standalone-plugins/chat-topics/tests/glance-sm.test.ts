@@ -263,7 +263,9 @@ describe("GlanceLoop state machine (SM-101)", () => {
 
     const target = new EventTarget();
     const store = createGlanceStore(() => target);
-    let threadCallback: ((event: GlanceThreadChangedEvent) => void) | null = null;
+
+    const threadCallbacks: Array<(event: GlanceThreadChangedEvent) => void> = [];
+
     let rpcCalls = 0;
 
     const sdk: GlanceClient = {
@@ -275,7 +277,7 @@ describe("GlanceLoop state machine (SM-101)", () => {
         },
       },
       subscribe: (options) => {
-        if (options.event === "thread:changed") threadCallback = options.callback;
+        if (options.event === "thread:changed") threadCallbacks.push(options.callback);
 
         return () => {};
       },
@@ -285,7 +287,8 @@ describe("GlanceLoop state machine (SM-101)", () => {
     t.after(release);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(rpcCalls, 1);
-    assert.ok(threadCallback !== null);
+    const threadCallback = threadCallbacks[0];
+    assert.ok(threadCallback !== undefined);
 
     threadCallback({ changes: ["events-appended"] });
     threadCallback({ changes: ["history-compacted"] });

@@ -2040,21 +2040,21 @@ export function PromptBoxInternal({
           nextValue.mentions,
           editorSyncTokenRef.current ?? undefined,
         );
+
+        const baseline = voiceSubmitBaselineRef.current;
+
+        if (
+          baseline !== null &&
+          !showVoiceActionGroupRef.current &&
+          nextValue.text !== baseline &&
+          canSubmitRef.current
+        ) {
+          voiceSubmitBaselineRef.current = null;
+          setVoiceSubmitBaselineVersion((v) => v + 1);
+          submitPromptRef.current();
+        }
       } else {
         onChangeRef.current(nextValue.text, nextValue.mentions);
-      }
-
-      const baseline = voiceSubmitBaselineRef.current;
-
-      if (
-        baseline !== null &&
-        !showVoiceActionGroupRef.current &&
-        nextValue.text !== baseline &&
-        canSubmitRef.current
-      ) {
-        voiceSubmitBaselineRef.current = null;
-        setVoiceSubmitBaselineVersion((v) => v + 1);
-        submitPromptRef.current();
       }
     },
     [onChangeRef, onEditorSyncRef, showVoiceActionGroupRef],

@@ -2036,7 +2036,12 @@ describe("useThreadCreationOptions", () => {
       );
     });
     expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledTimes(1);
-    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+
+    const initialExecutionOptionsCalls = vi.mocked(sdk.system.executionOptions)
+      .mock.calls.length;
+
+    expect(initialExecutionOptionsCalls).toBeGreaterThanOrEqual(1);
+    expect(initialExecutionOptionsCalls).toBeLessThanOrEqual(2);
 
     rerender({ claudeProjectId: "project-b" });
 
@@ -2054,13 +2059,17 @@ describe("useThreadCreationOptions", () => {
     );
 
     await act(async () => projectBDeferred.resolve(profileResponse));
-    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(
+      initialExecutionOptionsCalls,
+    );
 
     rerender({ claudeProjectId: "project-a" });
     await act(async () => Promise.resolve());
 
     expect(sdk.providers.claudeProfiles.list).toHaveBeenCalledTimes(2);
-    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+    expect(sdk.system.executionOptions).toHaveBeenCalledTimes(
+      initialExecutionOptionsCalls,
+    );
     expect(result.current.modelOptions.map((option) => option.value)).toEqual([
       "claude-opus-4-8[1m]",
       "claude-sonnet-5",

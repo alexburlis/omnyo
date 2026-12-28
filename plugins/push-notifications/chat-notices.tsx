@@ -1,7 +1,6 @@
 import {
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -204,20 +203,56 @@ export function ChatNotices({
     };
   }, [placement, shown.length]);
 
-  const live = useMemo(
-    () =>
-      stack.entries.length > 0 && sidebar.status === "ready"
-        ? new Map<string, LiveChatNotice>(
-            stack.entries.map((entry) => [
-              entry.notice.threadId,
-              liveChatNotice(sidebar, entry.notice.threadId),
-            ]),
-          )
-        : null,
-    [sidebar, stack.entries],
-  );
+  const live =
+    sidebar.status === "ready"
+      ? new Map<string, LiveChatNotice>(
+          stack.entries.map((entry) => [
+            entry.notice.threadId,
+            liveChatNotice(sidebar, entry.notice.threadId),
+          ]),
+        )
+      : null;
+
+  const lastSyncRef = useRef<{
+    live: Map<string, LiveChatNotice> | null;
+    openThreadId: string | null;
+    mode: ChatNoticePlacement["mode"];
+  } | null>(null);
 
   useLayoutEffect(() => {
+    const prev = lastSyncRef.current;
+
+    const sameLive =
+      prev !== null &&
+      ((prev.live === null && live === null) ||
+        (prev.live !== null &&
+          live !== null &&
+          prev.live.size === live.size &&
+          [...live].every(([id, next]) => {
+            const prior = prev.live?.get(id);
+
+            return (
+              prior !== undefined &&
+              prior.status === next.status &&
+              prior.displayTitle === next.displayTitle &&
+              prior.read === next.read &&
+              prior.archived === next.archived &&
+              prior.deleted === next.deleted &&
+              prior.pendingInteraction === next.pendingInteraction &&
+              prior.failed === next.failed
+            );
+          })));
+
+    if (
+      prev !== null &&
+      prev.openThreadId === openThreadId &&
+      prev.mode === placement.mode &&
+      sameLive
+    ) {
+      return;
+    }
+
+    lastSyncRef.current = { live, openThreadId, mode: placement.mode };
     send({
       type: "sync",
       context: {
@@ -226,7 +261,7 @@ export function ChatNotices({
         mode: placement.mode,
       },
     });
-  }, [live, openThreadId, placement.mode, send]);
+  });
 
   useEffect(() => {
     const due = nextChatNoticeDeadline(stack);

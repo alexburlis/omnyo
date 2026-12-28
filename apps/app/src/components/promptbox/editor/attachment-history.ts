@@ -51,7 +51,16 @@ export class AttachmentHistoryStep extends Step {
   }
 }
 
-Step.jsonID(ATTACHMENT_HISTORY_STEP_ID, AttachmentHistoryStep);
+try {
+  Step.jsonID(ATTACHMENT_HISTORY_STEP_ID, AttachmentHistoryStep);
+} catch (error) {
+  if (
+    !(error instanceof RangeError) ||
+    !error.message.includes("Duplicate use of step JSON ID")
+  ) {
+    throw error;
+  }
+}
 
 export const AttachmentHistory = Extension.create<{
   onChange: (id: string, present: boolean) => void;

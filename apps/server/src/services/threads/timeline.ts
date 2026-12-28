@@ -132,6 +132,7 @@ import {
 } from "./stored-event-decode-cache.js";
 import {
   selectTimelineWindowStart,
+  forgetLatestTimelineSelections,
   lookupLatestTimelineSelection,
   rememberLatestTimelineSelection,
   rememberLatestTimelineProjection,
@@ -2018,11 +2019,16 @@ function buildThreadTimelineInternal(
 
   const maxInlineOutputChars = options.maxInlineOutputChars;
 
+  if (thread.status !== "active") {
+    forgetLatestTimelineSelections(db, thread.id);
+  }
+
   const memoArgs: LatestTimelineSelectionMemoArgs | null =
     options.page.kind === "latest" &&
     contentCursor === undefined &&
     maxInlineOutputChars !== null &&
-    !includeDiagnosticOperations
+    !includeDiagnosticOperations &&
+    thread.status === "active"
       ? {
           rootCacheIdentity: rootCache?.identity,
           epochSequenceStart: historySequenceStart,

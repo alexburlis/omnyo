@@ -2753,7 +2753,7 @@ export function listLatestTimelineHeadStateEventRows(
       ? []
       : db
           .select(storedEventRowFields)
-          .from(sql`${events} INDEXED BY events_thread_sequence_idx`)
+          .from(events)
           .where(
             and(
               eq(events.threadId, args.threadId),

@@ -186,62 +186,68 @@ vi.mock("@/hooks/queries/host-queries", () => ({
     hosts?.[0] ?? null,
 }));
 
-vi.mock("@/hooks/queries/system-queries", () => ({
-  systemConfigQueryOptions: () => ({
-    queryKey: ["system-config"],
-    queryFn: async () => ({ localHelperPorts: [] }),
-  }),
-  useSystemProviders: () => ({ data: undefined }),
-  useSystemProviderStates: () => ({ data: undefined, isPending: false }),
-  useKnownProviderModelCatalogScope: () => undefined,
-  useHostProviderCliStatus: () => ({ data: undefined }),
-  useSystemConfig: () => ({
-    data: {
-      primaryHostId: "host_1",
-      generalSettings: defaultAppSettings,
-      serverAccess: {
-        providers: [],
-        defaultProviderId: null,
-        effectiveUrl: null,
-        urlSource: null,
+vi.mock("@/hooks/queries/system-queries", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/hooks/queries/system-queries")>();
+
+  return {
+    threadModelCatalogRouting: actual.threadModelCatalogRouting,
+    systemConfigQueryOptions: () => ({
+      queryKey: ["system-config"],
+      queryFn: async () => ({ localHelperPorts: [] }),
+    }),
+    useSystemProviders: () => ({ data: undefined }),
+    useSystemProviderStates: () => ({ data: undefined, isPending: false }),
+    useKnownProviderModelCatalogScope: () => undefined,
+    useHostProviderCliStatus: () => ({ data: undefined }),
+    useSystemConfig: () => ({
+      data: {
+        primaryHostId: "host_1",
+        generalSettings: defaultAppSettings,
+        serverAccess: {
+          providers: [],
+          defaultProviderId: null,
+          effectiveUrl: null,
+          urlSource: null,
+        },
       },
-    },
-  }),
-  useSystemExecutionOptions: () => ({
-    data: {
-      permissionCeiling: undefined,
-      providers: [
-        {
-          id: "codex",
-          displayName: "Codex",
-          logoUrl: null,
-          capabilities: {
-            supportsServiceTier: false,
-            permissionModes: ["auto", "accept-edits", "full"],
+    }),
+    useSystemExecutionOptions: () => ({
+      data: {
+        permissionCeiling: undefined,
+        providers: [
+          {
+            id: "codex",
+            displayName: "Codex",
+            logoUrl: null,
+            capabilities: {
+              supportsServiceTier: false,
+              permissionModes: ["auto", "accept-edits", "full"],
+            },
+            composerActions: [],
           },
-          composerActions: [],
-        },
-      ],
-      models: [
-        {
-          model: "gpt-5.6",
-          displayName: "GPT-5.6",
-          isDefault: true,
-          supportedReasoningEfforts: [
-            { reasoningEffort: "low" },
-            { reasoningEffort: "medium" },
-            { reasoningEffort: "high" },
-          ],
-        },
-      ],
-      selectedOnlyModels: [],
-      modelLoadError: null,
-    },
-    isLoading: false,
-    isError: false,
-    isPlaceholderData: false,
-  }),
-}));
+        ],
+        models: [
+          {
+            model: "gpt-5.6",
+            displayName: "GPT-5.6",
+            isDefault: true,
+            supportedReasoningEfforts: [
+              { reasoningEffort: "low" },
+              { reasoningEffort: "medium" },
+              { reasoningEffort: "high" },
+            ],
+          },
+        ],
+        selectedOnlyModels: [],
+        modelLoadError: null,
+      },
+      isLoading: false,
+      isError: false,
+      isPlaceholderData: false,
+    }),
+  };
+});
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
   prefetchThreadOpen: mocks.prefetchThreadOpen,

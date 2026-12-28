@@ -349,126 +349,132 @@ vi.mock("@/hooks/queries/host-queries", () => ({
   ) => hosts?.find((host) => host.id === primaryHostId) ?? hosts?.[0] ?? null,
 }));
 
-vi.mock("@/hooks/queries/system-queries", () => ({
-  systemConfigQueryOptions: () => ({
-    queryKey: ["system-config"],
-    queryFn: async () => ({
-      localHelperPorts: mocks.localHostProbe ? [38888] : [],
+vi.mock("@/hooks/queries/system-queries", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/hooks/queries/system-queries")>();
+
+  return {
+    threadModelCatalogRouting: actual.threadModelCatalogRouting,
+    systemConfigQueryOptions: () => ({
+      queryKey: ["system-config"],
+      queryFn: async () => ({
+        localHelperPorts: mocks.localHostProbe ? [38888] : [],
+      }),
     }),
-  }),
-  useSystemProviders: () => ({ data: undefined }),
-  useSystemProviderStates: () => ({ data: undefined, isPending: false }),
-  useKnownProviderModelCatalogScope: () => undefined,
-  useHostProviderCliStatus: () => ({ data: mocks.providerCliStatus }),
-  useSystemConfig: () => {
-    useServerDataSubscription();
+    useSystemProviders: () => ({ data: undefined }),
+    useSystemProviderStates: () => ({ data: undefined, isPending: false }),
+    useKnownProviderModelCatalogScope: () => undefined,
+    useHostProviderCliStatus: () => ({ data: mocks.providerCliStatus }),
+    useSystemConfig: () => {
+      useServerDataSubscription();
 
-    return {
-      data: {
-        primaryHostId: "host_1",
-        generalSettings: {
-          ...defaultAppSettings,
-          defaultThreadMachineId: mocks.defaultThreadMachineId(),
-        },
-        serverAccess: {
-          providers: [
-            {
-              id: "connect",
-              displayName: "Omnyo connect",
-              description: "Use a private Omnyo connect address.",
-              pluginId: "connect",
-              availability: mocks.serverAccessReady
-                ? {
-                    status: "available",
-                    serverUrl: "https://sawyer.example.test",
-                  }
-                : {
-                    status: "setup-required",
-                    message: "Pair with Omnyo connect",
-                  },
-            },
-          ],
-          defaultProviderId: "connect",
-          effectiveUrl: "https://sawyer.example.test",
-          urlSource: null,
-        },
-      },
-    };
-  },
-  useSystemExecutionOptions: (args: {
-    enabled?: boolean;
-    hostId?: string;
-    environmentId?: string;
-    selectedModel?: string;
-  }) => {
-    if (args.selectedModel === undefined) {
-      mocks.executionOptionsArgs.push(args);
-    }
-
-    return mocks.modelsLoading
-      ? {
-          data: undefined,
-          isLoading: true,
-          isError: false,
-          isPlaceholderData: false,
-        }
-      : {
-          data: {
-            permissionCeiling: mocks.permissionCeiling,
+      return {
+        data: {
+          primaryHostId: "host_1",
+          generalSettings: {
+            ...defaultAppSettings,
+            defaultThreadMachineId: mocks.defaultThreadMachineId(),
+          },
+          serverAccess: {
             providers: [
               {
-                id: "codex",
-                displayName: "Codex",
-                logoUrl: null,
-                capabilities: {
-                  supportsServiceTier: false,
-                  permissionModes: ["auto", "accept-edits", "full"],
-                },
-                composerActions: [],
-              },
-              {
-                id: "claude-code",
-                displayName: "Claude Code",
-                logoUrl: null,
-                capabilities: {
-                  supportsServiceTier: false,
-                  permissionModes: ["auto", "accept-edits", "full"],
-                },
-                composerActions: [],
+                id: "connect",
+                displayName: "Omnyo connect",
+                description: "Use a private Omnyo connect address.",
+                pluginId: "connect",
+                availability: mocks.serverAccessReady
+                  ? {
+                      status: "available",
+                      serverUrl: "https://sawyer.example.test",
+                    }
+                  : {
+                      status: "setup-required",
+                      message: "Pair with Omnyo connect",
+                    },
               },
             ],
-            models: [
-              {
-                model: "gpt-5.6",
-                displayName: "GPT-5.6",
-                isDefault: true,
-                sessionOptions: mocks.modelSessionOptions,
-                supportedReasoningEfforts: [
-                  { reasoningEffort: "low" },
-                  { reasoningEffort: "medium" },
-                  { reasoningEffort: "high" },
-                ],
-              },
-              {
-                model: "gpt-5.6-sol",
-                displayName: "GPT-5.6 Sol",
-                isDefault: false,
-                sessionOptions: mocks.modelSessionOptions,
-                supportedReasoningEfforts: [
-                  { reasoningEffort: "medium" },
-                  { reasoningEffort: "high" },
-                ],
-              },
-            ],
-            selectedOnlyModels: [],
-            modelLoadError: null,
+            defaultProviderId: "connect",
+            effectiveUrl: "https://sawyer.example.test",
+            urlSource: null,
           },
-          isLoading: false,
-          isError: false,
-          isPlaceholderData: false,
-        };
-  },
-}));
+        },
+      };
+    },
+    useSystemExecutionOptions: (args: {
+      enabled?: boolean;
+      hostId?: string;
+      environmentId?: string;
+      selectedModel?: string;
+    }) => {
+      if (args.selectedModel === undefined) {
+        mocks.executionOptionsArgs.push(args);
+      }
+
+      return mocks.modelsLoading
+        ? {
+            data: undefined,
+            isLoading: true,
+            isError: false,
+            isPlaceholderData: false,
+          }
+        : {
+            data: {
+              permissionCeiling: mocks.permissionCeiling,
+              providers: [
+                {
+                  id: "codex",
+                  displayName: "Codex",
+                  logoUrl: null,
+                  capabilities: {
+                    supportsServiceTier: false,
+                    permissionModes: ["auto", "accept-edits", "full"],
+                  },
+                  composerActions: [],
+                },
+                {
+                  id: "claude-code",
+                  displayName: "Claude Code",
+                  logoUrl: null,
+                  capabilities: {
+                    supportsServiceTier: false,
+                    permissionModes: ["auto", "accept-edits", "full"],
+                  },
+                  composerActions: [],
+                },
+              ],
+              models: [
+                {
+                  model: "gpt-5.6",
+                  displayName: "GPT-5.6",
+                  isDefault: true,
+                  sessionOptions: mocks.modelSessionOptions,
+                  supportedReasoningEfforts: [
+                    { reasoningEffort: "low" },
+                    { reasoningEffort: "medium" },
+                    { reasoningEffort: "high" },
+                  ],
+                },
+                {
+                  model: "gpt-5.6-sol",
+                  displayName: "GPT-5.6 Sol",
+                  isDefault: false,
+                  sessionOptions: mocks.modelSessionOptions,
+                  supportedReasoningEfforts: [
+                    { reasoningEffort: "medium" },
+                    { reasoningEffort: "high" },
+                  ],
+                },
+              ],
+              selectedOnlyModels: [],
+              modelLoadError: null,
+            },
+            isLoading: false,
+            isError: false,
+            isPlaceholderData: false,
+          };
+    },
+  };
+});
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
   useThreadStorageFiles: () => ({
@@ -2543,7 +2549,10 @@ describe("PluginNewThreadComposer seeding", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Use" }));
 
       await waitFor(() => {
-        expect(latestPromptBoxProps().value).toBe("Look at this");
+        expect(
+          latestPromptBoxProps().draftController?.getCurrent().text ??
+            latestPromptBoxProps().value,
+        ).toBe("Look at this");
       });
       expect(router.state.location.search).toBe("");
       expect(rootDraftText()).toBe("Look at this");
