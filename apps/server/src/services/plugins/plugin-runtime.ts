@@ -3883,6 +3883,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     for (const row of rows) {
       if (loaded.has(row.id)) continue;
       await withLifecycleLock(row.id, () => loadOne(row, true));
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
   }
 
