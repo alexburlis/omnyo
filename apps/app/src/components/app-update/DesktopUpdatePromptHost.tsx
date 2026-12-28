@@ -214,12 +214,29 @@ function DesktopInstallOverlay({
   );
 }
 
+function desktopReadyVersion(
+  desktopInfo: OmnyoDesktopInfo | null,
+): string | null {
+  return desktopInfo?.updateDownloaded
+    ? (desktopInfo.pendingVersion ?? desktopInfo.latestVersion)
+    : null;
+}
+
+export function hasActiveDesktopUpdatePrompt(
+  desktopInfo: OmnyoDesktopInfo | null,
+  desktopApi: OmnyoDesktopApi | null = null,
+): boolean {
+  if (desktopApi !== null && installs.has(desktopApi)) return true;
+
+  const readyVersion = desktopReadyVersion(desktopInfo);
+
+  return readyVersion !== null && readLaterVersion() !== readyVersion;
+}
+
 export function DesktopUpdatePromptHost() {
   const { desktopApi, desktopInfo } = useDesktopUpdateInfo();
 
-  const readyVersion = desktopInfo?.updateDownloaded
-    ? (desktopInfo.pendingVersion ?? desktopInfo.latestVersion)
-    : null;
+  const readyVersion = desktopReadyVersion(desktopInfo);
 
   const impact = desktopInfo?.updateImpact;
 

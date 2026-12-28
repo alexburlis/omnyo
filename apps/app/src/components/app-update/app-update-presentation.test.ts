@@ -3,7 +3,9 @@ import type { SystemAppUpdateStatus } from "@omnyo/server-contract";
 import {
   formatAppUpdateRevision,
   formatAppUpdateTarget,
+  promptableServerUpdate,
   runningThreadsWarning,
+  serverUpdatePromptTitle,
   omnyoUpdateNowState,
   appUpdateProgressLabel,
   updateNowDescription,
@@ -90,5 +92,116 @@ describe("app update presentation", () => {
     expect(runningThreadsWarning(3)).toBe(
       "3 threads are running. Updating restarts Omnyo and interrupts them.",
     );
+  });
+
+  it("formats server update prompt titles", () => {
+    expect(serverUpdatePromptTitle("0.46.244")).toBe(
+      "Server 0.46.244 available",
+    );
+  });
+
+  it("gates promptableServerUpdate on actionable idle unblocked status without pause, pending result, or current failure", () => {
+    const base: SystemAppUpdateStatus = {
+      activity: { phase: "idle" },
+      available: {
+        activation: "idle-only",
+        channel: "public",
+        commit: null,
+        commitCount: null,
+        subjects: [],
+        version: "0.46.244",
+      },
+      blocked: null,
+      current: { commit: null, version: "0.46.243" },
+      installsWhenIdle: false,
+      lastResult: null,
+      newTurnsPausedForUpdate: false,
+      runningThreadCount: 0,
+      support: { kind: "supported", mode: "public" },
+    };
+
+    expect(promptableServerUpdate(base)).toEqual(base.available);
+    expect(promptableServerUpdate(undefined)).toBeNull();
+    expect(
+      promptableServerUpdate({
+        ...base,
+        support: { kind: "unsupported", reason: "desktop" },
+      }),
+    ).toBeNull();
+    expect(
+      promptableServerUpdate({
+        ...base,
+        support: { kind: "supported", mode: "source" },
+      }),
+    ).toBeNull();
+    expect(promptableServerUpdate({ ...base, available: null })).toBeNull();
+    expect(
+      promptableServerUpdate({
+        ...base,
+        blocked: { reason: "update-unreadable", message: "Unreadable" },
+      }),
+    ).toBeNull();
+    expect(
+      promptableServerUpdate({
+        ...base,
+        activity: {
+          phase: "draining",
+          startedAt: "2026-12-28T10:00:00.000Z",
+          stopsRunningChatsAt: "2026-12-28T10:05:00.000Z",
+          targetVersion: "0.46.244",
+        },
+      }),
+    ).toBeNull();
+    expect(
+      promptableServerUpdate({ ...base, newTurnsPausedForUpdate: true }),
+    ).toBeNull();
+    expect(
+      promptableServerUpdate({
+        ...base,
+        lastResult: {
+          acknowledged: false,
+          finishedAt: "2026-12-28T10:00:00.000Z",
+          from: { commit: null, version: "0.46.242" },
+          id: "res-1",
+          logTail: [],
+          message: null,
+          outcome: "updated",
+          phase: null,
+          to: { commit: null, version: "0.46.243" },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      promptableServerUpdate({
+        ...base,
+        lastResult: {
+          acknowledged: true,
+          finishedAt: "2026-12-28T10:00:00.000Z",
+          from: { commit: null, version: "0.46.243" },
+          id: "res-2",
+          logTail: [],
+          message: "boom",
+          outcome: "failed",
+          phase: "install",
+          to: { commit: null, version: "0.46.244" },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      promptableServerUpdate({
+        ...base,
+        lastResult: {
+          acknowledged: true,
+          finishedAt: "2026-12-28T10:00:00.000Z",
+          from: { commit: null, version: "0.46.242" },
+          id: "res-3",
+          logTail: [],
+          message: "old failure",
+          outcome: "failed",
+          phase: "install",
+          to: { commit: null, version: "0.46.243" },
+        },
+      }),
+    ).toEqual(base.available);
   });
 });

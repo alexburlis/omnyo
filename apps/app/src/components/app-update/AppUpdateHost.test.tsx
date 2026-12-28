@@ -8,7 +8,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { MouseEvent, ReactNode } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import type {
+  SystemAppUpdateAvailable,
   SystemAppUpdateResult,
   SystemAppUpdateStatus,
 } from "@omnyo/server-contract";
@@ -17,7 +21,9 @@ import { focusManager } from "@tanstack/react-query";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { appToast } from "@/components/ui/app-toast";
 import { systemAppUpdateQueryKey } from "@/hooks/queries/query-keys";
+import { nativeShellServerSummary } from "@/lib/native-shell";
 import { sdk } from "@/lib/sdk";
+import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { AppUpdateHost } from "./AppUpdateHost";
 import {
@@ -30,9 +36,15 @@ vi.mock("@/lib/sdk", () => ({
   sdk: {
     system: {
       acknowledgeAppUpdate: vi.fn(),
+      applyAppUpdate: vi.fn(),
       appUpdate: vi.fn(),
     },
   },
+}));
+
+vi.mock("@/lib/native-shell", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/native-shell")>()),
+  nativeShellServerSummary: vi.fn(() => null),
 }));
 
 vi.mock("@/lib/ws", () => ({
@@ -44,9 +56,9 @@ vi.mock("@/lib/ws", () => ({
   },
 }));
 
-vi.mock("@/components/ui/app-toast", () => ({
-  appToast: { error: vi.fn(), success: vi.fn(), message: vi.fn() },
-}));
+vi.mock("@/components/ui/app-toast", async () =>
+  (await import("@/test/mocks/toast")).createAppToastMock(),
+);
 
 function status(
   overrides: Partial<SystemAppUpdateStatus> = {},
@@ -82,16 +94,99 @@ function result(
   };
 }
 
+function LocationProbe() {
+  const location = useLocation();
+
+  return <div data-testid="location-pathname">{location.pathname}</div>;
+}
+
 function renderHost(props: Parameters<typeof AppUpdateHost>[0] = {}) {
   const harness = createQueryClientTestHarness();
-  render(<AppUpdateHost {...props} />, { wrapper: harness.wrapper });
 
-  return harness;
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <MemoryRouter>
+      <harness.wrapper>
+        {children}
+        <LocationProbe />
+      </harness.wrapper>
+    </MemoryRouter>
+  );
+
+  const view = render(<AppUpdateHost {...props} />, { wrapper });
+
+  return { ...harness, ...view };
+}
+
+function installDesktop(info: OmnyoDesktopInfo) {
+  const listeners = new Set<(next: OmnyoDesktopInfo) => void>();
+
+  window.omnyoDesktop = {
+    ...createOmnyoDesktopApi(info),
+    onChange(listener) {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+
+  return {
+    emit(next: OmnyoDesktopInfo) {
+      act(() => {
+        for (const listener of listeners) listener(next);
+      });
+    },
+  };
+}
+
+const desktopDownloaded: OmnyoDesktopInfo = {
+  downloadState: "downloaded",
+  lastCheckedAt: "2026-12-28T10:00:00.000Z",
+  latestVersion: "0.46.20",
+  pendingVersion: "0.46.20",
+  platform: "macos",
+  updateAvailable: true,
+  updateDownloaded: true,
+  updateImpact: "desktop-only",
+  version: "0.46.19",
+};
+
+const SERVER_LATER_KEY = "omnyo.serverUpdateLaterVersion";
+
+function availableUpdate(version = "1.2.0"): SystemAppUpdateAvailable {
+  return {
+    channel: "public",
+    commit: null,
+    commitCount: null,
+    subjects: [],
+    version,
+  };
+}
+
+function latestServerUpdateToastCall() {
+  return [...vi.mocked(appToast.message).mock.calls]
+    .reverse()
+    .find(([, options]) => options?.id === "server-update-available");
+}
+
+function clickToastAction(action: unknown) {
+  if (
+    typeof action === "object" &&
+    action !== null &&
+    "onClick" in action &&
+    typeof action.onClick === "function"
+  ) {
+    action.onClick({} as MouseEvent<HTMLButtonElement>);
+  }
 }
 
 afterEach(() => {
   act(() => closeAppUpdateResultDetails());
   cleanup();
+  window.localStorage.clear();
+  delete window.omnyoDesktop;
+  vi.mocked(nativeShellServerSummary).mockReturnValue(null);
   vi.clearAllMocks();
 });
 
@@ -421,5 +516,339 @@ describe("AppUpdateHost", () => {
 
     await waitFor(() => expect(sdk.system.appUpdate).toHaveBeenCalled());
     expect(appToast.error).not.toHaveBeenCalled();
+  });
+
+  it("shows a persistent server update toast when promptable", async () => {
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({
+        available: availableUpdate("1.2.0"),
+        runningThreadCount: 2,
+      }),
+    );
+
+    renderHost();
+
+    await waitFor(() => {
+      expect(appToast.message).toHaveBeenCalledWith(
+        "Server 1.2.0 available",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "Update" }),
+          cancel: expect.objectContaining({ label: "Later" }),
+          description:
+            "2 chats pause now and resume automatically after restart.",
+          duration: Infinity,
+          id: "server-update-available",
+        }),
+      );
+    });
+  });
+
+  it("suppresses the server update toast when deferred and re-prompts for a newer version", async () => {
+    window.localStorage.setItem(SERVER_LATER_KEY, "1.2.0");
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({ available: availableUpdate("1.2.0") }),
+    );
+
+    const { queryClient } = renderHost();
+    await waitFor(() => expect(sdk.system.appUpdate).toHaveBeenCalled());
+    expect(latestServerUpdateToastCall()).toBeUndefined();
+
+    act(() => {
+      queryClient.setQueryData(
+        systemAppUpdateQueryKey(),
+        status({ available: availableUpdate("1.3.0") }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(appToast.message).toHaveBeenCalledWith(
+        "Server 1.3.0 available",
+        expect.objectContaining({ id: "server-update-available" }),
+      );
+    });
+  });
+
+  it.each(["cancel", "close", "dismiss"] as const)(
+    "persists omnyo.serverUpdateLaterVersion on %s",
+    async (trigger) => {
+      vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+        status({ available: availableUpdate("1.2.0") }),
+      );
+
+      renderHost();
+      await waitFor(() => expect(latestServerUpdateToastCall()).toBeDefined());
+
+      const options = latestServerUpdateToastCall()?.[1];
+      act(() => {
+        if (trigger === "cancel") clickToastAction(options?.cancel);
+        else if (trigger === "close") options?.onCloseClick?.();
+        else options?.onDismiss?.({ id: "server-update-available" } as never);
+      });
+
+      expect(window.localStorage.getItem(SERVER_LATER_KEY)).toBe("1.2.0");
+    },
+  );
+
+  it("opens UpdateOmnyoNowDialog on Update without poisoning Later and offers Update when idle for busy managed servers", async () => {
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({
+        available: availableUpdate("1.2.0"),
+        runningThreadCount: 2,
+        support: { kind: "supported", mode: "public" },
+      }),
+    );
+    vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(
+      status({
+        activity: {
+          code: null,
+          output: [],
+          phase: "preparing",
+          startedAt: "2026-12-28T10:00:00.000Z",
+          step: "Waiting for idle",
+          targetVersion: "1.2.0",
+        },
+        available: availableUpdate("1.2.0"),
+        installsWhenIdle: true,
+        runningThreadCount: 2,
+        support: { kind: "supported", mode: "public" },
+      }),
+    );
+
+    renderHost();
+    await waitFor(() => expect(latestServerUpdateToastCall()).toBeDefined());
+
+    const options = latestServerUpdateToastCall()?.[1];
+    act(() => {
+      clickToastAction(options?.action);
+      options?.onDismiss?.({ id: "server-update-available" } as never);
+    });
+
+    expect(window.localStorage.getItem(SERVER_LATER_KEY)).toBeNull();
+    expect(
+      await screen.findByRole("dialog", { name: "Update Omnyo to 1.2.0?" }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Update when idle" }),
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Update now" })).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Update when idle" }));
+
+    await waitFor(() => {
+      expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
+        confirmInterruptingThreads: false,
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("supports Update now with confirmInterruptingThreads and hides Update when idle when idle or non-managed", async () => {
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({
+        available: availableUpdate("1.2.0"),
+        runningThreadCount: 1,
+        support: { kind: "supported", mode: "private" },
+      }),
+    );
+    vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(
+      status({
+        activity: {
+          phase: "restarting",
+          startedAt: "2026-12-28T10:00:00.000Z",
+          targetCommit: null,
+          targetVersion: "1.2.0",
+        },
+        available: availableUpdate("1.2.0"),
+        support: { kind: "supported", mode: "private" },
+      }),
+    );
+
+    renderHost();
+    await waitFor(() => expect(latestServerUpdateToastCall()).toBeDefined());
+
+    act(() => clickToastAction(latestServerUpdateToastCall()?.[1]?.action));
+    fireEvent.click(await screen.findByRole("button", { name: "Update now" }));
+
+    await waitFor(() => {
+      expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
+        confirmInterruptingThreads: true,
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    cleanup();
+    vi.clearAllMocks();
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({
+        available: availableUpdate("1.3.0"),
+        runningThreadCount: 0,
+        support: { kind: "supported", mode: "public" },
+      }),
+    );
+
+    renderHost();
+    await waitFor(() => expect(latestServerUpdateToastCall()).toBeDefined());
+    act(() => clickToastAction(latestServerUpdateToastCall()?.[1]?.action));
+    await screen.findByRole("dialog", { name: "Update Omnyo to 1.3.0?" });
+    expect(
+      screen.queryByRole("button", { name: "Update when idle" }),
+    ).toBeNull();
+  });
+
+  it("auto-closes UpdateOmnyoNowDialog if available disappears or activity leaves idle", async () => {
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({ available: availableUpdate("1.2.0") }),
+    );
+
+    const { queryClient } = renderHost();
+    await waitFor(() => expect(latestServerUpdateToastCall()).toBeDefined());
+    act(() => clickToastAction(latestServerUpdateToastCall()?.[1]?.action));
+    await screen.findByRole("dialog", { name: "Update Omnyo to 1.2.0?" });
+
+    act(() => {
+      queryClient.setQueryData(
+        systemAppUpdateQueryKey(),
+        status({ available: null }),
+      );
+    });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.localStorage.getItem(SERVER_LATER_KEY)).toBeNull();
+
+    act(() => {
+      queryClient.setQueryData(
+        systemAppUpdateQueryKey(),
+        status({ available: availableUpdate("1.2.0") }),
+      );
+    });
+    await waitFor(() => expect(appToast.message).toHaveBeenCalledTimes(2));
+    act(() => clickToastAction(latestServerUpdateToastCall()?.[1]?.action));
+    await screen.findByRole("dialog", { name: "Update Omnyo to 1.2.0?" });
+
+    act(() => {
+      queryClient.setQueryData(
+        systemAppUpdateQueryKey(),
+        status({
+          activity: {
+            phase: "draining",
+            startedAt: "2026-12-28T10:00:00.000Z",
+            stopsRunningChatsAt: "2026-12-28T10:05:00.000Z",
+            targetVersion: "1.2.0",
+          },
+          available: availableUpdate("1.2.0"),
+        }),
+      );
+    });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.localStorage.getItem(SERVER_LATER_KEY)).toBeNull();
+  });
+
+  it("preempts the server update toast when a desktop update prompt is active without poisoning Later", async () => {
+    const desktop = installDesktop({
+      ...desktopDownloaded,
+      downloadState: "idle",
+      updateDownloaded: false,
+    });
+
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({ available: availableUpdate("1.2.0") }),
+    );
+
+    renderHost();
+    await waitFor(() => expect(latestServerUpdateToastCall()).toBeDefined());
+    const initialOptions = latestServerUpdateToastCall()?.[1];
+
+    desktop.emit(desktopDownloaded);
+
+    await waitFor(() => {
+      expect(appToast.dismiss).toHaveBeenCalledWith("server-update-available");
+    });
+
+    act(() => {
+      initialOptions?.onDismiss?.({ id: "server-update-available" } as never);
+    });
+    expect(window.localStorage.getItem(SERVER_LATER_KEY)).toBeNull();
+
+    desktop.emit({
+      ...desktopDownloaded,
+      downloadState: "idle",
+      updateDownloaded: false,
+    });
+
+    await waitFor(() => {
+      expect(appToast.message).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("routes Connect mobile View action to /settings/updates without opening the dialog or poisoning Later", async () => {
+    vi.mocked(nativeShellServerSummary).mockReturnValue({
+      host: "server.example",
+      mode: "connect",
+    });
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({ available: availableUpdate("1.2.0") }),
+    );
+
+    renderHost();
+    await waitFor(() => expect(latestServerUpdateToastCall()).toBeDefined());
+
+    const options = latestServerUpdateToastCall()?.[1];
+    expect(options?.action).toMatchObject({ label: "View" });
+
+    act(() => {
+      clickToastAction(options?.action);
+      options?.onDismiss?.({ id: "server-update-available" } as never);
+    });
+
+    expect(screen.getByTestId("location-pathname").textContent).toBe(
+      "/settings/updates",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.localStorage.getItem(SERVER_LATER_KEY)).toBeNull();
+  });
+
+  it("dismisses cleanly on unmount and status transition without poisoning Later", async () => {
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      status({ available: availableUpdate("1.2.0") }),
+    );
+
+    const { queryClient, unmount } = renderHost();
+    await waitFor(() => expect(latestServerUpdateToastCall()).toBeDefined());
+    const firstOptions = latestServerUpdateToastCall()?.[1];
+
+    act(() => {
+      queryClient.setQueryData(
+        systemAppUpdateQueryKey(),
+        status({
+          available: availableUpdate("1.2.0"),
+          newTurnsPausedForUpdate: true,
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(appToast.dismiss).toHaveBeenCalledWith("server-update-available");
+    });
+    act(() => {
+      firstOptions?.onDismiss?.({ id: "server-update-available" } as never);
+    });
+    expect(window.localStorage.getItem(SERVER_LATER_KEY)).toBeNull();
+
+    act(() => {
+      queryClient.setQueryData(
+        systemAppUpdateQueryKey(),
+        status({ available: availableUpdate("1.2.0") }),
+      );
+    });
+    await waitFor(() => expect(appToast.message).toHaveBeenCalledTimes(2));
+    const secondOptions = latestServerUpdateToastCall()?.[1];
+
+    unmount();
+    expect(appToast.dismiss).toHaveBeenCalledTimes(2);
+    act(() => {
+      secondOptions?.onDismiss?.({ id: "server-update-available" } as never);
+    });
+    expect(window.localStorage.getItem(SERVER_LATER_KEY)).toBeNull();
   });
 });
