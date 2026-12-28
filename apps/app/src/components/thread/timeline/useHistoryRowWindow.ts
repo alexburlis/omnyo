@@ -1,5 +1,4 @@
 import { useEffect, useState, type RefObject } from "react";
-import { flushSync } from "react-dom";
 import { findFirstVisibleRow } from "@/components/ui/bottom-anchored-scroll-snapshot";
 
 type ObservedHeights = ReadonlyMap<string, number | null>;
@@ -76,7 +75,7 @@ export function useHistoryRowWindow(
         row = row.nextElementSibling;
       }
 
-      if (restore.size > 0) flushSync(() => apply(restore));
+      if (restore.size > 0) apply(restore);
     };
 
     root?.addEventListener("scroll", onScroll, { passive: true });

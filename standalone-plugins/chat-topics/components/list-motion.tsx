@@ -9,13 +9,6 @@ interface Captured {
   height: number;
 }
 
-interface Placed {
-  key: string | undefined;
-  rect: DOMRect;
-  top: number;
-  previous: number | undefined;
-}
-
 export class ListMotion extends Component<ListMotionProps> {
   private root = createRef<HTMLDivElement>();
   private scroll: HTMLElement | null = null;
@@ -194,7 +187,7 @@ export class ListMotion extends Component<ListMotionProps> {
     const rows = this.rows();
     const order = this.order(rows);
 
-    if (order === this.ordered && !this.shifted(before, rows)) {
+    if (order === this.ordered) {
       if (this.lastScrollTop !== this.measuredScrollTop) this.paint();
 
       return;
@@ -205,45 +198,21 @@ export class ListMotion extends Component<ListMotionProps> {
 
     if (viewport !== undefined) {
       const originTop = this.root.current?.getBoundingClientRect().top ?? 0;
+      const viewTop = viewport.top - originTop;
+      const viewBottom = viewport.bottom - originTop;
 
-      const placed: Placed[] = rows.map((element) => {
-        const key = element.dataset.chatMotionKey;
-        const rect = element.getBoundingClientRect();
-
-        return {
-          key,
-          rect,
-          top: rect.top - originTop,
-          previous: key === undefined ? undefined : before.get(key)?.top,
-        };
-      });
-
-      this.anchor(placed, before, viewport.top - originTop, viewport.bottom - originTop);
+      this.anchorTopVisible(rows, before, originTop, viewTop, viewBottom);
       this.measuredScrollTop = this.scroll?.scrollTop ?? 0;
       this.lastScrollTop = this.measuredScrollTop;
-      this.painted = this.measure(rows);
     }
 
     this.paint();
   }
 
-  private shifted(before: ReadonlyMap<string, Captured> | null, rows = this.rows()) {
-    if (before === null) return false;
-    const originTop = this.root.current?.getBoundingClientRect().top ?? 0;
-
-    return rows.some((element) => {
-      const key = element.dataset.chatMotionKey;
-      const expected = key === undefined ? undefined : before.get(key)?.top;
-
-      if (expected === undefined) return false;
-
-      return Math.abs(element.getBoundingClientRect().top - originTop - expected) > 0.5;
-    });
-  }
-
-  private anchor(
-    placed: readonly Placed[],
+  private anchorTopVisible(
+    rows: readonly HTMLElement[],
     captured: ReadonlyMap<string, Captured>,
+    originTop: number,
     viewTop: number,
     viewBottom: number,
   ) {
@@ -251,49 +220,47 @@ export class ListMotion extends Component<ListMotionProps> {
 
     if (scroll === null || scroll.scrollTop <= 0) return;
 
-    const arrivedInView = placed.some(
-      (row) =>
-        row.previous === undefined &&
-        row.rect.height > 0 &&
-        row.top >= viewTop - 0.5 &&
-        row.top < viewBottom,
-    );
+    const topVisible = this.findTopVisibleRow(rows, originTop, viewTop, viewBottom);
 
-    if (arrivedInView) return;
+    if (topVisible === null) return;
+    const { key, top, rect } = topVisible;
+    const previous = captured.get(key)?.top;
 
-    const visible = placed
-      .flatMap((row) =>
-        row.previous !== undefined &&
-        row.rect.height > 0 &&
-        row.previous >= viewTop - 0.5 &&
-        row.previous + row.rect.height <= viewBottom + 0.5
-          ? [{ previous: row.previous, delta: row.top - row.previous }]
-          : [],
-      )
-      .sort((a, b) => a.previous - b.previous);
+    if (previous === undefined || rect.height === 0) return;
+    const delta = top - previous;
 
-    const pair = visible.findIndex(
-      (row, index) =>
-        index + 1 < visible.length && Math.abs(row.delta - visible[index + 1].delta) < 0.5,
-    );
-
-    if (pair < 0 || Math.abs(visible[pair].delta) <= 0.5) return;
-    const anchor = visible[pair];
-    const present = new Set(placed.map((row) => row.key));
-
-    for (const [key, capture] of captured)
-      if (
-        !present.has(key) &&
-        capture.top + capture.height > viewTop &&
-        capture.top < anchor.previous
-      )
-        return;
+    if (Math.abs(delta) <= 0.5) return;
     const limit = scroll.scrollHeight - scroll.clientHeight;
-    const target = Math.min(limit, Math.max(0, scroll.scrollTop + anchor.delta));
+    const target = Math.min(limit, Math.max(0, scroll.scrollTop + delta));
 
     if (Math.abs(target - scroll.scrollTop) <= 0.5) return;
     scroll.scrollTop = target;
     this.lastScrollTop = target;
+  }
+
+  private findTopVisibleRow(
+    rows: readonly HTMLElement[],
+    originTop: number,
+    viewTop: number,
+    viewBottom: number,
+  ): { key: string; top: number; rect: DOMRect } | null {
+    for (const element of rows) {
+      const key = element.dataset.chatMotionKey;
+
+      if (key === undefined) continue;
+      const rect = element.getBoundingClientRect();
+
+      if (rect.height === 0) continue;
+      const top = rect.top - originTop;
+
+      if (top + rect.height <= viewTop + 0.5) continue;
+
+      if (top >= viewBottom) return null;
+
+      return { key, top, rect };
+    }
+
+    return null;
   }
 
   render() {

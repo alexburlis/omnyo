@@ -16,6 +16,7 @@ import type {
 import type { OutboxEntry } from "@/lib/send-outbox/send-outbox-entry";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { queueInboxSend, startInboxTurn } from "@/lib/inbox-predictions";
+import { wsManager } from "@/lib/ws";
 import {
   predictInboxSnapshot,
   type InboxPrediction,
@@ -80,6 +81,65 @@ function withAcceptedTurnStatus<
   };
 }
 
+const CONNECTED_DELIVERY_RECONCILE_DELAY_MS = 2_000;
+
+const pendingConnectedReconciliations = new WeakMap<
+  QueryClient,
+  Map<string, ReturnType<typeof setTimeout>>
+>();
+
+function invalidateOutboxThreadQueries(
+  queryClient: QueryClient,
+  threadId: string,
+): void {
+  for (const queryKey of [
+    sidebarNavigationQueryKey(),
+    threadsQueryKey(),
+    threadQueryKey(threadId),
+  ])
+    void queryClient.invalidateQueries({ queryKey });
+
+  invalidateQueryKeysWithoutCancelingActiveFetches({
+    queryClient,
+    queryKeys: [threadQueuedMessagesQueryKey(threadId)],
+  });
+}
+
+function clearPendingConnectedReconciliation(
+  queryClient: QueryClient,
+  threadId: string,
+): void {
+  const timers = pendingConnectedReconciliations.get(queryClient);
+  const existing = timers?.get(threadId);
+
+  if (existing === undefined) return;
+  clearTimeout(existing);
+  timers?.delete(threadId);
+}
+
+function scheduleOutboxThreadReconciliation(
+  queryClient: QueryClient,
+  threadId: string,
+): void {
+  let timers = pendingConnectedReconciliations.get(queryClient);
+
+  if (!timers) {
+    timers = new Map();
+    pendingConnectedReconciliations.set(queryClient, timers);
+  }
+
+  const existing = timers.get(threadId);
+
+  if (existing !== undefined) clearTimeout(existing);
+
+  const timer = setTimeout(() => {
+    timers.delete(threadId);
+    invalidateOutboxThreadQueries(queryClient, threadId);
+  }, CONNECTED_DELIVERY_RECONCILE_DELAY_MS);
+
+  timers.set(threadId, timer);
+}
+
 export function beginOutboxThreadMessageTransaction({
   queryClient,
   threadId,
@@ -130,18 +190,15 @@ export function beginOutboxThreadMessageTransaction({
 
   let finished = false;
 
-  const refresh = () => {
-    for (const queryKey of [
-      sidebarNavigationQueryKey(),
-      threadsQueryKey(),
-      threadQueryKey(threadId),
-    ])
-      void queryClient.invalidateQueries({ queryKey });
+  const refresh = (immediate = false) => {
+    if (!immediate && wsManager.getConnectionState() === "connected") {
+      scheduleOutboxThreadReconciliation(queryClient, threadId);
 
-    invalidateQueryKeysWithoutCancelingActiveFetches({
-      queryClient,
-      queryKeys: [threadQueuedMessagesQueryKey(threadId)],
-    });
+      return;
+    }
+
+    clearPendingConnectedReconciliation(queryClient, threadId);
+    invalidateOutboxThreadQueries(queryClient, threadId);
   };
 
   const onceRefresh = () => {
@@ -276,7 +333,7 @@ export function beginOutboxThreadMessageTransaction({
         )
           queryClient.setQueryData(threadQueryKey(threadId), previousThread);
         else updateCachedThread(queryClient, threadId, withoutLocalWork);
-        refresh();
+        refresh(true);
       },
     };
   };
@@ -442,7 +499,7 @@ export function beginOutboxThreadMessageTransaction({
         );
       }
 
-      refresh();
+      refresh(true);
     },
   };
 }

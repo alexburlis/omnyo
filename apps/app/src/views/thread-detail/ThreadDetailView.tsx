@@ -1490,7 +1490,6 @@ function ThreadDetailViewContent(
     thread.deletedAt === null &&
     !hasPendingInteraction &&
     sentMessageEditSession === null &&
-    !sendMessage.isPending &&
     !createQueuedMessage.isPending &&
     !editMessage.isPending &&
     !(timelineLoading && timelineRows.length === 0) &&

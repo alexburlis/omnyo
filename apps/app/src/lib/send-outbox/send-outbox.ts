@@ -1,4 +1,5 @@
 import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query";
+import { unstable_batchedUpdates } from "react-dom";
 import {
   applyOutboxThreadMessageDelivered,
   beginOutboxThreadMessageTransaction,
@@ -433,9 +434,11 @@ export async function stageThreadMessageInOutbox(args: {
     staged,
   ];
 
-  removeStagingFollowUp(staged.submissionId);
+  unstable_batchedUpdates(() => {
+    removeStagingFollowUp(staged.submissionId);
 
-  for (const listener of snapshotListeners) listener();
+    for (const listener of snapshotListeners) listener();
+  });
 
   return "staged";
 }

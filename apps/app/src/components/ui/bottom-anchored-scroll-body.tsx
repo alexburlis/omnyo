@@ -442,6 +442,8 @@ export function BottomAnchoredScrollBody({
   const pendingAnchorGuardRef = useRef<PendingAnchorGuard | null>(null);
   const wheelDeltaSinceGuardRef = useRef(0);
   const momentumBrakeFrameRef = useRef<number | null>(null);
+  const readingAnchorTimerRef = useRef<number | null>(null);
+  const readingAnchorDirtyRef = useRef(false);
   const syncLayoutCallbackRef = useRef<(() => void) | null>(null);
   const { startFollow, cancelFollow, isFollowing } = useScrollFollow();
   const activeHoldsRef = useRef(0);
@@ -683,8 +685,51 @@ export function BottomAnchoredScrollBody({
     [],
   );
 
+  const clearReadingAnchorRefresh = useCallback(() => {
+    readingAnchorDirtyRef.current = false;
+
+    if (readingAnchorTimerRef.current !== null) {
+      window.clearTimeout(readingAnchorTimerRef.current);
+      readingAnchorTimerRef.current = null;
+    }
+  }, []);
+
+  const refreshReadingAnchor = useCallback(
+    (scrollArea: HTMLElement) => {
+      clearReadingAnchorRefresh();
+
+      if (modeRef.current.kind === "reading") {
+        modeRef.current.anchor = captureReadingAnchor(scrollArea);
+      }
+    },
+    [captureReadingAnchor, clearReadingAnchorRefresh],
+  );
+
+  const scheduleReadingAnchorRefresh = useCallback(
+    (scrollArea: HTMLElement) => {
+      readingAnchorDirtyRef.current = true;
+
+      if (readingAnchorTimerRef.current !== null) {
+        window.clearTimeout(readingAnchorTimerRef.current);
+      }
+
+      readingAnchorTimerRef.current = window.setTimeout(() => {
+        readingAnchorTimerRef.current = null;
+
+        if (!readingAnchorDirtyRef.current) return;
+        readingAnchorDirtyRef.current = false;
+
+        if (modeRef.current.kind === "reading") {
+          modeRef.current.anchor = captureReadingAnchor(scrollArea);
+        }
+      }, 100);
+    },
+    [captureReadingAnchor],
+  );
+
   const attach = useCallback(() => {
     clearAnchorGuard();
+    clearReadingAnchorRefresh();
 
     if (modeRef.current.kind !== "following-bottom") {
       userMomentumUntilRef.current = 0;
@@ -693,15 +738,16 @@ export function BottomAnchoredScrollBody({
 
     modeRef.current = { kind: "following-bottom" };
     setIsAtBottom(true);
-  }, [clearAnchorGuard, setIsAtBottom]);
+  }, [clearAnchorGuard, clearReadingAnchorRefresh, setIsAtBottom]);
 
   const enterReadingMode = useCallback(
     (anchor: ReadingAnchor | null) => {
+      clearReadingAnchorRefresh();
       modeRef.current = { kind: "reading", anchor };
       cancelFollow();
       setIsAtBottom(false);
     },
-    [cancelFollow, setIsAtBottom],
+    [cancelFollow, clearReadingAnchorRefresh, setIsAtBottom],
   );
 
   const followToBottom = useCallback(
@@ -1266,12 +1312,13 @@ export function BottomAnchoredScrollBody({
 
       if (heightChanged) {
         keepAnchorInPlace("scroll");
+        refreshReadingAnchor(scrollArea);
       } else {
         syncScrollMetrics(scrollArea);
-      }
 
-      if (modeRef.current.kind === "reading") {
-        modeRef.current.anchor = captureReadingAnchor(scrollArea);
+        if (modeRef.current.kind === "reading") {
+          scheduleReadingAnchorRefresh(scrollArea);
+        }
       }
 
       return;
@@ -1285,8 +1332,7 @@ export function BottomAnchoredScrollBody({
         window.performance.now() + USER_SCROLL_MOMENTUM_MS;
       const anchor = captureReadingAnchor(scrollArea);
 
-      // INVARIANT: Show Jump to latest in the first scrolled frame. Subsequent scrolls stay in reading mode.
-      flushSync(() => enterReadingMode(anchor));
+      enterReadingMode(anchor);
       syncScrollMetrics(scrollArea);
 
       return;
@@ -1304,7 +1350,9 @@ export function BottomAnchoredScrollBody({
     hasUserScrollIntent,
     keepAnchorInPlace,
     measurePrepend,
+    refreshReadingAnchor,
     scheduleDecelerationQuiet,
+    scheduleReadingAnchorRefresh,
     syncScrollMetrics,
     writeScrollTop,
   ]);
@@ -1723,6 +1771,10 @@ export function BottomAnchoredScrollBody({
       if (touchScrollPhaseRef.current.kind === "decelerating") {
         settleTouchScrollToIdle();
       }
+
+      if (readingAnchorDirtyRef.current) {
+        refreshReadingAnchor(scrollArea);
+      }
     };
 
     const onPointerDown = (event: PointerEvent) => {
@@ -1888,12 +1940,15 @@ export function BottomAnchoredScrollBody({
       }
 
       clearAnchorGuard();
+      clearReadingAnchorRefresh();
       settleTouchScrollToIdle();
     };
   }, [
     clearAnchorGuard,
+    clearReadingAnchorRefresh,
     hasPendingUpwardScroll,
     measurePrepend,
+    refreshReadingAnchor,
     scheduleDecelerationQuiet,
     settleTouchScrollToIdle,
     syncScrollMetrics,
