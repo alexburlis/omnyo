@@ -24,9 +24,14 @@ const windowBoundsSchema = z.object({
 });
 
 const persistedWindowStateSchema = z.object({
+  backgroundColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/iu)
+    .optional(),
   bounds: windowBoundsSchema,
   isFullScreen: z.boolean(),
   isMaximized: z.boolean(),
+  vibrancyEnabled: z.boolean().optional(),
 });
 
 const persistedWindowStateEntrySchema = persistedWindowStateSchema.extend({
@@ -69,8 +74,10 @@ export interface StatefulBrowserWindow {
 }
 
 export interface PersistBrowserWindowStateSnapshot {
+  backgroundColor?: string;
   browserWindow: StatefulBrowserWindow;
   stateKey: WindowStateKey;
+  vibrancyEnabled?: boolean;
 }
 
 interface PersistBrowserWindowStatesArgs {
@@ -95,8 +102,10 @@ interface RemovePersistedWindowStateEntryArgs {
 }
 
 interface CreatePersistedWindowStateEntryArgs {
+  backgroundColor?: string;
   browserWindow: StatefulBrowserWindow;
   stateKey: WindowStateKey;
+  vibrancyEnabled?: boolean;
 }
 
 interface IntersectingAreaArgs {
@@ -161,7 +170,22 @@ export function restoreWindowState(
       displayWorkAreas: args.displayWorkAreas,
     })
   ) {
-    return DEFAULT_WINDOW_STATE;
+    if (
+      args.persistedState.vibrancyEnabled === undefined &&
+      args.persistedState.backgroundColor === undefined
+    ) {
+      return DEFAULT_WINDOW_STATE;
+    }
+
+    return {
+      ...DEFAULT_WINDOW_STATE,
+      ...(args.persistedState.backgroundColor === undefined
+        ? {}
+        : { backgroundColor: args.persistedState.backgroundColor }),
+      ...(args.persistedState.vibrancyEnabled === undefined
+        ? {}
+        : { vibrancyEnabled: args.persistedState.vibrancyEnabled }),
+    };
   }
 
   return args.persistedState;
@@ -186,6 +210,12 @@ export async function readPersistedWindowState(
     bounds: entry.bounds,
     isFullScreen: entry.isFullScreen,
     isMaximized: entry.isMaximized,
+    ...(entry.backgroundColor === undefined
+      ? {}
+      : { backgroundColor: entry.backgroundColor }),
+    ...(entry.vibrancyEnabled === undefined
+      ? {}
+      : { vibrancyEnabled: entry.vibrancyEnabled }),
   };
 }
 
@@ -250,6 +280,12 @@ function createPersistedWindowStateEntry(
     isFullScreen: args.browserWindow.isFullScreen(),
     isMaximized: args.browserWindow.isMaximized(),
     stateKey: args.stateKey,
+    ...(args.backgroundColor === undefined
+      ? {}
+      : { backgroundColor: args.backgroundColor }),
+    ...(args.vibrancyEnabled === undefined
+      ? {}
+      : { vibrancyEnabled: args.vibrancyEnabled }),
   };
 }
 
@@ -292,8 +328,10 @@ export async function persistBrowserWindowStates(
     if (!snapshot.browserWindow.isDestroyed()) {
       entries.push(
         createPersistedWindowStateEntry({
+          backgroundColor: snapshot.backgroundColor,
           browserWindow: snapshot.browserWindow,
           stateKey: snapshot.stateKey,
+          vibrancyEnabled: snapshot.vibrancyEnabled,
         }),
       );
     }
