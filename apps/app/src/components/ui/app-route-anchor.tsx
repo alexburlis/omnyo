@@ -7,17 +7,12 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
   type ComponentPropsWithoutRef,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
-import {
-  useLocation,
-  useNavigate,
-  type NavigateOptions,
-} from "react-router-dom";
+import { useNavigate, type NavigateOptions } from "react-router-dom";
 import { hasThreadOpenDisplay } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useStore } from "jotai";
@@ -158,7 +153,6 @@ export function RouteNavigationProvider({
   children,
 }: RouteNavigationProviderProps) {
   const navigate = useNavigate();
-  const fromHome = useLocation().pathname === "/";
   const playChatOpenHaptic = useChatOpenHaptic();
   const store = useStore();
   const queryClient = useContext(QueryClientContext);
@@ -167,7 +161,7 @@ export function RouteNavigationProvider({
   useLayoutEffect(() => {
     navigateRef.current = navigate;
   }, [navigate]);
-  const [isNavigationPending, startNavigationTransition] = useTransition();
+  const [isNavigationPending] = useState(false);
 
   const [optimisticPathname, setOptimisticPathname] = useState<string | null>(
     null,
@@ -181,14 +175,6 @@ export function RouteNavigationProvider({
     optimisticPathnameRef.current = next;
     setOptimisticPathname(next);
   }, []);
-
-  useEffect(() => {
-    if (!isNavigationPending) {
-      foregroundNavigationReleaseRef.current?.();
-      foregroundNavigationReleaseRef.current = null;
-      updateOptimisticPathname(null);
-    }
-  }, [isNavigationPending, updateOptimisticPathname]);
 
   useEffect(
     () => () => {
@@ -216,10 +202,9 @@ export function RouteNavigationProvider({
       foregroundNavigationReleaseRef.current = null;
 
       /**
-       * INVARIANT: only cold chat opens use the transition below, which keeps the
-       * old chat on screen while the new one loads. A running chat's stream of
-       * urgent updates starves a transition indefinitely, so spaces and panels,
-       * which have nothing to wait for, navigate in the tap commit.
+       * INVARIANT: A running chat's stream of urgent updates starves React
+       * transitions indefinitely, so thread opens commit immediately alongside
+       * spaces and panels instead of wrapping navigation in useTransition.
        */
       if (target?.kind !== "thread") {
         updateOptimisticPathname(null);
@@ -241,46 +226,27 @@ export function RouteNavigationProvider({
 
       if (!kept || !ready) preloadThreadComposer(target.threadId);
 
-      if (kept || ready || isCompact || fromHome) {
-        const release = beginForegroundThreadOpen(nextPathname);
+      const release = beginForegroundThreadOpen(nextPathname);
 
-        const finish = () => {
-          document.removeEventListener("visibilitychange", finish);
+      const finish = () => {
+        document.removeEventListener("visibilitychange", finish);
 
-          if (foregroundNavigationReleaseRef.current === finish)
-            foregroundNavigationReleaseRef.current = null;
-          release();
-        };
+        if (foregroundNavigationReleaseRef.current === finish)
+          foregroundNavigationReleaseRef.current = null;
+        release();
+      };
 
-        foregroundNavigationReleaseRef.current = finish;
-        updateOptimisticPathname(null);
-        navigateImmediately(path, options);
+      foregroundNavigationReleaseRef.current = finish;
+      updateOptimisticPathname(null);
+      navigateImmediately(path, options);
 
-        if (document.visibilityState === "hidden") finish();
-        else if (typeof window.requestAnimationFrame === "function") {
-          document.addEventListener("visibilitychange", finish, { once: true });
-          window.requestAnimationFrame(finish);
-        } else setTimeout(finish, 0);
-
-        return;
-      }
-
-      foregroundNavigationReleaseRef.current =
-        beginForegroundThreadOpen(nextPathname);
-      updateOptimisticPathname(nextPathname);
-      startNavigationTransition(() => {
-        navigateImmediately(path, options);
-        updateOptimisticPathname(null);
-      });
+      if (document.visibilityState === "hidden") finish();
+      else if (typeof window.requestAnimationFrame === "function") {
+        document.addEventListener("visibilitychange", finish, { once: true });
+        window.requestAnimationFrame(finish);
+      } else setTimeout(finish, 0);
     },
-    [
-      fromHome,
-      isCompact,
-      navigateImmediately,
-      queryClient,
-      startNavigationTransition,
-      updateOptimisticPathname,
-    ],
+    [navigateImmediately, queryClient, updateOptimisticPathname],
   );
 
   const activateRoute = useCallback<RouteNavigate>(

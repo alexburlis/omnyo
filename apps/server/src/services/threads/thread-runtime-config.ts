@@ -73,7 +73,7 @@ import { markTurnTraceSpan } from "../system/turn-trace.js";
 import { resolveQuestionOwnerThread } from "./thread-parent.js";
 import { requireThreadClaudeProfile } from "../providers/claude-profiles.js";
 
-const MAX_FROZEN_INSTRUCTION_THREADS = 2_000;
+const MAX_FROZEN_INSTRUCTION_THREADS = 256;
 
 interface FrozenPluginInstruction {
   pluginId: string;
@@ -608,25 +608,31 @@ export async function resolveThreadRuntimeCommandConfig(
   const targetHostId = host.id;
   const threadId = args.thread.id;
 
-  const shouldRefreshDeviceSkills =
-    args.input?.some(
-      (chunk) =>
-        chunk.type === "text" &&
-        (chunk.mentions.length > 0 ||
-          /(?:^|[\s(])[/$][a-z0-9][a-z0-9-]*(?=[\s.,;:!?)]|$)/u.test(
-            chunk.text,
-          )),
-    ) ?? false;
+  const explicitSkillMentions = new Set<string>();
+
+  for (const chunk of args.input ?? []) {
+    if (chunk.type !== "text") continue;
+
+    for (const mention of chunk.mentions) {
+      if (
+        mention.resource.kind === "command" &&
+        mention.resource.source === "skill" &&
+        typeof mention.resource.name === "string"
+      ) {
+        explicitSkillMentions.add(mention.resource.name);
+      }
+    }
+  }
 
   const deviceSkillsPromise = resolveDeviceSkills(
     deps,
     targetHostId,
     actorUserId,
     [],
-    shouldRefreshDeviceSkills,
+    false,
   );
 
-  const [
+  let [
     workspaceAgentContext,
     conditionalConfiguration,
     contributedEnv,
@@ -656,6 +662,27 @@ export async function resolveThreadRuntimeCommandConfig(
   const occupiedSkillNames = new Set(
     injectedSkillSources.map((skill) => skill.name),
   );
+
+  if (explicitSkillMentions.size > 0) {
+    const cachedDeviceSkillNames = new Set(
+      allDeviceSkills.map((skill) => skill.name),
+    );
+
+    const missingExplicitSkill = [...explicitSkillMentions].some(
+      (name) =>
+        !occupiedSkillNames.has(name) && !cachedDeviceSkillNames.has(name),
+    );
+
+    if (missingExplicitSkill) {
+      allDeviceSkills = await resolveDeviceSkills(
+        deps,
+        targetHostId,
+        actorUserId,
+        [],
+        true,
+      );
+    }
+  }
 
   const sources = allDeviceSkills.filter(
     (skill) => !occupiedSkillNames.has(skill.name),

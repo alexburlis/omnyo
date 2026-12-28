@@ -263,7 +263,8 @@ function getProviderStatesCache(
 
   if (cache === undefined) {
     cache = createAsyncTtlMemo<string, SystemProviderStatesResponse>({
-      ttlMs: 0,
+      ttlMs: 60_000,
+      staleWhileRevalidate: true,
       maxEntries: 128,
     });
     providerStatesCaches.set(deps.db, cache);

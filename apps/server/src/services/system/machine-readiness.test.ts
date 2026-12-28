@@ -674,4 +674,61 @@ describe("MachineReadinessService state machine", () => {
       reason: "bridge_unavailable",
     });
   });
+
+  it("returns expired ready state immediately and refreshes in the background", async () => {
+    const db = {};
+    const key = { hostId: "host-swr", providerId: "agy" };
+
+    const deps = {
+      db,
+      hub: { hasDaemonForHost: () => true },
+      pluginHostArtifacts: new Map(),
+      providerRegistry: {
+        get: () => ({
+          pluginId: "provider-agy",
+          info: { maintenance: { health: true } },
+        }),
+        disabledProviderIds: () => new Set<string>(),
+      },
+      logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
+    } as unknown as Parameters<typeof checkMachineReadinessForPreflight>[0];
+
+    const realService = getMachineReadinessService(db);
+    realService.applyEvent(key, {
+      type: "probe_succeeded",
+      epoch: 0,
+      at: Date.now() - READY_READINESS_TTL_MS - 10_000,
+      readyTtlMs: READY_READINESS_TTL_MS,
+    });
+    expect(realService.isFreshReady(key)).toBe(false);
+
+    let resolveProbe!: (value: {
+      supported: true;
+      health: ProviderHealth;
+    }) => void;
+
+    const probeHealth = vi.fn(
+      () =>
+        new Promise<{ supported: true; health: ProviderHealth }>((resolve) => {
+          resolveProbe = resolve;
+        }),
+    );
+
+    const result = await checkMachineReadinessForPreflight(deps, {
+      ...key,
+      autoInstallEnabled: false,
+      probeHealth,
+    });
+
+    expect(result.kind).toBe("ready");
+    expect(probeHealth).toHaveBeenCalledTimes(1);
+
+    resolveProbe({
+      supported: true,
+      health: { ...BASE_HEALTH, status: "expired" },
+    });
+    await vi.waitFor(() =>
+      expect(realService.get(key).phase).toBe("blocked_actionable"),
+    );
+  });
 });

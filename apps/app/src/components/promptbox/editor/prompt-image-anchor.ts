@@ -22,7 +22,9 @@ export const PENDING_IMAGE_ANCHOR_PREFIX = "pending-image:";
 
 export const IMAGE_ANCHOR_DRAG_TYPE = "application/x-omnyo-image-anchor";
 
-const promptImageAnchorSyncKey = new PluginKey("promptImageAnchorSync");
+const promptImageAnchorSyncKey = new PluginKey<boolean>(
+  "promptImageAnchorSync",
+);
 
 const IMAGE_MOVE_TYPE = "application/x-omnyo-move-image-anchor";
 
@@ -187,6 +189,39 @@ function isUserEdit(transaction: Transaction): boolean {
   );
 }
 
+function transactionMayAddImageAnchor(
+  transaction: Transaction,
+  newDoc: ProseMirrorNode,
+): boolean {
+  for (const step of transaction.steps) {
+    if (!("slice" in step)) {
+      return collectPromptImageAnchors(newDoc).length > 0;
+    }
+
+    const slice = (step as { slice?: { content?: ProseMirrorNode } }).slice;
+
+    if (!slice?.content) continue;
+
+    let found = false;
+    slice.content.descendants((node) => {
+      if (
+        node.type.name === "mention" &&
+        promptImageAnchorFromAttrs(node.attrs)
+      ) {
+        found = true;
+
+        return false;
+      }
+
+      return true;
+    });
+
+    if (found) return true;
+  }
+
+  return false;
+}
+
 export const PromptImageAnchorSync = Extension.create<{
   handlers: PromptImageAnchorSyncHandlers | null;
 }>({
@@ -199,13 +234,34 @@ export const PromptImageAnchorSync = Extension.create<{
 
     return [
       dropCursor({ color: "var(--foreground)", width: 2 }),
-      new Plugin({
+      new Plugin<boolean>({
         key: promptImageAnchorSyncKey,
+        state: {
+          init: (_config, state) =>
+            collectPromptImageAnchors(state.doc).length > 0,
+          apply(transaction, hadAnchors, _oldState, newState) {
+            if (!transaction.docChanged) return hadAnchors;
+
+            if (hadAnchors) {
+              return collectPromptImageAnchors(newState.doc).length > 0;
+            }
+
+            return transactionMayAddImageAnchor(transaction, newState.doc);
+          },
+        },
         props: { handleDOMEvents: { drop: dropImageMove } },
         appendTransaction(transactions, oldState, newState) {
           const handlers = getHandlers();
 
           if (!handlers) return null;
+
+          const oldHasAnchors =
+            promptImageAnchorSyncKey.getState(oldState) ?? false;
+
+          const newHasAnchors =
+            promptImageAnchorSyncKey.getState(newState) ?? false;
+
+          if (!oldHasAnchors && !newHasAnchors) return null;
 
           const positions = collectPromptImageAnchors(newState.doc);
 

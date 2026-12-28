@@ -458,7 +458,7 @@ describe("useThreadCreationOptions", () => {
     expect(result.current.modelLoadFailed).toBe(false);
   });
 
-  it("waits for native account resolution before loading Claude models", async () => {
+  it("starts loading Claude models immediately while native accounts resolve in background", async () => {
     const pending =
       createDeferredPromise<
         Awaited<ReturnType<typeof sdk.providers.claudeProfiles.list>>
@@ -477,10 +477,12 @@ describe("useThreadCreationOptions", () => {
       claudeProjectId: PROJECT_ID,
     });
 
-    await waitFor(() =>
-      expect(sdk.providers.claudeProfiles.list).toHaveBeenCalled(),
-    );
-    expect(sdk.system.executionOptions).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(sdk.providers.claudeProfiles.list).toHaveBeenCalled();
+      expect(sdk.system.executionOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ providerId: "claude-code" }),
+      );
+    });
     await act(async () =>
       pending.resolve({
         action: "list",

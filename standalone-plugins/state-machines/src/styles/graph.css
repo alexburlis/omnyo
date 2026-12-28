@@ -567,10 +567,11 @@
 .stm-node--current-executing:not(.stm-node--paused)::after {
   content: "";
   position: absolute;
-  inset: -1px;
+  inset: -5px;
   border-radius: inherit;
-  box-shadow: 0 0 0 4px var(--stm-live-ring);
+  border: 4px solid var(--stm-live-ring);
   pointer-events: none;
+  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -582,13 +583,13 @@
 @keyframes stm-breathe {
   0%,
   100% {
-    box-shadow: 0 0 0 4px var(--stm-live-ring);
-    opacity: 1;
+    transform: scale(1);
+    opacity: 0.9;
   }
 
   50% {
-    box-shadow: 0 0 0 10px var(--stm-live-ring);
-    opacity: 0.25;
+    transform: scale(1.045, 1.12);
+    opacity: 0.2;
   }
 }
 

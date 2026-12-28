@@ -35,7 +35,7 @@ interface PromptDraftCacheEntry {
 type PromptDraftListener = () => void;
 
 interface PromptDraftWriteOptions {
-  persist: "immediate" | "deferred";
+  persist: "immediate" | "async" | "deferred";
   imageAliases?: "keep" | "reset";
 }
 
@@ -151,15 +151,19 @@ function readStoredPromptDraftValue(storageKey: string): string | null {
   }
 }
 
-function schedulePromptDraftPersist(storageKey: string): void {
+function schedulePromptDraftPersist(
+  storageKey: string,
+  delayMs = PROMPT_DRAFT_PERSIST_DEBOUNCE_MS,
+): void {
   if (typeof window === "undefined") return;
 
+  ensurePromptDraftStorageObserver();
   clearPromptDraftPersistTimer(storageKey);
   pendingPromptDraftStorageKeys.add(storageKey);
 
   const timerId = window.setTimeout(() => {
     persistPromptDraftCache(storageKey);
-  }, PROMPT_DRAFT_PERSIST_DEBOUNCE_MS);
+  }, delayMs);
 
   promptDraftPersistTimers.set(storageKey, timerId);
 }
@@ -184,6 +188,7 @@ function ensurePromptDraftStorageObserver(): void {
     promptDraftCache.delete(event.key);
     emitPromptDraftChange(event.key);
   });
+  window.addEventListener("beforeunload", flushPendingPromptDraftPersists);
   window.addEventListener("pagehide", flushPendingPromptDraftPersists);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
@@ -248,7 +253,9 @@ function writePromptDraft(
   });
 
   if (options.persist === "deferred") {
-    schedulePromptDraftPersist(storageKey);
+    schedulePromptDraftPersist(storageKey, PROMPT_DRAFT_PERSIST_DEBOUNCE_MS);
+  } else if (options.persist === "async") {
+    schedulePromptDraftPersist(storageKey, 0);
   } else {
     persistPromptDraftCache(storageKey);
   }
@@ -382,7 +389,8 @@ function createPromptDraftController(
     storageKey,
     getCurrent: () => readPromptDraft(storageKey),
     subscribe: (listener) => subscribePromptDraft(storageKey, listener),
-    setDraft: (draft) => writePromptDraft(storageKey, draft),
+    setDraft: (draft) =>
+      writePromptDraft(storageKey, draft, { persist: "async" }),
     setTextAndMentions: (nextText, nextMentions) => {
       writePromptDraft(
         storageKey,
@@ -395,10 +403,14 @@ function createPromptDraftController(
       );
     },
     setAttachments: (attachments) => {
-      writePromptDraft(storageKey, {
-        ...readPromptDraft(storageKey),
-        attachments,
-      });
+      writePromptDraft(
+        storageKey,
+        {
+          ...readPromptDraft(storageKey),
+          attachments,
+        },
+        { persist: "async" },
+      );
     },
     addAttachment: (attachment) => {
       const currentDraft = readPromptDraft(storageKey);
@@ -420,18 +432,22 @@ function createPromptDraftController(
     },
     updateAttachments: (update) => {
       const currentDraft = readPromptDraft(storageKey);
+      const nextAttachments = update(currentDraft.attachments);
+
+      if (nextAttachments === currentDraft.attachments) return;
+
       writePromptDraft(
         storageKey,
         {
           ...currentDraft,
-          attachments: update(currentDraft.attachments),
+          attachments: nextAttachments,
         },
         { persist: "deferred" },
       );
     },
     clear: () =>
       writePromptDraft(storageKey, EMPTY_PROMPT_DRAFT, {
-        persist: "immediate",
+        persist: "async",
         imageAliases: "reset",
       }),
     clearIfCurrentMatches: (expectedDraft) => {
@@ -442,7 +458,7 @@ function createPromptDraftController(
       }
 
       writePromptDraft(storageKey, EMPTY_PROMPT_DRAFT, {
-        persist: "immediate",
+        persist: "async",
         imageAliases: "reset",
       });
 

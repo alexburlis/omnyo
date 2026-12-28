@@ -6,6 +6,7 @@ import { createLastKnownCache } from "./last-known-cache";
 const schema = z.object({ models: z.array(z.string()) });
 
 afterEach(() => {
+  vi.useRealTimers();
   window.localStorage.clear();
   vi.restoreAllMocks();
 });
@@ -79,6 +80,7 @@ describe("createLastKnownCache", () => {
   });
 
   it("prunes entries written under another version of the same cache", () => {
+    vi.useFakeTimers();
     window.localStorage.setItem(
       "omnyo.test.0.old",
       JSON.stringify({ models: [] }),
@@ -92,12 +94,14 @@ describe("createLastKnownCache", () => {
     });
 
     cache.write(cache.key("new"), { models: ["b"] });
+    vi.runAllTimers();
     expect(window.localStorage.getItem("omnyo.test.0.old")).toBeNull();
     expect(window.localStorage.getItem("omnyo.other.0.keep")).toBe("1");
     expect(cache.read(cache.key("new"))).toEqual({ models: ["b"] });
   });
 
-  it("prunes obsolete cache families on first access", () => {
+  it("prunes obsolete cache families lazily after write without scanning on read", () => {
+    vi.useFakeTimers();
     window.localStorage.setItem(
       "omnyo.test-legacy.2.scope-a",
       JSON.stringify({ models: ["old"] }),
@@ -115,6 +119,12 @@ describe("createLastKnownCache", () => {
     });
 
     cache.read(cache.key("current"));
+    expect(
+      window.localStorage.getItem("omnyo.test-legacy.2.scope-a"),
+    ).not.toBeNull();
+
+    cache.write(cache.key("current"), { models: ["new"] });
+    vi.runAllTimers();
 
     expect(
       window.localStorage.getItem("omnyo.test-legacy.2.scope-a"),
@@ -125,6 +135,8 @@ describe("createLastKnownCache", () => {
   });
 
   it("bounds scoped entries while retaining the key being accessed", () => {
+    vi.useFakeTimers();
+
     const cache = createLastKnownCache({
       prefix: "omnyo.test",
       version: "1",
@@ -136,7 +148,10 @@ describe("createLastKnownCache", () => {
     const lastKey = cache.key("d");
     const keys = [firstKey, cache.key("b"), cache.key("c"), lastKey];
 
-    for (const key of keys) cache.write(key, { models: [key] });
+    for (const key of keys) {
+      cache.write(key, { models: [key] });
+      vi.runAllTimers();
+    }
 
     expect(
       keys.filter((key) => window.localStorage.getItem(key) !== null),

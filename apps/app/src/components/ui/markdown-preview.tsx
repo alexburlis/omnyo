@@ -133,6 +133,7 @@ import {
   findMarkdownPieceCandidates,
   resolveMarkdownPieces,
   resolveMarkdownPiecesUnlessHtml,
+  type MarkdownPieceCache,
   type MarkdownPieceRenderConfig,
 } from "./markdown-incremental-pieces.js";
 import { wrapStreamingTailWords } from "./markdown-streaming-words.js";
@@ -2582,6 +2583,54 @@ function MarkdownFrontmatter({ source }: { source: string }) {
   );
 }
 
+const MARKDOWN_PIECE_LRU_MAX = 256;
+
+const markdownPieceLru = new Map<string, MarkdownPieceCache>();
+
+const markdownConfigObjectIds = new WeakMap<object, number>();
+
+let nextMarkdownConfigObjectId = 1;
+
+function getMarkdownConfigObjectId(value: object | null | undefined): number {
+  if (value === null || value === undefined) return 0;
+
+  let id = markdownConfigObjectIds.get(value);
+
+  if (id === undefined) {
+    id = nextMarkdownConfigObjectId++;
+    markdownConfigObjectIds.set(value, id);
+  }
+
+  return id;
+}
+
+function getMarkdownPieceLruEntry(key: string): MarkdownPieceCache | undefined {
+  const existing = markdownPieceLru.get(key);
+
+  if (existing === undefined) return undefined;
+  markdownPieceLru.delete(key);
+  markdownPieceLru.set(key, existing);
+
+  return existing;
+}
+
+function setMarkdownPieceLruEntry(
+  key: string,
+  entry: MarkdownPieceCache,
+): void {
+  if (markdownPieceLru.has(key)) {
+    markdownPieceLru.delete(key);
+  }
+
+  markdownPieceLru.set(key, entry);
+
+  if (markdownPieceLru.size > MARKDOWN_PIECE_LRU_MAX) {
+    const oldest = markdownPieceLru.keys().next().value;
+
+    if (oldest !== undefined) markdownPieceLru.delete(oldest);
+  }
+}
+
 function MarkdownPreviewComponent({
   allowHtml = false,
   className,
@@ -2919,20 +2968,82 @@ function MarkdownPreviewComponent({
     resolvedUrlTransform,
   ]);
 
-  const markdownPieces =
-    !usesIncrementalBlocks || usesWorker
-      ? null
-      : mayRenderHtml
-        ? resolveMarkdownPiecesUnlessHtml(
-            markdownPieceCache,
-            markdownPieceRenderConfig,
-            body,
-          )
-        : resolveMarkdownPieces(
-            markdownPieceCache,
-            markdownPieceRenderConfig,
-            body,
-          );
+  const markdownPieceLruKey = useMemo(() => {
+    if (!usesIncrementalBlocks || usesWorker || streamingTail) return null;
+
+    return [
+      preferredTheme,
+      imagePolicy,
+      rewriteLocalhostLinks ? "1" : "0",
+      mayRenderHtml ? "1" : "0",
+      hasMessageDirectives ? "1" : "0",
+      threadMentions?.preserveSoftBreaks === true ? "1" : "0",
+      rehypeKatex !== null ? "1" : "0",
+      sourcePrefix,
+      getMarkdownConfigObjectId(linkRouting),
+      getMarkdownConfigObjectId(messageDirectiveRegistry),
+      getMarkdownConfigObjectId(codeFenceRegistry),
+      getMarkdownConfigObjectId(resolvedUrlTransform),
+      getMarkdownConfigObjectId(threadMentions),
+      body,
+    ].join("\0");
+  }, [
+    body,
+    codeFenceRegistry,
+    hasMessageDirectives,
+    imagePolicy,
+    linkRouting,
+    mayRenderHtml,
+    messageDirectiveRegistry,
+    preferredTheme,
+    rehypeKatex,
+    resolvedUrlTransform,
+    rewriteLocalhostLinks,
+    sourcePrefix,
+    streamingTail,
+    threadMentions,
+    usesIncrementalBlocks,
+    usesWorker,
+  ]);
+
+  const markdownPieces = useMemo(() => {
+    if (!usesIncrementalBlocks || usesWorker) return null;
+
+    if (markdownPieceLruKey !== null) {
+      let cached = getMarkdownPieceLruEntry(markdownPieceLruKey);
+
+      if (cached === undefined) {
+        cached = createMarkdownPieceCache();
+        setMarkdownPieceLruEntry(markdownPieceLruKey, cached);
+      }
+
+      const config = cached.config ?? markdownPieceRenderConfig;
+
+      return mayRenderHtml
+        ? resolveMarkdownPiecesUnlessHtml(cached, config, body)
+        : resolveMarkdownPieces(cached, config, body);
+    }
+
+    return mayRenderHtml
+      ? resolveMarkdownPiecesUnlessHtml(
+          markdownPieceCache,
+          markdownPieceRenderConfig,
+          body,
+        )
+      : resolveMarkdownPieces(
+          markdownPieceCache,
+          markdownPieceRenderConfig,
+          body,
+        );
+  }, [
+    body,
+    markdownPieceCache,
+    markdownPieceLruKey,
+    markdownPieceRenderConfig,
+    mayRenderHtml,
+    usesIncrementalBlocks,
+    usesWorker,
+  ]);
 
   const rendersHtml = mayRenderHtml && markdownPieces === null;
 

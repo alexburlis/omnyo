@@ -15,6 +15,8 @@ import type {
 import { operationEnvironment } from "../operation-environment.js";
 import {
   inspectPreviewListeners,
+  invalidatePreviewListenerSnapshot,
+  lastPreviewListenerSnapshotAgeMs,
   PreviewInspectionError,
   listenersBelongToPreview,
 } from "./listeners.js";
@@ -470,38 +472,53 @@ export class ManagedPreviewManager {
       responseStatus >= 200 &&
       responseStatus < 400
     ) {
-      try {
-        if (
-          !listenersBelongToPreview(
-            pid,
-            await inspectPreviewListeners(preview.port),
-          )
-        ) {
-          return status("conflict", run, "The preview port changed ownership.");
-        }
-      } catch (error) {
-        this.options.logger?.warn(
-          {
-            previewId: preview.id,
-            runId: run?.runId ?? null,
-            phase: "ownership-after",
-            inspector:
-              error instanceof PreviewInspectionError ? error.phase : "other",
-            failure:
-              error instanceof PreviewInspectionError ? error.failure : "other",
-            exitCode:
-              error instanceof PreviewInspectionError ? error.exitCode : null,
-            elapsedMs:
-              error instanceof PreviewInspectionError ? error.elapsedMs : null,
-          },
-          "Preview ownership inspection failed",
-        );
+      const snapshotAgeMs = lastPreviewListenerSnapshotAgeMs();
 
-        return status(
-          "unknown",
-          run,
-          "Server process ownership could not be checked.",
-        );
+      const canReuseSnapshot =
+        snapshotAgeMs !== null && snapshotAgeMs < 500 && run.child.pid === pid;
+
+      if (!canReuseSnapshot) {
+        try {
+          if (
+            !listenersBelongToPreview(
+              pid,
+              await inspectPreviewListeners(preview.port),
+            )
+          ) {
+            return status(
+              "conflict",
+              run,
+              "The preview port changed ownership.",
+            );
+          }
+        } catch (error) {
+          this.options.logger?.warn(
+            {
+              previewId: preview.id,
+              runId: run?.runId ?? null,
+              phase: "ownership-after",
+              inspector:
+                error instanceof PreviewInspectionError ? error.phase : "other",
+              failure:
+                error instanceof PreviewInspectionError
+                  ? error.failure
+                  : "other",
+              exitCode:
+                error instanceof PreviewInspectionError ? error.exitCode : null,
+              elapsedMs:
+                error instanceof PreviewInspectionError
+                  ? error.elapsedMs
+                  : null,
+            },
+            "Preview ownership inspection failed",
+          );
+
+          return status(
+            "unknown",
+            run,
+            "Server process ownership could not be checked.",
+          );
+        }
       }
 
       if (!childIsRunning(run.child)) {
@@ -695,6 +712,8 @@ export class ManagedPreviewManager {
         notifyUnexpectedStop(status("error", run, run.failure));
       });
       child.once("exit", (code) => {
+        invalidatePreviewListenerSnapshot();
+
         if (!run.stopping && code !== 0 && code !== null)
           run.failure = `The preview command exited with code ${code}.`;
         this.releaseInactiveEnvironment(preview.id);

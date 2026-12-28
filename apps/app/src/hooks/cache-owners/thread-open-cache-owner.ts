@@ -947,8 +947,15 @@ function validateDisplayRecordRows(record: PersistedDisplayRecord): boolean {
   return true;
 }
 
-function readDisplayCache(): PersistedDisplayCache {
+function readDisplayCache(options?: {
+  preferMemory?: boolean;
+}): PersistedDisplayCache {
   ensureDisplayCacheStorageListener();
+
+  if (options?.preferMemory && decodedDisplayCache !== null) {
+    return decodedDisplayCache.cache;
+  }
+
   const storage = getLocalStorage();
 
   if (!storage) {
@@ -1249,7 +1256,14 @@ export function peekPersistedThreadTimelineDisplay({
   threadId: string;
 }): PersistedThreadTimelineDisplay | null {
   const now = Date.now();
-  const cache = readDisplayCache();
+  const cache = readDisplayCache({ preferMemory: true });
+
+  if (
+    cache.version !== DISPLAY_CACHE_VERSION ||
+    (cache.runtimeId !== null && cache.runtimeId.length === 0)
+  ) {
+    return null;
+  }
 
   const record = cache.records.find(
     (candidate) =>
@@ -1258,16 +1272,7 @@ export function peekPersistedThreadTimelineDisplay({
       now - candidate.savedAt <= THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS,
   );
 
-  if (!record) return null;
-
-  if (!validateDisplayRecordRows(record)) {
-    writeDisplayCache({
-      ...cache,
-      records: cache.records.filter((candidate) => candidate !== record),
-    });
-
-    return null;
-  }
+  if (!record || !Array.isArray(record.rows)) return null;
 
   return displayFromRecord(record);
 }

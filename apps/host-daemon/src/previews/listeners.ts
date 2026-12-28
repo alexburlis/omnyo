@@ -1,6 +1,5 @@
 import { readdir, readFile, readlink } from "node:fs/promises";
 import { join } from "node:path";
-import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import { execPortableFile } from "@omnyo/process-utils";
 import { z } from "zod";
 
@@ -285,19 +284,68 @@ function listenersForDarwinPort(
   };
 }
 
+export const DARWIN_LISTENER_SNAPSHOT_TTL_MS = 1_500;
+
+let lastDarwinSnapshotCapturedAtMs: number | null = null;
+
+let invalidateDarwinSnapshot: (() => void) | null = null;
+
+export function invalidatePreviewListenerSnapshot(): void {
+  lastDarwinSnapshotCapturedAtMs = null;
+  invalidateDarwinSnapshot?.();
+}
+
+export function lastPreviewListenerSnapshotAgeMs(
+  nowMs: number = Date.now(),
+): number | null {
+  if (lastDarwinSnapshotCapturedAtMs === null) return null;
+
+  return Math.max(0, nowMs - lastDarwinSnapshotCapturedAtMs);
+}
+
 export function createDarwinListenerInspector(
   execute: typeof execPortableFile,
+  options: { now?: () => number; ttlMs?: number } = {},
 ) {
-  let scheduledSnapshot: ReturnType<typeof inspectDarwinSnapshot> | undefined;
+  const now = options.now ?? Date.now;
+  const ttlMs = options.ttlMs ?? DARWIN_LISTENER_SNAPSHOT_TTL_MS;
+  let inFlight: ReturnType<typeof inspectDarwinSnapshot> | undefined;
+
+  let cached:
+    | {
+        capturedAtMs: number;
+        snapshot: Awaited<ReturnType<typeof inspectDarwinSnapshot>>;
+      }
+    | undefined;
+
+  if (options.now === undefined && options.ttlMs === undefined) {
+    invalidateDarwinSnapshot = () => {
+      cached = undefined;
+    };
+  }
 
   return async (port: number): Promise<PreviewListeners> => {
-    scheduledSnapshot ??= nextEventLoopTurn().then(() => {
-      scheduledSnapshot = undefined;
+    const currentNow = now();
 
-      return inspectDarwinSnapshot(execute);
-    });
+    if (cached !== undefined && currentNow - cached.capturedAtMs < ttlMs) {
+      return listenersForDarwinPort(port, cached.snapshot);
+    }
 
-    return listenersForDarwinPort(port, await scheduledSnapshot);
+    if (inFlight === undefined) {
+      inFlight = inspectDarwinSnapshot(execute)
+        .then((snapshot) => {
+          const capturedAtMs = now();
+          cached = { capturedAtMs, snapshot };
+          lastDarwinSnapshotCapturedAtMs = capturedAtMs;
+
+          return snapshot;
+        })
+        .finally(() => {
+          inFlight = undefined;
+        });
+    }
+
+    return listenersForDarwinPort(port, await inFlight);
   };
 }
 

@@ -5,7 +5,6 @@ import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { AppToaster } from "./components/AppToaster";
-import { GlassLens } from "./components/ui/glass-lens";
 import { registerProviderCliInstallQueryClient } from "./components/provider-cli/provider-cli-install-store";
 import { initializePreferredTheme } from "./hooks/useTheme";
 import { initializeFavicon } from "./lib/favicon-color-preference";
@@ -99,7 +98,6 @@ function renderApp(): void {
       <AppErrorBoundary>
         <QueryClientProvider client={appQueryClient}>
           <BrowserRouter useTransitions={false}>
-            <GlassLens />
             <App />
             <AppToaster />
           </BrowserRouter>

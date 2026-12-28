@@ -119,7 +119,11 @@ export function useManagedPreviewStatus(
     },
     staleTime: 30_000,
     refetchInterval: (query) =>
-      visible ? (query.state.data?.state === "starting" ? 1000 : 5000) : false,
+      visible
+        ? query.state.data?.state === "starting"
+          ? 1_500
+          : 15_000
+        : false,
     refetchOnWindowFocus: false,
     retry: false,
   });
@@ -138,7 +142,7 @@ export function freshManagedPreviewStatus(observed: {
 
 export function useManagedPreviewVisibility<TElement extends Element>() {
   const ref = useRef<TElement>(null);
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
     const target = ref.current;
@@ -157,11 +161,17 @@ export function useManagedPreviewVisibility<TElement extends Element>() {
   return { ref, visible };
 }
 
+const MANAGED_PREVIEW_REFRESH_DEBOUNCE_MS = 150;
+
+interface ManagedPreviewRefreshTarget {
+  threadId: string;
+  previewId: string | undefined;
+  count: number;
+  visibleCount: number;
+}
+
 interface ManagedPreviewRefreshHub {
-  targets: Map<
-    string,
-    { threadId: string; previewId: string | undefined; count: number }
-  >;
+  targets: Map<string, ManagedPreviewRefreshTarget>;
   dispose: () => void;
 }
 
@@ -174,17 +184,20 @@ function subscribeManagedPreviewRefresh(
   queryClient: QueryClient,
   threadId: string,
   previewId: string | undefined,
+  visible: boolean,
 ): () => void {
   let hub = managedPreviewRefreshHubs.get(queryClient);
 
   if (hub === undefined) {
-    const targets = new Map<
-      string,
-      { threadId: string; previewId: string | undefined; count: number }
-    >();
+    const targets = new Map<string, ManagedPreviewRefreshTarget>();
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const refreshAll = () => {
+    const refreshVisible = () => {
+      refreshTimer = null;
+
       for (const target of targets.values()) {
+        if (target.visibleCount <= 0) continue;
+
         invalidateManagedPreviews({
           queryClient,
           threadId: target.threadId,
@@ -193,15 +206,34 @@ function subscribeManagedPreviewRefresh(
       }
     };
 
-    const offConnected = wsManager.onConnected(refreshAll);
+    const scheduleRefresh = () => {
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(
+        refreshVisible,
+        MANAGED_PREVIEW_REFRESH_DEBOUNCE_MS,
+      );
+    };
+
+    const offConnected = wsManager.onConnected(scheduleRefresh);
 
     const offChanged = wsManager.onChanged((message) => {
-      if (message.entity === "host") refreshAll();
+      if (
+        message.entity === "host" &&
+        (message.changes.includes("host-connected") ||
+          message.changes.includes("host-disconnected"))
+      ) {
+        scheduleRefresh();
+      }
     });
 
     hub = {
       targets,
       dispose: () => {
+        if (refreshTimer !== null) {
+          clearTimeout(refreshTimer);
+          refreshTimer = null;
+        }
+
         offConnected();
         offChanged();
         managedPreviewRefreshHubs.delete(queryClient);
@@ -217,6 +249,7 @@ function subscribeManagedPreviewRefresh(
     threadId,
     previewId,
     count: (current?.count ?? 0) + 1,
+    visibleCount: (current?.visibleCount ?? 0) + (visible ? 1 : 0),
   });
 
   return () => {
@@ -227,7 +260,11 @@ function subscribeManagedPreviewRefresh(
     if (active.count <= 1) {
       hub.targets.delete(key);
     } else {
-      active.count -= 1;
+      hub.targets.set(key, {
+        ...active,
+        count: active.count - 1,
+        visibleCount: Math.max(0, active.visibleCount - (visible ? 1 : 0)),
+      });
     }
 
     if (hub.targets.size === 0) {
@@ -239,12 +276,14 @@ function subscribeManagedPreviewRefresh(
 export function useManagedPreviewRefresh(
   threadId: string,
   previewId: string | undefined,
+  visible = true,
 ): void {
   const queryClient = useQueryClient();
 
   useEffect(
-    () => subscribeManagedPreviewRefresh(queryClient, threadId, previewId),
-    [queryClient, threadId, previewId],
+    () =>
+      subscribeManagedPreviewRefresh(queryClient, threadId, previewId, visible),
+    [queryClient, threadId, previewId, visible],
   );
 }
 
@@ -379,7 +418,7 @@ export function ManagedPreviewLink({
       initiated.current = false;
     }
   }, [state, detail, announce, restart.isPending]);
-  useManagedPreviewRefresh(threadId, previewId);
+  useManagedPreviewRefresh(threadId, previewId, visible);
 
   const url = new URL(href);
   const port = url.port || (url.protocol === "https:" ? "443" : "80");

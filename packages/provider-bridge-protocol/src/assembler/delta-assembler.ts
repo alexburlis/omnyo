@@ -141,6 +141,7 @@ interface ThreadAssemblyState {
   providerItemIdByAppItemId: Map<string, string>;
   appTurnIdByProviderTurnId: Map<string, string>;
   providerTurnIdByAppTurnId: Map<string, string>;
+  startedVouchedTurnIds: Set<string>;
   settledItemKeys: Set<string>;
   progressLastEmitByKey: Map<string, number>;
   pendingProgressByKey: Map<string, PendingProgressState>;
@@ -256,6 +257,7 @@ export function createDeltaAssembler(
       providerItemIdByAppItemId: new Map(),
       appTurnIdByProviderTurnId: new Map(),
       providerTurnIdByAppTurnId: new Map(),
+      startedVouchedTurnIds: new Set(),
       settledItemKeys: new Set(),
       progressLastEmitByKey: new Map(),
       pendingProgressByKey: new Map(),
@@ -320,6 +322,43 @@ export function createDeltaAssembler(
     state.providerTurnIdByAppTurnId.set(appTurnId, providerTurnId);
     trimOldestEntries(state.appTurnIdByProviderTurnId, MAX_ID_MAP_ENTRIES);
     trimOldestEntries(state.providerTurnIdByAppTurnId, MAX_ID_MAP_ENTRIES);
+
+    return appTurnId;
+  }
+
+  function markVouchedTurnStarted(
+    state: ThreadAssemblyState,
+    appTurnId: string,
+  ): void {
+    state.startedVouchedTurnIds.add(appTurnId);
+
+    while (state.startedVouchedTurnIds.size > MAX_ID_MAP_ENTRIES) {
+      const oldest = state.startedVouchedTurnIds.values().next();
+
+      if (oldest.done === true) {
+        return;
+      }
+
+      state.startedVouchedTurnIds.delete(oldest.value);
+    }
+  }
+
+  function ensureVouchedTurnStarted(
+    state: ThreadAssemblyState,
+    providerTurnId: string,
+    events: EventSink,
+  ): string {
+    const appTurnId = resolveVouchedTurnId(state, providerTurnId);
+
+    if (!state.startedVouchedTurnIds.has(appTurnId)) {
+      markVouchedTurnStarted(state, appTurnId);
+      events.push({
+        type: "turn/started",
+        threadId: UNSTAMPED_THREAD_ID,
+        providerThreadId: "",
+        scope: turnScope(appTurnId),
+      });
+    }
 
     return appTurnId;
   }
@@ -1168,7 +1207,9 @@ export function createDeltaAssembler(
             type: "turn/input/accepted",
             threadId: UNSTAMPED_THREAD_ID,
             providerThreadId: "",
-            scope: turnScope(resolveVouchedTurnId(state, delta.providerTurnId)),
+            scope: turnScope(
+              ensureVouchedTurnStarted(state, delta.providerTurnId, events),
+            ),
             clientRequestId: delta.clientRequestId,
           });
 
@@ -1217,11 +1258,13 @@ export function createDeltaAssembler(
       case "turn.open": {
         if (delta.providerTurnId !== undefined) {
           const parentToolCallId = mapParentRef(state, delta.parentRef);
+          const appTurnId = resolveVouchedTurnId(state, delta.providerTurnId);
+          markVouchedTurnStarted(state, appTurnId);
           events.push({
             type: "turn/started",
             threadId: UNSTAMPED_THREAD_ID,
             providerThreadId: "",
-            scope: turnScope(resolveVouchedTurnId(state, delta.providerTurnId)),
+            scope: turnScope(appTurnId),
             ...(parentToolCallId === undefined ? {} : { parentToolCallId }),
           });
 
@@ -1279,7 +1322,7 @@ export function createDeltaAssembler(
       case "item.open": {
         const turnId =
           delta.providerTurnId !== undefined
-            ? resolveVouchedTurnId(state, delta.providerTurnId)
+            ? ensureVouchedTurnStarted(state, delta.providerTurnId, events)
             : delta.attach === "currentOrLast"
               ? currentOrLastTurnId(state)
               : state.currentTurnId;
@@ -1346,7 +1389,7 @@ export function createDeltaAssembler(
         const turnId = threadScoped
           ? undefined
           : delta.providerTurnId !== undefined
-            ? resolveVouchedTurnId(state, delta.providerTurnId)
+            ? ensureVouchedTurnStarted(state, delta.providerTurnId, events)
             : state.currentTurnId;
 
         if (!threadScoped && turnId === undefined) {
@@ -1525,7 +1568,7 @@ export function createDeltaAssembler(
         } else {
           const turnId =
             delta.providerTurnId !== undefined
-              ? resolveVouchedTurnId(state, delta.providerTurnId)
+              ? ensureVouchedTurnStarted(state, delta.providerTurnId, events)
               : state.currentTurnId;
 
           if (turnId === undefined) {
@@ -1575,7 +1618,7 @@ export function createDeltaAssembler(
       case "item.textDelta": {
         const turnId =
           delta.providerTurnId !== undefined
-            ? resolveVouchedTurnId(state, delta.providerTurnId)
+            ? ensureVouchedTurnStarted(state, delta.providerTurnId, events)
             : state.currentTurnId;
 
         if (turnId === undefined) {
@@ -1672,7 +1715,7 @@ export function createDeltaAssembler(
       case "item.textClose": {
         const turnId =
           delta.providerTurnId !== undefined
-            ? resolveVouchedTurnId(state, delta.providerTurnId)
+            ? ensureVouchedTurnStarted(state, delta.providerTurnId, events)
             : state.currentTurnId;
 
         if (turnId === undefined) {
@@ -1758,7 +1801,7 @@ export function createDeltaAssembler(
       case "item.outputDelta": {
         const turnId =
           delta.providerTurnId !== undefined
-            ? resolveVouchedTurnId(state, delta.providerTurnId)
+            ? ensureVouchedTurnStarted(state, delta.providerTurnId, events)
             : state.currentTurnId;
 
         if (turnId === undefined) {

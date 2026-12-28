@@ -48,7 +48,24 @@ export function ProjectOrbit() {
             animation.startTime = 0;
         }
       }}
-    />
+    >
+      <svg className="ctf-orbit-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle
+          cx="12"
+          cy="12"
+          r="10.75"
+          stroke="currentColor"
+          strokeOpacity="0.16"
+          strokeWidth="1.25"
+        />
+        <path
+          d="M12 1.25a10.75 10.75 0 0 1 10.75 10.75"
+          stroke="var(--timeline-accent, currentColor)"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
   );
 }
 

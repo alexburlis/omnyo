@@ -621,7 +621,7 @@ describe("BottomAnchoredScrollBody", () => {
     expect(timeline.rowTop("row-10")).toBe(before);
   });
 
-  it("publishes the first move away from the bottom before the scroll frame paints", () => {
+  it("detaches from the bottom on the first upward scroll without forcing a synchronous commit", () => {
     const ids = rowIds("row", 20);
 
     const { viewport, maxScroll } = renderTimeline({
@@ -634,8 +634,8 @@ describe("BottomAnchoredScrollBody", () => {
       expect(anchorApi?.isAtBottom).toBe(true);
       viewport.scrollTop = maxScroll() - 120;
       viewport.dispatchEvent(new Event("scroll"));
-      expect(anchorApi?.isAtBottom).toBe(false);
     });
+    expect(anchorApi?.isAtBottom).toBe(false);
   });
 
   it("does not move a detached reader when new content arrives below", () => {

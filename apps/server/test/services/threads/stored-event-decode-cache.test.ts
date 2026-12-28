@@ -164,7 +164,7 @@ describe("stored event decode cache", () => {
   it("releases both generations of one history while retaining other chats", () => {
     const other = { ...message, id: "other", threadId: "thr_other" };
     const retained = decodeStoredEventRowCached(db, other);
-    const large = agentMessageData("x".repeat(2_000_000));
+    const large = agentMessageData("x".repeat(600_000));
     const first = decodeStoredEventRowCached(db, { ...message, data: large });
     decodeStoredEventRowCached(db, { ...message, id: "next", data: large });
     expect(readStoredEventDecodeCacheSize(db).entryCount).toBe(3);

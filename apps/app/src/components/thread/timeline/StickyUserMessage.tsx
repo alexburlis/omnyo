@@ -179,6 +179,15 @@ export function StickyUserMessage({
     if (!scrollElement) return;
     let frame: number | null = null;
 
+    let cachedBounds: {
+      rowId: string;
+      contentTop: number;
+      contentBottom: number;
+      scrollHeight: number;
+      headerOffset: number;
+      index: ReadonlyMap<string, StickyUserMessageCandidate | null>;
+    } | null = null;
+
     let cachedScrollPaddingTop =
       Number.parseFloat(getComputedStyle(scrollElement).scrollPaddingTop) || 0;
 
@@ -188,16 +197,24 @@ export function StickyUserMessage({
         0;
     };
 
+    const hideSticky = () => {
+      cachedBounds = null;
+
+      if (currentRef.current !== null) {
+        currentRef.current = null;
+        setStripMoves(false);
+        setAnimatedLabel(null);
+        setCurrent(null);
+      }
+
+      setLastShown(null);
+    };
+
     const update = () => {
       frame = null;
 
       if (isAtBottomRef.current) {
-        if (currentRef.current !== null) {
-          currentRef.current = null;
-          setStripMoves(false);
-          setAnimatedLabel(null);
-          setCurrent(null);
-        }
+        hideSticky();
 
         return;
       }
@@ -209,6 +226,9 @@ export function StickyUserMessage({
         (typeof scrollElement.checkVisibility === "function" &&
           !scrollElement.checkVisibility({ visibilityProperty: true }))
       ) {
+        cachedBounds = null;
+        setLastShown(null);
+
         return;
       }
 
@@ -223,15 +243,55 @@ export function StickyUserMessage({
           ? Number.parseFloat(inlinePadding) || 0
           : cachedScrollPaddingTop;
 
-      const viewportTop =
-        scrollElement.getBoundingClientRect().top +
-        scrollPaddingTop +
-        stripHeightRef.current;
+      const headerOffset = scrollPaddingTop + stripHeightRef.current;
+      const scrollTop = scrollElement.scrollTop;
+      const scrollHeight = scrollElement.scrollHeight;
+      const contentViewportTop = scrollTop + headerOffset;
 
-      const topRowId = findRowCrossingTop(
-        findTopLevelRowElements(list),
-        viewportTop,
-      );
+      let topRowId: string | null;
+
+      if (
+        cachedBounds !== null &&
+        cachedBounds.index === indexRef.current &&
+        cachedBounds.scrollHeight === scrollHeight &&
+        cachedBounds.headerOffset === headerOffset &&
+        contentViewportTop >= cachedBounds.contentTop &&
+        contentViewportTop < cachedBounds.contentBottom
+      ) {
+        topRowId = cachedBounds.rowId;
+      } else {
+        const scrollElementTop = scrollElement.getBoundingClientRect().top;
+        const viewportTop = scrollElementTop + headerOffset;
+        const rowElements = findTopLevelRowElements(list);
+        topRowId = findRowCrossingTop(rowElements, viewportTop);
+
+        if (topRowId !== null) {
+          const crossing = rowElements.find(
+            (row) => row.dataset.timelineRowId === topRowId,
+          );
+
+          if (crossing !== undefined) {
+            const rect = crossing.getBoundingClientRect();
+
+            if (rect.height > 0) {
+              cachedBounds = {
+                rowId: topRowId,
+                contentTop: rect.top - scrollElementTop + scrollTop,
+                contentBottom: rect.bottom - scrollElementTop + scrollTop,
+                scrollHeight,
+                headerOffset,
+                index: indexRef.current,
+              };
+            } else {
+              cachedBounds = null;
+            }
+          } else {
+            cachedBounds = null;
+          }
+        } else {
+          cachedBounds = null;
+        }
+      }
 
       const next =
         topRowId === null ? null : (indexRef.current.get(topRowId) ?? null);
@@ -258,6 +318,8 @@ export function StickyUserMessage({
         userScrolled && next !== null ? { id: next.id, earlier } : null,
       );
       setCurrent(next);
+
+      if (next === null) setLastShown(null);
     };
 
     const schedule = () => {
@@ -292,6 +354,7 @@ export function StickyUserMessage({
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(() => {
+            cachedBounds = null;
             refreshScrollPaddingTop();
             schedule();
           });
@@ -320,6 +383,8 @@ export function StickyUserMessage({
         setAnimatedLabel(null);
         setCurrent(null);
       }
+
+      setLastShown(null);
 
       return;
     }

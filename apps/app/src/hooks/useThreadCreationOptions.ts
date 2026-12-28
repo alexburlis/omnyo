@@ -557,13 +557,8 @@ export function useThreadCreationOptions(
       ? claudeProfileSelection.profileId
       : undefined;
 
-  const profileModelsReady =
-    rawSelectedProviderId !== "claude-code" ||
-    claudeProfile !== undefined ||
-    (claudeAccounts.ready && (automaticClaudeProfile || !claudeAccounts.error));
-
   const executionOptionsQuery = useSystemExecutionOptions({
-    enabled: executionOptionsQueryEnabled && profileModelsReady,
+    enabled: executionOptionsQueryEnabled,
     ...executionOptionsRouting,
     providerId: executionOptionsProviderId,
     claudeProfileId,
@@ -952,10 +947,7 @@ export function useThreadCreationOptions(
     baseCatalogSelection.activeModel?.reasoningDiscovery === "unknown";
 
   const selectedModelQuery = useSystemExecutionOptions({
-    enabled:
-      executionOptionsQueryEnabled &&
-      profileModelsReady &&
-      needsSelectedModelDiscovery,
+    enabled: executionOptionsQueryEnabled && needsSelectedModelDiscovery,
     ...executionOptionsRouting,
     providerId: effectiveProviderId,
     claudeProfileId,

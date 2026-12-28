@@ -66,6 +66,7 @@ export function useChatLoop(threadId: string): LoopSource {
 
   const loop = fetchState.threadId === threadId ? fetchState.loop : null;
   const hasLoop = loop !== null;
+  const nextAtMs = loop?.nextAtMs ?? null;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -133,22 +134,55 @@ export function useChatLoop(threadId: string): LoopSource {
   useEffect(() => {
     if (!hasLoop) return;
 
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      setNow(Date.now());
-    }, 1_000);
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
-    const onVisibilityChange = () => {
-      if (!document.hidden) setNow(Date.now());
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
     };
 
+    const schedule = (currentMs: number) => {
+      clearTimer();
+
+      if (typeof document !== "undefined" && document.hidden) return;
+
+      const delayMs =
+        nextAtMs === null
+          ? 60_000
+          : nextAtMs - currentMs < 60_000
+            ? 1_000
+            : Math.min(60_000, Math.max(1_000, nextAtMs - currentMs - 59_000));
+
+      timer = setTimeout(() => {
+        timer = null;
+        const tickMs = Date.now();
+        setNow(tickMs);
+        schedule(tickMs);
+      }, delayMs);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        clearTimer();
+
+        return;
+      }
+
+      const tickMs = Date.now();
+      setNow(tickMs);
+      schedule(tickMs);
+    };
+
+    schedule(Date.now());
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
-      clearInterval(timer);
+      clearTimer();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [hasLoop]);
+  }, [hasLoop, nextAtMs]);
 
   return {
     loop,

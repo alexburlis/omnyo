@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe("timeline and overlay materials", () => {
-  it("keeps the translucent jump button distinct from the timeline", () => {
+  it("keeps the translucent jump button distinct from the timeline without an SVG lens filter", () => {
     const view = render(
       <ScrollToBottomButton visible active onClick={() => {}} />,
     );
@@ -28,33 +28,12 @@ describe("timeline and overlay materials", () => {
     expect(button.className).toContain("hover:bg-accent");
     expect(button.className).not.toContain("invisible");
     expect(button.className).not.toContain("visibility");
-    expect(button.querySelector(".animate-shine-icon")).not.toBeNull();
+    expect(button.querySelector(".animate-shine-icon")).toBeNull();
+    expect(button.style.getPropertyValue("--latest-lens")).toBe("");
+    expect(view.container.querySelector("filter")).toBeNull();
   });
 
-  it("scopes the lens to each visible pane and drops it at the bottom", () => {
-    const pair = (firstVisible: boolean) => (
-      <>
-        <ScrollToBottomButton visible={firstVisible} onClick={() => {}} />
-        <ScrollToBottomButton visible onClick={() => {}} />
-      </>
-    );
-
-    const view = render(pair(true));
-    const filters = view.container.querySelectorAll("filter");
-    expect(filters).toHaveLength(2);
-    expect(filters[0]?.id).not.toBe(filters[1]?.id);
-    view.getAllByRole("button").forEach((button, index) => {
-      expect(button.style.getPropertyValue("--latest-lens")).toBe(
-        `url("#${filters[index]?.id}")`,
-      );
-      expect(filters[index]?.querySelector("feDisplacementMap")).not.toBeNull();
-    });
-    view.rerender(pair(false));
-    expect(view.container.querySelectorAll("filter")).toHaveLength(1);
-    expect(view.container.querySelector("filter")).toBe(filters[1]);
-  });
-
-  it("stops the shimmer and hides the button while it is not shown", () => {
+  it("drops backdrop-blur-sm and hides the button while it is not shown", () => {
     const view = render(
       <ScrollToBottomButton visible={false} active onClick={() => {}} />,
     );
@@ -65,6 +44,7 @@ describe("timeline and overlay materials", () => {
     });
 
     expect(button.className).toContain("invisible");
+    expect(button.classList.contains("backdrop-blur-sm")).toBe(false);
     expect(button.querySelector(".animate-shine-icon")).toBeNull();
   });
 
@@ -185,7 +165,7 @@ describe("timeline and overlay materials", () => {
       "--material-composer-filter: none; --footer-fade-filter: none;",
     );
     expect(css).toContain(
-      "animation: omnyo-composer-sweep var(--composer-sweep-duration) linear infinite;",
+      "animation: omnyo-composer-rim-breathe var(--composer-sweep-duration) var(--motion-ease-in-out) infinite;",
     );
   });
 
@@ -228,7 +208,7 @@ describe("timeline and overlay materials", () => {
         "var(--material-composer-filter)",
       ),
       filter(
-        "[data-scroll-footer]>[data-page-shell-footer]::before,.omnyo-compact-composer-dock::before",
+        ".omnyo-compact-composer-dock::before",
         "var(--footer-fade-filter)",
       ),
       filter(".omnyo-compact-home-top-fade", "var(--material-header-filter)"),

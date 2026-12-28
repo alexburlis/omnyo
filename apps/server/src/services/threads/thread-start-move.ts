@@ -42,6 +42,7 @@ import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-pro
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
 import { getProviderStates } from "../system/provider-states.js";
+import { getMachineReadinessService } from "../system/machine-readiness.js";
 import { requestAutomaticProviderCliInstall } from "../system/provider-cli-startup.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
 import {
@@ -400,6 +401,18 @@ export interface StartMoveTargetProbe {
 export function hostRpcTargetProbe(deps: AppDeps): StartMoveTargetProbe {
   return {
     async agentReady({ hostId, providerId, ownerUserId }) {
+      const readiness = getMachineReadinessService(deps.db);
+
+      if (
+        readiness.isFreshReady({
+          hostId,
+          providerId,
+          ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+        })
+      ) {
+        return true;
+      }
+
       const states = await getProviderStates(deps, { hostId }, ownerUserId);
 
       return (

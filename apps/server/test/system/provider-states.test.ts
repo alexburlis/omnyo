@@ -237,12 +237,12 @@ describe("getProviderStates", () => {
       ).toMatchObject({ status: "ready", installedVersion: "1.0.1" });
 
       const warm = await getProviderStates(harness.deps, { hostId: host.id });
-      expect(opencodeCalls).toBe(2);
+      expect(opencodeCalls).toBe(1);
       expect(
         warm.providers.find(
           (provider) => provider.providerId === "acp-opencode",
         ),
-      ).toMatchObject({ status: "ready", installedVersion: "1.0.2" });
+      ).toMatchObject({ status: "ready", installedVersion: "1.0.1" });
     });
   });
 

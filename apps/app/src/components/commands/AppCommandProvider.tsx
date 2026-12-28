@@ -18,8 +18,11 @@ import {
   keyboardPlatform,
   isMacKeyboardPlatform,
   matchesAppShortcut,
+  normalizeAppShortcutInputKey,
   type AppCommandContext,
   type AppCommandContextKey,
+  type AppDefaultKeybinding,
+  type AppKeybinding,
   type KeyboardCommandId,
   type AppShortcut,
 } from "@omnyo/domain";
@@ -48,7 +51,15 @@ interface AppCommandHandlerRegistration {
   sequence: number;
 }
 
+export interface AppCommandAvailabilitySnapshot {
+  isAvailable: (command: KeyboardCommandId) => boolean;
+}
+
 interface AppCommandProviderValue {
+  buildAvailabilitySnapshot: (
+    target: EventTarget | null,
+    allowEditableFocus?: boolean,
+  ) => AppCommandAvailabilitySnapshot;
   dispatch: (command: KeyboardCommandId, target: EventTarget | null) => boolean;
   getShortcut: (command: KeyboardCommandId) => AppShortcut | null;
   getShortcutCommand: (
@@ -116,6 +127,250 @@ const OPEN_MODAL_SELECTOR = [
   '[role="dialog"][data-state="open"]:not([aria-modal="false"]):not([inert]):not([inert] *)',
 ].join(", ");
 
+const PANE_NAVIGATION_COMMANDS: readonly KeyboardCommandId[] = [
+  "panel.previousTab",
+  "panel.nextTab",
+  "panel.previousNewTabItem",
+  "panel.nextNewTabItem",
+  ...PANE_DIRECTION_APP_COMMAND_IDS,
+  "pane.focus.previous",
+  "pane.focus.next",
+];
+
+interface IndexedKeybinding {
+  binding: AppKeybinding;
+  index: number;
+}
+
+interface KeybindingIndex {
+  bindings: readonly AppKeybinding[];
+  isDesktop: boolean;
+  platform: string;
+  isMac: boolean;
+  byCommand: Map<KeyboardCommandId, AppShortcut>;
+  byMaskAndKey: Map<number, Map<string, IndexedKeybinding[]>>;
+  hasUnmodifiedSingleCharBinding: boolean;
+}
+
+interface DefaultKeybindingIndex {
+  defaults: readonly AppDefaultKeybinding[];
+  isDesktop: boolean;
+  platform: string;
+  byCommand: Map<KeyboardCommandId, AppDefaultKeybinding[]>;
+}
+
+function modifierBitmask(
+  metaKey: boolean,
+  ctrlKey: boolean,
+  altKey: boolean,
+  shiftKey: boolean,
+): number {
+  return (
+    (metaKey ? 1 : 0) |
+    (ctrlKey ? 2 : 0) |
+    (altKey ? 4 : 0) |
+    (shiftKey ? 8 : 0)
+  );
+}
+
+function buildKeybindingIndex(
+  bindings: readonly AppKeybinding[],
+  isDesktop: boolean,
+  platform: string,
+): KeybindingIndex {
+  const isMac = isMacKeyboardPlatform(platform);
+  const byCommand = new Map<KeyboardCommandId, AppShortcut>();
+  const byMaskAndKey = new Map<number, Map<string, IndexedKeybinding[]>>();
+  let hasUnmodifiedSingleCharBinding = false;
+
+  for (let index = bindings.length - 1; index >= 0; index -= 1) {
+    const binding = bindings[index];
+
+    if (
+      !binding ||
+      !isAppKeybindingAvailableForClient(binding, { isDesktop, platform })
+    ) {
+      continue;
+    }
+
+    if (!byCommand.has(binding.command)) {
+      byCommand.set(binding.command, binding.shortcut);
+    }
+
+    const { shortcut } = binding;
+    const expectedMeta = shortcut.meta || (shortcut.mod && isMac);
+    const expectedControl = shortcut.control || (shortcut.mod && !isMac);
+
+    const mask = modifierBitmask(
+      expectedMeta,
+      expectedControl,
+      shortcut.alt,
+      shortcut.shift,
+    );
+
+    const normalizedKey = shortcut.key.toLowerCase();
+
+    if (mask === 0 && normalizedKey.length === 1) {
+      hasUnmodifiedSingleCharBinding = true;
+    }
+
+    let byKey = byMaskAndKey.get(mask);
+
+    if (byKey === undefined) {
+      byKey = new Map<string, IndexedKeybinding[]>();
+      byMaskAndKey.set(mask, byKey);
+    }
+
+    let bucket = byKey.get(normalizedKey);
+
+    if (bucket === undefined) {
+      bucket = [];
+      byKey.set(normalizedKey, bucket);
+    }
+
+    bucket.push({ binding, index });
+  }
+
+  return {
+    bindings,
+    isDesktop,
+    platform,
+    isMac,
+    byCommand,
+    byMaskAndKey,
+    hasUnmodifiedSingleCharBinding,
+  };
+}
+
+function buildDefaultKeybindingIndex(
+  defaults: readonly AppDefaultKeybinding[],
+  isDesktop: boolean,
+  platform: string,
+): DefaultKeybindingIndex {
+  const byCommand = new Map<KeyboardCommandId, AppDefaultKeybinding[]>();
+
+  for (const binding of defaults) {
+    if (!isAppKeybindingAvailableForClient(binding, { isDesktop, platform })) {
+      continue;
+    }
+
+    let bucket = byCommand.get(binding.command);
+
+    if (bucket === undefined) {
+      bucket = [];
+      byCommand.set(binding.command, bucket);
+    }
+
+    bucket.push(binding);
+  }
+
+  return { defaults, isDesktop, platform, byCommand };
+}
+
+function getShortcutCandidates(
+  index: KeybindingIndex,
+  event: KeyboardEvent,
+): readonly IndexedKeybinding[] | null {
+  if (
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !index.hasUnmodifiedSingleCharBinding &&
+    event.key.length === 1
+  ) {
+    return null;
+  }
+
+  const mask = modifierBitmask(
+    event.metaKey,
+    event.ctrlKey,
+    event.altKey,
+    event.shiftKey,
+  );
+
+  const byKey = index.byMaskAndKey.get(mask);
+
+  if (byKey === undefined) return null;
+
+  const primaryKey = normalizeAppShortcutInputKey(event).toLowerCase();
+  const primaryBucket = byKey.get(primaryKey);
+
+  const layoutKey = !event.altKey
+    ? event.key === " " || event.key === "Spacebar"
+      ? "space"
+      : event.key.toLowerCase()
+    : primaryKey;
+
+  const secondaryBucket =
+    layoutKey !== primaryKey ? byKey.get(layoutKey) : undefined;
+
+  if (primaryBucket === undefined && secondaryBucket === undefined) {
+    return null;
+  }
+
+  if (secondaryBucket === undefined) return primaryBucket ?? null;
+
+  if (primaryBucket === undefined) return secondaryBucket;
+
+  const merged: IndexedKeybinding[] = [];
+  let left = 0;
+  let right = 0;
+
+  while (left < primaryBucket.length && right < secondaryBucket.length) {
+    if (primaryBucket[left]!.index >= secondaryBucket[right]!.index) {
+      merged.push(primaryBucket[left]!);
+      left += 1;
+    } else {
+      merged.push(secondaryBucket[right]!);
+      right += 1;
+    }
+  }
+
+  while (left < primaryBucket.length) {
+    merged.push(primaryBucket[left]!);
+    left += 1;
+  }
+
+  while (right < secondaryBucket.length) {
+    merged.push(secondaryBucket[right]!);
+    right += 1;
+  }
+
+  return merged;
+}
+
+function areDesktopMenuStatesEqual(
+  previous: OmnyoDesktopMenuState | null,
+  next: OmnyoDesktopMenuState,
+): boolean {
+  if (previous === null) return false;
+
+  if (
+    previous.undo.target !== next.undo.target ||
+    previous.undo.title !== next.undo.title ||
+    previous.undo.enabled !== next.undo.enabled ||
+    previous.redo.target !== next.redo.target ||
+    previous.redo.title !== next.redo.title ||
+    previous.redo.enabled !== next.redo.enabled
+  ) {
+    return false;
+  }
+
+  for (const command of APP_MENU_COMMAND_IDS) {
+    const prevCommand = previous.commands[command];
+    const nextCommand = next.commands[command];
+
+    if (
+      prevCommand?.enabled !== nextCommand?.enabled ||
+      prevCommand?.title !== nextCommand?.title
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function hasOpenModal(): boolean {
   return document.querySelector(OPEN_MODAL_SELECTOR) !== null;
 }
@@ -136,6 +391,54 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     useState<ShortcutHintHold | null>(null);
 
   const keybindingsRef = useRef(keybindings);
+  const keybindingIndexRef = useRef<KeybindingIndex | null>(null);
+  const defaultKeybindingIndexRef = useRef<DefaultKeybindingIndex | null>(null);
+
+  const getKeybindingIndex = useCallback(
+    (bindings: readonly AppKeybinding[]): KeybindingIndex => {
+      const platform = browserPlatform();
+      const cached = keybindingIndexRef.current;
+
+      if (
+        cached !== null &&
+        cached.bindings === bindings &&
+        cached.isDesktop === isDesktop &&
+        cached.platform === platform
+      ) {
+        return cached;
+      }
+
+      const next = buildKeybindingIndex(bindings, isDesktop, platform);
+      keybindingIndexRef.current = next;
+
+      return next;
+    },
+    [isDesktop],
+  );
+
+  const getDefaultKeybindingIndex = useCallback((): DefaultKeybindingIndex => {
+    const platform = browserPlatform();
+    const cached = defaultKeybindingIndexRef.current;
+
+    if (
+      cached !== null &&
+      cached.defaults === defaultKeybindings &&
+      cached.isDesktop === isDesktop &&
+      cached.platform === platform
+    ) {
+      return cached;
+    }
+
+    const next = buildDefaultKeybindingIndex(
+      defaultKeybindings,
+      isDesktop,
+      platform,
+    );
+
+    defaultKeybindingIndexRef.current = next;
+
+    return next;
+  }, [defaultKeybindings, isDesktop]);
 
   const handlersRef = useRef(
     new Map<KeyboardCommandId, Map<symbol, AppCommandHandlerRegistration>>(),
@@ -345,22 +648,21 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
   const currentContext = useCallback(
     (target: EventTarget | null): AppCommandContext => {
       const next = { ...EMPTY_CONTEXT };
+      const platform = keyboardPlatform(browserPlatform());
+      const element = target instanceof HTMLElement ? target : null;
       next.mainSurface = true;
       next.modalOpen = hasOpenModal();
       next.editableFocus = isEditableKeyboardTarget(target);
       next.terminalFocus =
-        target instanceof HTMLElement &&
-        target.closest("[data-app-terminal]") !== null;
+        element !== null && element.closest("[data-app-terminal]") !== null;
       next.browserFocus =
-        target instanceof HTMLElement &&
-        target.closest("[data-app-browser]") !== null;
+        element !== null && element.closest("[data-app-browser]") !== null;
       next.rightPanelFocused =
-        target instanceof HTMLElement &&
-        target.closest("[data-right-panel]") !== null;
+        element !== null && element.closest("[data-right-panel]") !== null;
       next.webSurface = !isDesktop;
-      next.macPlatform = keyboardPlatform(browserPlatform()) === "mac";
-      next.windowsPlatform = keyboardPlatform(browserPlatform()) === "windows";
-      next.linuxPlatform = keyboardPlatform(browserPlatform()) === "linux";
+      next.macPlatform = platform === "mac";
+      next.windowsPlatform = platform === "windows";
+      next.linuxPlatform = platform === "linux";
 
       for (const key of activeContextsRef.current.keys()) {
         next[key] = true;
@@ -389,16 +691,9 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
-      const applicable = defaultKeybindings.filter(
-        (binding) =>
-          binding.command === command &&
-          isAppKeybindingAvailableForClient(binding, {
-            isDesktop,
-            platform: browserPlatform(),
-          }),
-      );
+      const applicable = getDefaultKeybindingIndex().byCommand.get(command);
 
-      if (applicable.length === 0) return false;
+      if (applicable === undefined || applicable.length === 0) return false;
 
       const context = allowEditableFocus
         ? { ...baseContext, editableFocus: false }
@@ -411,7 +706,52 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
             binding.when.none.every((key) => !context[key])),
       );
     },
-    [defaultKeybindings, isDesktop],
+    [getDefaultKeybindingIndex],
+  );
+
+  const buildAvailabilitySnapshot = useCallback(
+    (
+      target: EventTarget | null,
+      allowEditableFocus = false,
+    ): AppCommandAvailabilitySnapshot => {
+      let cachedContext: AppCommandContext | null = null;
+      const defaultIndex = getDefaultKeybindingIndex();
+
+      return {
+        isAvailable: (command) => {
+          const registrations = handlersRef.current.get(command);
+
+          if (
+            registrations === undefined ||
+            ![...registrations.values()].some((registration) =>
+              registration.isAvailable({ target }),
+            )
+          ) {
+            return false;
+          }
+
+          const applicable = defaultIndex.byCommand.get(command);
+
+          if (applicable === undefined || applicable.length === 0) {
+            return false;
+          }
+
+          cachedContext ??= currentContext(target);
+
+          const context = allowEditableFocus
+            ? { ...cachedContext, editableFocus: false }
+            : cachedContext;
+
+          return applicable.some(
+            (binding) =>
+              binding.when.all.every((key) => context[key]) &&
+              (!allowEditableFocus ||
+                binding.when.none.every((key) => !context[key])),
+          );
+        },
+      };
+    },
+    [currentContext, getDefaultKeybindingIndex],
   );
 
   const isCommandAvailable = useCallback(
@@ -443,26 +783,9 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
   const getShortcut = useCallback(
     (command: KeyboardCommandId): AppShortcut | null => {
-      let binding;
-
-      for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-        const candidate = keybindings[index];
-
-        if (
-          candidate?.command === command &&
-          isAppKeybindingAvailableForClient(candidate, {
-            isDesktop,
-            platform: browserPlatform(),
-          })
-        ) {
-          binding = candidate;
-          break;
-        }
-      }
-
-      return binding?.shortcut ?? null;
+      return getKeybindingIndex(keybindings).byCommand.get(command) ?? null;
     },
-    [isDesktop, keybindings],
+    [getKeybindingIndex, keybindings],
   );
 
   const getShortcutCommand = useCallback(
@@ -474,27 +797,23 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
         return null;
       }
 
-      const isMac = isMacKeyboardPlatform(browserPlatform());
+      const index = getKeybindingIndex(keybindings);
+      const candidates = getShortcutCandidates(index, event);
 
-      for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-        const candidate = keybindings[index];
+      if (candidates === null) return null;
 
+      for (const { binding } of candidates) {
         if (
-          candidate &&
-          commands.includes(candidate.command) &&
-          isAppKeybindingAvailableForClient(candidate, {
-            isDesktop,
-            platform: browserPlatform(),
-          }) &&
-          matchesAppShortcut(event, candidate.shortcut, isMac)
+          commands.includes(binding.command) &&
+          matchesAppShortcut(event, binding.shortcut, index.isMac)
         ) {
-          return candidate.command;
+          return binding.command;
         }
       }
 
       return null;
     },
-    [isDesktop, keybindings],
+    [getKeybindingIndex, keybindings],
   );
 
   const handleKeyboardEvent = useCallback(
@@ -510,25 +829,15 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       attemptedEventsRef.current.add(event);
 
       if (shortcutSuspensionsRef.current > 0) return false;
-      const bindings = keybindingsRef.current;
+      const index = getKeybindingIndex(keybindingsRef.current);
+      const candidates = getShortcutCandidates(index, event);
+
+      if (candidates === null) return false;
+
       let context: AppCommandContext | null = null;
-      const isMac = isMacKeyboardPlatform(browserPlatform());
 
-      for (let index = bindings.length - 1; index >= 0; index -= 1) {
-        const binding = bindings[index];
-
-        if (!binding) continue;
-
-        if (
-          !isAppKeybindingAvailableForClient(binding, {
-            isDesktop,
-            platform: browserPlatform(),
-          })
-        ) {
-          continue;
-        }
-
-        if (!matchesAppShortcut(event, binding.shortcut, isMac)) continue;
+      for (const { binding } of candidates) {
+        if (!matchesAppShortcut(event, binding.shortcut, index.isMac)) continue;
         context ??= currentContext(event.target);
 
         const bindingContext =
@@ -548,7 +857,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
       return false;
     },
-    [currentContext, dispatch, isDesktop],
+    [currentContext, dispatch, getKeybindingIndex],
   );
 
   useEffect(() => {
@@ -557,17 +866,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     };
 
     const handlePaneNavigation = (event: KeyboardEvent) => {
-      if (
-        getShortcutCommand(event, [
-          "panel.previousTab",
-          "panel.nextTab",
-          "panel.previousNewTabItem",
-          "panel.nextNewTabItem",
-          ...PANE_DIRECTION_APP_COMMAND_IDS,
-          "pane.focus.previous",
-          "pane.focus.next",
-        ]) !== null
-      ) {
+      if (getShortcutCommand(event, PANE_NAVIGATION_COMMANDS) !== null) {
         handleKeyboardEvent(event);
       }
     };
@@ -609,7 +908,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
     if (!desktop?.setMenuState) return;
     let frame: number | null = null;
-    let previous = "";
+    let previousState: OmnyoDesktopMenuState | null = null;
 
     const publish = () => {
       frame = null;
@@ -617,9 +916,9 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       const activeElement = document.activeElement;
       const shortcutsSuspended = shortcutSuspensionsRef.current !== 0;
 
-      const sharedContext = shortcutsSuspended
+      const availability = shortcutsSuspended
         ? null
-        : currentContext(activeElement);
+        : buildAvailabilitySnapshot(activeElement, true);
 
       const railTargets = document.querySelectorAll<HTMLButtonElement>(
         "button[data-rail-scope-target]",
@@ -640,22 +939,16 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
         commands[command] = {
           enabled:
             !shortcutsSuspended &&
-            sharedContext !== null &&
-            isCommandAvailableWithContext(
-              command,
-              activeElement,
-              sharedContext,
-              true,
-            ),
+            availability !== null &&
+            availability.isAvailable(command),
           ...(title ? { title } : {}),
         };
       }
 
-      const state = { commands, ...editMenuRef.current };
-      const serialized = JSON.stringify(state);
+      const state: OmnyoDesktopMenuState = { commands, ...editMenuRef.current };
 
-      if (serialized !== previous) {
-        previous = serialized;
+      if (!areDesktopMenuStatesEqual(previousState, state)) {
+        previousState = state;
         desktop.setMenuState?.(state);
       }
     };
@@ -667,7 +960,6 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     const events = [
       "focusin",
       "focusout",
-      "input",
       "popstate",
       "omnyo-menu-state-change",
     ];
@@ -680,7 +972,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
       for (const event of events) window.removeEventListener(event, schedule);
     };
-  }, [currentContext, isCommandAvailableWithContext, keybindings]);
+  }, [buildAvailabilitySnapshot, keybindings]);
 
   const suspendShortcuts = useCallback(() => {
     shortcutSuspensionsRef.current += 1;
@@ -697,6 +989,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AppCommandProviderValue>(
     () => ({
+      buildAvailabilitySnapshot,
       dispatch,
       getShortcut,
       getShortcutCommand,
@@ -710,6 +1003,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       setEditMenuState,
     }),
     [
+      buildAvailabilitySnapshot,
       dispatch,
       getShortcut,
       getShortcutCommand,
@@ -822,6 +1116,10 @@ export function useAppCommandKeyDispatch(): AppCommandProviderValue["handleKeybo
 }
 
 export interface AppCommandRunner {
+  buildAvailabilitySnapshot: (
+    target: EventTarget | null,
+    allowEditableFocus?: boolean,
+  ) => AppCommandAvailabilitySnapshot;
   dispatch: (command: KeyboardCommandId, target: EventTarget | null) => boolean;
   getShortcutCommand: AppCommandProviderValue["getShortcutCommand"];
   isCommandAvailable: (
@@ -838,11 +1136,18 @@ export interface AppCommandRunner {
   ) => boolean;
 }
 
+const EMPTY_AVAILABILITY_SNAPSHOT: AppCommandAvailabilitySnapshot = {
+  isAvailable: () => false,
+};
+
 export function useAppCommandRunner(): AppCommandRunner {
   const value = useContext(AppCommandContextValue);
 
   return useMemo(
     () => ({
+      buildAvailabilitySnapshot: (target, allowEditableFocus) =>
+        value?.buildAvailabilitySnapshot(target, allowEditableFocus) ??
+        EMPTY_AVAILABILITY_SNAPSHOT,
       dispatch: (command, target) => value?.dispatch(command, target) ?? false,
       getShortcutCommand: (event, commands) =>
         value?.getShortcutCommand(event, commands) ?? null,

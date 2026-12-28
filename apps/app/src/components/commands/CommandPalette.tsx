@@ -173,42 +173,48 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
   const ranActionRef = useRef(false);
 
   const buildActions = useCallback(
-    (target: EventTarget | null) => [
-      ...buildAppCommandActions({
-        target,
-        isCommandAvailable: runner.isCommandAvailable,
-        dispatch: runner.dispatch,
-        shortcuts,
-      }).filter(
-        (action) => !isChatOnlyMember || !action.id.startsWith("app:thread."),
-      ),
-      ...[
-        ...buildPluginPaletteActions({
-          slots: appPluginCommands,
-          threadId,
-          projectId,
-          openThreadPanel: getActiveThreadPanelOpener(),
-        }),
-        ...buildPluginComposerCommandActions({
-          slots: composerPluginCommands,
+    (target: EventTarget | null) => {
+      const availability = runner.buildAvailabilitySnapshot(target);
+
+      const isAvailable = (command: KeyboardCommandId) =>
+        availability.isAvailable(command);
+
+      return [
+        ...buildAppCommandActions({
           target,
-          isCommandAvailable: runner.isCommandAvailable,
+          isCommandAvailable: isAvailable,
           dispatch: runner.dispatch,
-        }),
-      ].map((action) => ({
-        ...action,
-        shortcut:
-          pluginShortcuts.get(pluginCommandIdSchema.parse(action.id)) ?? null,
-      })),
-    ],
+          shortcuts,
+        }).filter(
+          (action) => !isChatOnlyMember || !action.id.startsWith("app:thread."),
+        ),
+        ...[
+          ...buildPluginPaletteActions({
+            slots: appPluginCommands,
+            threadId,
+            projectId,
+            openThreadPanel: getActiveThreadPanelOpener(),
+          }),
+          ...buildPluginComposerCommandActions({
+            slots: composerPluginCommands,
+            target,
+            isCommandAvailable: isAvailable,
+            dispatch: runner.dispatch,
+          }),
+        ].map((action) => ({
+          ...action,
+          shortcut:
+            pluginShortcuts.get(pluginCommandIdSchema.parse(action.id)) ?? null,
+        })),
+      ];
+    },
     [
       appPluginCommands,
       composerPluginCommands,
       isChatOnlyMember,
       projectId,
       pluginShortcuts,
-      runner.dispatch,
-      runner.isCommandAvailable,
+      runner,
       shortcuts,
       threadId,
     ],

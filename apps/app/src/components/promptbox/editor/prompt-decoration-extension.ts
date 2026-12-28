@@ -61,9 +61,9 @@ const promptDecorationPluginKey = new PluginKey<PromptDecorationPluginState>(
 
 type PromptDecorationMeta = "refresh" | "deferred-rebuild";
 
-export const PROMPT_DECORATION_LARGE_DOC_SIZE = 100_000;
+export const PROMPT_DECORATION_LARGE_DOC_SIZE = 4_000;
 
-export const PROMPT_DECORATION_LARGE_DOC_REBUILD_DELAY_MS = 200;
+export const PROMPT_DECORATION_LARGE_DOC_REBUILD_DELAY_MS = 80;
 
 const EMPTY_SOURCES: readonly PromptDecorationSource[] = [];
 

@@ -24,6 +24,7 @@ import {
 } from "@/lib/attachment-diagnostics";
 import {
   getNativeFileResolver,
+  hasNativeFilePaths,
   partitionNativeFiles,
 } from "@/lib/native-files";
 import {
@@ -46,6 +47,7 @@ import {
 } from "./editor/prompt-editor-serialization";
 import { promptAttachmentKey } from "./attachment-anchor-focus";
 import {
+  pendingImageAnchorPathFor,
   registerPendingImageAnchor,
   uploadedAttachmentSource,
   type PendingAttachmentUpload,
@@ -66,6 +68,24 @@ const settledPendingImageAnchors = new Map<
 >();
 
 const livePendingImageBatches = new Set<string>();
+
+const pendingImageAnchorAliases = new Map<string, string>();
+
+export function withPendingImageAlias(
+  attachment: PromptDraftAttachment,
+): PromptDraftAttachment {
+  if (attachment.type !== "localImage" || attachment.alias !== undefined) {
+    return attachment;
+  }
+
+  const anchorPath = pendingImageAnchorPathFor(attachment);
+
+  if (anchorPath === null) return attachment;
+
+  const alias = pendingImageAnchorAliases.get(anchorPath);
+
+  return alias === undefined ? attachment : { ...attachment, alias };
+}
 
 const pendingImageAnchorListenersByDraft = new Map<
   string | null,
@@ -220,7 +240,6 @@ function recordImageAnchorHistory(
     .run();
   tr.step(new AttachmentHistoryStep(id, true));
   view.dispatch(markPromptImageAnchorSync(tr));
-  view.dispatch(closeHistory(view.state.tr));
 }
 
 type AttachFiles =
@@ -420,7 +439,11 @@ export function useAttachmentHistory({
             ? `draft-image:${id}:${index}`
             : pendingImageAnchorPath(id, index);
 
-          if (!localImages) registerLocalAttachmentPreview(anchorPath, file);
+          if (!localImages) {
+            registerLocalAttachmentPreview(anchorPath, file);
+            pendingImageAnchorAliases.set(anchorPath, label);
+          }
+
           anchors[index] = {
             label,
             path: anchorPath,
@@ -499,6 +522,8 @@ export function useAttachmentHistory({
           anchors.forEach((anchor) => {
             if (!anchor) return;
 
+            pendingImageAnchorAliases.delete(anchor.path);
+
             if (!pendingImageAnchorsRef.current.has(anchor.path)) {
               pendingImageAnchorsRef.current.set(anchor.path, "failed");
               releaseLocalAttachmentPreview(anchor.path);
@@ -520,6 +545,7 @@ export function useAttachmentHistory({
 
         if (
           resolver !== null &&
+          hasNativeFilePaths(files) &&
           files.some((file) => !nativeFilePathsRef.current.has(file))
         ) {
           const resolved = partitionNativeFiles(
@@ -640,15 +666,26 @@ export function useAttachmentHistory({
         });
 
         if (aliased.some((attachment, index) => attachment !== uploaded[index]))
-          onUpdateAttachmentsRef.current?.((current) =>
-            current.map((item) => {
+          onUpdateAttachmentsRef.current?.((current) => {
+            let changed = false;
+
+            const next = current.map((item) => {
               const match = uploaded.findIndex((attachment) =>
                 isSamePromptDraftAttachment(item, attachment),
               );
 
-              return match < 0 ? item : aliased[match]!;
-            }),
-          );
+              if (match < 0) return item;
+
+              const replacement = aliased[match]!;
+
+              if (item.alias === replacement.alias) return item;
+              changed = true;
+
+              return replacement;
+            });
+
+            return changed ? next : current;
+          });
 
         settleAnchors(
           settled.map(({ index, attachment }) => ({

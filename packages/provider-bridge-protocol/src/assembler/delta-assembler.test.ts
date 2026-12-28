@@ -1058,6 +1058,55 @@ describe("delta assembler (keyed provider turns)", () => {
     expect(events[0]).toMatchObject({ scope: turnScope(turnId) });
   });
 
+  it("emits turn/started once before the first vouched item, text, output, or input event", () => {
+    const assembler = createAssembler();
+
+    const events = assemble(
+      assembler,
+      textDelta({ providerItemId: "msg-1" }, "agentMessage", "hi", "turn-v1"),
+      {
+        kind: "item.textClose",
+        key: { providerItemId: "msg-1" },
+        channel: "agentMessage",
+        text: "hi",
+        providerTurnId: "turn-v1",
+      },
+      {
+        kind: "input.accepted",
+        clientRequestId: CREQ,
+        providerTurnId: "turn-v2",
+      },
+      {
+        kind: "item.outputDelta",
+        key: { providerItemId: "cmd-1" },
+        channel: "command",
+        text: "out\n",
+        providerTurnId: "turn-v2",
+      },
+    );
+
+    const turnV1 = assembler.getAppTurnId(THREAD_ID, "turn-v1") ?? "";
+    const turnV2 = assembler.getAppTurnId(THREAD_ID, "turn-v2") ?? "";
+
+    expect(types(events)).toEqual([
+      "turn/started",
+      "item/started",
+      "item/agentMessage/delta",
+      "item/completed",
+      "turn/started",
+      "turn/input/accepted",
+      "item/commandExecution/outputDelta",
+    ]);
+    expect(events[0]).toMatchObject({
+      type: "turn/started",
+      scope: turnScope(turnV1),
+    });
+    expect(events[4]).toMatchObject({
+      type: "turn/started",
+      scope: turnScope(turnV2),
+    });
+  });
+
   it("acknowledges vouched accepted input against the named turn, not a queue", () => {
     const assembler = createAssembler();
 

@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { performance as nodePerformance } from "node:perf_hooks";
+import {
+  constants as perfConstants,
+  performance as nodePerformance,
+} from "node:perf_hooks";
 import {
   currentEventLoopWorkLabel,
+  recordGcPauseForEventLoopWork,
   resetEventLoopWorkForTests,
   runEventLoopWork,
   runEventLoopWorkSync,
@@ -121,5 +125,21 @@ describe("event loop work snapshots", () => {
       }),
     ).resolves.toBe("GET /api/v1/threads/search");
     expect(currentEventLoopWorkLabel()).toBeNull();
+  });
+
+  it("attributes major GC pauses over 50ms and ignores minor or short pauses", () => {
+    recordGcPauseForEventLoopWork(120, perfConstants.NODE_PERFORMANCE_GC_MINOR);
+    recordGcPauseForEventLoopWork(50, perfConstants.NODE_PERFORMANCE_GC_MAJOR);
+    expect(takeEventLoopWorkWindowSnapshot().longestSynchronousWork).toBeNull();
+
+    recordGcPauseForEventLoopWork(
+      74.5,
+      perfConstants.NODE_PERFORMANCE_GC_MAJOR,
+    );
+    expect(takeEventLoopWorkWindowSnapshot()).toMatchObject({
+      longestSynchronousWork: "gc:major",
+      longestSynchronousWorkWallMs: 74.5,
+      longestSynchronousWorkCpuMs: 74.5,
+    });
   });
 });

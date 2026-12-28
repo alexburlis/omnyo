@@ -512,7 +512,6 @@ export function useThreadDecisionRequest(
 
   const sendMessageMutation = useSendThreadMessage();
   const [proseError, setProseError] = useState<string | null>(null);
-  const [proseBusy, setProseBusy] = useState(false);
 
   const decideApproval = useCallback(
     async (
@@ -567,30 +566,28 @@ export function useThreadDecisionRequest(
     async (draft: PromptDraftState, onDismiss?: () => void) => {
       if (isPromptDraftInputEmpty(draft)) return;
       setProseError(null);
-      setProseBusy(true);
+      shellHaptic("success");
+      onDismiss?.();
+      onResolved?.("prose_ask");
 
-      try {
-        await sendMessageMutation.mutateAsync({
+      void sendMessageMutation
+        .mutateAsync({
           id: threadId,
           input: promptDraftToInput(draft),
           mode: "queue-if-active",
-        });
-        shellHaptic("success");
-        onDismiss?.();
-        onResolved?.("prose_ask");
-      } catch (error) {
-        shellHaptic("error");
-        setProseError(
-          getMutationErrorMessage({
+        })
+        .catch((error: unknown) => {
+          shellHaptic("error");
+
+          const message = getMutationErrorMessage({
             error,
             fallbackMessage: "Couldn’t send reply",
             lifecycleOperation: "send_message",
-          }),
-        );
-        throw error;
-      } finally {
-        setProseBusy(false);
-      }
+          });
+
+          setProseError(message);
+          appToast.error("Couldn’t send reply", { description: message });
+        });
     },
     [onResolved, sendMessageMutation, threadId],
   );
@@ -736,7 +733,7 @@ export function useThreadDecisionRequest(
         interactionId: null,
         askedAt: target.askedAt,
         needsYou: target.needsYou,
-        busy: proseBusy || sendMessageMutation.isPending,
+        busy: false,
         error: proseError,
         sendReply: (draft) => sendProseReply(draft, target.onDismiss),
         dismiss: () => {

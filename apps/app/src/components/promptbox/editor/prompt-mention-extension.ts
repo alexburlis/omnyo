@@ -140,13 +140,6 @@ export const PromptMentionExtension = Mention.extend({
       renderMentionLabel(attrs),
     ];
   },
-  suggestion: {
-    char: "@",
-    items: () => [],
-    render: () => ({
-      onStart: () => undefined,
-      onUpdate: () => undefined,
-      onExit: () => undefined,
-    }),
-  },
+
+  suggestions: [],
 });
