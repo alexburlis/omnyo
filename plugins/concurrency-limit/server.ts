@@ -63,6 +63,8 @@ const RESERVATION_MS = 2 * 60 * 1000;
 
 const MOVE_COOLDOWN_MS = 30_000;
 
+const NO_TARGET_BACKOFF_MAX_MS = 60_000;
+
 const HEALTH_POLL_MS = 5_000;
 
 const HEALTH_CACHE_TTL_MS = 2_000;
@@ -666,6 +668,8 @@ export default async function concurrencyLimitPlugin(
 
     await api.storage.kv.set(CONFIGURATION_KEY, normalized);
     configuration = normalized;
+    cooldownUntil.clear();
+    noTargetAttempts.clear();
     api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
     api.realtime.publish(DISPATCH_READINESS_CHANGED_CHANNEL, {});
     await api.experimental_hooks.recheck("message.dispatch");
@@ -1316,16 +1320,24 @@ export default async function concurrencyLimitPlugin(
     }
   }
 
-  async function ensureFreshHealth(): Promise<void> {
+  async function ensureFreshHealth(options?: {
+    staleWhileRevalidate?: boolean;
+  }): Promise<void> {
     if (typeof api.sdk.hosts.health !== "function") return;
     const now = Date.now();
 
-    if (
-      lastHealthPollAt !== null &&
-      now >= lastHealthPollAt &&
-      now - lastHealthPollAt < HEALTH_CACHE_TTL_MS
-    )
-      return;
+    if (lastHealthPollAt !== null && now >= lastHealthPollAt) {
+      const age = now - lastHealthPollAt;
+
+      if (age < HEALTH_CACHE_TTL_MS) return;
+
+      if (options?.staleWhileRevalidate && age < MACHINE_STALE_MS) {
+        void fetchHostHealth();
+
+        return;
+      }
+    }
+
     await fetchHostHealth();
   }
 
@@ -1336,6 +1348,11 @@ export default async function concurrencyLimitPlugin(
     const { changed } = await fetchHostHealth(signal);
 
     if (signal.aborted) return;
+
+    if (changed) {
+      cooldownUntil.clear();
+      noTargetAttempts.clear();
+    }
 
     if (
       changed ||
@@ -1399,6 +1416,8 @@ export default async function concurrencyLimitPlugin(
           api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
 
           if (connected || hostId === undefined) {
+            cooldownUntil.clear();
+            noTargetAttempts.clear();
             requestRefresh(hostId);
             void pollHostHealth(signal, true);
           }
@@ -1470,6 +1489,7 @@ export default async function concurrencyLimitPlugin(
   const waiting = new Map<string, PendingRoute>();
   const reservations = new Map<string, { hostId: string; expiresAt: number }>();
   const cooldownUntil = new Map<string, number>();
+  const noTargetAttempts = new Map<string, number>();
   const moveAttempts = new Map<string, number>();
   const movesInFlight = new Set<string>();
   const reportedNoTarget = new Set<string>();
@@ -1508,6 +1528,7 @@ export default async function concurrencyLimitPlugin(
     waiting.delete(threadId);
     reservations.delete(threadId);
     cooldownUntil.delete(threadId);
+    noTargetAttempts.delete(threadId);
     moveAttempts.delete(threadId);
     reportedNoTarget.delete(threadId);
     heldHome.delete(threadId);
@@ -1522,6 +1543,8 @@ export default async function concurrencyLimitPlugin(
 
   async function freeCapacity(threadId: string): Promise<void> {
     forgetThread(threadId);
+    cooldownUntil.clear();
+    noTargetAttempts.clear();
     await api.experimental_hooks.recheck("message.dispatch");
     attemptAllOverflow();
   }
@@ -1739,7 +1762,7 @@ export default async function concurrencyLimitPlugin(
           declaredNeeds(overflow, thread.projectId) === null
             ? detectProjectAnyOs(thread.projectId, origin)
             : false,
-          ensureFreshHealth(),
+          ensureFreshHealth({ staleWhileRevalidate: true }),
         ]);
 
         if (!current() || running.some((entry) => entry.id === threadId))
@@ -1815,6 +1838,18 @@ export default async function concurrencyLimitPlugin(
         });
 
         if (target === null) {
+          if (current()) {
+            const attempts = noTargetAttempts.get(threadId) ?? 0;
+
+            const backoffMs = Math.min(
+              NO_TARGET_BACKOFF_MAX_MS,
+              MOVE_COOLDOWN_MS * 2 ** Math.min(attempts, 1),
+            );
+
+            noTargetAttempts.set(threadId, attempts + 1);
+            cooldownUntil.set(threadId, Date.now() + backoffMs);
+          }
+
           if (!reportedNoTarget.has(threadId)) {
             reportedNoTarget.add(threadId);
 
@@ -1833,6 +1868,7 @@ export default async function concurrencyLimitPlugin(
           return;
         }
 
+        noTargetAttempts.delete(threadId);
         reservations.set(threadId, {
           hostId: target.hostId,
           expiresAt: now + RESERVATION_MS,
@@ -2065,7 +2101,7 @@ export default async function concurrencyLimitPlugin(
         activeOrigin(configuration.overflow, host.id);
 
       if (moved || movable) {
-        await ensureFreshHealth();
+        await ensureFreshHealth({ staleWhileRevalidate: true });
 
         const problem = placementProblem(
           host.id,

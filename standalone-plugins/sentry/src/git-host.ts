@@ -1150,6 +1150,19 @@ export class GitHost {
         throw new Error("The absent checkout still has a Git registration");
 
       if (baseSha === null) return { removed: true as const, preservedSha: null };
+
+      const refCheck = await this.runCommand(
+        "git",
+        ["show-ref", "--verify", "--quiet", sourceBranch],
+        source,
+        15_000,
+        true,
+        this.signal,
+      );
+
+      if (refCheck.exitCode === 1) return { removed: true as const, preservedSha: null };
+
+      if (refCheck.exitCode !== 0) throw new Error("Git validation failed: show-ref");
       const retained = shaSchema.parse(await branchHead());
       await this.git(source, "merge-base", "--is-ancestor", baseSha, retained);
 

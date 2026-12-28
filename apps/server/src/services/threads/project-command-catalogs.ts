@@ -74,10 +74,16 @@ interface CatalogBinding {
 
 export const COMMAND_CATALOG_RECONCILE_MS = 120_000;
 
+const COMMAND_CATALOG_CHANGED_RETRY_MS = 1_000;
+
 export class ProjectCommandCatalogs {
   private readonly entries = new Map<string, CatalogEntry>();
   private readonly bindings = new Map<string, CatalogBinding>();
   private readonly pending = new Set<Promise<CommandListResponse>>();
+  private readonly retryTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >();
   private readonly queue: CatalogJob[] = [];
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly unsubscribe: () => void;
@@ -197,14 +203,8 @@ export class ProjectCommandCatalogs {
       { type: "command-catalog-change" }
     >["scopes"],
   ): void {
-    const sourceOwner = getHost(this.deps.db, hostId)?.ownerUserId;
-
     for (const entry of [...this.entries.values()]) {
-      if (entry.scope.hostId !== hostId) {
-        if (sourceOwner && entry.scope.request.ownerUserId === sourceOwner)
-          this.maintain(entry);
-        continue;
-      }
+      if (entry.scope.hostId !== hostId) continue;
 
       if (
         scopes !== undefined &&
@@ -234,6 +234,9 @@ export class ProjectCommandCatalogs {
     this.disposed = true;
     this.unsubscribe();
     clearInterval(this.timer);
+
+    for (const timer of this.retryTimers.values()) clearTimeout(timer);
+    this.retryTimers.clear();
 
     for (const entry of this.entries.values()) entry.bindingVersion++;
     await Promise.allSettled(this.pending);
@@ -288,6 +291,13 @@ export class ProjectCommandCatalogs {
 
   private forget(entry: CatalogEntry): void {
     if (this.entries.get(entry.scope.key) !== entry) return;
+    const retryTimer = this.retryTimers.get(entry.scope.key);
+
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      this.retryTimers.delete(entry.scope.key);
+    }
+
     this.entries.delete(entry.scope.key);
     this.bytes -= entry.bytes;
     entry.bindingVersion++;
@@ -775,6 +785,38 @@ export class ProjectCommandCatalogs {
 
   private fail(entry: CatalogEntry, error: unknown): void {
     if (this.disposed || this.entries.get(entry.scope.key) !== entry) return;
+
+    if (
+      error instanceof ApiError &&
+      error.body.code === "command_catalog_changed"
+    ) {
+      this.deps.logger.debug(
+        {
+          projectId: entry.scope.request.projectId,
+          providerId: entry.scope.request.provider,
+          hostId: entry.scope.hostId,
+          code: error.body.code,
+          preservedState: entry.snapshot.state,
+        },
+        "Command catalog changed during discovery; scheduling retry",
+      );
+
+      if (!this.retryTimers.has(entry.scope.key)) {
+        const key = entry.scope.key;
+
+        const timer = setTimeout(() => {
+          this.retryTimers.delete(key);
+
+          if (this.disposed || this.entries.get(key) !== entry) return;
+          this.maintain(entry);
+        }, COMMAND_CATALOG_CHANGED_RETRY_MS);
+
+        timer.unref?.();
+        this.retryTimers.set(key, timer);
+      }
+
+      return;
+    }
 
     const unavailable =
       error instanceof ApiError && error.body.code === "host_unavailable";

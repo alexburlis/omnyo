@@ -2252,6 +2252,8 @@ interface LatestThreadStateCacheEntry {
   rewriteEpoch: string;
   latestSequence: number | null;
   scannedThroughSequence: number;
+  row: StoredEventRow | null;
+  totalChanges: number;
 }
 
 interface LatestThreadStateScanRow {
@@ -2262,7 +2264,10 @@ interface LatestThreadStateScanRow {
 
 type LatestThreadStates = Map<
   string,
-  Pick<LatestThreadStateCacheEntry, "latestSequence" | "scannedThroughSequence">
+  Pick<
+    LatestThreadStateCacheEntry,
+    "latestSequence" | "scannedThroughSequence" | "row"
+  >
 >;
 
 interface LatestThreadStateRead {
@@ -2271,6 +2276,10 @@ interface LatestThreadStateRead {
 }
 
 const LATEST_THREAD_STATE_CACHE_LIMIT = 50_000;
+
+const LATEST_THREAD_STATE_CACHED_ROW_MAX_DATA_CHARS = 16_384;
+
+const TIMELINE_HEAD_STATE_SCAN_CHUNK_SIZE = 200;
 
 const THREAD_STATE_TYPES_PREDICATE = sql.raw(
   `IN (${(
@@ -2382,14 +2391,51 @@ function listThreadStateRowsAtSequences(
     .all();
 }
 
+function getDatabaseTotalChanges(db: DbConnection): number {
+  return (
+    db.get<{ count: number }>(sql`SELECT total_changes() AS count`)?.count ?? -1
+  );
+}
+
+function listExistingThreadStateLocations(
+  db: DbConnection,
+  locations: readonly (readonly [threadId: string, sequence: number])[],
+): Set<string> {
+  if (locations.length === 0) return new Set();
+
+  const rows = db.all<{ threadId: string }>(sql`
+    SELECT json_extract(requested.value, '$[0]') AS threadId
+    FROM json_each(${JSON.stringify(locations)}) AS requested
+    WHERE EXISTS (
+      SELECT 1
+      FROM ${events} AS candidate INDEXED BY events_thread_state_thread_sequence_idx
+      WHERE candidate.thread_id = json_extract(requested.value, '$[0]')
+        AND candidate.sequence = json_extract(requested.value, '$[1]')
+        AND candidate.type ${THREAD_STATE_TYPES_PREDICATE}
+    )
+  `);
+
+  return new Set(rows.map((row) => row.threadId));
+}
+
 function readLatestThreadStates(
   db: DbConnection,
   kind: string,
   threadIds: readonly string[],
   cached: ReadonlyMap<string, LatestThreadStateCacheEntry>,
+  totalChanges: number,
 ): LatestThreadStateRead {
   const states: LatestThreadStates = new Map();
+  const fetchStates: LatestThreadStates = new Map();
   const rescanThreadIds: string[] = [];
+  const rows: StoredEventRow[] = [];
+
+  const pendingRowChecks: (readonly [
+    threadId: string,
+    sequence: number,
+    entry: LatestThreadStateCacheEntry,
+    scannedThroughSequence: number,
+  ])[] = [];
 
   for (const scan of scanLatestThreadStateSequences(
     db,
@@ -2410,16 +2456,104 @@ function readLatestThreadStates(
       continue;
     }
 
-    states.set(scan.threadId, {
-      latestSequence: scan.matchedSequence ?? entry?.latestSequence ?? null,
+    if (scan.matchedSequence !== null) {
+      const state = {
+        latestSequence: scan.matchedSequence,
+        scannedThroughSequence,
+        row: null,
+      };
+
+      states.set(scan.threadId, state);
+      fetchStates.set(scan.threadId, state);
+      continue;
+    }
+
+    const latestSequence = entry?.latestSequence ?? null;
+
+    if (latestSequence === null) {
+      states.set(scan.threadId, {
+        latestSequence: null,
+        scannedThroughSequence,
+        row: null,
+      });
+      continue;
+    }
+
+    if (entry !== undefined && entry.row !== null) {
+      if (entry.totalChanges === totalChanges) {
+        rows.push(entry.row);
+        states.set(scan.threadId, {
+          latestSequence,
+          scannedThroughSequence,
+          row: entry.row,
+        });
+      } else {
+        pendingRowChecks.push([
+          scan.threadId,
+          latestSequence,
+          entry,
+          scannedThroughSequence,
+        ]);
+      }
+
+      continue;
+    }
+
+    const state = {
+      latestSequence,
       scannedThroughSequence,
-    });
+      row: null,
+    };
+
+    states.set(scan.threadId, state);
+    fetchStates.set(scan.threadId, state);
   }
 
-  const rows = listThreadStateRowsAtSequences(db, kind, states);
-  const foundThreadIds = new Set(rows.map((row) => row.threadId));
+  if (pendingRowChecks.length > 0) {
+    const presentThreadIds = listExistingThreadStateLocations(
+      db,
+      pendingRowChecks.map(
+        ([threadId, sequence]) => [threadId, sequence] as const,
+      ),
+    );
 
-  for (const [threadId, state] of states) {
+    for (const [
+      threadId,
+      sequence,
+      entry,
+      scannedThroughSequence,
+    ] of pendingRowChecks) {
+      if (presentThreadIds.has(threadId) && entry.row !== null) {
+        rows.push(entry.row);
+        states.set(threadId, {
+          latestSequence: sequence,
+          scannedThroughSequence,
+          row: entry.row,
+        });
+      } else {
+        rescanThreadIds.push(threadId);
+      }
+    }
+  }
+
+  const fetchedRows = listThreadStateRowsAtSequences(db, kind, fetchStates);
+  const foundThreadIds = new Set<string>();
+
+  for (const row of fetchedRows) {
+    foundThreadIds.add(row.threadId);
+    rows.push(row);
+
+    const state = states.get(row.threadId);
+
+    if (
+      state !== undefined &&
+      row.data.length <= LATEST_THREAD_STATE_CACHED_ROW_MAX_DATA_CHARS
+    ) {
+      state.row = row;
+    }
+  }
+
+  for (const [threadId, state] of fetchStates) {
     if (state.latestSequence !== null && !foundThreadIds.has(threadId)) {
       states.delete(threadId);
       rescanThreadIds.push(threadId);
@@ -2432,6 +2566,7 @@ function readLatestThreadStates(
       kind,
       rescanThreadIds,
       new Map(),
+      totalChanges,
     );
 
     rows.push(...rescanned.rows);
@@ -2461,7 +2596,7 @@ export function listLatestThreadStateEventRowsByThreadIds(
   }
 
   if (db.$client.inTransaction) {
-    return readLatestThreadStates(db, args.kind, threadIds, new Map()).rows;
+    return readLatestThreadStates(db, args.kind, threadIds, new Map(), -1).rows;
   }
 
   let cache = latestThreadStateCaches.get(db);
@@ -2472,6 +2607,7 @@ export function listLatestThreadStateEventRowsByThreadIds(
   }
 
   const dataVersion = getDatabaseDataVersion(db);
+  const totalChanges = getDatabaseTotalChanges(db);
   const rewriteEpochs = listThreadRewriteEpochs(db, threadIds);
   const cacheKey = (threadId: string) => JSON.stringify([threadId, args.kind]);
   const cached = new Map<string, LatestThreadStateCacheEntry>();
@@ -2490,7 +2626,13 @@ export function listLatestThreadStateEventRowsByThreadIds(
     }
   }
 
-  const read = readLatestThreadStates(db, args.kind, threadIds, cached);
+  const read = readLatestThreadStates(
+    db,
+    args.kind,
+    threadIds,
+    cached,
+    totalChanges,
+  );
 
   for (const [threadId, state] of read.states) {
     const rewriteEpoch = rewriteEpochs.get(threadId);
@@ -2503,6 +2645,7 @@ export function listLatestThreadStateEventRowsByThreadIds(
       ...state,
       dataVersion,
       rewriteEpoch,
+      totalChanges,
     });
   }
 
@@ -2528,43 +2671,116 @@ export function listLatestTimelineHeadStateEventRows(
     legacyCoreThreadStateInputKindsV1(kind),
   );
 
-  return db
+  const matchedSequences = new Set<number>();
+
+  if (kindGroups.length > 0) {
+    const remainingGroups = new Set<number>(
+      kindGroups.map((_, index) => index),
+    );
+
+    const groupIndicesByKind = new Map<string, number[]>();
+
+    for (let groupIndex = 0; groupIndex < kindGroups.length; groupIndex += 1) {
+      for (const kind of kindGroups[groupIndex] ?? []) {
+        const indices = groupIndicesByKind.get(kind);
+
+        if (indices === undefined) {
+          groupIndicesByKind.set(kind, [groupIndex]);
+        } else {
+          indices.push(groupIndex);
+        }
+      }
+    }
+
+    let cursorBeforeSequence = args.beforeSequence;
+
+    while (remainingGroups.size > 0) {
+      const chunk = db.all<{
+        sequence: number;
+        stateKind: unknown;
+        type: ThreadEventType;
+      }>(sql`
+        SELECT
+          candidate.sequence AS sequence,
+          candidate.type AS type,
+          CASE
+            WHEN candidate.type = 'thread/extensionState/updated'
+              THEN json_extract(candidate.data, '$.kind')
+            ELSE NULL
+          END AS stateKind
+        FROM ${events} AS candidate INDEXED BY events_thread_state_thread_sequence_idx
+        WHERE candidate.thread_id = ${args.threadId}
+          AND candidate.sequence < ${cursorBeforeSequence}
+          AND candidate.type ${THREAD_STATE_TYPES_PREDICATE}
+        ORDER BY candidate.sequence DESC
+        LIMIT ${TIMELINE_HEAD_STATE_SCAN_CHUNK_SIZE}
+      `);
+
+      for (const row of chunk) {
+        if (row.type !== "thread/extensionState/updated") {
+          matchedSequences.add(row.sequence);
+          remainingGroups.clear();
+          break;
+        }
+
+        if (typeof row.stateKind !== "string") continue;
+        const indices = groupIndicesByKind.get(row.stateKind);
+
+        if (indices === undefined) continue;
+
+        for (const groupIndex of indices) {
+          if (remainingGroups.delete(groupIndex)) {
+            matchedSequences.add(row.sequence);
+          }
+        }
+
+        if (remainingGroups.size === 0) break;
+      }
+
+      if (
+        remainingGroups.size === 0 ||
+        chunk.length < TIMELINE_HEAD_STATE_SCAN_CHUNK_SIZE
+      ) {
+        break;
+      }
+
+      cursorBeforeSequence = chunk[chunk.length - 1]!.sequence;
+    }
+  }
+
+  const rows =
+    matchedSequences.size === 0
+      ? []
+      : db
+          .select(storedEventRowFields)
+          .from(sql`${events} INDEXED BY events_thread_sequence_idx`)
+          .where(
+            and(
+              eq(events.threadId, args.threadId),
+              inArray(events.sequence, [...matchedSequences]),
+            ),
+          )
+          .all();
+
+  const planStepsRow = db
     .select(storedEventRowFields)
     .from(events)
     .where(
-      sql`${events}.rowid IN (
-        SELECT (
-          SELECT candidate.rowid
-          FROM ${events} AS candidate INDEXED BY events_thread_state_thread_sequence_idx
-          WHERE candidate.thread_id = ${args.threadId}
-            AND candidate.sequence < ${args.beforeSequence}
-            AND candidate.type ${THREAD_STATE_TYPES_PREDICATE}
-            AND (
-              candidate.type <> 'thread/extensionState/updated'
-              OR json_extract(candidate.data, '$.kind') IN (
-                SELECT value FROM json_each(requested.value)
-              )
-            )
-          ORDER BY candidate.sequence DESC
-          LIMIT 1
-        )
-        FROM json_each(${JSON.stringify(kindGroups)}) AS requested
-        UNION ALL
-        SELECT (
-          SELECT candidate.rowid
-          FROM ${events} AS candidate
-          WHERE candidate.thread_id = ${args.threadId}
-            AND candidate.sequence < ${args.beforeSequence}
-            AND (
-              (candidate.item_kind = 'planSteps' AND candidate.type = 'item/completed')
-              OR candidate.type = 'turn/plan/updated'
-            )
-          ORDER BY candidate.sequence DESC
-          LIMIT 1
-        )
-      )`,
+      and(
+        eq(events.threadId, args.threadId),
+        lt(events.sequence, args.beforeSequence),
+        sql`((${events.itemKind} = 'planSteps' AND ${events.type} = 'item/completed') OR ${events.type} = 'turn/plan/updated')`,
+      ),
     )
-    .all();
+    .orderBy(desc(events.sequence))
+    .limit(1)
+    .get();
+
+  if (planStepsRow !== undefined) {
+    rows.push(planStepsRow);
+  }
+
+  return rows;
 }
 
 const prepareOpenTurnInputAcceptedRows = (db: DbQueryConnection) => {
@@ -3433,7 +3649,7 @@ function listStoredTurnClientRequestRows(
 
   return db
     .select(storedEventRowSqlFields(null))
-    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .from(sql`${events} INDEXED BY events_thread_type_sequence_idx`)
     .where(
       and(
         eq(events.threadId, args.threadId),
@@ -3984,20 +4200,14 @@ export function getStoredConversationOutlineProjectionState(
 ) {
   const crossTurnState = db
     .select({ sequence: events.sequence })
-    .from(events)
+    .from(sql`${events} INDEXED BY events_thread_type_item_kind_sequence_idx`)
     .where(
       and(
         eq(events.threadId, args.threadId),
         gte(events.sequence, args.classificationSequenceStart),
-        inArray(events.type, [
-          "item/started",
-          "item/completed",
-          "item/backgroundTask/progress",
-          "item/backgroundTask/completed",
-          "item/delegation/progress",
-          "item/delegation/completed",
-        ]),
-        inArray(events.itemKind, ["backgroundTask", "delegation"]),
+        sql.raw(
+          `"events"."item_kind" IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall') AND "events"."type" IN ('item/started', 'item/completed', 'item/backgroundTask/progress', 'item/backgroundTask/completed', 'item/delegation/progress', 'item/delegation/completed') AND "events"."item_kind" IN ('backgroundTask', 'delegation')`,
+        ),
       ),
     )
     .limit(1)

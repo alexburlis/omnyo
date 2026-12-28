@@ -1,6 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isPathWithinDirectory } from "@omnyo/process-utils";
+import { ExpectedCommandDispatchError } from "../command-errors.js";
+
+const DISCOVERY_RETRY_BACKOFF_MS = [150, 400] as const;
 
 type Observe = (filePath: string, shallow?: boolean) => Promise<void>;
 
@@ -64,8 +67,17 @@ export class CatalogCache<T> {
 
   constructor(_options?: CatalogObservationOptions) {}
 
-  invalidate(): void {
+  invalidate(scope?: CatalogCacheScope): void {
     for (const entry of this.entries.values()) {
+      if (
+        scope !== undefined &&
+        (entry.scope === null ||
+          entry.scope.cwd !== scope.cwd ||
+          entry.scope.providerId !== scope.providerId)
+      ) {
+        continue;
+      }
+
       entry.version++;
       entry.rescanVersion++;
     }
@@ -169,8 +181,18 @@ export class CatalogCache<T> {
           rescanVersion !== current.rescanVersion ||
           !(await this.unchanged(stamps)) ||
           validationVersion !== current.version
-        )
+        ) {
+          const backoffMs = DISCOVERY_RETRY_BACKOFF_MS[attempt];
+
+          if (backoffMs !== undefined) {
+            await new Promise((resolve) => setTimeout(resolve, backoffMs));
+
+            if (this.disposed) throw new Error("Command catalog is closed");
+          }
+
           continue;
+        }
+
         current.stamps = stamps;
 
         for (const rootKey of rootKeys) {
@@ -208,7 +230,8 @@ export class CatalogCache<T> {
         return snapshot;
       }
 
-      throw new Error(
+      throw new ExpectedCommandDispatchError(
+        "command_catalog_changed",
         "Command catalog changed during discovery; retry after edits finish",
       );
     })();

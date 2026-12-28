@@ -10,17 +10,34 @@ const PER_HOST_CONCURRENCY = 2;
 
 const GLOBAL_CONCURRENCY = 4;
 
+const HOST_RECONNECT_PREWARM_COOLDOWN_MS = 5 * 60_000;
+
 export function installProviderModelCatalogPrewarm(
   deps: LoggedWorkSessionDeps,
 ): { stop(): void } {
   const pendingHosts = new Set<string>();
   const runningHosts = new Set<string>();
+  const lastSuccessAtByHost = new Map<string, number>();
   const globalSlots = createConcurrencySemaphore(GLOBAL_CONCURRENCY);
   let stopped = false;
 
-  function request(hostId: string): void {
+  function request(
+    hostId: string,
+    options?: { bypassCooldown?: boolean },
+  ): void {
     if (stopped) {
       return;
+    }
+
+    if (!options?.bypassCooldown) {
+      const lastSuccessAt = lastSuccessAtByHost.get(hostId);
+
+      if (
+        lastSuccessAt !== undefined &&
+        Date.now() - lastSuccessAt < HOST_RECONNECT_PREWARM_COOLDOWN_MS
+      ) {
+        return;
+      }
     }
 
     pendingHosts.add(hostId);
@@ -115,6 +132,15 @@ export function installProviderModelCatalogPrewarm(
         }
       }),
     );
+
+    if (
+      !stopped &&
+      !isServerMoveFrozen(deps.db) &&
+      deps.hub.getDaemonSessionIdForHost(hostId) === sessionId
+    ) {
+      lastSuccessAtByHost.set(hostId, Date.now());
+    }
+
     deps.logger.info(
       { hostId, providerCount, durationMs: Date.now() - startedAt },
       "Provider model catalog prewarm pass finished",
@@ -132,13 +158,14 @@ export function installProviderModelCatalogPrewarm(
       message.changes.includes("provider-registrations-changed")
     ) {
       for (const hostId of deps.hub.listConnectedHostIds()) {
-        request(hostId);
+        lastSuccessAtByHost.delete(hostId);
+        request(hostId, { bypassCooldown: true });
       }
     }
   });
 
   for (const hostId of deps.hub.listConnectedHostIds()) {
-    request(hostId);
+    request(hostId, { bypassCooldown: true });
   }
 
   return {
@@ -146,6 +173,7 @@ export function installProviderModelCatalogPrewarm(
       stopped = true;
       unsubscribe();
       pendingHosts.clear();
+      lastSuccessAtByHost.clear();
     },
   };
 }

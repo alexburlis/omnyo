@@ -415,6 +415,18 @@ function evaluate(
     };
   }
 
+  if (
+    failure !== null &&
+    active &&
+    (failure.code === "auth_required" || failure.code === "missing_executable")
+  ) {
+    return {
+      kind: "serve",
+      result: { kind: "error", code: failure.code, detail: failure.detail },
+      backgroundRefresh: false,
+    };
+  }
+
   if (access.kind === "validation" || failure === null) {
     return { kind: "wait" };
   }
