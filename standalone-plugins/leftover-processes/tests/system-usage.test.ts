@@ -1,11 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  GPU_CACHE_TTL_MS,
   parseMacGpuPercent,
   parseNvidiaGpuPercent,
   parseWindowsGpuPercent,
+  readGpuPercent,
+  resetGpuCacheForTests,
   systemCpuPercent,
   type CpuSample,
 } from "../system-usage";
+
+afterEach(() => {
+  resetGpuCacheForTests();
+});
 
 function cpu(user: number, idle: number): CpuSample[number] {
   return { model: "test", speed: 1000, times: { user, idle, sys: 0, nice: 0, irq: 0 } };
@@ -91,5 +98,36 @@ describe("whole-machine counters", () => {
     ]) {
       expect(parseWindowsGpuPercent(output)).toBeNull();
     }
+  });
+
+  it("caches GPU probe results for 10s and coalesces concurrent callers", async () => {
+    let clock = 1_000;
+    let release!: () => void;
+
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const probe = vi.fn(async () => {
+      await gate;
+
+      return 42;
+    });
+
+    const signal = new AbortController().signal;
+    const first = readGpuPercent(signal, { probe, now: () => clock });
+    const second = readGpuPercent(signal, { probe, now: () => clock });
+    expect(first).toBe(second);
+    release();
+    expect(await first).toBe(42);
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    clock += GPU_CACHE_TTL_MS - 1;
+    expect(await readGpuPercent(signal, { probe, now: () => clock })).toBe(42);
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    clock += 2;
+    expect(await readGpuPercent(signal, { probe, now: () => clock })).toBe(42);
+    expect(probe).toHaveBeenCalledTimes(2);
   });
 });

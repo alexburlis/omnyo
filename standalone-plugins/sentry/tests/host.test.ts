@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearRevParseNegativeCacheForTests, GitHost } from "../src/git-host";
+import { clearRevParseNegativeCacheForTests, GitHost, GitValidationError } from "../src/git-host";
 
 const scratch: string[] = [];
 
@@ -167,28 +167,79 @@ describe("repository resource and verification boundary", () => {
     await expect(readFile(join(path, "dirty.txt"), "utf8")).resolves.toBe("leftover debug\n");
   });
 
-  it("negative-caches failing rev-parse --show-toplevel checks across GitHost instances", async () => {
-    const root = await mkdtemp(join(tmpdir(), "sentry-neg-cache-"));
-    scratch.push(root);
+  it("negative-caches failing rev-parse --show-toplevel checks across GitHost instances with backoff", async () => {
+    vi.useFakeTimers();
 
-    const runCommand = vi.fn(async () => ({
-      exitCode: 128,
-      output: "fatal: not a git repository",
-      durationMs: 1,
-      outputBytes: 27,
-    }));
+    try {
+      const root = await mkdtemp(join(tmpdir(), "sentry-neg-cache-"));
+      scratch.push(root);
 
-    const firstHost = new GitHost(undefined, undefined, runCommand);
-    expect(await firstHost.discoverRepositories(root)).toEqual([]);
-    expect(runCommand).toHaveBeenCalledTimes(1);
+      const runCommand = vi.fn(async () => ({
+        exitCode: 128,
+        output: "fatal: not a git repository",
+        durationMs: 1,
+        outputBytes: 27,
+      }));
 
-    const secondHost = new GitHost(undefined, undefined, runCommand);
-    expect(await secondHost.discoverRepositories(root)).toEqual([]);
-    expect(runCommand).toHaveBeenCalledTimes(1);
+      const firstHost = new GitHost(undefined, undefined, runCommand);
+      expect(await firstHost.discoverRepositories(root)).toEqual([]);
+      expect(runCommand).toHaveBeenCalledTimes(1);
 
-    await expect(secondHost.inspectRepository(root, "main", null)).rejects.toThrow(
-      "Git validation failed: rev-parse",
-    );
-    expect(runCommand).toHaveBeenCalledTimes(1);
+      const secondHost = new GitHost(undefined, undefined, runCommand);
+      expect(await secondHost.discoverRepositories(root)).toEqual([]);
+      expect(runCommand).toHaveBeenCalledTimes(1);
+
+      await expect(secondHost.inspectRepository(root, "main", null)).rejects.toThrow(
+        "Not a git repository",
+      );
+      expect(runCommand).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+      expect(await secondHost.probeRepositoryRoot(root)).toEqual({
+        kind: "not-git-repository",
+        path: root,
+      });
+      expect(runCommand).toHaveBeenCalledTimes(2);
+
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+      expect(await secondHost.probeRepositoryRoot(root)).toEqual({
+        kind: "not-git-repository",
+        path: root,
+      });
+      expect(runCommand).toHaveBeenCalledTimes(2);
+
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(await secondHost.probeRepositoryRoot(root)).toEqual({
+        kind: "not-git-repository",
+        path: root,
+      });
+      expect(runCommand).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("distinguishes missing baseRef from non-git directories without poisoning root cache", async () => {
+    const f = await fixture();
+    const host = new GitHost();
+
+    expect(await host.probeRepositoryRoot(f.source)).toEqual({
+      kind: "ok",
+      value: await host.probeRepositoryRoot(f.source).then((r) => (r.kind === "ok" ? r.value : "")),
+    });
+    expect(await host.probeCommitRef(f.source, "does-not-exist")).toEqual({
+      kind: "missing-ref",
+      path: f.source,
+      ref: "does-not-exist",
+    });
+
+    await expect(host.inspectRepository(f.source, "does-not-exist", null)).rejects.toMatchObject({
+      name: "GitValidationError",
+      code: "missing-ref",
+      message: "Git ref not found: does-not-exist",
+    } satisfies Partial<GitValidationError>);
+
+    const valid = await host.inspectRepository(f.source, "main", null);
+    expect(valid.branch).toBe("main");
   });
 });

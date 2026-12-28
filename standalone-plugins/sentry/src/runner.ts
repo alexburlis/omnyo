@@ -147,15 +147,109 @@ type RunnerLifecycle =
     }
   | { kind: "disposed" };
 
-const NON_GIT_REPOSITORY_TTL_MS = 5 * 60_000;
+const NON_GIT_REPOSITORY_BASE_TTL_MS = 10 * 60_000;
+
+const NON_GIT_REPOSITORY_MAX_TTL_MS = 60 * 60_000;
+
+const MISSING_REF_BASE_TTL_MS = 2 * 60_000;
+
+const MISSING_REF_MAX_TTL_MS = 15 * 60_000;
 
 const NON_GIT_REPOSITORY_MAX_ENTRIES = 512;
+
+type NegativeCacheEntry = {
+  expiresAt: number;
+  failures: number;
+};
+
+export type RepositoryInspectFailureKind = "not-git-repository" | "missing-ref";
+
+export type RepositoryProbeOutcome<T = unknown> =
+  | { kind: "ok"; repository: T }
+  | { kind: "not-git-repository"; repositoryPath: string; cached: boolean; retryAt: number }
+  | {
+      kind: "missing-ref";
+      repositoryPath: string;
+      baseRef: string;
+      cached: boolean;
+      retryAt: number;
+    };
+
+function classifyRepositoryFailure(error: unknown): RepositoryInspectFailureKind | null {
+  if (!(error instanceof Error)) return null;
+
+  if ("code" in error) {
+    if (error.code === "not-git-repository") return "not-git-repository";
+
+    if (error.code === "missing-ref") return "missing-ref";
+  }
+
+  if (error.message.startsWith("Not a git repository:")) return "not-git-repository";
+
+  if (error.message.startsWith("Git ref not found:")) return "missing-ref";
+
+  // Backwards compatibility with older host workers that still throw generic rev-parse errors.
+  if (error.message.includes("Git validation failed: rev-parse")) return "not-git-repository";
+
+  return null;
+}
+
+function backoffTtlMs(baseMs: number, maxMs: number, failures: number): number {
+  return Math.min(maxMs, baseMs * 2 ** Math.max(0, failures - 1));
+}
+
+function activeNegativeEntry(
+  cache: Map<string, NegativeCacheEntry>,
+  key: string,
+  nowMs: number,
+): NegativeCacheEntry | null {
+  const entry = cache.get(key);
+
+  if (entry === undefined) return null;
+
+  if (nowMs >= entry.expiresAt) {
+    cache.delete(key);
+
+    return null;
+  }
+
+  return entry;
+}
+
+function storeNegativeEntry(
+  cache: Map<string, NegativeCacheEntry>,
+  key: string,
+  baseMs: number,
+  maxMs: number,
+  nowMs: number,
+): NegativeCacheEntry {
+  const previous = cache.get(key);
+  const failures = (previous?.failures ?? 0) + 1;
+
+  const entry: NegativeCacheEntry = {
+    expiresAt: nowMs + backoffTtlMs(baseMs, maxMs, failures),
+    failures,
+  };
+
+  cache.delete(key);
+  cache.set(key, entry);
+
+  while (cache.size > NON_GIT_REPOSITORY_MAX_ENTRIES) {
+    const oldest = cache.keys().next();
+
+    if (oldest.done) break;
+    cache.delete(oldest.value);
+  }
+
+  return entry;
+}
 
 export class SentryRunner {
   readonly store: SentryStore;
   readonly host;
   private serial: Promise<void> = Promise.resolve();
-  private readonly nonGitRepositories = new Map<string, number>();
+  private readonly nonGitRepositories = new Map<string, NegativeCacheEntry>();
+  private readonly missingRefs = new Map<string, NegativeCacheEntry>();
   private lifecycle: RunnerLifecycle = {
     kind: "running",
     sync: null,
@@ -291,6 +385,96 @@ export class SentryRunner {
 
     return spawned.id;
   }
+  async probeRepository(
+    hostId: string,
+    input: {
+      repositoryPath: string;
+      baseRef: string;
+      expectedRepository: string | null;
+    },
+    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<
+    RepositoryProbeOutcome<z.output<(typeof hostContract)["inspectRepository"]["output"]>>
+  > {
+    const nowMs = Date.now();
+    const repoKey = JSON.stringify([hostId, input.repositoryPath]);
+    const refKey = JSON.stringify([hostId, input.repositoryPath, input.baseRef]);
+
+    const cachedNonGit = activeNegativeEntry(this.nonGitRepositories, repoKey, nowMs);
+
+    if (cachedNonGit !== null) {
+      return {
+        kind: "not-git-repository",
+        repositoryPath: input.repositoryPath,
+        cached: true,
+        retryAt: cachedNonGit.expiresAt,
+      };
+    }
+
+    const cachedMissingRef = activeNegativeEntry(this.missingRefs, refKey, nowMs);
+
+    if (cachedMissingRef !== null) {
+      return {
+        kind: "missing-ref",
+        repositoryPath: input.repositoryPath,
+        baseRef: input.baseRef,
+        cached: true,
+        retryAt: cachedMissingRef.expiresAt,
+      };
+    }
+
+    try {
+      const repository = await this.host.call("inspectRepository", input, {
+        hostId,
+        ...options,
+      });
+
+      this.nonGitRepositories.delete(repoKey);
+      this.missingRefs.delete(refKey);
+
+      return { kind: "ok", repository };
+    } catch (error) {
+      const kind = classifyRepositoryFailure(error);
+
+      if (kind === "not-git-repository") {
+        const entry = storeNegativeEntry(
+          this.nonGitRepositories,
+          repoKey,
+          NON_GIT_REPOSITORY_BASE_TTL_MS,
+          NON_GIT_REPOSITORY_MAX_TTL_MS,
+          Date.now(),
+        );
+
+        return {
+          kind: "not-git-repository",
+          repositoryPath: input.repositoryPath,
+          cached: false,
+          retryAt: entry.expiresAt,
+        };
+      }
+
+      if (kind === "missing-ref") {
+        const entry = storeNegativeEntry(
+          this.missingRefs,
+          refKey,
+          MISSING_REF_BASE_TTL_MS,
+          MISSING_REF_MAX_TTL_MS,
+          Date.now(),
+        );
+
+        return {
+          kind: "missing-ref",
+          repositoryPath: input.repositoryPath,
+          baseRef: input.baseRef,
+          cached: false,
+          retryAt: entry.expiresAt,
+        };
+      }
+
+      throw error;
+    }
+  }
+
   async inspectRepository(
     hostId: string,
     input: {
@@ -300,38 +484,15 @@ export class SentryRunner {
     },
     options: { signal?: AbortSignal; timeoutMs?: number } = {},
   ) {
-    const key = JSON.stringify([hostId, input.repositoryPath]);
-    const expiresAt = this.nonGitRepositories.get(key);
+    const outcome = await this.probeRepository(hostId, input, options);
 
-    if (expiresAt !== undefined) {
-      if (Date.now() < expiresAt) throw new Error("Git validation failed: rev-parse");
-      this.nonGitRepositories.delete(key);
+    if (outcome.kind === "ok") return outcome.repository;
+
+    if (outcome.kind === "not-git-repository") {
+      throw new Error(`Not a git repository: ${outcome.repositoryPath}`);
     }
 
-    try {
-      const result = await this.host.call("inspectRepository", input, {
-        hostId,
-        ...options,
-      });
-
-      this.nonGitRepositories.delete(key);
-
-      return result;
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("Git validation failed: rev-parse")) {
-        this.nonGitRepositories.delete(key);
-        this.nonGitRepositories.set(key, Date.now() + NON_GIT_REPOSITORY_TTL_MS);
-
-        while (this.nonGitRepositories.size > NON_GIT_REPOSITORY_MAX_ENTRIES) {
-          const oldest = this.nonGitRepositories.keys().next();
-
-          if (oldest.done) break;
-          this.nonGitRepositories.delete(oldest.value);
-        }
-      }
-
-      throw error;
-    }
+    throw new Error(`Git ref not found: ${outcome.baseRef}`);
   }
 
   async modelAvailable(selection: ModelSelection, hostId: string) {
@@ -430,7 +591,8 @@ export class SentryRunner {
                 ? solver.model + " doesn't offer " + solver.reasoningLevel + " reasoning here"
                 : "Selected machine and " + modelLabel(solver) + " are available",
         });
-        await this.inspectRepository(
+
+        const inspection = await this.probeRepository(
           route.hostId,
           {
             repositoryPath: route.repositoryPath,
@@ -439,11 +601,26 @@ export class SentryRunner {
           },
           { timeoutMs: 120000 },
         );
-        checks.push({
-          name: route.name + " repository",
-          ok: true,
-          detail: "Canonical root, base and expected remote verified",
-        });
+
+        if (inspection.kind === "not-git-repository") {
+          checks.push({
+            name: route.name + " repository",
+            ok: false,
+            detail: "Selected path is not a Git repository",
+          });
+        } else if (inspection.kind === "missing-ref") {
+          checks.push({
+            name: route.name + " repository",
+            ok: false,
+            detail: `Base ref "${route.baseRef}" was not found in this repository`,
+          });
+        } else {
+          checks.push({
+            name: route.name + " repository",
+            ok: true,
+            detail: "Canonical root, base and expected remote verified",
+          });
+        }
       } catch {
         checks.push({
           name: route.name + " target",

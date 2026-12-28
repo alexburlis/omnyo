@@ -5,9 +5,11 @@ import {
   ORPHAN_DAEMON_MIN_AGE_MS,
   classifyProcesses,
   daemonDataDir,
+  deriveCommFromCommand,
   detectOrphanDaemons,
   displayCommand,
   joinProcessRows,
+  parseCombinedUsageRow,
   parseCommandRow,
   parseExecutableRow,
   parseLineageRow,
@@ -141,6 +143,36 @@ describe("plain ps rows", () => {
       startedAt: STARTED_NORMAL,
       command: "/bin/sleep 300",
     });
+  });
+
+  it("parses combined single-ps usage rows and derives executable paths cleanly", () => {
+    const chrome = parseCombinedUsageRow(
+      `64497 64487 64497 ${STARTED}       0:03.38 279136 Rs   Google Chrome    /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless`,
+    );
+
+    expect(chrome).toEqual({
+      pid: 64497,
+      ppid: 64487,
+      pgid: 64497,
+      startedAt: STARTED_NORMAL,
+      cpuSeconds: 3.38,
+      rssBytes: 279136 * 1024,
+      zombie: false,
+      ucomm: "Google Chrome",
+      comm: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      command: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless",
+    });
+
+    expect(
+      deriveCommFromCommand(
+        "chrome_crashpad_",
+        "/Applications/Google Chrome.app/Contents/Helpers/chrome_crashpad_handler --monitor",
+      ),
+    ).toBe("/Applications/Google Chrome.app/Contents/Helpers/chrome_crashpad_handler");
+    expect(deriveCommFromCommand("node", "/opt/node/bin/node /tmp/app.js")).toBe(
+      "/opt/node/bin/node",
+    );
+    expect(deriveCommFromCommand("node", "dev-server (v1)")).toBe("dev-server");
   });
 });
 

@@ -1,6 +1,8 @@
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { makeSystemConfig } from "../../../../apps/app/src/test/fixtures/system-config.js";
 import plugin from "../server.js";
+import { INITIAL_SCAN_DELAY_MS, registerWorktrees } from "./server.js";
 
 it("imports the standalone worktree history once without approving cleanup", async () => {
   const { api, harness } = createFakePluginHost({
@@ -67,6 +69,86 @@ it("imports the standalone worktree history once without approving cleanup", asy
     ).toEqual({
       imported: 1,
     });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it("delays initial-scan by 45s and aborts cleanly on dispose without scanning", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let inventoryCalls = 0;
+
+  const { api, harness } = createFakePluginHost({
+    pluginId: "omnyo--storage-retention",
+    experimental_hostEntry: true,
+    sdk: {
+      system: {
+        config: async () => makeSystemConfig({ primaryHostId: "host_fixture" }),
+      },
+      projects: { list: async () => [] },
+      environments: { list: async () => [] },
+      threads: { list: async () => [] },
+    },
+    experimental_callHostRpc: () => {
+      inventoryCalls += 1;
+
+      return { entries: [], issues: [], scannedAt: "2026-12-28T00:00:00Z" };
+    },
+  });
+
+  api.storage
+    .database()
+    .exec(
+      "CREATE TABLE IF NOT EXISTS saved_scan (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, imported INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS git_retention (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);",
+    );
+
+  registerWorktrees(api, () => {});
+
+  try {
+    const running = harness.behavior.runService("initial-scan");
+    await vi.advanceTimersByTimeAsync(INITIAL_SCAN_DELAY_MS - 1);
+    expect(inventoryCalls).toBe(0);
+
+    await harness.lifecycle.dispose();
+    await running.done;
+    expect(inventoryCalls).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("supports overriding initialScanDelayMs for immediate test runs", async () => {
+  let inventoryCalls = 0;
+
+  const { api, harness } = createFakePluginHost({
+    pluginId: "omnyo--storage-retention",
+    experimental_hostEntry: true,
+    sdk: {
+      system: {
+        config: async () => makeSystemConfig({ primaryHostId: "host_fixture" }),
+      },
+      projects: { list: async () => [] },
+      environments: { list: async () => [] },
+      threads: { list: async () => [] },
+    },
+    experimental_callHostRpc: () => {
+      inventoryCalls += 1;
+
+      return { entries: [], issues: [], scannedAt: "2026-12-28T00:00:00Z" };
+    },
+  });
+
+  api.storage
+    .database()
+    .exec(
+      "CREATE TABLE IF NOT EXISTS saved_scan (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, imported INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS git_retention (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);",
+    );
+
+  registerWorktrees(api, () => {}, { initialScanDelayMs: 0 });
+
+  try {
+    await harness.behavior.runService("initial-scan").done;
+    expect(inventoryCalls).toBe(1);
   } finally {
     await harness.lifecycle.dispose();
   }

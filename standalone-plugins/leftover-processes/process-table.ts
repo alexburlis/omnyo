@@ -19,6 +19,10 @@ const USAGE_ROW = new RegExp(
   `^\\s*(\\d+)\\s+(\\d+)\\s+(${STARTED_AT})\\s+(${CPU_TIME})\\s+(\\S.*?)\\s*$`,
 );
 
+const COMBINED_USAGE_ROW = new RegExp(
+  `^\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(${STARTED_AT})\\s+(${CPU_TIME})\\s+(\\d+)\\s+(\\S+)\\s+(.{16})\\s(.*)$`,
+);
+
 const EXECUTABLE_ROW = new RegExp(`^\\s*(\\d+)\\s+(${STARTED_AT})\\s+(\\d+)\\s+(\\S+)\\s+(.*)$`);
 
 const COMMAND_ROW = new RegExp(`^\\s*(\\d+)\\s+(${STARTED_AT})\\s(.*)$`);
@@ -159,6 +163,97 @@ export function parseLineageRow(line: string): LineageRow | null {
 }
 
 export type UsageRow = LineageRow & { name: string };
+
+export type CombinedProcessRow = LineageRow & {
+  pgid: number;
+  rssBytes: number;
+  zombie: boolean;
+  ucomm: string;
+  comm: string;
+  command: string;
+};
+
+export function deriveCommFromCommand(ucomm: string, command: string): string {
+  const name = ucomm.trim();
+  const cmd = command.trimStart();
+
+  if (cmd === "") return name || "process";
+
+  if (name !== "") {
+    if (cmd === name || cmd.startsWith(`${name} `)) return name;
+
+    const marker = `/${name}`;
+    let from = 0;
+
+    while (from < cmd.length) {
+      const index = cmd.indexOf(marker, from);
+
+      if (index === -1) break;
+      let end = index + marker.length;
+
+      // INVARIANT: only extend past ucomm when macOS truncated it at the 16-char BSD limit.
+      if (end < cmd.length && !/\s/.test(cmd[end] ?? "") && name.length >= 16) {
+        while (end < cmd.length && !/\s/.test(cmd[end] ?? "")) end += 1;
+      }
+
+      if (end === cmd.length || /\s/.test(cmd[end] ?? "")) {
+        return cmd.slice(0, end);
+      }
+
+      from = index + 1;
+    }
+  }
+
+  return /^\S+/.exec(cmd)?.[0] ?? (name || "process");
+}
+
+export function parseCombinedUsageRow(line: string): CombinedProcessRow | null {
+  const match = COMBINED_USAGE_ROW.exec(line);
+
+  if (match === null) return null;
+
+  const ucomm = (match[8] ?? "").trimEnd();
+  const command = (match[9] ?? "").trimStart();
+
+  return {
+    pid: Number(match[1]),
+    ppid: Number(match[2]),
+    pgid: Number(match[3]),
+    startedAt: normalizeStartedAt(match[4] ?? ""),
+    cpuSeconds: parseCpuSeconds(match[5] ?? ""),
+    rssBytes: Number(match[6]) * 1024,
+    zombie: (match[7] ?? "").includes("Z"),
+    ucomm,
+    comm: deriveCommFromCommand(ucomm, command),
+    command,
+  };
+}
+
+export function toUsageRow(row: CombinedProcessRow): UsageRow {
+  return {
+    pid: row.pid,
+    ppid: row.ppid,
+    startedAt: row.startedAt,
+    cpuSeconds: row.cpuSeconds,
+    name: safeExecutableName(row.ucomm),
+  };
+}
+
+export function combinedToProcessRow(
+  row: CombinedProcessRow,
+  tags: ProcessTags | undefined,
+): ProcessRow {
+  return {
+    pid: row.pid,
+    ppid: row.ppid,
+    startedAt: row.startedAt,
+    cpuSeconds: row.cpuSeconds,
+    threadId: tags?.threadId ?? null,
+    storage: tags?.storage ?? null,
+    keepRequested: tags?.keepRequested ?? false,
+    details: row.zombie ? null : { rssBytes: row.rssBytes, comm: row.comm, command: row.command },
+  };
+}
 
 export function parseUsageRow(line: string): UsageRow | null {
   const match = USAGE_ROW.exec(line);

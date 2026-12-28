@@ -6,6 +6,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { makeSystemConfig } from "../../../../apps/app/src/test/fixtures/system-config.js";
 import plugin from "../server.js";
 import type { Evidence } from "./retention-policy.js";
+import { INITIAL_SCAN_DELAY_MS } from "./server.js";
 
 const owner = {
   callerSurface: "app",
@@ -216,7 +217,16 @@ it("only inventories locally by default and when the project opts out", async ()
 it("keeps startup and manual scans read-only even after opt-in", async () => {
   const f = fixture();
   await f.enable();
-  await f.rpc.runService("initial-scan").done;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  try {
+    const initialScan = f.rpc.runService("initial-scan").done;
+    await vi.advanceTimersByTimeAsync(INITIAL_SCAN_DELAY_MS);
+    await initialScan;
+  } finally {
+    vi.useRealTimers();
+  }
+
   await f.rpc.callRpc("rescan", null);
   await f.rpc.callRpc("inventory", null);
 

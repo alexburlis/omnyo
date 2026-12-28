@@ -26,6 +26,8 @@ const waiters: (() => void)[] = [];
 
 let active = 0;
 
+const maxConcurrentWorkers = 1;
+
 const maxEntries = 100000;
 
 const maxMilliseconds = 4000;
@@ -333,7 +335,8 @@ export function measureWorktreeStorage(path: string, exclusions: string[]) {
       }
     }
 
-    if (active >= 4) await new Promise<void>((resume) => waiters.push(resume));
+    if (active >= maxConcurrentWorkers)
+      await new Promise<void>((resume) => waiters.push(resume));
     else active++;
 
     try {

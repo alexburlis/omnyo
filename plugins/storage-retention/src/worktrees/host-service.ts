@@ -68,6 +68,10 @@ function hasOtherOwner(
   );
 }
 
+const BACKGROUND_SCAN_CONCURRENCY = 1;
+
+const SIDEBAR_READ_CONCURRENCY = 2;
+
 export function createWorktreeService(
   readMetadata: () => Promise<OwnerMetadata>,
   publish: WorktreePublish,
@@ -484,7 +488,9 @@ export function createWorktreeService(
       }
     }
 
-    await Promise.all([reader(), reader(), reader(), reader()]);
+    await Promise.all(
+      Array.from({ length: BACKGROUND_SCAN_CONCURRENCY }, () => reader()),
+    );
 
     return {
       entries,
@@ -557,7 +563,9 @@ export function createWorktreeService(
         }
       }
 
-      await Promise.all([reader(), reader(), reader(), reader()]);
+      await Promise.all(
+        Array.from({ length: SIDEBAR_READ_CONCURRENCY }, () => reader()),
+      );
 
       for (const project of projects)
         project.errors.push(...(inventory.projectErrors[project.id] ?? []));
@@ -622,7 +630,9 @@ export function createWorktreeService(
         }
       }
 
-      await Promise.all([worker(), worker(), worker(), worker()]);
+      await Promise.all(
+        Array.from({ length: BACKGROUND_SCAN_CONCURRENCY }, () => worker()),
+      );
 
       return { items: planCleanup(inspected), issues };
     } finally {

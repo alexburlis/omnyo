@@ -50,9 +50,32 @@ const historyImport = defineRpcContract({
   },
 });
 
+export const INITIAL_SCAN_DELAY_MS = 45_000;
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(!signal.aborted);
+
+  if (signal.aborted) return Promise.resolve(false);
+
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export function registerWorktrees(
   api: PluginApi,
   forgetExternal: (hostId: string, paths: string[]) => void,
+  config?: { initialScanDelayMs?: number },
 ) {
   const lifetime = new AbortController();
   const db = api.storage.database();
@@ -524,6 +547,10 @@ export function registerWorktrees(
 
     return scheduledFlight;
   });
+
+  const initialScanDelayMs =
+    config?.initialScanDelayMs ?? INITIAL_SCAN_DELAY_MS;
+
   api.background.service("initial-scan", {
     async start(signal) {
       const abort = () => lifetime.abort();
@@ -534,8 +561,12 @@ export function registerWorktrees(
           !record.snapshot ||
           Date.now() - Date.parse(record.snapshot.scannedAt) >=
             3 * 60 * 60 * 1000
-        )
+        ) {
+          if (!(await waitAbortable(initialScanDelayMs, lifetime.signal)))
+            return;
+
           await refresh();
+        }
       } catch (error) {
         if (!lifetime.signal.aborted)
           api.log.warn(error instanceof Error ? error.message : String(error));

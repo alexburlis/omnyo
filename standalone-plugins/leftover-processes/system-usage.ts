@@ -121,7 +121,24 @@ function counterOutput(file: string, args: string[], signal: AbortSignal): Promi
   });
 }
 
-export async function readGpuPercent(signal: AbortSignal): Promise<number | null> {
+export const GPU_CACHE_TTL_MS = 10_000;
+
+type GpuCacheEntry = {
+  platform: string;
+  atMs: number;
+  value: number | null;
+};
+
+let gpuCache: GpuCacheEntry | null = null;
+
+let gpuPending: { platform: string; promise: Promise<number | null> } | null = null;
+
+export function resetGpuCacheForTests(): void {
+  gpuCache = null;
+  gpuPending = null;
+}
+
+async function probePlatformGpuPercent(signal: AbortSignal): Promise<number | null> {
   if (process.platform === "darwin") {
     const output = await counterOutput(
       "/usr/sbin/ioreg",
@@ -153,6 +170,44 @@ export async function readGpuPercent(signal: AbortSignal): Promise<number | null
   }
 
   return null;
+}
+
+export async function readGpuPercent(
+  signal: AbortSignal,
+  options?: {
+    probe?: (signal: AbortSignal) => Promise<number | null>;
+    now?: () => number;
+    ttlMs?: number;
+  },
+): Promise<number | null> {
+  const platform = process.platform;
+  const now = options?.now ?? Date.now;
+  const ttlMs = options?.ttlMs ?? GPU_CACHE_TTL_MS;
+  const probe = options?.probe ?? probePlatformGpuPercent;
+
+  if (gpuCache !== null && gpuCache.platform === platform && now() - gpuCache.atMs < ttlMs) {
+    return gpuCache.value;
+  }
+
+  if (gpuPending !== null && gpuPending.platform === platform) {
+    return gpuPending.promise;
+  }
+
+  const promise = probe(signal)
+    .then((value) => {
+      if (!signal.aborted) {
+        gpuCache = { platform, atMs: now(), value };
+      }
+
+      return value;
+    })
+    .finally(() => {
+      if (gpuPending?.promise === promise) gpuPending = null;
+    });
+
+  gpuPending = { platform, promise };
+
+  return promise;
 }
 
 export function systemMemory(): Pick<SystemUsage, "memoryUsedBytes" | "memoryTotalBytes"> {
