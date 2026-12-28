@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  parseGoalPrompt,
   promptInputHasCommandMention,
   type PromptTextMention,
 } from "@omnyo/domain";
@@ -426,6 +427,7 @@ export interface PromptDraftStructuralSnapshot {
   hasNonWhitespaceText: boolean;
   hasAnyMention: boolean;
   hasPlanCommandMention: boolean;
+  isGoalDraft: boolean;
   imageAnchorSignature: string;
   externalRevision: number;
 }
@@ -436,6 +438,7 @@ const EMPTY_PROMPT_DRAFT_STRUCTURAL_SNAPSHOT: PromptDraftStructuralSnapshot = {
   hasNonWhitespaceText: false,
   hasAnyMention: false,
   hasPlanCommandMention: false,
+  isGoalDraft: false,
   imageAnchorSignature: "",
   externalRevision: 0,
 };
@@ -490,6 +493,10 @@ export function buildPromptDraftStructuralSnapshot(
 ): PromptDraftStructuralSnapshot {
   const hasAnyText = draft.text.length > 0;
   const hasAnyMention = draft.mentions.length > 0;
+  const goal = hasAnyText ? parseGoalPrompt(draft.text, draft.mentions) : null;
+
+  const isGoalDraft =
+    goal !== null && (goal.leading !== undefined || /\s$/u.test(goal.prefix));
 
   return {
     attachments: draft.attachments,
@@ -502,6 +509,7 @@ export function buildPromptDraftStructuralSnapshot(
         [{ type: "text", text: draft.text, mentions: draft.mentions }],
         { trigger: "/", name: "plan" },
       ),
+    isGoalDraft,
     imageAnchorSignature: computeImageAnchorSignature(draft),
     externalRevision,
   };
@@ -517,6 +525,7 @@ function arePromptDraftStructuralSnapshotsEqual(
     Object.is(left.hasNonWhitespaceText, right.hasNonWhitespaceText) &&
     Object.is(left.hasAnyMention, right.hasAnyMention) &&
     Object.is(left.hasPlanCommandMention, right.hasPlanCommandMention) &&
+    Object.is(left.isGoalDraft, right.isGoalDraft) &&
     Object.is(left.imageAnchorSignature, right.imageAnchorSignature) &&
     Object.is(left.externalRevision, right.externalRevision)
   );

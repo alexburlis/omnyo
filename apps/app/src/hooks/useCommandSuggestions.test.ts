@@ -40,7 +40,7 @@ describe("promptActionCommandSuggestions", () => {
         name: "goal",
         source: "command",
         origin: "user",
-        description: null,
+        description: "Type your objective after /goal",
         argumentHint: null,
       },
     ]);

@@ -5443,6 +5443,21 @@ async function handleTurnSteer(
         return;
       }
 
+      if (command && command !== "clear" && command !== "pause") {
+        await refreshInstructionsBeforeTurn(
+          session,
+          session.connection,
+          session.codexThreadId,
+          decoded.sessionOptions.instructions,
+        );
+
+        if (!session.openCodexTurnIds.has(params.expectedTurnId)) {
+          rejectStaleSteer(id, "The turn to steer is no longer active");
+
+          return;
+        }
+      }
+
       await dispatchGoalCommand(
         session,
         session.connection,

@@ -1,3 +1,6 @@
+import { goalSkillMentions } from "../goal-skills";
+import { PromptMentionPill } from "@/components/thread/timeline/ConversationMessageMentions";
+import type { ProviderCommand } from "@omnyo/server-contract";
 import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { ComposerPanel } from "../ComposerPanels";
 import { useState } from "react";
@@ -75,12 +78,43 @@ const statusLabel = {
   complete: "Complete",
 } satisfies Record<ThreadTimelineGoal["status"], string>;
 
+interface GoalActions {
+  commands?: readonly ProviderCommand[];
+  pendingStatus?: boolean;
+  onStatusChange?: (action: "pause" | "resume") => void;
+}
+
+function goalContent(text: string, commands: readonly ProviderCommand[]) {
+  const mentions = goalSkillMentions(text, commands);
+
+  if (!mentions.length) return text;
+
+  const parts = [];
+  let cursor = 0;
+
+  for (const { start, end, resource } of mentions) {
+    parts.push(
+      text.slice(cursor, start),
+      <PromptMentionPill
+        key={start}
+        interactive={false}
+        resource={resource}
+        serializedText={text.slice(start, end)}
+      />,
+    );
+    cursor = end;
+  }
+
+  return [...parts, text.slice(cursor)];
+}
+
 export function ThreadGoal({
   goal,
   threadId,
   placement,
   activity,
-}: {
+  ...actions
+}: GoalActions & {
   goal: ThreadTimelineGoal | null;
   threadId: string;
   placement: "header" | "composer";
@@ -95,13 +129,17 @@ export function ThreadGoal({
 
   const card = (
     <ThreadGoalCard
+      {...actions}
       goal={goal}
       placement={placement}
       activity={activity}
       isClearPending={clearThreadGoal.isPending}
       isExpanded={isExpanded}
       onClearGoal={
-        "provider" in goal || goal.status !== "active" || placement === "header"
+        "provider" in goal ||
+        (goal.status !== "active" &&
+          !(actions.onStatusChange && goal.status === "paused")) ||
+        placement === "header"
           ? undefined
           : () => {
               setIsExpanded(false);
@@ -121,7 +159,7 @@ export function ThreadGoal({
   );
 }
 
-interface ThreadGoalCardProps {
+interface ThreadGoalCardProps extends GoalActions {
   placement?: "header" | "composer";
   activity?: string | null;
   className?: string;
@@ -137,6 +175,9 @@ export function ThreadGoalCard({
   activity,
   className,
   goal,
+  commands = [],
+  onStatusChange,
+  pendingStatus,
   isClearPending = false,
   isExpanded,
   onClearGoal,
@@ -157,10 +198,21 @@ export function ThreadGoalCard({
     .filter(Boolean)
     .join(", ");
 
+  const content = goalContent(objective, commands);
+
+  const control =
+    composer && !("provider" in goal) && onStatusChange
+      ? goal.status === "paused"
+        ? "resume"
+        : goal.status === "active"
+          ? "pause"
+          : null
+      : null;
+
   const details = (
     <>
       <p className="whitespace-pre-wrap px-3.5 pt-3 wrap-anywhere text-sm leading-relaxed text-foreground">
-        {objective.length > 0 ? objective : "No goal objective."}
+        {objective.length > 0 ? content : "No goal objective."}
       </p>
       {"provider" in goal ? (
         <div className="space-y-1 px-3.5 py-3 text-xs text-muted-foreground">
@@ -202,7 +254,7 @@ export function ThreadGoalCard({
           </div>
         </dl>
       )}
-      {composer && !onClearGoal ? (
+      {composer && !onClearGoal && !control ? (
         <p className="px-3.5 pb-3 text-xs text-muted-foreground">
           {goal.status === "paused" ? (
             <>
@@ -212,18 +264,31 @@ export function ThreadGoalCard({
           Send <code>/goal clear</code> to clear this goal.
         </p>
       ) : null}
-      {onClearGoal ? (
-        <div className="flex justify-end border-t border-border-hairline px-3.5 py-2.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 px-2.5 max-sm:h-11"
-            disabled={isClearPending}
-            onClick={onClearGoal}
-          >
-            {isClearPending ? "Clearing goal…" : "Clear goal"}
-          </Button>
+      {onClearGoal || control ? (
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline px-3.5 py-2.5">
+          {control ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pendingStatus || isClearPending}
+              onClick={() => onStatusChange?.(control)}
+            >
+              {control === "resume" ? "Resume goal" : "Pause goal"}
+            </Button>
+          ) : null}
+          {onClearGoal ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 px-2.5 max-sm:h-11"
+              disabled={isClearPending || pendingStatus}
+              onClick={onClearGoal}
+            >
+              {isClearPending ? "Clearing goal…" : "Clear goal"}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </>
@@ -253,7 +318,7 @@ export function ThreadGoalCard({
           current && current !== objective
             ? current
             : objective.length > 0
-              ? objective
+              ? content
               : null
         }
       >

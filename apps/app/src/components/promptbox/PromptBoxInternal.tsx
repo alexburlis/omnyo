@@ -3,6 +3,7 @@ import {
   ComposerControl,
   ComposerLane,
 } from "./ComposerToolbar";
+import { goalSkillMentions } from "./goal-skills";
 import { PromptStopButton } from "./PromptStopButton";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
@@ -41,6 +42,7 @@ import {
 import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
 import {
   matchesAppShortcutKey,
+  parseGoalPrompt,
   type PromptMentionCommandTrigger,
   type PromptMentionResource,
   type PromptTextMention,
@@ -66,6 +68,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
@@ -781,6 +784,19 @@ export function arePromptEditorValuesEqual(
   return true;
 }
 
+function goalSubmitLabel(objective: string): string {
+  switch (objective) {
+    case "clear":
+      return "Clear goal";
+    case "pause":
+      return "Pause goal";
+    case "resume":
+      return "Resume goal";
+    default:
+      return "Set goal";
+  }
+}
+
 function normalizePastedPlainText(text: string): string {
   return text.replace(/\r\n?/gu, "\n");
 }
@@ -1234,7 +1250,10 @@ function withLeadingCommand(
   command: PromptActionCommand,
 ): PromptEditorValue {
   const leadingCommand = value.mentions.find(
-    (mention) => mention.resource.kind === "command" && mention.start === 0,
+    (mention) =>
+      mention.resource.kind === "command" &&
+      mention.resource.source === "command" &&
+      mention.start === 0,
   );
 
   const rest = value.text.slice(leadingCommand?.end ?? 0).trimStart();
@@ -1379,11 +1398,15 @@ function isIPadHardwareEnterCandidate(event: KeyboardEvent): boolean {
   );
 }
 
+const noopDraftSubscribe = () => () => {};
+
+const getNullDraft = (): PromptDraftState | null => null;
+
 export function PromptBoxInternal({
   id,
-  value,
-  mentionRanges,
-  onChange,
+  value: draftText,
+  mentionRanges: draftMentions,
+  onChange: changeDraft,
   draftController,
   draftStructure,
   onSubmit: onDefaultSubmit,
@@ -1423,10 +1446,79 @@ export function PromptBoxInternal({
 }: PromptBoxInternalProps) {
   const focusComposerShortcut = useAppCommandShortcut("composer.focus");
 
+  const subscribeGoalDraft =
+    !replyField &&
+    draftController !== undefined &&
+    draftStructure?.isGoalDraft === true;
+
+  const liveGoalDraft = useSyncExternalStore(
+    subscribeGoalDraft ? draftController.subscribe : noopDraftSubscribe,
+    subscribeGoalDraft ? draftController.getCurrent : getNullDraft,
+    getNullDraft,
+  );
+
+  const rawDraftText = liveGoalDraft ? liveGoalDraft.text : draftText;
+
+  const rawDraftMentions = liveGoalDraft
+    ? liveGoalDraft.mentions
+    : draftMentions;
+
+  const goal = replyField
+    ? null
+    : parseGoalPrompt(rawDraftText, rawDraftMentions);
+
+  const goalMode =
+    goal !== null && (goal.leading !== undefined || /\s$/u.test(goal.prefix));
+
+  const activeDraftController = goalMode ? undefined : draftController;
+  const prefix = goalMode ? goal.prefix : "";
+  const value = rawDraftText.slice(prefix.length);
+  const catalog = typeahead.skillCatalog ?? typeahead.command.suggestions;
+
+  const mentionRanges = useMemo(() => {
+    if (!prefix) return rawDraftMentions;
+
+    const body = rawDraftMentions
+      .filter((item) => item.start >= prefix.length)
+      .map((item) => ({
+        ...item,
+        start: item.start - prefix.length,
+        end: item.end - prefix.length,
+      }));
+
+    return mergePromptTextMentions(
+      body,
+      goalSkillMentions(value, catalog).filter(
+        (item) => item.end < value.length,
+      ),
+    );
+  }, [rawDraftMentions, prefix, value, catalog]);
+
+  function onChange(text: string, mentions: PromptTextMention[]) {
+    if (!prefix) {
+      changeDraft(text, mentions);
+
+      return;
+    }
+
+    const leading = goal?.leading;
+    const storedPrefix = /\s$/u.test(prefix) ? prefix : prefix + " ";
+    changeDraft(storedPrefix + text, [
+      ...(leading ? [leading] : []),
+      ...mentions.map((item) => ({
+        ...item,
+        start: item.start + storedPrefix.length,
+        end: item.end + storedPrefix.length,
+      })),
+    ]);
+  }
+
+  const goalLabel = goalMode ? goalSubmitLabel(goal.objective) : undefined;
+
   const {
     isSubmitting = false,
-    disabled: submitDisabled = false,
-    disabledReason: submitDisabledReason,
+    disabled: submissionDisabled = false,
+    disabledReason: submissionDisabledReason,
     label: submitLabel,
     icon: submitIcon,
     title: submitTitle = "Submit (Enter)",
@@ -1558,10 +1650,10 @@ export function PromptBoxInternal({
   const valueRef = useLatestRef(value);
   const mentionRangesRef = useLatestRef(mentionRanges);
   const onChangeRef = useLatestRef(onChange);
-  const draftControllerRef = useLatestRef(draftController);
+  const draftControllerRef = useLatestRef(activeDraftController);
 
   const onEditorSyncRef = useLatestRef(
-    draftController?.syncEditorTextAndMentions,
+    activeDraftController?.syncEditorTextAndMentions,
   );
 
   const historyRef = useLatestRef(history);
@@ -1647,27 +1739,31 @@ export function PromptBoxInternal({
     playVoiceCompletionTransition,
   } = useVoiceActionTransition(voice);
 
-  const hasAnyText = draftStructure
-    ? draftStructure.hasAnyText
-    : value.length > 0;
+  const hasAnyText =
+    !goalMode && draftStructure ? draftStructure.hasAnyText : value.length > 0;
 
-  const hasNonWhitespaceText = draftStructure
-    ? draftStructure.hasNonWhitespaceText
-    : /\S/u.test(value);
+  const hasNonWhitespaceText =
+    !goalMode && draftStructure
+      ? draftStructure.hasNonWhitespaceText
+      : /\S/u.test(value);
 
-  const hasAnyMention = draftStructure
-    ? draftStructure.hasAnyMention
-    : mentionRanges.length > 0;
+  const hasAnyMention =
+    !goalMode && draftStructure
+      ? draftStructure.hasAnyMention
+      : mentionRanges.length > 0;
 
   const inputEmpty = attachments.length === 0 && !hasNonWhitespaceText;
 
   const compactRequested =
+    !goalMode &&
     compact?.isCompact === true &&
     (!showVoiceActionGroup || (inputEmpty && !pendingUploads?.length));
 
-  const effectivePlaceholder = compactRequested
-    ? (compact.placeholder ?? placeholder)
-    : placeholder;
+  const effectivePlaceholder = goalMode
+    ? "What should the agent accomplish?"
+    : compactRequested
+      ? (compact.placeholder ?? placeholder)
+      : placeholder;
 
   const editorLabel = replyField?.label ?? effectivePlaceholder;
   const isCompactViewport = useIsCompactViewport();
@@ -1713,7 +1809,9 @@ export function PromptBoxInternal({
     showCompactLayout: compactRequested,
     focusScopeKey,
     suppressSuggestion:
-      suppressSuggestion || Boolean(voice?.pendingTranscriptions?.length),
+      goalMode ||
+      suppressSuggestion ||
+      Boolean(voice?.pendingTranscriptions?.length),
   });
 
   const showCompactLayout = compactRequested && readySuggestion === null;
@@ -1746,7 +1844,7 @@ export function PromptBoxInternal({
   });
 
   const inheritedView = useOptionalPluginComposerView({
-    subscribeHostDraft: draftController === undefined,
+    subscribeHostDraft: activeDraftController === undefined,
   });
 
   const composerView = suppressPluginComposerCustomizations
@@ -1920,6 +2018,7 @@ export function PromptBoxInternal({
     typeahead,
     attachments,
     composerScopeKind: composerStaticView.scope.kind,
+    goalMode,
     showVoiceActionGroup,
   });
 
@@ -2140,8 +2239,8 @@ export function PromptBoxInternal({
 
   const [initialDraft] = useState(() => {
     const current =
-      draftController !== undefined
-        ? draftController.getCurrent()
+      activeDraftController !== undefined
+        ? activeDraftController.getCurrent()
         : { text: value, mentions: mentionRanges };
 
     const draft = { text: current.text, mentions: current.mentions };
@@ -2260,6 +2359,7 @@ export function PromptBoxInternal({
         const mode = inputModeRef.current;
 
         if (
+          goalMode ||
           mode === undefined ||
           mode.active ||
           text !== mode.trigger ||
@@ -2483,7 +2583,9 @@ export function PromptBoxInternal({
           attachFiles &&
           attachFiles !== "local-images" &&
           !replyField &&
-          plainText.length >= PASTED_TEXT_ATTACHMENT_MIN_LENGTH
+          plainText.length >= PASTED_TEXT_ATTACHMENT_MIN_LENGTH &&
+          !goalMode &&
+          !(valueRef.current.trim() === "" && parseGoalPrompt(plainText, []))
         ) {
           event.preventDefault();
 
@@ -2611,7 +2713,22 @@ export function PromptBoxInternal({
         resetHistorySessionRef.current();
       }
 
-      syncEditorValue(nextValue);
+      if (
+        transaction.getMeta("uiEvent") === "paste" &&
+        !replyField &&
+        (goalMode || parseGoalPrompt(nextValue.text, nextValue.mentions))
+      ) {
+        const mentions = mergePromptTextMentions(
+          nextValue.mentions,
+          goalSkillMentions(nextValue.text, catalog),
+        );
+
+        lastSyncedEditorValueRef.current = nextValue;
+        onChangeRef.current(nextValue.text, mentions);
+      } else {
+        syncEditorValue(nextValue);
+      }
+
       syncTriggerStateRef.current(updatedEditor);
 
       if (transaction.getMeta("uiEvent") !== undefined) {
@@ -2880,8 +2997,8 @@ export function PromptBoxInternal({
     if (!editor || editor.isDestroyed) return;
 
     const current =
-      draftController !== undefined
-        ? draftController.getCurrent()
+      activeDraftController !== undefined
+        ? activeDraftController.getCurrent()
         : { text: value, mentions: mentionRanges };
 
     const nextValue = {
@@ -2920,7 +3037,7 @@ export function PromptBoxInternal({
     scheduleRevealEditorSelection();
   }, [
     dismissedTriggerRef,
-    draftController,
+    activeDraftController,
     editor,
     externalRevision,
     initialDraft,
@@ -3881,7 +3998,7 @@ export function PromptBoxInternal({
       if (commandAction) {
         const next = withLeadingCommand(getCurrentDraft(), commandAction);
 
-        onChangeRef.current(next.text, next.mentions);
+        changeDraft(next.text, next.mentions);
 
         if (currentEditor && !currentEditor.isDestroyed) {
           focusAfterPromptAction(currentEditor, "end");
@@ -3929,6 +4046,7 @@ export function PromptBoxInternal({
       dismissedTriggerRef,
       finishApply,
       focusAfterPromptAction,
+      changeDraft,
       getCurrentDraft,
       onChangeRef,
       setSelectedSuggestionKey,
@@ -3991,6 +4109,29 @@ export function PromptBoxInternal({
     ],
   );
 
+  const conflict = goal?.conflict;
+
+  const goalHasFiles =
+    goal !== null &&
+    (attachments.length > 0 || (pendingUploads?.length ?? 0) > 0);
+
+  const goalError = goalHasFiles
+    ? "Remove attachments and send them after setting the goal."
+    : conflict
+      ? conflict.resource.kind === "command"
+        ? `Remove ${conflict.resource.trigger}${conflict.resource.name} to set this goal.`
+        : "Remove mentions and send them after setting the goal."
+      : typeahead.providerId === "claude-code" &&
+          (goal?.objective === "pause" || goal?.objective === "resume")
+        ? "Claude Code can set or clear goals. It cannot pause or resume them."
+        : undefined;
+
+  const submitDisabled =
+    submissionDisabled ||
+    goalError !== undefined ||
+    (goalMode && !goal.objective);
+
+  const submitDisabledReason = goalError ?? submissionDisabledReason;
   const uploadsBlockSubmission = isAttaching && !acceptWhileUploading;
 
   const canSubmitAction = (action: typeof immediateSubmitAction) =>
@@ -4206,7 +4347,7 @@ export function PromptBoxInternal({
     ? attachmentUploadTitle
     : !canSubmit && submitDisabledReason
       ? submitDisabledReason
-      : submitTitle;
+      : (goalLabel ?? submitTitle);
 
   const sendSuggestion = useCallback(() => {
     const host = pluginComposerHost;
@@ -4269,7 +4410,9 @@ export function PromptBoxInternal({
     if (voiceSubmitBaseline === null || showVoiceActionGroup) return;
 
     const currentText =
-      draftController !== undefined ? draftController.getCurrent().text : value;
+      activeDraftController !== undefined
+        ? activeDraftController.getCurrent().text
+        : value;
 
     if (currentText === voiceSubmitBaseline) return;
     voiceSubmitBaselineRef.current = null;
@@ -4279,7 +4422,7 @@ export function PromptBoxInternal({
   }, [
     voiceSubmitBaseline,
     showVoiceActionGroup,
-    draftController,
+    activeDraftController,
     value,
     canSubmit,
     submitPrompt,
@@ -4424,11 +4567,13 @@ export function PromptBoxInternal({
       if (
         event.key === "Backspace" &&
         !event.repeat &&
-        inputMode?.active === true &&
+        (goalMode || inputMode?.active === true) &&
         editorRef.current?.isEmpty === true
       ) {
         event.preventDefault();
-        inputMode.onActiveChange(false);
+
+        if (goalMode) changeDraft("", []);
+        else inputMode?.onActiveChange(false);
 
         return true;
       }
@@ -4576,7 +4721,10 @@ export function PromptBoxInternal({
               event.key === "Enter" &&
               selected.kind === "command" &&
               !replyField &&
-              selected.origin === "builtin"
+              selected.origin === "builtin" &&
+              selected.source === "command" &&
+              !goalMode &&
+              !(selected.name === "goal" && activeTrigger?.char === "/")
             ) {
               setPendingCommandSubmit(true);
             }
@@ -4717,6 +4865,9 @@ export function PromptBoxInternal({
       canSendSuggestion,
       sendSuggestion,
       activeSuggestions,
+      activeTrigger,
+      goalMode,
+      changeDraft,
       activeTriggerKind,
       applyHistoryDraft,
       applyTrigger,
@@ -5033,6 +5184,32 @@ export function PromptBoxInternal({
           className="hidden"
           onChange={handleAttachmentInputChange}
         />
+        {goalMode && !showVoiceActionGroup ? (
+          <div className="flex items-center px-3 pt-2">
+            <button
+              type="button"
+              aria-label="Exit goal mode"
+              className="inline-flex items-center gap-1.5 rounded-md bg-surface-recessed px-2 py-1 text-xs font-medium text-foreground hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring"
+              onClick={() => {
+                changeDraft(value, [...mentionRanges]);
+
+                if (editor) focusAfterPromptAction(editor, "end");
+              }}
+            >
+              <Icon
+                name="Target"
+                className="size-3.5 text-timeline-accent"
+                aria-hidden
+              />
+              Goal
+              <Icon
+                name="X"
+                className="size-3.5 text-muted-foreground"
+                aria-hidden
+              />
+            </button>
+          </div>
+        ) : null}
         {modeHeader ? (
           <div
             inert={showVoiceActionGroup ? true : undefined}
@@ -5113,7 +5290,7 @@ export function PromptBoxInternal({
             </div>
 
             <PluginComposerViewProvider
-              {...(draftController !== undefined
+              {...(activeDraftController !== undefined
                 ? { staticView: composerStaticView }
                 : { value: composerView })}
             >
@@ -5213,6 +5390,14 @@ export function PromptBoxInternal({
                 />
               </div>
             ) : null}
+            {goalError && !showVoiceActionGroup ? (
+              <div
+                role="alert"
+                className="mx-3 mb-1 wrap-anywhere text-xs text-destructive-text"
+              >
+                {goalError}
+              </div>
+            ) : null}
             {attachmentError || hasUnclearImages ? (
               <div
                 role="alert"
@@ -5228,7 +5413,7 @@ export function PromptBoxInternal({
             />
 
             <PluginComposerViewProvider
-              {...(draftController !== undefined
+              {...(activeDraftController !== undefined
                 ? { staticView: composerStaticView }
                 : { value: composerView })}
             >
@@ -5492,7 +5677,9 @@ export function PromptBoxInternal({
                                   canSubmit={canSubmit || canSendSuggestion}
                                   icon={submitIcon}
                                   label={
-                                    canSendSuggestion ? undefined : submitLabel
+                                    canSendSuggestion
+                                      ? undefined
+                                      : (goalLabel ?? submitLabel)
                                   }
                                   className={cn(
                                     showCompactLayout

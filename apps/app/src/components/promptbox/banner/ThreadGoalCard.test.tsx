@@ -52,6 +52,48 @@ function Harness({
 }
 
 describe("ThreadGoalCard", () => {
+  it("keeps skill chips in the summary and expanded goal and offers the appropriate control", () => {
+    const onStatusChange = vi.fn();
+
+    const props = {
+      placement: "composer" as const,
+      threadId: "thr_goal",
+      onStatusChange,
+      commands: [
+        {
+          name: "review",
+          source: "skill" as const,
+          origin: "user" as const,
+          description: null,
+          argumentHint: null,
+        },
+      ],
+    };
+
+    const active = { ...goal, objective: "Fix /review and keep /tmp/log" };
+
+    const { container, rerender } = render(
+      <ThreadGoal {...props} goal={active} />,
+    );
+
+    expect(
+      container.querySelectorAll(
+        "[data-panel-summary] .prompt-mention-pill--skill",
+      ),
+    ).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /Codex goal/ }));
+    expect(
+      screen
+        .getByRole("region")
+        .querySelectorAll(".prompt-mention-pill--skill"),
+    ).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Pause goal" }));
+    expect(onStatusChange).toHaveBeenCalledWith("pause");
+    rerender(<ThreadGoal {...props} goal={{ ...active, status: "paused" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Resume goal" }));
+    expect(onStatusChange).toHaveBeenCalledWith("resume");
+  });
+
   it("shows a compact pill and expands the objective", () => {
     const onChange = vi.fn();
 
