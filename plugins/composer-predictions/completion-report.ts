@@ -223,6 +223,92 @@ export function registerCompletionReports(
     return request?.type === "client/turn/requested" ? request : null;
   }
 
+  async function continuesGoal(
+    threadId: string,
+    accepted: Extract<ThreadEvent, { type: "turn/input/accepted" }>,
+    current: Extract<ThreadEvent, { type: "turn/started" }>,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const provider = current.data.providerThreadId;
+
+    if (
+      accepted.scope.kind !== "turn" ||
+      accepted.data.providerThreadId !== provider ||
+      accepted.seq >= current.seq
+    )
+      return false;
+
+    let openTurn: string | null = accepted.scope.turnId;
+    let activeGoal = false;
+    let cursor = accepted.seq;
+
+    while (cursor < current.seq) {
+      const events = await api.sdk.threads.events.list({
+        threadId,
+        types: [
+          "turn/started",
+          "turn/completed",
+          "thread/extensionState/updated",
+          "thread/context/cleared",
+        ],
+        afterSeq: String(cursor),
+        beforeSeq: String(current.seq + 1),
+        order: "asc",
+        limit: "100",
+        signal,
+      });
+
+      if (!events.length) return false;
+
+      for (const event of events) {
+        if (event.seq <= cursor || event.seq > current.seq) return false;
+        cursor = event.seq;
+
+        if (event.type === "thread/extensionState/updated") {
+          if (event.data.kind !== "provider-codex/goal") continue;
+
+          const goal = event.data.payload;
+
+          if (
+            event.data.providerThreadId !== provider ||
+            !goal ||
+            typeof goal !== "object" ||
+            !("status" in goal) ||
+            goal.status !== "active"
+          )
+            return false;
+
+          activeGoal = true;
+          continue;
+        }
+
+        if (event.type !== "turn/started" && event.type !== "turn/completed")
+          return false;
+
+        if (
+          event.scope.kind !== "turn" ||
+          event.data.providerThreadId !== provider
+        )
+          return false;
+
+        if (event.type === "turn/completed") {
+          if (
+            !activeGoal ||
+            openTurn !== event.scope.turnId ||
+            event.data.status !== "completed"
+          )
+            return false;
+          openTurn = null;
+        } else {
+          if (openTurn !== null || event.data.parentToolCallId) return false;
+          openTurn = event.scope.turnId;
+        }
+      }
+    }
+
+    return current.scope.kind === "turn" && openTurn === current.scope.turnId;
+  }
+
   async function submit(
     threadId: string,
     payload: z.infer<typeof reportSubmissionSchema>,
@@ -276,9 +362,10 @@ export function registerCompletionReports(
       request.data.maintenance !== undefined ||
       accepted?.type !== "turn/input/accepted" ||
       accepted.scope.kind !== "turn" ||
-      accepted.scope.turnId !== turn ||
       accepted.seq <= request.seq ||
       accepted.data.clientRequestId !== request.data.requestId ||
+      (accepted.scope.turnId !== turn &&
+        !(await continuesGoal(threadId, accepted, current, signal))) ||
       (finish &&
         finish.seq > current.seq &&
         (closed(finish) ||
