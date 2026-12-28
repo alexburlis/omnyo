@@ -61,6 +61,10 @@ export function RailSpaceTile({
   onOpenComposer,
   onUnpin,
   onCustomize,
+  onResetOrder,
+  resetOrderDisabled = false,
+  isRailDragging = false,
+  canEngageSplitDrag,
   onMenuCloseAutoFocus,
   rememberedRoute,
 }: {
@@ -75,6 +79,10 @@ export function RailSpaceTile({
   onOpenComposer?: () => void;
   onUnpin?: () => void;
   onCustomize?: () => void;
+  onResetOrder?: () => void;
+  resetOrderDisabled?: boolean;
+  isRailDragging?: boolean;
+  canEngageSplitDrag?: () => boolean;
   onMenuCloseAutoFocus: (event: Event) => void;
   rememberedRoute: string;
 }) {
@@ -103,6 +111,7 @@ export function RailSpaceTile({
       onOpenComposer?.();
       closeOnMobile();
     },
+    ...(canEngageSplitDrag ? { canEngage: canEngageSplitDrag } : {}),
   });
 
   const preloadAgents = () => {
@@ -168,7 +177,7 @@ export function RailSpaceTile({
 
   return (
     <ContextMenu nativeMenu={isCompactViewport}>
-      <ContextMenuTrigger asChild>
+      <ContextMenuTrigger asChild disabled={isRailDragging}>
         <span role="none">
           <NavStripItem
             icon={<Icon name={NAVIGATION_ICONS[id]} aria-hidden="true" />}
@@ -182,16 +191,16 @@ export function RailSpaceTile({
             selected={isShowing}
             openElsewhere={openInPaneNumbers.length > 0}
             badge={railSpaceBadge(badge)}
-            tooltip={tooltipText}
+            tooltip={isRailDragging ? null : tooltipText}
             aria-current={active ? "page" : undefined}
             data-rail-space={id}
             {...(command && appCommandTarget(command))}
             aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
             disabled={item?.isDisabled || item?.isLoading}
             aria-busy={item?.isLoading || undefined}
-            onPointerEnter={composeEventHandlers(intent.onPointerEnter, () =>
-              setHoveredRailSpace(id),
-            )}
+            onPointerEnter={composeEventHandlers(intent.onPointerEnter, () => {
+              if (!isRailDragging) setHoveredRailSpace(id);
+            })}
             onPointerLeave={() =>
               setHoveredRailSpace((current) =>
                 current === id ? null : current,
@@ -215,6 +224,8 @@ export function RailSpaceTile({
         <RailToolContextMenuItems
           showOpenBeside
           onCustomize={onCustomize}
+          onResetOrder={onResetOrder}
+          resetOrderDisabled={resetOrderDisabled}
           onTogglePin={onUnpin}
           togglePinLabel="Unpin"
           openBesideDisabled={

@@ -209,7 +209,10 @@ describe("Dev server shelf", () => {
         },
       );
       const trigger = await screen.findByRole("button", { name: /Show dev servers/u });
-      expect(trigger.textContent).toBe(String(count));
+      expect(trigger.textContent).toBe(count === 1 ? "" : String(count));
+      expect(trigger.querySelector("[title]")?.getAttribute("title")).toContain(
+        "dev servers running",
+      );
       const list = screen.getByRole("list", { name: "Dev servers" });
       expect(within(list).getAllByRole("link")).toHaveLength(count);
       expect(within(list).getAllByRole("button", { name: /Restart/u })).toHaveLength(count);

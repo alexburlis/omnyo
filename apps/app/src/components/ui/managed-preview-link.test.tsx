@@ -143,7 +143,7 @@ describe("inline managed preview", () => {
       show(inputHref);
 
       if (isIpv6) {
-        await screen.findAllByText("Only on Mac Pro");
+        await screen.findAllByText(/Only on Mac Pro/);
         expect(screen.queryByRole("link")).toBeNull();
       } else {
         await waitFor(() =>
@@ -176,7 +176,8 @@ describe("inline managed preview", () => {
     button.focus();
     fireEvent.click(button);
     await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
-    expect(button.textContent).toContain("Starting…");
+    expect(button.textContent).toBe("");
+    expect(button.parentElement?.textContent).toContain("Starting on Mac Pro");
     fireEvent.click(button);
     const fetchMock = vi.mocked(fetch);
     expect(
@@ -202,18 +203,18 @@ describe("inline managed preview", () => {
   it("withholds remote unmanaged links and never offers restart for a foreign port or offline host", async () => {
     registered = false;
     show();
-    await screen.findAllByText("Only on Mac Pro");
+    await screen.findAllByText(/Only on Mac Pro/);
     expect(screen.queryByRole("link")).toBeNull();
     cleanup();
     registered = true;
     state = "conflict";
     show();
-    await screen.findAllByText("Port 4399 in use");
+    await screen.findAllByText(/Port 4399 in use/);
     expect(screen.queryByRole("button")).toBeNull();
     cleanup();
     state = "host-offline";
     show();
-    await screen.findAllByText("Mac Pro offline");
+    await screen.findAllByText(/Mac Pro offline/);
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -264,7 +265,9 @@ describe("inline managed preview", () => {
         "Didn't start: Could not reach the preview's computer",
       );
     });
-    expect(screen.getByText("Stopped")).toBeTruthy();
+    expect(
+      screen.getByText(/Stopped on Mac Pro/).classList.contains("sr-only"),
+    ).toBe(true);
     expect(showMutationErrorToast).toHaveBeenCalledTimes(1);
   });
 });

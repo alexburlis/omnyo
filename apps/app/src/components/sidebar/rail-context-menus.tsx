@@ -14,6 +14,8 @@ export interface RailToolContextMenuItemsProps {
   togglePinLabel?: string;
   onTogglePin?: () => void;
   onCustomize?: () => void;
+  onResetOrder?: () => void;
+  resetOrderDisabled?: boolean;
   disablePending?: boolean;
   onDisable?: () => void;
 }
@@ -28,13 +30,17 @@ export function RailToolContextMenuItems({
   togglePinLabel,
   onTogglePin,
   onCustomize,
+  onResetOrder,
+  resetOrderDisabled = false,
   disablePending = false,
   onDisable,
 }: RailToolContextMenuItemsProps) {
   const hasPrimarySection = showOpenBeside || onViewDetails !== undefined;
 
   const hasSecondarySection =
-    onTogglePin !== undefined || onCustomize !== undefined;
+    onTogglePin !== undefined ||
+    onCustomize !== undefined ||
+    onResetOrder !== undefined;
 
   return (
     <>
@@ -72,6 +78,16 @@ export function RailToolContextMenuItems({
           onSelect={onCustomize}
         >
           Customize apps
+        </ActionMenuItem>
+      ) : null}
+      {onResetOrder ? (
+        <ActionMenuItem
+          surface={surface}
+          icon="RotateCcw"
+          disabled={resetOrderDisabled}
+          onSelect={onResetOrder}
+        >
+          Reset to default order
         </ActionMenuItem>
       ) : null}
       {onDisable ? (

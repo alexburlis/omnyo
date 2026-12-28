@@ -14,7 +14,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import { appToast } from "@/components/ui/app-toast";
 import { useSystemEnvironmentProviders } from "@/hooks/queries/environment-provider-queries";
 import {
   useMoveThreadStart,
@@ -22,9 +21,6 @@ import {
 } from "@/hooks/queries/thread-start-machine-queries";
 
 type StartMachine = ThreadStartMachinesResponse["machines"][number];
-
-const MOVE_FAILED_MESSAGE =
-  "Couldn't start this chat on that machine. Try again.";
 
 function StartOnMachineItem({
   machine,
@@ -139,15 +135,11 @@ export function QueuedMessageStartOnMenu({
 
   const pick = (machine: StartMachine, originHostId: string) => {
     setOpen(false);
-    moveStart.mutate(
-      { threadId, hostId: machine.hostId, expectedHostId: originHostId },
-      {
-        onSuccess: (result) => {
-          if (result.kind === "refused") appToast.error(result.message);
-        },
-        onError: () => appToast.error(MOVE_FAILED_MESSAGE),
-      },
-    );
+    moveStart.mutate({
+      threadId,
+      hostId: machine.hostId,
+      expectedHostId: originHostId,
+    });
   };
 
   return (

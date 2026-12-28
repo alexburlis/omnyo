@@ -11,6 +11,7 @@ import {
 } from "../src/components/promptbox/ComposerPanels";
 import {
   ComposerToolbar,
+  ComposerLane,
   ComposerControl,
 } from "../src/components/promptbox/ComposerToolbar";
 import { ComposerBannerBand } from "../src/components/promptbox/ComposerBannerStack";
@@ -453,8 +454,10 @@ export async function ComposerControls() {
           <ComposerBannerBand>
             <ComposerPanelSlot />
           </ComposerBannerBand>
-          <ComposerToolbar enabled narrow>
-            <div className="flex items-center">
+          <ComposerToolbar enabled narrow arranged>
+            <div className="flex items-center" data-promptbox-action-row="">
+              <ComposerLane side="left" />
+              <ComposerLane side="right" />
               <ComposerPanel
                 title="Dev servers"
                 icon={null}

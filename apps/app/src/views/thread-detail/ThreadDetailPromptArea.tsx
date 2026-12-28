@@ -3126,6 +3126,11 @@ export function ThreadDetailPromptArea({
         promptDraft={promptDraft}
         id={THREAD_DETAIL_COMPOSER_TEXTAREA_ID}
         machineId={environmentHostId}
+        waitingMachineThreadId={
+          thread.status === "pending" && !environmentHostId
+            ? thread.id
+            : undefined
+        }
         attachments={bottomAttachmentsConfig}
         suppressSuggestion={hasDirectNeedsYouAction}
         mobileActionRow={mobileNeedsYouRow ?? archiveReadinessRow}

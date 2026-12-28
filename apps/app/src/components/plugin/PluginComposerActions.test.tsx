@@ -324,13 +324,10 @@ describe("ComposerActionsSlot overflow", () => {
       "has-[>[data-omnyo-plugin-root]:empty]:hidden",
     );
     expect(wrapper?.className).toContain(
-      "has-[>[data-omnyo-plugin-root]>[data-composer-control]:empty]:hidden",
+      "[&>[data-omnyo-plugin-root]>button]:rounded-md",
     );
     expect(wrapper?.className).toContain(
-      "[&>[data-omnyo-plugin-root]>[data-composer-control]>button]:rounded-md",
-    );
-    expect(wrapper?.className).toContain(
-      "[&>[data-omnyo-plugin-root]>[data-composer-control]>button]:border-transparent",
+      "[&>[data-omnyo-plugin-root]>button]:border-transparent",
     );
   });
 });

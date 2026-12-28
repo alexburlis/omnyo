@@ -114,7 +114,10 @@ import {
   type CompactBeforeSendOffer,
 } from "@/components/promptbox/CompactBeforeSendChip";
 import { useComposerThreadDetails } from "./ComposerThreadDetailsContext";
-import { ThreadExecutionMachine } from "./ThreadExecutionMachine";
+import {
+  ThreadExecutionMachine,
+  WaitingExecutionMachine,
+} from "./ThreadExecutionMachine";
 
 type PromptBoxWithScrollAnchorProps = ComponentProps<
   typeof PromptBoxInternal
@@ -220,6 +223,7 @@ export interface FollowUpPromptBoxProps {
   permission: ExecutionPermissionConfig;
   sessionOptionsControl?: ReactNode;
   machineId?: string;
+  waitingMachineThreadId?: string;
   executionReadOnly?: boolean;
   permissionReadOnly?: boolean;
   typeahead: TypeaheadConfig;
@@ -328,6 +332,7 @@ function FollowUpPromptBoxWithComposer({
   permission,
   sessionOptionsControl = null,
   machineId,
+  waitingMachineThreadId,
   executionReadOnly,
   permissionReadOnly,
   typeahead,
@@ -774,8 +779,13 @@ function FollowUpPromptBoxWithComposer({
   const machineStatus = standaloneMachineId ? (
     <ThreadExecutionMachine
       hostId={standaloneMachineId}
+      threadId={
+        composerScope?.kind === "thread" ? composerScope.threadId : undefined
+      }
       nonDefaultOnly={hasPendingInteraction}
     />
+  ) : waitingMachineThreadId ? (
+    <WaitingExecutionMachine threadId={waitingMachineThreadId} />
   ) : null;
 
   const composerElement = (
@@ -934,12 +944,13 @@ function FollowUpPromptBoxWithComposer({
           submitAccessory={
             isCompactViewport ? null : (
               <>
-                {compactBeforeSend ? (
-                  <CompactBeforeSendChip {...compactBeforeSend} />
-                ) : null}
-                {compactBeforeSend === null && autoCompaction !== null ? (
-                  <AutoCompactionChip {...autoCompaction} />
-                ) : null}
+                <ComposerControl name="Compaction" fold>
+                  {compactBeforeSend ? (
+                    <CompactBeforeSendChip {...compactBeforeSend} />
+                  ) : autoCompaction !== null ? (
+                    <AutoCompactionChip {...autoCompaction} />
+                  ) : null}
+                </ComposerControl>
                 {composerTerminal?.session ? (
                   <span data-promptbox-expanded-only="" className="contents">
                     <ComposerControl name="Terminal">

@@ -96,6 +96,7 @@ import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
 import PuzzleIcon from "@hugeicons/core-free-icons/PuzzleIcon";
 import Refresh01Icon from "@hugeicons/core-free-icons/Refresh01Icon";
 import RepeatIcon from "@hugeicons/core-free-icons/RepeatIcon";
+import ServerStack01Icon from "@hugeicons/core-free-icons/ServerStack01Icon";
 import SecurityCheckIcon from "@hugeicons/core-free-icons/SecurityCheckIcon";
 import SentIcon from "@hugeicons/core-free-icons/SentIcon";
 import ShieldCheckIcon from "@hugeicons/core-free-icons/ShieldCheckIcon";
@@ -362,6 +363,7 @@ export const EXTENDED_ICON_MAP: ExtendedIconMap = {
   Puzzle: PuzzleIcon,
   Repeat: RepeatIcon,
   SecurityCheck: SecurityCheckIcon,
+  Server: ServerStack01Icon,
   RotateCcw: Refresh01Icon,
   Rows2: LayoutTwoRowIcon,
   Sent: SentIcon,
