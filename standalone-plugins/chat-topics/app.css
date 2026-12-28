@@ -2947,3 +2947,11 @@ html[data-reduced-transparency="true"] .ct-list::after {
     }
   }
 }
+.ctf-v-spacer {
+  display: block;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+}

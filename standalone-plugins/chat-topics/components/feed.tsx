@@ -118,6 +118,7 @@ import {
   WAITING_LANES,
   WAITING_LANE_LABEL,
   type ChoiceItem,
+  type WaitingLane,
   type InboxWaitingRow,
   type InboxActRequest,
   type InboxSnapshot,
@@ -211,6 +212,15 @@ import {
 } from "../lib/inbox-order.ts";
 import { useScrolledPast } from "../lib/scrolled-past.ts";
 import { useSubchatExpansion } from "../lib/subchat-expansion.ts";
+import {
+  DEFAULT_ROW_HEIGHT,
+  SECTION_VIRTUALIZE_OVERSCAN,
+  SECTION_VIRTUALIZE_THRESHOLD,
+  computeSectionWindow,
+  sectionWindowSegmentsEqual,
+  type SectionWindowItem,
+  type SectionWindowSegment,
+} from "./feed-window.ts";
 
 const COMPOSER_WAIT_MS = 3000;
 
@@ -345,6 +355,7 @@ interface FeedContext {
   answer: (item: Item, value: string | null, text: string) => void;
   answerHere: (item: Item) => void;
   skip: (item: Item) => void;
+  setRowPinned: (rowKey: string, source: string, pinned: boolean) => void;
 }
 
 const keyOf = feedItemKey;
@@ -662,7 +673,15 @@ function RowMenu({
   );
 }
 
-function SubChats({ threadId, context }: { threadId: string; context: FeedContext }) {
+function SubChats({
+  threadId,
+  pinKey,
+  context,
+}: {
+  threadId: string;
+  pinKey: string;
+  context: FeedContext;
+}) {
   const node = context.tree.nodes.get(threadId);
 
   if (node === undefined || node.children.length === 0 || !context.expanded.has(threadId))
@@ -681,9 +700,9 @@ function SubChats({ threadId, context }: { threadId: string; context: FeedContex
 
         const row =
           item !== undefined ? (
-            <FeedMember item={item} context={context} />
+            <FeedMember item={item} pinKey={pinKey} context={context} />
           ) : thread === undefined ? null : (
-            <KidRow node={child} thread={thread} context={context} />
+            <KidRow node={child} thread={thread} pinKey={pinKey} context={context} />
           );
 
         if (row === null) return null;
@@ -706,10 +725,11 @@ function SubChats({ threadId, context }: { threadId: string; context: FeedContex
 interface KidRowProps {
   node: ChatNode;
   thread: PluginSidebarThread;
+  pinKey: string;
   context: FeedContext;
 }
 
-function KidRow({ node, thread, context }: KidRowProps) {
+function KidRow({ node, thread, pinKey, context }: KidRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const active = context.activeThreadId === thread.id;
@@ -726,6 +746,23 @@ function KidRow({ node, thread, context }: KidRowProps) {
   const titleEdit = useInlineTitleEdit(thread);
   const rename = context.touch ? undefined : titleEdit.start;
   const { splitProps } = experimental_useSidebarThreadSplit(thread.id);
+  const { setRowPinned } = context;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const source = `${thread.id}:menu`;
+    setRowPinned(pinKey, source, true);
+
+    return () => setRowPinned(pinKey, source, false);
+  }, [setRowPinned, pinKey, thread.id, menuOpen]);
+
+  useEffect(() => {
+    if (!titleEdit.isEditing) return;
+    const source = `${thread.id}:edit`;
+    setRowPinned(pinKey, source, true);
+
+    return () => setRowPinned(pinKey, source, false);
+  }, [setRowPinned, pinKey, thread.id, titleEdit.isEditing]);
 
   const prefetchHandlers = useThreadPrefetchHandlers({
     threadId: thread.id,
@@ -831,7 +868,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
           />
         </div>
       </ChatRowMenu>
-      <SubChats threadId={thread.id} context={context} />
+      <SubChats threadId={thread.id} pinKey={pinKey} context={context} />
     </>
   );
 }
@@ -1213,6 +1250,7 @@ interface FeedMemberProps {
   item: Item;
   context: FeedContext;
   groupedWait?: boolean;
+  pinKey?: string;
 }
 
 function FeedCard(props: FeedMemberProps) {
@@ -1448,11 +1486,22 @@ function FeedRow({
   children,
   overlay,
   groupedWait = false,
+  pinKey,
   context,
 }: FeedRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const { entry } = item;
   const threadId = itemThreadId(item);
+  const ownerPinKey = pinKey ?? item.key;
+  const { setRowPinned } = context;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const source = `${threadId}:menu`;
+    setRowPinned(ownerPinKey, source, true);
+
+    return () => setRowPinned(ownerPinKey, source, false);
+  }, [setRowPinned, ownerPinKey, threadId, menuOpen]);
   const thread = context.byId.get(threadId);
   const node = context.tree.nodes.get(threadId);
   const tag = context.tagOf(threadId);
@@ -1484,6 +1533,14 @@ function FeedRow({
   const titleEdit = useInlineTitleEdit(thread);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
   const rename = context.touch ? undefined : titleEdit.start;
+
+  useEffect(() => {
+    if (!titleEdit.isEditing) return;
+    const source = `${threadId}:edit`;
+    setRowPinned(ownerPinKey, source, true);
+
+    return () => setRowPinned(ownerPinKey, source, false);
+  }, [setRowPinned, ownerPinKey, threadId, titleEdit.isEditing]);
   const mark = trailingMark(item, dot);
   const unread = node !== undefined && entry.state !== "working" && showsUnread(node);
   const shelfRoot = !item.nested && item.section === "shelf" && context.shelfRoots.has(threadId);
@@ -1671,7 +1728,7 @@ function FeedRow({
           <ThreadUsage usage={context.usage} threadId={threadId} status={thread?.status} />
           {overlay}
         </div>
-        <SubChats threadId={threadId} context={context} />
+        <SubChats threadId={threadId} pinKey={ownerPinKey} context={context} />
       </div>
     </ThreadMenu>
   );
@@ -1904,6 +1961,339 @@ function resolveOpenIntent(open: boolean | ExperimentalAppOpenIntent): Experimen
   return open;
 }
 
+const WAIT_LANE_HEIGHT = 26;
+
+const CARD_ROW_ESTIMATE = 58;
+
+const DETAIL_ROW_ESTIMATE = 52;
+
+const PEEK_WAIT_EXTRA_HEIGHT = 74;
+
+type VirtualSectionEntry =
+  | (SectionWindowItem & { kind: "row"; item: Item })
+  | (SectionWindowItem & { kind: "wait-lane"; lane: WaitingLane });
+
+function findDirectSegmentElement(
+  container: HTMLElement,
+  segment: SectionWindowSegment,
+): HTMLElement | null {
+  if (segment.kind === "spacer") {
+    return container.querySelector<HTMLElement>(
+      `:scope > [data-ctf-v-spacer="${CSS.escape(segment.key)}"]`,
+    );
+  }
+
+  const escaped = CSS.escape(segment.key);
+
+  return container.querySelector<HTMLElement>(
+    `:scope > [data-chat-motion-key="${escaped}"], :scope > [data-chat-row-menu] > [data-chat-motion-key="${escaped}"]`,
+  );
+}
+
+interface VirtualizedSectionRowsProps {
+  sectionKey: InboxSectionKey;
+  entries: readonly VirtualSectionEntry[];
+  scrollRef: RefObject<HTMLElement | null>;
+  containerRef: RefObject<HTMLElement | null>;
+  registryRef: RefObject<Map<string, (key: string) => boolean>>;
+  renderEntry: (entry: VirtualSectionEntry) => ReactNode;
+}
+
+function VirtualizedSectionRows({
+  sectionKey,
+  entries,
+  scrollRef,
+  containerRef,
+  registryRef,
+  renderEntry,
+}: VirtualizedSectionRowsProps) {
+  const isVirtualized = entries.length > SECTION_VIRTUALIZE_THRESHOLD;
+  const measuredHeightsRef = useRef<Map<string, number>>(new Map());
+
+  const [measuredHeights, setMeasuredHeights] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+
+  const [viewport, setViewport] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 900,
+  });
+
+  const frameRef = useRef(0);
+  const observerRef = useRef<ResizeObserver | null>(null);
+  const observedElsRef = useRef<Set<Element>>(new Set());
+  const elementKeyRef = useRef<WeakMap<Element, string>>(new WeakMap());
+
+  const windowResult = useMemo(
+    () =>
+      computeSectionWindow(entries, {
+        measuredHeights,
+        viewportStart: viewport.start,
+        viewportEnd: viewport.end,
+        threshold: SECTION_VIRTUALIZE_THRESHOLD,
+        overscan: SECTION_VIRTUALIZE_OVERSCAN,
+      }),
+    [entries, measuredHeights, viewport],
+  );
+
+  const entriesRef = useRef(entries);
+  const windowRef = useRef(windowResult);
+
+  useLayoutEffect(() => {
+    entriesRef.current = entries;
+    windowRef.current = windowResult;
+  });
+
+  const getBlockTop = useCallback((): number | null => {
+    const container = containerRef.current;
+
+    if (container === null) return null;
+    const firstSeg = windowRef.current.segments[0];
+
+    if (firstSeg !== undefined) {
+      const el = findDirectSegmentElement(container, firstSeg);
+
+      if (el !== null) {
+        const anchor =
+          firstSeg.kind === "item" && el.parentElement?.matches("[data-chat-row-menu]")
+            ? el.parentElement
+            : el;
+
+        return anchor.getBoundingClientRect().top;
+      }
+    }
+
+    return container.getBoundingClientRect().top;
+  }, [containerRef]);
+
+  const measureViewport = useCallback(() => {
+    const scrollEl = scrollRef.current;
+    const currentEntries = entriesRef.current;
+
+    if (scrollEl === null || currentEntries.length <= SECTION_VIRTUALIZE_THRESHOLD) return;
+    const blockTop = getBlockTop();
+
+    if (blockTop === null) return;
+    const scrollRect = scrollEl.getBoundingClientRect();
+    const nextStart = scrollRect.top - blockTop;
+    const nextEnd = scrollRect.bottom - blockTop;
+
+    const nextWindow = computeSectionWindow(currentEntries, {
+      measuredHeights: measuredHeightsRef.current,
+      viewportStart: nextStart,
+      viewportEnd: nextEnd,
+      threshold: SECTION_VIRTUALIZE_THRESHOLD,
+      overscan: SECTION_VIRTUALIZE_OVERSCAN,
+    });
+
+    if (!sectionWindowSegmentsEqual(nextWindow.segments, windowRef.current.segments)) {
+      setViewport((previous) =>
+        Math.abs(previous.start - nextStart) < 0.5 && Math.abs(previous.end - nextEnd) < 0.5
+          ? previous
+          : { start: nextStart, end: nextEnd },
+      );
+    }
+  }, [scrollRef, getBlockTop]);
+
+  useLayoutEffect(() => {
+    const registry = registryRef.current;
+
+    const scrollToItem = (targetKey: string): boolean => {
+      const currentEntries = entriesRef.current;
+      const index = currentEntries.findIndex((entry) => entry.key === targetKey);
+
+      if (index < 0) return false;
+      const scrollEl = scrollRef.current;
+
+      if (scrollEl === null) return false;
+      const currentWindow = windowRef.current;
+      const blockTop = getBlockTop();
+
+      if (blockTop === null) return false;
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const viewTop = scrollEl.scrollTop;
+      const viewBottom = viewTop + scrollEl.clientHeight;
+
+      const itemTopInScroll =
+        viewTop + (blockTop - scrollRect.top) + (currentWindow.offsets[index] ?? 0);
+
+      const itemHeight = currentWindow.heights[index] ?? DEFAULT_ROW_HEIGHT;
+      const itemBottomInScroll = itemTopInScroll + itemHeight;
+      let nextScrollTop = viewTop;
+
+      if (itemTopInScroll < viewTop) nextScrollTop = itemTopInScroll;
+      else if (itemBottomInScroll > viewBottom)
+        nextScrollTop = itemBottomInScroll - scrollEl.clientHeight;
+
+      if (nextScrollTop !== viewTop) scrollEl.scrollTop = Math.max(0, nextScrollTop);
+      const delta = scrollEl.scrollTop - viewTop;
+      const nextBlockTop = blockTop - delta;
+      setViewport({
+        start: scrollRect.top - nextBlockTop,
+        end: scrollRect.bottom - nextBlockTop,
+      });
+
+      return true;
+    };
+
+    registry.set(sectionKey, scrollToItem);
+
+    return () => {
+      if (registry.get(sectionKey) === scrollToItem) registry.delete(sectionKey);
+    };
+  }, [sectionKey, registryRef, scrollRef, getBlockTop]);
+
+  useLayoutEffect(() => {
+    if (!isVirtualized) return;
+    measureViewport();
+  }, [isVirtualized, entries.length, measureViewport]);
+
+  useEffect(() => {
+    if (!isVirtualized) return;
+    const scrollEl = scrollRef.current;
+
+    if (scrollEl === null) return;
+
+    const schedule = () => {
+      if (frameRef.current !== 0) return;
+      frameRef.current = requestAnimationFrame(() => {
+        frameRef.current = 0;
+        measureViewport();
+      });
+    };
+
+    scrollEl.addEventListener("scroll", schedule, { passive: true });
+    const scrollerObserver = new ResizeObserver(schedule);
+    scrollerObserver.observe(scrollEl);
+
+    return () => {
+      scrollEl.removeEventListener("scroll", schedule);
+      scrollerObserver.disconnect();
+
+      if (frameRef.current !== 0) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = 0;
+      }
+    };
+  }, [isVirtualized, scrollRef, measureViewport]);
+
+  useLayoutEffect(() => {
+    if (!isVirtualized) {
+      if (observerRef.current !== null) {
+        observerRef.current.disconnect();
+        observerRef.current = null;
+        observedElsRef.current.clear();
+      }
+
+      return;
+    }
+
+    const container = containerRef.current;
+
+    if (container === null) return;
+
+    if (observerRef.current === null) {
+      observerRef.current = new ResizeObserver((resizeEntries) => {
+        let changed = false;
+        const heights = measuredHeightsRef.current;
+
+        for (const resizeEntry of resizeEntries) {
+          const key = elementKeyRef.current.get(resizeEntry.target);
+
+          if (key === undefined) continue;
+          const next = resizeEntry.target.getBoundingClientRect().height;
+
+          if (!Number.isFinite(next) || next <= 0) continue;
+          const prev = heights.get(key);
+
+          if (prev === undefined || Math.abs(prev - next) > 0.5) {
+            heights.set(key, next);
+            changed = true;
+          }
+        }
+
+        if (changed) setMeasuredHeights(new Map(heights));
+      });
+    }
+
+    const observer = observerRef.current;
+    const measured = measuredHeightsRef.current;
+
+    if (measured.size > entries.length * 2 + 64) {
+      const validKeys = new Set(entries.map((entry) => entry.key));
+
+      for (const key of measured.keys()) {
+        if (!validKeys.has(key)) measured.delete(key);
+      }
+    }
+
+    const nextObserved = new Set<Element>();
+
+    const rowEls = container.querySelectorAll<HTMLElement>(
+      ":scope > [data-chat-motion-key], :scope > [data-chat-row-menu] > [data-chat-motion-key]",
+    );
+
+    let changed = false;
+
+    for (const el of rowEls) {
+      const key = el.dataset.chatMotionKey;
+
+      if (key === undefined) continue;
+      nextObserved.add(el);
+      elementKeyRef.current.set(el, key);
+
+      if (!observedElsRef.current.has(el)) observer.observe(el);
+      const height = el.getBoundingClientRect().height;
+
+      if (Number.isFinite(height) && height > 0) {
+        const prev = measured.get(key);
+
+        if (prev === undefined || Math.abs(prev - height) > 0.5) {
+          measured.set(key, height);
+          changed = true;
+        }
+      }
+    }
+
+    for (const el of observedElsRef.current) {
+      if (!nextObserved.has(el)) observer.unobserve(el);
+    }
+
+    observedElsRef.current = nextObserved;
+
+    if (changed) setMeasuredHeights(new Map(measured));
+  }, [isVirtualized, containerRef, entries, windowResult.segments]);
+
+  useEffect(
+    () => () => {
+      observerRef.current?.disconnect();
+      observerRef.current = null;
+      observedElsRef.current.clear();
+    },
+    [],
+  );
+
+  if (!windowResult.virtualized) return entries.map(renderEntry);
+
+  return windowResult.segments.map((segment) => {
+    if (segment.kind === "spacer") {
+      return (
+        <div
+          key={segment.key}
+          className="ctf-v-spacer"
+          data-ctf-v-spacer={segment.key}
+          aria-hidden="true"
+          style={{ height: segment.height }}
+        />
+      );
+    }
+
+    const entry = entries[segment.index];
+
+    return entry === undefined ? null : renderEntry(entry);
+  });
+}
+
 export interface InboxFeedProps {
   list: RefObject<HTMLElement | null>;
   threads: readonly PluginSidebarThread[];
@@ -1919,6 +2309,7 @@ export interface InboxFeedProps {
   tagOf: (threadId: string) => Tag | null;
   onTag: (threadId: string, tagId: string | null) => Promise<void>;
   onToggleSection: (key: InboxFoldKey) => void;
+  onVisibleOrderChange?: (ids: readonly string[]) => void;
   onNavigate: () => void;
 }
 
@@ -1937,6 +2328,7 @@ export function InboxFeed({
   tagOf,
   onTag,
   onToggleSection,
+  onVisibleOrderChange,
   onNavigate,
 }: InboxFeedProps) {
   const { focusedThreadId, openThreadIds } = experimental_useWindowOpenItems();
@@ -1987,6 +2379,63 @@ export function InboxFeed({
 
   const navigate = experimental_useAppNavigate();
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const sectionContainersRef = useRef<Record<InboxSectionKey, RefObject<HTMLElement | null>>>({
+    need: { current: null },
+    failed: { current: null },
+    run: { current: null },
+    finished: { current: null },
+    ready: { current: null },
+    waiting: { current: null },
+    shelf: { current: null },
+  });
+
+  const sectionScrollRegistryRef = useRef<Map<string, (key: string) => boolean>>(new Map());
+  const pinSourcesRef = useRef<Map<string, Set<string>>>(new Map());
+
+  const [pinnedInteractiveKeys, setPinnedInteractiveKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const setRowPinned = useCallback((rowKey: string, source: string, pinned: boolean) => {
+    const map = pinSourcesRef.current;
+
+    if (pinned) {
+      let sources = map.get(rowKey);
+
+      if (sources === undefined) {
+        sources = new Set();
+        map.set(rowKey, sources);
+      }
+
+      if (sources.has(source)) return;
+      sources.add(source);
+
+      if (sources.size === 1) {
+        setPinnedInteractiveKeys((current) => {
+          if (current.has(rowKey)) return current;
+          const next = new Set(current);
+          next.add(rowKey);
+
+          return next;
+        });
+      }
+
+      return;
+    }
+
+    const sources = map.get(rowKey);
+
+    if (sources === undefined || !sources.delete(source) || sources.size > 0) return;
+    map.delete(rowKey);
+    setPinnedInteractiveKeys((current) => {
+      if (!current.has(rowKey)) return current;
+      const next = new Set(current);
+      next.delete(rowKey);
+
+      return next;
+    });
+  }, []);
 
   const questionSlotTop = useCallback(() => {
     const root = rootRef.current;
@@ -2268,6 +2717,51 @@ export function InboxFeed({
   const itemsRef = useRef(items);
   const cursorRef = useRef(cursor);
 
+  const visibleThreadIds = useMemo(() => {
+    const seen = new Set<string>();
+    const result: string[] = [];
+
+    const push = (id: string) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      result.push(id);
+    };
+
+    const appendSubtree = (threadId: string) => {
+      if (!expanded.has(threadId)) return;
+      const node = tree.nodes.get(threadId);
+
+      if (node === undefined) return;
+
+      for (const child of node.children) {
+        if (memberItems.has(child.thread.id) || byId.has(child.thread.id)) {
+          push(child.thread.id);
+        }
+
+        appendSubtree(child.thread.id);
+      }
+    };
+
+    for (const item of items) {
+      const id = itemThreadId(item);
+      push(id);
+      appendSubtree(id);
+    }
+
+    return result;
+  }, [items, expanded, tree, memberItems, byId]);
+
+  useEffect(() => {
+    onVisibleOrderChange?.(visibleThreadIds);
+  }, [onVisibleOrderChange, visibleThreadIds]);
+
+  useEffect(
+    () => () => {
+      onVisibleOrderChange?.([]);
+    },
+    [onVisibleOrderChange],
+  );
+
   useLayoutEffect(() => {
     itemsRef.current = items;
     cursorRef.current = cursor;
@@ -2293,6 +2787,42 @@ export function InboxFeed({
     [],
   );
 
+  const scrollToKey = useCallback(
+    (key: string): boolean => {
+      const registry = sectionScrollRegistryRef.current;
+
+      for (const scrollFn of registry.values()) {
+        if (scrollFn(key)) return true;
+      }
+
+      const target = itemsRef.current.find((item) => item.key === key);
+
+      if (target === undefined) return false;
+      let threadId: string | null = itemThreadId(target);
+
+      while (threadId !== null) {
+        const parentId = tree.nodes.get(threadId)?.thread.parentThreadId ?? null;
+
+        if (parentId === null) break;
+
+        const parentItem = itemsRef.current.find(
+          (candidate) => !candidate.nested && itemThreadId(candidate) === parentId,
+        );
+
+        if (parentItem !== undefined) {
+          for (const scrollFn of registry.values()) {
+            if (scrollFn(parentItem.key)) return true;
+          }
+        }
+
+        threadId = parentId;
+      }
+
+      return false;
+    },
+    [tree],
+  );
+
   const scheduleFocus = useCallback(
     (key: string) => {
       cancelAnimationFrame(focusFrame.current);
@@ -2300,10 +2830,25 @@ export function InboxFeed({
         focusFrame.current = 0;
 
         if (document.activeElement?.closest(EDITABLE)) return;
-        elementOf(key)?.focus();
+        const target = elementOf(key);
+
+        if (target !== null) {
+          target.focus();
+
+          return;
+        }
+
+        if (!scrollToKey(key)) return;
+
+        focusFrame.current = requestAnimationFrame(() => {
+          focusFrame.current = 0;
+
+          if (document.activeElement?.closest(EDITABLE)) return;
+          elementOf(key)?.focus();
+        });
       });
     },
-    [elementOf],
+    [elementOf, scrollToKey],
   );
 
   useEffect(() => {
@@ -2439,15 +2984,8 @@ export function InboxFeed({
     if (request.action !== "archive" && (request.action !== "shelf" || !request.shelved))
       return false;
 
-    const row = elementOf(item.key);
-
-    const rows = Array.from(
-      rootRef.current?.querySelectorAll<HTMLAnchorElement>(
-        "a[data-feed-item][data-sidebar-thread-id]",
-      ) ?? [],
-    );
-
-    const index = rows.findIndex((candidate) => candidate === row);
+    const allItems = itemsRef.current;
+    const index = allItems.findIndex((candidate) => candidate.key === item.key);
     const currentId = itemThreadId(item);
     const familyIds = new Set([currentId]);
 
@@ -2479,24 +3017,11 @@ export function InboxFeed({
       return true;
     }
 
-    const next = rows.slice(index + 1).find((candidate) => {
-      const id = candidate.dataset.sidebarThreadId;
-
-      return (
-        id !== undefined &&
-        !familyIds.has(id) &&
-        candidate.checkVisibility({ visibilityProperty: true })
-      );
-    });
-
-    const nextId = next?.dataset.sidebarThreadId;
-
-    const nextItem = itemsRef.current.find(
-      (candidate) => candidate.key === next?.dataset.inboxItem,
-    );
+    const nextItem = allItems
+      .slice(index + 1)
+      .find((candidate) => !familyIds.has(itemThreadId(candidate)));
 
     if (nextItem !== undefined) select(nextItem, true, false, false);
-    else if (nextId !== undefined) openThread(nextId, false, false);
     else {
       setCursor(null);
       setOverlay(null);
@@ -2678,14 +3203,23 @@ export function InboxFeed({
 
         return true;
       case "shelf":
-        void send(item, { action: "shelf", threadId: entry.threadId, shelved: !entry.shelved });
+        void send(item, {
+          action: "shelf",
+          threadId: entry.threadId,
+          shelved: !entry.shelved,
+        });
 
         return true;
       case "happened": {
         const waitId = happenedWaitId(entry);
 
         if (waitId === null) return false;
-        void send(item, { action: "happened", threadId: entry.threadId, waitId, note: null });
+        void send(item, {
+          action: "happened",
+          threadId: entry.threadId,
+          waitId,
+          note: null,
+        });
 
         return true;
       }
@@ -2694,7 +3228,11 @@ export function InboxFeed({
         const waitId = cancelWaitId(entry);
 
         if (waitId === null) return false;
-        void send(item, { action: "cancel-wait", threadId: entry.threadId, waitId });
+        void send(item, {
+          action: "cancel-wait",
+          threadId: entry.threadId,
+          waitId,
+        });
 
         return true;
       }
@@ -2739,7 +3277,11 @@ export function InboxFeed({
       case "command":
         return command(intent.command, item, focused);
       case "choose":
-        openOverlay(item, { kind: "choose", key: item.key, items: intent.items });
+        openOverlay(item, {
+          kind: "choose",
+          key: item.key,
+          items: intent.items,
+        });
 
         return true;
       case "answer":
@@ -3172,6 +3714,7 @@ export function InboxFeed({
     shelfRoots,
     peekedWaitKey: activePeekKey,
     toggleWaitPeek,
+    setRowPinned,
   };
 
   if (load.status === "error" && snapshot === null)
@@ -3232,18 +3775,161 @@ export function InboxFeed({
     </>
   );
 
-  const members = (list: readonly Item[]) =>
-    list.map((item) => <FeedMember key={item.key} item={item} context={context} />);
+  const pinnedOverlayKey =
+    activeOverlay !== null && activeOverlay.kind !== "bulk" ? activeOverlay.key : null;
+
+  const isRowPinned = (item: Item): boolean => {
+    if (item.key === cursorKey) return true;
+
+    if (item.key === pinnedOverlayKey) return true;
+
+    if (item.key === activePeekKey) return true;
+
+    if (pinnedInteractiveKeys.has(item.key)) return true;
+
+    if (effectiveActiveThreadId !== null) {
+      const rootId = itemThreadId(item);
+
+      if (rootId === effectiveActiveThreadId) return true;
+
+      const stack = expanded.has(rootId) ? [...(tree.nodes.get(rootId)?.children ?? [])] : [];
+
+      while (stack.length > 0) {
+        const currentNode = stack.pop();
+
+        if (currentNode === undefined) break;
+
+        if (currentNode.thread.id === effectiveActiveThreadId) return true;
+
+        if (expanded.has(currentNode.thread.id)) {
+          for (const child of currentNode.children) stack.push(child);
+        }
+      }
+    }
+
+    return false;
+  };
+
+  const estimateRowHeight = (item: Item): number => {
+    const peekExtra =
+      isInlinePeekWaitItem(item) && activePeekKey === item.key ? PEEK_WAIT_EXTRA_HEIGHT : 0;
+
+    if (item.shown !== null) return CARD_ROW_ESTIMATE + peekExtra;
+
+    if (needsYou(item) || isFailedFeedItem(item)) return DETAIL_ROW_ESTIMATE + peekExtra;
+
+    return DEFAULT_ROW_HEIGHT + peekExtra;
+  };
+
+  const toRowEntries = (rows: readonly Item[]): VirtualSectionEntry[] =>
+    rows.map((item) => ({
+      kind: "row",
+      key: item.key,
+      item,
+      estimatedHeight: estimateRowHeight(item),
+      pinned: isRowPinned(item),
+    }));
+
+  const waitingEntries: VirtualSectionEntry[] = [];
+
+  for (let index = 0; index < waitingRows.length; index++) {
+    const item = waitingRows[index];
+    const lane = waitingLane(item.entry.waiting);
+    const previous = waitingRows[index - 1];
+
+    if (mixedWaits && (!previous || lane !== waitingLane(previous.entry.waiting))) {
+      waitingEntries.push({
+        kind: "wait-lane",
+        key: `group:wait-${lane}`,
+        lane,
+        estimatedHeight: WAIT_LANE_HEIGHT,
+        pinned: false,
+      });
+    }
+
+    waitingEntries.push({
+      kind: "row",
+      key: item.key,
+      item,
+      estimatedHeight: estimateRowHeight(item),
+      pinned: isRowPinned(item),
+    });
+  }
+
+  const renderSection = (
+    key: InboxSectionKey,
+    entries: readonly VirtualSectionEntry[],
+    renderEntry: (entry: VirtualSectionEntry) => ReactNode,
+  ): ReactNode => (
+    <VirtualizedSectionRows
+      sectionKey={key}
+      entries={entries}
+      scrollRef={list}
+      containerRef={sectionContainersRef.current[key]}
+      registryRef={sectionScrollRegistryRef}
+      renderEntry={renderEntry}
+    />
+  );
+
+  const renderMemberEntry = (entry: VirtualSectionEntry): ReactNode => {
+    if (entry.kind === "wait-lane") {
+      return (
+        <p key={entry.key} className="ctf-group" data-chat-motion-key={entry.key}>
+          {WAITING_LANE_LABEL[entry.lane]}
+        </p>
+      );
+    }
+
+    return <FeedMember key={entry.key} item={entry.item} context={context} />;
+  };
+
+  const renderWaitingEntry = (entry: VirtualSectionEntry): ReactNode => {
+    if (entry.kind === "wait-lane") {
+      return (
+        <p key={entry.key} className="ctf-group" data-chat-motion-key={entry.key}>
+          {WAITING_LANE_LABEL[entry.lane]}
+        </p>
+      );
+    }
+
+    return (
+      <FeedMember key={entry.key} item={entry.item} context={context} groupedWait={mixedWaits} />
+    );
+  };
+
+  const renderShelfEntry = (entry: VirtualSectionEntry): ReactNode => {
+    if (entry.kind !== "row") return null;
+
+    return (
+      <FeedRow
+        key={entry.key}
+        item={entry.item}
+        dot={STATE_DOT[entry.item.entry.state]}
+        dotLabel={VIEW_LABEL[entry.item.entry.view]}
+        context={context}
+      />
+    );
+  };
 
   const needsList = (): ReactNode => (
-    <div className="ctf-section" data-open data-arrive={arrive("need")}>
-      {members(needItems)}
+    <div
+      ref={sectionContainersRef.current.need}
+      className="ctf-section"
+      data-open
+      data-arrive={arrive("need")}
+    >
+      {renderSection("need", toRowEntries(needItems), renderMemberEntry)}
     </div>
   );
 
   const failedList = (failedCount: number): ReactNode => (
-    <div className="ctf-section" data-open data-arrive={arrive("failed")}>
-      {members(rowsOf("failed"))}
+    <div
+      ref={sectionContainersRef.current.failed}
+      className="ctf-section"
+      data-open
+      data-arrive={arrive("failed")}
+    >
+      {renderSection("failed", toRowEntries(rowsOf("failed")), renderMemberEntry)}
       <NeedsYouFoot failed={failedCount} onRetryAll={() => void retryAll()} />
     </div>
   );
@@ -3282,35 +3968,12 @@ export function InboxFeed({
 
   const memberBody: Readonly<Record<Exclude<InboxSectionKey, "need" | "failed">, () => ReactNode>> =
     {
-      run: () => members(rowsOf("run")),
-      finished: () => members(rowsOf("finished")),
-      ready: () => members(rowsOf("ready")),
-      waiting: () =>
-        waitingRows.map((item, index) => {
-          const lane = waitingLane(item.entry.waiting);
-          const previous = waitingRows[index - 1];
-
-          return (
-            <Fragment key={item.key}>
-              {mixedWaits && (!previous || lane !== waitingLane(previous.entry.waiting)) && (
-                <p className="ctf-group" data-chat-motion-key={`group:wait-${lane}`}>
-                  {WAITING_LANE_LABEL[lane]}
-                </p>
-              )}
-              <FeedMember item={item} context={context} groupedWait={mixedWaits} />
-            </Fragment>
-          );
-        }),
-      shelf: () =>
-        rowsOf("shelf").map((item) => (
-          <FeedRow
-            key={item.key}
-            item={item}
-            dot={STATE_DOT[item.entry.state]}
-            dotLabel={VIEW_LABEL[item.entry.view]}
-            context={context}
-          />
-        )),
+      run: () => renderSection("run", toRowEntries(rowsOf("run")), renderMemberEntry),
+      finished: () =>
+        renderSection("finished", toRowEntries(rowsOf("finished")), renderMemberEntry),
+      ready: () => renderSection("ready", toRowEntries(rowsOf("ready")), renderMemberEntry),
+      waiting: () => renderSection("waiting", waitingEntries, renderWaitingEntry),
+      shelf: () => renderSection("shelf", toRowEntries(rowsOf("shelf")), renderShelfEntry),
     };
 
   const memberSection = ({ section: key, open, heading }: InboxMemberLayout): ReactNode => {
@@ -3319,6 +3982,7 @@ export function InboxFeed({
     return (
       <section
         key={key}
+        ref={sectionContainersRef.current[key]}
         className="ctf-section"
         data-feed-section={FEED_SECTION[key]}
         data-open={open}
@@ -3408,7 +4072,9 @@ export function InboxFeed({
         ) : key === "failed" ? (
           failedList(failedCount)
         ) : isWaitGroup ? (
-          <div className="ctf-wait-tray">{memberBody.waiting()}</div>
+          <div ref={sectionContainersRef.current.waiting} className="ctf-wait-tray">
+            {memberBody.waiting()}
+          </div>
         ) : (
           filled.map(memberSection)
         )}

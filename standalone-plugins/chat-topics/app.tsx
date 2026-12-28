@@ -1491,12 +1491,22 @@ function ChatList(props: PluginThreadListProps) {
     [sdk],
   );
 
+  const [inboxVisibleOrder, setInboxVisibleOrder] = useState<readonly string[]>([]);
+
+  const handleInboxVisibleOrder = useCallback((next: readonly string[]) => {
+    setInboxVisibleOrder((previous) =>
+      previous.length === next.length && previous.every((id, index) => id === next[index])
+        ? previous
+        : next,
+    );
+  }, []);
+
   const selectionOrder = useMemo(
     () =>
       view === "projects"
         ? items.flatMap((item) => (item.kind === "chat" ? [item.thread.id] : []))
-        : null,
-    [items, view],
+        : inboxVisibleOrder,
+    [items, view, inboxVisibleOrder],
   );
 
   const replyTo = useCallback(
@@ -1583,6 +1593,7 @@ function ChatList(props: PluginThreadListProps) {
               tagOf={tagOf}
               onTag={setTag}
               onToggleSection={toggleInboxSection}
+              onVisibleOrderChange={handleInboxVisibleOrder}
               onNavigate={onNavigate}
             />
           ) : scopedGroup !== null &&
