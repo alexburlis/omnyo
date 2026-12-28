@@ -70,7 +70,10 @@ export function promptActionCommandSuggestions({
           name: action.command.name,
           source: "command",
           origin: "user",
-          description: null,
+          description:
+            action.command.name === "goal" && trigger === "/"
+              ? "Type your objective after /goal"
+              : null,
           argumentHint: null,
         },
       ];

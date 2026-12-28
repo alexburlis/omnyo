@@ -45,6 +45,78 @@ it.each(["codex", "claude-code"])(
   },
 );
 
+it("keeps the complete objective after the leading goal pill", () => {
+  const text = "/goal Improve output\nUse /review as an example";
+
+  const input: PromptInput[] = [
+    {
+      type: "text",
+      text,
+      mentions: [
+        {
+          start: 0,
+          end: 5,
+          resource: {
+            kind: "command",
+            trigger: "/",
+            name: "goal",
+            label: "goal",
+            origin: "user",
+            source: "command",
+            argumentHint: null,
+          },
+        },
+      ],
+    },
+  ];
+
+  expect(
+    nativeGoalInput(providerWithGoals("codex"), {
+      input,
+      inputGroups: [input],
+    }),
+  ).toEqual({ input: prompt(text), inputGroups: [prompt(text)] });
+});
+
+it("identifies conflicting commands and files before dispatch", () => {
+  const provider = providerWithGoals("codex");
+
+  expect(() =>
+    nativeGoalInput(provider, {
+      input: [
+        {
+          type: "text",
+          text: "/goal Use /review",
+          mentions: [
+            {
+              start: 10,
+              end: 17,
+              resource: {
+                kind: "command",
+                trigger: "/",
+                name: "review",
+                label: "review",
+                origin: "user",
+                source: "skill",
+                argumentHint: null,
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  ).toThrow(/Send \/review separately/);
+
+  expect(() =>
+    nativeGoalInput(provider, {
+      input: [
+        ...prompt("/goal Check this"),
+        { type: "localFile", path: "notes.txt" },
+      ],
+    }),
+  ).toThrow(/Remove attachments/);
+});
+
 it("rejects unsupported commands and ambiguous batches before dispatch", () => {
   expect(() =>
     nativeGoalInput(
