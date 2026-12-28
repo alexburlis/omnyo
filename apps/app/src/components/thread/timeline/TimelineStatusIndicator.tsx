@@ -23,10 +23,7 @@ export function TimelineStatusIndicator({
 export function TimelineWorkingDot() {
   return (
     <span className="flex size-3.5 shrink-0 items-center justify-center">
-      <StatusDot
-        tone="active"
-        className="animate-spin motion-reduce:animate-none"
-      />
+      <StatusDot tone="active" spin />
     </span>
   );
 }

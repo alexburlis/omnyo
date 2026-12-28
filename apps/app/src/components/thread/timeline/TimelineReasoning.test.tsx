@@ -158,8 +158,7 @@ describe("reasoning disclosure lifecycle", () => {
       const header = screen.getByText(label).closest(".min-h-7");
       expect(header).not.toBeNull();
       const dot = header?.querySelector('[data-tone="active"]');
-      expect(dot?.classList.contains("animate-spin")).toBe(true);
-      expect(dot?.classList.contains("motion-reduce:animate-none")).toBe(true);
+      expect(dot?.classList.contains("motion-safe:animate-spin")).toBe(true);
     },
   );
 

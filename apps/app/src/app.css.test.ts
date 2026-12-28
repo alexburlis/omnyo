@@ -25,22 +25,16 @@ describe("chat style invalidation", () => {
     expect(rule).toContain('.invisible[aria-hidden="true"]');
     expect(rule).toContain("[data-secondary-panel-dragging]");
     expect(rule).toContain(".animate-indeterminate-progress");
+    expect(rule).toContain(".motion-safe\\:animate-spin");
     expect(rule).toContain(".omnyo-voice-eq-bar");
     expect(rule).not.toContain(".animate-out");
   });
 
-  it("pauses looping indicators when the window is unfocused and isolates the working composer rim", () => {
-    const unfocusedRule = css.match(
-      /html\[data-window-focused="false"\]\s*:is\(([^{}]*)\)\s*\{\s*animation-play-state: paused;\s*\}/,
-    )?.[1];
-
-    expect(unfocusedRule).toBeDefined();
-    expect(unfocusedRule).toContain(".omnyo-spinner");
-    expect(unfocusedRule).toContain(".omnyo-spinner::before");
-    expect(unfocusedRule).toContain(".omnyo-spinner::after");
-    expect(unfocusedRule).toContain("[data-composer-working]::before");
-    expect(unfocusedRule).toContain("[data-composer-working]::after");
-    expect(unfocusedRule).not.toContain(".animate-out");
+  it("keeps looping indicators running when the window is unfocused and isolates the working composer rim", () => {
+    expect(css).not.toMatch(
+      /html\[data-window-focused="false"\][^{]*\{\s*animation-play-state:\s*paused;\s*\}/,
+    );
+    expect(css).not.toContain(":root[data-slow-frames]");
 
     const workingRule = css.match(/\[data-composer-working\] \{([^}]*)\}/)?.[1];
 
@@ -65,7 +59,7 @@ describe("chat style invalidation", () => {
     );
   });
 
-  it("scopes hidden-document animation pauses to looping indicators", () => {
+  it("scopes hidden-document animation pauses to looping indicators outside :is()", async () => {
     expect(css).not.toMatch(/:root\[data-document-hidden\]\s*:is\(\*/);
 
     const rule = css.match(
@@ -73,16 +67,103 @@ describe("chat style invalidation", () => {
     )?.[0];
 
     expect(rule).toBeDefined();
-    expect(rule).toContain("[data-composer-working]::before");
+    expect(rule).toContain(
+      ":root[data-document-hidden] [data-composer-working]::before",
+    );
+    expect(rule).toContain(
+      ":root[data-document-hidden] [data-composer-working]::after",
+    );
+    expect(rule).toContain(
+      ":root[data-document-hidden] .omnyo-spinner::before",
+    );
+    expect(rule).toContain(":root[data-document-hidden] .omnyo-spinner::after");
     expect(rule).toContain(".omnyo-spinner");
-    expect(rule).toContain(".omnyo-spinner::before");
     expect(rule).toContain(".animate-spin");
+    expect(rule).toContain(".motion-safe\\:animate-spin");
     expect(rule).toContain(".animate-pulse");
     expect(rule).toContain(".animate-indeterminate-progress");
     expect(rule).toContain(".animate-glance-sweep");
     expect(rule).not.toMatch(/\.animate-in(?![\w-])/u);
     expect(rule).not.toMatch(/\.animate-out(?![\w-])/u);
     expect(rule).not.toContain("*");
+
+    const isBlock = rule?.match(/:is\(([^{}]*)\)/)?.[1] ?? "";
+    expect(isBlock).not.toContain("::before");
+    expect(isBlock).not.toContain("::after");
+
+    const { createRequire } = await import("node:module");
+    const require = createRequire(import.meta.url);
+
+    let transform:
+      | ((options: {
+          filename: string;
+          code: Uint8Array;
+          minify: boolean;
+          errorRecovery: boolean;
+        }) => { code: Uint8Array })
+      | undefined;
+
+    try {
+      ({ transform } = require("lightningcss") as {
+        transform: NonNullable<typeof transform>;
+      });
+    } catch {
+      transform = undefined;
+    }
+
+    if (transform) {
+      const compiled = new TextDecoder().decode(
+        transform({
+          filename: "app.css",
+          code: new TextEncoder().encode(css),
+          minify: false,
+          errorRecovery: true,
+        }).code,
+      );
+
+      expect(compiled).toMatch(
+        /:root\[data-document-hidden\] \[data-composer-working\]:{1,2}before/,
+      );
+      expect(compiled).toMatch(
+        /:root\[data-document-hidden\] \[data-composer-working\]:{1,2}after/,
+      );
+      expect(compiled).toMatch(
+        /:root\[data-document-hidden\] \.omnyo-spinner:{1,2}before/,
+      );
+      expect(compiled).toMatch(
+        /:root\[data-document-hidden\] \.omnyo-spinner:{1,2}after/,
+      );
+    }
+
+    const chatTopicsCss = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../standalone-plugins/chat-topics/app.css",
+      ),
+      "utf8",
+    );
+
+    expect(chatTopicsCss).toContain(
+      ":root[data-document-hidden] .ctf-orbit::before",
+    );
+    expect(chatTopicsCss).toContain(
+      ":root[data-document-hidden] .ctf-wait-pulse",
+    );
+    expect(chatTopicsCss).toContain(
+      ":root[data-document-hidden] .ctf-wait-watch[data-checking]",
+    );
+
+    const projectActionsCss = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../standalone-plugins/project-actions/app.css",
+      ),
+      "utf8",
+    );
+
+    expect(projectActionsCss).toContain(
+      ":root[data-document-hidden] .pa-meter-indeterminate .pa-meter-fill",
+    );
   });
 });
 
@@ -375,6 +456,9 @@ describe("mobile composer dock rounding and queue attachment", () => {
     );
     expect(composerPanelsCss).not.toContain("& [data-queue-attached]");
     expect(composerPanelsCss).toContain("[data-composer-panels-compact]");
+    expect(composerPanelsCss).toContain(
+      "& > [data-panel-toggle] { flex: 0 0 auto; padding-inline: 0.75rem; gap: 0.375rem;",
+    );
   });
 
   it("keeps chromeless compact chats with a top blur fade, safe-area composer padding, and no bottom-bar leak", () => {
