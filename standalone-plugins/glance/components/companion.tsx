@@ -20,7 +20,7 @@ import {
 import { useChatCard, useMarkSeen, type ChatCard } from "./chat-card";
 import { describeStatus, resolveGlanceDisplay } from "./glance-model";
 import { LoopBadge, LoopSection, useChatLoop, type LoopSource } from "./loop";
-import { archiveOverview } from "./overview";
+import { repeatsOverview, type ArchiveOverview } from "./overview";
 import type { PresentationStatus } from "./presentation";
 import { readyLabel, StaleStatus, statusLabels, statusTones } from "./shared";
 
@@ -48,40 +48,34 @@ type VisibleCard = Exclude<ChatCard, { kind: "hidden" }>;
 
 export function ArchiveRow({
   thread,
-  summary,
-  reason,
+  overview: { summary, reason },
 }: {
   thread: PluginSidebarThread;
-  summary?: string;
-  reason?: string;
+  overview: ArchiveOverview;
 }) {
-  const overview = archiveOverview({ summary, reason });
-  const hasOverview = Boolean(overview.summary || overview.reason);
-
   return (
     <div
       role="group"
       aria-label={readyLabel}
-      className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-xs"
+      data-glance-archive-row=""
+      className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs"
     >
-      <span className="font-medium">{readyLabel}</span>
-      {hasOverview ? (
-        <span
-          className="line-clamp-2 min-w-0 flex-[1_1_10rem] leading-snug"
-          title={[overview.summary, overview.reason].filter(Boolean).join(" · ")}
-        >
-          {overview.summary}
-          {overview.summary && overview.reason ? (
-            <span className="text-muted-foreground" aria-hidden="true">
-              {" · "}
-            </span>
-          ) : null}
-          {overview.reason ? (
-            <span className="text-muted-foreground">{overview.reason}</span>
-          ) : null}
-        </span>
-      ) : null}
-      <div className="ml-auto flex items-center gap-1">
+      <div className="flex min-w-0 flex-[1_1_14rem] flex-col gap-0.5 leading-snug [overflow-wrap:anywhere]">
+        <p data-glance-archive-label="" className="font-medium">
+          {readyLabel}
+        </p>
+        {summary ? (
+          <p className="line-clamp-2 font-medium" title={summary}>
+            {summary}
+          </p>
+        ) : null}
+        {reason ? (
+          <p className="line-clamp-2 text-muted-foreground" title={reason}>
+            {reason}
+          </p>
+        ) : null}
+      </div>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
         <NotReadyButton thread={thread} quiet />
         <ArchiveButton thread={thread} quiet />
       </div>
@@ -141,6 +135,7 @@ function CompanionSurface({
         variant={variant}
         onCollapse={onClose}
         display={display}
+        overview={card.overview}
         presentation={presentation}
         goal={view?.card.goal ?? (display.headline ? card.thread?.displayTitle : null) ?? null}
         work={work}
@@ -427,8 +422,23 @@ function InlineCard({
 
     panelSummary = (
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className="shrink-0 font-medium text-foreground">{display.statusWord}</span>
-        {detail ? <span className="min-w-0 truncate text-muted-foreground">· {detail}</span> : null}
+        <span
+          data-glance-ready={display.kind === "ready-to-archive" ? "" : undefined}
+          className="shrink-0 font-medium text-foreground"
+        >
+          {display.statusWord}
+        </span>
+        {detail ? (
+          <span
+            data-glance-archive-shared={repeatsOverview(card.overview, detail) ? "" : undefined}
+            data-glance-archive-preview={
+              display.kind === "ready-to-archive" && detail === display.headline ? "" : undefined
+            }
+            className="min-w-0 truncate text-muted-foreground"
+          >
+            · {detail}
+          </span>
+        ) : null}
         <StaleStatus stale={card.stale} />
       </span>
     );

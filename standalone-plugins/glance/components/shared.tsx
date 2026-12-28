@@ -5,6 +5,7 @@ import type { CardPhase, FactTone } from "../contract";
 import type { GlanceKind } from "./glance-model";
 import type { PresentationStatus } from "./presentation";
 import type { Readiness } from "./readiness";
+import { readyLabel } from "./overview";
 
 export const statusLabels: Record<PresentationStatus, string> = {
   "needs-you": "Needs you",
@@ -113,7 +114,7 @@ export function GlanceStatusMark({ kind }: { kind: GlanceKind }) {
   }
 }
 
-export const readyLabel = "Ready to archive";
+export { readyLabel };
 
 export interface NextLine {
   text: string;

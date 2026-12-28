@@ -30,6 +30,7 @@ import {
   resolveGlanceDisplay,
   type GlanceDisplay,
 } from "./glance-model";
+import { repeatsOverview, type ArchiveOverview } from "./overview";
 import type { CardPresentation } from "./presentation";
 import { ProjectImagePreview } from "./project-image";
 import type { Readiness } from "./readiness";
@@ -564,6 +565,7 @@ export function ArchiveButton({
 }
 
 export interface GlanceViewProps {
+  overview?: ArchiveOverview | null;
   threadId: string;
   variant: "sheet" | "popover" | "aside";
   display: GlanceDisplay;
@@ -660,6 +662,7 @@ function GlanceNextSection({
       {lines.map((line) => (
         <p
           key={line.text}
+          data-glance-archive-next={line.icon === "Archive" ? "" : undefined}
           className="flex min-w-0 items-baseline gap-1.5 text-xs leading-snug text-muted-foreground"
         >
           {line.icon ? (
@@ -690,6 +693,7 @@ export function CloseCardButton({ onClose }: { onClose: () => void }) {
 }
 
 export function GlanceView({
+  overview = null,
   threadId,
   variant,
   display,
@@ -793,6 +797,7 @@ export function GlanceView({
         {headline && !reportedFailure ? (
           <p
             key={headline}
+            data-glance-archive-shared={repeatsOverview(overview, headline) ? "" : undefined}
             aria-live="polite"
             className="text-sm font-medium leading-snug text-pretty [overflow-wrap:anywhere]"
           >

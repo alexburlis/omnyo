@@ -19,6 +19,16 @@
   display: none;
 }
 
+[aria-expanded="true"] > [data-panel-summary] [data-glance-archive-preview],
+[data-app-composer]:has([data-glance-archive-row])
+  :is([data-glance-archive-shared], [data-glance-archive-next]),
+[data-app-composer]:has(
+    [data-composer-panels]:not([data-composer-panels-compact]) [data-glance-ready]
+  )
+  :is([data-glance-archive-label], [data-glance-archive-next]) {
+  display: none;
+}
+
 details[open] > [data-glance-summary] > svg:first-child {
   transform: rotate(90deg);
 }

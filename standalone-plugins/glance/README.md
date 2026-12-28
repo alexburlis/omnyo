@@ -33,13 +33,14 @@ place and animates each move:
 - **Loops.** While the chat has a recurring wait, the pill adds a repeat icon
   with the time to the next check, and the side card and opened pill show a Loop
   section with the prompt, Edit and Stop loop.
-- **Above the composer.** On phone widths the card keeps its composer form,
-  described under Status and expansion.
+- **Above the composer.** Select **Glance** to open the card. The summary
+  stays visible while there’s room for it.
 
-A **Ready to archive** row with the completion reason and Archive action appears directly above
-the composer whenever Tidy recommends archiving the current chat. It stays visible
-without opening the chat card and disappears when the chat has new work. The inline
-phone card leaves Archive to this row and wraps its summary text.
+When Tidy recommends archiving, **Ready to archive** appears in the Glance
+summary. If the summary is hidden, the desktop action row shows the status.
+The row shows the result first and any distinct verification below it. **Not
+ready** and **Archive** stay available with the card closed. New work clears
+the suggestion. On phones, Omnyo provides the archive controls.
 
 Blocked, failed and notice banners above the composer use the shared one-row
 `Notice`: a tone icon, the title, the reason and the actions on a single 32 px line
