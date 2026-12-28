@@ -377,6 +377,7 @@ describe("workspace GitHub App custody", () => {
       "denied",
     );
     repo.id++;
+    integration.clearTokenCache();
     await expect(
       integration.issueReadToken(request.repository),
     ).rejects.toThrow("scope-mismatch");
@@ -425,5 +426,66 @@ describe("workspace GitHub App custody", () => {
     source = "daemon-run";
     role = "owner";
     expect((await app.request("/github-app/status")).status).toBe(403);
+  });
+
+  it("caches issued installation tokens, deduplicates concurrent requests, and clears on invalidation", async () => {
+    const store = storage();
+    store.credential.mockResolvedValue(
+      JSON.stringify({
+        baseUrl: "https://omnyo.link",
+        serverId: "s",
+        credential: random(),
+      }),
+    );
+
+    let tokenCalls = 0;
+    let statusCalls = 0;
+    const token = random();
+
+    const transport = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+
+      if (url.pathname.endsWith("token")) {
+        tokenCalls += 1;
+
+        return Response.json({
+          token,
+          expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+          appId: "123",
+          appSlug: "demo",
+        });
+      }
+
+      statusCalls += 1;
+
+      return Response.json({
+        connected: true,
+        repositories: [request.repository],
+        appSlug: "demo",
+      });
+    });
+
+    const integration = createIntegration(store, transport as typeof fetch);
+
+    await Promise.all([integration.status(), integration.status()]);
+    expect(statusCalls).toBe(1);
+
+    const [first, second] = await Promise.all([
+      integration.issueReadToken(request.repository),
+      integration.issueReadToken(request.repository),
+    ]);
+
+    expect(first).toBe(token);
+    expect(second).toBe(token);
+    expect(tokenCalls).toBe(1);
+
+    expect(await integration.issueReadToken(request.repository)).toBe(token);
+    expect(tokenCalls).toBe(1);
+
+    integration.clearTokenCache();
+    await integration.status();
+    await integration.issueReadToken(request.repository);
+    expect(statusCalls).toBe(2);
+    expect(tokenCalls).toBe(2);
   });
 });

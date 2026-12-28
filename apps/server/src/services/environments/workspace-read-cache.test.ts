@@ -253,7 +253,7 @@ describe("WorkspaceReadCaches", () => {
         pullRequest: expectedPullRequestLoads,
       });
 
-      clock.advance(10_000);
+      clock.advance(30_000);
       expect(await primed.readBoth()).toEqual({
         status: 3,
         pullRequest: expectedPullRequestLoads + 1,

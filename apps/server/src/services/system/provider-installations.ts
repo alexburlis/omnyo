@@ -81,44 +81,88 @@ export async function aggregateProviderInstallations(
   );
 }
 
-const statusCaches = new WeakMap<
-  object,
-  AsyncTtlMemo<string, ProviderInstallationStatus>
->();
+interface ProviderStatusCacheEntry {
+  cache: AsyncTtlMemo<string, ProviderInstallationStatus>;
+  loaders: Map<
+    string,
+    { hostId: string; load: () => Promise<ProviderInstallationStatus> }
+  >;
+}
 
-function providerStatusCache(deps: WorkSessionDeps) {
-  let cache = statusCaches.get(deps.db);
+const statusCaches = new WeakMap<object, ProviderStatusCacheEntry>();
 
-  if (!cache) {
-    cache = createAsyncTtlMemo<string, ProviderInstallationStatus>({
+function providerStatusCacheEntry(
+  deps: WorkSessionDeps,
+): ProviderStatusCacheEntry {
+  let entry = statusCaches.get(deps.db);
+
+  if (!entry) {
+    const cache = createAsyncTtlMemo<string, ProviderInstallationStatus>({
       maxEntries: 1_024,
       ttlMs: 5 * 60_000,
+      staleWhileRevalidate: true,
     });
-    statusCaches.set(deps.db, cache);
-    const hostCache = cache;
+
+    const loaders = new Map<
+      string,
+      { hostId: string; load: () => Promise<ProviderInstallationStatus> }
+    >();
+
+    entry = { cache, loaders };
+    statusCaches.set(deps.db, entry);
+
     deps.hub.onChangedMessage((message) => {
-      if (
-        message.entity === "host" &&
-        message.changes.some(
-          (change) =>
-            change === "host-connected" || change === "host-disconnected",
-        )
-      ) {
-        hostCache.invalidateWhere((key) => key.startsWith(`${message.id} `));
+      if (message.entity !== "host") return;
+
+      const disconnected = message.changes.some(
+        (change) => change === "host-disconnected",
+      );
+
+      const connected = message.changes.some(
+        (change) => change === "host-connected",
+      );
+
+      if (disconnected) {
+        cache.invalidateWhere((key) => key.startsWith(`${message.id} `));
+
+        for (const [key, info] of [...loaders.entries()]) {
+          if (info.hostId === message.id) {
+            loaders.delete(key);
+          }
+        }
+
+        return;
+      }
+
+      if (connected) {
+        for (const [key, info] of loaders.entries()) {
+          if (info.hostId === message.id) {
+            void cache.run(key, info.load, true).catch(() => undefined);
+          }
+        }
       }
     });
   }
 
-  return cache;
+  return entry;
+}
+
+function providerStatusCache(deps: WorkSessionDeps) {
+  return providerStatusCacheEntry(deps).cache;
 }
 
 export function invalidateProviderInstallationStatusCache(
   deps: WorkSessionDeps,
   hostId: string,
 ): void {
-  providerStatusCache(deps).invalidateWhere((key) =>
-    key.startsWith(`${hostId} `),
-  );
+  const entry = providerStatusCacheEntry(deps);
+  entry.cache.invalidateWhere((key) => key.startsWith(`${hostId} `));
+
+  for (const [key, info] of [...entry.loaders.entries()]) {
+    if (info.hostId === hostId) {
+      entry.loaders.delete(key);
+    }
+  }
 }
 
 export async function getProviderInstallations(
@@ -176,19 +220,35 @@ export async function getProviderInstallations(
 
       return async (timeoutMs) => {
         try {
-          return await providerStatusCache(deps).run(
-            `${args.hostId} ${provider.id} ${deps.providerRegistry.getRegistrationRevision()} ${JSON.stringify(bridgeLaunch)}`,
-            () =>
+          const cacheKey = `${args.hostId} ${provider.id} ${deps.providerRegistry.getRegistrationRevision()} ${JSON.stringify(bridgeLaunch)}`;
+          const entry = providerStatusCacheEntry(deps);
+
+          const load = () =>
+            callHostRetryableOnlineRpc(deps, {
+              hostId: args.hostId,
+              timeoutMs,
+              command: {
+                type: "provider.installation.status",
+                providerId: provider.id,
+                bridgeLaunch,
+              },
+            });
+
+          entry.loaders.set(cacheKey, {
+            hostId: args.hostId,
+            load: () =>
               callHostRetryableOnlineRpc(deps, {
                 hostId: args.hostId,
-                timeoutMs,
+                timeoutMs: COMMAND_TIMEOUT_MS,
                 command: {
                   type: "provider.installation.status",
                   providerId: provider.id,
                   bridgeLaunch,
                 },
               }),
-          );
+          });
+
+          return await entry.cache.run(cacheKey, load);
         } catch (error) {
           if (args.strict) throw error;
 

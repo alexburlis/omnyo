@@ -49,9 +49,13 @@ function failure(kind: GhFailure["kind"]): GhFailure {
   return { ok: false, kind, message: ghFailureMessage(kind) };
 }
 
-export function createGhRunner(token?: string): GhRunner {
-  let binary: Promise<string | GhFailure> | undefined;
+let resolvedGhBinary: Promise<string | GhFailure> | undefined;
 
+export function resetGhBinaryCacheForTests(): void {
+  resolvedGhBinary = undefined;
+}
+
+export function createGhRunner(token?: string): GhRunner {
   function execute(
     file: string,
     args: string[],
@@ -143,8 +147,14 @@ export function createGhRunner(token?: string): GhRunner {
   return {
     async run(args, options) {
       if (token && !workReadScope(args)) return failure("http");
-      binary ??= resolveBinary();
-      const resolved = await binary;
+      resolvedGhBinary ??= resolveBinary().then((result) => {
+        if (typeof result !== "string") {
+          resolvedGhBinary = undefined;
+        }
+
+        return result;
+      });
+      const resolved = await resolvedGhBinary;
 
       if (typeof resolved !== "string") return resolved;
 

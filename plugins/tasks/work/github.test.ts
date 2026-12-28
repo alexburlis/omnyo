@@ -11,6 +11,7 @@ import {
   ghFailureMessage,
   parseGitHubPullRequestUrl,
   parsePullRequestNode,
+  resetGhBinaryCacheForTests,
   type GhRunner,
   type GhFailure,
 } from "./github";
@@ -50,6 +51,7 @@ function response(nodes: Record<string, unknown>, errors?: unknown[]) {
 
 beforeEach(() => {
   execute.mockReset();
+  resetGhBinaryCacheForTests();
 });
 
 describe("GitHub pull request parsing", () => {
@@ -368,6 +370,11 @@ describe("bounded gh runner", () => {
     const signal = new AbortController().signal;
     await runner.run(["api", "graphql"], { signal, timeoutMs: 123 });
     await runner.run(["api", "graphql"], {});
+    expect(
+      execute.mock.calls.filter((call) => call[1][0] === "--version"),
+    ).toHaveLength(1);
+    const secondRunner = createGhRunner();
+    await secondRunner.run(["api", "graphql"], {});
     expect(
       execute.mock.calls.filter((call) => call[1][0] === "--version"),
     ).toHaveLength(1);

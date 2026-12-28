@@ -35,7 +35,7 @@ const DEFAULT_WARN_THROTTLE_MS = 300_000;
 
 export const DEFAULT_TRUNCATE_THRESHOLD_BYTES = 64 * 1024 * 1024;
 
-const CHECKPOINT_WORKER_MAX_OLD_GEN_MB = 128;
+const CHECKPOINT_WORKER_MAX_OLD_GEN_MB = 32;
 
 export interface WalCheckpointWarning {
   busy: number;

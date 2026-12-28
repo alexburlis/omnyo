@@ -31,9 +31,9 @@ interface StoredEventDecodeCache {
   previous: DecodeGeneration;
 }
 
-export const STORED_EVENT_DECODE_CACHE_MAX_ENTRIES = 100_000;
+export const STORED_EVENT_DECODE_CACHE_MAX_ENTRIES = 20_000;
 
-export const STORED_EVENT_DECODE_CACHE_MAX_DATA_CHARS = 8_000_000;
+export const STORED_EVENT_DECODE_CACHE_MAX_DATA_CHARS = 2_000_000;
 
 const decodeCaches = new ThreadHistoryCacheRegistry<StoredEventDecodeCache>(
   () => ({

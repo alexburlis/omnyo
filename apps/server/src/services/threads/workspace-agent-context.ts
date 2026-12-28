@@ -30,7 +30,7 @@ export function workspaceProjectSkillReadPolicy() {
   };
 }
 
-const WORKSPACE_AGENT_CONTEXT_CACHE_TTL_MS = 5_000;
+const WORKSPACE_AGENT_CONTEXT_CACHE_TTL_MS = 60_000;
 
 const workspaceAgentContextMemos = new WeakMap<
   LoggedWorkSessionDeps["db"],
@@ -41,7 +41,11 @@ function newWorkspaceAgentContextMemo() {
   return createAsyncTtlMemo<
     string,
     HostDaemonOnlineRpcResult<"host.read_workspace_agent_context">
-  >({ ttlMs: WORKSPACE_AGENT_CONTEXT_CACHE_TTL_MS, maxEntries: 64 });
+  >({
+    ttlMs: WORKSPACE_AGENT_CONTEXT_CACHE_TTL_MS,
+    maxEntries: 64,
+    staleWhileRevalidate: true,
+  });
 }
 
 export async function readWorkspaceAgentContext(

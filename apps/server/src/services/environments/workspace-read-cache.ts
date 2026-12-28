@@ -20,6 +20,7 @@ interface EnvironmentReadCacheReadArgs<TValue> {
 interface EnvironmentReadCacheOptions {
   now: () => number;
   ttlMs: number;
+  staleWhileRevalidate?: boolean;
 }
 
 interface EnvironmentReadCacheInvalidation {
@@ -31,30 +32,105 @@ export class EnvironmentReadCache<
   TValue,
 > implements EnvironmentReadCacheInvalidation {
   private readonly cache: AsyncTtlMemo<string, TValue>;
+  private readonly staleWhileRevalidate: boolean;
+  private readonly lastSettled = new Map<string, TValue>();
+  private readonly staleKeys = new Set<string>();
 
   constructor(options: EnvironmentReadCacheOptions) {
+    this.staleWhileRevalidate = options.staleWhileRevalidate === true;
     this.cache = createAsyncTtlMemo({ ...options, maxEntries: 1_024 });
   }
 
   read(args: EnvironmentReadCacheReadArgs<TValue>): Promise<TValue> {
-    return this.cache.run(
-      `${args.environmentId} ${args.hostId} ${args.key}`,
-      args.load,
-    );
+    const fullKey = `${args.environmentId} ${args.hostId} ${args.key}`;
+
+    if (this.staleWhileRevalidate && this.staleKeys.has(fullKey)) {
+      const staleValue = this.lastSettled.get(fullKey);
+      this.staleKeys.delete(fullKey);
+
+      const refresh = this.cache.run(
+        fullKey,
+        async () => {
+          const value = await args.load();
+          this.rememberSettled(fullKey, value);
+
+          return value;
+        },
+        true,
+      );
+
+      if (staleValue !== undefined) {
+        void refresh.catch(() => undefined);
+
+        return Promise.resolve(staleValue);
+      }
+
+      return refresh;
+    }
+
+    return this.cache.run(fullKey, async () => {
+      const value = await args.load();
+
+      if (this.staleWhileRevalidate) {
+        this.rememberSettled(fullKey, value);
+      }
+
+      return value;
+    });
+  }
+
+  private rememberSettled(key: string, value: TValue): void {
+    this.lastSettled.delete(key);
+
+    while (this.lastSettled.size >= 1_024) {
+      const oldest = this.lastSettled.keys().next();
+
+      if (oldest.done) break;
+      this.lastSettled.delete(oldest.value);
+      this.staleKeys.delete(oldest.value);
+    }
+
+    this.lastSettled.set(key, value);
+    this.staleKeys.delete(key);
+  }
+
+  markStaleEnvironment(environmentId: string): void {
+    const prefix = `${environmentId} `;
+
+    for (const key of this.lastSettled.keys()) {
+      if (key.startsWith(prefix)) {
+        this.staleKeys.add(key);
+      }
+    }
   }
 
   invalidateEnvironment(environmentId: string): void {
-    this.cache.invalidateWhere((key) => key.startsWith(`${environmentId} `));
+    const prefix = `${environmentId} `;
+    this.cache.invalidateWhere((key) => key.startsWith(prefix));
+
+    for (const key of [...this.lastSettled.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.lastSettled.delete(key);
+        this.staleKeys.delete(key);
+      }
+    }
   }
 
   invalidateHost(hostId: string): void {
     this.cache.invalidateWhere((key) => key.split(" ")[1] === hostId);
+
+    for (const key of [...this.lastSettled.keys()]) {
+      if (key.split(" ")[1] === hostId) {
+        this.lastSettled.delete(key);
+        this.staleKeys.delete(key);
+      }
+    }
   }
 }
 
-const WORKSPACE_STATUS_CACHE_TTL_MS = 3_000;
+const WORKSPACE_STATUS_CACHE_TTL_MS = 5_000;
 
-const WORKSPACE_PULL_REQUEST_CACHE_TTL_MS = 10_000;
+const WORKSPACE_PULL_REQUEST_CACHE_TTL_MS = 30_000;
 
 interface WorkspaceReadCachesDeps {
   hub: {
@@ -78,10 +154,12 @@ export class WorkspaceReadCaches {
     this.status = new EnvironmentReadCache({
       now,
       ttlMs: WORKSPACE_STATUS_CACHE_TTL_MS,
+      staleWhileRevalidate: true,
     });
     this.pullRequest = new EnvironmentReadCache({
       now,
       ttlMs: WORKSPACE_PULL_REQUEST_CACHE_TTL_MS,
+      staleWhileRevalidate: true,
     });
     deps.hub.onChangedMessage((message) => {
       this.handleChangedMessage(message);
@@ -114,10 +192,11 @@ export class WorkspaceReadCaches {
         return;
       }
 
-      this.status.invalidateEnvironment(message.id);
-
       if (relevantChanges.some((change) => change !== "work-status-changed")) {
+        this.status.invalidateEnvironment(message.id);
         this.pullRequest.invalidateEnvironment(message.id);
+      } else {
+        this.status.markStaleEnvironment(message.id);
       }
 
       return;

@@ -433,7 +433,7 @@ export interface MachineReadinessService {
   probe(
     key: MachineReadinessKey,
     runner: (epoch: number) => Promise<MachineReadinessEvent | null>,
-    options?: { forceRefresh?: boolean },
+    options?: { forceRefresh?: boolean; staleWhileRevalidate?: boolean },
   ): Promise<MachineReadinessState>;
 }
 
@@ -684,7 +684,14 @@ export function createMachineReadinessService(
       }
 
       const epoch = entry.state.invalidationEpoch;
-      apply(entry, { type: "probe_started", at: now() });
+
+      const preserveReadyForSwr =
+        probeOptions.staleWhileRevalidate === true &&
+        entry.state.phase === "ready";
+
+      if (!preserveReadyForSwr) {
+        apply(entry, { type: "probe_started", at: now() });
+      }
 
       const flight = {
         epoch,
@@ -913,9 +920,18 @@ export async function checkMachineReadinessForPreflight(
 
   const current = service.get(key);
 
+  let staleReadyState: Extract<
+    MachineReadinessState,
+    { phase: "ready" }
+  > | null = null;
+
   if (!args.forceRefresh) {
-    if (current.phase === "ready" && service.isFreshReady(key)) {
-      return { kind: "ready", state: current };
+    if (current.phase === "ready") {
+      if (service.isFreshReady(key)) {
+        return { kind: "ready", state: current };
+      }
+
+      staleReadyState = current;
     }
 
     if (current.phase === "unhealthy" && service.isFreshUnverified(key)) {
@@ -942,14 +958,18 @@ export async function checkMachineReadinessForPreflight(
     const registration = deps.providerRegistry.get(args.providerId);
 
     if (registration === null || !registration.info.maintenance.health) {
-      return { kind: "skipped", reason: "health_unsupported" };
+      return staleReadyState !== null
+        ? { kind: "ready", state: staleReadyState }
+        : { kind: "skipped", reason: "health_unsupported" };
     }
 
     if (
       typeof deps.hub.hasDaemonForHost === "function" &&
       !deps.hub.hasDaemonForHost(args.hostId)
     ) {
-      return { kind: "skipped", reason: "host_offline" };
+      return staleReadyState !== null
+        ? { kind: "ready", state: staleReadyState }
+        : { kind: "skipped", reason: "host_offline" };
     }
 
     const bridgeLaunch = resolveBridgeLaunchForProviderId(
@@ -958,7 +978,9 @@ export async function checkMachineReadinessForPreflight(
     );
 
     if (bridgeLaunch === null) {
-      return { kind: "skipped", reason: "bridge_unavailable" };
+      return staleReadyState !== null
+        ? { kind: "ready", state: staleReadyState }
+        : { kind: "skipped", reason: "bridge_unavailable" };
     }
 
     runProbe = () =>
@@ -985,51 +1007,61 @@ export async function checkMachineReadinessForPreflight(
   const actorUserId = args.actorUserId ?? LOCAL_OWNER_USER_ID;
   let unsupportedResult = false;
 
-  const finalState = await service.probe(
-    key,
-    async (epoch) => {
-      const result = await runProbe();
+  const probeRunner = async (
+    epoch: number,
+  ): Promise<MachineReadinessEvent | null> => {
+    const result = await runProbe();
 
-      if (!result.supported) {
-        unsupportedResult = true;
+    if (!result.supported) {
+      unsupportedResult = true;
 
-        return null;
-      }
+      return null;
+    }
 
-      let health: ProviderHealth = result.health;
+    let health: ProviderHealth = result.health;
 
-      if (health.status === "unauthenticated" || health.status === "expired") {
-        const contributed = await resolvePluginProviderEnvHealth({
-          providerId: args.providerId,
-          hostId: args.hostId,
-          actorUserId,
-        });
-
-        if (contributed !== null) {
-          health = {
-            ...health,
-            status: "ready",
-            statusMessage: contributed.statusMessage,
-            accountEmail: null,
-            planLabel: contributed.label,
-            loginCommand: null,
-            localLoginCommand: null,
-          };
-        }
-      }
-
-      return mapProviderHealthToReadinessEvent({
+    if (health.status === "unauthenticated" || health.status === "expired") {
+      const contributed = await resolvePluginProviderEnvHealth({
         providerId: args.providerId,
-        health,
-        epoch,
-        at: service.now(),
-        readyTtlMs: READY_READINESS_TTL_MS,
-        unverifiedTtlMs: UNVERIFIED_HEALTH_TTL_MS,
-        autoInstallEnabled: canStartProvisioning,
+        hostId: args.hostId,
+        actorUserId,
       });
-    },
-    { forceRefresh: args.forceRefresh },
-  );
+
+      if (contributed !== null) {
+        health = {
+          ...health,
+          status: "ready",
+          statusMessage: contributed.statusMessage,
+          accountEmail: null,
+          planLabel: contributed.label,
+          loginCommand: null,
+          localLoginCommand: null,
+        };
+      }
+    }
+
+    return mapProviderHealthToReadinessEvent({
+      providerId: args.providerId,
+      health,
+      epoch,
+      at: service.now(),
+      readyTtlMs: READY_READINESS_TTL_MS,
+      unverifiedTtlMs: UNVERIFIED_HEALTH_TTL_MS,
+      autoInstallEnabled: canStartProvisioning,
+    });
+  };
+
+  if (staleReadyState !== null) {
+    void service
+      .probe(key, probeRunner, { staleWhileRevalidate: true })
+      .catch(() => undefined);
+
+    return { kind: "ready", state: staleReadyState };
+  }
+
+  const finalState = await service.probe(key, probeRunner, {
+    forceRefresh: args.forceRefresh,
+  });
 
   if (unsupportedResult) {
     return { kind: "skipped", reason: "unsupported_result" };

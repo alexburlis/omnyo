@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { performance } from "node:perf_hooks";
+import { constants, performance, PerformanceObserver } from "node:perf_hooks";
 import { roundDurationMs } from "@omnyo/process-utils";
 
 interface EventLoopWorkFrame {
@@ -33,7 +33,77 @@ let longestSynchronousWork: CompletedEventLoopWork | null = null;
 
 let nextFrameId = 1;
 
+const MAJOR_GC_PAUSE_THRESHOLD_MS = 50;
+
 let lastCompleted: CompletedEventLoopWork | null = null;
+
+function gcKindLabel(kind: number | undefined): string {
+  switch (kind) {
+    case constants.NODE_PERFORMANCE_GC_MAJOR:
+      return "gc:major";
+    case constants.NODE_PERFORMANCE_GC_INCREMENTAL:
+      return "gc:incremental";
+    case constants.NODE_PERFORMANCE_GC_WEAKCB:
+      return "gc:weakcb";
+    case constants.NODE_PERFORMANCE_GC_MINOR:
+      return "gc:minor";
+    default:
+      return "gc:other";
+  }
+}
+
+export function recordGcPauseForEventLoopWork(
+  durationMs: number,
+  kind?: number,
+): void {
+  if (
+    kind !== constants.NODE_PERFORMANCE_GC_MAJOR &&
+    kind !== constants.NODE_PERFORMANCE_GC_INCREMENTAL
+  ) {
+    return;
+  }
+
+  if (durationMs <= MAJOR_GC_PAUSE_THRESHOLD_MS) {
+    return;
+  }
+
+  const completed: CompletedEventLoopWork = {
+    cpuMs: durationMs,
+    durationMs,
+    label: gcKindLabel(kind),
+  };
+
+  lastCompleted = completed;
+
+  if (
+    longestSynchronousWork === null ||
+    completed.durationMs > longestSynchronousWork.durationMs
+  ) {
+    longestSynchronousWork = completed;
+  }
+}
+
+let gcObserverInstalled = false;
+
+function ensureGcObserver(): void {
+  if (gcObserverInstalled) return;
+  gcObserverInstalled = true;
+
+  try {
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        const detail = entry.detail as { kind?: number } | undefined;
+        recordGcPauseForEventLoopWork(entry.duration, detail?.kind);
+      }
+    });
+
+    observer.observe({ entryTypes: ["gc"] });
+  } catch {
+    gcObserverInstalled = false;
+  }
+}
+
+ensureGcObserver();
 
 function enterEventLoopWork(label: string, blocksEventLoop: boolean): number {
   const id = nextFrameId;
