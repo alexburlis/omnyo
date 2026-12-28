@@ -1225,6 +1225,7 @@ export default async function plugin(api: PluginApi) {
             waitingOn: verdict?.waitingOn ?? null,
             ask: verdict?.ask ?? null,
             recap: verdict?.recap ?? null,
+            ...(verdict?.objective && { objective: verdict.objective }),
             archiveReady:
               verdict?.kind === "unassessed" ? null : (verdict?.ready ?? null),
             ...(verdict?.kind && {

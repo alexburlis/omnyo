@@ -67,6 +67,7 @@ export interface StoredThreadWork {
     pluginId: string;
     intentRevision: number | null;
   }>;
+  pendingArchiveObjective?: string;
   assessments: Array<{
     version: number;
     value: ThreadWorkAssessment;
@@ -148,6 +149,17 @@ export function readStoredThreadWork(
 
         if (typeof rewrites === "number" && Number.isSafeInteger(rewrites))
           state.historyRewriteRevision = rewrites;
+      }
+
+      if (
+        row.pluginId === "omnyo--composer-predictions" &&
+        "pendingArchiveObjective" in metadata
+      ) {
+        const goal = metadata.pendingArchiveObjective;
+
+        if (typeof goal === "string" && goal.trim() && goal.length <= 160)
+          state.pendingArchiveObjective = goal;
+        else state.corrupt = true;
       }
 
       if (signalsKey in metadata) {

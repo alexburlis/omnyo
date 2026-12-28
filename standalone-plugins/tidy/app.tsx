@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ReactNode } from "react";
 import { z } from "zod";
 import { ArchiveApprovalForm, ArchiveProposalReceipt } from "./ArchiveApproval";
@@ -7,6 +15,7 @@ import { createArchiveStore } from "./archive-store";
 import {
   broadcastReadiness,
   canShowReadiness,
+  canResumeSuggestions,
   createReadinessStore,
   transitionQueueLoad,
   type QueueLoadEvent,
@@ -294,7 +303,11 @@ function EntryOverview({ summary, reason }: { summary: string | null; reason: st
 
   return (
     <div className="mt-2.5 flex gap-2 text-sm leading-relaxed text-foreground">
-      <Icon name="CircleCheck" className="mt-0.5 size-4 shrink-0 text-success-foreground" aria-hidden />
+      <Icon
+        name="CircleCheck"
+        className="mt-0.5 size-4 shrink-0 text-success-foreground"
+        aria-hidden
+      />
       <div className="min-w-0">
         {summary === null ? null : (
           <p className="line-clamp-2 text-sm leading-5 font-medium text-foreground" title={summary}>
@@ -501,7 +514,37 @@ function ReadyCount() {
 
 /* ---------------------------------------------------- registration -- */
 
+function usePausedSuggestions() {
+  const { threads } = experimental_useSidebarThreads();
+  const rpc = useRpc<typeof rpcContract>();
+
+  return useMemo(() => {
+    const paused = new Set(threads.filter(canResumeSuggestions).map((thread) => thread.id));
+
+    return { paused, rpc };
+  }, [threads, rpc]);
+}
+
 export default definePluginApp((app) => {
+  app.slots.experimental_threadAction({
+    id: "resume-archive-suggestions",
+    title: "Resume archive suggestions",
+    group: "lifecycle",
+    icon: "Archive",
+    useData: usePausedSuggestions,
+    item: ({ thread, data }) => {
+      if (thread.archivedAt !== null || !data.paused.has(thread.id)) return null;
+
+      return {
+        label: "Resume archive suggestions",
+        icon: "Archive",
+        run: async () => {
+          await data.rpc.call("resume", { threadId: thread.id });
+        },
+      };
+    },
+  });
+
   app.slots.pendingInteraction({
     id: ARCHIVE_APPROVAL_RENDERER_ID,
     component: ArchiveApprovalForm,

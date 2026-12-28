@@ -20,10 +20,12 @@ re-pinned after a restart or a stopped turn, withdrawn once none of its chats is
 still ready, and expires after seven days. Older transcripts that contain an
 `::archive-chats` directive show a static one-line note with no buttons.
 
-**Not done** hides the recommendation until a new input arrives. An automatic
-compaction is not new input. It also publishes
-the existing core work postponement, so sidebar rows, groups and counts update
-immediately for connected clients. A failed core update keeps the action available
+**Not done** holds a suggestion until a later request produces verified
+completion of the conversation goal. New messages, restarts and automatic
+compaction do not clear it. Dismissing a later suggestion a second time pauses
+suggestions for the chat. Choose **Resume archive suggestions** from the chat
+menu or run `omnyo tidy resume <chat-id>` to reset the dismissal history.
+Manual archive remains available. A failed core update leaves the action available
 for retry.
 Reading the chat does not clear this override. Unreadness and Shelf placement
 remain independent of work status. Hidden, shelved and child chats are not
@@ -88,6 +90,7 @@ omnyo tidy check [<chat-id>|.] [--json]
 omnyo tidy show [<chat-id>|.] [--json]
 omnyo tidy propose [--json]
 omnyo tidy dismiss [<chat-id>|.] [--json]
+omnyo tidy resume [<chat-id>|.] [--json]
 ```
 
 `.` selects the current chat. `check` returns the same work summary, archive
@@ -99,8 +102,9 @@ with `--json`. The CLI has no archive command.
 
 ## Storage and compatibility
 
-Tidy stores Not done dismissals and the readiness revision in its existing
-SQLite database, and open archive approvals in plugin key-value storage keyed
+Core records dismissals in the thread's persisted Tidy work signal. Older
+hosts use Tidy's local SQLite dismissal until you resume. Tidy stores the
+readiness revision in SQLite and open archive approvals in plugin key-value storage keyed
 by the source chat and the proposed chat set. Earlier `flags` records remain untouched and are not read.
 The page shows at most 100 recommended entries and reports any omitted count.
 

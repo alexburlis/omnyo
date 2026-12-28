@@ -73,10 +73,16 @@ export const threadWorkNoticeSchema = z.object({
   action: threadWorkNoticeActionSchema.nullable().optional(),
 });
 
+const archiveDismissalSchema = z.object({
+  count: z.union([z.literal(1), z.literal(2)]),
+  inputSeq: z.number().int().nonnegative(),
+});
+
 export const threadWorkPostponementSchema = z.object({
   reason: text,
   until: z.number().nullable(),
   resumeActor: threadWorkActorSchema,
+  archiveDismissal: archiveDismissalSchema.optional(),
 });
 
 export const threadWorkWaitSchema = z.object({
@@ -126,6 +132,12 @@ export const threadWorkAssessmentSchema = z
     ask: z.string().trim().max(200).nullable().default(null),
     recap: z.string().trim().max(400).nullable().default(null),
     outcome: assessedOutcome.optional(),
+    objective: z
+      .object({
+        goal: z.string().trim().min(1).max(160),
+        status: z.enum(["fulfilled", "ongoing", "uncertain"]),
+      })
+      .optional(),
     archiveReady: z.boolean().nullable(),
   })
   .strict();
@@ -192,6 +204,9 @@ export const threadWorkSummarySchema = z.object({
   }),
   postponement: threadWorkPostponementSchema.nullable(),
   archive: z.object({
+    verifiedObjective: z.string().optional(),
+    pendingObjective: z.string().optional(),
+    dismissal: archiveDismissalSchema.optional(),
     eligible: z.boolean(),
     recommended: z.boolean(),
     reason: text,

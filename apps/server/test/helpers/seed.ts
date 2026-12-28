@@ -467,6 +467,7 @@ export function seedChatCompletionReport(
       report: {
         status: "complete",
         kind: "action",
+        objective: { goal: "Implement the requested fix", status: "fulfilled" },
         outcome: "The requested fix is implemented.",
         evidence: "The regression check passed.",
       },

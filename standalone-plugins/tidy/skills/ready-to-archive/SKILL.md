@@ -75,6 +75,7 @@ pinned above the composer, if you mention it at all.
 
 ## Not done
 
-`omnyo tidy dismiss [<chat-id>|.]` is the user's Not done: it hides a chat until
-new input arrives in it. An automatic compaction is not new input. Use it only
-when the user asks.
+Use `omnyo tidy dismiss [<chat-id>|.]` or `omnyo tidy resume [<chat-id>|.]` only
+when the user asks. Not done persists until a later request verifies the whole
+conversation goal. A second dismissal pauses suggestions until manually resumed.
+Resume restores normal assessment and leaves the chat open.

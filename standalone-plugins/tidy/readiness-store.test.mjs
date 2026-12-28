@@ -4,6 +4,7 @@ import {
   broadcastReadiness,
   createReadinessStore,
   canShowReadiness,
+  canResumeSuggestions,
   READINESS_ENDED_EVENT,
   READINESS_EVENT,
   READINESS_REQUEST_EVENT,
@@ -105,6 +106,14 @@ test("the row guard consumes the shared recommendation instead of classifying ru
   );
   assert.equal(canShowReadiness({ ...thread, experimental_work: null }), false);
   assert.equal(canShowReadiness(undefined), true);
+});
+
+test("the chat menu can resume an active hold, including a muted completed chat", () => {
+  const canResume = (archive) => canResumeSuggestions({ experimental_work: { archive } });
+  assert.equal(canResume({}), false);
+  assert.equal(canResume({ dismissal: { count: 1 } }), true);
+  assert.equal(canResume({ dismissal: { count: 1 }, verifiedObjective: "Release" }), false);
+  assert.equal(canResume({ dismissal: { count: 2 }, verifiedObjective: "Release" }), true);
 });
 
 test("a withdrawal signal immediately updates every subscriber and supersedes an in-flight read", async () => {

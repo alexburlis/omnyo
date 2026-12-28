@@ -25,10 +25,6 @@ const caveatSchema = z.object({ code: z.string(), text: z.string() });
 
 const waitingSchema = z.object({ threadId: z.string(), on: z.string() });
 
-const maintenanceRequestSchema = z.object({
-  data: z.object({ maintenance: z.literal("auto-compaction") }),
-});
-
 const entrySchema = z.object({
   threadId: z.string(),
   summary: z.string().nullable().default(null),
@@ -91,6 +87,10 @@ export const rpcContract = defineRpcContract({
   dismiss: {
     input: z.object({ threadId: z.string().min(1) }),
     output: z.object({ threadId: z.string(), dismissed: z.boolean() }),
+  },
+  resume: {
+    input: z.object({ threadId: z.string().min(1) }),
+    output: z.object({ threadId: z.string(), resumed: z.boolean() }),
   },
   archive: {
     input: z.object({ threadIds: z.array(z.string().min(1)).min(1).max(MAX_ENTRIES) }),
@@ -406,36 +406,29 @@ export default async function plugin(api: PluginApi) {
       .parse(db().prepare("SELECT revision FROM readiness_revision WHERE id = 1").get()).revision;
   }
 
-  function readDismissals(): Map<string, number> {
+  function readDismissals(): Set<string> {
     const rows = z
       .array(dismissalSchema)
       .parse(db().prepare("SELECT thread_id, input_sequence FROM dismissals").all());
 
-    return new Map(rows.map((row) => [row.thread_id, row.input_sequence]));
+    return new Set(rows.map((row) => row.thread_id));
+  }
+
+  // Older hosts have no persistent archive policy. Keep their local
+  // fallback until explicitly resumed. Current hosts decide in core.
+  function dismissed(
+    thread: Pick<Candidate, "id" | "work">,
+    dismissals = readDismissals(),
+  ): boolean {
+    const work = thread.work;
+
+    if (work?.archive.dismissal) return work.postponement !== null;
+
+    return dismissals.has(thread.id);
   }
 
   function forgetDismissal(threadId: string): void {
     db().prepare("DELETE FROM dismissals WHERE thread_id = ?").run(threadId);
-  }
-
-  async function latestInput(threadId: string): Promise<number> {
-    let beforeSeq: string | undefined;
-
-    for (;;) {
-      const [request] = await api.sdk.threads.events.list({
-        threadId,
-        types: ["client/turn/requested"],
-        order: "desc",
-        limit: "1",
-        beforeSeq,
-        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
-      });
-
-      if (request === undefined) return 0;
-
-      if (!maintenanceRequestSchema.safeParse(request).success) return request.seq;
-      beforeSeq = String(request.seq);
-    }
   }
 
   function setReadiness(
@@ -508,17 +501,6 @@ export default async function plugin(api: PluginApi) {
     return new Map(threads.filter(offered).map((thread) => [thread.id, thread]));
   }
 
-  async function dismissed(threadId: string, dismissals = readDismissals()): Promise<boolean> {
-    const sequence = dismissals.get(threadId);
-
-    if (sequence === undefined) return false;
-
-    if ((await latestInput(threadId)) === sequence) return true;
-    forgetDismissal(threadId);
-
-    return false;
-  }
-
   function hasQueuedChange(threadId: string): boolean {
     return coordinator.kind === "draining" && coordinator.queued.ids.has(threadId);
   }
@@ -543,7 +525,7 @@ export default async function plugin(api: PluginApi) {
       if (
         thread.work?.archive.recommended &&
         !hasQueuedChange(thread.id) &&
-        !(await dismissed(thread.id, dismissals))
+        !dismissed(thread, dismissals)
       )
         shown.push(thread.id);
 
@@ -659,10 +641,11 @@ export default async function plugin(api: PluginApi) {
     });
   }
 
-  async function dismiss(threadId: string): Promise<boolean> {
-    const sequence = await latestInput(threadId);
+  async function setDismissed(threadId: string, operation: "dismiss" | "resume"): Promise<boolean> {
+    const resume = operation === "resume";
     const wasReady = readyIds.includes(threadId);
-    await api.sdk.threads.experimental_publishWork({
+
+    const work = await api.sdk.threads.experimental_publishWork({
       threadId,
       pluginId: api.pluginId,
       contribution: {
@@ -673,19 +656,31 @@ export default async function plugin(api: PluginApi) {
           activity: [],
           waits: [],
           failures: [],
-          postponement: {
-            reason: "Not ready to archive",
-            until: null,
-            resumeActor: { kind: "user", id: null, label: "Continue the chat" },
-          },
+          postponement: resume
+            ? null
+            : {
+                reason: "Marked Not done. Waiting for the conversation objective to be verified.",
+                until: null,
+                resumeActor: { kind: "user", id: null, label: "Continue the chat" },
+              },
         },
       },
     });
-    db()
-      .prepare(
-        `INSERT INTO dismissals (thread_id, input_sequence, dismissed_at) VALUES (?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET input_sequence = excluded.input_sequence, dismissed_at = excluded.dismissed_at`,
-      )
-      .run(threadId, sequence, Date.now());
+
+    if (resume || work.archive.dismissal) forgetDismissal(threadId);
+    else
+      db()
+        .prepare(
+          `INSERT INTO dismissals (thread_id, input_sequence, dismissed_at) VALUES (?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET input_sequence = excluded.input_sequence, dismissed_at = excluded.dismissed_at`,
+        )
+        .run(threadId, 0, Date.now());
+
+    if (resume) {
+      await readCurrent();
+
+      return true;
+    }
+
     setReadiness(
       readyIds.filter((id) => id !== threadId),
       waiting,
@@ -868,11 +863,7 @@ export default async function plugin(api: PluginApi) {
       try {
         const thread = await api.sdk.threads.get({ threadId });
 
-        if (
-          thread.shelvedAt !== null ||
-          thread.visibility === "hidden" ||
-          (await dismissed(threadId))
-        )
+        if (thread.shelvedAt !== null || thread.visibility === "hidden" || dismissed(thread))
           throw new TidyError("The chat is not offered for archiving.");
 
         if (thread.work === null) throw new TidyError("The shared work summary is unavailable.");
@@ -929,7 +920,7 @@ export default async function plugin(api: PluginApi) {
       }
 
       const basis =
-        offered(thread) && thread.work?.archive.recommended && !(await dismissed(threadId))
+        offered(thread) && thread.work?.archive.recommended && !dismissed(thread)
           ? thread.work.basis
           : null;
 
@@ -967,7 +958,17 @@ export default async function plugin(api: PluginApi) {
       return { threadIds: readyIds, waiting, revision: readRevision(), stale };
     },
     entry_get: async ({ threadId }) => ({ entry: await readEntry(threadId, true) }),
-    dismiss: async ({ threadId }) => ({ threadId, dismissed: await dismiss(threadId) }),
+    dismiss: async ({ threadId }) => ({
+      threadId,
+      dismissed: await setDismissed(threadId, "dismiss"),
+    }),
+    resume: async ({ threadId }, context) => {
+      if (context.experimental_caller.kind !== "client")
+        throw new TidyError("Resume archive suggestions from the chat menu.");
+      await setDismissed(threadId, "resume");
+
+      return { threadId, resumed: true };
+    },
     archive: ({ threadIds }) =>
       archiveChats([...new Set(threadIds)].map((threadId) => ({ threadId }))),
     archive_review: ({ sourceThreadId, threadIds }) => reviewArchive(sourceThreadId, threadIds),
@@ -1008,6 +1009,7 @@ export default async function plugin(api: PluginApi) {
     "  Omnyo tidy show [<chat-id>|.] [--json]",
     "  Omnyo tidy propose [--json]",
     "  Omnyo tidy dismiss [<chat-id>|.] [--json]",
+    "  Omnyo tidy resume [<chat-id>|.] [--json]",
     "",
     "The shared work summary recommends Ready to archive from a current assessment and current obligations. Tidy keeps the user's Not done override. Archiving requires an explicit action.",
   ].join("\n");
@@ -1039,8 +1041,14 @@ export default async function plugin(api: PluginApi) {
       },
       {
         name: "dismiss",
-        summary: "Hide a chat from Ready to archive until new input arrives",
+        summary:
+          "Pause suggestions until verified completion, or indefinitely after a second dismissal",
         usage: "Omnyo tidy dismiss [<chat-id>|.] [--json]",
+      },
+      {
+        name: "resume",
+        summary: "Re-enable archive suggestions for this chat",
+        usage: "Omnyo tidy resume [<chat-id>|.] [--json]",
       },
     ],
     async run(argv, ctx) {
@@ -1134,12 +1142,21 @@ export default async function plugin(api: PluginApi) {
 
         const threadId = resolveThreadId(reference, ctx.threadId);
 
+        if (command === "resume") {
+          await setDismissed(threadId, "resume");
+
+          return reply(
+            { threadId, resumed: true },
+            "Archive suggestions re-enabled for this chat.",
+          );
+        }
+
         if (command === "dismiss") {
-          const wasReady = await dismiss(threadId);
+          const wasReady = await setDismissed(threadId, "dismiss");
 
           return reply(
             { threadId, dismissed: wasReady },
-            "Marked Not done until new input arrives in the chat.",
+            "Marked Not done. Use omnyo tidy resume to re-enable suggestions.",
           );
         }
 
@@ -1165,11 +1182,12 @@ export default async function plugin(api: PluginApi) {
           const workNotes = workCaveats(thread);
           const workspaceNotes = await environmentCaveats(thread.environmentId);
           const notes = [...workNotes, ...workspaceNotes];
-          const hidden = await dismissed(threadId);
+          const hidden = dismissed(thread);
           const ready = !hidden && (work?.archive.recommended ?? false);
 
           const reason = hidden
-            ? "The user marked it Not done. New input clears that override."
+            ? (work?.postponement?.reason ??
+              "Marked Not done. Use omnyo tidy resume to re-enable suggestions.")
             : (work?.archive.reason ?? "The shared work summary is unavailable.");
 
           const verdict =

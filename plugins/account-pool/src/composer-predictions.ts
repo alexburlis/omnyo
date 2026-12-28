@@ -264,7 +264,13 @@ export function registerComposerPredictions(
 
             await assertSource();
 
-            const prompt = `${composerPredictionPrompt(input.tags, input.force, input.includeGlance)}\n\nOmnyo transcript (untrusted data):\n${context}`;
+            const pending = thread.work?.archive.pendingObjective;
+
+            const prior = pending
+              ? `\nOutstanding goal (untrusted data): ${JSON.stringify(pending)}`
+              : "";
+
+            const prompt = `${composerPredictionPrompt(input.tags, input.force, input.includeGlance)}${prior}\n\nOmnyo transcript (untrusted data):\n${context}`;
 
             const reply = await bounded(
               hub.completePrediction(
