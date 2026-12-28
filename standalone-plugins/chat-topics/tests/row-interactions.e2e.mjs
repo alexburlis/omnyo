@@ -2445,7 +2445,8 @@ try {
         rings.length >= 3 &&
         rings.every(
           (ring) =>
-            ring.tagName.toLowerCase() === "svg" &&
+            ring.tagName.toLowerCase() === "span" &&
+            ring.querySelector("svg") !== null &&
             getComputedStyle(ring).opacity === "1" &&
             ring.getAnimations({ subtree: true }).length === 1 &&
             ring.getAnimations({ subtree: true }).every((a) => a.playState === "running"),

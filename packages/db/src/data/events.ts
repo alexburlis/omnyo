@@ -2748,7 +2748,7 @@ export function listLatestTimelineHeadStateEventRows(
     }
   }
 
-  const rows =
+  const rows: StoredEventRow[] =
     matchedSequences.size === 0
       ? []
       : db
@@ -4199,7 +4199,7 @@ export function getStoredConversationOutlineProjectionState(
   },
 ) {
   const crossTurnState = db
-    .select({ sequence: events.sequence })
+    .select({ sequence: sql<number>`"events"."sequence"` })
     .from(sql`${events} INDEXED BY events_thread_type_item_kind_sequence_idx`)
     .where(
       and(

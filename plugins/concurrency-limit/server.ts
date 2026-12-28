@@ -1840,14 +1840,16 @@ export default async function concurrencyLimitPlugin(
         if (target === null) {
           if (current()) {
             const attempts = noTargetAttempts.get(threadId) ?? 0;
-
-            const backoffMs = Math.min(
-              NO_TARGET_BACKOFF_MAX_MS,
-              MOVE_COOLDOWN_MS * 2 ** Math.min(attempts, 1),
-            );
-
             noTargetAttempts.set(threadId, attempts + 1);
-            cooldownUntil.set(threadId, Date.now() + backoffMs);
+
+            if (attempts >= 1) {
+              const backoffMs = Math.min(
+                NO_TARGET_BACKOFF_MAX_MS,
+                MOVE_COOLDOWN_MS * 2 ** Math.min(attempts - 1, 1),
+              );
+
+              cooldownUntil.set(threadId, Date.now() + backoffMs);
+            }
           }
 
           if (!reportedNoTarget.has(threadId)) {

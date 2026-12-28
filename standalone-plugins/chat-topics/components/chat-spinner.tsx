@@ -70,7 +70,7 @@ export function ProjectOrbit() {
 
 /** CSS runs at 90%. Only observed advances temporarily change playback rate. */
 export function ChatSpinner({ thread }: ChatSpinnerProps) {
-  const ref = useWorkingMark<SVGSVGElement>();
+  const ref = useWorkingMark<HTMLSpanElement>();
   const previous = useRef<ChatSpinnerProps | null>(null);
   const boost = useRef<{ at: number; stop: () => void } | null>(null);
 
@@ -140,20 +140,23 @@ export function ChatSpinner({ thread }: ChatSpinnerProps) {
   }, [thread, ref]);
 
   return (
-    <svg
-      ref={ref}
-      className="ct-dot-ring omnyo-spinner"
-      viewBox="0 0 10 10"
-      fill="none"
-      aria-hidden
-    >
-      <circle cx="5" cy="5" r="4.1" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.3" />
-      <path
-        d="M5 .9A4.1 4.1 0 0 1 9.1 5"
-        stroke="var(--timeline-accent, currentColor)"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
-    </svg>
+    <span ref={ref} className="ct-dot-ring omnyo-spinner" aria-hidden>
+      <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
+        <circle
+          cx="5"
+          cy="5"
+          r="4.1"
+          stroke="currentColor"
+          strokeOpacity="0.16"
+          strokeWidth="1.3"
+        />
+        <path
+          d="M5 .9A4.1 4.1 0 0 1 9.1 5"
+          stroke="var(--timeline-accent, currentColor)"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
   );
 }

@@ -578,8 +578,7 @@ export function useThreadCreationOptions(
 
   const isLoadingModels =
     executionOptionsQueryEnabled &&
-    ((!profileModelsReady && !claudeAccounts.error) ||
-      executionOptionsQuery.isLoading ||
+    (executionOptionsQuery.isLoading ||
       (executionOptionsQuery.isPlaceholderData &&
         (executionOptionsQuery.data?.models.length ?? 0) === 0));
 

@@ -40,8 +40,8 @@ function LoopHarness({ threadId }: { threadId: string }) {
 
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Loop state machines", () => {

@@ -675,7 +675,10 @@ export function createRealtimeCacheEffects({
     }
   });
 
-  if (typeof window !== "undefined") {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.addEventListener === "function"
+  ) {
     window.addEventListener("focus", flushUnfocusedThreadChanges);
   }
 
@@ -684,7 +687,10 @@ export function createRealtimeCacheEffects({
       disposed = true;
       unsubscribeVisibility();
 
-      if (typeof window !== "undefined") {
+      if (
+        typeof window !== "undefined" &&
+        typeof window.removeEventListener === "function"
+      ) {
         window.removeEventListener("focus", flushUnfocusedThreadChanges);
       }
 
@@ -828,7 +834,7 @@ export function createRealtimeCacheEffects({
           }
 
           if (debounced) {
-            if (!isActiveThread) {
+            if (!isActiveThread && !debounced.includes("thread-deleted")) {
               recordThreadChange(unfocusedThreadChangeState, {
                 ...message,
                 changes: debounced,

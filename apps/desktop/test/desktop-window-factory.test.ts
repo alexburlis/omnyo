@@ -953,15 +953,18 @@ describe("desktop window factory", () => {
     expect(firstWindow.setBackgroundColorCalls).toEqual(["#0c0c0e"]);
 
     await vi.advanceTimersByTimeAsync(150);
-    await expect(
-      readPersistedWindowStateEntries({ userDataPath }),
-    ).resolves.toMatchObject([
-      {
-        backgroundColor: "#0c0c0e",
-        stateKey: "main",
-        vibrancyEnabled: false,
-      },
-    ]);
+    vi.useRealTimers();
+    await vi.waitFor(async () => {
+      await expect(
+        readPersistedWindowStateEntries({ userDataPath }),
+      ).resolves.toMatchObject([
+        {
+          backgroundColor: "#0c0c0e",
+          stateKey: "main",
+          vibrancyEnabled: false,
+        },
+      ]);
+    });
 
     factory.setWindowVibrancy(firstWindow, { enabled: true });
     expect(firstWindow.setVibrancyCalls).toEqual([null, "sidebar"]);

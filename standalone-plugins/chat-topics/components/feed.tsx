@@ -878,17 +878,19 @@ function KidRow({ node, thread, pinKey, context }: KidRowProps) {
 export function WaitingIndicator({ checking }: { checking: boolean }) {
   if (checking) {
     return (
-      <svg className="ctf-wait-watch" data-checking="" viewBox="0 0 12 12" fill="none" aria-hidden>
-        <circle
-          cx="6"
-          cy="6"
-          r="4.5"
-          stroke="currentColor"
-          strokeWidth="1.35"
-          pathLength="8"
-          strokeDasharray="0.62 0.38"
-        />
-      </svg>
+      <span className="ctf-wait-watch" data-checking="" aria-hidden>
+        <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <circle
+            cx="6"
+            cy="6"
+            r="4.5"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            pathLength="8"
+            strokeDasharray="0.62 0.38"
+          />
+        </svg>
+      </span>
     );
   }
 

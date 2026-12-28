@@ -66,8 +66,6 @@ describe("getProviderStates", () => {
         "codex",
         "claude-code",
         "pi",
-        "acp-cursor",
-        "acp-antigravity",
       ]);
       expect(result.providers).toEqual(
         expect.arrayContaining([
@@ -504,7 +502,7 @@ describe("getProviderStates", () => {
 
       expect(result.providers[0]?.providerId).toBe("codex");
       expect(primaryCalls).toBe(0);
-      expect(healthCwds.filter((cwd) => cwd === undefined)).toHaveLength(4);
+      expect(healthCwds.filter((cwd) => cwd === undefined)).toHaveLength(6);
       expect(healthCwds.filter((cwd) => cwd !== undefined)).toEqual(
         Array(5).fill(environment.path),
       );

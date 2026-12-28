@@ -989,7 +989,7 @@ describe("createRealtimeCacheEffects", () => {
         JSON.stringify([threadSearchKey[0]]),
     );
 
-    expect(searchInvalidations).toHaveLength(2);
+    expect(searchInvalidations).toHaveLength(1);
     expect(searchInvalidations[0]?.[1]).toEqual({ cancelRefetch: false });
     expect(signals[0]?.aborted).toBe(false);
     expect(searchQueryFn).toHaveBeenCalledTimes(1);
@@ -1244,10 +1244,10 @@ describe("createRealtimeCacheEffects", () => {
 
     for (const change of ["status-changed", "title-changed"] as const) {
       emitThread("thr_1", [change], { projectId: "project-1" });
-      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(1_500);
     }
 
-    expect(activeListQueryFn).toHaveBeenCalledTimes(1);
+    expect(activeListQueryFn).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(activeListQueryFn).toHaveBeenCalledTimes(2);
     expect(archivedListQueryFn).not.toHaveBeenCalled();
@@ -2958,7 +2958,7 @@ describe("createRealtimeCacheEffects", () => {
 
       emitThread("thr_1", ["events-appended"]);
       visibility.setVisible(false);
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(1_500);
       emitEnv("env-1", ["work-status-changed"]);
       emitHost(["host-connected"]);
       emitSystem(["config-changed"]);

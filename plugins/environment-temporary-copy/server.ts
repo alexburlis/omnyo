@@ -241,46 +241,50 @@ export default async function temporaryCopyPlugin(
   >();
 
   if (typeof api.sdk.subscribe === "function") {
-    const unsubscribeHost = api.sdk.subscribe({
-      event: "host:changed",
-      callback: (event) => {
-        if (
-          !event.changes.includes("host-connected") &&
-          !event.changes.includes("host-disconnected")
-        ) {
-          return;
-        }
+    try {
+      const unsubscribeHost = api.sdk.subscribe({
+        event: "host:changed",
+        callback: (event) => {
+          if (
+            !event.changes.includes("host-connected") &&
+            !event.changes.includes("host-disconnected")
+          ) {
+            return;
+          }
 
-        if (event.id === undefined) {
-          capabilitiesCache.clear();
-          capabilitiesInFlight.clear();
-          prerequisitesCache.clear();
-          prerequisitesInFlight.clear();
+          if (event.id === undefined) {
+            capabilitiesCache.clear();
+            capabilitiesInFlight.clear();
+            prerequisitesCache.clear();
+            prerequisitesInFlight.clear();
 
-          return;
-        }
+            return;
+          }
 
-        const prefix = `${event.id}\0`;
+          const prefix = `${event.id}\0`;
 
-        for (const key of capabilitiesCache.keys()) {
-          if (key.startsWith(prefix)) capabilitiesCache.delete(key);
-        }
+          for (const key of capabilitiesCache.keys()) {
+            if (key.startsWith(prefix)) capabilitiesCache.delete(key);
+          }
 
-        for (const key of capabilitiesInFlight.keys()) {
-          if (key.startsWith(prefix)) capabilitiesInFlight.delete(key);
-        }
+          for (const key of capabilitiesInFlight.keys()) {
+            if (key.startsWith(prefix)) capabilitiesInFlight.delete(key);
+          }
 
-        for (const key of prerequisitesCache.keys()) {
-          if (key.startsWith(prefix)) prerequisitesCache.delete(key);
-        }
+          for (const key of prerequisitesCache.keys()) {
+            if (key.startsWith(prefix)) prerequisitesCache.delete(key);
+          }
 
-        for (const key of prerequisitesInFlight.keys()) {
-          if (key.startsWith(prefix)) prerequisitesInFlight.delete(key);
-        }
-      },
-    });
+          for (const key of prerequisitesInFlight.keys()) {
+            if (key.startsWith(prefix)) prerequisitesInFlight.delete(key);
+          }
+        },
+      });
 
-    api.onDispose(() => unsubscribeHost());
+      api.onDispose(() => unsubscribeHost());
+    } catch {
+      void 0;
+    }
   }
 
   function fetchCapabilities(

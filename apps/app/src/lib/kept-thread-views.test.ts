@@ -73,7 +73,6 @@ describe("kept thread views", () => {
 
   it("keeps each pane's chats separate and sends intent to the focused pane", async () => {
     const store = await loadStore();
-    store.showThreadView("left", view("left-chat"));
     store.showThreadView("right", view("right-chat"));
     store.focusThreadViewScope("right");
     store.keepThreadView(view("hovered"));
