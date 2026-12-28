@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  experimental_useSidebarThreads,
-  experimental_useThreadWork,
-  useRpc,
-  type PluginSidebarThread,
-} from "@omnyo/plugin-sdk/app";
+import { useRpc, type PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import type { CardView, GlanceRpcContract } from "../contract";
 import { useCard } from "./data";
 import { cardPresentation, currentWorkPresentation, type CardPresentation } from "./presentation";
-import { useInboxStates, type ServerView } from "./inbox-views";
-import { archiveReadiness, useReadiness, type Readiness } from "./readiness";
+import type { ArchiveOverview } from "./overview";
+import { useThreadReadiness, type Readiness } from "./readiness";
 import { formatAge } from "./summary";
 
 export type WorkSummary = NonNullable<PluginSidebarThread["experimental_work"]>;
@@ -30,6 +25,7 @@ export interface LoadedCard {
   work: WorkSummary | null;
   thread: PluginSidebarThread | undefined;
   readiness: Readiness;
+  overview: ArchiveOverview | null;
   presentation: CardPresentation;
   archive: PluginSidebarThread | null;
   changed: boolean;
@@ -44,6 +40,7 @@ export interface WorkCard {
   work: WorkSummary;
   thread: PluginSidebarThread | undefined;
   ready: boolean;
+  overview: ArchiveOverview | null;
   presentation: CardPresentation;
   stale: boolean;
   updating: boolean;
@@ -59,14 +56,10 @@ const hidden: ChatCard = { kind: "hidden" };
 
 function chatCard(
   source: CardSource,
-  thread: PluginSidebarThread | undefined,
-  work: WorkSummary | null,
-  tidy: Readiness,
+  { thread, work, serverView, readiness, overview }: ReturnType<typeof useThreadReadiness>,
   now: number,
-  serverView: ServerView | null,
 ): ChatCard {
   const { view, diff } = source;
-  const readiness = archiveReadiness(tidy, work, serverView);
 
   if (view === null) {
     if (source.error !== null) return { kind: "failed", error: source.error };
@@ -79,6 +72,7 @@ function chatCard(
       work,
       thread,
       ready: readiness === "ready",
+      overview,
       presentation,
       stale: serverView?.stale ?? false,
       updating: waitsForServerUpdate(work) && presentation.headline === work.primary.reason.text,
@@ -110,6 +104,7 @@ function chatCard(
     work,
     thread,
     readiness,
+    overview,
     presentation,
     archive: complete ? thread : null,
     changed:
@@ -128,14 +123,10 @@ function chatCard(
 
 export function useChatCard(threadId: string) {
   const source = useCard(threadId);
-  const { threads } = experimental_useSidebarThreads();
-  const thread = threads.find((entry) => entry.id === threadId);
-  const work = experimental_useThreadWork(threadId);
-  const readiness = useReadiness(threadId);
+  const state = useThreadReadiness(threadId);
   const now = useMinuteNow();
-  const serverView = useInboxStates().get(threadId) ?? null;
 
-  return { source, card: chatCard(source, thread, work, readiness, now, serverView) };
+  return { source, card: chatCard(source, state, now) };
 }
 
 type MarkSeenState =
