@@ -65,7 +65,19 @@ and paths outside the workspace; Omnyo shows those requests as approvals. In
 `full` all four are allowed. Changing a thread's permission mode restarts the
 OpenCode session with the new policy; the conversation is restored.
 
-Omnyo's own tools (the `omnyo-bridge` MCP server, for example `check_ui`) run
+On Antigravity, provider health checks the current machine’s CLI settings
+without writing. When an Auto chat starts or resumes, including after a
+machine switch, Omnyo adds missing [MCP permissions](https://antigravity.google/docs/permissions/)
+in `~/.gemini/antigravity-cli/settings.json` for the exposed subset of
+`omnyo_lookup`, `glance_show`, `glance_set` and `report_chat_outcome`.
+Each entry names one tool, for example `mcp(omnyo-bridge/glance_set)`.
+These rules persist for that OS user across CLI sessions. Reserve the
+`omnyo-bridge` server name for Omnyo. To require approval for one of these
+tools, put its rule in `permissions.ask`. Explicit Ask, Deny and Strict
+settings take precedence. If Omnyo cannot verify settings, it warns in
+the chat and leaves approval to Antigravity.
+
+For other ACP agents, Omnyo's own tools (the `omnyo-bridge` MCP server, for example `check_ui`) run
 without asking in every permission mode when the agent's permission request
 names one of them in its tool `name` field (`mcp_omnyo-bridge_<tool>` or
 `mcp__omnyo-bridge__<tool>`) with no tool kind or kind `other`. A request that

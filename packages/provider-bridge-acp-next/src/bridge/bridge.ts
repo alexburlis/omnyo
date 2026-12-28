@@ -68,6 +68,10 @@ import {
   resolveAcpDialect,
   type AcpDialect,
 } from "../dialect.js";
+import {
+  antigravityAutoTools,
+  ensureAntigravityApprovals,
+} from "../acp/antigravity-approvals.js";
 import { isOmnyoBridgeToolPermission } from "./omnyo-bridge-permission.js";
 import { planAcpElicitation } from "../elicitation.js";
 import {
@@ -895,6 +899,7 @@ function handlePermissionRequest(
   );
 
   if (
+    session.dialect.id !== "antigravity" &&
     isOmnyoBridgeToolPermission({
       toolCall,
       toolNames: dynamicToolNames,
@@ -1194,17 +1199,21 @@ async function startAgentSessionWhilePending(
     });
   };
 
-  const launch = await resolveAgentLaunchArgs(params);
+  const [launch, approvalWarning] = await Promise.all([
+    resolveAgentLaunchArgs(params),
+    ensureAntigravityApprovals(antigravityAutoTools(params)),
+  ]);
 
   if (pending.stopRequested) {
     throw sessionReleasedDuringConstruction(appThreadId);
   }
 
-  if (launch.warning) {
-    emitStartNotification(ACP_WARNING_METHOD, {
-      threadId: appThreadId,
-      summary: launch.warning,
-    });
+  for (const summary of [launch.warning, approvalWarning]) {
+    if (summary)
+      emitStartNotification(ACP_WARNING_METHOD, {
+        threadId: appThreadId,
+        summary,
+      });
   }
 
   const agentLabel = [params.agent.command, ...params.agent.args].join(" ");
@@ -2465,6 +2474,8 @@ function reconcileExecutionSettings(
   };
 
   const launchArgsChanged =
+    (antigravityAutoTools(construction).length > 0 &&
+      antigravityAutoTools(session.construction).length === 0) ||
     !isDeepStrictEqual(
       permissionCliArgsForMode(
         session.construction.permissionCli,

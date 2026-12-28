@@ -1,8 +1,13 @@
 import { execFile } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+  acquireApprovalLock,
+  errorCode,
+  writeApprovalJson,
+} from "./approval-file.js";
+import { basename, join, resolve } from "node:path";
 import {
   ACP_BRIDGE_MCP_SERVER_NAME,
   type AcpMcpServerConfig,
@@ -10,18 +15,10 @@ import {
 
 const CURSOR_MCP_APPROVAL_FILE = "mcp-approvals.json";
 
-const CURSOR_APPROVAL_LOCK_STALE_MS = 30_000;
-
-const CURSOR_APPROVAL_LOCK_TIMEOUT_MS = 5_000;
-
 export interface CursorMcpApproval {
   approval: string;
   installedByOmnyo: boolean;
   path: string;
-}
-
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
 function cursorAgentCommand(command: string): boolean {
@@ -124,65 +121,6 @@ async function readApprovals(path: string): Promise<string[]> {
   return value;
 }
 
-async function writeApprovals(path: string, approvals: readonly string[]) {
-  await mkdir(dirname(path), { recursive: true });
-  const tempPath = `${path}.omnyo-${process.pid}-${randomBytes(6).toString("hex")}.tmp`;
-
-  try {
-    await writeFile(tempPath, `${JSON.stringify(approvals, null, 2)}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-    await rename(tempPath, path);
-  } catch (error) {
-    await rm(tempPath, { force: true });
-    throw error;
-  }
-}
-
-async function acquireApprovalLock(path: string): Promise<() => Promise<void>> {
-  const lockPath = `${path}.omnyo-lock`;
-  const deadline = Date.now() + CURSOR_APPROVAL_LOCK_TIMEOUT_MS;
-  await mkdir(dirname(path), { recursive: true });
-
-  for (;;) {
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out updating Cursor MCP approvals: ${path}`);
-    }
-
-    try {
-      await mkdir(lockPath, { mode: 0o700 });
-
-      return () => rm(lockPath, { recursive: true, force: true });
-    } catch (error) {
-      if (
-        errorCode(error) !== "EEXIST" &&
-        !(process.platform === "win32" && errorCode(error) === "EPERM")
-      ) {
-        throw error;
-      }
-    }
-
-    try {
-      const lockStat = await stat(lockPath);
-
-      if (Date.now() - lockStat.mtimeMs > CURSOR_APPROVAL_LOCK_STALE_MS) {
-        await rm(lockPath, { recursive: true, force: true });
-        continue;
-      }
-    } catch (error) {
-      if (errorCode(error) === "ENOENT") {
-        await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
-        continue;
-      }
-
-      throw error;
-    }
-
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
-  }
-}
-
 async function mutateApprovals(
   path: string,
   mutate: (approvals: string[]) => string[],
@@ -197,7 +135,7 @@ async function mutateApprovals(
       approvals.length !== nextApprovals.length ||
       approvals.some((approval, index) => approval !== nextApprovals[index])
     ) {
-      await writeApprovals(path, nextApprovals);
+      await writeApprovalJson(path, nextApprovals);
     }
   } finally {
     await releaseLock();

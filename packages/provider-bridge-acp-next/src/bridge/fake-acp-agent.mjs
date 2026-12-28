@@ -530,6 +530,14 @@ async function runPermissionFixture(preset) {
         ? result.outcome.optionId
         : "cancelled";
 
+    if (preset.finishTool) {
+      notifyUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: preset.toolCall.toolCallId,
+        status: outcome === "allow" ? "completed" : "failed",
+      });
+    }
+
     notifyUpdate(messageChunk(`permission:${outcome}`));
   } catch {
     notifyUpdate(messageChunk("permission:error"));
@@ -659,6 +667,7 @@ async function handlePrompt(message) {
     const toolCallId = `perm-tool-custom-${Date.now()}`;
 
     await runPermissionFixture({
+      finishTool: true,
       update: {
         sessionUpdate: "tool_call",
         toolCallId,
