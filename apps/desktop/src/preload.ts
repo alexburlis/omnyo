@@ -798,6 +798,11 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   async writeClipboard(content: OmnyoDesktopClipboardContent): Promise<void> {
     await ipcRenderer.invoke(OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL, content);
   },
+  hasNativePaths(files) {
+    if (!Array.isArray(files) || files.length === 0) return false;
+
+    return files.some((file) => webUtils.getPathForFile(file) !== "");
+  },
   async resolveNativeFiles(files) {
     if (!Array.isArray(files) || files.length > 64)
       throw new Error("Native file requests accept at most 64 Files");
@@ -807,6 +812,10 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
 
       return path === "" ? [] : [{ index, path }];
     });
+
+    if (paths.length === 0) {
+      return files.map(() => null);
+    }
 
     const result = await invokeParsed(
       OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL,

@@ -446,17 +446,29 @@ export const PromptDecorationExtension =
             const schedule = (doc: ProseMirrorNode) => {
               latestDoc = doc;
 
+              const observers =
+                options.getDraftObservers?.() ?? EMPTY_OBSERVERS;
+
+              if (observers.length === 0) {
+                if (timeout !== null) {
+                  clearTimeout(timeout);
+                  timeout = null;
+                }
+
+                return;
+              }
+
               if (timeout !== null) clearTimeout(timeout);
               timeout = setTimeout(() => {
                 timeout = null;
 
-                const observers =
+                const currentObservers =
                   options.getDraftObservers?.() ?? EMPTY_OBSERVERS;
 
-                if (observers.length === 0) return;
+                if (currentObservers.length === 0) return;
                 const draft = composerStructuredDraftFromDoc(latestDoc);
 
-                for (const observer of observers) {
+                for (const observer of currentObservers) {
                   try {
                     observer.onDraftChange(draft, observer.getView());
                   } catch (error) {

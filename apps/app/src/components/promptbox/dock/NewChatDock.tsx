@@ -1,4 +1,5 @@
 import {
+  memo,
   useMemo,
   useRef,
   useState,
@@ -197,7 +198,7 @@ function useHostScopedPicks() {
   };
 }
 
-export function NewChatDockPanel({
+export const NewChatDockPanel = memo(function NewChatDockPanel({
   dock,
   project,
   environment,
@@ -290,9 +291,9 @@ export function NewChatDockPanel({
       )}
     </div>
   );
-}
+});
 
-export function NewChatDock({
+export const NewChatDock = memo(function NewChatDock({
   dock,
   project,
   environment,
@@ -371,7 +372,7 @@ export function NewChatDock({
       {placement === "below" ? panel : null}
     </div>
   );
-}
+});
 
 function DockProjectSettingsMenuItem({ projectId }: { projectId: string }) {
   const navigate = useNavigate();

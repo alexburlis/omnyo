@@ -13,6 +13,8 @@ export function ActionHistoryCommandHandlers() {
   const history = useActionHistory();
   const publishEditMenu = useDesktopEditMenuPublisher();
   useEffect(() => {
+    let lastSerialized = "";
+
     const publish = () => {
       const app =
         history.hasKeyboardPriority ||
@@ -26,18 +28,24 @@ export function ActionHistoryCommandHandlers() {
         return title.length > 60 ? `${title.slice(0, 59)}…` : title;
       };
 
-      publishEditMenu?.({
+      const next = {
         undo: {
-          target: app ? "app" : "text",
+          target: app ? ("app" as const) : ("text" as const),
           title: app ? entryTitle("undo") : "Undo",
           enabled: app ? history.canUndo : true,
         },
         redo: {
-          target: app ? "app" : "text",
+          target: app ? ("app" as const) : ("text" as const),
           title: app ? entryTitle("redo") : "Redo",
           enabled: app ? history.canRedo : true,
         },
-      });
+      };
+
+      const serialized = JSON.stringify(next);
+
+      if (serialized === lastSerialized) return;
+      lastSerialized = serialized;
+      publishEditMenu?.(next);
     };
 
     const handleInput = (event: Event) => {

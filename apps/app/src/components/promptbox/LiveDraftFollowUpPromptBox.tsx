@@ -39,21 +39,25 @@ export function LiveDraftFollowUpPromptBox({
     [attachments, draft.attachments],
   );
 
+  const draftComposer = useMemo(
+    () =>
+      composer === null
+        ? null
+        : {
+            ...composer,
+            history: { ...composer.history, currentDraft: draft },
+            message: draft.text,
+            mentionRanges: draft.mentions,
+            onChangeMessage: promptDraft.setTextAndMentions,
+          },
+    [composer, draft, promptDraft.setTextAndMentions],
+  );
+
   return (
     <PromptBox
       {...props}
       attachments={draftAttachments}
-      composer={
-        composer === null
-          ? null
-          : {
-              ...composer,
-              history: { ...composer.history, currentDraft: draft },
-              message: draft.text,
-              mentionRanges: draft.mentions,
-              onChangeMessage: promptDraft.setTextAndMentions,
-            }
-      }
+      composer={draftComposer}
       voiceDraft={promptDraft}
     />
   );

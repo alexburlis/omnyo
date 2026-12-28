@@ -511,9 +511,14 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
       const mimeType =
         input.mimeType ?? embeddedAttachmentMimeType(input.clientFile) ?? "";
 
-      const file = new Blob([await attachmentBytes(input.clientFile)], {
-        type: mimeType,
-      });
+      const file =
+        typeof Blob !== "undefined" &&
+        input.clientFile instanceof Blob &&
+        input.clientFile.type === mimeType
+          ? input.clientFile
+          : new Blob([await attachmentBytes(input.clientFile)], {
+              type: mimeType,
+            });
 
       requireUploadSize(file.size);
       input.signal?.throwIfAborted();
