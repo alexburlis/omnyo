@@ -2976,5 +2976,31 @@ describe("createRealtimeCacheEffects", () => {
       expect(invalidated(sidebarKey)).toBe(true);
       expect(invalidated(configKey)).toBe(true);
     });
+
+    it("throttles non-active background thread invalidations while the window is unfocused", () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("document", {
+        documentElement: { dataset: { windowFocused: "false" } },
+      });
+
+      try {
+        const visibility = createFakeVisibility();
+
+        const { emitThread, invalidated, seed } =
+          createRealtimeEffectsTestContext(visibility);
+
+        const timelineKey = K.timeline();
+        seed([[timelineKey, { rows: [] }]]);
+
+        emitThread("thr_1", ["events-appended"]);
+        vi.advanceTimersByTime(250);
+        expect(invalidated(timelineKey)).toBe(false);
+
+        vi.advanceTimersByTime(1_000);
+        expect(invalidated(timelineKey)).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 });

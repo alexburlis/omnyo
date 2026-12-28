@@ -137,14 +137,12 @@ export async function changeTarget<T>(
               : null,
           );
         } catch (error) {
-          if (
-            !(
-              error instanceof Error &&
-              "status" in error &&
-              error.status === 400
-            )
-          )
-            state.retry.add(id);
+          const status =
+            error instanceof Error && "status" in error
+              ? error.status
+              : undefined;
+
+          if (status !== 400 && status !== 409) state.retry.add(id);
           api.log.warn(
             `Could not sync ${id} on ${row.targetThreadId}: ${error instanceof Error ? error.message : String(error)}`,
           );

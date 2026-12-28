@@ -21,10 +21,17 @@ function escapeRegexLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+const compiledTriggerPatterns = new Map<string, RegExp>();
+
 function triggerPattern(
   trigger: TypeaheadTrigger,
   options: { windowed: boolean },
 ): RegExp {
+  const key = `${trigger.kind}\0${options.windowed ? 1 : 0}\0${trigger.char}`;
+  const cached = compiledTriggerPatterns.get(key);
+
+  if (cached !== undefined) return cached;
+
   const escapedChar = escapeRegexLiteral(trigger.char);
 
   const queryPattern =
@@ -32,7 +39,14 @@ function triggerPattern(
 
   const boundary = options.windowed ? "([\\s([{])" : "(^|[\\s([{])";
 
-  return new RegExp(`${boundary}${escapedChar}(${queryPattern})$`, "u");
+  const compiled = new RegExp(
+    `${boundary}${escapedChar}(${queryPattern})$`,
+    "u",
+  );
+
+  compiledTriggerPatterns.set(key, compiled);
+
+  return compiled;
 }
 
 const TRIGGER_SCAN_WINDOW = 256;

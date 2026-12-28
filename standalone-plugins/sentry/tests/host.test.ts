@@ -2,12 +2,14 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
-import { GitHost } from "../src/git-host";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearRevParseNegativeCacheForTests, GitHost } from "../src/git-host";
 
 const scratch: string[] = [];
 
 afterEach(async () => {
+  clearRevParseNegativeCacheForTests();
+
   for (const path of scratch.splice(0)) await rm(path, { recursive: true, force: true });
 });
 
@@ -163,5 +165,30 @@ describe("repository resource and verification boundary", () => {
       host.autoSolveCleanupWorktree(f.source, path, "sentry/auto-fix", info.baseSha),
     ).rejects.toThrow("uncommitted, untracked or ignored content");
     await expect(readFile(join(path, "dirty.txt"), "utf8")).resolves.toBe("leftover debug\n");
+  });
+
+  it("negative-caches failing rev-parse --show-toplevel checks across GitHost instances", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sentry-neg-cache-"));
+    scratch.push(root);
+
+    const runCommand = vi.fn(async () => ({
+      exitCode: 128,
+      output: "fatal: not a git repository",
+      durationMs: 1,
+      outputBytes: 27,
+    }));
+
+    const firstHost = new GitHost(undefined, undefined, runCommand);
+    expect(await firstHost.discoverRepositories(root)).toEqual([]);
+    expect(runCommand).toHaveBeenCalledTimes(1);
+
+    const secondHost = new GitHost(undefined, undefined, runCommand);
+    expect(await secondHost.discoverRepositories(root)).toEqual([]);
+    expect(runCommand).toHaveBeenCalledTimes(1);
+
+    await expect(secondHost.inspectRepository(root, "main", null)).rejects.toThrow(
+      "Git validation failed: rev-parse",
+    );
+    expect(runCommand).toHaveBeenCalledTimes(1);
   });
 });

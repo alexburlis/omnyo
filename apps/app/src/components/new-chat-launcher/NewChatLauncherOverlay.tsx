@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useAtom, useStore } from "jotai";
 import { useLocation, type Location } from "react-router-dom";
 import type { KeyboardCommandId } from "@omnyo/domain";
@@ -13,7 +19,6 @@ import { appToast } from "@/components/ui/app-toast";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import { nextTypedAhead } from "@/lib/typed-ahead";
 import type { LauncherCloseReason } from "./LauncherComposer";
-import { GlassLens } from "@/components/ui/glass-lens";
 import { LazyLauncherComposer } from "./LazyLauncherComposer";
 import {
   closeNewChatLauncher,
@@ -58,6 +63,62 @@ function useCloseOnLocationChange(
       onChange();
     }
   }, [active, location, onChange]);
+}
+
+const LAUNCHER_FOCUSABLE_SELECTOR = [
+  "button:not([disabled])",
+  "[href]",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[contenteditable="true"]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+function trapTabFocus(
+  container: HTMLElement,
+  event: ReactKeyboardEvent<HTMLElement>,
+): void {
+  if (
+    event.key !== "Tab" ||
+    event.defaultPrevented ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    !(event.target instanceof Node) ||
+    !container.contains(event.target)
+  ) {
+    return;
+  }
+
+  const focusable = Array.from(
+    container.querySelectorAll<HTMLElement>(LAUNCHER_FOCUSABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      element.closest("[hidden], [inert], [aria-hidden='true']") === null,
+  );
+
+  const first = focusable[0];
+  const last = focusable.at(-1);
+
+  if (first === undefined || last === undefined) return;
+
+  const active = document.activeElement;
+
+  if (event.shiftKey) {
+    if (active === first || active === container) {
+      event.preventDefault();
+      last.focus();
+    }
+
+    return;
+  }
+
+  if (active === last) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 export function NewChatLauncherOverlay() {
@@ -138,20 +199,32 @@ export function NewChatLauncherOverlay() {
 
   return (
     <Dialog
+      modal={false}
       open={open}
       onOpenChange={(next) => {
         if (!next) dismiss();
       }}
     >
+      {open ? (
+        <div
+          aria-hidden="true"
+          data-state="open"
+          className="omnyo-spotlight-backdrop omnyo-new-chat-backdrop"
+          onClick={dismiss}
+        />
+      ) : null}
       <DialogContent
         hideCloseButton
         aria-describedby={undefined}
         data-launcher-exit={exit}
-        overlayClassName="omnyo-spotlight-backdrop omnyo-new-chat-backdrop"
         className={`omnyo-spotlight omnyo-new-chat-launcher top-[clamp(0.75rem,calc(50dvh-14rem),16dvh)] max-h-none translate-y-0 gap-0 overflow-visible p-0 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
         onKeyDownCapture={captureShortcut}
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
+          trapTabFocus(event.currentTarget, event);
+
+          if (event.defaultPrevented || event.target !== event.currentTarget) {
+            return;
+          }
 
           const next = nextTypedAhead(typedAhead.current, event);
 
@@ -177,7 +250,6 @@ export function NewChatLauncherOverlay() {
         }}
       >
         <DialogTitle className="sr-only">New chat</DialogTitle>
-        <GlassLens id="omnyo-new-chat-pane" />
         {open ? (
           <LazyLauncherComposer
             focusRequest={launcher.focusRequest}

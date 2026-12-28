@@ -288,6 +288,7 @@ export function DesktopToastOverlayBridge() {
       return;
     }
 
+    let active = false;
     let frame: number | undefined;
     let lastSerialized: string | null = null;
     let lastHovered = false;
@@ -295,6 +296,135 @@ export function DesktopToastOverlayBridge() {
     let mirroredElements = new Set<HTMLElement>();
     let recordsByKey = new Map<string, MirroredToastRecord>();
     let observedToasts = new Set<Element>();
+    let observedToasters = new Set<Element>();
+    let observedOverlayRoots = new Set<Element>();
+    let unsubscribeZoom: (() => void) | undefined;
+
+    const TOAST_ATTR_FILTER = [
+      "data-visible",
+      "data-mounted",
+      "data-removed",
+      "data-y-position",
+      "data-index",
+      "data-type",
+      "data-dismissible",
+      "data-omnyo-retention-hidden",
+      "hidden",
+      "inert",
+      "style",
+      "class",
+      "data-state",
+    ];
+
+    const OVERLAY_ATTR_FILTER = [
+      "data-omnyo-portaled-overlay",
+      "data-omnyo-native-occlusion",
+      "data-omnyo-retention-hidden",
+      "aria-modal",
+      "open",
+      "popover",
+      "hidden",
+      "inert",
+      "data-state",
+    ];
+
+    const isAppRootElement = (element: Element): boolean =>
+      element.id === "root";
+
+    const touchesRelevantNode = (nodes: NodeList): boolean => {
+      for (let index = 0; index < nodes.length; index += 1) {
+        const node = nodes[index];
+
+        if (
+          node instanceof Element &&
+          (node.matches(TOAST_SELECTOR) ||
+            node.matches("[data-sonner-toaster]") ||
+            node.querySelector("[data-sonner-toaster]") !== null ||
+            node.querySelector(TOAST_SELECTOR) !== null ||
+            node.matches(NON_TOAST_OVERLAY_SELECTOR) ||
+            node.querySelector(NON_TOAST_OVERLAY_SELECTOR) !== null)
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    };
+
+    const syncToasterObservers = () => {
+      const nextToasters = new Set<Element>(
+        document.querySelectorAll("[data-sonner-toaster]"),
+      );
+
+      let changed = nextToasters.size !== observedToasters.size;
+
+      if (!changed) {
+        for (const toaster of nextToasters) {
+          if (!observedToasters.has(toaster)) {
+            changed = true;
+            break;
+          }
+        }
+      }
+
+      if (!changed) return;
+
+      toasterObserver.disconnect();
+      observedToasters = nextToasters;
+
+      for (const toaster of observedToasters) {
+        toasterObserver.observe(toaster, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          characterData: true,
+          attributeFilter: TOAST_ATTR_FILTER,
+        });
+      }
+    };
+
+    const syncOverlayRootObservers = () => {
+      const nextRoots = new Set<Element>();
+
+      for (const child of document.body.children) {
+        if (isAppRootElement(child) || child.matches("[data-sonner-toaster]")) {
+          continue;
+        }
+
+        if (
+          child.matches(NON_TOAST_OVERLAY_SELECTOR) ||
+          child.querySelector(NON_TOAST_OVERLAY_SELECTOR) !== null ||
+          child.querySelector("[data-sonner-toaster]") !== null ||
+          child.children.length === 0
+        ) {
+          nextRoots.add(child);
+        }
+      }
+
+      let changed = nextRoots.size !== observedOverlayRoots.size;
+
+      if (!changed) {
+        for (const root of nextRoots) {
+          if (!observedOverlayRoots.has(root)) {
+            changed = true;
+            break;
+          }
+        }
+      }
+
+      if (!changed) return;
+
+      overlayObserver.disconnect();
+      observedOverlayRoots = nextRoots;
+
+      for (const root of observedOverlayRoots) {
+        overlayObserver.observe(root, {
+          childList: true,
+          attributes: true,
+          attributeFilter: OVERLAY_ATTR_FILTER,
+        });
+      }
+    };
 
     const setHoverState = (hovered: boolean, target?: HTMLElement | null) => {
       if (lastHovered === hovered) return;
@@ -370,13 +500,22 @@ export function DesktopToastOverlayBridge() {
       const browserRects = getLiveBrowserViewRects();
       const browserElements = getLiveBrowserViewElements();
 
+      if (browserRects.length === 0) {
+        detachObservers();
+
+        return;
+      }
+
+      syncToasterObservers();
+      syncOverlayRootObservers();
+
       const allToasts = Array.from(
         document.querySelectorAll<HTMLElement>(TOAST_SELECTOR),
       );
 
       syncObservedToasts(allToasts);
 
-      if (browserRects.length === 0 || allToasts.length === 0) {
+      if (allToasts.length === 0) {
         clearOverlay();
 
         return;
@@ -547,12 +686,158 @@ export function DesktopToastOverlayBridge() {
     };
 
     const schedule = () => {
+      if (!active) return;
       frame ??= requestAnimationFrame(sync);
     };
 
     const resizeObserver = new ResizeObserver(schedule);
-    const unsubscribeViews = subscribeLiveBrowserViews(schedule);
-    const unsubscribeZoom = desktop?.onZoomChange?.(schedule);
+
+    const toasterObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        if (
+          record.type === "attributes" &&
+          record.attributeName === MIRRORED_ATTR
+        ) {
+          continue;
+        }
+
+        schedule();
+
+        return;
+      }
+    });
+
+    const overlayObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === "attributes") {
+          if (record.target instanceof Element) {
+            schedule();
+
+            return;
+          }
+
+          continue;
+        }
+
+        if (
+          touchesRelevantNode(record.addedNodes) ||
+          touchesRelevantNode(record.removedNodes)
+        ) {
+          syncToasterObservers();
+          syncOverlayRootObservers();
+          schedule();
+
+          return;
+        }
+      }
+    });
+
+    const bodyChildObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.addedNodes.length > 0 || record.removedNodes.length > 0) {
+          syncToasterObservers();
+          syncOverlayRootObservers();
+          schedule();
+
+          return;
+        }
+      }
+    });
+
+    const onAnimationEvent = (event: Event) => {
+      if (
+        event.target instanceof Element &&
+        (event.target.matches(TOAST_SELECTOR) ||
+          event.target.closest(TOAST_SELECTOR) !== null ||
+          event.target.matches(NON_TOAST_OVERLAY_SELECTOR))
+      ) {
+        schedule();
+      }
+    };
+
+    const windowEvents = [
+      "resize",
+      "scroll",
+      "toggle",
+      BROWSER_VIEW_BOUNDS_SYNC_EVENT,
+    ];
+
+    const animationEvents = [
+      "transitionrun",
+      "transitionend",
+      "animationstart",
+      "animationend",
+    ];
+
+    const attachObservers = () => {
+      if (active) return;
+      active = true;
+      unsubscribeZoom = desktop?.onZoomChange?.(schedule);
+
+      bodyChildObserver.observe(document.body, {
+        childList: true,
+      });
+      syncToasterObservers();
+      syncOverlayRootObservers();
+
+      for (const type of windowEvents) {
+        window.addEventListener(type, schedule, true);
+      }
+
+      for (const type of animationEvents) {
+        window.addEventListener(type, onAnimationEvent, true);
+      }
+
+      sync();
+    };
+
+    const detachObservers = () => {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+      }
+
+      if (active) {
+        active = false;
+        bodyChildObserver.disconnect();
+        toasterObserver.disconnect();
+        overlayObserver.disconnect();
+        resizeObserver.disconnect();
+        observedToasts = new Set();
+        observedToasters = new Set();
+        observedOverlayRoots = new Set();
+        unsubscribeZoom?.();
+        unsubscribeZoom = undefined;
+
+        for (const type of windowEvents) {
+          window.removeEventListener(type, schedule, true);
+        }
+
+        for (const type of animationEvents) {
+          window.removeEventListener(type, onAnimationEvent, true);
+        }
+      }
+
+      clearOverlay();
+    };
+
+    const onViewsChanged = () => {
+      if (getLiveBrowserViewRects().length === 0) {
+        detachObservers();
+
+        return;
+      }
+
+      if (!active) {
+        attachObservers();
+
+        return;
+      }
+
+      schedule();
+    };
+
+    const unsubscribeViews = subscribeLiveBrowserViews(onViewsChanged);
 
     const unsubscribeEvents = desktop?.onToastOverlayEvent?.(
       (event: OmnyoDesktopToastOverlayEvent) => {
@@ -593,140 +878,12 @@ export function DesktopToastOverlayBridge() {
       },
     );
 
-    const touchesRelevantNode = (nodes: NodeList): boolean => {
-      for (let index = 0; index < nodes.length; index += 1) {
-        const node = nodes[index];
-
-        if (
-          node instanceof Element &&
-          (node.matches(TOAST_SELECTOR) ||
-            node.querySelector(TOAST_SELECTOR) !== null ||
-            node.matches(NON_TOAST_OVERLAY_SELECTOR) ||
-            node.querySelector(NON_TOAST_OVERLAY_SELECTOR) !== null)
-        ) {
-          return true;
-        }
-      }
-
-      return false;
-    };
-
-    const mutationObserver = new MutationObserver((records) => {
-      for (const record of records) {
-        if (record.type === "attributes") {
-          if (
-            record.attributeName === MIRRORED_ATTR ||
-            !(record.target instanceof Element)
-          ) {
-            continue;
-          }
-
-          if (
-            record.target.matches(TOAST_SELECTOR) ||
-            record.target.closest(TOAST_SELECTOR) !== null ||
-            record.target.matches(NON_TOAST_OVERLAY_SELECTOR) ||
-            record.target.closest(NON_TOAST_OVERLAY_SELECTOR) !== null
-          ) {
-            schedule();
-
-            return;
-          }
-
-          continue;
-        }
-
-        if (
-          touchesRelevantNode(record.addedNodes) ||
-          touchesRelevantNode(record.removedNodes) ||
-          (record.target instanceof Element &&
-            record.target.closest(TOAST_SELECTOR) !== null)
-        ) {
-          schedule();
-
-          return;
-        }
-      }
-    });
-
-    mutationObserver.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      characterData: true,
-      attributeFilter: [
-        "data-visible",
-        "data-mounted",
-        "data-removed",
-        "data-y-position",
-        "data-index",
-        "data-type",
-        "data-dismissible",
-        "data-omnyo-portaled-overlay",
-        "data-omnyo-native-occlusion",
-        "data-omnyo-retention-hidden",
-        "aria-modal",
-        "open",
-        "popover",
-        "hidden",
-        "inert",
-        "style",
-        "class",
-        "data-state",
-      ],
-    });
-
-    const onAnimationEvent = (event: Event) => {
-      if (
-        event.target instanceof Element &&
-        (event.target.matches(TOAST_SELECTOR) ||
-          event.target.closest(TOAST_SELECTOR) !== null ||
-          event.target.matches(NON_TOAST_OVERLAY_SELECTOR))
-      ) {
-        schedule();
-      }
-    };
-
-    const windowEvents = [
-      "resize",
-      "scroll",
-      "toggle",
-      BROWSER_VIEW_BOUNDS_SYNC_EVENT,
-    ];
-
-    const animationEvents = [
-      "transitionrun",
-      "transitionend",
-      "animationstart",
-      "animationend",
-    ];
-
-    for (const type of windowEvents) {
-      window.addEventListener(type, schedule, true);
-    }
-
-    for (const type of animationEvents) {
-      window.addEventListener(type, onAnimationEvent, true);
-    }
-
-    sync();
+    onViewsChanged();
 
     return () => {
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      mutationObserver.disconnect();
-      resizeObserver.disconnect();
       unsubscribeViews();
-      unsubscribeZoom?.();
       unsubscribeEvents?.();
-
-      for (const type of windowEvents) {
-        window.removeEventListener(type, schedule, true);
-      }
-
-      for (const type of animationEvents) {
-        window.removeEventListener(type, onAnimationEvent, true);
-      }
-
-      clearOverlay();
+      detachObservers();
     };
   }, []);
 

@@ -727,18 +727,17 @@ export async function prewarmAttachmentThumbnails(args: {
     warn: () => undefined,
   };
 
-  const widths =
-    args.bytes.length > 50 * 1024 ? [160, 320, 640, 1280] : [160, 320, 640];
+  const widths = [160, 320];
 
-  await Promise.allSettled(
-    widths.map((width) =>
-      prepareLosslessThumbnail(
+  for (const width of widths) {
+    try {
+      await prepareLosslessThumbnail(
         `attachment:${args.metadata.absolutePath}:${args.metadata.etag}`,
         width,
         { read: () => Promise.resolve(args.bytes), remote: false },
         logger,
         { mode: "fast", cacheDir: args.cacheDir },
-      ),
-    ),
-  );
+      );
+    } catch {}
+  }
 }

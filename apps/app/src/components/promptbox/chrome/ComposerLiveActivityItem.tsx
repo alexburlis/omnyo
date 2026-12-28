@@ -63,7 +63,7 @@ export function ComposerLiveActivityRegistrar({
           renderStrip: ({ drawerOpen, toggleDrawer }) => {
             const inner = (
               <>
-                <TimelineWorkingDot />
+                <TimelineWorkingDot key="live-activity-dot" />
                 <span
                   className="min-w-0 flex-1 truncate text-foreground"
                   title={activity.detail}

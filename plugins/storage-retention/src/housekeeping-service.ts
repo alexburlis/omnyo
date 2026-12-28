@@ -517,11 +517,36 @@ export function createHousekeepingService(
     await recordFailure(hostId, null);
 
     if (item.currentRun !== null) {
-      const run = await worker.call(
-        "housekeepingHostRun",
-        { id: item.currentRun.id },
-        { hostId },
-      );
+      let run: HousekeepingRun;
+
+      try {
+        run = await worker.call(
+          "housekeepingHostRun",
+          { id: item.currentRun.id },
+          { hostId },
+        );
+      } catch (error) {
+        if (
+          errorMessage(error) ===
+          "The cleanup run is unknown. It was not replayed."
+        ) {
+          console.warn(
+            "[housekeeping] clearing stale unknown run from host state",
+            { hostId, runId: item.currentRun.id },
+          );
+          item.currentRun = null;
+
+          if (host.currentRun !== null) item.currentRun = host.currentRun;
+
+          if (host.lastRun !== null && item.lastRun?.id !== host.lastRun.id)
+            item.lastRun = host.lastRun;
+          await save(item);
+
+          return item;
+        }
+
+        throw error;
+      }
 
       return finish(item, run);
     }

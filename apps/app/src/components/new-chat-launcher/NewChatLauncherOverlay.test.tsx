@@ -176,16 +176,28 @@ describe("NewChatLauncherOverlay", () => {
     ).not.toBeNull();
   });
 
-  it("mounts the glass lens outside the editable content", () => {
+  it("uses frosted glass styling without the SVG displacement lens", () => {
     renderOverlay();
     const dialog = screen.getByRole("dialog", { name: "New chat" });
     expect(dialog.classList.contains("new-chat-glass")).toBe(true);
     expect(
       dialog.querySelectorAll("#omnyo-new-chat-pane feDisplacementMap"),
-    ).toHaveLength(2);
+    ).toHaveLength(0);
     expect(
       dialog.querySelector("svg[aria-hidden=true] #omnyo-new-chat-pane"),
-    ).not.toBeNull();
+    ).toBeNull();
+  });
+
+  it("opens non-modally without hiding the app root or locking body scroll", () => {
+    renderOverlay();
+    const dialog = screen.getByRole("dialog", { name: "New chat" });
+    const appRoot = document.body.firstElementChild;
+
+    expect(dialog).not.toBeNull();
+    expect(appRoot?.getAttribute("aria-hidden")).toBeNull();
+    expect(document.body.hasAttribute("data-scroll-locked")).toBe(false);
+    expect(document.body.style.overflow).toBe("");
+    expect(document.querySelector(".omnyo-new-chat-backdrop")).not.toBeNull();
   });
 
   it("leaves room for the composer's popups, which open outside its box", () => {

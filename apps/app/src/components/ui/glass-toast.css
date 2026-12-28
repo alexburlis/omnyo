@@ -54,7 +54,7 @@
       background: var(--material-glass-sheen), var(--lg-overlay-surface);
       -webkit-backdrop-filter: blur(var(--lg-surface-blur))
         saturate(var(--lg-glass-sat));
-      backdrop-filter: blur(var(--lg-surface-blur)) var(--glass-edge-filter,)
+      backdrop-filter: blur(var(--lg-surface-blur))
         saturate(var(--lg-glass-sat));
       box-shadow: var(--material-glass-bevel), var(--material-shadow-float);
     }

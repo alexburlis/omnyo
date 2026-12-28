@@ -1,11 +1,15 @@
+import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  backfillRetainedEventOutputStatsBatch,
+  deleteExpiredRetainedEventOutputs,
   deleteRetainedEventOutputsOverByteCap,
   getRetainedEventOutputsStats,
   insertPreparedRetainedEventOutput,
   prepareCompletedEventOutputData,
+  readRetainedEventOutputsStats,
 } from "../../src/data/retained-event-outputs.js";
-import { events, retainedEventOutputs } from "../../src/schema.js";
+import { events, retainedEventOutputs, threads } from "../../src/schema.js";
 import { createDbTestFixture } from "../helpers/event-fixtures.js";
 
 function setup() {
@@ -152,6 +156,141 @@ describe("retained_event_outputs retention and byte cap", () => {
 
       expect(remainingIds).toContain("evt-4");
       expect(remainingIds).not.toContain("evt-1");
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("maintains stats incrementally across backfill, mutations, and cascades without scanning retained_event_outputs", () => {
+    const f = setup();
+
+    try {
+      const now = 1_700_000_000_000;
+
+      for (let i = 1; i <= 4; i += 1) {
+        seedOutputRow(f, {
+          id: `evt-s-${i}`,
+          sequence: i,
+          createdAt: now + i * 1_000,
+          payload: `payload-${i}-`.repeat(800).slice(0, 5_000),
+          retentionMs: 10_000,
+        });
+      }
+
+      const actual = () => {
+        const row = f.db.get<{ rowCount: number; totalBytes: number }>(sql`
+          SELECT COUNT(*) AS rowCount, COALESCE(SUM(octet_length(value)), 0) AS totalBytes
+          FROM retained_event_outputs
+        `);
+
+        return {
+          rowCount: row?.rowCount ?? 0,
+          totalBytes: row?.totalBytes ?? 0,
+        };
+      };
+
+      expect(readRetainedEventOutputsStats(f.db).initialized).toBe(false);
+
+      expect(
+        deleteRetainedEventOutputsOverByteCap(f.db, {
+          maxBytes: 1,
+          limit: 10,
+        }),
+      ).toEqual({ deleted: 0, deletedBytes: 0, threadIds: [] });
+
+      const batch1 = backfillRetainedEventOutputStatsBatch(f.db, { limit: 2 });
+      expect(batch1.initialized).toBe(false);
+      expect(batch1.scanned).toBe(2);
+
+      f.db
+        .delete(retainedEventOutputs)
+        .where(eq(retainedEventOutputs.eventId, "evt-s-1"))
+        .run();
+      f.db
+        .update(retainedEventOutputs)
+        .set({ value: JSON.stringify("updated-value") })
+        .where(eq(retainedEventOutputs.eventId, "evt-s-2"))
+        .run();
+
+      const batch2 = backfillRetainedEventOutputStatsBatch(f.db, { limit: 2 });
+      expect(batch2.scanned).toBe(2);
+      const batch3 = backfillRetainedEventOutputStatsBatch(f.db, { limit: 2 });
+      expect(batch3.initialized).toBe(true);
+      expect(getRetainedEventOutputsStats(f.db)).toEqual(actual());
+
+      seedOutputRow(f, {
+        id: "evt-s-5",
+        sequence: 5,
+        createdAt: now + 5_000,
+        payload: "new-row-".repeat(800).slice(0, 5_000),
+        retentionMs: 10_000,
+      });
+      expect(getRetainedEventOutputsStats(f.db)).toEqual(actual());
+
+      f.db
+        .update(retainedEventOutputs)
+        .set({ value: JSON.stringify("shorter") })
+        .where(eq(retainedEventOutputs.eventId, "evt-s-5"))
+        .run();
+      expect(getRetainedEventOutputsStats(f.db)).toEqual(actual());
+
+      deleteExpiredRetainedEventOutputs(f.db, {
+        expiredAtOrBefore: now + 12_000,
+        limit: 1,
+      });
+      expect(getRetainedEventOutputsStats(f.db)).toEqual(actual());
+
+      f.db.delete(events).where(eq(events.id, "evt-s-3")).run();
+      expect(getRetainedEventOutputsStats(f.db)).toEqual(actual());
+
+      f.db.delete(threads).where(eq(threads.id, f.thread.id)).run();
+      expect(getRetainedEventOutputsStats(f.db)).toEqual({
+        rowCount: 0,
+        totalBytes: 0,
+      });
+
+      const capturedSql: string[] = [];
+
+      const planDb = createDbTestFixture({
+        hostName: "retained-cap-plan",
+        projectName: "retained-cap-plan",
+        projectPath: "/tmp/retained-cap-plan",
+      });
+
+      try {
+        backfillRetainedEventOutputStatsBatch(planDb.db, { limit: 10 });
+        const origPrepare = planDb.db.$client.prepare.bind(planDb.db.$client);
+        planDb.db.$client.prepare = ((source: string) => {
+          capturedSql.push(source);
+
+          return origPrepare(source);
+        }) as typeof planDb.db.$client.prepare;
+
+        const stats = getRetainedEventOutputsStats(planDb.db);
+        expect(stats).toEqual({ rowCount: 0, totalBytes: 0 });
+        expect(
+          deleteRetainedEventOutputsOverByteCap(planDb.db, {
+            maxBytes: 100,
+            limit: 10,
+          }),
+        ).toEqual({ deleted: 0, deletedBytes: 0, threadIds: [] });
+
+        for (const query of capturedSql) {
+          expect(query).not.toMatch(/FROM\s+retained_event_outputs\b/iu);
+        }
+
+        const statsPlan = planDb.db
+          .all<{ detail: string }>(
+            sql`EXPLAIN QUERY PLAN SELECT row_count, total_bytes, initialized, backfill_last_event_id FROM retained_event_output_stats WHERE id = 1`,
+          )
+          .map((row) => row.detail)
+          .join("\n");
+
+        expect(statsPlan).not.toContain("retained_event_outputs");
+        expect(statsPlan).toContain("retained_event_output_stats");
+      } finally {
+        planDb.db.$client.close();
+      }
     } finally {
       f.db.$client.close();
     }

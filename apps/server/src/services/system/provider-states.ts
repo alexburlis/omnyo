@@ -207,6 +207,12 @@ export function invalidateProviderStatesCache(
   getMachineReadinessService(deps.db).invalidate(scope);
 }
 
+const PROVIDER_STATE_SYSTEM_CHANGE_KINDS = new Set<string>([
+  "config-changed",
+  "plugins-changed",
+  "provider-registrations-changed",
+]);
+
 function getProviderStatesCache(
   deps: AppDeps,
 ): AsyncTtlMemo<string, SystemProviderStatesResponse> {
@@ -241,7 +247,12 @@ function getProviderStatesCache(
           return;
         }
 
-        if (message.entity === "system") {
+        if (
+          message.entity === "system" &&
+          message.changes.some((change) =>
+            PROVIDER_STATE_SYSTEM_CHANGE_KINDS.has(change),
+          )
+        ) {
           invalidateProviderStatesCache(deps, { reason: "system_changed" });
         }
       });

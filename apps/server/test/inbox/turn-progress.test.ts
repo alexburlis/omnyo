@@ -11,9 +11,11 @@ import {
 } from "@omnyo/db";
 import type { ThreadEventItemType, ThreadEventType } from "@omnyo/domain";
 import {
+  buildTurnProgressQuery,
   progressNote,
   readTurnProgress,
 } from "../../src/services/inbox/turn-progress.js";
+import { sql } from "drizzle-orm";
 
 function fixture() {
   const db: DbConnection = createConnection(":memory:");
@@ -150,5 +152,39 @@ describe("running chat progress", () => {
     );
     expect(progressNote("   \n  ")).toBeNull();
     expect(progressNote("x".repeat(400))?.length).toBe(200);
+  });
+
+  it("uses targeted indexes for all turn progress queries", () => {
+    const chat = fixture();
+
+    try {
+      const planFor = (
+        kind: "turnStarted" | "agentMessage" | "commandExecution" | "planSteps",
+      ) =>
+        chat.db
+          .all<{ detail: string }>(
+            sql`EXPLAIN QUERY PLAN ${buildTurnProgressQuery(kind, chat.threadId, -1)}`,
+          )
+          .map((row) => row.detail)
+          .join("\n");
+
+      expect(planFor("turnStarted")).toContain(
+        "events_thread_type_sequence_idx",
+      );
+      expect(planFor("agentMessage")).toContain(
+        "events_thread_type_item_kind_sequence_idx",
+      );
+      expect(planFor("commandExecution")).toContain(
+        "events_thread_type_sequence_idx",
+      );
+      expect(planFor("planSteps")).toContain(
+        "events_plan_steps_thread_sequence_idx",
+      );
+      expect(planFor("planSteps")).not.toContain("SCAN events");
+      expect(planFor("agentMessage")).not.toContain("SCAN events");
+      expect(planFor("commandExecution")).not.toContain("SCAN events");
+    } finally {
+      chat.db.$client.close();
+    }
   });
 });

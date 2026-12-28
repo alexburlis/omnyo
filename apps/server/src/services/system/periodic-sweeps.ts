@@ -24,6 +24,7 @@ import {
 } from "./data-dir-retention.js";
 import {
   ARCHIVED_EVENT_OUTPUT_RETENTION_MS,
+  backfillRetainedEventOutputStatsBatch,
   CLOSED_SESSION_ROW_RETENTION_MS,
   DATABASE_INCREMENTAL_VACUUM_MAX_PAGES,
   DATABASE_INCREMENTAL_VACUUM_MIN_FREELIST_PAGES,
@@ -44,6 +45,8 @@ import {
   migrateNextLegacyImageGenerationOutput,
   environments,
   pruneClosedSessions,
+  readRetainedEventOutputsStats,
+  RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
   RETAINED_EVENT_OUTPUT_TARGETS,
   runIncrementalVacuum,
   shouldRunIncrementalVacuum,
@@ -139,6 +142,7 @@ interface RetentionAdvance {
   bytes: number;
   complete: boolean;
   threadIds: readonly string[];
+  yield?: boolean;
 }
 
 function runRetentionBatch(
@@ -167,6 +171,7 @@ function runRetentionBatch(
 
         if (
           complete ||
+          result.yield === true ||
           bytes >= RETENTION_TRANSACTION_MAX_BYTES ||
           performance.now() - startedAt >= RETENTION_TRANSACTION_BUDGET_MS
         )
@@ -683,12 +688,46 @@ export async function runRetainedEventOutputExpirySweep(
   const changedThreadIds = new Set<string>();
   const sweepStartedAt = performance.now();
   let phase: RetainedEventOutputSweepPhase = "expired";
+  const isOverCapPhase = (): boolean => phase === "over-cap";
 
   try {
+    let statsReady = false;
+
     for (
       let advance = 0;
       advance < RETAINED_EVENT_OUTPUT_EXPIRY_MAX_ADVANCES_PER_SWEEP;
     ) {
+      if (isOverCapPhase()) {
+        let stats = readRetainedEventOutputsStats(deps.db);
+
+        if (!stats.initialized) {
+          stats = runEventLoopWorkSync(
+            "sweep:retained-event-output-expiry:backfill-stats",
+            () =>
+              backfillRetainedEventOutputStatsBatch(deps.db, {
+                limit: RETAINED_EVENT_OUTPUT_STATS_BACKFILL_BATCH_SIZE,
+              }),
+          );
+          advance += 1;
+
+          if (!stats.initialized) {
+            if (
+              performance.now() - sweepStartedAt >=
+              RETAINED_EVENT_OUTPUT_EXPIRY_ELAPSED_BUDGET_MS
+            )
+              break;
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            continue;
+          }
+        }
+
+        statsReady = true;
+
+        if (stats.totalBytes <= maxTotalBytes) {
+          break;
+        }
+      }
+
       const batch = runRetentionBatch(
         deps.db,
         RETAINED_EVENT_OUTPUT_EXPIRY_MAX_ADVANCES_PER_SWEEP - advance,
@@ -737,10 +776,19 @@ export async function runRetainedEventOutputExpirySweep(
 
               phase = "over-cap";
 
-              return { bytes: 0, complete: false, threadIds: [] };
+              return { bytes: 0, complete: false, threadIds: [], yield: true };
             }
 
             case "over-cap": {
+              if (!statsReady) {
+                return {
+                  bytes: 0,
+                  complete: false,
+                  threadIds: [],
+                  yield: true,
+                };
+              }
+
               const evicted = runEventLoopWorkSync(
                 "sweep:retained-event-output-expiry:evict-over-cap",
                 () =>
