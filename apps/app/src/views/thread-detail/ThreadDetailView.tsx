@@ -98,10 +98,11 @@ import {
   useMarkThreadRead,
   useUpdateThread,
 } from "../../hooks/mutations/thread-state-mutations";
+import { hasWarmPromptEditor } from "@/components/promptbox/editor/prompt-editor-pool";
 import {
   useCreateThreadQueuedMessage,
   useEditThreadMessage,
-  useSendThreadMessage,
+  useSendThreadMessageActions,
 } from "../../hooks/mutations/thread-runtime-mutations";
 import { useUpdateEnvironment } from "../../hooks/mutations/environment-mutations";
 import {
@@ -1338,7 +1339,7 @@ function ThreadDetailViewContent(
       ? completionWork
       : undefined;
 
-  const sendMessage = useSendThreadMessage();
+  const sendMessage = useSendThreadMessageActions();
   const editMessage = useEditThreadMessage();
   const createQueuedMessage = useCreateThreadQueuedMessage();
   const requestEnvironmentAction = useRequestEnvironmentAction();
@@ -3515,6 +3516,9 @@ function ThreadDetailViewContent(
       }
       preload={ThreadDetailPromptArea.preload}
       isEditorLoaded={ThreadDetailPromptArea.isLoaded}
+      isEditorWarm={() =>
+        ThreadDetailPromptArea.isLoaded() && hasWarmPromptEditor()
+      }
     >
       <MountedFooterHeightRecorder
         threadId={thread.id}

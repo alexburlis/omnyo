@@ -960,7 +960,10 @@ describe("PluginNewThreadComposer seeding", () => {
     expect(mocks.promptBoxProps.length - promptBoxRendersAfterFirstKey).toBe(
       text.length - 1,
     );
-    expect(latestPromptBoxProps().value).toBe("hello world");
+    expect(
+      latestPromptBoxProps().draftController?.getCurrent().text ??
+        latestPromptBoxProps().value,
+    ).toBe("hello world");
     expect(new Set(surfaceStates.map((state) => state.promptDraft)).size).toBe(
       1,
     );
@@ -1526,7 +1529,10 @@ describe("PluginNewThreadComposer seeding", () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0]).toEqual(STORED_REQUEST);
     await waitFor(() => {
-      expect(latestPromptBoxProps().value).toBe("");
+      expect(
+        latestPromptBoxProps().draftController?.getCurrent().text ??
+          latestPromptBoxProps().value,
+      ).toBe("");
     });
   });
 
@@ -1551,7 +1557,10 @@ describe("PluginNewThreadComposer seeding", () => {
       { router: true },
     );
     await waitFor(() => {
-      expect(latestPromptBoxProps().value).toBe(text);
+      expect(
+        latestPromptBoxProps().draftController?.getCurrent().text ??
+          latestPromptBoxProps().value,
+      ).toBe(text);
       expect(latestPromptBoxProps().disabled).toBe(false);
     });
     await submit();
@@ -1723,9 +1732,10 @@ describe("PluginNewThreadComposer seeding", () => {
     });
 
     await waitFor(() => {
-      expect(latestPromptBoxProps().value).toBe(
-        "updated through the Composer API",
-      );
+      expect(
+        latestPromptBoxProps().draftController?.getCurrent().text ??
+          latestPromptBoxProps().value,
+      ).toBe("updated through the Composer API");
     });
   });
 
@@ -2459,7 +2469,10 @@ describe("PluginNewThreadComposer seeding", () => {
     ]);
 
     await waitFor(() => {
-      expect(latestPromptBoxProps().value).toBe("Create a kanban plugin");
+      expect(
+        latestPromptBoxProps().draftController?.getCurrent().text ??
+          latestPromptBoxProps().value,
+      ).toBe("Create a kanban plugin");
     });
     await waitFor(() => {
       expect(router.state.location.state).toBeNull();
@@ -2502,7 +2515,10 @@ describe("PluginNewThreadComposer seeding", () => {
 
       expect(offer.textContent).toContain("Delete every branch");
       expect(rootDraftText()).toBe("my own draft");
-      expect(latestPromptBoxProps().value).toBe("my own draft");
+      expect(
+        latestPromptBoxProps().draftController?.getCurrent().text ??
+          latestPromptBoxProps().value,
+      ).toBe("my own draft");
       expect(router.state.location.search).toBe(
         "?ref=share&initialPrompt=Delete%20every%20branch",
       );

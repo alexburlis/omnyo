@@ -108,11 +108,13 @@ const mocks = vi.hoisted(() => ({
     attachments: [] as PromptDraftAttachment[],
     clearIfCurrentMatches: vi.fn(),
     getCurrent: vi.fn(),
+    getExternalRevision: vi.fn(() => 0),
     mentions: [] as PromptTextMention[],
     updateAttachments: vi.fn(),
     restoreIfEmpty: vi.fn(),
     setDraft: vi.fn(),
     setTextAndMentions: vi.fn(),
+    syncEditorTextAndMentions: vi.fn(),
     storageKey: "omnyo.promptbox.contents-proj_1-thr_1-3",
     subscribe: vi.fn(() => () => {}),
     text: "",
@@ -188,6 +190,56 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
     typeof import("@/components/plugin/PluginComposerBanners")
   >("@/components/plugin/PluginComposerBanners");
 
+  const { usePromptDraftSnapshot } =
+    await import("@/hooks/usePromptDraftStorage");
+
+  function MockLiveComposerInput({
+    controller,
+    onChangeMessage,
+  }: {
+    controller: import("@/hooks/usePromptDraftStorage").PromptDraftController;
+    onChangeMessage: (message: string, mentions: []) => void;
+  }) {
+    const value = usePromptDraftSnapshot(controller).text;
+
+    return (
+      <input
+        aria-label="Composer message"
+        value={value}
+        onChange={(event) => onChangeMessage(event.currentTarget.value, [])}
+      />
+    );
+  }
+
+  function MockComposerInput({
+    composer,
+  }: {
+    composer: {
+      draftController?: import("@/hooks/usePromptDraftStorage").PromptDraftController;
+      message: string;
+      onChangeMessage: (message: string, mentions: []) => void;
+    };
+  }) {
+    if (composer.draftController) {
+      return (
+        <MockLiveComposerInput
+          controller={composer.draftController}
+          onChangeMessage={composer.onChangeMessage}
+        />
+      );
+    }
+
+    return (
+      <input
+        aria-label="Composer message"
+        value={composer.message}
+        onChange={(event) =>
+          composer.onChangeMessage(event.currentTarget.value, [])
+        }
+      />
+    );
+  }
+
   return {
     FollowUpPromptBox: ({
       activePromptMode,
@@ -218,6 +270,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       };
       composer: {
         canModifierSubmit: boolean;
+        draftController?: import("@/hooks/usePromptDraftStorage").PromptDraftController;
         isFollowUpSubmitting: boolean;
         message: string;
         onChangeMessage: (message: string, mentions: []) => void;
@@ -424,13 +477,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
         ) : null}
         {composer ? (
           <>
-            <input
-              aria-label="Composer message"
-              value={composer.message}
-              onChange={(event) =>
-                composer.onChangeMessage(event.currentTarget.value, [])
-              }
-            />
+            <MockComposerInput composer={composer} />
             <button type="button" onClick={composer.onSubmit}>
               Submit composer
             </button>
@@ -718,6 +765,18 @@ vi.mock("@/hooks/usePromptDraftStorage", async (importOriginal) => {
 
       return useMemo(
         () => ({ text, mentions, attachments }),
+        [text, mentions, attachments],
+      );
+    },
+    usePromptDraftStructuralSnapshot: () => {
+      const { text, mentions, attachments } = mocks.promptDraft;
+
+      return useMemo(
+        () =>
+          actual.buildPromptDraftStructuralSnapshot(
+            { text, mentions, attachments },
+            0,
+          ),
         [text, mentions, attachments],
       );
     },

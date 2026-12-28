@@ -254,7 +254,8 @@ interface UseAttachmentHistoryArgs {
   attachmentTargetHostId: string | null;
   localHostId: string | null;
   draftKey: string | null;
-  highWater: number;
+  highWater?: number;
+  getHighWater?: () => number;
   onAttachFiles: AttachFiles | undefined;
   onUpdateAttachments:
     | ((
@@ -272,12 +273,14 @@ export function useAttachmentHistory({
   localHostId,
   draftKey,
   highWater,
+  getHighWater,
   onAttachFiles,
   onUpdateAttachments,
 }: UseAttachmentHistoryArgs) {
   const attachmentTargetHostIdRef = useLatestRef(attachmentTargetHostId);
   const localAttachmentHostIdRef = useLatestRef(localHostId);
-  const imageAliasHighWaterRef = useLatestRef(highWater);
+  const imageAliasHighWaterRef = useLatestRef(highWater ?? 0);
+  const getHighWaterRef = useLatestRef(getHighWater);
   const onAttachFilesRef = useLatestRef(onAttachFiles);
   const onUpdateAttachmentsRef = useLatestRef(onUpdateAttachments);
   const attachmentDraftKeyRef = useLatestRef(draftKey);
@@ -429,7 +432,8 @@ export function useAttachmentHistory({
           const label = nextPromptImageAlias({
             text,
             attachments: attachmentItemsRef.current,
-            highWater: imageAliasHighWaterRef.current,
+            highWater:
+              getHighWaterRef.current?.() ?? imageAliasHighWaterRef.current,
             reservedAliases: reserved,
           });
 
@@ -715,6 +719,7 @@ export function useAttachmentHistory({
       attachmentNamesRef,
       attachmentTargetHostIdRef,
       editorRef,
+      getHighWaterRef,
       imageAliasHighWaterRef,
       localAttachmentHostIdRef,
       onAttachFilesRef,

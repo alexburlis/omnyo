@@ -168,6 +168,7 @@ export function useComposerTypeaheadMenu({
   const composerMenuRef = useRef<ComposerMenuState>(null);
 
   const setComposerMenu = useCallback((next: ComposerMenuState) => {
+    if (composerMenuRef.current === next) return;
     composerMenuRef.current = next;
     setComposerMenuState(next);
   }, []);

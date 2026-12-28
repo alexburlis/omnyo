@@ -15,6 +15,7 @@ interface UsePromptModePermissionDisplayArgs {
   execution: ExecutionControlsProps;
   value: string;
   mentionRanges: readonly PromptTextMention[];
+  hasPlanCommandMention?: boolean;
   activePromptMode: ThreadTimelineActivePromptMode | null;
 }
 
@@ -22,6 +23,7 @@ export function usePromptModePermissionDisplay({
   execution,
   value,
   mentionRanges,
+  hasPlanCommandMention,
   activePromptMode,
 }: UsePromptModePermissionDisplayArgs) {
   const selectedProviderPlanModeCopy = execution.provider.options?.find(
@@ -37,18 +39,37 @@ export function usePromptModePermissionDisplay({
     [mentionRanges, selectedProviderPlanModeCopy, value],
   );
 
+  const isPlanMode =
+    hasPlanCommandMention !== undefined
+      ? selectedProviderPlanModeCopy !== undefined && hasPlanCommandMention
+      : isPlanModePrompt(promptModeInput);
+
   const permissionDisplayOverride = useMemo(
     () =>
       permissionDisplayForActivePromptMode(
         activePromptMode,
         selectedProviderPlanModeCopy,
-      ) ?? permissionDisplayForPromptMode(promptModeInput),
-    [activePromptMode, promptModeInput, selectedProviderPlanModeCopy],
+      ) ??
+      (hasPlanCommandMention !== undefined
+        ? selectedProviderPlanModeCopy !== undefined && hasPlanCommandMention
+          ? {
+              label: "Plan Mode",
+              compactLabel: "Plan",
+              description: selectedProviderPlanModeCopy,
+            }
+          : undefined
+        : permissionDisplayForPromptMode(promptModeInput)),
+    [
+      activePromptMode,
+      hasPlanCommandMention,
+      promptModeInput,
+      selectedProviderPlanModeCopy,
+    ],
   );
 
   const permissionPickerDisabledByPlanMode =
     shouldDisablePermissionPickerForActivePromptMode(activePromptMode) ||
-    isPlanModePrompt(promptModeInput);
+    isPlanMode;
 
   return { permissionDisplayOverride, permissionPickerDisabledByPlanMode };
 }

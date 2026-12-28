@@ -1,12 +1,18 @@
 import { useMemo, type ComponentType } from "react";
+import { emptyPromptDraftState } from "@omnyo/client-core";
+import type { PromptTextMention } from "@omnyo/domain";
 import {
-  usePromptDraftSnapshot,
+  usePromptDraftStructuralSnapshot,
   type PromptDraftController,
 } from "@/hooks/usePromptDraftStorage";
 import type {
   FollowUpComposerProps,
   FollowUpPromptBoxProps,
 } from "./FollowUpPromptBox";
+
+const EMPTY_PROMPT_DRAFT = emptyPromptDraftState();
+
+const EMPTY_MENTIONS: readonly PromptTextMention[] = [];
 
 export type LiveDraftFollowUpComposerProps = Omit<
   FollowUpComposerProps,
@@ -32,11 +38,11 @@ export function LiveDraftFollowUpPromptBox({
   promptBox: PromptBox,
   ...props
 }: LiveDraftFollowUpPromptBoxProps) {
-  const draft = usePromptDraftSnapshot(promptDraft);
+  const draftStructure = usePromptDraftStructuralSnapshot(promptDraft);
 
   const draftAttachments = useMemo(
-    () => ({ ...attachments, items: draft.attachments }),
-    [attachments, draft.attachments],
+    () => ({ ...attachments, items: draftStructure.attachments }),
+    [attachments, draftStructure.attachments],
   );
 
   const draftComposer = useMemo(
@@ -45,12 +51,14 @@ export function LiveDraftFollowUpPromptBox({
         ? null
         : {
             ...composer,
-            history: { ...composer.history, currentDraft: draft },
-            message: draft.text,
-            mentionRanges: draft.mentions,
+            history: { ...composer.history, currentDraft: EMPTY_PROMPT_DRAFT },
+            message: "",
+            mentionRanges: EMPTY_MENTIONS,
             onChangeMessage: promptDraft.setTextAndMentions,
+            draftController: promptDraft,
+            draftStructure,
           },
-    [composer, draft, promptDraft.setTextAndMentions],
+    [composer, draftStructure, promptDraft],
   );
 
   return (

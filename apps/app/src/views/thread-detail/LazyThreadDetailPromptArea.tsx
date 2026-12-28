@@ -1,4 +1,5 @@
 import { ComposerPanelSlot } from "@/components/promptbox/ComposerPanels";
+import { schedulePromptEditorWarmup } from "@/components/promptbox/editor/prompt-editor-pool";
 import {
   recallComposerBoxHeight,
   recallReadOnlyFooterHeight,
@@ -91,11 +92,10 @@ export const ThreadDetailPromptArea = defineSplit<ThreadDetailPromptAreaProps>({
 });
 
 export function preloadThreadComposer(threadId: string) {
-  if (
-    !threadId ||
-    isPendingChatId(threadId) ||
-    ThreadDetailPromptArea.isLoaded()
-  )
-    return;
+  if (!threadId || isPendingChatId(threadId)) return;
+
+  schedulePromptEditorWarmup();
+
+  if (ThreadDetailPromptArea.isLoaded()) return;
   void ThreadDetailPromptArea.preload();
 }

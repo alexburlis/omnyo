@@ -267,6 +267,7 @@ interface SendThreadMessageAcceptedTurnTransaction {
   listRollback: ReadonlyMap<ThreadListEntry, ThreadListEntry>;
   inboxPrediction: InboxPrediction | null;
   deferredActivation: boolean;
+  touchedThreadStatus: boolean;
 }
 
 interface SendThreadMessageQueuedTransaction {
@@ -1253,17 +1254,36 @@ export function applyCreateThreadResult({
   refetchThreadListsAfterComposerThreadCreate({ queryClient });
 }
 
+function isAlreadyRunningThread(thread: ThreadResponse | undefined): boolean {
+  return (
+    thread !== undefined &&
+    thread.runtime.displayStatus !== "waiting-for-host" &&
+    (thread.status === "active" ||
+      thread.status === "starting" ||
+      thread.runtime.displayStatus === "provisioning")
+  );
+}
+
 export function beginSendThreadMessageTransaction({
   queryClient,
   request,
 }: SendThreadMessageTransactionArgs): SendThreadMessageTransaction {
-  cancelThreadMessageReads(queryClient, request.id);
-
   const previousThread = queryClient.getQueryData<ThreadResponse>(
     threadQueryKey(request.id),
   );
 
   const waitingOn = optimisticSendWait(queryClient, request, previousThread);
+
+  const alreadyRunning =
+    waitingOn === undefined && isAlreadyRunningThread(previousThread);
+
+  if (alreadyRunning) {
+    void queryClient.cancelQueries({
+      queryKey: threadTimelineQueryKeyPrefix(request.id),
+    });
+  } else {
+    cancelThreadMessageReads(queryClient, request.id);
+  }
 
   if (waitingOn !== undefined) {
     const transaction = insertOptimisticQueuedMessage(
@@ -1314,6 +1334,23 @@ export function beginSendThreadMessageTransaction({
       optimisticRowId: optimisticRow.id,
       optimisticThreadDataUpdateCount: null,
       deferredActivation: true,
+      touchedThreadStatus: false,
+    };
+  }
+
+  if (alreadyRunning) {
+    addPendingSentMessage(queryClient, request.id, optimisticRow);
+
+    return {
+      kind: "accepted-turn",
+      inboxPrediction: null,
+      previousThread,
+      listRollback: new Map(),
+      optimisticCreatedAt,
+      optimisticRowId: optimisticRow.id,
+      optimisticThreadDataUpdateCount: null,
+      deferredActivation: false,
+      touchedThreadStatus: false,
     };
   }
 
@@ -1346,6 +1383,7 @@ export function beginSendThreadMessageTransaction({
       threadQueryKey(request.id),
     ),
     deferredActivation: false,
+    touchedThreadStatus: true,
   };
 }
 
@@ -1385,25 +1423,33 @@ export function applyPreparedSendThreadMessageInput({
 
   if (transaction.deferredActivation) {
     transaction.deferredActivation = false;
-    beginPendingComposerStatus(
-      queryClient,
-      threadId,
-      transaction.optimisticRowId,
-      "active",
-    );
-    transaction.listRollback = applyOptimisticAcceptedTurnListState(
-      queryClient,
-      threadId,
-    );
-    applyOptimisticAcceptedTurnDetailState(queryClient, threadId);
-    transaction.optimisticThreadDataUpdateCount = getQueryDataUpdateCount(
-      queryClient,
+
+    const currentThread = queryClient.getQueryData<ThreadResponse>(
       threadQueryKey(threadId),
     );
-    transaction.inboxPrediction = predictInboxSnapshot(
-      queryClient,
-      (snapshot) => startInboxTurn(snapshot, threadId),
-    );
+
+    if (!isAlreadyRunningThread(currentThread)) {
+      beginPendingComposerStatus(
+        queryClient,
+        threadId,
+        transaction.optimisticRowId,
+        "active",
+      );
+      transaction.listRollback = applyOptimisticAcceptedTurnListState(
+        queryClient,
+        threadId,
+      );
+      applyOptimisticAcceptedTurnDetailState(queryClient, threadId);
+      transaction.optimisticThreadDataUpdateCount = getQueryDataUpdateCount(
+        queryClient,
+        threadQueryKey(threadId),
+      );
+      transaction.inboxPrediction = predictInboxSnapshot(
+        queryClient,
+        (snapshot) => startInboxTurn(snapshot, threadId),
+      );
+      transaction.touchedThreadStatus = true;
+    }
   }
 }
 
@@ -1482,25 +1528,27 @@ export function rollbackSendThreadMessageTransaction({
     return;
   }
 
-  restoreCachedThreadListEntries(queryClient, transaction.listRollback);
-
   removePendingSentMessage(
     queryClient,
     request.id,
     transaction.optimisticRowId,
   );
-  restoreOptimisticThreadSnapshotIfUnchanged(
-    queryClient,
-    request.id,
-    transaction.optimisticThreadDataUpdateCount,
-    transaction.previousThread,
-  );
-  settlePendingComposerStatus(
-    queryClient,
-    request.id,
-    transaction.optimisticRowId,
-    "failed",
-  );
+
+  if (transaction.touchedThreadStatus) {
+    restoreCachedThreadListEntries(queryClient, transaction.listRollback);
+    restoreOptimisticThreadSnapshotIfUnchanged(
+      queryClient,
+      request.id,
+      transaction.optimisticThreadDataUpdateCount,
+      transaction.previousThread,
+    );
+    settlePendingComposerStatus(
+      queryClient,
+      request.id,
+      transaction.optimisticRowId,
+      "failed",
+    );
+  }
 }
 
 export function applySendThreadMessageSuccess({
@@ -1554,22 +1602,35 @@ export function applySendThreadMessageSuccess({
     );
 
     if (transaction?.kind === "accepted-turn" && optimisticTimelineRowRemoved) {
-      restoreCachedThreadListEntries(
-        queryClient,
-        transaction.listRollback,
-        (thread) => ({ ...thread, queuedWork: "waiting" }),
-      );
-      restoreOptimisticThreadSnapshotIfUnchanged(
-        queryClient,
-        request.id,
-        transaction.optimisticThreadDataUpdateCount,
-        transaction.previousThread,
-      );
+      if (transaction.touchedThreadStatus) {
+        restoreCachedThreadListEntries(
+          queryClient,
+          transaction.listRollback,
+          (thread) => ({ ...thread, queuedWork: "waiting" }),
+        );
+        restoreOptimisticThreadSnapshotIfUnchanged(
+          queryClient,
+          request.id,
+          transaction.optimisticThreadDataUpdateCount,
+          transaction.previousThread,
+        );
+      } else {
+        applyToCachedThreadListsAndSidebarNavigation(queryClient, (threads) =>
+          threads.map((thread) =>
+            thread.id === request.id
+              ? { ...thread, queuedWork: "waiting" }
+              : thread,
+          ),
+        );
+      }
     }
 
     invalidateThreadQueueQueries({ queryClient, threadId: request.id });
 
-    if (transaction !== undefined)
+    if (
+      transaction !== undefined &&
+      (transaction.kind !== "accepted-turn" || transaction.touchedThreadStatus)
+    )
       settlePendingComposerStatus(
         queryClient,
         request.id,
@@ -1615,7 +1676,10 @@ export function applySendThreadMessageSuccess({
     threadId: request.id,
   });
 
-  if (transaction !== undefined)
+  if (
+    transaction !== undefined &&
+    (transaction.kind !== "accepted-turn" || transaction.touchedThreadStatus)
+  )
     settleComposerDeliveryStatus(
       queryClient,
       request.id,

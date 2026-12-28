@@ -17,6 +17,7 @@ interface UseComposerSuggestionControllerArgs {
   suggestionKey: string | null;
   pluginComposerHost: PluginComposerHost | null;
   value: string;
+  hasText?: boolean;
   attachments: readonly PromptDraftAttachment[];
   pendingUploads: readonly PendingAttachmentUpload[] | undefined;
   composerInputLocked: boolean;
@@ -31,6 +32,7 @@ export function useComposerSuggestionController({
   suggestionKey,
   pluginComposerHost,
   value,
+  hasText,
   attachments,
   pendingUploads,
   composerInputLocked,
@@ -40,6 +42,7 @@ export function useComposerSuggestionController({
   focusScopeKey,
   suppressSuggestion = false,
 }: UseComposerSuggestionControllerArgs) {
+  const hasDraftText = hasText ?? value !== "";
   const suggestion = useComposerSuggestion(suggestionKey);
   const isCompactViewport = useIsCompactViewport();
 
@@ -72,7 +75,7 @@ export function useComposerSuggestionController({
     suggestion !== null &&
     !suppressSuggestion &&
     !suggestionSent &&
-    value === "" &&
+    !hasDraftText &&
     attachments.length === 0 &&
     !pendingUploads?.length &&
     !composerInputLocked &&
@@ -121,9 +124,9 @@ export function useComposerSuggestionController({
   }, [suggestionKey]);
 
   useEffect(() => {
-    if (value !== "" && suggestionEngagedKeyRef.current !== suggestionKey)
+    if (hasDraftText && suggestionEngagedKeyRef.current !== suggestionKey)
       setSuggestionEngagedKey(suggestionKey);
-  }, [suggestionEngagedKeyRef, suggestionKey, value]);
+  }, [hasDraftText, suggestionEngagedKeyRef, suggestionKey]);
 
   const handleEditorScrollPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {

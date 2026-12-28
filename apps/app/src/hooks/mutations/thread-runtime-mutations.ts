@@ -5,7 +5,7 @@ import {
   reserveComposerSend,
   type ComposerSendSlot,
 } from "@/lib/composer-send-queue";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import {
   useMutation,
   useQueryClient,
@@ -712,6 +712,42 @@ export function useSendThreadMessage() {
         transport: (args) => sdk.threads.send(args),
       }),
     prepareComposerTurnSendFromRequest<SendThreadMessageMutationRequest>,
+  );
+}
+
+export function useSendThreadMessageActions() {
+  const queryClient = useQueryClient();
+
+  const mutateAsync = useCallback(
+    (request: SendThreadMessageMutationRequest) => {
+      const { sendReservation, prepareInput, ...variables } = request;
+
+      return executeMutation(
+        queryClient,
+        threadMessageSendMutation({
+          notifiesComposer: true,
+          queryClient,
+          transport: (args) => sdk.threads.send(args),
+        }),
+        prepareComposerTurnSend(
+          queryClient,
+          variables,
+          sendReservation,
+          prepareInput,
+        ),
+      );
+    },
+    [queryClient],
+  );
+
+  const reserve = useCallback(
+    (threadId: string) => reserveComposerSend(queryClient, threadId),
+    [queryClient],
+  );
+
+  return useMemo(
+    () => ({ isPending: false as const, mutateAsync, reserve }),
+    [mutateAsync, reserve],
   );
 }
 
