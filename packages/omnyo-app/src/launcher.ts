@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 import { admitConfiguredOmnyoStateWrites } from "@omnyo/config/omnyo-state-startup";
 import type { ChildProcess } from "node:child_process";
+import { setDefaultResultOrder } from "node:dns";
 import { randomUUID } from "node:crypto";
+
+try {
+  setDefaultResultOrder("ipv4first");
+} catch {}
+
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { relayBotOwnerDialog } from "@omnyo/config/bot-owner-dialog";

@@ -28,7 +28,11 @@ import type {
   ProviderCliActionableIssue,
 } from "@/components/provider-cli/provider-cli-install";
 import { useProviderCliInstallRunner } from "@/components/provider-cli/provider-cli-install";
-import { resetAppUpdateCheckStoreForTests } from "@/components/settings/app-update-check-store";
+import {
+  getAppUpdateCheckSnapshot,
+  resetAppUpdateCheckStoreForTests,
+  startAppUpdateCheck,
+} from "@/components/settings/app-update-check-store";
 import {
   getProviderCliInstallSnapshot,
   resetProviderCliInstallStoreForTests,
@@ -2527,5 +2531,92 @@ describe("UpdatesSettingsSection", () => {
     expect(actionsWrapper?.className).toContain(
       "@min-[34rem]/update-row:flex-nowrap",
     );
+  });
+
+  it("shows a Retry button when a public feed check is blocked with fetch-failed", async () => {
+    const blockedStatus: SystemAppUpdateStatus = {
+      activity: { phase: "idle" },
+      available: null,
+      blocked: {
+        message: "Could not fetch public release feed: fetch failed",
+        reason: "fetch-failed",
+      },
+      current: { commit: "a".repeat(40), version: "1.0.409" },
+      idleWaitReason: null,
+      installsWhenIdle: false,
+      lastResult: null,
+      newTurnsPausedForUpdate: false,
+      runningThreadCount: 0,
+      support: { kind: "supported", mode: "public" },
+    };
+
+    mockAppUpdate(blockedStatus);
+    renderSection();
+
+    const retry = await screen.findByRole("button", {
+      name: /Retry the release check/,
+    });
+
+    const callsBefore = vi.mocked(sdk.system.appUpdate).mock.calls.length;
+    mockAppUpdate({
+      ...blockedStatus,
+      blocked: null,
+    });
+    fireEvent.click(retry);
+
+    await waitFor(() =>
+      expect(vi.mocked(sdk.system.appUpdate).mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+  });
+
+  it("resets the global update check lock if a check times out", async () => {
+    startAppUpdateCheck(() => new Promise<void>(() => undefined), {
+      timeoutMs: 20,
+    });
+
+    expect(getAppUpdateCheckSnapshot()).toBe(true);
+
+    await waitFor(() => expect(getAppUpdateCheckSnapshot()).toBe(false));
+    expect(appToast.error).toHaveBeenCalledWith(
+      "Update check failed",
+      expect.objectContaining({
+        description: "Timed out checking for updates.",
+      }),
+    );
+  });
+
+  it("does not keep Check for updates spinning while host provider-CLI status is pending", async () => {
+    const host = makeHostFixture({
+      id: "host_slow",
+      name: "slow-box",
+      status: "connected",
+    });
+
+    setMachines([machineRow(host.id, host.name, { statusPending: true })]);
+    vi.mocked(sdk.system.version).mockResolvedValue(
+      makeInventory().systemVersion!,
+    );
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue({
+      activity: { phase: "idle" },
+      available: null,
+      blocked: null,
+      current: { commit: "a".repeat(40), version: "1.0.409" },
+      idleWaitReason: null,
+      installsWhenIdle: false,
+      lastResult: null,
+      newTurnsPausedForUpdate: false,
+      runningThreadCount: 0,
+      support: { kind: "supported", mode: "public" },
+    });
+
+    renderSection();
+
+    await waitFor(() => expect(sdk.system.appUpdate).toHaveBeenCalled());
+    await waitFor(() => expect(getAppUpdateCheckSnapshot()).toBe(false));
+    expect(
+      screen.getByRole("button", { name: "Check for updates" }),
+    ).toBeDefined();
   });
 });

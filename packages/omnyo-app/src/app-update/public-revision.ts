@@ -247,30 +247,102 @@ export function parsePublicMacFeedYaml(raw: string): ParsedPublicMacFeed {
   };
 }
 
+export const PUBLIC_FEED_FETCH_TIMEOUT_MS = 8_000;
+
+export const PUBLIC_FEED_FETCH_RETRY_DELAY_MS = 250;
+
+function composeFetchSignal(
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+
+  return callerSignal === undefined
+    ? timeoutSignal
+    : AbortSignal.any([callerSignal, timeoutSignal]);
+}
+
+function isRetryableFeedStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+async function waitBeforeRetry(
+  delayMs: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (delayMs <= 0 || signal?.aborted) return;
+
+  await new Promise<void>((resolvePromise) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolvePromise();
+    };
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolvePromise();
+    }, delayMs);
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function checkPublicMacRelease(args: {
   currentVersion: string;
   feedUrl?: string;
   fetchImpl?: typeof fetch;
   minProtocolVersion?: number;
+  retryDelayMs?: number;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<PublicUpdateCheck> {
   const fetchImpl = args.fetchImpl ?? globalThis.fetch;
   const feedUrl = args.feedUrl ?? `${PUBLIC_MAC_RELEASE_URL}${FEED_NAME}`;
+  const timeoutMs = args.timeoutMs ?? PUBLIC_FEED_FETCH_TIMEOUT_MS;
+  const retryDelayMs = args.retryDelayMs ?? PUBLIC_FEED_FETCH_RETRY_DELAY_MS;
 
   const minProtocolVersion =
     args.minProtocolVersion ?? HOST_DAEMON_PROTOCOL_VERSION;
 
-  let response: Response;
+  let response: Response | null = null;
+  let lastError: unknown = null;
 
-  try {
-    response = await fetchImpl(feedUrl, {
-      headers: { Accept: "text/yaml, text/plain, */*" },
-      ...(args.signal === undefined ? {} : { signal: args.signal }),
-    });
-  } catch (error) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const candidate = await fetchImpl(feedUrl, {
+        headers: { Accept: "text/yaml, text/plain, */*" },
+        signal: composeFetchSignal(args.signal, timeoutMs),
+      });
+
+      if (
+        !candidate.ok &&
+        isRetryableFeedStatus(candidate.status) &&
+        attempt === 0 &&
+        !args.signal?.aborted
+      ) {
+        await waitBeforeRetry(retryDelayMs, args.signal);
+        continue;
+      }
+
+      response = candidate;
+      lastError = null;
+      break;
+    } catch (error) {
+      lastError = error;
+
+      if (attempt === 0 && !args.signal?.aborted) {
+        await waitBeforeRetry(retryDelayMs, args.signal);
+        continue;
+      }
+
+      break;
+    }
+  }
+
+  if (response === null) {
     return {
       blocked: {
-        message: `Could not fetch public release feed: ${error instanceof Error ? error.message : String(error)}`,
+        message: `Could not fetch public release feed: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
         reason: "fetch-failed",
       },
       currentVersion: args.currentVersion,
