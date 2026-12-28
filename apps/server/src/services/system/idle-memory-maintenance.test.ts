@@ -109,4 +109,45 @@ describe("createIdleMemoryMaintenance", () => {
     expect(pragma).toHaveBeenCalledTimes(2);
     expect(shrinkPluginDatabases).toHaveBeenCalledTimes(2);
   });
+
+  it("guards concurrent runStepAsync calls and iterates listPluginDatabases", async () => {
+    let clock = 10_000;
+    const pragma = vi.fn();
+    const pluginPragmaA = vi.fn();
+    const pluginPragmaB = vi.fn();
+
+    const listPluginDatabases = vi.fn(() => [
+      { open: true, pragma: pluginPragmaA },
+      { open: false, pragma: pluginPragmaB },
+    ]);
+
+    const shrinkPluginDatabases = vi.fn(() => 0);
+
+    const maintenance = createIdleMemoryMaintenance({
+      db: { $client: { open: true, pragma } },
+      countRunningThreads: () => 0,
+      listPluginDatabases,
+      shrinkPluginDatabases,
+      now: () => clock,
+      idleMs: 1_000,
+    });
+
+    clock += 1_000;
+
+    const [first, second] = await Promise.all([
+      maintenance.runStepAsync(),
+      maintenance.runStepAsync(),
+    ]);
+
+    expect(first).toEqual({
+      kind: "deep-idle-shrink",
+      shrunkPluginDatabases: 1,
+    });
+    expect(second).toEqual({ kind: "none" });
+    expect(listPluginDatabases).toHaveBeenCalledTimes(1);
+    expect(shrinkPluginDatabases).not.toHaveBeenCalled();
+    expect(pragma).toHaveBeenCalledTimes(1);
+    expect(pluginPragmaA).toHaveBeenCalledWith("shrink_memory");
+    expect(pluginPragmaB).not.toHaveBeenCalled();
+  });
 });

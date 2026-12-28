@@ -1149,6 +1149,11 @@ export async function createHostDaemonApp(
     hostWatcher,
     logger: options.logger,
     shellEnv: () => runtimeManager.getShellEnv(),
+    getMemoryPressure: () => {
+      const status = runtimeManager.getHousekeepingStatus();
+
+      return status.status === "not-run" ? undefined : status.memoryPressure;
+    },
     fetchArtifact: (args) =>
       runSessionRequest({
         source: "fetchPluginHostArtifact",

@@ -130,7 +130,7 @@ interface PluginHostManagerOptions {
   }) => void;
   shellEnv?: () => NodeJS.ProcessEnv;
   hostWatcher?: Pick<HostWatcher, "watchPathRoot">;
-  getMemoryPressure?: () => MemoryPressureSample;
+  getMemoryPressure?: () => MemoryPressureSample | undefined;
   workerIdleTimeoutMs?: number;
   pressureWorkerIdleTimeoutMs?: number;
   workerStopGraceMs?: number;
