@@ -906,6 +906,9 @@ export function buildThreadWorkSummaries(
           : "A plan remains active; completion has not been established.";
     }
 
+    let dismissal: ThreadWorkSummary["archive"]["dismissal"];
+    let archiveHold: ThreadWorkEvidence["postponement"] = null;
+
     for (const contribution of contributions) {
       const activeAndValid = isContributionActiveAndValid(
         contribution,
@@ -919,7 +922,16 @@ export function buildThreadWorkSummaries(
 
       evidence.failures.push(...contribution.value.failures);
 
-      if (
+      const hold = contribution.value.postponement;
+
+      if (contribution.pluginId === "tidy" && hold && hold.until === null) {
+        // INVARIANT: Legacy Tidy published only dismissals, so its version survives deletion of the local override.
+        dismissal = hold.archiveDismissal ?? {
+          count: contribution.version > 1 ? 2 : 1,
+          inputSeq: 0,
+        };
+        archiveHold = hold;
+      } else if (
         contribution.intentRevision === saved?.obligationRevision &&
         (contribution.value.postponement?.until === null ||
           (contribution.value.postponement?.until ?? 0) > now)
@@ -979,6 +991,8 @@ export function buildThreadWorkSummaries(
       };
     const assessment = evidence.assessment;
 
+    let verifiedObjective: string | undefined;
+
     if (
       assessment?.basis === evidence.basis &&
       assessment.availability === "available" &&
@@ -995,7 +1009,24 @@ export function buildThreadWorkSummaries(
         bound,
         official ? completion.mode : "same-chat",
         continuations.has(source.id),
+        saved?.pendingArchiveObjective,
       );
+
+      if (evidence.assessment.archiveReady)
+        verifiedObjective = evidence.assessment.objective?.goal;
+    }
+
+    if (dismissal && archiveHold) {
+      const verifiedLater =
+        dismissal.count === 1 &&
+        (conversation?.lastInput ?? 0) > dismissal.inputSeq &&
+        verifiedObjective !== undefined;
+
+      if (!verifiedLater) {
+        evidence.postponement ??= archiveHold;
+
+        if (dismissal.count === 1) verifiedObjective = undefined;
+      }
     }
 
     const openMark = openMarksByThread.get(source.id);
@@ -1111,6 +1142,7 @@ export function buildThreadWorkSummaries(
       evidence.owesDelivery,
       evidence.continuation,
       evidence.postponement,
+      saved?.pendingArchiveObjective,
       evidence.unknownReason,
       contributions.map((contribution) => [
         contribution.pluginId,
@@ -1132,13 +1164,20 @@ export function buildThreadWorkSummaries(
     ]);
     const work = projectThreadWork(evidence);
 
+    if (verifiedObjective) work.archive.verifiedObjective = verifiedObjective;
+
+    if (dismissal) work.archive.dismissal = dismissal;
+
+    if (saved?.pendingArchiveObjective)
+      work.archive.pendingObjective = saved.pendingArchiveObjective;
+
     if (saved && !saved.corrupt && source.deletedAt === null)
       work.producerEpoch = digest([
         source.id,
         saved.unarchiveRevision,
         saved.historyRewriteRevision,
-        saved.conversation.lastInput,
-        saved.conversation.lastStarted,
+        conversation?.lastInput ?? 0,
+        conversation?.lastStarted ?? 0,
       ]);
     result.set(source.id, work);
   }

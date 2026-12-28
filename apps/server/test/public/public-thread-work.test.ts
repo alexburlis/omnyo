@@ -446,6 +446,215 @@ describe("shared thread work API", () => {
     },
   );
 
+  it("preserves repeated legacy Tidy dismissals after local rows expired", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+
+      const dismiss = () =>
+        publishThreadWork(harness.db, thread.id, {
+          pluginId: "tidy",
+          contribution: {
+            kind: "signals",
+            signals: {
+              complete: true,
+              validUntil: null,
+              activity: [],
+              waits: [],
+              failures: [],
+              postponement: {
+                reason: "Not ready to archive",
+                until: null,
+                resumeActor: {
+                  kind: "user",
+                  id: null,
+                  label: "Continue the chat",
+                },
+              },
+            },
+          },
+        });
+
+      dismiss();
+      await publish(harness, thread.id, "callback-owner", activeSignals);
+      dismiss();
+      await publish(harness, thread.id, "callback-owner", {
+        kind: "signals",
+        signals: { ...activeSignals.signals, activity: [] },
+      });
+      await seedAssessedTurn(harness, thread.id);
+      expect((await read(harness, thread.id)).archive).toMatchObject({
+        dismissal: { count: 2 },
+        recommended: false,
+      });
+    });
+  });
+
+  it("holds Not done across input and duplicate clicks, then mutes after the next dismissal", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      const id = thread.id;
+
+      const decide = async (dismiss: boolean) => {
+        const response = await publish(harness, id, "tidy", {
+          kind: "signals",
+          signals: {
+            complete: true,
+            validUntil: null,
+            activity: [],
+            waits: [],
+            failures: [],
+            postponement: dismiss
+              ? {
+                  reason: "Not ready to archive",
+                  until: null,
+                  resumeActor: {
+                    kind: "user",
+                    id: null,
+                    label: "Continue the chat",
+                  },
+                }
+              : null,
+          },
+        });
+
+        expect(response.status).toBe(200);
+
+        return read(harness, id);
+      };
+
+      await seedAssessedTurn(harness, id);
+      expect((await decide(true)).archive.recommended).toBe(false);
+      expect((await decide(true)).archive.dismissal?.count).toBe(1);
+
+      const basis = await seedAssessedTurn(harness, id, {
+        requestSeq: 4,
+        completedSeq: 6,
+        report: false,
+      });
+
+      const report = (objective?: unknown) =>
+        setPluginKvValue(
+          harness.db,
+          "omnyo--composer-predictions",
+          `completion-report:v1:${id}`,
+          JSON.stringify({
+            turnId: "turn-1",
+            requestSeq: 4,
+            report: {
+              status: "complete",
+              kind: "informational",
+              outcome: "Explained prerequisites",
+              evidence: "Checklist reviewed",
+              objective,
+            },
+          }),
+        );
+
+      for (const status of [undefined, "ongoing", "uncertain"]) {
+        report(status && { goal: "Submit to both stores", status });
+        expect((await read(harness, id)).archive.recommended).toBe(false);
+      }
+
+      report({ goal: "Explain the prerequisites", status: "fulfilled" });
+      expect((await read(harness, id)).archive.recommended).toBe(false);
+      seedChatCompletionReport(harness.db, id, "turn-1", 4);
+      expect((await read(harness, id)).archive.recommended).toBe(true);
+      expect((await decide(true)).archive.dismissal?.count).toBe(2);
+
+      const denied = await harness.app.request(
+        `/api/v1/threads/${id}/archive-ready`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ basis }),
+        },
+      );
+
+      expect(denied.status).toBe(409);
+      await seedAssessedTurn(harness, id, { requestSeq: 7, completedSeq: 9 });
+      expect((await read(harness, id)).archive.recommended).toBe(false);
+      expect((await decide(false)).archive.recommended).toBe(true);
+      expect((await decide(true)).archive.dismissal?.count).toBe(1);
+    });
+  });
+
+  it("retains a strategy objective when a later answer only verifies the budget", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      const pluginId = "omnyo--composer-predictions";
+      const goal = "Deliver the campaign strategy";
+      setThreadWorkContributorStates(
+        harness.db,
+        () => new Map([[pluginId, true]]),
+      );
+
+      const assess = async (
+        requestSeq: number,
+        name: string,
+        status: "ongoing" | "fulfilled",
+      ) => {
+        const basis = await seedAssessedTurn(harness, thread.id, {
+          requestSeq,
+          completedSeq: requestSeq + 2,
+          pluginId,
+          report: false,
+        });
+
+        const objective = { goal: name, status };
+        setPluginKvValue(
+          harness.db,
+          pluginId,
+          `completion-report:v1:${thread.id}`,
+          JSON.stringify({
+            requestSeq,
+            turnId: "turn-1",
+            report: {
+              status: "complete",
+              kind: "informational",
+              objective,
+              outcome: name,
+              evidence: "Delivered the requested analysis",
+            },
+          }),
+        );
+
+        const response = await publish(harness, thread.id, pluginId, {
+          kind: "assessment",
+          assessment: {
+            basis,
+            contractVersion: 1,
+            availability: "available",
+            sourceSeq: requestSeq + 2,
+            text: null,
+            reason: "Analysis delivered",
+            noSuggestionReason: null,
+            ask: null,
+            waitingOn: null,
+            recap: name,
+            objective,
+            outcome: { kind: "informational" },
+            archiveReady: status === "fulfilled",
+          },
+        });
+
+        expect(response.status).toBe(200);
+
+        return (await read(harness, thread.id)).archive;
+      };
+
+      expect(await assess(1, goal, "ongoing")).toMatchObject({
+        recommended: false,
+        pendingObjective: goal,
+      });
+      expect(
+        await assess(4, "Calculate campaign costs", "fulfilled"),
+      ).toMatchObject({ recommended: false, pendingObjective: goal });
+      const complete = await assess(7, goal, "fulfilled");
+      expect(complete.recommended).toBe(true);
+      expect(complete.pendingObjective).toBeUndefined();
+    });
+  });
+
   it.each([undefined, "codex"])(
     "accepts a current Fixed Codex prediction (%s) only in its originating mode",
     async (provider) => {
@@ -468,7 +677,12 @@ describe("shared thread work API", () => {
             threadId: thread.id,
             basis,
             status: "ready",
-            archiveReadiness: { ready: true, kind: "action" },
+            archiveReadiness: {
+              ready: true,
+              kind: "action",
+              reason: "Release verified",
+              objective: { goal: "Release", status: "fulfilled" },
+            },
           },
         };
 
@@ -506,7 +720,10 @@ describe("shared thread work API", () => {
             state: {
               ...prediction.state,
               status,
-              archiveReadiness: { ready: true, kind: "informational" },
+              archiveReadiness: {
+                ...prediction.state.archiveReadiness,
+                kind: "informational",
+              },
             },
           });
           expect((await read(harness, thread.id)).archive.recommended).toBe(
@@ -623,6 +840,7 @@ describe("shared thread work API", () => {
               status: "complete",
               kind,
               keepOpenReason,
+              objective: { goal: "Explain the delay", status: "fulfilled" },
               outcome: "Delay explained.",
               evidence: "Matched logs.",
             },

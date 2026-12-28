@@ -11,6 +11,11 @@ import { z } from "zod";
 
 const reportText = z.string().trim().min(1).max(400);
 
+const objectiveSchema = z.object({
+  goal: z.string().trim().min(1).max(160),
+  status: z.enum(["fulfilled", "ongoing", "uncertain"]),
+});
+
 const outcomeReceiptSchema = z.object({
   turnId: z.string().min(1),
   requestSeq: z.number().int().positive(),
@@ -20,6 +25,7 @@ const outcomeReceiptSchema = z.object({
       kind: z.enum(["action", "informational"]).optional(),
       outcome: reportText,
       evidence: reportText,
+      objective: objectiveSchema.optional(),
       keepOpenReason: reportText.optional(),
     }),
     z.object({
@@ -99,6 +105,8 @@ const predictionReceiptSchema = z.object({
     sameChat: z.literal(true).optional(),
     archiveReadiness: z.object({
       ready: z.literal(true),
+      objective: objectiveSchema,
+      reason: reportText,
       kind: z.enum(["action", "informational"]),
       ask: z.null().optional(),
       waitingOn: z.null().optional(),
@@ -109,7 +117,11 @@ const predictionReceiptSchema = z.object({
 
 interface BoundEvidence {
   report?: OutcomeReceipt["report"];
-  prediction?: { provider: "codex" | "same-chat"; basis: string };
+  prediction?: {
+    provider: "codex" | "same-chat";
+    basis: string;
+    objective: z.infer<typeof objectiveSchema>;
+  };
 }
 
 export function confirmArchiveAssessment(
@@ -117,6 +129,7 @@ export function confirmArchiveAssessment(
   bound: BoundEvidence | undefined,
   mode: "codex" | "same-chat" | null,
   continued: boolean,
+  pendingObjective?: string,
 ): ThreadWorkAssessment {
   const report = bound?.report;
   const withheld = { ...assessment, archiveReady: false, recap: null };
@@ -151,12 +164,27 @@ export function confirmArchiveAssessment(
   )
     return withheld;
 
+  const objective =
+    mode === "codex" ? bound?.prediction?.objective : report?.objective;
+
+  if (
+    objective?.status !== "fulfilled" ||
+    (pendingObjective && objective.goal !== pendingObjective)
+  )
+    return {
+      ...withheld,
+      outcome: { kind: "unassessed" },
+      reason: pendingObjective
+        ? "The outstanding conversation objective has not been verified."
+        : "No completion report or prediction verifies the whole conversation objective.",
+    };
+
   if (
     mode === "codex" &&
     bound?.prediction?.provider === "codex" &&
     bound.prediction.basis === assessment.basis
   )
-    return assessment;
+    return { ...assessment, objective };
 
   if (
     mode === "same-chat" &&
@@ -165,6 +193,7 @@ export function confirmArchiveAssessment(
   )
     return {
       ...assessment,
+      objective,
       reason: report.evidence,
       recap: report.outcome,
       outcome: { kind: report.kind },
@@ -260,6 +289,7 @@ export function readBoundCompletionEvidence(
         entry.prediction = {
           provider: prediction.provider,
           basis: prediction.state.basis,
+          objective: prediction.state.archiveReadiness.objective,
         };
     }
 

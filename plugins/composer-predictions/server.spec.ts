@@ -38,11 +38,14 @@ type ThreadWorkAssessment = Extract<
   { kind: "assessment" }
 >["assessment"];
 
+const fulfilled = { goal: "Deliver the request", status: "fulfilled" } as const;
+
 type HostResult = {
   text: string | null;
   promptVersion: string;
   noSuggestionReason?: string | null;
   archiveReadiness: {
+    objective?: { goal: string; status: "fulfilled" | "ongoing" | "uncertain" };
     ready: boolean;
     kind?: "informational" | "action" | "open" | "unassessed";
     owner?: "user" | "agent" | "external" | "unknown";
@@ -563,7 +566,7 @@ async function complete(
     text,
     promptVersion: "desktop-v1",
     archiveReadiness: archiveReadiness?.ready
-      ? { kind: "action", ...archiveReadiness }
+      ? { kind: "action", objective: fulfilled, ...archiveReadiness }
       : archiveReadiness,
   });
   await pending.promise;
@@ -742,7 +745,12 @@ describe("prediction server public boundaries", () => {
         text: null,
         noSuggestionReason: "The work is complete.",
         promptVersion: "desktop-v1",
-        archiveReadiness: { kind: "action", ready: true, reason: "Done." },
+        archiveReadiness: {
+          kind: "action",
+          objective: fulfilled,
+          ready: true,
+          reason: "Done.",
+        },
       });
       await vi.waitFor(() =>
         expect(test.source.thread.work?.assessment.suggestion).toBe("omitted"),
@@ -948,7 +956,7 @@ describe("prediction server public boundaries", () => {
         : "Required verification is pending.";
 
       const archiveReadiness = {
-        ...(ready ? { kind: "action" as const } : {}),
+        ...(ready ? { kind: "action" as const, objective: fulfilled } : {}),
         ready,
         reason,
         waitingOn,
@@ -1544,7 +1552,12 @@ describe("prediction server public boundaries", () => {
     await complete(test.pending, null, { ready: true, reason: "Done." });
     await vi.waitFor(async () =>
       expect(await test.state()).toMatchObject({
-        archiveReadiness: { kind: "action", ready: true, reason: "Done." },
+        archiveReadiness: {
+          kind: "action",
+          objective: fulfilled,
+          ready: true,
+          reason: "Done.",
+        },
       }),
     );
     expect(test.source.thread.work?.archive.recommended).toBe(false);
@@ -1572,7 +1585,12 @@ describe("prediction server public boundaries", () => {
       return poolPredictionSchema.parse({
         text: null,
         promptVersion: "desktop-v1",
-        archiveReadiness: { kind: "action", ready: true, reason: "Done." },
+        archiveReadiness: {
+          kind: "action",
+          objective: fulfilled,
+          ready: true,
+          reason: "Done.",
+        },
       });
     });
 
@@ -1756,6 +1774,7 @@ describe("prediction server public boundaries", () => {
     expect(
       report({
         status: "open",
+        objective: { goal: "Deliver the request", status: "ongoing" },
         owner: "agent",
         blocker: "Review covered only a sample.",
         next: "Review the remaining files.",
@@ -1779,6 +1798,7 @@ describe("prediction server public boundaries", () => {
     expect(
       report({
         status: "complete",
+        objective: fulfilled,
         kind: "informational",
         outcome: "Delivered the review.",
         evidence: "Coverage checked.",
@@ -1927,6 +1947,7 @@ describe("prediction server public boundaries", () => {
         {
           report: {
             status: "open",
+            objective: { goal: "Deliver the request", status: "ongoing" },
             blocker: "Waiting for review.",
             next: "Review the change.",
           },
@@ -2004,6 +2025,7 @@ describe("prediction server public boundaries", () => {
         {
           report: {
             status: "complete",
+            objective: fulfilled,
             kind: "action",
             outcome: "Updated the settings.",
             evidence: "Configuration tests passed.",
@@ -2080,6 +2102,7 @@ describe("prediction server public boundaries", () => {
           {
             report: {
               status: "complete",
+              objective: fulfilled,
               kind,
               outcome,
               evidence,
@@ -2214,11 +2237,19 @@ describe("prediction server public boundaries", () => {
               scenario === "open"
                 ? {
                     status: "open",
+                    objective: {
+                      goal: "Deliver the request",
+                      status: "ongoing",
+                    },
                     blocker: "GitHub checks are pending.",
                     next: "Wait for checks.",
                   }
                 : {
                     status: "complete",
+                    objective: {
+                      goal: "Deliver the request",
+                      status: "fulfilled",
+                    },
                     kind: "action",
                     ...(scenario === "keep-open" && {
                       keepOpenReason: "The user asked to keep this chat open.",
@@ -2304,6 +2335,7 @@ describe("prediction server public boundaries", () => {
             alternateReply: "Which checks are still pending?",
             report: {
               status: "complete",
+              objective: fulfilled,
               kind: "action",
               outcome: "x".repeat(141),
               evidence: "Live on web and macOS.",
@@ -2550,7 +2582,12 @@ describe("prediction server public boundaries", () => {
       await vi.waitFor(async () =>
         expect(await test.state()).toMatchObject({
           status: "ready",
-          archiveReadiness: { kind: "action", ready: true, reason: "Done." },
+          archiveReadiness: {
+            kind: "action",
+            objective: fulfilled,
+            ready: true,
+            reason: "Done.",
+          },
         }),
       );
       expect(test.source.thread.work?.archive.recommended).toBe(true);
@@ -2693,6 +2730,7 @@ describe("prediction server public boundaries", () => {
           message: null,
           archiveReadiness: {
             kind: "action",
+            objective: fulfilled,
             ready: true,
             reason,
             waitingOn: null,
@@ -3918,6 +3956,7 @@ describe("prediction server public boundaries", () => {
         requestSeq: 30,
         report: {
           status: "complete",
+          objective: fulfilled,
           kind: "action",
           outcome: "Saved the settings.",
           evidence: "Settings match.",
@@ -3968,6 +4007,7 @@ describe("prediction server public boundaries", () => {
         requestSeq: 30,
         report: {
           status: "complete",
+          objective: fulfilled,
           kind: "action",
           outcome: "Saved the settings.",
           evidence: "Settings match.",
@@ -4204,6 +4244,7 @@ describe("prediction server public boundaries", () => {
     {
       kind: "informational" as const,
       ready: true,
+      objective: fulfilled,
       reason: "The investigation explained the delay.",
       waitingOn: null,
       ask: null,
@@ -4212,6 +4253,7 @@ describe("prediction server public boundaries", () => {
     {
       kind: "action" as const,
       ready: true,
+      objective: fulfilled,
       reason: "Requested work is complete.",
       waitingOn: null,
       ask: null,
@@ -4820,7 +4862,12 @@ describe("prediction server public boundaries", () => {
       test.pending.resolve({
         text: "Ship the fix.",
         promptVersion: "desktop-v1",
-        archiveReadiness: { kind: "action", ready: true, reason: "Verified." },
+        archiveReadiness: {
+          kind: "action",
+          objective: fulfilled,
+          ready: true,
+          reason: "Verified.",
+        },
         tag: "build",
       });
 
@@ -4869,7 +4916,12 @@ describe("prediction server public boundaries", () => {
       retryDeferred.resolve({
         text: "Verify the tag suggestion.",
         promptVersion: "desktop-v1",
-        archiveReadiness: { kind: "action", ready: true, reason: "Checked." },
+        archiveReadiness: {
+          kind: "action",
+          objective: fulfilled,
+          ready: true,
+          reason: "Checked.",
+        },
         tag: "build",
       });
 
@@ -5000,6 +5052,7 @@ describe("automatic compaction", () => {
         requestSeq: 30,
         report: {
           status: "complete",
+          objective: fulfilled,
           kind: "action",
           outcome: "Updated the configuration.",
           evidence: "The configuration checks passed.",
@@ -5323,6 +5376,7 @@ describe("automatic compaction", () => {
         promptVersion: "desktop-v1",
         archiveReadiness: {
           kind: "action",
+          objective: fulfilled,
           ready: true,
           reason: "Verified in tests.",
         },
@@ -5506,6 +5560,7 @@ describe("automatic compaction", () => {
         JSON.stringify({
           report: {
             status: "complete",
+            objective: fulfilled,
             kind: "action",
             outcome: "Saved the change.",
             evidence: "Focused tests passed.",

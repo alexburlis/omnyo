@@ -1,4 +1,9 @@
-import { publishThreadWork } from "@omnyo/db";
+import { composerPredictionsId } from "../../services/threads/thread-completion.js";
+import {
+  getThreadConversationSequences,
+  patchThreadPluginMetadata,
+  publishThreadWork,
+} from "@omnyo/db";
 import {
   publicApiRoutes,
   typedRoutes,
@@ -62,7 +67,75 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
             "invalid_request",
             "Chat work changed before the assessment finished",
           );
+
+        const { contribution, pluginId } = input;
+        let nextGoal = current.archive.pendingObjective;
+
+        if (pluginId === "tidy" && contribution.kind === "signals") {
+          const hold = contribution.signals.postponement;
+
+          if (hold && hold.until === null) {
+            const previous = current.archive.dismissal;
+
+            if (previous && !current.archive.recommended) return false;
+
+            const inputSeq =
+              getThreadConversationSequences(deps.db, [threadId])[threadId]
+                ?.lastInput ?? 0;
+
+            hold.archiveDismissal = { count: previous ? 2 : 1, inputSeq };
+
+            if (!previous) nextGoal ??= current.archive.verifiedObjective;
+
+            if (previous)
+              hold.reason =
+                "Archive suggestions paused. Use omnyo tidy resume to re-enable them.";
+          }
+        }
+
         const published = publishThreadWork(deps.db, threadId, input);
+
+        if (
+          pluginId === composerPredictionsId &&
+          contribution.kind === "assessment"
+        ) {
+          const assessment = contribution.assessment;
+          const objective = assessment.objective;
+          const pending = current.archive.pendingObjective;
+
+          const remember =
+            !pending &&
+            objective &&
+            assessment.availability === "available" &&
+            (objective.status === "ongoing" ||
+              assessment.outcome?.kind === "open");
+
+          if (remember) nextGoal = objective.goal;
+          else if (
+            pending &&
+            assessment.archiveReady &&
+            read(threadId, ownerUserId).archive.verifiedObjective === pending
+          )
+            nextGoal = undefined;
+        }
+
+        if (nextGoal !== current.archive.pendingObjective) {
+          const saved = patchThreadPluginMetadata(deps.db, {
+            threadId,
+            pluginId: composerPredictionsId,
+            set: nextGoal ? { pendingArchiveObjective: nextGoal } : {},
+            remove: nextGoal ? [] : ["pendingArchiveObjective"],
+          });
+
+          if (!saved.ok)
+            throw new ApiError(
+              409,
+              "invalid_request",
+              "Could not retain the conversation objective",
+            );
+
+          return true;
+        }
 
         return published;
       },

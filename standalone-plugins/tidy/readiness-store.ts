@@ -112,6 +112,12 @@ export function broadcastReadiness(
   };
 }
 
+export function canResumeSuggestions(thread: PluginSidebarThread): boolean {
+  const archive = thread.experimental_work?.archive;
+
+  return !!archive?.dismissal && (archive.dismissal.count === 2 || !archive.verifiedObjective);
+}
+
 export function canShowReadiness(thread: PluginSidebarThread | undefined): boolean {
   return thread === undefined || thread.experimental_work?.archive.recommended === true;
 }

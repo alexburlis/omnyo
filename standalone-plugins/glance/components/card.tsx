@@ -446,7 +446,7 @@ export function NotReadyButton({
         aria-label="Not ready to archive"
         title={
           compact || quiet
-            ? "Not ready: hide this suggestion until the chat gets new input"
+            ? "Not ready: pause until verified completion. A second dismissal pauses suggestions until manually resumed."
             : undefined
         }
         onClick={() => {

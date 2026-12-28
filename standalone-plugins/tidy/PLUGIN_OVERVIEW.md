@@ -17,8 +17,8 @@ user-directed Archive and Not done controls.
 - Agents report the result or blocker separately using `report_chat_outcome`
   when available. Without an assessment, readiness stays unassessed. Current
   core obligations remain authoritative.
-- Not done persists until new accepted input. Reading and shelving do not change
-  the underlying work status.
+- Not done persists until a later verified completion of the conversation goal.
+  A second dismissal pauses suggestions until the user runs `omnyo tidy resume`.
 - Archive submits the current basis to `threads.experimental_archiveReady`.
   Core rejects a changed basis or a withdrawn recommendation. Manual archive
   remains a separate Omnyo action.

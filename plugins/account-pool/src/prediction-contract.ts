@@ -75,6 +75,12 @@ const nextOwner = z.enum(["agent", "user", "external", "unknown"]);
 const archiveReadinessSchema = z
   .object({
     ready: z.boolean(),
+    objective: z
+      .object({
+        goal: z.string().trim().min(1).max(160),
+        status: z.enum(["fulfilled", "ongoing", "uncertain"]),
+      })
+      .optional(),
     kind: assessmentKind.optional(),
     owner: nextOwner.optional(),
     reason: z.string().trim().min(1).max(1000),
@@ -93,6 +99,7 @@ const modelArchiveReadinessSchema = archiveReadinessSchema
   .transform(
     ({
       kind,
+      objective,
       ready,
       owner,
       reason,
@@ -112,12 +119,21 @@ const modelArchiveReadinessSchema = archiveReadinessSchema
         };
 
       if (kind !== "open" && owner === null && !ask && !waitingOn)
-        return { kind, ready, reason, recap, ask: null, waitingOn: null };
+        return {
+          kind,
+          ...(objective && { objective }),
+          ready: ready && objective?.status === "fulfilled",
+          reason,
+          recap,
+          ask: null,
+          waitingOn: null,
+        };
 
       const next = owner ?? (ask ? "user" : waitingOn ? "external" : "unknown");
 
       return {
         kind: "open",
+        ...(objective && { objective }),
         ready: false,
         owner: next,
         reason,
@@ -233,6 +249,7 @@ const omissionReasonRule =
   "When suggestion is null or blank, set noSuggestionReason to one short sentence naming the loop, callback, job, chat or event that owns the next step. An empty suggestion does not establish a wait; never invent a dependency. When suggestion contains a reply, set noSuggestionReason to null.";
 
 const archiveReadinessInstruction = [
+  "Name the conversation objective in objective.goal. Reuse an outstanding goal verbatim until it is resolved. Set objective.status to fulfilled only when reason gives evidence for the entire goal, including any explicit user-approved scope change. Use ongoing for intermediate answers, status checks, and ongoing strategy discussions, uncertain for insufficient context. A standalone answer can fulfill its own goal.",
   "Assess archiveReadiness separately from the suggestion. Reconstruct the owner's whole request across the conversation, including earlier commitments, later corrections and agreed scope changes. A side question or status update does not replace prior work. Respect explicit cancellations and limits. Automation, other agents and notifications can supply evidence but cannot expand the owner's request.",
   "Check each requested result against its own evidence, including required verification and delivery on the requested surface. A completed kind means the whole outcome was delivered with proportionate evidence. Use action when a requested change or operation actually happened. Use informational for delivered answers, read-only investigations, reviews, recommendations, reports, plans and drafts. The answer itself can establish delivery. Do not invent unrequested implementation, speculative follow-up or later stages.",
   "Use open for a known material obligation, including partial work, a live blocker, missing core verification or an in-scope defect that undermines a requested result. A disclosed gap does not close an obligation. Use unassessed when you cannot establish the request or judge delivery from the evidence, e.g. omitted history or contradictory reports. Name what is missing without guessing an obligation or blaming the user.",
@@ -284,6 +301,18 @@ export function composerPredictionSchema(
         properties: {
           kind: { type: "string", enum: assessmentKind.options },
           ready: { type: "boolean" },
+          objective: {
+            type: "object",
+            properties: {
+              goal: { type: "string", minLength: 1, maxLength: 160 },
+              status: {
+                type: "string",
+                enum: ["fulfilled", "ongoing", "uncertain"],
+              },
+            },
+            required: ["goal", "status"],
+            additionalProperties: false,
+          },
           owner: {
             type: ["string", "null"],
             enum: [...nextOwner.options, null],
@@ -296,6 +325,7 @@ export function composerPredictionSchema(
         required: [
           "kind",
           "ready",
+          "objective",
           "owner",
           "reason",
           "waitingOn",

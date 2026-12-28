@@ -100,6 +100,13 @@ A missing screenshot, timed-out test or disclosed limit matters only when it
 leaves the requested result unestablished. Verified offered updates do not wait
 for owner installation unless installation was explicitly requested.
 
+Complete and open reports include `objective` with a short `goal` and a
+`status` of `ongoing`, `uncertain` or `fulfilled`. Reuse an outstanding goal
+verbatim. Only claim fulfillment with evidence covering all commitments and
+any scope changes the user approved. A progress update or a side question can
+be answered while the conversation goal remains ongoing. Missing goal evidence
+leaves suggestions off. Fixed Codex supplies the same fields in its existing call.
+
 The chat’s archive control uses this assessment. External acceptance blocks only when it is
 part of the requested finish line; a requested submission is complete after
 verified submission. Decisions, approvals, access or work still owed by the user

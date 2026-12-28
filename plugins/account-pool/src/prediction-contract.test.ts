@@ -116,6 +116,7 @@ describe("archive-readiness prediction instructions", () => {
     expect(schema.properties.archiveReadiness.required).toEqual([
       "kind",
       "ready",
+      "objective",
       "owner",
       "reason",
       "waitingOn",
@@ -301,6 +302,7 @@ describe("assessment ask and recap compatibility", () => {
       const delivered = {
         kind,
         ready,
+        objective: { goal: "Analyze the delay", status: "fulfilled" },
         reason: "Checked the recording.",
         recap: "Analyzed the delay.",
         ask: null,
@@ -392,6 +394,24 @@ describe("assessment ask and recap compatibility", () => {
       ask: null,
     });
   });
+
+  it.each([undefined, "ongoing", "uncertain"])(
+    "withholds a turn-only answer (%s)",
+    (status) => {
+      const result = predictionResult(
+        payload({
+          kind: "informational",
+          ready: true,
+          reason: "Calculated costs",
+          owner: null,
+          objective: status && { goal: "Plan the campaign", status },
+        }),
+        [],
+      );
+
+      expect(result.archiveReadiness?.ready).toBe(false);
+    },
+  );
 
   it("reads older host results but requires classification in new model output", () => {
     const expected = { ...legacy, ask: null, recap: null };

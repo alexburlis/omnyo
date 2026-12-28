@@ -4,6 +4,12 @@ import { z } from "zod";
 const archiveReadinessSchema = z
   .object({
     ready: z.boolean(),
+    objective: z
+      .object({
+        goal: z.string().trim().min(1).max(160),
+        status: z.enum(["fulfilled", "ongoing", "uncertain"]),
+      })
+      .optional(),
     kind: z.enum(["action", "informational", "open", "unassessed"]).optional(),
     owner: z.enum(["agent", "user", "external", "unknown"]).optional(),
     reason: z.string().trim().min(1).max(1000),
@@ -16,6 +22,7 @@ const archiveReadinessSchema = z
     ...value,
     ready:
       value.ready &&
+      value.objective?.status === "fulfilled" &&
       (value.kind === "action" || value.kind === "informational") &&
       value.ask === null &&
       value.waitingOn === null &&

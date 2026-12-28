@@ -258,7 +258,7 @@ async function assertReadyIds(rpc, expected) {
   assert.deepEqual((await rpc("ready_ids")).threadIds, expected);
 }
 
-test("retains Not done until a new input arrives", async (t) => {
+test("retains Not done across new input on older hosts until explicitly resumed", async (t) => {
   const { rpc, state, host } = await fixture(t);
   await rpc("ready_ids");
   assert.deepEqual(await rpc("dismiss", { threadId: "done" }), {
@@ -275,6 +275,31 @@ test("retains Not done until a new input arrives", async (t) => {
   state.threads[0].lastReadAt = Date.now();
   await assertReadyIds(rpc, []);
   state.inputs.set("done", 2);
+  await assertReadyIds(rpc, []);
+  state.workFailure = true;
+  assert.equal((await host.harness.runCli(["resume", "done"])).exitCode, 1);
+  await assertReadyIds(rpc, []);
+  state.workFailure = false;
+  assert.equal((await host.harness.runCli(["resume", "done"])).exitCode, 0);
+  assert.equal(state.workCalls.at(-1).contribution.signals.postponement, null);
+  await assertReadyIds(rpc, ["done"]);
+});
+
+test("only the user can resume suggestions from the chat menu", async (t) => {
+  const { host, rpc } = await fixture(t);
+  await rpc("dismiss", { threadId: "done" });
+  await assert.rejects(
+    host.harness.callRpc(
+      "resume",
+      { threadId: "done" },
+      {
+        experimental_caller: { kind: "plugin", pluginId: "fixture-plugin" },
+      },
+    ),
+    /chat menu/,
+  );
+  await assertReadyIds(rpc, []);
+  assert.deepEqual(await rpc("resume", { threadId: "done" }), { threadId: "done", resumed: true });
   await assertReadyIds(rpc, ["done"]);
 });
 
@@ -287,7 +312,7 @@ test("an automatic compaction neither records nor clears Not done", async (t) =>
   state.maintenance.set("done", [3, 5]);
   await assertReadyIds(rpc, []);
   state.inputs.set("done", 7);
-  await assertReadyIds(rpc, ["done"]);
+  await assertReadyIds(rpc, []);
 });
 
 test("dismissal publishes an Open work status for every sidebar client", async (t) => {
@@ -307,7 +332,7 @@ test("dismissal publishes an Open work status for every sidebar client", async (
           waits: [],
           failures: [],
           postponement: {
-            reason: "Not ready to archive",
+            reason: "Marked Not done. Waiting for the conversation objective to be verified.",
             until: null,
             resumeActor: { kind: "user", id: null, label: "Continue the chat" },
           },
