@@ -32,6 +32,7 @@ import {
 import { requireConnectedHostSession } from "./services/lib/entity-lookup.js";
 import { registerBrokerRoutes } from "./routes/broker.js";
 import { registerGitHubAppRoutes } from "./routes/github-app.js";
+import { DAEMON_HOST_KEY_PREFIX } from "./services/machine-auth.js";
 import { registerMachineGitProvider } from "./services/machines/git-credentials.js";
 import { createServerGitHubAppIntegration } from "./services/github-app/provider.js";
 import { registerPreviewRoutes } from "./routes/previews.js";
@@ -398,8 +399,6 @@ const ACCOUNT_POOL_HTTP_PATH_PATTERN =
 
 const OMNYO_ACCOUNT_WAIT_STATUS_RPC_PATH_PATTERN =
   /^\/api\/v1\/plugins\/omnyo-account\/rpc\/omnyo-account\.v1\.waitForStatusChange$/u;
-
-const DAEMON_HOST_KEY_PREFIX = "omnyodh_";
 
 const PLUGIN_APP_ASSET_PATH_PATTERN =
   /^\/api\/v1\/(?:plugins\/[^/]+\/assets|plugin-app-assets\/[a-f0-9]{16})\/app\.(?:js|css)$/u;
