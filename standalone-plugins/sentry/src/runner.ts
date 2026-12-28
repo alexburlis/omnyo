@@ -175,9 +175,7 @@ export type RepositoryProbeOutcome<T = unknown> =
       retryAt: number;
     };
 
-function classifyRepositoryFailure(error: unknown): RepositoryInspectFailureKind | null {
-  if (!(error instanceof Error)) return null;
-
+function classifyRepositoryFailure(error: Error): RepositoryInspectFailureKind | null {
   if ("code" in error) {
     if (error.code === "not-git-repository") return "not-git-repository";
 
@@ -434,7 +432,7 @@ export class SentryRunner {
 
       return { kind: "ok", repository };
     } catch (error) {
-      const kind = classifyRepositoryFailure(error);
+      const kind = error instanceof Error ? classifyRepositoryFailure(error) : null;
 
       if (kind === "not-git-repository") {
         const entry = storeNegativeEntry(

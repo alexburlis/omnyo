@@ -209,6 +209,7 @@ function makeCpu(user: number, idle: number): CpuSample[number] {
 }
 
 function makeHostContext(dataDir = "/Users/test/.omnyo/plugins/leftover-processes/host-data") {
+  // SAFETY: unit tests stub only the signal/lifecycle/path fields that collectUsage reads.
   return {
     signal: new AbortController().signal,
     lifecycle: { signal: new AbortController().signal },

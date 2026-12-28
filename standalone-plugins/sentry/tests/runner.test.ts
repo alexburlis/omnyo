@@ -491,6 +491,7 @@ it("caches non-git and missing-ref outcomes separately with backoff on the coord
       pluginId: "sentry",
       experimental_callHostRpc: async (call) => {
         calls += 1;
+        // SAFETY: fake RPC only receives inspectRepository input from this test.
         const input = call.input as { repositoryPath: string; baseRef: string };
 
         if (input.repositoryPath === "/not-a-repo") {
