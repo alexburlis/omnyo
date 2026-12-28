@@ -102,6 +102,7 @@ export function useComposerTypeahead({
   const typeaheadConfig = useMemo<TypeaheadConfig>(
     () => ({
       providerId,
+      skillCatalog: commandSuggestions.skillCatalog,
       mention: {
         triggers: promptMentions.triggers,
         results: promptMentions.results,
@@ -127,6 +128,7 @@ export function useComposerTypeahead({
     }),
     [
       providerId,
+      commandSuggestions.skillCatalog,
       commandSuggestions.hasMore,
       commandSuggestions.isError,
       commandSuggestions.errorMessage,

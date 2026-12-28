@@ -8,11 +8,7 @@ import {
 } from "react";
 import type { Editor } from "@tiptap/react";
 import type { ComposerView } from "@omnyo/plugin-sdk";
-import {
-  parseGoalPrompt,
-  type PromptMentionCommandTrigger,
-} from "@omnyo/domain";
-import { promptEditorValueFromDoc } from "./editor/prompt-editor-serialization";
+import type { PromptMentionCommandTrigger } from "@omnyo/domain";
 import {
   DEFAULT_PLUGIN_MENTION_TRIGGER,
   findActiveTrigger,
@@ -100,6 +96,7 @@ export interface TypeaheadCommandConfig {
 
 export interface TypeaheadConfig {
   providerId?: string;
+  skillCatalog?: readonly ProviderCommandSuggestion[];
   projectPicker?: {
     projects: readonly ProjectSelectorOption[];
     onChange: (projectId: string) => void | Promise<void>;
@@ -132,7 +129,7 @@ interface UseComposerTypeaheadMenuArgs {
   attachments: readonly PromptDraftAttachment[];
   composerScopeKind: ComposerView["scope"]["kind"];
   showVoiceActionGroup: boolean;
-  replyField: boolean;
+  goalMode: boolean;
 }
 
 export function useComposerTypeaheadMenu({
@@ -141,7 +138,7 @@ export function useComposerTypeaheadMenu({
   attachments,
   composerScopeKind,
   showVoiceActionGroup,
-  replyField,
+  goalMode,
 }: UseComposerTypeaheadMenuArgs) {
   const {
     triggers: mentionTriggerChars = DEFAULT_TYPEAHEAD_MENTION_TRIGGERS,
@@ -154,7 +151,7 @@ export function useComposerTypeaheadMenu({
 
   const {
     triggers: commandTriggerChars,
-    suggestions: commandSuggestions,
+    suggestions: allCommands,
     isLoading: commandLoading,
     isUpdating: commandUpdating = false,
     isError: commandError,
@@ -164,6 +161,14 @@ export function useComposerTypeaheadMenu({
     loadMore: loadMoreCommands,
     onQueryChange: onCommandQueryChange,
   } = typeahead.command;
+
+  const commandSuggestions = useMemo(
+    () =>
+      goalMode
+        ? allCommands.filter((item) => item.source === "skill")
+        : allCommands,
+    [allCommands, goalMode],
+  );
 
   const triggerKeyRef = useRef("");
   const dismissedTriggerRef = useRef<DismissedTriggerRange | null>(null);
@@ -187,10 +192,12 @@ export function useComposerTypeaheadMenu({
   >(null);
 
   const triggers = useMemo<TypeaheadTrigger[]>(() => {
-    const mentionTriggers = mentionTriggerChars.map((char) => ({
-      char,
-      kind: "mention" as const,
-    }));
+    const mentionTriggers = goalMode
+      ? []
+      : mentionTriggerChars.map((char) => ({
+          char,
+          kind: "mention" as const,
+        }));
 
     if (commandTriggerChars.length === 0) {
       return mentionTriggers;
@@ -203,7 +210,7 @@ export function useComposerTypeaheadMenu({
         kind: "command" as const,
       })),
     ];
-  }, [commandTriggerChars, mentionTriggerChars]);
+  }, [commandTriggerChars, mentionTriggerChars, goalMode]);
 
   const pickProjects = typeahead.projectPicker !== undefined;
 
@@ -315,13 +322,7 @@ export function useComposerTypeaheadMenu({
       const isRestoringAppliedMention =
         isRestoringAppliedMentionRef.current && dismissedTrigger !== null;
 
-      let detectedTrigger = findActiveTrigger(editor, triggers);
-
-      if (detectedTrigger && !replyField) {
-        const { text } = promptEditorValueFromDoc(editor.state.doc);
-
-        if (parseGoalPrompt(text, [])?.objective) detectedTrigger = null;
-      }
+      const detectedTrigger = findActiveTrigger(editor, triggers);
 
       const reopensUnmatchedTrigger =
         dismissedTrigger !== null &&
@@ -402,7 +403,7 @@ export function useComposerTypeaheadMenu({
 
       dispatchTriggerQuery(nextTrigger);
     },
-    [dispatchTriggerQuery, replyField, setComposerMenu, triggers],
+    [dispatchTriggerQuery, setComposerMenu, triggers],
   );
 
   const syncTriggerStateRef = useLatestRef(syncTriggerState);

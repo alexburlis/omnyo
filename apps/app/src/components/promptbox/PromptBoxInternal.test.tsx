@@ -7323,7 +7323,7 @@ describe("PromptBoxInternal prompt actions", () => {
     expect(changes).toHaveLength(0);
   });
 
-  it("inserts goal mode as a command pill", async () => {
+  it("enters Goal mode from the actions menu", async () => {
     const { changes, promptBoxRef } = renderPromptBox("");
 
     await focusPromptEnd(promptBoxRef);
@@ -7532,6 +7532,26 @@ describe("PromptBoxInternal command typeahead submit", () => {
     expect(onSubmit).toHaveBeenCalledOnce();
   });
 
+  it("keeps a separator after a pasted goal token even without a trailing space", async () => {
+    const { changes, promptBoxRef } = renderPromptBox("");
+    await focusPromptEnd(promptBoxRef);
+    pastePlainText("/goal");
+    expect(screen.getByRole("button", { name: "Exit goal mode" })).toBeTruthy();
+    await act(async () => {
+      promptBoxRef.current?.insertTypedText("Improve the harness");
+    });
+    expect(latestValue(changes)).toBe("/goal Improve the harness");
+  });
+
+  it("lets Backspace exit empty Goal mode without submitting", async () => {
+    const { changes, onSubmit, promptBoxRef } = renderPromptBox("/goal ");
+    await focusPromptEnd(promptBoxRef);
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Backspace" });
+    expect(latestValue(changes)).toBe("");
+    expect(screen.queryByRole("button", { name: "Exit goal mode" })).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("keeps a long pasted objective inline after the goal pill", async () => {
     const onAttachFiles = vi.fn().mockResolvedValue([]);
 
@@ -7547,13 +7567,12 @@ describe("PromptBoxInternal command typeahead submit", () => {
     expect(latestValue(changes)).toBe("/goal " + objective);
   });
 
-  it("keeps a conflicting skill editable and lets the user keep its name as text", async () => {
+  it("leaves Goal mode without losing the objective or its skill", async () => {
     const value = "/goal Improve output using /review";
-    const goal = createCommandMention("goal");
 
     const { changes, onSubmit, promptBoxRef } = renderPromptBox(value, {
       initialMentionRanges: [
-        goal,
+        createCommandMention("goal"),
         createCommandMention("review", {
           start: value.indexOf("/review"),
           source: "skill",
@@ -7562,14 +7581,22 @@ describe("PromptBoxInternal command typeahead submit", () => {
     });
 
     await focusPromptEnd(promptBoxRef);
-    fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Set goal" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Exit goal mode" }));
+    const body = value.slice(6);
+
+    expect(latestChange(changes)).toEqual({
+      value: body,
+      mentions: [
+        createCommandMention("review", {
+          start: body.indexOf("/review"),
+          source: "skill",
+        }),
+      ],
+    });
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain("/review");
-    fireEvent.click(screen.getByRole("button", { name: "Keep as text" }));
-    expect(latestChange(changes)).toEqual({ value, mentions: [goal] });
     await waitForPromptFocus();
-    fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
-    expect(onSubmit).toHaveBeenCalledOnce();
   });
 
   it("submits all text typed after the provider's goal suggestion", async () => {
@@ -7581,9 +7608,7 @@ describe("PromptBoxInternal command typeahead submit", () => {
     await act(async () => {
       fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
     });
-    expect(screen.getByRole("status").textContent).toContain(
-      "Type your objective",
-    );
+    expect(screen.getByRole("button", { name: "Exit goal mode" })).toBeTruthy();
     expect(onSubmit).not.toHaveBeenCalled();
     await act(async () => {
       promptBoxRef.current?.insertTypedText("Improve output");
@@ -7608,7 +7633,7 @@ describe("PromptBoxInternal command typeahead submit", () => {
     expect(onSubmit).toHaveBeenCalledOnce();
   });
 
-  it("keeps a slash inside the objective literal even when a skill matches", async () => {
+  it("selects a skill inside the goal and submits both once", async () => {
     const { changes, onSubmit, promptBoxRef } = renderPromptBox("/goal Use ", {
       initialMentionRanges: [createCommandMention("goal")],
       commandSuggestions: [
@@ -7616,31 +7641,68 @@ describe("PromptBoxInternal command typeahead submit", () => {
       ],
     });
 
-    await focusPromptEnd(promptBoxRef);
+    await openCommandMenu(promptBoxRef, "/rev", "review");
     await act(async () => {
-      promptBoxRef.current?.insertTypedText("/review");
+      fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
     });
-    expect(screen.queryByText("review")).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(latestChange(changes)).toEqual({
+      value: "/goal Use /review ",
+      mentions: [
+        createCommandMention("goal"),
+        createCommandMention("review", { source: "skill", start: 10 }),
+      ],
+    });
+    expect(
+      getPromptEditorElement().querySelector(".prompt-mention-pill--skill"),
+    ).toBeTruthy();
     fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
     expect(onSubmit).toHaveBeenCalledOnce();
-    expect(latestChange(changes)).toEqual({
-      value: "/goal Use /review",
-      mentions: [createCommandMention("goal")],
+  });
+
+  it("pastes a whole goal with multiple skills and preserves the exact text", async () => {
+    const { changes, onSubmit, promptBoxRef } = renderPromptBox("", {
+      commandSuggestions: ["review", "check"].map((name) =>
+        createCommandSuggestion(name, { source: "skill" }),
+      ),
     });
+
+    await focusPromptEnd(promptBoxRef);
+    const value = "/goal Use /review and $check. Keep /unknown literal.";
+    pastePlainText(value);
+    await waitFor(() =>
+      expect(
+        getPromptEditorElement().querySelectorAll(
+          ".prompt-mention-pill--skill",
+        ),
+      ).toHaveLength(2),
+    );
+    expect(latestChange(changes)).toEqual({
+      value,
+      mentions: [
+        createCommandMention("goal"),
+        createCommandMention("review", { start: 10, source: "skill" }),
+        createCommandMention("check", {
+          start: value.indexOf("$check"),
+          source: "skill",
+          trigger: "$",
+        }),
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set goal" }));
+    expect(onSubmit).toHaveBeenCalledOnce();
   });
 
   it.each([
-    ["/goal ", "view the current goal"],
-    ["/goal clear", "clear the current goal"],
-    ["/goal resume", "resume the current goal"],
-    ["/goal pause", "pause the current goal"],
-  ])("explains %s before the user sends it", (value, hint) => {
+    ["/goal clear", "Clear goal"],
+    ["/goal resume", "Resume goal"],
+    ["/goal pause", "Pause goal"],
+  ])("labels %s before the user sends it", (value, label) => {
     const { onSubmit } = renderPromptBox(value, {
       initialMentionRanges: [createCommandMention("goal")],
     });
 
-    expect(screen.getByRole("status").textContent).toContain(hint);
-    fireEvent.click(screen.getByRole("button", { name: "Submit (Enter)" }));
+    fireEvent.click(screen.getByRole("button", { name: label }));
     expect(onSubmit).toHaveBeenCalledOnce();
   });
 

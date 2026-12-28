@@ -313,24 +313,51 @@ function isSelectedPromptCommandMention(
   );
 }
 
-/** A goal is a single text command. Only its leading pill is metadata. */
+/** Match complete skill names in objectives, excluding paths and URLs. */
+export function goalSkillTokens(text: string) {
+  return text.matchAll(
+    /(?:^|[\s(])([/$])([\w.-]+?)(?=[\s,;:!?)\]]|\.(?:\s|$)|$)/gu,
+  );
+}
+
+/** Parse the persisted draft before native providers receive the text command. */
 export function parseGoalPrompt(
   text: string,
   mentions: readonly PromptTextMention[],
 ) {
-  const trimmed = text.trimStart();
+  const match = /^(\s*)\/goal(\s|$)/u.exec(text);
 
-  if (!/^\/goal(?:\s|$)/u.test(trimmed)) return null;
+  if (!match) return null;
+  const prefix = match[0];
+  const start = match[1]!.length;
 
-  const start = text.length - trimmed.length;
-
-  const conflict = mentions.find(
+  const leading = mentions.find(
     (mention) =>
-      mention.start !== start ||
-      !isSelectedPromptCommandMention(mention, { trigger: "/", name: "goal" }),
+      mention.start === start &&
+      mention.end === start + 5 &&
+      isSelectedPromptCommandMention(mention, { trigger: "/", name: "goal" }),
   );
 
-  return { objective: trimmed.slice("/goal".length).trim(), conflict };
+  const conflict = mentions.find((mention) => {
+    if (mention === leading) return false;
+    const { resource } = mention;
+
+    return (
+      resource.kind !== "command" ||
+      resource.source !== "skill" ||
+      mention.start < prefix.length ||
+      mention.end > text.length ||
+      text.slice(mention.start, mention.end) !==
+        resource.trigger + resource.name
+    );
+  });
+
+  return {
+    prefix,
+    leading,
+    conflict,
+    objective: text.slice(prefix.length).trim(),
+  };
 }
 
 function isStandaloneBuiltinCommand(

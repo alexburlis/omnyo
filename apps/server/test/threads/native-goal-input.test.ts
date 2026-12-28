@@ -78,6 +78,39 @@ it("keeps the complete objective after the leading goal pill", () => {
   ).toEqual({ input: prompt(text), inputGroups: [prompt(text)] });
 });
 
+it("passes the exact skill-bearing objective to the native provider once", () => {
+  const text = "/goal Use /review";
+
+  const input: PromptInput[] = [
+    {
+      type: "text",
+      text,
+      mentions: [
+        {
+          start: 10,
+          end: 17,
+          resource: {
+            kind: "command",
+            trigger: "/",
+            name: "review",
+            label: "review",
+            origin: "user",
+            source: "skill",
+            argumentHint: null,
+          },
+        },
+      ],
+    },
+  ];
+
+  expect(
+    nativeGoalInput(providerWithGoals("codex"), {
+      input,
+      inputGroups: [input],
+    }),
+  ).toEqual({ input: prompt(text), inputGroups: [prompt(text)] });
+});
+
 it("identifies conflicting commands and files before dispatch", () => {
   const provider = providerWithGoals("codex");
 
@@ -97,7 +130,7 @@ it("identifies conflicting commands and files before dispatch", () => {
                 name: "review",
                 label: "review",
                 origin: "user",
-                source: "skill",
+                source: "command",
                 argumentHint: null,
               },
             },

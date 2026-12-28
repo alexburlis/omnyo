@@ -29,7 +29,7 @@ export function nativeGoalInput(
       400,
       "invalid_request",
       resource.kind === "command"
-        ? `Send ${resource.trigger}${resource.name} separately. Only plain text can follow /goal.`
+        ? `Send ${resource.trigger}${resource.name} separately. A goal accepts text and skills.`
         : "Remove mentions from the goal and send them in a follow-up message.",
     );
   }
