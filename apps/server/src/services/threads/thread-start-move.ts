@@ -43,8 +43,10 @@ import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-pro
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
 import { callHostRetryableOnlineRpcForWork } from "../hosts/online-rpc.js";
-import { getProviderStates } from "../system/provider-states.js";
-import { getMachineReadinessService } from "../system/machine-readiness.js";
+import {
+  checkMachineReadinessForPreflight,
+  getMachineReadinessService,
+} from "../system/machine-readiness.js";
 import { requestAutomaticProviderCliInstall } from "../system/provider-cli-startup.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
 import {
@@ -419,12 +421,14 @@ export function hostRpcTargetProbe(deps: AppDeps): StartMoveTargetProbe {
         return true;
       }
 
-      const states = await getProviderStates(deps, { hostId }, ownerUserId);
+      const preflight = await checkMachineReadinessForPreflight(deps, {
+        hostId,
+        providerId,
+        ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+        probeOnUnknown: true,
+      });
 
-      return (
-        states.providers.find((provider) => provider.providerId === providerId)
-          ?.status === "ready"
-      );
+      return preflight.kind === "ready";
     },
     async modelOffered({
       hostId,

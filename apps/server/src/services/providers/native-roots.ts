@@ -23,6 +23,9 @@ export const PROVIDER_NATIVE_ROOTS_CACHE_TTL_MS = 15 * 60_000;
 
 interface CacheEntry {
   pluginId: string;
+  hostId?: string;
+  providerId?: string;
+  cwd?: string | null;
   registrationRevision: number;
   expiresAt: number;
   value: Promise<ProviderResolvedNativeRoots>;
@@ -30,6 +33,10 @@ interface CacheEntry {
 
 export interface ProviderNativeRootsCache {
   invalidate(pluginId?: string): void;
+  invalidateForHost(
+    hostId: string,
+    scopes?: readonly { cwd: string | null; providerId: string }[],
+  ): void;
   /** @internal The cached or in-flight answer for a key, or undefined. */
   lookup(
     key: string,
@@ -40,6 +47,9 @@ export interface ProviderNativeRootsCache {
     key: string,
     entry: {
       pluginId: string;
+      hostId?: string;
+      providerId?: string;
+      cwd?: string | null;
       registrationRevision: number;
       value: Promise<ProviderResolvedNativeRoots>;
     },
@@ -63,6 +73,24 @@ export function createProviderNativeRootsCache(
 
       for (const [key, entry] of entries) {
         if (entry.pluginId === pluginId) entries.delete(key);
+      }
+    },
+    invalidateForHost(hostId, scopes) {
+      for (const [key, entry] of entries) {
+        if (entry.hostId !== hostId) continue;
+
+        if (
+          scopes !== undefined &&
+          !scopes.some(
+            (scope) =>
+              scope.providerId === entry.providerId &&
+              scope.cwd === (entry.cwd ?? null),
+          )
+        ) {
+          continue;
+        }
+
+        entries.delete(key);
       }
     },
     lookup(key, registrationRevision) {
@@ -223,6 +251,9 @@ export async function resolveProviderResolvedNativeRoots(
   const value = callResolveNativeRoots(deps, args);
   deps.providerNativeRoots.store(key, {
     pluginId,
+    hostId: args.hostId,
+    providerId: registration.info.id,
+    cwd: args.cwd,
     registrationRevision,
     value,
   });

@@ -307,7 +307,7 @@ export function onDaemonSocketMessage(
       }
 
       if (message.type === "command-catalog-change") {
-        deps.providerNativeRoots.invalidate();
+        deps.providerNativeRoots.invalidateForHost(args.hostId, message.scopes);
         deps.commandCatalogs.invalidateHost(args.hostId, message.scopes);
 
         return;

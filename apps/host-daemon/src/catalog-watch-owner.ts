@@ -4,6 +4,7 @@ import {
   type CatalogCacheScope,
   type HostWatcher,
 } from "./watcher/index.js";
+import { ExpectedCommandDispatchError } from "./command-errors.js";
 
 interface Interest {
   scope: CatalogCacheScope;
@@ -156,7 +157,8 @@ export class CatalogWatchOwner {
         stagedKey = key;
       }
 
-      throw new Error(
+      throw new ExpectedCommandDispatchError(
+        "command_catalog_changed",
         "Command catalog changed during watch registration; retry after edits finish",
       );
     } finally {
@@ -281,7 +283,7 @@ export class CatalogWatchOwner {
 
       for (let start = 0; start < scopes.length; start += 32)
         this.notify(scopes.slice(start, start + 32));
-    }, 75);
+    }, 300);
     this.timer.unref();
   }
 
