@@ -188,6 +188,7 @@ describe("interrupted composer recovery", () => {
     });
 
     confirmed.complete();
+    window.dispatchEvent(new Event("beforeunload"));
 
     vi.resetModules();
     const reloaded = await import("./composer-submission-journal");
@@ -225,6 +226,7 @@ describe("interrupted composer recovery", () => {
         throw new Error("Storage unavailable");
       }),
     ).toEqual({ recovered: 0, failed: 1 });
+    window.dispatchEvent(new Event("beforeunload"));
 
     vi.resetModules();
     const restored = vi.fn();
@@ -242,6 +244,7 @@ describe("interrupted composer recovery", () => {
       scope: { kind: "new-thread" },
       draft: { ...emptyPromptDraftState(), text: "other tab is sending" },
     });
+    window.dispatchEvent(new Event("beforeunload"));
     window.sessionStorage.clear();
     vi.resetModules();
 

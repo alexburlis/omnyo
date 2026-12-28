@@ -129,7 +129,11 @@ function prepareComposerSend<T extends { id: string }>(
   reservation?: ComposerSendSlot,
   prepareInput?: () => Promise<PromptInput[]>,
 ): T {
-  const request = structuredClone(variables);
+  const request =
+    "input" in variables && Array.isArray(variables.input)
+      ? ({ ...variables, input: variables.input.slice() } as T)
+      : ({ ...variables } as T);
+
   composerTransports.set(
     request,
     reservation ?? reserveComposerSend(queryClient, request.id),

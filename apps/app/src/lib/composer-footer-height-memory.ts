@@ -38,6 +38,15 @@ const threadHeights = new Map<string, number>();
 
 const defaultHeights = new Map<string, number>();
 
+const pendingThreadWrites = new Map<string, { seen: number; height: number }>();
+
+const pendingDefaultWrites = new Map<
+  string,
+  { seen: number; height: number }
+>();
+
+let flushScheduled = false;
+
 let trimScheduled = false;
 
 function bucketKey(bucket: ComposerLayoutBucket): string {
@@ -55,23 +64,44 @@ function normalizeHeight(height: number): number | null {
   return rounded;
 }
 
-function scheduleTrim(): void {
-  if (trimScheduled) return;
-  trimScheduled = true;
+function scheduleFlush(): void {
+  if (flushScheduled) return;
+  flushScheduled = true;
   requestBrowserIdle(() => {
-    trimScheduled = false;
-    const keys = threadCache.keys();
+    flushScheduled = false;
 
-    if (keys.length <= THREAD_LIMIT) return;
+    for (const [scope, entry] of pendingThreadWrites) {
+      threadCache.write(threadCache.key(scope), entry);
+    }
 
-    const oldestFirst = keys
-      .map((key) => ({ key, seen: threadCache.read(key)?.seen ?? 0 }))
-      .sort((left, right) => left.seen - right.seen);
+    pendingThreadWrites.clear();
 
-    for (const { key } of oldestFirst.slice(0, keys.length - THREAD_LIMIT)) {
-      threadCache.remove(key);
+    for (const [key, entry] of pendingDefaultWrites) {
+      defaultCache.write(defaultCache.key(key), entry);
+    }
+
+    pendingDefaultWrites.clear();
+
+    if (trimScheduled) {
+      trimScheduled = false;
+      const keys = threadCache.keys();
+
+      if (keys.length <= THREAD_LIMIT) return;
+
+      const oldestFirst = keys
+        .map((key) => ({ key, seen: threadCache.read(key)?.seen ?? 0 }))
+        .sort((left, right) => left.seen - right.seen);
+
+      for (const { key } of oldestFirst.slice(0, keys.length - THREAD_LIMIT)) {
+        threadCache.remove(key);
+      }
     }
   });
+}
+
+function scheduleTrim(): void {
+  trimScheduled = true;
+  scheduleFlush();
 }
 
 function readThreadHeight(
@@ -169,7 +199,7 @@ export function rememberInlineCompanionHeight(
 
   if (threadHeights.get(scope) === normalized) return;
   threadHeights.set(scope, normalized);
-  threadCache.write(threadCache.key(scope), {
+  pendingThreadWrites.set(scope, {
     seen: Date.now(),
     height: normalized,
   });
@@ -190,7 +220,7 @@ export function rememberComposerPanelsHeight(
 
   if (threadHeights.get(scope) === rounded) return;
   threadHeights.set(scope, rounded);
-  threadCache.write(threadCache.key(scope), {
+  pendingThreadWrites.set(scope, {
     seen: Date.now(),
     height: rounded,
   });
@@ -201,10 +231,11 @@ export function rememberComposerPanelsHeight(
 
     if (defaultHeights.get(defaultKey) !== rounded) {
       defaultHeights.set(defaultKey, rounded);
-      defaultCache.write(defaultCache.key(defaultKey), {
+      pendingDefaultWrites.set(defaultKey, {
         seen: Date.now(),
         height: rounded,
       });
+      scheduleFlush();
     }
   }
 }
@@ -222,7 +253,7 @@ export function rememberComposerBoxHeight(
 
   if (threadHeights.get(scope) === normalized) return;
   threadHeights.set(scope, normalized);
-  threadCache.write(threadCache.key(scope), {
+  pendingThreadWrites.set(scope, {
     seen: Date.now(),
     height: normalized,
   });
@@ -242,7 +273,7 @@ export function rememberReadOnlyFooterHeight(
 
   if (threadHeights.get(scope) === normalized) return;
   threadHeights.set(scope, normalized);
-  threadCache.write(threadCache.key(scope), {
+  pendingThreadWrites.set(scope, {
     seen: Date.now(),
     height: normalized,
   });
@@ -261,16 +292,20 @@ export function rememberDefaultComposerBoxHeight(
 
   if (defaultHeights.get(key) === normalized) return;
   defaultHeights.set(key, normalized);
-  defaultCache.write(defaultCache.key(key), {
+  pendingDefaultWrites.set(key, {
     seen: Date.now(),
     height: normalized,
   });
+  scheduleFlush();
 }
 
 /** Clears in-memory and localStorage composer height caches for tests. */
 export function resetComposerFooterHeightMemoryForTest(): void {
   threadHeights.clear();
   defaultHeights.clear();
+  pendingThreadWrites.clear();
+  pendingDefaultWrites.clear();
+  flushScheduled = false;
   trimScheduled = false;
   threadCache.clear();
   defaultCache.clear();

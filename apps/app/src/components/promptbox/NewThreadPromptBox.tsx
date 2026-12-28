@@ -2,11 +2,9 @@ import {
   memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -255,46 +253,6 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   );
 });
 
-interface PromptBoxSlotStore {
-  getSnapshot(): ReactNode;
-  subscribe(listener: () => void): () => void;
-  publish(node: ReactNode): void;
-}
-
-function createPromptBoxSlotStore(initial: ReactNode): PromptBoxSlotStore {
-  let current = initial;
-  const listeners = new Set<() => void>();
-
-  return {
-    getSnapshot: () => current,
-    subscribe: (listener) => {
-      listeners.add(listener);
-
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    publish: (node) => {
-      if (Object.is(current, node)) return;
-      current = node;
-
-      for (const listener of [...listeners]) listener();
-    },
-  };
-}
-
-function LivePromptBoxSlot({ store }: { store: PromptBoxSlotStore }) {
-  return (
-    <>
-      {useSyncExternalStore(
-        store.subscribe,
-        store.getSnapshot,
-        store.getSnapshot,
-      )}
-    </>
-  );
-}
-
 interface DefaultNewThreadComposerProps extends Omit<
   NewThreadPromptBoxUIProps,
   "pluginComposerHost"
@@ -434,22 +392,6 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
     />
   );
 
-  const [promptBoxSlotStore] = useState(() =>
-    createPromptBoxSlotStore(promptBox),
-  );
-
-  const latestPromptBoxRef = useRef(promptBox);
-  latestPromptBoxRef.current = promptBox;
-
-  useLayoutEffect(() => {
-    promptBoxSlotStore.publish(latestPromptBoxRef.current);
-  });
-
-  const stablePromptBoxSlot = useMemo(
-    () => <LivePromptBoxSlot store={promptBoxSlotStore} />,
-    [promptBoxSlotStore],
-  );
-
   return (
     <div
       data-app-composer=""
@@ -474,7 +416,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
           }
           machineProviderInputsSlot={modeConfig.machineProviderInputsSlot}
         >
-          {stablePromptBoxSlot}
+          {promptBox}
         </NewChatDock>
       ) : (
         promptBox

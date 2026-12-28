@@ -10,6 +10,7 @@ import { registerNewChatStagedCallback } from "@/lib/send-outbox/new-chat-stagin
 import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import type { CapturedAttachmentUploads } from "./usePendingAttachmentUploads";
+import { withPendingImageAlias } from "./useAttachmentHistory";
 import { useDraftAttachmentUploads } from "@/components/thread/embedded-chat/useComposerAttachmentUploads";
 import { useInitialPromptDraft } from "./mentions/initial-prompt-draft";
 import { ProviderRequirementBanner } from "./banner/ProviderRequirementBanner";
@@ -1780,7 +1781,7 @@ export function NewThreadComposer({
     (attachment: PromptDraftAttachment) => {
       getPromptDraftAccessor(
         resolvePendingThreadDraftScope(draftStorage),
-      ).addAttachment(attachment);
+      ).addAttachment(withPendingImageAlias(attachment));
     },
     [draftStorage],
   );

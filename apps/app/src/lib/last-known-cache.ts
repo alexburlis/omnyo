@@ -27,6 +27,54 @@ export function createLastKnownCache<T>({
   const zeroScopeKey = `${prefix}.${version}`;
   const versionPrefix = `${zeroScopeKey}.`;
   let pruned = false;
+  let pendingPruneKey: string | null = null;
+  let pruneIdleHandle: number | null = null;
+  let pruneTimerHandle: ReturnType<typeof setTimeout> | null = null;
+
+  const cancelScheduledPrune = () => {
+    pendingPruneKey = null;
+
+    if (pruneIdleHandle !== null && typeof window !== "undefined") {
+      window.cancelIdleCallback?.(pruneIdleHandle);
+      pruneIdleHandle = null;
+    }
+
+    if (pruneTimerHandle !== null) {
+      clearTimeout(pruneTimerHandle);
+      pruneTimerHandle = null;
+    }
+  };
+
+  const runDeferredPrune = () => {
+    const keyToRetain = pendingPruneKey;
+    pendingPruneKey = null;
+    pruneIdleHandle = null;
+    pruneTimerHandle = null;
+    pruneOtherVersions();
+
+    if (keyToRetain !== null) {
+      pruneExcessEntries(keyToRetain, false);
+    }
+  };
+
+  const schedulePrune = (currentKey: string) => {
+    pendingPruneKey = currentKey;
+
+    if (pruneIdleHandle !== null || pruneTimerHandle !== null) return;
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.requestIdleCallback === "function"
+    ) {
+      pruneIdleHandle = window.requestIdleCallback(runDeferredPrune, {
+        timeout: 1500,
+      });
+
+      return;
+    }
+
+    pruneTimerHandle = setTimeout(runDeferredPrune, 0);
+  };
 
   const pruneOtherVersions = () => {
     if (pruned) return;
@@ -126,8 +174,6 @@ export function createLastKnownCache<T>({
       [prefix, version, ...scope.map((part) => part ?? "-")].join("."),
     read: (key) => {
       try {
-        pruneOtherVersions();
-        pruneExcessEntries(key, false);
         const stored = storage.getItem(key, null);
 
         if (stored === null) return null;
@@ -139,12 +185,11 @@ export function createLastKnownCache<T>({
       }
     },
     write: (key, value) => {
-      pruneOtherVersions();
-      pruneExcessEntries(key, true);
-
       try {
         storage.setItem(key, value);
       } catch {}
+
+      schedulePrune(key);
     },
     keys: ownedKeys,
     remove: (key) => {
@@ -153,6 +198,8 @@ export function createLastKnownCache<T>({
       } catch {}
     },
     clear: () => {
+      cancelScheduledPrune();
+
       try {
         for (const key of ownedKeys()) window.localStorage.removeItem(key);
       } catch {}

@@ -677,7 +677,7 @@ export function useHostProviderCliStatus({
     enabled: (enabled ?? true) && hostId !== null,
     ...SESSION_STATIC_QUERY_POLICY,
 
-    ...(refreshOnOpen ? { refetchOnMount: true, staleTime: 5 * 60_000 } : {}),
+    ...(refreshOnOpen ? { refetchOnMount: false, staleTime: 5 * 60_000 } : {}),
   });
 }
 

@@ -113,7 +113,7 @@ describe("usePromptDraftStorage", () => {
     );
   });
 
-  it("lets an immediate write replace a pending deferred write", () => {
+  it("lets an async write replace a pending deferred write", () => {
     vi.useFakeTimers();
     const scope = uniqueScope();
     const { result } = renderHook(() => usePromptDraftStorage(scope));
@@ -127,6 +127,8 @@ describe("usePromptDraftStorage", () => {
       });
     });
 
+    expect(result.current.text).toBe("immediate replacement");
+    act(() => vi.advanceTimersByTime(0));
     expect(window.localStorage.getItem(result.current.storageKey)).toBe(
       storedDraft("immediate replacement"),
     );
@@ -137,10 +139,12 @@ describe("usePromptDraftStorage", () => {
   });
 
   it("keeps the in-memory draft when localStorage rejects the write", () => {
+    vi.useFakeTimers();
     const scope = uniqueScope();
     const { result } = renderHook(() => usePromptDraftStorage(scope));
     act(() => {
       result.current.setDraft({ text: "small", mentions: [], attachments: [] });
+      vi.runAllTimers();
     });
     expect(window.localStorage.getItem(result.current.storageKey)).toBe(
       storedDraft("small"),
@@ -161,6 +165,7 @@ describe("usePromptDraftStorage", () => {
           mentions: [],
           attachments: [],
         });
+        vi.runAllTimers();
       });
     } finally {
       setItem.mockRestore();
@@ -349,6 +354,7 @@ describe("usePromptDraftStorage", () => {
         mentions: [],
         attachments: [],
       });
+      window.dispatchEvent(new Event("beforeunload"));
     });
 
     expect(window.localStorage.getItem(NEW_THREAD_DRAFT_KEY)).toBe(
@@ -380,6 +386,7 @@ describe("usePromptDraftStorage", () => {
     });
     draft.setTextAndMentions("See", []);
     draft.setAttachments([]);
+    window.dispatchEvent(new Event("beforeunload"));
 
     expect(draft.getCurrent().imageAliasHighWater).toBe(3);
     expect(
@@ -418,6 +425,7 @@ describe("usePromptDraftStorage", () => {
     });
     draft.setTextAndMentions("", []);
     draft.setAttachments([]);
+    window.dispatchEvent(new Event("beforeunload"));
 
     expect(isPromptDraftEmpty(draft.getCurrent())).toBe(true);
 
@@ -439,6 +447,7 @@ describe("usePromptDraftStorage", () => {
     ).toBe("Img2");
 
     draft.clear();
+    window.dispatchEvent(new Event("beforeunload"));
 
     expect(window.localStorage.getItem(draft.storageKey)).toBeNull();
     expect(draft.getCurrent().imageAliasHighWater).toBeUndefined();
@@ -453,6 +462,7 @@ describe("usePromptDraftStorage", () => {
 
     draft.setDraft({ text: "hello", mentions: [], attachments: [] });
     draft.setDraft({ text: "", mentions: [], attachments: [] });
+    window.dispatchEvent(new Event("beforeunload"));
 
     expect(window.localStorage.getItem(draft.storageKey)).toBeNull();
   });
@@ -562,6 +572,9 @@ describe("composer quote persistence", () => {
         sizeBytes: 0,
       },
     ]);
+    act(() => {
+      window.dispatchEvent(new Event("beforeunload"));
+    });
     expect(
       window.localStorage.getItem(result.current.storageKey ?? ""),
     ).toContain("uploads/spec.md");

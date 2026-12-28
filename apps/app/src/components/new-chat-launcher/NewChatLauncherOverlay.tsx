@@ -1,4 +1,5 @@
 import {
+  Activity,
   useCallback,
   useEffect,
   useRef,
@@ -131,6 +132,11 @@ export function NewChatLauncherOverlay() {
   const typedAhead = useRef("");
   const [exit, setExit] = useState<LauncherExit>("dismiss");
   const open = launcher.open && !isCompact;
+  const [hasOpened, setHasOpened] = useState(open);
+
+  if (open && !hasOpened) {
+    setHasOpened(true);
+  }
 
   const reopenOnNewThread = useCallback(
     (command: KeyboardCommandId) => {
@@ -214,8 +220,11 @@ export function NewChatLauncherOverlay() {
         />
       ) : null}
       <DialogContent
+        forceMount={hasOpened ? true : undefined}
         hideCloseButton
         aria-describedby={undefined}
+        aria-hidden={!open || undefined}
+        inert={!open}
         data-launcher-exit={exit}
         className={`omnyo-spotlight omnyo-new-chat-launcher top-[clamp(0.75rem,calc(50dvh-14rem),16dvh)] max-h-none translate-y-0 gap-0 overflow-visible p-0 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
         onKeyDownCapture={captureShortcut}
@@ -250,13 +259,15 @@ export function NewChatLauncherOverlay() {
         }}
       >
         <DialogTitle className="sr-only">New chat</DialogTitle>
-        {open ? (
-          <LazyLauncherComposer
-            focusRequest={launcher.focusRequest}
-            promptBoxRef={promptBoxRef}
-            onClose={close}
-            onUnopenedFailure={reportUnopenedFailure}
-          />
+        {hasOpened ? (
+          <Activity mode={open ? "visible" : "hidden"}>
+            <LazyLauncherComposer
+              focusRequest={launcher.focusRequest}
+              promptBoxRef={promptBoxRef}
+              onClose={close}
+              onUnopenedFailure={reportUnopenedFailure}
+            />
+          </Activity>
         ) : null}
       </DialogContent>
     </Dialog>

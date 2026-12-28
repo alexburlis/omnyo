@@ -1875,6 +1875,15 @@ export function PromptBoxInternal({
   }, []);
 
   const scheduleRevealEditorSelection = useCallback(() => {
+    const scrollContainer = editorScrollContainerRef.current;
+
+    if (
+      !scrollContainer ||
+      scrollContainer.scrollHeight <= scrollContainer.clientHeight
+    ) {
+      return;
+    }
+
     if (typeof requestAnimationFrame !== "function") {
       revealEditorSelection();
 
