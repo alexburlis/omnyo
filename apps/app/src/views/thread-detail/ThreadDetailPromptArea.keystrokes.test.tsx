@@ -610,6 +610,40 @@ describe("ThreadDetailPromptArea published composer host", () => {
     expect(shellRenderCount()).toBe(rendersAfterMount);
   });
 
+  it("saves the latest edit through the host published at the start of the session", async () => {
+    const queued = { ...makeQueuedMessage(), threadId };
+    queryMocks.queuedMessages = [queued];
+    mocks.updateQueuedMessageMutateAsync.mockResolvedValueOnce({
+      ...queued,
+      updatedAt: 2,
+    });
+    renderPromptArea({ thread: makeThread(threadId) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit queued message 1" }),
+    );
+
+    const host = observedShellHosts().at(-1) as ReturnType<
+      typeof usePluginComposerHost
+    >;
+
+    const input = within(
+      screen.getByTestId("inline-queued-message-editor"),
+    ).getByRole("textbox", { name: "Composer message" });
+
+    fireEvent.change(input, { target: { value: "Updated text" } });
+    await act(async () => {
+      await host?.submit?.({ experimental_data: null }, undefined);
+    });
+
+    expect(mocks.updateQueuedMessageMutateAsync).toHaveBeenCalledTimes(1);
+    expect(
+      mocks.updateQueuedMessageMutateAsync.mock.calls[0]?.[0],
+    ).toMatchObject({
+      queuedMessageId: queued.id,
+      input: [{ type: "text", text: "Updated text", mentions: [] }],
+    });
+  });
+
   it("swaps to a per-session stable host for inline queued-message edits and streams the inline draft", () => {
     queryMocks.queuedMessages = [makeQueuedMessage()];
     renderPromptArea({ thread: makeThread(threadId) });

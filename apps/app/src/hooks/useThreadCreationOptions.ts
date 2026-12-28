@@ -51,13 +51,13 @@ import {
   isInteractiveOnlyProvider,
   newThreadPermissionMode,
   permissionModeRank,
-  providerModelCatalogDependsOnWorkspace,
   reconcileServiceTier,
   resolveServiceTierOptions,
 } from "@omnyo/domain";
 import { selectPrimaryHost, useHosts } from "./queries/host-queries";
 import { allSystemExecutionOptionsQueryKeyPrefix } from "./queries/query-keys";
 import {
+  threadModelCatalogRouting,
   useKnownProviderModelCatalogScope,
   useSystemProviderStates,
   useSystemConfig,
@@ -204,18 +204,11 @@ function resolveThreadCreationProviderRouting({
   scope,
 }: ResolveThreadCreationProviderRoutingArgs): SystemProvidersQuery {
   if (scope === "component-local") {
-    if (environmentId === undefined) {
-      return {};
-    }
-
-    if (
-      environmentHostId !== undefined &&
-      !providerModelCatalogDependsOnWorkspace(modelCatalogScope)
-    ) {
-      return { hostId: environmentHostId };
-    }
-
-    return { environmentId };
+    return threadModelCatalogRouting(
+      environmentId,
+      environmentHostId,
+      modelCatalogScope,
+    );
   }
 
   const parsed = parseEnvironmentValue(environmentSelectionValue);

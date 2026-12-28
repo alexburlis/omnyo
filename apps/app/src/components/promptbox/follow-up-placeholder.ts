@@ -1,4 +1,7 @@
-import type { ThreadRuntimeDisplayStatus } from "@omnyo/domain";
+import type {
+  ThreadRuntimeDisplayStatus,
+  ThreadWorkSummary,
+} from "@omnyo/domain";
 import { assertNever } from "@omnyo/domain/core-ui";
 
 export function getFollowUpPromptPlaceholder(
@@ -45,4 +48,14 @@ export function getCompactFollowUpPromptPlaceholder(
     default:
       return assertNever(displayStatus);
   }
+}
+
+export function shouldOfferMobileArchive(
+  work: ThreadWorkSummary | null | undefined,
+): work is ThreadWorkSummary {
+  return (
+    work?.primary.label === "ready-to-archive" &&
+    work.archive.recommended &&
+    work.archive.eligible
+  );
 }

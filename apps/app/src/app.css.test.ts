@@ -158,10 +158,19 @@ describe("app.css compact prompt controls", () => {
   it("matches the resting composer height on mobile and desktop without layout shift", () => {
     const rules = css.replace(/\s+/gu, " ");
     expect(rules).toContain(
-      ".thread-composer-placeholder { min-height: calc( 71px + clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px) ); }",
+      "[data-composer-prompt-placeholder] .thread-composer-placeholder { min-height: calc(35px + 3rem); }",
+    );
+    expect(rules).toContain(
+      "[data-composer-placeholder-strip] { min-height: 2.5rem; }",
+    );
+    expect(rules).toContain(
+      ".thread-route-loading .thread-composer-placeholder { min-height: calc(35px + 3rem + 2.5rem); }",
     );
     expect(rules).toContain(
       "@media (width >= 48rem) { .thread-composer-placeholder { min-height: 87.5px; }",
+    );
+    expect(rules).toContain(
+      "[data-follow-up-composer] [data-promptbox-editor-content]:empty { min-height: 1.7em; }",
     );
 
     const panelsCss = readFileSync(
