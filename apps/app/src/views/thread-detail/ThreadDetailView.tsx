@@ -946,6 +946,14 @@ function ThreadDetailViewContent(
 
   const environment = environmentQuery.data;
 
+  const bootstrapEnvironmentHostId =
+    threadDetailBootstrapQuery.data?.id === threadId &&
+    threadDetailBootstrapQuery.data?.environment?.id === thread?.environmentId
+      ? threadDetailBootstrapQuery.data.environment.hostId
+      : undefined;
+
+  const environmentHostId = environment?.hostId ?? bootstrapEnvironmentHostId;
+
   const hostLifecycle =
     environment === undefined || environment.hostLifecycle === "active"
       ? null
@@ -1125,6 +1133,12 @@ function ThreadDetailViewContent(
   const shouldLoadThreadStorageFiles = shouldLoadThreadStorageFileList({
     hasThread: thread !== undefined,
     isSecondaryPanelOpen,
+    activeTabKind:
+      pluginDetails.activePluginId !== null
+        ? null
+        : sideChatPending
+          ? pendingSideChatTab.kind
+          : (activeFixedSecondaryTab?.kind ?? null),
     secondaryTabs: fixedPanelTabsState.secondary.tabs,
   });
 
@@ -1215,7 +1229,7 @@ function ThreadDetailViewContent(
     scope: {
       threadId: thread?.id ?? null,
       environmentId: thread?.environmentId ?? null,
-      hostId: environment?.hostId ?? null,
+      hostId: environmentHostId ?? null,
     },
   });
 
@@ -1395,12 +1409,11 @@ function ThreadDetailViewContent(
 
   const resolvedThreadEnvironmentHost = useMemo(() => {
     const hosts = hostsQuery.data ?? [];
-    const environmentHostId = environment?.hostId;
 
     if (!environmentHostId) return null;
 
     return hosts.find((host) => host.id === environmentHostId) ?? null;
-  }, [environment?.hostId, hostsQuery.data]);
+  }, [environmentHostId, hostsQuery.data]);
 
   const hasMultipleMachines =
     selectHosts(hostsQuery.data, "persistent").length > 1;
@@ -1434,14 +1447,16 @@ function ThreadDetailViewContent(
   );
 
   const threadProviderInfo = useSystemProviderInfo(
-    thread?.environmentId
+    environmentHostId !== undefined
       ? {
-          enabled: true,
-          environmentId: thread.environmentId,
-          providerId: thread.providerId,
+          enabled: thread !== undefined,
+          hostId: environmentHostId,
+          providerId: thread?.providerId,
         }
       : {
-          enabled: thread !== undefined,
+          enabled:
+            thread !== undefined &&
+            (!thread.environmentId || environmentQuery.isError),
           providerId: thread?.providerId,
         },
   );
@@ -2726,31 +2741,38 @@ function ThreadDetailViewContent(
     ],
   );
 
+  const fileOpenTargetIds = useMemo(
+    () => fileOpenTargets.map((target) => target.id),
+    [fileOpenTargets],
+  );
+
+  const localFileLinkContextRef = useLatestRef({
+    fileOpenTargetIds,
+    hostFileLinksAvailable:
+      thread?.environmentId !== null && thread?.environmentId !== undefined,
+    threadStorageRootPath,
+    workspacePreviewRootPath,
+  });
+
   const handleOpenTimelineLocalFileLink = useCallback(
     (
       link: ThreadTimelineLocalFileLink,
       options?: ThreadSecondaryPanelFileOpenOptions,
     ) => {
+      const context = localFileLinkContextRef.current;
+
       return handleTimelineLocalFileLinkResolution(
         resolveThreadLocalFileLink({
-          fileOpenTargetIds: fileOpenTargets.map((target) => target.id),
-          hostFileLinksAvailable:
-            thread?.environmentId !== null &&
-            thread?.environmentId !== undefined,
+          fileOpenTargetIds: context.fileOpenTargetIds,
+          hostFileLinksAvailable: context.hostFileLinksAvailable,
           link,
-          threadStorageRootPath,
-          workspaceRootPath: workspacePreviewRootPath,
+          threadStorageRootPath: context.threadStorageRootPath,
+          workspaceRootPath: context.workspacePreviewRootPath,
         }),
         options,
       );
     },
-    [
-      fileOpenTargets,
-      handleTimelineLocalFileLinkResolution,
-      thread?.environmentId,
-      threadStorageRootPath,
-      workspacePreviewRootPath,
-    ],
+    [handleTimelineLocalFileLinkResolution, localFileLinkContextRef],
   );
 
   const handleOpenTimelineLink = useCallback<ThreadTimelineLinkHandler>(
@@ -3535,7 +3557,7 @@ function ThreadDetailViewContent(
         !executionUnavailable
           ? {
               environmentId: thread.environmentId,
-              environmentHostId: environment?.hostId,
+              environmentHostId,
               providerId: thread.providerId,
               claudeProfileId: thread.claudeProfileBinding?.profileId,
             }
@@ -3585,7 +3607,7 @@ function ThreadDetailViewContent(
           contextWindowUsage={contextWindowUsage}
           canRestoreEnvironment={thread.canRestoreEnvironment}
           environmentGoneStatus={threadEnvironmentGoneStatus}
-          environmentHostId={environment?.hostId}
+          environmentHostId={environmentHostId}
           projectId={projectId}
           resolveMentionLink={resolveMentionLink}
           composerFocusRequestNonce={composerFocusRequestNonce}

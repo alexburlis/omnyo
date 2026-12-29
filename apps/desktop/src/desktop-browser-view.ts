@@ -96,6 +96,8 @@ export const HIDDEN_VIEW_SUSPEND_DELAY_MS = 60_000;
 
 export const AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS = 60_000;
 
+export const LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS = 5 * 60_000;
+
 function truncate(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) : value;
 }
@@ -216,6 +218,7 @@ interface BrowserViewEntry {
   suppressNextFocusNotification: boolean;
   visible: boolean;
   lastHiddenAtMs: number | null;
+  lastActivityAtMs: number;
   activeFindRequestId: number | null;
   agentOwned: boolean;
 }
@@ -344,6 +347,7 @@ export interface DesktopBrowserViewManager {
     listener: (opened?: OpenedChildTab) => void,
   ): () => void;
   setAutomationControlled(webContents: WebContents, controlled: boolean): void;
+  recordAutomationActivity?(webContents: WebContents): void;
   setTabLeased(ref: NativeTabRef, leased: boolean): void;
   session(): Session;
   attach(args: HostScopedRequestArgs<OmnyoDesktopBrowserAttachRequest>): void;
@@ -504,6 +508,7 @@ export function createDesktopBrowserViewManager(
   const partition = args.partition ?? BROWSER_PARTITION;
   const pagePreloadPath = args.pagePreloadPath;
   const entries = new Map<string, BrowserViewEntry>();
+  const entriesByWebContents = new WeakMap<WebContents, BrowserViewEntry>();
   const suspendedEntries = new Map<string, SuspendedBrowserEntry>();
   const automationTabListeners = new Set<(opened?: OpenedChildTab) => void>();
   const popupWindows = new Set<BrowserWindow>();
@@ -1147,6 +1152,7 @@ export function createDesktopBrowserViewManager(
       suppressNextFocusNotification: false,
       visible: false,
       lastHiddenAtMs: Date.now(),
+      lastActivityAtMs: Date.now(),
       activeFindRequestId: null,
       agentOwned: false,
     };
@@ -1155,6 +1161,7 @@ export function createDesktopBrowserViewManager(
     args.hostWindow.contentView.addChildView(view);
     onViewAttached?.(args.hostWindow.webContents.id);
     entries.set(browserViewKey(args.hostWindow, args.tabId), entry);
+    entriesByWebContents.set(view.webContents, entry);
 
     return entry;
   }
@@ -1178,6 +1185,7 @@ export function createDesktopBrowserViewManager(
 
   function disposeEntry(key: string, entry: BrowserViewEntry): void {
     entries.delete(key);
+    entriesByWebContents.delete(entry.webContents);
     leasedPages.delete(entry.webContents);
     clearEntryRendererRecoveryTimer(entry);
 
@@ -1220,19 +1228,48 @@ export function createDesktopBrowserViewManager(
     applyEntryVisibility(entry, hostWindow);
   }
 
-  function isSuspendEligible(entry: BrowserViewEntry): boolean {
+  function isActiveControlled(entry: BrowserViewEntry): boolean {
     return (
-      !entry.visible &&
-      !leasedPages.has(entry.webContents) &&
-      !automationControlled.has(entry.webContents) &&
-      !entry.webContents.isDestroyed()
+      leasedPages.has(entry.webContents) ||
+      automationControlled.has(entry.webContents)
     );
   }
 
+  function isSuspendEligible(entry: BrowserViewEntry): boolean {
+    return (
+      !entry.visible &&
+      !entry.webContents.isDestroyed() &&
+      (!isActiveControlled(entry) || entry.agentOwned)
+    );
+  }
+
+  function suspendIdleStartMs(
+    entry: BrowserViewEntry,
+    fallback: number,
+  ): number {
+    const hiddenAtMs = entry.lastHiddenAtMs ?? fallback;
+
+    return isActiveControlled(entry)
+      ? Math.max(hiddenAtMs, entry.lastActivityAtMs)
+      : hiddenAtMs;
+  }
+
   function suspendDelayForEntry(entry: BrowserViewEntry): number {
+    if (isActiveControlled(entry)) {
+      return LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS;
+    }
+
     return entry.agentOwned
       ? AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS
       : HIDDEN_VIEW_SUSPEND_DELAY_MS;
+  }
+
+  function recordEntryActivity(entry: BrowserViewEntry): void {
+    entry.lastActivityAtMs = Date.now();
+
+    if (!entry.visible && !entry.hostWindow.isDestroyed()) {
+      sweepHiddenViews(entry.hostWindow);
+    }
   }
 
   function suspendEntry(
@@ -1280,7 +1317,7 @@ export function createDesktopBrowserViewManager(
       key: string;
       tabId: string;
       entry: BrowserViewEntry;
-      hiddenAtMs: number;
+      idleStartMs: number;
     }> = [];
 
     for (const [key, entry] of entries) {
@@ -1289,22 +1326,22 @@ export function createDesktopBrowserViewManager(
         key,
         tabId: key.slice(prefix.length),
         entry,
-        hiddenAtMs: entry.lastHiddenAtMs ?? now,
+        idleStartMs: suspendIdleStartMs(entry, now),
       });
     }
 
-    eligible.sort((left, right) => left.hiddenAtMs - right.hiddenAtMs);
+    eligible.sort((left, right) => left.idleStartMs - right.idleStartMs);
 
     const remaining: typeof eligible = [];
     const remainingUserOwned: typeof eligible = [];
 
     for (const item of eligible) {
-      if (now - item.hiddenAtMs >= suspendDelayForEntry(item.entry)) {
+      if (now - item.idleStartMs >= suspendDelayForEntry(item.entry)) {
         suspendEntry(hostWindow, item.key, item.tabId, item.entry);
       } else {
         remaining.push(item);
 
-        if (!item.entry.agentOwned) {
+        if (!item.entry.agentOwned && !isActiveControlled(item.entry)) {
           remainingUserOwned.push(item);
         }
       }
@@ -1323,7 +1360,7 @@ export function createDesktopBrowserViewManager(
     if (remaining.length > 0 && !hostWindow.isDestroyed()) {
       const nextDueAt = Math.min(
         ...remaining.map(
-          (item) => item.hiddenAtMs + suspendDelayForEntry(item.entry),
+          (item) => item.idleStartMs + suspendDelayForEntry(item.entry),
         ),
       );
 
@@ -1573,6 +1610,7 @@ export function createDesktopBrowserViewManager(
       loadIfNeeded(entry, request.url);
       notifyAutomationTabs();
       pushState(request.hostWindow, request.tabId);
+      sweepHiddenViews(request.hostWindow);
 
       return nativeTab(request.tabId, entry);
     },
@@ -1663,7 +1701,8 @@ export function createDesktopBrowserViewManager(
       }
 
       const image = await captureDesktopBrowserPage(entry.webContents);
-      requireNativeEntry(request);
+      const current = requireNativeEntry(request);
+      recordEntryActivity(current);
 
       if (image.isEmpty()) throw new Error("Native browser capture is empty");
       const size = image.getSize();
@@ -1718,12 +1757,22 @@ export function createDesktopBrowserViewManager(
     setAutomationControlled(webContents, controlled) {
       if (controlled) automationControlled.add(webContents);
       else automationControlled.delete(webContents);
+
+      const entry = entriesByWebContents.get(webContents);
+
+      if (entry !== undefined) recordEntryActivity(entry);
+    },
+    recordAutomationActivity(webContents) {
+      const entry = entriesByWebContents.get(webContents);
+
+      if (entry !== undefined) recordEntryActivity(entry);
     },
     setTabLeased(ref, leased) {
       const entry = requireNativeEntry(ref);
 
       if (leased) leasedPages.add(entry.webContents);
       else leasedPages.delete(entry.webContents);
+      recordEntryActivity(entry);
     },
     attach({ hostWindow, request }) {
       const key = browserViewKey(hostWindow, request.tabId);
@@ -1794,6 +1843,7 @@ export function createDesktopBrowserViewManager(
         return { ok: false, error: "Browser page scripts are not available" };
       }
 
+      recordEntryActivity(entry);
       const source = browserPageEvaluationSource(request);
 
       try {
@@ -1822,6 +1872,7 @@ export function createDesktopBrowserViewManager(
       withEntry(
         { hostWindow, tabId: request.tabId },
         (entry) => {
+          recordEntryActivity(entry);
           resetEntryRendererRecovery(entry);
           applyEntryVisibility(entry, hostWindow);
           loadIfNeeded(entry, request.url);
@@ -1843,6 +1894,7 @@ export function createDesktopBrowserViewManager(
       withEntry(
         { hostWindow, tabId },
         (entry) => {
+          recordEntryActivity(entry);
           hardReloadEntry(entry, hostWindow);
         },
         { restoreSuspended: true },

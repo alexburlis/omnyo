@@ -68,6 +68,10 @@ import {
   readCachedModelCatalog,
 } from "@/lib/model-catalog-cache";
 import {
+  providerListCacheKey,
+  readCachedProviderList,
+} from "@/lib/provider-list-cache";
+import {
   usePromptBoxEnvironmentPreference,
   usePromptBoxModelPreference,
   usePromptBoxPermissionModePreference,
@@ -408,6 +412,43 @@ export function useThreadCreationOptions(
     selectedProviderIdBeforeReadyFallback,
   );
 
+  const fallbackModelCatalogScope = useMemo(() => {
+    if (
+      knownModelCatalogScope !== undefined ||
+      scope !== "component-local" ||
+      environmentId === undefined ||
+      selectedProviderIdBeforeReadyFallback.length === 0
+    ) {
+      return undefined;
+    }
+
+    const cachedProviders =
+      readCachedProviderList(
+        providerListCacheKey({
+          environmentId: null,
+          hostId: environmentHostId ?? null,
+        }),
+      ) ??
+      (environmentHostId !== undefined
+        ? readCachedProviderList(
+            providerListCacheKey({ environmentId: null, hostId: null }),
+          )
+        : null);
+
+    return cachedProviders?.find(
+      (provider) => provider.id === selectedProviderIdBeforeReadyFallback,
+    )?.capabilities.modelCatalogScope;
+  }, [
+    environmentHostId,
+    environmentId,
+    knownModelCatalogScope,
+    scope,
+    selectedProviderIdBeforeReadyFallback,
+  ]);
+
+  const effectiveModelCatalogScope =
+    knownModelCatalogScope ?? fallbackModelCatalogScope;
+
   const executionOptionsQueryEnabled = enabled;
 
   const routingSelectionKey = JSON.stringify([
@@ -424,7 +465,7 @@ export function useThreadCreationOptions(
       environmentId,
       environmentHostId,
       environmentSelectionValue: rawEnvironmentSelectionValue,
-      modelCatalogScope: knownModelCatalogScope,
+      modelCatalogScope: effectiveModelCatalogScope,
       scope,
     }),
   }));
@@ -436,7 +477,7 @@ export function useThreadCreationOptions(
       environmentId,
       environmentHostId,
       environmentSelectionValue: rawEnvironmentSelectionValue,
-      modelCatalogScope: knownModelCatalogScope,
+      modelCatalogScope: effectiveModelCatalogScope,
       scope,
     });
     setCatalogRouting({

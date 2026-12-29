@@ -76,6 +76,7 @@ it.each(["success", "disconnect", "cancel"])(
     else if (outcome === "disconnect") first.reject(new Error("disconnected"));
     else first.resolve("stale");
 
+    expect(scans).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(read).toHaveBeenCalledTimes(2);
     expect(queryClient.getQueryData(queryKey)).toBe("fresh");

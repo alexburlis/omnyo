@@ -6,9 +6,9 @@ import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { threadDetailBootstrapQueryKey } from "@/hooks/queries/query-keys";
 
-export const KEPT_THREAD_VIEW_LIMIT = 1;
+export const KEPT_THREAD_VIEW_LIMIT = 2;
 
-export const COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT = 1;
+export const COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT = 0;
 
 export const THREAD_VIEW_INTENT_DELAY_MS = 200;
 
@@ -104,6 +104,17 @@ function touch(scope: string, view: KeptThreadView): void {
     (entry) => entry.scope === scope && entry.threadId === view.threadId,
   );
 
+  const hiddenLimit = resolveKeptThreadViewLimit();
+
+  if (
+    existing === undefined &&
+    hiddenLimit <= 0 &&
+    !isShown({ ...view, scope, usedAt }) &&
+    !entries.some((entry) => !isShown(entry))
+  ) {
+    return;
+  }
+
   let next =
     existing === undefined
       ? [...entries, { ...view, scope, usedAt }]
@@ -111,9 +122,9 @@ function touch(scope: string, view: KeptThreadView): void {
           entry === existing ? { ...entry, ...view, usedAt } : entry,
         );
 
-  const limit = resolveKeptThreadViewLimit();
+  let hiddenCount = next.filter((entry) => !isShown(entry)).length;
 
-  while (next.length > limit) {
+  while (hiddenCount > hiddenLimit) {
     const evicted = next
       .filter((entry) => !isShown(entry))
       .reduce<KeptThreadViewEntry | null>(
@@ -124,6 +135,7 @@ function touch(scope: string, view: KeptThreadView): void {
 
     if (evicted === null) break;
     next = next.filter((entry) => entry !== evicted);
+    hiddenCount -= 1;
   }
 
   publish(next);

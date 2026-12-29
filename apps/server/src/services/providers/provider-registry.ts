@@ -56,6 +56,8 @@ export interface ProviderRegistration {
 
 const PROVIDER_INSTALLED_CACHE_TTL_MS = 5 * 60_000;
 
+const PROVIDER_INSTALLED_RETRY_BACKOFF_MS = 30_000;
+
 export interface ProviderRegistryService {
   list(): ProviderRegistration[];
   disabledProviderIds(): ReadonlySet<string>;
@@ -67,6 +69,7 @@ export interface ProviderRegistryService {
   revalidateInstalled(
     key: ProviderHealthCacheKey,
     probe: () => Promise<boolean>,
+    options?: { keepOnError?: (error: unknown) => boolean },
   ): Promise<void>;
   forgetInstalledKey(key: ProviderHealthCacheKey): void;
   forgetInstalledForHost(hostId: string): void;
@@ -123,6 +126,8 @@ export function createProviderRegistryService(
       {
         registrationRevision: number;
         expiresAt: number;
+        retryAfter: number;
+        hasResolved: boolean;
         value: Promise<boolean>;
         revalidating: boolean;
       }
@@ -271,22 +276,38 @@ export function createProviderRegistryService(
         installedByHostId.set(key.hostId, hostEntries);
       }
 
-      hostEntries.set(key.providerId, {
+      const record = {
         registrationRevision,
         expiresAt: Date.now() + PROVIDER_INSTALLED_CACHE_TTL_MS,
+        retryAfter: 0,
+        hasResolved: false,
         value,
         revalidating: false,
-      });
+      };
+
+      hostEntries.set(key.providerId, record);
+      value.then(
+        () => {
+          if (
+            installedByHostId.get(key.hostId)?.get(key.providerId) === record
+          ) {
+            record.hasResolved = true;
+          }
+        },
+        () => undefined,
+      );
     },
 
-    revalidateInstalled(key, probe) {
+    revalidateInstalled(key, probe, options) {
       const entry = installedByHostId.get(key.hostId)?.get(key.providerId);
+      const now = Date.now();
 
       if (
         entry === undefined ||
         entry.revalidating ||
+        entry.retryAfter > now ||
         (entry.registrationRevision === registrationRevision &&
-          entry.expiresAt > Date.now())
+          entry.expiresAt > now)
       ) {
         return Promise.resolve();
       }
@@ -302,10 +323,17 @@ export function createProviderRegistryService(
             service.rememberInstalled(key, Promise.resolve(installed));
           }
         },
-        () => {
-          if (isCurrent()) {
-            service.forgetInstalledKey(key);
+        (error: unknown) => {
+          if (!isCurrent()) return;
+
+          if (entry.hasResolved && options?.keepOnError?.(error) === true) {
+            entry.revalidating = false;
+            entry.retryAfter = Date.now() + PROVIDER_INSTALLED_RETRY_BACKOFF_MS;
+
+            return;
           }
+
+          service.forgetInstalledKey(key);
         },
       );
     },

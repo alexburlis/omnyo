@@ -127,10 +127,23 @@ describe("event loop work snapshots", () => {
     expect(currentEventLoopWorkLabel()).toBeNull();
   });
 
-  it("attributes major GC pauses over 50ms and ignores minor or short pauses", () => {
+  it("attributes major GC pauses over 50ms, ignores minor or short pauses for longestSynchronousWork, and accumulates total GC metrics across all kinds", () => {
     recordGcPauseForEventLoopWork(120, perfConstants.NODE_PERFORMANCE_GC_MINOR);
+    recordGcPauseForEventLoopWork(
+      30.25,
+      perfConstants.NODE_PERFORMANCE_GC_INCREMENTAL,
+    );
+    recordGcPauseForEventLoopWork(
+      4.5,
+      perfConstants.NODE_PERFORMANCE_GC_WEAKCB,
+    );
     recordGcPauseForEventLoopWork(50, perfConstants.NODE_PERFORMANCE_GC_MAJOR);
-    expect(takeEventLoopWorkWindowSnapshot().longestSynchronousWork).toBeNull();
+    expect(takeEventLoopWorkWindowSnapshot()).toEqual({
+      ...EMPTY_WORK_SNAPSHOT,
+      gcCount: 4,
+      gcMaxMs: 120,
+      gcTotalMs: 204.75,
+    });
 
     recordGcPauseForEventLoopWork(
       74.5,
@@ -140,6 +153,11 @@ describe("event loop work snapshots", () => {
       longestSynchronousWork: "gc:major",
       longestSynchronousWorkWallMs: 74.5,
       longestSynchronousWorkCpuMs: 74.5,
+      gcCount: 1,
+      gcMaxMs: 74.5,
+      gcTotalMs: 74.5,
     });
+
+    expect(takeEventLoopWorkWindowSnapshot()).toEqual(EMPTY_WORK_SNAPSHOT);
   });
 });

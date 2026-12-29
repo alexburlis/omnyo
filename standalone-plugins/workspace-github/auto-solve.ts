@@ -127,6 +127,7 @@ const attemptPayloadSchema = z
     ciSuggestions: z.string().default(""),
     lastOutcome: z.string().default(""),
     prNumber: z.number().int().nonnegative().default(0),
+    prState: z.string().default(""),
     prUrl: z.string().default(""),
     dispatchedInstanceId: z.string().default(""),
     dispatchedHomeThreadId: z.string().default(""),
@@ -522,8 +523,15 @@ export interface GithubAutoSolveDeps {
 }
 
 export class GithubAutoSolve {
+  private static readonly DEFAULT_BRANCH_TTL_MS = 2 * 60 * 60_000;
+  private static readonly DEFAULT_BRANCH_CACHE_MAX = 256;
+  private static readonly CLOSED_PR_CACHE_MAX = 512;
+  private static readonly REPO_CHECK_CONCURRENCY = 4;
+
   readonly launches: LaunchCoordinator;
   private readonly teardownInFlight = new Map<string, Promise<string | null>>();
+  private readonly defaultBranchCache = new Map<string, { branch: string; expiresAt: number }>();
+  private readonly closedPullCache = new Set<string>();
   constructor(private readonly deps: GithubAutoSolveDeps) {
     this.launches = new LaunchCoordinator(
       deps.db,
@@ -991,6 +999,24 @@ export class GithubAutoSolve {
       .run(state, JSON.stringify(next), new Date().toISOString(), runId);
   }
 
+  private rememberClosedPull(cacheKey: string, rowId: string): void {
+    this.closedPullCache.delete(cacheKey);
+    this.closedPullCache.add(cacheKey);
+
+    while (this.closedPullCache.size > GithubAutoSolve.CLOSED_PR_CACHE_MAX) {
+      const oldest = this.closedPullCache.values().next().value;
+
+      if (oldest === undefined) break;
+      this.closedPullCache.delete(oldest);
+    }
+
+    this.deps.db
+      .prepare(
+        "UPDATE github_auto_attempts SET payload = json_set(payload, '$.prState', 'closed') WHERE id = ?",
+      )
+      .run(rowId);
+  }
+
   private async findOpenBotPull(
     invocation: GithubAutoSolveInvocation,
     repo: string,
@@ -1221,6 +1247,7 @@ export class GithubAutoSolve {
     const existingRows = z
       .array(
         z.object({
+          id: z.string(),
           event_key: z.string(),
           repo: z.string(),
           state: z.string(),
@@ -1230,7 +1257,9 @@ export class GithubAutoSolve {
       )
       .parse(
         this.deps.db
-          .prepare("SELECT event_key, repo, state, payload, updated_at FROM github_auto_attempts")
+          .prepare(
+            "SELECT id, event_key, repo, state, payload, updated_at FROM github_auto_attempts",
+          )
           .all(),
       );
 
@@ -1271,6 +1300,14 @@ export class GithubAutoSolve {
         ) {
           if (payload.data.prNumber > 0 && row.repo) {
             const cacheKey = `${row.repo.toLowerCase()}#${payload.data.prNumber}`;
+
+            if (
+              payload.data.prState.toLowerCase() === "closed" ||
+              this.closedPullCache.has(cacheKey)
+            ) {
+              continue;
+            }
+
             let prState = pullStateCache.get(cacheKey);
 
             if (prState === undefined) {
@@ -1290,7 +1327,10 @@ export class GithubAutoSolve {
               pullStateCache.set(cacheKey, prState);
             }
 
-            if (prState === "closed") continue;
+            if (prState === "closed") {
+              this.rememberClosedPull(cacheKey, row.id);
+              continue;
+            }
           }
 
           cooldownCiStreams.add(streamKey);
@@ -1300,24 +1340,49 @@ export class GithubAutoSolve {
       }
     }
 
-    const defaultBranchCache = new Map<string, string>();
+    const defaultBranchFallbackCache = new Map<string, string>();
     const runsCache = new Map<string, z.infer<typeof workflowRunSchema>[]>();
 
     const getDefaultBranch = async (repo: string): Promise<string> => {
-      const key = repo.toLowerCase();
-      const cached = defaultBranchCache.get(key);
+      const cacheKey = `${connection}:${repo.toLowerCase()}`;
+      const cached = this.defaultBranchCache.get(cacheKey);
+      const nowMs = Date.now();
 
-      if (cached) return cached;
+      if (cached !== undefined && cached.expiresAt > nowMs) {
+        this.defaultBranchCache.delete(cacheKey);
+        this.defaultBranchCache.set(cacheKey, cached);
+
+        return cached.branch;
+      }
+
+      if (cached !== undefined) {
+        this.defaultBranchCache.delete(cacheKey);
+      }
+
+      const fallback = defaultBranchFallbackCache.get(cacheKey);
+
+      if (fallback !== undefined) return fallback;
 
       try {
         const raw = await this.gh(invocation, ["api", `repos/${repo}`], 15_000);
         const branch = repoMetaSchema.parse(JSON.parse(raw)).default_branch || "main";
-        defaultBranchCache.set(key, branch);
+        this.defaultBranchCache.delete(cacheKey);
+        this.defaultBranchCache.set(cacheKey, {
+          branch,
+          expiresAt: Date.now() + GithubAutoSolve.DEFAULT_BRANCH_TTL_MS,
+        });
+
+        while (this.defaultBranchCache.size > GithubAutoSolve.DEFAULT_BRANCH_CACHE_MAX) {
+          const oldest = this.defaultBranchCache.keys().next().value;
+
+          if (oldest === undefined) break;
+          this.defaultBranchCache.delete(oldest);
+        }
 
         return branch;
       } catch (error) {
         if (connection === "app") throw error;
-        defaultBranchCache.set(key, "main");
+        defaultBranchFallbackCache.set(cacheKey, "main");
 
         return "main";
       }
@@ -1567,15 +1632,29 @@ export class GithubAutoSolve {
       triggers.includes("all") ||
       (connection === "app" && triggers.includes("ci_activity"))
     ) {
-      for (const loc of scopedLocations.slice(0, 20)) {
-        const defaultBranch = await getDefaultBranch(loc.repo);
-        const runs = await getRuns(loc.repo);
+      const targets = scopedLocations.slice(0, 20);
+      let nextIndex = 0;
 
-        for (const run of latestRunsPerStream(runs)) {
-          if (!isFailingConclusion(run.conclusion)) continue;
-          addCiCandidate(loc.repo, "actions_failure", "", run, defaultBranch);
+      const worker = async () => {
+        while (nextIndex < targets.length) {
+          const loc = targets[nextIndex++];
+
+          if (!loc) return;
+
+          const [defaultBranch, runs] = await Promise.all([
+            getDefaultBranch(loc.repo),
+            getRuns(loc.repo),
+          ]);
+
+          for (const run of latestRunsPerStream(runs)) {
+            if (!isFailingConclusion(run.conclusion)) continue;
+            addCiCandidate(loc.repo, "actions_failure", "", run, defaultBranch);
+          }
         }
-      }
+      };
+
+      const workerCount = Math.min(GithubAutoSolve.REPO_CHECK_CONCURRENCY, targets.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
     }
 
     const sorted = [...candidates.values()].sort((a, b) => {

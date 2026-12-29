@@ -57,6 +57,7 @@ import { requestInboxActor } from "../inbox.js";
 import { releasePluginThreadWorkspace } from "../../services/threads/plugin-workspace-release.js";
 import { requirePublicThread } from "../../services/lib/entity-lookup.js";
 import { callHostRetryableOnlineRpc } from "../../services/hosts/online-rpc.js";
+import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
 import { requireThreadStorageTarget } from "../../services/threads/thread-storage.js";
 import { toThreadQueuedMessage } from "../../services/threads/thread-queued-messages.js";
 import {
@@ -117,6 +118,102 @@ import {
 import { toThreadResponseFromThread } from "../../services/threads/thread-runtime-display.js";
 
 const THREAD_WAIT_MAX_MS = 60_000;
+
+const THREAD_STORAGE_FILES_CACHE_TTL_MS = 5_000;
+
+const THREAD_STORAGE_FILES_CACHE_MAX_ENTRIES = 64;
+
+interface ThreadStorageFilesPayload {
+  files: HostDaemonOnlineRpcResult<"host.list_files">["files"];
+  truncated: boolean;
+  storageRootPath: string;
+}
+
+function createThreadStorageFilesCache<TValue>() {
+  const settled = new Map<
+    string,
+    { threadId: string; value: TValue; expiresAt: number }
+  >();
+
+  const pending = new Map<string, Promise<TValue>>();
+
+  function start(
+    key: string,
+    threadId: string,
+    load: () => Promise<TValue>,
+  ): Promise<TValue> {
+    const flight = load()
+      .then((value) => {
+        if (pending.get(key) === flight) {
+          settled.delete(key);
+
+          while (settled.size >= THREAD_STORAGE_FILES_CACHE_MAX_ENTRIES) {
+            const oldest = settled.keys().next();
+
+            if (oldest.done) break;
+            settled.delete(oldest.value);
+          }
+
+          settled.set(key, {
+            threadId,
+            value,
+            expiresAt: Date.now() + THREAD_STORAGE_FILES_CACHE_TTL_MS,
+          });
+        }
+
+        return value;
+      })
+      .finally(() => {
+        if (pending.get(key) === flight) {
+          pending.delete(key);
+        }
+      });
+
+    pending.set(key, flight);
+
+    return flight;
+  }
+
+  return {
+    getOrLoad(
+      key: string,
+      threadId: string,
+      load: () => Promise<TValue>,
+    ): Promise<TValue> {
+      const entry = settled.get(key);
+
+      if (entry !== undefined) {
+        settled.delete(key);
+        settled.set(key, entry);
+
+        if (entry.expiresAt > Date.now()) {
+          return Promise.resolve(entry.value);
+        }
+
+        if (!pending.has(key)) {
+          void start(key, threadId, load).catch(() => undefined);
+        }
+
+        return Promise.resolve(entry.value);
+      }
+
+      const inFlight = pending.get(key);
+
+      if (inFlight !== undefined) {
+        return inFlight;
+      }
+
+      return start(key, threadId, load);
+    },
+    invalidateThread(threadId: string): void {
+      for (const [key, entry] of settled) {
+        if (entry.threadId === threadId) {
+          settled.delete(key);
+        }
+      }
+    },
+  };
+}
 
 function resolveThreadProviderDisplayName(
   deps: Pick<AppDeps, "providerRegistry">,
@@ -229,6 +326,10 @@ export function registerThreadDataRoutes(
   const routes = publicApiRoutes.threads;
   const timelineCache = createThreadTimelineCache();
   const timelineLatestRowsCache = createTimelineLatestRowsCache();
+
+  const storageFilesCache =
+    createThreadStorageFilesCache<ThreadStorageFilesPayload>();
+
   const timelineDeltaFloorByThreadId = new Map<string, number>();
   deps.hub.onChangedMessage((message) => {
     if (message.entity !== "thread") {
@@ -246,6 +347,7 @@ export function registerThreadDataRoutes(
       timelineDeltaFloorByThreadId.delete(message.id);
       timelineCache.invalidateThread(message.id);
       timelineLatestRowsCache.invalidateThread(message.id);
+      storageFilesCache.invalidateThread(message.id);
 
       return;
     }
@@ -1168,9 +1270,11 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.storageFiles, async (context, query) => {
+    const threadId = context.req.param("id");
+
     const target = await requireThreadStorageTarget(
       deps,
-      context.req.param("id"),
+      threadId,
       getRequestPrincipal(context).userId,
     );
 
@@ -1182,38 +1286,53 @@ export function registerThreadDataRoutes(
 
     const limit = parseFileListLimit(query.limit);
 
-    try {
-      const result = await callHostRetryableOnlineRpc(deps, {
-        hostId: target.hostId,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-        command: {
-          type: "host.list_files",
-          followRootSymlink: false,
-          path: target.storagePath,
-          ...(query.query ? { query: query.query } : {}),
-          limit,
-          includeHidden: THREAD_STORAGE_PATH_LIST_INCLUDE_HIDDEN,
-          respectGitIgnore: false,
-          excludeNames: [...DEFAULT_PATH_LIST_EXCLUDE_NAMES],
-        },
-      });
+    const cacheKey = JSON.stringify([
+      target.hostId,
+      target.storagePath,
+      query.query ?? "",
+      limit,
+    ]);
 
-      return context.json({
-        files: result.files,
-        truncated: result.truncated,
-        storageRootPath: target.storagePath,
-      });
-    } catch (error) {
-      if (error instanceof ApiError && error.body.code === "ENOENT") {
-        return context.json({
-          files: [],
-          truncated: false,
-          storageRootPath: target.storagePath,
-        });
-      }
+    const payload = await storageFilesCache.getOrLoad(
+      cacheKey,
+      threadId,
+      async () => {
+        try {
+          const result = await callHostRetryableOnlineRpc(deps, {
+            hostId: target.hostId,
+            timeoutMs: COMMAND_TIMEOUT_MS,
+            command: {
+              type: "host.list_files",
+              followRootSymlink: false,
+              path: target.storagePath,
+              ...(query.query ? { query: query.query } : {}),
+              limit,
+              includeHidden: THREAD_STORAGE_PATH_LIST_INCLUDE_HIDDEN,
+              respectGitIgnore: false,
+              excludeNames: [...DEFAULT_PATH_LIST_EXCLUDE_NAMES],
+            },
+          });
 
-      throw error;
-    }
+          return {
+            files: result.files,
+            truncated: result.truncated,
+            storageRootPath: target.storagePath,
+          };
+        } catch (error) {
+          if (error instanceof ApiError && error.body.code === "ENOENT") {
+            return {
+              files: [],
+              truncated: false,
+              storageRootPath: target.storagePath,
+            };
+          }
+
+          throw error;
+        }
+      },
+    );
+
+    return context.json(payload);
   });
 
   get(routes.storageLocation, async (context) => {

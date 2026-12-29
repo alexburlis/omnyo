@@ -919,6 +919,7 @@ describe("desktop notification owner", () => {
     const args = options();
 
     const safeParseSpy = vi.spyOn(serverMessageLenientSchema, "safeParse");
+    const jsonParseSpy = vi.spyOn(JSON, "parse");
 
     const owner = startDesktopNotifications({
       ...args,
@@ -933,6 +934,7 @@ describe("desktop notification owner", () => {
       const [socket] = await once(websocket, "connection");
       await vi.waitFor(() => expect(pendingRequests).toBeGreaterThanOrEqual(1));
       safeParseSpy.mockClear();
+      jsonParseSpy.mockClear();
 
       for (let i = 0; i < 10; i += 1) {
         socket.send(
@@ -970,6 +972,7 @@ describe("desktop notification owner", () => {
       );
 
       await vi.waitFor(() => expect(safeParseSpy).toHaveBeenCalledTimes(1));
+      expect(jsonParseSpy).toHaveBeenCalledTimes(2);
       expect(safeParseSpy.mock.calls[0]?.[0]).toMatchObject({
         type: "changed",
         entity: "system",
@@ -977,6 +980,7 @@ describe("desktop notification owner", () => {
       });
       expect(args.onError).not.toHaveBeenCalled();
     } finally {
+      jsonParseSpy.mockRestore();
       safeParseSpy.mockRestore();
       owner.stop();
 

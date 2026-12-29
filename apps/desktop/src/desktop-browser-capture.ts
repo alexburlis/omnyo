@@ -18,6 +18,10 @@ type CaptureContents = Pick<
   };
 };
 
+const SCREENSHOT_KICK_INTERVAL_MS = 200;
+
+const SCREENSHOT_MAX_KICKS = 5;
+
 const screenshotSchema = z.object({
   data: z
     .string()
@@ -49,7 +53,27 @@ export async function captureDesktopBrowserCdpScreenshot(
     });
 
   const frames = async () => {
-    while (!finished) {
+    for (
+      let attempt = 0;
+      attempt < SCREENSHOT_MAX_KICKS && !finished;
+      attempt += 1
+    ) {
+      if (attempt > 0) {
+        await Promise.race([
+          stopped,
+          new Promise<void>((resolve) => {
+            frameTimer = setTimeout(resolve, SCREENSHOT_KICK_INTERVAL_MS);
+          }),
+        ]);
+
+        if (frameTimer !== undefined) {
+          clearTimeout(frameTimer);
+          frameTimer = undefined;
+        }
+
+        if (finished) break;
+      }
+
       await Promise.race([
         stopped,
         contents
@@ -58,16 +82,6 @@ export async function captureDesktopBrowserCdpScreenshot(
             if (contents.isDestroyed()) throw error;
           }),
       ]);
-
-      if (finished) break;
-      await Promise.race([
-        stopped,
-        new Promise<void>((resolve) => {
-          frameTimer = setTimeout(resolve, 16);
-        }),
-      ]);
-
-      if (frameTimer !== undefined) clearTimeout(frameTimer);
     }
 
     return command;

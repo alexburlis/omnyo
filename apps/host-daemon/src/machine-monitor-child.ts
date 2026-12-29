@@ -1,4 +1,10 @@
+import { setDefaultResultOrder } from "node:dns";
 import { MACHINE_PING_MS, type MachineMetrics } from "@omnyo/domain";
+
+try {
+  setDefaultResultOrder("ipv4first");
+} catch {}
+
 import { createMachineSampler } from "./machine-metrics.js";
 import type { MachineMonitorConfig } from "./machine-monitor.js";
 

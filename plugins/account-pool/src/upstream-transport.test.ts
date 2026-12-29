@@ -437,3 +437,36 @@ it("ties wire events to one outgoing POST per overlapping handoff", async () => 
     ]);
   }
 });
+
+it("configures explicit 5s IPv4 connect options on EnvHttpProxyAgent", async () => {
+  const constructorCalls: unknown[] = [];
+
+  try {
+    vi.resetModules();
+    vi.doMock("undici", () => ({
+      EnvHttpProxyAgent: class MockEnvHttpProxyAgent {
+        constructor(options: unknown) {
+          constructorCalls.push(options);
+        }
+
+        destroy() {
+          return Promise.resolve();
+        }
+      },
+    }));
+
+    const mod = await import("./upstream-transport.js");
+    const transport = mod.createUpstreamTransport();
+    await transport.destroy();
+
+    expect(constructorCalls).toEqual([
+      {
+        allowH2: false,
+        connect: { timeout: 5_000, family: 4 },
+      },
+    ]);
+  } finally {
+    vi.doUnmock("undici");
+    vi.resetModules();
+  }
+});

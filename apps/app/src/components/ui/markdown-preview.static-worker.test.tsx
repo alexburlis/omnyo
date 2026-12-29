@@ -168,3 +168,21 @@ it("preserves selection at completion and hides superseded static content", asyn
   await act(async () => worker().reply());
   expect(view.container.textContent?.endsWith(" appended")).toBe(true);
 });
+
+it("uses the worker for completed messages over 20k chars while keeping streaming messages of that size on the main thread", async () => {
+  const medium = "**Reply** " + "y".repeat(25_000);
+  const streaming = render(preview(medium, { streamingTail: true }));
+  expect(ControlledWorker.current).toBeUndefined();
+  expect(streaming.container.querySelector("strong")?.textContent).toBe(
+    "Reply",
+  );
+  streaming.unmount();
+
+  const completed = render(preview(medium, { incrementalBlocks: true }));
+  expect(ControlledWorker.current).toBeDefined();
+  expect(within(completed.container).getByRole("status")).toBeDefined();
+  await act(async () => worker().reply());
+  expect(completed.container.querySelector("strong")?.textContent).toBe(
+    "Reply",
+  );
+});

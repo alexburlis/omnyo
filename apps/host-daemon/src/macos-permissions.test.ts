@@ -1,9 +1,13 @@
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   inspectMacosPermissions,
+  isMacosAppReplaced,
   loadedAppWasReplaced,
   parseScreenRecordingPreflightOutput,
+  resetMacosPermissionsCacheForTest,
 } from "./macos-permissions.js";
 
 function coordinatorPlist(programArgs: string[]): string {
@@ -412,5 +416,87 @@ describe("inspectMacosPermissions", () => {
     expect(parseScreenRecordingPreflightOutput("execution error")).toBe(
       "unknown",
     );
+  });
+
+  afterEach(() => {
+    resetMacosPermissionsCacheForTest();
+    vi.doUnmock("./lib/exec-absolute-file.js");
+    vi.restoreAllMocks();
+  });
+
+  it("caches inspection results for 5 minutes unless refreshed", async () => {
+    let nowMs = Date.parse("2026-12-09T15:00:00.000Z");
+    const probePath = vi.fn(() => "granted" as const);
+    const probeScreenRecording = vi.fn(() => "granted" as const);
+
+    const readPsOutput = vi.fn(
+      () => " 5150     1 /opt/homebrew/bin/node dev-daemon.js",
+    );
+
+    const base = {
+      platform: "darwin" as const,
+      pid: 5150,
+      homeDir: "/Users/alex",
+      dataDir: "/tmp/omnyo-cache-test",
+      env: {},
+      now: () => new Date(nowMs),
+      useCache: true,
+      canonicalPath: (target: string) => target,
+      isExecutable: () => true,
+      probePath,
+      probeScreenRecording,
+      readPsOutput,
+      readdir: () => [],
+    };
+
+    const first = await inspectMacosPermissions(base);
+    expect(probePath).toHaveBeenCalledTimes(1);
+
+    nowMs += 4 * 60_000 + 59_000;
+    const cached = await inspectMacosPermissions(base);
+    expect(cached).toBe(first);
+    expect(probePath).toHaveBeenCalledTimes(1);
+    expect(probeScreenRecording).toHaveBeenCalledTimes(1);
+    expect(readPsOutput).toHaveBeenCalledTimes(1);
+
+    nowMs += 1_000;
+    await inspectMacosPermissions(base);
+    expect(probePath).toHaveBeenCalledTimes(2);
+
+    await inspectMacosPermissions({ ...base, refresh: true });
+    expect(probePath).toHaveBeenCalledTimes(3);
+  });
+
+  it("caches isMacosAppReplaced keyed by executable stat identity", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omnyo-lsof-cache-"));
+    const executable = join(dir, "Omnyo");
+    writeFileSync(executable, "bin");
+
+    const execMock = vi.fn(async () => ({
+      stdout: "p503\nftxt\nD0x0\ni0\nn/Other\n",
+    }));
+
+    try {
+      vi.resetModules();
+      vi.doMock("./lib/exec-absolute-file.js", () => ({
+        execAbsoluteFileWithQos: execMock,
+      }));
+      const mod = await import("./macos-permissions.js");
+      const { statSync } = await import("node:fs");
+      const info = statSync(executable, { bigint: true });
+
+      execMock.mockResolvedValue({
+        stdout: `p503\nftxt\nD0x${info.dev.toString(16)}\ni${info.ino.toString()}\nn${executable}\n`,
+      });
+
+      expect(await mod.isMacosAppReplaced(503, executable)).toBe(false);
+      expect(await mod.isMacosAppReplaced(503, executable)).toBe(false);
+      expect(execMock).toHaveBeenCalledTimes(1);
+      expect(isMacosAppReplaced).toBeDefined();
+    } finally {
+      vi.doUnmock("./lib/exec-absolute-file.js");
+      vi.resetModules();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

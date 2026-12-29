@@ -957,6 +957,7 @@ describe("SplitThreadArea", () => {
     expect(paneA?.className).toContain("absolute");
     expect(paneB?.className).toContain("invisible");
     expect(paneB?.getAttribute("aria-hidden")).toBe("true");
+    expect(paneB?.getAttribute("data-hidden-by-maximize")).toBe("true");
     expect(paneB?.style.contentVisibility).toBe("hidden");
     expect(screen.getByTestId("draft-thr-b")).toBeTruthy();
     expect(store.get(splitLayoutAtom)?.root).toEqual(initialLayout.root);
@@ -966,6 +967,7 @@ describe("SplitThreadArea", () => {
 
     expect(paneA?.getAttribute("data-maximized")).toBeNull();
     expect(paneB?.className).not.toContain("invisible");
+    expect(paneB?.getAttribute("data-hidden-by-maximize")).toBeNull();
     expect(paneB?.style.contentVisibility).toBe("");
     expect(
       (screen.getByTestId("draft-thr-b") as HTMLTextAreaElement).value,

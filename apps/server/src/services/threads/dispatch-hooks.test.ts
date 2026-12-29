@@ -5,7 +5,10 @@ import {
   runWithPluginSdkCaller,
 } from "../plugins/plugin-api.js";
 import { setPluginHookProvider } from "../plugins/plugin-extension-bridge.js";
-import { runMessageDispatchHookPass } from "./dispatch-hooks.js";
+import {
+  runMessageDispatchHookPass,
+  withEvaluationLock,
+} from "./dispatch-hooks.js";
 
 const testCaller = {
   user: { userId: "local-owner", role: "owner" as const },
@@ -128,5 +131,79 @@ describe("plugin SDK caller isolation", () => {
     expect(outcome).toEqual({ kind: "proceed" });
     expect(callerInsideHook).toBe(false);
     expect(callerInsideHookAfterAwait).toBe(false);
+  });
+
+  it("runs evaluation locks concurrently for different threads and serializes per thread", async () => {
+    const events: string[] = [];
+    let releaseA1!: () => void;
+    let releaseB1!: () => void;
+    let markA1Started!: () => void;
+    let markB1Started!: () => void;
+
+    const a1Started = new Promise<void>((resolve) => {
+      markA1Started = resolve;
+    });
+
+    const b1Started = new Promise<void>((resolve) => {
+      markB1Started = resolve;
+    });
+
+    const a1 = withEvaluationLock("thr_a", async () => {
+      events.push("a1:start");
+      markA1Started();
+      await new Promise<void>((resolve) => {
+        releaseA1 = resolve;
+      });
+      events.push("a1:end");
+
+      return "a1";
+    });
+
+    const a2 = withEvaluationLock("thr_a", async () => {
+      events.push("a2:start");
+      events.push("a2:end");
+
+      return "a2";
+    });
+
+    const b1 = withEvaluationLock("thr_b", async () => {
+      events.push("b1:start");
+      markB1Started();
+      await new Promise<void>((resolve) => {
+        releaseB1 = resolve;
+      });
+      events.push("b1:end");
+
+      return "b1";
+    });
+
+    await Promise.all([a1Started, b1Started]);
+    expect(events).toEqual(["a1:start", "b1:start"]);
+
+    releaseB1();
+    await expect(b1).resolves.toBe("b1");
+    expect(events).not.toContain("a2:start");
+
+    releaseA1();
+    await expect(a1).resolves.toBe("a1");
+    await expect(a2).resolves.toBe("a2");
+    expect(events).toEqual([
+      "a1:start",
+      "b1:start",
+      "b1:end",
+      "a1:end",
+      "a2:start",
+      "a2:end",
+    ]);
+
+    await expect(
+      withEvaluationLock("thr_a", async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+
+    await expect(withEvaluationLock("thr_a", async () => "ok")).resolves.toBe(
+      "ok",
+    );
   });
 });

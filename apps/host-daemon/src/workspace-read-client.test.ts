@@ -134,7 +134,7 @@ afterEach(async () => {
 });
 
 describe("isolated Git reader lifecycle", () => {
-  it("reuses active repositories, retires idle helper PIDs, and recreates the same Git result", async () => {
+  it("shares one warm Git/mutating reader across repositories, retires it when idle, and recreates the same Git result", async () => {
     const repos = await Promise.all([repository(), repository()]);
     const owner = mutator(repos[0]!);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -146,14 +146,13 @@ describe("isolated Git reader lifecycle", () => {
     for (const result of results)
       expect(result.branches).toEqual(["main", "topic"]);
     const initialPids = runningPids();
-    expect(initialPids).toHaveLength(2);
+    expect(initialPids).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(44_000);
     expect(await branches(owner, `${repos[0]}/.`)).toEqual(results[0]);
     expect(runningPids()).toEqual(initialPids);
-    await vi.advanceTimersByTimeAsync(1_000);
-    await waitForExit([initialPids[1]!]);
-    expect(runningPids()).toEqual([initialPids[0]]);
     await vi.advanceTimersByTimeAsync(44_000);
+    expect(runningPids()).toEqual(initialPids);
+    await vi.advanceTimersByTimeAsync(1_000);
     await waitForExit();
 
     expect(await branches(owner, repos[0]!)).toEqual(results[0]);
@@ -414,7 +413,7 @@ describe("isolated filesystem reader pool", () => {
     await waitForExit();
   });
 
-  it("caps active pool readers at 2, queues abortable waiters cleanly, and bounds gitReaders at 2", async () => {
+  it("caps active pool readers at 2, queues abortable waiters cleanly, and shares one warm git/mutating child", async () => {
     const repos = await Promise.all(
       Array.from({ length: 6 }, () => repository()),
     );
@@ -441,7 +440,7 @@ describe("isolated filesystem reader pool", () => {
 
     const owner = mutator(directory);
     await Promise.all(repos.map((repo) => branches(owner, repo)));
-    expect(runningPids().length).toBeLessThanOrEqual(3);
+    expect(runningPids().length).toBeLessThanOrEqual(1);
   });
 });
 

@@ -834,6 +834,25 @@ export function WorldSurface({
     gridRendererRef.current.attach(gridCanvasRef.current);
     edgesRendererRef.current.attach(edgesCanvasRef.current);
     applyViewportToDom(viewportRef.current, true, true);
+
+    return () => {
+      if (canvasDrawRafRef.current !== undefined) {
+        window.cancelAnimationFrame(canvasDrawRafRef.current);
+        canvasDrawRafRef.current = undefined;
+      }
+
+      if (edgeDrawRafRef.current !== undefined) {
+        window.cancelAnimationFrame(edgeDrawRafRef.current);
+        edgeDrawRafRef.current = undefined;
+      }
+
+      gridRendererRef.current.release();
+      edgesRendererRef.current.release();
+    };
+  }, [applyViewportToDom]);
+
+  useLayoutEffect(() => {
+    applyViewportToDom(viewportRef.current, true, true);
   }, [applyViewportToDom, layout.islands, projection, size.width, size.height]);
 
   useLayoutEffect(() => {

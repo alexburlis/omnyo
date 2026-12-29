@@ -1,3 +1,4 @@
+import { getEnvironment, listProjectSourcesByProjectIds } from "@omnyo/db";
 import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import type { WorkSessionDeps } from "../../types.js";
@@ -31,6 +32,66 @@ const branchOptionsCaches = new WeakMap<
 
 const subscribedGitSourceCacheDbs = new WeakSet<object>();
 
+function normalizeSourcePath(filePath: string): string {
+  return filePath.replace(/(?<=[^:\\/])[\\/]+$/u, "");
+}
+
+function matchesHostPathKey(
+  key: string,
+  hostId: string,
+  normalizedPath: string,
+): boolean {
+  const separatorIndex = key.indexOf("\0");
+
+  if (separatorIndex === -1) return false;
+
+  return (
+    key.slice(0, separatorIndex) === hostId &&
+    normalizeSourcePath(key.slice(separatorIndex + 1)) === normalizedPath
+  );
+}
+
+function matchesBranchCacheSource(
+  key: string,
+  hostId: string,
+  normalizedPath: string,
+): boolean {
+  try {
+    const parsed = JSON.parse(key) as unknown;
+
+    return (
+      Array.isArray(parsed) &&
+      parsed[0] === hostId &&
+      typeof parsed[1] === "string" &&
+      normalizeSourcePath(parsed[1]) === normalizedPath
+    );
+  } catch {
+    return false;
+  }
+}
+
+function invalidateSources(
+  inspectionCache: AsyncTtlMemo<string, GitSourceInspectionResult> | undefined,
+  branchCache: AsyncTtlMemo<string, GitBranchOptionsResult> | undefined,
+  targets: readonly { hostId: string; path: string }[],
+): void {
+  const normalizedTargets = targets.map((target) => ({
+    hostId: target.hostId,
+    normalizedPath: normalizeSourcePath(target.path),
+  }));
+
+  inspectionCache?.invalidateWhere((key) =>
+    normalizedTargets.some((target) =>
+      matchesHostPathKey(key, target.hostId, target.normalizedPath),
+    ),
+  );
+  branchCache?.invalidateWhere((key) =>
+    normalizedTargets.some((target) =>
+      matchesBranchCacheSource(key, target.hostId, target.normalizedPath),
+    ),
+  );
+}
+
 function ensureGitSourceCacheSubscription(deps: WorkSessionDeps): void {
   if (subscribedGitSourceCacheDbs.has(deps.db)) return;
   subscribedGitSourceCacheDbs.add(deps.db);
@@ -47,6 +108,13 @@ function ensureGitSourceCacheSubscription(deps: WorkSessionDeps): void {
           change === "host-connected" || change === "host-disconnected",
       )
     ) {
+      if (!message.id) {
+        inspectionCache?.clear();
+        branchCache?.clear();
+
+        return;
+      }
+
       const prefix = `${message.id}\0`;
       const branchPrefix = `${JSON.stringify([message.id]).slice(0, -1)},`;
 
@@ -57,11 +125,55 @@ function ensureGitSourceCacheSubscription(deps: WorkSessionDeps): void {
     }
 
     if (
-      (message.entity === "environment" &&
-        message.changes.includes("git-refs-changed")) ||
-      (message.entity === "project" &&
-        message.changes.includes("project-sources-changed"))
+      message.entity === "environment" &&
+      message.changes.includes("git-refs-changed")
     ) {
+      if (!message.id) {
+        inspectionCache?.clear();
+        branchCache?.clear();
+
+        return;
+      }
+
+      try {
+        const environment = getEnvironment(deps.db, message.id);
+
+        if (environment?.hostId && environment.path) {
+          invalidateSources(inspectionCache, branchCache, [
+            { hostId: environment.hostId, path: environment.path },
+          ]);
+
+          return;
+        }
+      } catch {}
+
+      inspectionCache?.clear();
+      branchCache?.clear();
+
+      return;
+    }
+
+    if (
+      message.entity === "project" &&
+      message.changes.includes("project-sources-changed")
+    ) {
+      if (!message.id) {
+        inspectionCache?.clear();
+        branchCache?.clear();
+
+        return;
+      }
+
+      try {
+        const sources = listProjectSourcesByProjectIds(deps.db, [message.id]);
+
+        if (sources.length > 0) {
+          invalidateSources(inspectionCache, branchCache, sources);
+
+          return;
+        }
+      } catch {}
+
       inspectionCache?.clear();
       branchCache?.clear();
     }
@@ -78,6 +190,7 @@ function getInspectionCache(
     cache = createAsyncTtlMemo<string, GitSourceInspectionResult>({
       ttlMs: GIT_SOURCE_INSPECTION_TTL_MS,
       maxEntries: MAX_GIT_SOURCE_CACHE_ENTRIES,
+      staleWhileRevalidate: true,
     });
     gitSourceInspectionCaches.set(deps.db, cache);
   }
@@ -95,6 +208,7 @@ function getBranchOptionsCache(
     cache = createAsyncTtlMemo<string, GitBranchOptionsResult>({
       ttlMs: BRANCH_OPTIONS_TTL_MS,
       maxEntries: MAX_GIT_SOURCE_CACHE_ENTRIES,
+      staleWhileRevalidate: true,
     });
     branchOptionsCaches.set(deps.db, cache);
   }

@@ -126,6 +126,7 @@ describe("workspace GitHub App custody", () => {
         credential: relayCredential,
       }),
     );
+    hosted.clearTokenCache();
     await expect(reader.issue(request)).rejects.toThrow(
       "untrusted-relay-origin",
     );
@@ -429,7 +430,10 @@ describe("workspace GitHub App custody", () => {
   });
 
   it("caches issued installation tokens, deduplicates concurrent requests, and clears on invalidation", async () => {
-    const store = storage();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-29T08:00:00Z"));
+    const customSpy = vi.fn(async (): Promise<string | undefined> => undefined);
+    const store = { ...storage(), custom: customSpy };
     store.credential.mockResolvedValue(
       JSON.stringify({
         baseUrl: "https://omnyo.link",
@@ -465,27 +469,48 @@ describe("workspace GitHub App custody", () => {
       });
     });
 
-    const integration = createIntegration(store, transport as typeof fetch);
+    try {
+      const integration = createIntegration(store, transport as typeof fetch);
 
-    await Promise.all([integration.status(), integration.status()]);
-    expect(statusCalls).toBe(1);
+      await Promise.all([integration.status(), integration.status()]);
+      expect(statusCalls).toBe(1);
+      expect(customSpy).toHaveBeenCalledTimes(1);
+      expect(store.credential).toHaveBeenCalledTimes(1);
 
-    const [first, second] = await Promise.all([
-      integration.issueReadToken(request.repository),
-      integration.issueReadToken(request.repository),
-    ]);
+      const [first, second] = await Promise.all([
+        integration.issueReadToken(request.repository),
+        integration.issueReadToken(request.repository),
+      ]);
 
-    expect(first).toBe(token);
-    expect(second).toBe(token);
-    expect(tokenCalls).toBe(1);
+      expect(first).toBe(token);
+      expect(second).toBe(token);
+      expect(tokenCalls).toBe(1);
+      expect(store.audit).toHaveBeenCalledTimes(1);
 
-    expect(await integration.issueReadToken(request.repository)).toBe(token);
-    expect(tokenCalls).toBe(1);
+      const customAfterMint = customSpy.mock.calls.length;
+      const credentialAfterMint = store.credential.mock.calls.length;
 
-    integration.clearTokenCache();
-    await integration.status();
-    await integration.issueReadToken(request.repository);
-    expect(statusCalls).toBe(2);
-    expect(tokenCalls).toBe(2);
+      expect(await integration.issueReadToken(request.repository)).toBe(token);
+      expect(tokenCalls).toBe(1);
+      expect(store.audit).toHaveBeenCalledTimes(1);
+      expect(customSpy).toHaveBeenCalledTimes(customAfterMint);
+      expect(store.credential).toHaveBeenCalledTimes(credentialAfterMint);
+
+      vi.advanceTimersByTime(60_001);
+      expect(await integration.issueReadToken(request.repository)).toBe(token);
+      expect(tokenCalls).toBe(1);
+      expect(store.audit).toHaveBeenCalledTimes(1);
+      expect(customSpy).toHaveBeenCalledTimes(customAfterMint + 1);
+      expect(store.credential).toHaveBeenCalledTimes(credentialAfterMint + 1);
+
+      integration.clearTokenCache();
+      await integration.status();
+      await integration.issueReadToken(request.repository);
+      expect(statusCalls).toBe(2);
+      expect(tokenCalls).toBe(2);
+      expect(store.audit).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -36,20 +36,23 @@ export function useThreadStorageViewer({
 interface ShouldLoadThreadStorageFileListArgs {
   hasThread: boolean;
   isSecondaryPanelOpen: boolean;
+  activeTabKind?: FixedPanelTab["kind"] | null;
   secondaryTabs: readonly Pick<FixedPanelTab, "kind">[];
 }
 
 export function shouldLoadThreadStorageFileList({
   hasThread,
   isSecondaryPanelOpen,
+  activeTabKind,
   secondaryTabs,
 }: ShouldLoadThreadStorageFileListArgs): boolean {
   if (!hasThread) {
     return false;
   }
 
-  return (
-    isSecondaryPanelOpen ||
-    secondaryTabs.some((tab) => tab.kind === "thread-storage-file-preview")
-  );
+  if (secondaryTabs.some((tab) => tab.kind === "thread-storage-file-preview")) {
+    return true;
+  }
+
+  return isSecondaryPanelOpen && activeTabKind === "thread-info";
 }

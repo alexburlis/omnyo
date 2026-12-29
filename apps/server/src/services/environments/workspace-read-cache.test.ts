@@ -329,4 +329,65 @@ describe("WorkspaceReadCaches", () => {
     caches.invalidateHost("host-1");
     expect(await primed.readBoth()).toEqual({ status: 3, pullRequest: 3 });
   });
+
+  it("serves stale status immediately on git-refs-changed while refreshing in the background and hard-invalidates on delete", async () => {
+    const hub = createFakeHub();
+    const clock = createClock();
+    const caches = new WorkspaceReadCaches({ hub, now: clock.now });
+
+    const updatedStatus = {
+      outcome: "unavailable" as const,
+      failure: {
+        code: "unknown" as const,
+        workspacePath: "/tmp/env-1-updated",
+        message: "updated",
+      },
+    };
+
+    const statusLoads = createCounter<typeof statusResult>([]);
+    const first = caches.status.read({ ...READ, load: statusLoads.load });
+    statusLoads.loads[0]?.resolve(statusResult);
+    expect(await first).toEqual(statusResult);
+
+    hub.emit({
+      type: "changed",
+      entity: "environment",
+      id: "env-1",
+      changes: ["git-refs-changed"],
+    });
+
+    const swr = await caches.status.read({ ...READ, load: statusLoads.load });
+    expect(swr).toEqual(statusResult);
+    expect(statusLoads.loads).toHaveLength(2);
+
+    statusLoads.loads[1]?.resolve(updatedStatus);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(
+      await caches.status.read({ ...READ, load: statusLoads.load }),
+    ).toEqual(updatedStatus);
+
+    hub.emit({
+      type: "changed",
+      entity: "environment",
+      id: "env-1",
+      changes: ["environment-deleted"],
+    });
+
+    let settled = false;
+
+    const afterDelete = caches.status
+      .read({ ...READ, load: statusLoads.load })
+      .then((value) => {
+        settled = true;
+
+        return value;
+      });
+
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(statusLoads.loads).toHaveLength(3);
+    statusLoads.loads[2]?.resolve(statusResult);
+    expect(await afterDelete).toEqual(statusResult);
+  });
 });

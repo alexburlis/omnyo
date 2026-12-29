@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { experimental_REASONING_PRESENTATION as REASONING_PRESENTATION } from "@omnyo/plugin-sdk/provider-bridge";
 import {
   experimental_createDeltaTranslationTestHarness as createDeltaTranslationTestHarness,
@@ -306,6 +306,91 @@ describe("codex thread lifecycle translation", () => {
         },
       },
     ]);
+  });
+
+  it("throttles unchanged and pure timeUsedSeconds goal ticks per thread while emitting meaningful changes immediately", () => {
+    vi.useFakeTimers();
+
+    try {
+      vi.setSystemTime(new Date("2026-12-29T08:00:00Z"));
+      const h = createHarness();
+
+      const goalEvent = (
+        threadId: string,
+        patch: Partial<{
+          objective: string;
+          status: "active" | "paused" | "completed";
+          tokenBudget: number | null;
+          tokensUsed: number;
+          timeUsedSeconds: number;
+        }> = {},
+      ) =>
+        codexEvent("thread/goal/updated", {
+          threadId,
+          turnId: null,
+          goal: {
+            threadId,
+            objective: patch.objective ?? "Finish the task",
+            status: patch.status ?? "active",
+            tokenBudget: patch.tokenBudget ?? 1000,
+            tokensUsed: patch.tokensUsed ?? 100,
+            timeUsedSeconds: patch.timeUsedSeconds ?? 5,
+            createdAt: 0,
+            updatedAt: 0,
+          },
+        });
+
+      expect(h.translate(goalEvent("t1"))).toHaveLength(1);
+
+      expect(h.translate(goalEvent("t2"))).toHaveLength(1);
+
+      vi.advanceTimersByTime(10_000);
+      expect(h.translate(goalEvent("t1", { timeUsedSeconds: 15 }))).toEqual([]);
+      expect(h.translate(goalEvent("t1", { timeUsedSeconds: 15 }))).toEqual([]);
+
+      expect(h.translate(goalEvent("t1", { tokensUsed: 250 }))).toHaveLength(1);
+      vi.advanceTimersByTime(1_000);
+      expect(
+        h.translate(goalEvent("t1", { tokensUsed: 250, status: "paused" })),
+      ).toHaveLength(1);
+
+      vi.advanceTimersByTime(59_999);
+      expect(
+        h.translate(
+          goalEvent("t1", {
+            tokensUsed: 250,
+            status: "paused",
+            timeUsedSeconds: 75,
+          }),
+        ),
+      ).toEqual([]);
+
+      vi.advanceTimersByTime(1);
+      expect(
+        h.translate(
+          goalEvent("t1", {
+            tokensUsed: 250,
+            status: "paused",
+            timeUsedSeconds: 76,
+          }),
+        ),
+      ).toHaveLength(1);
+
+      expect(
+        h.translate(codexEvent("thread/goal/cleared", { threadId: "t1" })),
+      ).toHaveLength(1);
+      expect(
+        h.translate(
+          goalEvent("t1", {
+            tokensUsed: 250,
+            status: "paused",
+            timeUsedSeconds: 76,
+          }),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("translates thread/compacted scoped to its vouched turn", () => {

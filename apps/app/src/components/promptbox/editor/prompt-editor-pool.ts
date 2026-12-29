@@ -68,6 +68,8 @@ interface PooledPromptEditor {
   bindingsRef: { current: PromptEditorDynamicBindings };
 }
 
+const POST_CLAIM_WARMUP_DELAY_MS = 4_500;
+
 let standbyEditor: PooledPromptEditor | null = null;
 
 let warmupHandle: { kind: "idle" | "timeout"; id: number } | null = null;
@@ -253,7 +255,7 @@ export function hasWarmPromptEditor(): boolean {
   return standbyEditor !== null && !standbyEditor.editor.isDestroyed;
 }
 
-export function schedulePromptEditorWarmup(): void {
+export function schedulePromptEditorWarmup(delayMs = 0): void {
   if (
     import.meta.env.VITEST ||
     typeof window === "undefined" ||
@@ -271,17 +273,35 @@ export function schedulePromptEditorWarmup(): void {
     standbyEditor = createPooledPromptEditor();
   };
 
-  if (typeof window.requestIdleCallback === "function") {
-    warmupHandle = {
-      kind: "idle",
-      id: window.requestIdleCallback(warm, { timeout: 2_000 }),
-    };
-  } else {
+  const enqueueIdle = () => {
+    if (typeof window.requestIdleCallback === "function") {
+      warmupHandle = {
+        kind: "idle",
+        id: window.requestIdleCallback(warm, { timeout: 2_000 }),
+      };
+    } else {
+      warmupHandle = {
+        kind: "timeout",
+        id: window.setTimeout(warm, 50),
+      };
+    }
+  };
+
+  if (delayMs > 0) {
     warmupHandle = {
       kind: "timeout",
-      id: window.setTimeout(warm, 50),
+      id: window.setTimeout(() => {
+        warmupHandle = null;
+
+        if (hasWarmPromptEditor()) return;
+        enqueueIdle();
+      }, delayMs),
     };
+
+    return;
   }
+
+  enqueueIdle();
 }
 
 export interface ClaimedPromptEditor {
@@ -322,7 +342,7 @@ export function claimPromptEditor(
   }
 
   bindings.editorOptions.onCreate?.({ editor });
-  schedulePromptEditorWarmup();
+  schedulePromptEditorWarmup(POST_CLAIM_WARMUP_DELAY_MS);
 
   let destroyed = false;
 
@@ -341,7 +361,7 @@ export function claimPromptEditor(
         editor.destroy();
       }
 
-      schedulePromptEditorWarmup();
+      schedulePromptEditorWarmup(POST_CLAIM_WARMUP_DELAY_MS);
     },
   };
 }

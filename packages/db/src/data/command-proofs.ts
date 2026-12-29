@@ -7,7 +7,11 @@ export function listRecentCompletedCommandHeaders(
   args: { threadId: string; completedEventLimit: number },
 ) {
   const completed = db
-    .select({ sequence: events.sequence })
+    .select({
+      sequence: events.sequence,
+      itemKind: events.itemKind,
+      data: events.data,
+    })
     .from(events)
     .where(
       and(
@@ -21,18 +25,11 @@ export function listRecentCompletedCommandHeaders(
 
   return db
     .select({
-      sequence: events.sequence,
-      command: sql<string>`json_extract(${events.data}, '$.item.command')`,
+      sequence: completed.sequence,
+      command: sql<string>`json_extract(${completed.data}, '$.item.command')`,
     })
-    .from(events)
-    .innerJoin(completed, eq(events.sequence, completed.sequence))
-    .where(
-      and(
-        eq(events.threadId, args.threadId),
-        eq(events.type, "item/completed"),
-        eq(events.itemKind, "commandExecution"),
-      ),
-    )
-    .orderBy(desc(events.sequence))
+    .from(completed)
+    .where(eq(completed.itemKind, "commandExecution"))
+    .orderBy(desc(completed.sequence))
     .all();
 }

@@ -1307,11 +1307,13 @@ export class RuntimeProviderProcessManager {
         skillRoots,
       });
 
-      if (nextProcessKey === processKey && nextPoolKey === poolKey) {
+      const poolKeyChanged = nextPoolKey !== poolKey;
+
+      if (nextProcessKey === processKey && !poolKeyChanged) {
         continue;
       }
 
-      if (pool.hasPoolKeyOrStarting(nextPoolKey)) {
+      if (poolKeyChanged && pool.hasPoolKeyOrStarting(nextPoolKey)) {
         unappliedProcessCount += 1;
         continue;
       }
@@ -1322,7 +1324,10 @@ export class RuntimeProviderProcessManager {
         skillRoots,
       });
 
-      if (!applied || !pool.rekeyEntry(poolKey, nextPoolKey)) {
+      if (
+        !applied ||
+        (poolKeyChanged && !pool.rekeyEntry(poolKey, nextPoolKey))
+      ) {
         unappliedProcessCount += 1;
         continue;
       }

@@ -2811,6 +2811,9 @@ html[data-window-vibrancy]
 html[data-window-vibrancy] [data-app-ambient] {
   display: none;
 }
+html[data-window-vibrancy] [data-sidebar="inset"] {
+  background-color: var(--background);
+}
 html[data-window-focused="true"]
   [data-sidebar="content"]:focus-within
   .omnyo-sidebar-selected-row:not([data-sidebar-touch-armed="true"]) {

@@ -15,6 +15,7 @@ import {
   type BottomAnchorContextValue,
 } from "@/components/ui/bottom-anchored-scroll-body";
 import {
+  BACKGROUND_REVEAL_DELAY_MS,
   LOCAL_TIMELINE_HISTORY_READY,
   useInitialTimelineWindow,
 } from "./useInitialTimelineWindow";
@@ -124,7 +125,7 @@ it("mounts six real bodies before first paint and exposes all older messages by 
 function flushBackground() {
   act(() => frames.splice(0).forEach((frame) => frame(0)));
   act(() => frames.splice(0).forEach((frame) => frame(16)));
-  act(() => vi.advanceTimersByTime(16));
+  act(() => vi.advanceTimersByTime(BACKGROUND_REVEAL_DELAY_MS));
 }
 
 it("limits background work for tall messages even when there is less than a page to scroll", () => {
@@ -208,10 +209,32 @@ it("progressively prepends after first paint and preserves a reader's existing a
   });
   expect(mounted).toHaveLength(6);
   act(() => vi.advanceTimersByTime(16));
+  expect(mounted).toHaveLength(6);
+  act(() => vi.advanceTimersByTime(BACKGROUND_REVEAL_DELAY_MS - 16));
   expect(mounted).toHaveLength(12);
   expect(anchor.holdContentPosition).toHaveBeenCalledWith(
     expect.objectContaining({ edge: "top" }),
   );
+});
+
+it("schedules background reveal via requestIdleCallback and cancels on unmount", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let idleCallback: (() => void) | null = null;
+  const cancelIdleCallback = vi.fn();
+  vi.stubGlobal("requestIdleCallback", (cb: () => void) => {
+    idleCallback = cb;
+
+    return 42;
+  });
+  vi.stubGlobal("cancelIdleCallback", cancelIdleCallback);
+
+  const view = draw();
+  flushBackground();
+  expect(mounted).toHaveLength(6);
+  expect(idleCallback).not.toBeNull();
+
+  view.unmount();
+  expect(cancelIdleCallback).toHaveBeenCalledWith(42);
 });
 
 it("fills a short chat before paint when the scroll body mounts with its list", () => {
@@ -305,7 +328,7 @@ it("reanchors the newest row after deferred prepends", () => {
   act(() => frames.splice(0).forEach((frame) => frame(0)));
   act(() => frames.splice(0).forEach((frame) => frame(16)));
   vi.mocked(anchor.scrollToBottom).mockClear();
-  act(() => vi.advanceTimersByTime(16));
+  act(() => vi.advanceTimersByTime(BACKGROUND_REVEAL_DELAY_MS));
   expect(anchor.scrollToBottom).toHaveBeenCalled();
   expect(screen.getByText("Message 39")).toBeTruthy();
 });

@@ -452,6 +452,7 @@ interface ThreadTerminalViewProps {
   autoFocus: boolean;
   isPanelOpen: boolean;
   keepAlive?: boolean;
+  occluded?: boolean;
   onAutoFocusHandled?: () => void;
   onOpenLink?: MarkdownPreviewLinkHandler;
   onSelectionAddToChat?: (text: string) => void;
@@ -844,6 +845,7 @@ interface TerminalRuntimeLive {
   dispatchAppCommandKeyRef: RefObject<(event: KeyboardEvent) => boolean>;
   isPanelOpenRef: RefObject<boolean>;
   lastPointerReleaseAnchorRef: RefObject<SelectionAnchor | null>;
+  occludedRef: RefObject<boolean>;
   onAutoFocusHandledRef: RefObject<(() => void) | undefined>;
   onSessionChangeRef: RefObject<
     ((session: TerminalSession) => void) | undefined
@@ -1025,6 +1027,7 @@ interface MountThreadTerminalOptions {
   runtimeRef: RefObject<TerminalRuntime | null>;
   scheduleFitRef: RefObject<TerminalFitScheduler | null>;
   sessionId: string;
+  syncVisibilityRef: RefObject<(() => void) | null>;
   terminalRef: RefObject<XTermTerminal | null>;
 }
 
@@ -1035,17 +1038,24 @@ function mountThreadTerminal({
   runtimeRef,
   scheduleFitRef,
   sessionId,
+  syncVisibilityRef,
   terminalRef,
 }: MountThreadTerminalOptions): () => void {
   const activeElementAtMount = document.activeElement;
+  const paneElement = container.closest<HTMLElement>("[data-split-pane-id]");
 
   let disposed = false;
   let attached: TerminalRuntime | null = null;
   let resizeAnimationFrame: number | null = null;
   let resizeObserver: ResizeObserver | null = null;
+  let paneVisibilityObserver: MutationObserver | null = null;
 
-  const reportDocumentVisibility = () => {
-    const visible = document.visibilityState === "visible";
+  const reportVisibility = () => {
+    const occluded =
+      liveRef.current.occludedRef.current ||
+      paneElement?.dataset.hiddenByMaximize === "true";
+
+    const visible = document.visibilityState === "visible" && !occluded;
     attached?.transport.setVisible(visible);
 
     if (attached !== null && !attached.parked) {
@@ -1057,13 +1067,14 @@ function mountThreadTerminal({
     }
   };
 
+  syncVisibilityRef.current = reportVisibility;
+
   const attachRuntime = (runtime: TerminalRuntime) => {
     const live = liveRef.current;
     attached = runtime;
     runtime.live = liveRef;
     runtime.parked = false;
     container.appendChild(runtime.element);
-    attachTerminalWebgl(runtime);
     terminalRef.current = runtime.terminal;
     runtimeRef.current = runtime;
     live.setConnectionNotice(runtime.connectionNotice);
@@ -1119,8 +1130,17 @@ function mountThreadTerminal({
       live.onAutoFocusHandledRef.current?.();
     }
 
-    reportDocumentVisibility();
-    document.addEventListener("visibilitychange", reportDocumentVisibility);
+    reportVisibility();
+    document.addEventListener("visibilitychange", reportVisibility);
+
+    if (typeof MutationObserver !== "undefined" && paneElement !== null) {
+      paneVisibilityObserver = new MutationObserver(reportVisibility);
+      paneVisibilityObserver.observe(paneElement, {
+        attributes: true,
+        attributeFilter: ["data-hidden-by-maximize"],
+      });
+    }
+
     live.setTerminalReady(true);
 
     resizeObserver = new ResizeObserver((entries) => {
@@ -1473,7 +1493,10 @@ function mountThreadTerminal({
 
     live.setConnectionNotice(null);
     resizeObserver?.disconnect();
-    document.removeEventListener("visibilitychange", reportDocumentVisibility);
+    paneVisibilityObserver?.disconnect();
+    paneVisibilityObserver = null;
+    document.removeEventListener("visibilitychange", reportVisibility);
+    syncVisibilityRef.current = null;
     terminalRef.current = null;
     runtimeRef.current = null;
     scheduleFitRef.current = null;
@@ -1523,6 +1546,7 @@ export function ThreadTerminalView({
   autoFocus,
   isPanelOpen,
   keepAlive = false,
+  occluded = false,
   onAutoFocusHandled,
   onOpenLink,
   onSelectionAddToChat,
@@ -1580,6 +1604,8 @@ export function ThreadTerminalView({
 
   const autoFocusRef = useRef(autoFocus);
   const isPanelOpenRef = useRef(isPanelOpen);
+  const occludedRef = useRef(occluded);
+  const syncVisibilityRef = useRef<(() => void) | null>(null);
   const sessionStatusRef = useRef<TerminalSession["status"]>(session.status);
   const sessionRef = useRef(session);
   const runtimeRef = useRef<TerminalRuntime | null>(null);
@@ -1604,6 +1630,7 @@ export function ThreadTerminalView({
 
   autoFocusRef.current = autoFocus;
   isPanelOpenRef.current = isPanelOpen;
+  occludedRef.current = occluded;
   sessionStatusRef.current = session.status;
   sessionRef.current = session;
   onAutoFocusHandledRef.current = onAutoFocusHandled;
@@ -1813,6 +1840,7 @@ export function ThreadTerminalView({
     dispatchAppCommandKeyRef,
     isPanelOpenRef,
     lastPointerReleaseAnchorRef,
+    occludedRef,
     onAutoFocusHandledRef,
     onSessionChangeRef,
     onTitleChangeRef,
@@ -1855,9 +1883,14 @@ export function ThreadTerminalView({
       runtimeRef,
       scheduleFitRef,
       sessionId: session.id,
+      syncVisibilityRef,
       terminalRef,
     });
   }, [keepAlive, session.id, session.threadId]);
+
+  useEffect(() => {
+    syncVisibilityRef.current?.();
+  }, [occluded]);
 
   useEffect(() => {
     if (!isPanelOpen || !autoFocus) {

@@ -60,8 +60,33 @@ export class EdgeCanvasRenderer {
   private strokeColor = "rgba(128, 128, 128, 0.35)";
   private labelColor = "#71717a";
 
+  release(): void {
+    if (this.canvas !== null) {
+      this.canvas.width = 0;
+      this.canvas.height = 0;
+    }
+
+    this.canvas = null;
+    this.ctx = null;
+    this.lastWidth = 0;
+    this.lastHeight = 0;
+    this.lastDpr = 0;
+    this.hasDrawn = false;
+    this.lastDrawLayersRevision = -1;
+    this.lastDrawX = Number.NaN;
+    this.lastDrawY = Number.NaN;
+    this.lastDrawZoom = Number.NaN;
+    this.lastDrawThemeKey = "";
+    this.lastDrawOverridesSize = 0;
+  }
+
   attach(canvas: HTMLCanvasElement | null): void {
     if (this.canvas === canvas) return;
+
+    if (this.canvas !== null) {
+      this.release();
+    }
+
     this.canvas = canvas;
     this.ctx = canvas !== null && supportsCanvas2d() ? canvas.getContext("2d") : null;
     this.lastWidth = 0;

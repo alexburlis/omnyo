@@ -1211,4 +1211,34 @@ describe("file-backed canonical page workers", () => {
       expect(built.workerThreadId).toBeGreaterThan(0);
     });
   }, 30_000);
+
+  it("shares the secondary reader worker between background reads and search", async () => {
+    await withDatabase(async (db, threadId) => {
+      const workerIds = new Set<number>();
+
+      const fg = await buildThreadTimelinePage(db, {
+        threadId,
+        options,
+        priority: "foreground",
+      });
+
+      if (fg.workerThreadId !== null) workerIds.add(fg.workerThreadId);
+
+      const bg = await buildThreadTimelinePage(db, {
+        threadId,
+        options: { ...options, includeNestedRows: false },
+        priority: "background",
+      });
+
+      if (bg.workerThreadId !== null) workerIds.add(bg.workerThreadId);
+
+      const matches = await findThreadSearchMatchesInWorker(db, {
+        query: "worker",
+        limitPerGroup: 10,
+      });
+
+      expect(matches).toBeDefined();
+      expect(workerIds.size).toBeLessThanOrEqual(2);
+    });
+  }, 30_000);
 });

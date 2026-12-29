@@ -4323,6 +4323,86 @@ describe("public thread data routes", () => {
     });
   });
 
+  it("caches thread storage file listings for 5s and serves stale entries while revalidating", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+
+    try {
+      await withTestHarness(async (harness) => {
+        const start = 1_800_000_000_000;
+        vi.setSystemTime(start);
+
+        const { host, session, thread } = seedThreadFixture(harness);
+        const threadStoragePath = `/tmp/omnyo-host-data/${host.id}/thread-storage/${thread.id}`;
+        let listCalls = 0;
+
+        registerHostRpcResponder(harness, {
+          hostId: host.id,
+          sessionId: session.id,
+          handle: (request) => {
+            if (request.command.type !== "host.list_files") {
+              throw new Error(`Unexpected RPC ${request.command.type}`);
+            }
+
+            listCalls += 1;
+
+            return {
+              ok: true,
+              result: {
+                files: [
+                  {
+                    path: `notes/v${listCalls}.md`,
+                    name: `v${listCalls}.md`,
+                  },
+                ],
+                truncated: false,
+              },
+            };
+          },
+        });
+
+        const url = `/api/v1/threads/${thread.id}/thread-storage/files`;
+
+        const first = await harness.app.request(url);
+        expect(first.status).toBe(200);
+        await expect(readJson(first)).resolves.toEqual({
+          files: [{ path: "notes/v1.md", name: "v1.md" }],
+          truncated: false,
+          storageRootPath: threadStoragePath,
+        });
+
+        const cached = await harness.app.request(url);
+        expect(cached.status).toBe(200);
+        await expect(readJson(cached)).resolves.toEqual({
+          files: [{ path: "notes/v1.md", name: "v1.md" }],
+          truncated: false,
+          storageRootPath: threadStoragePath,
+        });
+        expect(listCalls).toBe(1);
+
+        vi.setSystemTime(start + 5_001);
+        const stale = await harness.app.request(url);
+        expect(stale.status).toBe(200);
+        await expect(readJson(stale)).resolves.toEqual({
+          files: [{ path: "notes/v1.md", name: "v1.md" }],
+          truncated: false,
+          storageRootPath: threadStoragePath,
+        });
+
+        await vi.waitFor(async () => {
+          expect(listCalls).toBe(2);
+          const refreshed = await harness.app.request(url);
+          await expect(readJson(refreshed)).resolves.toEqual({
+            files: [{ path: "notes/v2.md", name: "v2.md" }],
+            truncated: false,
+            storageRootPath: threadStoragePath,
+          });
+        });
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("filters and reverse-pages thread events", async () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);

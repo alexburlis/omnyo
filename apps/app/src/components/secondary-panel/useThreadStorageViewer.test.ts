@@ -12,11 +12,35 @@ describe("shouldLoadThreadStorageFileList", () => {
     ).toBe(false);
   });
 
-  it("loads once the secondary panel opens", () => {
+  it("does not load merely because the secondary panel is open on non-info tabs", () => {
+    for (const activeTabKind of [
+      undefined,
+      null,
+      "git-diff",
+      "terminal",
+      "browser",
+      "new-tab",
+      "workspace-file-preview",
+      "host-file-preview",
+      "plugin-panel",
+    ] as const) {
+      expect(
+        shouldLoadThreadStorageFileList({
+          hasThread: true,
+          isSecondaryPanelOpen: true,
+          activeTabKind,
+          secondaryTabs: [],
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it("loads when the info tab hosting the storage section is active", () => {
     expect(
       shouldLoadThreadStorageFileList({
         hasThread: true,
         isSecondaryPanelOpen: true,
+        activeTabKind: "thread-info",
         secondaryTabs: [],
       }),
     ).toBe(true);

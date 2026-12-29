@@ -1,7 +1,7 @@
 import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { threadTimelineQueryKey } from "./queries/query-keys";
 import type { PluginSignal } from "@omnyo/server-contract";
-import { getCachedDispatchReadinessQueryKeys } from "./cache-owners/dispatch-readiness-cache-owner";
+import { partitionCachedDispatchReadinessQueryKeys } from "./cache-owners/dispatch-readiness-cache-owner";
 import { assertNever } from "@omnyo/domain/core-ui";
 import {
   createDebouncedCallbackScheduler,
@@ -27,6 +27,7 @@ import {
 } from "@/lib/document-visibility";
 import {
   applyRealtimeThreadPatches,
+  applyRealtimeThreadPatchesBatch,
   applyUrgentThreadChanges,
   collectCachedThreadIdsForEnvironment,
   createFlushOncePredicate,
@@ -462,19 +463,43 @@ export function createRealtimeCacheEffects({
     pluginId: string | null,
     includeAll = false,
   ): void => {
-    const queryKeys = getCachedDispatchReadinessQueryKeys({
-      queryClient,
-      pluginId,
-      includeAll,
-    });
+    const { active, inactiveFetching, inactiveIdle } =
+      partitionCachedDispatchReadinessQueryKeys({
+        queryClient,
+        pluginId,
+        includeAll,
+      });
 
-    if (visibility.isDocumentVisible())
+    if (!visibility.isDocumentVisible()) {
+      invalidateQueryKeysWithoutRefetch({
+        queryClient,
+        queryKeys: [...active, ...inactiveFetching, ...inactiveIdle],
+      });
+
+      return;
+    }
+
+    if (inactiveIdle.length > 0) {
+      invalidateQueryKeysWithoutRefetch({
+        queryClient,
+        queryKeys: inactiveIdle,
+      });
+    }
+
+    if (inactiveFetching.length > 0) {
       invalidateQueryKeysWithoutCancelingActiveFetches({
         queryClient,
-        queryKeys,
+        queryKeys: inactiveFetching,
         includeInactive: true,
       });
-    else invalidateQueryKeysWithoutRefetch({ queryClient, queryKeys });
+    }
+
+    if (active.length > 0) {
+      invalidateQueryKeysWithoutCancelingActiveFetches({
+        queryClient,
+        queryKeys: active,
+      });
+    }
   };
 
   // INVARIANT: Only the first visible delta in a burst can bypass the debounce.
@@ -507,15 +532,16 @@ export function createRealtimeCacheEffects({
     const batch = Array.from(pendingBackgroundThreadPatches.entries());
     pendingBackgroundThreadPatches.clear();
 
-    for (const [threadId, patch] of batch) {
-      applyRealtimeThreadPatches(Array.from(patch.changes), {
+    applyRealtimeThreadPatchesBatch(
+      queryClient,
+      batch.map(([threadId, patch]) => ({
+        changes: Array.from(patch.changes),
         hasPendingInteraction: patch.hasPendingInteraction,
         listEntry: patch.listEntry,
-        queryClient,
         statusChange: patch.statusChange,
         threadId,
-      });
-    }
+      })),
+    );
   };
 
   const backgroundPatchScheduler = createDebouncedCallbackScheduler({

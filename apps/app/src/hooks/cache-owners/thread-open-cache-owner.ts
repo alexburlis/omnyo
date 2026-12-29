@@ -37,11 +37,11 @@ import {
 
 export const THREAD_OPEN_CACHE_GC_MS = 5 * 60_000;
 
-export const THREAD_OPEN_CACHE_MAX_THREADS = 4;
+export const THREAD_OPEN_CACHE_MAX_THREADS = 3;
 
 const STREAMING_BUDGET_COALESCE_MS = 2_000;
 
-export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 3;
+export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 2;
 
 export const THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES = 128 * 1024;
 
@@ -358,10 +358,18 @@ function enforceThreadTimelineBudget(
   }
 }
 
+const JSON_BYTE_ESTIMATE_NODE_BUDGET = 4096;
+
+const JSON_BYTE_ESTIMATE_MAX_DEPTH = 12;
+
+const JSON_STRING_LENGTH_NODE_BUDGET = 1024;
+
+const TIMELINE_ROW_BYTE_ESTIMATE_MAX_DEPTH = 8;
+
 function estimateJsonValueBytes(
   value: unknown,
   depth = 0,
-  budget = { remainingNodes: 1024 },
+  budget = { remainingNodes: JSON_BYTE_ESTIMATE_NODE_BUDGET },
 ): number {
   if (value === null || value === undefined || budget.remainingNodes <= 0) {
     return 0;
@@ -373,7 +381,9 @@ function estimateJsonValueBytes(
 
   if (typeof value === "number" || typeof value === "boolean") return 8;
 
-  if (depth >= 6 || typeof value !== "object") return 0;
+  if (depth >= JSON_BYTE_ESTIMATE_MAX_DEPTH || typeof value !== "object") {
+    return 0;
+  }
 
   if (Array.isArray(value)) {
     let total = 32;
@@ -418,7 +428,7 @@ function estimateJsonValueBytes(
 function jsonValueStringLength(
   value: unknown,
   depth = 0,
-  budget = { remainingNodes: 256 },
+  budget = { remainingNodes: JSON_STRING_LENGTH_NODE_BUDGET },
 ): number {
   if (value === null || value === undefined || budget.remainingNodes <= 0) {
     return 0;
@@ -428,7 +438,9 @@ function jsonValueStringLength(
 
   if (typeof value === "string") return value.length;
 
-  if (depth >= 6 || typeof value !== "object") return 0;
+  if (depth >= JSON_BYTE_ESTIMATE_MAX_DEPTH || typeof value !== "object") {
+    return 0;
+  }
 
   if (Array.isArray(value)) {
     let total = 0;
@@ -478,21 +490,27 @@ function timelineRowBaseTextLength(row: TimelineRow): number {
     total += row.diff.length;
   }
 
+  if ("error" in row && typeof row.error === "string") {
+    total += row.error.length;
+  }
+
+  if ("stdout" in row && typeof row.stdout === "string") {
+    total += row.stdout.length;
+  }
+
+  if ("stderr" in row && typeof row.stderr === "string") {
+    total += row.stderr.length;
+  }
+
   if (row.kind === "work") {
     if (row.workKind === "file-change") {
       total += row.change.path.length;
 
       if (row.change.diff !== null) total += row.change.diff.length;
-
-      if (row.stdout !== null) total += row.stdout.length;
-
-      if (row.stderr !== null) total += row.stderr.length;
     } else if (row.workKind === "workflow") {
       total += row.description.length;
 
       if (row.summary !== null) total += row.summary.length;
-
-      if (row.error !== null) total += row.error.length;
     }
   } else if (row.kind === "conversation" && row.attachments !== null) {
     for (const url of row.attachments.imageUrls) total += url.length;
@@ -566,7 +584,7 @@ function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
     }
   }
 
-  if (depth < 4) {
+  if (depth < TIMELINE_ROW_BYTE_ESTIMATE_MAX_DEPTH) {
     if ("children" in row && Array.isArray(row.children)) {
       for (const child of row.children) {
         total += estimateTimelineRowBytes(child, depth + 1);

@@ -1146,3 +1146,102 @@ it("migrates an idle session off a draining shared app-server on its next turn w
   expect((await busyTurnPromise).error).toBeUndefined();
   await waitFor(async () => (await exitCount()) === 1);
 }, 30_000);
+
+it("drains a bloated busy shared app-server via the 60s unref periodic footprint timer and clears it on shutdown", async () => {
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+
+  const registered: Array<{
+    delay: number;
+    callback: () => void;
+    timer: NodeJS.Timeout;
+    unrefSpy: ReturnType<typeof vi.spyOn>;
+  }> = [];
+
+  const clearedTimers: unknown[] = [];
+
+  const setIntervalSpy = vi
+    .spyOn(globalThis, "setInterval")
+    .mockImplementation(((
+      callback: () => void,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      const timer = realSetInterval(callback, delay, ...args);
+
+      if (delay === 60_000) {
+        const unrefSpy = vi.spyOn(timer, "unref");
+        registered.push({ delay, callback, timer, unrefSpy });
+      }
+
+      return timer;
+    }) as typeof setInterval);
+
+  const clearIntervalSpy = vi
+    .spyOn(globalThis, "clearInterval")
+    .mockImplementation(((timer: NodeJS.Timeout | undefined) => {
+      clearedTimers.push(timer);
+      realClearInterval(timer);
+    }) as typeof clearInterval);
+
+  const slowTurn = [
+    {
+      method: "turn/started",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-periodic-a", status: "inProgress" },
+      },
+    },
+    {
+      delayMs: 2_000,
+      method: "turn/completed",
+      params: {
+        threadId: "x",
+        turn: { id: "turn-periodic-a", status: "completed" },
+      },
+    },
+  ];
+
+  try {
+    await writeScript({ stdinCloseDelayMs: 50, turns: [slowTurn] });
+    vi.stubEnv("OMNYO_CODEX_IDLE_RECYCLE_BYTES", "0");
+    vi.stubEnv("OMNYO_CODEX_BUSY_DRAIN_BYTES", "1");
+
+    const providerA = await startThreadWithOptions(1, "thr_periodic_a");
+    expect(registered).toHaveLength(1);
+    expect(registered[0]!.delay).toBe(60_000);
+    expect(registered[0]!.unrefSpy).toHaveBeenCalled();
+
+    const turnAPromise = sendSharedTurn(
+      2,
+      "thr_periodic_a",
+      providerA,
+      "creq_perd222222",
+    );
+
+    await waitFor(async () =>
+      harness.messages.some(
+        (message) =>
+          message.method === "thread/delta" &&
+          JSON.stringify(message.params).includes("turn-periodic-a"),
+      ),
+    );
+
+    registered[0]!.callback();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(await exitCount()).toBe(0);
+
+    const providerB = await startThreadWithOptions(3, "thr_periodic_b");
+    expect(providerB).toBeTruthy();
+    expect(await spawnCount()).toBe(2);
+
+    expect((await turnAPromise).error).toBeUndefined();
+    await waitFor(async () => (await exitCount()) === 1);
+
+    await experimental_killAllChildrenForTests();
+    expect(clearedTimers).toContain(registered[0]!.timer);
+  } finally {
+    setIntervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
+  }
+}, 30_000);

@@ -37,11 +37,46 @@ export class GridCanvasRenderer {
   private lastDrawZoom = Number.NaN;
   private lastDrawThemeKey = "";
 
+  private clearTiles(): void {
+    for (const entry of this.tiles) {
+      entry.tile.width = 0;
+      entry.tile.height = 0;
+    }
+
+    this.tiles = [];
+  }
+
+  release(): void {
+    this.clearTiles();
+
+    if (this.canvas !== null) {
+      this.canvas.width = 0;
+      this.canvas.height = 0;
+    }
+
+    this.canvas = null;
+    this.ctx = null;
+    this.lastWidth = 0;
+    this.lastHeight = 0;
+    this.lastDpr = 0;
+    this.hasDrawn = false;
+    this.lastDrawX = Number.NaN;
+    this.lastDrawY = Number.NaN;
+    this.lastDrawZoom = Number.NaN;
+    this.lastDrawThemeKey = "";
+  }
+
   attach(canvas: HTMLCanvasElement | null): void {
     if (this.canvas === canvas) return;
+
+    if (this.canvas !== null) {
+      this.release();
+    } else {
+      this.clearTiles();
+    }
+
     this.canvas = canvas;
     this.ctx = canvas !== null && supportsCanvas2d() ? canvas.getContext("2d") : null;
-    this.tiles = [];
     this.lastWidth = 0;
     this.lastHeight = 0;
     this.lastDpr = 0;
@@ -56,7 +91,7 @@ export class GridCanvasRenderer {
     this.cachedThemeKey = "";
     this.lastDrawThemeKey = "";
     this.hasDrawn = false;
-    this.tiles = [];
+    this.clearTiles();
   }
 
   private resolveColor(): string {

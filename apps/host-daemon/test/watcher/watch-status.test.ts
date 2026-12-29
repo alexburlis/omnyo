@@ -1598,4 +1598,30 @@ describe.sequential("watchWorkspaceStatus", () => {
 
     expect(calls).toHaveLength(0);
   });
+
+  it("ignores hooks, logs, modules, and objects on linked-worktree git-dir watches", async () => {
+    const repoPath = await initRepo();
+    const worktreePath = await addDetachedWorktree(repoPath);
+
+    const { resolveMetadataWatchSpecs } =
+      await import("../../src/watcher/watch-specs.js");
+
+    const specs = await resolveMetadataWatchSpecs(worktreePath);
+    const gitDirSpec = specs?.find((spec) => spec.kind === "git-dir");
+    const commonDirSpec = specs?.find((spec) => spec.kind === "common-dir");
+
+    expect(gitDirSpec?.options?.ignore).toEqual([
+      "hooks",
+      "logs",
+      "modules",
+      "objects",
+    ]);
+    expect(commonDirSpec?.options?.ignore).toEqual([
+      "hooks",
+      "logs",
+      "modules",
+      "objects",
+      "worktrees",
+    ]);
+  });
 });

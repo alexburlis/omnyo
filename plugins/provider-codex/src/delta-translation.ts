@@ -63,6 +63,12 @@ export interface CodexInjectedTool {
   presentation?: DeltaPresentation;
 }
 
+const CODEX_GOAL_TIME_TICK_THROTTLE_MS = 60_000;
+
+interface CodexGoalEmissionState extends CodexGoalState {
+  emittedAtMs: number;
+}
+
 interface CodexEventTranslationState {
   rateLimitsByLimitId: Map<string, CodexRateLimitSnapshot>;
   latestRateLimitId: string;
@@ -72,6 +78,7 @@ interface CodexEventTranslationState {
     string,
     { turnId: string; approvalDenialCount?: number }
   >;
+  lastGoalEmissionByThreadId: Map<string, CodexGoalEmissionState>;
 }
 
 export function createCodexEventTranslationState(): CodexEventTranslationState {
@@ -81,6 +88,7 @@ export function createCodexEventTranslationState(): CodexEventTranslationState {
     injectedToolsByName: new Map(),
     retryErrorsByTurnKey: new Map(),
     openTurnsByThreadId: new Map(),
+    lastGoalEmissionByThreadId: new Map(),
   };
 }
 
@@ -603,6 +611,7 @@ export function clearCodexEventTranslationThreadState(
   threadId: string,
 ): void {
   state.openTurnsByThreadId.delete(threadId);
+  state.lastGoalEmissionByThreadId.delete(threadId);
   const prefix = codexTurnKey({ threadId });
 
   for (const key of state.retryErrorsByTurnKey.keys()) {
@@ -1349,13 +1358,38 @@ export function translateCodexEventToDeltas(
         },
       ];
     case "thread/goal/updated": {
+      const { threadId, goal: rawGoal } = handledEvent.params;
+
       const goal: CodexGoalState = {
-        objective: handledEvent.params.goal.objective,
-        status: handledEvent.params.goal.status,
-        tokenBudget: handledEvent.params.goal.tokenBudget,
-        tokensUsed: handledEvent.params.goal.tokensUsed,
-        timeUsedSeconds: handledEvent.params.goal.timeUsedSeconds,
+        objective: rawGoal.objective,
+        status: rawGoal.status,
+        tokenBudget: rawGoal.tokenBudget,
+        tokensUsed: rawGoal.tokensUsed,
+        timeUsedSeconds: rawGoal.timeUsedSeconds,
       };
+
+      const now = Date.now();
+      const previous = state.lastGoalEmissionByThreadId.get(threadId);
+
+      const materiallyChanged =
+        previous === undefined ||
+        previous.objective !== goal.objective ||
+        previous.status !== goal.status ||
+        previous.tokenBudget !== goal.tokenBudget ||
+        previous.tokensUsed !== goal.tokensUsed;
+
+      if (
+        !materiallyChanged &&
+        now >= previous.emittedAtMs &&
+        now - previous.emittedAtMs < CODEX_GOAL_TIME_TICK_THROTTLE_MS
+      ) {
+        return [];
+      }
+
+      state.lastGoalEmissionByThreadId.set(threadId, {
+        ...goal,
+        emittedAtMs: now,
+      });
 
       return [
         {
@@ -1367,6 +1401,8 @@ export function translateCodexEventToDeltas(
     }
 
     case "thread/goal/cleared":
+      state.lastGoalEmissionByThreadId.delete(handledEvent.params.threadId);
+
       return [
         {
           kind: "extension.state",

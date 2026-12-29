@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nativeImage } from "electron";
-import { captureDesktopBrowserPage } from "../src/desktop-browser-capture.js";
+import {
+  captureDesktopBrowserCdpScreenshot,
+  captureDesktopBrowserPage,
+} from "../src/desktop-browser-capture.js";
 
 vi.mock("electron", () => ({
   nativeImage: {
@@ -114,5 +117,46 @@ describe("native browser capture ownership", () => {
     );
     expect(value.calls).toEqual([]);
     expect(value.debuggerApi.detach).not.toHaveBeenCalled();
+  });
+
+  it("caps compositor kick retries at 200ms intervals while awaiting Page.captureScreenshot", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const value = fixture(true);
+      let resolveScreenshot: (result: { data: string }) => void = () => {};
+
+      value.debuggerApi.sendCommand.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveScreenshot = resolve;
+        }),
+      );
+
+      const pending = captureDesktopBrowserCdpScreenshot(value.contents, {
+        format: "jpeg",
+        quality: 80,
+        captureBeyondViewport: false,
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(value.capturePage).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(199);
+      expect(value.capturePage).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(value.capturePage).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(value.capturePage).toHaveBeenCalledTimes(5);
+
+      resolveScreenshot({ data: Buffer.from("done").toString("base64") });
+      await expect(pending).resolves.toEqual({
+        data: Buffer.from("done").toString("base64"),
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

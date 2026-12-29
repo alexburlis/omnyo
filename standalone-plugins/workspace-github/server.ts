@@ -1492,6 +1492,7 @@ export default async function plugin(api: PluginApi) {
   let catalogGeneration = 0;
   let repoCatalog: RepoCatalogState = { kind: "empty" };
   let lastCatalog: CatalogSnapshot = emptyCatalog;
+  let hasCatalogSnapshot = false;
 
   const savedAliases = z
     .array(z.tuple([repoNameSchema, repoNameSchema]))
@@ -1844,6 +1845,7 @@ export default async function plugin(api: PluginApi) {
           !repoCatalog.stale
         ) {
           lastCatalog = snapshot;
+          hasCatalogSnapshot = true;
           repoCatalog = { kind: "ready", snapshot };
         } else if (repoCatalog.kind === "discovering" && repoCatalog.generation === generation) {
           repoCatalog = { kind: "empty" };
@@ -3428,8 +3430,6 @@ export default async function plugin(api: PluginApi) {
             ? verifyBranchList(evidence, await gh(branchListArgs(repo), 30_000, signal))
             : evidence;
 
-          await requireOrigin();
-
           return verified;
         } catch (error) {
           if (error instanceof RepositoryNotAuthorized)
@@ -3527,16 +3527,24 @@ export default async function plugin(api: PluginApi) {
 
     async status() {
       if (ghAuthState.kind !== "ready") {
-        try {
-          await checkAuth();
-        } catch {}
+        void checkAuth().catch(() => {});
       }
 
       const cursor = await api.storage.kv.get<{
         lastSyncedAt: string;
       }>("sync-cursor");
 
-      const catalog = await discoverCatalogSnapshot();
+      let catalog: CatalogSnapshot;
+
+      if (repoCatalog.kind === "ready") {
+        catalog = repoCatalog.snapshot;
+      } else if (hasCatalogSnapshot) {
+        catalog = currentCatalogSnapshot();
+        void discoverCatalogSnapshot().catch(() => {});
+      } else {
+        catalog = await discoverCatalogSnapshot();
+      }
+
       const repos = catalog.repos.filter(({ repo }) => !isExcludedRepo(repo));
       const auth = projectGhAuth(ghAuthState);
 

@@ -1,10 +1,34 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { QueuedMessageWaitingOn } from "@omnyo/domain";
 import type { SendMessageRequest } from "@omnyo/server-contract";
 import { predictCachedThreadSendWait } from "@/hooks/cache-owners/thread-runtime-cache-owner";
 
 const NO_SUBSCRIPTION = (): (() => void) => () => {};
+
+function areWaitingOnEqual(
+  left: QueuedMessageWaitingOn | null,
+  right: QueuedMessageWaitingOn | null,
+): boolean {
+  if (left === right) return true;
+
+  if (left === null || right === null) return false;
+
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord);
+  const rightKeys = Object.keys(rightRecord);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+
+  for (const key of leftKeys) {
+    if (!Object.prototype.hasOwnProperty.call(rightRecord, key)) return false;
+
+    if (!Object.is(leftRecord[key], rightRecord[key])) return false;
+  }
+
+  return true;
+}
 
 function isRelevantSendWaitQueryKey(
   queryKey: readonly unknown[],
@@ -37,6 +61,7 @@ export function usePredictedSendWait({
   threadId: string;
 }): QueuedMessageWaitingOn | null {
   const queryClient = useQueryClient();
+  const snapshotRef = useRef<QueuedMessageWaitingOn | null>(null);
 
   const subscribe = useCallback(
     (onChange: () => void) =>
@@ -49,24 +74,23 @@ export function usePredictedSendWait({
   );
 
   const readSnapshot = useCallback(() => {
-    const waitingOn = predictCachedThreadSendWait(queryClient, {
-      id: threadId,
-      mode,
-    });
+    const waitingOn =
+      predictCachedThreadSendWait(queryClient, {
+        id: threadId,
+        mode,
+      }) ?? null;
 
-    return waitingOn === undefined ? null : JSON.stringify(waitingOn);
+    if (areWaitingOnEqual(snapshotRef.current, waitingOn)) {
+      return snapshotRef.current;
+    }
+
+    snapshotRef.current = waitingOn;
+
+    return waitingOn;
   }, [mode, queryClient, threadId]);
 
-  const snapshot = useSyncExternalStore(
+  return useSyncExternalStore(
     enabled ? subscribe : NO_SUBSCRIPTION,
     enabled ? readSnapshot : () => null,
-  );
-
-  return useMemo(
-    () =>
-      snapshot === null
-        ? null
-        : (JSON.parse(snapshot) as QueuedMessageWaitingOn),
-    [snapshot],
   );
 }

@@ -1406,6 +1406,7 @@ function SplitTree(props: SplitTreeProps) {
         data-split-pane-id={node.paneId}
         data-focused={isFocused ? "true" : "false"}
         data-maximized={isMaximized ? "true" : undefined}
+        data-hidden-by-maximize={isHiddenByMaximize ? "true" : undefined}
         data-rail-hover-outline={railHovered ? "" : undefined}
       >
         {activeContent.kind === "thread" ? (

@@ -365,9 +365,11 @@ export abstract class GitHubPublisher {
 
     // Only the fixed, repository-bound evidence query needs private ref access.
     // A GraphQL operation name alone is not sufficient to choose a permission.
+    const isRetentionGraphql = isDeepStrictEqual(args, gitRetentionArgs(repository));
+    const isBranchList = isDeepStrictEqual(args, branchListArgs(repository));
+
     const operation =
-      isDeepStrictEqual(args, gitRetentionArgs(repository)) ||
-      isDeepStrictEqual(args, branchListArgs(repository))
+      isRetentionGraphql || isBranchList
         ? "git-retention-read"
         : expectedAccount || args[0] === "pr" || /\/pulls(?:[/?]|$)/u.test(args[1] ?? "")
           ? "pr-read"
@@ -377,6 +379,15 @@ export abstract class GitHubPublisher {
 
     if (expectedAccount && "app:" + credential.appId !== expectedAccount)
       throw new Error("Review the selected GitHub App.");
+
+    if (isRetentionGraphql) {
+      return this.fetchRetentionGraphql(credential, repository, args, signal);
+    }
+
+    if (isBranchList) {
+      return this.fetchBranchListPages(credential, repository, signal);
+    }
+
     const directory = await mkdtemp(join(tmpdir(), "omnyo-github-read-"));
 
     try {
@@ -401,6 +412,109 @@ export abstract class GitHubPublisher {
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
+  }
+
+  private async fetchRetentionGraphql(
+    credential: z.infer<typeof tokenSchema>,
+    repository: string,
+    args: string[],
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const query = args.find((arg) => arg.startsWith("query="))?.slice(6) ?? "";
+    const [owner, name] = repository.split("/");
+
+    const response = await fetch("https://api.github.com/graphql", {
+      method: "POST",
+      redirect: "error",
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+        : AbortSignal.timeout(30_000),
+      headers: {
+        Authorization: `Bearer ${credential.token}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      body: JSON.stringify({ query, variables: { owner, name } }),
+    });
+
+    const text = await response.text();
+
+    if (!response.ok) {
+      const rateLimited =
+        response.status === 429 ||
+        (response.status === 403 &&
+          (response.headers.get("x-ratelimit-remaining") === "0" ||
+            response.headers.has("retry-after")));
+
+      throw appReadFailure(`HTTP ${rateLimited ? 429 : response.status}`, text);
+    }
+
+    return text;
+  }
+
+  private async fetchBranchListPages(
+    credential: z.infer<typeof tokenSchema>,
+    repository: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const maxPages = 100;
+    const expectedPath = `/repos/${repository.toLowerCase()}/branches`;
+    const pages: unknown[] = [];
+    let nextUrl: string | null = `https://api.github.com/repos/${repository}/branches?per_page=100`;
+
+    while (nextUrl !== null) {
+      if (pages.length >= maxPages) {
+        throw new Error("Incomplete GitHub branch list.");
+      }
+
+      const response = await fetch(nextUrl, {
+        method: "GET",
+        redirect: "error",
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+          : AbortSignal.timeout(30_000),
+        headers: {
+          Authorization: `Bearer ${credential.token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      });
+
+      if (!response.ok) {
+        const rateLimited =
+          response.status === 429 ||
+          (response.status === 403 &&
+            (response.headers.get("x-ratelimit-remaining") === "0" ||
+              response.headers.has("retry-after")));
+
+        throw appReadFailure(`HTTP ${rateLimited ? 429 : response.status}`, "");
+      }
+
+      pages.push(await response.json());
+      const link = response.headers.get("link") ?? "";
+      const nextMatch = /<([^>]+)>;\s*rel="next"/u.exec(link);
+
+      if (!nextMatch) {
+        nextUrl = null;
+        continue;
+      }
+
+      const parsedNext = new URL(nextMatch[1]!);
+
+      if (
+        parsedNext.protocol !== "https:" ||
+        parsedNext.hostname !== "api.github.com" ||
+        (parsedNext.pathname.toLowerCase() !== expectedPath &&
+          !/^\/repositories\/\d+\/branches$/u.test(parsedNext.pathname))
+      ) {
+        throw new Error("Incomplete GitHub branch list.");
+      }
+
+      nextUrl = parsedNext.href;
+    }
+
+    return JSON.stringify(pages);
   }
 
   async publish(input: AppPublishInput, change: TestedPatch) {

@@ -24,6 +24,10 @@ export const THREAD_PRUNING_ADVANCE_TARGET_MS = 25;
 
 export const THREAD_PRUNING_SWEEP_BATCH_SIZE = 256;
 
+export const BUSY_THREAD_PRUNING_BATCH_SIZE = 32;
+
+export const BUSY_THREAD_PRUNING_MAX_ADVANCES = 4;
+
 const MIN_BATCH_SIZE = 16;
 
 type ThreadPruningPolicy = (typeof THREAD_PRUNING_POLICIES)[number];
@@ -62,6 +66,7 @@ export async function runThreadPruningSweep(
   let removedBytes = 0;
   let maxAdvanceMs = 0;
   let reason = "budget";
+  let sawBusy = false;
   let sweepError: unknown = null;
   let hasSweepError = false;
 
@@ -78,31 +83,70 @@ export async function runThreadPruningSweep(
       completed.size < THREAD_PRUNING_POLICIES.length
     ) {
       const activity = getDatabaseMaintenanceActivity(deps.db);
+      const busy = !isDatabaseMaintenanceIdle(activity);
 
-      if (!isDatabaseMaintenanceIdle(activity)) {
-        reason = "busy";
-        deps.logger.debug(
-          { activity, advances },
-          "Thread pruning skipped while app work is active",
-        );
+      if (busy) {
+        sawBusy = true;
+
+        if (advances >= BUSY_THREAD_PRUNING_MAX_ADVANCES) {
+          reason = "busy";
+          break;
+        }
+      }
+
+      const policy = getNextThreadPruningPolicy(
+        deps.db,
+        completed,
+        "",
+        busy ? { onlyIdleOrArchived: true } : undefined,
+      );
+
+      if (policy === null) {
+        if (busy) {
+          reason = "busy";
+          deps.logger.debug(
+            { activity, advances },
+            "Thread pruning skipped while app work is active",
+          );
+        }
+
         break;
       }
 
-      const policy = getNextThreadPruningPolicy(deps.db, completed);
-
-      if (policy === null) break;
-
-      const batchSize =
+      const currentBatchSize =
         batchSizes.get(policy) ?? THREAD_PRUNING_SWEEP_BATCH_SIZE;
 
+      const batchSize = busy
+        ? Math.min(currentBatchSize, BUSY_THREAD_PRUNING_BATCH_SIZE)
+        : currentBatchSize;
+
       const advanceStartedAt = performance.now();
-      const result = advanceThreadPruning(deps.db, policy, batchSize);
+
+      const result = advanceThreadPruning(
+        deps.db,
+        policy,
+        batchSize,
+        busy ? { onlyIdleOrArchived: true } : undefined,
+      );
+
       const advanceElapsedMs = performance.now() - advanceStartedAt;
       maxAdvanceMs = Math.max(maxAdvanceMs, advanceElapsedMs);
-      batchSizes.set(
-        policy,
-        nextThreadPruningBatchSize(batchSize, result.scanned, advanceElapsedMs),
-      );
+
+      if (!busy || advanceElapsedMs > THREAD_PRUNING_ADVANCE_TARGET_MS) {
+        batchSizes.set(
+          policy,
+          nextThreadPruningBatchSize(
+            busy ? batchSize : currentBatchSize,
+            result.scanned,
+            advanceElapsedMs,
+          ),
+        );
+      }
+
+      if (result.action === "skipped-active") {
+        completed.add(policy);
+        continue;
+      }
 
       if (advanceElapsedMs >= 50)
         deps.logger.warn(
@@ -125,7 +169,8 @@ export async function runThreadPruningSweep(
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
 
-    if (completed.size === THREAD_PRUNING_POLICIES.length)
+    if (sawBusy) reason = "busy";
+    else if (completed.size === THREAD_PRUNING_POLICIES.length)
       reason = "cycle-complete";
   } catch (error) {
     reason = "failed";

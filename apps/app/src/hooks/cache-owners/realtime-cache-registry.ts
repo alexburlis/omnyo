@@ -5,6 +5,7 @@ import {
 } from "./inbox-snapshot-cache-owner";
 import {
   matchQuery,
+  notifyManager,
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ import type {
   ThreadWithRuntime,
 } from "@omnyo/domain";
 import {
+  applyToCachedThreadListsAndSidebarNavigation,
   getCachedEnvironmentRefWorkspaceStateInvalidationQueryKeys,
   getCachedGlobalThreadListInvalidationQueryKeys,
   getCachedProjectThreadListInvalidationQueryKeys,
@@ -33,10 +35,12 @@ import {
   isPagedThreadListQueryKey,
   isCachedThreadListPlacementCurrent,
   replaceCachedThreadListEntry,
+  updateCachedThread,
   updateCachedThreadListPendingInteractionState,
   updateCachedThreadListStatusState,
   updateCachedThreadStatusState,
 } from "./query-cache";
+import { reconcileComposerThreadState } from "./pending-composer-cache-owner";
 import { bumpDiffPatchFreshnessGeneration } from "./environment-diff-patch-cache-owner";
 import { invalidateSystemExecutionOptions } from "./system-cache-effects";
 import {
@@ -284,11 +288,34 @@ function scheduleTrailingActiveRefetch(
 
   const waitingSince = Date.now();
   const filters = { exact, queryKey };
+  const fetchingHashes = new Set<string>();
+
+  for (const query of queryClient.getQueryCache().findAll({
+    exact,
+    queryKey,
+    type: includeInactive ? "all" : "active",
+  })) {
+    if (query.state.fetchStatus !== "idle") {
+      fetchingHashes.add(query.queryHash);
+    }
+  }
 
   const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
     if (!matchQuery(filters, event.query)) return;
 
-    if (hasFetchingQueries(queryClient, queryKey, exact, includeInactive)) {
+    const tracked = includeInactive || event.query.isActive();
+
+    if (
+      event.type === "removed" ||
+      !tracked ||
+      event.query.state.fetchStatus === "idle"
+    ) {
+      fetchingHashes.delete(event.query.queryHash);
+    } else {
+      fetchingHashes.add(event.query.queryHash);
+    }
+
+    if (fetchingHashes.size > 0) {
       return;
     }
 
@@ -900,6 +927,164 @@ export function applyUrgentThreadChanges(
 
     for (const urgent of rule.urgent ?? []) urgent(context);
   }
+}
+
+export interface RealtimeThreadPatchBatchItem {
+  changes: readonly ThreadChangeKind[];
+  hasPendingInteraction: boolean | undefined;
+  listEntry: ThreadListEntry | undefined;
+  statusChange: ThreadStatusChangeMetadata | undefined;
+  threadId: string;
+}
+
+export function applyRealtimeThreadPatchesBatch(
+  queryClient: QueryClient,
+  batch: readonly RealtimeThreadPatchBatchItem[],
+): void {
+  if (batch.length === 0) return;
+
+  if (batch.length === 1) {
+    const item = batch[0]!;
+    applyRealtimeThreadPatches(item.changes, {
+      hasPendingInteraction: item.hasPendingInteraction,
+      listEntry: item.listEntry,
+      queryClient,
+      statusChange: item.statusChange,
+      threadId: item.threadId,
+    });
+
+    return;
+  }
+
+  notifyManager.batch(() => {
+    let shouldRefreshSidebarMembership = false;
+
+    const patchesByThreadId = new Map<
+      string,
+      {
+        hasPendingInteraction?: boolean;
+        listEntry?: ThreadListEntry;
+        placementCurrent?: boolean;
+        statusChange?: ThreadStatusChangeMetadata;
+      }
+    >();
+
+    for (const item of batch) {
+      const merged = patchesByThreadId.get(item.threadId) ?? {};
+
+      for (const changeKind of item.changes) {
+        const rule: ThreadChangeRule =
+          REALTIME_THREAD_CHANGE_REGISTRY[changeKind];
+
+        for (const patch of rule.patch ?? []) {
+          if (patch === refreshSidebarMembership) {
+            shouldRefreshSidebarMembership = true;
+          } else if (
+            patch === patchThreadListPendingInteractionState &&
+            item.hasPendingInteraction !== undefined
+          ) {
+            merged.hasPendingInteraction = item.hasPendingInteraction;
+          } else if (
+            patch === patchThreadStatusState &&
+            item.statusChange !== undefined
+          ) {
+            merged.statusChange = item.statusChange;
+            updateCachedThreadStatusState(
+              queryClient,
+              item.threadId,
+              item.statusChange,
+            );
+          }
+        }
+      }
+
+      if (item.listEntry !== undefined) {
+        const entry = item.listEntry;
+        merged.listEntry = entry;
+        merged.placementCurrent = isCachedThreadListPlacementCurrent(
+          queryClient,
+          entry,
+        );
+        updateCachedThread(queryClient, entry.id, (thread) =>
+          entry.updatedAt < thread.updatedAt
+            ? thread
+            : { ...thread, work: entry.work },
+        );
+      }
+
+      if (
+        merged.hasPendingInteraction !== undefined ||
+        merged.statusChange !== undefined ||
+        merged.listEntry !== undefined
+      ) {
+        patchesByThreadId.set(item.threadId, merged);
+      }
+    }
+
+    if (patchesByThreadId.size > 0) {
+      applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) => {
+        let changed = false;
+
+        for (const thread of list) {
+          if (patchesByThreadId.has(thread.id)) {
+            changed = true;
+            break;
+          }
+        }
+
+        if (!changed) {
+          return list;
+        }
+
+        return list.map((thread) => {
+          const patch = patchesByThreadId.get(thread.id);
+
+          if (!patch) {
+            return thread;
+          }
+
+          let next = thread;
+
+          if (patch.hasPendingInteraction !== undefined) {
+            next = {
+              ...next,
+              hasPendingInteraction: patch.hasPendingInteraction,
+              work:
+                next.hasPendingInteraction === patch.hasPendingInteraction
+                  ? next.work
+                  : null,
+            };
+          }
+
+          if (patch.statusChange !== undefined) {
+            next = reconcileComposerThreadState(queryClient, thread.id, next, {
+              ...next,
+              ...patch.statusChange,
+              work: null,
+            });
+          }
+
+          if (patch.listEntry !== undefined) {
+            const entry = patch.listEntry;
+            next = patch.placementCurrent
+              ? reconcileComposerThreadState(queryClient, entry.id, next, entry)
+              : entry.updatedAt < next.updatedAt
+                ? next
+                : reconcileComposerThreadState(queryClient, entry.id, next, {
+                    ...next,
+                    work: entry.work,
+                  });
+          }
+
+          return next;
+        });
+      });
+    }
+
+    if (shouldRefreshSidebarMembership) {
+      refreshSidebarMembership({ queryClient });
+    }
+  });
 }
 
 export function applyRealtimeThreadPatches(

@@ -17,6 +17,8 @@ import { createDesktopBrowserBroker } from "../src/desktop-browser-broker.js";
 import { createDesktopBrowserBrokerClient } from "../src/desktop-browser-broker-client.js";
 import { captureDesktopBrowserPage } from "../src/desktop-browser-capture.js";
 import {
+  AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS,
+  LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS,
   browserPageEvaluationSource,
   createDesktopBrowserViewManager as createProductionDesktopBrowserViewManager,
   type CreateDesktopBrowserViewManagerArgs,
@@ -474,11 +476,13 @@ describe("DesktopBrowserCdpAdapter", () => {
             : expect(pending).resolves.toEqual({ data: "encoded-image" });
 
         await vi.advanceTimersByTimeAsync(48);
-        expect(frames.mock.calls.length).toBeGreaterThan(1);
+        expect(frames).toHaveBeenCalledTimes(1);
         expect(frames).toHaveBeenLastCalledWith(undefined, {
           stayHidden: true,
           stayAwake: true,
         });
+        await vi.advanceTimersByTimeAsync(152);
+        expect(frames).toHaveBeenCalledTimes(2);
         expect(view.webContents.debugger.sendCommand).toHaveBeenLastCalledWith(
           "Page.captureScreenshot",
           params,
@@ -486,7 +490,11 @@ describe("DesktopBrowserCdpAdapter", () => {
         );
 
         if (outcome === "complete") complete({ data: "encoded-image" });
-        else await vi.advanceTimersByTimeAsync(5000);
+        else {
+          await vi.advanceTimersByTimeAsync(5000);
+          expect(frames).toHaveBeenCalledTimes(5);
+        }
+
         await assertion;
         const frameCount = frames.mock.calls.length;
         await vi.advanceTimersByTimeAsync(1000);
@@ -3667,6 +3675,147 @@ describe("DesktopBrowserViewManager", () => {
           presentation: "hidden",
         },
       ]);
+      manager.destroyAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sweeps hidden agent-owned tabs created via createTab after the idle delay", () => {
+    vi.useFakeTimers();
+
+    try {
+      const hostWindow = new FakeHostWindow({
+        webContentsId: 101,
+        contentBounds: { width: 800, height: 600 },
+      });
+
+      const manager = createDesktopBrowserViewManager();
+
+      const tab = manager.createTab({
+        hostWindow,
+        tabId: "browser:agent-sweep",
+        threadId: "thread-agent-sweep",
+        url: "https://example.com/agent-idle",
+        viewport: { width: 800, height: 600 },
+      });
+
+      const view = requireFakeView(0);
+      expect(view.webContents.isDestroyed()).toBe(false);
+      vi.advanceTimersByTime(AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS + 1_000);
+      expect(view.webContents.isDestroyed()).toBe(true);
+      expect(
+        manager.listTabs({
+          hostWebContentsId: hostWindow.webContents.id,
+          threadId: "thread-agent-sweep",
+        }),
+      ).toMatchObject([
+        {
+          tabId: tab.tabId,
+          generation: tab.generation,
+          url: "https://example.com/agent-idle",
+          presentation: "hidden",
+        },
+      ]);
+      manager.destroyAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("suspends leased hidden agent tabs only after idle activity timeout and restores them seamlessly", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const hostWindow = new FakeHostWindow({
+        webContentsId: 102,
+        contentBounds: { width: 800, height: 600 },
+      });
+
+      const manager = createDesktopBrowserViewManager();
+
+      const tab = manager.createTab({
+        hostWindow,
+        tabId: "browser:agent-leased",
+        threadId: "thread-agent-leased",
+        url: "https://example.com/leased-agent",
+        viewport: { width: 800, height: 600 },
+      });
+
+      const view = requireFakeView(0);
+      manager.setTabLeased(
+        {
+          hostWebContentsId: hostWindow.webContents.id,
+          threadId: "thread-agent-leased",
+          tabId: tab.tabId,
+          generation: tab.generation,
+        },
+        true,
+      );
+
+      vi.advanceTimersByTime(AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS + 1_000);
+      expect(view.webContents.isDestroyed()).toBe(false);
+
+      vi.advanceTimersByTime(LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS - 10_000);
+      expect(view.webContents.isDestroyed()).toBe(false);
+
+      manager.recordAutomationActivity?.(view.webContents);
+      vi.advanceTimersByTime(LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS - 10_000);
+      expect(view.webContents.isDestroyed()).toBe(false);
+
+      vi.advanceTimersByTime(11_000);
+      expect(view.webContents.isDestroyed()).toBe(true);
+
+      const captured = await manager.captureTab({
+        hostWebContentsId: hostWindow.webContents.id,
+        threadId: "thread-agent-leased",
+        tabId: tab.tabId,
+        generation: tab.generation,
+        maxWidth: 800,
+        maxHeight: 600,
+        quality: 80,
+      });
+
+      expect(captured.data.byteLength).toBeGreaterThan(0);
+      const restored = requireFakeView(1);
+      expect(restored.webContents.getURL()).toBe(
+        "https://example.com/leased-agent",
+      );
+      manager.destroyAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not suspend a leased hidden user-owned tab after the agent idle timeout", () => {
+    vi.useFakeTimers();
+
+    try {
+      const { manager, hostWindow, view } = createAttachedFixture({
+        threadId: "thread-user-leased",
+        tabId: "browser:user-leased",
+        url: "https://example.com/user-leased",
+        visible: false,
+      });
+
+      const [tab] = manager.listTabs({
+        hostWebContentsId: hostWindow.webContents.id,
+        threadId: "thread-user-leased",
+      });
+
+      if (!tab) throw new Error("Expected tab");
+      manager.setTabLeased(
+        {
+          hostWebContentsId: hostWindow.webContents.id,
+          threadId: "thread-user-leased",
+          tabId: tab.tabId,
+          generation: tab.generation,
+        },
+        true,
+      );
+
+      vi.advanceTimersByTime(LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS + 60_000);
+      expect(view.webContents.isDestroyed()).toBe(false);
       manager.destroyAll();
     } finally {
       vi.useRealTimers();

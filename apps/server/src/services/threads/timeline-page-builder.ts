@@ -61,7 +61,7 @@ type BuildResult =
 
 type Priority = "foreground" | "background";
 
-type LaneName = Priority | "search";
+type LaneName = "foreground" | "secondary";
 
 interface Subscriber {
   resolve: (result: BuildResult) => void;
@@ -341,11 +341,10 @@ function createPageBuilder(db: DbConnection): PageBuilder {
 
   const lanes: Record<LaneName, Lane> = {
     foreground: lane("foreground", 1),
-    background: lane("background", 1),
-    search: lane("search", 1),
+    secondary: lane("secondary", 1),
   };
 
-  const readers = [...lanes.foreground.slots, ...lanes.background.slots];
+  const readers = [...lanes.foreground.slots, ...lanes.secondary.slots];
 
   let closed = false;
 
@@ -792,6 +791,9 @@ function createPageBuilder(db: DbConnection): PageBuilder {
       const key = `${baseKey}|${getLatestThreadSequence(db, { threadId: args.threadId })}`;
       const priority = args.priority ?? "foreground";
 
+      const targetLane: LaneName =
+        priority === "background" ? "secondary" : "foreground";
+
       const awaitCachePersist =
         "awaitCachePersist" in args ? (args.awaitCachePersist ?? true) : true;
 
@@ -804,12 +806,12 @@ function createPageBuilder(db: DbConnection): PageBuilder {
         );
 
       if (job === undefined) {
-        if (lanes[priority].queue.length >= MAX_QUEUED_JOBS)
+        if (lanes[targetLane].queue.length >= MAX_QUEUED_JOBS)
           return Promise.reject(unavailable());
         job = {
           key,
           baseKey,
-          lane: priority,
+          lane: targetLane,
           awaitCachePersist,
           request:
             args.kind === "timeline"
@@ -858,19 +860,19 @@ function createPageBuilder(db: DbConnection): PageBuilder {
           startedAt: null,
         };
         jobs.set(key, job);
-        lanes[priority].queue.push(job);
+        lanes[targetLane].queue.push(job);
       } else {
         if (awaitCachePersist) job.awaitCachePersist = true;
 
         if (
-          priority === "foreground" &&
-          job.lane === "background" &&
+          targetLane === "foreground" &&
+          job.lane === "secondary" &&
           activeSlot(job) === undefined
         ) {
           if (lanes.foreground.queue.length >= MAX_QUEUED_JOBS)
             return Promise.reject(unavailable());
 
-          lanes.background.queue = lanes.background.queue.filter(
+          lanes.secondary.queue = lanes.secondary.queue.filter(
             (queued) => queued !== job,
           );
           job.lane = "foreground";
@@ -898,12 +900,12 @@ function createPageBuilder(db: DbConnection): PageBuilder {
       let job = jobs.get(key);
 
       if (job === undefined) {
-        if (lanes.search.queue.length >= MAX_QUEUED_JOBS)
+        if (lanes.secondary.queue.length >= MAX_QUEUED_JOBS)
           return Promise.reject(unavailable());
         job = {
           key,
           baseKey: key,
-          lane: "search",
+          lane: "secondary",
           awaitCachePersist: true,
           request: {
             kind: "search",
@@ -917,7 +919,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
           startedAt: null,
         };
         jobs.set(key, job);
-        lanes.search.queue.push(job);
+        lanes.secondary.queue.push(job);
       }
 
       return subscribe(job, args.signal);

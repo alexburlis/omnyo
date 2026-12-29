@@ -40,6 +40,7 @@ import {
   type ThreadTimelineResponse,
 } from "@omnyo/server-contract";
 import {
+  BUSY_THREAD_PRUNING_MAX_ADVANCES,
   nextThreadPruningBatchSize,
   runThreadPruningSweep,
   THREAD_PRUNING_SWEEP_BATCH_SIZE,
@@ -189,6 +190,99 @@ describe("thread pruning sweep", () => {
       );
       notify.mockRestore();
       debug.mockRestore();
+    });
+  });
+
+  it("prunes a bounded chunk of idle threads even while another thread is active", async () => {
+    await withTestHarness(async (harness) => {
+      const host = seedHost(harness.deps);
+
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: host.id,
+      });
+
+      const activeThread = seedThread(harness.deps, { projectId: project.id });
+      const idleThread = seedThread(harness.deps, { projectId: project.id });
+      harness.db
+        .update(threads)
+        .set({ status: "active" })
+        .where(eq(threads.id, activeThread.id))
+        .run();
+      harness.db
+        .update(threads)
+        .set({ status: "idle" })
+        .where(eq(threads.id, idleThread.id))
+        .run();
+      insertEvents(
+        harness.db,
+        noopNotifier,
+        Array.from({ length: 200 }, (_, index) => ({
+          threadId: activeThread.id,
+          sequence: index + 1,
+          scope: { kind: "turn", turnId: "turn" },
+          type: "turn/diff/updated",
+          itemId: null,
+          itemKind: null,
+          parentToolCallId: null,
+          data: '{"diff":"active"}',
+          createdAt: 1,
+        })),
+      );
+      insertEvents(
+        harness.db,
+        noopNotifier,
+        Array.from({ length: 200 }, (_, index) => ({
+          threadId: idleThread.id,
+          sequence: index + 1,
+          scope: { kind: "turn", turnId: "turn" },
+          type: "turn/diff/updated",
+          itemId: null,
+          itemKind: null,
+          parentToolCallId: null,
+          data: '{"diff":"idle"}',
+          createdAt: 1,
+        })),
+      );
+
+      const debug = vi.spyOn(harness.deps.logger, "debug");
+
+      try {
+        for (let i = 0; i < 3; i += 1) {
+          await runThreadPruningSweep(harness.deps, UNTIMED_SWEEP_LIMITS);
+        }
+
+        const finished = debug.mock.calls.filter(
+          (call) => call[1] === "Thread pruning sweep finished",
+        );
+
+        expect(finished).toHaveLength(3);
+
+        for (const [fields] of finished) {
+          expect(fields).toMatchObject({ reason: "busy" });
+          expect((fields as { advances: number }).advances).toBeLessThanOrEqual(
+            BUSY_THREAD_PRUNING_MAX_ADVANCES,
+          );
+        }
+      } finally {
+        debug.mockRestore();
+      }
+
+      expect(
+        harness.db
+          .select()
+          .from(events)
+          .where(eq(events.threadId, activeThread.id))
+          .all(),
+      ).toHaveLength(200);
+
+      const idleRemaining = harness.db
+        .select()
+        .from(events)
+        .where(eq(events.threadId, idleThread.id))
+        .all();
+
+      expect(idleRemaining.length).toBeLessThan(200);
+      expect(idleRemaining.length).toBeGreaterThan(0);
     });
   });
 

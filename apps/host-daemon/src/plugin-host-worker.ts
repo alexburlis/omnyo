@@ -1,6 +1,11 @@
+import { setDefaultResultOrder } from "node:dns";
 import { z } from "zod";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
+
+try {
+  setDefaultResultOrder("ipv4first");
+} catch {}
 
 const HOST_WORKER_PROTOCOL_VERSION = 3;
 

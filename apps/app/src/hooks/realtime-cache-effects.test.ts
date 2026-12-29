@@ -3002,5 +3002,109 @@ describe("createRealtimeCacheEffects", () => {
         vi.unstubAllGlobals();
       }
     });
+
+    it("coalesces simultaneous background thread patches into one sidebar setQueryData call", () => {
+      vi.useFakeTimers();
+      const visibility = createFakeVisibility();
+
+      const { emitThread, queryClient, seed } =
+        createRealtimeEffectsTestContext(visibility);
+
+      const sidebarKey = K.sidebar();
+
+      seed([
+        [
+          sidebarKey,
+          sidebarWith([
+            makeStatusRow("thr_a", "active", 100),
+            makeStatusRow("thr_b", "active", 100),
+            makeStatusRow("thr_c", "active", 100),
+          ]),
+        ],
+      ]);
+
+      const setQueryData = vi.spyOn(queryClient, "setQueryData");
+
+      emitThread("thr_a", ["interactions-changed"], {
+        hasPendingInteraction: true,
+      });
+      emitThread("thr_b", ["interactions-changed"], {
+        hasPendingInteraction: true,
+      });
+      emitThread("thr_c", ["interactions-changed"], {
+        hasPendingInteraction: true,
+      });
+
+      vi.advanceTimersByTime(400);
+
+      const sidebarWrites = setQueryData.mock.calls.filter(
+        ([key]) => Array.isArray(key) && key[0] === sidebarKey[0],
+      );
+
+      expect(sidebarWrites).toHaveLength(1);
+      expect(
+        queryClient.getQueryData<{
+          projects: {
+            threads: { id: string; hasPendingInteraction: boolean }[];
+          }[];
+        }>(sidebarKey)?.projects[0]?.threads,
+      ).toEqual([
+        expect.objectContaining({ id: "thr_a", hasPendingInteraction: true }),
+        expect.objectContaining({ id: "thr_b", hasPendingInteraction: true }),
+        expect.objectContaining({ id: "thr_c", hasPendingInteraction: true }),
+      ]);
+    });
+
+    it("refetches only active dispatch-readiness bootstrap queries while marking inactive cached ones stale", async () => {
+      const visibility = createFakeVisibility();
+
+      const { effects, invalidated, queryClient, watch } =
+        createRealtimeEffectsTestContext(visibility);
+
+      const activeKey = K.bootstrap("readiness-active");
+      const inactiveKey = K.bootstrap("readiness-inactive");
+
+      const activeFetch = vi.fn(async () => ({
+        ...makeThreadResponse({ id: "readiness-active" }),
+        ...readinessPayload("gate-a", true, {
+          ok: true,
+          result: { action: "proceed" },
+        }),
+      }));
+
+      const inactiveFetch = vi.fn(async () => ({
+        ...makeThreadResponse({ id: "readiness-inactive" }),
+        ...readinessPayload("gate-a", true, {
+          ok: true,
+          result: { action: "proceed" },
+        }),
+      }));
+
+      watch(activeKey, activeFetch);
+      queryClient.setQueryData(
+        inactiveKey,
+        {
+          ...makeThreadResponse({ id: "readiness-inactive" }),
+          ...readinessPayload("gate-a", true, {
+            ok: true,
+            result: { action: "proceed" },
+          }),
+        },
+        { updatedAt: Date.now() + 1_000 },
+      );
+
+      await vi.waitFor(() => expect(activeFetch).toHaveBeenCalledTimes(1));
+
+      effects.handlePluginSignal({
+        type: "plugin-signal",
+        pluginId: "gate-a",
+        channel: "dispatch-readiness-changed",
+        payload: null,
+      });
+
+      await vi.waitFor(() => expect(activeFetch).toHaveBeenCalledTimes(2));
+      expect(inactiveFetch).not.toHaveBeenCalled();
+      expect(invalidated(inactiveKey)).toBe(true);
+    });
   });
 });

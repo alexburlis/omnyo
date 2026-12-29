@@ -139,6 +139,7 @@ function createPage(
     async send(method, params, sessionId, signal) {
       signal?.throwIfAborted();
       requireAttached();
+      manager.recordAutomationActivity?.(webContents);
       const commandGeneration = generation;
 
       if (attachmentReady !== null) {
@@ -193,6 +194,7 @@ function createPage(
 
       signal?.throwIfAborted();
       requireAttached();
+      manager.recordAutomationActivity?.(webContents);
 
       if (commandGeneration !== generation) {
         throw new Error("Native browser debugger attachment changed");

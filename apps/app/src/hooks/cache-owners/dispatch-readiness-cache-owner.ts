@@ -167,6 +167,71 @@ export function readCachedThreadDispatchWait({
   return undefined;
 }
 
+function matchesDispatchReadinessQuery(
+  bootstrap: ThreadWithIncludesResponse | undefined,
+  fetchStatus: string,
+  pluginId: string | null,
+  includeAll: boolean,
+): boolean {
+  return (
+    includeAll ||
+    (bootstrap === undefined && fetchStatus === "fetching") ||
+    (bootstrap?.experimental_pluginData?.some(
+      (entry) =>
+        entry.dispatchReadiness === true &&
+        (pluginId === null || entry.pluginId === pluginId),
+    ) ??
+      false)
+  );
+}
+
+export function partitionCachedDispatchReadinessQueryKeys({
+  queryClient,
+  pluginId,
+  includeAll,
+}: {
+  queryClient: QueryClient;
+  pluginId: string | null;
+  includeAll: boolean;
+}): {
+  active: QueryKey[];
+  inactiveFetching: QueryKey[];
+  inactiveIdle: QueryKey[];
+} {
+  const active: QueryKey[] = [];
+  const inactiveFetching: QueryKey[] = [];
+  const inactiveIdle: QueryKey[] = [];
+
+  for (const query of queryClient.getQueryCache().findAll({
+    queryKey: allThreadPluginBootstrapQueryKeyPrefix(),
+  })) {
+    const bootstrap = query.state.data as
+      | ThreadWithIncludesResponse
+      | undefined;
+
+    if (
+      !matchesDispatchReadinessQuery(
+        bootstrap,
+        query.state.fetchStatus,
+        pluginId,
+        includeAll,
+      )
+    ) {
+      continue;
+    }
+
+    if (query.isActive()) {
+      active.push(query.queryKey);
+    } else if (query.state.fetchStatus === "fetching") {
+      inactiveFetching.push(query.queryKey);
+    } else {
+      inactiveIdle.push(query.queryKey);
+    }
+  }
+
+  return { active, inactiveFetching, inactiveIdle };
+}
+
 export function getCachedDispatchReadinessQueryKeys({
   queryClient,
   pluginId,
@@ -176,20 +241,12 @@ export function getCachedDispatchReadinessQueryKeys({
   pluginId: string | null;
   includeAll: boolean;
 }): QueryKey[] {
-  return queryClient
-    .getQueriesData<ThreadWithIncludesResponse>({
-      queryKey: allThreadPluginBootstrapQueryKeyPrefix(),
-    })
-    .filter(
-      ([queryKey, bootstrap]) =>
-        includeAll ||
-        (bootstrap === undefined &&
-          queryClient.getQueryState(queryKey)?.fetchStatus === "fetching") ||
-        bootstrap?.experimental_pluginData?.some(
-          (entry) =>
-            entry.dispatchReadiness === true &&
-            (pluginId === null || entry.pluginId === pluginId),
-        ),
-    )
-    .map(([queryKey]) => queryKey);
+  const { active, inactiveFetching, inactiveIdle } =
+    partitionCachedDispatchReadinessQueryKeys({
+      queryClient,
+      pluginId,
+      includeAll,
+    });
+
+  return [...active, ...inactiveFetching, ...inactiveIdle];
 }

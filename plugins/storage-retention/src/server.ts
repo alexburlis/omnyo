@@ -154,7 +154,7 @@ export default function plugin(api: PluginApi) {
     api.events.on(event, async ({ thread }) => {
       await managed.lifecycle(event, thread);
     });
-  api.background.schedule("managed-scratch-cleanup", "0 * * * *", async () => {
+  api.background.schedule("managed-scratch-cleanup", "7 * * * *", async () => {
     await managed.reconcile();
   });
   registerRecoveryService(api, "managed-scratch-recovery", (signal) =>
@@ -232,7 +232,7 @@ export default function plugin(api: PluginApi) {
     api.events.on(event, ({ thread }) =>
       storage.cancelArchivedStorage(thread.id),
     );
-  api.background.schedule("archive-storage-cleanup", "0 * * * *", async () => {
+  api.background.schedule("archive-storage-cleanup", "23 * * * *", async () => {
     const ranAt = await api.storage.kv.get(ARCHIVE_CLEANUP_RAN_AT_KEY);
 
     if (
@@ -266,5 +266,5 @@ export default function plugin(api: PluginApi) {
     configure: (policy) => service.configure(policy),
   });
   registerCli(api, service, storage, managed, housekeeping, worktrees);
-  api.background.schedule("retention", "0 * * * *", () => service.sweep());
+  api.background.schedule("retention", "37 * * * *", () => service.sweep());
 }

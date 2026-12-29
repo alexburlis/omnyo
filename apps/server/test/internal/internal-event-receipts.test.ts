@@ -617,4 +617,220 @@ describe("daemon event receipts", () => {
         vi.useRealTimers();
       }
     }));
+
+  it("coalesces superseded usage and same-kind extensionState snapshots within one batch while preserving non-coalesced events", () =>
+    withTestHarness(async (harness) => {
+      const { session, thread } = seedThreadFixture(harness, {
+        session: { id: "host-receipts-coalesce" },
+      });
+
+      const response = await postEvents(harness, {
+        sessionId: session.id,
+        firstEventIndex: 1,
+        events: [
+          turnStarted(thread.id, "turn-1"),
+          {
+            threadId: thread.id,
+            event: {
+              type: "thread/tokenUsage/updated",
+              threadId: thread.id,
+              providerThreadId: "provider-thread-1",
+              scope: turnScope("turn-1"),
+              tokenUsage: {
+                total: {
+                  totalTokens: 10,
+                  inputTokens: 6,
+                  cachedInputTokens: 0,
+                  outputTokens: 4,
+                  reasoningOutputTokens: 0,
+                },
+                last: {
+                  totalTokens: 10,
+                  inputTokens: 6,
+                  cachedInputTokens: 0,
+                  outputTokens: 4,
+                  reasoningOutputTokens: 0,
+                },
+                modelContextWindow: 1000,
+              },
+            },
+          },
+          {
+            threadId: thread.id,
+            event: {
+              type: "thread/extensionState/updated",
+              threadId: thread.id,
+              providerThreadId: "provider-thread-1",
+              scope: threadScope(),
+              kind: "core/provider-commands",
+              payload: {
+                commands: [{ name: "old", description: "old command" }],
+              },
+            },
+          },
+          {
+            threadId: thread.id,
+            event: {
+              type: "thread/extensionState/updated",
+              threadId: thread.id,
+              providerThreadId: "provider-thread-1",
+              scope: threadScope(),
+              kind: "core/session-options",
+              payload: {
+                options: [
+                  {
+                    type: "select",
+                    id: "mode",
+                    label: "Mode",
+                    category: "mode",
+                    value: "plan",
+                    values: [
+                      { id: "plan", label: "Plan" },
+                      { id: "build", label: "Build" },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+          {
+            threadId: thread.id,
+            event: {
+              type: "thread/contextWindowUsage/updated",
+              threadId: thread.id,
+              providerThreadId: "provider-thread-1",
+              scope: turnScope("turn-1"),
+              contextWindowUsage: {
+                usedTokens: 10,
+                modelContextWindow: 1000,
+                estimated: false,
+              },
+            },
+          },
+          systemError(thread.id, "keep-me"),
+          {
+            threadId: thread.id,
+            event: {
+              type: "thread/tokenUsage/updated",
+              threadId: thread.id,
+              providerThreadId: "provider-thread-1",
+              scope: turnScope("turn-1"),
+              tokenUsage: {
+                total: {
+                  totalTokens: 20,
+                  inputTokens: 12,
+                  cachedInputTokens: 0,
+                  outputTokens: 8,
+                  reasoningOutputTokens: 0,
+                },
+                last: {
+                  totalTokens: 20,
+                  inputTokens: 12,
+                  cachedInputTokens: 0,
+                  outputTokens: 8,
+                  reasoningOutputTokens: 0,
+                },
+                modelContextWindow: 1000,
+              },
+            },
+          },
+          {
+            threadId: thread.id,
+            event: {
+              type: "thread/contextWindowUsage/updated",
+              threadId: thread.id,
+              providerThreadId: "provider-thread-1",
+              scope: turnScope("turn-1"),
+              contextWindowUsage: {
+                usedTokens: 20,
+                modelContextWindow: 1000,
+                estimated: false,
+              },
+            },
+          },
+          {
+            threadId: thread.id,
+            event: {
+              type: "thread/extensionState/updated",
+              threadId: thread.id,
+              providerThreadId: "provider-thread-1",
+              scope: threadScope(),
+              kind: "core/provider-commands",
+              payload: {
+                commands: [{ name: "latest", description: "latest command" }],
+              },
+            },
+          },
+        ],
+      });
+
+      expect(response.status).toBe(200);
+
+      const rows = listEvents(harness.db, { threadId: thread.id });
+
+      const tokenRows = rows.filter(
+        (row) => row.type === "thread/tokenUsage/updated",
+      );
+
+      const contextRows = rows.filter(
+        (row) => row.type === "thread/contextWindowUsage/updated",
+      );
+
+      const extRows = rows.filter(
+        (row) => row.type === "thread/extensionState/updated",
+      );
+
+      expect(tokenRows).toHaveLength(1);
+      expect(
+        (
+          JSON.parse(tokenRows[0]!.data) as {
+            tokenUsage: { total: { totalTokens: number } };
+          }
+        ).tokenUsage.total.totalTokens,
+      ).toBe(20);
+      expect(contextRows).toHaveLength(1);
+      expect(
+        (
+          JSON.parse(contextRows[0]!.data) as {
+            contextWindowUsage: { usedTokens: number };
+          }
+        ).contextWindowUsage.usedTokens,
+      ).toBe(20);
+      expect(extRows).toHaveLength(2);
+      expect(
+        extRows.map(
+          (row) =>
+            JSON.parse(row.data) as {
+              kind: string;
+              payload: Record<string, unknown>;
+            },
+        ),
+      ).toEqual([
+        {
+          kind: "core/session-options",
+          payload: {
+            options: [
+              {
+                type: "select",
+                id: "mode",
+                label: "Mode",
+                category: "mode",
+                value: "plan",
+                values: [
+                  { id: "plan", label: "Plan" },
+                  { id: "build", label: "Build" },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          kind: "core/provider-commands",
+          payload: {
+            commands: [{ name: "latest", description: "latest command" }],
+          },
+        },
+      ]);
+      expect(storedSystemErrors(harness, thread.id)).toEqual(["keep-me"]);
+    }));
 });

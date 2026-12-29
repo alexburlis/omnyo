@@ -47,11 +47,59 @@ const RATE_LIMIT_BATCH_SIZE = 64;
 
 const LIVE_BATCH_SIZE = 128;
 
+const STALE_THREAD_PRUNING_CURSOR_CLEANUP_LIMIT = 256;
+
+export interface ThreadPruningOptions {
+  onlyIdleOrArchived?: boolean;
+}
+
+const idleOrArchivedThreadCondition = sql`(${threads.status} NOT IN ('active', 'starting', 'stopping') AND (${threads.archivedAt} IS NOT NULL OR (${threads.deletedAt} IS NULL AND ${threads.status} IN ('idle', 'error'))))`;
+
+function isThreadIdleOrArchived(thread: {
+  status: string;
+  archivedAt: number | null;
+  deletedAt: number | null;
+}): boolean {
+  if (
+    thread.status === "active" ||
+    thread.status === "starting" ||
+    thread.status === "stopping"
+  ) {
+    return false;
+  }
+
+  return (
+    thread.archivedAt !== null ||
+    (thread.deletedAt === null &&
+      (thread.status === "idle" || thread.status === "error"))
+  );
+}
+
+export function pruneStaleThreadPruningCursors(
+  db: DbQueryConnection,
+  limit = STALE_THREAD_PRUNING_CURSOR_CLEANUP_LIMIT,
+): number {
+  return db.run(sql`
+    DELETE FROM thread_pruning_cursors
+    WHERE (policy, scope) IN (
+      SELECT c.policy, c.scope
+      FROM thread_pruning_cursors c
+      LEFT JOIN threads t ON t.id = c.thread_id
+      WHERE c.thread_id IS NOT NULL
+        AND (t.id IS NULL OR t.deleted_at IS NOT NULL OR t.archived_at IS NOT NULL)
+      LIMIT ${limit}
+    )
+  `).changes;
+}
+
 export function getNextThreadPruningPolicy(
   db: DbConnection,
   excluded: ReadonlySet<string>,
   scope = "",
+  options?: ThreadPruningOptions,
 ): ThreadPruningPolicy | null {
+  const onlyIdleOrArchived = options?.onlyIdleOrArchived === true;
+
   const rows = db
     .select({
       policy: threadPruningCursors.policy,
@@ -68,47 +116,101 @@ export function getNextThreadPruningPolicy(
     )
     .all();
 
-  const hasIncoming =
-    db
-      .select({ threadId: threadPruningWork.threadId })
-      .from(threadPruningWork)
-      .where(eq(threadPruningWork.policy, THREAD_PRUNING_PENDING_POLICY))
-      .limit(1)
-      .get() !== undefined;
+  const hasIncoming = onlyIdleOrArchived
+    ? db
+        .select({ threadId: threadPruningWork.threadId })
+        .from(threadPruningWork)
+        .innerJoin(threads, eq(threadPruningWork.threadId, threads.id))
+        .where(
+          and(
+            eq(threadPruningWork.policy, THREAD_PRUNING_PENDING_POLICY),
+            idleOrArchivedThreadCondition,
+          ),
+        )
+        .limit(1)
+        .get() !== undefined
+    : db
+        .select({ threadId: threadPruningWork.threadId })
+        .from(threadPruningWork)
+        .where(eq(threadPruningWork.policy, THREAD_PRUNING_PENDING_POLICY))
+        .limit(1)
+        .get() !== undefined;
 
   const hasAnyThread =
     scope === "" &&
-    db.select({ id: threads.id }).from(threads).limit(1).get() !== undefined;
+    db
+      .select({ id: threads.id })
+      .from(threads)
+      .where(onlyIdleOrArchived ? idleOrArchivedThreadCondition : undefined)
+      .limit(1)
+      .get() !== undefined;
+
+  const isCursorThreadEligible = (threadId: string): boolean => {
+    if (!onlyIdleOrArchived) {
+      return true;
+    }
+
+    const thread = db
+      .select({
+        status: threads.status,
+        archivedAt: threads.archivedAt,
+        deletedAt: threads.deletedAt,
+      })
+      .from(threads)
+      .where(eq(threads.id, threadId))
+      .get();
+
+    return thread === undefined || isThreadIdleOrArchived(thread);
+  };
+
+  const hasPolicyWork = (policy: ThreadPruningPolicy): boolean =>
+    onlyIdleOrArchived
+      ? db
+          .select({ id: threadPruningWork.threadId })
+          .from(threadPruningWork)
+          .innerJoin(threads, eq(threadPruningWork.threadId, threads.id))
+          .where(
+            and(
+              eq(threadPruningWork.policy, policy),
+              idleOrArchivedThreadCondition,
+            ),
+          )
+          .limit(1)
+          .get() !== undefined
+      : db
+          .select({ id: threadPruningWork.threadId })
+          .from(threadPruningWork)
+          .where(eq(threadPruningWork.policy, policy))
+          .limit(1)
+          .get() !== undefined;
 
   const pending =
     scope === ""
       ? new Set(
-          THREAD_PRUNING_POLICIES.filter(
-            (policy) =>
+          THREAD_PRUNING_POLICIES.filter((policy) => {
+            const row = rows.find((r) => r.policy === policy);
+
+            if (
+              row !== undefined &&
+              row.currentThreadId !== null &&
+              !isCursorThreadEligible(row.currentThreadId)
+            ) {
+              return false;
+            }
+
+            return (
               hasIncoming ||
-              db
-                .select({ id: threadPruningWork.threadId })
-                .from(threadPruningWork)
-                .where(eq(threadPruningWork.policy, policy))
-                .limit(1)
-                .get() !== undefined ||
-              rows.some(
-                (row) => row.policy === policy && row.currentThreadId !== null,
-              ) ||
+              hasPolicyWork(policy) ||
+              (row !== undefined && row.currentThreadId !== null) ||
               (policy === "superseded-starts" &&
-                !rows.some((row) => row.policy === "superseded-starts") &&
+                row === undefined &&
                 hasAnyThread) ||
               (policy === "resolved-items" &&
                 hasAnyThread &&
-                (() => {
-                  const row = rows.find((r) => r.policy === "resolved-items");
-
-                  return (
-                    row === undefined ||
-                    row.version !== VERSION_BY_POLICY["resolved-items"]
-                  );
-                })()),
-          ),
+                (row === undefined ||
+                  row.version !== VERSION_BY_POLICY["resolved-items"]))
+            );
+          }),
         )
       : new Set(THREAD_PRUNING_POLICIES);
 
@@ -126,14 +228,20 @@ function advanceThreadPruningTransaction(
   policy: ThreadPruningPolicy,
   threadScope: string | undefined,
   requestedBatchSize: number,
+  options?: ThreadPruningOptions,
 ) {
   const scope = threadScope ?? "";
+  const onlyIdleOrArchived = options?.onlyIdleOrArchived === true;
 
   const batchSize =
     threadScope === undefined ? requestedBatchSize : LIVE_BATCH_SIZE;
 
   const result = db.transaction(
     (tx) => {
+      if (threadScope === undefined) {
+        pruneStaleThreadPruningCursors(tx);
+      }
+
       drainPendingThreadPruningWork(tx, threadScope);
 
       const latestAdvance = tx
@@ -222,7 +330,8 @@ function advanceThreadPruningTransaction(
         | "advanced"
         | "cycle-complete"
         | "thread-complete"
-        | "missing-thread" = "advanced";
+        | "missing-thread"
+        | "skipped-active" = "advanced";
 
       let removed = 0;
       let scanned = 0;
@@ -231,21 +340,42 @@ function advanceThreadPruningTransaction(
       if (cursor.currentThreadId === null) {
         let next =
           threadScope === undefined
-            ? tx
-                .select({
-                  id: threadPruningWork.threadId,
-                  revision: threadPruningWork.revision,
-                })
-                .from(threadPruningWork)
-                .where(
-                  and(
-                    eq(threadPruningWork.policy, policy),
-                    gt(threadPruningWork.threadId, cursor.lastThreadId),
-                  ),
-                )
-                .orderBy(threadPruningWork.threadId)
-                .limit(1)
-                .get()
+            ? onlyIdleOrArchived
+              ? tx
+                  .select({
+                    id: threadPruningWork.threadId,
+                    revision: threadPruningWork.revision,
+                  })
+                  .from(threadPruningWork)
+                  .innerJoin(
+                    threads,
+                    eq(threadPruningWork.threadId, threads.id),
+                  )
+                  .where(
+                    and(
+                      eq(threadPruningWork.policy, policy),
+                      gt(threadPruningWork.threadId, cursor.lastThreadId),
+                      idleOrArchivedThreadCondition,
+                    ),
+                  )
+                  .orderBy(threadPruningWork.threadId)
+                  .limit(1)
+                  .get()
+              : tx
+                  .select({
+                    id: threadPruningWork.threadId,
+                    revision: threadPruningWork.revision,
+                  })
+                  .from(threadPruningWork)
+                  .where(
+                    and(
+                      eq(threadPruningWork.policy, policy),
+                      gt(threadPruningWork.threadId, cursor.lastThreadId),
+                    ),
+                  )
+                  .orderBy(threadPruningWork.threadId)
+                  .limit(1)
+                  .get()
             : tx
                 .select({ id: threads.id })
                 .from(threads)
@@ -253,16 +383,33 @@ function advanceThreadPruningTransaction(
                 .get();
 
         if (!next && threadScope === undefined && cursor.lastThreadId !== "") {
-          next = tx
-            .select({
-              id: threadPruningWork.threadId,
-              revision: threadPruningWork.revision,
-            })
-            .from(threadPruningWork)
-            .where(eq(threadPruningWork.policy, policy))
-            .orderBy(threadPruningWork.threadId)
-            .limit(1)
-            .get();
+          next = onlyIdleOrArchived
+            ? tx
+                .select({
+                  id: threadPruningWork.threadId,
+                  revision: threadPruningWork.revision,
+                })
+                .from(threadPruningWork)
+                .innerJoin(threads, eq(threadPruningWork.threadId, threads.id))
+                .where(
+                  and(
+                    eq(threadPruningWork.policy, policy),
+                    idleOrArchivedThreadCondition,
+                  ),
+                )
+                .orderBy(threadPruningWork.threadId)
+                .limit(1)
+                .get()
+            : tx
+                .select({
+                  id: threadPruningWork.threadId,
+                  revision: threadPruningWork.revision,
+                })
+                .from(threadPruningWork)
+                .where(eq(threadPruningWork.policy, policy))
+                .orderBy(threadPruningWork.threadId)
+                .limit(1)
+                .get();
 
           if (next) {
             cursor.lastThreadId = "";
@@ -300,13 +447,28 @@ function advanceThreadPruningTransaction(
 
       if (threadId !== null) {
         const thread = tx
-          .select({ id: threads.id })
+          .select({
+            id: threads.id,
+            status: threads.status,
+            archivedAt: threads.archivedAt,
+            deletedAt: threads.deletedAt,
+          })
           .from(threads)
           .where(eq(threads.id, threadId))
           .get();
 
         if (!thread) {
           action = "missing-thread";
+        } else if (onlyIdleOrArchived && !isThreadIdleOrArchived(thread)) {
+          return {
+            policy,
+            action: "skipped-active" as const,
+            threadId,
+            scanned: 0,
+            removed: 0,
+            removedBytes: 0,
+            cursor,
+          };
         } else if (policy === "rate-limits") {
           const batch = pruneRateLimitSnapshotWindow(tx, {
             threadId,
@@ -533,6 +695,7 @@ export function advanceThreadPruning(
   db: DbConnection,
   target: ThreadPruningPolicy | { threadId: string },
   batchSize = THREAD_PRUNING_MAX_BATCH_SIZE,
+  options?: ThreadPruningOptions,
 ) {
   const timeout: unknown = db.$client.pragma("busy_timeout", { simple: true });
 
@@ -556,6 +719,7 @@ export function advanceThreadPruning(
       policy,
       threadScope,
       Math.min(THREAD_PRUNING_MAX_BATCH_SIZE, Math.max(1, batchSize)),
+      options,
     );
   } finally {
     db.$client.pragma(`busy_timeout = ${timeout}`);

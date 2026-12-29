@@ -23,6 +23,8 @@ export const MERMAID_RENDER_CACHE_LIMIT = 32;
 
 const MERMAID_HEIGHT_LIMIT = 300;
 
+const MERMAID_HEIGHT_MEMORY_LIMIT = 256;
+
 const mermaidHeightCache = createLastKnownCache({
   prefix: "omnyo.mermaid-heights",
   version: "1",
@@ -33,6 +35,18 @@ const mermaidHeightCache = createLastKnownCache({
 });
 
 const mermaidHeights = new Map<string, number>();
+
+function setMemoryMermaidHeight(scope: string, height: number): void {
+  mermaidHeights.delete(scope);
+  mermaidHeights.set(scope, height);
+
+  while (mermaidHeights.size > MERMAID_HEIGHT_MEMORY_LIMIT) {
+    const oldestKey = mermaidHeights.keys().next().value;
+
+    if (oldestKey === undefined) break;
+    mermaidHeights.delete(oldestKey);
+  }
+}
 
 let mermaidTrimScheduled = false;
 
@@ -60,12 +74,17 @@ export function recallMermaidDiagramHeight(
   const scope = mermaidHeightScope(source, width);
   const inMemory = mermaidHeights.get(scope);
 
-  if (inMemory !== undefined) return inMemory;
+  if (inMemory !== undefined) {
+    mermaidHeights.delete(scope);
+    mermaidHeights.set(scope, inMemory);
+
+    return inMemory;
+  }
 
   const stored =
     mermaidHeightCache.read(mermaidHeightCache.key(scope))?.height ?? null;
 
-  if (stored !== null) mermaidHeights.set(scope, stored);
+  if (stored !== null) setMemoryMermaidHeight(scope, stored);
 
   return stored;
 }
@@ -100,7 +119,7 @@ export function rememberMermaidDiagramHeight(
   const scope = mermaidHeightScope(source, width);
 
   if (mermaidHeights.get(scope) === normalized) return;
-  mermaidHeights.set(scope, normalized);
+  setMemoryMermaidHeight(scope, normalized);
   mermaidHeightCache.write(mermaidHeightCache.key(scope), {
     seen: Date.now(),
     height: normalized,

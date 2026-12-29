@@ -75,9 +75,13 @@ import {
   AccountStore,
   HubTokenStore,
   PoolAffinityStore,
+  pruneTelemetryTables,
   QUOTA_MIGRATIONS,
   QuotaStore,
   RoutingStore,
+  TELEMETRY_RETENTION_BATCH_SIZE,
+  TELEMETRY_RETENTION_MAX_AGE_MS,
+  TELEMETRY_RETENTION_MAX_ROWS,
 } from "./store.js";
 
 export interface AccountPoolPluginOptions {
@@ -94,6 +98,12 @@ export interface AccountPoolPluginOptions {
 }
 
 const DISPOSE_INSPECTION_TIMEOUT_MS = 2_000;
+
+const TELEMETRY_PRUNE_INTERVAL_MS = 15 * 60_000;
+
+const TELEMETRY_PRUNE_CATCHUP_DELAY_MS = 1_000;
+
+const TELEMETRY_PRUNE_MAX_BATCHES_PER_RUN = 10;
 
 const DISPOSE_INSPECTION_TIMEOUT = Symbol("dispose-inspection-timeout");
 
@@ -183,6 +193,61 @@ export function createAccountPoolPlugin(
       TRAFFIC_MIGRATION,
       TRACE_MIGRATION,
     ]);
+    let disposed = false;
+    let catchupTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const runTelemetryPrune = () => {
+      if (disposed) return;
+
+      try {
+        const result = pruneTelemetryTables(db, {
+          nowMs: now(),
+          maxAgeMs: TELEMETRY_RETENTION_MAX_AGE_MS,
+          maxRows: TELEMETRY_RETENTION_MAX_ROWS,
+          batchSize: TELEMETRY_RETENTION_BATCH_SIZE,
+          maxBatchesPerRun: TELEMETRY_PRUNE_MAX_BATCHES_PER_RUN,
+        });
+
+        if (
+          result.measurementsDeleted > 0 ||
+          result.quotaObservationsDeleted > 0
+        ) {
+          api.log.info(
+            `Account Pooler pruned ${result.measurementsDeleted} measurements and ${result.quotaObservationsDeleted} quota observations.`,
+          );
+        }
+
+        if (result.hasMore && !disposed && catchupTimer === null) {
+          catchupTimer = setTimeout(() => {
+            catchupTimer = null;
+            runTelemetryPrune();
+          }, TELEMETRY_PRUNE_CATCHUP_DELAY_MS);
+          catchupTimer.unref();
+        }
+      } catch (error) {
+        api.log.warn(
+          `Account Pooler telemetry retention prune failed: ${error instanceof Error ? error.message : String(error)}.`,
+        );
+      }
+    };
+
+    runTelemetryPrune();
+
+    const pruneInterval = setInterval(
+      runTelemetryPrune,
+      TELEMETRY_PRUNE_INTERVAL_MS,
+    );
+
+    pruneInterval.unref();
+    api.onDispose(() => {
+      disposed = true;
+      clearInterval(pruneInterval);
+
+      if (catchupTimer !== null) {
+        clearTimeout(catchupTimer);
+        catchupTimer = null;
+      }
+    });
     const traces = new RequestTraces(db, now);
     api.onDispose(() => traces.dispose());
     const telemetry = new PoolTelemetry(db, now);

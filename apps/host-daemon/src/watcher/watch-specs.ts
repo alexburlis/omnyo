@@ -113,6 +113,12 @@ function createCommonDirWatchOptions(): ParcelWatcherSubscribeOptions {
   };
 }
 
+function createLinkedGitDirWatchOptions(): ParcelWatcherSubscribeOptions {
+  return {
+    ignore: ["hooks", "logs", "modules", "objects"],
+  };
+}
+
 export function resolveEventPath(rootPath: string, eventPath: string): string {
   return path.isAbsolute(eventPath)
     ? path.normalize(eventPath)
@@ -286,6 +292,7 @@ export async function resolveMetadataWatchSpecs(
   return [
     {
       kind: "git-dir",
+      options: createLinkedGitDirWatchOptions(),
       rootPath: layout.gitDirPath,
     },
     commonDirSpec,
