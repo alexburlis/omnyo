@@ -6,6 +6,7 @@ import { Notice } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
 import {
   canPurge,
+  canReviewRecovery,
   needsRecovery,
   recoveryRow,
   recoverySummary,
@@ -42,7 +43,34 @@ type Confirmation =
       previewDigest: string;
       preview: NonNullable<ManagedState["preview"]>;
     }
-  | { kind: "batch"; items: ExactItem[]; previewDigest: string };
+  | {
+      kind: "batch";
+      action: "purge-batch" | "recovery-review-batch";
+      items: ExactItem[];
+      unaccounted?: Record<string, number>;
+      previewDigest: string;
+    };
+
+function allocationKey(item: Pick<ManagedAllocation, "hostId" | "id">) {
+  return `${item.hostId}:${item.id}`;
+}
+
+function selectionKey(item: ManagedAllocation) {
+  return `${allocationKey(item)}:${item.revision}:${item.snapshot?.digest ?? ""}`;
+}
+
+function includeUpdates(current: ManagedState, next: ManagedState) {
+  const updates = new Map(
+    next.allocations.map((item) => [allocationKey(item), item]),
+  );
+
+  return {
+    ...next,
+    allocations: current.allocations.map(
+      (item) => updates.get(allocationKey(item)) ?? item,
+    ),
+  };
+}
 
 function bytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -69,6 +97,14 @@ function exactItem(item: ManagedAllocation): ExactItem | null {
         revision: item.revision,
         snapshotDigest: item.snapshot.digest,
       };
+}
+
+function exactReferences(items: ManagedAllocation[]): ExactItem[] {
+  return items.flatMap((item) => {
+    const reference = exactItem(item);
+
+    return reference ? [reference] : [];
+  });
 }
 
 function phaseLabel(item: ManagedAllocation) {
@@ -110,6 +146,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   const [draft, setDraft] = useState<ManagedPolicyDraft | null>(null);
   const [budget, setBudget] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -119,6 +156,15 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   const operationSequence = useRef(0);
   const busyRef = useRef(false);
   const editingPolicy = useRef(false);
+  const confirmationRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (
+      confirmation?.kind === "batch" &&
+      confirmation.action === "recovery-review-batch"
+    )
+      confirmationRef.current?.focus();
+  }, [confirmation]);
 
   const invalidate = useCallback(() => {
     epoch.current++;
@@ -148,6 +194,9 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
     const currentEpoch = epoch.current;
     const sequence = ++fetchSequence.current;
     setLoading(true);
+    setConfirmation(null);
+    setSelected([]);
+    setNotice(null);
 
     try {
       const next = recoveryOnly
@@ -200,18 +249,32 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
     setBusy(true);
     setLoading(false);
     setError(null);
+    setNotice(null);
 
     try {
       const next = await rpc.call("managedRequest", input);
 
       if (currentEpoch !== epoch.current) return;
       epoch.current++;
-      acceptState(next, input.action === "configure");
+
+      const partial =
+        input.action === "investigate" ||
+        input.action === "recovery-review-preview" ||
+        input.action === "recovery-review-batch";
+
+      acceptState(
+        partial && state ? includeUpdates(state, next) : next,
+        input.action === "configure",
+      );
       setSelected([]);
       setConfirmation(null);
       onResult?.(next);
     } catch (failure) {
-      if (currentEpoch === epoch.current) setError(errorMessage(failure));
+      if (currentEpoch === epoch.current) {
+        setError(errorMessage(failure));
+
+        if (input.action === "recovery-review-batch") setConfirmation(null);
+      }
     } finally {
       if (operation === operationSequence.current) {
         busyRef.current = false;
@@ -222,7 +285,9 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
 
   const items =
     state?.allocations.filter(
-      (item) => hostId === null || item.hostId === hostId,
+      (item) =>
+        (hostId === null || item.hostId === hostId) &&
+        (!recoveryOnly || needsRecovery(item)),
     ) ?? [];
 
   const failures =
@@ -238,6 +303,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   const now = Date.now();
   const ready = items.filter((item) => canPurge(item, now)).length;
   const recovery = recoverySummary(items);
+  const reviewable = items.filter(canReviewRecovery);
 
   const quarantinedBytes = items
     .filter(countedQuarantine)
@@ -248,13 +314,16 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
     0,
   );
 
-  const selectedItems = items
-    .filter((item) => selected.includes(item.id) && canPurge(item, now))
-    .flatMap((item) => {
-      const exact = exactItem(item);
+  const selection = items.filter((item) =>
+    selected.includes(selectionKey(item)),
+  );
 
-      return exact === null ? [] : [exact];
-    });
+  const recoverySelection = selection.filter(needsRecovery);
+  const references = exactReferences(recoverySelection);
+
+  const selectedItems = exactReferences(
+    selection.filter((item) => canPurge(item, now)),
+  );
 
   const budgetBytes = Number(budget) * 1024 ** 3;
   const validBudget = Number.isSafeInteger(budgetBytes) && budgetBytes > 0;
@@ -289,6 +358,53 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
     });
   }
 
+  async function previewRecoveryReview(releases: ManagedAllocation[]) {
+    const batch = exactReferences(releases);
+
+    if (!batch.length || batch.length !== releases.length) return;
+
+    await request(
+      { action: "recovery-review-preview", items: batch },
+      (next) => {
+        if (
+          !next.preview ||
+          next.failures.length > 0 ||
+          next.preview.affectedCount !== batch.length ||
+          next.preview.eligibleCount !== batch.length ||
+          next.allocations.length !== batch.length ||
+          !batch.every((reference) =>
+            next.allocations.some(
+              (item) =>
+                canReviewRecovery(item) &&
+                allocationKey(item) === allocationKey(reference) &&
+                item.revision === reference.revision &&
+                item.snapshot?.digest === reference.snapshotDigest,
+            ),
+          )
+        ) {
+          setError(
+            "Some releases changed or are blocked. Check the selection and preview again.",
+          );
+
+          return;
+        }
+
+        setConfirmation({
+          kind: "batch",
+          action: "recovery-review-batch",
+          items: batch,
+          unaccounted: Object.fromEntries(
+            next.allocations.map((item) => [
+              allocationKey(item),
+              item.investigation?.evidence?.unaccounted ?? 0,
+            ]),
+          ),
+          previewDigest: next.preview.digest,
+        });
+      },
+    );
+  }
+
   async function confirm() {
     if (confirmation === null) return;
 
@@ -299,6 +415,26 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
         expectedRevision: confirmation.expectedRevision,
         previewDigest: confirmation.previewDigest,
       });
+    } else if (
+      confirmation.kind === "batch" &&
+      confirmation.action === "recovery-review-batch"
+    ) {
+      await request(
+        {
+          action: confirmation.action,
+          items: confirmation.items,
+          previewDigest: confirmation.previewDigest,
+        },
+        (next) => {
+          const approved = next.allocations.filter(
+            (item) => item.reviewedAt !== null,
+          ).length;
+
+          setNotice(
+            `Approved ${approved} of ${confirmation.items.length} recovered releases. No files were permanently removed.`,
+          );
+        },
+      );
     } else if (confirmation.kind === "batch") {
       await request({
         action: "purge-batch",
@@ -342,13 +478,29 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
               </Button>
               {state && (
                 <p>
-                  {recovery.total} awaiting recovery review ·{" "}
+                  {recovery.total} recovery records ·{" "}
                   {bytes(recovery.recordedLogicalBytes)} recorded logical size ·{" "}
-                  {recovery.unmeasured} unmeasured. A new owner release requires
-                  fresh verification. Review and a seven-day restore period
-                  still apply.
+                  {recovery.unmeasured} unmeasured. This list shows saved
+                  checks. Select up to 10 folders to recheck outputs. Only
+                  recovered releases can be reviewed together.
                 </p>
               )}
+              {reviewable.length > 0 &&
+                selected.length === 0 &&
+                !confirmation && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || loading}
+                    onClick={() =>
+                      void previewRecoveryReview(reviewable.slice(0, 50))
+                    }
+                  >
+                    {reviewable.length > 50
+                      ? `Review first 50 of ${reviewable.length} eligible releases`
+                      : `Review eligible releases (${reviewable.length})`}
+                  </Button>
+                )}
             </div>
           )}
           {error !== null && (
@@ -374,6 +526,11 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
           {loading && (
             <p role="status" className="text-xs text-muted-foreground">
               Loading managed cleanup…
+            </p>
+          )}
+          {notice && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {notice}
             </p>
           )}
           {state !== null && draft !== null && (
@@ -564,7 +721,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
               {failures.map((failure) => (
                 <p
                   role="alert"
-                  key={failure.hostId}
+                  key={`${failure.hostId}:${failure.allocationId ?? failure.message}`}
                   className="text-sm text-destructive-text"
                 >
                   {failure.hostId}: {failure.message}
@@ -582,6 +739,12 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                   const exact = exactItem(item);
                   const purge = !recoveryOnly && canPurge(item, now);
                   const row = needsRecovery(item) ? recoveryRow(item) : null;
+                  const key = selectionKey(item);
+                  const selectedHere = selected.includes(key);
+                  const checkable = row && exact && !missingQuarantine(item);
+                  const review = canReviewRecovery(item);
+                  const investigation = item.investigation;
+                  const evidence = investigation?.evidence;
 
                   return (
                     <article
@@ -601,28 +764,46 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                               : `${bytes(item.snapshot.logicalBytes)} logical`}
                           </p>
                         </div>
-                        {purge && (
-                          <Checkbox
-                            aria-label={`Select ${item.purpose} for permanent removal`}
-                            checked={selected.includes(item.id)}
-                            disabled={busy}
-                            onCheckedChange={(checked) =>
-                              setSelected((current) =>
-                                checked === true
-                                  ? [...current, item.id]
-                                  : current.filter((id) => id !== item.id),
-                              )
-                            }
-                          />
+                        {(purge || checkable) && (
+                          <label className="flex items-center gap-2 text-xs">
+                            <Checkbox
+                              aria-label={`Select ${item.purpose} for ${purge ? "permanent removal" : review ? "recovery review" : "investigation"}`}
+                              checked={selectedHere}
+                              disabled={
+                                busy ||
+                                loading ||
+                                (purge
+                                  ? recoverySelection.length > 0
+                                  : selectedItems.length > 0) ||
+                                (!selectedHere &&
+                                  selected.length >= (purge ? 100 : 50))
+                              }
+                              onCheckedChange={(checked) => {
+                                setConfirmation(null);
+                                setSelected((current) =>
+                                  checked === true
+                                    ? [...current, key]
+                                    : current.filter((id) => id !== key),
+                                );
+                              }}
+                            />
+                            {purge
+                              ? "Permanent removal"
+                              : review
+                                ? "Recovery review"
+                                : "Investigate"}
+                          </label>
                         )}
                       </div>
                       <dl className="space-y-1 text-xs text-muted-foreground">
                         {row && (
                           <div>
                             <dt className="font-medium text-foreground">
-                              {row.status === "legacy-uncertain"
-                                ? "Legacy record · revocation uncertain"
-                                : "Cleanup permission revoked"}
+                              {item.grant?.recovery
+                                ? "Recovered release awaiting review"
+                                : row.status === "legacy-uncertain"
+                                  ? "Legacy record · revocation uncertain"
+                                  : "Cleanup permission revoked"}
                             </dt>
                             <dd className="break-all font-mono">{item.id}</dd>
                             <dd>
@@ -640,7 +821,34 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                               {row.previouslyMatchedCopies} of{" "}
                               {row.declaredOutputs} declared outputs
                             </dd>
-                            <dd>{row.next}</dd>
+                            {!investigation && <dd>{row.next}</dd>}
+                          </div>
+                        )}
+                        {investigation && (
+                          <div>
+                            <dt className="font-medium text-foreground">
+                              Last investigation ·{" "}
+                              {new Date(
+                                investigation.checkedAt,
+                              ).toLocaleString()}
+                            </dt>
+                            <dd>{investigation.reason}</dd>
+                            {evidence && (
+                              <>
+                                <dd>
+                                  {evidence.matched} of {evidence.declared}{" "}
+                                  outputs matched · {evidence.unaccounted}{" "}
+                                  unaccounted files · {evidence.unsafeEntries}{" "}
+                                  unsafe entries
+                                </dd>
+                                <dd>
+                                  Receipt{" "}
+                                  {evidence.receipt.replaceAll("-", " ")} ·
+                                  protection {evidence.protection} · scan{" "}
+                                  {evidence.integrity}
+                                </dd>
+                              </>
+                            )}
                           </div>
                         )}
                         <div>
@@ -792,6 +1000,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                           <div className="flex flex-wrap gap-2">
                             {["proposed", "quarantined"].includes(item.phase) &&
                               item.grant !== null &&
+                              (!item.grant.recovery || review) &&
                               item.reviewedAt === null && (
                                 <Button
                                   variant="outline"
@@ -865,6 +1074,49 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                   );
                 })}
               </div>
+              {references.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || loading || references.length > 10}
+                    onClick={() =>
+                      void request({ action: "investigate", items: references })
+                    }
+                  >
+                    Recheck outputs ({references.length})
+                  </Button>
+                  {recoverySelection.every(canReviewRecovery) ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || loading}
+                      onClick={() =>
+                        void previewRecoveryReview(recoverySelection)
+                      }
+                    >
+                      Review selected releases ({references.length})
+                    </Button>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      Select only recovered releases for approval.
+                    </p>
+                  )}
+                  {references.length > 10 && (
+                    <p className="text-muted-foreground">
+                      Recheck up to 10 folders at a time.
+                    </p>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setSelected([])}
+                  >
+                    Clear selection
+                  </Button>
+                </div>
+              )}
               {selectedItems.length > 0 && (
                 <Button
                   variant="outline"
@@ -887,6 +1139,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
 
                         setConfirmation({
                           kind: "batch",
+                          action: "purge-batch",
                           items: selectedItems,
                           previewDigest: next.preview.digest,
                         });
@@ -901,6 +1154,8 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                 <div
                   role="region"
                   aria-label="Confirm managed cleanup"
+                  ref={confirmationRef}
+                  tabIndex={-1}
                   className="space-y-3 rounded-lg border border-border bg-muted/40 px-4 py-3"
                 >
                   {confirmation.kind === "policy" ? (
@@ -925,20 +1180,59 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                     </>
                   ) : confirmation.kind === "batch" ? (
                     <>
-                      <h3 className="text-sm font-medium">
-                        Permanently remove {confirmation.items.length} selected
-                        allocations?
-                      </h3>
-                      <p className="text-xs text-muted-foreground">
-                        This removes only the exact previewed snapshots after
-                        fresh safety checks. It cannot be undone.
-                      </p>
+                      {confirmation.action === "recovery-review-batch" ? (
+                        <>
+                          <h3 className="text-sm font-medium">
+                            Approve recovered releases (
+                            {confirmation.items.length})?
+                          </h3>
+                          <p className="text-xs text-muted-foreground">
+                            Approval applies only to these releases. No files
+                            move or expire now. The seven-day restore period
+                            starts when a folder enters quarantine or when an
+                            existing quarantine is renewed.
+                            {state.policy.automaticExpiry
+                              ? " Automatic expiry may remove files after that period and fresh safety checks."
+                              : " Automatic expiry is off."}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <h3 className="text-sm font-medium">
+                            Permanently remove {confirmation.items.length}{" "}
+                            selected allocations?
+                          </h3>
+                          <p className="text-xs text-muted-foreground">
+                            This removes only the exact previewed snapshots
+                            after fresh safety checks. It cannot be undone.
+                          </p>
+                        </>
+                      )}
                       <ul className="space-y-1 text-xs text-muted-foreground">
                         {confirmation.items.map((item) => (
                           <li
                             key={`${item.hostId}:${item.id}`}
                             className="break-all"
                           >
+                            {confirmation.action ===
+                              "recovery-review-batch" && (
+                              <span className="block font-medium text-foreground">
+                                {
+                                  items.find(
+                                    (current) =>
+                                      allocationKey(current) ===
+                                      allocationKey(item),
+                                  )?.purpose
+                                }
+                                {" · "}
+                                {
+                                  confirmation.unaccounted?.[
+                                    allocationKey(item)
+                                  ]
+                                }{" "}
+                                files outside verified outputs
+                              </span>
+                            )}
                             {item.hostId} · {item.id} · revision {item.revision}{" "}
                             · {item.snapshotDigest}
                           </li>
@@ -980,6 +1274,8 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                     <Button
                       variant={
                         confirmation.kind === "policy" ||
+                        (confirmation.kind === "batch" &&
+                          confirmation.action === "recovery-review-batch") ||
                         (confirmation.kind === "item" &&
                           confirmation.action === "restore")
                           ? "outline"
@@ -993,13 +1289,16 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                         ? "Applying…"
                         : confirmation.kind === "policy"
                           ? "Apply managed policy"
-                          : confirmation.kind === "item" &&
-                              confirmation.action === "review"
-                            ? "Approve quarantine"
+                          : confirmation.kind === "batch" &&
+                              confirmation.action === "recovery-review-batch"
+                            ? "Approve recovered releases"
                             : confirmation.kind === "item" &&
-                                confirmation.action === "restore"
-                              ? "Restore exact allocation"
-                              : "Confirm permanent removal"}
+                                confirmation.action === "review"
+                              ? "Approve quarantine"
+                              : confirmation.kind === "item" &&
+                                  confirmation.action === "restore"
+                                ? "Restore exact allocation"
+                                : "Confirm permanent removal"}
                     </Button>
                   </div>
                 </div>

@@ -207,6 +207,16 @@ async function fixture(
           );
         case "managedListErrors":
           return call.hostId === "host_peer" ? [] : native.managedListErrors();
+        case "managedInvestigate":
+          return native.managedInvestigate(
+            managedHostContract.managedInvestigate.input.parse(call.input),
+            call.signal,
+          );
+        case "managedReinstate":
+          return native.managedReinstate(
+            managedHostContract.managedReinstate.input.parse(call.input),
+            call.signal,
+          );
         case "managedOwnerDecision": {
           const input = managedHostContract.managedOwnerDecision.input.parse(
             call.input,
@@ -510,6 +520,276 @@ async function fixture(
     subscriptions,
   };
 }
+
+async function recoveryFixture(count = 1, extra = false) {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
+  const owner = f.threads.get(OWNER)!;
+
+  const work = settledWork({
+    producerEpoch: "c".repeat(64),
+    unarchiveRevision: 7,
+  });
+
+  f.threads.set(OWNER, { ...owner, work });
+  const paths: string[] = [];
+
+  for (let index = 0; index < count; index++) {
+    const item = await f.allocate(
+      "disposable-when-owner-ends",
+      OWNER,
+      `job-${index}`,
+    );
+
+    const target = path.join(f.directory, `output-${index}`);
+    paths.push(target);
+    await fs.writeFile(path.join(item.path, "report"), "final");
+
+    if (extra) await fs.writeFile(path.join(item.path, "notes"), "not copied");
+    await fs.writeFile(target, "final");
+    await f.release(item, [
+      {
+        path: target,
+        sourceRelativePath: "report",
+        reason: "Deliverable",
+        removalCondition: "User retires it",
+      },
+    ]);
+  }
+
+  const archived = { ...owner, work, archivedAt: 2000 };
+  f.threads.set(OWNER, archived);
+  f.setClock(2000);
+  const state = await f.service.reconcile();
+  expect(state.allocations.map((item) => item.phase)).toEqual(
+    Array(count).fill("quarantined"),
+  );
+  await f.host.api.storage.kv.set("managed-cleanup.unarchive-acks.v1", {});
+  f.setClock(2000 + MANAGED_HOLDING_MS);
+  f.restart();
+  f.calls.length = 0;
+
+  return { f, paths, archived };
+}
+
+it("reinstates only the exact suspended native decision for review, then approves once as a batch without purging", async () => {
+  const { f } = await recoveryFixture(2);
+  const state = await f.service.reconcile();
+  expect(state.allocations).toHaveLength(2);
+
+  for (const item of state.allocations) {
+    expect(item).toMatchObject({
+      phase: "quarantined",
+      reviewedAt: null,
+      quarantinedAt: 2000 + MANAGED_HOLDING_MS,
+      grant: { kind: "native-release", recovery: true },
+      investigation: { status: "review" },
+    });
+  }
+
+  expect(f.calls).not.toContain("managedReview");
+  expect(f.calls).not.toContain("managedTransition");
+  f.restart();
+  const list = await f.service.request({ action: "recovery-preview" });
+  expect(list.allocations).toHaveLength(2);
+  expect(list.allocations[0]?.investigation?.evidence?.matched).toBe(1);
+  const items = list.allocations.map(adminExact);
+
+  const preview = await f.service.request({
+    action: "recovery-review-preview",
+    items,
+  });
+
+  expect(preview.preview?.eligibleCount).toBe(2);
+
+  const request = {
+    action: "recovery-review-batch",
+    items,
+    previewDigest: preview.preview!.digest,
+  };
+
+  await expect(
+    f.service.request({ ...request, items: [items[0], items[0]] }),
+  ).rejects.toThrow("only once");
+  await expect(
+    f.service.request({ ...request, previewDigest: "0".repeat(64) }),
+  ).rejects.toThrow("changed");
+  expect(f.calls).not.toContain("managedReview");
+  const approved = await f.service.request(request);
+  expect(approved.failures).toEqual([]);
+  expect(approved.allocations.map((item) => item.reviewedAt)).toEqual([
+    2000 + MANAGED_HOLDING_MS,
+    2000 + MANAGED_HOLDING_MS,
+  ]);
+  expect(f.calls).not.toContain("managedTransition");
+  await expect(f.service.request(request)).rejects.toThrow();
+  f.setClock(2000 + 2 * MANAGED_HOLDING_MS - 1);
+  expect(
+    (await f.service.reconcile()).allocations.every(
+      (item) => item.phase === "quarantined",
+    ),
+  ).toBe(true);
+});
+
+it("rechecks all copies before a batch review and stops the entire stale preview", async () => {
+  const { f, paths } = await recoveryFixture(2);
+  const items = (await f.service.reconcile()).allocations.map(adminExact);
+
+  const preview = await f.service.request({
+    action: "recovery-review-preview",
+    items,
+  });
+
+  await fs.writeFile(paths[1]!, "other");
+  await expect(
+    f.service.request({
+      action: "recovery-review-batch",
+      items,
+      previewDigest: preview.preview!.digest,
+    }),
+  ).rejects.toThrow("changed");
+  expect(f.calls).not.toContain("managedReview");
+  expect(f.calls).not.toContain("managedTransition");
+});
+
+it("retries after an open owner settles and a saved destination returns without relying on cached results", async () => {
+  const { f, paths, archived } = await recoveryFixture();
+  const backup = paths[0]! + ".bak";
+  f.threads.set(OWNER, { ...archived, pinnedAt: 1 });
+  await fs.rename(paths[0]!, backup);
+  const blocked = await f.service.reconcile();
+  expect(blocked.allocations[0]?.hold?.message).toContain("pinned");
+  f.threads.set(OWNER, archived);
+  const held = await f.service.reconcile();
+  expect(held.allocations[0]?.grant).toBeNull();
+  const items = held.allocations.map(adminExact);
+  const dry = await f.service.request({ action: "investigate", items });
+  expect(dry.allocations[0]?.investigation?.evidence?.receipt).toBe("missing");
+  expect(f.calls).not.toContain("managedReinstate");
+  await fs.rename(backup, paths[0]!);
+  f.setClock(2000 + 2 * MANAGED_HOLDING_MS);
+  const retried = await f.service.reconcile();
+  expect(retried.allocations[0]?.investigation?.evidence?.matched).toBe(1);
+  expect(retried.allocations[0]?.grant).toBeNull();
+  expect(f.calls).not.toContain("managedTransition");
+});
+
+it("backs off a transient inspection failure across restart and retries from fresh evidence", async () => {
+  const { f } = await recoveryFixture();
+
+  const probe = vi
+    .spyOn(f.native, "managedInvestigate")
+    .mockRejectedValueOnce(new Error("Host disconnected"));
+
+  const blocked = await f.service.reconcile();
+  expect(blocked.allocations[0]?.investigation?.status).toBe("wait");
+  expect(blocked.allocations[0]?.grant).toBeNull();
+  f.restart();
+  f.setClock(2000 + MANAGED_HOLDING_MS + 29 * 60_000);
+  await f.service.reconcile();
+  expect(probe).toHaveBeenCalledTimes(1);
+  f.setClock(2000 + MANAGED_HOLDING_MS + 30 * 60_000);
+  const retried = await f.service.reconcile();
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(retried.allocations[0]).toMatchObject({
+    grant: { recovery: true },
+    reviewedAt: null,
+    investigation: { status: "review" },
+  });
+  expect(f.calls).not.toContain("managedReview");
+  expect(f.calls).not.toContain("managedTransition");
+});
+
+it("reports verified evidence without reinstating anything under a review-only policy", async () => {
+  const { f } = await recoveryFixture();
+  await f.configure({
+    mode: "review",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 100000,
+  });
+  const state = await f.service.reconcile();
+  expect(state.allocations[0]?.grant).toBeNull();
+  const preview = await f.service.request({ action: "recovery-preview" });
+  expect(preview.allocations[0]?.investigation?.evidence?.matched).toBe(1);
+  expect(f.calls).not.toContain("managedReinstate");
+  expect(f.calls).not.toContain("managedTransition");
+});
+
+it("blocks review when the coordinator lost the reopen history after recovery", async () => {
+  const { f, archived } = await recoveryFixture();
+  const items = (await f.service.reconcile()).allocations.map(adminExact);
+  await f.host.api.storage.kv.set("managed-cleanup.authoritative-ends.v1", {});
+  f.threads.set(OWNER, {
+    ...archived,
+    work: settledWork({ producerEpoch: "c".repeat(64), unarchiveRevision: 8 }),
+  });
+
+  const preview = await f.service.request({
+    action: "recovery-review-preview",
+    items,
+  });
+
+  expect(preview.preview?.eligibleCount).toBe(0);
+  expect(f.calls).not.toContain("managedReview");
+});
+
+it.each([
+  "extra",
+  "reopen",
+  "producer",
+  "changed",
+  "unknown",
+  "open",
+  "keep",
+] as const)(
+  "never repairs a missing acknowledgment with %s evidence",
+  async (kind) => {
+    const { f, paths, archived } = await recoveryFixture(1, kind === "extra");
+
+    if (kind === "reopen")
+      f.threads.set(OWNER, {
+        ...archived,
+        work: settledWork({ unarchiveRevision: 8 }),
+      });
+
+    if (kind === "producer")
+      f.threads.set(OWNER, {
+        ...archived,
+        work: settledWork({
+          producerEpoch: "d".repeat(64),
+          unarchiveRevision: 7,
+        }),
+      });
+
+    if (kind === "open")
+      f.threads.set(OWNER, { ...archived, archivedAt: null });
+
+    if (kind === "unknown") f.unavailable.add(OWNER);
+
+    if (kind === "changed") await fs.writeFile(paths[0]!, "other");
+
+    if (kind === "keep") {
+      const [item] = await f.native.managedList();
+      await f.service.owner(
+        { request: { ...exact(item!), action: "keep", reason: "Needed" } },
+        f.context(),
+      );
+    }
+
+    const item = (await f.service.reconcile()).allocations[0]!;
+
+    if (kind === "extra")
+      expect(item.investigation?.evidence?.unaccounted).toBe(1);
+    expect(item.grant?.recovery).not.toBe(true);
+    expect(f.calls).not.toContain("managedReinstate");
+    expect(f.calls).not.toContain("managedReview");
+    expect(f.calls).not.toContain("managedTransition");
+  },
+);
 
 it("previews output matches only for the native owner and grants nothing", async () => {
   const f = await fixture();

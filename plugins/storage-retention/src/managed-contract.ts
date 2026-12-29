@@ -109,10 +109,60 @@ export const displayedVerificationSchema = outputVerificationSchema.extend({
     .max(100),
 });
 
+export const continuitySchema = z
+  .object({
+    epoch: z.string().regex(/^[0-9a-f]{64}$/),
+    sequence: z.number().int().nonnegative(),
+    unarchiveRevision: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const managedEvidenceSchema = z
+  .object({
+    checkedAt: z.number().nonnegative(),
+    matched: z.number().int().nonnegative(),
+    declared: z.number().int().nonnegative(),
+    unaccounted: z.number().int().nonnegative(),
+    unsafeEntries: z.number().int().nonnegative(),
+    receipt: z.enum([
+      "match",
+      "metadata-only",
+      "different",
+      "missing",
+      "unknown",
+    ]),
+    protection: z.enum(["protected", "missing", "unknown"]),
+    integrity: z.enum(["complete", "changed", "incomplete", "unavailable"]),
+    snapshotMatches: z.boolean(),
+    idle: z.boolean(),
+  })
+  .strict();
+
+export type ManagedEvidence = z.infer<typeof managedEvidenceSchema>;
+
+export const investigationSchema = z
+  .object({
+    status: z.enum([
+      "wait",
+      "protect",
+      "investigate",
+      "confirm",
+      "ready",
+      "review",
+    ]),
+    reason: z.string().min(1).max(500),
+    checkedAt: z.number().nonnegative(),
+    evidence: managedEvidenceSchema.optional(),
+  })
+  .strict();
+
+export type ManagedInvestigation = z.infer<typeof investigationSchema>;
+
 export const revocationSchema = z
   .object({
     at: z.number(),
     reason: z.string().min(1),
+    suspended: continuitySchema.optional(),
   })
   .strict();
 
@@ -201,6 +251,7 @@ export const managedGrantSchema = z
     at: z.number(),
     producer: managedProducerProofSchema.optional(),
     recovery: z.literal(true).optional(),
+    continuity: continuitySchema.optional(),
   })
   .strict();
 
@@ -355,6 +406,7 @@ export const managedAllocationSchema = z
     outputVerification: displayedVerificationSchema.optional(),
     outputPreview: outputVerificationSchema.optional(),
     revocation: revocationSchema.optional(),
+    investigation: investigationSchema.optional(),
     createdAt: z.number(),
     revision: z.number().int().positive(),
     phase: managedPhaseSchema,
@@ -476,6 +528,25 @@ export type ManagedOwnerRequest = z.infer<typeof managedOwnerRequestSchema>;
 
 export const managedAdminRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }).strict(),
+  z
+    .object({
+      action: z.literal("investigate"),
+      items: z.array(z.object(clientExactFields).strict()).min(1).max(10),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("recovery-review-preview"),
+      items: z.array(z.object(clientExactFields).strict()).min(1).max(50),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("recovery-review-batch"),
+      items: z.array(z.object(clientExactFields).strict()).min(1).max(50),
+      previewDigest: z.string().regex(/^[0-9a-f]{64}$/),
+    })
+    .strict(),
   z
     .object({
       action: z.literal("recovery-preview"),
@@ -616,6 +687,7 @@ export const managedHostDecisionSchema = z
         .object({
           action: z.literal("release"),
           producer: managedProducerProofSchema.optional(),
+          continuity: continuitySchema.optional(),
           reason: z.string().min(1).max(1000),
           closeout: managedCloseoutSchema,
         })
@@ -665,6 +737,14 @@ export const managedInventoryErrorSchema = z
 export type ManagedInventoryError = z.infer<typeof managedInventoryErrorSchema>;
 
 export const managedHostContract = defineRpcContract({
+  managedInvestigate: {
+    input: z.object(exactFields).strict(),
+    output: managedEvidenceSchema,
+  },
+  managedReinstate: {
+    input: z.object({ ...exactFields, continuity: continuitySchema }).strict(),
+    output: managedAllocationSchema,
+  },
   managedReanchor: {
     input: z
       .object({

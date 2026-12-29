@@ -232,6 +232,87 @@ it("previews recorded copy evidence without renewing grants or applying override
   }
 });
 
+it("keeps live investigations and previewed recovery approvals separate from removal", async () => {
+  const { host, requests, state } = fixture();
+  const digest = "f".repeat(64);
+
+  const items = [
+    {
+      hostId: "host_test",
+      id: "3151bd23-133d-41d4-b4bf-fd6618687750",
+      revision: 6,
+      snapshotDigest: "a".repeat(64),
+    },
+  ];
+
+  const args = (action: string, extra: string[] = []) => [
+    "managed",
+    action,
+    "--items",
+    JSON.stringify(items),
+    ...extra,
+  ];
+
+  try {
+    for (const action of ["investigate", "recovery-review-preview"]) {
+      for (const flag of ["--override", "--yes"])
+        expect((await host.harness.runCli(args(action, [flag]))).exitCode).toBe(
+          1,
+        );
+      expect((await host.harness.runCli(args(action))).exitCode).toBe(0);
+    }
+
+    const apply = "recovery-review-batch";
+    const confirmation = ["--preview-digest", digest, "--yes"];
+
+    for (const flags of [
+      ["--yes"],
+      ["--preview-digest", digest],
+      [...confirmation, "--override"],
+    ])
+      expect((await host.harness.runCli(args(apply, flags))).exitCode).toBe(1);
+
+    for (const [action, count] of [
+      ["investigate", 11],
+      ["recovery-review-preview", 51],
+    ] as const) {
+      const oversized = Array.from({ length: count }, (_, index) => ({
+        ...items[0],
+        id: `3151bd23-133d-41d4-b4bf-${String(index).padStart(12, "0")}`,
+      }));
+
+      expect(
+        (
+          await host.harness.runCli([
+            "managed",
+            action,
+            "--items",
+            JSON.stringify(oversized),
+          ])
+        ).exitCode,
+      ).toBe(1);
+    }
+
+    state.allocations = [
+      {
+        ...revokedQuarantine(),
+        grant: { kind: "native-release", recovery: true, at: 123 },
+        reviewedAt: 555,
+      },
+    ];
+    const result = await host.harness.runCli(args(apply, confirmation));
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout!).allocations[0].reviewedAt).toBe(555);
+    expect(requests).toEqual([
+      { action: "investigate", items },
+      { action: "recovery-review-preview", items },
+      { action: apply, items, previewDigest: digest },
+    ]);
+  } finally {
+    await host.harness.dispose();
+  }
+});
+
 it("requires policy preview compare-and-set and accepts only exact bounded purge batches", async () => {
   const f = fixture();
   const preview = "b".repeat(64);
