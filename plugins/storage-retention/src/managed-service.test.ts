@@ -103,7 +103,10 @@ function adminExact(item: ManagedAllocation) {
 }
 
 async function fixture(
-  options: Pick<Parameters<typeof createManagedHost>[0], "fault"> & {
+  options: Pick<
+    Parameters<typeof createManagedHost>[0],
+    "fault" | "inspectProcesses"
+  > & {
     omitInlineWork?: boolean;
   } = {},
 ) {
@@ -155,7 +158,8 @@ async function fixture(
     dataDir: path.join(directory, "data"),
     homeDirectory,
     now: () => clock,
-    inspectProcesses: async () => ({ kind: "idle" }),
+    inspectProcesses:
+      options.inspectProcesses ?? (async () => ({ kind: "idle" })),
     volumeIdentity: async () => null,
     fault: options.fault,
   });
@@ -346,6 +350,8 @@ async function fixture(
 
   hosts.push(host);
   let service = createManagedService(host.api, () => clock);
+  let recovery = new AbortController();
+  service.startParticipantMonitor(recovery.signal);
 
   const context = (
     threadId = OWNER,
@@ -449,8 +455,14 @@ async function fixture(
     get service() {
       return service;
     },
+    stopRecovery() {
+      recovery.abort();
+    },
     restart() {
+      recovery.abort();
       service = createManagedService(host.api, () => clock);
+      recovery = new AbortController();
+      service.startParticipantMonitor(recovery.signal);
     },
     setClock(value: number) {
       clock = value;
@@ -619,6 +631,9 @@ it("reinstates only the exact suspended native decision for review, then approve
     f.service.request({ ...request, previewDigest: "0".repeat(64) }),
   ).rejects.toThrow("changed");
   expect(f.calls).not.toContain("managedReview");
+  f.host.harness.sdk.stub("subscribe", () => {
+    throw new Error("Caller-scoped SDK subscriptions are unavailable");
+  });
   const approved = await f.service.request(request);
   expect(approved.failures).toEqual([]);
   expect(approved.allocations.map((item) => item.reviewedAt)).toEqual([
@@ -2391,6 +2406,28 @@ it("retains coordinator holds and background failures across state reads and res
   expect(completed.allocations[0]?.phase).toBe("quarantined");
 });
 
+it("requires a live recovery listener for physical cleanup and reuses it on reconnect", async () => {
+  const f = await fixture();
+  const item = await f.release(await f.allocate());
+  f.service.startParticipantMonitor(new AbortController().signal);
+  expect(f.subscriptions.size).toBe(1);
+  f.stopRecovery();
+  expect(f.subscriptions.size).toBe(0);
+
+  const result = await f.service.request({
+    action: "purge",
+    ...adminExact(item),
+    override: true,
+  });
+
+  expect(result.allocations[0]?.hold?.message).toContain(
+    "monitor participating chats",
+  );
+  expect(f.calls).not.toContain("managedTransition");
+  expect(f.calls).not.toContain("managedReview");
+  await expect(fs.stat(item.path)).resolves.toBeDefined();
+});
+
 it("synchronously cancels an in-flight transition when the owner unarchives before the queued lifecycle handler runs", async () => {
   const f = await fixture();
   const item = await f.release(await f.allocate());
@@ -2411,10 +2448,10 @@ it("synchronously cancels an in-flight transition when the owner unarchives befo
   expect(f.calls.filter((call) => call === "managedTransition")).toHaveLength(
     1,
   );
-  expect(f.subscriptions.size).toBe(0);
+  expect(f.subscriptions.size).toBe(1);
 });
 
-it("cancels only matching participant transitions on live work events and removes its short-lived subscription", async () => {
+it("cancels only matching transitions and stops listening when the service is disposed", async () => {
   const f = await fixture();
   let item = await f.inspect(await f.allocate());
   item = (
@@ -2440,10 +2477,12 @@ it("cancels only matching participant transitions on live work events and remove
   f.emitChange(CONSUMER);
   await rejected;
   expect((await f.native.managedList())[0]?.phase).toBe("approved");
+  expect(f.subscriptions.size).toBe(1);
+  await f.host.harness.dispose();
   expect(f.subscriptions.size).toBe(0);
 });
 
-it("holds physical effects when unarchive arrives before the transition subscription is constructed", async () => {
+it("holds physical effects when unarchive arrives before the transition begins", async () => {
   const f = await fixture();
   const item = await f.release(await f.allocate());
   const started = f.pauseReview();
@@ -4307,11 +4346,85 @@ it("WP-8B: models explicit 3-state active | trash | deleted transitions", () => 
   );
 });
 
+it("stops an override purge if a process appears after the quarantine move", async () => {
+  const f = await fixture({
+    inspectProcesses: async (target) =>
+      path.basename(target) === "quarantine"
+        ? { kind: "busy", message: "Still in use" }
+        : { kind: "idle" },
+  });
+
+  const held = await f.inspect(await f.allocate());
+
+  const result = await f.service.request({
+    action: "purge",
+    ...adminExact(held),
+    override: true,
+  });
+
+  expect(result.allocations[0]).toMatchObject({
+    phase: "quarantined",
+    hold: { code: "process-busy" },
+  });
+  expect(f.calls.filter((call) => call === "managedTransition")).toHaveLength(
+    1,
+  );
+});
+
+it.each(["approve", "purge"] as const)(
+  "stops after a held keeper review during override %s",
+  async (action) => {
+    const f = await fixture();
+    await f.configure({
+      mode: "review",
+      automaticExpiry: false,
+      quarantineBudgetBytes: 1,
+    });
+    const allocated = await f.allocate();
+    const proof = path.join(allocated.path, "proof");
+    const keeper = path.join(f.directory, "keeper");
+    await fs.writeFile(proof, "evidence");
+    await fs.copyFile(proof, keeper);
+
+    const released = await f.release(allocated, [
+      {
+        path: keeper,
+        sourceRelativePath: "proof",
+        reason: "Evidence",
+        removalCondition: "Review ends",
+      },
+    ]);
+
+    const approved = (
+      await f.service.request({ action: "review", ...adminExact(released) })
+    ).allocations[0]!;
+
+    expect(approved.phase).toBe("approved");
+    await fs.unlink(keeper);
+    f.calls.length = 0;
+
+    const result = await f.service.request({
+      action,
+      ...adminExact(approved),
+      override: true,
+    });
+
+    expect(result.allocations[0]?.hold?.code).toMatch(/^keeper-/);
+    expect(f.calls).toContain("managedReview");
+    expect(f.calls).not.toContain("managedTransition");
+    expect(await fs.readFile(proof, "utf8")).toBe("evidence");
+  },
+);
+
 it("WP-8B: admin override approve/purge clears stuck held allocations through managedService.request", async () => {
   const f = await fixture();
   const allocated = await f.allocate("keep-until-released");
   const held = await f.inspect(allocated);
   expect(held.grant).toBeNull();
+
+  f.host.harness.sdk.stub("subscribe", () => {
+    throw new Error("Caller-scoped SDK subscriptions are unavailable");
+  });
 
   const approved = await f.service.request({
     action: "approve",

@@ -177,7 +177,11 @@ show this closeout for the existing owner review.
 The panel and CLI provide administrative review, restore, purge, and policy
 changes. They cannot allocate scratch or manufacture a native owner grant.
 Confirmations and `--yes` use ordinary account authority, without proof of human
-presence. Administrative approval cannot override a missing grant or safety hold.
+presence. Ordinary approval requires a current grant. A single-item administrative
+override can replace missing authority and bypass coordinator holds. Use it only
+with explicit authorization for the exact effect. Verify the snapshot, owner,
+consumers, active work and retained outputs first. A failed host review stops
+the operation.
 
 ```sh
 omnyo storage managed list
@@ -217,14 +221,16 @@ Changed quarantined contents start a fresh seven-day window. Recovery uses the
 time it proves the quarantine location when the original move time is uncertain.
 Unchanged scans never shorten or restart that window.
 
-Quarantine is a recoverable move with a fixed seven-day minimum before permanent
-removal. Restore uses the original path only when that path is absent and never
-overwrites files. Explicit per-item or previewed batch purge works after the floor
-even with automatic expiry off. Each off-to-on expiry change starts a fresh
-seven-day minimum after the later of quarantine and enablement. Neither the CLI
-nor the panel can shorten this period. Quarantined and removed sizes are logical
-bytes. A quarantine rename does not free SSD space, and removed logical bytes do
-not measure physical space reclaimed.
+Quarantine preserves files for seven days before ordinary purge or automatic
+expiry. Restore requires the original path to be absent. Single-item and
+previewed batch purges work after the floor even with automatic expiry off.
+Turning expiry back on restarts its seven-day clock from the later of quarantine
+and enablement. A single-item administrative purge with `--override` can remove
+files immediately and permanently. The host still checks for active processes
+and verifies declared retained outputs.
+
+Quarantine moves files without freeing SSD space. Removed sizes count logical
+bytes. Measure disk usage separately to confirm space reclaimed.
 
 `managedState(null)` lists manifests without scanning payloads. Each host reads
 up to four manifests at a time under one namespace lock. Batches share the
