@@ -191,6 +191,169 @@ it("separates historical output matches from current authority in the read-only 
   ).toBeTruthy();
 });
 
+it("rechecks the selected revoked snapshots without turning matches into approval", async () => {
+  const item = quarantine({ grant: null, reviewedAt: null });
+
+  const peer = allocation({
+    id: "7151bd23-133d-41d4-b4bf-fd6618687750",
+    purpose: "Other owner",
+  });
+
+  const { open, page, state, request } = fixture([item, peer]);
+
+  request.mockResolvedValueOnce({
+    ...state,
+    allocations: [
+      {
+        ...item,
+        investigation: {
+          checkedAt: 123,
+          status: "ready",
+          reason: "Verify the remaining files with the owner.",
+          evidence: {
+            matched: 2,
+            declared: 2,
+            checkedAt: 123,
+            unaccounted: 4,
+            unsafeEntries: 0,
+            receipt: "match",
+            protection: "protected",
+            integrity: "complete",
+            snapshotMatches: true,
+            idle: true,
+          },
+        },
+      },
+    ],
+  });
+  await open();
+  fireEvent.click(page.getByRole("checkbox", { name: /for investigation/ }));
+  fireEvent.click(page.getByRole("button", { name: "Recheck outputs (1)" }));
+  await page.findByText(/2 of 2 outputs matched/);
+  expect(page.getByText(/4 unaccounted files/)).toBeTruthy();
+  expect(
+    page.getByText("Verify the remaining files with the owner."),
+  ).toBeTruthy();
+  expect(page.getByText(peer.purpose)).toBeTruthy();
+  expect(
+    page.queryByRole("button", { name: /Approve recovered releases/ }),
+  ).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith({
+    action: "investigate",
+    items: [exact(item)],
+  });
+});
+
+it("previews and confirms only recovered grants from the exact selected snapshots", async () => {
+  const grant = { kind: "native-release", recovery: true, at: 15 } as const;
+  const first = allocation({ grant });
+
+  const second = quarantine({
+    grant,
+    reviewedAt: null,
+    purpose: "Build log",
+    id: "7151bd23-133d-41d4-b4bf-fd6618687750",
+  });
+
+  const blocked = allocation({
+    grant,
+    purpose: "Busy",
+    id: "8151bd23-133d-41d4-b4bf-fd6618687750",
+    consumers: [{ threadId: "thr_consumer", releasedAt: null }],
+  });
+
+  const { open, page, request, state } = fixture([first, second, blocked]);
+  const items = [exact(first), exact(second)];
+
+  const preview = {
+    digest: "c".repeat(64),
+    affectedCount: 2,
+    eligibleCount: 2,
+    quarantinedCount: 1,
+  };
+
+  await open();
+  fireEvent.click(page.getByRole("button", { name: "Preview recovery" }));
+
+  const boxes = await page.findAllByRole("checkbox", {
+    name: /for recovery review/,
+  });
+
+  expect(boxes).toHaveLength(2);
+
+  for (const box of boxes) fireEvent.click(box);
+  request.mockResolvedValueOnce({
+    ...state,
+    allocations: [first, second],
+    preview,
+  });
+  fireEvent.click(
+    page.getByRole("button", { name: "Review selected releases (2)" }),
+  );
+
+  const region = await page.findByRole("region", {
+    name: "Confirm managed cleanup",
+  });
+
+  expect(region.textContent).toContain(first.id);
+  expect(region.textContent).toContain(second.purpose);
+  expect(region.textContent).not.toContain(blocked.id);
+  expect(request).toHaveBeenLastCalledWith({
+    action: "recovery-review-preview",
+    items,
+  });
+  expect(
+    page.queryByRole("button", { name: "Confirm permanent removal" }),
+  ).toBeNull();
+
+  request.mockResolvedValueOnce({
+    ...state,
+    allocations: [
+      { ...first, reviewedAt: 20, phase: "approved" },
+      { ...second, reviewedAt: 20 },
+    ],
+  });
+  fireEvent.click(
+    within(region).getByRole("button", { name: "Approve recovered releases" }),
+  );
+  await page.findByText(/Approved 2 of 2 recovered releases/);
+  expect(request).toHaveBeenLastCalledWith({
+    action: "recovery-review-batch",
+    items,
+    previewDigest: preview.digest,
+  });
+  expect(page.getByText(blocked.purpose)).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("drops a stale recovery preview and does not send an approval", async () => {
+  const item = allocation({
+    grant: { kind: "native-release", recovery: true, at: 15 },
+  });
+
+  const { open, page, request, state } = fixture([item]);
+  await open();
+  request.mockResolvedValueOnce({
+    ...state,
+    allocations: [{ ...item, revision: item.revision + 1 }],
+    preview: {
+      digest: "c".repeat(64),
+      affectedCount: 1,
+      eligibleCount: 1,
+      quarantinedCount: 0,
+    },
+  });
+  fireEvent.click(
+    page.getByRole("button", { name: "Review eligible releases (1)" }),
+  );
+  await page.findByText(/Some releases changed or are blocked/);
+  expect(
+    page.queryByRole("button", { name: "Approve recovered releases" }),
+  ).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it("counts held paths separately from eligible quarantine", async () => {
   const { open, page } = fixture([
     allocation({

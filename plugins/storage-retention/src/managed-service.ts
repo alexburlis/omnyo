@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
-import { canPurge } from "./managed-recovery-preview.js";
+import {
+  canPurge,
+  canReviewRecovery,
+  needsRecovery,
+  pendingRecovery,
+} from "./managed-recovery-preview.js";
+import {
+  assessRecovery,
+  completeProof,
+  type RecoveryFacts,
+} from "./managed-assessment.js";
 import type { PluginAgentToolContext, PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -12,6 +22,11 @@ import {
   managedOwnerRequestSchema,
   managedCloseoutSchema,
   managedProducerProofSchema,
+  continuitySchema,
+  investigationSchema,
+  type ManagedInvestigation,
+  type ManagedEvidence,
+  type ManagedAdminRequest,
   budgetScopeFields,
   managedPolicySchema,
   managedHoldSchema,
@@ -33,6 +48,28 @@ const UNARCHIVE_ACKS_KEY = "managed-cleanup.unarchive-acks.v1";
 
 const CURSOR_KEY = "managed-cleanup.reconcile-cursor.v1";
 
+const INVESTIGATIONS_KEY = "managed-cleanup.investigations.v1";
+
+const cacheSchema = z.object({
+  cursor: z.string().nullable(),
+  entries: z.array(
+    z.object({ key: z.string(), investigation: investigationSchema }),
+  ),
+});
+
+function investigationKey(item: ManagedAllocation) {
+  return digest([
+    ownerBinding(item),
+    item.createdAt,
+    item.phase,
+    exact(item),
+    item.grant,
+    item.reviewedAt,
+    item.revocation,
+    item.consumers,
+  ]);
+}
+
 const OBSERVATIONS_KEY = "managed-cleanup.observations.v1";
 
 const PARTICIPANTS_KEY = "managed-cleanup.participants.v1";
@@ -46,6 +83,7 @@ const PRODUCER_INTENT_KEY = "managed-cleanup.producer-intent.v1:";
 const producerIntentSchema = z
   .object({
     producer: managedProducerProofSchema,
+    continuity: continuitySchema.optional(),
     epoch: z.string().regex(/^[0-9a-f]{64}$/),
     snapshotDigest: z.string().regex(/^[0-9a-f]{64}$/),
     reason: z.string().min(1).max(1000),
@@ -669,6 +707,14 @@ export function createManagedService(
     );
   }
 
+  async function investigations() {
+    const saved = cacheSchema.safeParse(
+      await api.storage.kv.get(INVESTIGATIONS_KEY),
+    );
+
+    return saved.success ? saved.data : { cursor: null, entries: [] };
+  }
+
   async function rememberOutcome(
     state: ManagedState,
     replaceFailures = false,
@@ -806,6 +852,14 @@ export function createManagedService(
     if (item.grant.kind === "admin-override") return null;
 
     const proof = (await ends())[item.ownerThreadId];
+    const continuity = item.grant.continuity;
+
+    if (
+      continuity &&
+      (revision !== continuity.unarchiveRevision ||
+        unarchiveSequence(proof) !== continuity.sequence)
+    )
+      return "The recorded owner history no longer matches this release.";
 
     if (
       (proof && proof.kind !== "unarchived" && end === null) ||
@@ -833,6 +887,7 @@ export function createManagedService(
     item: ManagedAllocation,
     signal?: AbortSignal,
     expectedEnd?: EndToken | "current-grant",
+    continuity?: z.infer<typeof continuitySchema>,
   ) {
     const ids = [
       item.ownerThreadId,
@@ -862,6 +917,15 @@ export function createManagedService(
         return "The authoritative end has no known generation timestamp.";
 
       if (fact.id === item.ownerThreadId && expectedEnd !== undefined) {
+        if (
+          continuity &&
+          (fact.unarchiveRevision !== continuity.unarchiveRevision ||
+            fact.producerEpoch !== continuity.epoch ||
+            !fact.thread ||
+            fact.thread.deletedAt !== null)
+        )
+          return "The original producer can no longer be confirmed.";
+
         if (expectedEnd === "current-grant") {
           const issue = await grantIssue(
             item,
@@ -986,7 +1050,20 @@ export function createManagedService(
       previous.holds.map((item) => [`${item.hostId}/${item.id}`, item]),
     );
 
+    const cached =
+      lookup === "recovery-preview"
+        ? new Map(
+            (await investigations()).entries.map((entry) => [
+              entry.key,
+              entry.investigation,
+            ]),
+          )
+        : null;
+
     const visible = allocations.map((item) => {
+      const investigation = cached?.get(investigationKey(item));
+
+      if (investigation) item = { ...item, investigation };
       const saved = overlay.get(allocationKey(item));
 
       return item.hold === null &&
@@ -1251,6 +1328,7 @@ export function createManagedService(
           reason: intent.reason,
           closeout: intent.closeout,
           producer: intent.producer,
+          ...(intent.continuity && { continuity: intent.continuity }),
         },
       },
       { hostId: item.hostId, signal },
@@ -1578,14 +1656,7 @@ export function createManagedService(
     return item;
   }
 
-  async function perform(
-    item: ManagedAllocation,
-    action: "quarantine" | "restore" | "purge" | "expire",
-    current: ManagedPolicy,
-    signal?: AbortSignal,
-    preloadedCapacity?: ReturnType<typeof quarantineCapacity>,
-    override = false,
-  ) {
+  function watchParticipants(item: ManagedAllocation, caller?: AbortSignal) {
     const controller = new AbortController();
 
     const transition = {
@@ -1610,14 +1681,32 @@ export function createManagedService(
       },
     });
 
-    signal = AbortSignal.any([operationSignal(signal), controller.signal]);
+    return {
+      signal: AbortSignal.any([operationSignal(caller), controller.signal]),
+      threadIds: transition.threadIds,
+      stop() {
+        transitions.delete(transition);
+        unsubscribe();
+      },
+    };
+  }
+
+  async function perform(
+    item: ManagedAllocation,
+    action: "quarantine" | "restore" | "purge" | "expire",
+    current: ManagedPolicy,
+    caller?: AbortSignal,
+    preloadedCapacity?: ReturnType<typeof quarantineCapacity>,
+    override = false,
+  ) {
+    const { signal, stop, threadIds } = watchParticipants(item, caller);
 
     try {
       active(signal);
 
       if (!override) {
         if (
-          [...transition.threadIds].some((id) => pendingUnarchives.has(id)) ||
+          [...threadIds].some((id) => pendingUnarchives.has(id)) ||
           pendingOwnerDecisions.has(`${item.ownerThreadId}/${item.id}`)
         )
           return held(
@@ -1723,9 +1812,399 @@ export function createManagedService(
         throw signal.reason;
       throw error;
     } finally {
-      transitions.delete(transition);
-      unsubscribe();
+      stop();
     }
+  }
+
+  function revising(item: ManagedAllocation) {
+    return (
+      pendingUnarchives.has(item.ownerThreadId) ||
+      pendingOwnerDecisions.has(`${item.ownerThreadId}/${item.id}`)
+    );
+  }
+
+  async function recoveryFacts(
+    item: ManagedAllocation,
+    signal: AbortSignal,
+  ): Promise<RecoveryFacts> {
+    const owner = await settlement(item.ownerThreadId, signal);
+
+    return {
+      owner:
+        !owner.thread || !isOwner(item, owner.thread)
+          ? "unknown"
+          : !owner.ended
+            ? "open"
+            : owner.message !== null || !owner.end || revising(item)
+              ? "blocked"
+              : "settled",
+      consumers: item.consumers.some(
+        (consumer) => consumer.releasedAt === null,
+      ),
+      held: item.hold !== null && item.hold.code !== "coordinator-hold",
+      released: pendingRecovery(item),
+      ownerRequired:
+        item.disposition === "keep-until-released" ||
+        item.revocation?.reason === "keep",
+    };
+  }
+
+  async function investigate(
+    item: ManagedAllocation,
+    signal: AbortSignal,
+    manual = false,
+  ) {
+    const facts = await recoveryFacts(item, signal);
+    let evidence: ManagedEvidence | undefined;
+
+    if (
+      manual ||
+      (facts.owner === "settled" && !facts.consumers && !facts.held)
+    ) {
+      try {
+        evidence = await worker.call("managedInvestigate", exact(item), {
+          hostId: item.hostId,
+          signal,
+        });
+      } catch {
+        active(signal);
+      }
+    }
+
+    return assessRecovery(facts, now(), evidence);
+  }
+
+  async function reinstate(
+    item: ManagedAllocation,
+    investigation: ManagedInvestigation,
+    caller: AbortSignal,
+  ) {
+    const proof = item.revocation?.suspended;
+
+    if (
+      investigation.status !== "ready" ||
+      !investigation.evidence ||
+      !completeProof(investigation.evidence) ||
+      item.revocation?.reason !== "owner-ack-missing" ||
+      !proof ||
+      item.grant ||
+      !item.snapshot ||
+      revising(item) ||
+      item.disposition !== "disposable-when-owner-ends" ||
+      !item.closeout?.retainedOutputs.length ||
+      !item.closeout.retainedOutputs.every(
+        (output) => output.sourceRelativePath,
+      )
+    )
+      return item;
+
+    const { signal, stop } = watchParticipants(item, caller);
+
+    try {
+      const owner = await settlement(item.ownerThreadId, signal);
+      const recorded = (await ends())[item.ownerThreadId];
+
+      if (
+        !owner.thread ||
+        !isOwner(item, owner.thread) ||
+        owner.message !== null ||
+        owner.end?.kind !== "archived" ||
+        owner.thread.deletedAt !== null ||
+        recorded?.kind !== "archived" ||
+        recorded.endAt !== owner.end.at ||
+        recorded.unarchiveRevision !== proof.unarchiveRevision ||
+        owner.producerEpoch !== proof.epoch ||
+        owner.unarchiveRevision !== proof.unarchiveRevision ||
+        unarchiveSequence(recorded) !== proof.sequence ||
+        (await acknowledgedSequence(item.id)) !== undefined ||
+        (await api.storage.kv.get(PRODUCER_INTENT_KEY + item.id)) != null ||
+        (await api.storage.kv.get(OWNER_END_INTENT_KEY + item.id)) != null ||
+        revising(item) ||
+        (await admission(item, signal, owner.end, proof)) !== null
+      )
+        return item;
+
+      active(signal);
+
+      const renewed = await worker.call(
+        "managedReinstate",
+        { ...exact(item), continuity: proof },
+        { hostId: item.hostId, signal },
+      );
+
+      active(signal);
+
+      if (
+        ownerBinding(item) !== ownerBinding(renewed) ||
+        !canReviewRecovery(renewed) ||
+        renewed.revision !== item.revision + 1 ||
+        renewed.snapshot?.digest !== item.snapshot.digest ||
+        renewed.grant?.continuity?.epoch !== proof.epoch ||
+        renewed.grant?.continuity?.sequence !== proof.sequence ||
+        renewed.grant.continuity.unarchiveRevision !== proof.unarchiveRevision
+      )
+        throw new Error("The host did not confirm the suspended release.");
+      await acknowledgeUnarchive(renewed, proof.sequence);
+
+      return renewed;
+    } finally {
+      stop();
+    }
+  }
+
+  async function investigatePending(
+    state: ManagedState,
+    signal: AbortSignal,
+    caller: AbortSignal,
+  ) {
+    const candidates = state.allocations
+      .filter(needsRecovery)
+      .sort((left, right) =>
+        allocationKey(left).localeCompare(allocationKey(right)),
+      );
+
+    if (!candidates.length) return;
+    const saved = await investigations();
+
+    const cache = new Map(
+      saved.entries.map((entry) => [entry.key, entry.investigation]),
+    );
+
+    let cursor = saved.cursor;
+
+    const index = candidates.findIndex(
+      (item) =>
+        saved.cursor === null ||
+        allocationKey(item).localeCompare(saved.cursor) > 0,
+    );
+
+    const offset = index < 0 ? 0 : index;
+    const budget = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
+    let scans = 0;
+
+    for (
+      let i = 0;
+      i < candidates.length && scans < 8 && !budget.aborted;
+      i++
+    ) {
+      const item = candidates[(offset + i) % candidates.length]!;
+      cursor = allocationKey(item);
+      const key = investigationKey(item);
+      const previous = cache.get(key);
+
+      if (
+        previous &&
+        previous.checkedAt <= now() &&
+        now() - previous.checkedAt < 30 * 60 * 1000
+      )
+        continue;
+      scans++;
+
+      try {
+        const investigation = await investigate(item, budget);
+
+        const updated =
+          state.policy.mode === "owner-approved" &&
+          !state.failures.some((failure) => failure.hostId === item.hostId)
+            ? await reinstate(item, investigation, budget)
+            : item;
+
+        const result =
+          updated === item
+            ? investigation
+            : {
+                ...investigation,
+                status: "review" as const,
+                reason:
+                  "Original release verified. Explicit review is required.",
+              };
+
+        cache.delete(key);
+        cache.set(investigationKey(updated), result);
+        state.allocations[state.allocations.indexOf(item)] = {
+          ...updated,
+          investigation: result,
+        };
+      } catch {
+        active(caller);
+        cache.delete(key);
+        cache.set(key, {
+          status: "wait",
+          checkedAt: now(),
+          reason: "Investigation could not finish. Retry on the next pass.",
+        });
+      }
+    }
+
+    const entries = Array.from(cache, ([key, investigation]) => ({
+      key,
+      investigation,
+    })).slice(-240);
+
+    if (scans)
+      await api.storage.kv.set(INVESTIGATIONS_KEY, { cursor, entries });
+  }
+
+  type RecoveryRequest = Extract<
+    ManagedAdminRequest,
+    {
+      action:
+        | "investigate"
+        | "recovery-review-preview"
+        | "recovery-review-batch";
+    }
+  >;
+
+  async function recoveryRequest(
+    parsed: RecoveryRequest,
+    signal: AbortSignal,
+  ): Promise<ManagedState> {
+    const ids = new Set(parsed.items.map(allocationKey));
+
+    if (ids.size !== parsed.items.length)
+      throw new Error("Select each allocation only once.");
+    const hosts = new Set(parsed.items.map((item) => item.hostId));
+
+    const state = await collect(
+      signal,
+      false,
+      "recovery-preview",
+      hosts.size === 1 ? parsed.items[0]!.hostId : undefined,
+    );
+
+    const byId = new Map(
+      state.allocations.map((item) => [allocationKey(item), item]),
+    );
+
+    const selected = parsed.items.map((input) => {
+      const item = byId.get(allocationKey(input));
+
+      if (!item || !needsRecovery(item))
+        throw new Error("Recovery selection changed. Refresh the list.");
+      requireExact(item, input);
+
+      return item;
+    });
+
+    const failures = state.failures.filter((failure) =>
+      hosts.has(failure.hostId),
+    );
+
+    const allocations: ManagedAllocation[] = [];
+
+    for (const item of selected) {
+      active(signal);
+      const investigation = await investigate(item, signal, true);
+      const inspected = { ...item, investigation };
+
+      if (parsed.action === "investigate") {
+        allocations.push(inspected);
+        continue;
+      }
+
+      const evidence = investigation.evidence;
+
+      const valid =
+        canReviewRecovery(item) &&
+        evidence?.snapshotMatches &&
+        evidence.idle &&
+        evidence.protection === "protected" &&
+        evidence.receipt === "match" &&
+        evidence.integrity === "complete" &&
+        !evidence.unsafeEntries &&
+        (investigation.status === "review" ||
+          (evidence.declared === 0 && investigation.status === "confirm")) &&
+        (await grantHold(item, signal)) === null;
+
+      allocations.push(
+        valid
+          ? inspected
+          : held(
+              inspected,
+              "This release is not eligible for consolidated review.",
+            ),
+      );
+    }
+
+    if (parsed.action === "investigate")
+      return { policy: state.policy, allocations, failures, preview: null };
+
+    const preview = {
+      digest: digest([
+        "recovery-review",
+        state.policy.revision,
+        allocations.map((item) => [
+          investigationKey(item),
+          canReviewRecovery(item),
+          item.investigation?.status,
+          item.investigation?.evidence && {
+            ...item.investigation.evidence,
+            checkedAt: 0,
+          },
+        ]),
+      ]),
+      affectedCount: allocations.length,
+      eligibleCount: allocations.filter(canReviewRecovery).length,
+      quarantinedCount: allocations.filter(countedQuarantine).length,
+    };
+
+    if (parsed.action === "recovery-review-preview")
+      return { policy: state.policy, allocations, failures, preview };
+
+    if (
+      failures.length ||
+      preview.eligibleCount !== allocations.length ||
+      parsed.previewDigest !== preview.digest
+    )
+      throw new Error(
+        "Recovery review changed. Preview the selected releases again.",
+      );
+    const reviewed: ManagedAllocation[] = [];
+
+    for (const item of allocations) {
+      const watch = watchParticipants(item, signal);
+
+      try {
+        const facts = await recoveryFacts(item, watch.signal);
+
+        if (
+          facts.owner !== "settled" ||
+          revising(item) ||
+          (await grantHold(item, watch.signal)) !== null
+        )
+          throw new ParticipantChanged();
+        active(watch.signal);
+
+        const result = await worker.call("managedReview", exact(item), {
+          hostId: item.hostId,
+          signal: watch.signal,
+        });
+
+        if (
+          ownerBinding(result) !== ownerBinding(item) ||
+          result.revision !== item.revision + 1 ||
+          result.reviewedAt === null ||
+          !result.grant?.recovery ||
+          result.hold !== null
+        )
+          throw new Error("Review was not confirmed.");
+        reviewed.push(result);
+      } catch {
+        active(signal);
+        reviewed.push(item);
+        failures.push({
+          hostId: item.hostId,
+          allocationId: item.id,
+          message: "Review could not be confirmed. Refresh before retrying.",
+        });
+      } finally {
+        watch.stop();
+      }
+    }
+
+    api.realtime.publish("managed-changed", null);
+
+    return { policy: state.policy, allocations: reviewed, failures, preview };
   }
 
   function preview(state: ManagedState, proposed: ManagedPolicyDraft) {
@@ -1769,6 +2248,13 @@ export function createManagedService(
 
       if (parsed.action === "recovery-preview")
         return collect(signal, false, "recovery-preview", parsed.hostId);
+
+      if (
+        parsed.action === "investigate" ||
+        parsed.action === "recovery-review-preview" ||
+        parsed.action === "recovery-review-batch"
+      )
+        return recoveryRequest(parsed, signal);
 
       if (
         parsed.action === "namespace-preview" ||
@@ -2278,6 +2764,13 @@ export function createManagedService(
       ) {
         const intent: ProducerIntent = {
           epoch,
+          ...(work?.unarchiveRevision !== undefined && {
+            continuity: {
+              epoch,
+              sequence,
+              unarchiveRevision: work.unarchiveRevision,
+            },
+          }),
           producer: {
             revision: item.revision,
             binding: producerBinding(
@@ -2616,13 +3109,18 @@ export function createManagedService(
         !resolved.has(allocationKey({ hostId, id: allocationId })),
     );
 
-    return {
+    const reconciled = {
       ...state,
       allocations: state.allocations.map(
         (item) => results.get(allocationKey(item)) ?? item,
       ),
       failures: [...pending, ...state.failures],
     };
+
+    if (idleOwner === undefined && !boundedSignal.aborted)
+      await investigatePending(reconciled, boundedSignal, callerSignal);
+
+    return reconciled;
   }
 
   async function lifecycle(

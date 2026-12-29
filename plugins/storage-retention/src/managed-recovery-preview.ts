@@ -21,8 +21,26 @@ const legacyReasons = new Set([
   "The owner resumed or its lifecycle could not be verified. The prior cleanup grant is revoked.",
 ]);
 
+export function pendingRecovery(item: ManagedAllocation) {
+  return (
+    item.grant?.kind === "native-release" &&
+    item.grant.recovery === true &&
+    item.reviewedAt === null &&
+    (item.phase === "proposed" || item.phase === "quarantined")
+  );
+}
+
+export function canReviewRecovery(item: ManagedAllocation) {
+  return (
+    pendingRecovery(item) &&
+    item.hold === null &&
+    item.snapshot !== null &&
+    item.consumers.every((consumer) => consumer.releasedAt !== null)
+  );
+}
+
 export function needsRecovery(item: ManagedAllocation) {
-  if (item.grant !== null) return false;
+  if (item.grant !== null) return pendingRecovery(item);
 
   if (item.phase === "quarantined") return true;
 
@@ -57,26 +75,32 @@ export function recoveryRow(item: ManagedAllocation) {
   ).length;
 
   const next =
-    item.revocation?.reason === "keep"
-      ? "The owner chose to keep these files. Respect this hold."
-      : missing
-        ? "Locate the missing allocation before recovery."
-        : item.hold !== null
-          ? "Resolve the recorded hold and inspect again."
-          : pendingConsumers
-            ? "Confirm that every consumer has finished."
-            : outputs.size === 0
-              ? "Have the owner account for all outputs before a fresh release."
-              : "Have the owner verify each source and destination and submit a fresh release.";
+    item.investigation?.reason ??
+    (pendingRecovery(item)
+      ? "Review the renewed release before cleanup."
+      : item.revocation?.reason === "keep"
+        ? "The owner chose to keep these files. Respect this hold."
+        : missing
+          ? "Locate the missing allocation before recovery."
+          : item.hold !== null
+            ? "Resolve the recorded hold and inspect again."
+            : pendingConsumers
+              ? "Confirm that every consumer has finished."
+              : outputs.size === 0
+                ? "Have the owner account for all outputs before a fresh release."
+                : "Have the owner verify each source and destination and submit a fresh release.");
 
   return {
     hostId: item.hostId,
     id: item.id,
     ownerThreadId: item.ownerThreadId,
     revision: item.revision,
+    snapshotDigest: item.snapshot?.digest ?? null,
+    ...(item.investigation && { investigation: item.investigation }),
     phase: item.phase,
-    status:
-      item.revocation || item.phase === "quarantined"
+    status: pendingRecovery(item)
+      ? "awaiting-review"
+      : item.revocation || item.phase === "quarantined"
         ? "revoked"
         : "legacy-uncertain",
     revokedAt: item.revocation?.at ?? null,

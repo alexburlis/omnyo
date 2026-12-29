@@ -87,6 +87,29 @@ Recorded sizes are logical bytes. Prior matches describe the last closeout.
 Missing or changed files, incomplete evidence and open consumers stay held.
 Never use an administrative override to renew a revoked grant.
 
+Regular reconciliation investigates up to eight allocations per pass within
+a six-second budget. It rotates through the backlog, skips recently checked
+revisions for 30 minutes and retries unavailable evidence. The latest findings
+are advisory. An open or unavailable owner, unfinished consumer or active hold
+blocks automatic recovery. Extra files and ambiguous matches stay unaccounted
+for. A historical content match cannot prove which output the owner intended.
+
+In owner-approved mode only, Omnyo can resubmit an original successful release
+for review if its acknowledgment was lost. This requires the saved native
+decision, the same archived producer and reopen history, a disposable allocation,
+an unchanged snapshot, and protected, mapped copies covering all files. Legacy
+records without this proof require a fresh native decision. No investigation
+can approve, move or delete files. A recovered grant still requires explicit
+review and a fresh seven-day quarantine period.
+
+For a fresh read-only check, use `omnyo storage managed investigate --items JSON`
+with up to ten exact references from the preview. Each reference includes
+`hostId`, `id`, `revision` and `snapshotDigest`. To review up to 50 renewed
+releases together, use `recovery-review-preview --items JSON`, inspect copies
+and any remaining files, then use `recovery-review-batch --items JSON
+--preview-digest DIGEST --yes` with that exact selection. Refresh a stale
+preview. Check individual results if a machine drops out during approval.
+
 1. In the native owning chat, inspect the exact allocation. Account for all
    expected and previously retained paths. Keep originals if a result is
    missing, changed unexpectedly or still needed. Finish consumer work first.

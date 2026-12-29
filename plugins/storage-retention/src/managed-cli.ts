@@ -60,7 +60,7 @@ export function managedCliCommands(service: ManagedService) {
         {
           name: "action",
           description:
-            "list, recovery-preview, inspect, review, approve, restore, purge, purge-preview, purge-batch, namespace-preview or namespace-reanchor",
+            "list, recovery-preview, investigate, recovery-review-preview, recovery-review-batch, inspect, review, approve, restore, purge, purge-preview, purge-batch, namespace-preview or namespace-reanchor",
         },
       ],
       options: {
@@ -91,7 +91,7 @@ export function managedCliCommands(service: ManagedService) {
         items: {
           type: "string",
           description:
-            "JSON array of exact hostId/id/revision/snapshotDigest references for a bounded purge batch",
+            "JSON array of exact hostId/id/revision/snapshotDigest references. Up to 10 for investigation, 50 for recovery review or 100 for permanent removal.",
         },
         "preview-digest": previewDigest,
         override: {
@@ -105,6 +105,14 @@ export function managedCliCommands(service: ManagedService) {
         output(async () => {
           const action = positionals.action ?? "list";
 
+          const batchPreview =
+            action === "purge-preview" ||
+            action === "recovery-review-preview" ||
+            action === "investigate";
+
+          const batchApply =
+            action === "purge-batch" || action === "recovery-review-batch";
+
           const allowed = new Set(
             action === "list"
               ? ["limit", "offset"]
@@ -116,9 +124,9 @@ export function managedCliCommands(service: ManagedService) {
                     ? ["machine", "preview-digest", "yes"]
                     : action === "inspect"
                       ? ["machine", "id"]
-                      : action === "purge-preview"
+                      : batchPreview
                         ? ["items"]
-                        : action === "purge-batch"
+                        : batchApply
                           ? ["items", "preview-digest", "yes"]
                           : action === "restore"
                             ? [
@@ -149,6 +157,7 @@ export function managedCliCommands(service: ManagedService) {
               "restore",
               "purge",
               "purge-batch",
+              "recovery-review-batch",
               "namespace-reanchor",
             ].includes(action) &&
             !options.yes
@@ -175,7 +184,7 @@ export function managedCliCommands(service: ManagedService) {
               ...summary,
               failures: state.failures,
               guidance:
-                "Historical receipts only. Keep files until the owner verifies outputs and renews the release. Review and a seven-day restore period still apply.",
+                "This list shows saved evidence. Use investigate to recheck the files. A match cannot authorize cleanup. Preview recovered releases with recovery-review-preview before approval.",
               allocations: rows.slice(offset, offset + limit),
               nextOffset: offset + limit < rows.length ? offset + limit : null,
             };
@@ -193,11 +202,11 @@ export function managedCliCommands(service: ManagedService) {
                       ? { previewDigest: options["preview-digest"] }
                       : {}),
                   }
-                : action === "purge-preview" || action === "purge-batch"
+                : batchPreview || batchApply
                   ? {
                       action,
                       items: JSON.parse(options.items ?? "null"),
-                      ...(action === "purge-batch"
+                      ...(batchApply
                         ? { previewDigest: options["preview-digest"] }
                         : {}),
                     }
