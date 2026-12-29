@@ -22,6 +22,8 @@ import {
   makeThreadListEntry,
 } from "@omnyo/test-helpers/domain-fixtures";
 import { createAppQueryClient } from "@/lib/query-client";
+import { wsManager } from "@/lib/ws";
+import { beginOutboxThreadMessageTransaction } from "./cache-owners/outbox-thread-state-cache-owner";
 import { invalidateProjectSourceQueries } from "./cache-owners/mutation-cache-effects";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import { hasThreadTimelineUnseenEvents } from "./cache-owners/thread-timeline-unseen-events";
@@ -3105,6 +3107,102 @@ describe("createRealtimeCacheEffects", () => {
       await vi.waitFor(() => expect(activeFetch).toHaveBeenCalledTimes(2));
       expect(inactiveFetch).not.toHaveBeenCalled();
       expect(invalidated(inactiveKey)).toBe(true);
+    });
+
+    it.each(["events-appended", "status-changed", "queue-changed"] as const)(
+      "cancels pending connected outbox reconciliation when WS delivers %s",
+      async (changeKind) => {
+        vi.useFakeTimers();
+
+        const connectionSpy = vi
+          .spyOn(wsManager, "getConnectionState")
+          .mockReturnValue("connected");
+
+        try {
+          const visibility = createFakeVisibility();
+
+          const { effects, invalidated, queryClient } =
+            createRealtimeEffectsTestContext(visibility);
+
+          const threadId = "thr_outbox_reconcile";
+
+          queryClient.setQueryData(
+            threadQueryKey(threadId),
+            makeThreadResponse({ id: threadId, status: "idle" }),
+          );
+
+          const tx = beginOutboxThreadMessageTransaction({
+            queryClient,
+            threadId,
+            submissionId: `sub_${changeKind}`,
+            connected: true,
+          });
+
+          tx.settle();
+
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(invalidated(threadQueuedMessagesQueryKey(threadId))).toBe(
+            false,
+          );
+
+          const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+          effects.handleChanged({
+            entity: "thread",
+            id: threadId,
+            changes: [changeKind],
+          });
+
+          effects.dispose();
+          const callsAfterWs = invalidateSpy.mock.calls.length;
+
+          await vi.advanceTimersByTimeAsync(1_500);
+          expect(invalidateSpy.mock.calls.length).toBe(callsAfterWs);
+        } finally {
+          connectionSpy.mockRestore();
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it("still fires connected outbox reconciliation at 2000ms when WS is silent", async () => {
+      vi.useFakeTimers();
+
+      const connectionSpy = vi
+        .spyOn(wsManager, "getConnectionState")
+        .mockReturnValue("connected");
+
+      try {
+        const visibility = createFakeVisibility();
+
+        const { invalidated, queryClient } =
+          createRealtimeEffectsTestContext(visibility);
+
+        const threadId = "thr_outbox_silent";
+
+        queryClient.setQueryData(
+          threadQueryKey(threadId),
+          makeThreadResponse({ id: threadId, status: "idle" }),
+        );
+
+        const tx = beginOutboxThreadMessageTransaction({
+          queryClient,
+          threadId,
+          submissionId: "sub_silent",
+          connected: true,
+        });
+
+        tx.settle();
+
+        await vi.advanceTimersByTimeAsync(1_999);
+        expect(invalidated(threadQueryKey(threadId))).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(invalidated(threadQueryKey(threadId))).toBe(true);
+      } finally {
+        connectionSpy.mockRestore();
+        vi.useRealTimers();
+      }
     });
   });
 });

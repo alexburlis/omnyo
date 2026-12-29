@@ -298,8 +298,6 @@ interface TimelineGlyphContextOptions {
 }
 
 interface TimelineRendererStaticContextValue {
-  completion: ThreadTimelineRowsProps["completion"];
-  completionMessageId: string | null;
   canSpawnChild: boolean;
   getViewRows: GetTimelineViewRows;
   onForkMessage: ThreadTimelineForkMessageHandler | undefined;
@@ -335,6 +333,8 @@ interface TimelineTurnStateContextValue {
 
 interface TimelineRowsListProps {
   compactActivityIntents: boolean;
+  completion?: ThreadTimelineRowsProps["completion"];
+  completionMessageId?: string | null;
   hasPagedHistory?: boolean;
   hasOlderTimelineRows?: boolean;
   isLoadingOlderTimelineRows?: boolean;
@@ -354,6 +354,7 @@ interface TimelineUnreadDividerProps {
 interface TimelineRowViewProps {
   activeLatestBundleId: string | null;
   compactActivityIntents: boolean;
+  completion?: ThreadTimelineRowsProps["completion"];
   row: ThreadTimelineViewRow;
   scopeActive: boolean;
   showAssistantMessageActions: boolean;
@@ -446,6 +447,7 @@ type TimelineRowsListItem =
     };
 
 interface ConversationRowProps {
+  completion?: ThreadTimelineRowsProps["completion"];
   row: TimelineConversationViewRow;
   showAssistantMessageActions: boolean;
 }
@@ -660,6 +662,7 @@ function areTimelineRowViewPropsEqual(
 ): boolean {
   return (
     previous.compactActivityIntents === next.compactActivityIntents &&
+    previous.completion === next.completion &&
     previous.scopeActive === next.scopeActive &&
     previous.showAssistantMessageActions === next.showAssistantMessageActions &&
     previous.spacing === next.spacing &&
@@ -1040,6 +1043,7 @@ function CollapsedDecisionProseRow({
 }
 
 function ConversationRow({
+  completion,
   row,
   showAssistantMessageActions,
 }: ConversationRowProps) {
@@ -1065,6 +1069,7 @@ function ConversationRow({
   return (
     <ConversationRowContent
       collapsedDecisionReason={collapsedDecisionReason}
+      completion={completion}
       row={row}
       showAssistantMessageActions={showAssistantMessageActions}
       showTimestamp={
@@ -1095,15 +1100,13 @@ function InlineMessageEditorHost({
 
 const ConversationRowContent = memo(function ConversationRowContent({
   collapsedDecisionReason,
+  completion,
   row,
   showAssistantMessageActions,
   showTimestamp,
   streaming,
 }: ConversationRowContentProps) {
   const composerHost = usePluginComposerHost();
-
-  const { completion, completionMessageId } =
-    useTimelineRendererStaticContext();
 
   const {
     canSpawnChild,
@@ -1292,8 +1295,7 @@ const ConversationRowContent = memo(function ConversationRowContent({
             messageReference,
           );
 
-  const messageCompletion =
-    row.id === completionMessageId ? completion : undefined;
+  const messageCompletion = completion;
 
   const assistantMessage = (
     <ConversationMessageContent
@@ -2425,6 +2427,7 @@ function MaintenanceRunRow({
 function TimelineRowView({
   activeLatestBundleId,
   compactActivityIntents,
+  completion,
   row,
   scopeActive,
   showAssistantMessageActions,
@@ -2456,6 +2459,7 @@ function TimelineRowView({
 
     return (
       <ConversationRow
+        completion={completion}
         row={row}
         showAssistantMessageActions={showAssistantMessageActions}
       />
@@ -3204,69 +3208,107 @@ function capMapSize<K, V>(map: Map<K, V>, maxSize: number): void {
   }
 }
 
+function rowUsesScopeActive(
+  row: ThreadTimelineViewRow,
+  activeLatestBundleId: string | null,
+  compactActivityIntents: boolean,
+  minimalistLiveActivity: boolean,
+): boolean {
+  switch (row.kind) {
+    case "conversation":
+      return false;
+    case "bundle-summary":
+      return (
+        row.status === "pending" ||
+        row.liveRole !== undefined ||
+        row.liveStep !== undefined ||
+        row.id === activeLatestBundleId ||
+        (minimalistLiveActivity && isFailedTimelineWork(row))
+      );
+    case "turn":
+      return row.status === "pending";
+    case "work":
+      return (
+        row.status === "pending" ||
+        (compactActivityIntents &&
+          shouldRenderCompactActivityIntentRows(row)) ||
+        (minimalistLiveActivity && isFailedTimelineWork(row))
+      );
+    case "system":
+    case "step-summary":
+      return (
+        row.status === "pending" ||
+        (minimalistLiveActivity && isFailedTimelineWork(row))
+      );
+  }
+}
+
 function useArrivedRowIds(
   rows: readonly ThreadTimelineViewRow[],
   isTopLevel: boolean,
   active: boolean,
 ): ReadonlyMap<string, RowArrival> {
-  const [arrived, setArrived] = useState(NO_ROW_ARRIVALS);
-
   const tracker = useRef({
     known: new Set<string>(),
+    arrived: NO_ROW_ARRIVALS,
     latestSeq: Number.NEGATIVE_INFINITY,
     active: false,
   });
 
-  useLayoutEffect(() => {
-    const previous = tracker.current;
-    // INVARIANT: The final answer can arrive in the same update that ends the turn.
-    const live = active || previous.active;
+  const previous = tracker.current;
+  // INVARIANT: The final answer can arrive in the same update that ends the turn.
+  const live = active || previous.active;
 
-    if (!isTopLevel && !live) return;
+  let arrived = previous.arrived;
 
+  if (isTopLevel || live) {
     const { known, latestSeq } = previous;
 
     let lastKnownIndex = -1;
 
     rows.forEach((row, index) => {
-      const key = rowArrivalKey(row);
-
-      if (known.has(key)) lastKnownIndex = index;
-      else known.add(key);
-      previous.latestSeq = Math.max(previous.latestSeq, row.sourceSeqEnd);
+      if (known.has(rowArrivalKey(row))) lastKnownIndex = index;
     });
-    capSetSize(known, MAX_TRACKED_ARRIVED_ROWS);
-    previous.active = active;
 
-    if (lastKnownIndex < 0 || lastKnownIndex === rows.length - 1) return;
+    if (lastKnownIndex >= 0 && lastKnownIndex < rows.length - 1) {
+      let next: Map<string, RowArrival> | null = null;
 
-    const additions: Array<[string, RowArrival]> = [];
+      for (const row of rows.slice(lastKnownIndex + 1)) {
+        if (known.has(rowArrivalKey(row))) continue;
 
-    for (const row of rows.slice(lastKnownIndex + 1)) {
-      if (row.kind === "system" && row.systemKind === "error") continue;
+        if (row.kind === "system" && row.systemKind === "error") continue;
 
-      const sent = isUserAuthoredConversationRow(row);
+        const sent = isUserAuthoredConversationRow(row);
 
-      if (!sent && (!live || row.sourceSeqEnd <= latestSeq)) continue;
+        if (!sent && (!live || row.sourceSeqEnd <= latestSeq)) continue;
 
-      additions.push([row.id, sent ? "sent" : "live"]);
-    }
-
-    if (additions.length === 0) return;
-
-    setArrived((current) => {
-      const next = new Map(current);
-
-      for (const [id, arrival] of additions) {
-        next.delete(id);
-        next.set(id, arrival);
+        if (next === null) next = new Map(previous.arrived);
+        next.delete(row.id);
+        next.set(row.id, sent ? "sent" : "live");
       }
 
-      capMapSize(next, MAX_TRACKED_ARRIVED_ROWS);
+      if (next !== null) {
+        capMapSize(next, MAX_TRACKED_ARRIVED_ROWS);
+        arrived = next;
+      }
+    }
+  }
 
-      return next;
-    });
-  }, [active, isTopLevel, rows]);
+  useLayoutEffect(() => {
+    const current = tracker.current;
+    const isLive = active || current.active;
+
+    if (!isTopLevel && !isLive) return;
+
+    for (const row of rows) {
+      current.known.add(rowArrivalKey(row));
+      current.latestSeq = Math.max(current.latestSeq, row.sourceSeqEnd);
+    }
+
+    capSetSize(current.known, MAX_TRACKED_ARRIVED_ROWS);
+    current.arrived = arrived;
+    current.active = active;
+  }, [active, arrived, isTopLevel, rows]);
 
   return arrived;
 }
@@ -3357,6 +3399,8 @@ function timelineStepLink(
 
 function TimelineRowsList({
   compactActivityIntents,
+  completion,
+  completionMessageId = null,
   hasOlderTimelineRows,
   isLoadingOlderTimelineRows,
   onLoadOlderRows,
@@ -3717,8 +3761,19 @@ function TimelineRowsList({
           >
             <MemoizedTimelineRowView
               activeLatestBundleId={activeLatestBundleId}
+              completion={
+                item.row.id === completionMessageId ? completion : undefined
+              }
               row={item.row}
-              scopeActive={scopeActive}
+              scopeActive={
+                scopeActive &&
+                rowUsesScopeActive(
+                  item.row,
+                  activeLatestBundleId,
+                  compactActivityIntents,
+                  minimalistLiveActivity,
+                )
+              }
               showAssistantMessageActions={showAssistantMessageActions}
               spacing={spacing}
               compactActivityIntents={compactActivityIntents}
@@ -3727,8 +3782,19 @@ function TimelineRowsList({
         ) : (
           <MemoizedTimelineRowView
             activeLatestBundleId={activeLatestBundleId}
+            completion={
+              item.row.id === completionMessageId ? completion : undefined
+            }
             row={item.row}
-            scopeActive={scopeActive}
+            scopeActive={
+              scopeActive &&
+              rowUsesScopeActive(
+                item.row,
+                activeLatestBundleId,
+                compactActivityIntents,
+                minimalistLiveActivity,
+              )
+            }
             showAssistantMessageActions={showAssistantMessageActions}
             spacing={spacing}
             compactActivityIntents={compactActivityIntents}
@@ -4027,8 +4093,6 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
 
   const staticContextValue = useMemo<TimelineRendererStaticContextValue>(
     () => ({
-      completion: props.completion,
-      completionMessageId,
       canSpawnChild: !props.readOnly && (props.canSpawnChild ?? false),
       getViewRows,
       onForkMessage: props.readOnly ? undefined : props.onForkMessage,
@@ -4060,8 +4124,6 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
       workspaceRootPath: props.workspaceRootPath,
     }),
     [
-      props.completion,
-      completionMessageId,
       props.canSpawnChild,
       props.readOnly,
       getViewRows,
@@ -4126,6 +4188,8 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
                           value={props.hasLiveProgressTail ?? false}
                         >
                           <TimelineRowsList
+                            completion={props.completion}
+                            completionMessageId={completionMessageId}
                             hasPagedHistory={props.hasPagedHistory}
                             hasOlderTimelineRows={props.hasOlderTimelineRows}
                             isLoadingOlderTimelineRows={

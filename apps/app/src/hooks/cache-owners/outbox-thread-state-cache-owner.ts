@@ -105,7 +105,7 @@ function invalidateOutboxThreadQueries(
   });
 }
 
-function clearPendingConnectedReconciliation(
+export function clearPendingConnectedReconciliation(
   queryClient: QueryClient,
   threadId: string,
 ): void {

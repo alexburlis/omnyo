@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
@@ -67,7 +61,7 @@ function renderSurface({
 }
 
 describe("TimelineLiveProgressRow in ThreadTimelineSurface", () => {
-  it("shows live thinking with snippet and elapsed timer collapsed in Minimalist", () => {
+  it("defers live thinking with details to the composer strip when placed in the composer", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     vi.useFakeTimers({
       now: 100_000,
@@ -92,21 +86,7 @@ describe("TimelineLiveProgressRow in ThreadTimelineSurface", () => {
       },
     });
 
-    const liveRow = screen.getByTestId("timeline-live-progress");
-    expect(liveRow.textContent).toContain("Thinking…");
-    expect(liveRow.textContent).toContain(
-      "Checking lock scope across daemon paths",
-    );
-    expect(liveRow.textContent).toContain("14s");
-
-    const toggle = liveRow.querySelector("button[aria-expanded]");
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle!);
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText(/More detail/)).toBeTruthy();
-
-    act(() => vi.advanceTimersByTime(3_000));
-    expect(liveRow.textContent).toContain("17s");
+    expect(screen.queryByTestId("timeline-live-progress")).toBeNull();
   });
 
   it("hides the inline live row while a tool call or streaming reply is active", () => {
@@ -165,7 +145,7 @@ describe("TimelineLiveProgressRow in ThreadTimelineSurface", () => {
     expect(screen.queryByTestId("timeline-live-progress")).toBeNull();
   });
 
-  it("shows pending TODO step counts and generic working between steps", () => {
+  it("defers pending TODO steps to the composer strip and shows generic working between steps", () => {
     vi.useFakeTimers({
       now: 65_000,
       toFake: ["Date", "setInterval", "clearInterval"],
@@ -191,10 +171,7 @@ describe("TimelineLiveProgressRow in ThreadTimelineSurface", () => {
       },
     });
 
-    const todoRow = screen.getByTestId("timeline-live-progress");
-    expect(todoRow.textContent).toContain("1/3 steps");
-    expect(todoRow.textContent).toContain("Patch timeline");
-    expect(todoRow.textContent).toContain("5s");
+    expect(screen.queryByTestId("timeline-live-progress")).toBeNull();
 
     rerender(
       <Provider>

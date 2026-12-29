@@ -573,6 +573,7 @@ export function ThreadDetailPromptArea({
 
   const clearSubmittedDraft = promptDraft.clearIfCurrentMatches;
   const restoreFailedDraft = promptDraft.restoreFailedDraft;
+  const clearEditorRef = useRef<(() => void) | null>(null);
 
   const subscribeSentMessageEditDraft = useComposerHostDraftNotifier(
     sentMessageEdit?.draft ?? null,
@@ -1410,6 +1411,9 @@ export function ThreadDetailPromptArea({
         },
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft: promptDraft.restoreFailedDraft,
+        onBeforeDispatch: () => {
+          clearEditorRef.current?.();
+        },
         onDispatch: async (submission, { markStaged }) => {
           if (
             capturedVoice === null &&
@@ -1833,6 +1837,9 @@ export function ThreadDetailPromptArea({
           });
 
           return shortcutRef.current?.kind === "draft" ? "continue" : "abort";
+        },
+        onBeforeDispatch: () => {
+          clearEditorRef.current?.();
         },
         onDispatch: async (submission) => {
           if (shortcutRef.current?.kind !== "draft") return;
@@ -3147,6 +3154,23 @@ export function ThreadDetailPromptArea({
       </ResponsiveDrawerShell>
     ) : null;
 
+  const handleCompactFirstChange = useCallback(
+    (next: boolean) => setFullHistoryThreadId(next ? null : thread.id),
+    [thread.id],
+  );
+
+  const compactBeforeSend = useMemo(
+    () =>
+      compactBeforeSendTokens === null
+        ? null
+        : {
+            compactFirst,
+            tokens: compactBeforeSendTokens,
+            onCompactFirstChange: handleCompactFirstChange,
+          },
+    [compactBeforeSendTokens, compactFirst, handleCompactFirstChange],
+  );
+
   const bottomContent =
     readOnlyViewerPermission !== null ? (
       <ContinueInOwnChatBar
@@ -3301,6 +3325,7 @@ export function ThreadDetailPromptArea({
         working={composerWorking}
         activePromptMode={isHandoffSelection ? null : activePromptMode}
         composer={shouldHideComposer ? null : bottomComposerConfig}
+        clearEditorRef={clearEditorRef}
         pluginComposerHost={normalPluginComposerHost}
         pluginComposerScope={normalPluginComposerHost.scope}
         textEffects={promptTextEffects}
@@ -3312,16 +3337,7 @@ export function ThreadDetailPromptArea({
         focusEndKey={bottomFocusEndKey}
         yieldsExistingFocus={bottomYieldsExistingFocus}
         contextWindowUsage={contextWindowUsage ?? null}
-        compactBeforeSend={
-          compactBeforeSendTokens === null
-            ? null
-            : {
-                compactFirst,
-                tokens: compactBeforeSendTokens,
-                onCompactFirstChange: (next) =>
-                  setFullHistoryThreadId(next ? null : thread.id),
-              }
-        }
+        compactBeforeSend={compactBeforeSend}
         autoCompaction={autoCompactionOffer}
         execution={bottomExecutionConfig}
         permission={bottomPermissionConfig}

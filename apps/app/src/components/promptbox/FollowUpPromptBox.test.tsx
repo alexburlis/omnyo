@@ -1869,14 +1869,34 @@ describe("FollowUpPromptBox", () => {
     expect(promptBox.dataset.pluginCustomizationsSuppressed).toBe("false");
   });
 
-  it("scrolls to the bottom after submitting a ready follow-up", () => {
-    const props = createFollowUpPromptBoxProps({ kind: "ready" });
-    render(<FollowUpPromptBox {...props} />);
+  it("scrolls to the bottom on the next frame after submitting a ready follow-up", () => {
+    const frames: FrameRequestCallback[] = [];
 
-    fireEvent.click(screen.getByText("Submit"));
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        frames.push(callback);
 
-    expect(props.composer?.onSubmit).toHaveBeenCalledOnce();
-    expect(mocks.scrollToBottom).toHaveBeenCalledOnce();
+        return frames.length;
+      });
+
+    try {
+      const props = createFollowUpPromptBoxProps({ kind: "ready" });
+      render(<FollowUpPromptBox {...props} />);
+
+      fireEvent.click(screen.getByText("Submit"));
+
+      expect(props.composer?.onSubmit).toHaveBeenCalledOnce();
+      expect(mocks.scrollToBottom).not.toHaveBeenCalled();
+
+      act(() => {
+        for (const frame of frames.splice(0)) frame(0);
+      });
+
+      expect(mocks.scrollToBottom).toHaveBeenCalledOnce();
+    } finally {
+      rafSpy.mockRestore();
+    }
   });
 
   it.each([false, true])(
@@ -1946,7 +1966,7 @@ describe("FollowUpPromptBox", () => {
     },
   ] as const)(
     "routes Enter/click to $primaryAction and Command+Enter to $modifierAction when steer-on-Enter is $setting",
-    ({ setting, primaryAction, modifierAction }) => {
+    async ({ setting, primaryAction, modifierAction }) => {
       const props = createFollowUpPromptBoxProps({
         kind: "queue",
         onStop: vi.fn(),
@@ -1973,13 +1993,17 @@ describe("FollowUpPromptBox", () => {
 
       expect(expectedPrimary).toHaveBeenCalledOnce();
       expect(expectedModifier).not.toHaveBeenCalled();
-      expect(mocks.scrollToBottom).toHaveBeenCalledTimes(
-        primaryAction === "steer" ? 1 : 0,
-      );
+      await waitFor(() => {
+        expect(mocks.scrollToBottom).toHaveBeenCalledTimes(
+          primaryAction === "steer" ? 1 : 0,
+        );
+      });
 
       fireEvent.click(screen.getByText("Modifier submit"));
       expect(expectedModifier).toHaveBeenCalledOnce();
-      expect(mocks.scrollToBottom).toHaveBeenCalledOnce();
+      await waitFor(() => {
+        expect(mocks.scrollToBottom).toHaveBeenCalledOnce();
+      });
       expect(
         screen
           .getByText("Modifier submit")

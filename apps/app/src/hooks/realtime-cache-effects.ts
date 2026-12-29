@@ -20,6 +20,7 @@ import {
   refetchActiveRealtimeQueriesOnResume,
   refetchErroredRealtimeQueriesOnInitialConnect,
 } from "./cache-owners/system-cache-effects";
+import { clearPendingConnectedReconciliation } from "./cache-owners/outbox-thread-state-cache-owner";
 import { createBufferedEnvironmentInvalidator } from "./buffered-environment-invalidator";
 import {
   isDocumentVisible,
@@ -767,6 +768,17 @@ export function createRealtimeCacheEffects({
             partitionThreadChangesByFlushPriority(message.changes);
 
           if (message.id) {
+            if (
+              message.changes.some(
+                (kind) =>
+                  kind === "events-appended" ||
+                  kind === "status-changed" ||
+                  kind === "queue-changed",
+              )
+            ) {
+              clearPendingConnectedReconciliation(queryClient, message.id);
+            }
+
             if (isActiveThread || immediate !== null) {
               const priorPatch = pendingBackgroundThreadPatches.get(message.id);
 

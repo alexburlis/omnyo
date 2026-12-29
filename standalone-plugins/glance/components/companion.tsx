@@ -410,16 +410,19 @@ function InlineCard({
     const changed = card.kind === "card" && card.changed;
 
     const dotTone = card.updating ? "active" : statusTones[presentationStatus];
+    const showStatusDot = presentationStatus !== "working";
 
     panelStatus = (
       <>
-        {dotTone === "active" ? (
-          <span className="flex size-3.5 shrink-0 items-center justify-center">
-            <StatusDot tone="active" spin />
-          </span>
-        ) : (
-          <StatusDot tone={dotTone} />
-        )}
+        {showStatusDot ? (
+          dotTone === "active" ? (
+            <span className="flex size-3.5 shrink-0 items-center justify-center">
+              <StatusDot tone="active" spin />
+            </span>
+          ) : (
+            <StatusDot tone={dotTone} />
+          )
+        ) : null}
         {changed ? (
           <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-timeline-accent" />
         ) : null}
