@@ -14,6 +14,17 @@ Claude Code 2.1.331. Unsupported hosts or CLI versions report unavailable.
 Each chat keeps its profile after creation. A provider limit stops that chat
 on its pinned account.
 
+After uninstalling Claude Code, the owner can still open **Account Pooler**,
+choose **Retire from new chats** on an unavailable account and keep existing
+chat history. Permission to run a remote command from a chat does not grant
+access to that machine’s native profiles. The owner can also run these
+commands in a terminal on the coordinator.
+
+```sh
+omnyo provider claude-profile list --machine "<machine>"
+omnyo provider claude-profile remove "<id>" --machine "<machine>"
+```
+
 The Omnyo migration owner can install a versioned `stateMigration` binding in
 `config.json`. It contains an absolute journal path, the exact source and
 destination profile paths, and source, destination and artifact digests. The
