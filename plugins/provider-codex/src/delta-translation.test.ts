@@ -319,7 +319,7 @@ describe("codex thread lifecycle translation", () => {
         threadId: string,
         patch: Partial<{
           objective: string;
-          status: "active" | "paused" | "completed";
+          status: "active" | "paused" | "complete";
           tokenBudget: number | null;
           tokensUsed: number;
           timeUsedSeconds: number;
@@ -1339,6 +1339,10 @@ describe("codex delta and usage translation", () => {
     expect(itemId).toMatch(ITEM_ID_PATTERN);
     expect(events).toEqual([
       expect.objectContaining({
+        type: "turn/started",
+        scope: turnScope(h.turnId("turn-1")),
+      }),
+      expect.objectContaining({
         type: "item/started",
         scope: turnScope(h.turnId("turn-1")),
         item: { type: "agentMessage", id: itemId, text: "" },
@@ -1381,6 +1385,10 @@ describe("codex delta and usage translation", () => {
         }),
       ),
     ).toEqual([
+      expect.objectContaining({
+        type: "turn/started",
+        scope: turnScope(h.turnId("turn-1")),
+      }),
       expect.objectContaining({
         type: "item/commandExecution/outputDelta",
         scope: turnScope(h.turnId("turn-1")),
@@ -1445,6 +1453,10 @@ describe("codex plan translation", () => {
       ),
     ).toEqual([
       expect.objectContaining({
+        type: "turn/started",
+        scope: turnScope(h.turnId("turn-1")),
+      }),
+      expect.objectContaining({
         type: "item/completed",
         scope: turnScope(h.turnId("turn-1")),
         item: {
@@ -1500,6 +1512,10 @@ describe("codex plan translation", () => {
 
     expect(first).toEqual([
       expect.objectContaining({
+        type: "turn/started",
+        scope: turnScope(h.turnId("turn-1")),
+      }),
+      expect.objectContaining({
         type: "item/completed",
         scope: turnScope(h.turnId("turn-1")),
         item: expect.objectContaining({
@@ -1515,9 +1531,9 @@ describe("codex plan translation", () => {
     const itemOf = (e: ThreadEvent | undefined) =>
       e?.type === "item/completed" ? e.item : null;
 
-    expect(itemOf(first[0])).not.toHaveProperty("explanation");
+    expect(itemOf(first[1])).not.toHaveProperty("explanation");
     expect(second).toHaveLength(1);
-    expect(itemOf(second[0])?.id).not.toBe(itemOf(first[0])?.id);
+    expect(itemOf(second[0])?.id).not.toBe(itemOf(first[1])?.id);
     expect(second.some((e) => e.type === "turn/plan/updated")).toBe(false);
   });
 });

@@ -5,6 +5,12 @@ export function supportsCanvas2d(): boolean {
   return typeof Path2D !== "undefined";
 }
 
+export const CANVAS_BACKING_BUCKET_PX = 128;
+
+export function quantizeCanvasBackingDimension(px: number): number {
+  return Math.max(1, Math.ceil(px / CANVAS_BACKING_BUCKET_PX) * CANVAS_BACKING_BUCKET_PX);
+}
+
 interface TileCacheEntry {
   tile: HTMLCanvasElement;
   pattern: CanvasPattern | null;
@@ -28,8 +34,10 @@ export class GridCanvasRenderer {
   private tiles: TileCacheEntry[] = [];
   private cachedThemeKey = "";
   private cachedColor = "#888888";
-  private lastWidth = 0;
-  private lastHeight = 0;
+  private lastBackingWidth = 0;
+  private lastBackingHeight = 0;
+  private lastCssWidth = 0;
+  private lastCssHeight = 0;
   private lastDpr = 0;
   private hasDrawn = false;
   private lastDrawX = Number.NaN;
@@ -56,8 +64,10 @@ export class GridCanvasRenderer {
 
     this.canvas = null;
     this.ctx = null;
-    this.lastWidth = 0;
-    this.lastHeight = 0;
+    this.lastBackingWidth = 0;
+    this.lastBackingHeight = 0;
+    this.lastCssWidth = 0;
+    this.lastCssHeight = 0;
     this.lastDpr = 0;
     this.hasDrawn = false;
     this.lastDrawX = Number.NaN;
@@ -77,8 +87,10 @@ export class GridCanvasRenderer {
 
     this.canvas = canvas;
     this.ctx = canvas !== null && supportsCanvas2d() ? canvas.getContext("2d") : null;
-    this.lastWidth = 0;
-    this.lastHeight = 0;
+    this.lastBackingWidth = 0;
+    this.lastBackingHeight = 0;
+    this.lastCssWidth = 0;
+    this.lastCssHeight = 0;
     this.lastDpr = 0;
     this.hasDrawn = false;
     this.lastDrawX = Number.NaN;
@@ -177,15 +189,19 @@ export class GridCanvasRenderer {
     const dpr = Math.min(2.5, Math.max(1, rawDpr));
     const pixelWidth = Math.max(1, Math.round(size.width * dpr));
     const pixelHeight = Math.max(1, Math.round(size.height * dpr));
+    const backingWidth = quantizeCanvasBackingDimension(pixelWidth);
+    const backingHeight = quantizeCanvasBackingDimension(pixelHeight);
     const themeKey = readRootThemeKey();
 
     if (
       this.hasDrawn &&
-      pixelWidth === this.lastWidth &&
-      pixelHeight === this.lastHeight &&
+      size.width === this.lastCssWidth &&
+      size.height === this.lastCssHeight &&
+      backingWidth === this.lastBackingWidth &&
+      backingHeight === this.lastBackingHeight &&
       dpr === this.lastDpr &&
-      canvas.width === pixelWidth &&
-      canvas.height === pixelHeight &&
+      canvas.width === backingWidth &&
+      canvas.height === backingHeight &&
       viewport.x === this.lastDrawX &&
       viewport.y === this.lastDrawY &&
       viewport.zoom === this.lastDrawZoom &&
@@ -195,16 +211,28 @@ export class GridCanvasRenderer {
       return;
     }
 
-    if (pixelWidth !== this.lastWidth || pixelHeight !== this.lastHeight || dpr !== this.lastDpr) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-      this.lastWidth = pixelWidth;
-      this.lastHeight = pixelHeight;
+    if (
+      backingWidth !== this.lastBackingWidth ||
+      backingHeight !== this.lastBackingHeight ||
+      dpr !== this.lastDpr ||
+      canvas.width !== backingWidth ||
+      canvas.height !== backingHeight
+    ) {
+      canvas.width = backingWidth;
+      canvas.height = backingHeight;
+      this.lastBackingWidth = backingWidth;
+      this.lastBackingHeight = backingHeight;
       this.lastDpr = dpr;
     }
 
+    this.lastCssWidth = size.width;
+    this.lastCssHeight = size.height;
+
+    const scaleCssX = backingWidth / size.width;
+    const scaleCssY = backingHeight / size.height;
+
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, pixelWidth, pixelHeight);
+    ctx.clearRect(0, 0, backingWidth, backingHeight);
 
     const color = this.resolveColor();
     const octaves = activeGridOctaves(viewport.zoom);
@@ -218,23 +246,25 @@ export class GridCanvasRenderer {
 
       if (entry.pattern === null) continue;
 
-      const scaleX = (octave.pitch * dpr) / entry.tilePx;
-      const ox = viewport.x * dpr - (octave.pitch * dpr) / 2;
-      const oy = viewport.y * dpr - (octave.pitch * dpr) / 2;
-      const periodPx = octave.pitch * dpr;
-      const modX = (((ox % periodPx) + periodPx) % periodPx) - periodPx;
-      const modY = (((oy % periodPx) + periodPx) % periodPx) - periodPx;
+      const periodX = octave.pitch * scaleCssX;
+      const periodY = octave.pitch * scaleCssY;
+      const scaleX = periodX / entry.tilePx;
+      const scaleY = periodY / entry.tilePx;
+      const ox = viewport.x * scaleCssX - periodX / 2;
+      const oy = viewport.y * scaleCssY - periodY / 2;
+      const modX = (((ox % periodX) + periodX) % periodX) - periodX;
+      const modY = (((oy % periodY) + periodY) % periodY) - periodY;
 
       if (typeof DOMMatrix !== "undefined" && entry.pattern.setTransform !== undefined) {
-        entry.pattern.setTransform(new DOMMatrix().translate(modX, modY).scale(scaleX, scaleX));
+        entry.pattern.setTransform(new DOMMatrix().translate(modX, modY).scale(scaleX, scaleY));
         ctx.fillStyle = entry.pattern;
-        ctx.fillRect(0, 0, pixelWidth, pixelHeight);
+        ctx.fillRect(0, 0, backingWidth, backingHeight);
       } else {
         ctx.save();
         ctx.translate(modX, modY);
-        ctx.scale(scaleX, scaleX);
+        ctx.scale(scaleX, scaleY);
         ctx.fillStyle = entry.pattern;
-        ctx.fillRect(-modX / scaleX, -modY / scaleX, pixelWidth / scaleX, pixelHeight / scaleX);
+        ctx.fillRect(-modX / scaleX, -modY / scaleY, backingWidth / scaleX, backingHeight / scaleY);
         ctx.restore();
       }
     }

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -469,7 +469,9 @@ describe("inspectMacosPermissions", () => {
 
   it("caches isMacosAppReplaced keyed by executable stat identity", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omnyo-lsof-cache-"));
-    const executable = join(dir, "Omnyo");
+    const macosDir = join(dir, "Contents", "MacOS");
+    mkdirSync(macosDir, { recursive: true });
+    const executable = join(macosDir, "Omnyo");
     writeFileSync(executable, "bin");
 
     const execMock = vi.fn(async () => ({

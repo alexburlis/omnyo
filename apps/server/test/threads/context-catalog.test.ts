@@ -811,6 +811,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         },
       })),
     });
+    keywordReads = 0;
 
     const exactMatch = await handleOmnyoLookupToolCall({
       threadId: "thr-lookup-exact",

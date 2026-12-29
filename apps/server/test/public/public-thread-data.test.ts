@@ -2733,8 +2733,7 @@ describe("public thread data routes", () => {
 
   it("creates and deletes thread queued messages", async () => {
     await withTestHarness(async (harness) => {
-      const capture = vi.fn<TelemetryService["capture"]>();
-      harness.deps.telemetry = { ...harness.deps.telemetry, capture };
+      const capture = vi.spyOn(harness.deps.telemetry, "capture");
       const { environment, thread } = seedThreadFixture(harness);
       createTurnEventSeeder(harness, {
         environmentId: environment.id,

@@ -149,23 +149,38 @@ async function startThread(
     .providerThreadId;
 }
 
-it("shares only in-flight sandbox inspection for the same workspace on cold start", async () => {
+it("shares in-flight and 30s-cached sandbox inspection for the same workspace", async () => {
   vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "16");
+  const realNow = Date.now.bind(Date);
+  let offsetMs = 0;
 
-  const ids = await Promise.all(
-    Array.from({ length: 8 }, (_, i) =>
-      startThread(i + 1, `thr_concurrent_${i}`, {}),
-    ),
-  );
+  const nowSpy = vi
+    .spyOn(Date, "now")
+    .mockImplementation(() => realNow() + offsetMs);
 
-  expect(new Set(ids).size).toBe(8);
-  expect(await spawnCount()).toBe(1);
-  expect(await recordedMethods("config/read")).toBe(1);
-  expect(await recordedMethods("configRequirements/read")).toBe(1);
+  try {
+    const ids = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        startThread(i + 1, `thr_concurrent_${i}`, {}),
+      ),
+    );
 
-  await startThread(9, "thr_later", {});
-  expect(await recordedMethods("config/read")).toBe(2);
-  expect(await recordedMethods("configRequirements/read")).toBe(2);
+    expect(new Set(ids).size).toBe(8);
+    expect(await spawnCount()).toBe(1);
+    expect(await recordedMethods("config/read")).toBe(1);
+    expect(await recordedMethods("configRequirements/read")).toBe(1);
+
+    await startThread(9, "thr_cached", {});
+    expect(await recordedMethods("config/read")).toBe(1);
+    expect(await recordedMethods("configRequirements/read")).toBe(1);
+
+    offsetMs = 30_001;
+    await startThread(10, "thr_expired", {});
+    expect(await recordedMethods("config/read")).toBe(2);
+    expect(await recordedMethods("configRequirements/read")).toBe(2);
+  } finally {
+    nowSpy.mockRestore();
+  }
 });
 
 it("multiplexes same-owner threads onto one untagged app-server and unsubscribes before killing on last release", async () => {
@@ -1167,7 +1182,11 @@ it("drains a bloated busy shared app-server via the 60s unref periodic footprint
       delay?: number,
       ...args: unknown[]
     ) => {
-      const timer = realSetInterval(callback, delay, ...args);
+      const timer = realSetInterval(
+        callback,
+        delay,
+        ...args,
+      ) as unknown as NodeJS.Timeout;
 
       if (delay === 60_000) {
         const unrefSpy = vi.spyOn(timer, "unref");

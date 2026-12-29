@@ -2867,94 +2867,121 @@ describe("DesktopBrowserViewManager", () => {
     manager.destroyAll();
   });
 
-  it("snapshots then hides visible views on resize, revealing them clamped to the shrunken window", async () => {
+  it("keeps visible views live and syncs edge-anchored bounds synchronously on resize without snapshots", async () => {
     const { manager, hostWindow, view } = createAttachedFixture({
+      bounds: { x: 200, y: 50, width: 500, height: 400 },
+      contentBounds: { width: 700, height: 450 },
+      managerArgs: { shouldUseDarkColors: () => false },
       url: "",
       visible: true,
       webContentsId: 41,
     });
 
-    expect(view).toBeDefined();
-
     expect(view.boundsCalls[0]).toEqual({
-      x: 100,
+      x: 200,
       y: 50,
       width: 500,
-      height: 350,
+      height: 400,
     });
+    expect(view.backgroundColorCalls).toEqual(["#ffffff"]);
     expect(view.visible).toBe(true);
-
-    manager.beginWindowResize(hostWindow);
-    await settlePendingCaptures(view);
-    expect(view.visible).toBe(false);
-    expect(snapshotPushesOf(hostWindow)).toEqual([
-      {
-        tabId: "browser:a",
-        dataUrl: `data:image/jpeg;base64,${Buffer.from("jpeg-bytes").toString("base64")}`,
-      },
-    ]);
 
     hostWindow.contentBounds = { width: 400, height: 300 };
-    manager.endWindowResize(hostWindow);
-
-    expect(view.boundsCalls[1]).toEqual({
-      x: 100,
-      y: 50,
-      width: 300,
-      height: 250,
-    });
+    manager.beginWindowResize(hostWindow);
+    await settlePendingCaptures(view);
     expect(view.visible).toBe(true);
-    expect(snapshotPushesOf(hostWindow).at(-1)).toEqual({
-      tabId: "browser:a",
-      dataUrl: null,
+    expect(snapshotPushesOf(hostWindow)).toEqual([]);
+    expect(view.boundsCalls[1]).toEqual({
+      x: 200,
+      y: 50,
+      width: 200,
+      height: 250,
     });
 
     manager.beginWindowResize(hostWindow);
-    await settlePendingCaptures(view);
+    expect(view.boundsCalls).toHaveLength(2);
+
+    hostWindow.contentBounds = { width: 900, height: 600 };
+    manager.beginWindowResize(hostWindow);
+    expect(view.boundsCalls[2]).toEqual({
+      x: 200,
+      y: 50,
+      width: 700,
+      height: 550,
+    });
+
+    hostWindow.contentBounds = { width: 150, height: 30 };
+    manager.endWindowResize(hostWindow);
+    expect(view.boundsCalls[3]).toEqual({
+      x: 150,
+      y: 30,
+      width: 0,
+      height: 0,
+    });
+
     hostWindow.contentBounds = { width: 700, height: 450 };
     manager.endWindowResize(hostWindow);
-
-    expect(view.boundsCalls[2]).toEqual({
-      x: 100,
+    expect(view.boundsCalls[4]).toEqual({
+      x: 200,
       y: 50,
       width: 500,
-      height: 350,
+      height: 400,
     });
     expect(view.visible).toBe(true);
+    expect(snapshotPushesOf(hostWindow)).toEqual([]);
   });
 
-  it("drops a capture that resolves after the resize burst already ended", async () => {
+  it("updates view background colors from the window palette as opaque hex and skips redundant calls", () => {
     const { manager, hostWindow, view } = createAttachedFixture({
+      managerArgs: { shouldUseDarkColors: () => true },
       url: "",
       visible: true,
       webContentsId: 46,
     });
 
-    expect(view).toBeDefined();
+    expect(view.backgroundColorCalls).toEqual(["#0e0e10"]);
 
-    manager.beginWindowResize(hostWindow);
-    manager.endWindowResize(hostWindow);
-    await settlePendingCaptures(view);
+    const paletteColors = {
+      background: "#1a1b1eff",
+      popover: "#222327ff",
+      foreground: "#f4f4f5ff",
+      "muted-foreground": "#a1a1aaff",
+      border: "#27272aff",
+      "state-hover": "#27272aff",
+      "state-active": "#3f3f46ff",
+      ring: "#52525bff",
+      "destructive-text": "#f87171ff",
+      primary: "#3b82f6ff",
+      "primary-foreground": "#ffffffff",
+      success: "#22c55eff",
+    };
 
-    const bitmapPushes = snapshotPushesOf(hostWindow).filter(
-      (push) => push.dataUrl !== null,
-    );
+    manager.setWindowPalette(46, { scheme: "dark", colors: paletteColors });
+    manager.setWindowPalette(46, { scheme: "dark", colors: paletteColors });
+    expect(view.backgroundColorCalls).toEqual(["#0e0e10", "#1a1b1e"]);
 
-    expect(bitmapPushes).toHaveLength(0);
-    expect(view.visible).toBe(true);
+    manager.setWindowPalette(46, {
+      scheme: "light",
+      colors: { ...paletteColors, background: "#FAFAFAcc" },
+    });
+    expect(view.backgroundColorCalls).toEqual([
+      "#0e0e10",
+      "#1a1b1e",
+      "#fafafa",
+    ]);
+
+    manager.releaseWindow(46);
+    expect(hostWindow.isDestroyed()).toBe(false);
   });
 
-  it("applies renderer pushes that land mid-resize on the reveal", async () => {
+  it("applies renderer pushes that land mid-resize immediately, updates the anchor, and skips equal rects", () => {
     const { manager, hostWindow, view } = createAttachedFixture({
       url: "",
       visible: true,
       webContentsId: 44,
     });
 
-    expect(view).toBeDefined();
-
     manager.beginWindowResize(hostWindow);
-    await settlePendingCaptures(view);
     hostWindow.contentBounds = { width: 500, height: 300 };
     manager.setBounds({
       hostWindow,
@@ -2963,32 +2990,48 @@ describe("DesktopBrowserViewManager", () => {
         bounds: { x: 200, y: 90, width: 400, height: 300 },
       },
     });
-    manager.endWindowResize(hostWindow);
-
     expect(view.boundsCalls.at(-1)).toEqual({
       x: 200,
       y: 90,
       width: 300,
       height: 210,
     });
+    const countAfterPush = view.boundsCalls.length;
+
+    manager.setBounds({
+      hostWindow,
+      request: {
+        tabId: "browser:a",
+        bounds: { x: 200, y: 90, width: 400, height: 300 },
+      },
+    });
+    manager.endWindowResize(hostWindow);
+    expect(view.boundsCalls).toHaveLength(countAfterPush);
+
+    hostWindow.contentBounds = { width: 650, height: 400 };
+    manager.beginWindowResize(hostWindow);
+    expect(view.boundsCalls.at(-1)).toEqual({
+      x: 200,
+      y: 90,
+      width: 450,
+      height: 310,
+    });
     expect(view.visible).toBe(true);
   });
 
-  it("defers renderer visibility changes made during a resize burst to the reveal", () => {
+  it("applies renderer visibility changes immediately during resize", () => {
     const { manager, hostWindow, view } = createAttachedFixture({
       url: "",
       visible: false,
       webContentsId: 45,
     });
 
-    expect(view).toBeDefined();
-
     manager.beginWindowResize(hostWindow);
     manager.setVisible({
       hostWindow,
       request: { tabId: "browser:a", visible: true },
     });
-    expect(view.visible).toBe(false);
+    expect(view.visible).toBe(true);
 
     manager.endWindowResize(hostWindow);
     expect(view.visible).toBe(true);
@@ -3000,8 +3043,6 @@ describe("DesktopBrowserViewManager", () => {
       visible: false,
       webContentsId: 42,
     });
-
-    expect(view).toBeDefined();
 
     manager.beginWindowResize(hostWindow);
     hostWindow.contentBounds = { width: 400, height: 300 };
@@ -3756,7 +3797,11 @@ describe("DesktopBrowserViewManager", () => {
       vi.advanceTimersByTime(AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS + 1_000);
       expect(view.webContents.isDestroyed()).toBe(false);
 
-      vi.advanceTimersByTime(LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS - 10_000);
+      vi.advanceTimersByTime(
+        LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS -
+          AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS -
+          11_000,
+      );
       expect(view.webContents.isDestroyed()).toBe(false);
 
       manager.recordAutomationActivity?.(view.webContents);

@@ -808,6 +808,7 @@ describe("daemon event receipts", () => {
       ).toEqual([
         {
           kind: "core/session-options",
+          providerThreadId: "provider-thread-1",
           payload: {
             options: [
               {
@@ -826,6 +827,7 @@ describe("daemon event receipts", () => {
         },
         {
           kind: "core/provider-commands",
+          providerThreadId: "provider-thread-1",
           payload: {
             commands: [{ name: "latest", description: "latest command" }],
           },

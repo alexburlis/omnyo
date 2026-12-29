@@ -895,13 +895,14 @@ describe("desktop notification owner", () => {
 
   it("skips adapter.onmessage and serverMessageLenientSchema.safeParse for plugin-signal and non-system changed frames", async () => {
     let pendingRequests = 0;
+    const pendingBody = JSON.stringify({ ok: true, result: { messages: [] } });
 
     const server = createServer((request, response) => {
       response.setHeader("content-type", "application/json");
 
       if (request.url?.endsWith("notifications.pending")) {
         pendingRequests += 1;
-        response.end(JSON.stringify({ ok: true, result: { messages: [] } }));
+        response.end(pendingBody);
       } else {
         response.writeHead(404).end();
       }
@@ -963,16 +964,21 @@ describe("desktop notification owner", () => {
         }),
       );
 
-      socket.send(
-        JSON.stringify({
-          type: "changed",
-          entity: "system",
-          changes: ["plugins-changed"],
-        }),
-      );
+      const systemFrame = JSON.stringify({
+        type: "changed",
+        entity: "system",
+        changes: ["plugins-changed"],
+      });
+
+      socket.send(systemFrame);
 
       await vi.waitFor(() => expect(safeParseSpy).toHaveBeenCalledTimes(1));
-      expect(jsonParseSpy).toHaveBeenCalledTimes(2);
+
+      const socketJsonParses = jsonParseSpy.mock.calls.filter(
+        ([input]) => input !== pendingBody,
+      );
+
+      expect(socketJsonParses).toEqual([[systemFrame], [systemFrame]]);
       expect(safeParseSpy.mock.calls[0]?.[0]).toMatchObject({
         type: "changed",
         entity: "system",

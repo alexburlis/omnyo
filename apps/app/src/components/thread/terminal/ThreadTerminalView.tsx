@@ -93,6 +93,8 @@ const TERMINAL_TOUCH_FOCUS_MAX_DURATION_MS = 700;
 
 const TERMINAL_TOUCH_FOCUS_MOVEMENT_THRESHOLD_PX = 10;
 
+export const TERMINAL_RESIZE_DEBOUNCE_MS = 120;
+
 type TerminalFitScheduler = () => void;
 
 interface ShouldFocusTerminalAfterAsyncMountArgs {
@@ -1047,21 +1049,56 @@ function mountThreadTerminal({
   let disposed = false;
   let attached: TerminalRuntime | null = null;
   let resizeAnimationFrame: number | null = null;
+  let resizeDebounceTimeout: number | null = null;
+  let hasFittedWithVisibleSize = false;
+  let lastReportedVisible: boolean | null = null;
   let resizeObserver: ResizeObserver | null = null;
   let paneVisibilityObserver: MutationObserver | null = null;
 
-  const reportVisibility = () => {
+  const clearScheduledFit = () => {
+    if (resizeAnimationFrame !== null) {
+      window.cancelAnimationFrame(resizeAnimationFrame);
+      resizeAnimationFrame = null;
+    }
+
+    if (resizeDebounceTimeout !== null) {
+      window.clearTimeout(resizeDebounceTimeout);
+      resizeDebounceTimeout = null;
+    }
+  };
+
+  const isTerminalVisible = () => {
     const occluded =
       liveRef.current.occludedRef.current ||
       paneElement?.dataset.hiddenByMaximize === "true";
 
-    const visible = document.visibilityState === "visible" && !occluded;
+    return document.visibilityState === "visible" && !occluded;
+  };
+
+  const reportVisibility = () => {
+    const visible = isTerminalVisible();
+    const becameVisible = lastReportedVisible === false && visible;
+    lastReportedVisible = visible;
     attached?.transport.setVisible(visible);
 
     if (attached !== null && !attached.parked) {
       if (visible) {
         attachTerminalWebgl(attached);
+
+        if (becameVisible) {
+          clearScheduledFit();
+
+          if (hasVisibleTerminalSize({ containerElement: container })) {
+            hasFittedWithVisibleSize = true;
+            attached.fitAddon.fit();
+            attached.transport.sendResize(
+              attached.terminal.cols,
+              attached.terminal.rows,
+            );
+          }
+        }
       } else {
+        clearScheduledFit();
         disposeTerminalWebgl(attached);
       }
     }
@@ -1074,16 +1111,21 @@ function mountThreadTerminal({
     attached = runtime;
     runtime.live = liveRef;
     runtime.parked = false;
+    hasFittedWithVisibleSize = false;
+    lastReportedVisible = null;
     container.appendChild(runtime.element);
     terminalRef.current = runtime.terminal;
     runtimeRef.current = runtime;
     live.setConnectionNotice(runtime.connectionNotice);
 
     const fitTerminal = () => {
+      clearScheduledFit();
+
       if (!hasVisibleTerminalSize({ containerElement: container })) {
         return;
       }
 
+      hasFittedWithVisibleSize = true;
       runtime.fitAddon.fit();
       runtime.transport.sendResize(
         runtime.terminal.cols,
@@ -1092,6 +1134,11 @@ function mountThreadTerminal({
     };
 
     const scheduleFit: TerminalFitScheduler = () => {
+      if (resizeDebounceTimeout !== null) {
+        window.clearTimeout(resizeDebounceTimeout);
+        resizeDebounceTimeout = null;
+      }
+
       if (resizeAnimationFrame !== null) {
         return;
       }
@@ -1100,6 +1147,17 @@ function mountThreadTerminal({
         resizeAnimationFrame = null;
         fitTerminal();
       });
+    };
+
+    const scheduleDebouncedFit: TerminalFitScheduler = () => {
+      if (resizeDebounceTimeout !== null) {
+        window.clearTimeout(resizeDebounceTimeout);
+      }
+
+      resizeDebounceTimeout = window.setTimeout(() => {
+        resizeDebounceTimeout = null;
+        fitTerminal();
+      }, TERMINAL_RESIZE_DEBOUNCE_MS);
     };
 
     fitTerminal();
@@ -1148,7 +1206,17 @@ function mountThreadTerminal({
         return;
       }
 
-      scheduleFit();
+      if (!isTerminalVisible()) {
+        return;
+      }
+
+      if (!hasFittedWithVisibleSize) {
+        scheduleFit();
+
+        return;
+      }
+
+      scheduleDebouncedFit();
     });
     resizeObserver.observe(container);
   };
@@ -1487,9 +1555,7 @@ function mountThreadTerminal({
     live.setControlActive(false);
     live.setTerminalReady(false);
 
-    if (resizeAnimationFrame !== null) {
-      window.cancelAnimationFrame(resizeAnimationFrame);
-    }
+    clearScheduledFit();
 
     live.setConnectionNotice(null);
     resizeObserver?.disconnect();

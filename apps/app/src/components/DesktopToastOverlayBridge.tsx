@@ -279,6 +279,65 @@ function dismissSonnerToastByRecord(record: MirroredToastRecord): void {
   }
 }
 
+function toastOverlayStatesEqual(
+  a: OmnyoDesktopToastOverlayState | null,
+  b: OmnyoDesktopToastOverlayState,
+): boolean {
+  if (a === null) return false;
+
+  if (
+    a.bounds.x !== b.bounds.x ||
+    a.bounds.y !== b.bounds.y ||
+    a.bounds.width !== b.bounds.width ||
+    a.bounds.height !== b.bounds.height ||
+    a.items.length !== b.items.length
+  ) {
+    return false;
+  }
+
+  for (let index = 0; index < a.items.length; index += 1) {
+    const left = a.items[index]!;
+    const right = b.items[index]!;
+
+    if (
+      left.key !== right.key ||
+      left.variant !== right.variant ||
+      left.tone !== right.tone ||
+      left.title !== right.title ||
+      left.description !== right.description ||
+      left.dismissible !== right.dismissible ||
+      left.hasCloseButton !== right.hasCloseButton ||
+      left.x !== right.x ||
+      left.y !== right.y ||
+      left.width !== right.width ||
+      left.height !== right.height ||
+      left.opacity !== right.opacity ||
+      left.actions.length !== right.actions.length
+    ) {
+      return false;
+    }
+
+    for (
+      let actionIndex = 0;
+      actionIndex < left.actions.length;
+      actionIndex += 1
+    ) {
+      const leftAction = left.actions[actionIndex]!;
+      const rightAction = right.actions[actionIndex]!;
+
+      if (
+        leftAction.index !== rightAction.index ||
+        leftAction.label !== rightAction.label ||
+        leftAction.emphasis !== rightAction.emphasis
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 export function DesktopToastOverlayBridge() {
   useEffect(() => {
     const desktop = getOmnyoDesktopInfo();
@@ -290,7 +349,7 @@ export function DesktopToastOverlayBridge() {
 
     let active = false;
     let frame: number | undefined;
-    let lastSerialized: string | null = null;
+    let lastState: OmnyoDesktopToastOverlayState | null = null;
     let lastHovered = false;
     let hoveredToaster: HTMLElement | null = null;
     let mirroredElements = new Set<HTMLElement>();
@@ -464,8 +523,8 @@ export function DesktopToastOverlayBridge() {
       unmirrorAll();
       setHoverState(false);
 
-      if (lastSerialized !== null) {
-        lastSerialized = null;
+      if (lastState !== null) {
+        lastState = null;
         setToastOverlay(null);
       }
     };
@@ -494,10 +553,24 @@ export function DesktopToastOverlayBridge() {
       observedToasts = next;
     };
 
-    const sync = () => {
+    const sync = (precomputedBrowserRects?: DOMRect[]) => {
       frame = undefined;
 
-      const browserRects = getLiveBrowserViewRects();
+      const allToasts = Array.from(
+        document.querySelectorAll<HTMLElement>(TOAST_SELECTOR),
+      );
+
+      if (allToasts.length === 0) {
+        if (observedToasts.size > 0) {
+          syncObservedToasts([]);
+        }
+
+        clearOverlay();
+
+        return;
+      }
+
+      const browserRects = precomputedBrowserRects ?? getLiveBrowserViewRects();
       const browserElements = getLiveBrowserViewElements();
 
       if (browserRects.length === 0) {
@@ -508,18 +581,7 @@ export function DesktopToastOverlayBridge() {
 
       syncToasterObservers();
       syncOverlayRootObservers();
-
-      const allToasts = Array.from(
-        document.querySelectorAll<HTMLElement>(TOAST_SELECTOR),
-      );
-
       syncObservedToasts(allToasts);
-
-      if (allToasts.length === 0) {
-        clearOverlay();
-
-        return;
-      }
 
       let moving = false;
 
@@ -675,10 +737,8 @@ export function DesktopToastOverlayBridge() {
         items,
       };
 
-      const serialized = JSON.stringify(state);
-
-      if (serialized !== lastSerialized) {
-        lastSerialized = serialized;
+      if (!toastOverlayStatesEqual(lastState, state)) {
+        lastState = state;
         setToastOverlay(state);
       }
 
@@ -687,7 +747,7 @@ export function DesktopToastOverlayBridge() {
 
     const schedule = () => {
       if (!active) return;
-      frame ??= requestAnimationFrame(sync);
+      frame ??= requestAnimationFrame(() => sync());
     };
 
     const resizeObserver = new ResizeObserver(schedule);
@@ -769,7 +829,7 @@ export function DesktopToastOverlayBridge() {
       "animationend",
     ];
 
-    const attachObservers = () => {
+    const attachObservers = (initialBrowserRects?: DOMRect[]) => {
       if (active) return;
       active = true;
       unsubscribeZoom = desktop?.onZoomChange?.(schedule);
@@ -788,7 +848,7 @@ export function DesktopToastOverlayBridge() {
         window.addEventListener(type, onAnimationEvent, true);
       }
 
-      sync();
+      sync(initialBrowserRects);
     };
 
     const detachObservers = () => {
@@ -822,14 +882,22 @@ export function DesktopToastOverlayBridge() {
     };
 
     const onViewsChanged = () => {
-      if (getLiveBrowserViewRects().length === 0) {
+      if (getLiveBrowserViewElements().length === 0) {
         detachObservers();
 
         return;
       }
 
       if (!active) {
-        attachObservers();
+        const rects = getLiveBrowserViewRects();
+
+        if (rects.length === 0) {
+          detachObservers();
+
+          return;
+        }
+
+        attachObservers(rects);
 
         return;
       }

@@ -7,7 +7,7 @@ import {
   type Rect,
   type Viewport,
 } from "../lib/layout";
-import { supportsCanvas2d } from "./grid-canvas";
+import { quantizeCanvasBackingDimension, supportsCanvas2d } from "./grid-canvas";
 
 export interface RegisteredEdgeLayer {
   edges: readonly CanvasEdge[];
@@ -45,8 +45,10 @@ export class EdgeCanvasRenderer {
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
   private readonly layers = new Map<string, RegisteredEdgeLayer>();
-  private lastWidth = 0;
-  private lastHeight = 0;
+  private lastBackingWidth = 0;
+  private lastBackingHeight = 0;
+  private lastCssWidth = 0;
+  private lastCssHeight = 0;
   private lastDpr = 0;
   private hasDrawn = false;
   private layersRevision = 0;
@@ -68,8 +70,10 @@ export class EdgeCanvasRenderer {
 
     this.canvas = null;
     this.ctx = null;
-    this.lastWidth = 0;
-    this.lastHeight = 0;
+    this.lastBackingWidth = 0;
+    this.lastBackingHeight = 0;
+    this.lastCssWidth = 0;
+    this.lastCssHeight = 0;
     this.lastDpr = 0;
     this.hasDrawn = false;
     this.lastDrawLayersRevision = -1;
@@ -89,8 +93,10 @@ export class EdgeCanvasRenderer {
 
     this.canvas = canvas;
     this.ctx = canvas !== null && supportsCanvas2d() ? canvas.getContext("2d") : null;
-    this.lastWidth = 0;
-    this.lastHeight = 0;
+    this.lastBackingWidth = 0;
+    this.lastBackingHeight = 0;
+    this.lastCssWidth = 0;
+    this.lastCssHeight = 0;
     this.lastDpr = 0;
     this.hasDrawn = false;
     this.lastDrawLayersRevision = -1;
@@ -185,17 +191,21 @@ export class EdgeCanvasRenderer {
     const dpr = Math.min(2.5, Math.max(1, rawDpr));
     const pixelWidth = Math.max(1, Math.round(size.width * dpr));
     const pixelHeight = Math.max(1, Math.round(size.height * dpr));
+    const backingWidth = quantizeCanvasBackingDimension(pixelWidth);
+    const backingHeight = quantizeCanvasBackingDimension(pixelHeight);
     const themeKey = readRootThemeKey();
 
     if (
       this.hasDrawn &&
       !hasOverrides &&
       this.lastDrawOverridesSize === 0 &&
-      pixelWidth === this.lastWidth &&
-      pixelHeight === this.lastHeight &&
+      size.width === this.lastCssWidth &&
+      size.height === this.lastCssHeight &&
+      backingWidth === this.lastBackingWidth &&
+      backingHeight === this.lastBackingHeight &&
       dpr === this.lastDpr &&
-      canvas.width === pixelWidth &&
-      canvas.height === pixelHeight &&
+      canvas.width === backingWidth &&
+      canvas.height === backingHeight &&
       viewport.x === this.lastDrawX &&
       viewport.y === this.lastDrawY &&
       viewport.zoom === this.lastDrawZoom &&
@@ -206,16 +216,28 @@ export class EdgeCanvasRenderer {
       return;
     }
 
-    if (pixelWidth !== this.lastWidth || pixelHeight !== this.lastHeight || dpr !== this.lastDpr) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-      this.lastWidth = pixelWidth;
-      this.lastHeight = pixelHeight;
+    if (
+      backingWidth !== this.lastBackingWidth ||
+      backingHeight !== this.lastBackingHeight ||
+      dpr !== this.lastDpr ||
+      canvas.width !== backingWidth ||
+      canvas.height !== backingHeight
+    ) {
+      canvas.width = backingWidth;
+      canvas.height = backingHeight;
+      this.lastBackingWidth = backingWidth;
+      this.lastBackingHeight = backingHeight;
       this.lastDpr = dpr;
     }
 
+    this.lastCssWidth = size.width;
+    this.lastCssHeight = size.height;
+
+    const scaleCssX = backingWidth / size.width;
+    const scaleCssY = backingHeight / size.height;
+
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, pixelWidth, pixelHeight);
+    ctx.clearRect(0, 0, backingWidth, backingHeight);
     this.hasDrawn = true;
     this.resolveColors();
 
@@ -226,12 +248,12 @@ export class EdgeCanvasRenderer {
     const maxY = minY + size.height / viewport.zoom + pad * 2;
 
     ctx.setTransform(
-      dpr * viewport.zoom,
+      scaleCssX * viewport.zoom,
       0,
       0,
-      dpr * viewport.zoom,
-      dpr * viewport.x,
-      dpr * viewport.y,
+      scaleCssY * viewport.zoom,
+      scaleCssX * viewport.x,
+      scaleCssY * viewport.y,
     );
 
     ctx.beginPath();

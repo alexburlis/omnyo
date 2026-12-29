@@ -710,14 +710,14 @@ describe("usePromptDraftController", () => {
       return accessor.getCurrent();
     });
 
+    expect(getPromptDraftAccessor(scopes[2]!).getCurrent()).toBe(
+      initialDrafts[2],
+    );
     expect(getPromptDraftAccessor(scopes[0]!).getCurrent()).not.toBe(
       initialDrafts[0],
     );
     expect(getPromptDraftAccessor(scopes[1]!).getCurrent()).not.toBe(
       initialDrafts[1],
-    );
-    expect(getPromptDraftAccessor(scopes[2]!).getCurrent()).toBe(
-      initialDrafts[2],
     );
     expect(pinnedAccessor.getCurrent().text).toBe("unsaved draft");
     expect(pinnedDraft).toBeDefined();

@@ -1,4 +1,5 @@
 import {
+  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -9,6 +10,7 @@ import {
   useSyncExternalStore,
   type Key,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { useAtomValue } from "jotai";
 import {
@@ -35,11 +37,62 @@ import { PluginDetailPanelContext } from "@/components/plugin/plugin-detail-navi
 import {
   CHAT_WITH_PANEL_MIN_WIDTH_PX,
   clampSecondaryPanelWidthPercent,
+  DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
   SecondaryPanelMinimumContext,
-  useSecondaryPanelSizing,
+  type SecondaryPanelWidthLimits,
 } from "./secondaryPanelSizing";
+import { secondaryPanelWidthLimits } from "@/lib/split-layout/sizing";
 
 const FULL_PANEL_SIZE_PERCENT = 100;
+
+const SECONDARY_PANEL_LIMITS_SETTLE_MS = 120;
+
+export const SecondaryPanelMinimumRefContext =
+  createContext<RefObject<SecondaryPanelWidthLimits> | null>(null);
+
+function computeSecondaryPanelLimits(width: number): SecondaryPanelWidthLimits {
+  return width > 0
+    ? secondaryPanelWidthLimits(width, CHAT_WITH_PANEL_MIN_WIDTH_PX)
+    : DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS;
+}
+
+function sameSecondaryPanelLimits(
+  a: SecondaryPanelWidthLimits,
+  b: SecondaryPanelWidthLimits,
+): boolean {
+  return a.min === b.min && a.max === b.max;
+}
+
+function getViolatedSecondaryWidth(
+  group: ImperativePanelGroupHandle | null,
+  limits: SecondaryPanelWidthLimits,
+  persistedWidthPercent: number,
+): number | null {
+  if (group === null) {
+    return null;
+  }
+
+  const layout = group.getLayout();
+
+  if (layout.length !== 2) {
+    return null;
+  }
+
+  const currentSecondary = layout[1];
+
+  if (currentSecondary === undefined) {
+    return null;
+  }
+
+  const targetSecondary =
+    currentSecondary > 0
+      ? clampSecondaryPanelWidthPercent(currentSecondary, limits)
+      : clampSecondaryPanelWidthPercent(persistedWidthPercent, limits);
+
+  return Math.abs(currentSecondary - targetSecondary) > 0.01
+    ? targetSecondary
+    : null;
+}
 
 export { CHAT_WITH_PANEL_MIN_WIDTH_PX };
 
@@ -93,12 +146,19 @@ export function SecondaryPanelLayout({
   collapse,
   renderPanel: renderWorkspacePanel,
 }: SecondaryPanelLayoutProps) {
-  const { ref: sizingRef, minimum: minimumSize } = useSecondaryPanelSizing(
-    0,
-    CHAT_WITH_PANEL_MIN_WIDTH_PX,
+  const [minimumSize, setMinimumSize] = useState<SecondaryPanelWidthLimits>(
+    DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
   );
 
-  const minimumSizeRef = useLatestRef(minimumSize);
+  const minimumSizeRef = useRef<SecondaryPanelWidthLimits>(
+    DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
+  );
+
+  const committedMinimumSizeRef = useRef<SecondaryPanelWidthLimits>(
+    DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
+  );
+
+  committedMinimumSizeRef.current = minimumSize;
 
   const paneContext = useOptionalPaneContext();
   const pluginDetails = useContext(PluginDetailPanelContext);
@@ -172,6 +232,155 @@ export function SecondaryPanelLayout({
     persistedSecondaryWidthPercent,
   );
 
+  const openRef = useLatestRef(open);
+  const renderAsDrawerRef = useLatestRef(renderAsDrawer);
+  const isMainCollapsedRef = useLatestRef(isMainCollapsed);
+
+  const sizingRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (element === null) {
+        return;
+      }
+
+      const commitLimits = (nextLimits: SecondaryPanelWidthLimits) => {
+        if (
+          sameSecondaryPanelLimits(committedMinimumSizeRef.current, nextLimits)
+        ) {
+          return;
+        }
+
+        committedMinimumSizeRef.current = nextLimits;
+        setMinimumSize(nextLimits);
+      };
+
+      const initialLimits = computeSecondaryPanelLimits(
+        element.getBoundingClientRect().width,
+      );
+
+      minimumSizeRef.current = initialLimits;
+      commitLimits(initialLimits);
+
+      if (typeof ResizeObserver === "undefined") {
+        return;
+      }
+
+      let frame: number | null = null;
+      let settleTimer: number | null = null;
+      let pendingWidth: number | null = null;
+
+      const clearSettleTimer = () => {
+        if (settleTimer !== null) {
+          window.clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+      };
+
+      const applyWidth = () => {
+        frame = null;
+        const width = pendingWidth;
+        pendingWidth = null;
+
+        if (width === null) {
+          return;
+        }
+
+        const nextLimits = computeSecondaryPanelLimits(width);
+        minimumSizeRef.current = nextLimits;
+
+        if (
+          !openRef.current ||
+          renderAsDrawerRef.current ||
+          isMainCollapsedRef.current
+        ) {
+          clearSettleTimer();
+
+          return;
+        }
+
+        const violatedTarget = getViolatedSecondaryWidth(
+          horizontalPanelGroupRef.current,
+          nextLimits,
+          persistedSecondaryWidthRef.current,
+        );
+
+        if (violatedTarget !== null) {
+          clearSettleTimer();
+          horizontalPanelGroupRef.current?.setLayout([
+            FULL_PANEL_SIZE_PERCENT - violatedTarget,
+            violatedTarget,
+          ]);
+          commitLimits(nextLimits);
+
+          return;
+        }
+
+        if (
+          sameSecondaryPanelLimits(committedMinimumSizeRef.current, nextLimits)
+        ) {
+          clearSettleTimer();
+
+          return;
+        }
+
+        clearSettleTimer();
+        settleTimer = window.setTimeout(() => {
+          settleTimer = null;
+
+          if (
+            openRef.current &&
+            !renderAsDrawerRef.current &&
+            !isMainCollapsedRef.current
+          ) {
+            commitLimits(minimumSizeRef.current);
+          }
+        }, SECONDARY_PANEL_LIMITS_SETTLE_MS);
+      };
+
+      const observer = new ResizeObserver(([entry]) => {
+        pendingWidth =
+          entry?.borderBoxSize?.[0]?.inlineSize ??
+          element.getBoundingClientRect().width;
+
+        if (frame === null) {
+          frame = window.requestAnimationFrame(applyWidth);
+        }
+      });
+
+      observer.observe(element);
+
+      return () => {
+        observer.disconnect();
+
+        if (frame !== null) {
+          window.cancelAnimationFrame(frame);
+        }
+
+        clearSettleTimer();
+      };
+    },
+    [
+      isMainCollapsedRef,
+      openRef,
+      persistedSecondaryWidthRef,
+      renderAsDrawerRef,
+    ],
+  );
+
+  useLayoutEffect(() => {
+    if (renderAsDrawer || !open || isMainCollapsed) {
+      return;
+    }
+
+    const latestLimits = minimumSizeRef.current;
+
+    if (
+      !sameSecondaryPanelLimits(committedMinimumSizeRef.current, latestLimits)
+    ) {
+      committedMinimumSizeRef.current = latestLimits;
+      setMinimumSize(latestLimits);
+    }
+  }, [isMainCollapsed, open, renderAsDrawer]);
+
   useLayoutEffect(() => {
     const group = horizontalPanelGroupRef.current;
 
@@ -217,30 +426,16 @@ export function SecondaryPanelLayout({
       return;
     }
 
-    const layout = group.getLayout();
+    const violatedTarget = getViolatedSecondaryWidth(
+      group,
+      minimumSize,
+      persistedSecondaryWidthRef.current,
+    );
 
-    if (layout.length !== 2) {
-      return;
-    }
-
-    const currentSecondary = layout[1];
-
-    if (currentSecondary === undefined) {
-      return;
-    }
-
-    const targetSecondary =
-      currentSecondary > 0
-        ? clampSecondaryPanelWidthPercent(currentSecondary, minimumSize)
-        : clampSecondaryPanelWidthPercent(
-            persistedSecondaryWidthRef.current,
-            minimumSize,
-          );
-
-    if (Math.abs(currentSecondary - targetSecondary) > 0.01) {
+    if (violatedTarget !== null) {
       group.setLayout([
-        FULL_PANEL_SIZE_PERCENT - targetSecondary,
-        targetSecondary,
+        FULL_PANEL_SIZE_PERCENT - violatedTarget,
+        violatedTarget,
       ]);
     }
   }, [
@@ -368,9 +563,11 @@ export function SecondaryPanelLayout({
           >
             {mainContent}
           </Panel>
-          <SecondaryPanelMinimumContext.Provider value={minimumSize}>
-            {inlinePanel}
-          </SecondaryPanelMinimumContext.Provider>
+          <SecondaryPanelMinimumRefContext.Provider value={minimumSizeRef}>
+            <SecondaryPanelMinimumContext.Provider value={minimumSize}>
+              {inlinePanel}
+            </SecondaryPanelMinimumContext.Provider>
+          </SecondaryPanelMinimumRefContext.Provider>
         </PanelGroup>
         {mainTakeover ? (
           <div

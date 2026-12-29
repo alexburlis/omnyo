@@ -10,7 +10,7 @@ import {
 import { pruneRateLimitSnapshotWindow } from "./rate-limit-pruning.js";
 import { compactSupersededItemStartsWindow } from "./superseded-start-pruning.js";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
-import type { DbConnection } from "../connection.js";
+import type { DbConnection, DbQueryConnection } from "../connection.js";
 import {
   events,
   threadPruningCursors,
@@ -86,7 +86,22 @@ export function pruneStaleThreadPruningCursors(
       FROM thread_pruning_cursors c
       LEFT JOIN threads t ON t.id = c.thread_id
       WHERE c.thread_id IS NOT NULL
-        AND (t.id IS NULL OR t.deleted_at IS NOT NULL OR t.archived_at IS NOT NULL)
+        AND (
+          t.id IS NULL
+          OR t.deleted_at IS NOT NULL
+          OR (
+            t.archived_at IS NOT NULL
+            AND NOT (
+              c.policy IN ('deltas', 'background')
+              AND EXISTS (
+                SELECT 1 FROM thread_pruning_cursors active
+                WHERE active.scope = ''
+                  AND active.policy = 'resolved-items'
+                  AND active.current_thread_id = c.thread_id
+              )
+            )
+          )
+        )
       LIMIT ${limit}
     )
   `).changes;

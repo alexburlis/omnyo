@@ -767,7 +767,7 @@ describe("file-backed canonical page workers", () => {
     });
   }, 30_000);
 
-  it("opens another chat before an expensive foreground history read finishes", async () => {
+  it("serializes foreground history reads on the single foreground worker", async () => {
     await withDatabase(async (db, threadId) => {
       const small = createThread(db, noopNotifier, {
         projectId: getThread(db, threadId)!.projectId,
@@ -866,7 +866,7 @@ describe("file-backed canonical page workers", () => {
       );
       expect(largeResult.response.maxSeq).toBe(9);
       expect(previewResult.response.maxSeq).toBe(9);
-      expect(completed).toEqual(["small", "heavy", "preview"]);
+      expect(completed).toEqual(["heavy", "preview", "small"]);
     });
   }, 30_000);
 
@@ -941,7 +941,7 @@ describe("file-backed canonical page workers", () => {
       );
 
       expect(new Set(first.map((result) => result.workerThreadId)).size).toBe(
-        2,
+        1,
       );
 
       for (const [i, chat] of chats.entries()) {

@@ -69,9 +69,23 @@ interface ToastOverlayEntry {
   loaded: boolean;
   visible: boolean;
   hovered: boolean;
+  lastAppliedBounds: OmnyoDesktopBrowserViewBounds | null;
   lastZoomFactor: number | null;
   latestState: OmnyoDesktopToastOverlayState | null;
   idleDisposeTimer: ReturnType<typeof setTimeout> | null;
+}
+
+function overlayBoundsEqual(
+  a: OmnyoDesktopBrowserViewBounds | null,
+  b: OmnyoDesktopBrowserViewBounds,
+): boolean {
+  return (
+    a !== null &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height
+  );
 }
 
 function createToastOverlayView(preloadPath: string): WebContentsView {
@@ -163,7 +177,12 @@ export function createDesktopToastOverlayManager({
     }
 
     syncZoom(entry);
-    entry.view.setBounds(clamped);
+
+    if (!overlayBoundsEqual(entry.lastAppliedBounds, clamped)) {
+      entry.lastAppliedBounds = clamped;
+      entry.view.setBounds(clamped);
+    }
+
     entry.view.setVisible(true);
 
     if (!entry.view.webContents.isDestroyed()) {
@@ -178,6 +197,7 @@ export function createDesktopToastOverlayManager({
 
   function hideEntry(entry: ToastOverlayEntry): void {
     entry.visible = false;
+    entry.lastAppliedBounds = null;
     entry.latestState = null;
     resetHover(entry);
     returnFocusIfOwned(entry);
@@ -250,6 +270,7 @@ export function createDesktopToastOverlayManager({
       loaded: false,
       visible: false,
       hovered: false,
+      lastAppliedBounds: initialBounds,
       lastZoomFactor: null,
       latestState: null,
       idleDisposeTimer: null,

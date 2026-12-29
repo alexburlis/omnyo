@@ -3,7 +3,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BoardCanvas, type BoardCommands } from "../components/board";
 import { EdgeCanvasRenderer } from "../components/edges-canvas";
-import { GridCanvasRenderer } from "../components/grid-canvas";
+import { CANVAS_BACKING_BUCKET_PX, GridCanvasRenderer } from "../components/grid-canvas";
 import type { Board } from "../contract";
 import { gridBackground } from "../lib/grid";
 
@@ -157,6 +157,7 @@ function installMockCanvas2d() {
 
   const mockCtx = {
     clearRect: vi.fn(),
+    fillRect: vi.fn(),
     beginPath: vi.fn(),
     arc: vi.fn(),
     fill: vi.fn(),
@@ -371,6 +372,169 @@ it("zeroes canvas backing stores when hidden via Activity and restores them on r
     expect(gridCanvas!.width).toBeGreaterThan(0);
     expect(gridCanvas!.height).toBeGreaterThan(0);
   } finally {
+    restore();
+  }
+});
+
+it("quantizes grid and edge canvas backing stores into 128px buckets to avoid per-pixel reallocations", () => {
+  const { restore } = installMockCanvas2d();
+
+  try {
+    const gridCanvas = document.createElement("canvas");
+    const edgeCanvas = document.createElement("canvas");
+    const gridWidthSets = vi.spyOn(gridCanvas, "width", "set");
+    const edgeWidthSets = vi.spyOn(edgeCanvas, "width", "set");
+
+    const gridRenderer = new GridCanvasRenderer();
+    gridRenderer.attach(gridCanvas);
+
+    const edgeRenderer = new EdgeCanvasRenderer();
+    edgeRenderer.attach(edgeCanvas);
+    edgeRenderer.setLayer(
+      "main",
+      [{ from: "a", to: "b", label: null }],
+      {
+        nodes: new Map([
+          ["a", { x: 0, y: 0, width: 100, height: 50 }],
+          ["b", { x: 200, y: 0, width: 100, height: 50 }],
+        ]),
+        islands: [],
+        sections: [],
+        bounds: { x: 0, y: 0, width: 300, height: 50 },
+      },
+      [
+        {
+          sx: 100,
+          sy: 25,
+          c1x: 130,
+          c1y: 25,
+          c2x: 170,
+          c2y: 25,
+          ex: 200,
+          ey: 25,
+          minX: 100,
+          minY: 25,
+          maxX: 200,
+          maxY: 25,
+          label: null,
+          labelX: 150,
+          labelY: 25,
+        },
+      ],
+    );
+
+    gridRenderer.draw({ x: 0, y: 0, zoom: 1 }, { width: 300, height: 200 });
+    edgeRenderer.draw({ x: 0, y: 0, zoom: 1 }, { width: 300, height: 200 });
+    expect(gridCanvas.width % CANVAS_BACKING_BUCKET_PX).toBe(0);
+    expect(edgeCanvas.width % CANVAS_BACKING_BUCKET_PX).toBe(0);
+    const initialGridWidth = gridCanvas.width;
+    const initialEdgeWidth = edgeCanvas.width;
+    expect(gridWidthSets).toHaveBeenCalledTimes(1);
+    expect(edgeWidthSets).toHaveBeenCalledTimes(1);
+
+    // Resizing within the same 128px bucket redraws without reallocating backing store.
+    gridRenderer.draw({ x: 0, y: 0, zoom: 1 }, { width: 305, height: 205 });
+    gridRenderer.draw({ x: 0, y: 0, zoom: 1 }, { width: 320, height: 210 });
+    edgeRenderer.draw({ x: 0, y: 0, zoom: 1 }, { width: 305, height: 205 });
+    edgeRenderer.draw({ x: 0, y: 0, zoom: 1 }, { width: 320, height: 210 });
+    expect(gridWidthSets).toHaveBeenCalledTimes(1);
+    expect(edgeWidthSets).toHaveBeenCalledTimes(1);
+    expect(gridCanvas.width).toBe(initialGridWidth);
+    expect(edgeCanvas.width).toBe(initialEdgeWidth);
+
+    // Crossing the bucket boundary reallocates once.
+    gridRenderer.draw({ x: 0, y: 0, zoom: 1 }, { width: 420, height: 210 });
+    edgeRenderer.draw({ x: 0, y: 0, zoom: 1 }, { width: 420, height: 210 });
+    expect(gridWidthSets).toHaveBeenCalledTimes(2);
+    expect(edgeWidthSets).toHaveBeenCalledTimes(2);
+    expect(gridCanvas.width).toBeGreaterThan(initialGridWidth);
+    expect(edgeCanvas.width).toBeGreaterThan(initialEdgeWidth);
+  } finally {
+    restore();
+  }
+});
+
+it("coalesces subsequent ResizeObserver callbacks on the canvas surface into one rAF", () => {
+  const { restore } = installMockCanvas2d();
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrameId = 1;
+  let notifyResize: (() => void) | undefined;
+  let width = 400;
+
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    const id = nextFrameId++;
+    frames.set(id, callback);
+
+    return id;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    frames.delete(id);
+  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        notifyResize = () => callback([], this);
+      }
+      observe(target: Element) {
+        Object.defineProperty(target, "clientWidth", {
+          configurable: true,
+          get: () => width,
+        });
+        Object.defineProperty(target, "clientHeight", {
+          configurable: true,
+          value: 300,
+        });
+        notifyResize?.();
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+
+  try {
+    const board: Board = {
+      threadId: "raf-grid",
+      revision: 1,
+      seenRevision: 0,
+      sections: [],
+      nodes: [],
+      edges: [],
+    };
+
+    render(
+      <BoardCanvas
+        board={board}
+        baseline={0}
+        workspace={{ hostId: null, environmentId: null }}
+        actions={{ choose: async () => {} }}
+        selected={null}
+        onSelect={() => {}}
+        onMove={() => {}}
+        onCommands={() => {}}
+      />,
+    );
+
+    const gridCanvas = document.querySelector<HTMLCanvasElement>(".cnv-grid-canvas")!;
+    expect(gridCanvas.width).toBeGreaterThan(0);
+    expect(notifyResize).toBeDefined();
+
+    width = 600;
+    act(() => notifyResize?.());
+    width = 700;
+    act(() => notifyResize?.());
+    expect(frames.size).toBe(1);
+
+    const pending = [...frames.values()];
+    frames.clear();
+    act(() => {
+      for (const cb of pending) cb(0);
+    });
+    expect(gridCanvas.width).toBe(
+      Math.ceil(700 / CANVAS_BACKING_BUCKET_PX) * CANVAS_BACKING_BUCKET_PX,
+    );
+  } finally {
+    vi.restoreAllMocks();
     restore();
   }
 });

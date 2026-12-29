@@ -119,23 +119,28 @@ function showsTabIconOnly(
   return labelMode === "icons" || (labelMode === "active-label" && !isActive);
 }
 
-function measureTrailingFreeSpace(strip: HTMLElement): number {
-  const row = strip.parentElement;
+function readTrailingFreeSpace(
+  strip: HTMLElement,
+  row: HTMLElement | null,
+  cachedPaddingRight: number | null,
+): { freeSpace: number; paddingRight: number } {
   const lastItem = row?.lastElementChild ?? null;
 
   if (row === null || lastItem === null) {
-    return 0;
+    return { freeSpace: 0, paddingRight: cachedPaddingRight ?? 0 };
   }
 
   const paddingRight =
-    Number.parseFloat(window.getComputedStyle(row).paddingRight) || 0;
+    cachedPaddingRight ??
+    (Number.parseFloat(window.getComputedStyle(row).paddingRight) || 0);
 
-  return Math.max(
-    0,
-    row.getBoundingClientRect().right -
-      paddingRight -
-      lastItem.getBoundingClientRect().right,
-  );
+  const rowRect = row.getBoundingClientRect();
+  const lastRect = lastItem.getBoundingClientRect();
+
+  return {
+    freeSpace: Math.max(0, rowRect.right - paddingRight - lastRect.right),
+    paddingRight,
+  };
 }
 
 interface IconSlotLayout {
@@ -144,7 +149,8 @@ interface IconSlotLayout {
 }
 
 function measureIconSlotLayout(
-  strip: HTMLElement,
+  stripWidth: number,
+  trailingFreeSpace: number,
   content: HTMLElement,
   scrollButtons: readonly (HTMLElement | null)[],
 ): IconSlotLayout | null {
@@ -178,8 +184,7 @@ function measureIconSlotLayout(
     0,
   );
 
-  const availableWidth =
-    strip.clientWidth + measureTrailingFreeSpace(strip) - scrollButtonsWidth;
+  const availableWidth = stripWidth + trailingFreeSpace - scrollButtonsWidth;
 
   const wholeSlots = Math.max(1, Math.floor((availableWidth + gap) / pitch));
 
@@ -284,6 +289,14 @@ export function SecondaryPanelTabStrip({
   const hasOverflowRef = useRef(false);
   const viewportWidthRef = useRef<number | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
+  const measureFrameRef = useRef<number | null>(null);
+  const pendingResizeWidthsRef = useRef(new Map<Element, number>());
+
+  const cachedRowPaddingRightRef = useRef<{
+    row: HTMLElement;
+    paddingRight: number;
+  } | null>(null);
+
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
 
   const {
@@ -318,7 +331,7 @@ export function SecondaryPanelTabStrip({
       ? null
       : (tabs.find((tab) => tab.tab.id === draggingTabId) ?? null);
 
-  const applyEdgeFlags = useCallback(() => {
+  const applyEdgeFlags = useCallback((scrollLeftOverride?: number) => {
     const viewport = viewportRef.current;
 
     if (viewport === null) {
@@ -328,7 +341,7 @@ export function SecondaryPanelTabStrip({
     const maxScrollLeft = maxScrollLeftRef.current;
     const hasOverflow = hasOverflowRef.current;
     const isScrollable = hasOverflow && maxScrollLeft > EDGE_EPSILON_PX;
-    const { scrollLeft } = viewport;
+    const scrollLeft = scrollLeftOverride ?? viewport.scrollLeft;
     const canScrollLeft = isScrollable && scrollLeft > EDGE_EPSILON_PX;
 
     const canScrollRight =
@@ -343,107 +356,137 @@ export function SecondaryPanelTabStrip({
     );
   }, []);
 
-  const resolveLabelMode = useCallback(() => {
-    const strip = stripRef.current;
-    const content = contentRef.current;
+  const measureCapacity = useCallback(
+    (entryWidths?: ReadonlyMap<Element, number>) => {
+      const strip = stripRef.current;
+      const viewport = viewportRef.current;
+      const content = contentRef.current;
 
-    if (strip === null || content === null) {
-      return;
-    }
-
-    const mode = labelModeRef.current;
-    const requiredWidth = content.scrollWidth;
-    labelModeWidthsRef.current[mode] = requiredWidth;
-
-    const rowWidth =
-      strip.parentElement?.clientWidth ?? Number.POSITIVE_INFINITY;
-
-    if (rowWidth >= LABEL_DROP_MAX_ROW_WIDTH_PX) {
-      if (mode !== "all-labels") {
-        setLabelMode("all-labels");
+      if (strip === null || viewport === null || content === null) {
+        return;
       }
 
-      return;
-    }
+      const row = strip.parentElement;
+      const mode = labelModeRef.current;
 
-    if (requiredWidth > strip.clientWidth + EDGE_EPSILON_PX) {
-      const narrowerMode = NARROWER_LABEL_MODE[mode];
+      const stripWidth = entryWidths?.get(strip) ?? strip.clientWidth;
 
-      if (narrowerMode !== null) {
-        setLabelMode(narrowerMode);
+      const rowWidth =
+        row === null
+          ? Number.POSITIVE_INFINITY
+          : (entryWidths?.get(row) ?? row.clientWidth);
+
+      const contentScrollWidth = content.scrollWidth;
+      const hasOverflow = contentScrollWidth > stripWidth + EDGE_EPSILON_PX;
+      const viewportWidth = entryWidths?.get(viewport) ?? viewport.clientWidth;
+      const viewportScrollWidth = hasOverflow ? viewport.scrollWidth : 0;
+
+      const maxScrollLeft = hasOverflow
+        ? Math.max(0, viewportScrollWidth - viewportWidth)
+        : 0;
+
+      const currentScrollLeft = viewport.scrollLeft;
+      const widerMode = WIDER_LABEL_MODE[mode];
+
+      const needsTrailingSpace =
+        (hasOverflow && mode === "icons") ||
+        (rowWidth < LABEL_DROP_MAX_ROW_WIDTH_PX &&
+          contentScrollWidth <= stripWidth + EDGE_EPSILON_PX &&
+          widerMode !== null);
+
+      let trailingFreeSpace = 0;
+
+      if (needsTrailingSpace) {
+        const cachedPadding =
+          row !== null && cachedRowPaddingRightRef.current?.row === row
+            ? cachedRowPaddingRightRef.current.paddingRight
+            : null;
+
+        const measured = readTrailingFreeSpace(strip, row, cachedPadding);
+        trailingFreeSpace = measured.freeSpace;
+
+        if (row !== null) {
+          cachedRowPaddingRightRef.current = {
+            row,
+            paddingRight: measured.paddingRight,
+          };
+        }
       }
 
-      return;
-    }
+      const nextIconSlotLayout =
+        hasOverflow && mode === "icons"
+          ? measureIconSlotLayout(stripWidth, trailingFreeSpace, content, [
+              leftScrollButtonRef.current,
+              rightScrollButtonRef.current,
+            ])
+          : null;
 
-    const widerMode = WIDER_LABEL_MODE[mode];
+      const overflowStarted = !hasOverflowRef.current && hasOverflow;
+      let nextScrollLeft = currentScrollLeft;
+      const activeTabElement = activeTabRef.current;
 
-    if (widerMode === null) {
-      return;
-    }
+      if (
+        activeTabElement !== null &&
+        ((viewportWidthRef.current !== null &&
+          viewportWidthRef.current !== viewportWidth) ||
+          overflowStarted)
+      ) {
+        const activeLeft = activeTabElement.offsetLeft - content.offsetLeft;
+        const activeRight = activeLeft + activeTabElement.offsetWidth;
 
-    const widerRequiredWidth = labelModeWidthsRef.current[widerMode];
+        if (activeLeft < currentScrollLeft) {
+          nextScrollLeft = Math.max(0, activeLeft);
+        } else if (activeRight > currentScrollLeft + viewportWidth) {
+          nextScrollLeft = Math.min(maxScrollLeft, activeRight - viewportWidth);
+        }
+      }
 
-    const availableWidth =
-      strip.clientWidth + measureTrailingFreeSpace(strip) - EDGE_EPSILON_PX;
+      labelModeWidthsRef.current[mode] = contentScrollWidth;
 
-    if (
-      widerRequiredWidth === undefined ||
-      widerRequiredWidth <= availableWidth
-    ) {
-      setLabelMode(widerMode);
-    }
-  }, []);
+      let nextLabelMode: TabStripLabelMode | null = null;
 
-  const measureCapacity = useCallback(() => {
-    const strip = stripRef.current;
-    const viewport = viewportRef.current;
-    const content = contentRef.current;
+      if (rowWidth >= LABEL_DROP_MAX_ROW_WIDTH_PX) {
+        if (mode !== "all-labels") {
+          nextLabelMode = "all-labels";
+        }
+      } else if (contentScrollWidth > stripWidth + EDGE_EPSILON_PX) {
+        nextLabelMode = NARROWER_LABEL_MODE[mode];
+      } else if (widerMode !== null) {
+        const widerRequiredWidth = labelModeWidthsRef.current[widerMode];
 
-    if (strip === null || viewport === null || content === null) {
-      return;
-    }
+        const availableWidth = stripWidth + trailingFreeSpace - EDGE_EPSILON_PX;
 
-    const hasOverflow =
-      content.scrollWidth > strip.clientWidth + EDGE_EPSILON_PX;
+        if (
+          widerRequiredWidth === undefined ||
+          widerRequiredWidth <= availableWidth
+        ) {
+          nextLabelMode = widerMode;
+        }
+      }
 
-    hasOverflowRef.current = hasOverflow;
-    maxScrollLeftRef.current = hasOverflow
-      ? Math.max(0, viewport.scrollWidth - viewport.clientWidth)
-      : 0;
+      hasOverflowRef.current = hasOverflow;
+      maxScrollLeftRef.current = maxScrollLeft;
+      viewportWidthRef.current = viewportWidth;
 
-    const viewportWidth = viewport.clientWidth;
+      if (nextScrollLeft !== currentScrollLeft) {
+        viewport.scrollLeft = nextScrollLeft;
+      }
 
-    if (
-      viewportWidthRef.current !== null &&
-      viewportWidthRef.current !== viewportWidth
-    ) {
-      activeTabRef.current?.scrollIntoView({
-        inline: "nearest",
-        block: "nearest",
-      });
-    }
+      iconSlotPitchRef.current = nextIconSlotLayout?.pitch ?? null;
+      setIconSlotLayout((prev) =>
+        prev?.pitch === nextIconSlotLayout?.pitch &&
+        prev?.viewportWidth === nextIconSlotLayout?.viewportWidth
+          ? prev
+          : nextIconSlotLayout,
+      );
+      applyEdgeFlags(nextScrollLeft);
 
-    viewportWidthRef.current = viewportWidth;
-
-    const nextIconSlotLayout =
-      hasOverflow && labelModeRef.current === "icons"
-        ? measureIconSlotLayout(strip, content, [
-            leftScrollButtonRef.current,
-            rightScrollButtonRef.current,
-          ])
-        : null;
-
-    iconSlotPitchRef.current = nextIconSlotLayout?.pitch ?? null;
-    setIconSlotLayout((prev) =>
-      prev?.pitch === nextIconSlotLayout?.pitch &&
-      prev?.viewportWidth === nextIconSlotLayout?.viewportWidth
-        ? prev
-        : nextIconSlotLayout,
-    );
-    applyEdgeFlags();
-    resolveLabelMode();
-  }, [applyEdgeFlags, resolveLabelMode]);
+      if (nextLabelMode !== null && nextLabelMode !== mode) {
+        setLabelMode(nextLabelMode);
+      }
+    },
+    [applyEdgeFlags],
+  );
 
   useLayoutEffect(() => {
     labelModeRef.current = labelMode;
@@ -481,7 +524,35 @@ export function SecondaryPanelTabStrip({
     };
 
     viewport.addEventListener("scroll", handleScroll, { passive: true });
-    const resizeObserver = new ResizeObserver(measureCapacity);
+    const pendingResizeWidths = pendingResizeWidthsRef.current;
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const inlineSize =
+          entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width;
+
+        if (typeof inlineSize === "number") {
+          pendingResizeWidths.set(entry.target, inlineSize);
+        }
+      }
+
+      if (measureFrameRef.current !== null) {
+        return;
+      }
+
+      measureFrameRef.current = window.requestAnimationFrame(() => {
+        measureFrameRef.current = null;
+        cachedRowPaddingRightRef.current = null;
+
+        const widths =
+          pendingResizeWidths.size > 0
+            ? new Map(pendingResizeWidths)
+            : undefined;
+
+        pendingResizeWidths.clear();
+        measureCapacity(widths);
+      });
+    });
 
     if (stripRef.current !== null) {
       resizeObserver.observe(stripRef.current);
@@ -514,6 +585,13 @@ export function SecondaryPanelTabStrip({
         window.cancelAnimationFrame(scrollFrameRef.current);
         scrollFrameRef.current = null;
       }
+
+      if (measureFrameRef.current !== null) {
+        window.cancelAnimationFrame(measureFrameRef.current);
+        measureFrameRef.current = null;
+      }
+
+      pendingResizeWidths.clear();
     };
   }, [applyEdgeFlags, measureCapacity]);
 
@@ -529,7 +607,7 @@ export function SecondaryPanelTabStrip({
     }
 
     activeTabElement.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [activeTabId, overflow.hasOverflow]);
+  }, [activeTabId]);
 
   useLayoutEffect(() => {
     const focusedElement = document.activeElement;

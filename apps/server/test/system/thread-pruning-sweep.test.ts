@@ -18,7 +18,7 @@ import {
 import { performance } from "node:perf_hooks";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
+import { audienceForThread, OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import {
   COMPLETED_EVENT_OUTPUT_RETENTION_MS,
   THREAD_PRUNING_POLICIES,
@@ -182,9 +182,11 @@ describe("thread pruning sweep", () => {
         });
 
       await runThreadPruningSweep(harness.deps, UNTIMED_SWEEP_LIMITS);
-      expect(notify).toHaveBeenCalledExactlyOnceWith(thread.id, [
-        "history-compacted",
-      ]);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        thread.id,
+        ["history-compacted"],
+        audienceForThread(harness.db, thread.id),
+      );
       expect(harness.db.select().from(events).all()).toHaveLength(
         1200 - THREAD_PRUNING_SWEEP_BATCH_SIZE,
       );
@@ -310,9 +312,11 @@ describe("thread pruning sweep", () => {
         runThreadPruningSweep(harness.deps, UNTIMED_SWEEP_LIMITS),
       ).rejects.toThrow("next batch failed");
       debug.mockRestore();
-      expect(notify).toHaveBeenCalledExactlyOnceWith(thread.id, [
-        "history-compacted",
-      ]);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        thread.id,
+        ["history-compacted"],
+        audienceForThread(harness.db, thread.id),
+      );
       expect(harness.db.select().from(events).all()).toHaveLength(
         1200 - THREAD_PRUNING_SWEEP_BATCH_SIZE,
       );
@@ -363,9 +367,11 @@ describe("thread pruning sweep", () => {
             removedEvents(fields),
         ).length,
       ).toBeGreaterThan(1);
-      expect(notify).toHaveBeenCalledExactlyOnceWith(thread.id, [
-        "history-compacted",
-      ]);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        thread.id,
+        ["history-compacted"],
+        audienceForThread(harness.db, thread.id),
+      );
       expect(harness.db.select().from(events).all().length).toBeLessThan(2401);
       const cold = await getTimeline(harness, thread.id);
       const firstViewer = await getTimeline(harness, thread.id, before.maxSeq);
@@ -583,9 +589,11 @@ describe("persistent compaction ownership", () => {
       await runThreadPruningSweep(harness.deps, UNTIMED_SWEEP_LIMITS);
       expect(purges).toEqual([[thread.id]]);
       expect(cache.storageUsage().records).toBe(0);
-      expect(notify).toHaveBeenCalledExactlyOnceWith(thread.id, [
-        "history-compacted",
-      ]);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        thread.id,
+        ["history-compacted"],
+        audienceForThread(harness.db, thread.id),
+      );
       expect(harness.db.select().from(events).all()).toHaveLength(1);
       notify.mockRestore();
     });

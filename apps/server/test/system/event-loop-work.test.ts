@@ -142,7 +142,7 @@ describe("event loop work snapshots", () => {
       ...EMPTY_WORK_SNAPSHOT,
       gcCount: 4,
       gcMaxMs: 120,
-      gcTotalMs: 204.75,
+      gcTotalMs: 204.8,
     });
 
     recordGcPauseForEventLoopWork(

@@ -860,6 +860,8 @@ export function WorldSurface({
 
     if (target === null) return;
 
+    let resizeFrame: number | null = null;
+
     const measure = () => {
       const next = { width: target.clientWidth, height: target.clientHeight };
       surfaceBoundsRef.current = target.getBoundingClientRect();
@@ -870,11 +872,37 @@ export function WorldSurface({
       );
     };
 
+    const scheduleMeasure = () => {
+      if (sizeRef.current.width === 0 || sizeRef.current.height === 0) {
+        if (resizeFrame !== null) {
+          window.cancelAnimationFrame(resizeFrame);
+          resizeFrame = null;
+        }
+
+        measure();
+
+        return;
+      }
+
+      if (resizeFrame !== null) return;
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = null;
+        measure();
+      });
+    };
+
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(target);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+
+      if (resizeFrame !== null) {
+        window.cancelAnimationFrame(resizeFrame);
+        resizeFrame = null;
+      }
+    };
   }, []);
 
   const cancelGlide = useCallback(() => {

@@ -5,13 +5,17 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { makeTerminalSession } from "@/test/fixtures/terminal-sessions";
 import { applyTerminalSessionMissing } from "@/hooks/cache-owners/terminal-cache-owner";
 import { QueryClient } from "@tanstack/react-query";
-import { ThreadTerminalView } from "./ThreadTerminalView";
+import {
+  TERMINAL_RESIZE_DEBOUNCE_MS,
+  ThreadTerminalView,
+} from "./ThreadTerminalView";
 
 const state = vi.hoisted(() => ({
   webglCreated: 0,
   webglDisposed: 0,
   transports: [] as Array<{
     dispose: ReturnType<typeof vi.fn>;
+    sendResize: ReturnType<typeof vi.fn>;
     setVisible: ReturnType<typeof vi.fn>;
     start: ReturnType<typeof vi.fn>;
     suspend: ReturnType<typeof vi.fn>;
@@ -50,6 +54,7 @@ vi.mock("@omnyo/client-core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@omnyo/client-core")>()),
   TerminalWebSocketTransport: class {
     dispose = vi.fn();
+    sendResize = vi.fn();
     setVisible = vi.fn();
     start = vi.fn();
     suspend = vi.fn();
@@ -58,7 +63,6 @@ vi.mock("@omnyo/client-core", async (importOriginal) => ({
     }
     acknowledgeOutput() {}
     sendInput() {}
-    sendResize() {}
   },
 }));
 
@@ -160,4 +164,97 @@ it("disposes and restores WebGL when the occluded prop toggles", async () => {
   await waitFor(() => {
     expect(state.webglCreated).toBe(2);
   });
+});
+
+it("debounces continuous ResizeObserver fits and fits immediately on visibility restore", async () => {
+  let resizeCallback: ResizeObserverCallback | undefined;
+
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    value: 640,
+  });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    value: 360,
+  });
+
+  try {
+    const view = render(
+      <ThreadTerminalView
+        autoFocus={false}
+        isPanelOpen
+        occluded={false}
+        session={session}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(state.transports[0]?.sendResize).toHaveBeenCalledTimes(1);
+      expect(resizeCallback).toBeDefined();
+    });
+
+    const transport = state.transports[0]!;
+    vi.useFakeTimers();
+
+    const notifyResize = (width: number) => {
+      act(() => {
+        resizeCallback?.(
+          [
+            {
+              contentRect: { width, height: 360 },
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+    };
+
+    notifyResize(600);
+    notifyResize(580);
+    notifyResize(560);
+    expect(transport.sendResize).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_RESIZE_DEBOUNCE_MS - 1);
+    });
+    expect(transport.sendResize).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(transport.sendResize).toHaveBeenCalledTimes(2);
+
+    view.rerender(
+      <ThreadTerminalView
+        autoFocus={false}
+        isPanelOpen
+        occluded
+        session={session}
+      />,
+    );
+    view.rerender(
+      <ThreadTerminalView
+        autoFocus={false}
+        isPanelOpen
+        occluded={false}
+        session={session}
+      />,
+    );
+
+    expect(transport.sendResize).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });

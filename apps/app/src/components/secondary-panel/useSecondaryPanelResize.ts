@@ -12,6 +12,7 @@ import {
   clampSecondaryPanelWidthPercent,
   DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
 } from "./secondaryPanelSizing";
+import { SecondaryPanelMinimumRefContext } from "./SecondaryPanelLayout";
 import {
   commitDraggedSecondaryPanelWidthAtom,
   resizingSecondaryPanelIdAtom,
@@ -47,9 +48,18 @@ export function useSecondaryPanelResize({
   const commitDraggedWidth = useSetAtom(commitDraggedSecondaryPanelWidthAtom);
   const setResizingPanelId = useSetAtom(resizingSecondaryPanelIdAtom);
   const minimumSizeRef = useRef(DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS);
+  const liveMinimumSizeRef = useContext(SecondaryPanelMinimumRefContext);
+
+  const getMinimumSize = useCallback(
+    () => liveMinimumSizeRef?.current ?? minimumSizeRef.current,
+    [liveMinimumSizeRef],
+  );
+
   const secondaryPanelRef = useRef<HTMLElement>(null!);
   const secondaryResizablePanelRef = useRef<ImperativePanelHandle | null>(null);
   const lastSecondaryPanelSizeRef = useRef(persistedWidthPercent);
+  const lastSwipeWidthRef = useRef<number | null>(null);
+  const lastReportedWidthRef = useRef<number | undefined>(undefined);
   const appliedDragSequenceRef = useRef(dragCommit?.sequence ?? 0);
 
   const handleSecondaryPanelPointerResize = useCallback(
@@ -57,11 +67,11 @@ export function useSecondaryPanelResize({
       secondaryResizablePanelRef.current?.resize(
         clampSecondaryPanelWidthPercent(
           (1 - leadingFraction) * 100,
-          minimumSizeRef.current,
+          getMinimumSize(),
         ),
       );
     },
-    [],
+    [getMinimumSize],
   );
 
   const handleSecondaryPanelDragging = useCallback(
@@ -74,12 +84,18 @@ export function useSecondaryPanelResize({
           panelId,
           widthPercent: clampSecondaryPanelWidthPercent(
             lastSecondaryPanelSizeRef.current,
-            minimumSizeRef.current,
+            getMinimumSize(),
           ),
         });
       }
     },
-    [commitDraggedWidth, panelId, setResizingPanelId, widthAtom],
+    [
+      commitDraggedWidth,
+      getMinimumSize,
+      panelId,
+      setResizingPanelId,
+      widthAtom,
+    ],
   );
 
   const resizeHitTargetRef = usePanelResizeSnap({
@@ -111,16 +127,24 @@ export function useSecondaryPanelResize({
       panel.expand(
         clampSecondaryPanelWidthPercent(
           persistedWidthPercent,
-          minimumSizeRef.current,
+          getMinimumSize(),
         ),
       );
-      onPanelWidthChange(
-        secondaryPanelRef.current?.getBoundingClientRect().width,
-      );
+
+      const nextWidth =
+        secondaryPanelRef.current?.getBoundingClientRect().width;
+
+      lastReportedWidthRef.current = nextWidth;
+      onPanelWidthChange(nextWidth);
     } else {
       panel.collapse();
     }
-  }, [isSecondaryPanelOpen, onPanelWidthChange, persistedWidthPercent]);
+  }, [
+    getMinimumSize,
+    isSecondaryPanelOpen,
+    onPanelWidthChange,
+    persistedWidthPercent,
+  ]);
 
   const appliedWidthPercentRef = useRef(persistedWidthPercent);
   useEffect(() => {
@@ -153,12 +177,13 @@ export function useSecondaryPanelResize({
       secondaryResizablePanelRef.current?.resize(
         clampSecondaryPanelWidthPercent(
           persistedWidthPercent,
-          minimumSizeRef.current,
+          getMinimumSize(),
         ),
       );
     }
   }, [
     dragCommit,
+    getMinimumSize,
     isConversationCollapsed,
     isSecondaryPanelOpen,
     persistedWidthPercent,
@@ -168,9 +193,15 @@ export function useSecondaryPanelResize({
   useResizeObserver({
     ref: secondaryPanelRef,
     onResize: ({ width }) => {
-      onPanelWidthChange(
-        width ?? secondaryPanelRef.current?.getBoundingClientRect().width,
-      );
+      const nextWidth =
+        width ?? secondaryPanelRef.current?.getBoundingClientRect().width;
+
+      if (lastReportedWidthRef.current === nextWidth) {
+        return;
+      }
+
+      lastReportedWidthRef.current = nextWidth;
+      onPanelWidthChange(nextWidth);
     },
   });
 
@@ -181,6 +212,12 @@ export function useSecondaryPanelResize({
       }
 
       lastSecondaryPanelSizeRef.current = size;
+
+      if (lastSwipeWidthRef.current === size) {
+        return;
+      }
+
+      lastSwipeWidthRef.current = size;
       secondaryPanelRef.current?.style.setProperty(
         "--secondary-swipe-width",
         `${size}cqw`,

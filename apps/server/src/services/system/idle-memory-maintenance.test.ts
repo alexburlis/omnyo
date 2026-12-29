@@ -198,12 +198,16 @@ describe("createIdleMemoryMaintenance", () => {
       vi.setSystemTime(start + DEEP_IDLE_MEMORY_SHRINK_MS - 1_000);
       setThreadContextCatalog(makeCatalog("thr-fresh"));
 
+      let currentNow = start;
+
       const maintenance = createIdleMemoryMaintenance({
         db: { $client: { open: true, pragma: vi.fn() } },
         countRunningThreads: () => 0,
         shrinkPluginDatabases: () => 0,
-        now: () => start + DEEP_IDLE_MEMORY_SHRINK_MS,
+        now: () => currentNow,
       });
+
+      currentNow = start + DEEP_IDLE_MEMORY_SHRINK_MS;
 
       expect(maintenance.runStep()).toEqual({
         kind: "deep-idle-shrink",

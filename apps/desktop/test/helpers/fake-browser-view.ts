@@ -773,6 +773,7 @@ export function createBrowserViewElectronMock() {
   let nextWebContentsId = 1;
 
   class FakeWebContentsView {
+    public readonly backgroundColorCalls: string[] = [];
     public readonly boundsCalls: OmnyoDesktopBrowserViewBounds[] = [];
     public readonly webContents: FakeWebContents;
     public visible = false;
@@ -797,6 +798,10 @@ export function createBrowserViewElectronMock() {
       this.webContents.setBackgroundThrottling(
         options.webPreferences.backgroundThrottling ?? true,
       );
+    }
+
+    setBackgroundColor(color: string): void {
+      this.backgroundColorCalls.push(color);
     }
 
     setBounds(bounds: OmnyoDesktopBrowserViewBounds): void {

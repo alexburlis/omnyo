@@ -100,7 +100,11 @@ it.each([true, false])(
     expect(view.container.querySelector("strong")).toBeNull();
     expect(within(view.container).getByRole("status")).toBeDefined();
     await act(async () => worker().reply());
-    const reference = render(preview(source, { streamingTail: true }));
+
+    const reference = render(
+      preview(source, { promptMentions: { mentions: [] } }),
+    );
+
     expect(view.container.innerHTML).toBe(reference.container.innerHTML);
     expect(view.container.querySelector("h1")?.textContent).toBe("Review");
     expect(view.container.querySelector("table")?.textContent).toContain(

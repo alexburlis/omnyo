@@ -65,7 +65,11 @@ export interface CodexInjectedTool {
 
 const CODEX_GOAL_TIME_TICK_THROTTLE_MS = 60_000;
 
-interface CodexGoalEmissionState extends CodexGoalState {
+interface CodexGoalEmissionState {
+  objective: string;
+  status: string;
+  tokenBudget: number | null;
+  tokensUsed: number;
   emittedAtMs: number;
 }
 

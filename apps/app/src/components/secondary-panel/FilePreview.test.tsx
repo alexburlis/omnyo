@@ -1427,4 +1427,65 @@ describe("FilePreview", () => {
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     expect(lightboxImg().getAttribute("src")).toBe(originalUrl);
   });
+
+  it("latches the file preview header width at the 560px breakpoint", () => {
+    let resizeCallback: ResizeObserverCallback | undefined;
+
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resizeCallback = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 620,
+    } as DOMRect);
+
+    render(
+      <FilePreview
+        path="README.md"
+        onRefresh={vi.fn()}
+        state={{
+          kind: "ready",
+          file: { name: "README.md", contents: "# Hello" },
+          lineRange: null,
+          textPreviewKind: "markdown",
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Refresh file" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "File actions" })).toBeNull();
+
+    const notifyWidth = (width: number) => {
+      act(() => {
+        resizeCallback?.(
+          [
+            {
+              borderBoxSize: [{ inlineSize: width, blockSize: 40 }],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+    };
+
+    notifyWidth(600);
+    notifyWidth(560);
+    expect(screen.getByRole("button", { name: "Refresh file" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "File actions" })).toBeNull();
+
+    notifyWidth(559);
+    expect(screen.queryByRole("button", { name: "Refresh file" })).toBeNull();
+    expect(screen.getByRole("button", { name: "File actions" })).toBeTruthy();
+
+    notifyWidth(520);
+    notifyWidth(560);
+    expect(screen.getByRole("button", { name: "Refresh file" })).toBeTruthy();
+  });
 });

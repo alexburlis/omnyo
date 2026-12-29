@@ -1765,15 +1765,15 @@ describe("thread pruning", () => {
     try {
       const archived = createThread(f.db, noopNotifier, {
         projectId: f.project.id,
-        environmentId: f.environment.id,
+        providerId: "codex",
       });
 
       const deleted = createThread(f.db, noopNotifier, {
         projectId: f.project.id,
-        environmentId: f.environment.id,
+        providerId: "codex",
       });
 
-      archiveThread(f.db, noopNotifier, { threadId: archived.id });
+      archiveThread(f.db, noopNotifier, archived.id);
       f.db
         .update(threads)
         .set({ deletedAt: Date.now() })
@@ -1835,7 +1835,7 @@ describe("thread pruning", () => {
     try {
       const idle = createThread(f.db, noopNotifier, {
         projectId: f.project.id,
-        environmentId: f.environment.id,
+        providerId: "codex",
       });
 
       f.db

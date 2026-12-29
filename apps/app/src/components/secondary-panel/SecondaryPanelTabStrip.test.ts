@@ -20,6 +20,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -207,6 +208,7 @@ describe("secondary panel tab-strip edge fades", () => {
     });
     act(() => {
       resizeCallback?.([], {} as ResizeObserver);
+      animationFrameCallback?.(0);
     });
     expect(rightFade?.classList.contains("opacity-100")).toBe(true);
 
@@ -257,6 +259,7 @@ describe("secondary panel tab-strip edge fades", () => {
     });
     act(() => {
       resizeCallback?.([], {} as ResizeObserver);
+      animationFrameCallback?.(0);
     });
     expect(leftButton?.classList.contains("w-0")).toBe(true);
     expect(rightButton?.classList.contains("w-0")).toBe(true);
@@ -268,6 +271,26 @@ describe("secondary panel tab-strip edge fades", () => {
 
 describe("secondary panel tab-strip narrow labels", () => {
   it("fits whole icon slots, steps by one slot and keeps focused tabs visible", () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = nextFrameId++;
+      frames.set(id, callback);
+
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+
+    const flushFrame = () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      act(() => {
+        for (const callback of pending) callback(0);
+      });
+    };
+
     let resizeCallback: ResizeObserverCallback | undefined;
     vi.stubGlobal(
       "ResizeObserver",
@@ -385,15 +408,19 @@ describe("secondary panel tab-strip narrow labels", () => {
       ({ right: availableWidth }) as DOMRect;
     strip.getBoundingClientRect = () => ({ right: stripWidth() }) as DOMRect;
 
-    const activeTabScrollWidths: string[] = [];
+    const scrollIntoViewOnResize = vi.fn();
     Object.defineProperty(wrappers[1]!, "scrollIntoView", {
       configurable: true,
-      value: () => activeTabScrollWidths.push(scrollRegion.style.width),
+      value: scrollIntoViewOnResize,
     });
 
     act(() => resizeCallback?.([], {} as ResizeObserver));
+    expect(frames.size).toBe(1);
     act(() => resizeCallback?.([], {} as ResizeObserver));
-    act(() => resizeCallback?.([], {} as ResizeObserver));
+    expect(frames.size).toBe(1);
+    flushFrame();
+    flushFrame();
+    flushFrame();
 
     expect(
       Array.from(content.querySelectorAll("button[aria-pressed]")).every(
@@ -401,7 +428,8 @@ describe("secondary panel tab-strip narrow labels", () => {
       ),
     ).toBe(true);
     expect(scrollRegion.style.width).toBe("28px");
-    expect(activeTabScrollWidths.at(-1)).toBe("28px");
+    expect(viewport.scrollLeft).toBe(32);
+    expect(scrollIntoViewOnResize).not.toHaveBeenCalled();
     expect(viewport.classList.contains("snap-x")).toBe(true);
     expect(viewport.classList.contains("snap-mandatory")).toBe(true);
     expect(content.classList.contains("[&>*]:snap-start")).toBe(true);
@@ -467,6 +495,26 @@ describe("secondary panel tab-strip narrow labels", () => {
   });
 
   it("drops inactive labels, then all labels, before a tab is cut to a sliver", () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = nextFrameId++;
+      frames.set(id, callback);
+
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+
+    const flushFrame = () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      act(() => {
+        for (const callback of pending) callback(0);
+      });
+    };
+
     let resizeCallback: ResizeObserverCallback | undefined;
     vi.stubGlobal(
       "ResizeObserver",
@@ -537,6 +585,9 @@ describe("secondary panel tab-strip narrow labels", () => {
       availableWidth = width;
       rowWidth = row;
       act(() => resizeCallback?.([], {} as ResizeObserver));
+      flushFrame();
+      flushFrame();
+      flushFrame();
     };
 
     const terminal = () =>

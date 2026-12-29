@@ -69,14 +69,19 @@ it.each(["success", "disconnect", "cancel"])(
     const scans = vi.spyOn(queryClient.getQueryCache(), "findAll");
     queryClient.setQueryData(["threadSearch", { projectId: "proj_b" }], 1);
     expect(scans).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(read).toHaveBeenCalledOnce();
 
-    if (outcome === "cancel") await queryClient.cancelQueries({ queryKey });
-    else if (outcome === "disconnect") first.reject(new Error("disconnected"));
-    else first.resolve("stale");
+    if (outcome === "cancel") {
+      await queryClient.cancelQueries({ queryKey });
+      expect(scans.mock.calls).toEqual([[{ queryKey }]]);
+    } else {
+      if (outcome === "disconnect") first.reject(new Error("disconnected"));
+      else first.resolve("stale");
 
-    expect(scans).not.toHaveBeenCalled();
+      expect(scans).not.toHaveBeenCalled();
+    }
+
     await vi.advanceTimersByTimeAsync(1_000);
     expect(read).toHaveBeenCalledTimes(2);
     expect(queryClient.getQueryData(queryKey)).toBe("fresh");
@@ -95,7 +100,7 @@ it("ignores longer keys during an exact thread list refresh", async () => {
     id: "thr_test",
     changes: ["title-changed"],
   });
-  await vi.advanceTimersByTimeAsync(200);
+  await vi.advanceTimersByTimeAsync(1_500);
   const scans = vi.spyOn(queryClient.getQueryCache(), "findAll");
   queryClient.setQueryData([...key, "page"], 1);
   expect(scans).not.toHaveBeenCalled();

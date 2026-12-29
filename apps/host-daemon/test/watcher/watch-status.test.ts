@@ -877,6 +877,11 @@ describe.sequential("watchWorkspaceStatus", () => {
         "**/node_modules/**",
         "**/.cache/**",
         "**/__pycache__/**",
+        "**/.turbo/**",
+        "**/.next/**",
+        "**/DerivedData/**",
+        "**/.build/**",
+        "**/target/**",
         ".turbo",
         "coverage",
       ]);
@@ -1160,6 +1165,11 @@ describe.sequential("watchWorkspaceStatus", () => {
         "**/node_modules/**",
         "**/.cache/**",
         "**/__pycache__/**",
+        "**/.turbo/**",
+        "**/.next/**",
+        "**/DerivedData/**",
+        "**/.build/**",
+        "**/target/**",
       ]);
     } finally {
       await stopWatching();

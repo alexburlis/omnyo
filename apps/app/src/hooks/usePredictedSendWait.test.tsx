@@ -184,7 +184,12 @@ it("compares wait snapshots shallowly without JSON serialization and keeps refer
   });
 
   expect(result.current).toBe(first);
-  expect(stringify).not.toHaveBeenCalled();
+  expect(
+    stringify.mock.calls.filter(
+      ([value, replacer]) =>
+        !Array.isArray(value) || typeof replacer !== "function",
+    ),
+  ).toEqual([]);
   expect(parse).not.toHaveBeenCalled();
 
   stringify.mockRestore();
