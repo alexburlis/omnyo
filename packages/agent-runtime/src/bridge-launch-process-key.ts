@@ -81,10 +81,22 @@ export const HOST_POOLED_BRIDGE_PLUGIN_IDS = new Set<string>([
   "provider-pi",
 ]);
 
+export const HOST_POOLED_SKILLS_RECONFIGURE_PLUGIN_IDS = new Set<string>([
+  "provider-codex",
+  "provider-claude-code",
+  "provider-pi",
+]);
+
 export function canPoolBridgeLaunchOnHost(
   bridgeLaunch: Pick<AgentRuntimeBridgeLaunch, "pluginId">,
 ): boolean {
   return HOST_POOLED_BRIDGE_PLUGIN_IDS.has(bridgeLaunch.pluginId);
+}
+
+export function canReconfigurePooledSkillRoots(
+  bridgeLaunch: Pick<AgentRuntimeBridgeLaunch, "pluginId">,
+): boolean {
+  return HOST_POOLED_SKILLS_RECONFIGURE_PLUGIN_IDS.has(bridgeLaunch.pluginId);
 }
 
 interface HostBridgePoolKeyArgs {
@@ -104,7 +116,9 @@ export function hostBridgePoolKey(args: HostBridgePoolKeyArgs): string {
   const baseKey = providerProcessKey({
     bridgeLaunchKey: bridgeLaunchProcessKey(args.bridgeLaunch),
     providerId: args.providerId,
-    skillRoots: args.skillRoots,
+    skillRoots: canReconfigurePooledSkillRoots(args.bridgeLaunch)
+      ? []
+      : args.skillRoots,
   });
 
   const hostFingerprint = fingerprintStableJson({

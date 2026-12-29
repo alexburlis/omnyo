@@ -19,7 +19,8 @@ vi.mock("@pierre/diffs/worker", async (importOriginal) => {
   };
 });
 
-const { acquirePierreWorkerPool } = await import("./pierre-worker-pool");
+const { acquirePierreWorkerPool, PIERRE_WORKER_POOL_AST_CACHE_SIZE } =
+  await import("./pierre-worker-pool");
 
 afterEach(() => {
   applyResolvedCodeTheme(defaultResolvedCodeTheme);
@@ -59,6 +60,13 @@ describe("acquirePierreWorkerPool", () => {
     });
 
     expect(acquirePierreWorkerPool(theme)).toBe(pool);
+    expect(worker.getOrCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        poolOptions: expect.objectContaining({
+          totalASTLRUCacheSize: PIERRE_WORKER_POOL_AST_CACHE_SIZE,
+        }),
+      }),
+    );
     await expect(resolution).resolves.toMatchObject({ name: theme.dark });
   });
 });

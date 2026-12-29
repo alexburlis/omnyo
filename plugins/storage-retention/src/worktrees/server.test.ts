@@ -153,3 +153,39 @@ it("supports overriding initialScanDelayMs for immediate test runs", async () =>
     await harness.lifecycle.dispose();
   }
 });
+
+it("aligns nextScanAt to minute 49 of the staggered 3-hour scan schedule", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  try {
+    vi.setSystemTime(new Date("2026-12-28T10:15:00.000Z"));
+
+    const { api, harness } = createFakePluginHost({
+      pluginId: "omnyo--storage-retention",
+      experimental_hostEntry: true,
+    });
+
+    api.storage
+      .database()
+      .exec(
+        "CREATE TABLE IF NOT EXISTS saved_scan (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, imported INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS git_retention (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);",
+      );
+
+    registerWorktrees(api, () => {});
+
+    try {
+      const state = (await harness.behavior.callRpc("savedScan", null)) as {
+        nextScanAt: string;
+      };
+
+      const next = new Date(state.nextScanAt);
+      expect(next.getMinutes()).toBe(49);
+      expect(next.getSeconds()).toBe(0);
+      expect(next.getTime()).toBeGreaterThan(Date.now());
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});

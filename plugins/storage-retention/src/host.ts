@@ -65,7 +65,11 @@ function housekeepingHost(
   if (!host) {
     host = createHousekeepingHost({
       dataDir,
-      retainWorker: () => context.experimental_retainWorker(),
+      retainWorker: () => {
+        throw new Error(
+          "An active call context is required to retain the worker",
+        );
+      },
       changed: (runId) => {
         void context
           .experimental_emitSignal("changed", { runId })

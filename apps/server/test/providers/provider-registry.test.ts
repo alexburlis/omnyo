@@ -419,6 +419,47 @@ describe("installed-state cache", () => {
     }
   });
 
+  it("retains a resolved answer with retry backoff when keepOnError matches a transient failure", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start);
+      const registry = createProviderRegistryService({});
+      const key = { hostId: "host_1", providerId: "acp-opencode" };
+      registry.rememberInstalled(key, Promise.resolve(true));
+      await Promise.resolve();
+
+      vi.setSystemTime(start + 5 * 60_000);
+
+      const probe = vi
+        .fn<() => Promise<boolean>>()
+        .mockRejectedValueOnce(new Error("transient timeout"))
+        .mockResolvedValueOnce(false);
+
+      await registry.revalidateInstalled(key, probe, {
+        keepOnError: () => true,
+      });
+
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(await registry.lookupInstalled(key)).toBe(true);
+
+      await registry.revalidateInstalled(key, probe, {
+        keepOnError: () => true,
+      });
+      expect(probe).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(start + 5 * 60_000 + 30_000);
+      await registry.revalidateInstalled(key, probe, {
+        keepOnError: () => true,
+      });
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(await registry.lookupInstalled(key)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("forgets one host-provider answer or all answers", async () => {
     const registry = createProviderRegistryService({});
     registerProvider(registry, "codex", "provider-codex");

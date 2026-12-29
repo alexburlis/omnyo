@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { DbQueryConnection } from "../connection.js";
 
-const COMPACTION_MIN_DATA_BYTES = 512;
+const COMPACTION_MIN_DATA_BYTES = 128;
 
 const COMMAND_PREVIEW_CHARS = 160;
 

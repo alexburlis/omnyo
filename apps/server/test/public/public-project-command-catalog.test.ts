@@ -312,6 +312,7 @@ it("refreshes only matching host, workspace and provider catalogs from scoped da
       snapshot,
       complete,
     }) => {
+      const otherHost = seedHostSession(harness.deps);
       await complete();
 
       const unrelated = seedEnvironment(harness.deps, {
@@ -328,7 +329,6 @@ it("refreshes only matching host, workspace and provider catalogs from scoped da
         { cwd: "/tmp/command-catalog", providerId: "another-provider" },
       ]);
       signalChange([{ cwd: "/tmp/not-a-catalog", providerId: "pi" }]);
-      const otherHost = seedHostSession(harness.deps);
       onDaemonSocketMessage(harness.deps, {
         hostId: otherHost.host.id,
         sessionId: otherHost.session.id,

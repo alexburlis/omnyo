@@ -52,4 +52,20 @@ describe("sidebar-bootstrap-cache write deduplication", () => {
     vi.advanceTimersByTime(1_500);
     expect(setItem).toHaveBeenCalledTimes(2);
   });
+
+  it("serializes each distinct bootstrap payload only once and prunes stale version keys", () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem("omnyo.sidebar-bootstrap.0", "{}");
+    window.localStorage.setItem("bb.sidebar-bootstrap.1", "{}");
+    const stringify = vi.spyOn(JSON, "stringify");
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+
+    writeCachedSidebarBootstrap(sampleBootstrap("Gamma"));
+    vi.advanceTimersByTime(1_500);
+
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(stringify).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem("omnyo.sidebar-bootstrap.0")).toBeNull();
+    expect(window.localStorage.getItem("bb.sidebar-bootstrap.1")).toBeNull();
+  });
 });

@@ -26,6 +26,7 @@ import {
 } from "./query-keys";
 import {
   prefetchSystemExecutionOptions,
+  systemExecutionOptionsQueryOptions,
   usePreloadThreadComposerModels,
   useKnownProviderModelCatalogScope,
   useHostProviderCliStatus,
@@ -151,6 +152,34 @@ describe("useKnownProviderModelCatalogScope", () => {
     await waitFor(() => {
       expect(result.current).toBeUndefined();
     });
+  });
+
+  it("remembers a provider's modelCatalogScope learned from a server response after query GC", async () => {
+    const provider = makeProviderInfo({
+      id: "codex-remembered",
+      capabilities: { modelCatalogScope: "host" },
+    });
+
+    vi.mocked(sdk.providers.list).mockResolvedValue([provider]);
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+
+    const roster = renderHook(() => useSystemProviders({ hostId: "host-a" }), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(roster.result.current.isSuccess).toBe(true));
+    roster.unmount();
+
+    queryClient.removeQueries({
+      queryKey: systemProvidersQueryKey({ hostId: "host-a" }),
+    });
+
+    const { result } = renderHook(
+      () => useKnownProviderModelCatalogScope(provider.id),
+      { wrapper },
+    );
+
+    expect(result.current).toBe("host");
   });
 });
 
@@ -1147,6 +1176,18 @@ describe("useSystemExecutionOptions", () => {
     expect(result.current[2]?.data).toBeUndefined();
     expect(result.current[3]?.isPlaceholderData).toBe(true);
     expect(result.current[3]?.data?.models).toEqual([]);
+  });
+
+  it("keeps a 5 minute staleTime and 15 minute gcTime", () => {
+    const options = systemExecutionOptionsQueryOptions({
+      environmentId: null,
+      hostId: "host-a",
+      providerId: "codex",
+      writeLastKnown: false,
+    });
+
+    expect(options.staleTime).toBe(5 * 60_000);
+    expect(options.gcTime).toBe(15 * 60_000);
   });
 });
 

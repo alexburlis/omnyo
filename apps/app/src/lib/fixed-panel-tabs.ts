@@ -11,7 +11,10 @@ import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { atomFamily } from "jotai-family";
 import type { TerminalCreateTarget } from "@omnyo/server-contract";
-import { createLocalStorageSyncStorage } from "./browser-storage";
+import {
+  booleanLocalStorage,
+  createLocalStorageSyncStorage,
+} from "./browser-storage";
 import { hasThreadId } from "./thread-id";
 import { useThreadTabs } from "@/hooks/queries/thread-tabs-query";
 import {
@@ -91,6 +94,10 @@ const fixedPanelTabsStateStorage =
     serialize: (state) => serializeFixedPanelTabsState({ state }),
   });
 
+function panelOpenKey(threadId: string) {
+  return `omnyo.thread.secondaryPanel.open-${encodeURIComponent(threadId)}`;
+}
+
 const disabledFixedPanelTabsStateAtom = atom(EMPTY_FIXED_PANEL_TABS_STATE);
 
 const fixedPanelTabsStateAtomFamily = atomFamily((threadId: string) =>
@@ -98,7 +105,14 @@ const fixedPanelTabsStateAtomFamily = atomFamily((threadId: string) =>
     getFixedPanelTabsStateStorageKey({ threadId }),
     EMPTY_FIXED_PANEL_TABS_STATE,
     {
-      getItem: fixedPanelTabsStateStorage.getItem,
+      getItem: (key, initial) => {
+        const state = fixedPanelTabsStateStorage.getItem(key, initial);
+
+        return state === initial &&
+          booleanLocalStorage.getItem(panelOpenKey(threadId), false)
+          ? openFixedSecondaryPanelState(initial)
+          : state;
+      },
       setItem: fixedPanelTabsStateStorage.setItem,
       removeItem: fixedPanelTabsStateStorage.removeItem,
     },
@@ -345,6 +359,16 @@ export function useUpdateFixedPanelTabsState(
 
       const touched = touchFixedPanelTabsState(next, now);
       setState(touched);
+
+      if (
+        panelStateId === syncThreadId &&
+        touched.secondary.isOpen !== current.secondary.isOpen
+      ) {
+        const key = panelOpenKey(panelStateId);
+
+        if (touched.secondary.isOpen) booleanLocalStorage.setItem(key, true);
+        else booleanLocalStorage.removeItem(key);
+      }
 
       if (
         hasThreadId(syncThreadId) &&

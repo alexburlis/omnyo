@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { childEnvironment, hasPositiveCheckRollup, runMarker } from "../git-auto-solve.js";
 import { appReadFailure } from "../gh-failure.js";
 import { GitHubAppAccess, githubAppProvider, type GitHubAppTokenProvider } from "../github-app.js";
@@ -352,14 +353,58 @@ it("only retries optional GraphQL fields and never trusts repository text as dia
   expect(denied([required]).message).not.toContain("private title");
 });
 
-it("uses the narrow read operation only for fixed retention queries", async () => {
+it("uses direct GitHub fetch with the narrow read operation only for fixed retention queries", async () => {
   const credentials = provider();
   const app = new GitHubAppAccess(credentials, command);
   command.mockResolvedValue({ exitCode: 0, output: "{}" });
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    expect(url.origin).toBe("https://api.github.com");
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${testToken}`);
+
+    if (url.pathname === "/graphql") {
+      const body = z
+        .object({ query: z.string(), variables: z.object({ owner: z.string(), name: z.string() }) })
+        .parse(JSON.parse(String(init?.body)));
+
+      expect(body.variables).toEqual({ owner: "sample", name: "repo" });
+      expect(body.query).toContain("query GitRetentionEvidence");
+
+      return Response.json({ data: {} });
+    }
+
+    if (url.pathname === "/repos/sample/repo/branches") {
+      const page = url.searchParams.get("page");
+
+      if (page === "2") {
+        return Response.json([{ name: "main", commit: { sha: base }, protected: true }]);
+      }
+
+      return new Response(
+        JSON.stringify([{ name: "feature", commit: { sha: head }, protected: false }]),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            link: '<https://api.github.com/repos/sample/repo/branches?per_page=100&page=2>; rel="next"',
+          },
+        },
+      );
+    }
+
+    throw new Error(`Unexpected fetch URL: ${url.href}`);
+  });
+
+  vi.stubGlobal("fetch", fetchMock);
   const args = gitRetentionArgs("sample/repo");
-  await app.readGh(args, runId);
+  expect(JSON.parse(await app.readGh(args, runId))).toEqual({ data: {} });
   const refs = branchListArgs("sample/repo");
-  await app.readGh(refs, runId);
+  expect(JSON.parse(await app.readGh(refs, runId))).toEqual([
+    [{ name: "feature", commit: { sha: head }, protected: false }],
+    [{ name: "main", commit: { sha: base }, protected: true }],
+  ]);
   await expect(app.readGh(branchListArgs("sample/.."), runId)).rejects.toThrow();
   await expect(app.readGh([...refs, "-f", "extra=yes"], runId)).rejects.toThrow();
   await app.readGh(
@@ -374,7 +419,27 @@ it("uses the narrow read operation only for fixed retention queries", async () =
   await expect(app.readGh(gitRetentionArgs("sample/other"), runId)).rejects.toThrow(
     "not authorized",
   );
-  expect(command).toHaveBeenCalledTimes(3);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(command).toHaveBeenCalledTimes(1);
+
+  fetchMock.mockResolvedValueOnce(
+    new Response(JSON.stringify([]), {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        link: '<https://example.invalid/repos/sample/repo/branches?page=2>; rel="next"',
+      },
+    }),
+  );
+  await expect(app.readGh(refs, runId)).rejects.toThrow("Incomplete GitHub branch list.");
+
+  fetchMock.mockResolvedValueOnce(
+    new Response("rate limited", {
+      status: 403,
+      headers: { "x-ratelimit-remaining": "0" },
+    }),
+  );
+  await expect(app.readGh(args, runId)).rejects.toThrow("GitHub rate limit reached.");
 });
 
 describe("App merge gates", () => {

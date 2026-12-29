@@ -58,6 +58,7 @@ interface CatalogEntry {
   snapshot: CommandCatalogResponse;
   bindingVersion: number;
   bytes: number;
+  failedUntil: number | null;
   discovery: CatalogDiscovery;
 }
 
@@ -75,6 +76,8 @@ interface CatalogBinding {
 export const COMMAND_CATALOG_RECONCILE_MS = 120_000;
 
 const COMMAND_CATALOG_CHANGED_RETRY_MS = 1_000;
+
+const COMMAND_CATALOG_FAILURE_RETRY_MS = 30_000;
 
 export class ProjectCommandCatalogs {
   private readonly entries = new Map<string, CatalogEntry>();
@@ -114,7 +117,7 @@ export class ProjectCommandCatalogs {
             sourceOwner &&
             entry.scope.request.ownerUserId === sourceOwner
           )
-            this.maintain(entry);
+            this.maintain(entry, "reconcile");
         }
       } else if (
         message.entity === "system" &&
@@ -168,7 +171,7 @@ export class ProjectCommandCatalogs {
       if (this.deps.hub.getClientCount() === 0) return;
 
       for (const entry of [...this.entries.values()]) {
-        this.maintain(entry);
+        this.maintain(entry, "reconcile");
       }
     }, COMMAND_CATALOG_RECONCILE_MS);
     this.timer.unref();
@@ -409,6 +412,7 @@ export class ProjectCommandCatalogs {
         snapshot,
         bindingVersion: 0,
         bytes: Buffer.byteLength(JSON.stringify(snapshot)),
+        failedUntil: null,
         discovery: { kind: "idle" },
       };
       this.entries.set(scope.key, entry);
@@ -434,6 +438,7 @@ export class ProjectCommandCatalogs {
     entry.scope = scope;
     entry.snapshot = this.defaults(scope);
     entry.bytes = Buffer.byteLength(JSON.stringify(entry.snapshot));
+    entry.failedUntil = null;
     entry.bindingVersion++;
 
     if (entry.discovery.kind === "pending") {
@@ -483,7 +488,7 @@ export class ProjectCommandCatalogs {
 
   private maintain(
     entry: CatalogEntry,
-    reason: "source" | "binding" | "rebind" = "source",
+    reason: "source" | "binding" | "rebind" | "reconcile" = "source",
   ): void {
     if (this.disposed || this.entries.get(entry.scope.key) !== entry) return;
 
@@ -496,11 +501,22 @@ export class ProjectCommandCatalogs {
       )
         return;
 
-      if (reason === "binding" && binding === "current") entry.bindingVersion++;
+      if (reason === "binding" && binding === "current") {
+        entry.bindingVersion++;
+        entry.failedUntil = null;
+      }
 
       if (entry.discovery.kind === "pending") {
         entry.discovery = { ...entry.discovery, refreshRequested: true };
 
+        return;
+      }
+
+      if (
+        reason === "reconcile" &&
+        entry.failedUntil !== null &&
+        Date.now() < entry.failedUntil
+      ) {
         return;
       }
 
@@ -553,7 +569,8 @@ export class ProjectCommandCatalogs {
       if (
         !this.disposed &&
         refreshRequested &&
-        this.entries.get(entry.scope.key) === entry
+        this.entries.get(entry.scope.key) === entry &&
+        (entry.failedUntil === null || Date.now() >= entry.failedUntil)
       ) {
         this.maintain(entry);
       }
@@ -752,6 +769,7 @@ export class ProjectCommandCatalogs {
           JSON.stringify(entry.snapshot) !== JSON.stringify(snapshot);
 
         entry.snapshot = snapshot;
+        entry.failedUntil = null;
 
         if (changed) this.changed();
 
@@ -836,6 +854,7 @@ export class ProjectCommandCatalogs {
           : "Failed to refresh commands",
       },
     };
+    entry.failedUntil = Date.now() + COMMAND_CATALOG_FAILURE_RETRY_MS;
     const bytes = Buffer.byteLength(JSON.stringify(entry.snapshot));
     this.bytes += bytes - entry.bytes;
     entry.bytes = bytes;

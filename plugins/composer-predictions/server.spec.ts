@@ -661,9 +661,15 @@ describe("prediction server public boundaries", () => {
 
     await delay(0);
     expect(test.harness.sdk.callsTo("threads.list")).toHaveLength(reads);
-    await test.emitEvents(99, ["item/backgroundTask/progress"], {
+    await test.emitEvents(98, ["item/backgroundTask/progress"], {
       from: 22,
       to: 22,
+    });
+    await delay(0);
+    expect(test.harness.sdk.callsTo("threads.list")).toHaveLength(reads);
+    await test.emitEvents(99, ["thread/compacted"], {
+      from: 23,
+      to: 23,
     });
     await vi.waitFor(() =>
       expect(test.harness.sdk.callsTo("threads.list").length).toBeGreaterThan(
@@ -2846,8 +2852,10 @@ describe("prediction server public boundaries", () => {
       test.harness.callRpc("diagnostics", { threadId: "thr_one" });
 
     const skipped = () =>
-      test.harness.logEntries.filter((entry) =>
-        entry.message.startsWith("Prediction skipped:"),
+      test.harness.logEntries.filter(
+        (entry) =>
+          entry.level === "debug" &&
+          entry.message.startsWith("Prediction skipped:"),
       );
 
     await vi.waitFor(async () =>

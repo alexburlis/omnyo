@@ -228,6 +228,8 @@ class RecordingDesktopBrowserViewManager implements DesktopBrowserViewManager {
     this.setVisibleWithoutFocusCalls.push(args);
   }
 
+  setWindowPalette(): void {}
+
   stop(args: TabCommandCall): void {
     this.stopCalls.push(args);
   }
@@ -604,17 +606,54 @@ describe("registerDesktopBrowserIpc", () => {
       visible: true,
     };
 
+    for (const invalidBoundsPayload of [
+      null,
+      [],
+      { ...boundsRequest, extra: true },
+      { tabId: "", bounds: boundsRequest.bounds },
+      { tabId: "browser:a" },
+      { tabId: "browser:a", bounds: null },
+      { tabId: "browser:a", bounds: [] },
+      { ...boundsRequest, bounds: { x: 0.5, y: 0, width: 1, height: 1 } },
+      {
+        ...boundsRequest,
+        bounds: { x: Number.NaN, y: 0, width: 1, height: 1 },
+      },
+      {
+        ...boundsRequest,
+        bounds: { x: Number.POSITIVE_INFINITY, y: 0, width: 1, height: 1 },
+      },
+      {
+        ...boundsRequest,
+        bounds: { x: Number.MAX_SAFE_INTEGER + 1, y: 0, width: 1, height: 1 },
+      },
+      { ...boundsRequest, bounds: { x: 0, y: 0, width: -1, height: 1 } },
+      { ...boundsRequest, bounds: { x: 0, y: 0, width: 1, height: -1 } },
+      {
+        ...boundsRequest,
+        bounds: { x: 0, y: 0, width: 1, height: 1, extra: 0 },
+      },
+    ]) {
+      sendBrowserIpc({
+        channel: OMNYO_DESKTOP_BROWSER_SET_BOUNDS_CHANNEL,
+        payload: invalidBoundsPayload,
+        sender: renderer.sender,
+      });
+    }
+
+    const negativeOriginBoundsRequest: OmnyoDesktopBrowserSetBoundsRequest = {
+      tabId: "browser:a",
+      bounds: { x: -12, y: -4, width: 0, height: 0 },
+    };
+
     sendBrowserIpc({
       channel: OMNYO_DESKTOP_BROWSER_SET_BOUNDS_CHANNEL,
-      payload: {
-        ...boundsRequest,
-        bounds: { x: 0.5, y: 0, width: 1, height: 1 },
-      },
+      payload: boundsRequest,
       sender: renderer.sender,
     });
     sendBrowserIpc({
       channel: OMNYO_DESKTOP_BROWSER_SET_BOUNDS_CHANNEL,
-      payload: boundsRequest,
+      payload: negativeOriginBoundsRequest,
       sender: renderer.sender,
     });
     sendBrowserIpc({
@@ -671,6 +710,7 @@ describe("registerDesktopBrowserIpc", () => {
 
     expect(manager.setBoundsCalls).toEqual([
       { hostWindow: renderer.hostWindow, request: boundsRequest },
+      { hostWindow: renderer.hostWindow, request: negativeOriginBoundsRequest },
     ]);
     expect(manager.setVisibleCalls).toEqual([
       { hostWindow: renderer.hostWindow, request: visibleRequest },

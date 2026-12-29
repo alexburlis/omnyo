@@ -15,7 +15,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 import { atom, useAtom, useAtomValue, useStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import {
@@ -358,6 +357,17 @@ function SettingsCommands({ togglePath }: { togglePath: string }) {
 
 function resetSidebarResizeDocumentState(): void {
   document.body.classList.remove("sidebar-resizing");
+}
+
+function applySidebarWidthVar(
+  targets: readonly HTMLElement[],
+  width: number,
+): void {
+  const value = `${width}px`;
+
+  for (const target of targets) {
+    target.style.setProperty("--sidebar-width", value);
+  }
 }
 
 interface SidebarTriggerOverlayProps {
@@ -989,6 +999,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const startWidthRef = useRef(0);
   const liveWidthRef = useRef(0);
   const animationFrameRef = useRef<number | null>(null);
+  const sidebarResizeTargetsRef = useRef<HTMLElement[]>([]);
 
   const showHeader =
     !isThreadView &&
@@ -1174,6 +1185,11 @@ export function AppLayout({ children }: AppLayoutProps) {
       startXRef.current = event.clientX;
       startWidthRef.current = store.get(sidebarWidthAtom);
       liveWidthRef.current = startWidthRef.current;
+      sidebarResizeTargetsRef.current = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[data-sidebar="gap"], [data-sidebar="panel"]',
+        ),
+      );
       document.body.classList.add("sidebar-resizing");
     },
     [store],
@@ -1186,15 +1202,21 @@ export function AppLayout({ children }: AppLayoutProps) {
         animationFrameRef.current = null;
       }
 
-      flushSync(() => {
-        if (commit) {
-          store.set(sidebarWidthAtom, liveWidthRef.current);
-        } else {
-          liveWidthRef.current = startWidthRef.current;
-        }
+      const targets = sidebarResizeTargetsRef.current;
+      sidebarResizeTargetsRef.current = [];
+      const finalWidth = commit ? liveWidthRef.current : startWidthRef.current;
 
-        store.set(sidebarLiveWidthAtom, null);
-      });
+      if (!commit) {
+        liveWidthRef.current = startWidthRef.current;
+      }
+
+      applySidebarWidthVar(targets, finalWidth);
+
+      if (commit) {
+        store.set(sidebarWidthAtom, finalWidth);
+      }
+
+      store.set(sidebarLiveWidthAtom, null);
       dispatchBrowserViewBoundsSync();
       setIsSidebarResizing(false);
       resetSidebarResizeDocumentState();
@@ -1207,9 +1229,10 @@ export function AppLayout({ children }: AppLayoutProps) {
 
     const applyLiveWidth = () => {
       animationFrameRef.current = null;
-      flushSync(() => {
-        store.set(sidebarLiveWidthAtom, liveWidthRef.current);
-      });
+      applySidebarWidthVar(
+        sidebarResizeTargetsRef.current,
+        liveWidthRef.current,
+      );
       dispatchBrowserViewBoundsSync();
     };
 
@@ -1246,6 +1269,14 @@ export function AppLayout({ children }: AppLayoutProps) {
       if (animationFrameRef.current !== null) {
         window.cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;
+      }
+
+      if (sidebarResizeTargetsRef.current.length > 0) {
+        applySidebarWidthVar(
+          sidebarResizeTargetsRef.current,
+          startWidthRef.current,
+        );
+        sidebarResizeTargetsRef.current = [];
       }
 
       store.set(sidebarLiveWidthAtom, null);

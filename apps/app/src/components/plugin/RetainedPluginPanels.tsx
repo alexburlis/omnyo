@@ -7,6 +7,7 @@ import {
   Activity,
   useCallback,
   useLayoutEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -20,6 +21,8 @@ import {
 type Panel = Extract<PaneContent, { kind: "plugin-panel" }>;
 
 const panelLimit = 1;
+
+const hiddenLimit = Math.max(0, panelLimit - 1);
 
 function registeredPanel(
   content: Panel,
@@ -76,22 +79,58 @@ export function RetainedPluginPanels({
     [retentions],
   );
 
-  const other = history.filter(
-    (entry) =>
-      !(
-        active?.pluginId === entry.content.pluginId &&
-        active.panelPath === entry.content.panelPath
-      ) &&
-      entry.retention.canRetain() &&
-      registeredPanel(entry.content, navPanels)?.generation ===
-        entry.generation,
+  const other = useMemo(
+    () =>
+      history.filter(
+        (entry) =>
+          !(
+            active?.pluginId === entry.content.pluginId &&
+            active.panelPath === entry.content.panelPath
+          ) &&
+          entry.retention.canRetain() &&
+          registeredPanel(entry.content, navPanels)?.generation ===
+            entry.generation,
+      ),
+    [active, history, navPanels],
+  );
+
+  const activeOther = useMemo(
+    () => (hiddenLimit > 0 ? other.slice(-hiddenLimit) : []),
+    [other],
+  );
+
+  const inactiveOther = useMemo(
+    () => (panelLimit > 0 ? other.slice(-panelLimit) : []),
+    [other],
+  );
+
+  const pruneRetentions = useCallback(
+    (kept: readonly { content: Panel }[]) => {
+      const keys = new Set(
+        kept.map((entry) =>
+          JSON.stringify([entry.content.pluginId, entry.content.panelPath]),
+        ),
+      );
+
+      for (const key of retentions.keys())
+        if (!keys.has(key)) retentions.delete(key);
+    },
+    [retentions],
   );
 
   useLayoutEffect(() => {
     if (!active) {
-      setHistory((previous) =>
-        other.length === previous.length ? previous : other,
-      );
+      setHistory((previous) => {
+        if (
+          inactiveOther.length === previous.length &&
+          inactiveOther.every((entry, index) => entry === previous[index])
+        )
+          return previous;
+
+        pruneRetentions(inactiveOther);
+
+        return inactiveOther;
+      });
 
       return;
     }
@@ -104,31 +143,32 @@ export function RetainedPluginPanels({
         last?.content.pluginId === active.pluginId &&
         last.content.panelPath === active.panelPath &&
         last.content.subPath === active.subPath &&
-        last.generation === generation
+        last.generation === generation &&
+        previous.length === activeOther.length + 1
       )
         return previous;
 
       const next = [
-        ...other.slice(1 - panelLimit),
+        ...activeOther,
         { content: active, generation, retention: retentionFor(active) },
       ];
 
-      const keys = new Set(
-        next.map((entry) =>
-          JSON.stringify([entry.content.pluginId, entry.content.panelPath]),
-        ),
-      );
-
-      for (const key of retentions.keys())
-        if (!keys.has(key)) retentions.delete(key);
+      pruneRetentions(next);
 
       return next;
     });
-  }, [active, generation, other, retentionFor, retentions]);
+  }, [
+    active,
+    activeOther,
+    generation,
+    inactiveOther,
+    pruneRetentions,
+    retentionFor,
+  ]);
 
   const panels = active
-    ? [...other.slice(1 - panelLimit).map((entry) => entry.content), active]
-    : other.map((entry) => entry.content);
+    ? [...activeOther.map((entry) => entry.content), active]
+    : inactiveOther.map((entry) => entry.content);
 
   return (
     <>

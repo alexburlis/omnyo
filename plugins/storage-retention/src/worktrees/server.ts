@@ -255,8 +255,14 @@ export function registerWorktrees(
   }
 
   function state() {
-    const next = new Date(Date.now());
-    next.setHours(next.getHours() + 3 - (next.getHours() % 3), 0, 0, 0);
+    const now = new Date(Date.now());
+    const next = new Date(now);
+    const currentBucket = Math.floor(now.getHours() / 3) * 3;
+    next.setHours(currentBucket, 49, 0, 0);
+
+    if (next.getTime() <= now.getTime()) {
+      next.setHours(currentBucket + 3, 49, 0, 0);
+    }
 
     return {
       ...record,
@@ -540,7 +546,7 @@ export function registerWorktrees(
       save({ ...record, review: enabled ? review : null });
   }
 
-  api.background.schedule("scan", "0 */3 * * *", () => {
+  api.background.schedule("scan", "49 */3 * * *", () => {
     scheduledFlight ??= scheduledScan().finally(() => {
       scheduledFlight = null;
     });

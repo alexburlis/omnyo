@@ -4,10 +4,55 @@ import type { Processor } from "unified";
 import { sameOriginWorkerUrl } from "@/lib/same-origin-worker-url";
 import markdownParseWorkerUrl from "./markdown-parse.worker.ts?worker&url";
 
-import {
-  markdownParseResponseSchema,
-  type MarkdownParseRequest,
-} from "./markdown-parse-protocol.js";
+import type { MarkdownParseRequest } from "./markdown-parse-protocol.js";
+
+const consumedTrees = new WeakSet<ParsedMarkdown>();
+
+type WorkerResponseEnvelope =
+  | {
+      id: number;
+      source: string;
+      directives: boolean;
+      tree: Root;
+    }
+  | {
+      id: number;
+      source: string;
+      directives: boolean;
+      error: string;
+    };
+
+function parseWorkerResponseEnvelope(
+  data: unknown,
+): WorkerResponseEnvelope | null {
+  if (typeof data !== "object" || data === null) return null;
+  const record = data as Record<string, unknown>;
+  const { id, source, directives } = record;
+
+  if (
+    typeof id !== "number" ||
+    !Number.isInteger(id) ||
+    id <= 0 ||
+    typeof source !== "string" ||
+    typeof directives !== "boolean"
+  ) {
+    return null;
+  }
+
+  if (typeof record.tree === "object" && record.tree !== null) {
+    const tree = record.tree as { type?: unknown; children?: unknown };
+
+    if (tree.type === "root" && Array.isArray(tree.children)) {
+      return { id, source, directives, tree: record.tree as Root };
+    }
+  }
+
+  if (typeof record.error === "string") {
+    return { id, source, directives, error: record.error };
+  }
+
+  return null;
+}
 
 interface ParsedMarkdown extends MarkdownParseRequest {
   tree: Root;
@@ -73,15 +118,13 @@ function failActive(message: string): void {
 function receiveMessage(event: MessageEvent<unknown>): void {
   if (slot.kind !== "busy") return;
   const { job, worker } = slot;
-  const parsed = markdownParseResponseSchema.safeParse(event.data);
+  const data = parseWorkerResponseEnvelope(event.data);
 
-  if (!parsed.success) {
+  if (data === null) {
     failActive("Markdown worker returned an invalid parse.");
 
     return;
   }
-
-  const data = parsed.data;
 
   if (
     data.id !== job.id ||
@@ -320,6 +363,12 @@ export function remarkPreparedMarkdown(
   this.parser = (value) => {
     if (value !== source) {
       throw new Error("Markdown parser received a different message.");
+    }
+
+    if (!consumedTrees.has(prepared)) {
+      consumedTrees.add(prepared);
+
+      return prepared.tree;
     }
 
     return structuredClone(prepared.tree);

@@ -34,6 +34,7 @@ interface TimelineGroupingContextEntry {
   threadId: string;
   orderingContext: TimelineOrderingContext;
   context: TimelineGroupingContext;
+  parentedBoundary: number | null;
   generation: string;
   maxSeq: number;
 }
@@ -94,11 +95,17 @@ function findReusableEntry(
   args: TimelineGroupingContextArgs,
   entries: readonly TimelineGroupingContextEntry[],
 ):
-  | { entry: TimelineGroupingContextEntry; parentedChanged: boolean }
+  | {
+      entry: TimelineGroupingContextEntry;
+      orderingChanged: boolean;
+      parentedChanged: boolean;
+    }
   | undefined {
   const exact = entries.find((entry) => entry.maxSeq === args.maxSeq);
 
-  if (exact !== undefined) return { entry: exact, parentedChanged: false };
+  if (exact !== undefined) {
+    return { entry: exact, orderingChanged: false, parentedChanged: false };
+  }
 
   for (const side of ["below", "above"] as const) {
     const entry = nearestEntry(entries, args.maxSeq, side);
@@ -111,11 +118,26 @@ function findReusableEntry(
       throughSequence: Math.max(entry.maxSeq, args.maxSeq),
     });
 
-    if (changes.ordering) continue;
+    if (changes.ordering) {
+      if (
+        side === "below" &&
+        !changes.parented &&
+        !changes.turnStarted &&
+        entry.parentedBoundary !== null
+      ) {
+        return { entry, orderingChanged: true, parentedChanged: false };
+      }
+
+      continue;
+    }
 
     if (!changes.parented && side === "below") entry.maxSeq = args.maxSeq;
 
-    return { entry, parentedChanged: changes.parented };
+    return {
+      entry,
+      orderingChanged: false,
+      parentedChanged: changes.parented,
+    };
   }
 
   return undefined;
@@ -137,7 +159,11 @@ export function getTimelineGroupingContext(
   cache.delete(key);
   const reusable = findReusableEntry(db, args, entries);
 
-  if (reusable !== undefined && !reusable.parentedChanged) {
+  if (
+    reusable !== undefined &&
+    !reusable.orderingChanged &&
+    !reusable.parentedChanged
+  ) {
     cache.set(key, [
       reusable.entry,
       ...entries.filter((entry) => entry !== reusable.entry),
@@ -147,9 +173,14 @@ export function getTimelineGroupingContext(
   }
 
   const orderingContext =
-    reusable?.entry.orderingContext ?? computeTimelineOrderingContext(db, args);
+    reusable !== undefined && !reusable.orderingChanged
+      ? reusable.entry.orderingContext
+      : computeTimelineOrderingContext(db, args);
 
-  const parentedBoundary = getFirstParentedTimelineBoundarySequence(db, args);
+  const parentedBoundary =
+    reusable !== undefined && !reusable.parentedChanged
+      ? reusable.entry.parentedBoundary
+      : getFirstParentedTimelineBoundarySequence(db, args);
 
   const context: TimelineGroupingContext = {
     acceptedTurnIds: orderingContext.acceptedTurnIds,
@@ -165,6 +196,7 @@ export function getTimelineGroupingContext(
       threadId: args.threadId,
       context,
       orderingContext,
+      parentedBoundary,
       generation,
       maxSeq: args.maxSeq,
     },

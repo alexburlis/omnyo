@@ -23,6 +23,9 @@ interface EventLoopWorkSnapshot {
   longestSynchronousWork: string | null;
   longestSynchronousWorkWallMs: number | null;
   longestSynchronousWorkCpuMs: number | null;
+  gcCount?: number;
+  gcMaxMs?: number;
+  gcTotalMs?: number;
 }
 
 const activeFrames = new Map<number, EventLoopWorkFrame>();
@@ -36,6 +39,12 @@ let nextFrameId = 1;
 const MAJOR_GC_PAUSE_THRESHOLD_MS = 50;
 
 let lastCompleted: CompletedEventLoopWork | null = null;
+
+let gcCount = 0;
+
+let gcTotalMs = 0;
+
+let gcMaxMs = 0;
 
 function gcKindLabel(kind: number | undefined): string {
   switch (kind) {
@@ -56,6 +65,17 @@ export function recordGcPauseForEventLoopWork(
   durationMs: number,
   kind?: number,
 ): void {
+  if (!Number.isFinite(durationMs) || durationMs < 0) {
+    return;
+  }
+
+  gcCount += 1;
+  gcTotalMs += durationMs;
+
+  if (durationMs > gcMaxMs) {
+    gcMaxMs = durationMs;
+  }
+
   if (
     kind !== constants.NODE_PERFORMANCE_GC_MAJOR &&
     kind !== constants.NODE_PERFORMANCE_GC_INCREMENTAL
@@ -197,6 +217,13 @@ function getEventLoopWorkSnapshot(): EventLoopWorkSnapshot {
         : roundDurationMs(longest.cpuMs),
     longestSynchronousWorkWallMs:
       longest === null ? null : roundDurationMs(longest.durationMs),
+    ...(gcCount > 0
+      ? {
+          gcCount,
+          gcMaxMs: roundDurationMs(gcMaxMs),
+          gcTotalMs: roundDurationMs(gcTotalMs),
+        }
+      : {}),
   };
 }
 
@@ -216,6 +243,9 @@ export function currentEventLoopWorkLabel(): string | null {
 export function takeEventLoopWorkWindowSnapshot(): EventLoopWorkSnapshot {
   const snapshot = getEventLoopWorkSnapshot();
   longestSynchronousWork = null;
+  gcCount = 0;
+  gcTotalMs = 0;
+  gcMaxMs = 0;
 
   return snapshot;
 }
@@ -253,5 +283,8 @@ export function resetEventLoopWorkForTests(): void {
   activeFrames.clear();
   longestSynchronousWork = null;
   lastCompleted = null;
+  gcCount = 0;
+  gcTotalMs = 0;
+  gcMaxMs = 0;
   nextFrameId = 1;
 }

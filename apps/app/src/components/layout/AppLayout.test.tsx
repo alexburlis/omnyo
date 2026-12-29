@@ -1095,6 +1095,50 @@ describe("AppLayout sidebar resize drag", () => {
       document.querySelector('[data-testid="iframe-drag-guard-overlay"]'),
     ).toBeNull();
   });
+
+  it("mutates sidebar width directly during drag without re-rendering layout children", () => {
+    window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, "320");
+    let childRenders = 0;
+
+    function RenderCounter() {
+      childRenders += 1;
+
+      return <div>Counter</div>;
+    }
+
+    renderLayout(APP_ROUTE, <RenderCounter />);
+
+    const handle = screen.getByTestId("resize-handle");
+    const gap = document.querySelector('[data-sidebar="gap"]');
+    const panel = document.querySelector('[data-sidebar="panel"]');
+
+    act(() => {
+      fireEvent.mouseDown(handle, { clientX: 320 });
+    });
+
+    const rendersAfterDragStart = childRenders;
+
+    act(() => {
+      fireEvent.mouseMove(window, { clientX: 360 });
+    });
+    flushFrames();
+    act(() => {
+      fireEvent.mouseMove(window, { clientX: 410 });
+    });
+    flushFrames();
+
+    expect(widthVar(gap)).toBe("410px");
+    expect(widthVar(panel)).toBe("410px");
+    expect(childRenders).toBe(rendersAfterDragStart);
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe("320");
+
+    act(() => {
+      fireEvent.mouseUp(window);
+    });
+    expect(widthVar(gap)).toBe("410px");
+    expect(widthVar(panel)).toBe("410px");
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe("410");
+  });
 });
 
 describe("AppLayout plugin overlay contexts", () => {

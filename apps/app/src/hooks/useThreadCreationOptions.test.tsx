@@ -2075,4 +2075,46 @@ describe("useThreadCreationOptions", () => {
       "claude-sonnet-5",
     ]);
   });
+
+  it("routes a cold component-local thread directly to hostId when cached provider list declares host scope", async () => {
+    const hostScoped = executionOptionsResponse();
+    const [provider] = hostScoped.providers;
+
+    if (provider === undefined) throw new Error("fixture has no provider");
+    provider.capabilities = {
+      ...provider.capabilities,
+      modelCatalogScope: "host",
+    };
+
+    writeCachedProviderList(
+      providerListCacheKey({ environmentId: null, hostId: "host_follow_up" }),
+      hostScoped.providers,
+    );
+    vi.mocked(sdk.system.executionOptions).mockResolvedValue(hostScoped);
+
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      environmentId: "env_follow_up",
+      environmentHostId: "host_follow_up",
+      resetKey: "thr_cached_host_scope",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "global-model",
+      initialReasoningLevel: "medium",
+      initialPermissionMode: "full",
+    });
+
+    await waitFor(() => {
+      expect(sdk.system.executionOptions).toHaveBeenCalledTimes(1);
+      expect(sdk.system.executionOptions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          environmentId: undefined,
+          hostId: "host_follow_up",
+          providerId: GLOBAL_PROVIDER_ID,
+        }),
+      );
+      expect(result.current.executionOptionsRouting).toEqual({
+        hostId: "host_follow_up",
+      });
+    });
+  });
 });

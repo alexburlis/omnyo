@@ -259,4 +259,100 @@ describe("BrowserTabContent persistent navigation", () => {
     act(() => harness.emitNativeFocus("browser:test"));
     expect(onNativeFocus).toHaveBeenCalledTimes(1);
   });
+
+  it("coalesces ResizeObserver and window resize bounds syncs into one rAF and cancels on unmount", () => {
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+
+    globalThis.ResizeObserver = class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallbacks.push(callback);
+      }
+
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        const id = nextRafId;
+        nextRafId += 1;
+        rafCallbacks.set(id, callback);
+
+        return id;
+      });
+
+    const cancelSpy = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation((id) => {
+        rafCallbacks.delete(id);
+      });
+
+    try {
+      const harness = createBrowserChromeHarness();
+      const setBounds = vi.spyOn(harness.api, "setBounds");
+
+      const view = renderBrowserChrome(harness, "https://example.com/docs", {
+        canHandleBrowserCommands: true,
+        canShowNativeBrowserView: true,
+      });
+
+      const content = view.container.querySelector(
+        "[data-app-browser] > div:last-child",
+      ) as HTMLElement;
+
+      let left = 100;
+      content.getBoundingClientRect = () =>
+        DOMRect.fromRect({ x: left, y: 50, width: 400, height: 300 });
+
+      setBounds.mockClear();
+      left = 140;
+      act(() => {
+        for (const callback of resizeCallbacks) {
+          callback([], {} as ResizeObserver);
+        }
+
+        window.dispatchEvent(new Event("resize"));
+        window.dispatchEvent(new Event("resize"));
+      });
+
+      expect(setBounds).not.toHaveBeenCalled();
+      expect(rafCallbacks.size).toBe(1);
+
+      act(() => {
+        const entries = [...rafCallbacks.entries()];
+        rafCallbacks.clear();
+
+        for (const [, callback] of entries) {
+          callback(16);
+        }
+      });
+
+      expect(setBounds).toHaveBeenCalledTimes(1);
+      expect(setBounds).toHaveBeenLastCalledWith({
+        tabId: "browser:test",
+        bounds: { x: 140, y: 50, width: 400, height: 300 },
+      });
+
+      setBounds.mockClear();
+      left = 180;
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(rafCallbacks.size).toBe(1);
+      view.unmount();
+      expect(cancelSpy).toHaveBeenCalled();
+      expect(rafCallbacks.size).toBe(0);
+      expect(setBounds).not.toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
 });

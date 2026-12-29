@@ -36,6 +36,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { secondaryPanelWidthLimits } from "@/lib/split-layout/sizing";
 import { SecondaryPanelMinimumContext } from "./secondaryPanelSizing";
 import {
+  getSecondaryPanelWidthAtom,
+  SecondaryPanelWidthContext,
   resizingSecondaryPanelIdAtom,
   secondaryPanelWidthPercentAtom,
 } from "./threadSecondaryPanelAtoms";
@@ -1377,7 +1379,7 @@ describe("ThreadSecondaryPanel card inspector", () => {
     ).toBe(true);
   });
 
-  it("uses a full-height border and inset-y-0 resize seam below the continuous pane header", () => {
+  it("fades both ends of the inspector seam without masking its resize target", () => {
     const { container } = renderPanel({
       appearance: "inspector",
       isConversationCollapsed: false,
@@ -1386,7 +1388,7 @@ describe("ThreadSecondaryPanel card inspector", () => {
 
     const inspector = container.querySelector("[data-thread-inspector]");
     expect(inspector?.classList.contains("border-l")).toBe(true);
-    expect(inspector?.classList.contains("border-(--card-edge)")).toBe(true);
+    expect(inspector?.classList.contains("border-transparent")).toBe(true);
     expect(inspector?.classList.contains("before:top-12")).toBe(false);
 
     const boundary = screen.getByRole("separator", {
@@ -1397,6 +1399,8 @@ describe("ThreadSecondaryPanel card inspector", () => {
     expect(seam?.classList.contains("top-12")).toBe(false);
     expect(seam?.classList.contains("inset-y-0")).toBe(true);
     expect(seam?.classList.contains("bg-(--card-edge)")).toBe(true);
+    expect(seam?.className).toContain("mask-image:linear-gradient");
+    expect(boundary.className).not.toContain("mask-image");
     expect(
       boundary
         .querySelector("[data-panel-resize-hit-target]")
@@ -1492,10 +1496,13 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
     expect(Number(secondaryPanel?.style.flexGrow)).toBeCloseTo(30);
   });
 
-  it("isolates drag resize state and live width from already-open sibling split panes", () => {
+  it.each([false, true])("isolates pane drags (per chat: %s)", (perChat) => {
     const { queryClient } = createQueryClientTestHarness();
     const store = createStore();
-    store.set(secondaryPanelWidthPercentAtom, 50);
+    const width1 = getSecondaryPanelWidthAtom(perChat ? "thr_left" : null);
+    const width2 = getSecondaryPanelWidthAtom(perChat ? "thr_right" : null);
+    store.set(width1, 50);
+    store.set(width2, 50);
 
     const setPointerCapture = vi.fn();
     const releasePointerCapture = vi.fn();
@@ -1549,64 +1556,42 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
       value: () => true,
     });
 
+    const renderPane = (id: string, width: typeof width1) => (
+      <SecondaryPanelWidthContext.Provider value={width}>
+        <PanelGroup direction="horizontal" data-split-resize-grid-root="">
+          <Panel defaultSize={50} minSize={10} order={1}>
+            <div />
+          </Panel>
+          <ThreadSecondaryPanel
+            activeTab={createThreadInfoFixedPanelTab()}
+            appearance="inspector"
+            canUseGitUi={false}
+            fixedTabs={infoFixedTabs}
+            tabs={[]}
+            isOpen
+            isConversationCollapsed={false}
+            metadataContent={null}
+            onClose={noop}
+            onCollapse={noop}
+            onTabReorder={noop}
+            onOpenNewTab={noop}
+            onPanelFocus={noop}
+            onToggleConversationCollapse={noop}
+            renderAsDrawer={false}
+            resizablePanelId={id}
+          />
+        </PanelGroup>
+      </SecondaryPanelWidthContext.Provider>
+    );
+
     try {
       const { container } = render(
         <QueryClientProvider client={queryClient}>
           <Provider store={store}>
             <TooltipProvider>
               <div>
-                <PanelGroup
-                  direction="horizontal"
-                  data-split-resize-grid-root=""
-                >
-                  <Panel defaultSize={50} minSize={10} order={1}>
-                    <div />
-                  </Panel>
-                  <ThreadSecondaryPanel
-                    activeTab={createThreadInfoFixedPanelTab()}
-                    appearance="inspector"
-                    canUseGitUi={false}
-                    fixedTabs={infoFixedTabs}
-                    tabs={[]}
-                    isOpen
-                    isConversationCollapsed={false}
-                    metadataContent={null}
-                    onClose={noop}
-                    onCollapse={noop}
-                    onTabReorder={noop}
-                    onOpenNewTab={noop}
-                    onPanelFocus={noop}
-                    onToggleConversationCollapse={noop}
-                    renderAsDrawer={false}
-                    resizablePanelId="panel-pane-1"
-                  />
-                </PanelGroup>
-                <PanelGroup
-                  direction="horizontal"
-                  data-split-resize-grid-root=""
-                >
-                  <Panel defaultSize={50} minSize={10} order={1}>
-                    <div />
-                  </Panel>
-                  <ThreadSecondaryPanel
-                    activeTab={createThreadInfoFixedPanelTab()}
-                    appearance="inspector"
-                    canUseGitUi={false}
-                    fixedTabs={infoFixedTabs}
-                    tabs={[]}
-                    isOpen
-                    isConversationCollapsed={false}
-                    metadataContent={null}
-                    onClose={noop}
-                    onCollapse={noop}
-                    onTabReorder={noop}
-                    onOpenNewTab={noop}
-                    onPanelFocus={noop}
-                    onToggleConversationCollapse={noop}
-                    renderAsDrawer={false}
-                    resizablePanelId="panel-pane-2"
-                  />
-                </PanelGroup>
+                {renderPane("panel-pane-1", width1)}
+                {renderPane("panel-pane-2", width2)}
               </div>
             </TooltipProvider>
           </Provider>
@@ -1682,7 +1667,16 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
       expect(store.get(resizingSecondaryPanelIdAtom)).toBeNull();
       expect(Number(panel1.style.flexGrow)).toBeCloseTo(35, 1);
       expect(Number(panel2.style.flexGrow)).toBe(50);
-      expect(store.get(secondaryPanelWidthPercentAtom)).toBeCloseTo(35, 1);
+      expect(store.get(width1)).toBeCloseTo(35, 1);
+
+      if (perChat) {
+        expect(store.get(width2)).toBe(50);
+        expect(store.get(secondaryPanelWidthPercentAtom)).toBe(50);
+        const reload = createStore();
+        const unsubscribe = reload.sub(width1, noop);
+        expect(reload.get(width1)).toBeCloseTo(35, 1);
+        unsubscribe();
+      }
     } finally {
       if (originalSetPointerCapture) {
         Object.defineProperty(

@@ -384,7 +384,7 @@ describe("resolveSystemExecutionOptions", () => {
         responder.requests.filter(
           (request) => request.command.type === "provider.health",
         ),
-      ).toHaveLength(4);
+      ).toHaveLength(6);
 
       const modelRequest = responder.requests.find(
         (request) => request.command.type === "provider.list_models",
@@ -553,8 +553,6 @@ describe("resolveSystemExecutionOptions", () => {
         "codex",
         "claude-code",
         "pi",
-        "acp-cursor",
-        "acp-antigravity",
       ]);
       expect(response.modelLoadError).toEqual({
         providerId: "codex",
@@ -708,7 +706,7 @@ describe("resolveSystemExecutionOptions", () => {
             responder.requests.filter(
               (request) => request.command.type === "provider.health",
             ),
-          ).toHaveLength(failStatusRequest ? 0 : 4);
+          ).toHaveLength(failStatusRequest ? 0 : 6);
           expect(
             responder.requests.filter(
               (request) => request.command.type === "provider.list_models",
@@ -1250,7 +1248,7 @@ describe("resolveSystemExecutionOptions", () => {
           responder.requests.filter(
             (request) => request.command.type === "provider.health",
           ),
-        ).toHaveLength(4);
+        ).toHaveLength(6);
 
         const modelRequest = responder.requests.find(
           (request) => request.command.type === "provider.list_models",
@@ -1304,7 +1302,7 @@ describe("resolveSystemExecutionOptions", () => {
         registry.markRegistrationsSettled();
 
         expect((await providersPromise).map((provider) => provider.id)).toEqual(
-          ["codex", "claude-code", "pi", "acp-cursor", "acp-antigravity"],
+          ["codex", "claude-code", "pi"],
         );
       },
     );
@@ -1676,6 +1674,69 @@ describe("resolveSystemExecutionOptions provider model catalog", () => {
           expect(await listIds()).not.toContain("acp-opencode");
         });
         expect(healthCount()).toBe(2 * probeCount);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("keeps serving cached installed-only providers when background revalidation hits a transient error", async () => {
+    await withTestHarness({}, async (harness) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+
+      try {
+        const start = 1_800_000_000_000;
+        vi.setSystemTime(start);
+
+        const { host, session } = seedHostSession(harness.deps, {
+          id: "host-installed-only-transient-error",
+        });
+
+        let fail = false;
+
+        const responder = registerHostRpcResponder(harness, {
+          hostId: host.id,
+          sessionId: session.id,
+          handle: (request) => {
+            if (request.command.type !== "provider.health") {
+              throw new Error(`Unexpected RPC command ${request.command.type}`);
+            }
+
+            if (fail) {
+              return {
+                ok: false,
+                errorCode: "host_unavailable",
+                errorMessage: "Temporary timeout",
+              };
+            }
+
+            return {
+              ok: true,
+              result: providerDiscoveryHealth(
+                request.command.providerId === "acp-opencode",
+              ),
+            };
+          },
+        });
+
+        const listIds = async () =>
+          (
+            await listSystemProviderInfos(harness.deps, { hostId: host.id })
+          ).map((provider) => provider.id);
+
+        expect(await listIds()).toContain("acp-opencode");
+        const initialCount = responder.requests.length;
+
+        vi.setSystemTime(start + 5 * 60_000);
+        fail = true;
+        expect(await listIds()).toContain("acp-opencode");
+        await vi.waitFor(() => {
+          expect(responder.requests.length).toBe(2 * initialCount);
+        });
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+        expect(await listIds()).toContain("acp-opencode");
+        expect(responder.requests.length).toBe(2 * initialCount);
       } finally {
         vi.useRealTimers();
       }

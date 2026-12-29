@@ -190,6 +190,7 @@ function renderLayout(args: RenderLayoutArgs) {
           onClose={renderArgs.onClose ?? noop}
           onPreloadPanel={renderArgs.onPreloadPanel}
           panelGroupKey={renderArgs.panelGroupKey}
+          widthThreadId={renderArgs.resetKey}
           resetKey={renderArgs.resetKey}
           reportToPane={renderArgs.reportToPane}
           drawerLabel="Details"
@@ -407,6 +408,30 @@ describe("SecondaryPanelLayout", () => {
       settled,
     ]);
     expect(screen.getByTestId("main-content")).toBe(mainContent);
+  });
+
+  it("restores widths across open and closed chats without remounting the timeline", () => {
+    const view = renderLayout({
+      isCompactViewport: false,
+      open: true,
+      panelGroupKey: "thread-detail",
+      renderPanel: createPanelRenderer(),
+      resetKey: "thr_a",
+    });
+
+    const main = screen.getByTestId("main-content");
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+
+    jotaiState.persistedWidthPercent = 65;
+    view.rerenderWith({ resetKey: "thr_b" });
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([35, 65]);
+    view.rerenderWith({ open: false });
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([100, 0]);
+
+    jotaiState.persistedWidthPercent = 40;
+    view.rerenderWith({ resetKey: "thr_a", open: true });
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+    expect(screen.getByTestId("main-content")).toBe(main);
   });
 
   it("waits for a secondary panel before applying a two-panel layout", () => {
@@ -881,5 +906,80 @@ describe("compact sidebar and right panel", () => {
     expect(onPreloadPanel).toHaveBeenCalledOnce();
     expect(screen.queryByTestId("drawer-secondary-panel")).toBeNull();
     expect(screen.getByTestId("drawer-fallback")).not.toBeNull();
+  });
+
+  it("skips per-pixel re-renders during in-bounds resize and clamps immediately on bounds violation", () => {
+    vi.useFakeTimers();
+    const frames = installAnimationFrameQueue();
+    let resizeCallback: ResizeObserverCallback | undefined;
+
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resizeCallback = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 1000,
+    } as DOMRect);
+
+    jotaiState.persistedWidthPercent = 40;
+    panelGroupState.getLayout.mockReturnValue([60, 40]);
+
+    const renderPanel = createPanelRenderer();
+
+    try {
+      renderLayout({
+        isCompactViewport: false,
+        open: true,
+        renderPanel,
+        resetKey: "resize-perf",
+      });
+
+      const initialRenderCount = renderPanel.mock.calls.length;
+      panelGroupState.setLayout.mockClear();
+
+      const notifyWidth = (width: number) => {
+        act(() => {
+          resizeCallback?.(
+            [
+              {
+                borderBoxSize: [{ inlineSize: width, blockSize: 600 }],
+              } as unknown as ResizeObserverEntry,
+            ],
+            {} as ResizeObserver,
+          );
+          frames.flushAll();
+        });
+      };
+
+      notifyWidth(995);
+      notifyWidth(990);
+      notifyWidth(985);
+      expect(renderPanel).toHaveBeenCalledTimes(initialRenderCount);
+      expect(panelGroupState.setLayout).not.toHaveBeenCalled();
+
+      notifyWidth(500);
+      expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([52, 48]);
+      expect(Number(screen.getByTestId("main-panel").dataset.minSize)).toBe(52);
+
+      panelGroupState.getLayout.mockReturnValue([52, 48]);
+      const rendersAfterClamp = renderPanel.mock.calls.length;
+      notifyWidth(1000);
+      expect(renderPanel).toHaveBeenCalledTimes(rendersAfterClamp);
+
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
+      expect(Number(screen.getByTestId("main-panel").dataset.minSize)).toBe(36);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

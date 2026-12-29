@@ -67,8 +67,8 @@ const queries: { sql: string; durationMs: number; cpuDurationMs: number }[] =
 
 const db = createConnection(data.databasePath, {
   readonly: true,
-  cacheSizeKiB: 4096,
-  mmapSizeBytes: 33_554_432,
+  cacheSizeKiB: 2048,
+  mmapSizeBytes: 0,
   slowQueryThresholdMs: 250,
   slowQueryLogger: {
     info: (fields) => {

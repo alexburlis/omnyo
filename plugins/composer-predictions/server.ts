@@ -465,7 +465,7 @@ export default async function plugin(api: PluginApi) {
       message: predictionSkipMessages[reason],
     };
 
-    api.log.info(`Prediction skipped: ${JSON.stringify(skip)}`);
+    api.log.debug(`Prediction skipped: ${JSON.stringify(skip)}`);
     void skipStore.set(
       threadId,
       skip,
@@ -2509,41 +2509,12 @@ export default async function plugin(api: PluginApi) {
     },
     {
       experimental_eventTypes: [
-        "thread/started",
-        "thread/identity",
         "turn/started",
         "turn/completed",
-        "turn/input/accepted",
-        "thread/name/updated",
         "thread/compacted",
         "thread/context/cleared",
-        "thread/goal/updated",
-        "thread/goal/cleared",
-        "item/backgroundTask/progress",
-        "item/backgroundTask/completed",
-        "item/delegation/progress",
-        "item/delegation/completed",
-        "provider/error",
-        "provider/rateLimits/updated",
-        "provider.env-resolved",
-        "thread/extensionState/updated",
-        "provider/warning",
-        "provider/modelFallback",
-        "provider/unhandled",
-        "client/thread/start",
-        "client/turn/requested",
-        "client/turn/rejected",
-        "client/turn/start",
-        "system/error",
-        "system/manager/user_message",
         "system/thread/interrupted",
-        "system/operation",
-        "system/interaction/lifecycle",
-        "system/permissionGrant/lifecycle",
-        "system/userQuestion/lifecycle",
-        "system/thread-provisioning",
-        "system/git-activity",
-        "system/provider-turn-watchdog",
+        "client/turn/requested",
       ],
     },
   );

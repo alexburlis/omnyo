@@ -33,6 +33,12 @@ const electronMock = vi.hoisted(() => {
       width: number;
       height: number;
     } | null = null;
+    public readonly boundsCalls: Array<{
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }> = [];
 
     public visible: boolean | null = null;
     public destroyed = false;
@@ -89,6 +95,7 @@ const electronMock = vi.hoisted(() => {
       height: number;
     }): void {
       this.bounds = bounds;
+      this.boundsCalls.push(bounds);
     }
 
     setVisible(visible: boolean): void {
@@ -351,5 +358,41 @@ describe("createDesktopToastOverlayManager", () => {
 
     manager.destroyAll();
     expect(third.destroyed).toBe(true);
+  });
+
+  it("skips redundant setBounds when the clamped rect is unchanged and re-applies after hide", () => {
+    const host = new FakeHostWindow();
+
+    const manager = createDesktopToastOverlayManager({
+      preloadPath: "/tmp/toast-overlay-preload.cjs",
+    });
+
+    manager.sync(host, makeState());
+    const view = electronMock.createdViews[0]!;
+    expect(view.boundsCalls).toHaveLength(1);
+
+    view.finishLoad?.();
+    expect(view.boundsCalls).toHaveLength(1);
+
+    manager.sync(
+      host,
+      makeState({
+        items: [{ ...makeState().items[0]!, title: "Updated title" }],
+      }),
+    );
+    expect(view.boundsCalls).toHaveLength(1);
+
+    manager.sync(
+      host,
+      makeState({ bounds: { x: 840, y: 60, width: 340, height: 120 } }),
+    );
+    expect(view.boundsCalls).toHaveLength(2);
+
+    manager.clear(host);
+    manager.sync(
+      host,
+      makeState({ bounds: { x: 840, y: 60, width: 340, height: 120 } }),
+    );
+    expect(view.boundsCalls).toHaveLength(3);
   });
 });

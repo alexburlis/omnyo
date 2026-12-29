@@ -9,7 +9,6 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { flushSync } from "react-dom";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -439,11 +438,7 @@ function useTrackWidths(
     const observer = new ResizeObserver(() => {
       const next = readTrackWidths(root, track);
 
-      flushSync(() =>
-        setWidths((current) =>
-          sameTrackWidths(current, next) ? current : next,
-        ),
-      );
+      setWidths((current) => (sameTrackWidths(current, next) ? current : next));
     });
 
     observerRef.current = observer;

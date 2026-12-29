@@ -3643,42 +3643,25 @@ interface DesktopBrowserWindowLifecycleArgs {
   manager: DesktopBrowserViewManager;
 }
 
-const WINDOW_RESIZE_SETTLE_MS = 200;
-
 function registerDesktopBrowserWindowLifecycle({
   browserWindow,
   manager,
 }: DesktopBrowserWindowLifecycleArgs): void {
   const hostWebContentsId = browserWindow.webContents.id;
-  let resizeSettleTimer: NodeJS.Timeout | null = null;
 
-  const endWindowResize = () => {
-    if (resizeSettleTimer !== null) {
-      clearTimeout(resizeSettleTimer);
-      resizeSettleTimer = null;
-    }
-
+  const syncWindowBounds = () => {
     if (!browserWindow.isDestroyed()) {
-      manager.endWindowResize(browserWindow);
+      manager.beginWindowResize(browserWindow);
     }
   };
 
-  browserWindow.on("resize", () => {
-    manager.beginWindowResize(browserWindow);
-
-    if (resizeSettleTimer !== null) {
-      clearTimeout(resizeSettleTimer);
+  browserWindow.on("resize", syncWindowBounds);
+  browserWindow.on("resized", () => {
+    if (!browserWindow.isDestroyed()) {
+      manager.endWindowResize(browserWindow);
     }
-
-    resizeSettleTimer = setTimeout(endWindowResize, WINDOW_RESIZE_SETTLE_MS);
   });
-  browserWindow.on("resized", endWindowResize);
   browserWindow.once("closed", () => {
-    if (resizeSettleTimer !== null) {
-      clearTimeout(resizeSettleTimer);
-      resizeSettleTimer = null;
-    }
-
     manager.releaseWindow(hostWebContentsId);
   });
 }
@@ -4716,10 +4699,6 @@ async function runDesktopApp(): Promise<void> {
     preloadPath: toastOverlayPreloadPath,
     onRaised: (hostId) => desktopFindViewManager?.raise(hostId),
   });
-  registerDesktopWindowPaletteIpc(trustedApplicationIpc, [
-    desktopFindViewManager,
-    desktopToastOverlayManager,
-  ]);
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
     (event, payload: unknown) => {
@@ -4808,7 +4787,13 @@ async function runDesktopApp(): Promise<void> {
           splitNavigationCommandsByWebContentsId.get(hostWebContentsId),
       });
     },
+    shouldUseDarkColors: () => nativeTheme.shouldUseDarkColors,
   });
+  registerDesktopWindowPaletteIpc(trustedApplicationIpc, [
+    desktopFindViewManager,
+    desktopToastOverlayManager,
+    desktopBrowserViewManager,
+  ]);
   registerDesktopBrowserIpc(
     desktopBrowserViewManager,
     applicationIpcSenderOptions,

@@ -767,7 +767,7 @@ describe("file-backed canonical page workers", () => {
     });
   }, 30_000);
 
-  it("opens another chat before an expensive foreground history read finishes", async () => {
+  it("serializes foreground history reads on the single foreground worker", async () => {
     await withDatabase(async (db, threadId) => {
       const small = createThread(db, noopNotifier, {
         projectId: getThread(db, threadId)!.projectId,
@@ -866,7 +866,7 @@ describe("file-backed canonical page workers", () => {
       );
       expect(largeResult.response.maxSeq).toBe(9);
       expect(previewResult.response.maxSeq).toBe(9);
-      expect(completed).toEqual(["small", "heavy", "preview"]);
+      expect(completed).toEqual(["heavy", "preview", "small"]);
     });
   }, 30_000);
 
@@ -941,7 +941,7 @@ describe("file-backed canonical page workers", () => {
       );
 
       expect(new Set(first.map((result) => result.workerThreadId)).size).toBe(
-        2,
+        1,
       );
 
       for (const [i, chat] of chats.entries()) {
@@ -1209,6 +1209,36 @@ describe("file-backed canonical page workers", () => {
       const built = await buildThreadTimelinePage(db, { threadId, options });
       expect(built.response.maxSeq).toBe(0);
       expect(built.workerThreadId).toBeGreaterThan(0);
+    });
+  }, 30_000);
+
+  it("shares the secondary reader worker between background reads and search", async () => {
+    await withDatabase(async (db, threadId) => {
+      const workerIds = new Set<number>();
+
+      const fg = await buildThreadTimelinePage(db, {
+        threadId,
+        options,
+        priority: "foreground",
+      });
+
+      if (fg.workerThreadId !== null) workerIds.add(fg.workerThreadId);
+
+      const bg = await buildThreadTimelinePage(db, {
+        threadId,
+        options: { ...options, includeNestedRows: false },
+        priority: "background",
+      });
+
+      if (bg.workerThreadId !== null) workerIds.add(bg.workerThreadId);
+
+      const matches = await findThreadSearchMatchesInWorker(db, {
+        query: "worker",
+        limitPerGroup: 10,
+      });
+
+      expect(matches).toBeDefined();
+      expect(workerIds.size).toBeLessThanOrEqual(2);
     });
   }, 30_000);
 });

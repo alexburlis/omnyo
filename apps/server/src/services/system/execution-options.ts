@@ -273,8 +273,10 @@ async function listInstalledPluginProviderInfos(
         if (cached === undefined) {
           deps.providerRegistry.rememberInstalled(cacheKey, installed);
         } else {
-          void deps.providerRegistry.revalidateInstalled(cacheKey, () =>
-            probe(createProviderListingBudget()),
+          void deps.providerRegistry.revalidateInstalled(
+            cacheKey,
+            () => probe(createProviderListingBudget()),
+            { keepOnError: canOmitProviderDiscoveryForError },
           );
         }
 

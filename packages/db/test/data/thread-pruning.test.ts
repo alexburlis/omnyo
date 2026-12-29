@@ -20,6 +20,7 @@ import {
 import {
   advanceThreadPruning,
   getNextThreadPruningPolicy,
+  pruneStaleThreadPruningCursors,
 } from "../../src/data/thread-pruning.js";
 import type { ThreadPruningPolicy } from "../../src/data/thread-pruning.js";
 import {
@@ -1683,6 +1684,231 @@ describe("thread pruning", () => {
         .all();
 
       expect(remaining.map((r) => r.id)).toEqual(["evt_d1"]);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("compacts superseded item/started rows between 128 B and 512 B", () => {
+    const f = setup();
+
+    try {
+      const startData = JSON.stringify({
+        item: {
+          type: "fileChange",
+          id: "fc_small",
+          changes: [
+            {
+              path: "src/example/path/with-some-extra-length.ts",
+              kind: "update",
+              diff: "+".repeat(120),
+            },
+          ],
+          status: "pending",
+          approvalStatus: null,
+        },
+      });
+
+      const byteLength = Buffer.byteLength(startData, "utf8");
+      expect(byteLength).toBeGreaterThan(128);
+      expect(byteLength).toBeLessThan(512);
+
+      f.db
+        .insert(events)
+        .values([
+          {
+            id: "evt_small_start",
+            threadId: f.thread.id,
+            scopeKind: "turn",
+            turnId: "turn_small",
+            sequence: 1,
+            type: "item/started",
+            itemId: "fc_small",
+            itemKind: "fileChange",
+            data: startData,
+            createdAt: 1,
+          },
+          {
+            id: "evt_small_done",
+            threadId: f.thread.id,
+            scopeKind: "turn",
+            turnId: "turn_small",
+            sequence: 2,
+            type: "item/completed",
+            itemId: "fc_small",
+            itemKind: "fileChange",
+            data: startData.replace('"pending"', '"completed"'),
+            createdAt: 2,
+          },
+        ])
+        .run();
+
+      markThreadPruningWork(f.db, [f.thread.id]);
+      const results = cycle(f, "superseded-starts");
+      expect(results.reduce((sum, r) => sum + r.removed, 0)).toBe(1);
+
+      const updated = f.db
+        .select({ data: events.data })
+        .from(events)
+        .where(eq(events.id, "evt_small_start"))
+        .get();
+
+      expect(JSON.parse(updated!.data).item.changes).toEqual([]);
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("cleans up stale per-thread pruning cursors for archived and deleted threads while keeping global and live ones", () => {
+    const f = setup();
+
+    try {
+      const archived = createThread(f.db, noopNotifier, {
+        projectId: f.project.id,
+        providerId: "codex",
+      });
+
+      const deleted = createThread(f.db, noopNotifier, {
+        projectId: f.project.id,
+        providerId: "codex",
+      });
+
+      archiveThread(f.db, noopNotifier, archived.id);
+      f.db
+        .update(threads)
+        .set({ deletedAt: Date.now() })
+        .where(eq(threads.id, deleted.id))
+        .run();
+
+      f.db
+        .insert(threadPruningCursors)
+        .values([
+          {
+            policy: "deltas",
+            scope: "",
+            threadId: null,
+            version: 1,
+            updatedAt: 1,
+          },
+          {
+            policy: "deltas",
+            scope: f.thread.id,
+            threadId: f.thread.id,
+            version: 1,
+            updatedAt: 1,
+          },
+          {
+            policy: "deltas",
+            scope: archived.id,
+            threadId: archived.id,
+            version: 1,
+            updatedAt: 1,
+          },
+          {
+            policy: "deltas",
+            scope: deleted.id,
+            threadId: deleted.id,
+            version: 1,
+            updatedAt: 1,
+          },
+        ])
+        .run();
+
+      expect(pruneStaleThreadPruningCursors(f.db)).toBe(2);
+
+      const remaining = f.db
+        .select({ scope: threadPruningCursors.scope })
+        .from(threadPruningCursors)
+        .all()
+        .map((row) => row.scope)
+        .sort();
+
+      expect(remaining).toEqual(["", f.thread.id].sort());
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("skips active threads while advancing idle and archived threads under onlyIdleOrArchived", () => {
+    const f = setup();
+
+    try {
+      const idle = createThread(f.db, noopNotifier, {
+        projectId: f.project.id,
+        providerId: "codex",
+      });
+
+      f.db
+        .update(threads)
+        .set({ status: "active" })
+        .where(eq(threads.id, f.thread.id))
+        .run();
+      f.db
+        .update(threads)
+        .set({ status: "idle" })
+        .where(eq(threads.id, idle.id))
+        .run();
+
+      f.db
+        .insert(events)
+        .values([
+          {
+            id: "active-1",
+            threadId: f.thread.id,
+            sequence: 1,
+            scopeKind: "turn",
+            turnId: "turn",
+            type: "turn/diff/updated",
+            data: '{"diff":"a"}',
+            createdAt: 1,
+          },
+          {
+            id: "active-2",
+            threadId: f.thread.id,
+            sequence: 2,
+            scopeKind: "turn",
+            turnId: "turn",
+            type: "turn/diff/updated",
+            data: '{"diff":"b"}',
+            createdAt: 2,
+          },
+          {
+            id: "idle-1",
+            threadId: idle.id,
+            sequence: 1,
+            scopeKind: "turn",
+            turnId: "turn",
+            type: "turn/diff/updated",
+            data: '{"diff":"a"}',
+            createdAt: 1,
+          },
+          {
+            id: "idle-2",
+            threadId: idle.id,
+            sequence: 2,
+            scopeKind: "turn",
+            turnId: "turn",
+            type: "turn/diff/updated",
+            data: '{"diff":"b"}',
+            createdAt: 2,
+          },
+        ])
+        .run();
+      markThreadPruningWork(f.db, [f.thread.id, idle.id]);
+
+      const result = advanceThreadPruning(f.db, "turn-diffs", 32, {
+        onlyIdleOrArchived: true,
+      });
+
+      expect(result.threadId).toBe(idle.id);
+      expect(result.removed).toBe(1);
+      expect(
+        f.db
+          .select({ id: events.id })
+          .from(events)
+          .where(eq(events.threadId, f.thread.id))
+          .all(),
+      ).toHaveLength(2);
     } finally {
       f.db.$client.close();
     }

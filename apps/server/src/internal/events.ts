@@ -181,6 +181,61 @@ interface SubagentCounts {
   threadIds: readonly string[];
 }
 
+function snapshotCoalesceKey(envelope: HostDaemonEventEnvelope): string | null {
+  const { event } = envelope;
+
+  switch (event.type) {
+    case "thread/tokenUsage/updated":
+      return `${envelope.threadId}\0${event.type}\0${getThreadEventScopeTurnId(event.scope) ?? ""}`;
+    case "thread/contextWindowUsage/updated":
+      return `${envelope.threadId}\0${event.type}\0${getThreadEventScopeTurnId(event.scope) ?? ""}\0${event.contextWindowUsage.modelContextWindow === null ? "0" : "1"}`;
+    case "thread/extensionState/updated":
+      return `${envelope.threadId}\0${event.type}\0${event.kind}\0${getThreadEventScopeTurnId(event.scope) ?? ""}`;
+    default:
+      return null;
+  }
+}
+
+export function coalesceSupersededSnapshotEntries<
+  T extends { envelope: HostDaemonEventEnvelope },
+>(entries: readonly T[]): T[] {
+  const lastIndexByKey = new Map<string, number>();
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+
+    if (entry === undefined) continue;
+    const key = snapshotCoalesceKey(entry.envelope);
+
+    if (key !== null) {
+      lastIndexByKey.set(key, index);
+    }
+  }
+
+  if (lastIndexByKey.size === 0) {
+    return [...entries];
+  }
+
+  let dropped = false;
+  const result: T[] = [];
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+
+    if (entry === undefined) continue;
+    const key = snapshotCoalesceKey(entry.envelope);
+
+    if (key !== null && lastIndexByKey.get(key) !== index) {
+      dropped = true;
+      continue;
+    }
+
+    result.push(entry);
+  }
+
+  return dropped ? result : [...entries];
+}
+
 function preserveTerminalProvisioningStatus(
   deps: Pick<AppDeps, "db">,
   entry: PostableEventBatchEntry,
@@ -1887,8 +1942,10 @@ export function registerInternalEventRoutes(
 
               admitted = true;
 
-              const labelledEntries = writable.map((entry) =>
-                preserveTerminalProvisioningStatus(deps, entry),
+              const labelledEntries = coalesceSupersededSnapshotEntries(
+                writable.map((entry) =>
+                  preserveTerminalProvisioningStatus(deps, entry),
+                ),
               );
 
               const indexedInputs = labelledEntries.map((entry) => ({

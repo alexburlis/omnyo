@@ -10,6 +10,8 @@ export interface MarkdownImageBox {
 
 const IMAGE_LIMIT = 500;
 
+const MEMORY_IMAGE_LIMIT = 512;
+
 const boxSchema = z.object({
   seen: z.number(),
   width: z.number(),
@@ -23,6 +25,18 @@ const cache = createLastKnownCache({
 });
 
 const boxesByUrl = new Map<string, MarkdownImageBox>();
+
+function setMemoryImageBox(key: string, box: MarkdownImageBox): void {
+  boxesByUrl.delete(key);
+  boxesByUrl.set(key, box);
+
+  while (boxesByUrl.size > MEMORY_IMAGE_LIMIT) {
+    const oldestKey = boxesByUrl.keys().next().value;
+
+    if (oldestKey === undefined) break;
+    boxesByUrl.delete(oldestKey);
+  }
+}
 
 let trimScheduled = false;
 
@@ -69,13 +83,18 @@ export function recallMarkdownImageBox(src: string): MarkdownImageBox | null {
   if (key === null) return null;
   const known = boxesByUrl.get(key);
 
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    boxesByUrl.delete(key);
+    boxesByUrl.set(key, known);
+
+    return known;
+  }
 
   const stored = cache.read(cache.key(key));
 
   if (stored === null) return null;
   const box = { width: stored.width, height: stored.height };
-  boxesByUrl.set(key, box);
+  setMemoryImageBox(key, box);
 
   return box;
 }
@@ -114,7 +133,7 @@ export function seedMarkdownImageBoxes(
       continue;
     }
 
-    boxesByUrl.set(key, normalized);
+    setMemoryImageBox(key, normalized);
   }
 }
 
@@ -147,7 +166,7 @@ export function rememberMarkdownImageBox(
     return;
   }
 
-  boxesByUrl.set(key, normalized);
+  setMemoryImageBox(key, normalized);
   cache.write(cache.key(key), { seen: Date.now(), ...normalized });
   scheduleTrim();
 }

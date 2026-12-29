@@ -226,6 +226,37 @@ const MAX_DRAINING_SHARED_CONNECTIONS_PER_POOL = 2;
 
 const CODEX_IDLE_RECYCLE_CHECK_INTERVAL_MS = 30_000;
 
+const CODEX_PERIODIC_FOOTPRINT_CHECK_INTERVAL_MS = 60_000;
+
+let periodicFootprintCheckTimer: NodeJS.Timeout | null = null;
+
+function ensurePeriodicFootprintCheckTimer(): void {
+  if (periodicFootprintCheckTimer !== null) {
+    return;
+  }
+
+  periodicFootprintCheckTimer = setInterval(() => {
+    if (activeSharedConnections.size === 0) {
+      return;
+    }
+
+    for (const shared of activeSharedConnections) {
+      void maybeDrainBloatedSharedConnection(shared);
+    }
+  }, CODEX_PERIODIC_FOOTPRINT_CHECK_INTERVAL_MS);
+
+  periodicFootprintCheckTimer.unref?.();
+}
+
+function clearPeriodicFootprintCheckTimer(): void {
+  if (periodicFootprintCheckTimer === null) {
+    return;
+  }
+
+  clearInterval(periodicFootprintCheckTimer);
+  periodicFootprintCheckTimer = null;
+}
+
 const OMNYO_CONTEXT_ENV_NAMES = new Set([
   "OMNYO_PROJECT_ID",
   "OMNYO_ENVIRONMENT_ID",
@@ -1937,6 +1968,10 @@ function acquireSharedConnection(
 
       activeSharedConnections.delete(shared);
 
+      if (activeSharedConnections.size === 0) {
+        clearPeriodicFootprintCheckTimer();
+      }
+
       if (sharedConnectionsByPoolKey.get(shared.key) === shared) {
         sharedConnectionsByPoolKey.delete(shared.key);
       }
@@ -1987,6 +2022,7 @@ function acquireSharedConnection(
 
   sharedConnectionsByPoolKey.set(poolKey, shared);
   activeSharedConnections.add(shared);
+  ensurePeriodicFootprintCheckTimer();
 
   return shared;
 }
@@ -6165,6 +6201,7 @@ function killAllChildren(): Promise<void> {
 
   sharedConnectionsByPoolKey.clear();
   activeSharedConnections.clear();
+  clearPeriodicFootprintCheckTimer();
   modelListClient = null;
   modelListConnectionPromise = null;
   modelListEnvKey = "[]";

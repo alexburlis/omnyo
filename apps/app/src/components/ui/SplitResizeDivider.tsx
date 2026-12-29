@@ -80,6 +80,7 @@ export function SplitResizeDivider({
         return;
       }
 
+      const ownerWindow = divider.ownerDocument.defaultView ?? window;
       const pointerId = event.pointerId;
       hitTarget.setPointerCapture(pointerId);
       divider.dataset.dragging = "true";
@@ -92,17 +93,15 @@ export function SplitResizeDivider({
 
       snapSession.resolve({ end, pointer: pointerDownPosition, start });
 
-      const pair = createSplitResizeFlexPair(previous, next);
+      const pair = createSplitResizeFlexPair(previous, next, ownerWindow);
       const restoreBeforeDrag = onBeforeDrag?.(previous, next);
       let pendingFraction: number | null = null;
+      let pendingPointer: number | null = null;
+      let frame: number | null = null;
       let receivedPointerMove = false;
       let finished = false;
 
-      const applyPointerPosition = (pointerEvent: PointerEvent) => {
-        const pointer = horizontal
-          ? pointerEvent.clientX
-          : pointerEvent.clientY;
-
+      const applyPointer = (pointer: number) => {
         const { fraction } = snapSession.resolve({
           end,
           pointer,
@@ -114,22 +113,54 @@ export function SplitResizeDivider({
         onPreviewResize?.(fraction);
       };
 
+      const flushPendingPointer = () => {
+        if (frame !== null) {
+          ownerWindow.cancelAnimationFrame(frame);
+          frame = null;
+        }
+
+        if (pendingPointer !== null) {
+          const pointer = pendingPointer;
+          pendingPointer = null;
+          applyPointer(pointer);
+        }
+      };
+
       const onMove = (moveEvent: PointerEvent) => {
         if (moveEvent.pointerId !== pointerId) return;
         receivedPointerMove = true;
-        applyPointerPosition(moveEvent);
+        pendingPointer = horizontal ? moveEvent.clientX : moveEvent.clientY;
+
+        if (frame === null) {
+          frame = ownerWindow.requestAnimationFrame(() => {
+            frame = null;
+            const pointer = pendingPointer;
+            pendingPointer = null;
+
+            if (pointer !== null) {
+              applyPointer(pointer);
+            }
+          });
+        }
       };
 
       const finish = (commit: boolean) => {
         if (finished) return;
         finished = true;
         finishResizeRef.current = null;
+
+        if (frame !== null) {
+          ownerWindow.cancelAnimationFrame(frame);
+          frame = null;
+        }
+
+        pendingPointer = null;
         delete divider.dataset.dragging;
-        hitTarget.removeEventListener("pointermove", onMove);
-        hitTarget.removeEventListener("pointerup", onUp);
-        hitTarget.removeEventListener("pointercancel", onCancel);
+        ownerWindow.removeEventListener("pointermove", onMove, true);
+        ownerWindow.removeEventListener("pointerup", onUp, true);
+        ownerWindow.removeEventListener("pointercancel", onCancel, true);
         hitTarget.removeEventListener("lostpointercapture", onLostCapture);
-        window.removeEventListener("keydown", onKeyDown);
+        ownerWindow.removeEventListener("keydown", onKeyDown);
 
         if (hitTarget.hasPointerCapture?.(pointerId)) {
           hitTarget.releasePointerCapture(pointerId);
@@ -152,11 +183,11 @@ export function SplitResizeDivider({
       const onUp = (upEvent: PointerEvent) => {
         if (upEvent.pointerId !== pointerId) return;
 
-        if (requirePointerMoveToCommit) {
-          const pointerUpPosition = horizontal
-            ? upEvent.clientX
-            : upEvent.clientY;
+        const pointerUpPosition = horizontal
+          ? upEvent.clientX
+          : upEvent.clientY;
 
+        if (requirePointerMoveToCommit) {
           if (
             !receivedPointerMove &&
             pointerUpPosition === pointerDownPosition
@@ -166,7 +197,11 @@ export function SplitResizeDivider({
             return;
           }
 
-          applyPointerPosition(upEvent);
+          pendingPointer = pointerUpPosition;
+          flushPendingPointer();
+        } else if (receivedPointerMove || pendingPointer !== null) {
+          pendingPointer = pointerUpPosition;
+          flushPendingPointer();
         }
 
         finish(true);
@@ -179,6 +214,11 @@ export function SplitResizeDivider({
 
       const onLostCapture = (lostEvent: PointerEvent) => {
         if (lostEvent.pointerId !== pointerId) return;
+
+        if ((lostEvent.buttons & 1) !== 0) {
+          return;
+        }
+
         finish(false);
       };
 
@@ -189,11 +229,11 @@ export function SplitResizeDivider({
         }
       };
 
-      hitTarget.addEventListener("pointermove", onMove);
-      hitTarget.addEventListener("pointerup", onUp);
-      hitTarget.addEventListener("pointercancel", onCancel);
+      ownerWindow.addEventListener("pointermove", onMove, true);
+      ownerWindow.addEventListener("pointerup", onUp, true);
+      ownerWindow.addEventListener("pointercancel", onCancel, true);
       hitTarget.addEventListener("lostpointercapture", onLostCapture);
-      window.addEventListener("keydown", onKeyDown);
+      ownerWindow.addEventListener("keydown", onKeyDown);
       finishResizeRef.current = () => finish(false);
       onResizeDragChange?.(horizontal ? "col-resize" : "row-resize");
     },

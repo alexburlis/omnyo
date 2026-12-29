@@ -957,6 +957,7 @@ describe("SplitThreadArea", () => {
     expect(paneA?.className).toContain("absolute");
     expect(paneB?.className).toContain("invisible");
     expect(paneB?.getAttribute("aria-hidden")).toBe("true");
+    expect(paneB?.getAttribute("data-hidden-by-maximize")).toBe("true");
     expect(paneB?.style.contentVisibility).toBe("hidden");
     expect(screen.getByTestId("draft-thr-b")).toBeTruthy();
     expect(store.get(splitLayoutAtom)?.root).toEqual(initialLayout.root);
@@ -966,6 +967,7 @@ describe("SplitThreadArea", () => {
 
     expect(paneA?.getAttribute("data-maximized")).toBeNull();
     expect(paneB?.className).not.toContain("invisible");
+    expect(paneB?.getAttribute("data-hidden-by-maximize")).toBeNull();
     expect(paneB?.style.contentVisibility).toBe("");
     expect(
       (screen.getByTestId("draft-thr-b") as HTMLTextAreaElement).value,
@@ -1527,8 +1529,33 @@ describe("SplitThreadArea", () => {
       return root.sizes;
     };
 
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextFrameId++;
+      frames.set(id, cb);
+
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+
+    const flushFrames = () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      act(() => {
+        for (const cb of pending) cb(0);
+      });
+    };
+
     fireEvent.pointerDown(hitTarget, { clientX: 403, pointerId: 1 });
+    expect(
+      document.querySelector('[data-testid="iframe-drag-guard-overlay"]')
+        ?.className,
+    ).toContain("cursor-col-resize");
     fireEvent.pointerMove(hitTarget, { clientX: 564.2, pointerId: 1 });
+    flushFrames();
     expect(measure).toHaveBeenCalledTimes(1);
     expect(splitSizes()).toEqual([0.5, 0.5]);
     expect(offscreenRow.style.contentVisibility).toBe("hidden");
@@ -1538,6 +1565,9 @@ describe("SplitThreadArea", () => {
 
     fireEvent.pointerUp(hitTarget, { clientX: 564.2, pointerId: 1 });
 
+    expect(
+      document.querySelector('[data-testid="iframe-drag-guard-overlay"]'),
+    ).toBeNull();
     expect(splitSizes()[0]).toBeCloseTo(0.7, 5);
     expect(splitSizes()[1]).toBeCloseTo(0.3, 5);
     expect(offscreenRow.style.contentVisibility).toBe("");
@@ -1619,8 +1649,29 @@ describe("SplitThreadArea", () => {
       y: 0,
       toJSON: () => ({}),
     });
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextFrameId++;
+      frames.set(id, cb);
+
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+
+    const flushFrames = () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      act(() => {
+        for (const cb of pending) cb(0);
+      });
+    };
+
     fireEvent.pointerDown(hitTarget, { clientX: 470, pointerId: 31 });
     fireEvent.pointerMove(hitTarget, { clientX: 518, pointerId: 31 });
+    flushFrames();
 
     expect(Number.parseFloat(previous.style.flexGrow)).toBeCloseTo(
       199.5 / 599,
@@ -1724,8 +1775,33 @@ describe("SplitThreadArea", () => {
       toJSON: () => ({}),
     });
 
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextFrameId++;
+      frames.set(id, cb);
+
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+
+    const flushFrames = () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      act(() => {
+        for (const cb of pending) cb(0);
+      });
+    };
+
     fireEvent.pointerDown(hitTarget, { clientY: 303, pointerId: 1 });
+    expect(
+      document.querySelector('[data-testid="iframe-drag-guard-overlay"]')
+        ?.className,
+    ).toContain("cursor-row-resize");
     fireEvent.pointerMove(hitTarget, { clientY: 424.2, pointerId: 1 });
+    flushFrames();
 
     expect(Number.parseFloat(previous.style.flexGrow)).toBeCloseTo(0.7, 5);
     expect(Number.parseFloat(next.style.flexGrow)).toBeCloseTo(0.3, 5);

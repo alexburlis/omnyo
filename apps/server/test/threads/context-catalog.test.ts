@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   clearThreadContextCatalogs,
   deriveThreadContextCatalog,
+  evictThreadContextCatalog,
   getThreadContextCatalog,
   handleOmnyoLookupToolCall,
   invalidateThreadContextCatalogs,
   OMNYO_LOOKUP_TOOL_NAME,
   setThreadContextCatalog,
+  trimThreadContextCatalogs,
   validateCompactToolCallDispatch,
 } from "../../src/services/threads/context-catalog.js";
 import {
@@ -809,6 +811,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         },
       })),
     });
+    keywordReads = 0;
 
     const exactMatch = await handleOmnyoLookupToolCall({
       threadId: "thr-lookup-exact",
@@ -1025,5 +1028,76 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
 
     expect(onlyBoardJson.status).toBe("matched");
     expect(onlyBoardJson.id).toBe("procedure:plugin:canvas");
+  });
+
+  it("caps live catalogs at 48 with LRU eviction and supports targeted and idle trimming", () => {
+    const makeCatalog = (threadId: string) =>
+      deriveThreadContextCatalog({
+        sessionId: null,
+        threadId,
+        environmentId: "env-lru",
+        workspacePath: "/synthetic/ws",
+        providerId: "codex",
+        model: "test",
+        actorUserId: "local-owner",
+        discoveryStrategy: "native-tool-search",
+        supportsNativeUserQuestion: false,
+        questionOwnerThreadId: null,
+        interactiveOnly: false,
+        explicitWaits: false,
+        coreWaitInstructions: "Wait rules",
+        selectedTools: [
+          {
+            tool: {
+              name: "sample_tool",
+              description: "Sample tool",
+              inputSchema: { type: "object" },
+            },
+            instructions: "Tool note",
+            pluginId: "glance",
+            registeredInputSchema: { type: "object" },
+          },
+        ],
+        staticInstructions: [
+          {
+            pluginId: "glance",
+            text: "Repeated plugin instruction text for memoized tokenization.",
+          },
+        ],
+        dynamicInstructions: [],
+        skillCatalogEntries: [],
+        skillTreeRegistry: new SkillTreeRegistry(),
+        dataDirAgentInstructions: null,
+        workspaceAgentInstructions: null,
+      });
+
+    setThreadContextCatalog(makeCatalog("thr-0"));
+    expect(getThreadContextCatalog("thr-0")).toBeDefined();
+
+    for (let index = 1; index < 48; index += 1) {
+      setThreadContextCatalog(makeCatalog(`thr-${index}`));
+    }
+
+    expect(getThreadContextCatalog("thr-0")).toBeDefined();
+    setThreadContextCatalog(makeCatalog("thr-48"));
+
+    expect(getThreadContextCatalog("thr-0")).toBeDefined();
+    expect(getThreadContextCatalog("thr-1")).toBeUndefined();
+
+    expect(evictThreadContextCatalog("thr-2")).toBe(true);
+    expect(evictThreadContextCatalog("thr-2")).toBe(false);
+    expect(getThreadContextCatalog("thr-2")).toBeUndefined();
+
+    invalidateThreadContextCatalogs("thr-3");
+    expect(trimThreadContextCatalogs({ maxEntries: 10 })).toBeGreaterThan(0);
+    expect(getThreadContextCatalog("thr-3")).toBeUndefined();
+
+    const retained = getThreadContextCatalog("thr-48");
+    expect(retained).toBeDefined();
+    expect(
+      retained?.entries
+        .find((entry) => entry.id === "tool:sample_tool")
+        ?.loadContent(),
+    ).toContain('"name": "sample_tool"');
   });
 });

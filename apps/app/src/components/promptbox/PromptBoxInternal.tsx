@@ -131,7 +131,6 @@ import type {
   PromptDraftStructuralSnapshot,
 } from "@/hooks/usePromptDraftStorage";
 import { useComposerInputLock } from "@/lib/plugin-sdk-hooks";
-import { flushSync } from "react-dom";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { blurActiveKeyboardInputWithin } from "@omnyo/shared-ui/overlay-trigger";
@@ -287,7 +286,7 @@ function useActionRowLayout(
 
     let measuredWidth = 0;
 
-    const measure = (fromObserver: boolean) => {
+    const measure = () => {
       const width = row.clientWidth;
 
       if (width === 0 || width === measuredWidth) return;
@@ -302,23 +301,18 @@ function useActionRowLayout(
       const next = latchedWidth === null ? width : null;
 
       awaitingResizeReportRef.current = next === null;
-
-      if (fromObserver) {
-        flushSync(() => setLatchedWidth(next));
-      } else {
-        setLatchedWidth(next);
-      }
+      setLatchedWidth(next);
     };
 
     if (awaitingResizeReportRef.current) {
       awaitingResizeReportRef.current = false;
     } else {
-      measure(false);
+      measure();
     }
 
     if (typeof ResizeObserver === "undefined") return;
 
-    const observer = new ResizeObserver(() => measure(true));
+    const observer = new ResizeObserver(() => measure());
 
     observer.observe(row);
 

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -41,6 +42,14 @@ function listPaneIds(): string[] {
     document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
     (pane) => pane.dataset.sidebarSplitPaneId,
   ).filter((paneId): paneId is string => paneId !== undefined);
+}
+
+async function flushAnimationFrame(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+  });
 }
 
 function createTwoPaneState(): SidebarSplitState {
@@ -896,7 +905,7 @@ describe("SidebarSplitContainer", () => {
     },
   );
 
-  it("resizes stacked panes only from vertical pointer movement", () => {
+  it("resizes stacked panes only from vertical pointer movement", async () => {
     persistState(createStackedPaneState());
     renderContainer({
       renderPane: ({ paneId }) => <div>{paneId}</div>,
@@ -952,6 +961,7 @@ describe("SidebarSplitContainer", () => {
       clientY: 400,
       pointerId: 3,
     });
+    await flushAnimationFrame();
     expect(Number.parseFloat(previous.style.flex)).toBeCloseTo(0.499, 3);
     expect(Number.parseFloat(next.style.flex)).toBeCloseTo(0.501, 3);
 
@@ -960,6 +970,7 @@ describe("SidebarSplitContainer", () => {
       clientY: 600,
       pointerId: 3,
     });
+    await flushAnimationFrame();
     expect(Number.parseFloat(previous.style.flex)).toBeCloseTo(0.749, 3);
     expect(Number.parseFloat(next.style.flex)).toBeCloseTo(0.251, 3);
 
@@ -982,7 +993,7 @@ describe("SidebarSplitContainer", () => {
     });
   });
 
-  it("snaps a right-panel divider to its equal two-pane boundary and persists it", () => {
+  it("snaps a right-panel divider to its equal two-pane boundary and persists it", async () => {
     persistState(createTwoPaneState());
     renderContainer({
       renderPane: ({ paneId }) => <div>{paneId}</div>,
@@ -1055,6 +1066,7 @@ describe("SidebarSplitContainer", () => {
     });
     fireEvent.pointerDown(hitTarget, { clientX: 470, pointerId: 32 });
     fireEvent.pointerMove(hitTarget, { clientX: 518, pointerId: 32 });
+    await flushAnimationFrame();
 
     expect(Number.parseFloat(previous.style.flexGrow)).toBeCloseTo(
       199.5 / 599,
@@ -1222,7 +1234,7 @@ describe("SidebarSplitContainer", () => {
     expect(separator.dataset.dragging).toBeUndefined();
   });
 
-  it("restores both adjacent flex values after pointer cancellation", () => {
+  it("restores both adjacent flex values after pointer cancellation", async () => {
     persistState(createTwoPaneState());
     renderContainer({
       renderPane: ({ paneId }) => <div>{paneId}</div>,
@@ -1257,6 +1269,7 @@ describe("SidebarSplitContainer", () => {
 
     fireEvent.pointerDown(hitTarget, { clientX: 400, pointerId: 1 });
     fireEvent.pointerMove(hitTarget, { clientX: 560, pointerId: 1 });
+    await flushAnimationFrame();
     expect(previous.style.flex).not.toBe(previousFlex);
     expect(next.style.flex).not.toBe(nextFlex);
 
@@ -1355,7 +1368,7 @@ describe("SidebarSplitContainer", () => {
     expect(screen.queryByTestId("iframe-drag-guard-overlay")).toBeNull();
   });
 
-  it("cancels an in-flight divider resize when the split tree unmounts", () => {
+  it("cancels an in-flight divider resize when the split tree unmounts", async () => {
     persistState(createTwoPaneState());
 
     const view = renderContainer({
@@ -1387,6 +1400,7 @@ describe("SidebarSplitContainer", () => {
 
     fireEvent.pointerDown(hitTarget, { clientX: 400, pointerId: 8 });
     fireEvent.pointerMove(hitTarget, { clientX: 560, pointerId: 8 });
+    await flushAnimationFrame();
     expect(previous.style.flex).not.toBe(previousFlex);
     expect(next.style.flex).not.toBe(nextFlex);
 

@@ -239,6 +239,42 @@ function shouldRetrySystemExecutionOptions(
   return true;
 }
 
+const KNOWN_PROVIDER_MODEL_CATALOG_SCOPE_MAX = 64;
+
+const knownProviderModelCatalogScopesByClient = new WeakMap<
+  QueryClient,
+  Map<string, ProviderModelCatalogScope>
+>();
+
+function rememberProviderModelCatalogScopes(
+  queryClient: QueryClient,
+  providers: readonly ProviderInfo[] | undefined,
+): void {
+  if (!providers || providers.length === 0) return;
+
+  let scopes = knownProviderModelCatalogScopesByClient.get(queryClient);
+
+  if (scopes === undefined) {
+    scopes = new Map();
+    knownProviderModelCatalogScopesByClient.set(queryClient, scopes);
+  }
+
+  for (const provider of providers) {
+    const scope = provider.capabilities.modelCatalogScope;
+
+    if (scope === undefined) continue;
+    scopes.delete(provider.id);
+    scopes.set(provider.id, scope);
+
+    while (scopes.size > KNOWN_PROVIDER_MODEL_CATALOG_SCOPE_MAX) {
+      const oldest = scopes.keys().next().value;
+
+      if (oldest === undefined) break;
+      scopes.delete(oldest);
+    }
+  }
+}
+
 function readKnownProviderModelCatalogScope(
   queryClient: QueryClient,
   providerId: string,
@@ -273,7 +309,9 @@ function readKnownProviderModelCatalogScope(
     }
   }
 
-  return undefined;
+  return knownProviderModelCatalogScopesByClient
+    .get(queryClient)
+    ?.get(providerId);
 }
 
 function isProviderRosterCacheChange(event: QueryCacheNotifyEvent): boolean {
@@ -328,7 +366,7 @@ export function useSystemProviders(args: UseSystemProvidersArgs = {}) {
 
   return useQuery<ProviderInfo[]>({
     queryKey: systemProvidersQueryKey({ capability, environmentId, hostId }),
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, client }) => {
       const capabilityFilter =
         args.capability === undefined ? {} : { capability: args.capability };
 
@@ -345,6 +383,8 @@ export function useSystemProviders(args: UseSystemProvidersArgs = {}) {
               signal,
             })
           : sdk.providers.list({ ...capabilityFilter, signal }));
+
+      rememberProviderModelCatalogScopes(client, providers);
 
       if (capability === null) {
         writeCachedProviderList(providersCacheKey, providers);
@@ -447,7 +487,7 @@ export function systemExecutionOptionsQueryOptions({
       hostId,
       providerId,
     }),
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, client }) => {
       const { response, loadedProviderId } =
         await requestOfferedProviderExecutionOptions({
           selectedModel,
@@ -457,6 +497,8 @@ export function systemExecutionOptionsQueryOptions({
           providerId,
           signal,
         });
+
+      rememberProviderModelCatalogScopes(client, response.providers);
 
       const modelsProviderId =
         loadedProviderId ?? response.providers[0]?.id ?? null;
@@ -527,7 +569,7 @@ export function systemExecutionOptionsQueryOptions({
       return response;
     },
     staleTime: 5 * 60_000,
-    gcTime: 60 * 60_000,
+    gcTime: 15 * 60_000,
     retry: shouldRetrySystemExecutionOptions,
     retryDelay: SYSTEM_EXECUTION_OPTIONS_RETRY_DELAY_MS,
   });

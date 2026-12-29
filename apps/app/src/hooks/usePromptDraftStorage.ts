@@ -53,7 +53,33 @@ interface PromptDraftWriteOptions {
 
 const EMPTY_PROMPT_DRAFT = emptyPromptDraftState();
 
+const PROMPT_DRAFT_CACHE_MAX_ENTRIES = 128;
+
 const promptDraftCache = new Map<string, PromptDraftCacheEntry>();
+
+function setBoundedPromptDraftCache(
+  storageKey: string,
+  entry: PromptDraftCacheEntry,
+): void {
+  promptDraftCache.delete(storageKey);
+  promptDraftCache.set(storageKey, entry);
+
+  if (promptDraftCache.size <= PROMPT_DRAFT_CACHE_MAX_ENTRIES) return;
+
+  for (const candidateKey of promptDraftCache.keys()) {
+    if (
+      pendingPromptDraftStorageKeys.has(candidateKey) ||
+      failedPromptDraftStorageKeys.has(candidateKey) ||
+      promptDraftSubscribers.has(candidateKey)
+    ) {
+      continue;
+    }
+
+    promptDraftCache.delete(candidateKey);
+
+    if (promptDraftCache.size <= PROMPT_DRAFT_CACHE_MAX_ENTRIES) break;
+  }
+}
 
 const externalRevisionByKey = new Map<string, number>();
 
@@ -98,11 +124,14 @@ function readPromptDraft(storageKey: string | null): PromptDraftState {
   const cachedEntry = promptDraftCache.get(storageKey);
 
   if (cachedEntry && cachedEntry.rawValue === rawValue) {
+    promptDraftCache.delete(storageKey);
+    promptDraftCache.set(storageKey, cachedEntry);
+
     return cachedEntry.draft;
   }
 
   const draft = parsePromptDraftStorage(rawValue);
-  promptDraftCache.set(storageKey, {
+  setBoundedPromptDraftCache(storageKey, {
     rawValue,
     draft,
   });
@@ -272,7 +301,7 @@ function writePromptDraft(
           value,
         );
 
-  promptDraftCache.set(storageKey, {
+  setBoundedPromptDraftCache(storageKey, {
     rawValue: null,
     draft:
       isPromptDraftEmpty(draft) && draft.imageAliasHighWater === undefined
@@ -354,7 +383,7 @@ export function restoreFailedPromptDraft(
     )
       throw new Error("Draft persistence was not confirmed");
   } catch {
-    if (previous) promptDraftCache.set(storageKey, previous);
+    if (previous) setBoundedPromptDraftCache(storageKey, previous);
     else promptDraftCache.delete(storageKey);
 
     if (previousPersistFailed) failedPromptDraftStorageKeys.add(storageKey);
@@ -487,13 +516,31 @@ function computeImageAnchorSignature(draft: PromptDraftState): string {
     .join("\n");
 }
 
+function mayStartWithGoalCommand(text: string): boolean {
+  const firstCode = text.charCodeAt(0);
+
+  if (Number.isNaN(firstCode)) return false;
+
+  if (firstCode === 47) return text.startsWith("/goal");
+
+  if (firstCode <= 32 || firstCode > 127) {
+    return text.trimStart().startsWith("/goal");
+  }
+
+  return false;
+}
+
 export function buildPromptDraftStructuralSnapshot(
   draft: PromptDraftState,
   externalRevision: number,
 ): PromptDraftStructuralSnapshot {
   const hasAnyText = draft.text.length > 0;
   const hasAnyMention = draft.mentions.length > 0;
-  const goal = hasAnyText ? parseGoalPrompt(draft.text, draft.mentions) : null;
+
+  const goal =
+    hasAnyText && mayStartWithGoalCommand(draft.text)
+      ? parseGoalPrompt(draft.text, draft.mentions)
+      : null;
 
   const isGoalDraft =
     goal !== null && (goal.leading !== undefined || /\s$/u.test(goal.prefix));
