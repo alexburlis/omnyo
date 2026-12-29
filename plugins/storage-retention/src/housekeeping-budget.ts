@@ -1,13 +1,11 @@
+import { NATIVE_HOUSEKEEPING_STAGES } from "./housekeeping/types.js";
 import type {
   HousekeepingBudget,
   HousekeepingRun,
   HousekeepingStage,
 } from "./housekeeping-contract.js";
 
-export const independentLocalStages = [
-  "dev-caches",
-  "apple-simulators-and-devtools",
-  "disk-watch",
+export const independentAdapterStages = [
   "simulators",
   "devtools",
   "worktrees",
@@ -21,6 +19,11 @@ export const independentLocalStages = [
   "resource-watchdog",
   "runtime-discovery",
 ];
+
+const independentLocalStages = new Set<string>([
+  ...independentAdapterStages,
+  ...NATIVE_HOUSEKEEPING_STAGES,
+]);
 
 type BudgetStage =
   | "process-private-temp"
@@ -72,8 +75,7 @@ export function housekeepingStageBudget(
         "managed-scratch",
         "unused-plugin-artifacts",
       ].includes(entry.name) &&
-      (run.budgetTurn === undefined ||
-        !independentLocalStages.includes(entry.name)),
+      (run.budgetTurn === undefined || !independentLocalStages.has(entry.name)),
   );
 
   function remaining(total: number, key: "items" | "bytes") {

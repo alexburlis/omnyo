@@ -517,8 +517,25 @@ it.runIf(process.platform === "darwin")(
 
     await fs.appendFile(source.policyPath, "\n# omnyo:developer-cache-v1\n");
     const preview = await native.adapterPreview(source);
-    expect(preview.stages).toContain("developer-cache");
-    expect(preview.stages).not.toContain("cold-cache");
+    expect(preview.stages).toEqual([
+      "release-retention",
+      "reviewed-retention",
+      "periodic",
+      "verified-extracts",
+      "developer-cache",
+      "simulators",
+      "devtools",
+      "worktrees",
+      "trace-retention",
+      "docker",
+      "docker-kasten",
+      "apple-storage",
+      "closed-logs",
+      "review-inventory",
+      "storage-watch",
+      "resource-watchdog",
+      "runtime-discovery",
+    ]);
     expect(Object.keys(preview.bindings.helpers)).toHaveLength(17);
     expect(Object.keys(preview.bindings.configuration)).toEqual([
       "review-policy.toml",
@@ -1091,7 +1108,9 @@ it.runIf(process.platform === "darwin")(
       [
         "import json, sys",
         "args = dict(zip(sys.argv[2::2], sys.argv[3::2]))",
-        "assert '--stage' in sys.argv and 'devtools' in sys.argv and 'cold-cache' not in sys.argv",
+        "stages = [value for flag, value in zip(sys.argv[2::2], sys.argv[3::2]) if flag == '--stage']",
+        "assert 'devtools' in stages and 'cold-cache' not in stages and 'developer-cache' not in stages",
+        "assert not {'dev-caches', 'apple-simulators-and-devtools', 'disk-watch'}.intersection(stages)",
         "stage = {'name': 'periodic', 'state': 'complete', 'reason': args['--budget-seconds'], 'items': int(args['--max-items']), 'bytes': int(args['--max-bytes'])}",
         "print(json.dumps({'schema': 1, 'runId': args['--run-id'], 'state': 'completed', 'bindingsDigest': args['--expected-bindings'], 'stages': [stage], 'reserved': {'items': 0, 'bytes': 0}}))",
       ].join("\n"),
