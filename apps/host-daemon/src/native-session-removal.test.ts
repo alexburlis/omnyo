@@ -260,7 +260,7 @@ it.each([
       expect(inspectDirectoryProcesses).toHaveBeenCalledWith(
         compressed,
         undefined,
-        { allowFile: true },
+        { allowFile: true, session: expect.any(Object) },
       );
       expect(execute).toHaveBeenCalledTimes(1);
       expect(execute).toHaveBeenCalledWith(

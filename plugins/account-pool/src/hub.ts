@@ -197,7 +197,7 @@ const TRANSIENT_RETRY_DELAYS_MS = [1_000, 2_000];
 
 const TRANSPORT_BACKOFF_INITIAL_MS = 2_000;
 
-const TRANSPORT_BACKOFF_MAX_MS = 8_000;
+const TRANSPORT_BACKOFF_MAX_MS = 30_000;
 
 const MAX_REFRESH_BACKOFF_MS = 60_000;
 
@@ -3308,7 +3308,9 @@ export class AccountPoolHub {
             break;
           }
 
-          this.clearProviderTransportBackoff(adapter.provider);
+          if (upstream.response.status < 500) {
+            this.clearProviderTransportBackoff(adapter.provider);
+          }
 
           if (request.signal.aborted) {
             await this.discardUpstream(upstream, false);

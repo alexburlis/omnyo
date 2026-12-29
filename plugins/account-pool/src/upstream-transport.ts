@@ -5,7 +5,11 @@ import type { codexRejectionRequestDiagnostic } from "./request-body.js";
 export function createUpstreamTransport() {
   const dispatcher = new EnvHttpProxyAgent({
     allowH2: false,
-    connect: { timeout: 5_000, family: 4 },
+    connect: {
+      timeout: 10_000,
+      autoSelectFamily: true,
+      autoSelectFamilyAttemptTimeout: 300,
+    },
   });
 
   const upstreamFetch: typeof fetch = (input, init) => {

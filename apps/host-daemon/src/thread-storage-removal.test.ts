@@ -98,6 +98,22 @@ it.each(["ignore", "error"] as const)(
   },
 );
 
+it("shares a 2000ms DirectoryProcessInspectionSession across burst removals", async () => {
+  const { inspectDirectoryProcesses } = await import("@omnyo/process-utils");
+  const mock = vi.mocked(inspectDirectoryProcesses);
+  mock.mockClear();
+
+  await removeThreadStorage({ ...args, missingDirectory: "ignore" });
+  await removeThreadStorage({ ...args, missingDirectory: "ignore" });
+
+  expect(mock).toHaveBeenCalledTimes(2);
+  const session1 = mock.mock.calls[0]?.[2]?.session;
+  const session2 = mock.mock.calls[1]?.[2]?.session;
+  expect(session1).toBeDefined();
+  expect(session1?.ttlMs).toBe(2_000);
+  expect(session2).toBe(session1);
+});
+
 it("refuses an existing receipt before idle inspection", async () => {
   fixture.receipt = true;
   await expect(

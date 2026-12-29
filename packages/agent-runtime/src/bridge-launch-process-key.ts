@@ -74,16 +74,19 @@ export function providerProcessKey(args: ProviderProcessKeyArgs): string {
   return `${args.providerId}#bridge:${args.bridgeLaunchKey}${catalogKey}`;
 }
 
+const ACP_POOLED_PLUGIN_ID = "omnyo--provider-acp-next";
+
 export const HOST_POOLED_BRIDGE_PLUGIN_IDS = new Set<string>([
   "provider-codex",
   "provider-claude-code",
-  "omnyo--provider-acp-next",
+  ACP_POOLED_PLUGIN_ID,
   "provider-pi",
 ]);
 
 export const HOST_POOLED_SKILLS_RECONFIGURE_PLUGIN_IDS = new Set<string>([
   "provider-codex",
   "provider-claude-code",
+  ACP_POOLED_PLUGIN_ID,
   "provider-pi",
 ]);
 
@@ -113,9 +116,18 @@ interface HostBridgePoolKeyArgs {
 }
 
 export function hostBridgePoolKey(args: HostBridgePoolKeyArgs): string {
+  const poolAcrossProviders =
+    args.bridgeLaunch.pluginId === ACP_POOLED_PLUGIN_ID;
+
   const baseKey = providerProcessKey({
-    bridgeLaunchKey: bridgeLaunchProcessKey(args.bridgeLaunch),
-    providerId: args.providerId,
+    bridgeLaunchKey: bridgeLaunchProcessKey(
+      poolAcrossProviders
+        ? { ...args.bridgeLaunch, providerOptions: {} }
+        : args.bridgeLaunch,
+    ),
+    providerId: poolAcrossProviders
+      ? args.bridgeLaunch.pluginId
+      : args.providerId,
     skillRoots: canReconfigurePooledSkillRoots(args.bridgeLaunch)
       ? []
       : args.skillRoots,

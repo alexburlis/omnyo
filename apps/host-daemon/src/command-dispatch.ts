@@ -82,6 +82,7 @@ import {
 import { userExecutableProcessOptions } from "./user-executable-env.js";
 import {
   readIsolatedFilesystemCommand,
+  readIsolatedReadonlyGitCommand,
   readIsolatedWorkspaceAgentContext,
 } from "./workspace-read-client.js";
 import type { FilesystemMutationCommand } from "./workspace-read-protocol.js";
@@ -313,6 +314,21 @@ function readIsolatedHostCommand<TCommand extends ReadonlyFilesystemCommand>(
     command,
     userExecutableProcessOptions(options.runtimeManager.getShellEnv()),
   );
+}
+
+function readIsolatedGitHostCommand<
+  TCommand extends Extract<
+    FilesystemMutationCommand,
+    { type: "host.inspect_git_source" | "host.list_branch_options" }
+  >,
+>(
+  command: TCommand,
+  options: CommandDispatchOptions,
+): Promise<HostDaemonOnlineRpcResultForCommand<TCommand>> {
+  return readIsolatedReadonlyGitCommand(command, {
+    dataDir: options.dataDir,
+    ...userExecutableProcessOptions(options.runtimeManager.getShellEnv()),
+  });
 }
 
 async function mutateIsolatedHostCommand<
@@ -1073,8 +1089,8 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
   "host.housekeeping.status": async (_command, options) =>
     options.runtimeManager.getHousekeepingStatus(),
   "host.global_skills_status": readIsolatedHostCommand,
-  "host.inspect_git_source": mutateIsolatedHostCommand,
-  "host.list_branch_options": mutateIsolatedHostCommand,
+  "host.inspect_git_source": readIsolatedGitHostCommand,
+  "host.list_branch_options": readIsolatedGitHostCommand,
   "host.read_file": readIsolatedHostCommand,
   "host.read_file_chunk": readIsolatedHostCommand,
   "host.read_image_thumbnail": readIsolatedHostCommand,

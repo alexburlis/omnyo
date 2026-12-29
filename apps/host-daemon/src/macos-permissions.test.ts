@@ -501,4 +501,26 @@ describe("inspectMacosPermissions", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("skips osascript Screen Recording probe over SSH without an Aqua GUI session", async () => {
+    const execMock = vi.fn(async () => ({ stdout: "true\n" }));
+
+    try {
+      vi.resetModules();
+      vi.doMock("./lib/exec-absolute-file.js", () => ({
+        execAbsoluteFileWithQos: execMock,
+      }));
+      const mod = await import("./macos-permissions.js");
+
+      expect(
+        await mod.defaultProbeScreenRecording({
+          SSH_CONNECTION: "10.0.0.1 12345 10.0.0.2 22",
+        }),
+      ).toBe("unknown");
+      expect(execMock).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock("./lib/exec-absolute-file.js");
+      vi.resetModules();
+    }
+  });
 });

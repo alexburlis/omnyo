@@ -9,6 +9,7 @@ import {
   ExpectedCommandDispatchError,
 } from "./command-errors.js";
 import { resolveNonSymlinkDirectoryPath } from "./command-handlers/root-path.js";
+import { getSharedDirectoryProcessInspectionSession } from "./native-session-path.js";
 
 async function resolveThreadStoragePath(args: {
   rootPath: string;
@@ -86,7 +87,9 @@ export async function removeThreadStorage(args: {
   const before = await fs.lstat(storagePath);
   await requireUnretained();
 
-  const inspection = await inspectDirectoryProcesses(storagePath);
+  const inspection = await inspectDirectoryProcesses(storagePath, undefined, {
+    session: getSharedDirectoryProcessInspectionSession(),
+  });
 
   if (inspection.kind !== "idle") {
     const message = inspection.message?.trim();

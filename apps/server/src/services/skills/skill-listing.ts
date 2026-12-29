@@ -405,10 +405,10 @@ export function invalidateProjectSkillsCache(
   cache.invalidateWhere((key) => key.startsWith(`${hostId}\0`));
 }
 
-async function projectSkillSources(
+async function projectLocalSkills(
   deps: AppDeps,
   args: { workspace: CommandWorkspace },
-) {
+): Promise<SkillSummary[]> {
   const key = `${args.workspace.hostId}\0${args.workspace.cwd ?? ""}`;
 
   const skills = await getProjectSkillsCache(deps).run(key, async () => {
@@ -445,11 +445,18 @@ async function projectSkillSources(
     ].sort(compareSkillSummaries);
   });
 
-  const local = skills.filter(
+  return skills.filter(
     (skill) =>
       !isServerOwnedSkill(deps, skill) ||
       !isBlockedSkillDirectory(path.dirname(skill.filePath)),
   );
+}
+
+async function projectSkillSources(
+  deps: AppDeps,
+  args: { workspace: CommandWorkspace; refresh?: boolean },
+) {
+  const local = await projectLocalSkills(deps, args);
 
   const devices = args.workspace.ownerUserId
     ? await resolveDeviceSkills(
@@ -457,6 +464,7 @@ async function projectSkillSources(
         args.workspace.hostId,
         args.workspace.ownerUserId,
         local.map((skill) => skill.name),
+        args.refresh ?? false,
       )
     : [];
 
@@ -617,10 +625,21 @@ async function resolveProjectSkill(
     workspace: CommandWorkspace;
   },
 ) {
-  const { local, devices } = await projectSkillSources(deps, args);
+  const local = await projectLocalSkills(deps, args);
   const skill = local.find((item) => item.id === args.skillId);
 
   if (skill) return { skill, device: null };
+
+  const devices = args.workspace.ownerUserId
+    ? await resolveDeviceSkills(
+        deps,
+        args.workspace.hostId,
+        args.workspace.ownerUserId,
+        local.map((item) => item.name),
+        false,
+      )
+    : [];
+
   const device = devices.find((item) => item.id === args.skillId);
 
   if (!device || !args.workspace.ownerUserId)

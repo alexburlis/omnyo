@@ -146,14 +146,58 @@ describe("host bridge pool keys", () => {
       }),
     ).toBe(hostBridgePoolKey(codexBase));
 
-    const staticSkillBase = {
+    const acpBase = {
       ...base,
       bridgeLaunch: makeBridgeLaunch(
         "omnyo--provider-acp-next",
         "/tmp/acp.mjs",
         "/tmp/data",
       ),
-      providerId: "acp",
+      providerId: "acp-cursor",
+    };
+
+    expect(
+      hostBridgePoolKey({
+        ...acpBase,
+        skillRoots: [{ id: "s1", path: "/tmp/s1", skills: [] }],
+      }),
+    ).toBe(hostBridgePoolKey(acpBase));
+
+    expect(
+      hostBridgePoolKey({
+        ...acpBase,
+        providerId: "acp-antigravity",
+        bridgeLaunch: {
+          ...acpBase.bridgeLaunch,
+          providerOptions: { acpDialect: "antigravity" },
+        },
+      }),
+    ).toBe(
+      hostBridgePoolKey({
+        ...acpBase,
+        providerId: "acp-cursor",
+        bridgeLaunch: {
+          ...acpBase.bridgeLaunch,
+          providerOptions: { acpDialect: "cursor" },
+        },
+      }),
+    );
+
+    expect(
+      hostBridgePoolKey({
+        ...acpBase,
+        confinementKey: "contained",
+      }),
+    ).not.toBe(hostBridgePoolKey(acpBase));
+
+    const staticSkillBase = {
+      ...base,
+      bridgeLaunch: makeBridgeLaunch(
+        "third-party-plugin",
+        "/tmp/other.mjs",
+        "/tmp/data",
+      ),
+      providerId: "other",
     };
 
     expect(
