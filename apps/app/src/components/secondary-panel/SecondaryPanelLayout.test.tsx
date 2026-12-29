@@ -190,6 +190,7 @@ function renderLayout(args: RenderLayoutArgs) {
           onClose={renderArgs.onClose ?? noop}
           onPreloadPanel={renderArgs.onPreloadPanel}
           panelGroupKey={renderArgs.panelGroupKey}
+          widthThreadId={renderArgs.resetKey}
           resetKey={renderArgs.resetKey}
           reportToPane={renderArgs.reportToPane}
           drawerLabel="Details"
@@ -407,6 +408,30 @@ describe("SecondaryPanelLayout", () => {
       settled,
     ]);
     expect(screen.getByTestId("main-content")).toBe(mainContent);
+  });
+
+  it("restores widths across open and closed chats without remounting the timeline", () => {
+    const view = renderLayout({
+      isCompactViewport: false,
+      open: true,
+      panelGroupKey: "thread-detail",
+      renderPanel: createPanelRenderer(),
+      resetKey: "thr_a",
+    });
+
+    const main = screen.getByTestId("main-content");
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+
+    jotaiState.persistedWidthPercent = 65;
+    view.rerenderWith({ resetKey: "thr_b" });
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([35, 65]);
+    view.rerenderWith({ open: false });
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([100, 0]);
+
+    jotaiState.persistedWidthPercent = 40;
+    view.rerenderWith({ resetKey: "thr_a", open: true });
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+    expect(screen.getByTestId("main-content")).toBe(main);
   });
 
   it("waits for a secondary panel before applying a two-panel layout", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { createSplitResizeSnapSession } from "@/lib/split-resize-snap";
 
@@ -14,7 +14,7 @@ export function usePanelResizeSnap({
   const hitTargetRef = useRef<HTMLSpanElement>(null);
   const activeDragRef = useRef<((commit: boolean) => void) | null>(null);
 
-  useEffect(() => () => activeDragRef.current?.(false), []);
+  useLayoutEffect(() => () => activeDragRef.current?.(false), [onDragging]);
 
   useEffect(() => {
     const onPointerDownCapture = (event: PointerEvent) => {

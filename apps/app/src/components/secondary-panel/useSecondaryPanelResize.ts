@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import type { ImperativePanelHandle } from "react-resizable-panels";
 import { useResizeObserver } from "usehooks-ts";
@@ -10,7 +16,7 @@ import {
   commitDraggedSecondaryPanelWidthAtom,
   resizingSecondaryPanelIdAtom,
   secondaryPanelDragCommitAtom,
-  secondaryPanelWidthPercentAtom,
+  SecondaryPanelWidthContext,
 } from "./threadSecondaryPanelAtoms";
 import { usePanelResizeSnap } from "./usePanelResizeSnap";
 
@@ -35,7 +41,8 @@ export function useSecondaryPanelResize({
   panelId,
   renderAsDrawer,
 }: UseSecondaryPanelResizeArgs) {
-  const persistedWidthPercent = useAtomValue(secondaryPanelWidthPercentAtom);
+  const widthAtom = useContext(SecondaryPanelWidthContext);
+  const persistedWidthPercent = useAtomValue(widthAtom);
   const dragCommit = useAtomValue(secondaryPanelDragCommitAtom);
   const commitDraggedWidth = useSetAtom(commitDraggedSecondaryPanelWidthAtom);
   const setResizingPanelId = useSetAtom(resizingSecondaryPanelIdAtom);
@@ -63,6 +70,7 @@ export function useSecondaryPanelResize({
 
       if (!isDragging && lastSecondaryPanelSizeRef.current > 0) {
         commitDraggedWidth({
+          widthAtom,
           panelId,
           widthPercent: clampSecondaryPanelWidthPercent(
             lastSecondaryPanelSizeRef.current,
@@ -71,7 +79,7 @@ export function useSecondaryPanelResize({
         });
       }
     },
-    [commitDraggedWidth, panelId, setResizingPanelId],
+    [commitDraggedWidth, panelId, setResizingPanelId, widthAtom],
   );
 
   const resizeHitTargetRef = usePanelResizeSnap({
@@ -102,7 +110,7 @@ export function useSecondaryPanelResize({
     if (isSecondaryPanelOpen) {
       panel.expand(
         clampSecondaryPanelWidthPercent(
-          lastSecondaryPanelSizeRef.current,
+          persistedWidthPercent,
           minimumSizeRef.current,
         ),
       );
@@ -112,7 +120,7 @@ export function useSecondaryPanelResize({
     } else {
       panel.collapse();
     }
-  }, [isSecondaryPanelOpen, onPanelWidthChange]);
+  }, [isSecondaryPanelOpen, onPanelWidthChange, persistedWidthPercent]);
 
   const appliedWidthPercentRef = useRef(persistedWidthPercent);
   useEffect(() => {
