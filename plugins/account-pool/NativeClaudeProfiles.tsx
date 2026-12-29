@@ -101,6 +101,7 @@ function NativeClaudeAccountRow({
   profiles,
   hostId,
   machineName,
+  supported,
   isDefault,
   pending,
   threshold,
@@ -116,6 +117,7 @@ function NativeClaudeAccountRow({
   profiles: ProfilesClient;
   hostId: string;
   machineName: string;
+  supported: boolean;
   isDefault: boolean;
   pending: boolean;
   threshold: number;
@@ -130,7 +132,7 @@ function NativeClaudeAccountRow({
   const [usage, setUsage] = useState<ProviderUsage | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const disabled = profile.disabledAt !== undefined;
-  const ready = profile.status === "ready" && !disabled;
+  const ready = supported && profile.status === "ready" && !disabled;
   const usageAvailable = typeof profiles.usage === "function";
   const profileId = profile.id;
 
@@ -219,8 +221,8 @@ function NativeClaudeAccountRow({
         failure === null
           ? null
           : failure.kind === "disable"
-            ? `Couldn’t disable this account, so it is still active. ${failure.message}`
-            : `Couldn’t retire this account, so new chats can still use it. ${failure.message}`
+            ? `Couldn’t confirm that this account was disabled. ${failure.message}`
+            : `Couldn’t confirm that this account was retired. ${failure.message}`
       }
       errorAction={
         failure === null ? null : (
@@ -284,7 +286,7 @@ function NativeClaudeAccountRow({
               },
             ]
           : []),
-        ...(disabled
+        ...(disabled || !supported
           ? []
           : [
               {
@@ -712,9 +714,14 @@ function MachineProfiles({
 
       const listed = await profiles.list({ hostId }).catch(() => null);
 
-      if (listed !== null) storeProfiles(() => listed);
+      const confirmedList =
+        listed && (listed.supported || listed.profiles.length > 0)
+          ? listed
+          : null;
 
-      if (listed === null || !applied(listed))
+      if (confirmedList !== null) storeProfiles(() => confirmedList);
+
+      if (confirmedList === null || !applied(confirmedList))
         setFailures((current) =>
           new Map(current).set(id, {
             kind,
@@ -794,6 +801,7 @@ function MachineProfiles({
             profiles={profiles}
             hostId={hostId}
             machineName={machineName}
+            supported={supported}
             isDefault={
               data?.defaultSelection.kind === "profile" &&
               data.defaultSelection.profileId === profile.id
@@ -907,7 +915,9 @@ function MachineProfiles({
                   ? `Chats using this account on ${machineName} stop right away, and no chat can use it again. This can’t be undone. To use the account later, remove it from the list and sign in again.`
                   : revokeTargetDisabled
                     ? "This account is already disabled. Removing it only clears it from this list."
-                    : "New chats can’t pick this account. Existing chats keep their Claude sign-in and carry on. To stop those too, use Disable & revoke now."}
+                    : !supported
+                      ? "New chats can’t use this account. Existing chats and their history are preserved. You’ll need Claude Code to resume them."
+                      : "New chats can’t pick this account. Existing chats keep their Claude sign-in and carry on. To stop those too, use Disable & revoke now."}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>

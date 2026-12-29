@@ -260,16 +260,19 @@ function execute(
   });
 }
 
+function supportsNativeProfiles(): boolean {
+  const platform = os.platform();
+
+  return (
+    (platform === "darwin" || platform === "linux") &&
+    os.userInfo().uid === process.getuid?.()
+  );
+}
+
 async function nativeExecutable(
   env: NodeJS.ProcessEnv,
 ): Promise<string | null> {
-  const platform = os.platform();
-
-  if (
-    (platform !== "darwin" && platform !== "linux") ||
-    os.userInfo().uid !== process.getuid?.()
-  )
-    return null;
+  if (!supportsNativeProfiles()) return null;
 
   const userHome = env.HOME ?? os.homedir();
 
@@ -998,18 +1001,15 @@ export async function manageClaudeProfiles(
   const env = inheritedEnvironment(options);
   const executable = await nativeExecutable(env);
 
-  if (executable === null) {
-    if (request.action === "list")
-      return { action: "list", supported: false, profiles: [] };
-    unavailable("Native Claude accounts are unavailable on this device.");
-  }
-
   if (request.action === "list") {
+    if (executable === null && !supportsNativeProfiles())
+      return { action: "list", supported: false, profiles: [] };
+
     const profiles = await Promise.all(
       (await listStoredProfiles(root))
         .filter((profile) => !profile.removed)
         .map(async (profile) => {
-          if (profile.disabledAt !== undefined)
+          if (executable === null || profile.disabledAt !== undefined)
             return profileInfo(profile, "unavailable");
 
           try {
@@ -1025,10 +1025,13 @@ export async function manageClaudeProfiles(
 
     return {
       action: "list",
-      supported: true,
+      supported: executable !== null,
       profiles: profiles.filter((profile) => profile.status !== "removed"),
     };
   }
+
+  if (executable === null)
+    unavailable("Native Claude accounts are unavailable on this device.");
 
   assertDirectEnv(env);
   await privateDirectory(root, request.action === "add");

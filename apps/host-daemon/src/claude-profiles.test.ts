@@ -1,3 +1,5 @@
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import os from "node:os";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { claudeProfileManagementRequestSchema } from "@omnyo/host-daemon-contract";
@@ -122,6 +124,37 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
         supported: true,
         profiles: [original],
       });
+    });
+
+    it("keeps profiles removable and preserves transcripts after uninstall", async () => {
+      const { add, options, profileConfig } = await fixture();
+      const saved = await add("Work");
+      const retired = await add("Retired");
+      const transcript = join(profileConfig(saved.id), "history.jsonl");
+      await writeFile(transcript, '{"prompt":"keep"}\n');
+      await manageClaudeProfiles(
+        { action: "remove", profileId: retired.id },
+        options,
+      );
+      await unlink(join(options.dataDir, "claude"));
+
+      const list = () => manageClaudeProfiles({ action: "list" }, options);
+      await expect(list()).resolves.toEqual({
+        action: "list",
+        supported: false,
+        profiles: [{ ...saved, status: "unavailable", loginExpiresAt: null }],
+      });
+      await expect(add("New")).rejects.toThrow("unavailable");
+      const remove = { action: "remove", profileId: saved.id } as const;
+      await expect(manageClaudeProfiles(remove, options)).resolves.toEqual(
+        remove,
+      );
+      await expect(list()).resolves.toEqual({
+        action: "list",
+        supported: false,
+        profiles: [],
+      });
+      expect(await readFile(transcript, "utf8")).toBe('{"prompt":"keep"}\n');
     });
 
     it("removes the account from new selections and keeps existing chat bindings usable", async () => {

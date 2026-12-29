@@ -26,6 +26,7 @@ import {
   requireThreadClaudeProfile,
   resolveNewThreadClaudeProfile,
 } from "../../src/services/providers/claude-profiles.js";
+import { runWithCallerHostScope } from "../../src/services/hosts/caller-host-scope.js";
 import * as pluginContributions from "../../src/services/plugins/plugin-agent-contributions.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import { readJson } from "../helpers/json.js";
@@ -70,9 +71,16 @@ async function createNativeDaemonFixture(homeDir: string) {
     }
   });
 
-  const [input] = await once(child, "message", {
-    signal: AbortSignal.timeout(5_000),
-  });
+  const startup = AbortSignal.timeout(15_000);
+
+  const [input] = await Promise.race([
+    once(child, "message", { signal: startup }),
+    once(child, "exit", { signal: startup }).then(([code, signal]) => {
+      throw new Error(
+        `Claude profile fixture exited before startup (${signal ?? code})`,
+      );
+    }),
+  ]);
 
   const ready = z
     .object({
@@ -217,64 +225,67 @@ describe("native Claude profile owner pilot", () => {
       },
     );
   });
-  it("invalidates primed profile caches when the disable reply is lost", async () => {
-    await withTestHarness(
-      { nativeClaudeProfilesOwnerPilotAvailable: true },
-      async (harness) => {
-        const host = await registerProfileHost(harness);
-        const profileId = "00000000-0000-4000-8000-000000000001";
-        let listCalls = 0;
-        vi.spyOn(harness.deps.hub, "requestHostOnlineRpc").mockImplementation(
-          async ({ message }) => {
-            if (message.command.type !== "claude-profile/manage")
-              throw new Error("Unexpected host request");
+  it.each(["disable", "remove"] as const)(
+    "invalidates primed profile caches when the %s reply is lost",
+    async (action) => {
+      await withTestHarness(
+        { nativeClaudeProfilesOwnerPilotAvailable: true },
+        async (harness) => {
+          const host = await registerProfileHost(harness);
+          const profileId = "00000000-0000-4000-8000-000000000001";
+          let listCalls = 0;
+          vi.spyOn(harness.deps.hub, "requestHostOnlineRpc").mockImplementation(
+            async ({ message }) => {
+              if (message.command.type !== "claude-profile/manage")
+                throw new Error("Unexpected host request");
 
-            if (message.command.request.action === "disable")
-              throw new Error("Disable reply lost");
+              if (message.command.request.action === action)
+                throw new Error("Reply lost");
 
-            if (message.command.request.action !== "list")
-              throw new Error("Unexpected profile action");
-            listCalls += 1;
+              if (message.command.request.action !== "list")
+                throw new Error("Unexpected profile action");
+              listCalls += 1;
 
-            return {
-              type: "host-rpc.response",
-              requestId: message.requestId,
-              commandType: message.command.type,
-              ok: true,
-              result: { action: "list", supported: true, profiles: [] },
-            };
-          },
-        );
+              return {
+                type: "host-rpc.response",
+                requestId: message.requestId,
+                commandType: message.command.type,
+                ok: true,
+                result: { action: "list", supported: true, profiles: [] },
+              };
+            },
+          );
 
-        const forget = vi.spyOn(
-          harness.deps.lifecycleDedupers.providerModelCatalogs,
-          "forgetClaudeProfile",
-        );
+          const forget = vi.spyOn(
+            harness.deps.lifecycleDedupers.providerModelCatalogs,
+            "forgetClaudeProfile",
+          );
 
-        await manageClaudeProfiles(harness.deps, {
-          action: "list",
-          hostId: host.id,
-        });
-        await expect(
-          manageClaudeProfiles(harness.deps, {
-            action: "disable",
+          await manageClaudeProfiles(harness.deps, {
+            action: "list",
             hostId: host.id,
+          });
+          await expect(
+            manageClaudeProfiles(harness.deps, {
+              action,
+              hostId: host.id,
+              profileId,
+            }),
+          ).rejects.toThrow("Reply lost");
+          await manageClaudeProfiles(harness.deps, {
+            action: "list",
+            hostId: host.id,
+          });
+          expect(listCalls).toBe(2);
+          expect(forget).toHaveBeenCalledExactlyOnceWith(
+            harness.deps,
+            host.id,
             profileId,
-          }),
-        ).rejects.toThrow("Disable reply lost");
-        await manageClaudeProfiles(harness.deps, {
-          action: "list",
-          hostId: host.id,
-        });
-        expect(listCalls).toBe(2);
-        expect(forget).toHaveBeenCalledExactlyOnceWith(
-          harness.deps,
-          host.id,
-          profileId,
-        );
-      },
-    );
-  });
+          );
+        },
+      );
+    },
+  );
 
   it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
     "disables through the owner HTTP route, parsed host RPC and daemon lifecycle",
@@ -719,6 +730,128 @@ describe("native Claude profile owner pilot", () => {
             projectId: null,
           }),
         ).toEqual(remaining);
+      },
+    );
+  });
+
+  it("checks the calling chat's host before cached reads and changes to defaults", async () => {
+    await withTestHarness(
+      { nativeClaudeProfilesOwnerPilotAvailable: true },
+      async (harness) => {
+        const { deps, db } = harness;
+        const { id: hostId } = await registerProfileHost(harness);
+        const profileId = "00000000-0000-4000-8000-000000000010";
+
+        const profile = {
+          id: profileId,
+          label: "Work",
+          status: "ready",
+          loginExpiresAt: null,
+        } as const;
+
+        const rpc = vi
+          .spyOn(deps.hub, "requestHostOnlineRpc")
+          .mockImplementation(async ({ message }) => {
+            const { command } = message;
+
+            const response = {
+              type: "host-rpc.response",
+              requestId: message.requestId,
+              ok: true,
+            } as const;
+
+            if (command.type === "provider.usage")
+              return {
+                ...response,
+                commandType: command.type,
+                result: {
+                  supported: true,
+                  profileScoped: true,
+                  usage: { status: "unauthenticated" },
+                },
+              } as const;
+
+            if (command.type !== "claude-profile/manage")
+              throw new Error("Unexpected host request");
+
+            if (command.request.action === "status")
+              return {
+                ...response,
+                commandType: command.type,
+                result: { action: "status", profile },
+              } as const;
+
+            if (command.request.action !== "list")
+              throw new Error("Unexpected profile action");
+
+            return {
+              ...response,
+              commandType: command.type,
+              result: {
+                action: "list" as const,
+                supported: true as const,
+                profiles: [profile],
+              },
+            };
+          });
+
+        const list = () =>
+          manageClaudeProfiles(deps, { action: "list", hostId });
+
+        const usage = () =>
+          manageClaudeProfiles(deps, { action: "usage", hostId, profileId });
+
+        await list();
+        await usage();
+        expect(rpc).toHaveBeenCalledTimes(3);
+        const selection = { kind: "profile", profileId } as const;
+        setNativeClaudeProfileDefault(db, {
+          hostId,
+          projectId: null,
+          selection,
+        });
+
+        const denied = {
+          status: 403,
+          body: { code: "cross_host_access_forbidden" },
+        };
+
+        await runWithCallerHostScope(
+          { source: "thread", allowedHostIds: new Set(["worker"]) },
+          async () => {
+            await expect(list()).rejects.toMatchObject(denied);
+            await expect(usage()).rejects.toMatchObject(denied);
+            await expect(
+              manageClaudeProfiles(deps, {
+                action: "defaultsSet",
+                hostId,
+                selection: { kind: "unprofiled" },
+              }),
+            ).rejects.toMatchObject(denied);
+            await expect(
+              manageClaudeProfiles(deps, {
+                action: "remove",
+                hostId,
+                profileId,
+              }),
+            ).rejects.toMatchObject(denied);
+          },
+        );
+        expect(
+          getNativeClaudeProfileDefault(db, { hostId, projectId: null }),
+        ).toEqual(selection);
+        await runWithCallerHostScope(
+          { source: "thread", allowedHostIds: new Set([hostId]) },
+          async () => {
+            await expect(list()).resolves.toMatchObject({
+              profiles: [profile],
+            });
+            await expect(usage()).resolves.toMatchObject({
+              usage: { status: "unauthenticated" },
+            });
+          },
+        );
+        expect(rpc).toHaveBeenCalledTimes(3);
       },
     );
   });
