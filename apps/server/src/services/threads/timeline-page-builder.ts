@@ -340,7 +340,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   });
 
   const lanes: Record<LaneName, Lane> = {
-    foreground: lane("foreground", 1),
+    foreground: lane("foreground", 2),
     secondary: lane("secondary", 1),
   };
 

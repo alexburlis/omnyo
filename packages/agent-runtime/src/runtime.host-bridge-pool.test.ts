@@ -171,6 +171,7 @@ describe("HostProviderBridgePool", () => {
     const artifact = join(root, "fake-bridge.mjs");
     const workerEntry = join(root, "omnyo-provider-bridge-worker.mjs");
     const pidLog = join(root, "pids.txt");
+    const skillsLog = join(root, "skills.jsonl");
 
     writeFileSync(
       workerEntry,
@@ -184,6 +185,7 @@ describe("HostProviderBridgePool", () => {
         "  if (msg.method === 'initialize') {",
         "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 2, capabilities: { sessionRestore: true, threadArchive: false, threadRename: false, threadGoalClear: false, fork: 'none', approvalEnforcedBy: 'runtime', grammarVersions: [3, 3], steerMode: 'queue', skills: { configure: true, reconfigure: true } } } }) + '\\n');",
         "  } else if (msg.method === 'skills/configure') {",
+        `    appendFileSync(${JSON.stringify(skillsLog)}, JSON.stringify(msg.params.roots.map((r) => r.path)) + "\\n");`,
         "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');",
         "  }",
         "});",
@@ -266,7 +268,8 @@ describe("HostProviderBridgePool", () => {
       { id: "skills-b", path: join(root, "skills-b"), skills: [] },
     ]);
 
-    expect(reconfig.unappliedProcessCount).toBe(1);
+    expect(reconfig.unappliedProcessCount).toBe(0);
+    expect(reconfig.rekeyedProcesses).toHaveLength(1);
 
     await mgrA.shutdown();
     expect(mgrB.listRunningProviders()).toEqual(["claude-code"]);
@@ -308,6 +311,145 @@ describe("HostProviderBridgePool", () => {
     expect(
       procB.child.exitCode !== null || procB.child.signalCode !== null,
     ).toBe(true);
+
+    const appliedRoots = readFileSync(skillsLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[]);
+
+    expect(appliedRoots).toEqual([
+      [join(root, "skills-b")],
+      [],
+      [join(root, "skills-b")],
+    ]);
+  });
+
+  it("merges skillRoots dynamically across joining, reconfiguring, and departing owners on a shared bridge", async () => {
+    const root = makeScratch("omnyo-host-pool-skills-");
+    const artifact = join(root, "fake-bridge.mjs");
+    const workerEntry = join(root, "omnyo-provider-bridge-worker.mjs");
+    const skillsLog = join(root, "skills.jsonl");
+
+    writeFileSync(
+      workerEntry,
+      [
+        'import { appendFileSync } from "node:fs";',
+        'import readline from "node:readline";',
+        "const rl = readline.createInterface({ input: process.stdin });",
+        "rl.on('line', (line) => {",
+        "  const msg = JSON.parse(line);",
+        "  if (msg.method === 'initialize') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 2, capabilities: { sessionRestore: true, threadArchive: false, threadRename: false, threadGoalClear: false, fork: 'none', approvalEnforcedBy: 'runtime', grammarVersions: [3, 3], steerMode: 'queue', skills: { configure: true, reconfigure: true } } } }) + '\\n');",
+        "  } else if (msg.method === 'skills/configure') {",
+        `    appendFileSync(${JSON.stringify(skillsLog)}, JSON.stringify(msg.params.roots.map((r) => r.path)) + "\\n");`,
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');",
+        "  }",
+        "});",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(artifact, "", "utf8");
+
+    const pool = new HostProviderBridgePool({
+      workspacePath: join(root, "neutral-workspace"),
+    });
+
+    const bridgeLaunch = makeBridgeLaunch(
+      "provider-codex",
+      artifact,
+      join(root, "data"),
+    );
+
+    const skillsA = [{ id: "a", path: join(root, "skills-a"), skills: [] }];
+    const skillsB = [{ id: "b", path: join(root, "skills-b"), skills: [] }];
+    const skillsC = [{ id: "c", path: join(root, "skills-c"), skills: [] }];
+
+    const makeManager = (
+      workspacePath: string,
+      skillRoots: readonly { id: string; path: string; skills: never[] }[],
+    ) =>
+      new RuntimeProviderProcessManager({
+        additionalWorkspaceWriteRoots: [],
+        bridgeBundleDir: root,
+        captureThreadExitState: (threadId) => ({
+          activeTurnId: null,
+          pendingTurnStart: false,
+          providerThreadId: null,
+          threadId,
+        }),
+        containProviderProcess: undefined,
+        createProviderIdentityState: (providerId) => ({
+          providerId,
+          threadIds: new Set(),
+        }),
+        env: undefined,
+        getNextRequestId: pool.getNextRequestId,
+        handleStdoutLine: vi.fn(),
+        hostBridgePool: pool,
+        onProcessExit: vi.fn(),
+        onProviderThreadDetached: vi.fn(),
+        onStderr: vi.fn(),
+        shellEnvGeneration: 1,
+        skillRoots,
+        workspacePath,
+      });
+
+    const mgrA = makeManager(join(root, "env-a"), skillsA);
+    const mgrB = makeManager(join(root, "env-b"), skillsB);
+
+    const keyA = providerProcessKey({
+      bridgeLaunchKey: bridgeLaunchProcessKey(bridgeLaunch),
+      providerId: "codex",
+      skillRoots: skillsA,
+    });
+
+    const keyB = providerProcessKey({
+      bridgeLaunchKey: bridgeLaunchProcessKey(bridgeLaunch),
+      providerId: "codex",
+      skillRoots: skillsB,
+    });
+
+    try {
+      await mgrA.ensureProvider({
+        bridgeLaunch,
+        processKey: keyA,
+        providerId: "codex",
+        skillRoots: skillsA,
+      });
+      await mgrB.ensureProvider({
+        bridgeLaunch,
+        processKey: keyB,
+        providerId: "codex",
+        skillRoots: skillsB,
+      });
+
+      expect(
+        mgrA.requireProviderProcess({ processKey: keyA, providerId: "codex" }),
+      ).toBe(
+        mgrB.requireProviderProcess({ processKey: keyB, providerId: "codex" }),
+      );
+
+      const reconfig = await mgrA.reconfigureSkillRoots(skillsC);
+      expect(reconfig.unappliedProcessCount).toBe(0);
+      expect(reconfig.rekeyedProcesses).toHaveLength(1);
+
+      await mgrA.shutdown();
+    } finally {
+      await mgrB.shutdown();
+      await pool.shutdown();
+    }
+
+    const appliedRoots = readFileSync(skillsLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[]);
+
+    expect(appliedRoots).toEqual([
+      [join(root, "skills-a")],
+      [join(root, "skills-a"), join(root, "skills-b")],
+      [join(root, "skills-b"), join(root, "skills-c")],
+      [join(root, "skills-b")],
+    ]);
   });
 
   it("routes multi-owner notifications, providerThreadId requests, and cancellations accurately", async () => {

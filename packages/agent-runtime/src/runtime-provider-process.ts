@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
@@ -16,6 +16,7 @@ import {
 import {
   bridgeLaunchProcessKey,
   canPoolBridgeLaunchOnHost,
+  canReconfigurePooledSkillRoots,
   hostBridgePoolKey,
   providerProcessKey,
 } from "./bridge-launch-process-key.js";
@@ -363,10 +364,64 @@ interface PooledBridgeOwner {
 }
 
 interface SharedBridgeEntry {
+  appliedSkillRootsKey: string | null;
   owners: Set<PooledBridgeOwner>;
+  ownerSkillRoots: Map<PooledBridgeOwner, readonly AgentRuntimeSkillRoot[]>;
   poolKey: string;
   providerProcess: RuntimeProviderProcess;
+  skillRootsSync: Promise<void>;
   threadOwners: Map<string, PooledBridgeOwner>;
+}
+
+function mergePooledSkillRoots(
+  ownerRoots: Iterable<readonly AgentRuntimeSkillRoot[]>,
+): AgentRuntimeSkillRoot[] {
+  const merged = new Map<string, AgentRuntimeSkillRoot>();
+
+  for (const roots of ownerRoots) {
+    for (const root of roots) {
+      const key = `${root.path}\0${root.id}`;
+      const existing = merged.get(key);
+
+      if (!existing) {
+        merged.set(key, {
+          ...root,
+          skills: [...root.skills].sort((a, b) => a.name.localeCompare(b.name)),
+        });
+        continue;
+      }
+
+      const skillsByName = new Map(
+        existing.skills.map((skill) => [skill.name, skill]),
+      );
+
+      for (const skill of root.skills) {
+        if (!skillsByName.has(skill.name)) {
+          skillsByName.set(skill.name, skill);
+        }
+      }
+
+      merged.set(key, {
+        ...existing,
+        skills: [...skillsByName.values()].sort((a, b) =>
+          a.name.localeCompare(b.name),
+        ),
+      });
+    }
+  }
+
+  return [...merged.values()].sort(
+    (left, right) =>
+      left.path.localeCompare(right.path) || left.id.localeCompare(right.id),
+  );
+}
+
+function skillRootsFingerprint(
+  roots: readonly AgentRuntimeSkillRoot[],
+): string {
+  if (roots.length === 0) return "";
+
+  return createHash("sha256").update(JSON.stringify(roots)).digest("hex");
 }
 
 export interface HostProviderBridgePoolOptions {
@@ -434,22 +489,40 @@ export class HostProviderBridgePool {
       if (this.shuttingDown) return null;
     }
 
+    const attachExistingOwner = async (
+      entry: SharedBridgeEntry,
+    ): Promise<SharedBridgeEntry> => {
+      entry.owners.add(args.owner);
+
+      if (
+        canReconfigurePooledSkillRoots(args.bridgeLaunch) &&
+        !hasChildProcessExited(entry.providerProcess.child)
+      ) {
+        await this.syncOwnerSkillRoots({
+          poolKey: args.poolKey,
+          owner: args.owner,
+          skillRoots: args.skillRoots,
+          mode: "reconfigure",
+          onStderr: args.owner.onStderr,
+        });
+      } else {
+        entry.ownerSkillRoots.set(args.owner, args.skillRoots);
+      }
+
+      return entry;
+    };
+
     const inFlight = this.starting.get(args.poolKey);
 
     if (inFlight !== undefined) {
-      const entry = await inFlight;
-      entry.owners.add(args.owner);
-
-      return entry;
+      return attachExistingOwner(await inFlight);
     }
 
     const existing = this.entries.get(args.poolKey);
 
     if (existing !== undefined) {
       if (!hasChildProcessExited(existing.providerProcess.child)) {
-        existing.owners.add(args.owner);
-
-        return existing;
+        return attachExistingOwner(existing);
       }
 
       await existing.providerProcess.exitFinalized;
@@ -459,18 +532,13 @@ export class HostProviderBridgePool {
       const concurrent = this.starting.get(args.poolKey);
 
       if (concurrent !== undefined) {
-        const entry = await concurrent;
-        entry.owners.add(args.owner);
-
-        return entry;
+        return attachExistingOwner(await concurrent);
       }
 
       const restarted = this.entries.get(args.poolKey);
 
       if (restarted !== undefined) {
-        restarted.owners.add(args.owner);
-
-        return restarted;
+        return attachExistingOwner(restarted);
       }
     }
 
@@ -525,9 +593,12 @@ export class HostProviderBridgePool {
       });
 
       entry = {
+        appliedSkillRootsKey: "",
         owners: new Set([args.owner]),
+        ownerSkillRoots: new Map([[args.owner, args.skillRoots]]),
         poolKey: args.poolKey,
         providerProcess,
+        skillRootsSync: Promise.resolve(),
         threadOwners: new Map(),
       };
 
@@ -575,20 +646,23 @@ export class HostProviderBridgePool {
           }
         }
 
-        if (args.skillRoots.length > 0) {
-          const skillRootsCmd = adapter.requests.skillsConfigure({
-            skillRoots: args.skillRoots,
-          });
+        const initialSkillRoots = mergePooledSkillRoots([args.skillRoots]);
 
-          if (skillRootsCmd !== null) {
-            await sendJsonRpcRequest({
-              child: providerProcess.child,
-              message: skillRootsCmd,
-              pending: providerProcess.pending,
-              getNextId: this.getNextRequestId,
-              resultSchema: ignoredJsonRpcResultSchema,
-            });
-          }
+        const skillRootsProbe = adapter.requests.skillsConfigure({
+          skillRoots: initialSkillRoots,
+        });
+
+        if (skillRootsProbe === null) {
+          entry.appliedSkillRootsKey = null;
+        } else if (initialSkillRoots.length > 0) {
+          await sendJsonRpcRequest({
+            child: providerProcess.child,
+            message: skillRootsProbe,
+            pending: providerProcess.pending,
+            getNextId: this.getNextRequestId,
+            resultSchema: ignoredJsonRpcResultSchema,
+          });
+          entry.appliedSkillRootsKey = skillRootsFingerprint(initialSkillRoots);
         }
       } catch (startupError) {
         if (this.entries.get(args.poolKey) === entry) {
@@ -724,6 +798,89 @@ export class HostProviderBridgePool {
     return this.hasForeignThreads(poolKey, owner);
   }
 
+  syncOwnerSkillRoots(args: {
+    poolKey: string;
+    owner: PooledBridgeOwner;
+    skillRoots: readonly AgentRuntimeSkillRoot[] | null;
+    mode: "configure" | "reconfigure";
+    onStderr?: AgentRuntimeOptions["onStderr"];
+  }): Promise<boolean> {
+    const entry = this.entries.get(args.poolKey);
+
+    if (!entry) return Promise.resolve(false);
+
+    const run = async (): Promise<boolean> => {
+      if (args.skillRoots === null) {
+        entry.ownerSkillRoots.delete(args.owner);
+      } else {
+        entry.ownerSkillRoots.set(args.owner, args.skillRoots);
+      }
+
+      if (
+        this.entries.get(args.poolKey) !== entry ||
+        hasChildProcessExited(entry.providerProcess.child)
+      ) {
+        return false;
+      }
+
+      if (entry.appliedSkillRootsKey === null) {
+        return false;
+      }
+
+      const merged = mergePooledSkillRoots(entry.ownerSkillRoots.values());
+      const nextKey = skillRootsFingerprint(merged);
+
+      if (entry.appliedSkillRootsKey === nextKey) {
+        return true;
+      }
+
+      const message =
+        args.mode === "reconfigure"
+          ? entry.providerProcess.adapter.requests.skillsReconfigure({
+              skillRoots: merged,
+            })
+          : entry.providerProcess.adapter.requests.skillsConfigure({
+              skillRoots: merged,
+            });
+
+      if (message === null) {
+        return false;
+      }
+
+      try {
+        await sendJsonRpcRequest({
+          child: entry.providerProcess.child,
+          message,
+          pending: entry.providerProcess.pending,
+          getNextId: this.getNextRequestId,
+          resultSchema: ignoredJsonRpcResultSchema,
+        });
+      } catch (error) {
+        (args.onStderr ?? this.options.onStderr)?.(
+          `Provider "${entry.providerProcess.providerId}" did not apply the changed skill catalog: ${error instanceof Error ? error.message : String(error)}`,
+        );
+
+        return false;
+      }
+
+      if (this.entries.get(args.poolKey) !== entry) {
+        return false;
+      }
+
+      entry.appliedSkillRootsKey = nextKey;
+
+      return true;
+    };
+
+    const resultPromise = entry.skillRootsSync.then(run, run);
+    entry.skillRootsSync = resultPromise.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    return resultPromise;
+  }
+
   detachOwner(poolKey: string, owner: PooledBridgeOwner): void {
     const entry = this.entries.get(poolKey);
 
@@ -737,6 +894,7 @@ export class HostProviderBridgePool {
     }
 
     entry.owners.delete(owner);
+    entry.ownerSkillRoots.delete(owner);
   }
 
   async releaseOwner(
@@ -750,6 +908,18 @@ export class HostProviderBridgePool {
     if (!entry) return;
 
     if (entry.owners.size > 0 || entry.threadOwners.size > 0) {
+      if (
+        entry.appliedSkillRootsKey !== null &&
+        !hasChildProcessExited(entry.providerProcess.child)
+      ) {
+        await this.syncOwnerSkillRoots({
+          poolKey,
+          owner,
+          skillRoots: null,
+          mode: "reconfigure",
+        });
+      }
+
       return;
     }
 
@@ -1284,11 +1454,6 @@ export class RuntimeProviderProcessManager {
         continue;
       }
 
-      if (pool.hasOtherOwners(poolKey, this.poolOwner)) {
-        unappliedProcessCount += 1;
-        continue;
-      }
-
       const poolKeyBase = this.pooledMetaByProcessKey.get(processKey);
 
       if (!poolKeyBase) {
@@ -1313,7 +1478,37 @@ export class RuntimeProviderProcessManager {
         continue;
       }
 
-      if (poolKeyChanged && pool.hasPoolKeyOrStarting(nextPoolKey)) {
+      if (!poolKeyChanged) {
+        const applied = await pool.syncOwnerSkillRoots({
+          poolKey,
+          owner: this.poolOwner,
+          skillRoots,
+          mode: "reconfigure",
+          onStderr: this.args.onStderr,
+        });
+
+        if (!applied) {
+          unappliedProcessCount += 1;
+          continue;
+        }
+
+        this.pooledKeysByProcessKey.delete(processKey);
+        this.pooledMetaByProcessKey.delete(processKey);
+        this.pooledKeysByProcessKey.set(nextProcessKey, poolKey);
+        this.pooledMetaByProcessKey.set(nextProcessKey, poolKeyBase);
+        rekeyedProcesses.push({
+          fromProcessKey: processKey,
+          toProcessKey: nextProcessKey,
+        });
+        continue;
+      }
+
+      if (pool.hasOtherOwners(poolKey, this.poolOwner)) {
+        unappliedProcessCount += 1;
+        continue;
+      }
+
+      if (pool.hasPoolKeyOrStarting(nextPoolKey)) {
         unappliedProcessCount += 1;
         continue;
       }
@@ -1324,10 +1519,7 @@ export class RuntimeProviderProcessManager {
         skillRoots,
       });
 
-      if (
-        !applied ||
-        (poolKeyChanged && !pool.rekeyEntry(poolKey, nextPoolKey))
-      ) {
+      if (!applied || !pool.rekeyEntry(poolKey, nextPoolKey)) {
         unappliedProcessCount += 1;
         continue;
       }
