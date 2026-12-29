@@ -260,10 +260,14 @@ it("releases grid and edge canvas backing stores and redraws cleanly on reattach
         ]),
         islands: [],
         sections: [],
+        slack: new Map(),
+        tracks: new Map(),
         bounds: { x: 0, y: 0, width: 300, height: 50 },
       },
       [
         {
+          from: "a",
+          to: "b",
           sx: 100,
           sy: 25,
           c1x: 130,
@@ -400,10 +404,14 @@ it("quantizes grid and edge canvas backing stores into 128px buckets to avoid pe
         ]),
         islands: [],
         sections: [],
+        slack: new Map(),
+        tracks: new Map(),
         bounds: { x: 0, y: 0, width: 300, height: 50 },
       },
       [
         {
+          from: "a",
+          to: "b",
           sx: 100,
           sy: 25,
           c1x: 130,
@@ -518,6 +526,13 @@ it("coalesces subsequent ResizeObserver callbacks on the canvas surface into one
     const gridCanvas = document.querySelector<HTMLCanvasElement>(".cnv-grid-canvas")!;
     expect(gridCanvas.width).toBeGreaterThan(0);
     expect(notifyResize).toBeDefined();
+
+    // Flush initial mount draw/resize frames before measuring resize coalescing.
+    const initial = [...frames.values()];
+    frames.clear();
+    act(() => {
+      for (const cb of initial) cb(0);
+    });
 
     width = 600;
     act(() => notifyResize?.());

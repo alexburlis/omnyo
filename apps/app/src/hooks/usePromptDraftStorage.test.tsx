@@ -182,6 +182,7 @@ describe("usePromptDraftStorage", () => {
     );
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+    act(() => result.current.clear());
   });
 
   it("flushes a deferred write when the page is hidden", () => {
@@ -696,6 +697,8 @@ describe("usePromptDraftController", () => {
 
   it("caps promptDraftCache at 128 idle entries while preserving pinned entries", () => {
     vi.useFakeTimers();
+    window.dispatchEvent(new Event("pagehide"));
+    window.localStorage.clear();
     const pinnedScope = uniqueScope();
     const pinnedAccessor = getPromptDraftAccessor(pinnedScope);
     const pinnedDraft = pinnedAccessor.getCurrent();

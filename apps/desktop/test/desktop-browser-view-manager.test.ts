@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import type { WebContents } from "electron";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -3804,14 +3805,16 @@ describe("DesktopBrowserViewManager", () => {
       );
       expect(view.webContents.isDestroyed()).toBe(false);
 
-      manager.recordAutomationActivity?.(view.webContents);
+      manager.recordAutomationActivity?.(
+        view.webContents as unknown as WebContents,
+      );
       vi.advanceTimersByTime(LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS - 10_000);
       expect(view.webContents.isDestroyed()).toBe(false);
 
       vi.advanceTimersByTime(11_000);
       expect(view.webContents.isDestroyed()).toBe(true);
 
-      const captured = await manager.captureTab({
+      const capturePromise = manager.captureTab({
         hostWebContentsId: hostWindow.webContents.id,
         threadId: "thread-agent-leased",
         tabId: tab.tabId,
@@ -3821,8 +3824,17 @@ describe("DesktopBrowserViewManager", () => {
         quality: 80,
       });
 
-      expect(captured.data.byteLength).toBeGreaterThan(0);
       const restored = requireFakeView(1);
+
+      for (const resolve of restored.webContents.pendingCaptureResolvers.splice(
+        0,
+      )) {
+        resolve(electronState.mock.fakeCapturedImage);
+      }
+
+      const captured = await capturePromise;
+
+      expect(captured.data.byteLength).toBeGreaterThan(0);
       expect(restored.webContents.getURL()).toBe(
         "https://example.com/leased-agent",
       );

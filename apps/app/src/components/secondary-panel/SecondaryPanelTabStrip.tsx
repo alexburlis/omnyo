@@ -381,10 +381,6 @@ export function SecondaryPanelTabStrip({
       const viewportWidth = entryWidths?.get(viewport) ?? viewport.clientWidth;
       const viewportScrollWidth = hasOverflow ? viewport.scrollWidth : 0;
 
-      const maxScrollLeft = hasOverflow
-        ? Math.max(0, viewportScrollWidth - viewportWidth)
-        : 0;
-
       const currentScrollLeft = viewport.scrollLeft;
       const widerMode = WIDER_LABEL_MODE[mode];
 
@@ -421,6 +417,13 @@ export function SecondaryPanelTabStrip({
             ])
           : null;
 
+      const effectiveViewportWidth =
+        nextIconSlotLayout?.viewportWidth ?? viewportWidth;
+
+      const effectiveMaxScrollLeft = hasOverflow
+        ? Math.max(0, viewportScrollWidth - effectiveViewportWidth)
+        : 0;
+
       const overflowStarted = !hasOverflowRef.current && hasOverflow;
       let nextScrollLeft = currentScrollLeft;
       const activeTabElement = activeTabRef.current;
@@ -428,7 +431,7 @@ export function SecondaryPanelTabStrip({
       if (
         activeTabElement !== null &&
         ((viewportWidthRef.current !== null &&
-          viewportWidthRef.current !== viewportWidth) ||
+          viewportWidthRef.current !== effectiveViewportWidth) ||
           overflowStarted)
       ) {
         const activeLeft = activeTabElement.offsetLeft - content.offsetLeft;
@@ -436,8 +439,11 @@ export function SecondaryPanelTabStrip({
 
         if (activeLeft < currentScrollLeft) {
           nextScrollLeft = Math.max(0, activeLeft);
-        } else if (activeRight > currentScrollLeft + viewportWidth) {
-          nextScrollLeft = Math.min(maxScrollLeft, activeRight - viewportWidth);
+        } else if (activeRight > currentScrollLeft + effectiveViewportWidth) {
+          nextScrollLeft = Math.min(
+            effectiveMaxScrollLeft,
+            activeRight - effectiveViewportWidth,
+          );
         }
       }
 
@@ -465,8 +471,8 @@ export function SecondaryPanelTabStrip({
       }
 
       hasOverflowRef.current = hasOverflow;
-      maxScrollLeftRef.current = maxScrollLeft;
-      viewportWidthRef.current = viewportWidth;
+      maxScrollLeftRef.current = effectiveMaxScrollLeft;
+      viewportWidthRef.current = effectiveViewportWidth;
 
       if (nextScrollLeft !== currentScrollLeft) {
         viewport.scrollLeft = nextScrollLeft;

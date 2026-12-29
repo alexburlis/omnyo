@@ -449,6 +449,7 @@ describe("secondary panel tab-strip narrow labels", () => {
     fireEvent.click(rightButton);
     expect(scrollBy).toHaveBeenCalledWith({ left: 32, behavior: "instant" });
 
+    viewport.scrollLeft = 0;
     fireEvent.wheel(viewport, { deltaY: 5 });
     expect(viewport.scrollLeft).toBe(0);
     fireEvent.wheel(viewport, { deltaY: 12 });

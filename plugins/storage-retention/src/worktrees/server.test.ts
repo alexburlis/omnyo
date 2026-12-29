@@ -174,7 +174,10 @@ it("aligns nextScanAt to minute 49 of the staggered 3-hour scan schedule", async
     registerWorktrees(api, () => {});
 
     try {
-      const state = await harness.behavior.callRpc("savedScan", null);
+      const state = (await harness.behavior.callRpc("savedScan", null)) as {
+        nextScanAt: string;
+      };
+
       const next = new Date(state.nextScanAt);
       expect(next.getMinutes()).toBe(49);
       expect(next.getSeconds()).toBe(0);

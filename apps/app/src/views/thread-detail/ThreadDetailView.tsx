@@ -946,10 +946,14 @@ function ThreadDetailViewContent(
 
   const environment = environmentQuery.data;
 
+  const bootstrapEnvironment =
+    threadDetailBootstrapQuery.data?.id === threadId
+      ? threadDetailBootstrapQuery.data.environment
+      : null;
+
   const bootstrapEnvironmentHostId =
-    threadDetailBootstrapQuery.data?.id === threadId &&
-    threadDetailBootstrapQuery.data?.environment?.id === thread?.environmentId
-      ? threadDetailBootstrapQuery.data.environment.hostId
+    bootstrapEnvironment && bootstrapEnvironment.id === thread?.environmentId
+      ? bootstrapEnvironment.hostId
       : undefined;
 
   const environmentHostId = environment?.hostId ?? bootstrapEnvironmentHostId;

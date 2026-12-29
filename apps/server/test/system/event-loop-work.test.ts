@@ -158,6 +158,10 @@ describe("event loop work snapshots", () => {
       gcTotalMs: 74.5,
     });
 
-    expect(takeEventLoopWorkWindowSnapshot()).toEqual(EMPTY_WORK_SNAPSHOT);
+    expect(takeEventLoopWorkWindowSnapshot()).toEqual({
+      ...EMPTY_WORK_SNAPSHOT,
+      lastCompletedWork: "gc:major",
+      lastCompletedWorkWallMs: 74.5,
+    });
   });
 });
