@@ -6,11 +6,11 @@ import {
   omnyoDesktopBrowserFindInPageRequestSchema,
   omnyoDesktopBrowserHostFocusRequestSchema,
   omnyoDesktopBrowserNavigateRequestSchema,
-  omnyoDesktopBrowserSetBoundsRequestSchema,
   omnyoDesktopBrowserSetVisibleRequestSchema,
   omnyoDesktopBrowserStopFindInPageRequestSchema,
   omnyoDesktopBrowserTabRefSchema,
   type OmnyoDesktopBrowserEvaluateResult,
+  type OmnyoDesktopBrowserSetBoundsRequest,
 } from "@omnyo/desktop-contract";
 import {
   OMNYO_DESKTOP_BROWSER_ATTACH_CHANNEL,
@@ -70,6 +70,83 @@ function registerRequestCommand<T>(
   });
 }
 
+function parseSetBoundsRequest(
+  payload: unknown,
+): OmnyoDesktopBrowserSetBoundsRequest | null {
+  if (
+    payload === null ||
+    typeof payload !== "object" ||
+    Array.isArray(payload)
+  ) {
+    return null;
+  }
+
+  if (
+    Object.keys(payload).length !== 2 ||
+    !Object.hasOwn(payload, "tabId") ||
+    !Object.hasOwn(payload, "bounds")
+  ) {
+    return null;
+  }
+
+  const record = payload as { tabId: unknown; bounds: unknown };
+  const tabId = record.tabId;
+
+  if (typeof tabId !== "string" || tabId.length === 0) {
+    return null;
+  }
+
+  const rawBounds = record.bounds;
+
+  if (
+    rawBounds === null ||
+    typeof rawBounds !== "object" ||
+    Array.isArray(rawBounds)
+  ) {
+    return null;
+  }
+
+  if (
+    Object.keys(rawBounds).length !== 4 ||
+    !Object.hasOwn(rawBounds, "x") ||
+    !Object.hasOwn(rawBounds, "y") ||
+    !Object.hasOwn(rawBounds, "width") ||
+    !Object.hasOwn(rawBounds, "height")
+  ) {
+    return null;
+  }
+
+  const bounds = rawBounds as {
+    x: unknown;
+    y: unknown;
+    width: unknown;
+    height: unknown;
+  };
+
+  const { x, y, width, height } = bounds;
+
+  if (
+    !Number.isSafeInteger(x) ||
+    !Number.isSafeInteger(y) ||
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    (width as number) < 0 ||
+    (height as number) < 0
+  ) {
+    return null;
+  }
+
+  return {
+    tabId,
+    bounds: {
+      x: x as number,
+      y: y as number,
+      width: width as number,
+      height: height as number,
+    },
+  };
+}
+
 export function registerDesktopBrowserIpc(
   manager: DesktopBrowserViewManager,
   senderOptions: TrustedApplicationIpcSenderOptions,
@@ -86,12 +163,21 @@ export function registerDesktopBrowserIpc(
     senderOptions,
     (args) => manager.navigate(args),
   );
-  registerRequestCommand(
-    OMNYO_DESKTOP_BROWSER_SET_BOUNDS_CHANNEL,
-    omnyoDesktopBrowserSetBoundsRequestSchema,
-    senderOptions,
-    (args) => manager.setBounds(args),
-  );
+  ipcMain.on(OMNYO_DESKTOP_BROWSER_SET_BOUNDS_CHANNEL, (event, payload) => {
+    const hostWindow = hostWindowFromBrowserIpcEvent(event, senderOptions);
+
+    if (hostWindow === null) {
+      return;
+    }
+
+    const request = parseSetBoundsRequest(payload);
+
+    if (request === null) {
+      return;
+    }
+
+    manager.setBounds({ hostWindow, request });
+  });
   registerRequestCommand(
     OMNYO_DESKTOP_BROWSER_SET_VISIBLE_CHANNEL,
     omnyoDesktopBrowserSetVisibleRequestSchema,

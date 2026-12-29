@@ -1,3 +1,4 @@
+import { listProjectSourcesByProjectIds } from "@omnyo/db";
 import {
   deviceSkillSummary,
   resolveDeviceSkills,
@@ -272,6 +273,25 @@ const projectSkillsCaches = new WeakMap<
 
 const subscribedProjectSkillsDbs = new WeakSet<object>();
 
+function normalizeSkillSourcePath(filePath: string): string {
+  return filePath.replace(/(?<=[^:\\/])[\\/]+$/u, "");
+}
+
+function matchesProjectSkillKey(
+  key: string,
+  hostId: string,
+  normalizedPath: string,
+): boolean {
+  const separatorIndex = key.indexOf("\0");
+
+  if (separatorIndex === -1) return false;
+
+  return (
+    key.slice(0, separatorIndex) === hostId &&
+    normalizeSkillSourcePath(key.slice(separatorIndex + 1)) === normalizedPath
+  );
+}
+
 function ensureProjectSkillsCacheSubscription(
   deps: Pick<AppDeps, "db" | "hub">,
 ): void {
@@ -291,21 +311,59 @@ function ensureProjectSkillsCacheSubscription(
           change === "host-connected" || change === "host-disconnected",
       )
     ) {
+      if (!message.id) {
+        cache.clear();
+
+        return;
+      }
+
       cache.invalidateWhere((key) => key.startsWith(`${message.id}\0`));
 
       return;
     }
 
     if (
-      (message.entity === "project" &&
-        message.changes.includes("project-sources-changed")) ||
-      (message.entity === "system" &&
-        message.changes.some(
-          (change) =>
-            change === "config-changed" ||
-            change === "plugins-changed" ||
-            change === "provider-registrations-changed",
-        ))
+      message.entity === "project" &&
+      message.changes.includes("project-sources-changed")
+    ) {
+      if (!message.id) {
+        cache.clear();
+
+        return;
+      }
+
+      try {
+        const sources = listProjectSourcesByProjectIds(deps.db, [message.id]);
+
+        if (sources.length > 0) {
+          const normalizedSources = sources.map((source) => ({
+            hostId: source.hostId,
+            normalizedPath: normalizeSkillSourcePath(source.path),
+          }));
+
+          cache.invalidateWhere((key) =>
+            normalizedSources.some((source) =>
+              matchesProjectSkillKey(key, source.hostId, source.normalizedPath),
+            ),
+          );
+
+          return;
+        }
+      } catch {}
+
+      cache.clear();
+
+      return;
+    }
+
+    if (
+      message.entity === "system" &&
+      message.changes.some(
+        (change) =>
+          change === "config-changed" ||
+          change === "plugins-changed" ||
+          change === "provider-registrations-changed",
+      )
     ) {
       cache.clear();
     }
@@ -322,6 +380,7 @@ function getProjectSkillsCache(
     cache = createAsyncTtlMemo<string, SkillSummary[]>({
       ttlMs: PROJECT_SKILLS_TTL_MS,
       maxEntries: 128,
+      staleWhileRevalidate: true,
     });
     projectSkillsCaches.set(deps.db, cache);
   }

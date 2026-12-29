@@ -10,6 +10,7 @@ import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildPromptDraftStructuralSnapshot,
   getPromptDraftAccessor,
   movePromptDraft,
   usePromptDraftController,
@@ -181,6 +182,7 @@ describe("usePromptDraftStorage", () => {
     );
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+    act(() => result.current.clear());
   });
 
   it("flushes a deferred write when the page is hidden", () => {
@@ -691,5 +693,61 @@ describe("usePromptDraftController", () => {
     );
 
     expect(result.current.text).toBe("typed");
+  });
+
+  it("caps promptDraftCache at 128 idle entries while preserving pinned entries", () => {
+    vi.useFakeTimers();
+    window.dispatchEvent(new Event("pagehide"));
+    window.localStorage.clear();
+    const pinnedScope = uniqueScope();
+    const pinnedAccessor = getPromptDraftAccessor(pinnedScope);
+    const pinnedDraft = pinnedAccessor.getCurrent();
+    pinnedAccessor.setTextAndMentions("unsaved draft", []);
+
+    const scopes = Array.from({ length: 129 }, () => uniqueScope());
+
+    const initialDrafts = scopes.map((scope) => {
+      const accessor = getPromptDraftAccessor(scope);
+      window.localStorage.setItem(accessor.storageKey, storedDraft("saved"));
+
+      return accessor.getCurrent();
+    });
+
+    expect(getPromptDraftAccessor(scopes[2]!).getCurrent()).toBe(
+      initialDrafts[2],
+    );
+    expect(getPromptDraftAccessor(scopes[0]!).getCurrent()).not.toBe(
+      initialDrafts[0],
+    );
+    expect(getPromptDraftAccessor(scopes[1]!).getCurrent()).not.toBe(
+      initialDrafts[1],
+    );
+    expect(pinnedAccessor.getCurrent().text).toBe("unsaved draft");
+    expect(pinnedDraft).toBeDefined();
+
+    pinnedAccessor.clear();
+    vi.runAllTimers();
+  });
+
+  it("detects goal drafts with or without leading whitespace and skips non-goal text", () => {
+    const goalCases = [
+      { text: "/goal ship it", expected: true },
+      { text: "  /goal ship it", expected: true },
+      { text: "\t/goal ship it", expected: true },
+      { text: "\u00a0/goal ship it", expected: true },
+      { text: "/goals ship it", expected: false },
+      { text: "hello /goal ship it", expected: false },
+      { text: "plain follow-up text", expected: false },
+      { text: "", expected: false },
+    ];
+
+    for (const { text, expected } of goalCases) {
+      const snapshot = buildPromptDraftStructuralSnapshot(
+        { text, mentions: [], attachments: [] },
+        0,
+      );
+
+      expect(snapshot.isGoalDraft).toBe(expected);
+    }
   });
 });

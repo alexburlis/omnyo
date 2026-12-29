@@ -128,3 +128,55 @@ it("names each diff toolbar icon control in a hover tooltip", async () => {
       .getAttribute("title"),
   ).toBe("Split diff view");
 });
+
+it("avoids observing toolbar width while the selector dropdown is closed", async () => {
+  const observers: Array<{
+    disconnect: ReturnType<typeof vi.fn>;
+    observe: ReturnType<typeof vi.fn>;
+  }> = [];
+
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+
+      constructor() {
+        observers.push(this);
+      }
+    },
+  );
+
+  try {
+    const { container } = renderToolbar(false);
+    const toolbar = container.firstElementChild;
+
+    const toolbarObservers = () =>
+      observers.filter((observer) =>
+        observer.observe.mock.calls.some(([target]) => target === toolbar),
+      );
+
+    expect(toolbarObservers()).toHaveLength(0);
+
+    const trigger = screen.getByRole("button", { name: "All changes" });
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+
+    await waitFor(() => {
+      expect(toolbarObservers()).toHaveLength(1);
+    });
+
+    const [toolbarObserver] = toolbarObservers();
+    expect(toolbarObserver?.observe).toHaveBeenCalledTimes(1);
+    expect(toolbarObserver?.observe).toHaveBeenCalledWith(toolbar, {
+      box: "content-box",
+    });
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await waitFor(() => {
+      expect(toolbarObserver?.disconnect).toHaveBeenCalledTimes(1);
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

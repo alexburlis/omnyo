@@ -63,7 +63,11 @@ import {
   windowRightPanelOpenAtom,
 } from "@/lib/split-layout/atoms";
 import { freezeSplitTimelines } from "@/components/ui/timeline-resize";
-import { SplitResizeDivider as SplitDivider } from "@/components/ui/SplitResizeDivider";
+import {
+  SplitResizeDivider as SplitDivider,
+  type SplitResizeCursor,
+} from "@/components/ui/SplitResizeDivider";
+import { IframeDragGuardOverlay } from "@/lib/iframe-drag-guard";
 import { PageRefreshActivityProvider } from "@/lib/page-refresh-activity";
 import type {
   LayoutNode,
@@ -538,6 +542,9 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   const [keyboardFocusRequest, setKeyboardFocusRequest] = useState<{
     paneId: string;
   } | null>(null);
+
+  const [splitResizeCursor, setSplitResizeCursor] =
+    useState<SplitResizeCursor | null>(null);
 
   const [paneRightPanels, setPaneRightPanels] = useState<
     ReadonlyMap<string, PaneRightPanelState>
@@ -1238,9 +1245,14 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
           onToggleMaximizePane={toggleMaximizePane}
           onMovePaneToSide={movePaneToSide}
           onResize={resize}
+          onResizeDragChange={setSplitResizeCursor}
           onNavigateInPane={navigateInPane}
           onBeginPaneDrag={beginPaneDrag}
           onPruneStalePane={pruneStalePane}
+        />
+        <IframeDragGuardOverlay
+          active={splitResizeCursor !== null}
+          cursor={splitResizeCursor ?? "col-resize"}
         />
       </div>
     </>
@@ -1367,6 +1379,7 @@ interface SplitTreeProps {
     childIndex: number,
     fraction: number,
   ) => void;
+  onResizeDragChange: (cursor: SplitResizeCursor | null) => void;
   onNavigateInPane: NavigateInPane;
   onBeginPaneDrag: BeginPaneDrag;
   onPruneStalePane: (paneId: string) => void;
@@ -1406,6 +1419,7 @@ function SplitTree(props: SplitTreeProps) {
         data-split-pane-id={node.paneId}
         data-focused={isFocused ? "true" : "false"}
         data-maximized={isMaximized ? "true" : undefined}
+        data-hidden-by-maximize={isHiddenByMaximize ? "true" : undefined}
         data-rail-hover-outline={railHovered ? "" : undefined}
       >
         {activeContent.kind === "thread" ? (
@@ -1473,6 +1487,7 @@ function SplitTree(props: SplitTreeProps) {
               hitTargetDataAttr
               onBeforeDrag={freezeSplitTimelines}
               onResize={(fraction) => props.onResize(path, index - 1, fraction)}
+              onResizeDragChange={props.onResizeDragChange}
             />
           ) : null}
           <div

@@ -11,9 +11,12 @@ import {
   type CodeThemePair,
 } from "./pierre-worker-pool-theme";
 
+export const PIERRE_WORKER_POOL_AST_CACHE_SIZE = 24;
+
 const WORKER_POOL_OPTIONS = {
   workerFactory: createDiffWorker,
   poolSize: getDiffWorkerPoolSize(),
+  totalASTLRUCacheSize: PIERRE_WORKER_POOL_AST_CACHE_SIZE,
 };
 
 export function acquirePierreWorkerPool(

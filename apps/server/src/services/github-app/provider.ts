@@ -95,6 +95,13 @@ const TOKEN_CACHE_EXPIRY_BUFFER_MS = 5 * 60_000;
 
 const STATUS_CACHE_TTL_MS = 60_000;
 
+const STORAGE_CACHE_TTL_MS = 60_000;
+
+type MemoizedSecret<T> = {
+  raw: string | undefined;
+  value: T;
+};
+
 export function createIntegration(
   storage: IntegrationStorage,
   transport: typeof fetch = fetch,
@@ -113,15 +120,43 @@ export function createIntegration(
     maxEntries: 8,
   });
 
+  const customMemo = createAsyncTtlMemo<
+    string,
+    MemoizedSecret<z.infer<typeof storedCustomApp> | null>
+  >({
+    ttlMs: STORAGE_CACHE_TTL_MS,
+    maxEntries: 1,
+  });
+
+  const credentialMemo = createAsyncTtlMemo<
+    string,
+    MemoizedSecret<Credential | null>
+  >({
+    ttlMs: STORAGE_CACHE_TTL_MS,
+    maxEntries: 1,
+  });
+
+  let lastCustomRaw: { known: boolean; raw: string | undefined } = {
+    known: false,
+    raw: undefined,
+  };
+
+  let lastCredentialRaw: { known: boolean; raw: string | undefined } = {
+    known: false,
+    raw: undefined,
+  };
+
   function clearTokenCache(): void {
     tokenCache.clear();
     tokenInFlight.clear();
     statusMemo.clear();
+    customMemo.clear();
+    credentialMemo.clear();
+    lastCustomRaw = { known: false, raw: undefined };
+    lastCredentialRaw = { known: false, raw: undefined };
   }
 
-  async function credential() {
-    const raw = await storage.credential();
-
+  function parseCredential(raw: string | undefined): Credential | null {
     if (raw === undefined) return null;
     const value = credentialSchema.parse(JSON.parse(raw));
     const url = new URL(value.baseUrl);
@@ -135,6 +170,38 @@ export function createIntegration(
 
     return value;
   }
+
+  function parseCustom(
+    raw: string | undefined,
+  ): z.infer<typeof storedCustomApp> | null {
+    return raw === undefined ? null : storedCustomApp.parse(JSON.parse(raw));
+  }
+
+  async function readCredential(fresh = false): Promise<Credential | null> {
+    if (fresh) {
+      const raw = await storage.credential();
+
+      if (lastCredentialRaw.known && lastCredentialRaw.raw !== raw) {
+        clearTokenCache();
+      }
+
+      const value = parseCredential(raw);
+      lastCredentialRaw = { known: true, raw };
+
+      return value;
+    }
+
+    const entry = await credentialMemo.run("credential", async () => {
+      const raw = await storage.credential();
+      lastCredentialRaw = { known: true, raw };
+
+      return { raw, value: parseCredential(raw) };
+    });
+
+    return entry.value;
+  }
+
+  const credential = () => readCredential(false);
 
   async function relay(
     account: Credential,
@@ -177,11 +244,33 @@ export function createIntegration(
     return response.json() as Promise<unknown>;
   }
 
-  async function custom() {
-    const raw = await storage.custom();
+  async function readCustom(
+    fresh = false,
+  ): Promise<z.infer<typeof storedCustomApp> | null> {
+    if (fresh) {
+      const raw = await storage.custom();
 
-    return raw === undefined ? null : storedCustomApp.parse(JSON.parse(raw));
+      if (lastCustomRaw.known && lastCustomRaw.raw !== raw) {
+        clearTokenCache();
+      }
+
+      const value = parseCustom(raw);
+      lastCustomRaw = { known: true, raw };
+
+      return value;
+    }
+
+    const entry = await customMemo.run("custom", async () => {
+      const raw = await storage.custom();
+      lastCustomRaw = { known: true, raw };
+
+      return { raw, value: parseCustom(raw) };
+    });
+
+    return entry.value;
   }
+
+  const custom = () => readCustom(false);
 
   async function status(reconcile = false): Promise<GitHubAppStatus> {
     if (reconcile) {
@@ -192,7 +281,7 @@ export function createIntegration(
   }
 
   async function loadStatus(reconcile: boolean): Promise<GitHubAppStatus> {
-    const config = await custom();
+    const config = await readCustom(reconcile);
 
     if (config) {
       if (reconcile) {
@@ -219,7 +308,7 @@ export function createIntegration(
       };
     }
 
-    const account = await credential();
+    const account = await readCredential(reconcile);
 
     if (account) {
       const info = gitHubAppRelayStatusSchema.parse(
@@ -240,15 +329,15 @@ export function createIntegration(
 
   async function assertCurrent(account: Credential) {
     const [current, override] = await Promise.all([
-      credential(),
-      storage.custom(),
+      readCredential(true),
+      readCustom(true),
     ]);
 
     if (
       current?.serverId !== account.serverId ||
       current.credential !== account.credential ||
       current.baseUrl !== account.baseUrl ||
-      override !== undefined
+      override !== null
     )
       throw new GitHubAppError("github-app-configuration-changed", 409);
   }
@@ -280,7 +369,9 @@ export function createIntegration(
     return page;
   }
 
-  async function issue(input: GitHubAppTokenRequest) {
+  async function issue(
+    input: GitHubAppTokenRequest,
+  ): Promise<{ token: GitHubAppToken; cacheHit: boolean }> {
     const request = gitHubAppTokenRequestSchema.parse(input);
     const config = await custom();
     const account = config ? null : await credential();
@@ -298,13 +389,13 @@ export function createIntegration(
     const cached = tokenCache.get(cacheKey);
 
     if (cached !== undefined && cached.refreshBeforeMs > Date.now()) {
-      return cached.token;
+      return { token: cached.token, cacheHit: true };
     }
 
     const pending = tokenInFlight.get(cacheKey);
 
     if (pending !== undefined) {
-      return pending;
+      return { token: await pending, cacheHit: true };
     }
 
     const flight = (async () => {
@@ -324,7 +415,7 @@ export function createIntegration(
           pin,
         );
 
-        if (JSON.stringify(config) !== JSON.stringify(await custom()))
+        if (JSON.stringify(config) !== JSON.stringify(await readCustom(true)))
           throw new GitHubAppError("github-app-configuration-changed", 409);
       } else {
         token = gitHubAppTokenSchema.parse(
@@ -357,7 +448,7 @@ export function createIntegration(
 
     tokenInFlight.set(cacheKey, flight);
 
-    return flight;
+    return { token: await flight, cacheHit: false };
   }
 
   return {
@@ -371,9 +462,10 @@ export function createIntegration(
       } as const;
 
       const grant = await issue(request);
-      storage.audit("machine-git", request);
 
-      return grant.token;
+      if (!grant.cacheHit) storage.audit("machine-git", request);
+
+      return grant.token.token;
     },
     async issueScopedToken(input: {
       repository: string;
@@ -391,9 +483,10 @@ export function createIntegration(
       } as const;
 
       const grant = await issue(request);
-      storage.audit("broker-github-token", request);
 
-      return { token: grant.token, expiresAt: grant.expiresAt };
+      if (!grant.cacheHit) storage.audit("broker-github-token", request);
+
+      return { token: grant.token.token, expiresAt: grant.token.expiresAt };
     },
     async installUrl(repositories: string[]) {
       const account = await credential();
@@ -449,10 +542,11 @@ export function createIntegration(
             input.operation !== "deployments-read"
           )
             throw new GitHubAppError("github-operation-denied", 403);
-          const token = await issue(input);
-          storage.audit(id, input);
+          const grant = await issue(input);
 
-          return token;
+          if (!grant.cacheHit) storage.audit(id, input);
+
+          return grant.token;
         },
       };
     },

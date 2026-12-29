@@ -21,7 +21,7 @@ describe("kept thread views", () => {
     vi.useRealTimers();
   });
 
-  it("evicts the least recently used chat but never a shown one", async () => {
+  it("evicts the least recently used hidden chat without counting or evicting shown ones", async () => {
     const store = await loadStore();
     store.showThreadView("pane-1", view("shown"));
     store.focusThreadViewScope("pane-1");
@@ -35,13 +35,15 @@ describe("kept thread views", () => {
 
     const ids = result.current.map((entry) => entry.threadId);
 
-    expect(ids).toHaveLength(store.KEPT_THREAD_VIEW_LIMIT);
+    expect(ids).toHaveLength(store.KEPT_THREAD_VIEW_LIMIT + 1);
     expect(ids).toContain("shown");
     expect(ids).not.toContain("intent-0");
     expect(ids).not.toContain("intent-1");
+    expect(ids).toContain("intent-2");
+    expect(ids).toContain("intent-3");
   });
 
-  it("keeps existing chats in place when one is shown again", async () => {
+  it("keeps hidden warm chats when switching back and forth on desktop", async () => {
     const store = await loadStore();
     store.showThreadView("pane-1", view("first"));
     store.showThreadView("pane-1", view("second"));
@@ -51,7 +53,43 @@ describe("kept thread views", () => {
       store.useKeptThreadViews("pane-1", view("first")),
     );
 
-    expect(result.current.map((entry) => entry.threadId)).toEqual(["first"]);
+    expect(result.current.map((entry) => entry.threadId)).toEqual([
+      "first",
+      "second",
+    ]);
+  });
+
+  it("drops hidden chats immediately on coarse pointers", async () => {
+    const originalMatchMedia = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("pointer: coarse"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const store = await loadStore();
+      store.showThreadView("pane-1", view("first"));
+      store.focusThreadViewScope("pane-1");
+      store.keepThreadView(view("hovered"));
+      expect(store.isThreadViewKept("hovered")).toBe(false);
+
+      store.showThreadView("pane-1", view("second"));
+
+      const { result } = renderHook(() =>
+        store.useKeptThreadViews("pane-1", view("second")),
+      );
+
+      expect(result.current.map((entry) => entry.threadId)).toEqual(["second"]);
+    } finally {
+      window.matchMedia = originalMatchMedia;
+      vi.unstubAllGlobals();
+    }
   });
 
   it("renders the routed chat before the store has recorded it", async () => {
@@ -87,6 +125,7 @@ describe("kept thread views", () => {
     ]);
     expect(right.result.current.map((entry) => entry.threadId)).toEqual([
       "right-chat",
+      "hovered",
     ]);
 
     store.releaseThreadViewScope("right");

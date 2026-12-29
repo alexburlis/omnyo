@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ThreadOpenFile } from "@omnyo/server-contract";
 import {
   PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT,
+  getSecondaryPanelWidthAtom,
   secondaryPanelWidthPercentAtom,
 } from "./threadSecondaryPanelAtoms";
 import { useThreadOpenFileSignal } from "./useThreadOpenFileSignal";
@@ -52,7 +53,10 @@ function open(path: string) {
 
 it("widens the panel for an opened HTML file but not for other files", () => {
   const store = createStore();
-  store.set(secondaryPanelWidthPercentAtom, 35);
+  const width = getSecondaryPanelWidthAtom("thr_a");
+  const otherWidth = getSecondaryPanelWidthAtom("thr_b");
+  store.set(width, 35);
+  store.set(otherWidth, 45);
   const openTab = vi.fn();
 
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -71,13 +75,13 @@ it("widens the panel for an opened HTML file but not for other files", () => {
 
   open("notes.md");
   expect(openTab).toHaveBeenCalledTimes(1);
-  expect(store.get(secondaryPanelWidthPercentAtom)).toBe(35);
+  expect(store.get(width)).toBe(35);
   open("prototype/Index.HTML");
   expect(openTab).toHaveBeenLastCalledWith({
     kind: "thread-storage-file-preview",
     tab: { lineRange: null, path: "prototype/Index.HTML" },
   });
-  expect(store.get(secondaryPanelWidthPercentAtom)).toBe(
-    PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT,
-  );
+  expect(store.get(width)).toBe(PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT);
+  expect(store.get(otherWidth)).toBe(45);
+  expect(store.get(secondaryPanelWidthPercentAtom)).toBe(50);
 });

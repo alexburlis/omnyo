@@ -159,6 +159,7 @@ function ThreadDetailSecondaryContentBody({
         onClose={threadSecondaryPanelProps.onClose}
         onPreloadPanel={handlePreloadSecondaryPanel}
         panelGroupKey="thread-detail"
+        widthThreadId={timeline.threadId}
         resetKey={timeline.threadId}
         drawerLabel="Thread details"
         drawerFallback={<ThreadMetadataLoadingSkeleton />}

@@ -515,6 +515,34 @@ describe("timeline grouping context cache", () => {
     });
   });
 
+  it("reuses a cached parented boundary when ordering changes without parented rows or turn starts", () => {
+    withTestThread((testThread) => {
+      const warmMaxSeq = appendRows(testThread, [
+        turnStarted("turn-1"),
+        rootToolCall("call-1", "turn-1", "item/started"),
+        userRequest("request-1"),
+        child("call-1", 1),
+      ]);
+
+      expect(
+        expectCachedEqualsCold(testThread, warmMaxSeq).orderingBoundarySequence,
+      ).toBe(3);
+
+      const nextMaxSeq = appendRows(testThread, [userRequest("request-2")]);
+
+      const statements = captureStatementSql(testThread.db, () => {
+        expect(
+          expectCachedEqualsCold(testThread, nextMaxSeq)
+            .orderingBoundarySequence,
+        ).toBe(3);
+      });
+
+      expect(statements.some((sql) => sql.includes("nested_history"))).toBe(
+        false,
+      );
+    });
+  });
+
   it("matches a cold computation over randomized appends, rewrites and prunes", () => {
     let comparisons = 0;
     let changedContexts = 0;

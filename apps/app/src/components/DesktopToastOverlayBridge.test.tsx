@@ -321,4 +321,64 @@ describe("DesktopToastOverlayBridge", () => {
       removeListenerSpy.mockRestore();
     }
   });
+
+  it("short-circuits before reading browser rects when zero toasts exist, reuses rects on attach, and skips JSON.stringify", async () => {
+    const browser = document.body.appendChild(document.createElement("div"));
+
+    const browserRectSpy = vi.fn(() =>
+      DOMRect.fromRect({ x: 700, y: 60, width: 560, height: 700 }),
+    );
+
+    browser.getBoundingClientRect = browserRectSpy;
+    const unregister = registerLiveBrowserView(browser);
+
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+
+    try {
+      const { unmount } = render(<DesktopToastOverlayBridge />);
+      await flushFrame();
+
+      browserRectSpy.mockClear();
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      await flushFrame();
+      expect(browserRectSpy).not.toHaveBeenCalled();
+
+      unregister();
+      await flushFrame();
+
+      const toaster = document.body.appendChild(document.createElement("ol"));
+      toaster.dataset.sonnerToaster = "";
+      const toastEl = toaster.appendChild(document.createElement("li"));
+      toastEl.dataset.sonnerToast = "";
+      toastEl.dataset.yPosition = "top";
+      toastEl.dataset.mounted = "true";
+      toastEl.dataset.visible = "true";
+      placeAt(toastEl, { left: 900, top: 80, width: 320, height: 72 });
+      const title = toastEl.appendChild(document.createElement("div"));
+      title.dataset.title = "";
+      title.textContent = "Saved";
+
+      browserRectSpy.mockClear();
+      const unregisterWithToast = registerLiveBrowserView(browser);
+      await flushFrame();
+
+      expect(browserRectSpy).toHaveBeenCalledTimes(1);
+      expect(setToastOverlay).toHaveBeenCalledTimes(1);
+      expect(stringifySpy).not.toHaveBeenCalled();
+
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      await flushFrame();
+      expect(setToastOverlay).toHaveBeenCalledTimes(1);
+      expect(stringifySpy).not.toHaveBeenCalled();
+
+      unregisterWithToast();
+      unmount();
+    } finally {
+      stringifySpy.mockRestore();
+    }
+  });
 });

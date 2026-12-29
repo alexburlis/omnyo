@@ -24,7 +24,10 @@ import type { PaneContent } from "@/lib/split-layout";
 
 vi.mock("@/lib/plugin-slots", () => ({
   usePluginSlots: () => ({
-    navPanels: [{ pluginId: "demo", path: "page", generation: 1 }],
+    navPanels: [
+      { pluginId: "demo", path: "page", generation: 1 },
+      { pluginId: "demo", path: "second", generation: 1 },
+    ],
   }),
 }));
 
@@ -37,7 +40,26 @@ const panel = {
   subPath: "",
 } satisfies PaneContent;
 
+const secondPanel = {
+  kind: "plugin-panel",
+  pluginId: "demo",
+  panelPath: "second",
+  subPath: "",
+} satisfies PaneContent;
+
 const other = { kind: "new-thread" } satisfies PaneContent;
+
+function PanelDraft({ panelPath }: { panelPath: string }) {
+  const [value, setValue] = useState("");
+
+  return (
+    <input
+      aria-label={`draft-${panelPath}`}
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+    />
+  );
+}
 
 function DirectPage() {
   const [value, setValue] = useState("");
@@ -194,6 +216,78 @@ describe("retained plugin portal ownership", () => {
     view.rerender(<Harness content={panel} />);
     expect(screen.getByLabelText<HTMLInputElement>("draft").value).toBe(
       "keep me",
+    );
+  });
+
+  it("evicts the previous hidden panel when switching to another plugin panel under panelLimit = 1", () => {
+    const view = render(
+      <RetainedPluginPanels
+        content={panel}
+        renderPanel={(item) => {
+          return <PanelDraft panelPath={item.panelPath} />;
+        }}
+      >
+        <button>Other page</button>
+      </RetainedPluginPanels>,
+    );
+
+    fireEvent.change(screen.getByLabelText("draft-page"), {
+      target: { value: "evict me" },
+    });
+
+    view.rerender(
+      <RetainedPluginPanels
+        content={secondPanel}
+        renderPanel={(item) => {
+          return <PanelDraft panelPath={item.panelPath} />;
+        }}
+      >
+        <button>Other page</button>
+      </RetainedPluginPanels>,
+    );
+
+    expect(screen.queryByLabelText("draft-page")).toBeNull();
+    fireEvent.change(screen.getByLabelText("draft-second"), {
+      target: { value: "keep second" },
+    });
+
+    view.rerender(
+      <RetainedPluginPanels
+        content={other}
+        renderPanel={(item) => {
+          return <PanelDraft panelPath={item.panelPath} />;
+        }}
+      >
+        <button>Other page</button>
+      </RetainedPluginPanels>,
+    );
+
+    view.rerender(
+      <RetainedPluginPanels
+        content={secondPanel}
+        renderPanel={(item) => {
+          return <PanelDraft panelPath={item.panelPath} />;
+        }}
+      >
+        <button>Other page</button>
+      </RetainedPluginPanels>,
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("draft-second").value).toBe(
+      "keep second",
+    );
+
+    view.rerender(
+      <RetainedPluginPanels
+        content={panel}
+        renderPanel={(item) => {
+          return <PanelDraft panelPath={item.panelPath} />;
+        }}
+      >
+        <button>Other page</button>
+      </RetainedPluginPanels>,
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("draft-page").value).toBe(
+      "",
     );
   });
 

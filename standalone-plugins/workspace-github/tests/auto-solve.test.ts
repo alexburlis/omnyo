@@ -1819,3 +1819,109 @@ it("rejects manual controls and fabricated launch requests before reading the ma
     await harness.lifecycle.dispose();
   }
 });
+
+it("caches default_branch for 2h, skips re-polling closed PRs, and bounds repo checks to 4 in flight", async () => {
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  const repos = Array.from({ length: 8 }, (_, index) => `acme/repo-${index}`);
+  const defaultBranchCalls = new Map<string, number>();
+  let closedPrCalls = 0;
+  let activeRunsCalls = 0;
+  let maxConcurrentRunsCalls = 0;
+
+  const { api, harness } = createFakePluginHost({
+    sdk: {
+      projects: {
+        list: async () => [
+          {
+            id: "proj_app",
+            name: "App",
+            sources: [{ type: "local_path", hostId: "mac", path: "/work" }],
+          },
+        ],
+      },
+      hosts: { list: async () => [{ id: "mac", name: "Mac", status: "connected" }] },
+      system: { config: async () => ({ primaryHostId: "mac" }) },
+      plugins: { getSettings: async () => ({ ok: true, schema: {}, values: {} }) },
+    },
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "authStatus") return { state: "ready", error: null };
+
+      if (call.method === "discover") {
+        return {
+          repos: repos.map((repo, index) => ({ repo, path: `/work/repo-${index}` })),
+          problems: [],
+        };
+      }
+
+      if (call.method === "gh") {
+        const { args } = discoveryContract.gh.input.parse(call.input);
+        const endpoint = args[1] ?? "";
+
+        if (endpoint === "repos/acme/repo-0/pulls/7") {
+          closedPrCalls += 1;
+
+          return { stdout: JSON.stringify({ state: "closed" }) };
+        }
+
+        if (/^repos\/acme\/repo-\d+$/u.test(endpoint)) {
+          defaultBranchCalls.set(endpoint, (defaultBranchCalls.get(endpoint) ?? 0) + 1);
+
+          return { stdout: JSON.stringify({ default_branch: "main" }) };
+        }
+
+        if (endpoint.endsWith("/actions/runs?per_page=20")) {
+          activeRunsCalls += 1;
+          maxConcurrentRunsCalls = Math.max(maxConcurrentRunsCalls, activeRunsCalls);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          activeRunsCalls -= 1;
+
+          return { stdout: JSON.stringify({ workflow_runs: [] }) };
+        }
+      }
+
+      throw new Error(`Unexpected host call: ${call.method}`);
+    },
+  });
+
+  try {
+    await plugin(api);
+
+    api.storage
+      .database()
+      .prepare("INSERT INTO github_auto_attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(
+        "ghas_closed_7",
+        "ins_old",
+        "proj_app",
+        "acme/repo-0",
+        "ci:acme/repo-0:10:main:sha_old",
+        today,
+        "completed",
+        JSON.stringify({ prNumber: 7, lastOutcome: "pr-created" }),
+        now,
+        now,
+      );
+
+    await machineCall(
+      harness,
+      "autoSolveStart",
+      baseInvocation("check-events", { triggers: "actions_failure" }),
+    );
+    expect(closedPrCalls).toBe(1);
+    expect(defaultBranchCalls.size).toBe(8);
+    expect(maxConcurrentRunsCalls).toBeGreaterThan(1);
+    expect(maxConcurrentRunsCalls).toBeLessThanOrEqual(4);
+
+    // Second tick reuses cached default_branch and persisted closed PR state without re-polling.
+    await machineCall(
+      harness,
+      "autoSolveStart",
+      baseInvocation("check-events", { triggers: "actions_failure" }),
+    );
+    expect(closedPrCalls).toBe(1);
+    expect([...defaultBranchCalls.values()].every((count) => count === 1)).toBe(true);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});

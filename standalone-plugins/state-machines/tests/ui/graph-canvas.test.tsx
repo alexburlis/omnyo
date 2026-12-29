@@ -1,5 +1,5 @@
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
 import type { InstanceView } from "../../src/ui/data/contract.js";
@@ -267,5 +267,77 @@ describe("canvas toolbar", () => {
       "Keep current state in view",
       "Keyboard shortcuts",
     ]);
+  });
+
+  test("coalesces ResizeObserver updates via rAF and debounces size commits", () => {
+    vi.useFakeTimers();
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    let notifyResize: (() => void) | undefined;
+
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = nextFrameId++;
+      frames.set(id, callback);
+
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class implements ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          notifyResize = () => callback([], this);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 800, 480));
+
+    try {
+      const { container } = mount();
+      const world = container.querySelector<HTMLElement>(".stm-canvas-world")!;
+      const initialTransform = world.style.transform;
+
+      const notifySize = (width: number, height: number) => {
+        rectSpy.mockReturnValue(new DOMRect(0, 0, width, height));
+        act(() => {
+          notifyResize?.();
+        });
+      };
+
+      notifySize(900, 480);
+      notifySize(1000, 480);
+      expect(frames.size).toBe(1);
+
+      const pending = [...frames.values()];
+      frames.clear();
+      act(() => {
+        for (const cb of pending) cb(0);
+      });
+      // Still debounced: viewport transform has not jumped yet.
+      expect(world.style.transform).toBe(initialTransform);
+
+      act(() => {
+        vi.advanceTimersByTime(99);
+      });
+      expect(world.style.transform).toBe(initialTransform);
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(world.style.transform).not.toBe(initialTransform);
+    } finally {
+      rectSpy.mockRestore();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

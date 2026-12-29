@@ -27,6 +27,7 @@ import { ApiError } from "../../errors.js";
 import { LOCAL_OWNER_USER_ID } from "../../request-context.js";
 import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import type { WorkSessionDeps } from "../../types.js";
+import { assertHostAllowedForActiveCaller } from "../hosts/caller-host-scope.js";
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
 import { selectAccountPoolerClaudeProfile } from "../plugins/plugin-agent-contributions.js";
 import { resolveBridgeLaunchForProviderId } from "../system/provider-bridge-launch.js";
@@ -301,6 +302,8 @@ export async function manageClaudeProfiles(
     return { action: "pilotSet", enabled: request.enabled };
   }
 
+  assertHostAllowedForActiveCaller(request.hostId, "manage Claude profiles");
+
   if (request.action === "list") {
     requireProject(deps, request.projectId);
 
@@ -404,12 +407,16 @@ export async function manageClaudeProfiles(
   }
 
   const { hostId, ...hostRequest } = request;
+
+  const revoking =
+    hostRequest.action === "disable" || hostRequest.action === "remove";
+
   let result: ClaudeProfileManagementResult;
 
   try {
     result = await manageHost(deps, hostId, hostRequest);
   } finally {
-    if (hostRequest.action === "disable") {
+    if (revoking) {
       invalidateClaudeProfileCachesForHost(deps, hostId, hostRequest.profileId);
       deps.lifecycleDedupers.providerModelCatalogs.forgetClaudeProfile(
         deps,
@@ -429,13 +436,12 @@ export async function manageClaudeProfiles(
   const affectedProfileId =
     "profileId" in hostRequest ? hostRequest.profileId : undefined;
 
-  if (hostRequest.action !== "disable")
+  if (!revoking)
     invalidateClaudeProfileCachesForHost(deps, hostId, affectedProfileId);
 
   if (
     affectedProfileId !== undefined &&
-    (hostRequest.action === "remove" ||
-      hostRequest.action === "loginStart" ||
+    (hostRequest.action === "loginStart" ||
       hostRequest.action === "loginGet" ||
       hostRequest.action === "loginCancel")
   ) {
@@ -446,10 +452,7 @@ export async function manageClaudeProfiles(
     );
   }
 
-  if (
-    (hostRequest.action === "remove" || hostRequest.action === "disable") &&
-    (result.action === "remove" || result.action === "disable")
-  ) {
+  if (revoking && (result.action === "remove" || result.action === "disable")) {
     if (hostRequest.profileId !== result.profileId)
       throw new ApiError(
         502,

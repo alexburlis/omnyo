@@ -1605,4 +1605,75 @@ describe("latest timeline selection memo", () => {
       );
     });
   });
+
+  it("skips budget floor SQL scans on incremental streaming deltas while headroom holds", () => {
+    withTestThread((testThread) => {
+      const state = initialState();
+      const args: BuildArgs = { ...latestArgs("default"), eventBudget: 200 };
+      const raw = testThread.db.$client;
+      let countExecutions = false;
+      const executed: string[] = [];
+      const originalPrepare = raw.prepare.bind(raw);
+      Object.defineProperty(raw, "prepare", {
+        configurable: true,
+        writable: true,
+        value: (source: string) => {
+          const stmt = originalPrepare(source);
+          const originalGet = stmt.get.bind(stmt);
+          const originalIterate = stmt.iterate.bind(stmt);
+          stmt.get = (...stmtArgs: unknown[]) => {
+            if (countExecutions) executed.push(source);
+
+            return originalGet(...stmtArgs);
+          };
+
+          stmt.iterate = (...stmtArgs: unknown[]) => {
+            if (countExecutions) executed.push(source);
+
+            return originalIterate(...stmtArgs);
+          };
+
+          return stmt;
+        },
+      });
+
+      try {
+        append(testThread, [
+          ...startTurn(state),
+          messageStarted("turn-1", "message-1"),
+        ]);
+        expectWarmEqualsCold(testThread, args, "warm seed");
+
+        append(testThread, [messageDelta("turn-1", "message-1", "a")]);
+        expectWarmEqualsCold(testThread, args, "headroom init");
+
+        countExecutions = true;
+        append(testThread, [messageDelta("turn-1", "message-1", "b")]);
+        expectWarmEqualsCold(
+          testThread,
+          args,
+          "incremental hit without floor scans",
+        );
+        countExecutions = false;
+      } finally {
+        Object.defineProperty(raw, "prepare", {
+          configurable: true,
+          writable: true,
+          value: originalPrepare,
+        });
+      }
+
+      expect(
+        executed.some((sql) => sql.includes("CAST(") || sql.includes("OFFSET")),
+      ).toBe(false);
+
+      append(
+        testThread,
+        Array.from({ length: 33 }, (_, index) =>
+          messageDelta("turn-1", "message-1", String(index)),
+        ),
+      );
+      expectWarmEqualsCold(testThread, args, "headroom refresh");
+    });
+  });
 });

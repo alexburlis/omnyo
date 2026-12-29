@@ -114,15 +114,15 @@ export function isPluginFrontendDiscovering(): boolean {
   return phase === "booting" && !inventoryLoaded;
 }
 
-export function usePluginFrontendDiscovering(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    isPluginFrontendDiscovering,
-    isPluginFrontendDiscovering,
-  );
+export function usePluginFrontendDiscovering(pluginId: string): boolean {
+  const getSnapshot = () =>
+    isPluginFrontendDiscovering() ||
+    discoverySnapshot.pendingEagerPluginIds.has(pluginId);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-const PLUGIN_STARTUP_READ_DEADLINE_MS = 15_000;
+export const PLUGIN_STARTUP_READ_DEADLINE_MS = 15_000;
 
 export async function readPluginStartup<T>(
   request: Promise<T>,

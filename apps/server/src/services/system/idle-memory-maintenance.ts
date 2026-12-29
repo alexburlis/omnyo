@@ -1,4 +1,5 @@
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
+import { trimThreadContextCatalogs } from "../threads/context-catalog.js";
 import { runEventLoopWorkSync } from "./event-loop-work.js";
 
 export const DEEP_IDLE_MEMORY_SHRINK_MS = 15 * 60_000;
@@ -71,8 +72,15 @@ export function createIdleMemoryMaintenance(
     }
   }
 
+  function trimCatalogs(currentNow: number): void {
+    try {
+      trimThreadContextCatalogs({ maxAgeMs: idleMs, now: currentNow });
+    } catch {}
+  }
+
   function shrinkDatabases(currentNow: number): number {
     shrinkMainDatabase();
+    trimCatalogs(currentNow);
 
     let shrunkPluginDatabases = 0;
 
@@ -92,6 +100,7 @@ export function createIdleMemoryMaintenance(
 
   async function shrinkDatabasesAsync(currentNow: number): Promise<number> {
     shrinkMainDatabase();
+    trimCatalogs(currentNow);
 
     let shrunkPluginDatabases = 0;
 

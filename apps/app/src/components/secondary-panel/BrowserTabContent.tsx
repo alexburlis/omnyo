@@ -592,6 +592,33 @@ export function BrowserTabContent({
     syncPlacement({ force: false });
   }, [syncPlacement]);
 
+  const resizeSyncFrameRef = useRef<number | null>(null);
+
+  const cancelPendingBoundsSync = useCallback(() => {
+    if (resizeSyncFrameRef.current !== null) {
+      window.cancelAnimationFrame(resizeSyncFrameRef.current);
+      resizeSyncFrameRef.current = null;
+    }
+  }, []);
+
+  const flushBoundsSync = useCallback(() => {
+    cancelPendingBoundsSync();
+    syncBoundsIfChanged();
+    notifyLiveBrowserViewBoundsChanged();
+  }, [cancelPendingBoundsSync, syncBoundsIfChanged]);
+
+  const scheduleBoundsSync = useCallback(() => {
+    if (resizeSyncFrameRef.current !== null) {
+      return;
+    }
+
+    resizeSyncFrameRef.current = window.requestAnimationFrame(() => {
+      resizeSyncFrameRef.current = null;
+      syncBoundsIfChanged();
+      notifyLiveBrowserViewBoundsChanged();
+    });
+  }, [syncBoundsIfChanged]);
+
   const isBrowserViewOccluded = useIsBrowserViewOccluded(
     contentRef,
     desktopBrowser !== null && hasPage,
@@ -707,38 +734,39 @@ export function BrowserTabContent({
     }
 
     const observer = new ResizeObserver(() => {
-      syncBoundsIfChanged();
-      notifyLiveBrowserViewBoundsChanged();
+      scheduleBoundsSync();
     });
 
     observer.observe(element);
 
     return () => {
       observer.disconnect();
+      cancelPendingBoundsSync();
     };
-  }, [desktopBrowser, syncBoundsIfChanged]);
+  }, [cancelPendingBoundsSync, desktopBrowser, scheduleBoundsSync]);
 
   useEffect(() => {
     if (desktopBrowser === null) {
       return;
     }
 
-    const handleViewportSync = () => {
-      syncBoundsIfChanged();
-      notifyLiveBrowserViewBoundsChanged();
-    };
-
-    window.addEventListener(BROWSER_VIEW_BOUNDS_SYNC_EVENT, handleViewportSync);
-    window.addEventListener("resize", handleViewportSync);
+    window.addEventListener(BROWSER_VIEW_BOUNDS_SYNC_EVENT, flushBoundsSync);
+    window.addEventListener("resize", scheduleBoundsSync);
 
     return () => {
       window.removeEventListener(
         BROWSER_VIEW_BOUNDS_SYNC_EVENT,
-        handleViewportSync,
+        flushBoundsSync,
       );
-      window.removeEventListener("resize", handleViewportSync);
+      window.removeEventListener("resize", scheduleBoundsSync);
+      cancelPendingBoundsSync();
     };
-  }, [desktopBrowser, syncBoundsIfChanged]);
+  }, [
+    cancelPendingBoundsSync,
+    desktopBrowser,
+    flushBoundsSync,
+    scheduleBoundsSync,
+  ]);
 
   const isViewVisible =
     canShowNativeBrowserView &&
@@ -1123,7 +1151,7 @@ export function BrowserTabContent({
             src={resizeSnapshotUrl}
             alt=""
             draggable={false}
-            className="absolute inset-0 size-full"
+            className="absolute inset-0 size-full object-cover"
           />
         ) : null}
       </div>

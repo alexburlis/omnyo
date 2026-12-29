@@ -112,9 +112,19 @@ interface CatalogGood {
   fingerprint: string;
   models: AvailableModel[];
   selectedOnlyModels: AvailableModel[];
+  fetchedAt: number;
+}
+
+interface SerializedCatalogGood {
   modelsJson: string;
   selectedOnlyModelsJson: string;
-  fetchedAt: number;
+}
+
+function serializeGood(good: CatalogGood): SerializedCatalogGood {
+  return {
+    modelsJson: JSON.stringify(good.models),
+    selectedOnlyModelsJson: JSON.stringify(good.selectedOnlyModels),
+  };
 }
 
 type CatalogLastError =
@@ -303,8 +313,6 @@ function nextGood(
     fingerprint: args.fingerprint,
     models,
     selectedOnlyModels,
-    modelsJson: JSON.stringify(models),
-    selectedOnlyModelsJson: JSON.stringify(selectedOnlyModels),
     fetchedAt: args.fetchedAt,
   };
 }
@@ -329,11 +337,17 @@ function currentState(entry: CatalogEntry, fingerprint: string) {
   return { good, failure, unavailableDetail, servable };
 }
 
-function pickerView(entry: CatalogEntry, fingerprint: string): string {
+function pickerView(
+  entry: CatalogEntry,
+  fingerprint: string,
+  serialized?: SerializedCatalogGood,
+): string {
   const { failure, servable } = currentState(entry, fingerprint);
 
   if (servable !== null) {
-    return `catalog:${servable.modelsJson}\0${servable.selectedOnlyModelsJson}`;
+    const json = serialized ?? serializeGood(servable);
+
+    return `catalog:${json.modelsJson}\0${json.selectedOnlyModelsJson}`;
   }
 
   return failure === null
@@ -472,8 +486,6 @@ export function createProviderModelCatalogStore(options: {
       fingerprint: row.fingerprint,
       models,
       selectedOnlyModels,
-      modelsJson: row.modelsJson,
-      selectedOnlyModelsJson: row.selectedOnlyModelsJson,
       fetchedAt: row.fetchedAt,
     };
   }
@@ -553,6 +565,7 @@ export function createProviderModelCatalogStore(options: {
     deps: WorkSessionDeps,
     key: ProviderModelCatalogRowKey,
     good: CatalogGood,
+    serialized: SerializedCatalogGood = serializeGood(good),
   ): void {
     if (isServerMoveFrozen(deps.db)) {
       return;
@@ -573,8 +586,8 @@ export function createProviderModelCatalogStore(options: {
         row: {
           ...key,
           fingerprint: good.fingerprint,
-          modelsJson: good.modelsJson,
-          selectedOnlyModelsJson: good.selectedOnlyModelsJson,
+          modelsJson: serialized.modelsJson,
+          selectedOnlyModelsJson: serialized.selectedOnlyModelsJson,
           fetchedAt: good.fetchedAt,
         },
         pruneWorkspaceRowsFetchedBefore:
@@ -630,6 +643,8 @@ export function createProviderModelCatalogStore(options: {
     let level: "info" | "warn" | "error" = "info";
     let fields: Record<string, unknown>;
 
+    let serialized: SerializedCatalogGood | undefined;
+
     if (settlement.ok) {
       entry.good = nextGood(entry, {
         fingerprint: refresh.fingerprint,
@@ -638,7 +653,8 @@ export function createProviderModelCatalogStore(options: {
         fetchedAt: refresh.markedStale ? 0 : now,
       });
       entry.lastError = null;
-      persistGood(deps, entry.key, entry.good);
+      serialized = serializeGood(entry.good);
+      persistGood(deps, entry.key, entry.good, serialized);
       fields = {
         outcome: "success",
         modelCount:
@@ -696,7 +712,8 @@ export function createProviderModelCatalogStore(options: {
       fields = { outcome: code ?? "failed", ...errorFields };
     }
 
-    const changed = before !== pickerView(entry, refresh.fingerprint);
+    const changed =
+      before !== pickerView(entry, refresh.fingerprint, serialized);
 
     if (changed) {
       schedulePush(deps, hostId);
@@ -895,8 +912,6 @@ export function createProviderModelCatalogStore(options: {
           ...entry.good,
           models,
           selectedOnlyModels,
-          modelsJson: JSON.stringify(models),
-          selectedOnlyModelsJson: JSON.stringify(selectedOnlyModels),
         };
         entry.selectedModels.set(selectedModel, {
           kind: "confirmed",

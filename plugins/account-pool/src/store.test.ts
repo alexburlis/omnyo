@@ -6,9 +6,11 @@ import type { Account } from "./contracts.js";
 import {
   AccountStore,
   HubTokenStore,
+  pruneTelemetryTables,
   QUOTA_MIGRATIONS,
   QuotaStore,
 } from "./store.js";
+import { TELEMETRY_MIGRATION } from "./telemetry.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -455,5 +457,94 @@ describe("AccountStore cache & pooled token TTL", () => {
     const id2 = await tokensLater.authenticateRun(t2);
     expect(id1?.expiresAt).toBe(id2?.expiresAt);
     expect(id1!.expiresAt - baseMs).toBeGreaterThan(24 * 3600_000);
+  });
+});
+
+describe("pruneTelemetryTables", () => {
+  it("prunes rows older than maxAgeMs and enforces maxRows in bounded batches", () => {
+    const db = new Database(":memory:");
+
+    try {
+      db.exec(TELEMETRY_MIGRATION);
+      const nowMs = Date.UTC(2026, 11, 29, 8, 0, 0);
+      const dayMs = 86_400_000;
+
+      const insertMeasurement = db.prepare(
+        "INSERT INTO pool_measurements (id, account, started, ended, metadata, result) VALUES (?, ?, ?, NULL, '{}', NULL)",
+      );
+
+      const insertQuota = db.prepare(
+        "INSERT INTO pool_quota_observations (account, slot, at, minutes, reset, used) VALUES (?, ?, ?, NULL, NULL, 10)",
+      );
+
+      for (let i = 0; i < 3; i += 1) {
+        insertMeasurement.run(`old-${i}`, "acct", nowMs - (8 + i) * dayMs);
+        insertQuota.run("acct", `slot-old-${i}`, nowMs - (8 + i) * dayMs);
+      }
+
+      for (let i = 0; i < 5; i += 1) {
+        insertMeasurement.run(`new-${i}`, "acct", nowMs - (5 - i) * 1_000);
+        insertQuota.run("acct", `slot-new-${i}`, nowMs - (5 - i) * 1_000);
+      }
+
+      const first = pruneTelemetryTables(db, {
+        nowMs,
+        maxAgeMs: 7 * dayMs,
+        maxRows: 3,
+        batchSize: 2,
+        maxBatchesPerRun: 1,
+      });
+
+      expect(first).toEqual({
+        measurementsDeleted: 2,
+        quotaObservationsDeleted: 2,
+        hasMore: true,
+      });
+
+      const second = pruneTelemetryTables(db, {
+        nowMs,
+        maxAgeMs: 7 * dayMs,
+        maxRows: 3,
+        batchSize: 2,
+        maxBatchesPerRun: 10,
+      });
+
+      expect(second).toEqual({
+        measurementsDeleted: 3,
+        quotaObservationsDeleted: 3,
+        hasMore: false,
+      });
+
+      expect(
+        db
+          .prepare("SELECT id FROM pool_measurements ORDER BY started ASC")
+          .all(),
+      ).toEqual([{ id: "new-2" }, { id: "new-3" }, { id: "new-4" }]);
+      expect(
+        db
+          .prepare("SELECT slot FROM pool_quota_observations ORDER BY at ASC")
+          .all(),
+      ).toEqual([
+        { slot: "slot-new-2" },
+        { slot: "slot-new-3" },
+        { slot: "slot-new-4" },
+      ]);
+
+      expect(
+        pruneTelemetryTables(db, {
+          nowMs,
+          maxAgeMs: 7 * dayMs,
+          maxRows: 3,
+          batchSize: 2,
+          maxBatchesPerRun: 10,
+        }),
+      ).toEqual({
+        measurementsDeleted: 0,
+        quotaObservationsDeleted: 0,
+        hasMore: false,
+      });
+    } finally {
+      db.close();
+    }
   });
 });

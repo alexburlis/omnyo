@@ -88,7 +88,6 @@ export function PluginPanelView({
 }: PluginPanelViewProps) {
   const navigate = useNavigate();
   const { navPanels } = usePluginSlots();
-  const discovering = usePluginFrontendDiscovering();
   const pluginsSettled = usePluginFrontendsSettled();
 
   const graphSubPath = getMergedGraphSubPath(
@@ -101,6 +100,7 @@ export function PluginPanelView({
       ? { pluginId, path: panelPath }
       : STATE_MACHINES_PANEL;
 
+  const discovering = usePluginFrontendDiscovering(address.pluginId);
   const frontendError = usePluginFrontendError(address.pluginId);
   const frontendActive = usePluginFrontendActive(address.pluginId);
   const [attempt, setAttempt] = useState(0);

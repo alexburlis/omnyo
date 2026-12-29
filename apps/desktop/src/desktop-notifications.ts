@@ -736,6 +736,19 @@ export function startDesktopNotifications(
     onMessage(rawText) {
       if (stopped) return true;
 
+      if (
+        !rawText.includes('"push-notifications"') &&
+        !rawText.includes('"read-state-changed"') &&
+        !rawText.includes('"thread-deleted"') &&
+        !rawText.includes('"system"') &&
+        (rawText.includes('"type":"changed"') ||
+          rawText.includes('"type": "changed"') ||
+          rawText.includes('"type":"plugin-signal"') ||
+          rawText.includes('"type": "plugin-signal"'))
+      ) {
+        return true;
+      }
+
       try {
         const message: unknown = JSON.parse(rawText);
 

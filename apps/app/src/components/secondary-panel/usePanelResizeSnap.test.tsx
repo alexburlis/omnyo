@@ -69,7 +69,7 @@ function setup(secondarySize = 50, width = 960) {
   const onResize = vi.fn();
   const onDragging = vi.fn();
 
-  function Harness() {
+  function Harness({ drag = onDragging }: { drag?: typeof onDragging }) {
     const panel = useRef<ImperativePanelHandle>(null);
 
     const hitTargetRef = usePanelResizeSnap({
@@ -77,7 +77,7 @@ function setup(secondarySize = 50, width = 960) {
         onResize(fraction);
         panel.current?.resize((1 - fraction) * 100);
       },
-      onDragging,
+      onDragging: drag,
     });
 
     return (
@@ -113,7 +113,7 @@ function setup(secondarySize = 50, width = 960) {
     );
   }
 
-  const { unmount } = render(<Harness />);
+  const { unmount, rerender } = render(<Harness />);
   const previous = screen.getByTestId("previous");
   const divider = screen.getByTestId("divider");
   Object.defineProperties(divider, {
@@ -170,6 +170,7 @@ function setup(secondarySize = 50, width = 960) {
     onDragging,
     onResize,
     release,
+    changeOwner: (drag: typeof onDragging) => rerender(<Harness drag={drag} />),
     unmount,
   };
 }
@@ -305,6 +306,20 @@ describe("usePanelResizeSnap", () => {
     expect(h.divider.tabIndex).toBe(-1);
     expect(document.activeElement).not.toBe(h.divider);
     h.release();
+  });
+
+  it("ends the previous chat's drag before a reused handle can resize another chat", () => {
+    const h = setup();
+    const nextDrag = vi.fn();
+    h.down();
+    h.move(520);
+    h.changeOwner(nextDrag);
+    advanceFrame();
+    h.release();
+    expect(h.onResize).not.toHaveBeenCalled();
+    expect(h.onDragging.mock.calls).toEqual([[true], [false]]);
+    expect(nextDrag).not.toHaveBeenCalled();
+    h.expectLayout(50, 50);
   });
 
   it("drops queued updates when the owner unmounts", () => {

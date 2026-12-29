@@ -36,6 +36,8 @@ export interface InspectMacosPermissionsOptions {
   dataDir: string;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
+  refresh?: boolean;
+  useCache?: boolean;
   probePath?: (targetPath: string) => FullDiskAccessPathProbeResult;
   probeScreenRecording?: () =>
     | MacosScreenRecordingStatus
@@ -354,17 +356,94 @@ export function loadedAppWasReplaced(
   throw new Error("Could not identify the running Omnyo app.");
 }
 
+const MACOS_PERMISSIONS_CACHE_TTL_MS = 5 * 60_000;
+
+const MACOS_PERMISSIONS_CACHE_MAX_ENTRIES = 64;
+
+const APP_REPLACED_CACHE_MAX_ENTRIES = 64;
+
+interface MacosPermissionsCacheEntry {
+  expiresAt: number;
+  value: MacosPermissionsStatus;
+}
+
+interface AppReplacedCacheEntry {
+  dev: bigint;
+  ino: bigint;
+  mtimeMs: bigint;
+  replaced: boolean;
+}
+
+const macosPermissionsCache = new Map<string, MacosPermissionsCacheEntry>();
+
+const macosPermissionsInFlight = new Map<
+  string,
+  Promise<MacosPermissionsStatus>
+>();
+
+const appReplacedCache = new Map<string, AppReplacedCacheEntry>();
+
+function setBoundedMapEntry<T>(
+  map: Map<string, T>,
+  key: string,
+  value: T,
+  maxEntries: number,
+): void {
+  map.delete(key);
+
+  while (map.size >= maxEntries) {
+    const oldest = map.keys().next();
+
+    if (oldest.done) break;
+    map.delete(oldest.value);
+  }
+
+  map.set(key, value);
+}
+
+export function resetMacosPermissionsCacheForTest(): void {
+  macosPermissionsCache.clear();
+  macosPermissionsInFlight.clear();
+  appReplacedCache.clear();
+}
+
 export async function isMacosAppReplaced(
   pid: number,
   executable: string,
 ): Promise<boolean> {
+  const installed = statSync(executable, { bigint: true });
+  const cacheKey = `${pid}\0${executable}`;
+  const cached = appReplacedCache.get(cacheKey);
+
+  if (
+    cached !== undefined &&
+    cached.dev === installed.dev &&
+    cached.ino === installed.ino &&
+    cached.mtimeMs === installed.mtimeMs
+  ) {
+    return cached.replaced;
+  }
+
   const { stdout } = await execAbsoluteFileWithQos(
     "/usr/sbin/lsof",
     ["-nP", "-a", "-p", String(pid), "-d", "txt", "-F", "Dfin"],
     { encoding: "utf8", timeout: 5000 },
   );
 
-  return loadedAppWasReplaced(stdout, statSync(executable, { bigint: true }));
+  const replaced = loadedAppWasReplaced(stdout, installed);
+  setBoundedMapEntry(
+    appReplacedCache,
+    cacheKey,
+    {
+      dev: installed.dev,
+      ino: installed.ino,
+      mtimeMs: installed.mtimeMs,
+      replaced,
+    },
+    APP_REPLACED_CACHE_MAX_ENTRIES,
+  );
+
+  return replaced;
 }
 
 function extractMatchingAppExecutable(command: string): string | null {
@@ -504,7 +583,8 @@ export async function inspectMacosPermissions(
   const nodePlatform = options.platform ?? process.platform;
   const resolvedPlatform = resolveHostPlatform(nodePlatform, env);
   const now = options.now ?? (() => new Date());
-  const checkedAt = now().toISOString();
+  const nowDate = now();
+  const checkedAt = nowDate.toISOString();
 
   if (resolvedPlatform !== "darwin") {
     return {
@@ -528,104 +608,168 @@ export async function inspectMacosPermissions(
 
   const homeDir = options.homeDir ?? homedir();
   const pid = options.pid ?? process.pid;
-  const probePath = options.probePath ?? defaultProbePath;
 
-  const probeScreenRecording =
-    options.probeScreenRecording ?? defaultProbeScreenRecording;
+  const hasCustomProbes =
+    options.probePath !== undefined ||
+    options.probeScreenRecording !== undefined ||
+    options.readPsOutput !== undefined ||
+    options.isAppReplaced !== undefined ||
+    options.readdir !== undefined ||
+    options.readFile !== undefined ||
+    options.canonicalPath !== undefined ||
+    options.isExecutable !== undefined;
 
-  const readPsOutput = options.readPsOutput ?? defaultReadPsOutput;
-  const readdir = options.readdir ?? defaultReaddir;
-  const readFile = options.readFile ?? defaultReadFile;
-  const canonicalPath = options.canonicalPath ?? defaultCanonicalPath;
-  const isExecutable = options.isExecutable ?? defaultIsExecutable;
+  const useCache = options.useCache ?? !hasCustomProbes;
+  const nowMs = nowDate.getTime();
+  const bundleEnv = env.OMNYO_MACOS_APP_BUNDLE?.trim() ?? "";
 
-  const [fullDiskAccessStatus, psOutput, screenRecordingStatus] =
-    await Promise.all([
-      options.probePath !== undefined
-        ? resolveFullDiskAccessStatus(homeDir, probePath)
-        : resolveFullDiskAccessStatusAsync(homeDir),
-      readPsOutput(),
-      probeScreenRecording(),
-    ]);
+  const cacheKey = `${resolvedPlatform}\0${homeDir}\0${pid}\0${options.dataDir}\0${bundleEnv}`;
 
-  const ancestorCommands = parseAncestorCommands(pid, psOutput);
+  if (useCache && !options.refresh) {
+    const cached = macosPermissionsCache.get(cacheKey);
 
-  const appAncestor = ancestorCommands.find(({ command }) =>
-    OMNYO_APP_EXECUTABLE_PATTERN.test(command),
-  );
-
-  const matchingLaunchAgent = findMatchingLaunchAgent({
-    homeDir,
-    dataDir: options.dataDir,
-    readdir,
-    readFile,
-    canonicalPath,
-  });
-
-  const candidateAppExecutable = matchingLaunchAgent?.standaloneWorker
-    ? standaloneExecutable
-    : resolveCandidateAppExecutable(env);
-
-  const appBundleInstalled = isExecutable(candidateAppExecutable);
-  const appBundlePath = appBundleInstalled ? candidateAppExecutable : null;
-
-  let attributionStatus: MacosLaunchAgentAttributionStatus;
-  let plistUpdatedPendingRestart = false;
-
-  if (appAncestor) {
-    attributionStatus = "appBundle";
-
-    // INVARIANT: A successful disk probe cannot prove the loaded app is current.
-    if (
-      appBundlePath !== null &&
-      matchingLaunchAgent?.programArguments[0] === appBundlePath &&
-      appAncestor.command.startsWith(appBundlePath + " ")
-    ) {
-      plistUpdatedPendingRestart = await (
-        options.isAppReplaced ?? isMacosAppReplaced
-      )(appAncestor.pid, appBundlePath);
+    if (cached !== undefined && nowMs < cached.expiresAt) {
+      return cached.value;
     }
-  } else if (matchingLaunchAgent !== null) {
-    attributionStatus = "standaloneNode";
-    plistUpdatedPendingRestart = OMNYO_APP_EXECUTABLE_PATTERN.test(
-      matchingLaunchAgent.programArguments[0] ?? "",
-    );
-  } else {
-    attributionStatus = "directProcess";
+
+    const inFlight = macosPermissionsInFlight.get(cacheKey);
+
+    if (inFlight !== undefined) {
+      return inFlight;
+    }
   }
 
-  const currentProgram =
-    matchingLaunchAgent?.programArguments[0] ??
-    (appAncestor ? extractMatchingAppExecutable(appAncestor.command) : null) ??
-    ancestorCommands[0]?.command.split(/\s+/u)[0] ??
-    null;
+  const runInspection = async (): Promise<MacosPermissionsStatus> => {
+    const probePath = options.probePath ?? defaultProbePath;
 
-  const canRepairInApp =
-    (attributionStatus === "standaloneNode" || plistUpdatedPendingRestart) &&
-    appBundleInstalled &&
-    matchingLaunchAgent !== null;
+    const probeScreenRecording =
+      options.probeScreenRecording ?? defaultProbeScreenRecording;
 
-  const overall = resolveOverallStatus({
-    fullDiskAccessStatus,
-    attributionStatus,
-    plistUpdatedPendingRestart,
-  });
+    const readPsOutput = options.readPsOutput ?? defaultReadPsOutput;
+    const readdir = options.readdir ?? defaultReaddir;
+    const readFile = options.readFile ?? defaultReadFile;
+    const canonicalPath = options.canonicalPath ?? defaultCanonicalPath;
+    const isExecutable = options.isExecutable ?? defaultIsExecutable;
 
-  return {
-    platform: resolvedPlatform,
-    checkedAt,
-    overall,
-    fullDiskAccess: { status: fullDiskAccessStatus },
-    screenRecording: { status: screenRecordingStatus },
-    launchAgentAttribution: {
-      status: attributionStatus,
-      plistPath: matchingLaunchAgent?.plistPath ?? null,
-      label: matchingLaunchAgent?.label ?? null,
-      currentProgram,
-      appBundlePath,
-      appBundleInstalled,
+    const [fullDiskAccessStatus, psOutput, screenRecordingStatus] =
+      await Promise.all([
+        options.probePath !== undefined
+          ? resolveFullDiskAccessStatus(homeDir, probePath)
+          : resolveFullDiskAccessStatusAsync(homeDir),
+        readPsOutput(),
+        probeScreenRecording(),
+      ]);
+
+    const ancestorCommands = parseAncestorCommands(pid, psOutput);
+
+    const appAncestor = ancestorCommands.find(({ command }) =>
+      OMNYO_APP_EXECUTABLE_PATTERN.test(command),
+    );
+
+    const matchingLaunchAgent = findMatchingLaunchAgent({
+      homeDir,
+      dataDir: options.dataDir,
+      readdir,
+      readFile,
+      canonicalPath,
+    });
+
+    const candidateAppExecutable = matchingLaunchAgent?.standaloneWorker
+      ? standaloneExecutable
+      : resolveCandidateAppExecutable(env);
+
+    const appBundleInstalled = isExecutable(candidateAppExecutable);
+    const appBundlePath = appBundleInstalled ? candidateAppExecutable : null;
+
+    let attributionStatus: MacosLaunchAgentAttributionStatus;
+    let plistUpdatedPendingRestart = false;
+
+    if (appAncestor) {
+      attributionStatus = "appBundle";
+
+      // INVARIANT: A successful disk probe cannot prove the loaded app is current.
+      if (
+        appBundlePath !== null &&
+        matchingLaunchAgent?.programArguments[0] === appBundlePath &&
+        appAncestor.command.startsWith(appBundlePath + " ")
+      ) {
+        plistUpdatedPendingRestart = await (
+          options.isAppReplaced ?? isMacosAppReplaced
+        )(appAncestor.pid, appBundlePath);
+      }
+    } else if (matchingLaunchAgent !== null) {
+      attributionStatus = "standaloneNode";
+      plistUpdatedPendingRestart = OMNYO_APP_EXECUTABLE_PATTERN.test(
+        matchingLaunchAgent.programArguments[0] ?? "",
+      );
+    } else {
+      attributionStatus = "directProcess";
+    }
+
+    const currentProgram =
+      matchingLaunchAgent?.programArguments[0] ??
+      (appAncestor
+        ? extractMatchingAppExecutable(appAncestor.command)
+        : null) ??
+      ancestorCommands[0]?.command.split(/\s+/u)[0] ??
+      null;
+
+    const canRepairInApp =
+      (attributionStatus === "standaloneNode" || plistUpdatedPendingRestart) &&
+      appBundleInstalled &&
+      matchingLaunchAgent !== null;
+
+    const overall = resolveOverallStatus({
+      fullDiskAccessStatus,
+      attributionStatus,
       plistUpdatedPendingRestart,
-      canRepairInApp,
-    },
+    });
+
+    const status: MacosPermissionsStatus = {
+      platform: resolvedPlatform,
+      checkedAt,
+      overall,
+      fullDiskAccess: { status: fullDiskAccessStatus },
+      screenRecording: { status: screenRecordingStatus },
+      launchAgentAttribution: {
+        status: attributionStatus,
+        plistPath: matchingLaunchAgent?.plistPath ?? null,
+        label: matchingLaunchAgent?.label ?? null,
+        currentProgram,
+        appBundlePath,
+        appBundleInstalled,
+        plistUpdatedPendingRestart,
+        canRepairInApp,
+      },
+    };
+
+    if (useCache) {
+      setBoundedMapEntry(
+        macosPermissionsCache,
+        cacheKey,
+        {
+          expiresAt: now().getTime() + MACOS_PERMISSIONS_CACHE_TTL_MS,
+          value: status,
+        },
+        MACOS_PERMISSIONS_CACHE_MAX_ENTRIES,
+      );
+    }
+
+    return status;
   };
+
+  if (!useCache) {
+    return runInspection();
+  }
+
+  const inspection = runInspection();
+  macosPermissionsInFlight.set(cacheKey, inspection);
+
+  try {
+    return await inspection;
+  } finally {
+    if (macosPermissionsInFlight.get(cacheKey) === inspection) {
+      macosPermissionsInFlight.delete(cacheKey);
+    }
+  }
 }

@@ -98,11 +98,25 @@ interface FindViewEntry {
   hostWebContentsId: number;
   hostWindow: FindViewHostWindow;
   idleDisposeTimer: ReturnType<typeof setTimeout> | null;
+  lastBounds: FindViewBounds | null;
   query: string;
   topOffset: number;
   view: WebContentsView;
   viewWebContentsId: number;
   visible: boolean;
+}
+
+function findViewBoundsEqual(
+  a: FindViewBounds | null,
+  b: FindViewBounds,
+): boolean {
+  return (
+    a !== null &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height
+  );
 }
 
 function createFindBarView(preloadPath: string): WebContentsView {
@@ -217,6 +231,7 @@ export function createDesktopFindViewManager({
       hostWebContentsId: hostWindow.webContents.id,
       hostWindow,
       idleDisposeTimer: null,
+      lastBounds: null,
       query: "",
       topOffset: 0,
       view,
@@ -252,6 +267,11 @@ export function createDesktopFindViewManager({
       entry.topOffset,
     );
 
+    if (findViewBoundsEqual(entry.lastBounds, bounds)) {
+      return;
+    }
+
+    entry.lastBounds = bounds;
     entry.view.setBounds(bounds);
     onBounds?.(entry.hostWebContentsId, bounds);
   }
@@ -274,6 +294,7 @@ export function createDesktopFindViewManager({
   function closeEntry(entry: FindViewEntry): void {
     stopFind(entry);
     entry.visible = false;
+    entry.lastBounds = null;
     onBounds?.(entry.hostWebContentsId, null);
     entry.view.setVisible(false);
 

@@ -54,6 +54,8 @@ const attemptPayloadSchema = z
 // inspections and removal, while keeping lease cancellation live throughout.
 const cleanupTimeoutMs = 300_000;
 
+const AUTO_SOLVE_SYNC_FRESHNESS_MS = 3 * 60_000;
+
 // Status, binding, archive, pin and shelf changes can acquire a lease. Treat
 // unrecognized notifications as potential lease changes, too.
 const nonLeaseThreadChanges = new Set([
@@ -683,10 +685,41 @@ export class SentryAutoSolve {
       return stepResult("no-issues");
     }
 
-    await this.runner.sync(
-      false,
-      routes.map((item) => item.id),
-    );
+    const nowMs = Date.now();
+    const watchedRoutes = routes.filter((item) => item.watch);
+    const forceSync = invocation.context.forceSync === true;
+
+    if (forceSync && watchedRoutes.length > 0) {
+      await this.runner.sync(
+        false,
+        watchedRoutes.map((item) => item.id),
+      );
+    } else if (watchedRoutes.length > 0) {
+      const coldRouteIds: string[] = [];
+      const staleRouteIds: string[] = [];
+
+      for (const route of watchedRoutes) {
+        const state = this.runner.store.sync(route.id);
+
+        if (state.retryAt !== null && nowMs < state.retryAt) continue;
+
+        const completedMs = state.completedAt ? Date.parse(state.completedAt) : Number.NaN;
+
+        if (!Number.isFinite(completedMs)) {
+          coldRouteIds.push(route.id);
+        } else if (nowMs - completedMs >= AUTO_SOLVE_SYNC_FRESHNESS_MS) {
+          staleRouteIds.push(route.id);
+        }
+      }
+
+      if (coldRouteIds.length > 0) {
+        await this.runner.sync(false, coldRouteIds);
+      } else if (staleRouteIds.length > 0) {
+        void this.runner.sync(false, staleRouteIds).catch(() => {
+          this.api.log.warn("Sentry background sync failed; using the last known inbox.");
+        });
+      }
+    }
 
     const eligible: Incident[] = [];
 

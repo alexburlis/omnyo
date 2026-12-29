@@ -1059,8 +1059,6 @@ interface ReaderWaiter {
 
 const READER_POOL_ACTIVE_LIMIT = 2;
 
-const MAX_GIT_READERS = 2;
-
 class FilesystemReaderPool {
   private readonly idle: IdleReader[] = [];
 
@@ -1484,11 +1482,6 @@ export class IsolatedFilesystemMutator {
   private reader = mutatingReader();
   private readerActive = 0;
   private readerIdleTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly gitPool = new KeyedWorkspaceProcessPool<string>({
-    maxEntries: MAX_GIT_READERS,
-    disposedMessage: "Filesystem mutator is stopped",
-    createProcess: mutatingReader,
-  });
   private stopped = false;
 
   constructor(private readonly options: { dataDir: string }) {}
@@ -1531,30 +1524,14 @@ export class IsolatedFilesystemMutator {
         "Filesystem mutator is stopped",
       );
 
-    const key =
-      command.type === "host.inspect_git_source" ||
-      command.type === "host.list_branch_options"
-        ? path.resolve(command.path)
-        : null;
+    this.clearReaderIdleTimer();
 
-    const gitEntry = key === null ? undefined : this.gitPool.tryAcquire(key);
-    const usesDefaultReader = gitEntry === undefined;
+    if (this.reader.isStopped()) this.reader = mutatingReader();
+    this.readerActive += 1;
 
-    if (usesDefaultReader) {
-      this.clearReaderIdleTimer();
-
-      if (this.reader.isStopped()) this.reader = mutatingReader();
-      this.readerActive += 1;
-    }
-
-    const activeReader = gitEntry?.process ?? this.reader;
+    const activeReader = this.reader;
 
     try {
-      if (gitEntry?.ready) {
-        await gitEntry.ready;
-        gitEntry.ready = null;
-      }
-
       const response = await activeReader.request({
         kind: "mutate",
         command,
@@ -1567,14 +1544,10 @@ export class IsolatedFilesystemMutator {
 
       return response.result;
     } finally {
-      if (gitEntry !== undefined) {
-        this.gitPool.release(gitEntry);
-      } else {
-        this.readerActive = Math.max(0, this.readerActive - 1);
+      this.readerActive = Math.max(0, this.readerActive - 1);
 
-        if (this.readerActive === 0) {
-          this.scheduleReaderIdleTimer(activeReader);
-        }
+      if (this.readerActive === 0) {
+        this.scheduleReaderIdleTimer(activeReader);
       }
     }
   }
@@ -1608,6 +1581,6 @@ export class IsolatedFilesystemMutator {
   async dispose(): Promise<void> {
     this.stopped = true;
     this.clearReaderIdleTimer();
-    await this.gitPool.dispose([this.reader]);
+    await this.reader.dispose();
   }
 }

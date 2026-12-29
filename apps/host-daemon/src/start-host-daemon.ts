@@ -1,4 +1,10 @@
+import { setDefaultResultOrder } from "node:dns";
 import { randomUUID } from "node:crypto";
+
+try {
+  setDefaultResultOrder("ipv4first");
+} catch {}
+
 import { dirname, join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { hostDaemonIsolationConfigurationSchema } from "@omnyo/host-daemon-contract";

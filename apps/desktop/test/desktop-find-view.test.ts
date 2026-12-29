@@ -28,6 +28,7 @@ const electronMock = vi.hoisted(() => {
 
   class FakeWebContentsView {
     public bounds: FindViewBounds | null = null;
+    public readonly boundsCalls: FindViewBounds[] = [];
     public visible: boolean | null = null;
     public destroyed = false;
     public focusCount = 0;
@@ -69,6 +70,7 @@ const electronMock = vi.hoisted(() => {
 
     setBounds(bounds: FindViewBounds): void {
       this.bounds = bounds;
+      this.boundsCalls.push(bounds);
     }
 
     setVisible(visible: boolean): void {
@@ -127,6 +129,12 @@ class FakeContentView implements FindViewHostContentView {
 
 class FakeHostWindow implements FindViewHostWindow {
   private destroyed = false;
+  public contentBounds: FindViewBounds = {
+    x: 0,
+    y: 0,
+    width: 1200,
+    height: 800,
+  };
   private readonly liveContentView = new FakeContentView();
   private readonly liveWebContents = {
     id: 7,
@@ -160,7 +168,7 @@ class FakeHostWindow implements FindViewHostWindow {
   getContentBounds(): FindViewBounds {
     this.assertAlive();
 
-    return { x: 0, y: 0, width: 1200, height: 800 };
+    return this.contentBounds;
   }
 
   private assertAlive(): void {
@@ -344,5 +352,47 @@ describe("createDesktopFindViewManager", () => {
     expect(nextHost.contentView.views).toEqual([
       electronMock.createdViews.at(-1),
     ]);
+  });
+
+  it("skips redundant setBounds and onBounds emissions when layout rect is unchanged and re-emits after reopen", () => {
+    const host = new FakeHostWindow();
+    const onBounds = vi.fn();
+
+    const manager = createDesktopFindViewManager({
+      preloadPath: "/tmp/find-bar-preload.cjs",
+      onBounds,
+    });
+
+    manager.open(host, { topOffset: 48 });
+    const view = electronMock.createdViews.at(-1)!;
+    expect(view.boundsCalls).toHaveLength(1);
+    expect(onBounds).toHaveBeenCalledTimes(1);
+
+    manager.layout(host);
+    manager.layout(host);
+    expect(view.boundsCalls).toHaveLength(1);
+    expect(onBounds).toHaveBeenCalledTimes(1);
+
+    host.contentBounds = { x: 0, y: 0, width: 1000, height: 800 };
+    manager.layout(host);
+    expect(view.boundsCalls).toHaveLength(2);
+    expect(onBounds).toHaveBeenCalledTimes(2);
+    expect(onBounds).toHaveBeenLastCalledWith(7, {
+      x: 1000 - FIND_BAR_VIEW_WIDTH,
+      y: 48,
+      width: FIND_BAR_VIEW_WIDTH,
+      height: FIND_BAR_VIEW_HEIGHT,
+    });
+
+    manager.close(host);
+    expect(onBounds).toHaveBeenLastCalledWith(7, null);
+    manager.open(host, { topOffset: 48 });
+    expect(view.boundsCalls).toHaveLength(3);
+    expect(onBounds).toHaveBeenLastCalledWith(7, {
+      x: 1000 - FIND_BAR_VIEW_WIDTH,
+      y: 48,
+      width: FIND_BAR_VIEW_WIDTH,
+      height: FIND_BAR_VIEW_HEIGHT,
+    });
   });
 });

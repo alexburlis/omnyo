@@ -280,4 +280,28 @@ describe("useIsBrowserViewOccluded", () => {
     stop();
     rafSpy.mockRestore();
   });
+
+  it("skips bounds, getAnimations, and getComputedStyle scans when no overlays are present", async () => {
+    vi.useFakeTimers();
+
+    const bounds = vi.fn(() =>
+      DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 400 }),
+    );
+
+    const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle");
+    const publish = vi.fn();
+
+    const stop = observeNativeViewOcclusion(bounds, publish);
+    await flushChecks();
+
+    window.dispatchEvent(new Event("resize"));
+    await flushChecks();
+
+    expect(bounds).not.toHaveBeenCalled();
+    expect(getComputedStyleSpy).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledWith(false);
+
+    stop();
+    getComputedStyleSpy.mockRestore();
+  });
 });

@@ -633,6 +633,58 @@ describe("persisted display writes for opened chats", () => {
     });
 
     expect(payloadBytes).toBeGreaterThan(2_500 * 200);
+
+    const nestedPayload = {
+      l1: {
+        l2: {
+          l3: {
+            l4: {
+              l5: {
+                l6: {
+                  l7: {
+                    l8: "z".repeat(4_000),
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const nestedBytes = estimateThreadTimelineBytes({
+      ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
+      rows: [
+        {
+          id: "tool-nested",
+          kind: "work",
+          workKind: "tool",
+          threadId: "thread",
+          turnId: "t1",
+          sourceSeqStart: 2,
+          sourceSeqEnd: 2,
+          createdAt: 2,
+          startedAt: 2,
+          completedAt: 2,
+          status: "completed",
+          title: "Nested",
+          toolName: "nested",
+          toolArgs: nestedPayload,
+          output: null,
+          detail: null,
+          error: null,
+          durationMs: 1,
+          callId: "c2",
+          parentToolCallId: null,
+          childRows: [],
+          presentation: null,
+        } as unknown as Parameters<
+          typeof estimateThreadTimelineBytes
+        >[0]["rows"][number],
+      ],
+    });
+
+    expect(nestedBytes).toBeGreaterThanOrEqual(8_000);
   });
 
   it("evicts inactive thread visited pages, details, and queries without touching active or sidebar queries", () => {

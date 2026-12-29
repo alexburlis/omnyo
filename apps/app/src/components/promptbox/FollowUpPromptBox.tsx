@@ -75,7 +75,6 @@ import {
   PluginComposerHostProvider,
   PluginComposerViewProvider,
   type PluginComposerHost,
-  usePluginComposerHostDraft,
   usePluginComposerStaticViewModel,
   usePluginComposerViewModel,
 } from "@/components/plugin/plugin-composer-host";
@@ -285,13 +284,18 @@ function FollowUpPromptBoxStackOnly({
   const composerScope =
     pluginComposerScope ?? pluginComposerHost?.scope ?? null;
 
-  const hostDraft = usePluginComposerHostDraft(pluginComposerHost ?? null);
-
-  const composerView = usePluginComposerViewModel({
+  const composerStaticView = usePluginComposerStaticViewModel({
     scope: composerScope ?? DEFAULT_COMPOSER_SCOPE,
     layout: "expanded",
-    text: hostDraft?.text ?? "",
-    attachmentCount: hostDraft?.attachments.length ?? 0,
+    isRunning: false,
+    isSubmitting: false,
+  });
+
+  const emptyComposerView = usePluginComposerViewModel({
+    scope: composerScope ?? DEFAULT_COMPOSER_SCOPE,
+    layout: "expanded",
+    text: "",
+    attachmentCount: 0,
     isRunning: false,
     isSubmitting: false,
   });
@@ -300,24 +304,32 @@ function FollowUpPromptBoxStackOnly({
     return null;
   }
 
-  return (
-    <PluginComposerViewProvider value={composerView}>
-      <PluginComposerHostProvider value={pluginComposerHost ?? null}>
-        <MobilePendingInteractionProvider>
-          <div data-promptbox-shell="" className="space-y-2">
-            {inlineCompanion}
-            <ComposerBannerStack className="max-h-none overflow-visible">
-              <ComposerBannersSlot
-                enabled={composerScope !== null}
-                attachedToComposer={queue}
-              >
-                {attention}
-                {stack}
-              </ComposerBannersSlot>
-            </ComposerBannerStack>
-          </div>
-        </MobilePendingInteractionProvider>
-      </PluginComposerHostProvider>
+  const content = (
+    <PluginComposerHostProvider value={pluginComposerHost ?? null}>
+      <MobilePendingInteractionProvider>
+        <div data-promptbox-shell="" className="space-y-2">
+          {inlineCompanion}
+          <ComposerBannerStack className="max-h-none overflow-visible">
+            <ComposerBannersSlot
+              enabled={composerScope !== null}
+              attachedToComposer={queue}
+            >
+              {attention}
+              {stack}
+            </ComposerBannersSlot>
+          </ComposerBannerStack>
+        </div>
+      </MobilePendingInteractionProvider>
+    </PluginComposerHostProvider>
+  );
+
+  return pluginComposerHost ? (
+    <PluginComposerViewProvider staticView={composerStaticView}>
+      {content}
+    </PluginComposerViewProvider>
+  ) : (
+    <PluginComposerViewProvider value={emptyComposerView}>
+      {content}
     </PluginComposerViewProvider>
   );
 }

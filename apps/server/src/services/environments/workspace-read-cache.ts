@@ -192,11 +192,20 @@ export class WorkspaceReadCaches {
         return;
       }
 
-      if (relevantChanges.some((change) => change !== "work-status-changed")) {
+      if (
+        relevantChanges.some(
+          (change) =>
+            change !== "work-status-changed" && change !== "git-refs-changed",
+        )
+      ) {
         this.status.invalidateEnvironment(message.id);
         this.pullRequest.invalidateEnvironment(message.id);
       } else {
         this.status.markStaleEnvironment(message.id);
+
+        if (relevantChanges.includes("git-refs-changed")) {
+          this.pullRequest.invalidateEnvironment(message.id);
+        }
       }
 
       return;

@@ -511,21 +511,96 @@ export function Canvas(props: CanvasProps) {
 
     if (element === null) return;
 
-    const measure = () => {
-      const rect = element.getBoundingClientRect();
+    let frame: number | null = null;
+    let settleTimer: number | null = null;
+    let pendingSize: { width: number; height: number } | null = null;
+    let committedSize = { width: 800, height: 480 };
 
-      if (rect.width > 0 && rect.height > 0) setSize({ width: rect.width, height: rect.height });
+    const commitSize = (next: { width: number; height: number }) => {
+      if (next.width <= 0 || next.height <= 0) return;
+
+      if (
+        Math.abs(next.width - committedSize.width) < 1 &&
+        Math.abs(next.height - committedSize.height) < 1
+      ) {
+        return;
+      }
+
+      committedSize = next;
+      setSize(next);
     };
 
-    measure();
+    const rect = element.getBoundingClientRect();
+
+    if (rect.width > 0 && rect.height > 0) {
+      committedSize = { width: rect.width, height: rect.height };
+      setSize(committedSize);
+    }
 
     if (typeof ResizeObserver === "undefined") return;
 
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+
+      const height = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height;
+
+      pendingSize =
+        width !== undefined && height !== undefined && width > 0 && height > 0
+          ? { width, height }
+          : null;
+
+      if (frame !== null) return;
+
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+
+        const measured =
+          pendingSize ??
+          (() => {
+            const nextRect = element.getBoundingClientRect();
+
+            return { width: nextRect.width, height: nextRect.height };
+          })();
+
+        pendingSize = null;
+
+        if (measured.width <= 0 || measured.height <= 0) return;
+
+        if (
+          Math.abs(measured.width - committedSize.width) < 1 &&
+          Math.abs(measured.height - committedSize.height) < 1
+        ) {
+          if (settleTimer !== null) {
+            window.clearTimeout(settleTimer);
+            settleTimer = null;
+          }
+
+          return;
+        }
+
+        if (settleTimer !== null) window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => {
+          settleTimer = null;
+          commitSize(measured);
+        }, 100);
+      });
+    });
 
     observer.observe(element);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+
+      if (frame !== null) {
+        window.cancelAnimationFrame(frame);
+        frame = null;
+      }
+
+      if (settleTimer !== null) {
+        window.clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+    };
   }, []);
 
   const occluded = props.occludeRight === true;

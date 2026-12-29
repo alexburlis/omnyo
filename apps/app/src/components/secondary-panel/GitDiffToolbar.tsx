@@ -1,5 +1,4 @@
-import { useEffect, useRef } from "react";
-import { useResizeObserver } from "usehooks-ts";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
@@ -39,6 +38,41 @@ import {
 
 const GIT_DIFF_SELECTOR_MENU_MIN_WIDTH = "20rem";
 
+const GIT_DIFF_SELECTOR_MENU_MIN_WIDTH_PX = 320;
+
+const GIT_DIFF_SELECTOR_MENU_WIDTH_STEP_PX = 32;
+
+function latchSelectorMenuWidth(width: number): number {
+  return width > GIT_DIFF_SELECTOR_MENU_MIN_WIDTH_PX ? width : 0;
+}
+
+function sameSelectorMenuWidthBucket(
+  previousWidth: number,
+  nextWidth: number,
+): boolean {
+  const prevLatched = latchSelectorMenuWidth(previousWidth);
+  const nextLatched = latchSelectorMenuWidth(nextWidth);
+
+  if (prevLatched === 0 || nextLatched === 0) {
+    return prevLatched === nextLatched;
+  }
+
+  return (
+    Math.floor(prevLatched / GIT_DIFF_SELECTOR_MENU_WIDTH_STEP_PX) ===
+    Math.floor(nextLatched / GIT_DIFF_SELECTOR_MENU_WIDTH_STEP_PX)
+  );
+}
+
+function measureContentBoxWidth(element: HTMLElement): number {
+  const style = window.getComputedStyle(element);
+
+  const paddingX =
+    (Number.parseFloat(style.paddingLeft) || 0) +
+    (Number.parseFloat(style.paddingRight) || 0);
+
+  return Math.max(0, element.clientWidth - paddingX);
+}
+
 export type GitDiffDisplayMode = "unified" | "split";
 
 export type GitDiffDisplayModeChangeHandler = (
@@ -56,7 +90,7 @@ interface GitDiffSelectorProps {
   options: readonly GitDiffSelectionOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
-  panelWidthPx: number;
+  panelRef: RefObject<HTMLDivElement | null>;
 }
 
 function GitDiffSelector({
@@ -64,14 +98,57 @@ function GitDiffSelector({
   options,
   onChange,
   disabled,
-  panelWidthPx,
+  panelRef,
 }: GitDiffSelectorProps) {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [menuPanelWidthPx, setMenuPanelWidthPx] = useState(0);
+
+  useEffect(() => {
+    if (!isMenuOpen || typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const panel = panelRef.current;
+
+    if (panel === null) {
+      return;
+    }
+
+    const observer = new ResizeObserver(([entry]) => {
+      const nextWidth =
+        entry?.contentBoxSize?.[0]?.inlineSize ??
+        entry?.contentRect?.width ??
+        measureContentBoxWidth(panel);
+
+      setMenuPanelWidthPx((previousWidth) =>
+        sameSelectorMenuWidthBucket(previousWidth, nextWidth)
+          ? previousWidth
+          : latchSelectorMenuWidth(nextWidth),
+      );
+    });
+
+    observer.observe(panel, { box: "content-box" });
+
+    return () => observer.disconnect();
+  }, [isMenuOpen, panelRef]);
+
   const selectedOption = options.find((option) => option.value === value);
   const selectedLabel = selectedOption?.label ?? value;
   const selectedMonoPrefix = selectedOption?.monoPrefix;
 
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      open={isMenuOpen}
+      onOpenChange={(open) => {
+        if (open && panelRef.current !== null) {
+          setMenuPanelWidthPx(
+            latchSelectorMenuWidth(measureContentBoxWidth(panelRef.current)),
+          );
+        }
+
+        setIsMenuOpen(open);
+      }}
+    >
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
           type="button"
@@ -105,7 +182,7 @@ function GitDiffSelector({
         align="start"
         className="min-w-[var(--radix-dropdown-menu-trigger-width)]"
         style={{
-          maxWidth: `min(var(--radix-popper-available-width), max(${GIT_DIFF_SELECTOR_MENU_MIN_WIDTH}, ${panelWidthPx}px))`,
+          maxWidth: `min(var(--radix-popper-available-width), max(${GIT_DIFF_SELECTOR_MENU_MIN_WIDTH}, ${menuPanelWidthPx}px))`,
         }}
       >
         {options.map((option) => (
@@ -249,12 +326,7 @@ export function GitDiffToolbar({
   lineOverflowMode,
   onLineOverflowModeChange,
 }: GitDiffToolbarProps) {
-  const rootRef = useRef<HTMLDivElement>(null!);
-
-  const { width: rootWidth = 0 } = useResizeObserver({
-    ref: rootRef,
-    box: "content-box",
-  });
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const changeTally = { ...stats, lineStatsComplete: true };
   const completeSummary = formatChangeSummary(changeTally);
@@ -288,7 +360,7 @@ export function GitDiffToolbar({
             options={selectionOptions}
             onChange={onSelectionChange}
             disabled={isSelectorDisabled}
-            panelWidthPx={rootWidth}
+            panelRef={rootRef}
           />
         </div>
         <div

@@ -1489,6 +1489,178 @@ export class PoolAffinityStore {
   }
 }
 
+export const TELEMETRY_RETENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
+
+export const TELEMETRY_RETENTION_MAX_ROWS = 50_000;
+
+export const TELEMETRY_RETENTION_BATCH_SIZE = 5_000;
+
+const TELEMETRY_PRUNE_TABLES = [
+  {
+    table: "pool_measurements",
+    timeColumn: "started",
+    key: "measurementsDeleted",
+  },
+  {
+    table: "pool_quota_observations",
+    timeColumn: "at",
+    key: "quotaObservationsDeleted",
+  },
+] as const;
+
+export interface PruneTelemetryOptions {
+  nowMs?: number;
+  maxAgeMs?: number;
+  maxRows?: number;
+  batchSize?: number;
+  maxBatchesPerRun?: number;
+}
+
+export interface PruneTelemetryResult {
+  measurementsDeleted: number;
+  quotaObservationsDeleted: number;
+  hasMore: boolean;
+}
+
+function pruneTelemetryTable(
+  db: Database.Database,
+  table: "pool_measurements" | "pool_quota_observations",
+  timeColumn: "started" | "at",
+  cutoffMs: number,
+  maxRows: number,
+  batchSize: number,
+  maxBatches: number,
+): { deleted: number; hasMore: boolean } {
+  let deleted = 0;
+  let batchesUsed = 0;
+
+  const deleteOlder = db.prepare(
+    `DELETE FROM ${table}
+     WHERE rowid IN (
+       SELECT rowid FROM ${table}
+       WHERE ${timeColumn} < ?
+       ORDER BY ${timeColumn} ASC, rowid ASC
+       LIMIT ?
+     )`,
+  );
+
+  while (batchesUsed < maxBatches) {
+    const result = deleteOlder.run(cutoffMs, batchSize);
+    deleted += result.changes;
+    batchesUsed += 1;
+
+    if (result.changes < batchSize) break;
+
+    if (batchesUsed >= maxBatches) return { deleted, hasMore: true };
+  }
+
+  if (batchesUsed >= maxBatches) return { deleted, hasMore: true };
+
+  if (maxRows <= 0) {
+    const deleteAny = db.prepare(
+      `DELETE FROM ${table}
+       WHERE rowid IN (
+         SELECT rowid FROM ${table}
+         ORDER BY ${timeColumn} ASC, rowid ASC
+         LIMIT ?
+       )`,
+    );
+
+    while (batchesUsed < maxBatches) {
+      const result = deleteAny.run(batchSize);
+      deleted += result.changes;
+      batchesUsed += 1;
+
+      if (result.changes < batchSize) return { deleted, hasMore: false };
+    }
+
+    return { deleted, hasMore: true };
+  }
+
+  const cutoffRow = z
+    .object({ cutoff_time: z.number(), cutoff_rowid: z.number() })
+    .optional()
+    .parse(
+      db
+        .prepare(
+          `SELECT ${timeColumn} AS cutoff_time, rowid AS cutoff_rowid
+           FROM ${table}
+           ORDER BY ${timeColumn} DESC, rowid DESC
+           LIMIT 1 OFFSET ?`,
+        )
+        .get(maxRows - 1),
+    );
+
+  if (cutoffRow === undefined) return { deleted, hasMore: false };
+
+  const deleteOverflow = db.prepare(
+    `DELETE FROM ${table}
+     WHERE rowid IN (
+       SELECT rowid FROM ${table}
+       WHERE ${timeColumn} < ? OR (${timeColumn} = ? AND rowid < ?)
+       ORDER BY ${timeColumn} ASC, rowid ASC
+       LIMIT ?
+     )`,
+  );
+
+  while (batchesUsed < maxBatches) {
+    const result = deleteOverflow.run(
+      cutoffRow.cutoff_time,
+      cutoffRow.cutoff_time,
+      cutoffRow.cutoff_rowid,
+      batchSize,
+    );
+
+    deleted += result.changes;
+    batchesUsed += 1;
+
+    if (result.changes < batchSize) return { deleted, hasMore: false };
+  }
+
+  return { deleted, hasMore: true };
+}
+
+export function pruneTelemetryTables(
+  db: Database.Database,
+  options: PruneTelemetryOptions = {},
+): PruneTelemetryResult {
+  const nowMs = options.nowMs ?? Date.now();
+  const maxAgeMs = options.maxAgeMs ?? TELEMETRY_RETENTION_MAX_AGE_MS;
+  const maxRows = options.maxRows ?? TELEMETRY_RETENTION_MAX_ROWS;
+
+  const batchSize = Math.max(
+    1,
+    options.batchSize ?? TELEMETRY_RETENTION_BATCH_SIZE,
+  );
+
+  const maxBatches = Math.max(1, options.maxBatchesPerRun ?? 10);
+  const cutoffMs = nowMs - maxAgeMs;
+
+  const result: PruneTelemetryResult = {
+    measurementsDeleted: 0,
+    quotaObservationsDeleted: 0,
+    hasMore: false,
+  };
+
+  for (const spec of TELEMETRY_PRUNE_TABLES) {
+    const pruned = pruneTelemetryTable(
+      db,
+      spec.table,
+      spec.timeColumn,
+      cutoffMs,
+      maxRows,
+      batchSize,
+      maxBatches,
+    );
+
+    result[spec.key] = pruned.deleted;
+
+    if (pruned.hasMore) result.hasMore = true;
+  }
+
+  return result;
+}
+
 export const QUOTA_MIGRATIONS = [
   `CREATE TABLE account_quota (
     account_id TEXT PRIMARY KEY,

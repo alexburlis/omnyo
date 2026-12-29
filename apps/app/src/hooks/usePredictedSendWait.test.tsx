@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { Host, ThreadStatus } from "@omnyo/domain";
 import type { SendMessageRequest } from "@omnyo/server-contract";
 import {
@@ -165,4 +165,33 @@ it("does not promise a queue for a steer the server refuses while the machine is
   );
 
   expect(result.current).toBeNull();
+});
+
+it("compares wait snapshots shallowly without JSON serialization and keeps reference identity", () => {
+  const queryClient = seedThreadOnHost("idle", { availability: "away" });
+  const stringify = vi.spyOn(JSON, "stringify");
+  const parse = vi.spyOn(JSON, "parse");
+
+  const { result } = renderPrediction(queryClient);
+  const first = result.current;
+
+  expect(first).toEqual({ kind: "host-away", hostName: "Mac Pro" });
+
+  act(() => {
+    queryClient.setQueryData(hostsQueryKey(), [
+      makeHost({ name: "Mac Pro", availability: "away" }),
+    ]);
+  });
+
+  expect(result.current).toBe(first);
+  expect(
+    stringify.mock.calls.filter(
+      ([value, replacer]) =>
+        !Array.isArray(value) || typeof replacer !== "function",
+    ),
+  ).toEqual([]);
+  expect(parse).not.toHaveBeenCalled();
+
+  stringify.mockRestore();
+  parse.mockRestore();
 });

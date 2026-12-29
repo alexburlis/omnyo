@@ -140,15 +140,68 @@ export function hasMessageDispatchHooks(): boolean {
   );
 }
 
-let evaluationLock: Promise<unknown> = Promise.resolve();
+const evaluationLocks = new Map<string, Promise<unknown>>();
 
-export function withEvaluationLock<T>(run: () => Promise<T>): Promise<T> {
-  const result = evaluationLock.then(run, run);
+let globalEvaluationLock: Promise<unknown> | null = null;
 
-  evaluationLock = result.then(
+export function withEvaluationLock<T>(run: () => Promise<T>): Promise<T>;
+export function withEvaluationLock<T>(
+  threadId: string,
+  run: () => Promise<T>,
+): Promise<T>;
+export function withEvaluationLock<T>(
+  threadIdOrRun: string | (() => Promise<T>),
+  maybeRun?: () => Promise<T>,
+): Promise<T> {
+  if (typeof threadIdOrRun !== "string") {
+    const barriers = [...evaluationLocks.values()];
+
+    if (globalEvaluationLock !== null) {
+      barriers.push(globalEvaluationLock);
+    }
+
+    const previous =
+      barriers.length === 0 ? Promise.resolve() : Promise.all(barriers);
+
+    const result = previous.then(threadIdOrRun, threadIdOrRun);
+
+    const tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    globalEvaluationLock = tail;
+    void tail.finally(() => {
+      if (globalEvaluationLock === tail) {
+        globalEvaluationLock = null;
+      }
+    });
+
+    return result;
+  }
+
+  const threadId = threadIdOrRun;
+  const run = maybeRun!;
+  const threadPrevious = evaluationLocks.get(threadId);
+
+  const previous =
+    globalEvaluationLock !== null && threadPrevious !== undefined
+      ? Promise.all([globalEvaluationLock, threadPrevious])
+      : (globalEvaluationLock ?? threadPrevious ?? Promise.resolve());
+
+  const result = previous.then(run, run);
+
+  const tail = result.then(
     () => undefined,
     () => undefined,
   );
+
+  evaluationLocks.set(threadId, tail);
+  void tail.finally(() => {
+    if (evaluationLocks.get(threadId) === tail) {
+      evaluationLocks.delete(threadId);
+    }
+  });
 
   return result;
 }
@@ -296,7 +349,7 @@ export async function runMessageDispatchHookPass(
   const diagnosticsEnabled = isPerformanceDiagnosticsEnabled(deps.db);
   const enqueuedAt = diagnosticsEnabled ? performance.now() : 0;
 
-  return withEvaluationLock(async () => {
+  return withEvaluationLock(request.thread.id, async () => {
     const startedAt = diagnosticsEnabled ? performance.now() : 0;
     const queueWaitMs = startedAt - enqueuedAt;
     let outcome: "failed" | "wait" | "proceed" = "failed";

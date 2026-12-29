@@ -20,15 +20,18 @@ afterEach(cleanup);
 const noop = () => {};
 
 function renderLoadingPanel({
+  appearance,
   isConversationCollapsed = false,
   isOpen = true,
 }: {
+  appearance?: "inspector" | "sidebar";
   isConversationCollapsed?: boolean;
   isOpen?: boolean;
 } = {}) {
   return render(
     <PanelGroup direction="horizontal">
       <LazyThreadSecondaryPanel
+        appearance={appearance}
         activeTab={null}
         canUseGitUi={false}
         drawerFallback={null}
@@ -50,6 +53,15 @@ function renderLoadingPanel({
 }
 
 describe("LazyThreadSecondaryPanel", () => {
+  it("shows only the faded seam while the inspector loads", () => {
+    renderLoadingPanel({ appearance: "inspector" });
+    const panel = screen.getByTestId("thread-secondary-panel-placeholder");
+    expect(panel.className).not.toContain("border-l");
+    expect(panel.firstElementChild?.className).toContain(
+      "mask-image:linear-gradient",
+    );
+  });
+
   it("keeps the panel seam visible while inline content loads", () => {
     renderLoadingPanel();
 

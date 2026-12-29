@@ -98,7 +98,7 @@ describe("host bridge pool keys", () => {
     );
   });
 
-  it("changes pool key when env, generation, confinement, or skillRoots change", () => {
+  it("changes pool key when env, generation, or confinement change, and omits skillRoots only for skillsReconfigure plugins", () => {
     const base = {
       bridgeBundleDir: undefined,
       bridgeLaunch: makeBridgeLaunch(
@@ -127,7 +127,41 @@ describe("host bridge pool keys", () => {
         ...base,
         skillRoots: [{ id: "s1", path: "/tmp/s1", skills: [] }],
       }),
-    ).not.toBe(k0);
+    ).toBe(k0);
+
+    const codexBase = {
+      ...base,
+      bridgeLaunch: makeBridgeLaunch(
+        "provider-codex",
+        "/tmp/codex.mjs",
+        "/tmp/data",
+      ),
+      providerId: "codex",
+    };
+
+    expect(
+      hostBridgePoolKey({
+        ...codexBase,
+        skillRoots: [{ id: "s1", path: "/tmp/s1", skills: [] }],
+      }),
+    ).toBe(hostBridgePoolKey(codexBase));
+
+    const staticSkillBase = {
+      ...base,
+      bridgeLaunch: makeBridgeLaunch(
+        "omnyo--provider-acp-next",
+        "/tmp/acp.mjs",
+        "/tmp/data",
+      ),
+      providerId: "acp",
+    };
+
+    expect(
+      hostBridgePoolKey({
+        ...staticSkillBase,
+        skillRoots: [{ id: "s1", path: "/tmp/s1", skills: [] }],
+      }),
+    ).not.toBe(hostBridgePoolKey(staticSkillBase));
   });
 });
 

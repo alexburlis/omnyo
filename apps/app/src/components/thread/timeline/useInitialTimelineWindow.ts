@@ -19,6 +19,10 @@ import {
 
 export const INITIAL_TIMELINE_ROWS = 6;
 
+export const BACKGROUND_REVEAL_DELAY_MS = 75;
+
+const BACKGROUND_REVEAL_IDLE_TIMEOUT_MS = 250;
+
 const SCROLL_BUFFER_ROWS = INITIAL_TIMELINE_ROWS * 4;
 
 export const LOCAL_TIMELINE_HISTORY_READY =
@@ -222,21 +226,45 @@ export function useInitialTimelineWindow({
   useEffect(() => {
     if (start === 0) return;
     let cancelled = false;
+    let timer: number | undefined;
+    let idleId: number | undefined;
 
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        if (!cancelled)
-          timer = window.setTimeout(() => reveal("background"), 16);
+        if (cancelled) return;
+        timer = window.setTimeout(() => {
+          timer = undefined;
+
+          if (cancelled) return;
+
+          if (typeof window.requestIdleCallback === "function") {
+            idleId = window.requestIdleCallback(
+              () => {
+                idleId = undefined;
+
+                if (!cancelled) reveal("background");
+              },
+              { timeout: BACKGROUND_REVEAL_IDLE_TIMEOUT_MS },
+            );
+          } else {
+            reveal("background");
+          }
+        }, BACKGROUND_REVEAL_DELAY_MS);
       });
     });
-
-    let timer: number | undefined;
 
     return () => {
       cancelled = true;
       cancelAnimationFrame(frame);
 
       if (timer !== undefined) clearTimeout(timer);
+
+      if (
+        idleId !== undefined &&
+        typeof window.cancelIdleCallback === "function"
+      ) {
+        window.cancelIdleCallback(idleId);
+      }
     };
   }, [reveal, start]);
 

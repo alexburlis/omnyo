@@ -2041,4 +2041,63 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       },
     });
   });
+
+  it("skips live sync when fresh, refreshes stale routes in the background, and honors forceSync", async () => {
+    const f = await dedupFixture();
+    const syncSpy = vi.spyOn(f.runner, "sync");
+
+    // Cold route (completedAt === null) awaits sync deterministically.
+    await f.check("ins_fresh");
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+
+    // Fresh route (< 3 minutes since completedAt) skips sync entirely.
+    f.runner.store.saveSync(baseRoute.id, {
+      cursor: null,
+      scanStartedAt: new Date(Date.now() - 10_000).toISOString(),
+      completedAt: new Date(Date.now() - 5_000).toISOString(),
+      retryAt: null,
+      error: null,
+    });
+    await f.check("ins_fresh");
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+
+    // Stale route (>= 3 minutes) kicks off background sync without blocking check-issues.
+    let releaseSync = () => {};
+
+    const pendingSync = new Promise<{
+      candidates: [];
+      scanned: number;
+      dryRun: boolean;
+    }>((resolve) => {
+      releaseSync = () => resolve({ candidates: [], scanned: 0, dryRun: false });
+    });
+
+    syncSpy.mockReturnValueOnce(pendingSync);
+    f.runner.store.saveSync(baseRoute.id, {
+      cursor: null,
+      scanStartedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      completedAt: new Date(Date.now() - 4 * 60_000).toISOString(),
+      retryAt: null,
+      error: null,
+    });
+    const staleResult = await f.check("ins_fresh");
+    expect(staleResult.result).toMatchObject({ type: "result" });
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+    releaseSync();
+
+    // forceSync: true awaits sync even when fresh.
+    syncSpy.mockResolvedValueOnce({ candidates: [], scanned: 0, dryRun: false });
+    f.runner.store.saveSync(baseRoute.id, {
+      cursor: null,
+      scanStartedAt: new Date(Date.now() - 10_000).toISOString(),
+      completedAt: new Date(Date.now() - 5_000).toISOString(),
+      retryAt: null,
+      error: null,
+    });
+    await f.auto.start({
+      ...makeInvocation("check-issues", { forceSync: true }, "check_forced"),
+      instanceId: "ins_fresh",
+    });
+    expect(syncSpy).toHaveBeenCalledTimes(3);
+  });
 });

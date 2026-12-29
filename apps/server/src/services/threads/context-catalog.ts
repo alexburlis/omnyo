@@ -125,11 +125,27 @@ const COMPACT_OPENING_CORE = [
 
 const MAX_AMBIGUOUS_RESULTS = 5;
 
-const MAX_CATALOG_THREADS = 256;
+const MAX_CATALOG_THREADS = 48;
+
+const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
+
+const MAX_TOKENIZE_CACHE_ENTRIES = 128;
+
+const MAX_TOKENIZE_CACHE_TEXT_CHARS = 64 * 1024;
 
 const MAX_SEARCH_HINT_CHARS = 512;
 
-const liveCatalogsByThreadId = new Map<string, ThreadContextCatalog>();
+interface CachedCatalogRecord {
+  catalog: ThreadContextCatalog;
+  approxBytes: number;
+  lastAccessedAt: number;
+}
+
+const liveCatalogsByThreadId = new Map<string, CachedCatalogRecord>();
+
+let liveCatalogBytes = 0;
+
+const pluginInstructionTokensCache = new Map<string, readonly string[]>();
 
 function canonicalizeValue(value: unknown): unknown {
   if (value === null || typeof value !== "object") {
@@ -197,6 +213,285 @@ function tokenizeQuery(raw: string): string[] {
     .split(/[^a-z0-9_-]+/u)
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
+}
+
+function tokenizePluginInstruction(text: string): readonly string[] {
+  if (text.length > MAX_TOKENIZE_CACHE_TEXT_CHARS) {
+    return tokenizeQuery(text);
+  }
+
+  const cached = pluginInstructionTokensCache.get(text);
+
+  if (cached !== undefined) {
+    pluginInstructionTokensCache.delete(text);
+    pluginInstructionTokensCache.set(text, cached);
+
+    return cached;
+  }
+
+  const tokens = tokenizeQuery(text);
+
+  if (pluginInstructionTokensCache.size >= MAX_TOKENIZE_CACHE_ENTRIES) {
+    const oldest = pluginInstructionTokensCache.keys().next().value;
+
+    if (oldest !== undefined) {
+      pluginInstructionTokensCache.delete(oldest);
+    }
+  }
+
+  pluginInstructionTokensCache.set(text, tokens);
+
+  return tokens;
+}
+
+function createStaticContentLoader(text: string): () => string {
+  return () => text;
+}
+
+function createToolContentLoader(payload: {
+  name: string;
+  pluginId: string | null;
+  description: string;
+  instructions: string | null;
+  inputSchema: unknown;
+}): () => string {
+  return () => JSON.stringify(payload, null, 2);
+}
+
+function createSkillContentLoader(
+  runtimeSource: HostDaemonInjectedSkillSource,
+  skillTreeRegistry: SkillTreeRegistry,
+): () => string {
+  return () => {
+    const loaded = readSkillFileContent(runtimeSource, skillTreeRegistry);
+
+    return `Skill: ${runtimeSource.name}\nBase directory: ${loaded.basePath}\n\n${loaded.content}`;
+  };
+}
+
+function estimateValueBytes(value: unknown, depth = 0): number {
+  if (value === null || value === undefined) {
+    return 8;
+  }
+
+  if (typeof value === "string") {
+    return value.length * 2 + 16;
+  }
+
+  if (typeof value !== "object") {
+    return 16;
+  }
+
+  if (depth >= 8) {
+    return 64;
+  }
+
+  let total = 32;
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      total += estimateValueBytes(item, depth + 1);
+    }
+
+    return total;
+  }
+
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    total += key.length * 2 + 16 + estimateValueBytes(entry, depth + 1);
+  }
+
+  return total;
+}
+
+function estimateCatalogBytes(catalog: ThreadContextCatalog): number {
+  let total =
+    256 +
+    catalog.threadId.length * 2 +
+    catalog.workspacePath.length * 2 +
+    catalog.instructions.length * 2;
+
+  for (const block of catalog.explicitSkillBlocks) {
+    total += block.length * 2 + 16;
+  }
+
+  for (const [pluginId, version] of Object.entries(catalog.pluginVersions)) {
+    total += pluginId.length * 2 + version.length * 2 + 32;
+  }
+
+  for (const entry of catalog.entries) {
+    total +=
+      256 +
+      entry.id.length * 2 +
+      entry.name.length * 2 +
+      entry.summary.length * 2 +
+      (entry.pluginId?.length ?? 0) * 2 +
+      (entry.toolName?.length ?? 0) * 2 +
+      (entry.skillBasePath?.length ?? 0) * 2;
+
+    for (const keyword of entry.keywords) {
+      total += keyword.length * 2 + 16;
+    }
+  }
+
+  for (const tool of catalog.dynamicTools) {
+    total +=
+      128 +
+      tool.name.length * 2 +
+      tool.description.length * 2 +
+      (tool.searchHint?.length ?? 0) * 2 +
+      estimateValueBytes(tool.inputSchema);
+  }
+
+  for (const source of catalog.injectedSkillSources) {
+    total += estimateValueBytes(source);
+  }
+
+  return total;
+}
+
+function deleteCatalogRecord(threadId: string): boolean {
+  const existing = liveCatalogsByThreadId.get(threadId);
+
+  if (existing === undefined) {
+    return false;
+  }
+
+  liveCatalogsByThreadId.delete(threadId);
+  liveCatalogBytes = Math.max(0, liveCatalogBytes - existing.approxBytes);
+
+  return true;
+}
+
+function touchCatalogRecord(
+  threadId: string,
+  record: CachedCatalogRecord,
+): ThreadContextCatalog {
+  record.lastAccessedAt = Date.now();
+  liveCatalogsByThreadId.delete(threadId);
+  liveCatalogsByThreadId.set(threadId, record);
+
+  return record.catalog;
+}
+
+function appendInstructionEntry(
+  item: SelectedInstructionRecord,
+  isDynamic: boolean,
+  targets: {
+    entries: ContextCatalogEntry[];
+    userContentSections: string[];
+    legacyPluginSections: string[];
+    threadStateSections: string[];
+  },
+): void {
+  const classification = classifyPluginId(item.pluginId);
+  const label = isDynamic ? "dynamic instructions" : "instructions";
+
+  if (classification === "user-content") {
+    targets.userContentSections.push(
+      `The following ${label} come from the Omnyo plugin "${item.pluginId}":`,
+      item.text,
+    );
+
+    return;
+  }
+
+  if (classification === "legacy-plugin") {
+    targets.legacyPluginSections.push(
+      `The following ${label} come from the Omnyo plugin "${item.pluginId}":`,
+      item.text,
+    );
+
+    return;
+  }
+
+  if (classification === "thread-state-notice") {
+    targets.threadStateSections.push(
+      `The following ${label} come from the Omnyo plugin "${item.pluginId}":`,
+      item.text,
+    );
+
+    return;
+  }
+
+  targets.entries.push({
+    id: `procedure:plugin:${item.pluginId}${isDynamic ? ":dynamic" : ""}`,
+    kind: "procedure",
+    name: item.pluginId,
+    summary: summarizeText(item.text, item.pluginId),
+    pluginId: item.pluginId,
+    keywords: [
+      ...new Set([
+        item.pluginId,
+        item.pluginId.replace(/^omnyo--/u, ""),
+        ...tokenizePluginInstruction(item.text),
+      ]),
+    ],
+    loadContent: createStaticContentLoader(item.text),
+  });
+}
+
+function buildCatalogRevisionInput(fields: {
+  sessionId: string | null;
+  threadId: string;
+  environmentId: string;
+  workspacePath: string;
+  providerId: string;
+  model: string;
+  actorUserId: string;
+  discoveryStrategy: ProviderDiscoveryStrategy;
+  pluginVersions: Readonly<Record<string, string>>;
+  eligibleToolByName: ReadonlyMap<string, EligibleToolSnapshot>;
+  entries: readonly ContextCatalogEntry[];
+  deviceSkills: readonly DeviceSkillReference[] | undefined;
+  skillCatalogEntries: readonly ResolvedSkillCatalogEntry[];
+}) {
+  return {
+    sessionId: fields.sessionId,
+    threadId: fields.threadId,
+    environmentId: fields.environmentId,
+    workspacePath: fields.workspacePath,
+    providerId: fields.providerId,
+    model: fields.model,
+    actorUserId: fields.actorUserId,
+    contextMode: "compact",
+    discoveryStrategy: fields.discoveryStrategy,
+    pluginVersions: fields.pluginVersions,
+    tools: [...fields.eligibleToolByName.values()]
+      .sort((left, right) => left.name.localeCompare(right.name))
+      .map((snapshot) => ({
+        name: snapshot.name,
+        pluginId: snapshot.pluginId,
+        exposure: snapshot.exposure,
+        effectiveInputSchema: canonicalizeValue(snapshot.effectiveInputSchema),
+        registeredSchemaDigest: snapshot.registeredSchemaDigest,
+        presentation: canonicalizeValue(snapshot.presentation ?? null),
+      })),
+    procedures: fields.entries
+      .filter((entry) => entry.kind === "procedure")
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map((entry) => ({
+        id: entry.id,
+        pluginId: entry.pluginId,
+        contentHash: hashContent(entry.loadContent()),
+      })),
+    deviceSkills: fields.deviceSkills?.map(({ id, name, description }) => ({
+      id,
+      name,
+      description,
+    })),
+    skills: fields.skillCatalogEntries
+      .map((entry) => ({
+        name: entry.runtimeSource.name,
+        origin: entry.provenance.kind,
+        visibility: isProductSkill(entry) ? "deferred" : "eager",
+        identity:
+          entry.runtimeSource.kind === "tree"
+            ? entry.runtimeSource.treeHash
+            : entry.runtimeSource.sourceRootPath,
+        description: entry.runtimeSource.description,
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name)),
+  };
 }
 
 function isProductSkill(entry: ResolvedSkillCatalogEntry): boolean {
@@ -739,18 +1034,13 @@ export function deriveThreadContextCatalog(args: {
         ...(record.pluginId ? [record.pluginId] : []),
       ],
       toolName: record.tool.name,
-      loadContent: () =>
-        JSON.stringify(
-          {
-            name: record.tool.name,
-            pluginId: record.pluginId,
-            description: record.tool.description,
-            instructions: record.instructions,
-            inputSchema: record.tool.inputSchema,
-          },
-          null,
-          2,
-        ),
+      loadContent: createToolContentLoader({
+        name: record.tool.name,
+        pluginId: record.pluginId,
+        description: record.tool.description,
+        instructions: record.instructions,
+        inputSchema: record.tool.inputSchema,
+      }),
     });
   }
 
@@ -802,7 +1092,7 @@ export function deriveThreadContextCatalog(args: {
         "yieldUntil",
         "completion",
       ],
-      loadContent: () => args.coreWaitInstructions,
+      loadContent: createStaticContentLoader(args.coreWaitInstructions),
     });
   }
 
@@ -810,63 +1100,19 @@ export function deriveThreadContextCatalog(args: {
   const userContentSections: string[] = [];
   const legacyPluginSections: string[] = [];
 
-  const handleInstruction = (
-    item: SelectedInstructionRecord,
-    isDynamic: boolean,
-  ) => {
-    const classification = classifyPluginId(item.pluginId);
-    const label = isDynamic ? "dynamic instructions" : "instructions";
-
-    if (classification === "user-content") {
-      userContentSections.push(
-        `The following ${label} come from the Omnyo plugin "${item.pluginId}":`,
-        item.text,
-      );
-
-      return;
-    }
-
-    if (classification === "legacy-plugin") {
-      legacyPluginSections.push(
-        `The following ${label} come from the Omnyo plugin "${item.pluginId}":`,
-        item.text,
-      );
-
-      return;
-    }
-
-    if (classification === "thread-state-notice") {
-      threadStateSections.push(
-        `The following ${label} come from the Omnyo plugin "${item.pluginId}":`,
-        item.text,
-      );
-
-      return;
-    }
-
-    entries.push({
-      id: `procedure:plugin:${item.pluginId}${isDynamic ? ":dynamic" : ""}`,
-      kind: "procedure",
-      name: item.pluginId,
-      summary: summarizeText(item.text, item.pluginId),
-      pluginId: item.pluginId,
-      keywords: [
-        ...new Set([
-          item.pluginId,
-          item.pluginId.replace(/^omnyo--/u, ""),
-          ...tokenizeQuery(item.text),
-        ]),
-      ],
-      loadContent: () => item.text,
-    });
+  const instructionTargets = {
+    entries,
+    userContentSections,
+    legacyPluginSections,
+    threadStateSections,
   };
 
   for (const item of args.staticInstructions) {
-    handleInstruction(item, false);
+    appendInstructionEntry(item, false, instructionTargets);
   }
 
   for (const item of args.dynamicInstructions) {
-    handleInstruction(item, true);
+    appendInstructionEntry(item, true, instructionTargets);
   }
 
   const injectedSkillSources: HostDaemonInjectedSkillSource[] = [];
@@ -901,18 +1147,14 @@ export function deriveThreadContextCatalog(args: {
       keywords: [
         runtimeSource.name,
         ...(pluginId ? [pluginId, pluginId.replace(/^omnyo--/u, "")] : []),
-        ...tokenizeQuery(runtimeSource.description),
+        ...tokenizePluginInstruction(runtimeSource.description),
       ],
       skillOrigin: provenance.kind,
       skillBasePath: basePath,
-      loadContent: () => {
-        const loaded = readSkillFileContent(
-          runtimeSource,
-          args.skillTreeRegistry,
-        );
-
-        return `Skill: ${runtimeSource.name}\nBase directory: ${loaded.basePath}\n\n${loaded.content}`;
-      },
+      loadContent: createSkillContentLoader(
+        runtimeSource,
+        args.skillTreeRegistry,
+      ),
     });
   }
 
@@ -925,9 +1167,9 @@ export function deriveThreadContextCatalog(args: {
       summary: summarizeText(skill.description, skill.name),
       pluginId: null,
       skillOrigin: "user",
-      keywords: [skill.name, ...tokenizeQuery(skill.description)],
+      keywords: [skill.name, ...tokenizePluginInstruction(skill.description)],
       deviceSkill: skill,
-      loadContent: () => skill.description,
+      loadContent: createStaticContentLoader(skill.description),
     });
   }
 
@@ -986,7 +1228,7 @@ export function deriveThreadContextCatalog(args: {
     .filter((section) => section.trim().length > 0)
     .join("\n\n");
 
-  const revisionInput = {
+  const revisionInput = buildCatalogRevisionInput({
     sessionId: args.sessionId,
     threadId: args.threadId,
     environmentId: args.environmentId,
@@ -994,45 +1236,13 @@ export function deriveThreadContextCatalog(args: {
     providerId: args.providerId,
     model: args.model,
     actorUserId: args.actorUserId,
-    contextMode: "compact",
     discoveryStrategy: args.discoveryStrategy,
     pluginVersions,
-    tools: [...eligibleToolByName.values()]
-      .sort((left, right) => left.name.localeCompare(right.name))
-      .map((snapshot) => ({
-        name: snapshot.name,
-        pluginId: snapshot.pluginId,
-        exposure: snapshot.exposure,
-        effectiveInputSchema: canonicalizeValue(snapshot.effectiveInputSchema),
-        registeredSchemaDigest: snapshot.registeredSchemaDigest,
-        presentation: canonicalizeValue(snapshot.presentation ?? null),
-      })),
-    procedures: entries
-      .filter((entry) => entry.kind === "procedure")
-      .sort((left, right) => left.id.localeCompare(right.id))
-      .map((entry) => ({
-        id: entry.id,
-        pluginId: entry.pluginId,
-        contentHash: hashContent(entry.loadContent()),
-      })),
-    deviceSkills: args.deviceSkills?.map(({ id, name, description }) => ({
-      id,
-      name,
-      description,
-    })),
-    skills: args.skillCatalogEntries
-      .map((entry) => ({
-        name: entry.runtimeSource.name,
-        origin: entry.provenance.kind,
-        visibility: isProductSkill(entry) ? "deferred" : "eager",
-        identity:
-          entry.runtimeSource.kind === "tree"
-            ? entry.runtimeSource.treeHash
-            : entry.runtimeSource.sourceRootPath,
-        description: entry.runtimeSource.description,
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name)),
-  };
+    eligibleToolByName,
+    entries,
+    deviceSkills: args.deviceSkills,
+    skillCatalogEntries: args.skillCatalogEntries,
+  });
 
   const revision = `cat_${hashContent(canonicalJson(revisionInput)).slice(0, 24)}`;
 
@@ -1059,21 +1269,90 @@ export function deriveThreadContextCatalog(args: {
 }
 
 export function setThreadContextCatalog(catalog: ThreadContextCatalog): void {
-  if (liveCatalogsByThreadId.size >= MAX_CATALOG_THREADS) {
+  const approxBytes = estimateCatalogBytes(catalog);
+  deleteCatalogRecord(catalog.threadId);
+
+  while (
+    liveCatalogsByThreadId.size > 0 &&
+    (liveCatalogsByThreadId.size >= MAX_CATALOG_THREADS ||
+      liveCatalogBytes + approxBytes > MAX_CATALOG_BYTES)
+  ) {
     const oldest = liveCatalogsByThreadId.keys().next().value;
 
-    if (oldest !== undefined) {
-      liveCatalogsByThreadId.delete(oldest);
+    if (oldest === undefined) {
+      break;
     }
+
+    deleteCatalogRecord(oldest);
   }
 
-  liveCatalogsByThreadId.set(catalog.threadId, catalog);
+  liveCatalogsByThreadId.set(catalog.threadId, {
+    catalog,
+    approxBytes,
+    lastAccessedAt: Date.now(),
+  });
+  liveCatalogBytes += approxBytes;
 }
 
 export function getThreadContextCatalog(
   threadId: string,
 ): ThreadContextCatalog | undefined {
-  return liveCatalogsByThreadId.get(threadId);
+  const record = liveCatalogsByThreadId.get(threadId);
+
+  if (record === undefined) {
+    return undefined;
+  }
+
+  return touchCatalogRecord(threadId, record);
+}
+
+export function evictThreadContextCatalog(threadId: string): boolean {
+  return deleteCatalogRecord(threadId);
+}
+
+export function trimThreadContextCatalogs(
+  options: {
+    maxAgeMs?: number;
+    maxEntries?: number;
+    maxBytes?: number;
+    now?: number;
+  } = {},
+): number {
+  const now = options.now ?? Date.now();
+  const maxEntries = options.maxEntries ?? MAX_CATALOG_THREADS;
+  const maxBytes = options.maxBytes ?? MAX_CATALOG_BYTES;
+  let evicted = 0;
+
+  for (const [threadId, record] of [...liveCatalogsByThreadId]) {
+    const expired =
+      options.maxAgeMs !== undefined &&
+      now - record.lastAccessedAt >= options.maxAgeMs;
+
+    if (record.catalog.invalidated || expired) {
+      if (deleteCatalogRecord(threadId)) {
+        evicted += 1;
+      }
+    }
+  }
+
+  while (
+    liveCatalogsByThreadId.size > 0 &&
+    (liveCatalogsByThreadId.size > maxEntries || liveCatalogBytes > maxBytes)
+  ) {
+    const oldest = liveCatalogsByThreadId.keys().next().value;
+
+    if (oldest === undefined || !deleteCatalogRecord(oldest)) {
+      break;
+    }
+
+    evicted += 1;
+  }
+
+  if (liveCatalogsByThreadId.size === 0 || options.maxAgeMs === 0) {
+    pluginInstructionTokensCache.clear();
+  }
+
+  return evicted;
 }
 
 export function invalidateThreadContextCatalogs(threadId?: string): void {
@@ -1081,25 +1360,27 @@ export function invalidateThreadContextCatalogs(threadId?: string): void {
     const existing = liveCatalogsByThreadId.get(threadId);
 
     if (existing) {
-      existing.invalidated = true;
+      existing.catalog.invalidated = true;
     }
 
     return;
   }
 
-  for (const catalog of liveCatalogsByThreadId.values()) {
-    catalog.invalidated = true;
+  for (const record of liveCatalogsByThreadId.values()) {
+    record.catalog.invalidated = true;
   }
 }
 
 export function clearThreadContextCatalogs(threadId?: string): void {
   if (threadId !== undefined) {
-    liveCatalogsByThreadId.delete(threadId);
+    deleteCatalogRecord(threadId);
 
     return;
   }
 
   liveCatalogsByThreadId.clear();
+  liveCatalogBytes = 0;
+  pluginInstructionTokensCache.clear();
 }
 
 function validateJsonSchemaValue(
@@ -1256,7 +1537,7 @@ export function validateCompactToolCallDispatch(args: {
   currentRegisteredSchema: unknown;
   pluginActive?: boolean;
 }): { ok: true } | { ok: false; reason: string; error: string } {
-  const catalog = liveCatalogsByThreadId.get(args.threadId);
+  const catalog = getThreadContextCatalog(args.threadId);
 
   if (!catalog) {
     return { ok: true };
@@ -1489,7 +1770,7 @@ export async function handleOmnyoLookupToolCall(args: {
   input: unknown;
   isPluginActive?: (pluginId: string) => boolean;
 }): Promise<ToolCallResponse> {
-  const catalog = liveCatalogsByThreadId.get(args.threadId);
+  const catalog = getThreadContextCatalog(args.threadId);
 
   if (!catalog || catalog.invalidated) {
     return {

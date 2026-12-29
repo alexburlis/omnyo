@@ -2569,4 +2569,44 @@ describe("FollowUpPromptBox", () => {
       expect(screen.queryByTestId("composer-terminal-view")).toBeNull();
     });
   });
+
+  it("does not subscribe FollowUpPromptBoxStackOnly to host draft changes", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    const listeners = new Set<() => void>();
+
+    const subscribeDraft = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    });
+
+    const getCurrent = vi.fn(() => ({
+      text: "initial",
+      mentions: [],
+      attachments: [],
+    }));
+
+    const pluginComposerHost = {
+      scope: { kind: "thread" as const, threadId: "thr_stack" },
+      textEffectKey: "thr_stack",
+      getCurrent,
+      subscribeDraft,
+      setDraft: vi.fn(),
+      focus: vi.fn(),
+    };
+
+    render(
+      <FollowUpPromptBox
+        {...props}
+        composer={null}
+        stack={<div>Banner content</div>}
+        pluginComposerHost={pluginComposerHost}
+      />,
+    );
+
+    expect(screen.getByText("Banner content")).toBeTruthy();
+    expect(subscribeDraft).not.toHaveBeenCalled();
+  });
 });

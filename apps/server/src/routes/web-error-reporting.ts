@@ -134,12 +134,102 @@ function recipient(dsn: string): string | null {
   }
 }
 
+const MAX_QUEUED_REPORTS = 32;
+
+const FORWARD_TIMEOUT_MS = 5_000;
+
+const FAILURE_BACKOFF_THRESHOLD = 3;
+
+const FAILURE_BACKOFF_MS = 60_000;
+
+interface QueuedWebErrorReport {
+  destination: string;
+  body: string;
+  generation: number;
+}
+
 export function registerWebErrorReportingRoutes(
   app: Hono,
   deps: AppDeps,
 ): void {
   const pending = new Set<AbortController>();
+  const queue: QueuedWebErrorReport[] = [];
+  let draining = false;
+  let consecutiveFailures = 0;
+  let backoffUntil = 0;
   let generation = 0;
+
+  const recordFailure = (): void => {
+    consecutiveFailures += 1;
+
+    if (consecutiveFailures >= FAILURE_BACKOFF_THRESHOLD) {
+      backoffUntil = Date.now() + FAILURE_BACKOFF_MS;
+      queue.length = 0;
+    }
+  };
+
+  const drain = async (): Promise<void> => {
+    if (draining) return;
+    draining = true;
+
+    try {
+      while (queue.length > 0) {
+        if (Date.now() < backoffUntil) {
+          queue.length = 0;
+
+          return;
+        }
+
+        const item = queue.shift()!;
+
+        if (
+          !effectiveCrashReportsEnabled(deps) ||
+          item.generation !== generation
+        ) {
+          continue;
+        }
+
+        const controller = new AbortController();
+        pending.add(controller);
+
+        const timeout = setTimeout(
+          () => controller.abort(),
+          FORWARD_TIMEOUT_MS,
+        );
+
+        try {
+          const response = await fetch(item.destination, {
+            method: "POST",
+            headers: { "content-type": "application/x-sentry-envelope" },
+            body: item.body,
+            redirect: "error",
+            signal: controller.signal,
+          });
+
+          await response.body?.cancel();
+
+          if (response.ok) {
+            consecutiveFailures = 0;
+          } else if (response.status >= 500) {
+            recordFailure();
+          }
+        } catch {
+          if (
+            effectiveCrashReportsEnabled(deps) &&
+            item.generation === generation
+          ) {
+            recordFailure();
+          }
+        } finally {
+          clearTimeout(timeout);
+          pending.delete(controller);
+        }
+      }
+    } finally {
+      draining = false;
+    }
+  };
+
   deps.hub.onChangedMessage((message) => {
     if (
       message.entity !== "system" ||
@@ -149,6 +239,8 @@ export function registerWebErrorReportingRoutes(
     generation += 1;
 
     if (!effectiveCrashReportsEnabled(deps)) {
+      queue.length = 0;
+
       for (const controller of pending) controller.abort();
       pending.clear();
     }
@@ -190,34 +282,26 @@ export function registerWebErrorReportingRoutes(
       if (
         !effectiveCrashReportsEnabled(deps) ||
         generation !== admittedGeneration
-      )
+      ) {
         return context.body(null, 204);
-      const controller = new AbortController();
-      pending.add(controller);
-      const timeout = setTimeout(() => controller.abort(), 5_000);
-
-      try {
-        const response = await fetch(destination, {
-          method: "POST",
-          headers: { "content-type": "application/x-sentry-envelope" },
-          body: [
-            JSON.stringify({ event_id: safe.event_id }),
-            JSON.stringify({ type: "event" }),
-            JSON.stringify(safe),
-          ].join("\n"),
-          redirect: "error",
-          signal: controller.signal,
-        });
-
-        await response.body?.cancel();
-
-        return context.body(null, response.ok ? 204 : 502);
-      } catch {
-        return context.body(null, 502);
-      } finally {
-        clearTimeout(timeout);
-        pending.delete(controller);
       }
+
+      if (Date.now() < backoffUntil || queue.length >= MAX_QUEUED_REPORTS) {
+        return context.body(null, 204);
+      }
+
+      queue.push({
+        destination,
+        body: [
+          JSON.stringify({ event_id: safe.event_id }),
+          JSON.stringify({ type: "event" }),
+          JSON.stringify(safe),
+        ].join("\n"),
+        generation: admittedGeneration,
+      });
+      void drain();
+
+      return context.body(null, 204);
     },
   );
 }

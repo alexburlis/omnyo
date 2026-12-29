@@ -127,6 +127,7 @@ import {
   remarkCodeFenceRenderers,
   useCodeFenceLanguages,
   type CodeFenceElementProps,
+  type CodeFenceLanguageLookup,
 } from "./markdown-code-fence-renderers.js";
 import {
   createMarkdownPieceCache,
@@ -2463,7 +2464,7 @@ function splitMarkdownFrontmatter(markdown: string): {
   return { frontmatter: match[1], body: markdown.slice(match[0].length) };
 }
 
-const PREPROCESS_CACHE_MAX_ENTRIES = 8;
+const PREPROCESS_CACHE_MAX_ENTRIES = 32;
 
 interface PreprocessMarkdownSourceOptions {
   normalizeLocalFileLinks: boolean;
@@ -2586,7 +2587,7 @@ function MarkdownFrontmatter({ source }: { source: string }) {
   );
 }
 
-const MARKDOWN_PIECE_LRU_MAX = 20;
+const MARKDOWN_PIECE_LRU_MAX = 48;
 
 const MARKDOWN_PIECE_LRU_MAX_CHARS = 500_000;
 
@@ -2614,6 +2615,123 @@ function getMarkdownConfigObjectId(value: object | null | undefined): number {
   }
 
   return id;
+}
+
+function getCodeFenceLookupKey(lookup: CodeFenceLanguageLookup | null): string {
+  if (lookup === null || lookup.size === 0) return "";
+
+  if (lookup instanceof Set || lookup instanceof Map) {
+    return Array.from(lookup.keys(), String).sort().join("\u001f");
+  }
+
+  return `#${getMarkdownConfigObjectId(lookup)}`;
+}
+
+function getAbsoluteLocalFileKey(
+  routing: MarkdownAbsoluteLocalFileLinkRouting | undefined,
+): string {
+  if (routing === undefined) return "";
+
+  return routing.kind === "trusted-host"
+    ? "trusted-host"
+    : `contained:${routing.rootPath}`;
+}
+
+function getRelativeLocalFileKey(
+  routing: MarkdownRelativeLocalFileLinkRouting | undefined,
+): string {
+  if (routing === undefined) return "";
+
+  return `${routing.baseDir}\u001f${routing.rootPath}`;
+}
+
+function getLocalImageRoutingKey(
+  routing: MarkdownLocalImageRouting | undefined,
+  body: string,
+): string {
+  if (routing === undefined) return "";
+
+  const mayInvokeResolveSrc =
+    body.includes("![") ||
+    (body.includes("<") && /<(?:img|video)\b/iu.test(body));
+
+  return [
+    getAbsoluteLocalFileKey(routing.absolutePaths),
+    getRelativeLocalFileKey(routing.relativePaths),
+    mayInvokeResolveSrc
+      ? `#${getMarkdownConfigObjectId(routing.resolveSrc)}`
+      : "",
+  ].join("\u001e");
+}
+
+function getLinkRoutingKey(
+  routing: MarkdownLinkRouting | undefined,
+  body: string,
+): string {
+  if (routing === undefined) return "";
+
+  return [
+    getAbsoluteLocalFileKey(routing.localFile?.absoluteLinks),
+    getRelativeLocalFileKey(routing.localFile?.relativeLinks),
+    getLocalImageRoutingKey(routing.localImage, body),
+  ].join("\u001d");
+}
+
+function getMarkdownPieceLruKey({
+  body,
+  codeFenceRegistry,
+  hasMessageDirectives,
+  imagePolicy,
+  linkRouting,
+  mayRenderHtml,
+  messageDirectiveNames,
+  preferredTheme,
+  rehypeKatexLoaded,
+  rewriteLocalhostLinks,
+  sourcePrefix,
+  threadMentions,
+  urlTransform,
+}: {
+  body: string;
+  codeFenceRegistry: CodeFenceLanguageLookup | null;
+  hasMessageDirectives: boolean;
+  imagePolicy: MarkdownImagePolicy;
+  linkRouting: MarkdownLinkRouting | undefined;
+  mayRenderHtml: boolean;
+  messageDirectiveNames: ReadonlySet<string>;
+  preferredTheme: Theme;
+  rehypeKatexLoaded: boolean;
+  rewriteLocalhostLinks: boolean;
+  sourcePrefix: string;
+  threadMentions: MarkdownThreadMentions | undefined;
+  urlTransform: UrlTransform | undefined;
+}): string {
+  const threadMentionsKey =
+    threadMentions === undefined
+      ? ""
+      : threadMentions.mentions.length === 0
+        ? threadMentions.preserveSoftBreaks
+          ? "1"
+          : "0"
+        : `${threadMentions.preserveSoftBreaks ? "1" : "0"}:#${getMarkdownConfigObjectId(threadMentions.mentions)}`;
+
+  return [
+    preferredTheme,
+    imagePolicy,
+    rewriteLocalhostLinks ? "1" : "0",
+    mayRenderHtml ? "1" : "0",
+    hasMessageDirectives ? "1" : "0",
+    threadMentionsKey,
+    rehypeKatexLoaded ? "1" : "0",
+    sourcePrefix,
+    getLinkRoutingKey(linkRouting, body),
+    getDirectiveNamesKey(messageDirectiveNames),
+    getCodeFenceLookupKey(codeFenceRegistry),
+    urlTransform === undefined
+      ? ""
+      : `#${getMarkdownConfigObjectId(urlTransform)}`,
+    body,
+  ].join("\0");
 }
 
 function getMarkdownPieceLruEntry(
@@ -2918,7 +3036,7 @@ function MarkdownPreviewComponent({
   );
 
   const usesWorker =
-    body.length > 100_000 &&
+    body.length > (streamingTail ? 100_000 : 20_000) &&
     !content.includes("<") &&
     !body.includes("::") &&
     (streamingTail
@@ -3004,22 +3122,21 @@ function MarkdownPreviewComponent({
     )
       return null;
 
-    return [
-      preferredTheme,
-      imagePolicy,
-      rewriteLocalhostLinks ? "1" : "0",
-      mayRenderHtml ? "1" : "0",
-      hasMessageDirectives ? "1" : "0",
-      threadMentions?.preserveSoftBreaks === true ? "1" : "0",
-      rehypeKatex !== null ? "1" : "0",
-      sourcePrefix,
-      getMarkdownConfigObjectId(linkRouting),
-      getMarkdownConfigObjectId(messageDirectiveRegistry),
-      getMarkdownConfigObjectId(codeFenceRegistry),
-      getMarkdownConfigObjectId(resolvedUrlTransform),
-      getMarkdownConfigObjectId(threadMentions),
+    return getMarkdownPieceLruKey({
       body,
-    ].join("\0");
+      codeFenceRegistry,
+      hasMessageDirectives,
+      imagePolicy,
+      linkRouting,
+      mayRenderHtml,
+      messageDirectiveNames,
+      preferredTheme,
+      rehypeKatexLoaded: rehypeKatex !== null,
+      rewriteLocalhostLinks,
+      sourcePrefix,
+      threadMentions,
+      urlTransform,
+    });
   }, [
     body,
     codeFenceRegistry,
@@ -3028,14 +3145,14 @@ function MarkdownPreviewComponent({
     imagePolicy,
     linkRouting,
     mayRenderHtml,
-    messageDirectiveRegistry,
+    messageDirectiveNames,
     preferredTheme,
     rehypeKatex,
-    resolvedUrlTransform,
     rewriteLocalhostLinks,
     sourcePrefix,
     streamingTail,
     threadMentions,
+    urlTransform,
     usesIncrementalBlocks,
     usesWorker,
   ]);

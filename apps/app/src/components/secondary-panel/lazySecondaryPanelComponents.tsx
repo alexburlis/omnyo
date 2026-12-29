@@ -1,12 +1,15 @@
 import { loadTerminalCore } from "@/components/thread/terminal/terminal-core";
 import { defineSplit, SplitLoadFailure } from "@/lib/define-split";
-import { type ComponentProps, type ReactNode } from "react";
+import { useContext, type ComponentProps, type ReactNode } from "react";
 import { useAtomValue } from "jotai";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { FilePreviewLoading } from "./FilePreviewChrome";
-import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
-import { secondaryPanelWidthPercentAtom } from "./threadSecondaryPanelAtoms";
+import {
+  inspectorSeamClassName,
+  SecondaryPanelSizedPanel,
+} from "./SecondaryPanelSizedPanel";
+import { SecondaryPanelWidthContext } from "./threadSecondaryPanelAtoms";
 
 type ThreadSecondaryPanelModule = typeof import("./ThreadSecondaryPanel");
 
@@ -25,6 +28,7 @@ export function SecondaryPanelContentSkeleton() {
 }
 
 interface ThreadSecondaryPanelInlinePlaceholderProps {
+  appearance: LazyThreadSecondaryPanelProps["appearance"];
   isOpen: boolean;
   isConversationCollapsed: boolean;
   resizablePanelId: string | undefined;
@@ -32,12 +36,15 @@ interface ThreadSecondaryPanelInlinePlaceholderProps {
 }
 
 function ThreadSecondaryPanelInlinePlaceholder({
+  appearance,
   isOpen,
   isConversationCollapsed,
   resizablePanelId,
   children,
 }: ThreadSecondaryPanelInlinePlaceholderProps) {
-  const persistedWidthPercent = useAtomValue(secondaryPanelWidthPercentAtom);
+  const persistedWidthPercent = useAtomValue(
+    useContext(SecondaryPanelWidthContext),
+  );
 
   return (
     <SecondaryPanelSizedPanel
@@ -50,10 +57,16 @@ function ThreadSecondaryPanelInlinePlaceholder({
       order={2}
       className={cn(
         "relative min-w-0 overflow-clip",
-        isOpen && !isConversationCollapsed && "border-l border-border-seam",
+        isOpen &&
+          !isConversationCollapsed &&
+          appearance !== "inspector" &&
+          "border-l border-border-seam",
       )}
       data-testid="thread-secondary-panel-placeholder"
     >
+      {isOpen && !isConversationCollapsed && appearance === "inspector" ? (
+        <span aria-hidden className={cn(inspectorSeamClassName, "left-0")} />
+      ) : null}
       {isOpen ? (
         <div className="flex h-full min-h-0 flex-col overflow-hidden bg-sidebar pt-12">
           {children ?? <SecondaryPanelContentSkeleton />}
@@ -99,6 +112,7 @@ export const LazyThreadSecondaryPanel =
         drawerFallback
       ) : (
         <ThreadSecondaryPanelInlinePlaceholder
+          appearance={props.appearance}
           isOpen={props.isOpen}
           isConversationCollapsed={props.isConversationCollapsed}
           resizablePanelId={props.resizablePanelId}
@@ -114,6 +128,7 @@ export const LazyThreadSecondaryPanel =
         <SplitLoadFailure retry={props.retry} />
       ) : (
         <ThreadSecondaryPanelInlinePlaceholder
+          appearance={props.appearance}
           isOpen={props.isOpen}
           isConversationCollapsed={props.isConversationCollapsed}
           resizablePanelId={props.resizablePanelId}
@@ -124,6 +139,7 @@ export const LazyThreadSecondaryPanel =
     unmounted: (props) =>
       props.renderAsDrawer ? null : (
         <ThreadSecondaryPanelInlinePlaceholder
+          appearance={props.appearance}
           isOpen={false}
           isConversationCollapsed={props.isConversationCollapsed}
           resizablePanelId={props.resizablePanelId}

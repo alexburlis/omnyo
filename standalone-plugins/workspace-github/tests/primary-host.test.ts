@@ -1,5 +1,5 @@
 import { createFakePluginHost } from "../testing/plugin-host";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import plugin from "../server";
 
 it("preserves allowed personal GitHub on the primary host when the connection selector is omitted", async () => {
@@ -31,8 +31,13 @@ it("preserves allowed personal GitHub on the primary host when the connection se
     expect(calls).toEqual([]);
     primaryHostId = "host_server";
     expect(await harness.behavior.callRpc("status", null)).toMatchObject({
-      ghState: "ready",
-      ghError: null,
+      ghState: "unavailable",
+    });
+    await vi.waitFor(async () => {
+      expect(await harness.behavior.callRpc("status", null)).toMatchObject({
+        ghState: "ready",
+        ghError: null,
+      });
     });
     expect(calls).toEqual(["authStatus@host_server"]);
   } finally {

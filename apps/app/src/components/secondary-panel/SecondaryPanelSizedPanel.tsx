@@ -11,6 +11,9 @@ import {
   useSecondaryPanelMinimum,
 } from "./secondaryPanelSizing";
 
+export const inspectorSeamClassName =
+  "pointer-events-none absolute inset-y-0 z-10 w-px bg-(--card-edge) [mask-image:linear-gradient(to_bottom,transparent,black_2.5rem,black_calc(100%_-_2.5rem),transparent)]";
+
 type SecondaryPanelSizedPanelProps = Omit<
   PanelProps,
   "defaultSize" | "minSize" | "maxSize"

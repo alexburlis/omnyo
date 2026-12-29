@@ -82,7 +82,20 @@ export interface LatestTimelineProjectionMemo {
   maxSeq: number;
 }
 
+type IncrementalBudgetState =
+  | {
+      kind: "fits";
+      eventHeadroom: number;
+      byteHeadroom: number;
+      budgetFloor: TimelineBudgetFloor;
+    }
+  | {
+      kind: "bounded";
+      budgetFloor: TimelineBudgetFloor;
+    };
+
 interface TimelineSelectionMemoEntry {
+  budgetState: IncrementalBudgetState | null;
   hints: readonly TimelineWindowHint[];
   appendableTurnIds: ReadonlySet<string>;
   dataChars: number;
@@ -157,6 +170,47 @@ export function selectTimelineWindowStart(
 
 function getSelectionMemo(db: DbConnection): TimelineSelectionMemo {
   return selectionMemos.getOrCreate(db);
+}
+
+function utf8BytesOfRows(rows: readonly StoredEventRow[]): number {
+  let bytes = 0;
+
+  for (const row of rows) {
+    bytes += Buffer.byteLength(row.data, "utf8");
+  }
+
+  return bytes;
+}
+
+function probeEventBudgetHeadroom(
+  db: DbConnection,
+  args: LatestTimelineSelectionMemoArgs,
+): number {
+  const candidates =
+    args.eventBudget >= 256
+      ? [256, 32]
+      : args.eventBudget >= 32
+        ? [32]
+        : args.eventBudget > 0
+          ? [Math.floor(args.eventBudget / 2)]
+          : [];
+
+  for (const headroom of candidates) {
+    if (headroom <= 0) continue;
+
+    const floor = findTimelineWindowBudgetFloorSequence(db, {
+      threadId: args.threadId,
+      sequenceStart: args.epochSequenceStart,
+      beforeSequence: args.maxSeq + 1,
+      eventBudget: args.eventBudget - headroom,
+      excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
+      excludeDiagnosticEvents: args.excludeDiagnosticEvents,
+    });
+
+    if (floor === undefined) return headroom;
+  }
+
+  return 0;
 }
 
 function dataCharsOfRows(rows: readonly StoredEventRow[]): number {
@@ -373,34 +427,70 @@ export function lookupLatestTimelineSelection(
     return miss;
   }
 
-  const eventFloor = findTimelineWindowBudgetFloorSequence(db, {
-    threadId: args.threadId,
-    sequenceStart: args.epochSequenceStart,
-    beforeSequence: args.maxSeq + 1,
-    eventBudget: args.eventBudget,
-    excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
-    excludeDiagnosticEvents: args.excludeDiagnosticEvents,
-  });
+  const addedCount = appendableRows.length;
+  const addedBytes = addedCount > 0 ? utf8BytesOfRows(appendableRows) : 0;
 
-  const dataFloor = findStoredTimelineWindowByteBudgetFloor(db, {
-    threadId: args.threadId,
-    sequenceStart: eventFloor ?? args.epochSequenceStart,
-    beforeSequence: args.maxSeq + 1,
-    excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
-    excludeDiagnosticEvents: args.excludeDiagnosticEvents,
-    maxInlineOutputChars: args.maxInlineOutputChars,
-    maxDataBytes: TIMELINE_SELECTION_EVENT_DATA_BYTE_LIMIT,
-  });
+  let budgetFloor: TimelineBudgetFloor;
+  let nextBudgetState: IncrementalBudgetState;
 
-  const budgetFloor: TimelineBudgetFloor = {
-    sequence:
-      dataFloor.kind === "fits"
-        ? eventFloor
-        : Math.max(
-            eventFloor ?? args.epochSequenceStart,
-            dataFloor.sequenceStart,
-          ),
-  };
+  if (addedCount === 0 && entry.budgetState !== null) {
+    budgetFloor = entry.budgetState.budgetFloor;
+    nextBudgetState = entry.budgetState;
+  } else if (
+    addedCount > 0 &&
+    entry.budgetState?.kind === "fits" &&
+    addedCount <= entry.budgetState.eventHeadroom &&
+    addedBytes <= entry.budgetState.byteHeadroom
+  ) {
+    budgetFloor = entry.budgetState.budgetFloor;
+    nextBudgetState = {
+      kind: "fits",
+      eventHeadroom: entry.budgetState.eventHeadroom - addedCount,
+      byteHeadroom: entry.budgetState.byteHeadroom - addedBytes,
+      budgetFloor,
+    };
+  } else {
+    const eventFloor = findTimelineWindowBudgetFloorSequence(db, {
+      threadId: args.threadId,
+      sequenceStart: args.epochSequenceStart,
+      beforeSequence: args.maxSeq + 1,
+      eventBudget: args.eventBudget,
+      excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
+      excludeDiagnosticEvents: args.excludeDiagnosticEvents,
+    });
+
+    const dataFloor = findStoredTimelineWindowByteBudgetFloor(db, {
+      threadId: args.threadId,
+      sequenceStart: eventFloor ?? args.epochSequenceStart,
+      beforeSequence: args.maxSeq + 1,
+      excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
+      excludeDiagnosticEvents: args.excludeDiagnosticEvents,
+      maxInlineOutputChars: args.maxInlineOutputChars,
+      maxDataBytes: TIMELINE_SELECTION_EVENT_DATA_BYTE_LIMIT,
+    });
+
+    budgetFloor = {
+      sequence:
+        dataFloor.kind === "fits"
+          ? eventFloor
+          : Math.max(
+              eventFloor ?? args.epochSequenceStart,
+              dataFloor.sequenceStart,
+            ),
+    };
+
+    if (eventFloor === undefined && dataFloor.kind === "fits") {
+      nextBudgetState = {
+        kind: "fits",
+        eventHeadroom: probeEventBudgetHeadroom(db, args),
+        byteHeadroom:
+          TIMELINE_SELECTION_EVENT_DATA_BYTE_LIMIT - dataFloor.eventDataBytes,
+        budgetFloor,
+      };
+    } else {
+      nextBudgetState = { kind: "bounded", budgetFloor };
+    }
+  }
 
   const hintedSequenceStart = selectTimelineWindowStart(
     entry.hints,
@@ -429,6 +519,7 @@ export function lookupLatestTimelineSelection(
 
   storeMemoEntry(memo, key, {
     ...entry,
+    budgetState: nextBudgetState,
     dataChars: entry.dataChars + dataCharsOfRows(appendableRows),
     maxSeq: args.maxSeq,
     projection: null,
@@ -458,6 +549,10 @@ export function rememberLatestTimelineSelection(
     (entry) => entry.epochSequenceStart === args.epochSequenceStart,
   );
   storeMemoEntry(memo, selectionMemoKey(args), {
+    budgetState:
+      lookup.budgetFloor === null
+        ? null
+        : { kind: "bounded", budgetFloor: lookup.budgetFloor },
     hints: result.hints,
     appendableTurnIds: result.selection.fetchedTurnIds,
     dataChars:

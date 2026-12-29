@@ -222,6 +222,63 @@ describe("Native Claude accounts", () => {
       profileId: profile.id,
     });
   });
+  it("keeps retirement available without the CLI and reports an unconfirmed removal", async () => {
+    const api = client.providers.claudeProfiles;
+
+    const unsupported = {
+      action: "list",
+      supported: false,
+      defaultSelection: { kind: "unprofiled" },
+    };
+
+    api.list
+      .mockResolvedValueOnce({
+        ...unsupported,
+        profiles: [{ ...profile, status: "unavailable" }],
+      })
+      .mockResolvedValue({
+        ...unsupported,
+        profiles: [],
+        unavailableReason: "host-disconnected",
+      });
+    api.remove.mockRejectedValueOnce(new Error("Connection lost"));
+    renderProfiles();
+    await screen.findByText("Unavailable");
+    expect(api.usage).not.toHaveBeenCalled();
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: "Personal Claude actions" }),
+    );
+
+    const retire = await screen.findByRole("menuitem", {
+      name: "Retire from new chats…",
+    });
+
+    expect(
+      screen.queryByRole("menuitem", { name: "Check sign-in status" }),
+    ).toBeNull();
+    fireEvent.click(retire);
+    await screen.findByText(/Existing chats and their history are preserved/);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Retire from new chats" }),
+    );
+    await screen.findByText(/Connection lost/);
+    expect(screen.getByText("Personal Claude")).toBeTruthy();
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith({
+      hostId: "host-mac",
+      profileId: profile.id,
+    });
+    expect(api.disable).not.toHaveBeenCalled();
+
+    api.remove.mockResolvedValueOnce({
+      action: "remove",
+      profileId: profile.id,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("No accounts yet.");
+    expect(api.remove).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Personal Claude")).toBeNull();
+  });
+
   it("disables setup on an unsupported server", async () => {
     client.providers.claudeProfiles.list.mockResolvedValue({
       action: "list",

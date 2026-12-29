@@ -1,5 +1,4 @@
-import { useEffect, useRef } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { createSplitResizeSnapSession } from "@/lib/split-resize-snap";
 
 interface UsePanelResizeSnapArgs {
@@ -14,7 +13,7 @@ export function usePanelResizeSnap({
   const hitTargetRef = useRef<HTMLSpanElement>(null);
   const activeDragRef = useRef<((commit: boolean) => void) | null>(null);
 
-  useEffect(() => () => activeDragRef.current?.(false), []);
+  useLayoutEffect(() => () => activeDragRef.current?.(false), [onDragging]);
 
   useEffect(() => {
     const onPointerDownCapture = (event: PointerEvent) => {
@@ -79,7 +78,7 @@ export function usePanelResizeSnap({
 
       const flushResize = () => {
         if (frame !== null) ownerWindow.cancelAnimationFrame(frame);
-        flushSync(applyResize);
+        applyResize();
       };
 
       const move = (moveEvent: PointerEvent) => {

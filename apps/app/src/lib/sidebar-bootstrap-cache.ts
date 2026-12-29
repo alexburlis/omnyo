@@ -2,12 +2,19 @@ import {
   sidebarBootstrapResponseSchema,
   type SidebarBootstrapResponse,
 } from "@omnyo/server-contract";
+import { rawStringLocalStorage, withLocalStorage } from "@/lib/browser-storage";
 import { createLastKnownCache } from "@/lib/last-known-cache";
 
+const SIDEBAR_BOOTSTRAP_CACHE_PREFIX = "omnyo.sidebar-bootstrap";
+
+const SIDEBAR_BOOTSTRAP_CACHE_VERSION = "1";
+
+const SIDEBAR_BOOTSTRAP_OBSOLETE_PREFIX = "bb.sidebar-bootstrap";
+
 const sidebarBootstrapCache = createLastKnownCache({
-  prefix: "omnyo.sidebar-bootstrap",
-  obsoletePrefixes: ["bb.sidebar-bootstrap"],
-  version: "1",
+  prefix: SIDEBAR_BOOTSTRAP_CACHE_PREFIX,
+  obsoletePrefixes: [SIDEBAR_BOOTSTRAP_OBSOLETE_PREFIX],
+  version: SIDEBAR_BOOTSTRAP_CACHE_VERSION,
   schema: sidebarBootstrapResponseSchema,
 });
 
@@ -80,6 +87,80 @@ let pendingWrite: SidebarBootstrapResponse | null = null;
 
 let lastWrittenSerialized: string | null = null;
 
+let staleVersionsPruned = false;
+
+let pruneIdleHandle: number | null = null;
+
+let pruneTimerHandle: ReturnType<typeof setTimeout> | null = null;
+
+function cancelScheduledPrune(): void {
+  if (pruneIdleHandle !== null && typeof window !== "undefined") {
+    window.cancelIdleCallback?.(pruneIdleHandle);
+    pruneIdleHandle = null;
+  }
+
+  if (pruneTimerHandle !== null) {
+    clearTimeout(pruneTimerHandle);
+    pruneTimerHandle = null;
+  }
+}
+
+function pruneStaleSidebarBootstrapKeys(): void {
+  pruneIdleHandle = null;
+  pruneTimerHandle = null;
+
+  if (staleVersionsPruned) return;
+  staleVersionsPruned = true;
+
+  const versionPrefix = `${SIDEBAR_BOOTSTRAP_CACHE_KEY}.`;
+
+  withLocalStorage((storage) => {
+    const stale: string[] = [];
+
+    for (let index = 0; index < storage.length; index += 1) {
+      const stored = storage.key(index);
+
+      if (
+        stored !== null &&
+        ((stored.startsWith(`${SIDEBAR_BOOTSTRAP_CACHE_PREFIX}.`) &&
+          stored !== SIDEBAR_BOOTSTRAP_CACHE_KEY &&
+          !stored.startsWith(versionPrefix)) ||
+          stored === SIDEBAR_BOOTSTRAP_OBSOLETE_PREFIX ||
+          stored.startsWith(`${SIDEBAR_BOOTSTRAP_OBSOLETE_PREFIX}.`))
+      ) {
+        stale.push(stored);
+      }
+    }
+
+    for (const key of stale) storage.removeItem(key);
+  }, undefined);
+}
+
+function schedulePrune(): void {
+  if (
+    staleVersionsPruned ||
+    pruneIdleHandle !== null ||
+    pruneTimerHandle !== null
+  )
+    return;
+
+  if (
+    typeof window !== "undefined" &&
+    typeof window.requestIdleCallback === "function"
+  ) {
+    pruneIdleHandle = window.requestIdleCallback(
+      pruneStaleSidebarBootstrapKeys,
+      {
+        timeout: 1500,
+      },
+    );
+
+    return;
+  }
+
+  pruneTimerHandle = setTimeout(pruneStaleSidebarBootstrapKeys, 0);
+}
+
 function flushPendingWrite(): void {
   const value = pendingWrite;
   pendingWrite = null;
@@ -98,7 +179,8 @@ function flushPendingWrite(): void {
 
   if (serialized === lastWrittenSerialized) return;
   lastWrittenSerialized = serialized;
-  sidebarBootstrapCache.write(SIDEBAR_BOOTSTRAP_CACHE_KEY, value);
+  rawStringLocalStorage.setItem(SIDEBAR_BOOTSTRAP_CACHE_KEY, serialized);
+  schedulePrune();
 }
 
 export function writeCachedSidebarBootstrap(
@@ -136,6 +218,8 @@ export function clearCachedSidebarBootstrap(): void {
   replay = null;
   pendingWrite = null;
   lastWrittenSerialized = null;
+  staleVersionsPruned = false;
+  cancelScheduledPrune();
   sidebarBootstrapCache.clear();
 }
 
@@ -143,4 +227,6 @@ export function resetSidebarBootstrapCacheForTest(): void {
   replay = undefined;
   pendingWrite = null;
   lastWrittenSerialized = null;
+  staleVersionsPruned = false;
+  cancelScheduledPrune();
 }

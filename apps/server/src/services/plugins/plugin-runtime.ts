@@ -3839,6 +3839,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     loaded.delete(id);
 
+    if (hostWorker === "replace") setStatus(id, "starting");
+
     if (!shuttingDown && isEvidenceSource(id)) notifyBotSuggestions(deps.hub);
     clearPluginThreadEventsSlots(plugin);
 

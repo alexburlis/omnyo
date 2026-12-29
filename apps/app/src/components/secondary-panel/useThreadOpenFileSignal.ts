@@ -61,7 +61,7 @@ export function useThreadOpenFileSignal({
         openTab(toOpenRequest(file));
 
         if (isHtmlFilePreviewPath(file.path)) {
-          widenForPreview();
+          widenForPreview(threadId);
         }
       }
     };

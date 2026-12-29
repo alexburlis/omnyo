@@ -54,4 +54,31 @@ describe("markdown-image-box-memory", () => {
       ),
     ).toHaveLength(0);
   });
+
+  it("evicts the least recently recalled in-memory entry past 512 entries", () => {
+    const entries: Record<string, { width: number; height: number }> = {};
+
+    for (let index = 0; index < 512; index += 1) {
+      entries[`/img-${index}.png`] = { width: 100 + index, height: 100 };
+    }
+
+    seedMarkdownImageBoxes(entries);
+
+    expect(recallMarkdownImageBox("/img-0.png")).toEqual({
+      width: 100,
+      height: 100,
+    });
+
+    seedMarkdownImageBoxes({ "/img-512.png": { width: 612, height: 100 } });
+
+    expect(recallMarkdownImageBox("/img-0.png")).toEqual({
+      width: 100,
+      height: 100,
+    });
+    expect(recallMarkdownImageBox("/img-1.png")).toBeNull();
+    expect(recallMarkdownImageBox("/img-512.png")).toEqual({
+      width: 612,
+      height: 100,
+    });
+  });
 });

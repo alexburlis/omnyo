@@ -35,7 +35,10 @@ import {
   clampSecondaryPanelWidthPercent,
   useSecondaryPanelMinimum,
 } from "./secondaryPanelSizing";
-import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
+import {
+  inspectorSeamClassName,
+  SecondaryPanelSizedPanel,
+} from "./SecondaryPanelSizedPanel";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import {
   RIGHT_PANEL_TOGGLE_ICON_NAME,
@@ -1632,7 +1635,7 @@ function ThreadSecondaryPanelContent({
           "absolute inset-y-0 right-0",
           !isConversationCollapsed &&
             (isInspector
-              ? "border-l border-(--card-edge)"
+              ? "border-l border-transparent"
               : "border-l border-border-seam group-data-[framed]/sidebar-wrapper:border-(--card-edge)"),
           isSecondaryPanelResizing && "right-0 left-0",
           !isOpen && "pointer-events-none invisible translate-x-full",
@@ -1821,12 +1824,13 @@ function SecondaryPanelResizeHandle({
       <span
         data-panel-resize-seam=""
         className={cn(
-          "pointer-events-none absolute inset-y-0 left-full z-10 w-px transition-colors",
+          "left-full transition-colors",
+          isInspector
+            ? inspectorSeamClassName
+            : "pointer-events-none absolute inset-y-0 z-10 w-px bg-border-seam",
           isResizing
             ? "bg-accent-foreground/50"
-            : isInspector
-              ? "bg-(--card-edge) group-hover:bg-accent-foreground/35"
-              : "bg-border-seam group-hover:bg-accent-foreground/35",
+            : "group-hover:bg-accent-foreground/35",
         )}
       />
     </PanelResizeHandle>

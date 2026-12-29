@@ -71,7 +71,7 @@ async function fixture(connectedRepos?: string[]) {
     ],
     offline: false,
     environmentOnly: false,
-    afterReadOffline: false,
+    discoverCalls: 0,
     errors: new Array<string>(),
   };
 
@@ -106,6 +106,8 @@ async function fixture(connectedRepos?: string[]) {
     },
     experimental_callHostRpc: async (call) => {
       if (call.method === "discover") {
+        state.discoverCalls += 1;
+
         if (state.offline || call.hostId !== "primary") throw new Error("offline");
         const { roots } = discoveryContract.discover.input.parse(call.input);
         expect(roots).toContain(state.environmentOnly ? "/work/widgets" : "/work");
@@ -131,8 +133,6 @@ async function fixture(connectedRepos?: string[]) {
       }
 
       queries.push(args);
-
-      if (state.afterReadOffline) state.offline = true;
 
       return { stdout: JSON.stringify({ data: { repository }, errors: state.errors }) };
     },
@@ -241,13 +241,14 @@ it("refuses ambiguous branch protection responses", async () => {
   await expect(read()).rejects.toThrow();
 });
 
-it("requires a live origin before and after the query, including personal environment sources", async () => {
+it("requires a live origin once per call, including personal environment sources", async () => {
   const { read, state, queries } = await fixture();
   state.environmentOnly = true;
   await expect(read()).resolves.toMatchObject({ repo: request.repo });
-  state.afterReadOffline = true;
+  expect(state.discoverCalls).toBe(1);
+  state.offline = true;
   await expect(read()).rejects.toThrow("offline");
-  expect(queries).toHaveLength(2);
+  expect(queries).toHaveLength(1);
 });
 
 it("refuses other callers, projects, extras, offline snapshots and excluded repositories", async () => {
