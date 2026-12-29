@@ -462,7 +462,11 @@ it("configures explicit 5s IPv4 connect options on EnvHttpProxyAgent", async () 
     expect(constructorCalls).toEqual([
       {
         allowH2: false,
-        connect: { timeout: 5_000, family: 4 },
+        connect: {
+          timeout: 10_000,
+          autoSelectFamily: true,
+          autoSelectFamilyAttemptTimeout: 300,
+        },
       },
     ]);
   } finally {

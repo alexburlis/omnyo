@@ -25,6 +25,7 @@ import {
   type SplitLayout,
 } from "./split-layout";
 import { splitLayoutAtom } from "./split-layout/atoms";
+import { reconcileLayoutForContent } from "@/views/thread-detail/splitThreadNavigation";
 
 export function toPluginSidebarSplitLayout(
   layout: SplitLayout | null,
@@ -67,7 +68,9 @@ const EMPTY_OPEN_THREADS: ReadonlySet<string> = new Set();
 
 export function useWindowOpenItems(): ExperimentalWindowOpenItems {
   const layout = useAtomValue(splitLayoutAtom);
-  const { threadId: routeThreadId } = useRouteState();
+
+  const { projectId: routeProjectId, threadId: routeThreadId } =
+    useRouteState();
 
   return useMemo<ExperimentalWindowOpenItems>(() => {
     if (layout === null) {
@@ -79,10 +82,19 @@ export function useWindowOpenItems(): ExperimentalWindowOpenItems {
       };
     }
 
-    const panes = listPanes(layout.root);
+    const effectiveLayout =
+      routeProjectId && routeThreadId
+        ? reconcileLayoutForContent(layout, {
+            kind: "thread",
+            projectId: routeProjectId,
+            threadId: routeThreadId,
+          })
+        : layout;
+
+    const panes = listPanes(effectiveLayout.root);
 
     const focusedPane = panes.find(
-      (pane) => pane.paneId === layout.focusedPaneId,
+      (pane) => pane.paneId === effectiveLayout.focusedPaneId,
     );
 
     const active = focusedPane ? getActiveContent(focusedPane) : null;
@@ -97,7 +109,7 @@ export function useWindowOpenItems(): ExperimentalWindowOpenItems {
     }
 
     return { focusedThreadId, openThreadIds };
-  }, [layout, routeThreadId]);
+  }, [layout, routeProjectId, routeThreadId]);
 }
 
 const NO_SPLIT: PluginSidebarThreadSplit = {

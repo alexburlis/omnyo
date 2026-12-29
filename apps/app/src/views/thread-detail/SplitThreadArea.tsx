@@ -348,9 +348,16 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       return;
     }
 
-    setLayout((previous) =>
-      reconcileLayoutForContent(previous, currentContent),
+    const previousLayout = store.get(splitLayoutAtom);
+
+    const nextLayout = reconcileLayoutForContent(
+      previousLayout,
+      currentContent,
     );
+
+    if (nextLayout !== previousLayout) {
+      setLayout(nextLayout);
+    }
   }, [currentContent, location.key, setLayout, store]);
 
   const layout: SplitLayout | null =

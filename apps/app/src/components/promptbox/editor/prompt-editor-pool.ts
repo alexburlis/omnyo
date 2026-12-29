@@ -1,6 +1,10 @@
 import { EditorState } from "@tiptap/pm/state";
 import { Editor, type EditorOptions, type JSONContent } from "@tiptap/react";
 import type { ResolveThreadMentionsResponse } from "@omnyo/server-contract";
+import {
+  isForegroundThreadOpenBusy,
+  whenForegroundThreadIdle,
+} from "@/lib/foreground-thread-priority";
 import { AttachmentHistory } from "./attachment-history";
 import type {
   PromptDecorationSource,
@@ -68,11 +72,16 @@ interface PooledPromptEditor {
   bindingsRef: { current: PromptEditorDynamicBindings };
 }
 
-const POST_CLAIM_WARMUP_DELAY_MS = 4_500;
+const POST_CLAIM_WARMUP_DELAY_MS = 500;
 
 let standbyEditor: PooledPromptEditor | null = null;
 
-let warmupHandle: { kind: "idle" | "timeout"; id: number } | null = null;
+type WarmupHandle =
+  | { kind: "timeout"; id: number; delayed: boolean }
+  | { kind: "idle"; id: number; delayed: false }
+  | { kind: "foreground-wait"; cancel: () => void; delayed: false };
+
+let warmupHandle: WarmupHandle | null = null;
 
 function isEmptyInitialContent(content: JSONContent | string): boolean {
   if (typeof content === "string") return content.length === 0;
@@ -239,7 +248,9 @@ function applyInitialAttributes(
 function cancelScheduledWarmup(): void {
   if (warmupHandle === null || typeof window === "undefined") return;
 
-  if (
+  if (warmupHandle.kind === "foreground-wait") {
+    warmupHandle.cancel();
+  } else if (
     warmupHandle.kind === "idle" &&
     typeof window.cancelIdleCallback === "function"
   ) {
@@ -256,13 +267,20 @@ export function hasWarmPromptEditor(): boolean {
 }
 
 export function schedulePromptEditorWarmup(delayMs = 0): void {
-  if (
-    import.meta.env.VITEST ||
-    typeof window === "undefined" ||
-    hasWarmPromptEditor() ||
-    warmupHandle !== null
-  ) {
+  if (import.meta.env.VITEST || typeof window === "undefined") {
     return;
+  }
+
+  if (hasWarmPromptEditor()) {
+    return;
+  }
+
+  if (warmupHandle !== null) {
+    if (delayMs === 0 && warmupHandle.delayed) {
+      cancelScheduledWarmup();
+    } else {
+      return;
+    }
   }
 
   const warm = () => {
@@ -270,26 +288,59 @@ export function schedulePromptEditorWarmup(delayMs = 0): void {
 
     if (hasWarmPromptEditor()) return;
 
+    if (isForegroundThreadOpenBusy()) {
+      enqueueIdle();
+
+      return;
+    }
+
     standbyEditor = createPooledPromptEditor();
   };
 
   const enqueueIdle = () => {
-    if (typeof window.requestIdleCallback === "function") {
+    const schedule = () => {
+      if (hasWarmPromptEditor() || warmupHandle !== null) return;
+
+      if (typeof window.requestIdleCallback === "function") {
+        warmupHandle = {
+          kind: "idle",
+          id: window.requestIdleCallback(warm, { timeout: 2_000 }),
+          delayed: false,
+        };
+      } else {
+        warmupHandle = {
+          kind: "timeout",
+          id: window.setTimeout(warm, 50),
+          delayed: false,
+        };
+      }
+    };
+
+    if (isForegroundThreadOpenBusy()) {
+      let cancelled = false;
       warmupHandle = {
-        kind: "idle",
-        id: window.requestIdleCallback(warm, { timeout: 2_000 }),
+        kind: "foreground-wait",
+        delayed: false,
+        cancel: () => {
+          cancelled = true;
+        },
       };
-    } else {
-      warmupHandle = {
-        kind: "timeout",
-        id: window.setTimeout(warm, 50),
-      };
+      void whenForegroundThreadIdle().then(() => {
+        if (cancelled) return;
+        warmupHandle = null;
+        schedule();
+      });
+
+      return;
     }
+
+    schedule();
   };
 
   if (delayMs > 0) {
     warmupHandle = {
       kind: "timeout",
+      delayed: true,
       id: window.setTimeout(() => {
         warmupHandle = null;
 

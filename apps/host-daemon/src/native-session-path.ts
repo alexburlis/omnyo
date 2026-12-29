@@ -1,9 +1,24 @@
 import fs from "node:fs/promises";
 import {
+  createDirectoryProcessInspectionSession,
   inspectDirectoryProcesses,
   type DirectoryProcessInspection,
   type DirectoryProcessInspectionSession,
 } from "@omnyo/process-utils";
+
+const SHARED_PROCESS_INSPECTION_TTL_MS = 2_000;
+
+let sharedInspectionSession: DirectoryProcessInspectionSession | undefined;
+
+export function getSharedDirectoryProcessInspectionSession(): DirectoryProcessInspectionSession {
+  if (sharedInspectionSession === undefined) {
+    sharedInspectionSession = createDirectoryProcessInspectionSession(
+      SHARED_PROCESS_INSPECTION_TTL_MS,
+    );
+  }
+
+  return sharedInspectionSession;
+}
 
 export async function checkedPath(target: string, directory = false) {
   const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
@@ -33,11 +48,11 @@ function formatInspectionReason(
 
 export async function requireIdle(
   target: string,
-  session?: DirectoryProcessInspectionSession,
+  session: DirectoryProcessInspectionSession = getSharedDirectoryProcessInspectionSession(),
 ) {
   const inspection = await inspectDirectoryProcesses(target, undefined, {
     allowFile: true,
-    ...(session === undefined ? {} : { session }),
+    session,
   });
 
   if (inspection.kind !== "idle")

@@ -640,6 +640,7 @@ export interface PromptBoxInputMode {
 
 export interface PromptBoxHandle {
   focusEnd: () => void;
+  clearEditor: () => void;
   captureHeightForLayoutChange: () => void;
   insertTextAtCursor: (text: string) => void;
   insertTypedText: (text: string) => void;
@@ -3027,10 +3028,15 @@ export function PromptBoxInternal({
     triggerKeyRef.current = "";
 
     if (changed) {
-      withSkippedEditorChange(skipEditorChangeRef, () => {
-        cancelPromptThreadLinkPaste(editor);
-        editor.commands.setContent(promptEditorContentFromValue(nextValue));
-      });
+      const nextIsEmpty =
+        nextValue.text === "" && nextValue.mentions.length === 0;
+
+      if (!nextIsEmpty || !editor.isEmpty) {
+        withSkippedEditorChange(skipEditorChangeRef, () => {
+          cancelPromptThreadLinkPaste(editor);
+          editor.commands.setContent(promptEditorContentFromValue(nextValue));
+        });
+      }
     } else {
       const end = TextSelection.atEnd(editor.state.doc);
 
@@ -4089,10 +4095,35 @@ export function PromptBoxInternal({
     [getCurrentDraft, insertTextAtCursor],
   );
 
+  const clearEditor = useCallback(() => {
+    const activeEditor = editorRef.current;
+
+    if (!activeEditor || activeEditor.isDestroyed) return;
+
+    const emptyValue: PromptEditorValue = { text: "", mentions: [] };
+
+    if (
+      activeEditor.isEmpty &&
+      arePromptEditorValuesEqual(lastSyncedEditorValueRef.current, emptyValue)
+    ) {
+      return;
+    }
+
+    dismissedTriggerRef.current = null;
+    triggerKeyRef.current = "";
+    withSkippedEditorChange(skipEditorChangeRef, () => {
+      cancelPromptThreadLinkPaste(activeEditor);
+      activeEditor.commands.clearContent(false);
+    });
+    lastSyncedEditorValueRef.current = emptyValue;
+    syncTriggerState(activeEditor);
+  }, [dismissedTriggerRef, syncTriggerState, triggerKeyRef]);
+
   useImperativeHandle(
     promptBoxRef,
     () => ({
       captureHeightForLayoutChange: capturePromptBoxHeight,
+      clearEditor,
       focusEnd,
       insertTextAtCursor,
       insertTypedText,
@@ -4107,6 +4138,7 @@ export function PromptBoxInternal({
     [
       applyPromptAction,
       capturePromptBoxHeight,
+      clearEditor,
       focusEnd,
       getTextBeforeCursor,
       insertTextAtCursor,

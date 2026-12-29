@@ -238,7 +238,7 @@ export function hostMacosPermissionsQueryOptions(
         }
       : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: canQuery ? "always" : false,
+    refetchOnWindowFocus: false,
     retry: false,
   });
 }

@@ -2437,6 +2437,9 @@ describe("Glance user journeys", () => {
 
     const workCard = await screen.findByRole("region", { name: "Glance" });
     expect(within(workCard).getByTestId("panel-summary").textContent).toContain("Running checks");
+    expect(
+      within(workCard).getByTestId("panel-status").querySelector("[data-tone='active']"),
+    ).toBeNull();
     workView.unmount();
 
     const failFixtures = fixtures();

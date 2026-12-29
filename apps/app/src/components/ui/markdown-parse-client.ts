@@ -85,12 +85,17 @@ const owners = new Set<symbol>();
 
 const queued = new Map<symbol, ParseJob>();
 
+const cancelledJobIds = new Set<number>();
+
 let slot: WorkerSlot = { kind: "stopped" };
 
 let nextId = 0;
 
 function stopWorker(): void {
+  cancelledJobIds.clear();
+
   if (slot.kind !== "stopped") {
+    if (slot.kind === "busy") clearTimeout(slot.job.timer);
     slot.worker.terminate();
     slot = { kind: "stopped" };
   }
@@ -121,6 +126,13 @@ function receiveMessage(event: MessageEvent<unknown>): void {
   const data = parseWorkerResponseEnvelope(event.data);
 
   if (data === null) {
+    if (cancelledJobIds.delete(job.id)) {
+      stopWorker();
+      drain();
+
+      return;
+    }
+
     failActive("Markdown worker returned an invalid parse.");
 
     return;
@@ -131,6 +143,14 @@ function receiveMessage(event: MessageEvent<unknown>): void {
     data.source !== job.source ||
     data.directives !== job.directives
   ) {
+    return;
+  }
+
+  if (cancelledJobIds.delete(job.id)) {
+    clearTimeout(job.timer);
+    slot = { kind: "idle", worker };
+    drain();
+
     return;
   }
 
@@ -210,8 +230,7 @@ function cancelOwner(owner: symbol): void {
   }
 
   if (slot.kind === "busy" && slot.job.owner === owner) {
-    clearTimeout(slot.job.timer);
-    stopWorker();
+    cancelledJobIds.add(slot.job.id);
   }
 
   drain();
@@ -243,7 +262,12 @@ function acquireOwner(): ParseOwner {
         reject,
         timer: setTimeout(() => {
           if (slot.kind === "busy" && slot.job === job) {
-            failActive("Markdown parse timed out.");
+            if (cancelledJobIds.delete(job.id)) {
+              stopWorker();
+              drain();
+            } else {
+              failActive("Markdown parse timed out.");
+            }
           } else if (queued.get(owner) === job) {
             queued.delete(owner);
             reject(new Error("Markdown parse timed out."));

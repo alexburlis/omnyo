@@ -1825,7 +1825,7 @@ describe("useThreadTimelineController", () => {
 
       if (storageState === "empty") clearPersistedThreadTimelineDisplays();
       else {
-        for (let index = 0; index < 8; index += 1)
+        for (let index = 0; index < 3; index += 1)
           schedulePersistedThreadTimelineDisplay({
             origin: window.location.origin,
             runtimeId: "runtime-test-1",
@@ -2174,7 +2174,7 @@ describe("useThreadTimelineController", () => {
       });
 
       expect(rowIds(result.current)).toEqual([]);
-      expect(result.current.isReadOnlyDisplay).toBe(true);
+      expect(result.current.isReadOnlyDisplay).toBe(false);
       expect(result.current.timelineLoading).toBe(true);
       expect(queryClient.getQueryData(TIMELINE_QUERY_KEY)).toBeUndefined();
 
@@ -2186,7 +2186,7 @@ describe("useThreadTimelineController", () => {
         expect(sdk.threads.timeline).toHaveBeenCalledTimes(1);
       });
       expect(rowIds(result.current)).toEqual([]);
-      expect(result.current.isReadOnlyDisplay).toBe(true);
+      expect(result.current.isReadOnlyDisplay).toBe(false);
       expect(queryClient.getQueryData(TIMELINE_QUERY_KEY)).toBeUndefined();
 
       const liveReadArgs = vi.mocked(sdk.threads.timeline).mock.calls[0]?.[0];
@@ -2273,7 +2273,7 @@ describe("useThreadTimelineController", () => {
         ).toBe("idle");
       });
       expect(rowIds(result.current)).toEqual([]);
-      expect(result.current.isReadOnlyDisplay).toBe(true);
+      expect(result.current.isReadOnlyDisplay).toBe(false);
       expect(
         readPersistedThreadTimelineDisplay({
           origin,

@@ -188,8 +188,7 @@ export function StickyUserMessage({
       index: ReadonlyMap<string, StickyUserMessageCandidate | null>;
     } | null = null;
 
-    let cachedScrollPaddingTop =
-      Number.parseFloat(getComputedStyle(scrollElement).scrollPaddingTop) || 0;
+    let cachedScrollPaddingTop: number | null = null;
 
     const refreshScrollPaddingTop = () => {
       cachedScrollPaddingTop =
@@ -238,10 +237,14 @@ export function StickyUserMessage({
 
       const inlinePadding = scrollElement.style.scrollPaddingTop;
 
+      if (inlinePadding.length === 0 && cachedScrollPaddingTop === null) {
+        refreshScrollPaddingTop();
+      }
+
       const scrollPaddingTop =
         inlinePadding.length > 0
           ? Number.parseFloat(inlinePadding) || 0
-          : cachedScrollPaddingTop;
+          : (cachedScrollPaddingTop ?? 0);
 
       const headerOffset = scrollPaddingTop + stripHeightRef.current;
       const scrollTop = scrollElement.scrollTop;

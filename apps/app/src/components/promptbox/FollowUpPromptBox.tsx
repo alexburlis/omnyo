@@ -18,6 +18,7 @@ import type { FollowUpSubmitMode, PromptDraftState } from "@omnyo/client-core";
 import {
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -136,16 +137,53 @@ const PromptBoxWithScrollAnchor = memo(function PromptBoxWithScrollAnchor({
   ...promptBoxProps
 }: PromptBoxWithScrollAnchorProps) {
   const bottomAnchor = useBottomAnchoredScrollActions();
+  const scrollFrameRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (
+        scrollFrameRef.current !== null &&
+        typeof window !== "undefined" &&
+        typeof window.cancelAnimationFrame === "function"
+      ) {
+        window.cancelAnimationFrame(scrollFrameRef.current);
+        scrollFrameRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const scheduleScrollToBottom = useCallback(() => {
+    if (!bottomAnchor) return;
+
+    if (
+      typeof window === "undefined" ||
+      typeof window.requestAnimationFrame !== "function"
+    ) {
+      bottomAnchor.scrollToBottom();
+
+      return;
+    }
+
+    if (scrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(scrollFrameRef.current);
+    }
+
+    scrollFrameRef.current = window.requestAnimationFrame(() => {
+      scrollFrameRef.current = null;
+      bottomAnchor.scrollToBottom();
+    });
+  }, [bottomAnchor]);
 
   const handleSubmit = useCallback(
     (options?: PromptSubmitOptions) => {
       onSubmit(options);
 
       if (scrollToBottomOnSubmit) {
-        bottomAnchor?.scrollToBottom();
+        scheduleScrollToBottom();
       }
     },
-    [bottomAnchor, onSubmit, scrollToBottomOnSubmit],
+    [onSubmit, scheduleScrollToBottom, scrollToBottomOnSubmit],
   );
 
   const onModifierSubmit = submission?.onModifierSubmit;
@@ -156,9 +194,9 @@ const PromptBoxWithScrollAnchor = memo(function PromptBoxWithScrollAnchor({
         ? undefined
         : (options?: PromptSubmitOptions) => {
             onModifierSubmit(options);
-            bottomAnchor?.scrollToBottom();
+            scheduleScrollToBottom();
           },
-    [bottomAnchor, onModifierSubmit],
+    [onModifierSubmit, scheduleScrollToBottom],
   );
 
   const anchoredSubmission = useMemo(
@@ -239,6 +277,7 @@ export interface FollowUpPromptBoxProps {
   composerLip?: ReactNode;
   backgroundActivity?: ReactNode;
   pluginComposerHost?: PluginComposerHost | null;
+  clearEditorRef?: { current: (() => void) | null };
   voiceDraft?: {
     getCurrent: () => PromptDraftState;
     setDraft: (draft: PromptDraftState) => void;
@@ -361,6 +400,7 @@ function FollowUpPromptBoxWithComposer({
   composerLip = null,
   backgroundActivity = null,
   pluginComposerHost,
+  clearEditorRef,
   voiceDraft,
   pluginComposerScope,
   textEffects,
@@ -470,6 +510,18 @@ function FollowUpPromptBoxWithComposer({
   });
 
   const promptBoxRef = useRef<PromptBoxHandle>(null);
+
+  useLayoutEffect(() => {
+    if (!clearEditorRef) return;
+
+    clearEditorRef.current = () => {
+      promptBoxRef.current?.clearEditor();
+    };
+
+    return () => {
+      clearEditorRef.current = null;
+    };
+  }, [clearEditorRef]);
 
   const voiceTarget = useMemo(
     () =>
@@ -871,6 +923,130 @@ function FollowUpPromptBoxWithComposer({
     <WaitingExecutionMachine threadId={waitingMachineThreadId} />
   ) : null;
 
+  const stopHint = useMemo(
+    () =>
+      working && working !== "timeline" ? (
+        <>
+          {showWorkingTime && working.startedAt !== null ? (
+            <span className="ml-1 tabular-nums empty:hidden">
+              <LiveDurationText startedAt={working.startedAt} />
+            </span>
+          ) : null}
+          {working.kind === "detail" ? (
+            <span className="block">{working.detail}</span>
+          ) : null}
+        </>
+      ) : null,
+    [showWorkingTime, working],
+  );
+
+  const isTerminalStarting = composerTerminal?.isStarting ?? false;
+
+  const submitLabel =
+    readySendWouldQueue || (canQueueFollowUp && !steerOnPrimarySubmit)
+      ? "Queue message"
+      : composer.submitLabel;
+
+  const submitIcon =
+    readySendWouldQueue || (canQueueFollowUp && !steerOnPrimarySubmit)
+      ? "ListEnd"
+      : composer.submitIcon;
+
+  const submitDisabled =
+    !canSubmit ||
+    composer.isFollowUpSubmitting ||
+    (steerOnPrimarySubmit && !composer.canModifierSubmit);
+
+  const submitDisabledReason = composer.isFollowUpSubmitting
+    ? "Submitting..."
+    : isLoadingExecutionOptions
+      ? "Loading models..."
+      : isUnavailable
+        ? "Unavailable"
+        : undefined;
+
+  const submitTitle = composer.isFollowUpSubmitting
+    ? "Submitting..."
+    : canSubmit && compactBeforeSend?.compactFirst
+      ? `Compact ${formatCompactTokenCount(compactBeforeSend.tokens)} tokens, then send (Enter)`
+      : canSubmit && composer.submitTitle !== undefined
+        ? composer.submitTitle
+        : readySendWouldQueue
+          ? "Queue message (Enter)"
+          : isStopping
+            ? "Queue for after the stop (Enter)"
+            : canQueueFollowUp
+              ? steerOnPrimarySubmit
+                ? isSteeringWhenReady
+                  ? `Steer when ready (Enter)${modifierSubmitHint("queue")}`
+                  : `Steer current run (Enter)${modifierSubmitHint("queue")}`
+                : `Queue follow-up (Enter)${modifierSubmitHint("steer")}`
+              : isLoadingExecutionOptions
+                ? "Loading models..."
+                : isUnavailable
+                  ? "Unavailable"
+                  : "Submit (Enter)";
+
+  const showModifierSubmitAction = submitMode.kind === "queue";
+
+  const submission = useMemo<PromptBoxWithScrollAnchorProps["submission"]>(
+    () =>
+      isShellMode
+        ? {
+            label: "Run",
+            icon: "Terminal",
+            title: "Run in terminal (Enter)",
+            isSubmitting: isTerminalStarting,
+            disabled: !shellCommandReady || isTerminalStarting,
+            disabledReason: shellCommandReady ? undefined : "Type a command",
+            onModifierSubmit: chatCanSubmit ? sendShellTextToChat : undefined,
+            menuActions: chatCanSubmit
+              ? [
+                  {
+                    key: "send-to-chat",
+                    label: "Send to chat",
+                    icon: "MessageSquare",
+                    shortcutLabel: modifierSubmitShortcutLabel(),
+                    onSelect: sendShellTextToChat,
+                  },
+                ]
+              : undefined,
+          }
+        : {
+            label: submitLabel,
+            icon: submitIcon,
+            onStop: onStopRuntime,
+            stopHint,
+            isSubmitting: composer.isFollowUpSubmitting,
+            disabled: submitDisabled,
+            disabledReason: submitDisabledReason,
+            onModifierSubmit,
+            swapSubmitActions: steerOnPrimarySubmit,
+            showModifierSubmitAction,
+            title: submitTitle,
+            isRunning: canStopRuntime,
+          },
+    [
+      canStopRuntime,
+      chatCanSubmit,
+      composer.isFollowUpSubmitting,
+      isShellMode,
+      isTerminalStarting,
+      onModifierSubmit,
+      onStopRuntime,
+      sendShellTextToChat,
+      shellCommandReady,
+      showModifierSubmitAction,
+      steerOnPrimarySubmit,
+      stopHint,
+      submitDisabled,
+      submitDisabledReason,
+      submitIcon,
+      submitLabel,
+      submitTitle,
+    ],
+  );
+
   const composerElement = (
     <div
       ref={composerInteractionRef}
@@ -927,98 +1103,7 @@ function FollowUpPromptBoxWithComposer({
                 : composer.promptPlaceholder
           }
           mentionMenuPlacement="top"
-          submission={
-            isShellMode
-              ? {
-                  label: "Run",
-                  icon: "Terminal",
-                  title: "Run in terminal (Enter)",
-                  isSubmitting: composerTerminal?.isStarting ?? false,
-                  disabled:
-                    !shellCommandReady ||
-                    (composerTerminal?.isStarting ?? false),
-                  disabledReason: shellCommandReady
-                    ? undefined
-                    : "Type a command",
-                  onModifierSubmit: chatCanSubmit
-                    ? sendShellTextToChat
-                    : undefined,
-                  menuActions: chatCanSubmit
-                    ? [
-                        {
-                          key: "send-to-chat",
-                          label: "Send to chat",
-                          icon: "MessageSquare",
-                          shortcutLabel: modifierSubmitShortcutLabel(),
-                          onSelect: sendShellTextToChat,
-                        },
-                      ]
-                    : undefined,
-                }
-              : {
-                  label:
-                    readySendWouldQueue ||
-                    (canQueueFollowUp && !steerOnPrimarySubmit)
-                      ? "Queue message"
-                      : composer.submitLabel,
-                  icon:
-                    readySendWouldQueue ||
-                    (canQueueFollowUp && !steerOnPrimarySubmit)
-                      ? "ListEnd"
-                      : composer.submitIcon,
-                  onStop: onStopRuntime,
-                  stopHint:
-                    working && working !== "timeline" ? (
-                      <>
-                        {showWorkingTime && working.startedAt !== null ? (
-                          <span className="ml-1 tabular-nums empty:hidden">
-                            <LiveDurationText startedAt={working.startedAt} />
-                          </span>
-                        ) : null}
-                        {working.kind === "detail" ? (
-                          <span className="block">{working.detail}</span>
-                        ) : null}
-                      </>
-                    ) : null,
-                  isSubmitting: composer.isFollowUpSubmitting,
-                  disabled:
-                    !canSubmit ||
-                    composer.isFollowUpSubmitting ||
-                    (steerOnPrimarySubmit && !composer.canModifierSubmit),
-                  disabledReason: composer.isFollowUpSubmitting
-                    ? "Submitting..."
-                    : isLoadingExecutionOptions
-                      ? "Loading models..."
-                      : isUnavailable
-                        ? "Unavailable"
-                        : undefined,
-                  onModifierSubmit,
-                  swapSubmitActions: steerOnPrimarySubmit,
-                  showModifierSubmitAction: submitMode.kind === "queue",
-                  title: composer.isFollowUpSubmitting
-                    ? "Submitting..."
-                    : canSubmit && compactBeforeSend?.compactFirst
-                      ? `Compact ${formatCompactTokenCount(compactBeforeSend.tokens)} tokens, then send (Enter)`
-                      : canSubmit && composer.submitTitle !== undefined
-                        ? composer.submitTitle
-                        : readySendWouldQueue
-                          ? "Queue message (Enter)"
-                          : isStopping
-                            ? "Queue for after the stop (Enter)"
-                            : canQueueFollowUp
-                              ? steerOnPrimarySubmit
-                                ? isSteeringWhenReady
-                                  ? `Steer when ready (Enter)${modifierSubmitHint("queue")}`
-                                  : `Steer current run (Enter)${modifierSubmitHint("queue")}`
-                                : `Queue follow-up (Enter)${modifierSubmitHint("steer")}`
-                              : isLoadingExecutionOptions
-                                ? "Loading models..."
-                                : isUnavailable
-                                  ? "Unavailable"
-                                  : "Submit (Enter)",
-                  isRunning: canStopRuntime,
-                }
-          }
+          submission={submission}
           typeahead={isShellMode ? shellTypeahead : typeahead}
           attachments={attachments}
           promptActions={promptActions}

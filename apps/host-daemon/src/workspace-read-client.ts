@@ -478,7 +478,7 @@ class WorkspaceReadProcess {
 
 const MAX_METADATA_READERS = 2;
 
-const MAX_READONLY_WORKSPACE_CHILDREN = 2;
+const MAX_READONLY_WORKSPACE_CHILDREN = 4;
 
 interface ReadonlyPoolParticipant {
   evictIdle(): Promise<void> | undefined;
@@ -1057,7 +1057,7 @@ interface ReaderWaiter {
   cleanup: () => void;
 }
 
-const READER_POOL_ACTIVE_LIMIT = 2;
+const READER_POOL_ACTIVE_LIMIT = 4;
 
 class FilesystemReaderPool {
   private readonly idle: IdleReader[] = [];
@@ -1458,6 +1458,35 @@ export function readIsolatedFilesystemCommand<
     return filesystemReaders.run(perform, options.signal);
 
   return filesystemReaders.runChunk(perform);
+}
+
+export function readIsolatedReadonlyGitCommand<
+  TCommand extends Extract<
+    FilesystemMutationCommand,
+    { type: "host.inspect_git_source" | "host.list_branch_options" }
+  >,
+>(
+  command: TCommand,
+  options: { dataDir: string; shellPath?: string; signal?: AbortSignal },
+): Promise<HostDaemonOnlineRpcResultForCommand<TCommand>> {
+  return filesystemReaders.run(async (reader) => {
+    const response = await reader.request(
+      {
+        kind: "mutate",
+        command,
+        dataDir: options.dataDir,
+        ...(options.shellPath === undefined
+          ? {}
+          : { shellPath: options.shellPath }),
+      },
+      options.signal,
+    );
+
+    if (response.kind !== "mutate")
+      throw new Error("Workspace reader returned the wrong result");
+
+    return parseHostDaemonOnlineRpcResultForCommand(command, response.result);
+  }, options.signal);
 }
 
 export function canAccessIsolatedPath(

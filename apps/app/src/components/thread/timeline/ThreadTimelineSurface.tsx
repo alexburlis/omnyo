@@ -297,9 +297,10 @@ export function ThreadTimelineSurface({
     !isThreadTimelinePending &&
     !liveActivity.isStreamingReply &&
     !liveActivity.hasPendingWork &&
+    !hasPendingTodoSteps &&
+    !activeThinkingDetails &&
     (timelineRowsWithPendingStop.length > 0 ||
       showActiveThinking ||
-      hasPendingTodoSteps ||
       isOngoingIndicatorSustained);
 
   useLayoutEffect(() => {

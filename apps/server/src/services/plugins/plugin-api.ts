@@ -1,3 +1,4 @@
+import { registerPluginDatabaseForBackgroundCheckpoint } from "./plugin-db-checkpoint-worker.js";
 import {
   createTeamHandoffPort,
   teamHandoffPolicy,
@@ -1275,6 +1276,13 @@ export function createPluginApi(options: {
   };
 
   let databaseHandle: Database.Database | undefined;
+  let stopDatabaseCheckpoint: (() => void) | undefined;
+
+  const stopCheckpointTimer = () => {
+    const stop = stopDatabaseCheckpoint;
+    stopDatabaseCheckpoint = undefined;
+    stop?.();
+  };
 
   const storage: PluginStorage = {
     kv,
@@ -1282,6 +1290,8 @@ export function createPluginApi(options: {
       assertLive();
 
       if (databaseHandle?.open) return databaseHandle;
+
+      stopCheckpointTimer();
 
       if (databaseHandle) {
         const index = databaseHandles.indexOf(databaseHandle);
@@ -1295,10 +1305,16 @@ export function createPluginApi(options: {
       database.pragma("auto_vacuum = INCREMENTAL");
       database.pragma("journal_mode = WAL");
       database.pragma("synchronous = NORMAL");
-      database.pragma("cache_size = -512");
-      database.pragma("mmap_size = 0");
+      database.pragma("cache_size = -4096");
+      database.pragma("mmap_size = 16777216");
+      database.pragma("wal_autocheckpoint = 0");
       database.pragma("journal_size_limit = 67108864");
       database.pragma("busy_timeout = 5000");
+
+      stopDatabaseCheckpoint = registerPluginDatabaseForBackgroundCheckpoint(
+        join(dir, "data.db"),
+      );
+
       databaseHandle = database;
       databaseHandles.push(database);
 
@@ -2786,6 +2802,7 @@ export function createPluginApi(options: {
     },
     invalidate() {
       lifecyclePhase = "invalidated";
+      stopCheckpointTimer();
       pendingNeedsConfiguration = null;
       pendingAgentToolProblems.length = 0;
       pendingSharedPorts.clear();

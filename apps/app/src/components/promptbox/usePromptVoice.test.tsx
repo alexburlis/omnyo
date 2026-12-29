@@ -124,6 +124,7 @@ function createPromptRef() {
       playVoiceCompletionTransition: vi.fn(),
       openAttachmentPicker: vi.fn(),
       applyPromptAction: vi.fn(),
+      clearEditor: vi.fn(),
     } satisfies PromptBoxHandle,
   };
 }

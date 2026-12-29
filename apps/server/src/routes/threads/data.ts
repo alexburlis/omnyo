@@ -594,12 +594,32 @@ export function registerThreadDataRoutes(
       return `${TIMELINE_PROJECTION_FORMAT_VERSION}:${options.eventBudget}:${snapshot.historyEpoch}:${identity}:${pageKey}:${getThreadHistoryState(deps.db, current.id).rewriteEpoch}`;
     };
 
+    const deltaParamsFor = (
+      current: Thread,
+      options: BuildThreadTimelineOptions,
+      snapshot: ReturnType<typeof getThreadTimelineSnapshot>,
+    ) => {
+      const identity = threadTimelineBuildIdentity(
+        deps.db,
+        { ...current, status: "*" as Thread["status"] },
+        options,
+      );
+
+      const pageKey =
+        page.kind === "older"
+          ? `older:${page.segmentLimit}:${page.beforeCursor.anchorSeq}:${page.beforeCursor.anchorId}`
+          : `latest:${page.segmentLimit}`;
+
+      return `${TIMELINE_PROJECTION_FORMAT_VERSION}:${options.eventBudget}:${snapshot.historyEpoch}:${identity}:${pageKey}:${getThreadHistoryState(deps.db, current.id).rewriteEpoch}`;
+    };
+
     let selected:
       | {
           response: Awaited<
             ReturnType<typeof buildThreadTimelinePage>
           >["response"];
           paramsKey: string;
+          deltaParamsKey: string;
         }
       | undefined;
 
@@ -608,6 +628,7 @@ export function registerThreadDataRoutes(
       const options = resolveOptions(thread);
       const snapshot = getThreadTimelineSnapshot(deps.db, thread, options);
       const paramsKey = paramsFor(thread, options, snapshot);
+      const deltaParamsKey = deltaParamsFor(thread, options, snapshot);
 
       const cached = timelineCache.get(
         thread.id,
@@ -615,7 +636,7 @@ export function registerThreadDataRoutes(
       );
 
       if (cached !== undefined) {
-        selected = { response: cached, paramsKey };
+        selected = { response: cached, paramsKey, deltaParamsKey };
         break;
       }
 
@@ -674,6 +695,7 @@ export function registerThreadDataRoutes(
           built.expiresAt,
         ),
         paramsKey,
+        deltaParamsKey,
       };
       break;
     }
@@ -686,7 +708,7 @@ export function registerThreadDataRoutes(
         true,
       );
 
-    const { response: full, paramsKey } = selected;
+    const { response: full, deltaParamsKey } = selected;
 
     const afterSequence = parseOptionalInteger(
       query.afterSequence,
@@ -697,8 +719,8 @@ export function registerThreadDataRoutes(
     const appendMode = query.deltaFormat === "assistant-text-append-v1";
 
     const snapshotKey = appendMode
-      ? `${paramsKey}:assistant-text-append-v1`
-      : paramsKey;
+      ? `${deltaParamsKey}:assistant-text-append-v1`
+      : deltaParamsKey;
 
     const previous =
       afterSequence === undefined ||

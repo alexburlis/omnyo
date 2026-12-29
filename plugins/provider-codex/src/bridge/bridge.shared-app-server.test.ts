@@ -1014,57 +1014,55 @@ it("parses macOS phys_footprint, Windows private bytes, and ps RSS outputs accur
   expect(parsePsRssBytes("not-a-number")).toBeNull();
 });
 
-it("validates OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER with a default of 4", () => {
+it("validates OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER with a default of 2", () => {
   vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "");
-  expect(readCodexMaxThreadsPerSharedAppServer()).toBe(4);
-
-  vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "2");
   expect(readCodexMaxThreadsPerSharedAppServer()).toBe(2);
+
+  vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "4");
+  expect(readCodexMaxThreadsPerSharedAppServer()).toBe(4);
 
   for (const invalid of ["0", "-3", "2.5", "abc"]) {
     vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", invalid);
-    expect(readCodexMaxThreadsPerSharedAppServer()).toBe(4);
+    expect(readCodexMaxThreadsPerSharedAppServer()).toBe(2);
   }
 });
 
 it("splits new sessions onto a second shared app-server once the per-server thread cap is reached", async () => {
   await Promise.all(
-    Array.from({ length: 4 }, (_, i) =>
+    Array.from({ length: 2 }, (_, i) =>
       startThread(i + 1, `thr_cap_default_${i}`, {}),
     ),
   );
   expect(await spawnCount()).toBe(1);
 
-  await startThread(5, "thr_cap_default_4", {});
+  await startThread(3, "thr_cap_default_2", {});
   expect(await spawnCount()).toBe(2);
 }, 30_000);
 
 it("kills an emptied secondary shared app-server instead of leaking it with zero threads", async () => {
   const firstBatch = await Promise.all(
-    Array.from({ length: 4 }, (_, i) =>
+    Array.from({ length: 2 }, (_, i) =>
       startThread(i + 1, `thr_sec_a_${i}`, {}),
     ),
   );
 
   expect(await spawnCount()).toBe(1);
 
-  await startThread(5, "thr_sec_b_0", {});
+  await startThread(3, "thr_sec_b_0", {});
   expect(await spawnCount()).toBe(2);
 
-  for (let i = 0; i < 3; i += 1) {
-    harness.sendRequest(10 + i, "thread/stop", {
-      threadId: `thr_sec_a_${i}`,
-      providerThreadId: firstBatch[i],
-      intent: "release",
-      activeTurnId: null,
-    });
-    expect((await harness.waitForResponse(10 + i)).error).toBeUndefined();
-  }
+  harness.sendRequest(10, "thread/stop", {
+    threadId: "thr_sec_a_0",
+    providerThreadId: firstBatch[0],
+    intent: "release",
+    activeTurnId: null,
+  });
+  expect((await harness.waitForResponse(10)).error).toBeUndefined();
 
   expect(await exitCount()).toBe(0);
 
   expect(
-    (await resumeThread(20, "thr_sec_a_3", firstBatch[3]!)).error,
+    (await resumeThread(20, "thr_sec_a_1", firstBatch[1]!)).error,
   ).toBeUndefined();
 
   await waitFor(async () => (await exitCount()) === 1);
@@ -1114,6 +1112,7 @@ it("migrates an idle session off a draining shared app-server on its next turn w
   });
   vi.stubEnv("OMNYO_CODEX_IDLE_RECYCLE_BYTES", "0");
   vi.stubEnv("OMNYO_CODEX_BUSY_DRAIN_BYTES", "1");
+  vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "3");
 
   const providerBusy = await startThreadWithOptions(1, "thr_mig_busy");
   const providerIdle = await startThreadWithOptions(2, "thr_mig_idle");

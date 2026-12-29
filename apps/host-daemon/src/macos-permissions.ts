@@ -62,7 +62,17 @@ const SCREEN_RECORDING_PREFLIGHT_JXA = [
   "$.CGPreflightScreenCaptureAccess();",
 ].join(" ");
 
-const SCREEN_RECORDING_PROBE_TIMEOUT_MS = 5_000;
+const SCREEN_RECORDING_PROBE_TIMEOUT_MS = 1_500;
+
+function hasAquaGuiSession(env: NodeJS.ProcessEnv): boolean {
+  const xpc = env.XPC_SERVICE_NAME ?? "";
+
+  if (xpc !== "" && xpc !== "0" && !xpc.includes("sshd")) {
+    return true;
+  }
+
+  return Boolean(env.Apple_PubSub_Socket_Render);
+}
 
 export const OMNYO_APP_EXECUTABLE_PATTERN =
   /(?:^|\/)Omnyo[^/]*\.app\/Contents\/MacOS\/Omnyo(?:\s|$)/u;
@@ -131,7 +141,13 @@ export function parseScreenRecordingPreflightOutput(
   return "unknown";
 }
 
-export async function defaultProbeScreenRecording(): Promise<MacosScreenRecordingStatus> {
+export async function defaultProbeScreenRecording(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<MacosScreenRecordingStatus> {
+  if (env.SSH_CONNECTION && !hasAquaGuiSession(env)) {
+    return "unknown";
+  }
+
   try {
     const { stdout } = await execAbsoluteFileWithQos(
       "/usr/bin/osascript",
@@ -643,7 +659,7 @@ export async function inspectMacosPermissions(
     const probePath = options.probePath ?? defaultProbePath;
 
     const probeScreenRecording =
-      options.probeScreenRecording ?? defaultProbeScreenRecording;
+      options.probeScreenRecording ?? (() => defaultProbeScreenRecording(env));
 
     const readPsOutput = options.readPsOutput ?? defaultReadPsOutput;
     const readdir = options.readdir ?? defaultReaddir;

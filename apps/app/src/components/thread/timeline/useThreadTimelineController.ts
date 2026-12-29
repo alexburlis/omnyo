@@ -543,6 +543,10 @@ export function useThreadTimelineController({
         verifiedRuntimeId,
       );
 
+    if (!hasCurrentLiveTimeline && !latestTimelineQuery.isLoadingError) {
+      return;
+    }
+
     const display = hasCurrentLiveTimeline
       ? null
       : readPersistedThreadTimelineDisplay({
@@ -552,9 +556,14 @@ export function useThreadTimelineController({
         });
 
     // oxlint-disable-next-line react/set-state-in-effect -- Refresh external display storage after runtime verification.
-    setPersistedDisplay({ threadId, display });
+    setPersistedDisplay((previous) =>
+      previous.threadId === threadId && previous.display === display
+        ? previous
+        : { threadId, display },
+    );
   }, [
     enabled,
+    latestTimelineQuery.isLoadingError,
     notFound,
     origin,
     queryClient,
@@ -1202,6 +1211,7 @@ export function useThreadTimelineController({
   const hasDisplaySnapshot =
     !confirmedNotFound &&
     latestTimeline === undefined &&
+    latestTimelineQuery.isLoadingError &&
     cachedDisplay !== null &&
     cachedDisplay.rows.length > 0;
 

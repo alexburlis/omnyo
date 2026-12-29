@@ -1030,7 +1030,7 @@ export function AppLayout({ children }: AppLayoutProps) {
       isThreadView &&
       didThreadDetailBootstrapRefreshAfterMount(threadDetailBootstrapQuery)
         ? false
-        : "always",
+        : true,
   });
 
   const threadDisplayTitle = thread
@@ -1299,6 +1299,11 @@ export function AppLayout({ children }: AppLayoutProps) {
     [store],
   );
 
+  const handleResetSidebarWidth = useCallback(
+    () => store.set(sidebarWidthAtom, SIDEBAR_DEFAULT_WIDTH),
+    [store],
+  );
+
   const sidebarResizeValue = useMemo(
     () => ({
       width: sidebarWidth,
@@ -1346,9 +1351,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                       }
                       pluginSidebar={activePluginSidebar}
                       onResizeMouseDown={handleResizeMouseDown}
-                      onResetSidebarWidth={() =>
-                        store.set(sidebarWidthAtom, SIDEBAR_DEFAULT_WIDTH)
-                      }
+                      onResetSidebarWidth={handleResetSidebarWidth}
                       isResizing={isSidebarResizing}
                       settingsToggleRoutePath={settingsToggleRoutePath}
                     >

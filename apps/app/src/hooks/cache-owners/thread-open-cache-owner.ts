@@ -12,6 +12,7 @@ import { areTimelineHistorySnapshotsCompatible } from "@omnyo/client-core";
 import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { getLocalStorage } from "@/lib/browser-storage";
+import { isThreadViewKept } from "@/lib/kept-thread-views";
 import { clearThreadUiState } from "@/lib/thread-ui-state-cleanup";
 import {
   isForegroundThreadOpenBusy,
@@ -37,11 +38,11 @@ import {
 
 export const THREAD_OPEN_CACHE_GC_MS = 5 * 60_000;
 
-export const THREAD_OPEN_CACHE_MAX_THREADS = 3;
+export const THREAD_OPEN_CACHE_MAX_THREADS = 4;
 
 const STREAMING_BUDGET_COALESCE_MS = 2_000;
 
-export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 2;
+export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 3;
 
 export const THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES = 128 * 1024;
 
@@ -341,8 +342,13 @@ function enforceThreadTimelineBudget(
   const evictions = selectTimelineCacheEvictions(
     owner.entries,
     retained,
-    (threadId) => isThreadOpenCacheActive(queryClient, threadId),
-    { maxInactiveThreads: resolveThreadOpenCacheMaxThreads() },
+    (threadId) =>
+      isThreadOpenCacheActive(queryClient, threadId) ||
+      isThreadViewKept(threadId),
+    {
+      maxInactiveThreads:
+        resolveThreadOpenCacheMaxThreads() + (retained?.size ?? 0),
+    },
   );
 
   for (const threadId of evictions) {
@@ -1142,7 +1148,7 @@ function cacheForRuntime(
   runtimeId: string,
   now = Date.now(),
 ): PersistedDisplayCache {
-  const cache = readDisplayCache();
+  const cache = readDisplayCache({ preferMemory: storageListenerInstalled });
 
   return {
     version: DISPLAY_CACHE_VERSION,
@@ -1303,7 +1309,10 @@ export function readPersistedThreadTimelineDisplay({
     if (record) {
       cache.records = cache.records.filter((candidate) => candidate !== record);
       writeDisplayCache(cache);
-    } else if (cache.runtimeId !== readDisplayCache().runtimeId) {
+    } else if (
+      cache.runtimeId !==
+      readDisplayCache({ preferMemory: storageListenerInstalled }).runtimeId
+    ) {
       writeDisplayCache(cache);
     }
 
@@ -1779,6 +1788,9 @@ export function touchThreadOpenCache(
   touched.add(threadId);
   evictThreadOpenCache(queryClient, touched);
 
+  const retained = threadOpenPreloadTargetsByClient.get(queryClient);
+  const maxThreads = resolveThreadOpenCacheMaxThreads() + (retained?.size ?? 0);
+
   for (const entries of [
     visitedPagesByClient.get(queryClient),
     completedDetailsByClient.get(queryClient),
@@ -1786,7 +1798,7 @@ export function touchThreadOpenCache(
     if (!entries) continue;
 
     for (const candidate of entries.keys()) {
-      if (entries.size <= resolveThreadOpenCacheMaxThreads()) break;
+      if (entries.size <= maxThreads) break;
 
       if (!isThreadOpenCacheActive(queryClient, candidate)) {
         entries.delete(candidate);

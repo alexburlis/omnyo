@@ -48,6 +48,7 @@ vi.mock("./LazyLauncherComposer", () => {
     mocks.lastProps = props;
     props.promptBoxRef.current = {
       focusEnd: vi.fn(),
+      clearEditor: vi.fn(),
       captureHeightForLayoutChange: vi.fn(),
       insertTextAtCursor: vi.fn(),
       insertTypedText: mocks.insertTypedText,

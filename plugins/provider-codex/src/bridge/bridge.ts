@@ -220,7 +220,7 @@ const DEFAULT_CODEX_BUSY_DRAIN_BYTES = 512 * 1024 * 1024;
 const CODEX_MAX_THREADS_PER_SHARED_APP_SERVER_ENV =
   "OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER";
 
-const DEFAULT_MAX_THREADS_PER_SHARED_APP_SERVER = 4;
+const DEFAULT_MAX_THREADS_PER_SHARED_APP_SERVER = 2;
 
 const MAX_DRAINING_SHARED_CONNECTIONS_PER_POOL = 2;
 
@@ -241,7 +241,14 @@ function ensurePeriodicFootprintCheckTimer(): void {
     }
 
     for (const shared of activeSharedConnections) {
-      void maybeDrainBloatedSharedConnection(shared);
+      if (
+        shared.lifecycle.state === "draining" ||
+        areAllAttachedSessionsIdle(shared)
+      ) {
+        void maybeRecycleIdleSharedConnection(shared);
+      } else {
+        void maybeDrainBloatedSharedConnection(shared);
+      }
     }
   }, CODEX_PERIODIC_FOOTPRINT_CHECK_INTERVAL_MS);
 
@@ -2088,7 +2095,14 @@ function releaseSession(
         currentChildExit = Promise.race([
           constructionSettled,
           delay(THREAD_UNSUBSCRIBE_TIMEOUT_MS),
-        ]);
+        ]).then(() => {
+          if (
+            shared.lifecycle.state === "draining" &&
+            areAllAttachedSessionsIdle(shared)
+          ) {
+            void maybeRecycleIdleSharedConnection(shared);
+          }
+        });
       }
     } else {
       const killPromise = session.connection?.kill() ?? Promise.resolve();
@@ -2425,7 +2439,22 @@ function sendThreadDeltas(
     session.openCodexTurnIds.size === 0 &&
     outDeltas.some((delta) => delta.kind === "turn.boundary")
   ) {
-    void maybeRecycleIdleSharedConnection(session.sharedConnection);
+    if (
+      session.sharedConnection.lifecycle.state === "draining" &&
+      isSessionIdle(session)
+    ) {
+      const detachPromise = detachSessionFromShared(session, {
+        keepConnectionAlive: false,
+      });
+
+      const existingExit = session.previousChildExit;
+      session.previousChildExit =
+        existingExit === null
+          ? detachPromise
+          : Promise.all([existingExit, detachPromise]).then(() => undefined);
+    } else {
+      void maybeRecycleIdleSharedConnection(session.sharedConnection);
+    }
   }
 }
 
