@@ -544,6 +544,37 @@ describe("plugin instance lifecycle on a running server", () => {
     });
   });
 
+  it("reports startup to RPC callers while a reinstall replaces the instance", async () => {
+    await install();
+    const plugins = server.pluginService;
+    const lookup = () => plugins.getRpcHandler("lifecycle", "ping");
+    control().disposeGate = control().release;
+    const replacement = install();
+
+    try {
+      await expect.poll(() => lookup().outcome).toBe("not-running");
+      expect(lookup()).toMatchObject({ status: "starting" });
+
+      const signal = AbortSignal.timeout(5000);
+
+      const ready = plugins
+        .waitForPluginStartup("lifecycle", signal)
+        .then(lookup);
+
+      releaseGate();
+      expect((await ready).outcome).toBe("found");
+      expect(signal.aborted).toBe(false);
+    } finally {
+      releaseGate();
+      await replacement;
+    }
+
+    expect(await (await callRpc("ping")).json()).toEqual({
+      ok: true,
+      result: 2,
+    });
+  });
+
   it("keeps serving rpc calls from the old instance while a reload disposes it", async () => {
     await install();
     const [provider] = listServerAccessProviders();
