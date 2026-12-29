@@ -53,6 +53,7 @@ export function readProjectCanvas(rpc: Rpc, projectId: string) {
       pageLoad: true,
       timeoutMs: 10_000,
       retryOnConnectionError: true,
+      retryOnServiceUnavailable: true,
       retryOnHeaderTimeout: true,
       retryOnBodyTimeout: true,
     },

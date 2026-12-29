@@ -211,9 +211,9 @@ describe("callPluginRpc", () => {
     },
   );
 
-  it.each(["header", "body"])(
-    "retries a Canvas project read after a %s timeout without reporting the recovered failure",
-    async (phase) => {
+  it.each(["header timeout", "body timeout", "HTTP 503"])(
+    "retries a Canvas project read after %s without reporting the recovered failure",
+    async (failure) => {
       const { readProjectCanvas } = await loadCanvasRpc();
       const report = vi.fn();
       setPluginErrorReporter(report);
@@ -222,11 +222,18 @@ describe("callPluginRpc", () => {
       try {
         const fetchImpl = vi
           .fn<FetchLike>()
-          .mockImplementationOnce(async (_url, init) =>
-            phase === "header"
+          .mockImplementationOnce(async (_url, init) => {
+            if (failure === "HTTP 503")
+              return jsonResponse(
+                { ok: false, error: "Canvas starting" },
+                false,
+                503,
+              );
+
+            return failure === "header timeout"
               ? stalledRead(init)
-              : { ok: true, status: 200, json: () => stalledRead(init) },
-          )
+              : { ok: true, status: 200, json: () => stalledRead(init) };
+          })
           .mockResolvedValueOnce(
             jsonResponse({ ok: true, result: { revision: 1 } }),
           );
