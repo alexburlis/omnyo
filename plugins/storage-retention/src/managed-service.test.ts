@@ -2650,7 +2650,11 @@ it("records an inferred unarchive before acknowledging a fresh native decision a
 
   f.threads.set(OWNER, open);
   f.restart();
+  const inspected = await f.inspect(item);
+  expect(inspected.grant).toBeNull();
+  expect(inspected.revocation?.reason).toBe("owner-unarchived");
   item = await f.release(item);
+  expect(item.grant?.recovery).toBe(true);
   item = (await f.service.reconcile()).allocations[0]!;
   expect(item.grant?.kind).toBe("native-release");
 

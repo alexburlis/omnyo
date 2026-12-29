@@ -2132,7 +2132,21 @@ export function createManagedService(
 
       if (!participates(item)) throw new Error(participationError);
 
-      if (parsed.action === "inspect") return { ...state, allocations: [item] };
+      const sequence = unarchiveSequence(proof);
+
+      if (parsed.action === "inspect") {
+        const current =
+          isOwner(item, thread) &&
+          sequence > 0 &&
+          item.phase !== "removed" &&
+          !item.phase.endsWith("-intent")
+            ? await revokeStaleGrant(item, sequence, signal)
+            : item;
+
+        if (current !== item) api.realtime.publish("managed-changed", null);
+
+        return { ...state, allocations: [current] };
+      }
 
       if (
         item.ownerThreadId !== ctx.threadId &&
@@ -2226,7 +2240,6 @@ export function createManagedService(
 
       active(signal);
 
-      const sequence = unarchiveSequence(proof);
       let updated: ManagedAllocation;
 
       if (
