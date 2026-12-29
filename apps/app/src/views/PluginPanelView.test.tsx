@@ -11,7 +11,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PluginPanelView } from "./PluginPanelView";
 import {
+  beginPluginFrontendDiscoveryPass,
   resetPluginFrontendBootStateForTest,
+  settlePluginFrontendDiscoveryPlugin,
   setPluginFrontendActiveIds,
   markPluginFrontendBootStarted,
   markPluginFrontendsSettled,
@@ -199,6 +201,30 @@ describe("missing plugin panels", () => {
     expect(
       screen.getByText("This plugin panel is not available"),
     ).toBeDefined();
+  });
+
+  it("waits for its pending bundle before timing a missing panel", () => {
+    vi.useFakeTimers();
+    markPluginFrontendBootStarted();
+    const passToken = Symbol();
+    beginPluginFrontendDiscoveryPass({
+      passToken,
+      startingPluginIds: new Set(),
+      pendingEagerPluginIds: new Set(["sample", "other"]),
+    });
+    render(view());
+    act(() => {
+      vi.advanceTimersByTime(6_000);
+    });
+    expect(screen.getByText("Loading plugin")).toBeDefined();
+
+    act(() => settlePluginFrontendDiscoveryPlugin(passToken, "sample"));
+    act(() => {
+      vi.advanceTimersByTime(PLUGIN_READ_DEADLINE_MS);
+    });
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Panel work did not register",
+    );
   });
 
   it("bounds a missing registration with an identified error and recovery controls", async () => {
