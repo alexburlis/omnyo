@@ -4,6 +4,7 @@ import { cliCommand, PLUGIN_CLI_OUTPUT_MAX_BYTES } from "@omnyo/plugin-sdk";
 import {
   budgetScopeFields,
   managedAdminRequestSchema,
+  type ManagedAdminRequest,
   type ManagedState,
 } from "./managed-contract.js";
 import type { ManagedService } from "./managed-service.js";
@@ -18,6 +19,36 @@ const previewDigest = {
   type: "string",
   description: "Digest returned by the exact preceding preview",
 } as const;
+
+const exactOptions = ["machine", "id", "revision", "snapshot-digest"];
+
+const overrideOptions = [...exactOptions, "override", "yes"];
+
+const batchOptions = ["items", "preview-digest", "yes"];
+
+const managedOptions = new Map(
+  Object.entries({
+    list: ["limit", "offset"],
+    "recovery-preview": ["limit", "offset", "machine"],
+    investigate: ["items"],
+    "receipt-preview": exactOptions,
+    "receipt-repair": [...exactOptions, "preview-digest", "yes"],
+    "recovery-review-preview": ["items"],
+    "recovery-review-batch": batchOptions,
+    inspect: ["machine", "id"],
+    review: overrideOptions,
+    approve: overrideOptions,
+    restore: [...exactOptions, "yes"],
+    purge: overrideOptions,
+    "purge-preview": ["items"],
+    "purge-batch": batchOptions,
+    "namespace-preview": ["machine"],
+    "namespace-reanchor": ["machine", "preview-digest", "yes"],
+  } satisfies Record<
+    Exclude<ManagedAdminRequest["action"], "policy-preview" | "configure">,
+    string[]
+  >),
+);
 
 function inventoryPage(state: ManagedState, limit: number, offset = 0) {
   const total = state.allocations.length;
@@ -55,12 +86,11 @@ export function managedCliCommands(service: ManagedService) {
   return {
     managed: cliCommand({
       summary:
-        "Inspect, review, restore or purge managed scratch (JSON output)",
+        "Inspect managed scratch, repair legacy receipts, review, restore or purge (JSON output)",
       positionals: [
         {
           name: "action",
-          description:
-            "list, recovery-preview, investigate, recovery-review-preview, recovery-review-batch, inspect, review, approve, restore, purge, purge-preview, purge-batch, namespace-preview or namespace-reanchor",
+          description: [...managedOptions.keys()].join(", "),
         },
       ],
       options: {
@@ -105,78 +135,51 @@ export function managedCliCommands(service: ManagedService) {
         output(async () => {
           const action = positionals.action ?? "list";
 
-          const batchPreview =
-            action === "purge-preview" ||
-            action === "recovery-review-preview" ||
-            action === "investigate";
+          const allowed = managedOptions.get(action);
 
-          const batchApply =
-            action === "purge-batch" || action === "recovery-review-batch";
-
-          const allowed = new Set(
-            action === "list"
-              ? ["limit", "offset"]
-              : action === "recovery-preview"
-                ? ["limit", "offset", "machine"]
-                : action === "namespace-preview"
-                  ? ["machine"]
-                  : action === "namespace-reanchor"
-                    ? ["machine", "preview-digest", "yes"]
-                    : action === "inspect"
-                      ? ["machine", "id"]
-                      : batchPreview
-                        ? ["items"]
-                        : batchApply
-                          ? ["items", "preview-digest", "yes"]
-                          : action === "restore"
-                            ? [
-                                "machine",
-                                "id",
-                                "revision",
-                                "snapshot-digest",
-                                "yes",
-                              ]
-                            : [
-                                "machine",
-                                "id",
-                                "revision",
-                                "snapshot-digest",
-                                "override",
-                                "yes",
-                              ],
-          );
+          if (!allowed) throw new Error("Unknown managed action.");
 
           for (const [name, value] of Object.entries(options))
-            if (value !== undefined && value !== false && !allowed.has(name))
+            if (
+              value !== undefined &&
+              value !== false &&
+              !allowed.includes(name)
+            )
               throw new Error(`--${name} does not apply to managed ${action}.`);
 
-          if (
-            [
-              "review",
-              "approve",
-              "restore",
-              "purge",
-              "purge-batch",
-              "recovery-review-batch",
-              "namespace-reanchor",
-            ].includes(action) &&
-            !options.yes
-          )
+          if (allowed.includes("yes") && !options.yes)
             throw new Error(
               "Pass --yes to confirm this exact administrative action.",
             );
 
+          if (allowed.includes("preview-digest") && !options["preview-digest"])
+            throw new Error("Pass --preview-digest from the matching preview.");
+
           if (options.offset !== undefined && options.limit === undefined)
             throw new Error("--offset requires --limit.");
 
-          if (action === "recovery-preview") {
-            const state = await service.request(
-              managedAdminRequestSchema.parse({
-                action,
-                hostId: options.machine,
+          const state = await service.request(
+            managedAdminRequestSchema.parse({
+              action,
+              ...(options.machine !== undefined && { hostId: options.machine }),
+              ...(options.id !== undefined && { id: options.id }),
+              ...(options.revision !== undefined && {
+                revision: options.revision,
               }),
-            );
+              ...(options["snapshot-digest"] !== undefined && {
+                snapshotDigest: options["snapshot-digest"],
+              }),
+              ...(options["preview-digest"] !== undefined && {
+                previewDigest: options["preview-digest"],
+              }),
+              ...(options.items !== undefined && {
+                items: JSON.parse(options.items),
+              }),
+              ...(options.override && { override: true }),
+            }),
+          );
 
+          if (action === "recovery-preview") {
             const { rows, ...summary } = recoverySummary(state.allocations);
             const { offset = 0, limit = 50 } = options;
 
@@ -190,42 +193,14 @@ export function managedCliCommands(service: ManagedService) {
             };
           }
 
-          const input =
-            action === "list"
-              ? { action }
-              : action === "namespace-preview" ||
-                  action === "namespace-reanchor"
-                ? {
-                    action,
-                    hostId: options.machine,
-                    ...(action === "namespace-reanchor"
-                      ? { previewDigest: options["preview-digest"] }
-                      : {}),
-                  }
-                : batchPreview || batchApply
-                  ? {
-                      action,
-                      items: JSON.parse(options.items ?? "null"),
-                      ...(batchApply
-                        ? { previewDigest: options["preview-digest"] }
-                        : {}),
-                    }
-                  : action === "inspect"
-                    ? { action, hostId: options.machine, id: options.id }
-                    : {
-                        action,
-                        hostId: options.machine,
-                        id: options.id,
-                        revision: options.revision,
-                        snapshotDigest: options["snapshot-digest"],
-                        ...(options.override && action !== "restore"
-                          ? { override: true }
-                          : {}),
-                      };
-
-          const state = await service.request(
-            managedAdminRequestSchema.parse(input),
-          );
+          if (action === "receipt-preview" || action === "receipt-repair")
+            return {
+              ...state,
+              guidance:
+                action === "receipt-preview"
+                  ? "Check preview.receiptOutputs. To record the matches, use receipt-repair with the same allocation flags and --preview-digest <preview.digest> --yes."
+                  : "Receipt repair leaves files in place. Cleanup requires a separate review and seven days in quarantine before removal.",
+            };
 
           if (action !== "list") return firstPage(state);
 

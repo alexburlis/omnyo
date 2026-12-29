@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { MANAGED_HOLDING_MS } from "./managed-contract.js";
 import { createManagedHost } from "./managed-host.js";
 import {
   managedExact,
@@ -68,6 +70,328 @@ async function legacy(f: Fixture, item: Allocation) {
 
   return fs.readFile(file);
 }
+
+async function legacyApproval(
+  f: Fixture,
+  extra?: (payload: string) => Promise<void>,
+) {
+  const item = await f.allocate();
+  const thread = path.join(f.root, "thread-storage", TEST_OWNER);
+  const marker = path.join(thread, "storage-retention.json");
+  const file = recordPath(f, item);
+  const src = path.join(item.path, "stage");
+  const dest = path.join(thread, "published");
+  const bundle = path.join(f.root, "bundle");
+  const source = path.join(item.path, "renamed");
+  await fs.mkdir(thread, { recursive: true });
+  await fs.writeFile(marker, "{}");
+  await fs.mkdir(src);
+  await fs.writeFile(path.join(src, "leaf"), "folder result");
+  await fs.cp(src, bundle, { recursive: true });
+  await fs.writeFile(source, "saved");
+  await fs.writeFile(path.join(item.path, "temporary"), "other");
+  await fs.copyFile(source, dest);
+  await extra?.(item.path);
+  const current = await f.host.managedInspect({ id: item.id });
+
+  const proposed = await f.host.managedOwnerDecision({
+    ...managedExact(current),
+    actorThreadId: TEST_OWNER,
+    decision: {
+      action: "release",
+      reason: "Completed",
+      producer: { revision: current.revision, binding: "a".repeat(64) },
+      closeout: {
+        outcome: "success",
+        retainedOutputs: [dest, bundle].map((target) => ({
+          path: target,
+          reason: "Final result",
+          removalCondition: "Retired by owner",
+        })),
+      },
+    },
+  });
+
+  const approved = await f.host.managedReview(managedExact(proposed));
+  const before = await legacy(f, approved);
+
+  return {
+    exact: managedExact(approved),
+    file,
+    before,
+    dest,
+    bundle,
+    source,
+    marker,
+  };
+}
+
+it.each(["native-release", "owner-ended"])(
+  "rebuilds %s file and directory receipts once and restarts review without touching the payload",
+  async (kind) => {
+    const f = await managedFixture({
+      volumeIdentity: async () => "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    });
+
+    try {
+      const { exact, file, before, dest, bundle, source } =
+        await legacyApproval(f);
+
+      const saved = JSON.parse(before.toString("utf8"));
+
+      if (kind === "owner-ended") {
+        saved.phase.authority.grant = {
+          kind,
+          at: saved.phase.authority.grant.at,
+        };
+        saved.payloadIdentity.dev = String(
+          BigInt(saved.payloadIdentity.dev) + 1n,
+        );
+        saved.phase.capture.snapshot.digest = "e".repeat(64);
+        exact.snapshotDigest = saved.phase.capture.snapshot.digest;
+        await fs.writeFile(file, JSON.stringify(saved));
+      }
+
+      const original = await fs.readFile(file);
+      const host = createManagedHost(f.options);
+      const preview = await host.managedReceiptPreview(exact);
+      expect(preview.allocation.phase).toBe("approved");
+      expect(preview.outputs).toEqual([
+        {
+          path: dest,
+          sourceRelativePath: "renamed",
+          sha256: createHash("sha256").update("saved").digest("hex"),
+        },
+        {
+          path: bundle,
+          sourceRelativePath: "stage",
+          sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+        },
+      ]);
+      expect(await fs.readFile(file)).toEqual(original);
+      f.advance(1000);
+      const request = { ...exact, previewDigest: preview.digest };
+      const repaired = await host.managedReceiptRepair(request);
+      expect(repaired).toMatchObject({
+        phase: "proposed",
+        revision: exact.revision + 1,
+        grant: { ...saved.phase.authority.grant, recovery: true },
+        reason: saved.reason,
+        reviewedAt: null,
+        quarantinedAt: null,
+        snapshot: { digest: exact.snapshotDigest },
+        outputVerification: { version: 1, outputs: preview.outputs },
+      });
+      expect(repaired.closeout?.retainedOutputs).toEqual(
+        preview.outputs.map(({ sourceRelativePath }, index) => ({
+          ...saved.closeout.retainedOutputs[index],
+          sourceRelativePath,
+        })),
+      );
+      expect(await fs.readFile(source, "utf8")).toBe("saved");
+      expect(await fs.readFile(dest, "utf8")).toBe("saved");
+      await expect(host.managedReceiptRepair(request)).rejects.toThrow(
+        "allocation changed",
+      );
+      const restarted = createManagedHost(f.options);
+      const renewed = managedExact(repaired);
+      await expect(restarted.managedReceiptPreview(renewed)).rejects.toThrow(
+        "approved legacy",
+      );
+      expect(await restarted.managedInvestigate(renewed)).toMatchObject({
+        receipt: "match",
+        matched: 2,
+        unaccounted: 1,
+        integrity: "complete",
+      });
+      const reviewed = await restarted.managedReview(renewed);
+      const held = await f.transition(reviewed, "quarantine");
+      expect(held.phase).toBe("quarantined");
+      expect(held.purgeEligibleAt).toBe(
+        held.quarantinedAt! + MANAGED_HOLDING_MS,
+      );
+    } finally {
+      await f.cleanup();
+    }
+  },
+);
+
+it("binds the entire legacy grant, stored identities and output mappings to the preview", async () => {
+  const f = await managedFixture();
+
+  try {
+    const { exact, file, before, dest, bundle, marker } =
+      await legacyApproval(f);
+
+    const preview = await f.host.managedReceiptPreview(exact);
+    const request = { ...exact, previewDigest: preview.digest };
+    const saved = JSON.parse(before.toString("utf8"));
+    saved.phase.authority.grant.producer.binding = "b".repeat(64);
+    await fs.writeFile(file, JSON.stringify(saved));
+    await expect(f.host.managedReceiptRepair(request)).rejects.toThrow(
+      "preview changed",
+    );
+
+    const fields = await Promise.all(
+      [dest, bundle].map(async (target) => {
+        const stats = await fs.lstat(target, { bigint: true });
+
+        return [
+          target,
+          String(stats.ino),
+          String(stats.ctimeNs),
+          String(stats.size),
+        ];
+      }),
+    );
+
+    saved.keeperDigest = createHash("sha256")
+      .update(JSON.stringify(fields))
+      .digest("hex");
+    await fs.writeFile(file, JSON.stringify(saved));
+    await expect(f.host.managedReceiptPreview(exact)).rejects.toThrow(
+      "identities",
+    );
+    await fs.writeFile(file, before);
+    await fs.unlink(marker);
+    await expect(f.host.managedReceiptRepair(request)).rejects.toThrow(
+      "storage-retention.json",
+    );
+    await fs.writeFile(marker, "{}");
+    await fs.rename(dest, dest + ".old");
+    await fs.copyFile(dest + ".old", dest);
+    await expect(f.host.managedReceiptRepair(request)).rejects.toThrow(
+      "identities",
+    );
+    expect(await fs.readFile(file)).toEqual(before);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+it("does not save a receipt if the retained bytes change during the final process check", async () => {
+  const f = await managedFixture();
+
+  try {
+    const { exact, file, before, dest } = await legacyApproval(f);
+    const preview = await f.host.managedReceiptPreview(exact);
+    let inspections = 0;
+
+    const host = createManagedHost({
+      ...f.options,
+      inspectProcesses: async () => {
+        if (++inspections === 2) await fs.writeFile(dest, "other");
+
+        return { kind: "idle" };
+      },
+    });
+
+    await expect(
+      host.managedReceiptRepair({ ...exact, previewDigest: preview.digest }),
+    ).rejects.toThrow("byte-identical");
+    expect(await fs.readFile(file)).toEqual(before);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+it.each(["ambiguous", "sensitive", "symlink"])(
+  "rejects a legacy receipt with %s scratch contents",
+  async (kind) => {
+    const f = await managedFixture();
+
+    try {
+      const { exact, file, before } = await legacyApproval(
+        f,
+        async (payload) => {
+          if (kind === "symlink")
+            await fs.symlink("renamed", path.join(payload, "alias"));
+          else
+            await fs.writeFile(
+              path.join(payload, kind === "sensitive" ? ".env" : "duplicate"),
+              "saved",
+            );
+        },
+      );
+
+      await expect(f.host.managedReceiptPreview(exact)).rejects.toThrow(
+        kind === "ambiguous" ? "unique" : "Unsafe scratch",
+      );
+      expect(await fs.readFile(file)).toEqual(before);
+    } finally {
+      await f.cleanup();
+    }
+  },
+);
+
+it("rejects uncertain process evidence, stale snapshots, and ineligible owner decisions without migration", async () => {
+  const f = await managedFixture();
+
+  try {
+    const { exact, file, before, source } = await legacyApproval(f);
+    const preview = await f.host.managedReceiptPreview(exact);
+    const request = { ...exact, previewDigest: preview.digest };
+
+    const unknown = createManagedHost({
+      ...f.options,
+      inspectProcesses: async () => ({
+        kind: "unknown",
+        message: "Probe unavailable",
+      }),
+    });
+
+    await expect(unknown.managedReceiptRepair(request)).rejects.toThrow(
+      "Probe unavailable",
+    );
+    const saved = JSON.parse(before.toString("utf8"));
+    const { phase, closeout } = saved;
+    const { authority } = phase;
+
+    for (const change of [
+      { phase: { ...phase, authority: { ...authority, reviewedAt: null } } },
+      {
+        phase: {
+          ...phase,
+          authority: { ...authority, grant: { kind: "native-release", at: 1 } },
+        },
+      },
+      { hold: { code: "busy", message: "Held", at: 1 } },
+      { consumers: [{ threadId: "thr_consumer", releasedAt: null }] },
+      { closeout: { ...closeout, outcome: "failure" } },
+      {
+        closeout: {
+          ...closeout,
+          retainedOutputs: closeout.retainedOutputs.map((entry: object) => ({
+            ...entry,
+            sourceRelativePath: "renamed",
+          })),
+        },
+      },
+      { outputVerification: { version: 1, verifiedAt: 1, outputs: [] } },
+      {
+        storage: {
+          ...saved.storage,
+          expectedOutputs: [path.join(f.root, "absent")],
+        },
+      },
+      { keeperDigest: undefined },
+    ]) {
+      const record = JSON.stringify({ ...saved, ...change });
+      await fs.writeFile(file, record);
+      await expect(f.host.managedReceiptPreview(exact)).rejects.toThrow();
+      expect(await fs.readFile(file, "utf8")).toBe(record);
+    }
+
+    await fs.writeFile(file, before);
+    await fs.writeFile(source, "different");
+    await expect(f.host.managedReceiptRepair(request)).rejects.toThrow(
+      "snapshot changed",
+    );
+    expect(await fs.readFile(file)).toEqual(before);
+  } finally {
+    await f.cleanup();
+  }
+});
 
 it("reconstructs evidence from bytes independent of names, without migrating or releasing legacy scratch", async () => {
   const f = await managedFixture();

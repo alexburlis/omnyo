@@ -2071,6 +2071,150 @@ export function createManagedService(
       await api.storage.kv.set(INVESTIGATIONS_KEY, { cursor, entries });
   }
 
+  type ReceiptRequest = Extract<
+    ManagedAdminRequest,
+    { action: "receipt-preview" | "receipt-repair" }
+  >;
+
+  async function receiptRequest(
+    parsed: ReceiptRequest,
+    caller: AbortSignal,
+  ): Promise<ManagedState> {
+    const { hostId, id, revision, snapshotDigest } = parsed;
+
+    const [current, saved, evidence] = await Promise.all([
+      policy(),
+      api.storage.kv.get(HOSTS_KEY),
+      worker.call(
+        "managedReceiptPreview",
+        { id, revision, snapshotDigest },
+        { hostId, signal: caller },
+      ),
+    ]);
+
+    const { allocation: item, outputs } = evidence;
+    requireExact(item, parsed);
+
+    if (
+      !z
+        .array(z.string())
+        .parse(saved ?? [])
+        .includes(hostId) ||
+      item.hostId !== hostId ||
+      item.phase !== "approved" ||
+      item.reviewedAt === null ||
+      !item.grant ||
+      item.grant.kind === "admin-override" ||
+      item.grant.recovery ||
+      item.outputVerification ||
+      item.hold ||
+      item.consumers.some((c) => c.releasedAt === null)
+    )
+      throw new Error(
+        "Receipt recovery requires an unchanged reviewed owner grant.",
+      );
+
+    const watch = watchParticipants(item, caller);
+
+    if (!watch) throw new Error(monitorUnavailable);
+    const { signal, stop } = watch;
+
+    try {
+      const [owner, records, consumed, producerIntent, endIntent] =
+        await Promise.all([
+          settlement(item.ownerThreadId, signal),
+          ends(),
+          api.storage.kv.get(CONSUMED_END_KEY + item.id),
+          api.storage.kv.get(PRODUCER_INTENT_KEY + item.id),
+          api.storage.kv.get(OWNER_END_INTENT_KEY + item.id),
+        ]);
+
+      const archived = records[item.ownerThreadId];
+      const prior = endTokenSchema.nullish().parse(consumed);
+
+      if (
+        !owner.thread ||
+        !isOwner(item, owner.thread) ||
+        owner.thread.status !== "idle" ||
+        owner.message !== null ||
+        owner.end?.kind !== "archived" ||
+        !owner.producerEpoch ||
+        owner.unarchiveRevision === undefined ||
+        archived?.kind !== "archived" ||
+        !archived.settled ||
+        archived.endAt !== owner.end.at ||
+        archived.unarchiveRevision !== owner.unarchiveRevision ||
+        !prior ||
+        !sameEnd(prior, owner.end) ||
+        producerIntent != null ||
+        endIntent != null ||
+        (item.grant.continuity &&
+          item.grant.continuity.epoch !== owner.producerEpoch) ||
+        (await grantIssue(item, owner.end, owner.unarchiveRevision)) !== null ||
+        revising(item)
+      )
+        throw new Error(
+          "The archived owner, grant or current work could not be verified.",
+        );
+      active(signal);
+
+      const preview = {
+        digest: digest([
+          "legacy-receipt",
+          current.revision,
+          investigationKey(item),
+          owner.end,
+          owner.unarchiveRevision,
+          owner.producerEpoch,
+          evidence.digest,
+          outputs,
+        ]),
+        receiptOutputs: outputs,
+        affectedCount: 1,
+        eligibleCount: 1,
+        quarantinedCount: 0,
+      };
+
+      if (parsed.action === "receipt-preview")
+        return { policy: current, allocations: [item], preview, failures: [] };
+
+      if (parsed.previewDigest !== preview.digest)
+        throw new Error(
+          "The receipt preview changed. Preview this allocation again.",
+        );
+
+      const result = await worker.call(
+        "managedReceiptRepair",
+        { ...exact(item), previewDigest: evidence.digest },
+        { hostId, signal },
+      );
+
+      if (
+        ownerBinding(result) !== ownerBinding(item) ||
+        result.revision !== revision + 1 ||
+        result.phase !== "proposed" ||
+        !canReviewRecovery(result) ||
+        result.grant?.kind !== item.grant.kind ||
+        result.snapshot?.digest !== snapshotDigest ||
+        !result.outputVerification ||
+        digest(result.outputVerification.outputs) !== digest(outputs)
+      )
+        throw new Error(
+          "Receipt repair could not be confirmed. Refresh the allocation before retrying.",
+        );
+      api.realtime.publish("managed-changed", null);
+
+      return {
+        policy: current,
+        allocations: [result],
+        failures: [],
+        preview: null,
+      };
+    } finally {
+      stop();
+    }
+  }
+
   type RecoveryRequest = Extract<
     ManagedAdminRequest,
     {
@@ -2273,6 +2417,12 @@ export function createManagedService(
       active(signal);
 
       if (parsed.action === "list") return collect(signal);
+
+      if (
+        parsed.action === "receipt-preview" ||
+        parsed.action === "receipt-repair"
+      )
+        return receiptRequest(parsed, signal);
 
       if (parsed.action === "recovery-preview")
         return collect(signal, false, "recovery-preview", parsed.hostId);
