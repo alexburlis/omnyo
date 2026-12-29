@@ -564,6 +564,59 @@ describe("side panel", () => {
     expect(document.querySelector('.cnv-world[data-animate="true"]')).toBeTruthy();
   });
 
+  it("marks the displayed changes as seen and keeps later revisions visible", async () => {
+    const threadId = "thr_mark_all";
+    let board = boardFor(threadId);
+
+    const view = renderPanel(threadId, {
+      rpc: { ...rpc(() => on), "board.get": () => ({ board }) },
+    });
+
+    await screen.findByText("1 new");
+    fireEvent.click(screen.getByRole("button", { name: "Mark all as seen" }));
+    await waitFor(() => expect(screen.queryByText("1 new")).toBeNull());
+    expect(view.rpcCalls).toContainEqual(
+      expect.objectContaining({ method: "board.markSeen", input: { threadId, revision: 3 } }),
+    );
+    expect(screen.queryByText("1 updated")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark all as seen" })).toBeNull();
+    expect(screen.queryByText("New")).toBeNull();
+    expect(screen.queryByText("Updated")).toBeNull();
+
+    board = {
+      ...board,
+      seenRevision: 3,
+      revision: 4,
+      nodes: board.nodes.map((item) =>
+        item.id === "fix" ? { ...item, updatedRevision: 4 } : item,
+      ),
+    };
+    await act(() => view.emitRealtime(realtimeChannel, { threadId, revision: 4 }));
+    expect(await screen.findByText("1 updated")).toBeTruthy();
+    expect(screen.queryByText("1 new")).toBeNull();
+    board = { ...board, seenRevision: 4 };
+    await act(() => view.emitRealtime(realtimeChannel, { threadId, revision: 4 }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark all as seen" }));
+    await waitFor(() => expect(screen.queryByText("1 updated")).toBeNull());
+    expect(view.rpcCalls.filter((call) => call.method === "board.markSeen")).toHaveLength(1);
+  });
+
+  it("keeps changes available for retry when marking them as seen fails", async () => {
+    compact = true;
+    const handlers = rpc(() => on);
+    const markSeen = vi.fn(handlers["board.markSeen"]).mockRejectedValueOnce(new Error("Offline"));
+    renderPanel("thr_mark_retry", { rpc: { ...handlers, "board.markSeen": markSeen } });
+
+    await screen.findByText("1 updated");
+    const markAll = screen.getByRole("button", { name: "Mark all as seen" });
+    fireEvent.click(markAll);
+    expect((await screen.findByRole("alert")).textContent).toContain("Offline");
+    expect(screen.getByText("1 new")).toBeTruthy();
+    fireEvent.click(markAll);
+    await waitFor(() => expect(screen.queryByText("1 updated")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("dismisses a card's change marker on hover without dismissing other cards", async () => {
     renderPanel("thr_acknowledge");
 
