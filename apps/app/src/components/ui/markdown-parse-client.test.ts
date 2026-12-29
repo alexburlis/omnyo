@@ -252,4 +252,75 @@ describe("markdown-parse-client", () => {
 
     expect(hook.result.current.error?.message).toBe("Markdown parse failed.");
   });
+
+  it("drops a cancelled in-flight parse without terminating the worker", () => {
+    const config = {};
+
+    const hook = renderHook(
+      ({ source }) =>
+        usePreparedMarkdownParse({
+          config,
+          directives: false,
+          enabled: true,
+          source,
+        }),
+      { initialProps: { source: "first" } },
+    );
+
+    const worker = workerInstances[0]!;
+    const firstRequest = worker.postMessage.mock.calls[0]![0] as { id: number };
+
+    hook.rerender({ source: "second" });
+    expect(worker.terminate).not.toHaveBeenCalled();
+
+    const firstTree: Root = {
+      type: "root",
+      children: [
+        { type: "paragraph", children: [{ type: "text", value: "first" }] },
+      ],
+    };
+
+    act(() => {
+      worker.emitMessage({
+        id: firstRequest.id,
+        source: "first",
+        directives: false,
+        tree: firstTree,
+      });
+    });
+
+    expect(hook.result.current).toBeNull();
+    expect(workerInstances).toHaveLength(1);
+    expect(worker.postMessage).toHaveBeenCalledTimes(2);
+
+    const secondRequest = worker.postMessage.mock.calls[1]![0] as {
+      id: number;
+      source: string;
+    };
+
+    expect(secondRequest.source).toBe("second");
+
+    const secondTree: Root = {
+      type: "root",
+      children: [
+        { type: "paragraph", children: [{ type: "text", value: "second" }] },
+      ],
+    };
+
+    act(() => {
+      worker.emitMessage({
+        id: secondRequest.id,
+        source: "second",
+        directives: false,
+        tree: secondTree,
+      });
+    });
+
+    expect(hook.result.current).toEqual({
+      id: secondRequest.id,
+      source: "second",
+      directives: false,
+      tree: secondTree,
+    });
+  });
 });

@@ -1278,6 +1278,8 @@ function ChatList(props: PluginThreadListProps) {
     now,
   ]);
 
+  const motionOrder = useMemo(() => items.map((item) => item.key).join("\n"), [items]);
+
   useEffect(() => {
     if (
       shelfPages?.hasNextPage &&
@@ -1613,6 +1615,7 @@ function ChatList(props: PluginThreadListProps) {
           ) : (
             <ListMotion
               scopeKey={scopeKey}
+              motionOrder={motionOrder}
               className="ct-space"
               style={{ height: virtualizer.getTotalSize() }}
             >

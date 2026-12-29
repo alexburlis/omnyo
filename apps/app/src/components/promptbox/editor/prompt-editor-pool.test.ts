@@ -34,4 +34,25 @@ describe("schedulePromptEditorWarmup", () => {
     resetPromptEditorPoolForTest();
     expect(cancelIdleCallback).toHaveBeenCalledWith(99);
   });
+
+  it("cancels a pending delayed warmup and schedules idle immediately when called with 0", () => {
+    vi.useFakeTimers();
+    vi.stubEnv("VITEST", undefined);
+    const requestIdleCallback = vi.fn(() => 42);
+    const cancelIdleCallback = vi.fn();
+    vi.stubGlobal("requestIdleCallback", requestIdleCallback);
+    vi.stubGlobal("cancelIdleCallback", cancelIdleCallback);
+
+    schedulePromptEditorWarmup(500);
+    expect(requestIdleCallback).not.toHaveBeenCalled();
+
+    schedulePromptEditorWarmup(0);
+    expect(requestIdleCallback).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(500);
+    expect(requestIdleCallback).toHaveBeenCalledTimes(1);
+
+    resetPromptEditorPoolForTest();
+    expect(cancelIdleCallback).toHaveBeenCalledWith(42);
+  });
 });

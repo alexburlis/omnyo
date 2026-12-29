@@ -276,12 +276,18 @@ describe("persisted display cache reads", () => {
       "omnyo.threadTimelineDisplay.v1",
       stored.replaceAll('"first"', '"second"'),
     );
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "omnyo.threadTimelineDisplay.v1" }),
+    );
 
     expect(readPersistedThreadTimelineDisplay(scope)?.rows).toEqual([
       userRow("second"),
     ]);
 
     window.localStorage.removeItem("omnyo.threadTimelineDisplay.v1");
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "omnyo.threadTimelineDisplay.v1" }),
+    );
     expect(readPersistedThreadTimelineDisplay(scope)).toBeNull();
   });
 });

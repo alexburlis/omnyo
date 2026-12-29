@@ -158,6 +158,9 @@ export function SecondaryPanelLayout({
     DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
   );
 
+  const sizingElementRef = useRef<HTMLDivElement | null>(null);
+  const hasMeasuredWidthRef = useRef(false);
+
   committedMinimumSizeRef.current = minimumSize;
 
   const paneContext = useOptionalPaneContext();
@@ -238,7 +241,11 @@ export function SecondaryPanelLayout({
 
   const sizingRef = useCallback(
     (element: HTMLDivElement | null) => {
+      sizingElementRef.current = element;
+
       if (element === null) {
+        hasMeasuredWidthRef.current = false;
+
         return;
       }
 
@@ -253,12 +260,15 @@ export function SecondaryPanelLayout({
         setMinimumSize(nextLimits);
       };
 
-      const initialLimits = computeSecondaryPanelLimits(
-        element.getBoundingClientRect().width,
-      );
+      if (openRef.current) {
+        const initialLimits = computeSecondaryPanelLimits(
+          element.getBoundingClientRect().width,
+        );
 
-      minimumSizeRef.current = initialLimits;
-      commitLimits(initialLimits);
+        hasMeasuredWidthRef.current = true;
+        minimumSizeRef.current = initialLimits;
+        commitLimits(initialLimits);
+      }
 
       if (typeof ResizeObserver === "undefined") {
         return;
@@ -285,6 +295,7 @@ export function SecondaryPanelLayout({
         }
 
         const nextLimits = computeSecondaryPanelLimits(width);
+        hasMeasuredWidthRef.current = true;
         minimumSizeRef.current = nextLimits;
 
         if (
@@ -369,6 +380,13 @@ export function SecondaryPanelLayout({
   useLayoutEffect(() => {
     if (renderAsDrawer || !open || isMainCollapsed) {
       return;
+    }
+
+    if (!hasMeasuredWidthRef.current && sizingElementRef.current !== null) {
+      hasMeasuredWidthRef.current = true;
+      minimumSizeRef.current = computeSecondaryPanelLimits(
+        sizingElementRef.current.getBoundingClientRect().width,
+      );
     }
 
     const latestLimits = minimumSizeRef.current;

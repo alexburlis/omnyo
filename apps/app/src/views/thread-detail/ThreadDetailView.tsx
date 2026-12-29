@@ -821,25 +821,34 @@ function LoadingThreadDetailView(
   const { isBoundedPane } = usePaneContext();
   const queryClient = useQueryClient();
 
-  const hasOpenDisplay =
-    hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
-    (props.timelineEnabled &&
-      hasPersistedThreadTimelineDisplay(props.threadId));
+  const timelineState = queryClient.getQueryState<ThreadTimelineResponse>(
+    threadTimelineQueryKey(props.threadId),
+  );
+
+  const hasOpenDisplay = hasThreadOpenDisplay(
+    queryClient,
+    props.projectId,
+    props.threadId,
+  );
+
+  const fallbackToPersistedDisplay =
+    !hasOpenDisplay &&
+    props.timelineEnabled &&
+    timelineState?.fetchStatus !== "fetching" &&
+    timelineState?.status === "error" &&
+    hasPersistedThreadTimelineDisplay(props.threadId);
 
   const cachedRows = hasOpenDisplay
-    ? (queryClient.getQueryData<ThreadTimelineResponse>(
-        threadTimelineQueryKey(props.threadId),
-      )?.rows ??
-      (props.timelineEnabled && typeof window !== "undefined"
-        ? peekPersistedThreadTimelineDisplay({
-            origin: window.location.origin,
-            threadId: props.threadId,
-          })?.rows
-        : undefined))
-    : undefined;
+    ? timelineState?.data?.rows
+    : fallbackToPersistedDisplay && typeof window !== "undefined"
+      ? peekPersistedThreadTimelineDisplay({
+          origin: window.location.origin,
+          threadId: props.threadId,
+        })?.rows
+      : undefined;
 
   const initiallyReady =
-    hasOpenDisplay &&
+    (hasOpenDisplay || fallbackToPersistedDisplay) &&
     !timelineTailHasUnmeasuredMermaid(cachedRows, INITIAL_TIMELINE_ROWS);
 
   return (
@@ -4346,9 +4355,9 @@ function MountedFooterHeightRecorder({
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(record);
       observe(observer, promptBox);
+    } else {
+      record();
     }
-
-    record();
 
     return () => {
       observer?.disconnect();

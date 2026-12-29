@@ -1404,7 +1404,7 @@
 .ctf-row-project-icon {
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: 9999px;
 }
 .ctf-orbit {
   position: absolute;
@@ -1425,7 +1425,7 @@
   inset: 0;
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: 9999px;
   background: var(--success);
   fill: none;
   stroke: var(--material-on-success);

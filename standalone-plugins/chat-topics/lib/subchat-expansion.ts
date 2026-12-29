@@ -89,12 +89,38 @@ export function withoutCollapsed(stored: Choices, ids: ReadonlySet<string>): Cho
   return Object.fromEntries(Object.entries(stored).filter(([id, open]) => open || !ids.has(id)));
 }
 
+function sameSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left.size !== right.size) return false;
+
+  for (const value of left) if (!right.has(value)) return false;
+
+  return true;
+}
+
 export function useSubchatExpansion(tree: ChatTree, activeThreadId: string | null) {
   const stored = useSyncExternalStore(subscribe, current);
+  const revealedRef = useRef<Set<string> | null>(null);
+  const expandedRef = useRef<Set<string> | null>(null);
 
-  const revealed = useMemo(() => revealedAncestors(tree, activeThreadId), [tree, activeThreadId]);
+  const revealed = useMemo(() => {
+    const next = revealedAncestors(tree, activeThreadId);
 
-  const expanded = useMemo(() => expandedThreads(tree, revealed, stored), [tree, revealed, stored]);
+    if (revealedRef.current !== null && sameSet(revealedRef.current, next))
+      return revealedRef.current;
+    revealedRef.current = next;
+
+    return next;
+  }, [tree, activeThreadId]);
+
+  const expanded = useMemo(() => {
+    const next = expandedThreads(tree, revealed, stored);
+
+    if (expandedRef.current !== null && sameSet(expandedRef.current, next))
+      return expandedRef.current;
+    expandedRef.current = next;
+
+    return next;
+  }, [tree, revealed, stored]);
 
   const revealedFor = useRef<string | null>(null);
 
@@ -107,8 +133,8 @@ export function useSubchatExpansion(tree: ChatTree, activeThreadId: string | nul
   }, [activeThreadId, revealed]);
 
   const toggle = useCallback(
-    (id: string) => save(toggledChoices(current(), id, expanded.has(id))),
-    [expanded],
+    (id: string) => save(toggledChoices(current(), id, expandedRef.current?.has(id) ?? false)),
+    [],
   );
 
   return { expanded, toggle };

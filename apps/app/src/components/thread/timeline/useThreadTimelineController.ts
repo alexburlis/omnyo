@@ -543,6 +543,10 @@ export function useThreadTimelineController({
         verifiedRuntimeId,
       );
 
+    if (!hasCurrentLiveTimeline && !latestTimelineQuery.isLoadingError) {
+      return;
+    }
+
     const display = hasCurrentLiveTimeline
       ? null
       : readPersistedThreadTimelineDisplay({
@@ -555,6 +559,7 @@ export function useThreadTimelineController({
     setPersistedDisplay({ threadId, display });
   }, [
     enabled,
+    latestTimelineQuery.isLoadingError,
     notFound,
     origin,
     queryClient,
@@ -1202,6 +1207,7 @@ export function useThreadTimelineController({
   const hasDisplaySnapshot =
     !confirmedNotFound &&
     latestTimeline === undefined &&
+    latestTimelineQuery.isLoadingError &&
     cachedDisplay !== null &&
     cachedDisplay.rows.length > 0;
 
