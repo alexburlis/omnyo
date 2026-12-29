@@ -149,6 +149,22 @@ const activeSignals: ThreadWorkContribution = {
   },
 };
 
+const archiveDismissal: ThreadWorkContribution = {
+  kind: "signals",
+  signals: {
+    complete: true,
+    validUntil: null,
+    activity: [],
+    waits: [],
+    failures: [],
+    postponement: {
+      reason: "Not ready to archive",
+      until: null,
+      resumeActor: { kind: "user", id: null, label: "Continue the chat" },
+    },
+  },
+};
+
 describe("shared thread work API", () => {
   it("exposes a producer epoch stable through completion but invalidated by new input and reopen", async () => {
     await withTestHarness(async (harness) => {
@@ -456,25 +472,7 @@ describe("shared thread work API", () => {
       const dismiss = () =>
         publishThreadWork(harness.db, thread.id, {
           pluginId: "tidy",
-          contribution: {
-            kind: "signals",
-            signals: {
-              complete: true,
-              validUntil: null,
-              activity: [],
-              waits: [],
-              failures: [],
-              postponement: {
-                reason: "Not ready to archive",
-                until: null,
-                resumeActor: {
-                  kind: "user",
-                  id: null,
-                  label: "Continue the chat",
-                },
-              },
-            },
-          },
+          contribution: archiveDismissal,
         });
 
       dismiss();
@@ -489,6 +487,68 @@ describe("shared thread work API", () => {
         dismissal: { count: 2 },
         recommended: false,
       });
+
+      archiveThread(harness.db, harness.hub, thread.id);
+      expect(await read(harness, thread.id)).toMatchObject({
+        archive: { dismissal: { count: 2 } },
+        postponement: null,
+      });
+    });
+  });
+
+  it("pauses only the Tidy dismissal while the chat is archived", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      const id = thread.id;
+      await seedAssessedTurn(harness, id);
+      expect(
+        (await publish(harness, id, "tidy", archiveDismissal)).status,
+      ).toBe(200);
+      const dismissed = await read(harness, id);
+      expect(dismissed.postponement).toMatchObject({
+        archiveDismissal: { count: 1, inputSeq: 1 },
+      });
+
+      archiveThread(harness.db, harness.hub, id);
+      expect(await read(harness, id)).toMatchObject({
+        archive: { dismissal: dismissed.archive.dismissal, eligible: false },
+        postponement: null,
+      });
+      unarchiveThread(harness.db, harness.hub, id);
+      expect((await read(harness, id)).postponement).toEqual(
+        dismissed.postponement,
+      );
+
+      const dependency = {
+        reason: "Waiting for a release",
+        until: null,
+        resumeActor: {
+          kind: "user" as const,
+          id: null,
+          label: "Confirm release",
+        },
+      };
+
+      await publish(harness, id, "callback-owner", {
+        kind: "signals",
+        signals: {
+          ...activeSignals.signals,
+          activity: [],
+          postponement: dependency,
+        },
+      });
+      archiveThread(harness.db, harness.hub, id);
+      expect((await read(harness, id)).postponement).toEqual(dependency);
+
+      const incomplete = await publish(harness, id, "callback-owner", {
+        kind: "signals",
+        signals: { ...activeSignals.signals, activity: [], complete: false },
+      });
+
+      expect(incomplete.status).toBe(200);
+      expect((await read(harness, id)).postponement).toEqual(
+        dismissed.postponement,
+      );
     });
   });
 
@@ -501,21 +561,9 @@ describe("shared thread work API", () => {
         const response = await publish(harness, id, "tidy", {
           kind: "signals",
           signals: {
-            complete: true,
-            validUntil: null,
-            activity: [],
-            waits: [],
-            failures: [],
+            ...archiveDismissal.signals,
             postponement: dismiss
-              ? {
-                  reason: "Not ready to archive",
-                  until: null,
-                  resumeActor: {
-                    kind: "user",
-                    id: null,
-                    label: "Continue the chat",
-                  },
-                }
+              ? archiveDismissal.signals.postponement
               : null,
           },
         });

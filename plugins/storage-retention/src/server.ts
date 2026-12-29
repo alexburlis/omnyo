@@ -26,8 +26,11 @@ function registerRecoveryService(
   onHostChanged?: (event: { id?: string; changes: readonly string[] }) => void,
 ) {
   api.background.service(name, {
-    async start(signal) {
-      if (signal.aborted) return;
+    async start(serviceSignal) {
+      if (serviceSignal.aborted) return;
+
+      const run = new AbortController();
+      const signal = AbortSignal.any([serviceSignal, run.signal]);
 
       const unsubscribeHost = api.sdk.subscribe({
         event: "host:changed",
@@ -54,6 +57,7 @@ function registerRecoveryService(
             signal.addEventListener("abort", () => resolve(), { once: true });
         });
       } finally {
+        run.abort();
         unsubscribeHost();
         unsubscribeConnection();
       }
@@ -157,9 +161,11 @@ export default function plugin(api: PluginApi) {
   api.background.schedule("managed-scratch-cleanup", "7 * * * *", async () => {
     await managed.reconcile();
   });
-  registerRecoveryService(api, "managed-scratch-recovery", (signal) =>
-    managed.reconcile(signal),
-  );
+  registerRecoveryService(api, "managed-scratch-recovery", (signal) => {
+    managed.startParticipantMonitor(signal);
+
+    return managed.reconcile(signal);
+  });
 
   const devCleanupEnabled = async () =>
     (await service.state()).policy.deleteDevDataOnCheckoutRemoval;

@@ -1023,7 +1023,12 @@ export function buildThreadWorkSummaries(
         verifiedObjective !== undefined;
 
       if (!verifiedLater) {
-        evidence.postponement ??= archiveHold;
+        if (
+          source.archivedAt === null ||
+          source.deletedAt !== null ||
+          !evidence.coverageComplete
+        )
+          evidence.postponement ??= archiveHold;
 
         if (dismissal.count === 1) verifiedObjective = undefined;
       }

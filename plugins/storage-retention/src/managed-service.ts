@@ -571,6 +571,27 @@ export function createManagedService(
       : AbortSignal.any([signal, disposal.signal]);
   }
 
+  const monitorUnavailable =
+    "Waiting for managed cleanup to monitor participating chats.";
+
+  let participantWatch: AbortSignal | undefined;
+
+  function startParticipantMonitor(signal: AbortSignal) {
+    active(signal);
+
+    if (participantWatch && !participantWatch.aborted) return;
+
+    const unsubscribe = api.sdk.subscribe({
+      event: "thread:changed",
+      callback: (event) => {
+        if (event.id !== undefined) invalidate(event.id);
+      },
+    });
+
+    participantWatch = operationSignal(signal);
+    participantWatch.addEventListener("abort", unsubscribe, { once: true });
+  }
+
   function invalidate(threadId: string, allocationId?: string) {
     for (const transition of transitions)
       if (
@@ -1657,6 +1678,8 @@ export function createManagedService(
   }
 
   function watchParticipants(item: ManagedAllocation, caller?: AbortSignal) {
+    if (!participantWatch || participantWatch.aborted) return null;
+
     const controller = new AbortController();
 
     const transition = {
@@ -1673,20 +1696,15 @@ export function createManagedService(
 
     transitions.add(transition);
 
-    const unsubscribe = api.sdk.subscribe({
-      event: "thread:changed",
-      callback: (event) => {
-        if (event.id !== undefined && transition.threadIds.has(event.id))
-          controller.abort(new ParticipantChanged());
-      },
-    });
-
     return {
-      signal: AbortSignal.any([operationSignal(caller), controller.signal]),
+      signal: AbortSignal.any([
+        operationSignal(caller),
+        controller.signal,
+        participantWatch,
+      ]),
       threadIds: transition.threadIds,
       stop() {
         transitions.delete(transition);
-        unsubscribe();
       },
     };
   }
@@ -1699,7 +1717,11 @@ export function createManagedService(
     preloadedCapacity?: ReturnType<typeof quarantineCapacity>,
     override = false,
   ) {
-    const { signal, stop, threadIds } = watchParticipants(item, caller);
+    const watch = watchParticipants(item, caller);
+
+    if (!watch) return held(item, monitorUnavailable);
+
+    const { signal, stop, threadIds } = watch;
 
     try {
       active(signal);
@@ -1898,7 +1920,11 @@ export function createManagedService(
     )
       return item;
 
-    const { signal, stop } = watchParticipants(item, caller);
+    const watch = watchParticipants(item, caller);
+
+    if (!watch) return held(item, monitorUnavailable);
+
+    const { signal, stop } = watch;
 
     try {
       const owner = await settlement(item.ownerThreadId, signal);
@@ -2164,6 +2190,8 @@ export function createManagedService(
     for (const item of allocations) {
       const watch = watchParticipants(item, signal);
 
+      if (!watch) throw new Error(monitorUnavailable);
+
       try {
         const facts = await recoveryFacts(item, watch.signal);
 
@@ -2416,12 +2444,26 @@ export function createManagedService(
       const current = await policy();
       const isOverride = parsed.override === true;
 
-      if (parsed.action === "review" || parsed.action === "approve") {
-        const message = isOverride
-          ? null
-          : item.grant === null
-            ? await admission(item, signal)
-            : await grantHold(item, signal);
+      const overridePurge = parsed.action === "purge" && isOverride;
+
+      const needsQuarantine =
+        overridePurge &&
+        item.phase !== "quarantined" &&
+        item.phase !== "removed";
+
+      if (
+        parsed.action === "review" ||
+        parsed.action === "approve" ||
+        needsQuarantine
+      ) {
+        const message =
+          !participantWatch || participantWatch.aborted
+            ? monitorUnavailable
+            : isOverride
+              ? null
+              : item.grant === null
+                ? await admission(item, signal)
+                : await grantHold(item, signal);
 
         if (message !== null) item = held(item, message);
         else {
@@ -2435,7 +2477,7 @@ export function createManagedService(
             },
           );
 
-          if (item.phase === "approved")
+          if (item.phase === "approved" && item.hold === null)
             item = await perform(
               item,
               "quarantine",
@@ -2445,28 +2487,14 @@ export function createManagedService(
               isOverride,
             );
         }
-      } else if (parsed.action === "purge" && isOverride) {
-        if (item.phase !== "quarantined" && item.phase !== "removed") {
-          item = await worker.call(
-            "managedReview",
-            { ...exact(item), override: true },
-            { hostId: item.hostId, signal },
-          );
 
-          if (item.phase === "approved")
-            item = await perform(
-              item,
-              "quarantine",
-              current,
-              signal,
-              undefined,
-              true,
-            );
-        }
-
-        if (item.phase === "quarantined")
+        if (
+          needsQuarantine &&
+          item.phase === "quarantined" &&
+          item.hold === null
+        )
           item = await perform(item, "purge", current, signal, undefined, true);
-      } else
+      } else if (!overridePurge || item.phase !== "removed")
         item = await perform(
           item,
           parsed.action,
@@ -3328,6 +3356,7 @@ export function createManagedService(
       return pendingState;
     },
     hasKeeperInDirectory,
+    startParticipantMonitor,
     request,
     owner,
     lifecycle,
@@ -3342,4 +3371,7 @@ export function createManagedService(
   };
 }
 
-export type ManagedService = ReturnType<typeof createManagedService>;
+export type ManagedService = Omit<
+  ReturnType<typeof createManagedService>,
+  "startParticipantMonitor"
+>;

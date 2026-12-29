@@ -923,6 +923,50 @@ it("keeps a manual worktree rescan alive after its RPC returns", async () => {
     });
 });
 
+it("releases the participant listener on failed recovery startup and on shutdown", async () => {
+  const events = new Set<string>();
+
+  const host = createStorageTestHost({
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    sdk: {
+      subscribe: ({ event }) => {
+        events.add(event);
+
+        return () => {
+          events.delete(event);
+        };
+      },
+    },
+  });
+
+  plugin(host.api);
+  expect(events.size).toBe(0);
+  vi.spyOn(host.api.storage.kv, "get").mockRejectedValueOnce(
+    new Error("Cannot read policy"),
+  );
+  const failed = host.harness.behavior.runService("managed-scratch-recovery");
+  expect(events.has("thread:changed")).toBe(true);
+  await expect(failed.done).rejects.toThrow("Cannot read policy");
+  expect(events.size).toBe(0);
+
+  const restarted = host.harness.behavior.runService(
+    "managed-scratch-recovery",
+  );
+
+  expect(events.has("thread:changed")).toBe(true);
+  await expect
+    .poll(() =>
+      host.harness.inspection.realtimeSignals.some(
+        (signal) => signal.channel === "managed-changed",
+      ),
+    )
+    .toBe(true);
+  restarted.controller.abort();
+  await restarted.done;
+  expect(events.size).toBe(0);
+});
+
 it("rescans only the machine that reconnected when development cleanup is on", async () => {
   const fakeHome = await directory();
   const machineIds = ["host_a", "host_b", "host_c"];

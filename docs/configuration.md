@@ -855,8 +855,11 @@ Only `ManagedScratch` can allocate a fresh empty payload through native chat
 context, with an explicit `disposable-when-owner-ends` or `keep-until-released`
 disposition. Existing paths cannot be adopted. `owner-approved` mode uses those
 native grants automatically after current safety checks. A full quarantine budget
-holds further cleanup instead of evicting files. Hourly, startup, and reconnect
-reconciliation run without model wakeups.
+holds further cleanup instead of evicting files. Omnyo checks at startup, on
+reconnect, and hourly without waking a model. After a chat is archived, an
+earlier Tidy dismissal stops holding cleanup when Omnyo can verify the work
+history. Reopening the chat restores the dismissal if it still applies.
+Active work, dependencies, and output checks continue to protect files.
 
 New native allocations also require `storage.role`, a finite positive
 `storage.budgetBytes`, `storage.minimumFreeBytes`, and `storage.restoreInputs`.
@@ -868,11 +871,15 @@ Native release records the producer outcome and exact keeper paths and removal
 conditions in `closeout`. Keepers must already be outside disposable scratch.
 These declarations do not create removal permission or enforce an OS quota.
 
-Permanent removal has a fixed seven-day quarantine floor. Explicit per-item or
-previewed batch purge is available after that floor even with automatic expiry
-off. Every off-to-on expiry transition starts a new seven-day minimum after the
-later of quarantine and enablement. Restore never overwrites an existing original
-path. Windows supports allocation and owner decisions, with a visible hold for
+Automatic expiry and ordinary purges require seven days in quarantine. You can
+purge an eligible item or a previewed batch after that period even with automatic
+expiry off. Turning expiry back on restarts its seven-day clock from the later of
+quarantine and enablement. A single-item administrative purge with `--override`
+can delete files immediately, without a restore window. The host still checks
+for active processes and verifies declared retained outputs.
+
+Restore never overwrites an existing original path. Windows supports allocation
+and owner decisions, with a visible hold for
 unavailable directory-entry power-loss durability. Physical cleanup remains held
 there because complete native process inspection is unsupported.
 Restore and changed data revoke the old cleanup permission. They require a fresh
