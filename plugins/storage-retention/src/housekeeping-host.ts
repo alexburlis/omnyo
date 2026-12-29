@@ -10,7 +10,7 @@ import {
 import { z } from "zod";
 import {
   housekeepingStageBudget,
-  independentLocalStages,
+  independentAdapterStages,
   hasHousekeepingBudget,
 } from "./housekeeping-budget.js";
 import { atomicWrite } from "./fs-atomic.js";
@@ -130,7 +130,7 @@ const localStages = [
   "verified-extracts",
   "cold-cache",
   "developer-cache",
-  ...independentLocalStages,
+  ...independentAdapterStages,
 ];
 
 async function scheduledLocalStages(bindings: HousekeepingBindings) {

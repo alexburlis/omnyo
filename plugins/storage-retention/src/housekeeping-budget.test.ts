@@ -104,6 +104,7 @@ it("preserves the registered policy's long-stage admission and accounts independ
     receipt("process-private-temp", 4, 4),
     receipt("cold-cache", 3, 3),
     receipt("simulators", 900, 900),
+    receipt("dev-caches", 900, 900),
     receipt("docker", null, null),
   ];
   expect(
