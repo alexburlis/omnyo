@@ -10,6 +10,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { ManagedCleanupPanel } from "../managed-panel.js";
+import { needsRecovery } from "./managed-recovery-preview.js";
 import {
   defaultManagedPolicy,
   managedAdminRequestSchema,
@@ -123,6 +124,71 @@ it("excludes missing quarantine folders without offering removal or reporting re
   expect(
     page.queryByRole("button", { name: "Permanently remove files" }),
   ).toBeNull();
+});
+
+it.each([
+  "owner-ack-missing",
+  "producer-changed",
+  "owner-end-changed",
+  "allocation-changed",
+])("includes held %s grants in recovery", (reason) => {
+  expect(
+    needsRecovery(
+      allocation({
+        phase: "kept",
+        grant: null,
+        revocation: { at: 21, reason },
+      }),
+    ),
+  ).toBe(true);
+});
+
+it("separates historical output matches from current authority in the read-only preview", async () => {
+  const output = {
+    path: "/saved/proof",
+    sourceRelativePath: "proof",
+    sha256: "a".repeat(64),
+  };
+
+  const item = quarantine({
+    grant: null,
+    reviewedAt: null,
+    storage: {
+      role: "verification",
+      minimumFreeBytes: 1,
+      budgetBytes: 1024,
+      restoreInputs: [],
+      expectedOutputs: [output.path, "/direct"],
+    },
+    outputVerification: { version: 1, verifiedAt: 100, outputs: [output] },
+  });
+
+  const { open, page, request } = fixture([item]);
+  await open();
+  fireEvent.click(page.getByRole("button", { name: "Preview recovery" }));
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith({
+      action: "recovery-preview",
+      hostId: "host_test",
+    }),
+  );
+  expect(
+    await page.findByText(
+      /Previously matched copies · 1 of 2 declared outputs/,
+    ),
+  ).toBeTruthy();
+  expect(page.getByText(/Matched proof →/).textContent).toContain(
+    output.sha256,
+  );
+  expect(page.queryByRole("button", { name: "Restore files" })).toBeNull();
+  expect(
+    page.queryByRole("button", { name: "Permanently remove files" }),
+  ).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+  fireEvent.click(page.getByRole("button", { name: "Show all allocations" }));
+  expect(
+    await page.findByRole("button", { name: "Restore files" }),
+  ).toBeTruthy();
 });
 
 it("counts held paths separately from eligible quarantine", async () => {

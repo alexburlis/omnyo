@@ -5,6 +5,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Notice } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
 import {
+  canPurge,
+  needsRecovery,
+  recoveryRow,
+  recoverySummary,
+} from "./src/managed-recovery-preview.js";
+import {
   budgetScopeFields,
   countedQuarantine,
   missingQuarantine,
@@ -65,24 +71,14 @@ function exactItem(item: ManagedAllocation): ExactItem | null {
       };
 }
 
-function canPurge(item: ManagedAllocation) {
-  return (
-    item.phase === "quarantined" &&
-    item.quarantinedAt !== null &&
-    item.quarantinedAt + MANAGED_HOLDING_MS <= Date.now() &&
-    item.snapshot !== null &&
-    item.grant !== null &&
-    item.reviewedAt !== null &&
-    item.hold === null
-  );
-}
-
 function phaseLabel(item: ManagedAllocation) {
   switch (item.phase) {
     case "allocated":
       return "Awaiting owner";
     case "kept":
-      return "Kept by owner";
+      return needsRecovery(item)
+        ? "Kept pending recovery review"
+        : "Kept by owner";
     case "proposed":
       return item.grant === null ? "Awaiting owner release" : "Awaiting review";
     case "approved":
@@ -109,6 +105,7 @@ function errorMessage(error: unknown) {
 export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   const rpc = useRpc<typeof managedRpc>();
   const [open, setOpen] = useState(false);
+  const [recoveryOnly, setRecoveryOnly] = useState(false);
   const [state, setState] = useState<ManagedState | null>(null);
   const [draft, setDraft] = useState<ManagedPolicyDraft | null>(null);
   const [budget, setBudget] = useState("");
@@ -153,7 +150,12 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
     setLoading(true);
 
     try {
-      const next = await rpc.call("managedState", null);
+      const next = recoveryOnly
+        ? await rpc.call("managedRequest", {
+            action: "recovery-preview",
+            ...(hostId ? { hostId } : {}),
+          })
+        : await rpc.call("managedState", null);
 
       if (currentEpoch !== epoch.current || sequence !== fetchSequence.current)
         return;
@@ -168,7 +170,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
       if (currentEpoch === epoch.current && sequence === fetchSequence.current)
         setLoading(false);
     }
-  }, [acceptState, open, rpc]);
+  }, [acceptState, hostId, open, recoveryOnly, rpc]);
 
   useEffect(() => {
     invalidate();
@@ -233,7 +235,9 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   for (const item of items)
     if (item.hold)
       holds.set(item.hold.code, (holds.get(item.hold.code) ?? 0) + 1);
-  const ready = items.filter(canPurge).length;
+  const now = Date.now();
+  const ready = items.filter((item) => canPurge(item, now)).length;
+  const recovery = recoverySummary(items);
 
   const quarantinedBytes = items
     .filter(countedQuarantine)
@@ -245,7 +249,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   );
 
   const selectedItems = items
-    .filter((item) => selected.includes(item.id) && canPurge(item))
+    .filter((item) => selected.includes(item.id) && canPurge(item, now))
     .flatMap((item) => {
       const exact = exactItem(item);
 
@@ -326,6 +330,27 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
       </div>
       {open && (
         <div className="space-y-4">
+          {(recoveryOnly || recovery.total > 0) && (
+            <div className="space-y-2 text-xs text-muted-foreground">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || loading}
+                onClick={() => setRecoveryOnly((current) => !current)}
+              >
+                {recoveryOnly ? "Show all allocations" : "Preview recovery"}
+              </Button>
+              {state && (
+                <p>
+                  {recovery.total} awaiting recovery review ·{" "}
+                  {bytes(recovery.recordedLogicalBytes)} recorded logical size ·{" "}
+                  {recovery.unmeasured} unmeasured. A new owner release requires
+                  fresh verification. Review and a seven-day restore period
+                  still apply.
+                </p>
+              )}
+            </div>
+          )}
           {error !== null && (
             <Notice
               role="alert"
@@ -353,7 +378,10 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
           )}
           {state !== null && draft !== null && (
             <>
-              <div className="divide-y divide-border rounded-lg border border-border bg-card">
+              <div
+                hidden={recoveryOnly}
+                className="divide-y divide-border rounded-lg border border-border bg-card"
+              >
                 <div className="space-y-2 px-4 py-3">
                   <p className="text-sm font-medium">Quarantine approval</p>
                   <div
@@ -487,7 +515,10 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                   </Button>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
+              <div
+                hidden={recoveryOnly}
+                className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground"
+              >
                 <p>
                   Quarantined:{" "}
                   <span className="tabular-nums text-foreground">
@@ -503,7 +534,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                   logical bytes.
                 </p>
               </div>
-              {(holds.size > 0 || ready > 0) && (
+              {!recoveryOnly && (holds.size > 0 || ready > 0) && (
                 <div className="space-y-1 text-xs text-muted-foreground">
                   <p className="font-medium text-foreground">Cleanup health</p>
                   {[...holds]
@@ -549,7 +580,8 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
               <div className="space-y-3">
                 {items.map((item) => {
                   const exact = exactItem(item);
-                  const purge = canPurge(item);
+                  const purge = !recoveryOnly && canPurge(item, now);
+                  const row = needsRecovery(item) ? recoveryRow(item) : null;
 
                   return (
                     <article
@@ -585,6 +617,32 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                         )}
                       </div>
                       <dl className="space-y-1 text-xs text-muted-foreground">
+                        {row && (
+                          <div>
+                            <dt className="font-medium text-foreground">
+                              {row.status === "legacy-uncertain"
+                                ? "Legacy record · revocation uncertain"
+                                : "Cleanup permission revoked"}
+                            </dt>
+                            <dd className="break-all font-mono">{item.id}</dd>
+                            <dd>
+                              Created {new Date(row.createdAt).toLocaleString()}
+                              {row.revokedAt !== null &&
+                                ` · Revoked ${new Date(row.revokedAt).toLocaleString()}`}
+                            </dd>
+                            {item.revocation && (
+                              <dd>
+                                {item.revocation.reason.replaceAll("-", " ")}
+                              </dd>
+                            )}
+                            <dd>
+                              Previously matched copies ·{" "}
+                              {row.previouslyMatchedCopies} of{" "}
+                              {row.declaredOutputs} declared outputs
+                            </dd>
+                            <dd>{row.next}</dd>
+                          </div>
+                        )}
                         <div>
                           <dt className="inline">Owner: </dt>
                           <dd className="inline break-all">
@@ -657,6 +715,25 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                             ))}
                           </div>
                         )}
+                        {item.outputVerification && (
+                          <div>
+                            <dt>
+                              Output checks recorded{" "}
+                              {new Date(
+                                item.outputVerification.verifiedAt,
+                              ).toLocaleString()}
+                            </dt>
+                            {item.outputVerification.outputs.map((output) => (
+                              <dd key={output.path} className="break-all">
+                                {output.sourceRelativePath
+                                  ? `Matched ${output.sourceRelativePath} → `
+                                  : "Destination only · "}
+                                {output.path}
+                                {output.sha256 && ` · SHA-256 ${output.sha256}`}
+                              </dd>
+                            ))}
+                          </div>
+                        )}
                         {item.snapshot !== null && (
                           <div>
                             <dt className="inline">Snapshot: </dt>
@@ -693,6 +770,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                         </ul>
                       )}
                       {countedQuarantine(item) &&
+                        !row &&
                         item.quarantinedAt !== null && (
                           <p className="text-xs text-muted-foreground">
                             Restore is available while these files remain.
@@ -708,11 +786,30 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                               : " Automatic expiry is off."}
                           </p>
                         )}
-                      {exact !== null && !missingQuarantine(item) && (
-                        <div className="flex flex-wrap gap-2">
-                          {["proposed", "quarantined"].includes(item.phase) &&
-                            item.grant !== null &&
-                            item.reviewedAt === null && (
+                      {!recoveryOnly &&
+                        exact !== null &&
+                        !missingQuarantine(item) && (
+                          <div className="flex flex-wrap gap-2">
+                            {["proposed", "quarantined"].includes(item.phase) &&
+                              item.grant !== null &&
+                              item.reviewedAt === null && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setConfirmation({
+                                      kind: "item",
+                                      action: "review",
+                                      item,
+                                      exact,
+                                    })
+                                  }
+                                >
+                                  Review cleanup
+                                </Button>
+                              )}
+                            {item.phase === "quarantined" && (
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -720,52 +817,35 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                                 onClick={() =>
                                   setConfirmation({
                                     kind: "item",
-                                    action: "review",
+                                    action: "restore",
                                     item,
                                     exact,
                                   })
                                 }
                               >
-                                Review cleanup
+                                Restore files
                               </Button>
                             )}
-                          {item.phase === "quarantined" && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() =>
-                                setConfirmation({
-                                  kind: "item",
-                                  action: "restore",
-                                  item,
-                                  exact,
-                                })
-                              }
-                            >
-                              Restore files
-                            </Button>
-                          )}
-                          {purge && (
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() =>
-                                setConfirmation({
-                                  kind: "item",
-                                  action: "purge",
-                                  item,
-                                  exact,
-                                })
-                              }
-                            >
-                              Permanently remove files
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                      {item.phase !== "removed" && (
+                            {purge && (
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() =>
+                                  setConfirmation({
+                                    kind: "item",
+                                    action: "purge",
+                                    item,
+                                    exact,
+                                  })
+                                }
+                              >
+                                Permanently remove files
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      {!recoveryOnly && item.phase !== "removed" && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -794,9 +874,12 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                     void request(
                       { action: "purge-preview", items: selectedItems },
                       (next) => {
-                        if (next.preview === null) {
+                        if (
+                          next.preview === null ||
+                          next.preview.eligibleCount !== selectedItems.length
+                        ) {
                           setError(
-                            "The permanent removal preview was unavailable. Try again.",
+                            "Some selected allocations could not be cleared for removal. Check holds and preview again.",
                           );
 
                           return;

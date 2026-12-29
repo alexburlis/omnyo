@@ -20,6 +20,38 @@ export const TEST_CLOSEOUT = {
   retainedOutputs: [],
 } satisfies NonNullable<ManagedAllocation["closeout"]>;
 
+export function revokedQuarantine(): ManagedAllocation {
+  return {
+    id: "3151bd23-133d-41d4-b4bf-fd6618687750",
+    hostId: "host_test",
+    ownerThreadId: TEST_OWNER,
+    projectId: null,
+    purpose: "Temporary output",
+    disposition: "keep-until-released",
+    storage: TEST_STORAGE,
+    closeout: null,
+    createdAt: 1,
+    revision: 4,
+    phase: "quarantined",
+    path: "/fixture/quarantine",
+    originalPath: "/fixture/payload",
+    snapshot: {
+      logicalBytes: 150,
+      entryCount: 2,
+      capturedAt: 2,
+      digest: "a".repeat(64),
+    },
+    grant: null,
+    reviewedAt: null,
+    quarantinedAt: 3,
+    purgeEligibleAt: 3 + 7 * 86400000,
+    hold: null,
+    consumers: [],
+    removedLogicalBytes: 0,
+    reason: null,
+  };
+}
+
 export function managedExact(allocation: ManagedAllocation) {
   return {
     id: allocation.id,

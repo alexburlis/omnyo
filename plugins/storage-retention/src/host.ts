@@ -110,6 +110,60 @@ async function hasRetentionReceipt(directory: string): Promise<boolean> {
   }
 }
 
+function normalizedDirectory(value: string) {
+  const resolved = path.resolve(value);
+
+  return process.platform === "darwin" || process.platform === "win32"
+    ? resolved.normalize("NFC").toLowerCase()
+    : resolved;
+}
+
+function retentionCheck(context: ExperimentalHostRpcContext) {
+  const host = managedHost(context);
+  let version: number | undefined;
+  let keepers: string[] = [];
+
+  return async (directory: string) => {
+    context.signal.throwIfAborted();
+    const current = host.managedKeeperRevision();
+
+    if (version !== current) {
+      keepers = (await host.managedKeeperPaths()).map(normalizedDirectory);
+      version = current;
+    }
+
+    const targets = [normalizedDirectory(directory)];
+
+    const name = path.basename(directory);
+
+    if (isRetentionTrashName(name)) {
+      const owner = name.slice(RETENTION_TRASH_PREFIX.length).split("-")[0];
+
+      if (owner?.startsWith("thr_") && isStorageEntryName(owner))
+        targets.push(
+          normalizedDirectory(path.join(path.dirname(directory), owner)),
+        );
+    }
+
+    const retained =
+      targets.some((target) =>
+        keepers.some(
+          (keeper) =>
+            keeper === target ||
+            keeper.startsWith(target + path.sep) ||
+            target.startsWith(keeper + path.sep),
+        ),
+      ) || (await hasRetentionReceipt(directory));
+
+    context.signal.throwIfAborted();
+
+    if (version !== host.managedKeeperRevision())
+      throw new Error("Managed output records changed during cleanup");
+
+    return retained;
+  };
+}
+
 export default experimental_defineHostEntry({
   contract: hostStorageContract,
   experimental_signals: { ...housekeepingHostSignals, ...worktreesHostSignals },
@@ -150,14 +204,17 @@ export default experimental_defineHostEntry({
       managedHost(context).managedReanchor(input, context.signal),
 
     async retainedEntries({ rootPath, names }, context) {
+      for (const name of names) assertStorageEntry(rootPath, name);
       const retained: string[] = [];
+      const protectedEntry = retentionCheck(context);
+
+      const root = await fs.realpath(rootPath).catch((error: unknown) => {
+        if (isFsErrorWithCode(error, "ENOENT")) return rootPath;
+        throw error;
+      });
 
       for (const name of names) {
-        assertStorageEntry(rootPath, name);
-        context.signal.throwIfAborted();
-
-        if (await hasRetentionReceipt(path.join(rootPath, name)))
-          retained.push(name);
+        if (await protectedEntry(path.join(root, name))) retained.push(name);
       }
 
       return { retained };
@@ -185,11 +242,12 @@ export default experimental_defineHostEntry({
       }
 
       const removed = [];
+      const protectedEntry = retentionCheck(context);
 
       for (const name of names) {
         const directory = path.join(root, name);
 
-        if (await hasRetentionReceipt(directory)) continue;
+        if (await protectedEntry(directory)) continue;
 
         const stats = await fs.lstat(directory).catch((error: unknown) => {
           if (isFsErrorWithCode(error, "ENOENT")) return null;
@@ -243,7 +301,7 @@ export default experimental_defineHostEntry({
             if ((await fs.realpath(file.path)) !== file.path) continue;
             context.signal.throwIfAborted();
 
-            if (await hasRetentionReceipt(directory)) break;
+            if (await protectedEntry(directory)) break;
             await fs.unlink(file.path);
             sizeBytes += currentBytes;
             count++;
@@ -305,12 +363,12 @@ export default experimental_defineHostEntry({
       }
 
       const eligible: string[] = [];
+      const protectedEntry = retentionCheck(context);
 
       for (const name of names) {
         context.signal.throwIfAborted();
 
-        if (!(await hasRetentionReceipt(path.join(root, name))))
-          eligible.push(name);
+        if (!(await protectedEntry(path.join(root, name)))) eligible.push(name);
       }
 
       if (eligible.length === 0) return { removed: [] };
@@ -331,8 +389,6 @@ export default experimental_defineHostEntry({
           context.signal.throwIfAborted();
           const source = path.join(root, name);
 
-          if (await hasRetentionReceipt(source)) continue;
-
           try {
             const stat = await fs.lstat(source);
 
@@ -348,6 +404,8 @@ export default experimental_defineHostEntry({
                   `${RETENTION_TRASH_PREFIX}${name}-${randomUUID()}`,
                 );
 
+            if (await protectedEntry(source)) continue;
+
             if (source !== trash) await fs.rename(source, trash);
             trashes.push(trash);
             removed.push(name);
@@ -360,7 +418,7 @@ export default experimental_defineHostEntry({
       } finally {
         for (const trash of new Set(trashes)) {
           try {
-            if (await hasRetentionReceipt(trash)) continue;
+            if (await protectedEntry(trash)) continue;
             removeTrashInBackground(
               [trash],
               () => context.experimental_retainWorker(),

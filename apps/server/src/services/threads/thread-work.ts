@@ -1171,6 +1171,9 @@ export function buildThreadWorkSummaries(
     if (saved?.pendingArchiveObjective)
       work.archive.pendingObjective = saved.pendingArchiveObjective;
 
+    if (saved && !saved.corrupt)
+      work.unarchiveRevision = saved.unarchiveRevision;
+
     if (saved && !saved.corrupt && source.deletedAt === null)
       work.producerEpoch = digest([
         source.id,

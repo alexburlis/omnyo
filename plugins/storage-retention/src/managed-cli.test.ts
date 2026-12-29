@@ -6,6 +6,7 @@ import {
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { expect, it } from "vitest";
 import { managedCliCommands } from "./managed-cli.js";
+import { revokedQuarantine, TEST_STORAGE } from "./managed-test-fixture.js";
 import { defaultManagedPolicy, type ManagedState } from "./managed-contract.js";
 import type { ManagedService } from "./managed-service.js";
 
@@ -152,6 +153,82 @@ it("requires explicit confirmation and an exact digest for namespace reanchoring
     ]);
   } finally {
     await f.host.harness.dispose();
+  }
+});
+
+it("previews recorded copy evidence without renewing grants or applying overrides", async () => {
+  const { host, requests, state } = fixture();
+
+  const base: ManagedState["allocations"][number] = {
+    ...revokedQuarantine(),
+    storage: { ...TEST_STORAGE, expectedOutputs: ["/out", "/direct"] },
+    outputVerification: {
+      version: 1,
+      verifiedAt: 123,
+      outputs: [
+        { path: "/out", sourceRelativePath: "out", sha256: "a".repeat(64) },
+        { path: "/direct", sha256: "b".repeat(64) },
+      ],
+    },
+  };
+
+  state.allocations = [
+    { ...base, id: "revoked" },
+    {
+      ...base,
+      id: "missing",
+      hold: { code: "quarantine-missing", message: "Missing", at: 123 },
+    },
+    {
+      ...base,
+      id: "kept",
+      phase: "kept",
+      revocation: { at: 11, reason: "keep" },
+    },
+    { ...base, id: "approved", grant: { kind: "native-release", at: 123 } },
+  ];
+  state.failures = [{ hostId: "host_test", message: "invalid-record" }];
+
+  const args = [
+    "managed",
+    "recovery-preview",
+    "--machine",
+    "host_test",
+    "--limit",
+    "1",
+  ];
+
+  try {
+    for (const flag of ["--override", "--yes"])
+      expect((await host.harness.runCli([...args, flag])).exitCode).toBe(1);
+    const first = await host.harness.runCli(args);
+    expect(first.exitCode).toBe(0);
+    expect(JSON.parse(first.stdout!)).toMatchObject({
+      total: 2,
+      nextOffset: 1,
+      recordedLogicalBytes: 150,
+      unmeasured: 1,
+      failures: state.failures,
+      allocations: [
+        {
+          id: "revoked",
+          status: "revoked",
+          previouslyMatchedCopies: 1,
+          declaredOutputs: 2,
+          lastVerifiedAt: 123,
+        },
+      ],
+    });
+    const last = await host.harness.runCli([...args, "--offset", "1"]);
+    expect(JSON.parse(last.stdout!)).toMatchObject({
+      nextOffset: null,
+      allocations: [{ id: "missing", recordedLogicalBytes: null }],
+    });
+    expect(requests).toEqual(
+      Array(2).fill({ action: "recovery-preview", hostId: "host_test" }),
+    );
+  } finally {
+    await host.harness.dispose();
   }
 });
 

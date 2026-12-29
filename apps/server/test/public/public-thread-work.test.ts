@@ -158,6 +158,7 @@ describe("shared thread work API", () => {
       seedConversationEvent(harness, thread.id, 2, "turn/started");
       const active = await epoch();
       expect(active).toMatch(/^[a-f0-9]{64}$/);
+      expect((await read(harness, thread.id)).unarchiveRevision).toBe(0);
       seedStoredEvent(harness.deps, {
         threadId: thread.id,
         sequence: 3,
@@ -171,8 +172,10 @@ describe("shared thread work API", () => {
       const resumed = await epoch();
       expect(resumed).toBeDefined();
       expect(resumed).not.toBe(active);
+      expect((await read(harness, thread.id)).unarchiveRevision).toBe(1);
       seedConversationEvent(harness, thread.id, 4, "client/turn/requested");
       expect(await epoch()).not.toBe(resumed);
+      expect((await read(harness, thread.id)).unarchiveRevision).toBe(1);
     });
   });
 

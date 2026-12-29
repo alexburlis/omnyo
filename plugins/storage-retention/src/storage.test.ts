@@ -53,10 +53,15 @@ function createStorageTestHost(
         ...options.sdk?.system,
       },
     },
-    experimental_callHostRpc: (call) =>
-      call.method === "inventory"
-        ? { entries: [], issues: [], scannedAt: new Date().toISOString() }
-        : options.experimental_callHostRpc?.(call),
+    experimental_callHostRpc: (call) => {
+      if (call.method === "inventory")
+        return { entries: [], issues: [], scannedAt: new Date().toISOString() };
+
+      if (call.method === "managedList" || call.method === "managedListErrors")
+        return [];
+
+      return options.experimental_callHostRpc?.(call);
+    },
   });
 
   cleanups.add(() => host.harness.dispose());

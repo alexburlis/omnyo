@@ -5,6 +5,7 @@ import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { needsRecovery } from "./managed-recovery-preview.js";
 import { z } from "zod";
 import {
   checkWorkloadStorage,
@@ -27,6 +28,8 @@ import {
   managedDispositionSchema,
   managedStorageSchema,
   managedCloseoutSchema,
+  outputVerificationSchema,
+  revocationSchema,
   type ManagedAllocation,
   type ManagedHostAllocate,
   type ManagedHostDecision,
@@ -205,6 +208,8 @@ const manifestSchema = z
     storage: managedStorageSchema.nullable().default(null),
     closeout: managedCloseoutSchema.nullable().default(null),
     keeperDigest: z.string().optional(),
+    outputVerification: outputVerificationSchema.optional(),
+    revocation: revocationSchema.optional(),
     createdAt: z.number(),
     revision: z.number().int().positive(),
     payloadIdentity: identitySchema,
@@ -259,6 +264,11 @@ type Capture = {
 };
 
 type Entry = z.infer<typeof entrySchema>;
+
+type CopyChecks = Map<
+  string,
+  { target: string; expected: Entry; marker: string | undefined }[]
+>;
 
 type KeeperScan = {
   started: number;
@@ -448,6 +458,22 @@ export function createManagedHost(options: ManagedHostOptions) {
   const home = path.resolve(options.homeDirectory ?? os.homedir());
   const stateRoot = path.join(options.dataDir, "managed-cleanup");
   const manifestsRoot = path.join(stateRoot, "allocations");
+  const receiptsRoot = path.join(stateRoot, "output-receipts");
+
+  const receiptSchema = z
+    .object({
+      allocationId: managedIdSchema,
+      hostId: managedHostIdSchema,
+      ownerThreadId: managedThreadIdSchema,
+      projectId: managedProjectIdSchema.nullable(),
+      revision: z.number().int().positive(),
+      snapshot: managedSnapshotSchema,
+      closeout: managedCloseoutSchema,
+      verification: outputVerificationSchema,
+    })
+    .strict();
+
+  let keeperRevision = 0;
   const queues = new Map<string, Promise<unknown>>();
   const volumes = new Map<string, Promise<string | null>>();
   let initialization: Promise<Installation> | null = null;
@@ -748,6 +774,7 @@ export function createManagedHost(options: ManagedHostOptions) {
   async function unlinkManifest(id: string) {
     try {
       await fs.unlink(manifestPath(id));
+      keeperRevision++;
       await syncDirectory(manifestsRoot);
     } catch (error) {
       if (!hasCode(error, "ENOENT")) throw error;
@@ -761,12 +788,6 @@ export function createManagedHost(options: ManagedHostOptions) {
     await finishReservation(home, id);
   }
 
-  /**
-   * Returns true only when it is safe to auto-prune an allocation whose payload
-   * directory is gone: never prune kept/allocated/quarantined/intent items, any
-   * item with declared or retained keepers, or any item with unreleased consumers;
-   * and require both namespace and container identity checks to pass first.
-   */
   async function canPruneMissingPayload(
     manifest: Manifest,
     installation: Installation,
@@ -796,6 +817,78 @@ export function createManagedHost(options: ManagedHostOptions) {
     }
   }
 
+  async function preserveOutputReceipt(manifest: Manifest) {
+    if (!manifest.closeout?.retainedOutputs.length) return;
+
+    const receipt = receiptSchema.parse({
+      allocationId: manifest.id,
+      hostId: manifest.hostId,
+      ownerThreadId: manifest.ownerThreadId,
+      projectId: manifest.projectId,
+      revision: manifest.revision,
+      snapshot: phaseCapture(manifest)?.snapshot,
+      closeout: manifest.closeout,
+      verification: manifest.outputVerification,
+    });
+
+    await atomicWrite(path.join(receiptsRoot, manifest.id + ".json"), receipt);
+    await syncDirectory(stateRoot);
+    keeperRevision++;
+  }
+
+  async function keeperPaths() {
+    const paths = new Set<string>();
+
+    for (const root of [manifestsRoot, receiptsRoot]) {
+      const directory = await statOrNull(root);
+
+      if (!directory) continue;
+
+      if (!directory.isDirectory())
+        throw new Error("Unsafe managed output records directory.");
+
+      const entries = (await fs.readdir(root)).filter((name) =>
+        name.endsWith(".json"),
+      );
+
+      for (let index = 0; index < entries.length; index += 16) {
+        await Promise.all(
+          entries.slice(index, index + 16).map(async (name) => {
+            const id = managedIdSchema.parse(name.slice(0, -5));
+            const file = path.join(root, name);
+            const stats = await fs.lstat(file, { bigint: true });
+
+            if (!stats.isFile() || stats.nlink !== 1n)
+              throw new Error("Expected physical managed output records.");
+            const raw = await fs.readFile(file);
+
+            if (root === manifestsRoot) {
+              const { manifest } = parseManifest(id, raw);
+
+              for (const expected of manifest.storage?.expectedOutputs ?? [])
+                paths.add(expected);
+
+              for (const output of manifest.closeout?.retainedOutputs ?? [])
+                paths.add(output.path);
+            } else {
+              const receipt = receiptSchema.parse(
+                JSON.parse(raw.toString("utf8")),
+              );
+
+              if (receipt.allocationId !== id)
+                throw new Error("Managed output record identity changed.");
+
+              for (const output of receipt.closeout.retainedOutputs)
+                paths.add(output.path);
+            }
+          }),
+        );
+      }
+    }
+
+    return [...paths];
+  }
+
   async function writeCompactManifest(manifest: Manifest) {
     const compact: Manifest =
       "capture" in manifest.phase && manifest.phase.capture !== null
@@ -811,6 +904,7 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     manifestSchema.parse(compact);
     await atomicWrite(manifestPath(compact.id), compact);
+    keeperRevision++;
 
     return compact;
   }
@@ -890,6 +984,15 @@ export function createManagedHost(options: ManagedHostOptions) {
       disposition: manifest.disposition,
       storage: manifest.storage,
       closeout: manifest.closeout,
+      ...(manifest.outputVerification && {
+        outputVerification: {
+          ...manifest.outputVerification,
+          outputs: manifest.outputVerification.outputs.map((output) =>
+            output.sourceRelativePath ? output : { path: output.path },
+          ),
+        },
+      }),
+      ...(manifest.revocation && { revocation: manifest.revocation }),
       createdAt: manifest.createdAt,
       revision: manifest.revision,
       phase: manifest.phase.kind,
@@ -924,7 +1027,9 @@ export function createManagedHost(options: ManagedHostOptions) {
   function revoke(
     manifest: Manifest,
     capture: CompactCapture | Capture | null = phaseCapture(manifest),
+    reason = "snapshot-changed",
   ) {
+    manifest.revocation = { at: now(), reason };
     const compact = capture === null ? null : toCompactCapture(capture);
 
     if (!manifest.closeout?.retainedOutputs.length) {
@@ -1045,12 +1150,25 @@ export function createManagedHost(options: ManagedHostOptions) {
     scan: KeeperScan,
     signal?: AbortSignal,
   ) {
+    if (
+      target
+        .split(path.sep)
+        .some((part) =>
+          /^(?:\.ssh|\.aws|\.gnupg|\.kube|\.netrc|\.npmrc|\.git-credentials|\.env(?:\..*)?|keychains|credentials(?:\..*)?|secrets?(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:p12|p8|pem|key|pfx|kdbx|mobileprovision))$/iu.test(
+            part,
+          ),
+        )
+    )
+      throw new Held(
+        "keeper-unsafe",
+        "Credential stores cannot be used for output verification.",
+      );
     const size = Number(expected.size);
 
     if (size > scan.bytesLeft)
       throw new Held(
         "inspection-bound",
-        "Directory keepers exceed the combined 64 MiB content inspection bound.",
+        "Output files exceed the combined 64 MiB content inspection bound.",
       );
     scan.bytesLeft -= size;
 
@@ -1090,7 +1208,14 @@ export function createManagedHost(options: ManagedHostOptions) {
         read += chunk.length;
       }
 
-      if (read !== size)
+      const after = await file.stat({ bigint: true });
+
+      if (
+        read !== size ||
+        String(after.size) !== expected.size ||
+        String(after.ctimeNs) !== expected.ctimeNs ||
+        !sameIdentity(identity(after), expected)
+      )
         throw new Held(
           "keeper-changed",
           "A keeper file changed during inspection.",
@@ -1447,14 +1572,15 @@ export function createManagedHost(options: ManagedHostOptions) {
       if (!matchesStoredCapture(manifest, observed)) {
         manifest.revision++;
 
-        if (manifest.phase.kind === "quarantined")
+        if (manifest.phase.kind === "quarantined") {
+          manifest.revocation = { at: now(), reason: "snapshot-changed" };
           manifest.phase = {
             ...manifest.phase,
             capture: compact,
             authority: { kind: "revoked" },
             quarantinedAt: Math.max(manifest.phase.quarantinedAt, now()),
           };
-        else if (
+        } else if (
           manifest.phase.kind === "allocated" ||
           (previous === null && manifest.phase.kind === "kept")
         )
@@ -1678,7 +1804,6 @@ export function createManagedHost(options: ManagedHostOptions) {
   const inventoryCache = new Map<string, InventoryRecord>();
   let lastListErrors: ManagedInventoryError[] = [];
 
-  /** Bulk inventory reuses a stable local manifest file across platforms. Decisions and transitions load the full manifest. */
   async function inventoryIdentity(id: string) {
     const stat = await fs.lstat(manifestPath(id), { bigint: true });
 
@@ -1695,8 +1820,29 @@ export function createManagedHost(options: ManagedHostOptions) {
     ].join(":");
   }
 
-  async function list(input: { id: string } | null, signal?: AbortSignal) {
-    const installation = await initialize();
+  async function list(
+    input: { id: string } | "recovery-preview" | null,
+    signal?: AbortSignal,
+  ) {
+    const preview = input === "recovery-preview";
+
+    if (preview && !(await statOrNull(stateRoot))) {
+      lastListErrors = [];
+
+      return [];
+    }
+
+    const installation = preview
+      ? installationSchema.parse(
+          JSON.parse(
+            await fs.readFile(
+              path.join(stateRoot, "installation.json"),
+              "utf8",
+            ),
+          ),
+        )
+      : await initialize();
+
     signal?.throwIfAborted();
 
     let namespace: Promise<void> | undefined;
@@ -1704,6 +1850,50 @@ export function createManagedHost(options: ManagedHostOptions) {
     const seenKeys = new Set<string>();
 
     async function inventory(id: string): Promise<ManagedAllocation | null> {
+      if (preview) {
+        signal?.throwIfAborted();
+        const identity = await inventoryIdentity(id);
+        const { manifest } = parseManifest(id, await readManifest(id));
+
+        if (identity !== (await inventoryIdentity(id)))
+          throw new Error(
+            "The allocation manifest changed during recovery preview.",
+          );
+        const item = project(manifest, installation);
+
+        if (!needsRecovery(item)) return null;
+
+        try {
+          await (namespace ??= validateNamespace(installation));
+          await validateContainer(manifest, installation);
+
+          if (
+            !sameIdentity(
+              await directoryIdentity(item.path),
+              manifest.payloadIdentity,
+            )
+          )
+            throw new Held("root-identity", "The allocation identity changed.");
+        } catch (error) {
+          item.hold = hasCode(error, "ENOENT")
+            ? {
+                code:
+                  item.phase === "quarantined"
+                    ? "quarantine-missing"
+                    : "path-missing",
+                message: "The allocation path could not be found.",
+                at: now(),
+              }
+            : {
+                code: "path-identity",
+                message: "The allocation identity could not be verified.",
+                at: now(),
+              };
+        }
+
+        return item;
+      }
+
       const identity = input === null ? await inventoryIdentity(id) : null;
 
       signal?.throwIfAborted();
@@ -1822,7 +2012,7 @@ export function createManagedHost(options: ManagedHostOptions) {
       return item;
     }
 
-    if (input !== null) {
+    if (input !== null && input !== "recovery-preview") {
       try {
         const item = await inventory(input.id);
 
@@ -1868,7 +2058,8 @@ export function createManagedHost(options: ManagedHostOptions) {
                 ? outcome.reason.message
                 : String(outcome.reason),
           });
-          inventoryCache.delete(id);
+
+          if (!preview) inventoryCache.delete(id);
           continue;
         }
 
@@ -1906,8 +2097,10 @@ export function createManagedHost(options: ManagedHostOptions) {
     checkBudget();
     lastListErrors = errors;
 
-    for (const cachedKey of inventoryCache.keys()) {
-      if (!seenKeys.has(cachedKey)) inventoryCache.delete(cachedKey);
+    if (!preview) {
+      for (const cachedKey of inventoryCache.keys()) {
+        if (!seenKeys.has(cachedKey)) inventoryCache.delete(cachedKey);
+      }
     }
 
     return result.sort(
@@ -1916,11 +2109,108 @@ export function createManagedHost(options: ManagedHostOptions) {
     );
   }
 
-  async function keeperDigest(
+  async function fingerprint(
+    target: string,
+    scan: KeeperScan,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
+
+    if (
+      path.resolve(target) !== target ||
+      (await fs.realpath(target)) !== target
+    )
+      throw new Held(
+        "keeper-unsafe",
+        "Output verification requires physical paths without links.",
+      );
+    const before = await fs.lstat(target, { bigint: true });
+
+    const fields = [
+      target,
+      String(before.ino),
+      String(before.ctimeNs),
+      String(before.size),
+    ];
+
+    scan.hashes = [];
+    let sha256: string;
+    let bytes: number;
+    let members: Entry[];
+
+    if (before.isFile()) {
+      if (--scan.entriesLeft < 0)
+        throw new Held("inspection-bound", "Too many output entries.");
+      const expected = await entry(target, "", String(before.dev));
+
+      if (expected.nlink !== "1" || !sameIdentity(identity(before), expected))
+        throw new Held(
+          "keeper-unsafe",
+          "Output verification requires independent regular files.",
+        );
+      await hashKeeperFile(target, expected, scan, signal);
+      members = [expected];
+      sha256 = scan.hashes[0]!;
+      bytes = Number(before.size);
+    } else if (before.isDirectory()) {
+      const volume = await directoryIdentity(target);
+      const { entries, snapshot } = await capture(target, signal, scan);
+
+      if (!entries[0] || !sameIdentity(entries[0], identity(before)))
+        throw new Held(
+          "keeper-changed",
+          "A directory keeper changed during inspection.",
+        );
+
+      if (entries.some((item) => item.kind === "file" && item.nlink !== "1"))
+        throw new Held(
+          "keeper-unsafe",
+          "Directory keepers cannot contain hard links.",
+        );
+      fields.push(
+        digest([
+          entries.map((item) => ({
+            ...item,
+            dev: volume.volumeId ?? item.dev,
+          })),
+          scan.hashes,
+        ]),
+      );
+      sha256 = digest([
+        entries.map((item) => [item.relative, item.kind]),
+        scan.hashes,
+      ]);
+      bytes = snapshot.logicalBytes;
+      members = entries;
+    } else {
+      throw new Held(
+        "keeper-unsafe",
+        "A retained output must be an existing physical file or directory.",
+      );
+    }
+
+    const after = await fs.lstat(target, { bigint: true });
+
+    if (
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.ctimeNs !== after.ctimeNs ||
+      (await fs.realpath(target)) !== target
+    )
+      throw new Held(
+        "keeper-changed",
+        "An output changed during verification.",
+      );
+
+    return { fields, sha256, bytes, directory: before.isDirectory(), members };
+  }
+
+  async function verifyOutputs(
     manifest: Manifest,
     installation: Installation,
     closeout: ManagedAllocation["closeout"],
     signal?: AbortSignal,
+    checks?: CopyChecks,
   ) {
     const outputs = closeout?.retainedOutputs ?? [];
 
@@ -1930,76 +2220,123 @@ export function createManagedHost(options: ManagedHostOptions) {
         []),
     ];
 
+    const paths = new Set(outputs.map((output) => output.path));
+
     if (
-      required.some(
-        (expected) => !outputs.some(({ path }) => path === expected),
-      )
+      paths.size !== outputs.length ||
+      required.some((expected) => !paths.has(expected))
     )
       throw new Held(
         "keeper-missing",
-        "The producer must account for every declared retained output.",
+        "The producer must account for every declared retained output exactly once.",
       );
-    const container = paths(manifest, installation).container;
-    const identities = [];
 
-    const scan: KeeperScan = {
+    const identities: string[][] = [];
+    const verified: NonNullable<Manifest["outputVerification"]>["outputs"] = [];
+
+    const destinations: KeeperScan = {
       started: Date.now(),
       entriesLeft: options.maxEntries ?? 20000,
       bytesLeft: 64 * 1024 ** 2,
       hashes: [],
     };
 
+    const sources = { ...destinations };
+    const disposable = path.dirname(rootFor(installation));
+    const payload = currentPath(manifest, installation);
+
     for (const output of outputs) {
-      signal?.throwIfAborted();
+      const target = output.path;
+      const source = output.sourceRelativePath;
 
       if (
-        path.resolve(output.path) !== output.path ||
-        output.path === container ||
-        container.startsWith(path.join(output.path, path.sep)) ||
-        output.path.startsWith(`${container}${path.sep}`) ||
-        (await fs.realpath(output.path)) !== output.path
+        target.toLowerCase() === disposable.toLowerCase() ||
+        disposable
+          .toLowerCase()
+          .startsWith(path.join(target, path.sep).toLowerCase()) ||
+        target.toLowerCase().startsWith(disposable.toLowerCase() + path.sep) ||
+        target
+          .split(path.sep)
+          .some((part) => part.toLowerCase().endsWith("--managed-cleanup"))
       )
         throw new Held(
           "keeper-unsafe",
-          "Retained outputs must already live outside the disposable allocation.",
-        );
-      const keeper = await fs.lstat(output.path, { bigint: true });
-
-      if (!keeper.isFile() && !keeper.isDirectory())
-        throw new Held(
-          "keeper-unsafe",
-          "A retained output must be an existing physical file or directory.",
+          "Retained outputs must already live outside the disposable allocation and all managed scratch.",
         );
 
-      const evidence = [
-        output.path,
-        keeper.ino.toString(),
-        keeper.ctimeNs.toString(),
-        keeper.size.toString(),
-      ];
+      try {
+        const segments = target.split(path.sep);
 
-      if (keeper.isDirectory()) {
-        const volume = await directoryIdentity(output.path);
-        scan.hashes = [];
-        const { entries } = await capture(output.path, signal, scan);
+        const thread =
+          segments.findIndex(
+            (part) => part.toLowerCase() === "thread-storage",
+          ) + 1;
 
-        if (!entries[0] || !sameIdentity(entries[0], identity(keeper)))
-          throw new Held(
-            "keeper-changed",
-            "A directory keeper changed during inspection.",
+        let marker: string | undefined;
+
+        if (thread > 0) {
+          const directory = segments.slice(0, thread + 1).join(path.sep);
+          marker = path.join(directory, "storage-retention.json");
+
+          if (
+            segments[thread] !== manifest.ownerThreadId ||
+            segments
+              .slice(thread + 1)
+              .some((part) => part.toLowerCase() === "thread-storage") ||
+            !(await statOrNull(marker))?.isFile()
+          )
+            throw new Held(
+              "keeper-unsafe",
+              "Thread outputs require the owner's storage-retention.json marker before release.",
+            );
+        }
+
+        const keeper = await fingerprint(target, destinations, signal);
+        identities.push(keeper.fields);
+
+        if (source !== undefined) {
+          const original = await fingerprint(
+            path.join(payload, source),
+            sources,
+            signal,
           );
-        evidence.push(
-          digest([
-            entries.map((entry) => ({
-              ...entry,
-              dev: volume.volumeId ?? entry.dev,
-            })),
-            scan.hashes,
-          ]),
-        );
-      }
 
-      identities.push(evidence);
+          if (
+            original.directory !== keeper.directory ||
+            original.bytes === 0 ||
+            original.sha256 !== keeper.sha256
+          )
+            throw new Held(
+              "keeper-mismatch",
+              "The source and retained output must be nonempty and byte-identical.",
+            );
+
+          if (checks)
+            for (const expected of keeper.members) {
+              const relative = path.join(source, expected.relative);
+              const current = checks.get(relative) ?? [];
+              current.push({
+                target: path.join(target, expected.relative),
+                expected,
+                marker,
+              });
+              checks.set(relative, current);
+            }
+        }
+
+        verified.push({
+          path: target,
+          ...(source === undefined ? {} : { sourceRelativePath: source }),
+          sha256: keeper.sha256,
+        });
+      } catch (error) {
+        if (hasCode(error, "ENOENT"))
+          throw new Held(
+            "keeper-missing",
+            "A retained output or its declared source is missing.",
+          );
+        throw error;
+      }
     }
 
     const result = digest(identities);
@@ -2013,25 +2350,35 @@ export function createManagedHost(options: ManagedHostOptions) {
         digest(identities.map((fields) => fields.slice(0, 4)))
     )
       throw new Held(
-        "keeper-missing",
+        "keeper-receipt-missing",
         "The prior keeper receipt is missing. Restore the original retained outputs with an explicit producer closeout.",
       );
 
-    return result;
+    return { identity: result, outputs: verified };
   }
 
   async function assertKeepers(
     manifest: Manifest,
     installation: Installation,
     signal?: AbortSignal,
+    checks?: CopyChecks,
   ) {
+    const current = await verifyOutputs(
+      manifest,
+      installation,
+      manifest.closeout,
+      signal,
+      checks,
+    );
+
     if (
-      (manifest.keeperDigest ?? digest([])) !==
-      (await keeperDigest(manifest, installation, manifest.closeout, signal))
+      (manifest.keeperDigest ?? digest([])) !== current.identity ||
+      digest(manifest.outputVerification?.outputs ?? []) !==
+        digest(current.outputs)
     )
       throw new Held(
         "keeper-changed",
-        "A retained output changed after release. A fresh producer closeout is required.",
+        "An output changed or lacks a content receipt. A fresh producer closeout is required.",
       );
   }
 
@@ -2056,6 +2403,45 @@ export function createManagedHost(options: ManagedHostOptions) {
           "Only the trusted allocation owner can make this decision.",
         );
 
+      if (decision.action === "verify-outputs") {
+        if (manifest.phase.kind.endsWith("-intent") || !input.snapshotDigest)
+          throw new Error(
+            "Inspect a stable allocation before verifying its outputs.",
+          );
+        const observed = await fresh(manifest, installation, signal);
+
+        if (!matchesStoredCapture(manifest, observed))
+          throw new Error(
+            "The allocation changed. Inspect it again before verification.",
+          );
+
+        if (
+          !decision.closeout.retainedOutputs.length ||
+          decision.closeout.retainedOutputs.some(
+            (output) => !output.sourceRelativePath,
+          )
+        )
+          throw new Error(
+            "Map every retained output to a scratch source before verifying copies.",
+          );
+
+        const result = await verifyOutputs(
+          manifest,
+          installation,
+          decision.closeout,
+          signal,
+        );
+
+        return {
+          ...project(manifest, installation),
+          outputPreview: {
+            version: 1 as const,
+            verifiedAt: now(),
+            outputs: result.outputs,
+          },
+        };
+      }
+
       if (decision.action === "consumer-release") {
         const consumer = manifest.consumers.find(
           (value) => value.threadId === input.actorThreadId,
@@ -2079,7 +2465,8 @@ export function createManagedHost(options: ManagedHostOptions) {
             releasedAt: null,
           });
 
-        if (manifest.phase.kind !== "allocated") revoke(manifest);
+        if (manifest.phase.kind !== "allocated")
+          revoke(manifest, undefined, decision.action);
       } else if (decision.action === "budget-extend") {
         if (manifest.storage === null)
           throw new Error(
@@ -2101,7 +2488,7 @@ export function createManagedHost(options: ManagedHostOptions) {
         );
         signal?.throwIfAborted();
         manifest.storage.budgetBytes = decision.budgetBytes;
-        revoke(manifest);
+        revoke(manifest, undefined, decision.action);
         manifest.reason = decision.reason;
       } else if (
         decision.action === "keep" ||
@@ -2109,7 +2496,13 @@ export function createManagedHost(options: ManagedHostOptions) {
         decision.action === "owner-unarchived"
       ) {
         if (decision.action !== "reuse" || manifest.phase.kind !== "allocated")
-          revoke(manifest);
+          revoke(
+            manifest,
+            undefined,
+            decision.action === "owner-unarchived"
+              ? (decision.cause ?? decision.action)
+              : decision.action,
+          );
 
         if (decision.action === "keep")
           manifest.disposition = "keep-until-released";
@@ -2131,6 +2524,14 @@ export function createManagedHost(options: ManagedHostOptions) {
             "Reconcile the interrupted physical transition before granting release.",
           );
         let heldDeterministically = false;
+        const authority = phaseAuthority(manifest);
+
+        const recovery =
+          (decision.action === "release" ||
+            !!manifest.closeout?.retainedOutputs.length) &&
+          (manifest.phase.kind === "kept" ||
+            (manifest.phase.kind === "quarantined" && !authority.grant) ||
+            authority.grant?.recovery === true);
 
         try {
           const observed = await fresh(manifest, installation, signal);
@@ -2144,12 +2545,37 @@ export function createManagedHost(options: ManagedHostOptions) {
               throw new Error(
                 "The producer closeout belongs to a different allocation revision.",
               );
-            manifest.keeperDigest = await keeperDigest(
+
+            const verification = await verifyOutputs(
               manifest,
               installation,
               decision.closeout,
               signal,
             );
+
+            for (const output of verification.outputs) {
+              const prior = manifest.outputVerification?.outputs.find(
+                (entry) => entry.path === output.path,
+              );
+
+              if (
+                !output.sourceRelativePath &&
+                (prior?.sourceRelativePath ||
+                  (recovery && prior?.sha256 !== output.sha256))
+              )
+                throw new Held(
+                  "keeper-unproven",
+                  "Recovery requires a sourceRelativePath for each unverified or previously copied output.",
+                );
+            }
+
+            if (recovery) assertConsumers(manifest, []);
+            manifest.keeperDigest = verification.identity;
+            manifest.outputVerification = {
+              version: 1,
+              verifiedAt: now(),
+              outputs: verification.outputs,
+            };
             manifest.closeout = decision.closeout;
           } else if (manifest.storage?.expectedOutputs?.length) {
             throw new Error(
@@ -2168,6 +2594,7 @@ export function createManagedHost(options: ManagedHostOptions) {
             kind:
               decision.action === "release" ? "native-release" : "owner-ended",
             at: now(),
+            ...(recovery ? { recovery: true as const } : {}),
             ...(decision.action === "release" && decision.producer
               ? { producer: decision.producer }
               : {}),
@@ -2176,6 +2603,14 @@ export function createManagedHost(options: ManagedHostOptions) {
           if (manifest.phase.kind === "quarantined")
             manifest.phase = {
               ...manifest.phase,
+              ...(recovery
+                ? {
+                    quarantinedAt: Math.max(
+                      now(),
+                      manifest.phase.quarantinedAt,
+                    ),
+                  }
+                : {}),
               capture: toCompactCapture(observed),
               authority: { kind: "granted", grant, reviewedAt: null },
             };
@@ -2219,7 +2654,10 @@ export function createManagedHost(options: ManagedHostOptions) {
 
         manifest.revision++;
 
-        if (!heldDeterministically) manifest.hold = platformHold();
+        if (!heldDeterministically) {
+          manifest.hold = platformHold();
+          delete manifest.revocation;
+        }
       }
 
       if (
@@ -2493,6 +2931,7 @@ export function createManagedHost(options: ManagedHostOptions) {
           };
           manifest.reason =
             "The allocation was restored; prior cleanup permission is revoked.";
+          manifest.revocation = { at: now(), reason: "restored" };
         } else {
           if (!isOverride) {
             assertDeclaration(manifest, observed);
@@ -2516,12 +2955,12 @@ export function createManagedHost(options: ManagedHostOptions) {
 
           const beforeIntent = manifest.phase;
 
-          const recheckBeforeMutation = async () => {
+          const recheckBeforeMutation = async (checks?: CopyChecks) => {
             if (isOverride && !manifest.closeout?.retainedOutputs.length)
               return;
 
             try {
-              await assertKeepers(manifest, installation, signal);
+              await assertKeepers(manifest, installation, signal, checks);
             } catch (error) {
               manifest.phase = beforeIntent;
               throw error;
@@ -2623,6 +3062,7 @@ export function createManagedHost(options: ManagedHostOptions) {
                 );
             }
 
+            await preserveOutputReceipt(manifest);
             manifest.phase = {
               kind: "purge-intent",
               capture: compactObserved,
@@ -2643,6 +3083,7 @@ export function createManagedHost(options: ManagedHostOptions) {
             await assertNoMounts(current.quarantine, signal);
 
             let firstEntry = true;
+            const copies: CopyChecks = new Map();
             const unlinkedInodes = new Set<string>();
 
             const entriesByRelative = new Map(
@@ -2659,7 +3100,7 @@ export function createManagedHost(options: ManagedHostOptions) {
               await options.fault?.("before-unlink", manifest.id);
 
               if (firstEntry) {
-                await recheckBeforeMutation();
+                await recheckBeforeMutation(copies);
                 firstEntry = false;
               }
 
@@ -2726,6 +3167,26 @@ export function createManagedHost(options: ManagedHostOptions) {
 
               if (mounts.recheck === "per-unlink")
                 await assertNoMounts(current.quarantine, signal);
+
+              for (const copy of copies.get(expected.relative) ?? []) {
+                if (
+                  (copy.marker && !(await statOrNull(copy.marker))?.isFile()) ||
+                  (await fs.realpath(copy.target)) !== copy.target ||
+                  JSON.stringify(
+                    await entry(
+                      copy.target,
+                      copy.expected.relative,
+                      copy.expected.dev,
+                    ),
+                  ) !== JSON.stringify(copy.expected)
+                )
+                  throw new Held(
+                    "keeper-changed",
+                    "The verified output changed during purge. Remaining files are held.",
+                  );
+              }
+
+              signal?.throwIfAborted();
 
               if (expected.kind === "directory") await fs.rmdir(target);
               else {
@@ -3053,7 +3514,7 @@ export function createManagedHost(options: ManagedHostOptions) {
         item.manifest.ownerIdentity = item.ownerIdentity;
         item.manifest.containerIdentity = item.containerIdentity;
         item.manifest.payloadIdentity = item.payloadIdentity;
-        revoke(item.manifest, null);
+        revoke(item.manifest, null, "namespace-reanchored");
         item.manifest.reason =
           "Namespace identity explicitly reanchored; previous cleanup permission is revoked.";
         item.manifest.hold = platformHold();
@@ -3075,10 +3536,14 @@ export function createManagedHost(options: ManagedHostOptions) {
 
   return {
     managedReanchor: reanchor,
+    managedKeeperPaths: () => serialize(keeperPaths),
+    managedKeeperRevision: () => keeperRevision,
     managedAllocate: allocate,
     managedInspect: inspect,
-    managedList: (input: { id: string } | null = null, signal?: AbortSignal) =>
-      serialize(() => list(input, signal)),
+    managedList: (
+      input: { id: string } | "recovery-preview" | null = null,
+      signal?: AbortSignal,
+    ) => serialize(() => list(input, signal)),
     managedListErrors: () => [...lastListErrors],
     managedOwnerDecision: ownerDecision,
     managedReview: review,
