@@ -68,6 +68,7 @@ import {
   isPluginFrontendDiscovering,
   markPluginFrontendBootStarted,
   markPluginFrontendsSettled,
+  PLUGIN_STARTUP_READ_DEADLINE_MS,
   readPluginStartup,
   setPluginFrontendLoadFailed,
   setPluginFrontendErrors,
@@ -226,6 +227,7 @@ export async function loadOneBundle(
     const mod = await boundedFrontendRead(
       deps.importModule(bundle.jsUrl),
       "Frontend bundle import",
+      PLUGIN_STARTUP_READ_DEADLINE_MS,
     );
 
     if (typeof mod !== "object" || mod === null) {

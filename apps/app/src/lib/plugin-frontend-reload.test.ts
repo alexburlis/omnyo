@@ -722,6 +722,33 @@ describe("reconcilePluginFrontends", () => {
     expect(state.appliedHashes.has("hello")).toBe(false);
   });
 
+  it("registers a slow startup bundle once without reporting a load failure", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const state = createPluginFrontendReconcileState();
+      const deps = makeDeps([candidate("tasks", "v1")]);
+      deps.routePluginId = () => "tasks";
+      deps.importModule.mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve(pluginModule("Work")), 6_000),
+          ),
+      );
+
+      const loading = reconcilePluginFrontends(state, deps);
+      await vi.advanceTimersByTimeAsync(6_000);
+      await loading;
+
+      expect(state.diagnostics.get("tasks")?.status).toBe("active");
+      expect(deps.importModule).toHaveBeenCalledOnce();
+      expect(deps.setRegistrations).toHaveBeenCalledOnce();
+      expect(deps.warn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("uses a fresh module URL when retrying a failed unchanged bundle", async () => {
     const state = createPluginFrontendReconcileState();
     const deps = makeDeps([candidate("hello", "v1")]);
@@ -1744,12 +1771,12 @@ describe("bounded frontend imports", () => {
         warn: vi.fn(),
       });
 
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(15_000);
       const failed = await held;
       expect(failed).toMatchObject({
         status: "failed",
         code: "timeout",
-        error: expect.stringContaining("timed out"),
+        error: "Frontend bundle import timed out after 15 seconds.",
       });
 
       const recovered = await loadOneBundle(candidate("timeout-panel", "v1"), {
