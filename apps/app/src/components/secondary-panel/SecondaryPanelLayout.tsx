@@ -23,7 +23,10 @@ import { CompactSecondaryPanelShelf } from "./CompactSecondaryPanelShelf";
 import { dispatchBrowserViewBoundsSync } from "@/lib/browser-view-bounds-sync";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
-import { secondaryPanelWidthPercentAtom } from "./threadSecondaryPanelAtoms";
+import {
+  getSecondaryPanelWidthAtom,
+  SecondaryPanelWidthContext,
+} from "./threadSecondaryPanelAtoms";
 import {
   isCompactSidebarDrawerShowing,
   subscribeCompactSidebarDrawerShowing,
@@ -56,6 +59,7 @@ interface SecondaryPanelLayoutProps {
   onClose: () => void;
   onPreloadPanel?: () => void;
   panelGroupKey?: Key;
+  widthThreadId?: string;
   resetKey: Key;
   drawerLabel: string;
   drawerFallback: ReactNode;
@@ -77,6 +81,7 @@ export function SecondaryPanelLayout({
   onClose,
   onPreloadPanel,
   panelGroupKey,
+  widthThreadId,
   resetKey,
   drawerLabel,
   drawerFallback,
@@ -98,13 +103,17 @@ export function SecondaryPanelLayout({
   const paneContext = useOptionalPaneContext();
   const pluginDetails = useContext(PluginDetailPanelContext);
 
+  const widthAtom = getSecondaryPanelWidthAtom(widthThreadId);
+
   const renderPanel = useCallback(
     (args: SecondaryPanelRenderArgs) => (
       <PluginDetailPanelContext.Provider value={pluginDetails}>
-        {renderWorkspacePanel(args)}
+        <SecondaryPanelWidthContext.Provider value={widthAtom}>
+          {renderWorkspacePanel(args)}
+        </SecondaryPanelWidthContext.Provider>
       </PluginDetailPanelContext.Provider>
     ),
-    [pluginDetails, renderWorkspacePanel],
+    [pluginDetails, renderWorkspacePanel, widthAtom],
   );
 
   const renderAsDrawer = useIsCompactViewport();
@@ -146,9 +155,7 @@ export function SecondaryPanelLayout({
     onClose();
   }, [onClose, open, renderAsDrawer, sidebarDrawerShowing]);
 
-  const persistedSecondaryWidthPercent = useAtomValue(
-    secondaryPanelWidthPercentAtom,
-  );
+  const persistedSecondaryWidthPercent = useAtomValue(widthAtom);
 
   const clampedPersistedSecondaryWidthPercent = clampSecondaryPanelWidthPercent(
     persistedSecondaryWidthPercent,
@@ -161,10 +168,9 @@ export function SecondaryPanelLayout({
     null,
   );
 
-  const persistedSecondaryWidthRef = useRef(persistedSecondaryWidthPercent);
-  useEffect(() => {
-    persistedSecondaryWidthRef.current = persistedSecondaryWidthPercent;
-  }, [persistedSecondaryWidthPercent]);
+  const persistedSecondaryWidthRef = useLatestRef(
+    persistedSecondaryWidthPercent,
+  );
 
   useLayoutEffect(() => {
     const group = horizontalPanelGroupRef.current;
@@ -195,7 +201,14 @@ export function SecondaryPanelLayout({
     );
 
     group.setLayout([FULL_PANEL_SIZE_PERCENT - secondaryWidth, secondaryWidth]);
-  }, [isMainCollapsed, minimumSizeRef, open, renderAsDrawer]);
+  }, [
+    isMainCollapsed,
+    minimumSizeRef,
+    open,
+    persistedSecondaryWidthRef,
+    renderAsDrawer,
+    widthAtom,
+  ]);
 
   useLayoutEffect(() => {
     const group = horizontalPanelGroupRef.current;
@@ -230,7 +243,13 @@ export function SecondaryPanelLayout({
         targetSecondary,
       ]);
     }
-  }, [isMainCollapsed, minimumSize, open, renderAsDrawer]);
+  }, [
+    isMainCollapsed,
+    minimumSize,
+    open,
+    persistedSecondaryWidthRef,
+    renderAsDrawer,
+  ]);
 
   const [drawerMounted, setDrawerMounted] = useState(false);
 

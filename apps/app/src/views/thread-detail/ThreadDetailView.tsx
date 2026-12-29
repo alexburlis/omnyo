@@ -1996,9 +1996,9 @@ function ThreadDetailViewContent(
   const handleRevealBrowserTab = useCallback(
     (tabId: string) => {
       handleActivateFileTab(tabId);
-      widenPanelForPreview();
+      widenPanelForPreview(threadId);
     },
-    [handleActivateFileTab, widenPanelForPreview],
+    [handleActivateFileTab, threadId, widenPanelForPreview],
   );
 
   useDesktopBrowserReveal({

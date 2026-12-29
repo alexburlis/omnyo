@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { atomFamily } from "jotai-family";
@@ -45,35 +46,74 @@ const secondaryPanelWidthStorage = createLocalStorageSyncStorage<number>({
   serialize: (value) => String(value),
 });
 
-export const secondaryPanelWidthPercentAtom = atomWithStorage<number>(
-  "omnyo.thread.secondaryPanel.widthPercent",
+const widthKey = "omnyo.thread.secondaryPanel.widthPercent";
+
+function createWidthAtom(key: string, initialWidth: number) {
+  return atomWithStorage(key, initialWidth, secondaryPanelWidthStorage, {
+    getOnInit: true,
+  });
+}
+
+export const secondaryPanelWidthPercentAtom = createWidthAtom(
+  widthKey,
   DEFAULT_SECONDARY_PANEL_WIDTH_PERCENT,
-  secondaryPanelWidthStorage,
-  { getOnInit: true },
+);
+
+const threadWidthAtomFamily = atomFamily((threadId: string) =>
+  createWidthAtom(
+    `${widthKey}-${encodeURIComponent(threadId)}`,
+    secondaryPanelWidthStorage.getItem(
+      widthKey,
+      DEFAULT_SECONDARY_PANEL_WIDTH_PERCENT,
+    ),
+  ),
+);
+
+export function getSecondaryPanelWidthAtom(
+  threadId: ThreadSecondaryPanelThreadId,
+) {
+  return hasThreadId(threadId)
+    ? threadWidthAtomFamily(threadId)
+    : secondaryPanelWidthPercentAtom;
+}
+
+export const SecondaryPanelWidthContext = createContext(
+  secondaryPanelWidthPercentAtom,
 );
 
 export const commitDraggedSecondaryPanelWidthAtom = atom(
   null,
-  (_get, set, update: { panelId: string; widthPercent: number }) => {
+  (
+    _get,
+    set,
+    update: {
+      panelId: string;
+      widthPercent: number;
+      widthAtom: typeof secondaryPanelWidthPercentAtom;
+    },
+  ) => {
     nextSecondaryPanelDragCommitSequence += 1;
     set(secondaryPanelDragCommitAtom, {
       panelId: update.panelId,
       widthPercent: update.widthPercent,
       sequence: nextSecondaryPanelDragCommitSequence,
     });
-    set(secondaryPanelWidthPercentAtom, update.widthPercent);
+    set(update.widthAtom, update.widthPercent);
   },
 );
 
 export const PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT = 60;
 
-export const widenSecondaryPanelForPreviewAtom = atom(null, (get, set) => {
-  if (
-    get(secondaryPanelWidthPercentAtom) < PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT
-  ) {
-    set(secondaryPanelWidthPercentAtom, PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT);
-  }
-});
+export const widenSecondaryPanelForPreviewAtom = atom(
+  null,
+  (get, set, threadId?: ThreadSecondaryPanelThreadId) => {
+    const widthAtom = getSecondaryPanelWidthAtom(threadId);
+
+    if (get(widthAtom) < PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT) {
+      set(widthAtom, PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT);
+    }
+  },
+);
 
 const THREAD_CONVERSATION_COLLAPSED_STORAGE_PREFIX =
   "omnyo.thread.conversation.collapsed";

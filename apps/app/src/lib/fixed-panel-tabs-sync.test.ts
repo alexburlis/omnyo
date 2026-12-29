@@ -18,6 +18,8 @@ import {
 import {
   resetFixedPanelTabsStateForTest,
   resetFixedPanelTabsStorageMaintenanceForTest,
+  useCloseFixedSecondaryPanel,
+  useOpenFixedSecondaryPanel,
   useFixedPanelTabsState,
   useFixedPanelTabsStorageMaintenance,
   useSetFixedSecondaryPanelTab,
@@ -599,6 +601,84 @@ describe("fixed panel tab server sync", () => {
 });
 
 describe("fixed panel tab storage churn", () => {
+  it("remembers open and explicitly closed sidebars across chat switches and reloads", () => {
+    const mount = () =>
+      renderHook(
+        (id: string) => ({
+          isOpen: useFixedPanelTabsState(id, null).secondary.isOpen,
+          open: useOpenFixedSecondaryPanel(id, null),
+          close: useCloseFixedSecondaryPanel(id, null),
+        }),
+        {
+          initialProps: "thr_a",
+          wrapper: createQueryWrapper(createTestQueryClient()),
+        },
+      );
+
+    const first = mount();
+    act(() => first.result.current.open());
+    first.rerender("thr_b");
+    expect(first.result.current.isOpen).toBe(false);
+    act(() => first.result.current.open());
+    act(() => first.result.current.close());
+    first.rerender("thr_a");
+    expect(first.result.current.isOpen).toBe(true);
+    first.unmount();
+    resetFixedPanelTabsStateForTest();
+
+    const reload = mount();
+    expect(reload.result.current.isOpen).toBe(true);
+    reload.rerender("thr_b");
+    expect(reload.result.current.isOpen).toBe(false);
+  });
+
+  it("keeps chat visibility when stale tab content is pruned", () => {
+    const threadId = "thr_idle";
+    const tab = createTerminalFixedPanelTab({ terminalId: "old" });
+    const key = getFixedPanelTabsStateStorageKey({ threadId });
+    window.localStorage.setItem(
+      key,
+      serializeFixedPanelTabsState({
+        state: createEmptyFixedPanelTabsState({
+          lastUsedAt: Date.now(),
+          secondary: { activeTabId: tab.id, isOpen: false, tabs: [tab] },
+        }),
+      }),
+    );
+
+    const mount = () =>
+      renderHook(
+        () => ({
+          panel: useFixedPanelTabsState(threadId, null).secondary,
+          open: useOpenFixedSecondaryPanel(threadId, threadId),
+          close: useCloseFixedSecondaryPanel(threadId, threadId),
+        }),
+        { wrapper: createQueryWrapper(createTestQueryClient()) },
+      );
+
+    const expire = () => {
+      resetFixedPanelTabsStateForTest();
+      pruneFixedPanelTabsStorage({
+        now: Date.now() + FIXED_PANEL_TABS_IDLE_EXPIRY_MS + 1,
+      });
+      expect(window.localStorage.getItem(key)).toBeNull();
+    };
+
+    const first = mount();
+    act(() => first.result.current.open());
+    first.unmount();
+    expire();
+    const restored = mount();
+    expect(restored.result.current.panel).toMatchObject({
+      isOpen: true,
+      tabs: [createThreadInfoFixedPanelTab()],
+    });
+    act(() => restored.result.current.close());
+    restored.unmount();
+    expire();
+    expect(mount().result.current.panel.isOpen).toBe(false);
+  });
+
   it("keeps panel selection in memory when localStorage rejects the write", () => {
     const threadId = "storage-write-failure";
     const storageKey = getFixedPanelTabsStateStorageKey({ threadId });
