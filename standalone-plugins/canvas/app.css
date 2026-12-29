@@ -30,12 +30,6 @@
   margin-left: var(--spacing);
 }
 
-.cnv-toolbar[role="group"] .cnv-chip ~ .cnv-muted {
-  margin-left: calc(var(--spacing) * 1.5);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
 .cnv-toolbar-changes,
 .cnv-toolbar-tools {
   display: flex;
@@ -80,7 +74,7 @@
 }
 
 .cnv-toolbar[data-floating="true"] > .cnv-toolbar-changes {
-  padding-inline: var(--spacing);
+  padding-inline: var(--spacing) calc(var(--spacing) * 2);
 }
 
 .cnv-tool {
@@ -138,18 +132,12 @@
   }
 }
 
-@container canvas-panel (max-width: 600px) {
-  .cnv-toolbar[role="group"] .cnv-chip ~ .cnv-muted {
-    display: none;
-  }
-}
-
 @container canvas-panel (max-width: 480px) {
-  .cnv-add-to-project[data-labelled="true"] {
+  :is(.cnv-mark-seen, .cnv-add-to-project)[data-labelled="true"] {
     padding: 0 calc(var(--spacing) * 1.5);
   }
 
-  .cnv-add-to-project > .cnv-tool-label {
+  :is(.cnv-mark-seen, .cnv-add-to-project) > .cnv-tool-label {
     display: none;
   }
 }

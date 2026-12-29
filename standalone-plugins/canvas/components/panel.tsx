@@ -410,17 +410,40 @@ export function BoardView({
   }, [baseline, board]);
 
   const revision = board?.revision ?? 0;
+  const seen = baseline ?? board?.seenRevision ?? revision;
+  const [markingSeen, setMarkingSeen] = useState(false);
+  const needsSave = board !== null && revision > board.seenRevision && revision > seen;
+
+  const saveSeen = useCallback(
+    () => rpc.call("board.markSeen", { threadId, revision }),
+    [rpc, threadId, revision],
+  );
 
   useEffect(() => {
-    if (board === null || revision <= board.seenRevision) return;
+    if (!needsSave || markingSeen) return;
 
     const timer = window.setTimeout(() => {
-      if (document.visibilityState === "visible")
-        rpc.call("board.markSeen", { threadId, revision }).catch(() => undefined);
+      if (document.visibilityState === "visible") saveSeen().catch(() => undefined);
     }, 2000);
 
     return () => window.clearTimeout(timer);
-  }, [board, revision, rpc, threadId]);
+  }, [needsSave, markingSeen, saveSeen]);
+
+  async function markAllSeen() {
+    setActionError(null);
+    setMarkingSeen(true);
+
+    try {
+      if (needsSave) await saveSeen();
+      setBaseline(revision);
+    } catch (reason) {
+      setActionError(
+        reason instanceof Error ? reason.message : "Could not mark all changes as seen.",
+      );
+    } finally {
+      setMarkingSeen(false);
+    }
+  }
 
   const actions = useMemo<NodeActions>(
     () => ({
@@ -457,14 +480,13 @@ export function BoardView({
     null;
 
   const counts = useMemo(() => {
-    const seen = baseline ?? board?.seenRevision ?? revision;
     const changes = (board?.nodes ?? []).map((node) => nodeChange(node, seen));
 
     return {
       created: changes.filter((change) => change === "new").length,
       updated: changes.filter((change) => change === "updated").length,
     };
-  }, [baseline, board?.nodes, board?.seenRevision, revision]);
+  }, [board?.nodes, seen]);
 
   const setCommands = useCallback((next: BoardCommands) => {
     commands.current = next;
@@ -655,7 +677,6 @@ export function BoardView({
 
   function focusChanges(kind: "new" | "updated") {
     if (board === null) return;
-    const seen = baseline ?? board.seenRevision;
 
     const targets = board.nodes
       .filter((node) => nodeChange(node, seen) === kind)
@@ -835,7 +856,18 @@ export function BoardView({
           </button>
         ) : null}
         {counts.created + counts.updated > 0 ? (
-          <span className="cnv-muted">since you last looked</span>
+          <button
+            type="button"
+            className="cnv-tool cnv-mark-seen"
+            data-labelled
+            aria-label="Mark all as seen"
+            title="Mark all as seen"
+            disabled={markingSeen}
+            onClick={() => void markAllSeen()}
+          >
+            <Icon name="Check" aria-hidden />
+            <span className="cnv-tool-label">Mark all as seen</span>
+          </button>
         ) : null}
       </div>
       <div className="cnv-toolbar-tools">
@@ -1051,7 +1083,7 @@ export function BoardView({
           ) : compact ? (
             <Outline
               board={board}
-              baseline={baseline ?? board.seenRevision}
+              baseline={seen}
               workspace={workspace}
               actions={actions}
               selected={selected}
@@ -1061,7 +1093,7 @@ export function BoardView({
           ) : (
             <BoardCanvas
               board={board}
-              baseline={baseline ?? board.seenRevision}
+              baseline={seen}
               workspace={workspace}
               actions={actions}
               selected={selected}
