@@ -556,7 +556,11 @@ export function useThreadTimelineController({
         });
 
     // oxlint-disable-next-line react/set-state-in-effect -- Refresh external display storage after runtime verification.
-    setPersistedDisplay({ threadId, display });
+    setPersistedDisplay((previous) =>
+      previous.threadId === threadId && previous.display === display
+        ? previous
+        : { threadId, display },
+    );
   }, [
     enabled,
     latestTimelineQuery.isLoadingError,

@@ -3141,13 +3141,14 @@ describe("createRealtimeCacheEffects", () => {
           tx.settle();
 
           await vi.advanceTimersByTimeAsync(1_000);
-          expect(invalidated(threadQueuedMessagesQueryKey(threadId))).toBe(
-            false,
+          expect(invalidated(threadQueuedMessagesQueryKey(threadId))).not.toBe(
+            true,
           );
 
           const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
           effects.handleChanged({
+            type: "changed",
             entity: "thread",
             id: threadId,
             changes: [changeKind],

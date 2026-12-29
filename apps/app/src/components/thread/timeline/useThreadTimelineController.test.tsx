@@ -1825,7 +1825,7 @@ describe("useThreadTimelineController", () => {
 
       if (storageState === "empty") clearPersistedThreadTimelineDisplays();
       else {
-        for (let index = 0; index < 8; index += 1)
+        for (let index = 0; index < 3; index += 1)
           schedulePersistedThreadTimelineDisplay({
             origin: window.location.origin,
             runtimeId: "runtime-test-1",

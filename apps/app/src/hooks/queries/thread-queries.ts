@@ -5,6 +5,7 @@ import {
 } from "@omnyo/client-core";
 import {
   infiniteQueryOptions,
+  replaceEqualDeep,
   useInfiniteQuery,
   useQuery,
   useQueryClient,
@@ -1250,6 +1251,27 @@ export function useThreadHostFilePreview(
   });
 }
 
+function reuseUnchangedTimelineResponse(
+  previous: ThreadTimelineResponse | undefined,
+  next: ThreadTimelineResponse,
+): ThreadTimelineResponse {
+  if (previous === undefined || previous === next) return next;
+
+  if (
+    previous.maxSeq !== next.maxSeq ||
+    previous.rows.length !== next.rows.length ||
+    previous.revision !== next.revision ||
+    previous.runtimeId !== next.runtimeId ||
+    previous.contextBoundarySeq !== next.contextBoundarySeq ||
+    previous.activeThinking?.id !== next.activeThinking?.id ||
+    previous.activeThinking?.updatedAt !== next.activeThinking?.updatedAt
+  ) {
+    return next;
+  }
+
+  return replaceEqualDeep(previous, next);
+}
+
 async function mergeThreadTimelineDelta(
   previous: ThreadTimelineResponse | undefined,
   response: ThreadTimelineResponse,
@@ -1490,12 +1512,14 @@ async function fetchThreadTimeline({
       fetchFull,
     );
 
-    assertCurrent(timeline);
-    admitThreadTimelineHistory(queryClient, threadId, timeline);
+    const stableTimeline = reuseUnchangedTimelineResponse(previous, timeline);
+
+    assertCurrent(stableTimeline);
+    admitThreadTimelineHistory(queryClient, threadId, stableTimeline);
     rememberThreadTimelineRuntimeId(queryClient, threadId, runtimeId);
 
     if (
-      timeline.delta === undefined &&
+      stableTimeline.delta === undefined &&
       typeof window !== "undefined" &&
       !queryClient
         .getQueryCache()
@@ -1507,14 +1531,14 @@ async function fetchThreadTimeline({
         origin: window.location.origin,
         runtimeId,
         threadId,
-        response: timeline,
-        surfaceKey: resolveLoadedTimelineSurfaceKey(threadId, timeline),
+        response: stableTimeline,
+        surfaceKey: resolveLoadedTimelineSurfaceKey(threadId, stableTimeline),
       });
 
-    settlePendingSentMessages(timeline);
-    seedMarkdownImageBoxes(timeline.imageDimensions);
+    settlePendingSentMessages(stableTimeline);
+    seedMarkdownImageBoxes(stableTimeline.imageDimensions);
 
-    return timeline;
+    return stableTimeline;
   } finally {
     if (flights.get(threadId) === flight) flights.delete(threadId);
   }

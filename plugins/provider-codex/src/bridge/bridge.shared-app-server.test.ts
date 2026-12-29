@@ -1112,6 +1112,7 @@ it("migrates an idle session off a draining shared app-server on its next turn w
   });
   vi.stubEnv("OMNYO_CODEX_IDLE_RECYCLE_BYTES", "0");
   vi.stubEnv("OMNYO_CODEX_BUSY_DRAIN_BYTES", "1");
+  vi.stubEnv("OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER", "3");
 
   const providerBusy = await startThreadWithOptions(1, "thr_mig_busy");
   const providerIdle = await startThreadWithOptions(2, "thr_mig_idle");

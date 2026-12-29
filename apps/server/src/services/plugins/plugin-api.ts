@@ -1,3 +1,4 @@
+import { registerPluginDatabaseForBackgroundCheckpoint } from "./plugin-db-checkpoint-worker.js";
 import {
   createTeamHandoffPort,
   teamHandoffPolicy,
@@ -1310,22 +1311,9 @@ export function createPluginApi(options: {
       database.pragma("journal_size_limit = 67108864");
       database.pragma("busy_timeout = 5000");
 
-      const checkpointTimer = setInterval(() => {
-        if (!database.open) {
-          stopCheckpointTimer();
-
-          return;
-        }
-
-        try {
-          database.pragma("wal_checkpoint(PASSIVE)");
-        } catch {}
-      }, 30_000);
-
-      checkpointTimer.unref?.();
-      stopDatabaseCheckpoint = () => {
-        clearInterval(checkpointTimer);
-      };
+      stopDatabaseCheckpoint = registerPluginDatabaseForBackgroundCheckpoint(
+        join(dir, "data.db"),
+      );
 
       databaseHandle = database;
       databaseHandles.push(database);

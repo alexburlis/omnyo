@@ -55,6 +55,7 @@ function makeDeps(): AppDeps {
     config: {
       dataDir: "/tmp/omnyo-skills-test",
       builtinSkillsRootPath: null,
+      inheritedSkillsRootPaths: [],
     },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
     providerRegistry: { list: () => [] },

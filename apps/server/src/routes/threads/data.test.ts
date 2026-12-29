@@ -4,6 +4,8 @@ import {
   createConnection,
   createProject,
   createThread,
+  getThread,
+  getThreadHistoryEpoch,
   migrate,
   noopNotifier,
   upsertHost,
@@ -33,29 +35,12 @@ vi.mock("../../services/threads/timeline-page-builder.js", () => ({
         options: Parameters<typeof threadTimelineBuildIdentity>[2];
       },
     ) => {
-      const row = db
-        .selectFrom("threads")
-        .selectAll()
-        .where("id", "=", args.threadId)
-        .executeTakeFirstOrThrow();
-
-      const thread: Thread = {
-        id: row.id,
-        projectId: row.projectId,
-        environmentId: row.environmentId,
-        providerId: row.providerId,
-        ownerUserId: row.ownerUserId,
-        status: row.status,
-        visibility: row.visibility,
-        title: row.title,
-        titleFallback: row.titleFallback,
-        deletedAt: row.deletedAt,
-      } as Thread;
+      const thread = getThread(db, args.threadId)! as unknown as Thread;
 
       return {
         fromCache: false,
         expiresAt: null,
-        historyEpoch: 0,
+        historyEpoch: getThreadHistoryEpoch(db, args.threadId),
         threadIdentity: threadTimelineBuildIdentity(db, thread, args.options),
         cacheTouches: [],
         profile: {},
@@ -142,7 +127,10 @@ it("hits timeline latest-rows delta cache across idle to active status transitio
         dataDir: "/tmp/omnyo-data-test",
         featureFlags: { timelineWindowEventBudget: 500 },
       },
-      providerRegistry: { get: () => undefined },
+      providerRegistry: {
+        get: () => undefined,
+        supportsManualCompaction: () => false,
+      },
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
     } as unknown as AppDeps;
 
@@ -159,10 +147,9 @@ it("hits timeline latest-rows delta cache across idle to active status transitio
     expect(idleBody.delta).toBeUndefined();
     expect(typeof idleBody.revision).toBe("string");
 
-    db.updateTable("threads")
-      .set({ status: "active" })
-      .where("id", "=", thread.id)
-      .execute();
+    db.$client
+      .prepare("UPDATE threads SET status = ? WHERE id = ?")
+      .run("active", thread.id);
 
     mockBuildState.maxSeq = 2;
     mockBuildState.rows = [row1, row2];
@@ -177,6 +164,6 @@ it("hits timeline latest-rows delta cache across idle to active status transitio
     expect(activeBody.delta).toBeDefined();
     expect(activeBody.delta.upsertRows).toEqual([row2]);
   } finally {
-    db.destroy();
+    db.$client.close();
   }
 });

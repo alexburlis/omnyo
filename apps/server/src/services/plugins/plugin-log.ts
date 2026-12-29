@@ -80,7 +80,11 @@ async function flushQueue(
 function scheduleFlush(key: string, state: PluginLogQueueState): void {
   if (state.flushing !== null) return;
 
-  state.flushing = flushQueue(key, state);
+  state.flushing = new Promise<void>((resolve) => {
+    queueMicrotask(() => {
+      void flushQueue(key, state).finally(resolve);
+    });
+  });
 }
 
 export function appendPluginLogLine(
