@@ -1,7 +1,8 @@
 import { cliCommand, defineCli } from "@omnyo/plugin-sdk";
 import { housekeepingCliCommands } from "./housekeeping-cli.js";
 import fs from "node:fs/promises";
-import { scratchDirectory } from "./managed-test-fixture.js";
+import { scratchDirectory, revokedQuarantine } from "./managed-test-fixture.js";
+import type { ManagedAllocation } from "./managed-contract.js";
 import { afterEach, expect, it } from "vitest";
 import {
   createFakePluginHost,
@@ -56,6 +57,7 @@ async function fixture(
     slowManaged?: boolean;
     machine?: boolean;
     managedFailures?: { hostId: string; message: string }[];
+    allocations?: ManagedAllocation[];
     lostStartResponse?: boolean;
     gated?: boolean;
     legacyPrune?: boolean;
@@ -260,6 +262,7 @@ async function fixture(
 
     return {
       failures: options.managedFailures ?? [],
+      allocations: options.allocations ?? [],
       ...(options.machine
         ? {
             policy: {
@@ -389,6 +392,29 @@ it("coalesces simultaneous starts and recovers a lost response with the original
   expect(await f.host.api.storage.kv.get("managed-cleanup.policy.v1")).toEqual(
     f.settings,
   );
+});
+
+it("reports revoked quarantine without a hold and counts only local logical sizes", async () => {
+  const f = await fixture({
+    allocations: [
+      revokedQuarantine(),
+      { ...revokedQuarantine(), hostId: "host_peer" },
+    ],
+  });
+
+  await f.service.run({
+    hostId: "host_test",
+    budget: { ...defaultHousekeepingBudget },
+  });
+  await f.closed;
+  await f.service.reconcile();
+  const run = (await f.service.status()).hosts[0]?.lastRun;
+  const stage = run?.stages.find((entry) => entry.name === "managed-scratch");
+  expect(stage).toMatchObject({
+    state: "held",
+    bytes: null,
+    reason: expect.stringContaining("150 recorded logical bytes"),
+  });
 });
 
 it("reports an incomplete global managed inventory as held without leaking host details", async () => {

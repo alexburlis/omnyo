@@ -13,6 +13,94 @@ import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/h
 import hostEntry from "./host.js";
 import { hostStorageContract } from "./host-contract.js";
 import plugin from "./server.js";
+import {
+  managedFixture,
+  TEST_HOST,
+  TEST_OWNER,
+  TEST_STORAGE,
+} from "./managed-test-fixture.js";
+
+it("protects managed outputs without thread markers at expiry, bulk, single and large-file boundaries", async () => {
+  const fixture = await managedFixture();
+  const rootPath = path.join(fixture.root, "thread-storage");
+  const trash = ".omnyo-trash-thr_kept-interrupted";
+  const names = ["thr_kept", "thr_kept2", trash];
+  const output = path.join(rootPath, "thr_kept", "evidence");
+
+  const harness = experimental_createHostEntryHarness(hostEntry, {
+    experimental_paths: {
+      dataDir: fixture.options.dataDir,
+      tempDir: fixture.root,
+    },
+  });
+
+  try {
+    for (const name of names)
+      await fs.mkdir(path.join(rootPath, name), { recursive: true });
+    await fs.writeFile(output, "only copy");
+    await fs.writeFile(path.join(rootPath, trash, "prior"), "prior version");
+
+    const allocation = await fixture.host.managedAllocate({
+      hostId: TEST_HOST,
+      ownerThreadId: TEST_OWNER,
+      projectId: null,
+      purpose: "Preserve the expected evidence",
+      disposition: "keep-until-released",
+      requestKey: "output-protection",
+      storage: { ...TEST_STORAGE, expectedOutputs: [output] },
+    });
+
+    await expect(
+      harness.experimental_call("retainedEntries", { rootPath, names }),
+    ).resolves.toEqual({ retained: ["thr_kept", trash] });
+    await expect(
+      harness.experimental_call("discardLargeFiles", {
+        rootPath,
+        names: ["thr_kept"],
+        minBytes: 1,
+      }),
+    ).resolves.toEqual({ removed: [] });
+    await expect(
+      harness.experimental_call("discard", {
+        rootPath,
+        names: ["thr_kept"],
+        recreate: true,
+      }),
+    ).resolves.toEqual({ removed: [] });
+    await expect(
+      harness.experimental_call("discard", {
+        rootPath,
+        names,
+        recreate: false,
+      }),
+    ).resolves.toEqual({ removed: ["thr_kept2"] });
+    await expect(fs.readFile(output, "utf8")).resolves.toBe("only copy");
+    await expect(
+      fs.readFile(path.join(rootPath, trash, "prior"), "utf8"),
+    ).resolves.toBe("prior version");
+
+    await fs.writeFile(
+      path.join(
+        fixture.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+        `${allocation.id}.json`,
+      ),
+      "{",
+    );
+    await expect(
+      harness.experimental_call("discard", {
+        rootPath,
+        names: ["thr_kept"],
+        recreate: false,
+      }),
+    ).rejects.toThrow();
+    await expect(fs.readFile(output, "utf8")).resolves.toBe("only copy");
+  } finally {
+    await harness.experimental_dispose();
+    await fixture.cleanup();
+  }
+});
 
 it("retention receipts preserve owners and running children at destructive host boundaries", async () => {
   const root = await fs.realpath(

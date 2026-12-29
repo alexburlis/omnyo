@@ -103,7 +103,9 @@ function adminExact(item: ManagedAllocation) {
 }
 
 async function fixture(
-  options: Pick<Parameters<typeof createManagedHost>[0], "fault"> = {},
+  options: Pick<Parameters<typeof createManagedHost>[0], "fault"> & {
+    omitInlineWork?: boolean;
+  } = {},
 ) {
   await fs.mkdir(scratch, { recursive: true });
 
@@ -316,6 +318,7 @@ async function fixture(
 
           return {
             ...thread,
+            work: options.omitInlineWork ? null : thread.work,
             host: makeHostResponse({ id: HOST, status: "connected" }),
           };
         },
@@ -507,6 +510,43 @@ async function fixture(
     subscriptions,
   };
 }
+
+it("previews output matches only for the native owner and grants nothing", async () => {
+  const f = await fixture();
+  const item = await f.allocate();
+  const dest = path.join(f.directory, "copy");
+  await fs.writeFile(path.join(item.path, "working"), "proof");
+  await fs.writeFile(dest, "proof");
+  const inspected = await f.inspect(item);
+
+  const request = {
+    action: "verify-outputs",
+    ...exact(inspected),
+    closeout: {
+      outcome: "success",
+      retainedOutputs: [
+        {
+          sourceRelativePath: "working",
+          path: dest,
+          reason: "result",
+          removalCondition: "manual",
+        },
+      ],
+    },
+  };
+
+  await expect(
+    f.service.owner({ request }, f.context(OTHER)),
+  ).rejects.toThrow();
+  const result = await f.service.owner({ request }, f.context());
+  expect(result.allocations[0]).toMatchObject({
+    revision: inspected.revision,
+    grant: null,
+    outputPreview: { outputs: [{ path: dest, sourceRelativePath: "working" }] },
+  });
+  expect((await f.inspect(item)).outputPreview).toBeUndefined();
+  expect(f.calls).not.toContain("managedTransition");
+});
 
 it("derives native identity and host, separates identical request keys, and rejects client owner grants", async () => {
   const f = await fixture();
@@ -863,7 +903,7 @@ it.each(["missing", "before", "after"] as const)(
     }
 
     await expect(f.release(allocation, outputs)).rejects.toThrow(
-      stage === "missing" ? "ENOENT" : "unknown",
+      stage === "missing" ? "missing" : "unknown",
     );
 
     if (stage !== "after") await fs.writeFile(keeper, "unrelated");
@@ -927,6 +967,34 @@ it("preserves a native-release grant across a normal follow-up turn changing pro
     grant: { kind: "native-release" },
   });
 });
+
+it.each(["before", "after"] as const)(
+  "distinguishes a response lost %s a host closeout from a new producer's permission",
+  async (stage) => {
+    const f = await fixture();
+    const owner = f.threads.get(OWNER)!;
+    f.threads.set(OWNER, {
+      ...owner,
+      work: settledWork({ producerEpoch: "a".repeat(64) }),
+    });
+    const item = await f.allocate();
+    f.failNativeRelease(stage);
+    await expect(f.release(item)).rejects.toThrow("unknown");
+    f.failNativeRelease(null);
+    f.threads.set(OWNER, {
+      ...owner,
+      work: settledWork({ producerEpoch: "b".repeat(64) }),
+    });
+    f.restart();
+    f.calls.length = 0;
+    const current = (await f.service.reconcile()).allocations[0]!;
+
+    if (stage === "after") expect(current.grant?.kind).toBe("native-release");
+    else expect(current.grant).toBeNull();
+    expect(f.calls).not.toContain("managedOwnerDecision");
+    expect(f.calls).not.toContain("managedTransition");
+  },
+);
 
 it("does not grant a recovered closeout over a new inventory", async () => {
   const f = await fixture();
@@ -1318,6 +1386,54 @@ it("preserves consumer holds, rechecks settled consumers for each transition and
     (await f.service.request({ action: "purge", ...adminExact(item) }))
       .allocations[0]?.phase,
   ).toBe("removed");
+});
+
+it("recovery preview reads only the selected host and never advances a grant", async () => {
+  const f = await fixture();
+  const item = await f.release(await f.allocate());
+
+  const revoked = await f.native.managedOwnerDecision({
+    ...exact(item),
+    actorThreadId: OWNER,
+    decision: { action: "owner-unarchived" },
+  });
+
+  f.calls.length = 0;
+
+  const result = await f.service.request({
+    action: "recovery-preview",
+    hostId: HOST,
+  });
+
+  expect(result.allocations).toMatchObject([
+    { id: item.id, revision: revoked.revision, grant: null },
+  ]);
+  expect(f.calls).toEqual(["managedList", "managedListErrors"]);
+});
+
+it("binds purge eligibility to owner activity so a blocked preview cannot later authorize a purge", async () => {
+  const f = await fixture();
+  const item = await f.release(await f.allocate());
+
+  const q = (await f.service.request({ action: "review", ...adminExact(item) }))
+    .allocations[0]!;
+
+  f.setClock(1000 + MANAGED_HOLDING_MS);
+  const items = [adminExact(q)];
+  const owner = f.threads.get(OWNER)!;
+  f.threads.set(OWNER, { ...owner, queuedMessageCount: 1 });
+  const preview = await f.service.request({ action: "purge-preview", items });
+  expect(preview.preview?.eligibleCount).toBe(0);
+  expect(preview.allocations[0]?.hold?.message).toContain("queued");
+  f.threads.set(OWNER, owner);
+  await expect(
+    f.service.request({
+      action: "purge-batch",
+      items,
+      previewDigest: preview.preview!.digest,
+    }),
+  ).rejects.toThrow("preview changed");
+  expect((await f.native.managedList())[0]?.phase).toBe("quarantined");
 });
 
 it("permits exact explicit purge with automatic expiry off, reports partial batch failures and serializes duplicate reconciliation", async () => {
@@ -2092,6 +2208,13 @@ it("consumes an archived owner's advance disposition once and preserves restore 
   item = await f.release(item);
   expect(item.grant?.kind).toBe("native-release");
   item = (await f.service.reconcile()).allocations[0]!;
+  expect(item).toMatchObject({
+    phase: "proposed",
+    grant: { recovery: true },
+    reviewedAt: null,
+  });
+  item = (await f.service.request({ action: "review", ...adminExact(item) }))
+    .allocations[0]!;
   expect(item.phase).toBe("quarantined");
   item = (await f.service.request({ action: "restore", ...adminExact(item) }))
     .allocations[0]!;
@@ -2161,6 +2284,103 @@ it("uses the same deletion token for current metadata and the later authoritativ
   ).allocations[0]!;
   expect(item.phase).toBe("kept");
   expect(item.grant).toBeNull();
+});
+
+it("keeps a native release across ordinary work and detects missed reopen events from core", async () => {
+  const f = await fixture();
+  const owner = f.threads.get(OWNER)!;
+
+  const setRevision = (revision?: number) =>
+    f.threads.set(OWNER, {
+      ...owner,
+      work: settledWork({ unarchiveRevision: revision }),
+    });
+
+  setRevision(0);
+  const proposal = await f.release(await f.allocate());
+  f.restart();
+  setRevision();
+  const held = (await f.service.reconcile()).allocations[0]!;
+  expect(held.grant).toEqual(proposal.grant);
+  expect(held.hold?.message).toContain("reopen history");
+  setRevision(0);
+  expect((await f.service.reconcile()).allocations[0]?.grant).toEqual(
+    proposal.grant,
+  );
+  setRevision(1);
+
+  const reviewed = await f.service.request({
+    action: "review",
+    ...adminExact(proposal),
+  });
+
+  expect(reviewed.allocations[0]?.hold?.message).toContain("lifecycle changed");
+  expect((await f.service.reconcile()).allocations[0]?.grant).toBeNull();
+  expect(f.calls).not.toContain("managedTransition");
+});
+
+it("revokes an old grant before an offline reopen can renew a quarantine without review", async () => {
+  const f = await fixture({ omitInlineWork: true });
+
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
+  const owner = f.threads.get(OWNER)!;
+
+  const setRevision = (unarchiveRevision: number) =>
+    f.threads.set(OWNER, {
+      ...owner,
+      work: settledWork({ unarchiveRevision }),
+    });
+
+  setRevision(2);
+  const proposal = await f.release(await f.allocate());
+  f.restart();
+  setRevision(1);
+  await expect(f.release(proposal)).rejects.toThrow("reopen history");
+  setRevision(2);
+  const quarantined = (await f.service.reconcile()).allocations[0]!;
+  expect(quarantined.phase).toBe("quarantined");
+  f.restart();
+  setRevision(3);
+  const renewedAt = 1000 + MANAGED_HOLDING_MS;
+  f.setClock(renewedAt);
+  await expect(f.release(quarantined)).rejects.toThrow(
+    "prior grant was revoked",
+  );
+  const revoked = await f.inspect(quarantined);
+  expect(revoked.grant).toBeNull();
+  expect(await f.release(revoked)).toMatchObject({
+    grant: { recovery: true },
+    reviewedAt: null,
+    quarantinedAt: renewedAt,
+  });
+  f.setClock(renewedAt + MANAGED_HOLDING_MS);
+  expect((await f.service.reconcile()).allocations[0]).toMatchObject({
+    phase: "quarantined",
+    reviewedAt: null,
+  });
+});
+
+it("detects an offline reopen from a changed archive timestamp before using a native grant", async () => {
+  const f = await fixture();
+  const proposal = await f.release(await f.allocate());
+  const archived = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+  f.threads.set(OWNER, archived);
+  await f.service.lifecycle("thread.archived", archived);
+  f.restart();
+  f.threads.set(OWNER, { ...archived, archivedAt: 2000 });
+
+  const result = await f.service.request({
+    action: "review",
+    ...adminExact(proposal),
+  });
+
+  expect(result.allocations[0]?.hold?.message).toContain("lifecycle changed");
+  expect((await f.service.reconcile()).allocations[0]?.grant).toBeNull();
+  expect(f.calls).not.toContain("managedTransition");
 });
 
 it("carries offline unarchive revocation across rearchive before renewing the genuinely new end", async () => {
@@ -2471,6 +2691,7 @@ it("revokes legacy grants without an epoch acknowledgment even when the current 
   const item = (await f.service.reconcile()).allocations[0]!;
   expect(item.phase).toBe("quarantined");
   expect(item.grant).toBeNull();
+  expect(item.revocation?.reason).toBe("owner-ack-missing");
 });
 
 it("preserves persisted native-release grants across coordinator restarts without requiring in-memory freshNativeGrants", async () => {
@@ -2490,6 +2711,187 @@ it("preserves persisted native-release grants across coordinator restarts withou
   item = (await f.service.reconcile()).allocations[0]!;
   expect(item.phase).toBe("quarantined");
   expect(item.grant?.kind).toBe("native-release");
+});
+
+it.each(["unavailable", "moved", "deleting"] as const)(
+  "holds a reviewed quarantine while owner facts are %s, then rechecks before expiry",
+  async (scenario) => {
+    const f = await fixture();
+    await f.configure({
+      mode: "owner-approved",
+      automaticExpiry: true,
+      quarantineBudgetBytes: 100000,
+    });
+    const item = await f.allocate("disposable-when-owner-ends");
+    await fs.writeFile(path.join(item.path, "proof"), "original");
+    const archived = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+    f.threads.set(OWNER, archived);
+    const original = (await f.service.reconcile()).allocations[0]!;
+    expect(original.phase).toBe("quarantined");
+    f.setClock(1000 + MANAGED_HOLDING_MS);
+    f.restart();
+    f.calls.length = 0;
+
+    if (scenario === "unavailable") f.unavailable.add(OWNER);
+    else if (scenario === "moved")
+      f.threads.set(OWNER, { ...archived, projectId: "proj_moved" });
+    else
+      f.threads.set(OWNER, {
+        ...archived,
+        deletedAt: 2000,
+        queuedMessageCount: 1,
+      });
+
+    const paused = (await f.service.reconcile()).allocations[0]!;
+    expect(paused).toMatchObject({
+      phase: "quarantined",
+      grant: original.grant,
+      revision: original.revision,
+      reviewedAt: original.reviewedAt,
+      quarantinedAt: original.quarantinedAt,
+      hold: { code: "coordinator-hold" },
+    });
+
+    const manual = await f.service.request({
+      action: "purge",
+      ...adminExact(original),
+    });
+
+    expect(manual.allocations[0]?.hold?.code).toBe("coordinator-hold");
+    expect(f.calls).not.toContain("managedOwnerDecision");
+    expect(f.calls).not.toContain("managedTransition");
+    expect(await fs.readFile(path.join(paused.path, "proof"), "utf8")).toBe(
+      "original",
+    );
+
+    f.unavailable.delete(OWNER);
+    f.threads.set(
+      OWNER,
+      scenario === "deleting" ? { ...archived, deletedAt: 2000 } : archived,
+    );
+    f.restart();
+    expect((await f.service.reconcile()).allocations[0]?.phase).toBe("removed");
+    expect(f.calls).not.toContain("managedOwnerDecision");
+  },
+);
+
+it("requires a fresh producer closeout for a revoked keeper across a new archive", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
+  const allocated = await f.allocate("disposable-when-owner-ends");
+  const source = path.join(allocated.path, "proof");
+  const copy = path.join(f.directory, "copy");
+  await fs.writeFile(source, "evidence");
+  await fs.copyFile(source, copy);
+  await f.release(allocated, [
+    {
+      path: copy,
+      sourceRelativePath: "proof",
+      reason: "Evidence",
+      removalCondition: "Review ends",
+    },
+  ]);
+  const owner = f.threads.get(OWNER)!;
+  f.threads.set(OWNER, { ...owner, archivedAt: 1000 });
+  const sealed = (await f.service.reconcile()).allocations[0]!;
+  expect(sealed.phase).toBe("quarantined");
+  f.threads.set(OWNER, owner);
+
+  const reopened = (await f.service.lifecycle("thread.unarchived", owner))
+    .allocations[0]!;
+
+  expect(reopened.revocation?.reason).toBe("owner-unarchived");
+  f.restart();
+  f.calls.length = 0;
+  f.threads.set(OWNER, { ...owner, archivedAt: 2000 });
+  f.setClock(2000 + MANAGED_HOLDING_MS);
+  const current = (await f.service.reconcile()).allocations[0]!;
+  expect(current.grant).toBeNull();
+  expect(current.hold?.message).toContain("explicit producer closeout");
+  expect(f.calls).not.toContain("managedOwnerDecision");
+  expect(f.calls).not.toContain("managedTransition");
+});
+
+it("preserves a pending owner-end acknowledgment through a failed lookup", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 100000,
+  });
+  await f.allocate("disposable-when-owner-ends");
+  const archived = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+  f.threads.set(OWNER, archived);
+  f.failOwnerEnd("after");
+  expect((await f.service.reconcile()).failures).toHaveLength(1);
+  const saved = (await f.native.managedList())[0]!;
+  f.failOwnerEnd(null);
+  f.unavailable.add(OWNER);
+  f.calls.length = 0;
+  f.restart();
+  expect((await f.service.reconcile()).allocations[0]).toMatchObject({
+    grant: saved.grant,
+    revision: saved.revision,
+    hold: { code: "coordinator-hold" },
+  });
+  f.unavailable.delete(OWNER);
+  f.restart();
+  expect((await f.service.reconcile()).allocations[0]).toMatchObject({
+    phase: "quarantined",
+    grant: saved.grant,
+  });
+  expect(f.calls).not.toContain("managedOwnerDecision");
+});
+
+it("requires explicit review of a renewed quarantine and starts a fresh restore window", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
+  await f.allocate("disposable-when-owner-ends");
+  const owner = f.threads.get(OWNER)!;
+  f.threads.set(OWNER, { ...owner, archivedAt: 1000 });
+  expect((await f.service.reconcile()).allocations[0]?.phase).toBe(
+    "quarantined",
+  );
+  f.threads.set(OWNER, owner);
+
+  const reopened = (await f.service.lifecycle("thread.unarchived", owner))
+    .allocations[0]!;
+
+  const renewedAt = 1000 + MANAGED_HOLDING_MS;
+  f.setClock(renewedAt);
+  const renewed = await f.release(reopened);
+  expect(renewed).toMatchObject({
+    phase: "quarantined",
+    grant: { kind: "native-release", recovery: true },
+    reviewedAt: null,
+    quarantinedAt: renewedAt,
+  });
+  f.restart();
+  f.calls.length = 0;
+  f.setClock(renewedAt + MANAGED_HOLDING_MS - 1);
+  expect((await f.service.reconcile()).allocations[0]?.reviewedAt).toBeNull();
+  expect(f.calls).not.toContain("managedReview");
+  expect(f.calls).not.toContain("managedTransition");
+
+  const approved = await f.service.request({
+    action: "review",
+    ...adminExact(renewed),
+  });
+
+  expect(approved.allocations[0]?.reviewedAt).not.toBeNull();
+  expect((await f.service.reconcile()).allocations[0]?.phase).toBe(
+    "quarantined",
+  );
+  f.setClock(renewedAt + MANAGED_HOLDING_MS);
+  expect((await f.service.reconcile()).allocations[0]?.phase).toBe("removed");
 });
 
 it("preserves reloaded grants bound to the exact current consumed owner-end token", async () => {

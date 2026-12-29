@@ -70,6 +70,52 @@ export const managedStorageSchema = z
   })
   .strict();
 
+const sourceRelativePath = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(
+    (value) =>
+      !/[\\:\0]/u.test(value) &&
+      value
+        .split("/")
+        .every((part) => part !== "" && part !== "." && part !== ".."),
+    "Use a slash-separated path inside the allocation.",
+  );
+
+export const outputVerificationSchema = z
+  .object({
+    version: z.literal(1),
+    verifiedAt: z.number(),
+    outputs: z
+      .array(
+        z
+          .object({
+            path: physicalPath,
+            sourceRelativePath: sourceRelativePath.optional(),
+            sha256: z.string().regex(/^[0-9a-f]{64}$/),
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict();
+
+export const displayedVerificationSchema = outputVerificationSchema.extend({
+  outputs: z
+    .array(
+      outputVerificationSchema.shape.outputs.element.partial({ sha256: true }),
+    )
+    .max(100),
+});
+
+export const revocationSchema = z
+  .object({
+    at: z.number(),
+    reason: z.string().min(1),
+  })
+  .strict();
+
 export const managedCloseoutSchema = z
   .object({
     outcome: z.enum(["success", "failure", "cancelled"]),
@@ -78,6 +124,11 @@ export const managedCloseoutSchema = z
         z
           .object({
             path: physicalPath,
+            sourceRelativePath: sourceRelativePath
+              .optional()
+              .describe(
+                "For a copy, give its source relative to the allocation. Omit only for outputs produced directly outside scratch.",
+              ),
             reason: z.string().trim().min(1).max(1000),
             removalCondition: z.string().trim().min(1).max(1000),
           })
@@ -149,6 +200,7 @@ export const managedGrantSchema = z
     kind: z.enum(["native-release", "owner-ended", "admin-override"]),
     at: z.number(),
     producer: managedProducerProofSchema.optional(),
+    recovery: z.literal(true).optional(),
   })
   .strict();
 
@@ -166,7 +218,6 @@ export const managedPhaseSchema = z.enum([
 
 export type ManagedPhase = z.infer<typeof managedPhaseSchema>;
 
-/** Explicit 3-state lifecycle mapped from detailed host phases. */
 export type ManagedLifecycleState =
   | {
       kind: "active";
@@ -301,6 +352,9 @@ export const managedAllocationSchema = z
     disposition: managedDispositionSchema,
     storage: managedStorageSchema.nullable().default(null),
     closeout: managedCloseoutSchema.nullable().default(null),
+    outputVerification: displayedVerificationSchema.optional(),
+    outputPreview: outputVerificationSchema.optional(),
+    revocation: revocationSchema.optional(),
     createdAt: z.number(),
     revision: z.number().int().positive(),
     phase: managedPhaseSchema,
@@ -376,6 +430,13 @@ export const managedOwnerRequestSchema = z
       z.object({ action: z.literal("inspect"), id: managedIdSchema }).strict(),
       z
         .object({
+          action: z.literal("verify-outputs"),
+          ...exactFields,
+          closeout: managedCloseoutSchema,
+        })
+        .strict(),
+      z
+        .object({
           action: z.enum(["keep", "reuse"]),
           ...exactFields,
           reason: z.string().trim().min(1).max(1000),
@@ -415,6 +476,12 @@ export type ManagedOwnerRequest = z.infer<typeof managedOwnerRequestSchema>;
 
 export const managedAdminRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }).strict(),
+  z
+    .object({
+      action: z.literal("recovery-preview"),
+      hostId: managedHostIdSchema.optional(),
+    })
+    .strict(),
   z
     .object({
       action: z.literal("namespace-preview"),
@@ -518,11 +585,27 @@ export const managedHostAllocateSchema = z
   })
   .strict();
 
+export const revocationCauseSchema = z.enum([
+  "allocation-changed",
+  "producer-changed",
+  "owner-end-changed",
+  "owner-ack-missing",
+  "owner-unarchived",
+]);
+
+export type RevocationCause = z.infer<typeof revocationCauseSchema>;
+
 export const managedHostDecisionSchema = z
   .object({
     ...exactFields,
     actorThreadId: managedThreadIdSchema,
     decision: z.discriminatedUnion("action", [
+      z
+        .object({
+          action: z.literal("verify-outputs"),
+          closeout: managedCloseoutSchema,
+        })
+        .strict(),
       z
         .object({
           action: z.enum(["keep", "reuse"]),
@@ -551,8 +634,12 @@ export const managedHostDecisionSchema = z
         })
         .strict(),
       z.object({ action: z.literal("consumer-release") }).strict(),
+      z.object({ action: z.literal("owner-ended") }).strict(),
       z
-        .object({ action: z.enum(["owner-ended", "owner-unarchived"]) })
+        .object({
+          action: z.literal("owner-unarchived"),
+          cause: revocationCauseSchema.optional(),
+        })
         .strict(),
     ]),
   })
@@ -604,7 +691,12 @@ export const managedHostContract = defineRpcContract({
     output: managedAllocationSchema,
   },
   managedList: {
-    input: z.object({ id: managedIdSchema }).strict().nullable(),
+    input: z
+      .union([
+        z.object({ id: managedIdSchema }).strict(),
+        z.literal("recovery-preview"),
+      ])
+      .nullable(),
     output: z.array(managedAllocationSchema),
   },
   managedListErrors: {

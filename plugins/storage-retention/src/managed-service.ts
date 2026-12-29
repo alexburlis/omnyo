@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { canPurge } from "./managed-recovery-preview.js";
 import type { PluginAgentToolContext, PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -18,6 +19,7 @@ import {
   type ManagedAllocation,
   type ManagedPolicy,
   type ManagedPolicyDraft,
+  type RevocationCause,
   type ManagedState,
 } from "./managed-contract.js";
 
@@ -69,6 +71,7 @@ const endsSchema = z.record(
       sequence: z.number().int().nonnegative(),
       endAt: z.number().nonnegative().nullable().optional(),
       lastUnarchiveSequence: z.number().int().nonnegative().optional(),
+      unarchiveRevision: z.number().int().nonnegative().optional(),
     })
     .strict(),
 );
@@ -183,6 +186,23 @@ function ownerBinding(item: ManagedAllocation) {
   return digest([item.hostId, item.projectId, item.ownerThreadId, item.id]);
 }
 
+function isOwner(item: ManagedAllocation, thread: Thread) {
+  return (
+    thread.id === item.ownerThreadId &&
+    thread.projectId === item.projectId &&
+    "host" in thread &&
+    thread.host?.id === item.hostId
+  );
+}
+
+function hasRetainedOutputs(item: ManagedAllocation) {
+  return Boolean(
+    item.storage?.expectedOutputs?.length ||
+    item.closeout?.retainedOutputs.length ||
+    item.outputVerification?.outputs.length,
+  );
+}
+
 function producerBinding(
   item: ManagedAllocation,
   revision: number,
@@ -241,6 +261,15 @@ function ownerEndApplied(item: ManagedAllocation, intent: OwnerEndIntent) {
     item.grant?.kind === "owner-ended" &&
     item.reviewedAt === null &&
     (item.phase === "proposed" || item.phase === "quarantined")
+  );
+}
+
+function archiveChanged(proof: EndProof | undefined, at: number | null) {
+  return (
+    proof?.kind === "archived" &&
+    proof.endAt != null &&
+    at !== null &&
+    proof.endAt !== at
   );
 }
 
@@ -565,19 +594,37 @@ export function createManagedService(
     return endsSchema.parse((await api.storage.kv.get(ENDS_KEY)) ?? {});
   }
 
-  async function observeOwner(thread: Thread, settled: boolean) {
+  async function observeOwner(
+    thread: Thread,
+    settled: boolean,
+    revision = thread.work?.unarchiveRevision,
+  ) {
     const stored = await ends();
     const previous = stored[thread.id];
     const end = currentEnd(thread, previous);
 
     if (
+      revision !== undefined &&
+      previous?.unarchiveRevision !== undefined &&
+      revision < previous.unarchiveRevision
+    )
+      return previous;
+
+    const changed =
+      revision !== undefined && previous?.unarchiveRevision !== revision;
+
+    const reopened = changed && previous?.unarchiveRevision !== undefined;
+
+    if (
       end === null &&
+      !changed &&
       (previous === undefined || previous.kind === "unarchived")
     )
       return previous;
 
     if (
       end !== null &&
+      !changed &&
       previous?.kind === end.kind &&
       previous.endAt === end.at &&
       previous.settled === settled &&
@@ -595,9 +642,18 @@ export function createManagedService(
       sequence,
       endAt: end?.at ?? null,
       lastUnarchiveSequence:
-        end === null ? sequence : unarchiveSequence(previous),
+        reopened ||
+        (end === null &&
+          previous !== undefined &&
+          previous.kind !== "unarchived") ||
+        (end?.kind === "archived" && archiveChanged(previous, end.at))
+          ? sequence
+          : unarchiveSequence(previous),
     };
 
+    const knownRevision = revision ?? previous?.unarchiveRevision;
+
+    if (knownRevision !== undefined) observed.unarchiveRevision = knownRevision;
     stored[thread.id] = observed;
     await api.storage.kv.set(ENDS_KEY, stored);
 
@@ -689,15 +745,29 @@ export function createManagedService(
     try {
       const { thread, work } = await threadFacts(threadId, signal);
       const message = workHold(thread, work);
+      const revision = work.unarchiveRevision;
+
+      if (
+        proof?.unarchiveRevision !== undefined &&
+        (revision === undefined || revision < proof.unarchiveRevision)
+      )
+        return {
+          message:
+            "The owner's reopen history cannot be verified. Cleanup will retry.",
+          ended: false,
+          end: null,
+          thread: null,
+        };
 
       return {
         message,
         ended: thread.archivedAt !== null || thread.deletedAt !== null,
         end: currentEnd(thread, proof),
         producerEpoch: work.producerEpoch,
+        unarchiveRevision: revision,
         thread,
       };
-    } catch (error) {
+    } catch {
       active(signal);
 
       if (proof?.kind === "deleted" && proof.settled)
@@ -716,7 +786,8 @@ export function createManagedService(
         };
 
       return {
-        message: `The chat's current state is unknown: ${error instanceof Error ? error.message : String(error)}`,
+        message:
+          "The chat's current state is unknown. Cleanup will retry when its lifecycle and work can be verified.",
         ended: false,
         end: null,
         thread: null,
@@ -724,10 +795,44 @@ export function createManagedService(
     }
   }
 
+  async function grantIssue(
+    item: ManagedAllocation,
+    end: EndToken | null,
+    revision?: number,
+  ) {
+    if (item.grant === null)
+      return "A current owner grant is required before cleanup.";
+
+    if (item.grant.kind === "admin-override") return null;
+
+    const proof = (await ends())[item.ownerThreadId];
+
+    if (
+      (proof && proof.kind !== "unarchived" && end === null) ||
+      (proof?.unarchiveRevision !== undefined &&
+        revision !== undefined &&
+        revision !== proof.unarchiveRevision) ||
+      (end?.kind === "archived" && archiveChanged(proof, end.at)) ||
+      (await acknowledgedSequence(item.id)) !== unarchiveSequence(proof)
+    )
+      return "The owner lifecycle changed. Reconcile this allocation before cleanup.";
+
+    if (item.grant.kind === "owner-ended") {
+      const consumed = endTokenSchema
+        .nullish()
+        .parse(await api.storage.kv.get(CONSUMED_END_KEY + item.id));
+
+      if (!end || !consumed || !sameEnd(end, consumed))
+        return "The owner's end cannot be confirmed. Reconcile this allocation before cleanup.";
+    }
+
+    return null;
+  }
+
   async function admission(
     item: ManagedAllocation,
     signal?: AbortSignal,
-    expectedEnd?: EndToken,
+    expectedEnd?: EndToken | "current-grant",
   ) {
     const ids = [
       item.ownerThreadId,
@@ -747,11 +852,27 @@ export function createManagedService(
       if (fact.message !== null) return `${fact.id}: ${fact.message}`;
 
       if (
-        expectedEnd !== undefined &&
         fact.id === item.ownerThreadId &&
-        (fact.end === null || !sameEnd(fact.end, expectedEnd))
+        fact.thread !== null &&
+        !isOwner(item, fact.thread)
       )
-        return "The allocation owner's lifecycle changed before cleanup.";
+        return "The allocation owner, project or machine could not be verified.";
+
+      if (fact.ended && fact.end === null)
+        return "The authoritative end has no known generation timestamp.";
+
+      if (fact.id === item.ownerThreadId && expectedEnd !== undefined) {
+        if (expectedEnd === "current-grant") {
+          const issue = await grantIssue(
+            item,
+            fact.end,
+            fact.unarchiveRevision,
+          );
+
+          if (issue !== null) return issue;
+        } else if (fact.end === null || !sameEnd(fact.end, expectedEnd))
+          return "The allocation owner's lifecycle changed before cleanup.";
+      }
 
       if (fact.id !== item.ownerThreadId && !fact.ended)
         return `${fact.id}: This consumer's declared use remains open. It must end authoritatively or release its hold through the native tool.`;
@@ -760,10 +881,15 @@ export function createManagedService(
     return null;
   }
 
+  function grantHold(item: ManagedAllocation, signal?: AbortSignal) {
+    return admission(item, signal, "current-grant");
+  }
+
   async function collect(
     signal: AbortSignal = disposal.signal,
     includePreviousFailures = true,
-    lookup: { id: string } | null = null,
+    lookup: { id: string } | "recovery-preview" | null = null,
+    selectedHost?: string,
   ): Promise<ManagedState> {
     active(signal);
 
@@ -773,7 +899,11 @@ export function createManagedService(
       observations(),
     ]);
 
-    const hostIds = [...new Set(z.array(z.string()).parse(saved ?? []))].sort();
+    const knownHosts = new Set(z.array(z.string()).parse(saved ?? []));
+
+    if (selectedHost && !knownHosts.has(selectedHost))
+      throw new Error("This machine has no registered managed inventory.");
+    const hostIds = selectedHost ? [selectedHost] : [...knownHosts].sort();
 
     const hosts =
       hostIds.length === 0 ? [] : await api.sdk.hosts.list({ signal });
@@ -802,13 +932,14 @@ export function createManagedService(
             if (
               items.some((item) => item.hostId !== hostId) ||
               (lookup !== null &&
+                lookup !== "recovery-preview" &&
                 (items.length > 1 ||
                   items.some((item) => item.id !== lookup.id)))
             )
               throw new Error("The allocation inventory identity changed.");
 
             const listErrors =
-              lookup === null
+              lookup === null || lookup === "recovery-preview"
                 ? await worker.call("managedListErrors", null, {
                     hostId,
                     signal,
@@ -974,7 +1105,11 @@ export function createManagedService(
     return item;
   }
 
-  function revokeGrant(item: ManagedAllocation, signal?: AbortSignal) {
+  function revokeGrant(
+    item: ManagedAllocation,
+    cause: RevocationCause,
+    signal?: AbortSignal,
+  ) {
     active(signal);
     freshNativeGrants.delete(item.id);
 
@@ -984,13 +1119,33 @@ export function createManagedService(
         {
           ...exact(item),
           actorThreadId: item.ownerThreadId,
-          decision: { action: "owner-unarchived" },
+          decision: { action: "owner-unarchived", cause },
         },
         { hostId: item.hostId, signal },
       )
       .catch((error: unknown) => {
         throw new OwnerDecisionFailure("owner-unarchived", error);
       });
+  }
+
+  async function revokeStaleGrant(
+    item: ManagedAllocation,
+    sequence: number,
+    signal?: AbortSignal,
+  ) {
+    if (item.grant === null || item.grant.kind === "admin-override")
+      return item;
+    const acknowledged = await acknowledgedSequence(item.id);
+
+    if (acknowledged === sequence) return item;
+
+    return revokeGrant(
+      item,
+      acknowledged === undefined || acknowledged > sequence
+        ? "owner-ack-missing"
+        : "owner-unarchived",
+      signal,
+    );
   }
 
   async function recoverOwnerEnd(
@@ -1020,7 +1175,7 @@ export function createManagedService(
     ) {
       const current =
         observed.grant?.kind === "owner-ended"
-          ? await revokeGrant(observed, signal)
+          ? await revokeGrant(observed, "allocation-changed", signal)
           : observed;
 
       await consumeOwnerEnd(current, intent.token);
@@ -1124,10 +1279,27 @@ export function createManagedService(
     if (item.phase === "removed") return item;
     const owner = await settlement(item.ownerThreadId, signal);
 
+    if (owner.thread === null && owner.end === null)
+      return held(
+        item,
+        owner.message ??
+          "The authoritative owner end has no known generation timestamp. A fresh native release is required.",
+      );
+
+    if (owner.thread !== null && !isOwner(item, owner.thread))
+      return held(
+        item,
+        "The allocation owner, project or machine could not be verified.",
+      );
+
     const proof =
       owner.thread === null
         ? (await ends())[item.ownerThreadId]
-        : await observeOwner(owner.thread, owner.message === null);
+        : await observeOwner(
+            owner.thread,
+            owner.message === null,
+            owner.unarchiveRevision,
+          );
 
     const sequence = unarchiveSequence(proof);
 
@@ -1137,35 +1309,23 @@ export function createManagedService(
     const stored = await api.storage.kv.get(CONSUMED_END_KEY + item.id);
     let consumed = stored == null ? null : endTokenSchema.parse(stored);
 
-    const sameOwner =
-      owner.thread !== null &&
-      owner.thread.id === item.ownerThreadId &&
-      owner.thread.projectId === item.projectId &&
-      "host" in owner.thread &&
-      owner.thread.host?.id === item.hostId;
+    if (owner.ended && owner.message !== null) return held(item, owner.message);
 
     const intent = ownerEndIntentSchema
       .nullish()
       .parse(await api.storage.kv.get(OWNER_END_INTENT_KEY + item.id));
 
     if (intent != null) {
-      if (token === null && owner.thread === null)
-        return held(
-          item,
-          owner.message ?? "The authoritative owner end is unavailable.",
-        );
-
       if (
         token !== null &&
         sameEnd(token, intent.token) &&
-        (owner.thread === null || sameOwner) &&
         ownerBinding(item) === intent.ownerBinding &&
         (consumed === null || !newerEnd(consumed, token))
       )
         return recoverOwnerEnd(item, intent, signal);
 
       if (item.grant?.kind === "owner-ended")
-        item = await revokeGrant(item, signal);
+        item = await revokeGrant(item, "owner-end-changed", signal);
 
       await consumeOwnerEnd(item, intent.token);
       await api.storage.kv.delete(OWNER_END_INTENT_KEY + item.id);
@@ -1192,12 +1352,12 @@ export function createManagedService(
     if (pendingRelease || item.grant?.producer) {
       if (
         token?.kind === "deleted" &&
+        !item.grant?.recovery &&
         owner.message === null &&
-        (owner.thread === null || sameOwner) &&
         (consumed === null || newerEnd(token, consumed)) &&
         item.disposition === "disposable-when-owner-ends" &&
         item.storage !== null &&
-        !item.storage.expectedOutputs?.length &&
+        !hasRetainedOutputs(item) &&
         item.snapshot !== null
       ) {
         const producer = item.grant?.producer;
@@ -1262,7 +1422,7 @@ export function createManagedService(
       const producer = item.grant?.producer;
 
       if (pendingRelease) {
-        if (!sameOwner || !epoch)
+        if (owner.thread === null || !epoch)
           return held(
             item,
             "The producer's pending closeout cannot be confirmed yet. The allocation remains protected.",
@@ -1277,12 +1437,17 @@ export function createManagedService(
             "The native owner is revising its cleanup decision.",
           );
 
+        const alreadyApplied =
+          producerReleaseApplied(item, pendingRelease) &&
+          item.revision === pendingRelease.producer.revision + 1 &&
+          item.snapshot?.digest === pendingRelease.snapshotDigest;
+
         const matches =
           pendingRelease.producer.binding ===
           producerBinding(
             item,
             pendingRelease.producer.revision,
-            epoch,
+            alreadyApplied ? pendingRelease.epoch : epoch,
             sequence,
             pendingRelease,
           );
@@ -1309,7 +1474,7 @@ export function createManagedService(
           await api.storage.kv.delete(PRODUCER_INTENT_KEY + item.id);
 
           if (item.grant?.kind === "native-release")
-            item = await revokeGrant(item, signal);
+            item = await revokeGrant(item, "producer-changed", signal);
 
           return held(
             item,
@@ -1318,11 +1483,6 @@ export function createManagedService(
         }
       }
 
-      /**
-       * Persisted native-release grants remain valid across normal follow-up turns
-       * (producerEpoch changes) and coordinator restarts unless explicitly revoked
-       * by the owner (keep/reuse/unarchive).
-       */
       if (
         producer &&
         item.grant?.kind === "native-release" &&
@@ -1333,12 +1493,7 @@ export function createManagedService(
         wakeOnIdle.add(item.ownerThreadId);
     }
 
-    if (
-      item.grant !== null &&
-      item.grant.kind !== "admin-override" &&
-      (await acknowledgedSequence(item.id)) !== sequence
-    )
-      item = await revokeGrant(item, signal);
+    item = await revokeStaleGrant(item, sequence, signal);
 
     const sameArchiveGrant =
       item.grant?.kind === "owner-ended" &&
@@ -1349,24 +1504,18 @@ export function createManagedService(
         ((item.phase === "approved" || item.phase === "quarantined") &&
           item.reviewedAt !== null)) &&
       owner.message === null &&
-      (owner.thread === null || sameOwner) &&
       consumed?.kind === "archived" &&
       token?.kind === "deleted" &&
       token.unarchiveSequence === consumed.unarchiveSequence &&
       token.at >= consumed.at;
 
-    /**
-     * Only revoke owner-ended grants if the owner resumed or the grant does not match
-     * the current consumed archive/deletion generation. Persisted native-release and
-     * admin-override grants survive coordinator restarts and follow-up turns.
-     */
     const unprovenOwnerEnded =
       item.grant?.kind === "owner-ended" &&
       !sameArchiveGrant &&
       !(token !== null && consumed !== null && sameEnd(token, consumed));
 
     if (unprovenOwnerEnded) {
-      item = await revokeGrant(item, signal);
+      item = await revokeGrant(item, "owner-end-changed", signal);
 
       return held(
         item,
@@ -1374,20 +1523,7 @@ export function createManagedService(
       );
     }
 
-    if (token === null) {
-      if (
-        owner.ended &&
-        owner.message === null &&
-        item.grant === null &&
-        item.disposition === "disposable-when-owner-ends"
-      )
-        return held(
-          item,
-          "The authoritative owner end has no known generation timestamp. A fresh native release is required.",
-        );
-
-      return item;
-    }
+    if (token === null) return item;
 
     if (item.grant !== null) {
       if (consumed === null || newerEnd(token, consumed))
@@ -1411,7 +1547,7 @@ export function createManagedService(
           "This owner end has already consumed its advance cleanup permission. A fresh native release or a new authoritative owner end is required.",
         );
 
-      if (item.storage?.expectedOutputs?.length)
+      if (hasRetainedOutputs(item))
         return held(
           item,
           "Declared output keepers require explicit producer closeout.",
@@ -1493,15 +1629,12 @@ export function createManagedService(
         if (action !== "restore") {
           if (item.hold?.code === "coordinator-hold") return item;
 
-          const message = await admission(item, signal);
+          const message = await grantHold(item, signal);
 
           if (message !== null) return held(item, message);
 
-          if (item.grant === null)
-            return held(
-              item,
-              "A native owner release is required. Nothing was removed.",
-            );
+          if (item.grant?.recovery && item.reviewedAt === null)
+            return held(item, "A recovered release requires explicit review.");
         }
       }
 
@@ -1613,7 +1746,10 @@ export function createManagedService(
       }),
       affectedCount: items.filter((item) => item.phase !== "removed").length,
       eligibleCount: items.filter(
-        (item) => item.grant !== null && item.phase === "proposed",
+        (item) =>
+          item.grant !== null &&
+          !item.grant.recovery &&
+          item.phase === "proposed",
       ).length,
       quarantinedCount: items.filter(countedQuarantine).length,
     };
@@ -1630,6 +1766,9 @@ export function createManagedService(
       active(signal);
 
       if (parsed.action === "list") return collect(signal);
+
+      if (parsed.action === "recovery-preview")
+        return collect(signal, false, "recovery-preview", parsed.hostId);
 
       if (
         parsed.action === "namespace-preview" ||
@@ -1711,11 +1850,17 @@ export function createManagedService(
       ) {
         const state = await collect(signal);
         const items: ManagedAllocation[] = [];
+        const asOf = now();
 
         for (const input of parsed.items) {
           const item = await read(input.hostId, input.id, signal);
           requireExact(item, input);
-          items.push(item);
+
+          const message = canPurge(item, asOf)
+            ? await grantHold(item, signal)
+            : null;
+
+          items.push(message === null ? item : held(item, message));
         }
 
         const selected = {
@@ -1724,16 +1869,11 @@ export function createManagedService(
             items: items.map((item) => ({
               hostId: item.hostId,
               ...exact(item),
+              eligible: canPurge(item, asOf),
             })),
           }),
           affectedCount: items.length,
-          eligibleCount: items.filter(
-            (item) =>
-              countedQuarantine(item) &&
-              item.grant !== null &&
-              item.quarantinedAt !== null &&
-              item.quarantinedAt + MANAGED_HOLDING_MS <= now(),
-          ).length,
+          eligibleCount: items.filter((item) => canPurge(item, asOf)).length,
           quarantinedCount: items.filter(countedQuarantine).length,
         };
 
@@ -1746,6 +1886,11 @@ export function createManagedService(
         const failures = [...state.failures];
 
         for (const item of items) {
+          if (!canPurge(item, asOf)) {
+            results.push(item);
+            continue;
+          }
+
           try {
             results.push(await perform(item, "purge", state.policy, signal));
           } catch (error) {
@@ -1786,7 +1931,11 @@ export function createManagedService(
       const isOverride = parsed.override === true;
 
       if (parsed.action === "review" || parsed.action === "approve") {
-        const message = isOverride ? null : await admission(item, signal);
+        const message = isOverride
+          ? null
+          : item.grant === null
+            ? await admission(item, signal)
+            : await grantHold(item, signal);
 
         if (message !== null) item = held(item, message);
         else {
@@ -1885,7 +2034,20 @@ export function createManagedService(
 
       if (thread.id !== ctx.threadId || thread.projectId !== ctx.projectId)
         throw new Error("The native owner context does not match the chat.");
-      await observeOwner(thread, workHold(thread, thread.work) === null);
+
+      const work =
+        parsed.action === "release" && !thread.work
+          ? await api.sdk.threads.experimental_work({
+              threadId: ctx.threadId,
+              signal,
+            })
+          : thread.work;
+
+      const proof = await observeOwner(
+        thread,
+        workHold(thread, work) === null,
+        work?.unarchiveRevision,
+      );
 
       if (parsed.action === "allocate") {
         if (!("host" in thread) || thread.host == null)
@@ -1988,6 +2150,46 @@ export function createManagedService(
           "The allocation changed. Inspect it before recording a decision. Recheck the owner, consumers and outputs. Use the new revision and snapshot.digest, or null when snapshot is null.",
         );
 
+      if (parsed.action === "verify-outputs") {
+        if (
+          !isOwner(item, thread) ||
+          thread.deletedAt !== null ||
+          pendingUnarchives.has(ctx.threadId)
+        )
+          throw new Error(
+            "The producer's owner or host changed. Inspect the allocation again.",
+          );
+
+        const preview = await worker.call(
+          "managedOwnerDecision",
+          {
+            ...exact(item),
+            actorThreadId: ctx.threadId,
+            decision: { action: "verify-outputs", closeout: parsed.closeout },
+          },
+          { hostId: item.hostId, signal },
+        );
+
+        if (
+          ownerBinding(item) !== ownerBinding(preview) ||
+          preview.revision !== item.revision ||
+          preview.snapshot?.digest !== item.snapshot?.digest ||
+          !preview.outputPreview ||
+          preview.outputPreview.outputs.length !==
+            parsed.closeout.retainedOutputs.length ||
+          !preview.outputPreview.outputs.every(
+            (output, index) =>
+              output.sourceRelativePath &&
+              output.path === parsed.closeout.retainedOutputs[index]?.path &&
+              output.sourceRelativePath ===
+                parsed.closeout.retainedOutputs[index]?.sourceRelativePath,
+          )
+        )
+          throw new Error("The host did not verify every requested copy.");
+
+        return { ...state, allocations: [preview] };
+      }
+
       if (parsed.action === "consumer-register") {
         const consumer = await api.sdk.threads.get({
           threadId: parsed.consumerThreadId,
@@ -2024,20 +2226,35 @@ export function createManagedService(
 
       active(signal);
 
-      const proof = (await ends())[ctx.threadId];
       const sequence = unarchiveSequence(proof);
       let updated: ManagedAllocation;
 
-      const epoch =
-        parsed.action === "release"
-          ? (
-              thread.work ??
-              (await api.sdk.threads.experimental_work({
-                threadId: ctx.threadId,
-                signal,
-              }))
-            ).producerEpoch
-          : undefined;
+      if (
+        parsed.action === "release" &&
+        (!isOwner(item, thread) || pendingUnarchives.has(ctx.threadId))
+      )
+        throw new Error(
+          "The producer's owner or host changed. Inspect the allocation again.",
+        );
+
+      if (parsed.action === "release") {
+        if (
+          proof?.unarchiveRevision !== undefined &&
+          work?.unarchiveRevision !== proof.unarchiveRevision
+        )
+          throw new Error(
+            "The owner's reopen history cannot be verified. Retry the release later.",
+          );
+
+        if ((await revokeStaleGrant(item, sequence, signal)) !== item) {
+          api.realtime.publish("managed-changed", null);
+          throw new Error(
+            "The prior grant was revoked. Inspect the allocation again before a fresh release.",
+          );
+        }
+      }
+
+      const epoch = work?.producerEpoch;
 
       if (
         parsed.action === "release" &&
@@ -2046,16 +2263,6 @@ export function createManagedService(
         thread.deletedAt === null &&
         item.snapshot !== null
       ) {
-        if (
-          !("host" in thread) ||
-          thread.host?.id !== item.hostId ||
-          thread.projectId !== item.projectId ||
-          pendingUnarchives.has(ctx.threadId)
-        )
-          throw new Error(
-            "The producer's owner or host changed. Inspect the allocation again.",
-          );
-
         const intent: ProducerIntent = {
           epoch,
           producer: {
@@ -2173,6 +2380,7 @@ export function createManagedService(
     const dueForExpiry = (item: ManagedAllocation) =>
       item.phase === "quarantined" &&
       item.grant !== null &&
+      item.reviewedAt !== null &&
       state.policy.automaticExpiry &&
       state.policy.expiryEnabledAt !== null &&
       item.quarantinedAt !== null &&
@@ -2204,6 +2412,7 @@ export function createManagedService(
             item.disposition === "disposable-when-owner-ends" &&
             item.storage?.role === "build" &&
             ((item.phase === "proposed" &&
+              !item.grant.recovery &&
               state.policy.mode === "owner-approved") ||
               item.phase === "approved")
           );
@@ -2249,6 +2458,11 @@ export function createManagedService(
       try {
         item = await advance(item, boundedSignal);
 
+        if (item.hold?.code === "coordinator-hold") {
+          results.set(key, item);
+          continue;
+        }
+
         if (
           ["quarantine-intent", "restore-intent", "purge-intent"].includes(
             item.phase,
@@ -2277,15 +2491,11 @@ export function createManagedService(
           continue;
         }
 
-        if (item.hold?.code === "coordinator-hold") {
-          results.set(key, item);
-          continue;
-        }
-
         if (
           (item.phase === "proposed" ||
             (item.phase === "quarantined" && item.reviewedAt === null)) &&
           item.grant !== null &&
+          !item.grant.recovery &&
           state.policy.mode === "owner-approved"
         ) {
           operation = "review";
@@ -2455,6 +2665,14 @@ export function createManagedService(
       const stored = await ends();
       const previous = stored[thread.id];
       const sequence = (previous?.sequence ?? 0) + 1;
+
+      const revision = thread.work?.unarchiveRevision;
+
+      const knownRevision =
+        previous?.unarchiveRevision === undefined
+          ? revision
+          : Math.max(previous.unarchiveRevision, revision ?? 0);
+
       stored[thread.id] = {
         kind:
           event === "thread.deleted"
@@ -2465,6 +2683,9 @@ export function createManagedService(
         at: now(),
         settled: workHold(thread, thread.work) === null,
         sequence,
+        ...(knownRevision !== undefined && {
+          unarchiveRevision: knownRevision,
+        }),
         endAt:
           event === "thread.deleted"
             ? thread.deletedAt
@@ -2472,7 +2693,11 @@ export function createManagedService(
               ? thread.archivedAt
               : null,
         lastUnarchiveSequence:
-          event === "thread.unarchived"
+          event === "thread.unarchived" ||
+          (previous?.unarchiveRevision !== undefined &&
+            previous.unarchiveRevision !== knownRevision) ||
+          (event === "thread.archived" &&
+            archiveChanged(previous, thread.archivedAt))
             ? sequence
             : unarchiveSequence(previous),
       };

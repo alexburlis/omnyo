@@ -79,6 +79,42 @@ owner unarchive invalidate prior removal approval. Restore and changed data cann
 reuse the same owner-end permission. A fresh native release or a genuinely new
 authoritative owner end is required.
 
+### Recover a revoked scratch allocation
+
+Use `omnyo storage managed recovery-preview --machine HOST_ID` or the
+Managed cleanup recovery view for an inventory with no cleanup decisions.
+Recorded sizes are logical bytes. Prior matches describe the last closeout.
+Missing or changed files, incomplete evidence and open consumers stay held.
+Never use an administrative override to renew a revoked grant.
+
+1. In the native owning chat, inspect the exact allocation. Account for all
+   expected and previously retained paths. Keep originals if a result is
+   missing, changed unexpectedly or still needed. Finish consumer work first.
+2. Keep copies outside all managed scratch. For thread storage, keep a
+   regular `storage-retention.json` in the owning thread folder. The host
+   checks this marker and never creates it on your behalf.
+3. To verify copies without releasing, use `ManagedScratch` action
+   `verify-outputs` with the inspected `id`, `revision`, `snapshotDigest`
+   and proposed `closeout`. For each entry in `retainedOutputs`, include
+   `path`, `reason`, `removalCondition` and `sourceRelativePath`. The latter
+   is slash-separated and relative to the current payload or quarantine.
+   The host compares SHA-256 for both sides, including directory contents
+   and relative names. It rejects links, escapes, empty copies and mismatches.
+   The scan is bounded to 20,000 entries and 64 MiB per side with a shared
+   two-second limit. If verification cannot finish, keep the allocation.
+4. Inspect the returned `outputPreview`. A match only covers the declared
+   outputs. When all other scratch is disposable, use `release` with
+   the exact inspected fields, reason and complete closeout. This rechecks
+   every output. For initial releases, omit `sourceRelativePath` only for
+   directly produced permanent outputs. Their hashes track changes without
+   proving a copy. Use an empty list only when there are no durable outputs.
+5. A renewed release requires explicit review even with automatic owner
+   approvals enabled. Renewing a revoked quarantine restarts the seven-day
+   window. Ordinary review, process, ownership, retention and consumer checks
+   still apply. The host preserves verified output records and removal
+   conditions in the plugin's managed-cleanup/output-receipts directory
+   after scratch removal.
+
 Use `vm-install` for VM setup, including guests on another disk. Use `build`
 for disposable build outputs. Other roles are `verification`, `render`,
 `source-snapshot`, and `temporary`. Each restore input records an immutable `reference` and `sha256`.

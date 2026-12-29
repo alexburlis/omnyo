@@ -13,6 +13,43 @@ import {
 } from "./managed-test-fixture.js";
 
 describe("managed allocation conservation", () => {
+  it("previews legacy revocations without creating, migrating or pruning records", async () => {
+    const f = await managedFixture();
+
+    try {
+      expect(await f.host.managedList("recovery-preview")).toEqual([]);
+      await expect(fs.stat(f.options.dataDir)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      const item = await f.allocate();
+
+      const manifestPath = path.join(
+        f.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+        item.id + ".json",
+      );
+
+      const before = JSON.stringify({
+        ...JSON.parse(await fs.readFile(manifestPath, "utf8")),
+        phase: { kind: "kept", capture: null },
+        reason: "The owner resumed; its prior cleanup grant is revoked.",
+      });
+
+      await fs.writeFile(manifestPath, before);
+      expect(await f.host.managedList("recovery-preview")).toMatchObject([
+        { id: item.id, phase: "kept", grant: null },
+      ]);
+      await fs.rename(item.path, item.path + "-moved");
+      expect(await f.host.managedList("recovery-preview")).toMatchObject([
+        { id: item.id, hold: { code: "path-missing" } },
+      ]);
+      expect(await fs.readFile(manifestPath, "utf8")).toBe(before);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it("looks up one allocation without reading unrelated broken records or refreshing snapshots", async () => {
     const fixture = await managedFixture();
 
@@ -1321,7 +1358,7 @@ it("does not persist a hold when inspection is aborted and persists deterministi
       decision: { action: "owner-ended" },
     });
 
-    expect(held.hold?.code).toBe("path-missing");
+    expect(held.hold?.code).toBe("keeper-missing");
     expect(held.revision).toBe(released.revision + 1);
   } finally {
     await f.cleanup();
@@ -1477,6 +1514,12 @@ describe("WP-8B compact manifests, auto-pruning, isolation, and admin override",
         }),
       );
 
+      await f.host.managedList("recovery-preview");
+
+      for (const id of [removedItem.id, missingItem.id])
+        await expect(
+          fs.stat(path.join(dir, `${id}.json`)),
+        ).resolves.toBeDefined();
       const listed = await f.host.managedList();
       expect(listed.map((item) => item.id).sort()).toEqual(
         [healthyItem.id, keptMissing.id, keeperMissing.id].sort(),

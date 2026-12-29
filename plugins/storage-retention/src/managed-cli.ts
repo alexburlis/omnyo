@@ -1,4 +1,5 @@
 import { output } from "./cli-output.js";
+import { recoverySummary } from "./managed-recovery-preview.js";
 import { cliCommand, PLUGIN_CLI_OUTPUT_MAX_BYTES } from "@omnyo/plugin-sdk";
 import {
   budgetScopeFields,
@@ -59,7 +60,7 @@ export function managedCliCommands(service: ManagedService) {
         {
           name: "action",
           description:
-            "list, inspect, review, approve, restore, purge, purge-preview, purge-batch, namespace-preview or namespace-reanchor",
+            "list, recovery-preview, inspect, review, approve, restore, purge, purge-preview, purge-batch, namespace-preview or namespace-reanchor",
         },
       ],
       options: {
@@ -107,32 +108,34 @@ export function managedCliCommands(service: ManagedService) {
           const allowed = new Set(
             action === "list"
               ? ["limit", "offset"]
-              : action === "namespace-preview"
-                ? ["machine"]
-                : action === "namespace-reanchor"
-                  ? ["machine", "preview-digest", "yes"]
-                  : action === "inspect"
-                    ? ["machine", "id"]
-                    : action === "purge-preview"
-                      ? ["items"]
-                      : action === "purge-batch"
-                        ? ["items", "preview-digest", "yes"]
-                        : action === "restore"
-                          ? [
-                              "machine",
-                              "id",
-                              "revision",
-                              "snapshot-digest",
-                              "yes",
-                            ]
-                          : [
-                              "machine",
-                              "id",
-                              "revision",
-                              "snapshot-digest",
-                              "override",
-                              "yes",
-                            ],
+              : action === "recovery-preview"
+                ? ["limit", "offset", "machine"]
+                : action === "namespace-preview"
+                  ? ["machine"]
+                  : action === "namespace-reanchor"
+                    ? ["machine", "preview-digest", "yes"]
+                    : action === "inspect"
+                      ? ["machine", "id"]
+                      : action === "purge-preview"
+                        ? ["items"]
+                        : action === "purge-batch"
+                          ? ["items", "preview-digest", "yes"]
+                          : action === "restore"
+                            ? [
+                                "machine",
+                                "id",
+                                "revision",
+                                "snapshot-digest",
+                                "yes",
+                              ]
+                            : [
+                                "machine",
+                                "id",
+                                "revision",
+                                "snapshot-digest",
+                                "override",
+                                "yes",
+                              ],
           );
 
           for (const [name, value] of Object.entries(options))
@@ -156,6 +159,27 @@ export function managedCliCommands(service: ManagedService) {
 
           if (options.offset !== undefined && options.limit === undefined)
             throw new Error("--offset requires --limit.");
+
+          if (action === "recovery-preview") {
+            const state = await service.request(
+              managedAdminRequestSchema.parse({
+                action,
+                hostId: options.machine,
+              }),
+            );
+
+            const { rows, ...summary } = recoverySummary(state.allocations);
+            const { offset = 0, limit = 50 } = options;
+
+            return {
+              ...summary,
+              failures: state.failures,
+              guidance:
+                "Historical receipts only. Keep files until the owner verifies outputs and renews the release. Review and a seven-day restore period still apply.",
+              allocations: rows.slice(offset, offset + limit),
+              nextOffset: offset + limit < rows.length ? offset + limit : null,
+            };
+          }
 
           const input =
             action === "list"

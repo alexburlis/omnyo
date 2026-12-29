@@ -10,7 +10,7 @@ import { createStorage } from "./storage.js";
 
 type ListInput = Parameters<PluginApi["sdk"]["threads"]["list"]>[0];
 
-for (const mode of ["released", "shared", "legacy"] as const) {
+for (const mode of ["released", "shared", "legacy", "retained"] as const) {
   it(`uses native leases for ${mode} cleanup without filtering retained history`, async () => {
     const hostId = "host_test";
 
@@ -45,6 +45,9 @@ for (const mode of ["released", "shared", "legacy"] as const) {
       pluginId: "storage-retention",
       experimental_hostEntry: true,
       experimental_callHostRpc: (call) => {
+        if (call.method === "retainedEntries")
+          return { retained: mode === "retained" ? [judge.id] : [] };
+
         if (call.method !== "discard")
           throw new Error("Unexpected host request");
         discarded.push(judge.id);
@@ -103,8 +106,9 @@ for (const mode of ["released", "shared", "legacy"] as const) {
 
     try {
       const result = await service.retryWorktreeCleanup({ hostId });
-      expect(result.retriedCount).toBe(mode === "released" ? 1 : 0);
-      expect(cleanup).toEqual(mode === "released" ? [environment.id] : []);
+      const idle = mode === "released" || mode === "retained";
+      expect(result.retriedCount).toBe(idle ? 1 : 0);
+      expect(cleanup).toEqual(idle ? [environment.id] : []);
       expect(queries[0]).toMatchObject({
         environmentId: environment.id,
         includeHidden: true,
@@ -153,7 +157,9 @@ for (const mode of ["released", "shared", "legacy"] as const) {
       } else {
         await expect(
           service.clearThread({ threadId: judge.id }),
-        ).rejects.toThrow("environment still uses");
+        ).rejects.toThrow(
+          mode === "retained" ? "retention receipt" : "environment still uses",
+        );
         expect(environmentDeleted).toBe(false);
         expect(discarded).toEqual([]);
       }

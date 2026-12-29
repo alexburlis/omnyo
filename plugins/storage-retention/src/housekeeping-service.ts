@@ -4,6 +4,7 @@ import {
 } from "./housekeeping-budget.js";
 import { randomUUID } from "node:crypto";
 import type { ManagedState } from "./managed-contract.js";
+import { recoverySummary } from "./managed-recovery-preview.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -327,19 +328,24 @@ export function createHousekeepingService(
                 ? managed.failures.filter((f) => f.hostId === item.hostId)
                 : managed.failures;
 
-            const blocked =
-              managed.allocations?.filter(
-                (a) =>
-                  a.hostId === item.hostId &&
-                  a.phase === "approved" &&
-                  a.hold !== null,
-              ) ?? [];
+            const local =
+              managed.allocations?.filter((a) => a.hostId === item.hostId) ??
+              [];
+
+            const blocked = local.filter(
+              (a) => a.phase === "approved" && a.hold !== null,
+            );
+
+            const recovery = recoverySummary(local);
 
             const details = [
               failures.length
                 ? `Managed reconciliation reported ${failures.length} ${failures.length === 1 ? "failure" : "failures"}. Check managed inventory and host availability.`
                 : "",
               describeBlockedScratch(blocked),
+              recovery.total
+                ? `${recovery.total} ${recovery.total === 1 ? "allocation needs" : "allocations need"} recovery review. ${recovery.recordedLogicalBytes} recorded logical bytes, ${recovery.unmeasured} unmeasured. Use managed recovery-preview.`
+                : "",
             ]
               .filter(Boolean)
               .join(" ");
@@ -669,7 +675,6 @@ export function createHousekeepingService(
           );
         }
 
-        // INVARIANT: Only probe connected, persistent hosts; status() must stay strictly read-only.
         const liveEligible = new Set(
           connected
             .filter(

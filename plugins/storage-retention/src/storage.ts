@@ -567,6 +567,22 @@ export function createStorage(
     };
   }
 
+  async function retainedWorkspaces(
+    hostId: string,
+    rootPath: string,
+    names: string[],
+  ) {
+    if (names.length === 0) return new Set<string>();
+
+    const { retained } = await worker.call(
+      "retainedEntries",
+      { rootPath, names },
+      { hostId, signal: lifecycle.signal },
+    );
+
+    return new Set(retained);
+  }
+
   async function releaseWorkspace(hold: WorkspaceHold) {
     for (const env of hold.environments)
       await api.sdk.environments.delete({ environmentId: env.id });
@@ -1332,7 +1348,7 @@ export function createStorage(
         workspaceEntries(hostId, rootPath),
       ]);
 
-      const batch = candidates.filter((entry) => {
+      const eligible = candidates.filter((entry) => {
         if (workspaces(entry.name)?.inUse === true) return false;
         const thread = byId.get(entry.name);
 
@@ -1340,6 +1356,14 @@ export function createStorage(
           ? thread === undefined
           : thread !== undefined && clearableArchived(thread);
       });
+
+      const protectedNames = await retainedWorkspaces(
+        hostId,
+        rootPath,
+        eligible.flatMap(({ name }) => (workspaces(name) ? [name] : [])),
+      );
+
+      const batch = eligible.filter(({ name }) => !protectedNames.has(name));
 
       if (batch.length === 0) continue;
 
@@ -2003,7 +2027,16 @@ export function createStorage(
         );
       }
 
-      if (workspace !== undefined) await releaseWorkspace(workspace);
+      if (workspace !== undefined) {
+        if (
+          (await retainedWorkspaces(hostId, rootPath, [threadId])).has(threadId)
+        ) {
+          if (archivedAt !== null) return { ok: true as const };
+          throw new Error("Thread storage has a retention receipt");
+        }
+
+        await releaseWorkspace(workspace);
+      }
 
       const { removed } = await worker.call(
         "discard",
