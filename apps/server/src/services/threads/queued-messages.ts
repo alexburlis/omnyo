@@ -315,6 +315,7 @@ export async function prepareQueuedMessageAcceptance(
   const threadOwnerUserId = getThread(deps.db, thread.id)?.ownerUserId;
 
   const input = await resolvePromptAttachmentReferences({
+    threadId: thread.id,
     db: deps.db,
     dataDir: deps.config.dataDir,
     input: payload.input,
