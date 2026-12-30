@@ -415,7 +415,54 @@ export async function NativeViews(context) {
   await evaluate("window.prepareSurfaces()");
 }
 
-export async function DecisionBrowser({ browser, host, wc, evaluate, until }) {
+/** Collect defects together so a duplicated label cannot mask a clipped second card. */
+async function inspectStack(inspect, viewport) {
+  await document.fonts.ready;
+  const root = document.querySelector("#omnyo-toast-overlay-root");
+  const isCard = (el) => el.classList.contains("toast-card");
+  const { panels, actions, issues } = inspect(root, isCard, viewport);
+  const archive = root.querySelector('[data-variant="app"]');
+  const plugin = root.querySelector('[data-variant="sonner"]');
+  const label = archive.querySelector(".app-description").innerText;
+  const preview = plugin.querySelector(".sonner-description, .app-description");
+  const lines = document.createRange();
+  lines.selectNodeContents(preview);
+
+  if (new Set(Array.from(lines.getClientRects(), (r) => r.top)).size < 2)
+    issues.push({ kind: "preview did not wrap" });
+
+  if (panels !== 2) issues.push({ kind: "missing cards", panels });
+
+  if (actions !== 4) issues.push({ kind: "missing controls", actions });
+  const link = archive.querySelector(".app-description button");
+
+  if (!link?.getAttribute("aria-label")?.endsWith(" and 1 child thread"))
+    issues.push({ kind: "missing spoken child count" });
+
+  if (
+    (label.match(/\+1\b/gu) ?? []).length !== 1 ||
+    label.includes("and 1 child thread")
+  )
+    issues.push({ kind: "incorrect visible count", label });
+
+  if (
+    plugin.getBoundingClientRect().bottom >
+    archive.getBoundingClientRect().top + 1
+  )
+    issues.push({ kind: "overlapping cards" });
+
+  return issues;
+}
+
+export async function DecisionBrowser({
+  browser,
+  host,
+  wc,
+  evaluate,
+  until,
+  setViewport,
+  toastOverlay,
+}) {
   const tabs = () =>
     browser.getAutomationTabs({
       hostWebContentsId: wc.id,
@@ -528,6 +575,8 @@ export async function DecisionBrowser({ browser, host, wc, evaluate, until }) {
       "Update notification layered above live browser without moving it",
     );
 
+    // INVARIANT: Start the stacked case with a fresh view. Hidden macOS windows stall viewport acks on reused children.
+    toastOverlay.releaseWindow(wc.id);
     const pluginRect = await step();
     assert.ok(
       pluginRect.right * zoom > original.x &&
@@ -553,45 +602,82 @@ export async function DecisionBrowser({ browser, host, wc, evaluate, until }) {
     assert.equal(view.getVisible(), true);
     assert.deepEqual(view.getBounds(), original);
 
-    const pluginBounds = pluginView.getBounds();
-    assert.ok(
-      pluginBounds.x <= Math.floor(pluginRect.left * zoom) &&
-        pluginBounds.y <= Math.floor(pluginRect.top * zoom) &&
-        pluginBounds.x + pluginBounds.width >=
-          Math.ceil(pluginRect.right * zoom) &&
-        pluginBounds.y + pluginBounds.height >=
-          Math.ceil(pluginRect.bottom * zoom),
-      "Toast overlay must cover the overlapping plugin toast",
-    );
+    const native = (script) => pluginView.webContents.executeJavaScript(script);
 
-    await until(
-      () =>
-        pluginView.webContents.executeJavaScript(
-          'document.body.textContent?.includes("Open chat") === true',
-        ),
-      "rendered plugin toast inside native toast overlay",
-    );
+    for (const scale of [zoom, 1.25]) {
+      if (scale !== zoom) await setViewport([...host.getContentSize(), scale]);
 
-    // INVARIANT: Hidden macOS windows stall Viz viewport acks on reused child WebContentsViews after one resize, so measure against the live View bounds.
-    const pluginSample = await pluginView.webContents.executeJavaScript(
-      `(${inspectGeometry.toString()})(document.querySelector(".toast-card"), (el) => el.classList.contains("toast-card"), ${JSON.stringify(
-        {
-          width: pluginBounds.width / zoom,
-          height: pluginBounds.height / zoom,
-        },
-      )})`,
-    );
+      await until(
+        () =>
+          Math.abs(pluginView.webContents.getZoomFactor() - scale) < 0.001 &&
+          native(
+            'document.querySelectorAll(".toast-card").length === 2 && document.body.innerText.includes("Open chat") && document.body.innerText.includes("Undo")',
+          ),
+        "both notifications in the zoomed native overlay",
+      );
+      await evaluate(
+        'import("/tests/overlay-interactions.mjs").then(m => m.settle())',
+      );
+      // INVARIANT: Hidden macOS windows can stall child viewport acks. Use live View bounds.
+      const bounds = pluginView.getBounds();
 
-    assert.deepEqual(pluginSample.issues, []);
-    assert.equal(pluginSample.actions, 1);
+      const viewport = {
+        width: bounds.width / scale,
+        height: bounds.height / scale,
+      };
 
-    await pluginView.webContents.executeJavaScript(
-      'document.querySelector("[data-toast-action]")?.click()',
+      if (scale === zoom) {
+        assert.ok(
+          bounds.x <= Math.floor(pluginRect.left * zoom) &&
+            bounds.y <= Math.floor(pluginRect.top * zoom) &&
+            bounds.x + bounds.width >= Math.ceil(pluginRect.right * zoom) &&
+            bounds.y + bounds.height >= Math.ceil(pluginRect.bottom * zoom),
+          "Toast overlay must cover the overlapping plugin toast",
+        );
+      }
+
+      const issues = await native(
+        "(" +
+          inspectStack.toString() +
+          ")(" +
+          inspectGeometry.toString() +
+          ", " +
+          JSON.stringify(viewport) +
+          ")",
+      );
+
+      assert.deepEqual(
+        issues,
+        [],
+        "Stacked native notifications at zoom " +
+          scale +
+          ": " +
+          JSON.stringify(issues),
+      );
+      console.log("Stacked native notifications passed at zoom", scale);
+    }
+
+    await setViewport([...host.getContentSize(), zoom]);
+    await native('document.querySelector(".app-description button").click()');
+    assert.equal(await step(), "archive-opened");
+    await native(
+      "document.querySelector('[data-variant=sonner] [data-toast-action]').click()",
     );
     assert.equal(await step(), "plugin-dismissed");
     await until(
+      () =>
+        native(
+          'document.querySelectorAll(".toast-card").length === 1 && document.body.innerText.includes("Undo")',
+        ),
+      "archive remains after Open chat",
+    );
+    await native(
+      "document.querySelector('[data-variant=app] [data-toast-action]').click()",
+    );
+    assert.equal(await step(), "archive-dismissed");
+    await until(
       () => !findToastView() && view.getVisible(),
-      "plugin toast overlay removed after Open chat",
+      "toast overlay removed after Undo",
     );
     assert.deepEqual(view.getBounds(), original);
     assert.equal(

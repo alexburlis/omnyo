@@ -92,8 +92,22 @@ function parseTone(
   return fallback;
 }
 
+/** Mirrored originals have visibility:hidden, so innerText cannot filter their descendants. */
+function toastText(element: Element | null): string {
+  if (!element) return "";
+  const hidden = ".sr-only,[hidden]";
+
+  if (!element.querySelector(hidden)) return element.textContent?.trim() ?? "";
+  const copy = element.cloneNode(true) as Element;
+
+  for (const node of copy.querySelectorAll(hidden)) node.remove();
+
+  return copy.textContent?.trim() ?? "";
+}
+
 function extractToastEntry(
   toastEl: HTMLElement,
+  measured: boolean,
 ): { record: MirroredToastRecord; rect: DOMRect } | null {
   const appSurface = toastEl.querySelector<HTMLElement>(
     "[data-app-toast-surface]",
@@ -114,23 +128,27 @@ function extractToastEntry(
     if (rect.width <= 0 || rect.height <= 0) return null;
 
     const title = truncate(
-      appSurface
-        .querySelector('[data-testid="app-toast-title"]')
-        ?.textContent?.trim() ?? "",
+      toastText(appSurface.querySelector('[data-testid="app-toast-title"]')),
       OMNYO_DESKTOP_TOAST_OVERLAY_MAX_TITLE_LENGTH,
     );
 
-    const rawDescription = appSurface
-      .querySelector('[data-testid="app-toast-description"]')
-      ?.textContent?.trim();
+    const detail = appSurface.querySelector(
+      '[data-testid="app-toast-description"]',
+    );
 
-    const description =
-      rawDescription && rawDescription.length > 0
-        ? truncate(
-            rawDescription,
-            OMNYO_DESKTOP_TOAST_OVERLAY_MAX_DESCRIPTION_LENGTH,
-          )
-        : null;
+    const link = detail?.querySelector<HTMLButtonElement>(
+      "button[data-toast-link]",
+    );
+
+    const badge = toastText(
+      detail?.querySelector("[data-toast-badge]") ?? null,
+    );
+
+    const linkText = link?.title || toastText(link ?? null);
+
+    const rawDescription = link
+      ? [linkText, badge].filter(Boolean).join(" ")
+      : toastText(detail);
 
     const actionButtons = Array.from(
       appSurface.querySelectorAll<HTMLButtonElement>("[data-app-toast-action]"),
@@ -140,7 +158,7 @@ function extractToastEntry(
       (button, index) => ({
         index,
         label: truncate(
-          button.textContent?.trim() || "Action",
+          toastText(button) || "Action",
           OMNYO_DESKTOP_TOAST_OVERLAY_MAX_LABEL_LENGTH,
         ),
         emphasis: button.dataset.appToastAction === "ghost" ? "ghost" : "soft",
@@ -151,12 +169,37 @@ function extractToastEntry(
       "[data-app-toast-close]",
     );
 
+    const descriptionLink =
+      measured &&
+      link &&
+      linkText &&
+      actionButtons.length < OMNYO_DESKTOP_TOAST_OVERLAY_MAX_ACTIONS
+        ? {
+            index: actionButtons.length,
+            badge: truncate(
+              badge,
+              OMNYO_DESKTOP_TOAST_OVERLAY_MAX_LABEL_LENGTH,
+            ),
+            accessibleSuffix: truncate(
+              detail?.querySelector(".sr-only")?.textContent?.trim() ?? "",
+              OMNYO_DESKTOP_TOAST_OVERLAY_MAX_LABEL_LENGTH,
+            ),
+          }
+        : null;
+
+    if (descriptionLink && link) actionButtons.push(link);
+
     const item: OmnyoDesktopToastOverlayItem = {
       key,
       variant: "app",
       tone: parseTone(appSurface.dataset.appToastTone, "message"),
       title,
-      description,
+      description:
+        truncate(
+          descriptionLink ? linkText : rawDescription,
+          OMNYO_DESKTOP_TOAST_OVERLAY_MAX_DESCRIPTION_LENGTH,
+        ) || null,
+      ...(descriptionLink && { descriptionLink }),
       actions,
       dismissible,
       hasCloseButton: closeButton !== null,
@@ -178,13 +221,11 @@ function extractToastEntry(
   if (rect.width <= 0 || rect.height <= 0) return null;
 
   const title = truncate(
-    toastEl.querySelector("[data-title]")?.textContent?.trim() ?? "",
+    toastText(toastEl.querySelector("[data-title]")),
     OMNYO_DESKTOP_TOAST_OVERLAY_MAX_TITLE_LENGTH,
   );
 
-  const rawDescription = toastEl
-    .querySelector("[data-description]")
-    ?.textContent?.trim();
+  const rawDescription = toastText(toastEl.querySelector("[data-description]"));
 
   const description =
     rawDescription && rawDescription.length > 0
@@ -202,7 +243,7 @@ function extractToastEntry(
     (button, index) => ({
       index,
       label: truncate(
-        button.textContent?.trim() || "Action",
+        toastText(button) || "Action",
         OMNYO_DESKTOP_TOAST_OVERLAY_MAX_LABEL_LENGTH,
       ),
       emphasis: button.hasAttribute("data-cancel") ? "ghost" : "soft",
@@ -305,6 +346,10 @@ function toastOverlayStatesEqual(
       left.tone !== right.tone ||
       left.title !== right.title ||
       left.description !== right.description ||
+      left.descriptionLink?.index !== right.descriptionLink?.index ||
+      left.descriptionLink?.badge !== right.descriptionLink?.badge ||
+      left.descriptionLink?.accessibleSuffix !==
+        right.descriptionLink?.accessibleSuffix ||
       left.dismissible !== right.dismissible ||
       left.hasCloseButton !== right.hasCloseButton ||
       left.x !== right.x ||
@@ -347,6 +392,9 @@ export function DesktopToastOverlayBridge() {
       return;
     }
 
+    // INVARIANT: Older desktop builds reject unknown fields on the strict overlay contract.
+    const measured = desktop?.supportsMeasuredToasts === true;
+    const sizes = new WeakMap<HTMLElement, { width: number; height: number }>();
     let active = false;
     let frame: number | undefined;
     let lastState: OmnyoDesktopToastOverlayState | null = null;
@@ -610,7 +658,7 @@ export function DesktopToastOverlayBridge() {
           continue;
         }
 
-        const extracted = extractToastEntry(toastEl);
+        const extracted = extractToastEntry(toastEl, measured);
 
         if (extracted === null) continue;
 
@@ -653,6 +701,29 @@ export function DesktopToastOverlayBridge() {
       const stackEntries = overlapping
         .filter((entry) => entry.yPosition === activeYPosition)
         .slice(0, OMNYO_DESKTOP_TOAST_OVERLAY_MAX_ITEMS);
+
+      // INVARIANT: Keep Sonner's anchor and gaps. Each measured height changes the offset of subsequent cards, including the region checked for higher overlays.
+      let shift = 0;
+      const direction = activeYPosition === "bottom" ? -1 : 1;
+
+      for (const entry of stackEntries) {
+        const { rect, toastEl } = entry;
+        const size = sizes.get(toastEl);
+
+        const height =
+          size && Math.abs(size.width - rect.width) < 1
+            ? size.height
+            : rect.height;
+
+        const delta = height - rect.height;
+        entry.rect = DOMRect.fromRect({
+          x: rect.left,
+          y: rect.top + shift - (direction < 0 ? delta : 0),
+          width: rect.width,
+          height,
+        });
+        shift += direction * delta;
+      }
 
       let minLeft = Infinity;
       let minTop = Infinity;
@@ -733,6 +804,7 @@ export function DesktopToastOverlayBridge() {
       recordsByKey = nextRecords;
 
       const state: OmnyoDesktopToastOverlayState = {
+        ...(measured && { measure: true as const }),
         bounds: { x, y, width, height },
         items,
       };
@@ -925,6 +997,15 @@ export function DesktopToastOverlayBridge() {
         const record = recordsByKey.get(event.key);
 
         if (record === undefined) return;
+
+        if (event.type === "size") {
+          if (measured && Math.abs(event.width - record.item.width) < 1) {
+            sizes.set(record.toastEl, event);
+            schedule();
+          }
+
+          return;
+        }
 
         if (event.type === "action") {
           record.actionButtons[event.actionIndex]?.click();
