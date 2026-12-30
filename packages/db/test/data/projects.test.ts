@@ -131,6 +131,7 @@ describe("projects", () => {
     const { db } = setup();
 
     try {
+      dropPostShelfMigrationArtifacts(db);
       db.$client.exec(`
         DELETE FROM __drizzle_migrations WHERE created_at >= 1793023960867;
         ALTER TABLE projects DROP COLUMN custom_icon;
@@ -149,7 +150,6 @@ describe("projects", () => {
       rewindInboxStateMigration(db);
       dropThreadLaunchedByColumn(db);
       dropQueuedMessageOverridesFailureColumn(db);
-      dropPostShelfMigrationArtifacts(db);
       dropThreadShelfSortKeyColumn(db);
       dropThreadStatusChangedAtColumn(db);
       dropNativeThreadImportsTable(db);

@@ -8,7 +8,7 @@ import {
   noopNotifier,
   upsertHost,
 } from "../src/index.js";
-import { dropColumnsIfPresent, dropIndexes, withDb } from "./helpers/rewind.js";
+import { rewindExplicitWaits, withDb } from "./helpers/rewind.js";
 
 it.each(["fresh", "upgrade"])(
   "preserves legacy ownership and enforces scoped uniqueness (%s)",
@@ -33,40 +33,7 @@ it.each(["fresh", "upgrade"])(
       });
 
       if (mode === "upgrade") {
-        dropIndexes(db, [
-          "thread_waits_current_explicit_idx",
-          "thread_waits_yield_request_idx",
-          "thread_waits_yield_call_idx",
-          "thread_results_producer_idx",
-          "thread_results_event_idx",
-          "thread_results_request_idx",
-        ]);
-        dropColumnsIfPresent(db, "thread_waits", [
-          "explicit_phase",
-          "owner_turn_id",
-          "yield_call_id",
-          "yield_request_key",
-          "yield_input_hash",
-          "yield_evidence",
-          "yield_response",
-          "explicit_delivery",
-          "migration_link",
-        ]);
-        dropColumnsIfPresent(db, "thread_wait_results", [
-          "handle_kind",
-          "correlation_id",
-          "producer_attempt",
-          "producer_request_id",
-          "producer_turn_id",
-          "event_key",
-          "expires_at",
-          "outcome",
-          "result_ref",
-        ]);
-        dropColumnsIfPresent(db, "thread_owner_inputs", [
-          "reserved_wait_id",
-          "reserved_generation",
-        ]);
+        rewindExplicitWaits(db);
 
         const journal = JSON.parse(
           readFileSync(
@@ -80,7 +47,7 @@ it.each(["fresh", "upgrade"])(
         ).when;
 
         sql
-          .prepare("DELETE FROM __drizzle_migrations WHERE created_at = ?")
+          .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
           .run(stamp);
       }
 
