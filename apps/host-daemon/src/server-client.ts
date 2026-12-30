@@ -35,6 +35,11 @@ import {
   type ToolCallRequest,
 } from "@omnyo/domain";
 import { MachineRoutes } from "./machine-routes.js";
+import {
+  LAN_CAPABILITY,
+  LAN_SESSION_HEADER,
+  type LanEndpoint,
+} from "@omnyo/process-utils/lan-route";
 import type { HostDaemonLogger } from "./logger.js";
 import type { EventPostBatch, EventPostResult } from "./event-sink.js";
 import { runtimeErrorLogFields } from "./error-utils.js";
@@ -588,6 +593,11 @@ export function createServerClient(
       args: OpenSessionArgs,
     ): Promise<HostDaemonSessionOpenResponse> {
       const probe = routes.beginSession(options, send);
+      const generation = routes.sessionGeneration;
+
+      const lan =
+        usesSecureInternalFetchTransport(options.serverUrl) &&
+        process.env.OMNYO_DISABLE_LAN !== "1";
 
       const payload: HostDaemonSessionOpenRequest = {
         ...(options.isolationReport?.() === undefined
@@ -624,6 +634,14 @@ export function createServerClient(
           headers: {
             ...headers(),
             ...(probe ? { [MACHINE_ROUTE_PROBE]: "1" } : {}),
+            ...(lan
+              ? {
+                  [LAN_CAPABILITY]: "1",
+                  ...(process.platform === "darwin"
+                    ? { "x-omnyo-managed-files": "1" }
+                    : {}),
+                }
+              : {}),
           },
           body: JSON.stringify(body),
         });
@@ -667,6 +685,32 @@ export function createServerClient(
       );
 
       await probe?.(response.headers);
+
+      if (lan && response.headers.get(LAN_CAPABILITY) === "1") {
+        routes.enableLan(generation, {
+          sessionId: session.sessionId,
+          hostKey: options.hostKey,
+          offer: async () => {
+            const result = await send(buildInternalUrl("/session/lan"), {
+              method: "GET",
+              redirect: "error",
+              signal: AbortSignal.timeout(2000),
+              headers: {
+                ...headers(),
+                [LAN_SESSION_HEADER]: session.sessionId,
+              },
+            });
+
+            if (!result.ok) {
+              await result.body?.cancel();
+
+              return null;
+            }
+
+            return (await result.json()) as LanEndpoint | null;
+          },
+        });
+      }
 
       return session;
     },

@@ -33,7 +33,16 @@ import {
   getAuthenticatedDaemon,
 } from "./auth.js";
 import { requireAuthenticatedDaemonSession } from "./session-state.js";
-import { offerMachineRoute } from "../services/machines/direct-access-state.js";
+import {
+  offerMachineRoute,
+  isDirectAccessHeld,
+} from "../services/machines/direct-access-state.js";
+import { offerLanEndpoint } from "../services/machines/lan-listener.js";
+import {
+  LAN_CAPABILITY,
+  LAN_SESSION_HEADER,
+} from "@omnyo/process-utils/lan-route";
+import { isServerMachineHost } from "../services/hosts/primary-host.js";
 import { issueImageTicket } from "../services/projects/submitted-images.js";
 import { readAttachment } from "../services/projects/attachments.js";
 import { handleHostSessionOpened } from "./session-owner-side-effects.js";
@@ -116,6 +125,37 @@ export function registerInternalSessionRoutes(
     );
 
     return context.body(null, 204);
+  });
+
+  app.get("/session/lan", async (context) => {
+    const { hostId } = getAuthenticatedDaemon(context);
+    const sessionId = context.req.header(LAN_SESSION_HEADER);
+
+    if (
+      !sessionId ||
+      isDirectAccessHeld(deps, hostId) ||
+      serverMove.pendingMoveId() ||
+      serverMove.movedTo() ||
+      getHost(deps.db, hostId)?.phase !== "active"
+    )
+      return context.body(null, 403);
+
+    const session = requireAuthenticatedDaemonSession({
+      context,
+      db: deps.db,
+      sessionId,
+    });
+
+    if (
+      session.leaseExpiresAt <= Date.now() ||
+      deps.hub.getDaemonSessionIdForHost(hostId) !== sessionId
+    )
+      return context.body(null, 403);
+    context.header("cache-control", "no-store");
+
+    return context.json(
+      await offerLanEndpoint(deps, isServerMachineHost(deps, hostId)),
+    );
   });
 
   app.post("/session/open", async (context) => {
@@ -261,6 +301,12 @@ export function registerInternalSessionRoutes(
 
     if (
       payload.platform === "darwin" &&
+      context.req.header("x-omnyo-managed-files") === "1"
+    )
+      deps.hub.recordManagedFileSupport(session.id);
+
+    if (
+      payload.platform === "darwin" &&
       payload.isolationReport?.backend === "darwin-seatbelt" &&
       payload.isolationReport.verified
     ) {
@@ -317,6 +363,13 @@ export function registerInternalSessionRoutes(
         ),
       },
     );
+
+    if (
+      context.req.header(LAN_CAPABILITY) === "1" &&
+      process.platform === "darwin" &&
+      process.env.OMNYO_DISABLE_LAN !== "1"
+    )
+      context.header(LAN_CAPABILITY, "1");
 
     if (
       connectMachineId !== undefined &&

@@ -1,3 +1,4 @@
+import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
 import { useEffect, useState, type ReactNode } from "react";
 import type { PendingAttachmentUpload } from "./usePendingAttachmentUploads";
 import { useAttachmentOpener } from "@/components/secondary-panel/AttachmentOpenerContext";
@@ -124,7 +125,10 @@ interface AttachmentPreviewProps {
 }
 
 function isImageUpload(upload: PendingAttachmentUpload): boolean {
-  return upload.file.type.startsWith("image/");
+  return (
+    upload.file.type.startsWith("image/") &&
+    upload.file.size <= PROMPT_ATTACHMENT_MAX_BYTES
+  );
 }
 
 function ImageUploadPreview({
@@ -234,6 +238,7 @@ function FileAttachmentName({
 }
 
 function FileUploadPreview({
+  progress,
   file,
   cancel,
   retry,
@@ -242,6 +247,7 @@ function FileUploadPreview({
   file: File;
   cancel?: () => void;
   retry?: () => void;
+  progress?: string;
   error?: string | null;
 }) {
   return (
@@ -260,7 +266,7 @@ function FileUploadPreview({
               {error ? `Failed · ${error}` : "Upload failed"}
             </span>
           ) : (
-            "Uploading…"
+            (progress ?? "Uploading…")
           )
         }
       >
@@ -587,6 +593,7 @@ export function AttachmentPreview({
               ))}
               {fileUploads.map((upload) => (
                 <FileUploadPreview
+                  progress={upload.progress}
                   key={upload.id}
                   file={upload.file}
                   cancel={upload.cancel}

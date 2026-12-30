@@ -566,6 +566,7 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
     ensureThreadQueueIsWritable(thread);
 
     const input = await resolvePromptAttachmentReferences({
+      threadId: thread.id,
       db: deps.db,
       dataDir: deps.config.dataDir,
       input: payload.input,

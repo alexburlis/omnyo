@@ -29,6 +29,7 @@ import {
 } from "./automatic-overflow.js";
 import { pendingIdleHistory, idleMoveAttempt } from "./idle-move-state.js";
 import type { PendingThreadStartContext } from "./dispatch-attempt.js";
+import { hasManagedContext } from "../projects/managed-context.js";
 import { buildSharedThreadConversationPage } from "./timeline.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 
@@ -108,6 +109,8 @@ export function existingOrigin(deps: Deps, thread: Thread, target?: string) {
     deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(thread.id)
   )
     return null;
+
+  if (hasManagedContext(db, thread)) return null;
 
   return { environment, origin, route, provider };
 }

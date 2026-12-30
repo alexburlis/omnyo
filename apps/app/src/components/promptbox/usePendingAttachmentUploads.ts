@@ -14,6 +14,7 @@ export interface PendingAttachmentUpload {
   file: File;
   signal?: AbortSignal;
   cancel?: () => void;
+  progress?: string;
   status?: "uploading" | "failed";
   error?: string | null;
   retry?: () => void;
@@ -47,12 +48,17 @@ type UploadJobPhase =
 interface UploadJob {
   id: string;
   file: File;
+  progress?: string;
   phase: UploadJobPhase;
   claimed: boolean;
   added: boolean;
   attempt: Promise<UploadOutcome>;
   outcome: UploadOutcome | null;
-  upload(file: File, signal: AbortSignal): Promise<PromptDraftAttachment>;
+  upload(
+    file: File,
+    signal: AbortSignal,
+    progress: (message: string) => void,
+  ): Promise<PromptDraftAttachment>;
   onUploaded(attachment: PromptDraftAttachment): void;
   rejectionReason(error: unknown): string | null;
   store: UploadStore;
@@ -65,7 +71,7 @@ interface UploadStore {
 }
 
 interface StartUploadsOptions {
-  upload(file: File, signal: AbortSignal): Promise<PromptDraftAttachment>;
+  upload: UploadJob["upload"];
   onUploaded(attachment: PromptDraftAttachment): void;
   rejectionReason(error: unknown): string | null;
 }
@@ -210,6 +216,7 @@ function snapshotsMatch(
       a.file !== b.file ||
       a.signal !== b.signal ||
       a.status !== b.status ||
+      a.progress !== b.progress ||
       a.error !== b.error
     ) {
       return false;
@@ -236,6 +243,7 @@ function publish(store: UploadStore): void {
         id: job.id,
         file: job.file,
         signal: phase.controller.signal,
+        progress: job.progress,
         status: phase.kind,
         error: phase.kind === "failed" ? phase.reason : null,
         cancel: () => {
@@ -267,6 +275,7 @@ function publish(store: UploadStore): void {
 
 function startJob(job: UploadJob): void {
   const controller = new AbortController();
+  delete job.progress;
   job.phase = { kind: "uploading", controller };
   job.outcome = null;
   job.attempt = scheduleUpload(async () => {
@@ -287,7 +296,20 @@ function startJob(job: UploadJob): void {
           reason: EMPTY_ATTACHMENT_MESSAGE,
         };
       } else {
-        const attachment = await job.upload(job.file, controller.signal);
+        const attachment = await job.upload(
+          job.file,
+          controller.signal,
+          (message) => {
+            if (
+              job.phase.kind === "uploading" &&
+              job.phase.controller === controller &&
+              !controller.signal.aborted
+            ) {
+              job.progress = message;
+              publish(job.store);
+            }
+          },
+        );
 
         if (
           controller.signal.aborted ||
