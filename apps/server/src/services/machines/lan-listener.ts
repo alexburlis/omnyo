@@ -292,7 +292,7 @@ export function registerLanListener(
         authorize: (request) => authorizeLanProvider(deps, request),
       });
 
-      return (await opening).offer(loopback);
+      return (await opening).offer(loopback || options.loopbackOnly === true);
     } catch {
       opening = undefined;
 
