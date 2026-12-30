@@ -446,6 +446,30 @@ describe("createConnection", () => {
       rmSync(directory, { force: true, recursive: true });
     }
   });
+
+  it("resets raw mode after all, get, and thrown errors on cached statements", () => {
+    const db = createConnection(":memory:");
+
+    try {
+      db.$client.exec("CREATE TABLE raw_reset (value TEXT NOT NULL)");
+      db.$client.exec("INSERT INTO raw_reset VALUES ('alpha')");
+      const statement = db.$client.prepare("SELECT value FROM raw_reset");
+
+      expect(statement.raw(true).all()).toEqual([["alpha"]]);
+      expect(statement.all()).toEqual([{ value: "alpha" }]);
+
+      expect(statement.raw(true).get()).toEqual(["alpha"]);
+      expect(statement.get()).toEqual({ value: "alpha" });
+
+      expect(statement.raw().get()).toEqual(["alpha"]);
+      expect(statement.get()).toEqual({ value: "alpha" });
+
+      expect(() => statement.raw(true).get("extra")).toThrow();
+      expect(statement.get()).toEqual({ value: "alpha" });
+    } finally {
+      db.$client.close();
+    }
+  });
 });
 
 async function withWriterPair(

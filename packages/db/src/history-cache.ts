@@ -90,6 +90,12 @@ const MAX_IDENTITY_BYTES = 4096;
 
 const MAX_RECONCILE_RECORDS = 256;
 
+const HISTORY_CACHE_VACUUM_MIN_FREE_PAGES = 128;
+
+const HISTORY_CACHE_VACUUM_PAGES_PER_PASS = 1024;
+
+const HISTORY_CACHE_VACUUM_INTERVAL_MS = 60_000;
+
 const ENTRY_LIMITS: Record<HistoryCacheKind, number> = {
   outline: 8 * 1024 * 1024,
   root: 4 * 1024 * 1024,
@@ -376,6 +382,30 @@ export function openHistoryCache(
     let cachedPayloadBytes = 0;
     let earliestKnownExpiry: number | null = null;
     let lastExpiryCheckAt = 0;
+    let lastVacuumAt = 0;
+    let vacuumPending = false;
+
+    function maybeIncrementalVacuum(now: number, force = false): void {
+      if (readonly || sqlite.inTransaction) return;
+
+      if (!force && now - lastVacuumAt < HISTORY_CACHE_VACUUM_INTERVAL_MS) {
+        return;
+      }
+
+      lastVacuumAt = now;
+
+      try {
+        const freelist = Number(
+          sqlite.pragma("freelist_count", { simple: true }) ?? 0,
+        );
+
+        if (freelist >= HISTORY_CACHE_VACUUM_MIN_FREE_PAGES) {
+          sqlite.pragma(
+            `incremental_vacuum(${HISTORY_CACHE_VACUUM_PAGES_PER_PASS})`,
+          );
+        }
+      } catch {}
+    }
 
     function refreshStats(): void {
       const totals = usage.get();
@@ -405,8 +435,10 @@ export function openHistoryCache(
             lastExpiryCheckAt = now;
             const removed = deleteExpired.run(now).changes;
 
-            if (removed > 0) refreshStats();
-            else
+            if (removed > 0) {
+              refreshStats();
+              vacuumPending = true;
+            } else
               earliestKnownExpiry =
                 earliestExpiryQuery.get()?.minExpiry ?? null;
           }
@@ -464,6 +496,7 @@ export function openHistoryCache(
             deleteExpired.run(now);
             prune.run(MAX_PAYLOAD_BYTES, MAX_RECORDS);
             refreshStats();
+            vacuumPending = true;
 
             return {
               status: hasRecord.get(record.key) ? "stored" : "capacity",
@@ -540,14 +573,27 @@ export function openHistoryCache(
 
         if (byteSize > ENTRY_LIMITS[record.kind]) return { status: "capacity" };
 
-        return put.immediate(record, byteSize, now);
+        const result = put.immediate(record, byteSize, now);
+
+        if (vacuumPending) {
+          vacuumPending = false;
+          maybeIncrementalVacuum(now);
+        }
+
+        return result;
       },
       purgeThread(threadId) {
         assertWritable();
         assertIdentity(threadId);
         countsLoaded = false;
 
-        return deleteThread.run(threadId).changes;
+        const changes = deleteThread.run(threadId).changes;
+
+        if (changes > 0) {
+          maybeIncrementalVacuum(Date.now());
+        }
+
+        return changes;
       },
       touch(keys, now) {
         assertWritable();
@@ -571,7 +617,13 @@ export function openHistoryCache(
         assertInteger(args.now);
         countsLoaded = false;
 
-        return reconcile.immediate(args);
+        const result = reconcile.immediate(args);
+
+        if (result.removed > 0) {
+          maybeIncrementalVacuum(args.now);
+        }
+
+        return result;
       },
       storageUsage() {
         const totals = usage.get();

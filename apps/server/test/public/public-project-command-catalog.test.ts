@@ -956,3 +956,44 @@ it("publishes independent sources during a stalled first project scan and keeps 
     }
   });
 });
+
+it("pauses retries and warns once when a host disconnects, then refreshes on reconnect", async () => {
+  await withCatalog(
+    async ({ harness, hostId, metadata, snapshot, complete }) => {
+      const warn = vi.spyOn(harness.deps.logger, "warn");
+      const hasDaemon = vi.spyOn(harness.hub, "hasDaemonForHost");
+
+      try {
+        await complete();
+        const callsBeforeDisconnect = metadata.calls;
+        warn.mockClear();
+
+        hasDaemon.mockReturnValue(false);
+        harness.hub.notifyHost(hostId, ["host-disconnected"], OWNER_AUDIENCE);
+
+        const firstOffline = await snapshot();
+        expect(firstOffline).toMatchObject({
+          state: "failed",
+          error: { code: "host_unavailable" },
+        });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({ code: "host_unavailable" }),
+          "Command catalog refresh failed",
+        );
+
+        await snapshot();
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(metadata.calls).toBe(callsBeforeDisconnect);
+
+        hasDaemon.mockReturnValue(true);
+        harness.hub.notifyHost(hostId, ["host-connected"], OWNER_AUDIENCE);
+        await expect.poll(async () => (await snapshot()).state).toBe("ready");
+        expect(metadata.calls).toBeGreaterThan(callsBeforeDisconnect);
+      } finally {
+        hasDaemon.mockRestore();
+        warn.mockRestore();
+      }
+    },
+  );
+});

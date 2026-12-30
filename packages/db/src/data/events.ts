@@ -2090,9 +2090,11 @@ function pruningCandidates(args: PruningWindow & { threadId: string }): SQL {
   if (args.candidateIds.length > 500)
     throw new Error("Pruning candidate limit exceeded");
 
+  const candidateIdsJson = JSON.stringify(args.candidateIds);
+
   return args.candidateIds.length === 0
     ? sql`SELECT id FROM events WHERE 0`
-    : sql`SELECT id FROM events INDEXED BY sqlite_autoindex_events_1 WHERE ${inArray(events.id, [...args.candidateIds])} AND thread_id = ${args.threadId}
+    : sql`SELECT id FROM events INDEXED BY sqlite_autoindex_events_1 WHERE id IN (SELECT value FROM json_each(${candidateIdsJson})) AND thread_id = ${args.threadId}
         AND sequence > ${args.afterSequence} AND sequence <= ${args.throughSequence}`;
 }
 

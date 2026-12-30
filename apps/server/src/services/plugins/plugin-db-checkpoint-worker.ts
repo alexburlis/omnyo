@@ -13,6 +13,14 @@ const WAL_IDLE_TRUNCATE_BYTES = 4 * 1024 * 1024;
 
 const INCREMENTAL_VACUUM_INTERVAL_MS = 5 * 60_000;
 
+const LEGACY_VACUUM_MIN_FREE_PAGES = 4096;
+
+const INCREMENTAL_VACUUM_LARGE_FREELIST_THRESHOLD = 1000;
+
+const INCREMENTAL_VACUUM_LARGE_FREELIST_PAGES = 1024;
+
+const INCREMENTAL_VACUUM_SMALL_FREELIST_PAGES = 200;
+
 const QUIESCENT_CHECKPOINT_DELAY_MS = 10_000;
 
 const WORKER_MAX_OLD_GEN_MB = 16;
@@ -33,73 +41,112 @@ function statWal(dbPath) {
   }
 }
 
+function runVacuumMaintenance(db) {
+  const autoVacuum = Number(db.pragma("auto_vacuum", { simple: true }) || 0);
+  const freelist = Number(db.pragma("freelist_count", { simple: true }) || 0);
+  if (autoVacuum === 2) {
+    if (freelist > 0) {
+      db.pragma(
+        "incremental_vacuum(" +
+          (freelist >= ${INCREMENTAL_VACUUM_LARGE_FREELIST_THRESHOLD}
+            ? ${INCREMENTAL_VACUUM_LARGE_FREELIST_PAGES}
+            : ${INCREMENTAL_VACUUM_SMALL_FREELIST_PAGES}) +
+          ")",
+      );
+    }
+    return;
+  }
+  if (autoVacuum === 0 && freelist >= ${LEGACY_VACUUM_MIN_FREE_PAGES}) {
+    const pageCount = Number(db.pragma("page_count", { simple: true }) || 0);
+    if (pageCount > 0 && freelist * 2 >= pageCount) {
+      db.pragma("auto_vacuum = INCREMENTAL");
+      db.exec("VACUUM");
+      db.pragma("wal_checkpoint(TRUNCATE)");
+    }
+  }
+}
+
 function runPass() {
   const now = Date.now();
   for (const [dbPath, state] of paths) {
+    const needsInitialVacuum = state.lastVacuumMs === 0;
     const wal = statWal(dbPath);
-    if (wal === null || wal.size <= ${WAL_HEADER_BYTES}) {
+    const hasWal = wal !== null && wal.size > ${WAL_HEADER_BYTES};
+
+    if (!hasWal) {
       state.lastSize = 0;
       state.lastMtimeMs = wal === null ? null : wal.mtimeMs;
       state.lastCheckpointedSize = 0;
       state.lastCheckpointedMtimeMs = wal === null ? null : wal.mtimeMs;
       state.dirtySinceMs = null;
-      continue;
-    }
-
-    if (
+      if (!needsInitialVacuum) continue;
+    } else if (
       state.lastCheckpointedMtimeMs === wal.mtimeMs &&
       state.lastCheckpointedSize === wal.size
     ) {
-      continue;
-    }
-
-    if (state.lastMtimeMs !== wal.mtimeMs || state.lastSize !== wal.size) {
-      state.lastMtimeMs = wal.mtimeMs;
-      state.lastSize = wal.size;
-      if (state.dirtySinceMs === null) {
-        state.dirtySinceMs = now;
+      if (!needsInitialVacuum) continue;
+    } else {
+      if (state.lastMtimeMs !== wal.mtimeMs || state.lastSize !== wal.size) {
+        state.lastMtimeMs = wal.mtimeMs;
+        state.lastSize = wal.size;
+        if (state.dirtySinceMs === null) {
+          state.dirtySinceMs = now;
+        }
       }
     }
 
     const shouldCheckpoint =
-      wal.size >= ${WAL_CHECKPOINT_BYTES} ||
-      (state.dirtySinceMs !== null &&
-        now - state.dirtySinceMs >= workerData.quiescentDelayMs);
-    if (!shouldCheckpoint) continue;
+      hasWal &&
+      !(
+        state.lastCheckpointedMtimeMs === wal.mtimeMs &&
+        state.lastCheckpointedSize === wal.size
+      ) &&
+      (wal.size >= ${WAL_CHECKPOINT_BYTES} ||
+        (state.dirtySinceMs !== null &&
+          now - state.dirtySinceMs >= workerData.quiescentDelayMs));
+
+    const shouldVacuum =
+      needsInitialVacuum ||
+      now - state.lastVacuumMs >= ${INCREMENTAL_VACUUM_INTERVAL_MS};
+
+    if (!shouldCheckpoint && !shouldVacuum) continue;
 
     let db;
     try {
       db = new Database(dbPath, { fileMustExist: true, timeout: 0 });
       db.pragma("synchronous = NORMAL");
       db.pragma("wal_autocheckpoint = 0");
-      if (wal.size >= ${WAL_TRUNCATE_BYTES}) {
-        db.pragma("wal_checkpoint(TRUNCATE)");
-      } else {
-        const rows = db.pragma("wal_checkpoint(PASSIVE)");
-        const row = Array.isArray(rows) ? rows[0] : null;
-        if (
-          row &&
-          row.busy === 0 &&
-          row.log === row.checkpointed &&
-          wal.size >= ${WAL_IDLE_TRUNCATE_BYTES}
-        ) {
+      if (shouldCheckpoint) {
+        if (wal.size >= ${WAL_TRUNCATE_BYTES}) {
           db.pragma("wal_checkpoint(TRUNCATE)");
+        } else {
+          const rows = db.pragma("wal_checkpoint(PASSIVE)");
+          const row = Array.isArray(rows) ? rows[0] : null;
+          if (
+            row &&
+            row.busy === 0 &&
+            row.log === row.checkpointed &&
+            wal.size >= ${WAL_IDLE_TRUNCATE_BYTES}
+          ) {
+            db.pragma("wal_checkpoint(TRUNCATE)");
+          }
         }
       }
-      if (now - state.lastVacuumMs >= ${INCREMENTAL_VACUUM_INTERVAL_MS}) {
-        db.pragma("incremental_vacuum(200)");
+      if (shouldVacuum) {
         state.lastVacuumMs = now;
+        runVacuumMaintenance(db);
       }
       const after = statWal(dbPath);
       const afterSize = after === null ? 0 : after.size;
       const afterMtimeMs = after === null ? null : after.mtimeMs;
       state.lastSize = afterSize;
       state.lastMtimeMs = afterMtimeMs;
-      state.lastCheckpointedSize = afterSize;
-      state.lastCheckpointedMtimeMs = afterMtimeMs;
-      state.dirtySinceMs = null;
+      if (shouldCheckpoint) {
+        state.lastCheckpointedSize = afterSize;
+        state.lastCheckpointedMtimeMs = afterMtimeMs;
+        state.dirtySinceMs = null;
+      }
     } catch {
-      // Skip busy/removed/inaccessible DBs cleanly without pinning handles.
     } finally {
       try {
         if (db && db.open) db.close();

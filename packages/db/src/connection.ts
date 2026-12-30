@@ -148,7 +148,7 @@ const DEFAULT_SLOW_DB_QUERY_LOG_THRESHOLD_MS = 100;
 
 export const SQLITE_CACHE_SIZE_KIB = 32_768;
 
-export const SQLITE_MMAP_SIZE_BYTES = 33_554_432;
+export const SQLITE_MMAP_SIZE_BYTES = 268_435_456;
 
 export const SQLITE_JOURNAL_SIZE_LIMIT_BYTES = 67_108_864;
 
@@ -239,19 +239,37 @@ function runTimedStatementOperation<TValue>(
   }
 }
 
-function invokeStatementPrototypeMethod<TMethod extends "all" | "get" | "run">(
+function resolveStatementMethod<TMethod extends "all" | "get" | "run">(
   statement: Database.Statement,
   method: TMethod,
-  params: unknown[],
-): ReturnType<Database.Statement[TMethod]> {
-  const prototype = Object.getPrototypeOf(statement) as Database.Statement;
+): (...params: unknown[]) => ReturnType<Database.Statement[TMethod]> {
+  const fn = Object.hasOwn(statement, method)
+    ? (statement[method] as (
+        this: Database.Statement,
+        ...args: unknown[]
+      ) => ReturnType<Database.Statement[TMethod]>)
+    : ((Object.getPrototypeOf(statement) as Database.Statement)[method] as (
+        this: Database.Statement,
+        ...args: unknown[]
+      ) => ReturnType<Database.Statement[TMethod]>);
 
-  return (
-    prototype[method] as (
-      this: Database.Statement,
-      ...args: unknown[]
-    ) => ReturnType<Database.Statement[TMethod]>
-  ).apply(statement, params);
+  return fn.bind(statement);
+}
+
+function resolveRawMethod(
+  statement: Database.Statement,
+): (toggle?: boolean) => Database.Statement {
+  const fn = Object.hasOwn(statement, "raw")
+    ? (statement.raw as (
+        this: Database.Statement,
+        toggle?: boolean,
+      ) => Database.Statement)
+    : ((Object.getPrototypeOf(statement) as Database.Statement).raw as (
+        this: Database.Statement,
+        toggle?: boolean,
+      ) => Database.Statement);
+
+  return fn.bind(statement);
 }
 
 function instrumentStatement(
@@ -259,21 +277,9 @@ function instrumentStatement(
   source: string,
   config: SlowDbQueryConfig,
 ): Database.Statement {
-  const nextMethod = <TMethod extends "all" | "get" | "run">(
-    method: TMethod,
-  ): ((...params: unknown[]) => ReturnType<Database.Statement[TMethod]>) =>
-    Object.hasOwn(statement, method)
-      ? (
-          statement[method] as (
-            ...params: unknown[]
-          ) => ReturnType<Database.Statement[TMethod]>
-        ).bind(statement)
-      : (...params: unknown[]) =>
-          invokeStatementPrototypeMethod(statement, method, params);
-
-  const originalAll = nextMethod("all");
-  const originalGet = nextMethod("get");
-  const originalRun = nextMethod("run");
+  const originalAll = resolveStatementMethod(statement, "all");
+  const originalGet = resolveStatementMethod(statement, "get");
+  const originalRun = resolveStatementMethod(statement, "run");
 
   statement.all = (...params) =>
     runTimedStatementOperation({
@@ -313,19 +319,38 @@ function resetRawModeAfterReads(
 ): Database.Statement {
   if (!statement.reader) return statement;
 
+  const originalRaw = resolveRawMethod(statement);
+  const originalAll = resolveStatementMethod(statement, "all");
+  const originalGet = resolveStatementMethod(statement, "get");
+  let isRaw = false;
+
+  statement.raw = (toggle?: boolean) => {
+    const nextRaw = toggle ?? true;
+    originalRaw(nextRaw);
+    isRaw = nextRaw;
+
+    return statement;
+  };
+
   statement.all = (...params) => {
     try {
-      return invokeStatementPrototypeMethod(statement, "all", params);
+      return originalAll(...params);
     } finally {
-      statement.raw(false);
+      if (isRaw) {
+        originalRaw(false);
+        isRaw = false;
+      }
     }
   };
 
   statement.get = (...params) => {
     try {
-      return invokeStatementPrototypeMethod(statement, "get", params);
+      return originalGet(...params);
     } finally {
-      statement.raw(false);
+      if (isRaw) {
+        originalRaw(false);
+        isRaw = false;
+      }
     }
   };
 
@@ -451,14 +476,7 @@ function trackStatementWrites(
   const wrapMethod = <TMethod extends "all" | "get" | "run">(
     method: TMethod,
   ) => {
-    const original = Object.hasOwn(statement, method)
-      ? (
-          statement[method] as (
-            ...params: unknown[]
-          ) => ReturnType<Database.Statement[TMethod]>
-        ).bind(statement)
-      : (...params: unknown[]) =>
-          invokeStatementPrototypeMethod(statement, method, params);
+    const original = resolveStatementMethod(statement, method);
 
     return (...params: unknown[]) => {
       const result = original(...params);
