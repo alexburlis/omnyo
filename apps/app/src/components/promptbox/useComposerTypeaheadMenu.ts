@@ -6,6 +6,8 @@ import {
   useState,
   type RefObject,
 } from "react";
+import type { SkillResolver } from "@/hooks/useCommandSuggestions";
+import { useSkillPicker } from "./useSkillPicker";
 import type { Editor } from "@tiptap/react";
 import type { ComposerView } from "@omnyo/plugin-sdk";
 import type { PromptMentionCommandTrigger } from "@omnyo/domain";
@@ -79,6 +81,7 @@ export interface TypeaheadMentionConfig {
 }
 
 export interface TypeaheadCommandConfig {
+  resolver?: SkillResolver | undefined;
   triggers: readonly PromptMentionCommandTrigger[];
   suggestions: readonly ProviderCommandSuggestion[];
   isLoading: boolean;
@@ -422,10 +425,20 @@ export function useComposerTypeaheadMenu({
   const activeCommandQuery =
     activeTrigger?.kind === "command" ? activeTrigger.query : "";
 
-  const orderedCommandSuggestions = useMemo(
+  const skillPicker = useSkillPicker(
+    activeTrigger,
+    commandSuggestions,
+    typeahead.command.resolver,
+    editorRef,
+    setSelectedSuggestionKey,
+  );
+
+  const orderedBase = useMemo(
     () => orderCommandSuggestions(commandSuggestions, activeCommandQuery),
     [activeCommandQuery, commandSuggestions],
   );
+
+  const orderedCommandSuggestions = skillPicker.active?.items ?? orderedBase;
 
   const activeMentionQuery =
     activeTrigger?.kind === "mention" ? activeTrigger.query.trim() : "";
@@ -516,6 +529,7 @@ export function useComposerTypeaheadMenu({
   const skillSearchPopup = findSkillSearchPopup(popups);
 
   const canFindSkills =
+    !skillPicker.active &&
     activeTrigger?.kind === "command" &&
     (activeTrigger.char === "/" || activeTrigger.char === "$") &&
     skillSearchPopup !== undefined;
@@ -551,6 +565,8 @@ export function useComposerTypeaheadMenu({
         };
 
   const isCommandTriggerLiteral =
+    !skillPicker.active &&
+    !typeahead.command.resolver?.notice &&
     activeTriggerKind === "command" &&
     !canFindSkills &&
     !commandLoading &&
@@ -641,6 +657,7 @@ export function useComposerTypeaheadMenu({
   ]);
 
   return {
+    skillPicker,
     triggerKeyRef,
     dismissedTriggerRef,
     isRestoringAppliedMentionRef,
