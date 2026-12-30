@@ -8,12 +8,78 @@ import {
 } from "@/components/promptbox/usePendingAttachmentUploads";
 import { useUploadPromptAttachment } from "@/hooks/mutations/project-mutations";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
+import { desktopSelection } from "@/lib/native-files";
+import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { OmnyoHttpError } from "@/lib/sdk";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
 import type { InlineComposerDraftSession } from "./useInlineQueuedMessageEditing";
 
+export interface ManagedUploadTarget {
+  hostName?: string;
+  threadId: string;
+  hostId: string;
+}
+
+export async function uploadChatFile(
+  file: File,
+  signal: AbortSignal,
+  progress: (message: string) => void,
+  projectId: string,
+  destination: ManagedUploadTarget | undefined,
+  legacy: () => Promise<PromptDraftAttachment>,
+) {
+  const desktop = getOmnyoDesktopInfo();
+  const selected = desktopSelection(file);
+
+  if (
+    !destination ||
+    !desktop?.uploadManagedFile ||
+    !desktop.hasNativePaths?.([selected]) ||
+    (file.type.startsWith("image/") && file.size <= PROMPT_ATTACHMENT_MAX_BYTES)
+  )
+    return legacy();
+  signal.throwIfAborted();
+  const id = crypto.randomUUID();
+
+  const cancel = () => {
+    void desktop.cancelManagedFile?.(id).catch(() => undefined);
+  };
+
+  signal.addEventListener("abort", cancel, { once: true });
+
+  try {
+    const attachment = await desktop.uploadManagedFile(
+      selected,
+      {
+        threadId: destination.threadId,
+        hostId: destination.hostId,
+        id,
+        projectId,
+        displayName: file.name,
+      },
+      (message) =>
+        progress(
+          destination.hostName
+            ? destination.hostName + " · " + message
+            : message,
+        ),
+    );
+
+    signal.throwIfAborted();
+
+    return attachment;
+  } catch {
+    throw new RangeError(
+      "Attachment paused. Check the original file, LAN connection and destination space, then retry.",
+    );
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 interface UseComposerAttachmentUploadsArgs {
+  destination?: ManagedUploadTarget;
   projectId: string;
   draftKey: string;
   addDraftAttachment: (attachment: PromptDraftAttachment) => void;
@@ -41,6 +107,7 @@ interface DraftAttachmentUploadTarget {
 }
 
 interface UseDraftAttachmentUploadsArgs {
+  destination?: ManagedUploadTarget;
   projectId: string;
   target: DraftAttachmentUploadTarget | null;
 }
@@ -76,6 +143,7 @@ function uploadRejectionReason(error: unknown): string | null {
 }
 
 export function useDraftAttachmentUploads({
+  destination,
   projectId,
   target,
 }: UseDraftAttachmentUploadsArgs): UseDraftAttachmentUploadsResult {
@@ -110,8 +178,10 @@ export function useDraftAttachmentUploads({
       setAttachmentError(null);
 
       const attached = await startUploads(files, {
-        upload: (file, signal) =>
-          uploadPromptAttachment.mutateAsync({ projectId, file, signal }),
+        upload: (file, signal, progress) =>
+          uploadChatFile(file, signal, progress, projectId, destination, () =>
+            uploadPromptAttachment.mutateAsync({ projectId, file, signal }),
+          ),
         onUploaded: activeTarget.addAttachment,
         rejectionReason: uploadRejectionReason,
       });
@@ -121,6 +191,7 @@ export function useDraftAttachmentUploads({
     [
       projectId,
       setAttachmentError,
+      destination,
       startUploads,
       target,
       uploadPromptAttachment,
@@ -150,6 +221,7 @@ export function useDraftAttachmentUploads({
 }
 
 export function useComposerAttachmentUploads({
+  destination,
   projectId,
   draftKey,
   addDraftAttachment,
@@ -165,6 +237,7 @@ export function useComposerAttachmentUploads({
     capturePendingUploads: captureBottomUploads,
   } = useDraftAttachmentUploads({
     projectId,
+    destination,
     target: { key: draftKey, addAttachment: addDraftAttachment },
   });
 
@@ -193,6 +266,7 @@ export function useComposerAttachmentUploads({
     pendingUploads: inlinePendingUploads,
   } = useDraftAttachmentUploads({
     projectId,
+    destination,
     target:
       inlineEditSessionId !== null
         ? {

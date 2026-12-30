@@ -3246,7 +3246,7 @@ describe("PromptBoxInternal size controls", () => {
     ],
   ] as const)(
     "limits the %s composer to 20% until the edge is clicked, then resets on clear",
-    (layout, expandedHeight) => {
+    async (layout, expandedHeight) => {
       const onSubmit = vi.fn();
       const props = { editorLayout: layout, onSubmit, autoFocus: false };
       const view = renderBox(props);
@@ -3275,6 +3275,7 @@ describe("PromptBoxInternal size controls", () => {
       });
       const draft = { ...props, value: "A long draft".repeat(100) };
       rerenderBox(view, draft);
+      await nextAnimationFrame();
       expect(scroller.style.getPropertyValue("--composer-chrome-height")).toBe(
         "46px",
       );

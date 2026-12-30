@@ -154,6 +154,9 @@ import {
   OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL,
   OMNYO_DESKTOP_WINDOW_STATE_CHANGED_CHANNEL,
   OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL,
+  OMNYO_DESKTOP_UPLOAD_MANAGED_CHANNEL,
+  OMNYO_DESKTOP_CANCEL_MANAGED_CHANNEL,
+  OMNYO_DESKTOP_MANAGED_PROGRESS_CHANNEL,
   OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL,
 } from "./desktop-window-command-ipc.js";
 import {
@@ -805,6 +808,44 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   setWindowVibrancy: sendChannel(OMNYO_DESKTOP_SET_WINDOW_VIBRANCY_CHANNEL),
   async writeClipboard(content: OmnyoDesktopClipboardContent): Promise<void> {
     await ipcRenderer.invoke(OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL, content);
+  },
+  async uploadManagedFile(file, target, onProgress) {
+    const path = webUtils.getPathForFile(file);
+
+    if (!path) throw new Error("Choose a local file.");
+
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const result = z
+        .object({ id: z.string(), message: z.string() })
+        .safeParse(value);
+
+      if (result.success && result.data.id === target.id)
+        onProgress(result.data.message);
+    };
+
+    ipcRenderer.on(OMNYO_DESKTOP_MANAGED_PROGRESS_CHANNEL, listener);
+
+    try {
+      return await invokeParsed(
+        OMNYO_DESKTOP_UPLOAD_MANAGED_CHANNEL,
+        z.object({
+          type: z.literal("localFile"),
+          path: z.string(),
+          name: z.string(),
+          sourceProjectId: z.string(),
+          sizeBytes: z.number(),
+        }),
+        { ...target, path },
+      );
+    } finally {
+      ipcRenderer.removeListener(
+        OMNYO_DESKTOP_MANAGED_PROGRESS_CHANNEL,
+        listener,
+      );
+    }
+  },
+  async cancelManagedFile(id) {
+    await ipcRenderer.invoke(OMNYO_DESKTOP_CANCEL_MANAGED_CHANNEL, id);
   },
   hasNativePaths(files) {
     if (!Array.isArray(files) || files.length === 0) return false;
