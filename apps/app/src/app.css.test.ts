@@ -15,10 +15,33 @@ describe("app.css chrome geometry", () => {
 });
 
 describe("chat style invalidation", () => {
-  it("rotates the mobile chat spinner continuously", () => {
-    expect(css).toMatch(
-      /@media \(pointer: coarse\)\s*\{\s*\.omnyo-spinner\s*\{[^}]*animation-timing-function:\s*linear;/,
+  it("rotates spinners and working indicators smoothly on compositor-only timing", () => {
+    const spinnerCss = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../packages/shared-ui/src/components/ui/spinner.css",
+      ),
+      "utf8",
     );
+
+    const themeCss = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "components/ui/theme.css"),
+      "utf8",
+    );
+
+    expect(spinnerCss).toMatch(
+      /animation:\s*omnyo-spinner-turn var\(--spinner-turn\) linear infinite;/,
+    );
+    expect(themeCss).toMatch(/--animate-spin:\s*spin 2s linear infinite;/);
+    expect(themeCss).toMatch(
+      /--animate-pulse:\s*pulse 2s var\(--motion-ease-in-out\) infinite;/,
+    );
+    expect(themeCss).toMatch(
+      /animation:\s*omnyo-shine-pulse 1\.8s var\(--motion-ease-in-out\) infinite;/,
+    );
+    expect(spinnerCss).not.toContain("steps(");
+    expect(css).not.toContain("steps(");
+    expect(themeCss).not.toContain("steps(");
   });
 
   it("pauses looping indicators inside hidden surfaces without stopping their transitions", () => {
@@ -53,7 +76,7 @@ describe("chat style invalidation", () => {
 
     expect(workingMotionRule).not.toContain("will-change: opacity;");
     expect(workingMotionRule).toContain("omnyo-composer-rim-breathe");
-    expect(workingMotionRule).toContain("steps(16)");
+    expect(workingMotionRule).toContain("var(--motion-ease-in-out)");
     expect(css).toMatch(
       /html\[data-window-focused="false"\] \[data-composer-working\],[\s\S]*?animation-play-state:\s*paused;/,
     );
@@ -66,9 +89,6 @@ describe("chat style invalidation", () => {
     expect(css).not.toContain("mask-composite: exclude");
     expect(css).toMatch(
       /\[data-sidebar="content"\]:has\(\.ct-shell\)\s*\{\s*overflow:\s*hidden;/,
-    );
-    expect(css).toMatch(
-      /@media \(pointer: coarse\)\s*\{\s*\.animate-spin,\s*\.motion-safe\\:animate-spin\s*\{[^}]*animation-timing-function:\s*linear;/,
     );
   });
 
@@ -154,8 +174,15 @@ describe("chat style invalidation", () => {
     );
 
     expect(chatTopicsCss).toMatch(
-      /@media \(pointer: coarse\)\s*\{\s*\.ctf-orbit,\s*\.ctf-wait-watch\[data-checking\]\s*\{[^}]*animation-timing-function:\s*linear;/,
+      /\.ctf-orbit\s*\{[^}]*animation:\s*ct-status-spin 2s linear infinite;/,
     );
+    expect(chatTopicsCss).toMatch(
+      /\.ctf-wait-watch\[data-checking\]\s*\{[^}]*animation:\s*ct-status-spin 2s linear infinite;/,
+    );
+    expect(chatTopicsCss).toMatch(
+      /\.ctf-wait-pulse\s*\{[^}]*animation:\s*ctf-wait-breathe 2s var\(--motion-ease-in-out, ease-in-out\) infinite;/,
+    );
+    expect(chatTopicsCss).not.toContain("steps(");
     expect(chatTopicsCss).toContain(
       ":root[data-document-hidden] .ctf-orbit-svg",
     );

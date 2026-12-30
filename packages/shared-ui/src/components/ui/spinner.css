@@ -10,7 +10,7 @@
   border-top-color: currentColor;
   border-right-color: color-mix(in oklab, currentColor 42%, transparent);
   contain: layout style paint;
-  animation: omnyo-spinner-turn var(--spinner-turn) steps(24) infinite;
+  animation: omnyo-spinner-turn var(--spinner-turn) linear infinite;
 }
 
 svg.omnyo-spinner {

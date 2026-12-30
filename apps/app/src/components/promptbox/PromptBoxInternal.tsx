@@ -305,13 +305,17 @@ function useActionRowLayout(
       setLatchedWidth(next);
     };
 
-    if (awaitingResizeReportRef.current) {
-      awaitingResizeReportRef.current = false;
-    } else {
-      measure();
+    if (typeof ResizeObserver === "undefined") {
+      if (awaitingResizeReportRef.current) {
+        awaitingResizeReportRef.current = false;
+      } else {
+        measure();
+      }
+
+      return;
     }
 
-    if (typeof ResizeObserver === "undefined") return;
+    awaitingResizeReportRef.current = false;
 
     const observer = new ResizeObserver(() => measure());
 

@@ -1893,7 +1893,14 @@ export function BottomAnchoredScrollBody({
               }
 
               if (entry.target === footerElement) {
-                footerHeightRef.current = footerElement.offsetHeight;
+                const observedHeight =
+                  entry.borderBoxSize?.[0]?.blockSize ??
+                  entry.contentRect?.height;
+
+                footerHeightRef.current =
+                  observedHeight !== undefined && observedHeight > 0
+                    ? observedHeight
+                    : footerElement.offsetHeight;
               }
             }
 

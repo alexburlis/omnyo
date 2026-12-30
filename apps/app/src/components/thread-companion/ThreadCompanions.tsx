@@ -233,7 +233,11 @@ export function ThreadPaneTopOverlay({
       paneSlots.reportPaneWidth(width);
     };
 
-    reportWidth(strip.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") {
+      reportWidth(strip.getBoundingClientRect().width);
+
+      return;
+    }
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];

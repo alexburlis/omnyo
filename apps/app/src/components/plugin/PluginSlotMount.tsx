@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useRef, type ErrorInfo, type ReactNode } from "react";
 import { identifyPluginError } from "@/lib/plugin-request-error";
 import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
 import { LoadError } from "@omnyo/shared-ui/load-error";
@@ -295,8 +295,12 @@ export function PluginSlotMount({
   onCrash,
   pendingFallback = null,
 }: PluginSlotMountProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const onRouteAnchorClick = useRouteAnchorDelegate();
-  usePluginCss(pluginId);
+  usePluginCss(pluginId, {
+    deferUntilContent: slotKind === "appOverlay",
+    rootRef,
+  });
   const cssStatus = usePluginCssStatus(pluginId);
   const initialLoad = useThreadInitialLoad();
 
@@ -346,6 +350,7 @@ export function PluginSlotMount({
         {...(onCrash ? { onCrash } : {})}
       >
         <div
+          ref={rootRef}
           data-omnyo-plugin-root=""
           data-omnyo-plugin={pluginId}
           data-omnyo-plugin-slot-id={slotId}

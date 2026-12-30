@@ -2,7 +2,7 @@ import type { AnimationEvent } from "react";
 
 /**
  * Locks `.omnyo-spinner` animations to document time 0 so every visible
- * spinner steps on the same 12 Hz clock as `.ctf-orbit`.
+ * spinner rotates in phase with `.ctf-orbit`.
  */
 export function lockSpinnerPhase(event: AnimationEvent<Element>): void {
   const target = event.currentTarget;

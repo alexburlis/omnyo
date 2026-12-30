@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 describe("Icon core/extended split", () => {
-  it("animates the busy ring using only compositor transforms on the 2s steps(24) clock", () => {
+  it("animates the busy ring using only compositor transforms on a smooth 2s linear clock", () => {
     const spinnerCss = readFileSync(
       join(sharedUiIconDir, "spinner.css"),
       "utf8",
@@ -49,7 +49,7 @@ describe("Icon core/extended split", () => {
 
     expect(spinnerCss).toContain("--spinner-turn: 2s;");
     expect(spinnerCss).toMatch(
-      /animation:\s*omnyo-spinner-turn var\(--spinner-turn\) steps\(24\) infinite;/,
+      /animation:\s*omnyo-spinner-turn var\(--spinner-turn\) linear infinite;/,
     );
 
     const style = document.createElement("style");
