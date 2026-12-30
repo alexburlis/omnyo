@@ -36,13 +36,13 @@ export interface Tile {
 export type PdfRequest =
   | { type: "open"; source: Source }
   | { type: "page"; page: number; rotation: number }
-  | { type: "render"; tile: Tile }
+  | { type: "render"; id: number; tile: Tile }
   | { type: "search"; query: string; id: number };
 
 export type PdfResponse =
   | { type: "ready"; pages: number }
   | { type: "page"; info: Page }
-  | { type: "render"; tile: Tile; pixels: ArrayBuffer }
+  | { type: "render"; id: number; tile: Tile; pixels: ArrayBuffer }
   | {
       type: "matches";
       id: number;

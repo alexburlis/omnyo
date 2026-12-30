@@ -71,6 +71,22 @@ function rotate([l, t, r, b], turn) {
   ][turn];
 }
 
+async function checkDisposal(page, action) {
+  const canvas = await page.locator("canvas[data-page]").elementHandle();
+  assert.ok(await canvas.evaluate((el) => el.width > 0 && el.height > 0));
+
+  try {
+    await action();
+    assert.deepEqual(
+      await canvas.evaluate((el) => [el.isConnected, el.width, el.height]),
+      [false, 0, 0],
+      "A discarded PDF canvas still holds pixels",
+    );
+  } finally {
+    await canvas.dispose();
+  }
+}
+
 async function check(page, url) {
   page.on("pageerror", (e) => failures.push(e.message));
   page.on("console", (m) => {
@@ -100,7 +116,9 @@ async function check(page, url) {
   for (const entry of data.pages) {
     const field = page.getByLabel("Page number");
     await field.fill(String(entry.page));
-    await field.press("Enter");
+
+    if (entry.page === 1) await field.press("Enter");
+    else await checkDisposal(page, () => field.press("Enter"));
 
     for (const turn of [0, 3, 2, 1]) {
       const canvas = page.locator(
@@ -204,7 +222,12 @@ async function check(page, url) {
       }
 
       if (entry.page === 2 && turn === 3) await shot(page, "rotated");
-      await click("Rotate left");
+      await checkDisposal(page, () => click("Rotate left"));
+
+      if (turn === 1)
+        await page
+          .locator(`canvas[data-page="${entry.page}"][data-turn="0"]`)
+          .waitFor();
     }
   }
 
@@ -267,7 +290,13 @@ async function check(page, url) {
     ),
   );
   await shot(page, "narrow");
-  await click("Close");
+  await checkDisposal(page, () =>
+    Promise.all([
+      page.workers()[0].waitForEvent("close", { timeout: 5000 }),
+      click("Close"),
+    ]),
+  );
+  assert.equal(page.workers().length, 0);
   assert.equal(await page.locator("canvas").count(), 0);
   assert.deepEqual(failures, []);
   console.log({ boxes, columns: 8, failures });

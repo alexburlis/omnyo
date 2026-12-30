@@ -8,6 +8,8 @@ import type {
 } from "./pdf-protocol";
 import { visibleTile, boxes, hit } from "./pdf-geometry";
 
+let nextRenderId = 0;
+
 interface Props {
   worker: Worker;
   info: Page;
@@ -33,57 +35,79 @@ export function PdfPage({
   const anchor = useRef(-1);
 
   useLayoutEffect(() => {
+    const surface = canvas.current!;
+
+    return () => {
+      // INVARIANT: Drop the backing store on removal, even when the detached element survives until GC.
+      surface.width = 0;
+      surface.height = 0;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
     const area = scroller.current!;
     const paper = sheet.current!;
     const surface = canvas.current!;
-    let active = false;
+    let active = 0;
+    let disposed = false;
     let pending: Tile | undefined;
     let previous = "";
     let frame = 0;
 
     function draw(tile: Tile) {
-      active = true;
-      worker.postMessage({ type: "render", tile } satisfies PdfRequest);
+      active = ++nextRenderId;
+      worker.postMessage({
+        type: "render",
+        id: active,
+        tile,
+      } satisfies PdfRequest);
     }
 
     const receive = ({ data }: MessageEvent<PdfResponse>) => {
-      if (
-        data.type !== "render" ||
-        data.tile.page !== info.page ||
-        data.tile.rotation !== info.rotation
-      )
-        return;
-      active = false;
+      if (data.type !== "render") return;
 
-      if (pending) {
-        draw(pending);
-        pending = undefined;
+      try {
+        if (disposed || data.id !== active) return;
+        active = 0;
 
-        return;
+        if (pending) {
+          draw(pending);
+          pending = undefined;
+
+          return;
+        }
+
+        const { x, y, width, height, w, h } = data.tile;
+
+        if (surface.width !== w) surface.width = w;
+
+        if (surface.height !== h) surface.height = h;
+        surface
+          .getContext("2d")
+          ?.putImageData(
+            new ImageData(new Uint8ClampedArray(data.pixels), w, h),
+            0,
+            0,
+          );
+        Object.assign(surface.style, {
+          left: (x / width) * 100 + "%",
+          top: (y / height) * 100 + "%",
+          width: (w / width) * 100 + "%",
+          height: (h / height) * 100 + "%",
+        });
+        surface.dataset.page = String(info.page);
+        surface.dataset.turn = String(info.rotation);
+      } finally {
+        // INVARIANT: putImageData has synchronously copied the worker's single-use buffer.
+        const { pixels } = data;
+
+        if ("transfer" in pixels && typeof pixels.transfer === "function")
+          pixels.transfer(0);
       }
-
-      const { x, y, width, height, w, h } = data.tile;
-      surface.width = w;
-      surface.height = h;
-      surface
-        .getContext("2d")
-        ?.putImageData(
-          new ImageData(new Uint8ClampedArray(data.pixels), w, h),
-          0,
-          0,
-        );
-      Object.assign(surface.style, {
-        left: (x / width) * 100 + "%",
-        top: (y / height) * 100 + "%",
-        width: (w / width) * 100 + "%",
-        height: (h / height) * 100 + "%",
-      });
-      surface.dataset.page = String(info.page);
-      surface.dataset.turn = String(info.rotation);
     };
 
     function update() {
-      if (!area.clientWidth || !area.clientHeight) return;
+      if (disposed || !area.clientWidth || !area.clientHeight) return;
 
       const factor =
         zoom ||
@@ -107,6 +131,7 @@ export function PdfPage({
     }
 
     function schedule() {
+      if (disposed) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(update);
     }
@@ -118,6 +143,7 @@ export function PdfPage({
     update();
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(frame);
       worker.removeEventListener("message", receive);
       area.removeEventListener("scroll", schedule);

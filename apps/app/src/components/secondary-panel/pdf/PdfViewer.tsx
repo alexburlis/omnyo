@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { PdfFilePreview } from "@omnyo/client-core";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
@@ -8,6 +8,9 @@ import { copyToClipboardWithToast } from "@/lib/clipboard";
 import workerUrl from "./pdf.worker.ts?worker&url";
 import type { Match, Page, PdfRequest, PdfResponse } from "./pdf-protocol";
 import { PdfPage } from "./PdfPage";
+
+/** A collapsed panel can stay mounted with cached query data. */
+export const PdfViewerActiveContext = createContext(true);
 
 function Tool({
   label,
@@ -43,6 +46,7 @@ export function PdfViewer({
   file: PdfFilePreview;
   onRefresh?: () => void;
 }) {
+  const active = useContext(PdfViewerActiveContext);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
 
@@ -70,6 +74,8 @@ export function PdfViewer({
     setInfo(null);
     setSession(null);
     setSelection(null);
+
+    if (!active) return;
     let worker: Worker;
 
     try {
@@ -85,17 +91,26 @@ export function PdfViewer({
 
     function fail(message: string) {
       dispose();
+      setInfo(null);
+      setSelection(null);
       setSession(null);
       setError(message);
     }
 
+    let disposed = false;
+
     function dispose() {
+      if (disposed) return;
+      disposed = true;
       worker.onmessage = null;
       worker.onerror = null;
+      worker.onmessageerror = null;
       worker.terminate();
     }
 
     worker.onerror = () => fail("Couldn’t load the PDF viewer.");
+    worker.onmessageerror = () =>
+      fail("Couldn’t read the PDF worker response.");
     worker.onmessage = ({ data }: MessageEvent<PdfResponse>) => {
       if (data.type === "ready") {
         setPage((n) => Math.min(data.pages, n));
@@ -113,19 +128,23 @@ export function PdfViewer({
       }
     };
 
-    worker.postMessage({
-      type: "open",
-      source: {
-        bytes: file.bytes,
-        sizeBytes: file.sizeBytes,
-        etag: file.etag,
-        url: new URL(file.url, window.location.href).href,
-        headers: [...new Headers(appSurfaceRequestInit().headers)],
-      },
-    } satisfies PdfRequest);
+    try {
+      worker.postMessage({
+        type: "open",
+        source: {
+          bytes: file.bytes,
+          sizeBytes: file.sizeBytes,
+          etag: file.etag,
+          url: new URL(file.url, window.location.href).href,
+          headers: [...new Headers(appSurfaceRequestInit().headers)],
+        },
+      } satisfies PdfRequest);
+    } catch {
+      fail("Couldn’t start the PDF viewer.");
+    }
 
     return dispose;
-  }, [file.bytes, file.sizeBytes, file.url, file.etag, attempt]);
+  }, [active, file.bytes, file.sizeBytes, file.url, file.etag, attempt]);
 
   useEffect(() => {
     session?.worker.postMessage({
@@ -164,6 +183,7 @@ export function PdfViewer({
     if (current) setPage(current.page);
   }, [current]);
 
+  if (!active) return null;
   const pages = session?.pages ?? 0;
 
   const visible =

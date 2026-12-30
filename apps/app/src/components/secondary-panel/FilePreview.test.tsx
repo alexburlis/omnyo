@@ -1238,6 +1238,38 @@ describe("FilePreview", () => {
     expect(terminate).toHaveBeenCalledOnce();
   });
 
+  it("terminates a PDF worker exactly once if the opening message fails", () => {
+    const terminate = vi.fn();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = terminate;
+        postMessage() {
+          throw new DOMException("Test failure", "DataCloneError");
+        }
+      },
+    );
+    const path = "report.pdf";
+
+    const view = render(
+      <SecondaryPanelFilePreview
+        activePath={path}
+        filePreview={buildFilePreview({
+          path,
+          url: "/files/report",
+          mimeType: "application/pdf",
+          contentBytes: new TextEncoder().encode("%PDF-1.7\n%%EOF"),
+        })}
+        isLoading={false}
+      />,
+    );
+
+    expect(screen.getByRole("alert").textContent).toContain("Couldn’t start");
+    expect(terminate).toHaveBeenCalledOnce();
+    view.unmount();
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
   it("preserves Download when workers are unavailable", () => {
     vi.stubGlobal("Worker", undefined);
     const path = "docs/report.pdf";

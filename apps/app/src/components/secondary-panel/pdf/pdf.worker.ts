@@ -207,7 +207,7 @@ function open(
     }
   }
 
-  function render(tile: Tile) {
+  function render(tile: Tile, id: number) {
     const { w, h, width, height, x, y, rotation } = tile;
 
     if (w <= 0 || h <= 0 || w * h > 3000000)
@@ -231,7 +231,7 @@ function open(
       );
       const ptr = pdf.FPDFBitmap_GetBuffer(bitmap);
       const pixels = mod.HEAPU8.slice(ptr, ptr + w * h * 4).buffer;
-      send({ type: "render", tile, pixels }, [pixels]);
+      send({ type: "render", id, tile, pixels }, [pixels]);
     } finally {
       if (bitmap) pdf.FPDFBitmap_Destroy(bitmap);
       pdf.FPDF_ClosePage(handle);
@@ -243,19 +243,25 @@ function open(
   async function search(query: string, id: number) {
     searchId = id;
 
-    if (!query) return;
+    if (!query) {
+      scan.close();
+
+      return;
+    }
+
     const length = (query.length + 1) * 2;
     const term = malloc(length);
     mod.stringToUTF16(query, term, length);
     let total = 0;
     let lastYield = performance.now();
+    let lastReport = -Infinity;
+    let matches: Match[] = [];
 
     try {
       for (let page = 1; page <= pages && searchId === id; page++) {
         const handle = load(page, scan);
         const text = pdf.FPDFText_LoadPage(handle);
         const find = text ? pdf.FPDFText_FindStart(text, term, 0, 0) : 0;
-        const matches: Match[] = [];
 
         try {
           while (find && total < MAX_MATCHES && pdf.FPDFText_FindNext(find)) {
@@ -276,18 +282,23 @@ function open(
         const limited = total === MAX_MATCHES;
         const done = limited || page === pages;
 
-        if (matches.length || done)
+        const now = performance.now();
+
+        if (done || (matches.length && now - lastReport >= 50)) {
           send({ type: "matches", id, matches, done, limited });
+          matches = [];
+          lastReport = now;
+        }
 
         if (done) break;
 
-        if (performance.now() - lastYield >= 8) {
+        if (now - lastYield >= 8) {
           await new Promise((resolve) => setTimeout(resolve, 0));
           lastYield = performance.now();
         }
       }
     } finally {
-      scan.close();
+      if (searchId === id) scan.close();
       free(term);
     }
   }
@@ -295,7 +306,7 @@ function open(
   return (action: PdfRequest) => {
     if (action.type === "page") describe(action.page, action.rotation);
 
-    if (action.type === "render") render(action.tile);
+    if (action.type === "render") render(action.tile, action.id);
 
     if (action.type === "search")
       void search(action.query, action.id).catch(fail);
