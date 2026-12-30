@@ -1,5 +1,11 @@
 import { z } from "zod";
-import type { PluginMessageDirectiveProps } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_FileLink as FileLink,
+  usePluginResource,
+  useSdk,
+  type PluginMessageDirectiveProps,
+} from "@omnyo/plugin-sdk/app";
+import { AttachmentChip } from "@/components/ui/attachment-chip";
 import { Icon } from "@/components/ui/icon";
 
 const title = z.string().trim().min(1).max(200);
@@ -127,5 +133,104 @@ export function ArtifactTemplateDirective({
         </div>
       </div>
     </div>
+  );
+}
+
+// SAFETY: Only local paths are file citations. A live artifact reference is not a host path.
+const citationPath = z
+  .string()
+  .min(1)
+  .max(32768)
+  .refine((path) => {
+    if (path.trim() !== path || !/^(?:\/(?!\/)|[a-z]:[\\/])/iu.test(path))
+      return false;
+    const segments = path.slice(path.startsWith("/") ? 1 : 3).split(/[\\/]/u);
+
+    return (
+      segments.every((part) => part && part !== "." && part !== "..") &&
+      !/[\p{Cc}\p{Cs}]/u.test(path)
+    );
+  });
+
+export function FileCitationDirective({
+  attributes,
+  source,
+  message,
+  standalone,
+}: PluginMessageDirectiveProps) {
+  const path = citationPath.safeParse(attributes.path);
+
+  if (!path.success || attributes.mode === "live") return <>{source}</>;
+
+  return (
+    <CitedFile
+      path={path.data}
+      threadId={message.threadId}
+      card={standalone === true && attributes.purpose === "output"}
+    />
+  );
+}
+
+function CitedFile({
+  path,
+  threadId,
+  card,
+}: {
+  path: string;
+  threadId: string;
+  card: boolean;
+}) {
+  const sdk = useSdk();
+
+  const location = usePluginResource({
+    key: ["citation-host", threadId],
+    load: () => sdk.threads.storageLocation({ threadId }),
+    staleTime: 60_000,
+  });
+
+  const hostId = location.data?.hostId;
+
+  const file = usePluginResource({
+    key: ["citation-file", hostId ?? null, path],
+    enabled: hostId !== undefined,
+    staleTime: 60_000,
+    async load() {
+      if (!hostId) return null;
+
+      const { existence } = await sdk.hosts.pathsExist({
+        hostId,
+        paths: [path],
+      });
+
+      return existence[path] ?? null;
+    },
+  });
+
+  const name = path.split(/[\\/]/u).at(-1) ?? path;
+  const label = card ? <AttachmentChip name={name} /> : name;
+
+  if (!hostId || file.data !== true) {
+    const pending = location.status === "loading" || file.status === "loading";
+
+    return (
+      <span aria-disabled="true" title={path}>
+        {label}
+        {pending ? null : " (file unavailable)"}
+      </span>
+    );
+  }
+
+  return (
+    <FileLink
+      target={{ kind: "host", hostId, path }}
+      title={path}
+      className={
+        card
+          ? "inline-flex max-w-full"
+          : "break-words underline underline-offset-2"
+      }
+    >
+      {label}
+    </FileLink>
   );
 }

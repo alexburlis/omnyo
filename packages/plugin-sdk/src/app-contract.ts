@@ -624,6 +624,8 @@ export type PluginMessageDirectiveOpenWorkspaceFile = (path: string) => boolean;
  * strings parsed from the directive; the plugin validates its own fields.
  */
 export interface PluginMessageDirectiveProps {
+  /** True only for text directives alone in a settled, top-level paragraph. */
+  standalone?: boolean;
   /** Parsed, untrusted directive attributes (e.g. `{ file: "demo.html" }`). */
   attributes: Readonly<Record<string, string>>;
   /** Original directive source text (useful for diagnostics / crash fallback). */
@@ -2446,13 +2448,14 @@ export interface PluginDiffRendererRegistration {
 }
 
 /**
- * Register a leaf message directive rendered inside user, assistant, and nested
- * agent message Markdown. Complete registered directives render in prose,
- * including after text on the same line. Fenced examples remain code.
- * `id` is the directive name: `inline-vis` matches
- * `::inline-vis{file="demo.html"}`.
+ * Register a directive in user, assistant and nested agent Markdown.
+ * Leaf directives such as `::inline-vis{file="demo.html"}` render as blocks
+ * by default. Text directives stay in the surrounding prose. Fenced
+ * examples remain code.
  */
 export interface PluginMessageDirectiveRegistration {
+  /** Opt into single-colon syntax in prose. The component must render phrasing content. */
+  syntax?: "text";
   /**
    * The directive name. Lowercase kebab-case beginning with a letter.
    */
