@@ -30,6 +30,7 @@ import {
 } from "../../src/services/inbox/store.js";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 import { onHostReconnected } from "../../src/services/inbox/waits.js";
+import { queueChildThreadTurnNotificationBestEffort } from "../../src/services/threads/child-thread-notifications.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { completeThreadHandoff } from "../../src/services/threads/thread-create-helpers.js";
 import {
@@ -41,6 +42,7 @@ import { textInput } from "../helpers/prompt-input.js";
 import { seedThread } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
+  acceptSteer,
   agentRequest,
   endTurn,
   entryOf,
@@ -84,6 +86,12 @@ async function entry(world: InboxWorld, thread: Thread): Promise<InboxEntry> {
   if (found === null) throw new Error("expected an inbox entry");
 
   return found;
+}
+
+async function finishedIds(world: InboxWorld) {
+  return (await snapshot(world)).inbox
+    .filter((row) => inboxEntrySection(row) === "finished")
+    .map((row) => row.threadId);
 }
 
 async function tellFrom(
@@ -474,12 +482,7 @@ describe("inbox scenarios on the real server", () => {
       vi.setSystemTime(Date.now() + 5 * 60_000);
       const other = seedChat(world);
 
-      const finished = async () =>
-        (await snapshot(world)).inbox
-          .filter((row) => inboxEntrySection(row) === "finished")
-          .map((row) => row.threadId);
-
-      expect(await finished()).toEqual([other.id, parent.id]);
+      expect(await finishedIds(world)).toEqual([other.id, parent.id]);
 
       vi.setSystemTime(Date.now() + 5 * 60_000);
       const child = seedChat(world, { parentThreadId: parent.id });
@@ -487,7 +490,7 @@ describe("inbox scenarios on the real server", () => {
       const read = await ownerRequest(world, `/threads/${nested.id}/read`, {});
 
       expect(read.status).toBe(200);
-      expect(await finished()).toEqual([other.id, parent.id]);
+      expect(await finishedIds(world)).toEqual([other.id, parent.id]);
       expect((await entry(world, parent)).sortAt).toBe(original.sortAt);
 
       const report = await tellFrom(
@@ -513,7 +516,149 @@ describe("inbox scenarios on the real server", () => {
           at: result.sortAt,
         }),
       );
-      expect(await finished()).toEqual([parent.id, other.id]);
+      expect(await finishedIds(world)).toEqual([parent.id, other.id]);
+    });
+  });
+
+  it("batches simultaneous sibling completions and a replay into one parent result", async () => {
+    await withWorld("sibling-outcomes", async (world) => {
+      const parent = seedChat(world);
+      const original = await entry(world, parent);
+
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      const other = seedChat(world);
+
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      const first = seedChat(world, { parentThreadId: parent.id });
+      const second = seedChat(world, { parentThreadId: parent.id });
+
+      const notify = (childThread: Thread) =>
+        queueChildThreadTurnNotificationBestEffort(world.harness.deps, {
+          parentThreadId: parent.id,
+          childThread,
+          turnStatus: "completed",
+        });
+
+      await Promise.all([notify(first), notify(second)]);
+      await notify(first);
+
+      const rows = listQueuedThreadMessages(world.harness.db, parent.id);
+      expect(rows).toHaveLength(1);
+      expect(JSON.parse(rows[0]!.systemNotice!)).toMatchObject({
+        kind: "child-outcome-batch",
+        subject: {
+          count: 2,
+          outcomes: expect.arrayContaining([
+            { threadId: first.id, status: "completed" },
+            { threadId: second.id, status: "completed" },
+          ]),
+        },
+      });
+      expect(pendingSubmitCount(world, parent.id)).toBe(0);
+      expect((await entry(world, parent)).sortAt).toBe(original.sortAt);
+      expect(await finishedIds(world)).toEqual([other.id, parent.id]);
+
+      vi.setSystemTime(rows[0]!.sendAt!);
+      await settle(world);
+      expect(pendingSubmitCount(world, parent.id)).toBe(1);
+
+      const turn = await startSubmittedTurn(world, parent.id);
+      await endTurn(world, turn, "completed");
+      expect((await entry(world, parent)).pendingResults).toBe(1);
+      expect(await finishedIds(world)).toEqual([parent.id, other.id]);
+    });
+  });
+
+  it("delivers both simultaneous direct reports to the same running parent turn", async () => {
+    await withWorld("sibling-reports", async (world) => {
+      const parent = seedChat(world);
+      const first = seedChat(world, { parentThreadId: parent.id });
+      const second = seedChat(world, { parentThreadId: parent.id });
+      await ownerSend(world, parent.id, "Review both audits");
+      const turn = await startSubmittedTurn(world, parent.id);
+
+      const reports = await Promise.all([
+        tellFrom(world, first, parent, "Schema passed"),
+        tellFrom(world, second, parent, "Docs passed"),
+      ]);
+
+      expect(reports.map((report) => report.status)).toEqual([200, 200]);
+      const target = { mode: "auto", expectedTurnId: turn.turnId };
+      expect(
+        listQueuedThreadCommands(world.harness, "turn.submit", parent.id),
+      ).toMatchObject([{ target }, { target }]);
+      const text = submittedTexts(world, parent).join("\n");
+      expect(text).toContain("Schema passed");
+      expect(text).toContain("Docs passed");
+
+      await acceptSteer(world, turn);
+      await acceptSteer(world, turn);
+      await endTurn(world, turn, "completed");
+      expect(pendingSubmitCount(world, parent.id)).toBe(0);
+      expect(await finishedIds(world)).toEqual([parent.id]);
+    });
+  });
+
+  it("resumes a parent waiting for both siblings once without a second completion notice", async () => {
+    await withWorld("sibling-wait", async (world) => {
+      const parent = seedChat(world);
+      await ownerSend(world, parent.id, "Wait for both audits");
+      const parentTurn = await startSubmittedTurn(world, parent.id);
+
+      const children = Array.from({ length: 2 }, () =>
+        seedChat(world, { parentThreadId: parent.id }),
+      );
+
+      const turns = [];
+
+      for (const child of children) {
+        expect(
+          (await tellFrom(world, parent, child, "Run the audit")).status,
+        ).toBe(200);
+        turns.push(await startSubmittedTurn(world, child.id));
+      }
+
+      const chats = children.map((child) => child.id);
+
+      const registered = await agentRequest(
+        world,
+        parent.id,
+        `/threads/${parent.id}/waits`,
+        {
+          key: "audits",
+          for: "both audits",
+          chats,
+        },
+      );
+
+      expect(registered.status).toBe(200);
+
+      const { wait } = inboxWaitRegisterResponseSchema.parse(
+        await registered.json(),
+      );
+
+      await endTurn(world, parentTurn, "completed");
+      expect(pendingSubmitCount(world, parent.id)).toBe(0);
+
+      await Promise.all(turns.map((turn) => endTurn(world, turn, "completed")));
+      vi.setSystemTime(Date.now() + 2_001);
+      await settle(world);
+
+      const conditions = world.harness.db
+        .select()
+        .from(threadWaitConditions)
+        .where(eq(threadWaitConditions.waitId, wait.id))
+        .all();
+
+      expect(
+        conditions
+          .filter((condition) => condition.state === "met")
+          .map((condition) => condition.target)
+          .sort(),
+      ).toEqual(chats.sort());
+      expect(waitsOf(world, parent)).toMatchObject([{ status: "dispatched" }]);
+      expect(pendingSubmitCount(world, parent.id)).toBe(1);
+      expect(listQueuedThreadMessages(world.harness.db, parent.id)).toEqual([]);
     });
   });
 
