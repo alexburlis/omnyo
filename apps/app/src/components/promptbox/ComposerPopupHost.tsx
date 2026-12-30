@@ -118,16 +118,30 @@ function composerCollisionBoundaries(composer: HTMLElement | null) {
   if (!composer) return [];
 
   const edges: Element[] = [];
-  let current: Element | null = composer.parentElement;
 
-  while (current && current !== document.body) {
-    const boundary = current.closest(
-      "[data-page-scroll-viewport], [data-app-content-shell], [data-split-pane-id], [data-thread-window]",
-    );
+  for (
+    let element = composer.parentElement;
+    element && element !== document.body;
+    element = element.parentElement
+  ) {
+    if (
+      element.matches(
+        "[data-page-scroll-viewport], [data-app-content-shell], [data-split-pane-id], [data-thread-window]",
+      )
+    ) {
+      edges.push(element);
+      continue;
+    }
 
-    if (!boundary || boundary === document.body) break;
-    edges.push(boundary);
-    current = boundary.parentElement;
+    const { overflowX, overflowY, overflow } = getComputedStyle(element);
+
+    if (
+      [overflowX, overflowY, overflow].some((value) =>
+        /^(auto|clip|hidden|scroll)$/u.test(value),
+      )
+    ) {
+      edges.push(element);
+    }
   }
 
   return edges;
