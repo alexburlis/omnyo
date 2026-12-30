@@ -17,6 +17,23 @@ stop. Settings → Machines badges it `server` once several machines are
 connected, `omnyo machine list` shows `server` in its Role column, and the server
 machine cannot be removed.
 
+## Open a running server on this Mac
+
+Open the server address in your browser. You can leave Omnyo Desktop closed.
+If this browser needs permission, choose **Continue on this Mac**. In Terminal,
+run `omnyo auth approve` as the user who started the server. Check that the
+address and code match the tab you opened before you approve. Approval grants
+access to chats and permission to run commands. Press Return to decline.
+
+Requests expire after two minutes. Your browser remembers approval until you
+sign out, clear its cookies or the server credentials change. If a local
+bookmark would move you away from drafts or waiting messages, Omnyo keeps
+you at that address. Review waiting messages before choosing **Resume sending**.
+
+On another device, choose **Sign in with Omnyo Connect** to open the account
+dashboard and select a linked server. Local browser approval stays on the Mac
+running the server.
+
 ## Open Omnyo from another browser
 
 The simplest managed route is **Omnyo connect**, which runs through the

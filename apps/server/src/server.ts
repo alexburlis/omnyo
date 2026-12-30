@@ -165,6 +165,7 @@ import {
   setAuthenticatedDaemon,
   verifyAuthenticatedDaemon,
 } from "./internal/auth.js";
+import { registerBrowserApproval } from "./browser-approval.js";
 import { isLoopbackAddress } from "@omnyo/config/loopback";
 import {
   deriveLocalSessionCookieValue,
@@ -200,6 +201,8 @@ import {
   setRequestPrincipal,
   verifyLocalAuthToken,
   verifyLocalSessionCookie,
+  browserCookieName,
+  readCookieValue,
   verifyTunnelProof,
   type RequestPrincipal,
 } from "./request-context.js";
@@ -364,6 +367,7 @@ interface CreateAppOptions {
   onActivity?: () => void;
   readProcessQos?: () => ProcessQosState | null;
   serverMove?: ServerMoveAppOptions;
+  listenerHost?: ServerBindHost;
   slowApiRequestLogThresholdMs?: number;
   performanceDiagnosticsEnabled?: () => boolean;
   staticDir?: string;
@@ -1129,6 +1133,7 @@ export function createApp(
     context: Parameters<typeof requestHostProblem>[0],
     value: string,
     maxAgeSeconds: number,
+    name = LOCAL_AUTH_COOKIE_NAME,
   ): string => {
     const forwardedProto = context.req
       .header("x-forwarded-proto")
@@ -1140,7 +1145,7 @@ export function createApp(
       new URL(context.req.url).protocol === "https:" ||
       forwardedProto === "https";
 
-    return `${LOCAL_AUTH_COOKIE_NAME}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${isHttps ? "; Secure" : ""}`;
+    return `${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${isHttps ? "; Secure" : ""}`;
   };
 
   registerThreadWorkRevisions(deps.db, deps.hub);
@@ -1445,6 +1450,7 @@ export function createApp(
       verifyLocalSessionCookie(
         context.req.header("cookie"),
         localSessionCookieValue,
+        deps.config.serverPort,
       ) ||
       verifyLocalAuthToken(
         context.req.header(LOCAL_AUTH_TOKEN_HEADER),
@@ -1462,6 +1468,7 @@ export function createApp(
           verifyLocalSessionCookie(
             context.req.header("cookie"),
             localSessionCookieValue,
+            deps.config.serverPort,
           )
           ? "app"
           : "cli",
@@ -1872,6 +1879,38 @@ export function createApp(
     });
   });
 
+  function completeLocalTokenExchange(context: Context, remoteAddress: string) {
+    localAuthFailures.delete(remoteAddress);
+    context.header(
+      "set-cookie",
+      buildLocalSessionCookieHeader(
+        context,
+        localSessionCookieValue,
+        31_536_000,
+      ),
+    );
+    const name = browserCookieName(deps.config.serverPort);
+
+    for (const key of [name, name + "_out"]) {
+      if (readCookieValue(context.req.header("cookie"), key) !== null)
+        context.header(
+          "set-cookie",
+          buildLocalSessionCookieHeader(context, "", 0, key),
+          { append: true },
+        );
+    }
+  }
+
+  const cancelApprovals = registerBrowserApproval(app, {
+    port: () => deps.config.serverPort,
+    localOnly:
+      (options?.listenerHost ?? serverMoveOptions.bindHost) === "127.0.0.1",
+    token: localAuthToken,
+    session: localSessionCookieValue,
+    cookie: (c, name, value, age) =>
+      buildLocalSessionCookieHeader(c, value, age, name),
+  });
+
   app.get("/_omnyo/auth/local", (context) => {
     if (getGateAuthKind(context) !== null) {
       throw new ApiError(
@@ -1910,15 +1949,7 @@ export function createApp(
       );
     }
 
-    localAuthFailures.delete(remoteAddress);
-    context.header(
-      "set-cookie",
-      buildLocalSessionCookieHeader(
-        context,
-        localSessionCookieValue,
-        31_536_000,
-      ),
-    );
+    completeLocalTokenExchange(context, remoteAddress);
 
     return context.redirect("/", 302);
   });
@@ -1974,15 +2005,7 @@ export function createApp(
       );
     }
 
-    localAuthFailures.delete(remoteAddress);
-    context.header(
-      "set-cookie",
-      buildLocalSessionCookieHeader(
-        context,
-        localSessionCookieValue,
-        31_536_000,
-      ),
-    );
+    completeLocalTokenExchange(context, remoteAddress);
 
     return context.json({ ok: true });
   });
@@ -2005,7 +2028,40 @@ export function createApp(
     }
 
     context.header("cache-control", "no-store");
-    context.header("set-cookie", buildLocalSessionCookieHeader(context, "", 0));
+    const current = context.req.header("cookie");
+    const portCookie = browserCookieName(deps.config.serverPort);
+
+    const authenticated = verifyLocalSessionCookie(
+      current,
+      localSessionCookieValue,
+      deps.config.serverPort,
+    );
+
+    if (authenticated) cancelApprovals(new URL(context.req.url).origin);
+
+    const clear = (name: string) =>
+      context.header(
+        "set-cookie",
+        buildLocalSessionCookieHeader(context, "", 0, name),
+        { append: true },
+      );
+
+    if (!current || verifyLocalSessionCookie(current, localSessionCookieValue))
+      clear(LOCAL_AUTH_COOKIE_NAME);
+
+    if (readCookieValue(current, portCookie) !== null) clear(portCookie);
+
+    if (authenticated)
+      context.header(
+        "set-cookie",
+        buildLocalSessionCookieHeader(
+          context,
+          "1",
+          31536000,
+          portCookie + "_out",
+        ),
+        { append: true },
+      );
     botAccess.logout(context);
 
     return context.json({ ok: true });

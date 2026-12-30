@@ -8,14 +8,25 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkLocalAuthRequired } from "@/lib/local-auth-prompt";
 import { LocalAuthUnlockOverlay } from "./LocalAuthUnlockOverlay";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("LocalAuthUnlockOverlay", () => {
   it("renders a labeled modal dialog with alert semantics on empty submit", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json({ version: 1, authorized: false, signedOut: false }),
+        ),
+    );
     render(<LocalAuthUnlockOverlay />);
 
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -30,11 +41,16 @@ describe("LocalAuthUnlockOverlay", () => {
     });
 
     const dialog = await screen.findByRole("dialog", {
-      name: "Sign in to local Omnyo",
+      name: /^Open Omnyo/u,
     });
 
     expect(dialog).toBeTruthy();
 
+    expect(screen.queryByLabelText("Local access token")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Sign in with Omnyo Connect" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
     const input = screen.getByLabelText("Local access token");
     expect(input.getAttribute("type")).toBe("password");
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));

@@ -653,7 +653,7 @@ it.skipIf(!playwrightModule || !appDist)(
             message: [
               "This project no longer exists",
               "Couldn't load this project",
-              "Sign in to local Omnyo",
+              "Open Omnyo",
               "Opening Omnyo",
               "Loading",
               "unexpected",

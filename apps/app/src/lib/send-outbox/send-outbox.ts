@@ -11,6 +11,10 @@ import type {
   CreateThreadRequest,
 } from "@omnyo/server-contract";
 import { removeStagingFollowUp } from "./staging-follow-ups";
+import {
+  isLocalAuthRequired,
+  subscribeLocalAuthRequired,
+} from "../local-auth-prompt";
 import { wsManager } from "../ws";
 import { indexedDbSendOutboxProbe } from "./send-outbox-database";
 import {
@@ -194,6 +198,7 @@ function reconcileThreadMessagePredictions(
 
 async function withDrainLock<TResult>(
   work: () => Promise<TResult>,
+  waitForTurn = false,
 ): Promise<TResult | null> {
   if (typeof navigator === "undefined" || navigator.locks === undefined) {
     return work();
@@ -201,7 +206,7 @@ async function withDrainLock<TResult>(
 
   return navigator.locks.request(
     DRAIN_LOCK,
-    { ifAvailable: true },
+    { ifAvailable: !waitForTurn },
     async (lock) => (lock === null ? null : work()),
   );
 }
@@ -271,8 +276,83 @@ function ensureRuntime(): SendOutboxRuntime {
   }
 
   const store = createIndexedDbSendOutboxStore();
+  subscribeLocalAuthRequired(() => drainer.wake());
+
+  let prompting: string | undefined;
+
+  async function offerResume(id: string) {
+    if (prompting === id || isLocalAuthRequired()) return;
+    prompting = id;
+    const { appToast } = await import("@/components/ui/app-toast");
+    const { sdk } = await import("../sdk");
+
+    const confirmOwner = async () => {
+      if (isLocalAuthRequired()) return false;
+
+      const response = await fetch("/_omnyo/auth/browser/v1/session", {
+        cache: "no-store",
+        redirect: "error",
+      });
+
+      if (
+        !response.ok ||
+        ((await response.json()) as { authorized?: unknown }).authorized !==
+          true
+      )
+        return false;
+
+      return (
+        (await sdk.threads.submissions.contract()).storeId === id &&
+        !isLocalAuthRequired()
+      );
+    };
+
+    const failed = () => {
+      prompting = undefined;
+      appToast.warning("Messages are still paused.", {
+        description:
+          "Open the original server as its owner and reload to try again.",
+      });
+    };
+
+    try {
+      if (!(await confirmOwner())) {
+        failed();
+
+        return;
+      }
+
+      appToast.warning("Waiting messages are paused.", {
+        description: "Review them before sending from this browser.",
+        duration: Infinity,
+        id: "outbox-auth-hold",
+        action: {
+          label: "Resume sending",
+          onClick: () => {
+            void withDrainLock(async () => {
+              if (!(await confirmOwner()) || !store.resumeAfterAuth)
+                throw new Error("Cannot verify the original server");
+              await store.resumeAfterAuth(id);
+              prompting = undefined;
+
+              return true;
+            }, true).then((ok) => {
+              if (ok) drainer.wake();
+              else failed();
+            }, failed);
+          },
+        },
+      });
+    } catch {
+      failed();
+    }
+  }
 
   const drainer = createSendOutboxDrainer({
+    suspended: isLocalAuthRequired,
+    onHeld: (id) => {
+      void offerResume(id);
+    },
     classify: classifyOutboxFailure,
     onDelivered: ({ entry, receipt }) => {
       const prediction = threadMessagePredictions.get(entry.submissionId);

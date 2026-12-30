@@ -253,11 +253,27 @@ export function readCookieValue(
   return found;
 }
 
+export function browserCookieName(port: number) {
+  return LOCAL_AUTH_COOKIE_NAME + "_" + port;
+}
+
 export function verifyLocalSessionCookie(
   cookieHeader: string | undefined,
   expectedCookieValue: string,
+  port?: number,
 ): boolean {
-  const presented = readCookieValue(cookieHeader, LOCAL_AUTH_COOKIE_NAME);
+  const name = port === undefined ? undefined : browserCookieName(port);
+
+  const qualified =
+    name !== undefined &&
+    cookieHeader
+      ?.split(";")
+      .some((part) => part.split("=", 1)[0]?.trim() === name);
+
+  const presented = readCookieValue(
+    cookieHeader,
+    qualified && name !== undefined ? name : LOCAL_AUTH_COOKIE_NAME,
+  );
 
   return constantTimeStringEqual(presented ?? undefined, expectedCookieValue);
 }

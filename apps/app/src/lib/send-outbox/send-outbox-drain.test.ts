@@ -307,6 +307,55 @@ describe("send outbox drain", () => {
     }).toEqual({ outcome: "idle", remaining: 0, sent: ["a1", "b1", "a2"] });
   });
 
+  it("holds saved attachments across wakes and stops before submit if access changes during upload", async () => {
+    const store = createMemoryStore();
+    const transport = createFakeServer();
+
+    const attachment = await createOutboxAttachment({
+      blob: new Blob(["contents"]),
+      mimeType: "text/plain",
+      name: "saved.txt",
+      uploadedPath: null,
+    });
+
+    const staged = await store.stage({
+      ...message("thr-a", "preserved"),
+      attachments: [attachment],
+    });
+
+    let held = true;
+
+    const upload = vi
+      .spyOn(transport, "upload")
+      .mockImplementation(async () => {
+        held = true;
+
+        return "/test/saved.txt";
+      });
+
+    const deps = {
+      classify,
+      store: Object.assign(store, {
+        authHeld: async (id: string) => id === STORE_ID && held,
+      }),
+      transport,
+    };
+
+    for (let i = 0; i < 3; i++) await drainSendOutbox(deps);
+    expect(upload).not.toHaveBeenCalled();
+    held = false;
+    await drainSendOutbox(deps);
+    expect(upload).toHaveBeenCalledOnce();
+    expect(transport.requests).toHaveLength(0);
+    expect(store.entries[0]?.submissionId).toBe(staged.submissionId);
+    held = false;
+    await drainSendOutbox(deps);
+    expect(upload).toHaveBeenCalledOnce();
+    expect(transport.requests.map((r) => r.submissionId)).toEqual([
+      staged.submissionId,
+    ]);
+  });
+
   it("keeps a message after a lost reply and resolves the retry to the same acceptance", async () => {
     const store = createMemoryStore();
     const transport = createFakeServer();

@@ -35,6 +35,8 @@ export interface SendOutboxDrainResult {
 }
 
 interface SendOutboxDrainDeps {
+  suspended?: () => boolean;
+  onHeld?: (storeId: string) => void;
   classify: (error: unknown) => OutboxDeliveryFailure;
   onDelivered?: (delivered: DeliveredOutboxEntry) => void;
   store: SendOutboxStore;
@@ -56,6 +58,17 @@ function withUploadedPaths(
   });
 }
 
+class AuthHold extends Error {}
+
+async function assertCanSend(deps: SendOutboxDrainDeps, storeId: string) {
+  if (
+    deps.suspended?.() ||
+    (await deps.store.authHeld?.(storeId)) ||
+    deps.suspended?.()
+  )
+    throw new AuthHold();
+}
+
 async function uploadMissingAttachments(
   deps: SendOutboxDrainDeps,
   entry: OutboxEntry,
@@ -72,6 +85,8 @@ async function uploadMissingAttachments(
       pathByToken.set(attachment.token, attachment.uploadedPath);
       continue;
     }
+
+    await assertCanSend(deps, entry.storeId);
 
     const path = await deps.transport.upload({
       blob: attachment.blob,
@@ -118,6 +133,8 @@ async function deliverEntry(
       : [{ path, sha256: attachment.sha256, sizeBytes: attachment.sizeBytes }];
   });
 
+  await assertCanSend(deps, args.storeId);
+
   if (entry.action.kind === "new-thread") {
     const receipt = await deps.transport.submit({
       version: SUBMISSION_CONTRACT_VERSION,
@@ -161,6 +178,7 @@ async function deliverEntry(
 export async function drainSendOutbox(
   deps: SendOutboxDrainDeps,
 ): Promise<SendOutboxDrainResult> {
+  if (deps.suspended?.()) return { delivered: [], outcome: "idle" };
   let storeId: string | null;
 
   try {
@@ -248,6 +266,14 @@ export async function drainSendOutbox(
       pendingCreations.delete(conversation);
       delivered.push(delivery);
     } catch (error) {
+      if (deps.suspended?.()) return { delivered, outcome: "idle" };
+
+      if (error instanceof AuthHold) {
+        deps.onHeld?.(storeId);
+
+        return { delivered, outcome: "idle" };
+      }
+
       const failure = deps.classify(error);
 
       if (failure.kind === "retry") {
@@ -344,6 +370,12 @@ export function createSendOutboxDrainer(
     const rerunRequested = currentState.rerunRequested;
     const currentRetryAttempt = currentState.retryAttempt;
 
+    if (deps.suspended?.()) {
+      state = { kind: "idle", retryAttempt: 0 };
+
+      return;
+    }
+
     if (outcome === "retry") {
       if (rerunRequested) {
         state = { kind: "idle", retryAttempt: 0 };
@@ -402,7 +434,8 @@ export function createSendOutboxDrainer(
 
       clearScheduledRetry();
       state = { kind: "idle", retryAttempt: 0 };
-      void run();
+
+      if (!deps.suspended?.()) void run();
     },
   };
 }

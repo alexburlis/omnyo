@@ -1,14 +1,22 @@
-let localAuthRequired = false;
+type LocalAccess =
+  | { kind: "ready" }
+  | { kind: "boot" | "live"; preserved: Promise<boolean> };
+
+let access: LocalAccess = { kind: "ready" };
 
 const listeners = new Set<(required: boolean) => void>();
 
-export function isLocalAuthRequired(): boolean {
-  return localAuthRequired;
+export function localAccess() {
+  return access;
+}
+
+export function isLocalAuthRequired() {
+  return access.kind !== "ready";
 }
 
 export function subscribeLocalAuthRequired(
   listener: (required: boolean) => void,
-): () => void {
+) {
   listeners.add(listener);
 
   return () => {
@@ -16,15 +24,48 @@ export function subscribeLocalAuthRequired(
   };
 }
 
-function setLocalAuthRequired(next: boolean): void {
-  if (localAuthRequired === next) {
-    return;
+async function preserveWork() {
+  if (typeof window === "undefined") return true;
+
+  try {
+    await Promise.all([
+      import("./clear-boot-caches").then(({ clearLastKnownCaches }) =>
+        clearLastKnownCaches(),
+      ),
+      import("./boot-snapshot-store").then(({ indexedDbBootSnapshotStore }) =>
+        indexedDbBootSnapshotStore.clear(location.origin),
+      ),
+      import("./browser-approval").then(async ({ localBrowser }) => {
+        if (!localBrowser()) return;
+
+        const { holdPendingSends } =
+          await import("./send-outbox/send-outbox-store");
+
+        await holdPendingSends();
+      }),
+    ]);
+
+    return true;
+  } catch {
+    return false;
   }
+}
 
-  localAuthRequired = next;
+export function requireLocalAuth(kind: "boot" | "live") {
+  if (access.kind !== "ready") return;
+  access = { kind, preserved: preserveWork() };
 
-  for (const listener of listeners) {
-    listener(next);
+  for (const listener of listeners) listener(true);
+}
+
+export function isLocalAuthResponse(text: string) {
+  try {
+    return (
+      (JSON.parse(text) as { code?: unknown } | null)?.code ===
+      "local_auth_required"
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -34,21 +75,15 @@ export async function checkLocalAuthRequired(
   if (
     response.status !== 401 ||
     response.headers.get("x-omnyo-gate-reauth") === "1"
-  ) {
+  )
     return false;
-  }
 
   try {
-    const body = (await response.clone().json()) as { code?: unknown };
+    if (!isLocalAuthResponse(await response.clone().text())) return false;
+    requireLocalAuth("live");
 
-    if (body?.code === "local_auth_required") {
-      setLocalAuthRequired(true);
-
-      return true;
-    }
+    return true;
   } catch {
     return false;
   }
-
-  return false;
 }

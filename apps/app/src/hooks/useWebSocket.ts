@@ -4,6 +4,10 @@ import { createRealtimeCacheEffects } from "./realtime-cache-effects";
 import { useDeletedResourceRouteOwner } from "./cache-owners/resource-route-owner";
 import { getInstalledBootRealtimeSeq } from "../lib/boot-reads";
 import { wsManager } from "../lib/ws";
+import {
+  isLocalAuthRequired,
+  subscribeLocalAuthRequired,
+} from "../lib/local-auth-prompt";
 
 export function useWebSocket(): void {
   const queryClient = useQueryClient();
@@ -37,9 +41,14 @@ export function useWebSocket(): void {
       deletedResourceRouteChangeRef.current(message);
     });
 
-    wsManager.connect();
+    const stopOnAuthLoss = subscribeLocalAuthRequired(() =>
+      wsManager.disconnect(),
+    );
+
+    if (!isLocalAuthRequired()) wsManager.connect();
 
     return () => {
+      stopOnAuthLoss();
       cacheEffects.dispose();
       unsubscribeConnected();
       unsubscribeResumed();

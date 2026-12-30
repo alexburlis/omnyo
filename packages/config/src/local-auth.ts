@@ -15,6 +15,16 @@ import { isLoopbackHostname } from "./loopback.js";
 import { resolveConfiguredDataDir, resolveProdDataDir } from "./runtime.js";
 import { replaceWindowsStateFile } from "./windows-state-file.js";
 
+export {
+  browserApprovalPath,
+  browserNonce,
+  browserDigest,
+  equalBrowserProof,
+  signBrowserOperation,
+  type BrowserOwnerAction,
+  type BrowserChallenge,
+} from "./browser-approval.js";
+
 export const LOCAL_AUTH_TOKEN_HEADER = "x-omnyo-local-token";
 
 export const LOCAL_AUTH_COOKIE_NAME = "omnyo_local_session";

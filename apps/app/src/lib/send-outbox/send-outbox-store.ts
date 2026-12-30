@@ -39,6 +39,8 @@ export interface OutboxChatAlias {
 type OutboxListener = (locallyStaged?: OutboxEntry) => void;
 
 export interface SendOutboxStore {
+  authHeld?(storeId: string): Promise<boolean>;
+  resumeAfterAuth?(storeId: string): Promise<void>;
   stage(entry: NewOutboxEntry): Promise<OutboxEntry>;
   list(): Promise<OutboxEntry[]>;
   count(): Promise<number>;
@@ -117,6 +119,45 @@ function openSendOutboxDatabase(): Promise<IDBDatabase> {
     request.onblocked = () =>
       reject(new Error("The send outbox is blocked by another open tab"));
   });
+}
+
+const holdKey = (storeId: string) => "local-auth-hold:" + storeId;
+
+export async function holdPendingSends(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  const db = await openSendOutboxDatabase();
+
+  try {
+    const tx = db.transaction([ENTRIES_STORE, META_STORE], "readwrite");
+    const done = transactionDone(tx);
+    const entries = tx.objectStore(ENTRIES_STORE).openCursor();
+    entries.onsuccess = () => {
+      const cursor = entries.result;
+
+      if (!cursor) return;
+      const parsed = outboxEntrySchema.safeParse(cursor.value);
+
+      if (!parsed.success) {
+        tx.abort();
+
+        return;
+      }
+
+      const { storeId } = parsed.data;
+      tx.objectStore(META_STORE).put({ key: holdKey(storeId), storeId });
+      cursor.continue();
+    };
+
+    await done;
+
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(CHANGE_CHANNEL);
+      channel.postMessage("changed");
+      channel.close();
+    }
+  } finally {
+    db.close();
+  }
 }
 
 export function createIndexedDbSendOutboxStore(): SendOutboxStore {
@@ -281,6 +322,22 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
       const parsed = knownStoreIdRecordSchema.safeParse(stored);
 
       return parsed.success ? parsed.data.storeId : null;
+    },
+    async authHeld(storeId) {
+      const tx = (await open()).transaction(META_STORE, "readonly");
+
+      return (
+        (await requestResult(
+          tx.objectStore(META_STORE).get(holdKey(storeId)),
+        )) !== undefined
+      );
+    },
+    async resumeAfterAuth(storeId) {
+      const tx = (await open()).transaction(META_STORE, "readwrite");
+      const done = transactionDone(tx);
+      tx.objectStore(META_STORE).delete(holdKey(storeId));
+      await done;
+      announce();
     },
     async rememberStoreId(storeId) {
       const transaction = (await open()).transaction(META_STORE, "readwrite");
