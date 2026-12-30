@@ -5772,6 +5772,40 @@ describe("PromptBoxInternal selection reveal", () => {
     );
   }
 
+  it("reserves caret space on both sides of adjacent pills without inserting text", async () => {
+    renderBox({
+      value: "/plan[Img1]",
+      mentionRanges: [
+        createCommandMention("plan"),
+        {
+          start: 5,
+          end: 11,
+          resource: {
+            kind: "attachment",
+            path: "uploads/photo.png",
+            label: "Img1",
+          },
+        },
+      ],
+    });
+
+    const editor = getPromptEditorElement() as TiptapEditorHTMLElement;
+    await waitFor(() =>
+      expect(editor.querySelector("[data-image-anchor]")).toBeTruthy(),
+    );
+    const atoms = editor.querySelectorAll<HTMLElement>("p > .node-mention");
+    expect(atoms).toHaveLength(2);
+    expect(editor.editor?.state.doc.firstChild?.content.size).toBe(2);
+
+    for (const atom of atoms) {
+      expect(atom.contentEditable).toBe("false");
+      expect(atom.querySelector(".prompt-mention-pill")).toBeTruthy();
+      expect(Array.from(atom.classList)).toEqual(
+        expect.arrayContaining(["inline-flex", "max-w-full", "px-1"]),
+      );
+    }
+  });
+
   it("reveals the moving selection head, not the anchor, when a selection extends upward", async () => {
     const lines = Array.from({ length: 40 }, (_, index) => `line ${index}`);
     const { promptBoxRef } = renderPromptBox(lines.join("\n"));
