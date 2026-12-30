@@ -9,7 +9,9 @@ import { useSidebarThreadEntry } from "@/lib/plugin-sidebar-hooks";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   environmentPullRequestQueryKey,
+  environmentWorkStatusQueryKey,
   threadListQueryKey,
+  threadPluginBootstrapQueryKey,
   threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -829,7 +831,19 @@ function ThreadDetailViewContent(
   useFixedPanelTabsStorageMaintenance();
   const systemConfigQuery = useSystemConfig();
   const threadDetailBootstrapQuery = useThreadDetailBootstrap(threadId);
-  useThreadPluginBootstrap(threadId);
+
+  const hasCachedPluginBootstrap =
+    Boolean(threadId) &&
+    queryClient.getQueryData(threadPluginBootstrapQueryKey(threadId)) !==
+      undefined;
+
+  const pluginBootstrapReady = useDeferredThreadSupportReady(
+    threadId,
+    hasCachedPluginBootstrap,
+    150,
+  );
+
+  useThreadPluginBootstrap(threadId, { enabled: pluginBootstrapReady });
 
   const hasThreadDetailBootstrapSettled =
     threadDetailBootstrapQuery.isSuccess || threadDetailBootstrapQuery.isError;
@@ -2173,11 +2187,26 @@ function ThreadDetailViewContent(
     [openSecondaryPanelDiffFile, openWorkspaceFile],
   );
 
+  const hasCachedWorkStatus =
+    Boolean(thread?.environmentId) &&
+    queryClient.getQueryData(
+      environmentWorkStatusQueryKey(
+        thread?.environmentId,
+        requestedMergeBaseBranch,
+      ),
+    ) !== undefined;
+
+  const workStatusReady = useDeferredThreadSupportReady(
+    `${threadId}:${thread?.environmentId ?? ""}:${requestedMergeBaseBranch ?? ""}`,
+    hasCachedWorkStatus,
+    300,
+  );
+
   const workStatusQuery = useEnvironmentWorkStatus(
     thread?.environmentId,
     requestedMergeBaseBranch,
     {
-      enabled: canUseGitUi && environment !== undefined,
+      enabled: canUseGitUi && environment !== undefined && workStatusReady,
     },
   );
 

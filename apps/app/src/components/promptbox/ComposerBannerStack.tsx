@@ -61,17 +61,27 @@ export function ComposerBannerBand({ children }: { children: ReactNode }) {
       return;
     }
 
-    let previous = content.getBoundingClientRect();
+    let previous: DOMRect | null = null;
     let cancelGlide: (() => void) | undefined;
 
     const unobserve = observeSharedResize(content, {
-      read: () => ({
-        next: content.getBoundingClientRect(),
-        currentHeight: band.style.height
-          ? band.getBoundingClientRect().height
-          : previous.height,
-      }),
+      read: () => {
+        const next = content.getBoundingClientRect();
+
+        return {
+          next,
+          currentHeight: band.style.height
+            ? band.getBoundingClientRect().height
+            : (previous?.height ?? next.height),
+        };
+      },
       write: ({ next, currentHeight }) => {
+        if (previous === null) {
+          previous = next;
+
+          return;
+        }
+
         const { width, height } = previous;
         previous = next;
 

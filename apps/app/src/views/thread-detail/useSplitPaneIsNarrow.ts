@@ -40,8 +40,6 @@ export function useSplitPaneIsNarrow(
       }
     };
 
-    updateWidth(header.getBoundingClientRect().width);
-
     const observer = new ResizeObserver(([entry]) => {
       if (entry === undefined) return;
 

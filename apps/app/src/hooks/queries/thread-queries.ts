@@ -112,7 +112,10 @@ import {
 } from "./query-keys";
 import { ARCHIVED_THREADS_PAGE_SIZE } from "./archived-threads-page-size";
 import { prefetchEnvironmentWorkStatus } from "./environment-queries";
-import { ingestThreadDetailBootstrap } from "../cache-owners/thread-detail-cache-owner";
+import {
+  ingestThreadDetailBootstrap,
+  stripThreadIncludes,
+} from "../cache-owners/thread-detail-cache-owner";
 import {
   getCompletedThreadTimelineDetails,
   getThreadOpenRuntimeId,
@@ -827,13 +830,38 @@ export function useThread(id: string, options?: QueryOptions) {
 
   return useQuery<ThreadResponse>({
     queryKey: threadQueryKey(id),
-    queryFn: ({ signal }) =>
-      readThreadState(queryClient, id, () =>
+    queryFn: async ({ signal }) => {
+      const requiredThreadId = requireThreadId(id, "useThread");
+      const bootstrapKey = threadDetailBootstrapQueryKey(requiredThreadId);
+      const bootstrapState = queryClient.getQueryState(bootstrapKey);
+
+      const bootstrapFresh =
+        bootstrapState !== undefined &&
+        bootstrapState.data !== undefined &&
+        bootstrapState.dataUpdatedAt > 0 &&
+        Date.now() - bootstrapState.dataUpdatedAt <=
+          THREAD_DETAIL_STALE_TIME_MS;
+
+      if (bootstrapState?.fetchStatus === "fetching" || bootstrapFresh) {
+        const bootstrap = await queryClient.fetchQuery(
+          threadDetailBootstrapQueryOptions(
+            queryClient,
+            requiredThreadId,
+            false,
+            false,
+          ),
+        );
+
+        return stripThreadIncludes(bootstrap);
+      }
+
+      return readThreadState(queryClient, requiredThreadId, () =>
         sdk.threads.get({
-          threadId: requireThreadId(id, "useThread"),
+          threadId: requiredThreadId,
           signal,
         }),
-      ),
+      );
+    },
     enabled,
     staleTime: THREAD_DETAIL_STALE_TIME_MS,
     refetchOnMount: options?.refetchOnMount ?? true,
@@ -943,7 +971,11 @@ function threadDetailBootstrapQueryOptions(
         thread,
       });
 
-      if (prefetchWorkStatus) prefetchThreadWorkStatus(queryClient, thread);
+      if (prefetchWorkStatus) {
+        void whenForegroundThreadIdle().then(() => {
+          prefetchThreadWorkStatus(queryClient, thread);
+        });
+      }
 
       return thread;
     },

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clientMessageSchema, type ClientMessage } from "@omnyo/domain";
 import type { RealtimeSubscriptionTarget } from "@omnyo/server-contract";
+import { beginForegroundThreadOpen } from "./foreground-thread-priority";
 
 const fakeSocketState = vi.hoisted(() => {
   type CloseHandler = () => void;
@@ -316,6 +317,70 @@ describe("WebSocketManager thread-open signals", () => {
 
     expect(paneAction).toHaveBeenCalledWith(signal);
     expect(threadOpen).not.toHaveBeenCalled();
+  });
+
+  it("defers non-target thread changes and plugin signals while foreground open is busy", async () => {
+    const { manager } = createConnectedManager();
+    const changed = vi.fn();
+    const pluginSignal = vi.fn();
+    manager.onChanged(changed);
+    manager.onPluginSignal(pluginSignal);
+
+    const release = beginForegroundThreadOpen("thr_target");
+
+    try {
+      dispatchRaw({
+        type: "changed",
+        entity: "thread",
+        id: "thr_other",
+        changes: ["events-appended"],
+      });
+      dispatchRaw({
+        type: "changed",
+        entity: "thread",
+        id: "thr_target",
+        changes: ["events-appended"],
+      });
+      dispatchRaw({
+        type: "changed",
+        entity: "thread",
+        id: "thr_other",
+        changes: ["thread-deleted"],
+      });
+      dispatchRaw({
+        type: "plugin-signal",
+        pluginId: "demo",
+        channel: "chat-topics-changed",
+        payload: {},
+      });
+
+      expect(changed).toHaveBeenCalledTimes(2);
+      expect(changed).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ id: "thr_target" }),
+      );
+      expect(changed).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          id: "thr_other",
+          changes: ["thread-deleted"],
+        }),
+      );
+      expect(pluginSignal).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+
+    await Promise.resolve();
+    expect(changed).toHaveBeenCalledTimes(3);
+    expect(changed).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        id: "thr_other",
+        changes: ["events-appended"],
+      }),
+    );
+    expect(pluginSignal).toHaveBeenCalledTimes(1);
   });
 });
 

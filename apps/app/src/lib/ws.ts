@@ -31,6 +31,13 @@ import {
   isDocumentVisible,
   subscribeToDocumentVisibility,
 } from "./document-visibility";
+import {
+  isForegroundThreadOpenBusy,
+  isForegroundThreadOpenTarget,
+  whenForegroundThreadIdle,
+} from "./foreground-thread-priority";
+
+const MAX_DEFERRED_FOREGROUND_MESSAGES = 200;
 
 type ChangeCallback = (message: ChangedMessage) => void;
 
@@ -391,6 +398,8 @@ export class WebSocketManager {
   private hiddenAt: number | null = null;
   private serverRealtimeSeq: number | null = null;
   private initialRealtimeSeqWaiters = new Set<(seq: number | null) => void>();
+  private deferredForegroundMessages: Array<PluginSignal | ChangedMessage> = [];
+  private deferredFlushScheduled = false;
   private readonly minReconnectionDelay =
     REALTIME_MIN_RECONNECTION_DELAY_MS +
     Math.random() * REALTIME_RECONNECTION_DELAY_JITTER_MS;
@@ -877,6 +886,12 @@ export class WebSocketManager {
 
         return;
       case "plugin-signal":
+        if (isForegroundThreadOpenBusy()) {
+          this.deferForegroundMessage(message);
+
+          return;
+        }
+
         for (const cb of this.pluginSignalCallbacks) {
           cb(message);
         }
@@ -887,9 +902,64 @@ export class WebSocketManager {
           this.resolveInitialRealtimeSeqWaiters(null);
         }
 
+        if (
+          isForegroundThreadOpenBusy() &&
+          this.shouldDeferChangedMessage(message)
+        ) {
+          this.deferForegroundMessage(message);
+
+          return;
+        }
+
         for (const cb of this.callbacks) {
           cb(message);
         }
+    }
+  }
+
+  private shouldDeferChangedMessage(message: ChangedMessage): boolean {
+    if (message.entity !== "thread") return true;
+
+    if (message.id === undefined) return true;
+
+    if (message.changes.includes("thread-deleted")) return false;
+
+    return !isForegroundThreadOpenTarget(message.id);
+  }
+
+  private deferForegroundMessage(message: PluginSignal | ChangedMessage): void {
+    if (
+      this.deferredForegroundMessages.length >= MAX_DEFERRED_FOREGROUND_MESSAGES
+    ) {
+      this.flushDeferredForegroundMessages();
+    }
+
+    this.deferredForegroundMessages.push(message);
+
+    if (this.deferredFlushScheduled) return;
+    this.deferredFlushScheduled = true;
+    void whenForegroundThreadIdle().then(() => {
+      this.flushDeferredForegroundMessages();
+    });
+  }
+
+  private flushDeferredForegroundMessages(): void {
+    this.deferredFlushScheduled = false;
+
+    if (this.deferredForegroundMessages.length === 0) return;
+    const queued = this.deferredForegroundMessages;
+    this.deferredForegroundMessages = [];
+
+    for (const message of queued) {
+      if (message.type === "plugin-signal") {
+        for (const cb of this.pluginSignalCallbacks) {
+          cb(message);
+        }
+      } else {
+        for (const cb of this.callbacks) {
+          cb(message);
+        }
+      }
     }
   }
 
@@ -934,6 +1004,8 @@ export class WebSocketManager {
   disconnect(): void {
     this.stopPingLoop();
     this.serverRealtimeSeq = null;
+    this.deferredForegroundMessages = [];
+    this.deferredFlushScheduled = false;
     this.resolveInitialRealtimeSeqWaiters(null);
 
     if (this.hasConnected && this.disconnectedAt === null) {

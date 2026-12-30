@@ -13,7 +13,7 @@ import {
 } from "omnyo-plugin-automations/script-approval-schema";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { appQueryClient } from "@/lib/app-query-client";
-import { sdk } from "@/lib/sdk";
+import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import { useTeamMe } from "@/lib/team";
 import { wsManager } from "@/lib/ws";
 
@@ -83,19 +83,28 @@ export function useAutomationApprovals() {
   const query = useQuery(
     {
       queryKey: [...approvalsKey, user?.relayUserId ?? user?.userId],
-      queryFn: ({ signal }) =>
-        sdk.plugins.callRpc({
-          pluginId,
-          method: "automation_approvals",
-          input: {},
-          outputSchema: requests,
-          signal,
-        }),
+      queryFn: async ({ signal }) => {
+        try {
+          return await sdk.plugins.callRpc({
+            pluginId,
+            method: "automation_approvals",
+            input: {},
+            outputSchema: requests,
+            signal,
+          });
+        } catch (error) {
+          if (error instanceof OmnyoHttpError && error.status === 403) {
+            return { requests: [] };
+          }
+
+          throw error;
+        }
+      },
       enabled,
       refetchOnWindowFocus: "always",
       refetchOnReconnect: "always",
       staleTime: 15_000,
-      gcTime: 0,
+      gcTime: 5 * 60_000,
       retry: false,
       meta: { showErrorToast: false },
     },

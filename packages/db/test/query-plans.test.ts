@@ -903,12 +903,12 @@ describe("slow query index plans", () => {
       expect(details).toMatch(
         /SEARCH events USING COVERING INDEX events_parent_tool_call_thread_parent_sequence_idx \(thread_id=\? AND parent_tool_call_id>\?\)/u,
       );
-      expect(details.indexOf("SCAN nested_history")).toBeGreaterThanOrEqual(0);
-      expect(details.indexOf("SCAN nested_history")).toBeLessThan(
+      expect(details.indexOf("SCAN child_spans")).toBeGreaterThanOrEqual(0);
+      expect(details.indexOf("SCAN child_spans")).toBeLessThan(
         details.indexOf("INDEX events_delegating_item_lookup_idx"),
       );
       expect(details).toMatch(
-        /SEARCH events USING (?:COVERING )?INDEX events_delegating_item_lookup_idx/u,
+        /SEARCH events USING (?:COVERING )?INDEX events_delegating_item_lookup_idx \(thread_id=\? AND item_id=\?/u,
       );
     });
   });
