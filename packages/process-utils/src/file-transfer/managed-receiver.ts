@@ -274,23 +274,22 @@ export async function receiveManagedFile(
         const { bytesWritten } = await file.write(
           block,
           pos,
-          block.length - pos,
-          offset + pos,
+          Math.min(block.length - pos, checkpointBytes - (offset - last)),
+          offset,
         );
 
         if (!bytesWritten) throw new Error("Attachment write stalled");
+        state.hash.update(block.subarray(pos, pos + bytesWritten));
         pos += bytesWritten;
-      }
+        offset += bytesWritten;
 
-      offset += block.length;
-      state.hash.update(block);
-
-      if (offset - last >= checkpointBytes && offset < args.sizeBytes) {
-        await file.sync();
-        await verifyDirectory();
-        check();
-        await checkpoint(args, offset, state.hash.copy().digest("hex"));
-        last = offset;
+        if (offset - last === checkpointBytes && offset < args.sizeBytes) {
+          await file.sync();
+          await verifyDirectory();
+          check();
+          await checkpoint(args, offset, state.hash.copy().digest("hex"));
+          last = offset;
+        }
       }
     }
 
