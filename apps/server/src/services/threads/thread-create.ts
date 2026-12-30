@@ -661,6 +661,10 @@ async function createPendingThreadWithQueuedFirstPrompt(
       requestQueuedMessageDispatch(deps, {
         kind: "thread-ready",
         threadId: accepted.threadId,
+        newChat:
+          args.request.origin === "app" &&
+          !args.request.originKind &&
+          !args.request.sourceThreadId,
       });
     } else {
       requestQueuedMessageDispatchAt(deps, args.sendAt);

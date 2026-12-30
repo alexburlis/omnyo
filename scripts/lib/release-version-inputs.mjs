@@ -212,6 +212,7 @@ const unpackagedInputs = new Set([
   "scripts/typecheck-dev.mjs",
   "scripts/typecheck-savings.mjs",
   "scripts/verify-change.mjs",
+  "scripts/verify-lan-chat-stream.mjs",
 ]);
 
 export function isUnpackagedInput(path) {

@@ -10,7 +10,6 @@ import {
   rejectExplicitDispatch,
 } from "../inbox/explicit-dispatch.js";
 import { hasManagedContext } from "../projects/managed-context.js";
-import { purgeHistoryCacheThread } from "./history-cache-writer.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
 import { advanceEnvironmentProvisioning } from "../environments/environment-engine.js";
@@ -145,6 +144,7 @@ import {
 } from "./thread-commands.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
 import { ApiError } from "../../errors.js";
+import { pendingIdleHistory, idleMoveAttempt } from "./idle-move-state.js";
 import { overflowRoute, overflowHookActive } from "./automatic-overflow.js";
 import { resolveNativeImportFork } from "./native-import-fork.js";
 import { isHostUnavailableApiError } from "../hosts/online-rpc.js";
@@ -2021,8 +2021,6 @@ export async function prunePendingDeletedContent(
 
   if (complete === null) return;
 
-  if (wait.phase === "pending") await purgeHistoryCacheThread(db, threadId);
-
   wait.phase = complete ? "drained" : "purging";
 }
 
@@ -2355,6 +2353,7 @@ function dispatchThreadStartFromRequest(
         !currentThread ||
         currentThread.deletedAt !== null ||
         currentThread.archivedAt !== null ||
+        idleMoveAttempt(tx, args.threadId) ||
         currentThread.status === "stopping"
       ) {
         return {
@@ -2381,6 +2380,7 @@ function dispatchThreadStartFromRequest(
           );
 
           if (
+            pendingIdleHistory(tx, args.threadId) !== null ||
             hasManagedContext(deps.db, currentThread) ||
             !overflowHookActive() ||
             route.kind !== "explicit" ||

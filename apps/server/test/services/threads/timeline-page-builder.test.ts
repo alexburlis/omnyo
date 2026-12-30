@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as processErrorReporting from "@omnyo/process-utils/error-reporting";
@@ -15,27 +15,17 @@ import {
   createThread,
   findThreadSearchMatches,
   getThread,
-  getThreadHistoryState,
-  historyCachePath,
-  historySourceIdentity,
   insertEvents,
   migrate,
   noopNotifier,
-  openHistoryCache,
   upsertHost,
   type DbConnection,
 } from "@omnyo/db";
-import {
-  ensureHistoryCache,
-  persistHistoryCache,
-  touchHistoryCache,
-} from "../../../src/services/threads/history-cache-writer.js";
 import {
   buildThreadConversationPage,
   buildThreadTimelineWithProfile,
   buildTimelineTurnSummaryDetails,
 } from "../../../src/services/threads/timeline.js";
-import { appendRows } from "../../helpers/timeline-cache-fixture.js";
 import { buildThreadConversationOutline } from "../../helpers/conversation-outline-oracle.js";
 import {
   redactThreadHistory,
@@ -52,24 +42,6 @@ import {
   loadThreadConversationBody,
   loadTimelineTurnSummaryDetails,
 } from "../../../src/services/threads/timeline-page-builder.js";
-
-function walCommits(path: string): number {
-  if (!existsSync(`${path}-wal`)) return 0;
-  const wal = readFileSync(`${path}-wal`);
-
-  if (wal.length < 32) return 0;
-  const pageSize = wal.readUInt32BE(8);
-  let commits = 0;
-
-  for (
-    let offset = 32;
-    offset + 24 + pageSize <= wal.length;
-    offset += 24 + pageSize
-  )
-    if (wal.readUInt32BE(offset + 4) !== 0) commits += 1;
-
-  return commits;
-}
 
 const options = {
   compactionOfferEnabled: false,
@@ -110,31 +82,6 @@ async function withDatabase(
     db.$client.close();
     rmSync(directory, { force: true, recursive: true });
   }
-}
-
-function seedActiveHistory(db: DbConnection, threadId: string) {
-  const thread = getThread(db, threadId)!;
-
-  const delta = (text: string) => ({
-    type: "item/agentMessage/delta" as const,
-    turnId: "root",
-    itemId: "message",
-    data: { itemId: "message", delta: text },
-  });
-
-  appendRows({ db, thread }, [
-    { type: "turn/started", turnId: "root" },
-    {
-      type: "item/started",
-      turnId: "root",
-      itemId: "message",
-      itemKind: "agentMessage",
-      data: { item: { id: "message", type: "agentMessage", text: "" } },
-    },
-    ...Array.from({ length: 1_024 }, () => delta("a line.\n")),
-  ]);
-
-  return (text: string) => appendRows({ db, thread }, [delta(text)]);
 }
 
 function seedConversation(db: DbConnection, threadId: string) {
@@ -243,7 +190,6 @@ describe("file-backed canonical page workers", () => {
         return JSON.parse(body);
       };
 
-      await ensureHistoryCache(db);
       const [early, late] = await Promise.all([page(0, 1), page(0, 5)]);
       expect(early).toMatchObject({ maxSeq: 1, hasMore: false });
       expect(late).toMatchObject({ maxSeq: 5, nextAfterSeq: 1 });
@@ -330,7 +276,7 @@ describe("file-backed canonical page workers", () => {
     }
   });
 
-  it("commits worker cache admissions once, preserves outline admission and rolls back a rejected batch", async () => {
+  it("builds conversation outline in a worker, matching the oracle", async () => {
     await withDatabase(async (db, threadId) => {
       insertEvents(db, noopNotifier, [
         {
@@ -344,76 +290,6 @@ describe("file-backed canonical page workers", () => {
           data: JSON.stringify({ text: "Outline from real worker" }),
         },
       ]);
-      const state = getThreadHistoryState(db, threadId);
-      const sourceIdentity = historySourceIdentity(db.$client.name);
-
-      const input = {
-        threadId,
-        sourceIdentity,
-        rewriteEpoch: state.rewriteEpoch,
-        createdAt: Date.now() - 1000,
-        expiresAt: null,
-        sequence: 1,
-        body: "safe cached output",
-      };
-
-      await ensureHistoryCache(db);
-      const path = historyCachePath(db.$client.name);
-      const before = walCommits(path);
-      expect(
-        await persistHistoryCache(db, {
-          threadId,
-          historyEpoch: state.epoch,
-          rewriteEpoch: state.rewriteEpoch,
-          records: [
-            { ...input, key: "root:first", kind: "root" },
-            { ...input, key: "root:second", kind: "root" },
-            { ...input, key: "outline:checkpoint", kind: "outline" },
-            {
-              ...input,
-              key: "outline:checkpoint",
-              kind: "outline",
-              body: "ignored same-sequence outline",
-            },
-          ],
-        }),
-      ).toEqual(["stored", "stored", "stored", "unchanged"]);
-      expect(walCommits(path) - before).toBe(1);
-      await expect(
-        persistHistoryCache(db, {
-          threadId,
-          historyEpoch: state.epoch,
-          rewriteEpoch: state.rewriteEpoch,
-          records: [
-            { ...input, key: "root:rollback", kind: "root" },
-            {
-              ...input,
-              key: "root:first",
-              kind: "root",
-              body: "conflicting body",
-            },
-          ],
-        }),
-      ).rejects.toMatchObject({
-        status: 503,
-        body: { code: "history_cache_unavailable" },
-      });
-      const reader = openHistoryCache(path, { readonly: true });
-
-      try {
-        expect(
-          reader.get({ key: "root:rollback", sourceIdentity, now: Date.now() }),
-        ).toBeNull();
-        expect(
-          reader.get({
-            key: "outline:checkpoint",
-            sourceIdentity,
-            now: Date.now(),
-          })?.body,
-        ).toBe(input.body);
-      } finally {
-        reader.close();
-      }
 
       const outline = await buildThreadConversationOutlinePage(db, {
         threadId,
@@ -673,7 +549,6 @@ describe("file-backed canonical page workers", () => {
           data: JSON.stringify({ text: "After compaction" }),
         },
       ]);
-      await ensureHistoryCache(db);
       let settled = false;
       const loading = buildThreadTimelinePage(db, { threadId, options });
       void loading.then(
@@ -882,7 +757,6 @@ describe("file-backed canonical page workers", () => {
 
   it("captures the effective empty/latest tip in its read transaction and retains a shared subscriber when another cancels", async () => {
     await withDatabase(async (db, threadId) => {
-      await ensureHistoryCache(db);
       const first = new AbortController();
 
       const canceled = buildThreadTimelinePage(db, {
@@ -923,283 +797,6 @@ describe("file-backed canonical page workers", () => {
       });
 
       expect(built.response).toEqual(oracle.response);
-    });
-  }, 30_000);
-
-  it("decodes just the next event when 15 active histories change priority", async () => {
-    await withDatabase(async (db, threadId) => {
-      const projectId = getThread(db, threadId)!.projectId;
-
-      const chats = Array.from({ length: 15 }, (_, i) => {
-        const id =
-          i === 0
-            ? threadId
-            : createThread(db, noopNotifier, {
-                projectId,
-                providerId: "codex",
-                status: "active",
-              }).id;
-
-        return { id, append: seedActiveHistory(db, id) };
-      });
-
-      const read = (id: string, priority: "foreground" | "background") =>
-        buildThreadTimelinePage(db, { threadId: id, options, priority });
-
-      const first = await Promise.all(
-        chats.map(({ id }) => read(id, "foreground")),
-      );
-
-      const workerIds = new Set(first.map((result) => result.workerThreadId));
-      expect(workerIds.size).toBeGreaterThanOrEqual(1);
-      expect(workerIds.size).toBeLessThanOrEqual(2);
-
-      for (const [i, chat] of chats.entries()) {
-        expect(first[i]!.profile.decodedEventCount).toBe(1_026);
-        const latest = chat.append(`updated ${i}\n`);
-        const refreshed = await read(chat.id, "background");
-        expect(refreshed.workerThreadId).toBe(first[i]!.workerThreadId);
-        expect(refreshed.profile.decodedEventCount).toBe(1);
-        expect(refreshed.response.maxSeq).toBe(latest);
-        expect(JSON.stringify(refreshed.response)).toContain(`updated ${i}`);
-
-        const reopened = await read(chat.id, "foreground");
-        expect(reopened.profile.decodedEventCount).toBe(0);
-        expect(reopened.response).toEqual(refreshed.response);
-      }
-    });
-  }, 30_000);
-
-  it("expires an unused history on a busy reader and releases an invalidated one", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-
-    try {
-      await withDatabase(async (db, threadId) => {
-        const hot = createThread(db, noopNotifier, {
-          projectId: getThread(db, threadId)!.projectId,
-          providerId: "codex",
-          status: "active",
-        });
-
-        const append = seedActiveHistory(db, threadId);
-        const appendHot = seedActiveHistory(db, hot.id);
-
-        const read = (id: string) =>
-          buildThreadTimelinePage(db, { threadId: id, options });
-
-        const first = await read(threadId);
-        vi.advanceTimersByTime(10_000);
-        expect((await read(hot.id)).workerThreadId).toBe(first.workerThreadId);
-        vi.advanceTimersByTime(6_000);
-
-        append("reopened\n");
-        appendHot("still hot\n");
-        const reopened = await read(threadId);
-        expect(reopened.workerThreadId).toBe(first.workerThreadId);
-        expect(reopened.profile.decodedEventCount).toBe(1_027);
-        expect((await read(hot.id)).profile.decodedEventCount).toBe(1);
-        invalidateThreadHistoryBuilders(db, hot.id);
-        expect((await read(hot.id)).profile.decodedEventCount).toBe(1_027);
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  }, 30_000);
-
-  it("retains incremental decode across coordinator and unrelated cache writes but rebuilds on a foreign rewrite", async () => {
-    await withDatabase(async (db, threadId) => {
-      let sequence = 0;
-
-      const append = (
-        type: "turn/started" | "item/started" | "item/agentMessage/delta",
-        data: JsonObject,
-      ) => {
-        sequence += 1;
-        insertEvents(db, noopNotifier, [
-          {
-            threadId,
-            sequence,
-            providerThreadId: "inert-provider",
-            parentToolCallId: null,
-            scope: turnScope("root"),
-            type,
-            itemId: type === "item/started" ? "message" : null,
-            itemKind: type === "item/started" ? "agentMessage" : null,
-            data: JSON.stringify(data),
-          },
-        ]);
-      };
-
-      append("turn/started", {});
-      append("item/started", {
-        item: {
-          id: "message",
-          type: "agentMessage",
-          text: "",
-          status: "pending",
-        },
-      });
-
-      for (let index = 0; index < 200; index += 1)
-        append("item/agentMessage/delta", {
-          itemId: "message",
-          delta: `part${index} α🦊\n`,
-        });
-      const first = await buildThreadTimelinePage(db, { threadId, options });
-
-      for (let index = 0; index < 3; index += 1) {
-        append("item/agentMessage/delta", {
-          itemId: "message",
-          delta: `next${index}\n`,
-        });
-        db.$client
-          .prepare(
-            "UPDATE projects SET updated_at = updated_at + 1 WHERE id = (SELECT project_id FROM threads WHERE id = ?)",
-          )
-          .run(threadId);
-        const next = await buildThreadTimelinePage(db, { threadId, options });
-        expect(next.workerThreadId).toBe(first.workerThreadId);
-        expect(next.profile.decodedEventCount).toBeLessThan(10);
-
-        const oracle = buildThreadTimelineWithProfile(
-          db,
-          getThread(db, threadId)!,
-          { ...options, maxSeq: sequence },
-        );
-
-        expect(next.response).toEqual(oracle.response);
-      }
-
-      const foreign = createConnection(db.$client.name);
-
-      try {
-        foreign.$client
-          .prepare(
-            "UPDATE events SET data = ? WHERE thread_id = ? AND sequence = 3",
-          )
-          .run(
-            JSON.stringify({
-              itemId: "message",
-              delta: "foreign rewritten text",
-            }),
-            threadId,
-          );
-      } finally {
-        foreign.$client.close();
-      }
-
-      const rebuilt = await buildThreadTimelinePage(db, { threadId, options });
-      expect(rebuilt.profile.decodedEventCount).toBeGreaterThan(100);
-      expect(JSON.stringify(rebuilt.response)).toContain(
-        "foreign rewritten text",
-      );
-      expect(rebuilt.historyEpoch).not.toBe(first.historyEpoch);
-    });
-  }, 30_000);
-
-  it("marks a page served from the history cache so its stored build profile is not reported again", async () => {
-    await withDatabase(async (db, threadId) => {
-      await ensureHistoryCache(db);
-      insertEvents(db, noopNotifier, [
-        {
-          threadId,
-          sequence: 1,
-          scope: threadScope(),
-          itemId: null,
-          itemKind: null,
-          parentToolCallId: null,
-          type: "system/manager/user_message",
-          data: JSON.stringify({ text: "cached idle page" }),
-        },
-      ]);
-      db.$client
-        .prepare("UPDATE threads SET status = 'idle' WHERE id = ?")
-        .run(threadId);
-
-      const built = await buildThreadTimelinePage(db, { threadId, options });
-      const served = await buildThreadTimelinePage(db, { threadId, options });
-
-      expect(built.fromCache).toBe(false);
-      expect(built.cacheAdmissions).toContain("stored");
-      expect(served.fromCache).toBe(true);
-      expect(served.response).toEqual(built.response);
-    });
-  }, 30_000);
-
-  it("keeps a recently read cached page through count eviction and evicts an older unread record", async () => {
-    await withDatabase(async (db, threadId) => {
-      await ensureHistoryCache(db);
-      insertEvents(db, noopNotifier, [
-        {
-          threadId,
-          sequence: 1,
-          scope: threadScope(),
-          itemId: null,
-          itemKind: null,
-          parentToolCallId: null,
-          type: "system/manager/user_message",
-          data: JSON.stringify({ text: "frequently reopened page" }),
-        },
-      ]);
-      db.$client
-        .prepare("UPDATE threads SET status = 'idle' WHERE id = ?")
-        .run(threadId);
-      const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
-
-      await buildThreadTimelinePage(db, { threadId, options });
-      await pause();
-
-      const state = getThreadHistoryState(db, threadId);
-      const sourceIdentity = historySourceIdentity(db.$client.name);
-
-      const rootRecord = (key: string) => ({
-        key,
-        kind: "root" as const,
-        threadId,
-        sourceIdentity,
-        rewriteEpoch: state.rewriteEpoch,
-        createdAt: Date.now() - 1000,
-        expiresAt: null,
-        sequence: 1,
-        body: "{}",
-      });
-
-      const write = (keys: readonly string[]) =>
-        persistHistoryCache(db, {
-          threadId,
-          historyEpoch: state.epoch,
-          rewriteEpoch: state.rewriteEpoch,
-          records: keys.map(rootRecord),
-        });
-
-      await write(["root:unread"]);
-      await pause();
-
-      const served = await buildThreadTimelinePage(db, { threadId, options });
-      expect(served.fromCache).toBe(true);
-      const [pageKey] = served.cacheTouches ?? [];
-      expect(pageKey).toMatch(/^page:/u);
-      await touchHistoryCache(db, served.cacheTouches ?? []);
-      await pause();
-
-      await write(
-        Array.from({ length: 1023 }, (_, index) => `root:fill-${index}`),
-      );
-
-      const reader = openHistoryCache(historyCachePath(db.$client.name), {
-        readonly: true,
-      });
-
-      try {
-        const read = (key: string) =>
-          reader.get({ key, sourceIdentity, now: Date.now() });
-
-        expect(read(pageKey!)).not.toBeNull();
-        expect(read("root:unread")).toBeNull();
-        expect(reader.storageUsage().records).toBe(1024);
-      } finally {
-        reader.close();
-      }
     });
   }, 30_000);
 

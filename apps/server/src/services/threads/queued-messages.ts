@@ -1,3 +1,4 @@
+import { assertIdlePlacement, assertIdleDraft } from "./idle-move-state.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import {
   messageSourceNotice,
@@ -13,6 +14,8 @@ import {
   getEnvironment,
   getHost,
   getQueuedThreadMessage,
+  getProjectSourceByHost,
+  listQueuedThreadMessages,
   wasQueuedThreadMessageDispatched,
   getStoredProviderSession,
   getThread,
@@ -77,7 +80,19 @@ import {
   isManualCompactionActive,
 } from "./thread-events.js";
 import { validateQueuedSkills } from "../skills/skill-selections.js";
-import { attemptDispatch, threadTargetHostId } from "./dispatch-attempt.js";
+import {
+  attemptDispatch,
+  intendedThreadHostId,
+  pendingStartPlacement,
+  readPendingThreadStartContext,
+  threadTargetHostId,
+} from "./dispatch-attempt.js";
+import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/environment-provider-ids.js";
+import { decideWithinBox } from "../lib/decision-timeout.js";
+import { runWithoutPluginSdkCaller } from "../plugins/plugin-api.js";
+import { pluginHookProvider } from "../plugins/plugin-extension-bridge.js";
+import { OVERFLOW_PLUGIN_ID, overflowRoute } from "./automatic-overflow.js";
+import { dispatchInputText } from "./dispatch-hooks.js";
 import {
   QUEUED_MESSAGE_AUTO_SEND_PAUSED_CODE,
   QUEUED_MESSAGE_CLAIM_LOST_CODE,
@@ -306,6 +321,8 @@ export async function prepareQueuedMessageAcceptance(
 
   if (!args.protectedResume) assertOrdinaryThread(deps.db, thread.id);
 
+  if (args.actor?.kind === "owner") assertIdleDraft(deps.db, thread, payload);
+
   assertInteractiveOnlyProviderAllowed(deps, {
     providerId: thread.providerId,
     actor: args.actor ?? OWNER_ACTOR,
@@ -364,6 +381,8 @@ export async function prepareQueuedMessageAcceptance(
 
   return {
     insert(tx, options) {
+      if (thread.status === "idle")
+        assertIdlePlacement(tx, thread, payload.expectedEnvironmentId);
       const currentThread = getThread(tx, thread.id);
 
       if (!currentThread) {
@@ -974,9 +993,109 @@ export async function sendQueuedMessageHeldByFailurePause(
     : { delivery: "sent" };
 }
 
+async function placeComposerStart(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  thread: Thread,
+): Promise<boolean> {
+  const provider = pluginHookProvider();
+
+  const hook = provider
+    ?.listHooks("message.dispatch")
+    .find((h) => h.pluginId === OVERFLOW_PLUGIN_ID);
+
+  const place = hook?.handler.experimental_placeStart;
+
+  if (!provider || !hook || !place) return false;
+
+  const start = readPendingThreadStartContext(deps, thread.id);
+  const intent = start?.environmentIntent;
+
+  if (
+    !start ||
+    intent?.type !== "provider" ||
+    intent.machine.type !== "existing"
+  )
+    return false;
+  const hostId = intent.machine.hostId;
+
+  if (overflowRoute(deps.db, hostId).kind === "disabled") return false;
+
+  const rows = listQueuedThreadMessages(deps.db, thread.id, {
+    includeClaimed: true,
+  });
+
+  const row = rows[0];
+  const now = Date.now();
+
+  if (
+    rows.length !== 1 ||
+    !row ||
+    row.origin !== "app" ||
+    row.claimedAt !== null ||
+    row.sendAt !== null ||
+    (row.editHeldUntil ?? 0) > now ||
+    parseStoredQueuedThreadMessageWaitingOn(row)?.kind !== "thread-busy" ||
+    isThreadQueueAutoSendPaused(deps.db, thread.id) ||
+    !createAutomaticQueuedMessageGroupEligibility(deps, {
+      now,
+      retryingFailure: false,
+      thread,
+    })(rows)
+  )
+    return false;
+
+  const input = toThreadQueuedMessage(row).content;
+
+  if (pendingStartPlacement(deps, thread.projectId, start, input) !== "movable")
+    return false;
+
+  let checking = true;
+
+  const request = {
+    threadId: thread.id,
+    projectId: thread.projectId,
+    hostId,
+    text: dispatchInputText(input),
+    checkoutPath:
+      intent.environmentProviderId === providers.projectCheckout
+        ? (getProjectSourceByHost(deps.db, thread.projectId, hostId)?.path ??
+          null)
+        : null,
+    isCurrent() {
+      if (!checking) return false;
+      const latest = getQueuedThreadMessage(deps.db, row.id);
+
+      return (
+        latest?.content === row.content &&
+        latest.claimedAt === null &&
+        latest.sendAt === null &&
+        (latest.editHeldUntil ?? 0) <= Date.now() &&
+        latest.waitingOn === row.waitingOn
+      );
+    },
+  };
+
+  const result = await provider.invokeHook(hook, "new chat placement", () =>
+    runWithoutPluginSdkCaller(() =>
+      decideWithinBox(() => place(request), provider.decisionTimeoutMs),
+    ),
+  );
+
+  checking = false;
+
+  if (!result.ok || !result.value.ok) {
+    deps.logger.warn(
+      { threadId: thread.id },
+      "New chat placement failed, continuing with normal admission",
+    );
+  }
+
+  return intendedThreadHostId(deps, thread.id) !== hostId;
+}
+
 export async function sendNextQueuedMessageIfPresent(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  args: { threadId: string },
+  args: { threadId: string; newChat?: boolean },
 ): Promise<boolean> {
   const initialThread = getThread(deps.db, args.threadId);
 
@@ -987,6 +1106,13 @@ export async function sendNextQueuedMessageIfPresent(
   ) {
     return false;
   }
+
+  if (
+    args.newChat &&
+    initialThread.status === "pending" &&
+    (await placeComposerStart(deps, initialThread))
+  )
+    return true;
 
   const nextQueuedMessages = claimNextQueuedThreadMessageGroup(
     deps.db,

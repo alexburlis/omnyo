@@ -4,19 +4,6 @@ export {
   runImmediateTransactionWithBusyWait,
 } from "./connection.js";
 
-export { historyCachePath, openHistoryCache } from "./history-cache.js";
-
-export type {
-  HistoryCache,
-  HistoryCacheKind,
-  HistoryCacheMetadata,
-  HistoryCachePutResult,
-  HistoryCacheReconcileOptions,
-  HistoryCacheReconcileResult,
-  HistoryCacheRecord,
-  HistoryCacheStorageUsage,
-} from "./history-cache.js";
-
 export type {
   DbConnection,
   DbQueryConnection,
@@ -55,7 +42,5 @@ export { noopNotifier } from "./notifier.js";
 export type { DbNotifier, NotificationAudience } from "./notifier.js";
 
 export * from "./data/index.js";
-
-export { historySourceIdentity } from "./history-cache.js";
 
 export { adoptLegacyThreadAttention } from "./thread-attention-adoption.js";

@@ -60,10 +60,6 @@ import {
   ThreadListEmptyState,
 } from "@omnyo/shared-ui/thread-list-empty-state";
 import { getThreadRoutePath } from "@/lib/route-paths";
-import {
-  keepThreadView,
-  THREAD_VIEW_INTENT_DELAY_MS,
-} from "@/lib/kept-thread-views";
 import { openThreadInSplit } from "@/lib/split-layout/openThreadInSplit";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { useChatOpenHaptic } from "@/lib/visible-chat-haptics";
@@ -332,27 +328,6 @@ export function ThreadSearchPaletteMode({
     activeIndex < 0 ? undefined : `${optionIdPrefix}-${activeIndex}`;
 
   const activeRow = options[activeIndex]?.row;
-
-  const intentProjectId =
-    activeRow?.lifecycle === "active" ? activeRow.projectId : null;
-
-  const intentThreadId =
-    activeRow?.lifecycle === "active" ? activeRow.threadId : null;
-
-  useEffect(() => {
-    if (intentProjectId === null || intentThreadId === null) return;
-
-    const timer = setTimeout(
-      () =>
-        keepThreadView({
-          projectId: intentProjectId,
-          threadId: intentThreadId,
-        }),
-      THREAD_VIEW_INTENT_DELAY_MS,
-    );
-
-    return () => clearTimeout(timer);
-  }, [intentProjectId, intentThreadId]);
 
   const splitAvailable =
     !inTab &&

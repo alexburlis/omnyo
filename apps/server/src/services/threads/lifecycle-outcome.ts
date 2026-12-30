@@ -39,6 +39,7 @@ import {
   maintenanceLifecycleEvent,
   recordMaintenanceRunEnd,
 } from "./maintenance-silence.js";
+import { compactionRetryFailure } from "./turn-failed.js";
 
 export interface InboxRunEndHint {
   turnId?: string;
@@ -172,7 +173,10 @@ function applyClassifiedLifecycleEventInTransaction(
     maintenance &&
     (maintenanceState === "failed" || maintenanceState === "stopped")
   ) {
-    const basis = readAutoCompactionMetadata(db, args.threadId).basisSnapshot;
+    const { basisSnapshot: basis, lastOutcome } = readAutoCompactionMetadata(
+      db,
+      args.threadId,
+    );
 
     if (
       basis?.requestSequence === maintenance.sequence &&
@@ -185,8 +189,9 @@ function applyClassifiedLifecycleEventInTransaction(
         threadId: args.threadId,
         now,
         retryDelaysMs: [],
-        failureReason:
-          "Codex compaction did not finish. Retry to compact again.",
+        failureReason: compactionRetryFailure(
+          maintenanceState === "failed" ? (lastOutcome?.reason ?? null) : null,
+        ),
       });
 
       if (row) {

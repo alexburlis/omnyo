@@ -135,7 +135,7 @@ describe("TunnelSession resource and protocol hardening", () => {
   const responses = "/api/v1/plugins/account-pool/http/v1/responses";
 
   it.each([
-    [responses, "POST", undefined, 128],
+    [responses, "POST", undefined, 256],
     [responses + "/compact", "POST", undefined, 256],
     [responses + "/history", "POST", undefined, 32],
     [responses + "/other", "POST", undefined, 16],
@@ -159,7 +159,7 @@ describe("TunnelSession resource and protocol hardening", () => {
     },
   );
 
-  it("forwards the image-heavy request and reserves extra room for compaction", async () => {
+  it("forwards image-heavy compaction on the regular Responses route", async () => {
     const origin = await startHttpServer();
     const tunnel = new FakeTunnel();
 
@@ -181,7 +181,7 @@ describe("TunnelSession resource and protocol hardening", () => {
     const chunk = new Uint8Array(1024 * 1024);
 
     for (const [streamId, path, size] of [
-      [1, responses, 36 * chunk.length],
+      [1, responses, 128 * chunk.length + 1],
       [2, responses + "/history", 17 * chunk.length],
       [3, responses + "/compact?model=test", 36 * chunk.length + 1],
     ] as const) {
@@ -203,7 +203,9 @@ describe("TunnelSession resource and protocol hardening", () => {
       }
 
       tunnel.emitFrame({ type: "body-end", streamId });
-      await vi.waitFor(() => expect(origin.requests.at(-1)).toBe(size));
+      await vi.waitFor(() => expect(origin.requests.at(-1)).toBe(size), {
+        timeout: 3_000,
+      });
       expect(session.snapshot(Date.now()).bufferedBytes).toBe(0);
     }
   });

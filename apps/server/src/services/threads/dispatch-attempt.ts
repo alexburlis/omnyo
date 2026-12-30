@@ -10,6 +10,7 @@ import {
   prepareExplicitDispatch,
 } from "../inbox/explicit-dispatch.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
+import { assertIdlePlacement } from "./idle-move-state.js";
 import { checkWorkAttempt } from "./work-assignments.js";
 import { messageSourceNotice } from "./message-source.js";
 import {
@@ -198,6 +199,25 @@ export const pendingThreadStartContextSchema = z.object({
 export type PendingThreadStartContext = z.infer<
   typeof pendingThreadStartContextSchema
 >;
+
+export function pendingStartPlacement(
+  deps: Pick<LoggedPendingInteractionWorkSessionDeps, "db">,
+  projectId: string,
+  start: PendingThreadStartContext,
+  input: readonly PromptInput[],
+) {
+  const intent = start.environmentIntent;
+
+  if (intent.type === "provider" && intent.automaticOrigin) return "moved";
+
+  return start.machinePinned ||
+    start.fork !== null ||
+    start.providerInput !== undefined ||
+    !canRouteStart(deps.db, projectId, intent) ||
+    input.some(referencesMachineFile)
+    ? "pinned"
+    : "movable";
+}
 
 export function readPendingThreadStartContext(
   deps: Pick<LoggedPendingInteractionWorkSessionDeps, "db">,
@@ -535,6 +555,9 @@ async function runDispatchAttempt(
 
   let { payload } = args;
 
+  if (thread.status === "idle")
+    assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
+
   if (
     (args.source.kind === "operation" || payload.compactFirst) &&
     getExplicitClaim(deps.db, thread.id)
@@ -733,19 +756,12 @@ async function runDispatchAttempt(
     ? eligible
       ? "movable"
       : undefined
-    : automaticOrigin
-      ? "moved"
-      : pendingStart.machinePinned ||
-          pendingStart.fork !== null ||
-          pendingStart.providerInput !== undefined ||
-          !canRouteStart(
-            deps.db,
-            thread.projectId,
-            pendingStart.environmentIntent,
-          ) ||
-          payload.input.some(referencesMachineFile)
-        ? "pinned"
-        : "movable";
+    : pendingStartPlacement(
+        deps,
+        thread.projectId,
+        pendingStart,
+        payload.input,
+      );
 
   const author = resolveDispatchAuthor({
     retrying:
@@ -813,6 +829,9 @@ async function runDispatchAttempt(
 
     if (needsImmediateRequest) requireImmediateRequest();
 
+    if (thread.status === "idle")
+      assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
+
     const entry = recordQueuedMessageWait(
       { db: deps.db, hub: deps.hub, hostSessions: deps.hub },
       {
@@ -856,6 +875,9 @@ async function runDispatchAttempt(
   let didForceRefreshReadiness = false;
 
   const continueThroughCoreWaits = async (): Promise<void> => {
+    if (thread.status === "idle")
+      assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
+
     if (recovery) assertCheckoutResumeCurrent(deps.db, thread, recovery);
 
     if (claimed !== null && !sendNow) {
@@ -1354,6 +1376,9 @@ async function runDispatchAttempt(
           ) {
             throw createQueuedMessageAutoSendPausedError();
           }
+
+          if (thread.status === "idle")
+            assertIdlePlacement(tx, thread, payload.expectedEnvironmentId);
 
           const entry = recordQueuedMessageWait(
             { db: tx, hub: notifications, hostSessions: deps.hub },

@@ -18,6 +18,8 @@ import {
   type ThreadAttention,
   type ThreadCallback,
 } from "@omnyo/domain";
+import { alias } from "drizzle-orm/sqlite-core";
+import { callbackMarkersMatch } from "./bot-thread-access.js";
 import type { DbConnection } from "../connection.js";
 import {
   threadQuestions,
@@ -82,7 +84,7 @@ export function listThreadQuestions(
 
 type CallbackRow = Omit<ThreadCallback, "sourceState">;
 
-import { mayReceiveThreadCallback } from "./bot-thread-access.js";
+const callbackSource = alias(threads, "callback_source");
 
 function selectCallbackRows(
   db: DbConnection,
@@ -101,6 +103,16 @@ function selectCallbackRows(
       target: threadWaitConditions.target,
       label: threadWaitConditions.label,
       afterSeq: threadWaitConditions.afterSeq,
+      source: {
+        owner: callbackSource.ownerUserId,
+        scope: callbackSource.protectionScopeJson,
+        digest: callbackSource.protectionDigest,
+      },
+      receiver: {
+        owner: threads.ownerUserId,
+        scope: threads.protectionScopeJson,
+        digest: threads.protectionDigest,
+      },
     })
     .from(threadWaits)
     .innerJoin(
@@ -108,6 +120,10 @@ function selectCallbackRows(
       eq(threadWaitConditions.waitId, threadWaits.id),
     )
     .innerJoin(threads, eq(threads.id, threadWaits.threadId))
+    .leftJoin(
+      callbackSource,
+      eq(callbackSource.id, threadWaitConditions.target),
+    )
     .where(
       and(
         scope,
@@ -125,7 +141,7 @@ function selectCallbackRows(
       if (
         seen.has(row.id) ||
         (row.kind === "chat" &&
-          !mayReceiveThreadCallback(db, row.target, row.threadId))
+          (!row.target || !callbackMarkersMatch(row.source, row.receiver)))
       )
         return [];
       seen.add(row.id);
@@ -304,7 +320,12 @@ function classifyCallbackRows(
     ),
   ];
 
-  const sources = new Map<string, typeof threads.$inferSelect>();
+  type CallbackSource = Pick<
+    typeof threads.$inferSelect,
+    "id" | "title" | "titleFallback" | "deletedAt" | "archivedAt" | "status"
+  >;
+
+  const sources = new Map<string, CallbackSource>();
   const needsInput = new Set<string>();
   const working = new Set<string>();
   const waiting = new Set<string>();
@@ -314,7 +335,14 @@ function classifyCallbackRows(
     const batch = sourceIds.slice(start, start + 400);
 
     for (const row of db
-      .select()
+      .select({
+        id: threads.id,
+        title: threads.title,
+        titleFallback: threads.titleFallback,
+        deletedAt: threads.deletedAt,
+        archivedAt: threads.archivedAt,
+        status: threads.status,
+      })
       .from(threads)
       .where(inArray(threads.id, batch))
       .all())

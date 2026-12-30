@@ -11,6 +11,7 @@ import {
   invalidateCachedThreadTabs,
   setCachedThreadTabs,
 } from "@/hooks/cache-owners/thread-tabs-cache-owner";
+import { threadTabsQueryKey } from "@/hooks/queries/query-keys";
 import { OmnyoHttpError, sdk } from "./sdk";
 import {
   areFixedPanelTabsEquivalent,
@@ -149,10 +150,11 @@ async function readCurrentThreadTabs({
     return cached;
   }
 
-  const response = await sdk.threads.tabs.get({ threadId });
-  setCachedThreadTabs(queryClient, threadId, response);
-
-  return response;
+  return queryClient.fetchQuery({
+    queryKey: threadTabsQueryKey(threadId),
+    queryFn: ({ signal }) => sdk.threads.tabs.get({ threadId, signal }),
+    staleTime: 60_000,
+  });
 }
 
 function isThreadTabsConflict(error: unknown): boolean {

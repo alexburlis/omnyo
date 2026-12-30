@@ -482,6 +482,8 @@ type ExpectedThreadsKey =
   | "experimental_recoverCheckout"
   | "experimental_continuationState"
   | "experimental_continuations"
+  | "experimental_listIdleMachines"
+  | "experimental_moveIdle"
   | "experimental_listStartMachines"
   | "experimental_moveStart"
   | "experimental_reorderShelved"

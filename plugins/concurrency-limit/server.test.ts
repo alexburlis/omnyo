@@ -1528,6 +1528,99 @@ describe("overflow", () => {
     }
   });
 
+  function composerStart(threadId = "thr_1") {
+    return {
+      threadId,
+      projectId: "proj-a",
+      hostId: "host-a",
+      text: "Refactor the app",
+      checkoutPath: null,
+      isCurrent: () => true,
+    };
+  }
+
+  it.each(["free", "full", "busy", "legacy", "global"])(
+    "checks a %s origin before any hold or reservation",
+    async (scenario) => {
+      const global = scenario === "global";
+      const move = scenario !== "free" && !global;
+
+      const { hook, harness, moves, stop } = await nativeSetup({
+        configuration: overflowConfiguration({
+          ...(scenario === "legacy" ? {} : { overflow: explicit }),
+          globalLimit: global ? 1 : null,
+        }),
+        running: scenario === "free" || scenario === "busy" ? [] : [running()],
+        startMachines: listing({ hostId: "host-b", name: "Air" }),
+        hostsHealth: async () => ({
+          hosts: [health("host-a", scenario === "busy"), health("host-b")],
+        }),
+      });
+
+      try {
+        const start = composerStart();
+        await hook.experimental_placeStart!(start);
+        expect(moves.map((move) => move.hostId)).toEqual(
+          move ? ["host-b"] : [],
+        );
+        expect(
+          harness.inspection.sdk.callsTo(
+            "threads.experimental_listStartMachines",
+          ),
+        ).toHaveLength(move ? 1 : 0);
+        await expect(
+          hook(pending(start.text, start.threadId, move ? "moved" : "movable")),
+        ).resolves.toMatchObject({ action: global ? "wait" : "proceed" });
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  it("reserves the last destination slot across simultaneous composer starts", async () => {
+    const { hook, moves, stop } = await nativeSetup({
+      configuration: overflowConfiguration({
+        overflow: explicit,
+        hostOverrides: [{ hostId: "host-b", limit: 1 }],
+      }),
+    });
+
+    try {
+      await Promise.all(
+        ["first", "second"].map((id) =>
+          hook.experimental_placeStart!(composerStart(id)),
+        ),
+      );
+      expect(moves).toHaveLength(1);
+      expect(moves[0]?.hostId).toBe("host-b");
+    } finally {
+      await stop();
+    }
+  });
+
+  it("drops a destination probe after the coordinator stops waiting", async () => {
+    const controller = new AbortController();
+
+    const { hook, moves, stop } = await nativeSetup({
+      startMachines: () => {
+        controller.abort();
+
+        return listing({ hostId: "host-b", name: "Air" })();
+      },
+    });
+
+    try {
+      await hook.experimental_placeStart!({
+        ...composerStart(),
+        isCurrent: () => !controller.signal.aborted,
+      });
+      expect(controller.signal.aborted).toBe(true);
+      expect(moves).toHaveLength(0);
+    } finally {
+      await stop();
+    }
+  });
+
   it("holds a busy origin with free slots and moves only once to the approved receiver", async () => {
     const { hook, harness, moves, stop } = await nativeSetup();
 

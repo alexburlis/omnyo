@@ -160,11 +160,10 @@ function compactRetainedCommandOutputDeltaRows(
     return { compacted: 0, compactedBytes: 0 };
   }
 
+  const eventIdsJson = JSON.stringify(eventIds);
+
   const rows = db.all<{ id: string; data: string }>(
-    sql`SELECT id, data FROM events WHERE id IN (${sql.join(
-      eventIds.map((id) => sql`${id}`),
-      sql`, `,
-    )}) AND octet_length(data) > ${RETAINED_OUTPUT_DELTA_COMPACTION_MIN_BYTES}`,
+    sql`SELECT id, data FROM events WHERE id IN (SELECT value FROM json_each(${eventIdsJson})) AND octet_length(data) > ${RETAINED_OUTPUT_DELTA_COMPACTION_MIN_BYTES}`,
   );
 
   let compacted = 0;
@@ -394,24 +393,21 @@ function pruneResolvedItemCandidates(
     reset();
   }
 
+  const discardedJson =
+    discarded.length === 0 ? null : JSON.stringify(discarded);
+
   const discardedBytes =
-    discarded.length === 0
+    discardedJson === null
       ? 0
       : (db.get<{ bytes: number }>(
-          sql`SELECT COALESCE(SUM(octet_length(data)), 0) AS bytes FROM events WHERE id IN (${sql.join(
-            discarded.map((id) => sql`${id}`),
-            sql`, `,
-          )}) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
+          sql`SELECT COALESCE(SUM(octet_length(data)), 0) AS bytes FROM events WHERE id IN (SELECT value FROM json_each(${discardedJson})) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
         )?.bytes ?? 0);
 
   const removed =
-    discarded.length === 0
+    discardedJson === null
       ? 0
       : db.run(
-          sql`DELETE FROM events WHERE id IN (${sql.join(
-            discarded.map((id) => sql`${id}`),
-            sql`, `,
-          )}) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
+          sql`DELETE FROM events WHERE id IN (SELECT value FROM json_each(${discardedJson})) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
         ).changes;
 
   const compaction = compactRetainedCommandOutputDeltaRows(
@@ -533,24 +529,21 @@ export function compactResolvedCommandOutputDeltasWindow(
     }
   }
 
+  const discardedJson =
+    discarded.length === 0 ? null : JSON.stringify(discarded);
+
   const discardedBytes =
-    discarded.length === 0
+    discardedJson === null
       ? 0
       : (db.get<{ bytes: number }>(
-          sql`SELECT COALESCE(SUM(octet_length(data)), 0) AS bytes FROM events WHERE id IN (${sql.join(
-            discarded.map((id) => sql`${id}`),
-            sql`, `,
-          )}) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
+          sql`SELECT COALESCE(SUM(octet_length(data)), 0) AS bytes FROM events WHERE id IN (SELECT value FROM json_each(${discardedJson})) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
         )?.bytes ?? 0);
 
   const removed =
-    discarded.length === 0
+    discardedJson === null
       ? 0
       : db.run(
-          sql`DELETE FROM events WHERE id IN (${sql.join(
-            discarded.map((id) => sql`${id}`),
-            sql`, `,
-          )}) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
+          sql`DELETE FROM events WHERE id IN (SELECT value FROM json_each(${discardedJson})) AND ${isBeforeLatestThreadEvent(args.threadId)}`,
         ).changes;
 
   const compaction = compactRetainedCommandOutputDeltaRows(
