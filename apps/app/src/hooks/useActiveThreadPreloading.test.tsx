@@ -32,7 +32,6 @@ import {
   useThreadTimeline,
 } from "./queries/thread-queries";
 import { createRealtimeCacheEffects } from "./realtime-cache-effects";
-import * as retentionPolicy from "./cache-owners/thread-timeline-retention-policy";
 import {
   getThreadTimelineRuntimeId,
   touchThreadOpenCache,
@@ -333,107 +332,6 @@ describe("active chat message preloading", () => {
       vi.useRealTimers();
     }
   });
-
-  it.each([
-    "events-appended",
-    "status-changed",
-    "interactions-changed",
-  ] as const)(
-    "wakes a pressure-evicted chat on %s without a background reload loop",
-    async (change) => {
-      vi.useFakeTimers();
-
-      const selectedThreads = activeThreads.slice(
-        0,
-        DESKTOP_BACKGROUND_PRELOAD_LIMIT,
-      );
-
-      const selectEvictions = retentionPolicy.selectTimelineCacheEvictions;
-      let pressureApplied = false;
-      vi.spyOn(
-        retentionPolicy,
-        "selectTimelineCacheEvictions",
-      ).mockImplementation((...args) => {
-        if (!pressureApplied && args[0].size === selectedThreads.length) {
-          pressureApplied = true;
-
-          return [selectedThreads[0]!.id];
-        }
-
-        return selectEvictions(...args);
-      });
-      vi.mocked(sdk.threads.timeline).mockImplementation(
-        async ({ threadId }) => ({
-          ...timeline(),
-          rows: [
-            conversationRow({
-              id: `${threadId}-message`,
-              threadId,
-              seq: 1,
-              text: "α".repeat(320_000),
-            }),
-          ],
-        }),
-      );
-      const { queryClient, wrapper } = harness();
-
-      try {
-        renderHook(() => useActiveThreadPreloading(selectedThreads), {
-          wrapper,
-        });
-        await act(async () => vi.advanceTimersByTimeAsync(30_000));
-        const reads = vi.mocked(sdk.threads.timeline).mock.calls;
-        expect(reads).toHaveLength(selectedThreads.length);
-        expect(new Set(reads.map(([args]) => args.threadId)).size).toBe(
-          selectedThreads.length,
-        );
-
-        const cold = selectedThreads.find(
-          (thread) =>
-            queryClient.getQueryData(threadTimelineQueryKey(thread.id)) ===
-            undefined,
-        );
-
-        expect(cold).toBeDefined();
-
-        if (!cold)
-          throw new Error("The pressure decision must evict one timeline");
-        const realtime = createRealtimeCacheEffects({ queryClient });
-        disposers.push(realtime.dispose);
-        act(() =>
-          realtime.handleChanged({
-            type: "changed",
-            entity: "thread",
-            id: cold.id,
-            changes: [change],
-            metadata:
-              change === "events-appended"
-                ? { timelineSequence: 2 }
-                : undefined,
-          }),
-        );
-        await act(async () => vi.advanceTimersByTimeAsync(2_000));
-        expect(sdk.threads.timeline).toHaveBeenCalledTimes(
-          selectedThreads.length + 1,
-        );
-        await act(async () => vi.advanceTimersByTimeAsync(30_000));
-        expect(sdk.threads.timeline).toHaveBeenCalledTimes(
-          selectedThreads.length + 1,
-        );
-
-        const demand = renderHook(() => useThreadTimeline(cold.id), {
-          wrapper,
-        });
-
-        await act(async () => vi.advanceTimersByTimeAsync(1_000));
-        expect(demand.result.current.data?.rows[0]?.id).toBe(
-          `${cold.id}-message`,
-        );
-      } finally {
-        vi.useRealTimers();
-      }
-    },
-  );
 
   it("promotes an in-flight background read for a visible observer and keeps the shared result", async () => {
     const { queryClient, wrapper } = harness();

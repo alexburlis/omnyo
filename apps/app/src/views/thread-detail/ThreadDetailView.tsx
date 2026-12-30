@@ -17,11 +17,9 @@ import {
 import { useLatestRef } from "@/hooks/useLatestRef";
 import {
   focusThreadViewScope,
-  keepThreadView,
   releaseThreadViewScope,
-  resolveThreadViewIntent,
+  setThreadViewRetainedInteractive,
   showThreadView,
-  THREAD_VIEW_INTENT_DELAY_MS,
   useKeptThreadViews,
   useStableThreadViewOrder,
 } from "@/lib/kept-thread-views";
@@ -31,11 +29,7 @@ import {
   ThreadInitialLoad,
   useThreadInitialLoadPending,
 } from "@/components/thread/ThreadInitialLoad";
-import {
-  hasPersistedThreadTimelineDisplay,
-  hasThreadOpenDisplay,
-  peekPersistedThreadTimelineDisplay,
-} from "@/hooks/cache-owners/thread-open-cache-owner";
+import { hasThreadOpenDisplay } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { getPanelTabHistoryKey } from "@/components/secondary-panel/recentlyClosedPanelTabs";
 import type { ThreadTimelineAddToChatHandler } from "@/components/thread/timeline";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
@@ -516,75 +510,6 @@ function ThreadDetailNotFound() {
   );
 }
 
-function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    if (!isFocused) return;
-
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let pendingThreadId: string | null = null;
-    let preparedThreadId: string | null = null;
-
-    const prepareThreadView = (threadId: string) => {
-      timer = null;
-
-      const view = resolveThreadViewIntent(queryClient, threadId);
-
-      if (view !== null) {
-        preparedThreadId = threadId;
-        keepThreadView(view);
-      }
-    };
-
-    const handleIntent = (event: PointerEvent | FocusEvent) => {
-      if (!(event.target instanceof Element)) return;
-
-      const threadId =
-        event.target
-          .closest<HTMLElement>("[data-sidebar-thread-id]")
-          ?.getAttribute("data-sidebar-thread-id") ?? null;
-
-      if ("pointerType" in event && event.pointerType === "touch") {
-        return;
-      }
-
-      const immediate = event.type === "focusin";
-
-      if (threadId === pendingThreadId) {
-        if (!immediate || preparedThreadId === threadId) return;
-      } else {
-        pendingThreadId = threadId;
-        preparedThreadId = null;
-      }
-
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-
-      if (threadId === null || threadId === currentThreadId) return;
-
-      if (immediate) prepareThreadView(threadId);
-      else
-        timer = setTimeout(
-          () => prepareThreadView(threadId),
-          THREAD_VIEW_INTENT_DELAY_MS,
-        );
-    };
-
-    document.addEventListener("pointerover", handleIntent, {
-      passive: true,
-    });
-
-    document.addEventListener("focusin", handleIntent);
-
-    return () => {
-      document.removeEventListener("pointerover", handleIntent);
-      document.removeEventListener("focusin", handleIntent);
-
-      if (timer !== null) clearTimeout(timer);
-    };
-  }, [currentThreadId, isFocused, queryClient]);
-}
-
 const KeptThreadDetailView = memo(function KeptThreadDetailView(
   props: ThreadRoutePathArgs & { timelineEnabled: boolean },
 ) {
@@ -607,7 +532,6 @@ function KeptThreadDetailViews({
   const kept = useKeptThreadViews(paneId, current);
   const views = useStableThreadViewOrder(kept);
 
-  useThreadViewIntent(threadId, isFocused && visible);
   useEffect(() => {
     if (visible) showThreadView(paneId, current);
   }, [current, paneId, visible]);
@@ -747,22 +671,10 @@ function LoadingThreadDetailView(
     props.threadId,
   );
 
-  const fallbackToPersistedDisplay =
-    !hasOpenDisplay &&
-    props.timelineEnabled &&
-    hasPersistedThreadTimelineDisplay(props.threadId);
-
-  const cachedRows = hasOpenDisplay
-    ? timelineState?.data?.rows
-    : fallbackToPersistedDisplay && typeof window !== "undefined"
-      ? peekPersistedThreadTimelineDisplay({
-          origin: window.location.origin,
-          threadId: props.threadId,
-        })?.rows
-      : undefined;
+  const cachedRows = hasOpenDisplay ? timelineState?.data?.rows : undefined;
 
   const initiallyReady =
-    (hasOpenDisplay || fallbackToPersistedDisplay) &&
+    hasOpenDisplay &&
     !timelineTailHasUnmeasuredMermaid(cachedRows, INITIAL_TIMELINE_ROWS);
 
   return (
@@ -927,6 +839,21 @@ function ThreadDetailViewContent(
     panelStateId: threadId,
     syncThreadId: threadId,
   });
+
+  const hasRetainedInteractiveTab = fixedPanelTabsState.secondary.tabs.some(
+    (tab) => tab.kind === "terminal" || tab.kind === "browser",
+  );
+
+  useEffect(() => {
+    setThreadViewRetainedInteractive(threadId, hasRetainedInteractiveTab);
+  }, [hasRetainedInteractiveTab, threadId]);
+
+  useEffect(
+    () => () => {
+      setThreadViewRetainedInteractive(threadId, false);
+    },
+    [threadId],
+  );
 
   const isPersistedSecondaryPanelOpen = fixedPanelTabsState.secondary.isOpen;
 
@@ -2192,7 +2119,7 @@ function ThreadDetailViewContent(
     queryClient.getQueryData(
       environmentWorkStatusQueryKey(
         thread?.environmentId,
-        requestedMergeBaseBranch,
+        requestedMergeBaseBranch ?? null,
       ),
     ) !== undefined;
 

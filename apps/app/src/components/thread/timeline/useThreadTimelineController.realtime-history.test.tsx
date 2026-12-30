@@ -9,7 +9,6 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import { threadTimelineQueryKey } from "@/hooks/queries/query-keys";
-import { clearPersistedThreadTimelineDisplays } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   conversationRow,
@@ -53,7 +52,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  clearPersistedThreadTimelineDisplays();
   notifications.restore();
   vi.mocked(sdk.threads.timeline).mockReset();
   vi.mocked(sdk.server.runtimeIdentity).mockReset();

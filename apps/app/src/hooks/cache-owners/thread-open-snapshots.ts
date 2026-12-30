@@ -19,7 +19,6 @@ import { ingestThreadDetailBootstrap } from "./thread-detail-cache-owner";
 import {
   THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS,
   admitThreadTimelineHistory,
-  exceedsTimelineRowsTextBudget,
   getThreadOpenRuntimeId,
   getThreadTimelineRuntimeId,
   rememberThreadTimelineRuntimeId,
@@ -36,7 +35,7 @@ export {
   THREAD_OPEN_SNAPSHOT_STORE,
 } from "./thread-open-snapshot-storage-contract";
 
-export const THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES = 2 * 1024 * 1024;
+export const THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES = 4 * 1024 * 1024;
 
 export const THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS = 2_000;
 
@@ -493,17 +492,6 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           previous.bootstrap.status === "active" &&
           now - previous.savedAt < THREAD_OPEN_SNAPSHOT_ACTIVE_WRITE_INTERVAL_MS
         ) {
-          continue;
-        }
-
-        if (
-          exceedsTimelineRowsTextBudget(
-            timeline.rows,
-            THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES,
-          )
-        ) {
-          lastWrittenByThreadId.delete(threadId);
-          deleted.add(threadId);
           continue;
         }
 

@@ -1,7 +1,6 @@
 import {
   prependOlderTimelineRows,
   areTimelineHistorySnapshotsCompatible,
-  resolveLoadedTimelineSurfaceKey,
 } from "@omnyo/client-core";
 import {
   infiniteQueryOptions,
@@ -128,9 +127,7 @@ import {
   THREAD_OPEN_CACHE_GC_MS,
   THREAD_TIMELINE_DEFER_CONTENT,
   touchThreadOpenCache,
-  activateThreadOpenCache,
   admitThreadTimelineHistory,
-  schedulePersistedThreadTimelineDisplay,
 } from "../cache-owners/thread-open-cache-owner";
 import { LazyThreadDetailView } from "@/views/thread-detail/LazyThreadDetailView";
 import { hasThreadTimelineUnseenEvents } from "../cache-owners/thread-timeline-unseen-events";
@@ -1550,23 +1547,6 @@ async function fetchThreadTimeline({
     admitThreadTimelineHistory(queryClient, threadId, stableTimeline);
     rememberThreadTimelineRuntimeId(queryClient, threadId, runtimeId);
 
-    if (
-      stableTimeline.delta === undefined &&
-      typeof window !== "undefined" &&
-      !queryClient
-        .getQueryCache()
-        .get(queryClient.defaultQueryOptions({ queryKey }).queryHash)
-        ?.isActive()
-    )
-      schedulePersistedThreadTimelineDisplay({
-        queryClient,
-        origin: window.location.origin,
-        runtimeId,
-        threadId,
-        response: stableTimeline,
-        surfaceKey: resolveLoadedTimelineSurfaceKey(threadId, stableTimeline),
-      });
-
     settlePendingSentMessages(stableTimeline);
     seedMarkdownImageBoxes(stableTimeline.imageDimensions);
 
@@ -1651,25 +1631,13 @@ export function prefetchThreadOpen(
     );
   }
 
-  activateThreadOpenCache(queryClient, threadId);
   promoteTimelineRead(queryClient, threadId);
   touchThreadOpenCache(queryClient, threadId);
 
   const releaseForegroundOpen = beginForegroundThreadOpen(threadId);
   void LazyThreadDetailView.preload();
 
-  const detailRequest = queryClient.prefetchQuery(detailOptions).then(() => {
-    prefetchThreadWorkStatus(
-      queryClient,
-      queryClient.getQueryData<ThreadWithIncludesResponse>(
-        threadDetailBootstrapQueryKey(threadId),
-      ),
-    );
-  });
-
-  const pluginBootstrapRequest = queryClient.prefetchQuery(
-    threadPluginBootstrapQueryOptions(threadId, refreshDetail),
-  );
+  const detailRequest = queryClient.prefetchQuery(detailOptions);
 
   const timelineRequest = queryClient.prefetchQuery(
     threadTimelineQueryOptions(queryClient, threadId),
@@ -1679,11 +1647,21 @@ export function prefetchThreadOpen(
     threadPendingInteractionsQueryOptions(threadId),
   );
 
-  void prefetchThreadDefaultExecutionOptions(queryClient, threadId);
+  void whenForegroundThreadIdle().then(() => {
+    prefetchThreadWorkStatus(
+      queryClient,
+      queryClient.getQueryData<ThreadWithIncludesResponse>(
+        threadDetailBootstrapQueryKey(threadId),
+      ),
+    );
+    void queryClient.prefetchQuery(
+      threadPluginBootstrapQueryOptions(threadId, refreshDetail),
+    );
+    void prefetchThreadDefaultExecutionOptions(queryClient, threadId);
+  });
 
   return Promise.all([
     detailRequest,
-    pluginBootstrapRequest,
     timelineRequest,
     pendingInteractionsRequest,
   ])
@@ -1732,7 +1710,6 @@ export function useThreadTimeline(
   useThreadDetailRealtimeSubscription(id, { enabled });
   useEffect(() => {
     if (enabled) {
-      activateThreadOpenCache(queryClient, id);
       promoteTimelineRead(queryClient, id);
       touchThreadOpenCache(queryClient, id);
     }
