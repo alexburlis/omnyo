@@ -302,7 +302,19 @@ describe("assessment ask and recap compatibility", () => {
       const delivered = {
         kind,
         ready,
-        objective: { goal: "Analyze the delay", status: "fulfilled" },
+        objective: {
+          goal: "Analyze the delay",
+          status: "fulfilled",
+          commitments: [
+            {
+              requestSeq: 1,
+              task: "Analyze the delay",
+              status: "verified",
+              evidence: "Checked the recording",
+              referenceSeq: null,
+            },
+          ],
+        },
         reason: "Checked the recording.",
         recap: "Analyzed the delay.",
         ask: null,

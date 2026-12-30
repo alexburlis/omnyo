@@ -3294,7 +3294,14 @@ export interface ComposerCustomization {
      * keep their registration order. Omit for the default banner stack.
      */
     experimental_placement?: "adjacent-to-composer";
-    component: ComponentType;
+    component: ComponentType<{
+      /**
+       * Mount alongside a visible child status and link in an adjacent banner.
+       * The host omits that thread from this composer's activity summary only
+       * while the marker is mounted. Older hosts omit this prop.
+       */
+      experimental_ChildThreadStatus?: ComponentType<{ threadId: string }>;
+    }>;
   }[];
   plusMenu?: readonly ComposerPlusMenuItem[];
   /** Host-rendered rows in the menu next to the composer's send button. */

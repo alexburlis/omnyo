@@ -43,6 +43,7 @@ import {
   installNativeShellForTest,
   removeNativeShellForTest,
 } from "@/test/native-shell-test-utils";
+import { makeServiceRestart } from "@/test/fixtures/macos-permissions";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { useDesktopUpdateInfo } from "@/hooks/useDesktopUpdateInfo";
@@ -67,6 +68,7 @@ vi.mock("@/lib/sdk", async () => {
 
   return {
     sdk: {
+      hosts: { repairMacosLaunchAgent: vi.fn() },
       system: {
         mobileUpdateLogin: vi.fn(),
         startMobileUpdateLogin: vi.fn(),
@@ -309,6 +311,7 @@ const makeInventory = (
   overrides: Partial<UpdateInventory> = {},
 ): UpdateInventory => ({
   appUpdate: undefined,
+  serviceRestarts: [],
   isLoading: false,
   systemVersion: DEFAULT_SYSTEM_VERSION,
   desktopInfo: null,
@@ -471,6 +474,53 @@ afterEach(() => {
 });
 
 describe("UpdatesSettingsSection", () => {
+  it("handles each service restart in Updates and never forces a queued restart", async () => {
+    const restart = makeServiceRestart();
+    setInventory({
+      serviceRestarts: [restart, makeServiceRestart("MacBook", true)],
+    });
+    vi.mocked(sdk.hosts.repairMacosLaunchAgent).mockResolvedValue({
+      status: "scheduled_when_idle",
+      activeThreadCount: 1,
+      plistPath: "/Library/LaunchAgents/omnyo.plist",
+      appBundlePath: "/Applications/Omnyo.app",
+      label: "app.omnyo.coordinator",
+    });
+    renderSection();
+    const card = within(q<HTMLElement>('[data-updates-domain="omnyo"]')!);
+    expect(card.getByText("MacBook")).toBeDefined();
+    expect(card.getByText("Restart queued")).toBeDefined();
+    expect(
+      card.queryByRole("button", { name: /restart.*MacBook/i }),
+    ).toBeNull();
+    expect(sdk.hosts.repairMacosLaunchAgent).not.toHaveBeenCalled();
+    fireEvent.click(
+      card.getByRole("button", {
+        name: "Restart background service on Mac Pro",
+      }),
+    );
+    expect(sdk.hosts.repairMacosLaunchAgent).toHaveBeenCalledWith({
+      hostId: restart.host.id,
+      mode: "auto",
+    });
+    await waitFor(() =>
+      expect(card.getAllByText("Restart queued")).toHaveLength(2),
+    );
+  });
+
+  it("keeps the existing setup route when the service cannot restart in app", () => {
+    const restart = makeServiceRestart();
+    restart.permissions.launchAgentAttribution.canRepairInApp = false;
+    setInventory({ serviceRestarts: [restart] });
+    renderSection();
+    expect(
+      screen.getByRole("link", { name: "Review setup" }).getAttribute("href"),
+    ).toBe(`/settings/machines/${restart.host.id}#macos-permissions`);
+    expect(
+      screen.queryByRole("button", { name: /restart background service/i }),
+    ).toBeNull();
+  });
+
   it("saves the default-on startup CLI setting and reloads the saved choice", async () => {
     let config = makeSystemConfig({ primaryHostId: "host_primary" });
     vi.mocked(sdk.system.config).mockImplementation(async () => config);

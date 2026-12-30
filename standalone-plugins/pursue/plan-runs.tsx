@@ -1,6 +1,6 @@
 // Live plan runs a chat started, pinned directly above its composer so the
 // newest message area always shows what is executing and one click opens it.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import {
   experimental_useAppNavigate,
   useComposer,
@@ -103,7 +103,15 @@ function usePlanRuns(sourceThreadId: string) {
   return runs;
 }
 
-function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
+type PlanRunBarProps = {
+  experimental_ChildThreadStatus?: ComponentType<{ threadId: string }>;
+};
+
+function RunRow({
+  run,
+  open,
+  experimental_ChildThreadStatus: ChildThreadStatus,
+}: PlanRunBarProps & { run: Run; open: (threadId: string) => void }) {
   const { label, icon, tone, labelTone } = presentation[run.kind];
   const threadId = run.threadId;
   const spinning = run.kind === "running" || run.kind === "pending";
@@ -124,6 +132,7 @@ function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
       ) : null}
       {threadId !== null ? (
         <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-state-hover px-1.5 font-medium text-foreground group-hover:bg-state-active">
+          {ChildThreadStatus && <ChildThreadStatus threadId={threadId} />}
           Open run
           <Icon name="ArrowUpRight" className="size-3.5" aria-hidden />
         </span>
@@ -155,7 +164,7 @@ function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
   );
 }
 
-function PlanRunList({ sourceThreadId }: { sourceThreadId: string }) {
+function PlanRunList({ sourceThreadId, ...props }: PlanRunBarProps & { sourceThreadId: string }) {
   const runs = usePlanRuns(sourceThreadId);
   const navigate = experimental_useAppNavigate();
 
@@ -170,6 +179,7 @@ function PlanRunList({ sourceThreadId }: { sourceThreadId: string }) {
       {runs.map((run) => (
         <RunRow
           key={run.threadId ?? `${run.title}\n${run.createdAt}`}
+          {...props}
           run={run}
           open={(threadId) => navigate.toThread(threadId)}
         />
@@ -178,10 +188,10 @@ function PlanRunList({ sourceThreadId }: { sourceThreadId: string }) {
   );
 }
 
-export function PlanRunBar() {
+export function PlanRunBar(props: PlanRunBarProps) {
   const composer = useComposer();
 
   return composer.scope.kind === "thread" ? (
-    <PlanRunList key={composer.scope.threadId} sourceThreadId={composer.scope.threadId} />
+    <PlanRunList {...props} key={composer.scope.threadId} sourceThreadId={composer.scope.threadId} />
   ) : null;
 }

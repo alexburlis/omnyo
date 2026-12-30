@@ -743,6 +743,7 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     };
   },
   setWindowFindOccluded: sendChannel(WINDOW_FIND_OCCLUSION_CHANNEL),
+  supportsMeasuredToasts: true,
   setToastOverlay(state): void {
     ipcRenderer.send(
       OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,

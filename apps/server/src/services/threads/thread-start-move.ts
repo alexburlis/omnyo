@@ -12,6 +12,7 @@ import {
   type QueuedThreadMessageRow,
 } from "@omnyo/db";
 import {
+  QUEUED_MESSAGE_PLUGIN_WAIT_HOLDER_PREFIX,
   clampPermissionModeToCeiling,
   modelSessionOptionConflict,
   type ClaudeProfileBinding,
@@ -870,6 +871,23 @@ function commitMove(
         )
         .run().changes;
 
+      if (
+        changes === 1 &&
+        startRow.waitHolder ===
+          `${QUEUED_MESSAGE_PLUGIN_WAIT_HOLDER_PREFIX}${OVERFLOW_PLUGIN_ID}`
+      ) {
+        const scheduled = (startRow.sendAt ?? 0) > Date.now();
+
+        tx.update(queuedThreadMessages)
+          .set({
+            waitingOn: scheduled ? JSON.stringify({ kind: "time" }) : null,
+            waitHolder: null,
+            sendAt: scheduled ? startRow.sendAt : null,
+          })
+          .where(eq(queuedThreadMessages.id, startRow.id))
+          .run();
+      }
+
       if (changes === 1 && args.initiator.kind === "person")
         patchThreadPluginMetadata(deps.db, {
           threadId: args.threadId,
@@ -919,7 +937,7 @@ export async function moveWaitingThreadStart(
   if (!prepared.existing)
     deps.hub.notifyThread(
       prepared.thread.id,
-      ["environment-changed"],
+      ["environment-changed", "queue-changed"],
       audienceForThread(deps.db, prepared.thread.id),
     );
   requestQueuedMessageDispatch(deps, {

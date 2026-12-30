@@ -3170,10 +3170,14 @@ try {
 
   if (process.argv.includes("--retry-all-only")) {
     const assertRetry = async (heading, expected) => {
-      const button = heading.getByRole("button", { name: "Retry all", exact: true });
+      const button = heading.getByRole("button", {
+        name: `Retry (${expected.length})`,
+        exact: true,
+      });
+
       await button.waitFor();
       assert.equal(await heading.locator(".ct-count, .ctf-heading-count").count(), 0);
-      assert.equal(await page.getByRole("button", { name: /^Retry (all|\d+ failed)$/ }).count(), 1);
+      assert.equal(await page.getByRole("button", { name: /^Retry \(\d+\)$/ }).count(), 1);
       const toggle = heading.locator("[aria-expanded]");
       const actionBox = await button.boundingBox();
       const toggleBox = await toggle.boundingBox();
@@ -3236,7 +3240,7 @@ try {
     await assertRetry(inbox, ["child", "pinned"]);
     await page.getByRole("alert").filter({ hasText: "Could not retry 1 of 2 chats" }).waitFor();
     checks.push(
-      "Expanded Inbox keeps Retry all reachable at phone width and shows partial failures",
+      "Expanded Inbox keeps Retry (N) reachable at phone width and shows partial failures",
     );
     await finishRun({ digest: true });
   }

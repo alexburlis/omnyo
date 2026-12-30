@@ -114,12 +114,8 @@ function UpdatesAndMachinesButtons({
   const hideHealthyMachines = !useInterfaceOption("machines");
   const navigate = useNavigate();
 
-  const {
-    machineAttention,
-    desktopUpdateReady,
-    omnyoUpdateAvailable,
-    staleProviders,
-  } = useUpdateAttention();
+  const { machineAttention, serviceRestart, hasAnyUpdate, serviceOnlyIcon } =
+    useUpdateAttention();
 
   const machineLabel = hideHealthyMachines
     ? machineAttention.issueLabel
@@ -129,17 +125,26 @@ function UpdatesAndMachinesButtons({
 
   return (
     <>
-      {canOpenUpdates &&
-        (desktopUpdateReady ||
-          omnyoUpdateAvailable ||
-          staleProviders.length > 0) && (
-          <NavAction
-            icon={<Icon name="Download" aria-hidden="true" />}
-            tooltipSide="top"
-            label="View updates"
-            onClick={() => void navigate(getSettingsRoutePath("updates"))}
-          />
-        )}
+      {canOpenUpdates && hasAnyUpdate ? (
+        <NavAction
+          icon={
+            <Icon name={serviceOnlyIcon ?? "Download"} aria-hidden="true" />
+          }
+          tooltipSide="top"
+          tooltip={serviceRestart?.label}
+          label={
+            serviceRestart
+              ? `View updates · ${serviceRestart.label}`
+              : "View updates"
+          }
+          badge={
+            serviceRestart && !serviceRestart.queued
+              ? { tone: "attention" }
+              : undefined
+          }
+          onClick={() => void navigate(getSettingsRoutePath("updates"))}
+        />
+      ) : null}
       {!hideHealthyMachines || hasAttention ? (
         <NavAction
           icon={<Icon name="Laptop" aria-hidden="true" />}

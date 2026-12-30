@@ -334,7 +334,7 @@ export function createDesktopToastOverlayManager({
       );
     }
 
-    if (parsed.data.type !== "hover") {
+    if (parsed.data.type !== "hover" && parsed.data.type !== "size") {
       returnFocusIfOwned(entry);
     }
   }

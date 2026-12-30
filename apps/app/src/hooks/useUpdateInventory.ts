@@ -2,6 +2,7 @@ import { useQueries } from "@tanstack/react-query";
 import type { Host } from "@omnyo/domain";
 import type { HostProviderCliStatusResponse as ProviderCliStatusResponse } from "@omnyo/server-contract";
 import type {
+  HostMacosPermissionsResponse,
   SystemAppUpdateStatus,
   SystemVersionResponse,
 } from "@omnyo/server-contract";
@@ -19,6 +20,7 @@ import { hasActionableAppUpdate } from "@/components/app-update/app-update-prese
 import { useAppUpdateStatus } from "@/hooks/queries/app-update-queries";
 import { useDesktopUpdateInfo } from "@/hooks/useDesktopUpdateInfo";
 import { useHosts } from "@/hooks/queries/host-queries";
+import { useHostsMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
 import { hostProviderCliStatusQueryKey } from "@/hooks/queries/query-keys";
 import { SESSION_STATIC_QUERY_POLICY } from "@/hooks/queries/query-policies";
 import { useSystemVersion } from "@/hooks/queries/system-queries";
@@ -26,8 +28,14 @@ import { hostCanRetryUpdate } from "@/lib/host-update-status";
 import { asHttpError, getHttpErrorMessage } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
 
+export interface ServiceRestart {
+  host: Host;
+  permissions: HostMacosPermissionsResponse;
+}
+
 export interface UpdateInventoryMachine {
   host: Host;
+  macosPermissions?: HostMacosPermissionsResponse | undefined;
   providerStatus: ProviderCliStatusResponse | null;
   statusPending: boolean;
   statusError: boolean;
@@ -46,6 +54,7 @@ export interface UpdateInventory {
   appUpdate: SystemAppUpdateStatus | undefined;
   appUpdateAvailable: boolean;
   desktopUpdateReady: boolean;
+  serviceRestarts: ServiceRestart[];
   machines: UpdateInventoryMachine[];
 }
 
@@ -76,6 +85,28 @@ export function updateInventoryHosts(hosts: readonly Host[]): Host[] {
   return hosts.filter((host) => host.type !== "ephemeral");
 }
 
+export function pendingServiceRestarts(
+  machines: readonly Pick<
+    UpdateInventoryMachine,
+    "host" | "macosPermissions"
+  >[],
+): ServiceRestart[] {
+  return machines.flatMap(({ host, macosPermissions: permissions }) => {
+    // INVARIANT: Switching from standalone Node during setup also requires a restart.
+    if (
+      host.type === "ephemeral" ||
+      host.lifecycle.phase !== "active" ||
+      host.status !== "connected" ||
+      permissions?.platform !== "darwin" ||
+      permissions.launchAgentAttribution.status !== "appBundle" ||
+      !permissions.launchAgentAttribution.plistUpdatedPendingRestart
+    )
+      return [];
+
+    return [{ host, permissions }];
+  });
+}
+
 export function useUpdateInventory(): UpdateInventory {
   const systemVersionQuery = useSystemVersion();
   const appUpdateStatusQuery = useAppUpdateStatus();
@@ -83,6 +114,11 @@ export function useUpdateInventory(): UpdateInventory {
   const { desktopApi, desktopInfo, isDesktop } = useDesktopUpdateInfo();
 
   const updateHosts = updateInventoryHosts(hostsQuery.data ?? []);
+  const isLoading = systemVersionQuery.isPending || hostsQuery.isPending;
+
+  const macosPermissions = useHostsMacosPermissions(updateHosts, {
+    enabled: !isLoading,
+  });
 
   const connectedHosts = updateHosts.filter(
     (host) => host.status === "connected",
@@ -122,6 +158,7 @@ export function useUpdateInventory(): UpdateInventory {
 
     return {
       host,
+      macosPermissions: macosPermissions.get(host.id),
       providerStatus,
       statusPending: statusQuery?.isPending ?? false,
       statusError: statusQuery?.isError ?? false,
@@ -146,7 +183,8 @@ export function useUpdateInventory(): UpdateInventory {
   const desktopUpdateReady = desktopInfo?.updateDownloaded === true;
 
   return {
-    isLoading: systemVersionQuery.isPending || hostsQuery.isPending,
+    isLoading,
+    serviceRestarts: pendingServiceRestarts(machines),
     systemVersion,
     desktopInfo,
     desktopApi,
