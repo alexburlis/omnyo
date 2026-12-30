@@ -1,8 +1,8 @@
-/**
- * Single-use rehearsal participant. Bundle with esbuild for Node to run outside
- * a checkout. Only a private pipe (or an echo-disabled managed terminal) may
- * supply the coordinator's temporary file grants. Never open a control port.
- */
+/** Single-use participant. Accept only the fixed rehearsal sequence on a pinned TLS session or local child pipe. */
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { connect } from "node:tls";
+import { generateKeyPairSync, X509Certificate } from "node:crypto";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
@@ -21,21 +21,91 @@ import {
 } from "../packages/process-utils/src/file-transfer/index.ts";
 import {
   connectLan,
+  onLocalNetwork,
   requestLanFile,
   isLanFileTarget,
 } from "../packages/process-utils/src/lan-route.ts";
 
 const mib = 1024 ** 2;
 
-const [root, role, scale] = process.argv.slice(2);
+const [root, role, scale, host, port, coordinatorPin] = process.argv.slice(2);
 
 assert(isAbsolute(root) && ["sender", "origin", "target"].includes(role));
 
-assert(["smoke", "terminal-smoke", "physical"].includes(scale));
+const identityPath = join(root, "lan-" + role + ".pem");
 
-assert(
-  !process.stdin.isTTY || process.env.OMNYO_REHEARSAL_PRIVATE_INPUT === "1",
-);
+if (scale === "pair") {
+  assert(role !== "origin");
+
+  const key = generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+  }).privateKey.export({ format: "pem", type: "pkcs8" });
+
+  const cert = execFileSync(
+    "/usr/bin/openssl",
+    [
+      "req",
+      "-new",
+      "-x509",
+      "-key",
+      "/dev/stdin",
+      "-subj",
+      "/CN=" + role + ".rehearsal.invalid",
+      "-days",
+      "1",
+    ],
+    { input: key, encoding: "utf8", timeout: 5000 },
+  );
+
+  await fs.writeFile(identityPath, key + cert, { flag: "wx", mode: 0o600 });
+  console.log(
+    "LAN_PUBLIC_PIN",
+    role,
+    new X509Certificate(cert).fingerprint256.replaceAll(":", "").toLowerCase(),
+  );
+  process.exit(0);
+}
+
+assert(["smoke", "native-smoke", "physical"].includes(scale));
+
+const native = scale !== "smoke" && role !== "origin";
+
+async function pair() {
+  assert(host !== "127.0.0.1" && onLocalNetwork(host));
+  assert(/^[a-f0-9]{64}$/u.test(coordinatorPin));
+  assert(Number.isInteger(Number(port)) && +port >= 1024 && +port <= 65535);
+  const info = await fs.lstat(identityPath);
+  assert(info.isFile() && info.nlink === 1 && !(info.mode & 0o077));
+  const pem = await fs.readFile(identityPath);
+
+  // SAFETY: The self-signed coordinator is trusted only by the exact certificate pin shared before launch.
+  const socket = connect({
+    host,
+    port: Number(port),
+    minVersion: "TLSv1.3",
+    key: pem,
+    cert: pem,
+    rejectUnauthorized: false,
+  });
+
+  socket.setTimeout(15000, () => socket.destroy());
+  await once(socket, "secureConnect", { signal: AbortSignal.timeout(15000) });
+
+  const pin = socket
+    .getPeerCertificate()
+    .fingerprint256?.replaceAll(":", "")
+    .toLowerCase();
+
+  if (pin !== coordinatorPin || socket.remoteAddress !== host) {
+    socket.destroy();
+    throw new Error("Unrecognized rehearsal coordinator");
+  }
+
+  socket.setTimeout(0);
+  await fs.unlink(identityPath);
+
+  return socket;
+}
 
 const sizeBytes = (scale === "physical" ? 10240 : 320) * mib;
 
@@ -64,11 +134,29 @@ assert(
 
 const machine = createHash("sha256").update(hostname()).digest("hex");
 
+const session = native ? await pair() : undefined;
+
+session?.on("error", () => {
+  process.exitCode = 1;
+});
+
+let metadataBytes = 0;
+
+session?.on("data", (bytes) => {
+  metadataBytes += bytes.length;
+
+  if (metadataBytes > 96 * 1024) session.destroy();
+});
+
 const directory = await fs.mkdtemp(join(root, "lan-" + role + "-"));
 
 const source = join(directory, "recording.bin");
 
-const actions = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const actions = createInterface({
+  input: session ?? process.stdin,
+  crlfDelay: Infinity,
+  terminal: false,
+});
 
 let description;
 
@@ -104,18 +192,43 @@ channel("undici:request:create").subscribe(() => {
 const deadline = setTimeout(() => {
   process.exitCode = 1;
   actions.close();
+  session?.destroy();
   process.stdin.pause();
 }, 75 * 60_000);
 
 deadline.unref();
 
 function reply(payload) {
-  console.log(
-    "LAN_RESULT_" +
-      sequence++ +
-      " " +
-      JSON.stringify({ ...payload, maxRSSKiB: process.resourceUsage().maxRSS }),
-  );
+  const receipt = { ...payload, maxRSSKiB: process.resourceUsage().maxRSS };
+  const line = "LAN_RESULT_" + sequence++ + " " + JSON.stringify(receipt);
+  assert(Buffer.byteLength(line) < 4096);
+
+  if (session) {
+    session.write(line + "\n");
+
+    const {
+      role: participant,
+      sha256,
+      sizeBytes,
+      offset,
+      lanBytes,
+      cleaned,
+      failed,
+    } = receipt;
+
+    console.log(
+      "LAN_PEER",
+      JSON.stringify({
+        participant,
+        sha256,
+        sizeBytes,
+        offset,
+        lanBytes,
+        cleaned,
+        failed,
+      }),
+    );
+  } else console.log(line);
 }
 
 async function act(msg) {
@@ -176,8 +289,10 @@ async function act(msg) {
   const { endpoint, id, grant } = msg;
   const local = scale === "smoke" || role === "origin";
 
-  const origins = endpoint.origins.filter(
-    (origin) => (new URL(origin).hostname === "127.0.0.1") === local,
+  const origins = endpoint.origins.filter((origin) =>
+    native
+      ? new URL(origin).hostname === host
+      : (new URL(origin).hostname === "127.0.0.1") === local,
   );
 
   assert(origins.length > 0, "No approved endpoint");
@@ -315,13 +430,28 @@ async function act(msg) {
 try {
   reply({ ready: true, role, machine, free });
 
+  const steps =
+    role === "sender"
+      ? ["generate", "upload", "finish"]
+      : ["unavailable", "stage", "edit", "stage", "finish"];
+
+  let finished = false;
+
   for await (const line of actions) {
     assert(Buffer.byteLength(line) <= 16 * 1024);
     const msg = JSON.parse(line);
 
-    if (msg.kind === "finish") break;
+    if (session) assert.equal(msg.kind, steps.shift());
+
+    if (msg.kind === "finish") {
+      finished = true;
+      break;
+    }
+
     reply(await act(msg));
   }
+
+  if (session) assert(finished && !steps.length);
 } catch {
   process.exitCode = 1;
   reply({ failed: true });
@@ -332,4 +462,5 @@ try {
   await fs.rm(directory, { recursive: true, force: true });
   await assert.rejects(fs.stat(directory), { code: "ENOENT" });
   reply({ cleaned: true, unexpectedRequests });
+  session?.end();
 }

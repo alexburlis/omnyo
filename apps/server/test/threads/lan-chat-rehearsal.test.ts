@@ -55,8 +55,7 @@ import { textInput } from "../helpers/prompt-input.js";
 import { startSubmittedTurn, endTurn } from "../inbox/inbox-driver.js";
 import {
   localPeer,
-  remotePeer,
-  remoteConfig,
+  nativeParticipants,
   type Peer,
   type Role,
 } from "./lan-rehearsal-peer.js";
@@ -238,7 +237,7 @@ function noStart(h: TestAppHarness) {
 it.runIf(mode !== undefined)(
   "rehearses an interrupted LAN attachment across an idle move and coordinator restart",
   async () => {
-    expect(["smoke", "terminal-smoke", "physical"]).toContain(mode);
+    expect(["smoke", "native-smoke", "physical"]).toContain(mode);
     const scratch = process.env.OMNYO_LAN_SCRATCH;
     const bundle = process.env.OMNYO_LAN_BUNDLE ?? "";
 
@@ -249,7 +248,7 @@ it.runIf(mode !== undefined)(
     expect(space.bavail * space.bsize).toBeGreaterThanOrEqual(
       sizeBytes * (physical ? 2 : 5) + reserve,
     );
-    const started = Date.now();
+    let started = Date.now();
     const root = await mkdtemp(join(scratch, "lan-control-"));
     const traffic: string[] = [];
     const peers = new Set<Peer>();
@@ -257,19 +256,14 @@ it.runIf(mode !== undefined)(
     const usage: Record<string, number> = {};
     let server: Awaited<ReturnType<typeof start>> | undefined;
 
+    let participants:
+      | Awaited<ReturnType<typeof nativeParticipants>>
+      | undefined;
+
     async function launch(role: Role) {
       const peer =
-        (physical || mode === "terminal-smoke") && role !== "origin"
-          ? await remotePeer(
-              bundle,
-              role,
-              remoteConfig.parse(
-                JSON.parse(
-                  process.env["OMNYO_LAN_" + role.toUpperCase()] ?? "null",
-                ),
-              ),
-              physical,
-            )
+        participants && role !== "origin"
+          ? participants.get(role)
           : localPeer(bundle, root, role, physical);
 
       peers.add(peer);
@@ -294,10 +288,13 @@ it.runIf(mode !== undefined)(
     }
 
     try {
+      if (mode !== "smoke")
+        participants = await nativeParticipants(root, bundle, physical);
       const sender = await launch("sender");
       const origin = await launch("origin");
       const target = await launch("target");
       expect(machines.size).toBe(physical ? 3 : 1);
+      started = Date.now();
       const file = await sender.receive({ kind: "generate" });
       expect(file.sizeBytes).toBe(sizeBytes);
       server = await start(root, traffic);
@@ -425,7 +422,9 @@ it.runIf(mode !== undefined)(
       const copy = await stage(h, target, to);
       expect(copy.calls).toEqual(["GET"]);
       await attach(h);
-      expect((await moving).kind).toBe("moved");
+      const outcome = (await moving).kind;
+      expect(outcome).toBe("moved");
+      const startsDuringMove = listQueuedCommands(h, "thread.start").length;
       noStart(h);
       const dest = getThread(h.db, threadId)!;
       expect(dest.status).toBe("idle");
@@ -455,7 +454,8 @@ it.runIf(mode !== undefined)(
           expectedEnvironmentId,
         });
 
-      expect((await send(env.id)).status).toBe(409);
+      const staleStatus = (await send(env.id)).status;
+      expect(staleStatus).toBe(409);
       expect(listQueuedThreadMessages(restarted.db, threadId)).toHaveLength(0);
       const submitted = await send(dest.environmentId!);
       expect(await submitted.json()).toMatchObject({ delivery: "queued" });
@@ -479,7 +479,13 @@ it.runIf(mode !== undefined)(
       );
 
       expect(startJob.row.hostId).toBe(to);
-      expect(listQueuedCommands(restarted, "thread.start")).toHaveLength(1);
+
+      const startsAfterRelease = listQueuedCommands(
+        restarted,
+        "thread.start",
+      ).length;
+
+      expect(startsAfterRelease).toBe(1);
       expect(JSON.stringify(startJob.command)).toContain(refreshed.path);
       await reportQueuedCommandSuccess(restarted, startJob, {
         providerThreadId: "mock-target",
@@ -495,7 +501,8 @@ it.runIf(mode !== undefined)(
       expect(listQueuedThreadMessages(restarted.db, threadId)).toHaveLength(0);
       expect(pendingIdleHistory(restarted.db, threadId)).toBeNull();
       expect(traffic).toEqual(["PUT", "HEAD", "PUT", "GET", "GET", "GET"]);
-      expect((await describeManagedFile(original)).sha256).toBe(file.sha256);
+      const verifiedOriginal = await describeManagedFile(original);
+      expect(verifiedOriginal.sha256).toBe(file.sha256);
       console.log(
         "LAN_REHEARSAL",
         JSON.stringify({
@@ -503,6 +510,19 @@ it.runIf(mode !== undefined)(
           machines: machines.size,
           sizeBytes,
           sha256: file.sha256,
+          verifiedDigests: {
+            original: verifiedOriginal.sha256,
+            origin: first.sha256,
+            moved: copy.sha256,
+            recovered: refreshed.sha256,
+          },
+          outcome,
+          startsDuringMove,
+          startsAfterRelease,
+          staleStatus,
+          restartSequence: sequence,
+          nativeAddresses: participants?.addressCount,
+          interruptedAt: sent.interruptedAt,
           offset: sent.offset,
           resentBytes: sent.resentBytes,
           traffic,
@@ -528,10 +548,15 @@ it.runIf(mode !== undefined)(
         ...[...peers].map(finish),
       ]);
 
-      await rm(root, { recursive: true, force: true });
+      try {
+        await participants?.stop();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
 
       for (const item of stopped) expect(item.status).toBe("fulfilled");
       await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
+      console.log("LAN_CLEANUP_CONFIRMED");
     }
   },
   physical ? 90 * 60_000 : 120000,

@@ -1,8 +1,10 @@
-import { execFile, spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { generateKeyPairSync, X509Certificate } from "node:crypto";
+import { createServer, type TLSSocket } from "node:tls";
+import { lanInterfaces, onLocalNetwork } from "@omnyo/process-utils/lan-route";
 import { once } from "node:events";
 import { z } from "zod";
 
@@ -101,157 +103,222 @@ export function localPeer(
   };
 }
 
-const absolute = z.string().refine(isAbsolute);
+type Participant = "sender" | "target";
 
-export const remoteConfig = z.object({
-  machine: z.string().regex(/^host_[a-z0-9]+$/u),
-  node: absolute,
-  bundle: absolute,
-  scratch: absolute,
-});
+const pin = z.string().regex(/^[0-9a-f]{64}$/u);
 
-function terminal(args: string[], input?: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (
-      !process.env.OMNYO_THREAD_ID ||
-      process.env.OMNYO_LAN_CLI_PROFILE === undefined
-    ) {
-      reject(
-        new Error(
-          "Run the terminal rehearsal from an Omnyo chat with an explicit CLI profile",
-        ),
-      );
+function participant(socket: TLSSocket): Peer {
+  const lines = createInterface({ input: socket, crlfDelay: Infinity })[
+    Symbol.asyncIterator
+  ]();
 
-      return;
-    }
-
-    const env = { ...process.env };
-    delete env.OMNYO_SERVER_PORT;
-    delete env.OMNYO_HOST_DAEMON_PORT;
-    delete env.OMNYO_DATA_DIR;
-
-    if (env.OMNYO_LAN_CLI_PROFILE)
-      env.OMNYO_DATA_DIR = env.OMNYO_LAN_CLI_PROFILE;
-
-    const cmd = execFile(
-      "omnyo",
-      ["terminal", ...args],
-      { env, timeout: 32 * 60_000, encoding: "utf8" },
-      (error, stdout) => {
-        if (error)
-          reject(
-            new Error(
-              "Omnyo terminal " +
-                args[0] +
-                " failed for the rehearsal peer " +
-                (args[1]?.startsWith("term_") ? args[1] : "") +
-                " (code " +
-                error.code +
-                ")",
-            ),
-          );
-        else resolve(stdout);
-      },
-    );
-
-    cmd.stdin?.end(input);
-  });
-}
-
-// SAFETY: Standalone peers use only the verified bundle in managed scratch, never a project shell or a live daemon.
-export async function remotePeer(
-  bundle: string,
-  role: Exclude<Role, "origin">,
-  config: z.infer<typeof remoteConfig>,
-  physical: boolean,
-): Promise<Peer> {
-  const sha = createHash("sha256")
-    .update(await readFile(bundle))
-    .digest("hex");
-
-  const script =
-    'stty -echo -icanon min 1 time 0; test "$(/usr/bin/shasum -a 256 "$2" | cut -d" " -f1)" = "$3"; exec env -i PATH=/usr/bin:/bin OMNYO_REHEARSAL_PRIVATE_INPUT=1 "$1" "$2" "$4" "$5" "$6"';
-
-  const session = z
-    .object({ id: z.string(), hostId: z.literal(config.machine) })
-    .parse(
-      JSON.parse(
-        await terminal([
-          "create",
-          "--machine",
-          config.machine,
-          "--json",
-          "--",
-          "/bin/sh",
-          "-ec",
-          script,
-          "rehearsal",
-          config.node,
-          config.bundle,
-          sha,
-          config.scratch,
-          role,
-          physical ? "physical" : "terminal-smoke",
-        ]),
-      ),
-    );
-
-  const { id } = session;
   let sequence = 0;
+  let received = 0;
+  socket.on("data", (bytes: Buffer) => {
+    received += bytes.length;
+
+    if (received > 32 * 1024) socket.destroy();
+  });
 
   async function receive(input?: Input) {
-    // SAFETY: First verify the peer started with terminal echo off. Test grants travel only on stdin.
     if (input) {
-      const command = JSON.stringify(input) + "\n";
+      const line = JSON.stringify(input) + "\n";
 
-      if (Buffer.byteLength(command) > 16 * 1024)
-        throw new Error("Unexpected control message size");
-      await terminal(["send", id, "--stdin", "--json"], command);
+      if (Buffer.byteLength(line) > 16384 || socket.destroyed)
+        throw new Error("Cannot deliver test metadata");
+      socket.write(line);
     }
 
-    const marker = "LAN_RESULT_" + sequence + " ";
-    await terminal([
-      "wait",
-      id,
-      "--regex",
-      marker + "[^\\r\\n]+\\r?\\n",
-      "--from-start",
-      "--timeout",
-      physical ? "31m" : "45s",
-      "--json",
-    ]);
+    const next = await lines.next();
 
-    const page = z
-      .object({
-        truncated: z.literal(false),
-        chunks: z.array(z.object({ dataBase64: z.string() })),
-      })
-      .parse(JSON.parse(await terminal(["output", id, "--json"])));
+    if (next.done) throw new Error("Missing test receipt");
 
-    const text = Buffer.concat(
-      page.chunks.map((c) => Buffer.from(c.dataBase64, "base64")),
-    ).toString();
-
-    const line = text.split(/\r?\n/u).find((row) => row.startsWith(marker));
-
-    return decode(line ?? "", sequence++);
+    return decode(next.value, sequence++);
   }
 
   return {
     receive,
     async finish() {
-      const last = await receive({ kind: "finish" });
+      try {
+        const receipt = await receive({ kind: "finish" });
 
-      const exited = JSON.parse(
-        await terminal(["wait", id, "--exit", "--timeout", "1m", "--json"]),
-      );
+        if (!receipt.cleaned || receipt.unexpectedRequests !== 0)
+          throw new Error("Missing clean exit receipt");
 
+        if (!(await lines.next()).done)
+          throw new Error("Unexpected message after cleanup");
+      } finally {
+        socket.end();
+      }
+    },
+  };
+}
+
+export async function nativeParticipants(
+  root: string,
+  bundle: string,
+  physical: boolean,
+) {
+  const local = lanInterfaces();
+  const host = process.env.OMNYO_LAN_ADDRESS ?? local[0]?.address;
+
+  if (!host || !local.some((i) => i.address === host))
+    throw new Error("Select an eligible private interface");
+  const roles = ["sender", "target"] as const;
+  const pins = new Map<string, Participant>();
+
+  for (const role of roles) {
+    const value = physical
+      ? process.env["OMNYO_LAN_" + role.toUpperCase() + "_PIN"]
+      : execFileSync(process.execPath, [bundle, root, role, "pair"], {
+          encoding: "utf8",
+          timeout: 10000,
+        })
+          .trim()
+          .split(" ")
+          .at(-1);
+
+    pins.set(pin.parse(value), role);
+  }
+
+  if (pins.size !== 2) throw new Error("Use different identities for each Mac");
+
+  const key = generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+  }).privateKey.export({ format: "pem", type: "pkcs8" });
+
+  const cert = execFileSync(
+    "/usr/bin/openssl",
+    [
+      "req",
+      "-new",
+      "-x509",
+      "-key",
+      "/dev/stdin",
+      "-subj",
+      "/CN=coordinator.rehearsal.invalid",
+      "-days",
+      "1",
+    ],
+    { input: key, encoding: "utf8", timeout: 5000 },
+  );
+
+  const publicPin = new X509Certificate(cert).fingerprint256
+    .replaceAll(":", "")
+    .toLowerCase();
+
+  const peers = new Map<Participant, Peer>();
+  const addresses = new Set<string>();
+  const connected = new Set<TLSSocket>();
+  const children: Promise<number>[] = [];
+
+  const server = createServer({
+    key,
+    cert,
+    minVersion: "TLSv1.3",
+    requestCert: true,
+    rejectUnauthorized: false,
+    handshakeTimeout: 5000,
+  });
+
+  server.maxConnections = 6;
+  const started = once(server, "listening");
+  server.listen(0, host);
+  await started;
+  const address = server.address();
+
+  if (!address || typeof address === "string")
+    throw new Error("Missing test listener");
+  const { port } = address;
+
+  const arrivals = new Promise<void>((resolve, reject) => {
+    const deadline = setTimeout(
+      () => reject(new Error("Native participants did not check in")),
+      physical ? 15 * 60_000 : 25_000,
+    );
+
+    deadline.unref();
+    server.once("close", () => clearTimeout(deadline));
+    server.on("secureConnection", (socket) => {
+      socket.on("error", () => socket.destroy());
+
+      const id = socket
+        .getPeerCertificate()
+        ?.fingerprint256?.replaceAll(":", "")
+        .toLowerCase();
+
+      const role = id && pins.get(id);
+      const source = socket.remoteAddress;
+
+      // SAFETY: Accept exactly the two pre-registered certificate pins before exchanging any metadata.
       if (
-        !last.cleaned ||
-        last.unexpectedRequests !== 0 ||
-        exited.exitCode !== 0
-      )
-        throw new Error("Check managed scratch for peer " + id);
+        !role ||
+        peers.has(role) ||
+        !source ||
+        !onLocalNetwork(
+          source,
+          local.filter((i) => i.address === host),
+        ) ||
+        (physical && (source === host || addresses.has(source)))
+      ) {
+        socket.destroy();
+
+        return;
+      }
+
+      connected.add(socket);
+      socket.setTimeout(32 * 60000, () => socket.destroy());
+      addresses.add(source);
+      peers.set(role, participant(socket));
+
+      if (peers.size === 2) {
+        clearTimeout(deadline);
+        resolve();
+      }
+    });
+  });
+
+  let paired = false;
+
+  try {
+    if (physical) {
+      await writeFile(
+        join(root, "pairing.json"),
+        JSON.stringify({ host, port, publicPin }),
+        { mode: 0o600, flag: "wx" },
+      );
+      console.log("LAN_WAITING", host, port, publicPin);
+    } else
+      for (const role of roles) {
+        const child = spawn(
+          process.execPath,
+          [bundle, root, role, "native-smoke", host, String(port), publicPin],
+          {
+            env: { PATH: process.env.PATH },
+            stdio: ["ignore", "ignore", "inherit"],
+            timeout: 110000,
+          },
+        );
+
+        children.push(once(child, "close").then(([code]) => Number(code ?? 1)));
+      }
+
+    await arrivals;
+    paired = true;
+  } finally {
+    server.close();
+
+    if (!paired) for (const socket of connected) socket.destroy();
+  }
+
+  return {
+    addressCount: addresses.size,
+    get: (role: Participant) => peers.get(role)!,
+    async stop() {
+      for (const socket of connected) socket.destroy();
+
+      if ((await Promise.all(children)).some((code) => code !== 0))
+        throw new Error("Native participant did not exit cleanly");
     },
   };
 }
