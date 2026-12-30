@@ -165,7 +165,7 @@ describe("timeline and overlay materials", () => {
       "--material-composer-filter: none; --footer-fade-filter: none;",
     );
     expect(css).toContain(
-      "animation: omnyo-composer-rim-breathe var(--composer-sweep-duration) var(--motion-ease-in-out) infinite;",
+      "animation: omnyo-composer-rim-breathe var(--composer-sweep-duration) steps(16) infinite;",
     );
   });
 
@@ -204,9 +204,10 @@ describe("timeline and overlay materials", () => {
         "var(--material-composer-filter)",
       ),
       filter(
-        ":is([data-follow-up-composer-anchor][data-composer-prompt-visible],[data-follow-up-composer-anchor][data-composer-mobile-action])",
+        ":is([data-follow-up-composer-anchor][data-composer-prompt-visible],[data-follow-up-composer-anchor][data-composer-prompt-placeholder],[data-follow-up-composer-anchor][data-composer-mobile-action])",
         "var(--material-composer-filter)",
       ),
+      filter("@containerchat-footerscroll-state(stuck:none)", "none"),
       filter(
         ".omnyo-compact-composer-dock::before",
         "var(--footer-fade-filter)",
