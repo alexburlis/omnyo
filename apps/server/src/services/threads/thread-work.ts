@@ -56,6 +56,7 @@ import {
 import { ThreadWorkFacts } from "./thread-work-facts.js";
 import {
   composerPredictionsId,
+  archiveDelayReason,
   confirmArchiveAssessment,
   readBoundCompletionEvidence,
   readWorkContinuations,
@@ -930,7 +931,15 @@ export function buildThreadWorkSummaries(
           count: contribution.version > 1 ? 2 : 1,
           inputSeq: 0,
         };
-        archiveHold = hold;
+        archiveHold = {
+          ...hold,
+          reason: "Archive suggestions paused until you resume them.",
+          resumeActor: {
+            kind: "user",
+            id: null,
+            label: "Resume archive suggestions",
+          },
+        };
       } else if (
         contribution.intentRevision === saved?.obligationRevision &&
         (contribution.value.postponement?.until === null ||
@@ -1012,27 +1021,25 @@ export function buildThreadWorkSummaries(
         saved?.pendingArchiveObjective,
       );
 
-      if (evidence.assessment.archiveReady)
+      if (evidence.assessment.archiveReady && bound) {
         verifiedObjective = evidence.assessment.objective?.goal;
-    }
-
-    if (dismissal && archiveHold) {
-      const verifiedLater =
-        dismissal.count === 1 &&
-        (conversation?.lastInput ?? 0) > dismissal.inputSeq &&
-        verifiedObjective !== undefined;
-
-      if (!verifiedLater) {
-        if (
-          source.archivedAt === null ||
-          source.deletedAt !== null ||
-          !evidence.coverageComplete
-        )
-          evidence.postponement ??= archiveHold;
-
-        if (dismissal.count === 1) verifiedObjective = undefined;
+        evidence.archiveDelayReason = archiveDelayReason(
+          bound.completedAt,
+          evidence.assessment.outcome?.kind === "action"
+            ? "action"
+            : "informational",
+          now,
+        );
       }
     }
+
+    if (
+      archiveHold &&
+      (source.archivedAt === null ||
+        source.deletedAt !== null ||
+        !evidence.coverageComplete)
+    )
+      evidence.postponement ??= archiveHold;
 
     const openMark = openMarksByThread.get(source.id);
 
@@ -1162,6 +1169,7 @@ export function buildThreadWorkSummaries(
       ]),
       evidence.assessment?.availability,
       evidence.assessment?.archiveReady,
+      evidence.archiveDelayReason,
       evidence.assessment?.outcome,
       evidence.assessment?.reason,
       evidence.assessment?.recap,

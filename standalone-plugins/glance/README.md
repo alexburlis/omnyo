@@ -335,4 +335,4 @@ The existing `omnyo preview list`, `status` and `restart` commands provide lifec
 controls. Read `omnyo guide previews` before registering a server. Historical plain
 localhost links have no saved restart command and are not guessed or adopted.
 
-“Not ready to archive” is available beside Archive in readiness banners and in thread menus. It uses Tidy’s existing `dismiss` RPC (`omnyo tidy dismiss <chat-id> --json`), hides the suggestion without archiving or sending a message, and lasts until a later request verifies the whole conversation goal. A second dismissal pauses suggestions until you choose **Resume archive suggestions** in the chat menu or run `omnyo tidy resume <chat-id>`.
+“Not ready to archive” is available beside Archive in readiness banners and in thread menus. It uses Tidy’s existing `dismiss` RPC (`omnyo tidy dismiss <chat-id> --json`), hides the suggestion without archiving or sending a message, and pauses suggestions until you choose **Resume archive suggestions** in the chat menu or run `omnyo tidy resume <chat-id>`.
