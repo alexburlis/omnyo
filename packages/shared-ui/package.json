@@ -430,6 +430,11 @@
       "types": "./src/components/ui/hooks/use-pointer-coarse.ts",
       "default": "./src/components/ui/hooks/use-pointer-coarse.ts"
     },
+    "./lib/chat-subtitle": {
+      "source": "./src/lib/chat-subtitle.ts",
+      "types": "./src/lib/chat-subtitle.ts",
+      "default": "./src/lib/chat-subtitle.ts"
+    },
     "./lib/utils": {
       "source": "./src/lib/utils.ts",
       "types": "./src/lib/utils.ts",

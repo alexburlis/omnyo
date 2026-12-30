@@ -14,6 +14,7 @@ import {
   happenedWaitId,
   keyCommand,
   moveLabel,
+  inboxAssessment,
   needsYouSubtitle,
   openTarget,
   pickedDate,
@@ -583,42 +584,30 @@ describe("Waiting rows", () => {
     assert.equal(waitingLabel(entry("w", { state: "waiting", waiting: null }), NOW), null);
   });
 
-  it("keeps the machine name visible in both flat and grouped sidebar lists", () => {
+  it("shows only the wait condition without repeating category labels", () => {
     const reason = "Waiting for Build PC to reconnect.";
-    const disconnected = waiting("offline", { kind: "event", waitId: null, reason });
-    assert.equal(waitingSubtitle(disconnected, false), reason);
-    assert.equal(waitingSubtitle(disconnected, true), reason);
     assert.equal(
-      waitingSubtitle(waiting("other", { kind: "event" }), false),
-      "When something happens · Deploy result",
+      waitingSubtitle(waiting("offline", { kind: "event", waitId: null, reason })),
+      reason,
     );
-  });
 
-  it("names the category inline only for flat lists and keeps reasons for every kind", () => {
-    const check = waiting("w", { kind: "check", reason: "New report" });
-    assert.equal(waitingSubtitle(check, false), "Checking · New report");
-    assert.equal(waitingSubtitle(check, true), "New report");
+    for (const kind of ["event", "check", "scheduled", "retry"] as const) {
+      assert.equal(waitingSubtitle(waiting("w", { kind })), "Deploy result");
+    }
+
     assert.equal(
-      waitingSubtitle(waiting("w", { kind: "check", checking: true }), false),
-      "Deploy result",
+      waitingSubtitle(waiting("w", { kind: "check", reason: "New report" })),
+      "New report",
     );
+    assert.equal(waitingSubtitle(waiting("w", { kind: "check", checking: true })), "Deploy result");
     assert.equal(
-      waitingSubtitle(waiting("w", { kind: "scheduled" }), false),
-      "Scheduled · Deploy result",
+      waitingSubtitle(waiting("w", { kind: "chat", behind: "Build" })),
+      "Deploy result · from Build",
     );
-    assert.equal(waitingSubtitle(waiting("w", { kind: "retry" }), true), "Deploy result");
-    assert.equal(
-      waitingSubtitle(waiting("w", { kind: "chat", behind: "Build" }), false),
-      "On another chat · Deploy result · from Build",
-    );
-    assert.equal(
-      waitingSubtitle(waiting("w", { group: "on-you" }), false),
-      "On you · Deploy result",
-    );
+    assert.equal(waitingSubtitle(waiting("w", { group: "on-you" })), "Deploy result");
     assert.equal(
       waitingSubtitle(
         entry("w", { reason: { kind: "wait", text: "External signal", threadId: "w" } }),
-        false,
       ),
       "External signal",
     );
@@ -1085,6 +1074,17 @@ it("preserves retry actions and receipts on failed rows", () => {
     ],
   });
   assert.deepEqual(displayedReceiptIds(failure, false), ["r1"]);
+});
+
+describe("inboxAssessment", () => {
+  it("keeps the complete description but only renders useful open reasons", () => {
+    const reason = { kind: "recap" as const, text: "Check the release", threadId: "one" };
+    const open = entry("one", { state: "finished", archiveReady: false, reason });
+    assert.equal(inboxAssessment(open)?.subtitle, "Check the release");
+    const ready = inboxAssessment({ ...open, archiveReady: true });
+    assert.equal(ready?.text, "Ready to archive · Check the release");
+    assert.equal(ready?.subtitle, null);
+  });
 });
 
 describe("needsYouSubtitle", () => {

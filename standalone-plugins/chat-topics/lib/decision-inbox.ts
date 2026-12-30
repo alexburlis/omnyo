@@ -17,7 +17,7 @@ import {
   type QuestionCommand,
   type ThreadQuestion,
 } from "./questions.ts";
-import { cleanNeedsYouSubtitle } from "./subtitle.ts";
+import { cleanNeedsYouSubtitle, sidebarSubtitle } from "./subtitle.ts";
 
 export const DECISION_SECTIONS = ["need", "failed", "finished", "ready"] as const;
 
@@ -138,7 +138,7 @@ export interface DecisionCardContent {
   detail: string | null;
   codeDetail: string | null;
   facts: readonly GlanceFact[];
-  sidebarSubtitle: string;
+  sidebarSubtitle: string | null;
   extraCauses: readonly string[];
 }
 
@@ -198,7 +198,7 @@ export function decisionCardContent(
       detail: null,
       codeDetail: null,
       facts: [],
-      sidebarSubtitle: reason,
+      sidebarSubtitle: sidebarSubtitle(reason, title),
       extraCauses: [],
     };
   }
@@ -214,7 +214,7 @@ export function decisionCardContent(
       detail: proposal.explanation,
       codeDetail: null,
       facts: [],
-      sidebarSubtitle: proposal.label,
+      sidebarSubtitle: sidebarSubtitle(proposal.label, title),
       extraCauses: [],
     };
   }
@@ -235,7 +235,7 @@ export function decisionCardContent(
       detail: sameText(detail, headline) ? null : detail,
       codeDetail: null,
       facts: [],
-      sidebarSubtitle: detail ?? (card.textOnly ? "Reply needed" : "Question"),
+      sidebarSubtitle: sidebarSubtitle(detail, title),
       extraCauses: [],
     };
   }
@@ -269,7 +269,7 @@ export function decisionCardContent(
       detail: null,
       codeDetail: codeParts.length > 0 ? codeParts.join(" · ") : null,
       facts: [],
-      sidebarSubtitle: cleanedFailure,
+      sidebarSubtitle: sidebarSubtitle(cleanedFailure, title),
       extraCauses: [],
     };
   }
@@ -297,8 +297,7 @@ export function decisionCardContent(
       detail,
       codeDetail: null,
       facts,
-      sidebarSubtitle:
-        cleanReason ?? glanceSummary ?? (card.kind === "chain" ? "Blocked" : "Returned"),
+      sidebarSubtitle: sidebarSubtitle(cleanReason ?? glanceSummary, title),
       extraCauses: uniqueCauses(entry, [headline, detail]),
     };
   }
@@ -320,7 +319,9 @@ export function decisionCardContent(
       detail,
       codeDetail: null,
       facts,
-      sidebarSubtitle: assessment?.text ?? cleanReason ?? glanceSummary ?? headline,
+      sidebarSubtitle: assessment
+        ? assessment.subtitle
+        : sidebarSubtitle(cleanReason ?? glanceSummary ?? headline, title),
       extraCauses: [],
     };
   }
@@ -336,7 +337,7 @@ export function decisionCardContent(
     detail,
     codeDetail: null,
     facts: [],
-    sidebarSubtitle: detail ?? "Needs you",
+    sidebarSubtitle: sidebarSubtitle(detail, title),
     extraCauses: uniqueCauses(entry, [headline, detail]),
   };
 }

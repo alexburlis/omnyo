@@ -289,13 +289,10 @@ try {
     1,
     "A finished chat states its reason under the title",
   );
-  assert.equal(
-    await card(ready).locator("[data-inbox-reason]").textContent(),
-    "Ready to archive · The fix is delivered.",
-  );
+  assert.equal(await card(ready).locator("[data-inbox-reason]").count(), 0);
   assert.equal(
     await card(finished).locator("[data-inbox-reason]").textContent(),
-    `Open · Continued in ${title(running)}`,
+    `Continued in ${title(running)}`,
   );
   await card(need).locator("[data-inbox-summary]").waitFor({ state: "visible" });
   assert.ok(

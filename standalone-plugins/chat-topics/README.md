@@ -110,7 +110,7 @@ The combined project list also shows each chat's status before the title.
 - Failed has a red ring with a cross. Needs you has an amber dot. Blocked has an amber ring.
 - Working has a spinning ring with the running subagent count, if any. Waiting has a dashed ring.
 - Ready to archive has a grey check. External has a grey ring with a centre pip.
-- Open and Unassessed have no status mark. The row gives the reason. Unassessed means the current evidence could not establish an outcome.
+- Open and Unassessed have no status mark. The row gives a short reason when available. Unassessed means the current evidence could not establish an outcome.
 
 A project groups chats under Needs you, Failed, Working, Pinned, Chats, Waiting
 and Shelf. Ready to archive appears last in Chats. Waiting holds
@@ -121,7 +121,9 @@ event left that nobody in the chat can speed up, such as App Store review. The
 row reads "Awaiting" and names that event. Every view uses the server’s work
 summary when available. While the summary is missing, the project sidebar keeps
 an active chat in Working unless it is waiting for its machine to reconnect.
-The row shows the recorded reason when available. A running chat in Projects shows
+Ready to archive rows show just the title. Other subtitles show a short action,
+question or reason without repeating the section name. Open the chat for the full
+request. A running chat in Projects shows
 its title and any enabled run context. A required answer can coexist with
 independent work. Optional input does not force Needs you.
 Family badges use the same shared priority and identify the sub-chat supplying
