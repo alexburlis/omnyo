@@ -1648,7 +1648,7 @@ export function prepareProviderEnvironment(
   )
     return { action: "ready", environment: row };
 
-  if (row.status === "creating")
+  if (row.status === "creating" && options.advance !== false)
     void advanceEnvironmentProvisioning(deps, {
       environmentId: row.id,
       creation: {

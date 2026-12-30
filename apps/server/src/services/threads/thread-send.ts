@@ -1,3 +1,10 @@
+import {
+  assertIdlePlacement,
+  idleConflict,
+  pendingIdleHistory,
+} from "./idle-move-state.js";
+import { idleHistory } from "./idle-move-history.js";
+import { idleMoveFileReferences } from "./idle-move-files.js";
 import { fenceExplicitSend } from "../inbox/explicit-dispatch.js";
 import {
   canAdmitExplicitStart,
@@ -647,6 +654,7 @@ async function sendThreadMessageWithoutContextClear(
   args: SendThreadMessageArgs,
 ): Promise<void | "deferred"> {
   const { environment, payload, thread } = args;
+  assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
   ensureThreadIsWritable(thread);
 
   if (args.trigger === "user") {
@@ -704,10 +712,28 @@ async function sendThreadMessageWithoutContextClear(
     deferredFirstTurnContext,
   ));
 
+  const moveSequence =
+    mode === "start" ? pendingIdleHistory(deps.db, thread.id) : null;
+
+  if (
+    moveSequence !== null &&
+    (args.historyReplacement || args.maintenance || args.explicitStart)
+  )
+    idleConflict(
+      "Send a message on the new machine before editing or resuming prior work.",
+    );
+
   const beforeAppendInTransaction: SendThreadMessageTransactionPreflight = (
     acceptance,
   ) => {
     const { tx } = acceptance;
+    assertIdlePlacement(tx, thread, payload.expectedEnvironmentId);
+
+    if (
+      moveSequence !== null &&
+      pendingIdleHistory(tx, thread.id) !== moveSequence
+    )
+      idleConflict("History changed before the first turn.");
     const preflight = args.beforeAppendInTransaction?.(acceptance);
 
     if (deferredFirstTurnContext) {
@@ -903,7 +929,7 @@ async function sendThreadMessageWithoutContextClear(
   }
 
   if (mode === "start") {
-    const commandInput =
+    let commandInput =
       args.explicitStart?.kind === "owner"
         ? prependDeferredFirstTurnContext(
             { input, ...(inputGroups ? { inputGroups } : {}) },
@@ -914,6 +940,18 @@ async function sendThreadMessageWithoutContextClear(
             },
           )
         : { input, ...(inputGroups ? { inputGroups } : {}) };
+
+    if (moveSequence !== null) {
+      const references = await idleMoveFileReferences(deps, {
+        thread,
+        hostId: readyEnvironment.hostId,
+        sequence: moveSequence,
+      });
+
+      commandInput = prependDeferredFirstTurnContext(commandInput, {
+        input: [...idleHistory(deps.db, thread, moveSequence), ...references],
+      });
+    }
 
     const commandArgs = {
       thread,

@@ -1401,6 +1401,13 @@
       "when": 1798450200000,
       "tag": "0199_thread_state_covering_index",
       "breakpoints": true
+    },
+    {
+      "idx": 200,
+      "version": "6",
+      "when": 1798642471025,
+      "tag": "0200_thread_idle_moves",
+      "breakpoints": true
     }
   ]
 }

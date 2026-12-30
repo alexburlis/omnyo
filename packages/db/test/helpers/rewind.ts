@@ -234,6 +234,7 @@ function rewindProtectedSubmissions(db: DbConnection): void {
 }
 
 export function rewindExplicitWaits(db: DbConnection): void {
+  dropTables(db, ["thread_idle_moves"]);
   dropIndexes(db, [
     "thread_waits_current_explicit_idx",
     "thread_waits_yield_request_idx",
