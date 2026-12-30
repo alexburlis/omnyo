@@ -182,6 +182,20 @@ describe("DesktopToastOverlayBridge", () => {
     await flushFrame();
     expect(setToastOverlay.mock.calls.at(-1)?.[0]?.items).toHaveLength(1);
 
+    // INVARIANT: The card ends at 152. Keep its shadow above the browser until it clears the pane.
+    const moveBrowser = async (top: number) => {
+      placeAt(browser, { left: 700, top, width: 560, height: 800 - top });
+      window.dispatchEvent(new Event("resize"));
+      await flushFrame();
+    };
+
+    await moveBrowser(158);
+    expect(setToastOverlay.mock.calls.at(-1)?.[0]?.items).toHaveLength(1);
+    await moveBrowser(164);
+    expect(setToastOverlay.mock.calls.at(-1)?.[0]).toBeNull();
+    await moveBrowser(60);
+    expect(setToastOverlay.mock.calls.at(-1)?.[0]?.items).toHaveLength(1);
+
     unregister();
     await flushFrame();
     expect(setToastOverlay.mock.calls.at(-1)?.[0]).toBeNull();
