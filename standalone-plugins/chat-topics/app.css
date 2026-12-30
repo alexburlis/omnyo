@@ -6,7 +6,16 @@
   min-height: 0;
   min-width: 0;
 }
+.ct-list-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
 .ct-list {
+  --ct-list-bottom-padding: calc(var(--spacing) * 2);
   flex: 1 1 0;
   position: relative;
   height: 100%;
@@ -15,7 +24,7 @@
   overflow-x: hidden;
   scrollbar-width: none;
   scroll-padding-block-end: 20px;
-  padding: 0 calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
+  padding: 0 calc(var(--spacing) * 1.5) var(--ct-list-bottom-padding);
 }
 .ct-list::-webkit-scrollbar {
   display: none;
@@ -1360,9 +1369,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 .ctf-row {
   position: relative;
-  z-index: 1;
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 30px;
 }
 .ctf-row-surface {
   position: relative;
@@ -1790,7 +1796,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 .ctf-card {
   margin: calc(var(--spacing) * 0.25) 0;
-  content-visibility: visible;
 }
 .ctf-changed-flash {
   position: absolute;
@@ -2090,7 +2095,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   border-radius: 9999px;
   background: var(--success-foreground, var(--success));
   opacity: 0.72;
-  animation: ctf-wait-breathe 2s var(--motion-ease-in-out) infinite;
+  animation: ctf-wait-breathe 2s steps(12) infinite;
 }
 .ctf-wait-watch {
   display: inline-block;
@@ -2325,39 +2330,37 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ctf-row-link:focus-visible {
   outline: none;
 }
-.ct-list::before,
-.ct-list::after {
+.ct-list-frame::before,
+.ct-list-frame::after {
   content: "";
-  position: sticky;
+  position: absolute;
+  inset-inline: 0;
   z-index: 4;
-  display: block;
   height: 20px;
   pointer-events: none;
   opacity: 0;
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
-.ct-list::before {
+.ct-list-frame::before {
   top: var(--ct-toolbar-height, 0px);
-  margin: 0 calc(var(--spacing) * -1.5) -20px;
   background: linear-gradient(to bottom, var(--sidebar, var(--background)), transparent);
 }
-.ct-list::after {
+.ct-list-frame::after {
   bottom: 0;
-  margin: -20px calc(var(--spacing) * -1.5) calc(var(--spacing) * -2);
   background: linear-gradient(to top, var(--sidebar, var(--background)), transparent);
 }
-.ct-list[data-fade-top]::before,
-.ct-list[data-fade-bottom]::after {
+.ct-list-frame[data-fade-top]::before,
+.ct-list-frame[data-fade-bottom]::after {
   opacity: 1;
 }
 @media (prefers-reduced-transparency: reduce) {
-  .ct-list::before,
-  .ct-list::after {
+  .ct-list-frame::before,
+  .ct-list-frame::after {
     content: none;
   }
 }
-html[data-reduced-transparency="true"] .ct-list::before,
-html[data-reduced-transparency="true"] .ct-list::after {
+html[data-reduced-transparency="true"] .ct-list-frame::before,
+html[data-reduced-transparency="true"] .ct-list-frame::after {
   content: none;
 }
 .ct-hint {
@@ -2386,8 +2389,8 @@ html[data-reduced-transparency="true"] .ct-list::after {
   .ctf-wait-bar,
   .ct-section-waiting,
   .ctf-wait-peek-btn,
-  .ct-list::before,
-  .ct-list::after,
+  .ct-list-frame::before,
+  .ct-list-frame::after,
   .ct-hint,
   .ct-section-fold {
     transition: none;
@@ -2693,7 +2696,6 @@ html[data-reduced-transparency="true"] .ct-list::after {
 }
 :is(.ctf-row[data-needs-you], .ctf-row[data-failed-row]) {
   margin: 0;
-  contain-intrinsic-block-size: auto 38px;
 }
 :is(.ctf-row[data-needs-you], .ctf-row[data-failed-row])
   > .ctf-row-surface
@@ -2718,26 +2720,6 @@ html[data-reduced-transparency="true"] .ct-list::after {
 .omnyo-sidebar-selected-row .ct-need-act {
   background: color-mix(in oklab, currentColor 14%, transparent);
   color: inherit;
-}
-.ct-need-foot {
-  display: flex;
-  align-items: center;
-  min-height: 24px;
-  margin-top: calc(var(--spacing) * 0.25);
-  padding-inline-start: calc(var(--spacing) * 0.5);
-}
-.ctf-root .ct-need-foot {
-  padding-inline-start: calc(var(--spacing) * 7.5);
-}
-.ct-need-foot > button {
-  color: var(--muted-foreground);
-  font-weight: 500;
-}
-.ct-need-foot > button:hover {
-  color: var(--foreground);
-}
-.ct-need-foot > .ct-need-retry-all {
-  margin-inline-start: auto;
 }
 .ctf-cluster:is([data-feed-group="need"], [data-feed-group="failed"])
   > .ctf-heading

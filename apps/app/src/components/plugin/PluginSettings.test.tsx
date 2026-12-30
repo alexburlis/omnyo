@@ -1004,6 +1004,51 @@ describe("PluginSettingsPage", () => {
     ).toHaveLength(0);
   });
 
+  it("offers the host sign-in component only to Account Pooler accounts", () => {
+    setPluginSlotRegistrations(
+      "account-pool",
+      makePluginRegistrationSet({
+        settingsSections: [
+          {
+            id: "accounts",
+            component: ({ experimental_AntigravitySignIn: SignIn }) =>
+              SignIn ? (
+                <SignIn
+                  hostId="worker"
+                  hostName="Worker"
+                  autoStart={false}
+                  onSuccess={() => {}}
+                  onCancel={() => {}}
+                />
+              ) : null,
+          },
+          {
+            id: "other",
+            component: ({ experimental_AntigravitySignIn }) => (
+              <span>
+                {experimental_AntigravitySignIn
+                  ? "Unexpected sign-in"
+                  : "Other settings"}
+              </span>
+            ),
+          },
+        ],
+      }),
+    );
+    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
+    render(
+      <MemoryRouter>
+        <QueryClientWrapper>
+          <PluginSettingsSections pluginId="account-pool" />
+        </QueryClientWrapper>
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Sign in to Antigravity on Worker" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Other settings")).toBeTruthy();
+  });
+
   it("shows all plugin settings sections together once the initial data is available", async () => {
     const read = deferred<string>();
 

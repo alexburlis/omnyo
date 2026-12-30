@@ -231,6 +231,9 @@ export function selectionWasReused(
   return (
     stages.has("selection-memo-lookup") &&
     !stages.has("group-context-query") &&
+    !stages.has("group-context-turns") &&
+    !stages.has("group-context-requests") &&
+    !stages.has("group-context-head") &&
     !stages.has("ordering-context-query")
   );
 }

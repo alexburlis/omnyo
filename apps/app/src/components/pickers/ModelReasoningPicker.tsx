@@ -1,5 +1,6 @@
 import { ComposerControl } from "../promptbox/ComposerToolbar";
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -355,7 +356,7 @@ function scheduleModelReasoningMenuPreload(): void {
     });
 }
 
-export function ModelReasoningPicker({
+export const ModelReasoningPicker = memo(function ModelReasoningPicker({
   providers,
   providerOptions,
   providerRouting,
@@ -544,11 +545,8 @@ export function ModelReasoningPicker({
   const selectedNotice =
     modelNotice?.providerId === selectedProviderId ? modelNotice : null;
 
-  const catalogDemand: CatalogDemand = disabled
-    ? "none"
-    : open || catalogIntent
-      ? "browse"
-      : "favorites";
+  const catalogDemand: CatalogDemand =
+    disabled || (!open && !catalogIntent) ? "none" : "browse";
 
   const favorites = useModelFavorites({
     routing: providerRouting ?? NO_ROUTING,
@@ -2019,7 +2017,7 @@ export function ModelReasoningPicker({
       </ComposerControl>
     </div>
   );
-}
+});
 
 function HandoffModeHeader({ onBack }: { onBack: () => void }) {
   return (

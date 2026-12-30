@@ -908,6 +908,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
     if (!desktop?.setMenuState) return;
     let frame: number | null = null;
+    let focusTimer: number | null = null;
     let previousState: OmnyoDesktopMenuState | null = null;
 
     const publish = () => {
@@ -957,20 +958,34 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       if (frame === null) frame = window.requestAnimationFrame(publish);
     };
 
-    const events = [
-      "focusin",
-      "focusout",
-      "popstate",
-      "omnyo-menu-state-change",
-    ];
+    const scheduleFocus = () => {
+      if (focusTimer !== null) window.clearTimeout(focusTimer);
+      focusTimer = window.setTimeout(() => {
+        focusTimer = null;
+        schedule();
+      }, 100);
+    };
 
-    for (const event of events) window.addEventListener(event, schedule);
+    const immediateEvents = ["popstate", "omnyo-menu-state-change"];
+    const focusEvents = ["focusin", "focusout"];
+
+    for (const event of immediateEvents)
+      window.addEventListener(event, schedule);
+
+    for (const event of focusEvents)
+      window.addEventListener(event, scheduleFocus);
     schedule();
 
     return () => {
       if (frame !== null) window.cancelAnimationFrame(frame);
 
-      for (const event of events) window.removeEventListener(event, schedule);
+      if (focusTimer !== null) window.clearTimeout(focusTimer);
+
+      for (const event of immediateEvents)
+        window.removeEventListener(event, schedule);
+
+      for (const event of focusEvents)
+        window.removeEventListener(event, scheduleFocus);
     };
   }, [buildAvailabilitySnapshot, keybindings]);
 
@@ -1074,15 +1089,16 @@ export function useIndexedAppCommandHandlers(
   const registerHandler = useContext(AppCommandContextValue)?.registerHandler;
   const handlerRef = useRef(handler);
   const isAvailableRef = useRef(isAvailable);
+  const hasIsAvailable = isAvailable !== undefined;
   useLayoutEffect(() => {
     handlerRef.current = handler;
     isAvailableRef.current = isAvailable;
   }, [handler, isAvailable]);
   useLayoutEffect(() => {
-    if (isAvailable !== undefined) {
+    if (hasIsAvailable) {
       window.dispatchEvent(new Event("omnyo-menu-state-change"));
     }
-  }, [isAvailable]);
+  }, [hasIsAvailable]);
   useEffect(() => {
     if (!registerHandler || !enabled) return;
 

@@ -164,4 +164,17 @@ describe("event loop work snapshots", () => {
       lastCompletedWorkWallMs: 74.5,
     });
   });
+
+  it("excludes always-open waitForStatusChange long-poll RPCs from inFlightWorkAtObservation", async () => {
+    const snapshotInsidePoll = await runEventLoopWork(
+      "POST /api/v1/plugins/omnyo-account/rpc/omnyo-account.v1.waitForStatusChange",
+      () =>
+        runEventLoopWork(
+          "plugin:omnyo-account rpc omnyo-account.v1.waitForStatusChange",
+          () => takeEventLoopWorkWindowSnapshot(),
+        ),
+    );
+
+    expect(snapshotInsidePoll.inFlightWorkAtObservation).toBeNull();
+  });
 });

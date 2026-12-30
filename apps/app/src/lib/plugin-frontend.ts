@@ -203,7 +203,12 @@ export type PluginFrontendDiagnostic =
 
 interface PluginFrontendLoaderDeps {
   importModule: (url: string) => Promise<unknown>;
+  retryUrl?: () => string | undefined;
   warn: (message: string) => void;
+}
+
+function isImportTimeout(error: unknown): boolean {
+  return error instanceof Error && Reflect.get(error, "code") === "timeout";
 }
 
 export async function loadOneBundle(
@@ -223,12 +228,35 @@ export async function loadOneBundle(
     };
   }
 
-  try {
-    const mod = await boundedFrontendRead(
-      deps.importModule(bundle.jsUrl),
+  const read = (request: Promise<unknown>) =>
+    boundedFrontendRead(
+      request,
       "Frontend bundle import",
       PLUGIN_STARTUP_READ_DEADLINE_MS,
     );
+
+  try {
+    const first = deps.importModule(bundle.jsUrl);
+    let mod: unknown;
+
+    try {
+      mod = await read(first);
+    } catch (error) {
+      if (!(error instanceof TypeError) && !isImportTimeout(error)) throw error;
+      const retryUrl = deps.retryUrl?.();
+
+      if (!retryUrl) throw error;
+
+      deps.warn(
+        `[plugin:${pluginId}] frontend import failed; retrying once: ${errorMessage(error)}`,
+      );
+      const retry = deps.importModule(retryUrl);
+      mod = await read(
+        Promise.any([first, retry]).catch((failure: AggregateError) => {
+          throw failure.errors[1];
+        }),
+      );
+    }
 
     if (typeof mod !== "object" || mod === null) {
       throw new Error("bundle did not evaluate to a module namespace");
@@ -249,9 +277,7 @@ export async function loadOneBundle(
       pluginId,
       status: "failed",
       error: message,
-      ...(error instanceof Error && Reflect.get(error, "code") === "timeout"
-        ? { code: "timeout" as const }
-        : {}),
+      ...(isImportTimeout(error) ? { code: "timeout" as const } : {}),
     };
   }
 }
@@ -1406,20 +1432,12 @@ async function reconcileOneCandidate(
       bundle: { ...candidate.bundle, jsUrl: importUrl },
     },
     {
-      importModule: async (url) => {
-        try {
-          return await deps.importModule(url);
-        } catch (error) {
-          if (!(error instanceof TypeError)) throw error;
-          retryCount += 1;
-          deps.warn(
-            `[plugin:${pluginId}] frontend import failed; retrying once: ${errorMessage(error)}`,
-          );
+      importModule: deps.importModule,
+      retryUrl: () => {
+        if (state.tornDown) return undefined;
+        retryCount += 1;
 
-          return deps.importModule(
-            appendPluginImportRetry(candidate.bundle.jsUrl, retryCount),
-          );
-        }
+        return appendPluginImportRetry(candidate.bundle.jsUrl, retryCount);
       },
       warn: deps.warn,
     },
@@ -1427,11 +1445,9 @@ async function reconcileOneCandidate(
 
   if (!isPriority && isForegroundThreadOpenBusy()) {
     await whenForegroundThreadIdle();
-
-    if (state.tornDown) {
-      return;
-    }
   }
+
+  if (state.tornDown) return;
 
   if (record.status === "failed") {
     state.failedImportAttempts.set(pluginId, {

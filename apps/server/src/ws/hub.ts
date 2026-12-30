@@ -54,8 +54,32 @@ const CLIENT_SOCKET_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 
 const THREAD_LIST_EVENTS_APPENDED_COALESCE_MS = 5_000;
 
+const THREAD_DETAIL_USAGE_COALESCE_MS = 150;
+
+const THREAD_BACKGROUND_ACTIVITY_COALESCE_MS = 500;
+
 const LIST_RELEVANT_THREAD_EVENT_TYPES: ReadonlySet<ThreadEventType> =
   new Set<ThreadEventType>(["client/turn/requested", "turn/completed"]);
+
+const COALESCED_DETAIL_THREAD_EVENT_TYPES: ReadonlySet<ThreadEventType> =
+  new Set<ThreadEventType>([
+    "thread/tokenUsage/updated",
+    "thread/contextWindowUsage/updated",
+  ]);
+
+const FLUSH_DETAIL_THREAD_EVENT_TYPES: ReadonlySet<ThreadEventType> =
+  new Set<ThreadEventType>([
+    "turn/completed",
+    "turn/started",
+    "client/turn/requested",
+  ]);
+
+const FLUSH_THREAD_CHANGE_KINDS: ReadonlySet<ThreadChangeKind> =
+  new Set<ThreadChangeKind>([
+    "status-changed",
+    "interactions-changed",
+    "work-changed",
+  ]);
 
 const LIST_ENTRY_THREAD_CHANGE_KINDS: ReadonlySet<ThreadChangeKind> =
   new Set<ThreadChangeKind>([
@@ -110,7 +134,174 @@ interface PendingThreadListEventsAppended {
   timeout: ReturnType<typeof setTimeout>;
 }
 
+interface PendingThreadEventBurst {
+  audience: NotificationAudience;
+  timelineSequence: number | undefined;
+  eventSequenceRange: { from: number; to: number } | undefined;
+  hasEventSequenceRange: boolean;
+  eventTypes: Set<ThreadEventType>;
+  merged: boolean;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
 type ThreadChangedMessage = Extract<ServerChangedMessage, { entity: "thread" }>;
+
+function sameNotificationAudience(
+  left: NotificationAudience,
+  right: NotificationAudience,
+): boolean {
+  if (left.kind !== right.kind) return false;
+
+  switch (left.kind) {
+    case "owner":
+    case "all":
+      return true;
+    case "user":
+      return right.kind === "user" && left.userId === right.userId;
+    case "users":
+      return (
+        right.kind === "users" &&
+        left.userIds.length === right.userIds.length &&
+        left.userIds.every((id, index) => id === right.userIds[index])
+      );
+    case "resource":
+      return (
+        right.kind === "resource" &&
+        left.resourceKind === right.resourceKind &&
+        left.resourceId === right.resourceId
+      );
+  }
+}
+
+function mergeEventSequenceRange(
+  current: { from: number; to: number } | undefined,
+  next: { from: number; to: number } | undefined,
+): { from: number; to: number } | undefined {
+  if (current === undefined || next === undefined) {
+    return undefined;
+  }
+
+  if (next.from <= current.to + 1 && current.from <= next.to + 1) {
+    return {
+      from: Math.min(current.from, next.from),
+      to: Math.max(current.to, next.to),
+    };
+  }
+
+  return undefined;
+}
+
+function isPureEventsAppended(changes: readonly ThreadChangeKind[]): boolean {
+  return changes.length === 1 && changes[0] === "events-appended";
+}
+
+function isNoisyDetailUsageOnlyChange(
+  message: Pick<ThreadChangedMessage, "changes" | "metadata">,
+): boolean {
+  const metadata = message.metadata;
+
+  return (
+    isPureEventsAppended(message.changes) &&
+    metadata !== undefined &&
+    metadata.backgroundActivityChanged !== true &&
+    metadata.hasPendingInteraction === undefined &&
+    metadata.projectId === undefined &&
+    metadata.listEntry === undefined &&
+    metadata.statusChange === undefined &&
+    metadata.eventTypes !== undefined &&
+    metadata.eventTypes.length > 0 &&
+    metadata.eventTypes.every((eventType) =>
+      COALESCED_DETAIL_THREAD_EVENT_TYPES.has(eventType),
+    )
+  );
+}
+
+function isCoalescableBackgroundActivityChange(
+  message: Pick<ThreadChangedMessage, "changes" | "metadata">,
+): boolean {
+  const metadata = message.metadata;
+
+  return (
+    isPureEventsAppended(message.changes) &&
+    metadata?.backgroundActivityChanged === true &&
+    metadata.hasPendingInteraction === undefined &&
+    metadata.projectId === undefined &&
+    metadata.listEntry === undefined &&
+    metadata.statusChange === undefined &&
+    !(
+      metadata.eventTypes?.some((eventType) =>
+        FLUSH_DETAIL_THREAD_EVENT_TYPES.has(eventType),
+      ) ?? false
+    )
+  );
+}
+
+function shouldFlushCoalescedThreadEvents(
+  changes: readonly ThreadChangeKind[],
+  metadata: ThreadChangeMetadata | undefined,
+): boolean {
+  return (
+    changes.some((change) => FLUSH_THREAD_CHANGE_KINDS.has(change)) ||
+    metadata?.hasPendingInteraction !== undefined ||
+    (metadata?.eventTypes?.some((eventType) =>
+      FLUSH_DETAIL_THREAD_EVENT_TYPES.has(eventType),
+    ) ??
+      false)
+  );
+}
+
+function buildMergedThreadMetadata(
+  pending: PendingThreadEventBurst,
+  extra?: Partial<ThreadChangeMetadata>,
+): ThreadChangeMetadata | undefined {
+  const metadata: ThreadChangeMetadata = {
+    ...(pending.eventTypes.size > 0
+      ? { eventTypes: [...pending.eventTypes] }
+      : {}),
+    ...(pending.timelineSequence !== undefined
+      ? { timelineSequence: pending.timelineSequence }
+      : {}),
+    ...(pending.hasEventSequenceRange &&
+    pending.eventSequenceRange !== undefined
+      ? { eventSequenceRange: pending.eventSequenceRange }
+      : {}),
+    ...extra,
+  };
+
+  return Object.keys(metadata).length > 0 ? metadata : undefined;
+}
+
+function mergeIntoPendingBurst(
+  pending: PendingThreadEventBurst,
+  metadata: ThreadChangeMetadata | undefined,
+): void {
+  for (const eventType of metadata?.eventTypes ?? []) {
+    pending.eventTypes.add(eventType);
+  }
+
+  if (metadata?.timelineSequence !== undefined) {
+    pending.timelineSequence = Math.max(
+      pending.timelineSequence ?? 0,
+      metadata.timelineSequence,
+    );
+  }
+
+  if (pending.hasEventSequenceRange) {
+    const mergedRange = mergeEventSequenceRange(
+      pending.eventSequenceRange,
+      metadata?.eventSequenceRange,
+    );
+
+    if (mergedRange === undefined) {
+      pending.hasEventSequenceRange = false;
+      pending.eventSequenceRange = undefined;
+    } else {
+      pending.eventSequenceRange = mergedRange;
+    }
+  }
+
+  pending.merged = true;
+}
 
 function isThreadDetailOnlyChange(
   message: Pick<ThreadChangedMessage, "changes">,
@@ -474,6 +665,14 @@ export class NotificationHub implements DbNotifier {
   private readonly pendingThreadListEventsAppendedByThread = new Map<
     string,
     PendingThreadListEventsAppended
+  >();
+  private readonly pendingThreadDetailUsageByThread = new Map<
+    string,
+    PendingThreadEventBurst
+  >();
+  private readonly pendingBackgroundActivityByThread = new Map<
+    string,
+    PendingThreadEventBurst
   >();
 
   registerClient(socket: HubSocket, principal: RequestPrincipal): void {
@@ -1589,15 +1788,97 @@ export class NotificationHub implements DbNotifier {
     if (changes.includes("events-appended"))
       emitPluginThreadEvents(threadId, metadata);
 
-    const needsListEntry =
-      this.threadListEntryResolver !== null &&
-      carriesThreadListEntry(changes, metadata) &&
-      (this.changedMessageListeners.size > 0 ||
-        this.hasThreadListOrDetailSubscriber(threadId, audience));
+    const resolveListEntry = (): ThreadListEntry | null => {
+      const needsListEntry =
+        this.threadListEntryResolver !== null &&
+        carriesThreadListEntry(changes, metadata) &&
+        (this.changedMessageListeners.size > 0 ||
+          this.hasThreadListOrDetailSubscriber(threadId, audience));
 
-    const listEntry = needsListEntry
-      ? this.threadListEntryResolver!(threadId)
-      : null;
+      return needsListEntry ? this.threadListEntryResolver!(threadId) : null;
+    };
+
+    if (isNoisyDetailUsageOnlyChange({ changes, metadata })) {
+      this.queueThreadDetailUsage(threadId, metadata, audience);
+      this.resolveThreadEventWaiters(threadId, changes);
+
+      return;
+    }
+
+    if (shouldFlushCoalescedThreadEvents(changes, metadata)) {
+      this.flushPendingThreadDetailUsage(threadId);
+      this.flushPendingBackgroundActivity(
+        threadId,
+        !carriesThreadListEntry(changes, metadata),
+      );
+    } else {
+      this.flushPendingThreadDetailUsage(threadId);
+    }
+
+    if (isCoalescableBackgroundActivityChange({ changes, metadata })) {
+      const existingBurst =
+        this.pendingBackgroundActivityByThread.get(threadId);
+
+      if (
+        existingBurst !== undefined &&
+        sameNotificationAudience(existingBurst.audience, audience)
+      ) {
+        mergeIntoPendingBurst(existingBurst, metadata);
+
+        const detailMessage: ThreadChangedMessage = {
+          type: "changed",
+          entity: "thread",
+          id: threadId,
+          ...(metadata ? { metadata } : {}),
+          changes,
+        };
+
+        this.notifyThreadDetailSubscribers(threadId, detailMessage, audience);
+        this.resolveThreadEventWaiters(threadId, changes);
+
+        return;
+      }
+
+      if (existingBurst !== undefined) {
+        this.flushPendingBackgroundActivity(threadId, true);
+      }
+
+      const listEntry = resolveListEntry();
+
+      const messageMetadata =
+        listEntry === null ? metadata : { ...metadata, listEntry };
+
+      const message: ThreadChangedMessage = {
+        type: "changed",
+        entity: "thread",
+        id: threadId,
+        ...(messageMetadata ? { metadata: messageMetadata } : {}),
+        changes,
+      };
+
+      this.notifyClients(message, audience);
+
+      const timeout = setTimeout(() => {
+        this.flushPendingBackgroundActivity(threadId, true);
+      }, THREAD_BACKGROUND_ACTIVITY_COALESCE_MS);
+
+      timeout.unref?.();
+      this.pendingBackgroundActivityByThread.set(threadId, {
+        audience,
+        eventTypes: new Set(metadata?.eventTypes ?? []),
+        timelineSequence: metadata?.timelineSequence,
+        eventSequenceRange: metadata?.eventSequenceRange,
+        hasEventSequenceRange: metadata?.eventSequenceRange !== undefined,
+        merged: false,
+        timeout,
+      });
+
+      this.resolveThreadEventWaiters(threadId, changes);
+
+      return;
+    }
+
+    const listEntry = resolveListEntry();
 
     const messageMetadata =
       listEntry === null ? metadata : { ...metadata, listEntry };
@@ -1618,6 +1899,13 @@ export class NotificationHub implements DbNotifier {
       this.notifyThreadEventsAppendedCoalesced(threadId, message, audience);
     }
 
+    this.resolveThreadEventWaiters(threadId, changes);
+  }
+
+  private resolveThreadEventWaiters(
+    threadId: string,
+    changes: ThreadChangeKind[],
+  ): void {
     const threadEventWaiters = this.threadEventWaiters.get(threadId);
 
     if (threadEventWaiters) {
@@ -1931,6 +2219,108 @@ export class NotificationHub implements DbNotifier {
     this.notifyChangedMessageListeners(message);
 
     return payload;
+  }
+
+  private queueThreadDetailUsage(
+    threadId: string,
+    metadata: ThreadChangeMetadata | undefined,
+    audience: NotificationAudience,
+  ): void {
+    const existing = this.pendingThreadDetailUsageByThread.get(threadId);
+
+    if (existing !== undefined) {
+      if (sameNotificationAudience(existing.audience, audience)) {
+        mergeIntoPendingBurst(existing, metadata);
+
+        return;
+      }
+
+      this.flushPendingThreadDetailUsage(threadId);
+    }
+
+    const timeout = setTimeout(() => {
+      this.flushPendingThreadDetailUsage(threadId);
+    }, THREAD_DETAIL_USAGE_COALESCE_MS);
+
+    timeout.unref?.();
+    this.pendingThreadDetailUsageByThread.set(threadId, {
+      audience,
+      eventTypes: new Set(metadata?.eventTypes ?? []),
+      timelineSequence: metadata?.timelineSequence,
+      eventSequenceRange: metadata?.eventSequenceRange,
+      hasEventSequenceRange: metadata?.eventSequenceRange !== undefined,
+      merged: true,
+      timeout,
+    });
+  }
+
+  private flushPendingThreadDetailUsage(threadId: string): void {
+    const pending = this.pendingThreadDetailUsageByThread.get(threadId);
+
+    if (!pending) {
+      return;
+    }
+
+    clearTimeout(pending.timeout);
+    this.pendingThreadDetailUsageByThread.delete(threadId);
+
+    const metadata = buildMergedThreadMetadata(pending);
+
+    const message: ThreadChangedMessage = {
+      type: "changed",
+      entity: "thread",
+      id: threadId,
+      ...(metadata ? { metadata } : {}),
+      changes: ["events-appended"],
+    };
+
+    this.notifyThreadEventsAppendedCoalesced(
+      threadId,
+      message,
+      pending.audience,
+    );
+  }
+
+  private flushPendingBackgroundActivity(
+    threadId: string,
+    emitIfMerged: boolean,
+  ): void {
+    const pending = this.pendingBackgroundActivityByThread.get(threadId);
+
+    if (!pending) {
+      return;
+    }
+
+    clearTimeout(pending.timeout);
+    this.pendingBackgroundActivityByThread.delete(threadId);
+
+    if (!pending.merged || !emitIfMerged) {
+      return;
+    }
+
+    const needsListEntry =
+      this.threadListEntryResolver !== null &&
+      (this.changedMessageListeners.size > 0 ||
+        this.hasThreadListOrDetailSubscriber(threadId, pending.audience));
+
+    const listEntry = needsListEntry
+      ? this.threadListEntryResolver!(threadId)
+      : null;
+
+    const metadata = buildMergedThreadMetadata(pending, {
+      backgroundActivityChanged: true,
+      ...(listEntry === null ? {} : { listEntry }),
+    });
+
+    const message: ThreadChangedMessage = {
+      type: "changed",
+      entity: "thread",
+      id: threadId,
+      ...(metadata ? { metadata } : {}),
+      changes: ["events-appended"],
+    };
+
+    this.notifyClients(message, pending.audience);
   }
 
   private notifyThreadEventsAppendedCoalesced(

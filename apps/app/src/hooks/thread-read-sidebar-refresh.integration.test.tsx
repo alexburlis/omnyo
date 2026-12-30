@@ -129,15 +129,15 @@ it.each(
         else await mutation;
       });
 
-      if (refreshing) expect(signals[0]?.aborted).toBe(true);
+      if (refreshing) expect(signals[0]?.aborted).toBe(false);
       await waitFor(() =>
         expect(
           result.current.sidebar.data?.projects[0]?.threads.map(
             (thread) => thread.id,
           ),
-        ).toEqual(refreshing ? [parent.id, child.id] : [parent.id]),
+        ).toEqual([parent.id]),
       );
-      expect(fetchSidebar).toHaveBeenCalledTimes(refreshing ? 2 : 0);
+      expect(fetchSidebar).toHaveBeenCalledTimes(refreshing ? 1 : 0);
     } finally {
       effects.dispose();
       harness.queryClient.clear();

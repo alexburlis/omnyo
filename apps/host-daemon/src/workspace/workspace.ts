@@ -740,7 +740,7 @@ export class Workspace implements HostWorkspace {
         "--porcelain=v2",
         "--branch",
         "-z",
-        "--untracked-files=all",
+        "--untracked-files=normal",
       ],
       {
         cwd: this.path,

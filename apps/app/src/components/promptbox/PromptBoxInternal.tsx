@@ -1995,6 +1995,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
   });
 
   const {
+    skillPicker,
     triggerKeyRef,
     dismissedTriggerRef,
     isRestoringAppliedMentionRef,
@@ -3777,14 +3778,14 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
   const applyTrigger = useCallback(
     (item: TypeaheadSuggestion) => {
       if (item.kind === "command") {
-        applyCommandSuggestion(item);
+        skillPicker.apply(item, applyCommandSuggestion);
 
         return;
       }
 
       applyMentionSuggestion(item);
     },
-    [applyCommandSuggestion, applyMentionSuggestion],
+    [applyCommandSuggestion, applyMentionSuggestion, skillPicker],
   );
 
   const handleComposerMenuKeyDown = useCallback(
@@ -3802,7 +3803,9 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
 
         event.preventDefault();
         event.stopPropagation();
-        dismissComposerMenu(true);
+
+        if (skillPicker.active) skillPicker.back();
+        else dismissComposerMenu(true);
 
         return true;
       }
@@ -3819,7 +3822,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
 
       return false;
     },
-    [composerMenuOpen, dismissComposerMenu, popupOpen],
+    [composerMenuOpen, dismissComposerMenu, popupOpen, skillPicker],
   );
 
   const ownsCommandTarget = useCallback(
@@ -4460,6 +4463,84 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     canSendSuggestion,
   ]);
 
+  const resolver = typeahead.command.resolver;
+  const liveResolver = useRef(resolver);
+  liveResolver.current = resolver;
+  const verifyingSelection = useRef(false);
+
+  const withVerifiedSkills = useCallback(
+    (send: () => void) => {
+      if (verifyingSelection.current) return;
+      const draft = getCurrentFullDraft();
+
+      const bound = draft.mentions.flatMap(({ resource }) =>
+        resource.kind === "command" && resource.skillSelection
+          ? [{ name: resource.name, choice: resource.skillSelection }]
+          : [],
+      );
+
+      if (!bound.length) {
+        send();
+
+        return;
+      }
+
+      const current = liveResolver.current;
+
+      const stale = () =>
+        appToast.error(
+          "Skill unavailable or changed. Reconnect its source or choose it again.",
+        );
+
+      if (!current) {
+        stale();
+
+        return;
+      }
+
+      verifyingSelection.current = true;
+      const checks = new Map<string, ReturnType<typeof current.verify>>();
+
+      const unchanged = () =>
+        editorRef.current &&
+        !editorRef.current.isDestroyed &&
+        current.key === liveResolver.current?.key &&
+        arePromptDraftStatesEqual(draft, getCurrentFullDraft());
+
+      void Promise.all(
+        bound.map(async ({ name, choice }) => {
+          const check = checks.get(name) ?? current.verify(name, choice.id);
+          checks.set(name, check);
+
+          return (await check).some(
+            (item) =>
+              item.skillSelection?.id === choice.id &&
+              item.skillSelection.revision === choice.revision,
+          );
+        }),
+      )
+        .then(
+          (valid) => {
+            if (!unchanged()) return;
+
+            if (
+              valid.every(Boolean) &&
+              checks.size === new Set(bound.map((b) => b.choice.id)).size
+            )
+              send();
+            else stale();
+          },
+          () => {
+            if (unchanged()) stale();
+          },
+        )
+        .finally(() => {
+          verifyingSelection.current = false;
+        });
+    },
+    [getCurrentFullDraft],
+  );
+
   const submitPrompt = useCallback(() => {
     const shouldBlurAfterSubmit = blurAfterPointerSubmitRef.current;
     blurAfterPointerSubmitRef.current = false;
@@ -4468,13 +4549,15 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     setSuggestionEngagedKey(null);
 
     if (editorRef.current) cancelPromptThreadLinkPaste(editorRef.current);
-    onSubmit?.();
-    shellHaptic("impact-light");
+    withVerifiedSkills(() => {
+      onSubmit?.();
+      shellHaptic("impact-light");
 
-    if (shouldBlurAfterSubmit) {
-      blurPromptEditor(editorRef.current);
-    }
-  }, [canPrimarySubmit, onSubmit, setSuggestionEngagedKey]);
+      if (shouldBlurAfterSubmit) {
+        blurPromptEditor(editorRef.current);
+      }
+    });
+  }, [canPrimarySubmit, onSubmit, setSuggestionEngagedKey, withVerifiedSkills]);
 
   submitPromptRef.current = submitPrompt;
 
@@ -4559,9 +4642,11 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     if (!canModifierSubmit || !onModifierSubmit) return;
 
     if (editorRef.current) cancelPromptThreadLinkPaste(editorRef.current);
-    onModifierSubmit({ sendNow: true });
-    shellHaptic("impact-light");
-  }, [canModifierSubmit, onModifierSubmit]);
+    withVerifiedSkills(() => {
+      onModifierSubmit({ sendNow: true });
+      shellHaptic("impact-light");
+    });
+  }, [canModifierSubmit, onModifierSubmit, withVerifiedSkills]);
 
   const applyHistoryDraft = useCallback(
     (draft: PromptDraftState) => {
@@ -4721,6 +4806,16 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
         showTypeaheadMenu && !hasArrowNavigationModifier && !canNavigateHistory;
 
       if (showTypeaheadMenu) {
+        if (
+          skillPicker.active &&
+          !activeSuggestions.length &&
+          (event.key === "Enter" || event.key === "Tab")
+        ) {
+          event.preventDefault();
+
+          return true;
+        }
+
         if (
           (event.key === "ArrowDown" || event.key === "ArrowUp") &&
           canNavigateTypeahead &&
@@ -4952,6 +5047,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
       commandIsLoadingMore,
       dispatchAppCommandKey,
       getCurrentFullDraft,
+      skillPicker,
       handleComposerMenuKeyDown,
       history,
       inputMode,
@@ -5039,7 +5135,9 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
 
         event.preventDefault();
         event.stopPropagation();
-        dismissComposerMenu(true);
+
+        if (skillPicker.active) skillPicker.back();
+        else dismissComposerMenu(true);
 
         return;
       }
@@ -5069,6 +5167,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     popupOpen,
     suggestion,
     suggestionTakesEscape,
+    skillPicker,
     voiceTakesEscape,
   ]);
 
@@ -5414,6 +5513,26 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
                     optionIdPrefix={typeaheadOptionIdPrefix}
                     commandQuery={activeCommandQuery}
                     commandErrorMessage={commandErrorMessage}
+                    skillNotice={
+                      skillPicker.active?.message ??
+                      typeahead.command.resolver?.notice
+                    }
+                    onSkillBack={
+                      skillPicker.active ? skillPicker.back : undefined
+                    }
+                    onSkillRetry={
+                      !skillPicker.active &&
+                      typeahead.command.resolver?.notice &&
+                      !typeahead.command.resolver.offline.length
+                        ? () => {
+                            void typeahead.command.resolver
+                              ?.retry()
+                              .catch(() =>
+                                appToast.error("Couldn’t refresh skills."),
+                              );
+                          }
+                        : undefined
+                    }
                     pickingProject={projectPicker !== undefined}
                     mentionErrorMessage={
                       projectPicker ? null : mentionErrorMessage

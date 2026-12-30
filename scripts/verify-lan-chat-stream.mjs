@@ -29,7 +29,8 @@ assert(
   "Supply OMNYO_LAN_SCRATCH with the managed verification directory",
 );
 
-const sizeBytes = large ? 10 * 1024 * mib : 48 * mib;
+// INVARIANT: Both fixtures exceed the ordinary upload limit and the 128 MiB relay ceiling.
+const sizeBytes = large ? 10 * 1024 * mib : 160 * mib;
 
 const space = await fs.statfs(scratch);
 
@@ -111,7 +112,7 @@ async function verify() {
         resumedAt ??= n;
       },
     });
-    assert(resumedAt >= 8 * mib && resumedAt <= truncatedBytes);
+    assert.equal(resumedAt, 8 * mib);
     const original = path.join(root, id, "original");
     assert.equal(
       (await describeManagedFile(original, signal)).sha256,

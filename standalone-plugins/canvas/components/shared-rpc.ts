@@ -1,4 +1,4 @@
-import type { useRpc } from "@omnyo/plugin-sdk/app";
+import type { useRpc, useSdk } from "@omnyo/plugin-sdk/app";
 import type { CanvasRpcContract } from "../contract";
 import type { NodeWorkspace } from "./node";
 
@@ -83,18 +83,30 @@ export function readCachedProjectInfo(
   );
 }
 
-export function readCachedCanvasViewer(rpc: Rpc): Promise<CanvasViewer> {
-  const existing = viewerCache.get(rpc);
+export function readCachedCanvasViewer(
+  rpc: Rpc,
+  sdk: ReturnType<typeof useSdk>,
+): Promise<CanvasViewer> {
+  const existing = viewerCache.get(sdk);
 
   if (existing) return existing;
 
   const viewer = rpc
-    .call("access.viewer", {}, { pageLoad: true, timeoutMs: 10_000 })
+    .call(
+      "access.viewer",
+      {},
+      {
+        pageLoad: true,
+        timeoutMs: 10_000,
+        retryOnHeaderTimeout: true,
+        retryOnBodyTimeout: true,
+      },
+    )
     .finally(() => {
-      viewerCache.delete(rpc);
+      viewerCache.delete(sdk);
     });
 
-  viewerCache.set(rpc, viewer);
+  viewerCache.set(sdk, viewer);
 
   return viewer;
 }

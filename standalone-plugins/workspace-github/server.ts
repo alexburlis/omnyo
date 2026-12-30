@@ -3366,6 +3366,13 @@ export default async function plugin(api: PluginApi) {
     return true;
   }
 
+  const ORIGIN_ROOTS_CACHE_TTL_MS = 5 * 60_000;
+
+  const originRootsCache = new Map<
+    string,
+    { hostId: string; roots: string[]; expiresAt: number }
+  >();
+
   api.rpc.register(
     retentionContract,
     {
@@ -3378,50 +3385,107 @@ export default async function plugin(api: PluginApi) {
         const signal = context.experimental_signal;
         const key = repo.toLowerCase();
 
-        async function requireOrigin() {
+        async function resolveOriginRoots(): Promise<{
+          hostId: string;
+          sourceRoots: string[];
+          projectIdExists: boolean;
+        }> {
           const [{ primaryHostId: hostId }, projects] = await Promise.all([
             api.sdk.system.config(),
             api.sdk.projects.list({ includePersonal: true }),
           ]);
 
           const project = projects.find((entry) => entry.id === projectId);
+
+          if (!project || !hostId) {
+            return { hostId: hostId ?? "", sourceRoots: [], projectIdExists: false };
+          }
+
+          const sourceRoots = project.sources.flatMap((source) =>
+            source.type === "local_path" && source.hostId === hostId ? [source.path] : [],
+          );
+
+          return { hostId, sourceRoots, projectIdExists: true };
+        }
+
+        async function listEnvironmentRoots(hostId: string): Promise<string[]> {
+          const roots: string[] = [];
+
+          for (let offset = 0; ; offset += 100) {
+            const page = await api.sdk.environments.list({ hostId, limit: 100, offset });
+
+            for (const env of page) {
+              if (
+                env.projectId === projectId &&
+                env.isGitRepo &&
+                env.path &&
+                env.status !== "destroyed" &&
+                !roots.includes(env.path)
+              ) {
+                roots.push(env.path);
+              }
+            }
+
+            if (page.length < 100) break;
+          }
+
+          return roots;
+        }
+
+        async function requireOrigin() {
           const unavailable = new Error("Repository is not an enabled origin for this project.");
 
-          if (
-            !project ||
-            !hostId ||
-            canonicalRepo(repo).toLowerCase() !== key ||
-            isExcludedRepo(repo)
-          )
-            throw unavailable;
+          if (canonicalRepo(repo).toLowerCase() !== key || isExcludedRepo(repo)) throw unavailable;
 
-          // Retention must not rely on an offline catalog or a renamed origin.
-          async function matches(roots: string[]) {
-            if (!roots.length || !hostId) return false;
+          // INVARIANT: Retention must not rely on an offline catalog or a renamed origin; only root resolution is cached (5m), live discovery always runs.
+          async function matches(hostId: string, roots: string[]) {
+            if (!roots.length) return false;
             const { repos } = await discovery.call("discover", { roots }, { hostId, signal });
 
             return repos.some((entry) => entry.repo.toLowerCase() === key);
           }
 
-          const sources = project.sources.flatMap((source) =>
-            source.type === "local_path" && source.hostId === hostId ? [source.path] : [],
-          );
+          const cacheKey = `${projectId}\0${key}`;
+          const now = Date.now();
+          const cached = originRootsCache.get(cacheKey);
 
-          if (await matches(sources)) return;
+          if (cached !== undefined && cached.expiresAt > now) {
+            if (cached.roots.length > 0 && (await matches(cached.hostId, cached.roots))) {
+              return;
+            }
 
-          for (let offset = 0; ; offset += 100) {
-            const page = await api.sdk.environments.list({ hostId, limit: 100, offset });
-
-            const roots = page.flatMap((env) =>
-              env.projectId === projectId && env.isGitRepo && env.path && env.status !== "destroyed"
-                ? [env.path]
-                : [],
-            );
-
-            if (await matches(roots)) return;
-
-            if (page.length < 100) throw unavailable;
+            originRootsCache.delete(cacheKey);
           }
+
+          const resolved = await resolveOriginRoots();
+
+          if (!resolved.projectIdExists || !resolved.hostId) {
+            throw unavailable;
+          }
+
+          if (await matches(resolved.hostId, resolved.sourceRoots)) {
+            originRootsCache.set(cacheKey, {
+              hostId: resolved.hostId,
+              roots: resolved.sourceRoots,
+              expiresAt: Date.now() + ORIGIN_ROOTS_CACHE_TTL_MS,
+            });
+
+            return;
+          }
+
+          const envRoots = await listEnvironmentRoots(resolved.hostId);
+
+          if (await matches(resolved.hostId, envRoots)) {
+            originRootsCache.set(cacheKey, {
+              hostId: resolved.hostId,
+              roots: envRoots,
+              expiresAt: Date.now() + ORIGIN_ROOTS_CACHE_TTL_MS,
+            });
+
+            return;
+          }
+
+          throw unavailable;
         }
 
         if (isExcludedRepo(repo)) return { repo, blocked: "excluded" as const };

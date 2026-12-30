@@ -17,6 +17,7 @@ interface AntigravitySignInProps {
   hostName?: string;
   autoStart?: boolean;
   onSuccess?: () => void;
+  onStartUnavailable?: () => void;
   onCancel?: () => void;
 }
 
@@ -47,6 +48,7 @@ export function AntigravitySignIn({
   hostName,
   autoStart = false,
   onSuccess,
+  onStartUnavailable,
   onCancel,
 }: AntigravitySignInProps) {
   const queryClient = useQueryClient();
@@ -78,6 +80,8 @@ export function AntigravitySignIn({
         cancel();
         setState({ status: "unavailable" });
 
+        if (request.action === "start") onStartUnavailable?.();
+
         return;
       }
 
@@ -103,9 +107,14 @@ export function AntigravitySignIn({
       if (result.status === "ready") {
         void invalidateSystemExecutionOptions({ queryClient, hostId });
         onSuccess?.();
+      } else if (
+        request.action === "start" &&
+        (result.status === "busy" || result.status === "unavailable")
+      ) {
+        onStartUnavailable?.();
       }
     },
-    [cancel, hostId, onSuccess, queryClient],
+    [cancel, hostId, onSuccess, onStartUnavailable, queryClient],
   );
 
   const start = useCallback(() => {

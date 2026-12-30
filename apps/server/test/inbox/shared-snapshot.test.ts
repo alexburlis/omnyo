@@ -89,4 +89,23 @@ describe("shared inbox snapshot", () => {
 
     expect(world.computedAt).toHaveLength(2);
   });
+
+  it("ignores pure read-state-changed notifications", () => {
+    const world = fixture();
+
+    const first = world.read();
+    world.hub.notifyThread("thr_read", ["read-state-changed"], OWNER_AUDIENCE);
+
+    expect(world.read()).toBe(first);
+    expect(world.computedAt).toEqual([1_000]);
+
+    world.hub.notifyThread(
+      "thr_read",
+      ["read-state-changed", "status-changed"],
+      OWNER_AUDIENCE,
+    );
+
+    expect(world.read().revision).toBe("local-owner:2");
+    expect(world.computedAt).toEqual([1_000, 1_000]);
+  });
 });

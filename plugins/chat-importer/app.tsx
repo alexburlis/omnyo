@@ -7,6 +7,10 @@ import {
   useProjectChats,
 } from "./src/ui/ExternalChats.js";
 
+function SettingsChatImportPanel() {
+  return <ChatImportPanel />;
+}
+
 function OnboardingChatImportPanel() {
   return <ChatImportPanel embedded />;
 }
@@ -32,7 +36,7 @@ export default definePluginApp((app) => {
     title: "Import chats",
     description:
       "Bring recent Codex CLI and Claude Code chats into Omnyo and continue them here.",
-    component: ChatImportPanel,
+    component: SettingsChatImportPanel,
   });
   app.slots.settingsSection({
     id: "onboarding-import",
