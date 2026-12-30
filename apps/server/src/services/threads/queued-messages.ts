@@ -1,3 +1,4 @@
+import { assertIdlePlacement, assertIdleDraft } from "./idle-move-state.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import {
   messageSourceNotice,
@@ -305,6 +306,8 @@ export async function prepareQueuedMessageAcceptance(
 
   if (!args.protectedResume) assertOrdinaryThread(deps.db, thread.id);
 
+  if (args.actor?.kind === "owner") assertIdleDraft(deps.db, thread, payload);
+
   assertInteractiveOnlyProviderAllowed(deps, {
     providerId: thread.providerId,
     actor: args.actor ?? OWNER_ACTOR,
@@ -355,6 +358,8 @@ export async function prepareQueuedMessageAcceptance(
 
   return {
     insert(tx, options) {
+      if (thread.status === "idle")
+        assertIdlePlacement(tx, thread, payload.expectedEnvironmentId);
       const currentThread = getThread(tx, thread.id);
 
       if (!currentThread) {

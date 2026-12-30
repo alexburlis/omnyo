@@ -10,6 +10,7 @@ import {
   prepareExplicitDispatch,
 } from "../inbox/explicit-dispatch.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
+import { assertIdlePlacement } from "./idle-move-state.js";
 import { checkWorkAttempt } from "./work-assignments.js";
 import { messageSourceNotice } from "./message-source.js";
 import {
@@ -535,6 +536,9 @@ async function runDispatchAttempt(
 
   let { payload } = args;
 
+  if (thread.status === "idle")
+    assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
+
   if (
     (args.source.kind === "operation" || payload.compactFirst) &&
     getExplicitClaim(deps.db, thread.id)
@@ -812,6 +816,9 @@ async function runDispatchAttempt(
 
     if (needsImmediateRequest) requireImmediateRequest();
 
+    if (thread.status === "idle")
+      assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
+
     const entry = recordQueuedMessageWait(
       { db: deps.db, hub: deps.hub, hostSessions: deps.hub },
       {
@@ -855,6 +862,9 @@ async function runDispatchAttempt(
   let didForceRefreshReadiness = false;
 
   const continueThroughCoreWaits = async (): Promise<void> => {
+    if (thread.status === "idle")
+      assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
+
     if (recovery) assertCheckoutResumeCurrent(deps.db, thread, recovery);
 
     if (claimed !== null && !sendNow) {
@@ -1353,6 +1363,9 @@ async function runDispatchAttempt(
           ) {
             throw createQueuedMessageAutoSendPausedError();
           }
+
+          if (thread.status === "idle")
+            assertIdlePlacement(tx, thread, payload.expectedEnvironmentId);
 
           const entry = recordQueuedMessageWait(
             { db: tx, hub: notifications, hostSessions: deps.hub },

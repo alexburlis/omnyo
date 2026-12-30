@@ -1,3 +1,4 @@
+import { threadQueryKey } from "@/hooks/queries/query-keys";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { withPendingSentMessages } from "@/hooks/cache-owners/pending-sent-messages";
@@ -89,6 +90,10 @@ it("renders identical sends immediately and replaces only the confirmed submissi
       },
     });
 
+  queryClient.setQueryData(threadQueryKey(threadId), {
+    environmentId: "before",
+  });
+
   const first = send(),
     second = send();
 
@@ -105,8 +110,14 @@ it("renders identical sends immediately and replaces only the confirmed submissi
     "same words",
   ]);
   expect(entries).toHaveLength(0);
+  queryClient.setQueryData(threadQueryKey(threadId), {
+    environmentId: "after",
+  });
   resume(true);
   expect(await Promise.all([first, second])).toEqual([true, true]);
+  expect(entries[0]?.action).toMatchObject({
+    message: { expectedEnvironmentId: "before" },
+  });
   expect(readStagingFollowUps()).toEqual([]);
   const staged = pendingTimelineSubmissions(threadId, "idle", [], entries, []);
   expect(staged.map((item) => item.row.id)).toEqual(

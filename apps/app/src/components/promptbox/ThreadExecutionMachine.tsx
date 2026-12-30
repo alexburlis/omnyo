@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Host } from "@omnyo/domain";
 import {
   MachinePlatformIcon,
@@ -6,6 +7,8 @@ import {
 import {
   useThreadStartMachines,
   useMoveThreadStart,
+  useIdleMachines,
+  useIdleMove,
 } from "@/hooks/queries/thread-start-machine-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { Button } from "@omnyo/shared-ui/button";
@@ -83,26 +86,87 @@ export function MachineDestinations({
   threadId: string;
   hostId: string;
 }) {
-  const listing = useThreadStartMachines(threadId, true);
+  const idle = useIdleMachines(threadId);
+  const idleMove = useIdleMove(threadId);
+  const cancel = useIdleMove(threadId);
+  const [includeLocalEdits, setIncludeLocalEdits] = useState(false);
+
+  const reason =
+    idle.error && "status" in idle.error && idle.error.status === 409
+      ? idle.error.message.replace(/^HTTP 409: /, "")
+      : null;
+
+  const listing = useThreadStartMachines(
+    threadId,
+    idle.data === null || (!reason && idle.isError),
+  );
+
   const move = useMoveThreadStart();
   const hosts = useHosts().data;
-  const current = listing.data;
+  const current = idle.data ?? listing.data;
 
-  const unavailable = listing.isError
-    ? "Couldn’t check machines."
-    : !current
+  const preparing = idleMove.isPending
+    ? idleMove.variables?.moveId
+    : idle.data?.activeMoveId;
+
+  if (preparing)
+    return (
+      <div className="mt-2 border-t border-border pt-2">
+        <p role="status" className="px-1.5">
+          Preparing workspace and files…
+        </p>
+        <button
+          type="button"
+          className="p-1.5 underline"
+          disabled={cancel.isPending}
+          onClick={() => cancel.mutate({ kind: "cancel", moveId: preparing })}
+        >
+          Cancel move
+        </button>
+      </div>
+    );
+
+  const unavailable = reason
+    ? reason
+    : idle.isPending
       ? "Checking machines…"
-      : !current.originHostId
-        ? "Moves are available for waiting messages. Running turns stay on this machine."
-        : current.originHostId !== hostId
-          ? "Machine assignment changed."
-          : !current.machines.length
-            ? "No other machines are set up."
-            : null;
+      : !idle.data && listing.isError
+        ? "Couldn’t check machines."
+        : !current
+          ? "Checking machines…"
+          : !current.originHostId
+            ? "Moves require an eligible idle chat or waiting message."
+            : current.originHostId !== hostId
+              ? "Machine assignment changed."
+              : !current.machines.length
+                ? "No other machines are set up."
+                : null;
 
   return (
     <div className="mt-2 border-t border-border pt-2 text-xs">
       <p className="px-1.5 pb-1 font-medium">Move to</p>
+      {idle.data && (
+        <>
+          <p className="px-1.5 pb-1 text-muted-foreground">
+            {idle.data.notice}
+          </p>
+          {idle.data.supportsLocalEdits && (
+            <label className="flex items-center gap-2 p-1.5">
+              <input
+                type="checkbox"
+                checked={includeLocalEdits}
+                onChange={(event) => setIncludeLocalEdits(event.target.checked)}
+              />
+              Include local edits
+            </label>
+          )}
+          {idleMove.data?.kind === "failed" && (
+            <p role="alert" className="px-1.5">
+              {idleMove.data.message}
+            </p>
+          )}
+        </>
+      )}
       {move.isPending || move.data?.kind === "moved" ? (
         <p role="status" className="px-1.5 text-muted-foreground">
           {move.isPending ? "Moving to" : "Move requested for"}{" "}
@@ -113,11 +177,11 @@ export function MachineDestinations({
       ) : unavailable ? (
         <div className="px-1.5 text-muted-foreground">
           {unavailable}{" "}
-          {listing.isError && (
+          {(listing.isError || reason) && (
             <button
               type="button"
               className="underline"
-              onClick={() => void listing.refetch()}
+              onClick={() => void (reason ? idle : listing).refetch()}
             >
               Retry
             </button>
@@ -132,14 +196,26 @@ export function MachineDestinations({
               key={machine.hostId}
               type="button"
               aria-label={`Move to ${machine.name}`}
-              disabled={!machine.eligible || listing.isFetching}
+              disabled={
+                !machine.eligible || idle.isFetching || listing.isFetching
+              }
               className="flex w-full items-center gap-2 rounded-md p-1.5 text-left enabled:hover:bg-state-hover disabled:text-muted-foreground"
               onClick={() =>
-                move.mutate({
-                  threadId,
-                  hostId: machine.hostId,
-                  expectedHostId: hostId,
-                })
+                idle.data
+                  ? idleMove.mutate({
+                      kind: "move",
+                      moveId: crypto.randomUUID(),
+                      hostId: machine.hostId,
+                      expectedHostId: hostId,
+                      expectedEnvironmentId: idle.data.environmentId,
+                      expectedSequence: idle.data.sequence,
+                      includeLocalEdits,
+                    })
+                  : move.mutate({
+                      threadId,
+                      hostId: machine.hostId,
+                      expectedHostId: hostId,
+                    })
               }
             >
               <span className="flex min-w-0 flex-1 flex-col gap-1">

@@ -1,0 +1,587 @@
+import { randomUUID } from "node:crypto";
+import {
+  insertEvents,
+  noopNotifier,
+  createEventId,
+  getEnvironment,
+  getLastStoredProviderThreadId,
+  getThread,
+  listEvents,
+  listQueuedThreadMessages,
+  LOCAL_OWNER_USER_ID,
+  threadIdleMoves,
+  getThreadPluginMetadata,
+} from "@omnyo/db";
+import type { PluginHookName } from "@omnyo/plugin-sdk";
+import { z } from "zod";
+import {
+  invokePluginInline,
+  setPluginHookProvider,
+  type PluginHookRegistration,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
+import { appendThreadEvent } from "../../src/services/threads/thread-events.js";
+import {
+  THREAD_CONTEXT_CLEAR_OPERATION,
+  threadScope,
+  turnScope,
+  PERSONAL_PROJECT_ID,
+} from "@omnyo/domain";
+import { expect, it } from "vitest";
+import {
+  moveIdleThread,
+  listIdleMachines,
+  recoverIdleMoves,
+} from "../../src/services/threads/idle-move.js";
+import { pendingIdleHistory } from "../../src/services/threads/idle-move-state.js";
+import {
+  installFakeEnvironmentProvider,
+  installFakePersonalWorkspaceProvider,
+} from "../helpers/environment-provider.js";
+import {
+  seedEnvironment,
+  seedHostSession,
+  seedQueuedMessage,
+  seedThread,
+  seedThreadIdentity,
+  seedProjectWithSource,
+  seedTurnStarted,
+} from "../helpers/seed.js";
+import {
+  reportQueuedCommandSuccess,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
+import {
+  buildTurnHeaderEvents,
+  seedTimelineTurns,
+} from "../helpers/timeline-scenario.js";
+import { textInput } from "../helpers/prompt-input.js";
+import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+
+const ready = { agentReady: async () => true, modelOffered: async () => true };
+
+const from = "host-origin";
+
+const to = "host-target";
+
+async function setup(h: TestAppHarness, history = true) {
+  seedHostSession(h.deps, { id: from, name: "Origin" });
+  seedHostSession(h.deps, { id: to, name: "Target" });
+  installFakePersonalWorkspaceProvider(() => ({
+    action: "ready",
+    environment: { type: "host", hostId: to, path: "/tmp/idle-destination" },
+  }));
+
+  const environment = seedEnvironment(h.deps, {
+    hostId: from,
+    projectId: PERSONAL_PROJECT_ID,
+    environmentProviderId: "personal-workspace",
+  });
+
+  const thread = seedThread(h.deps, {
+    projectId: PERSONAL_PROJECT_ID,
+    environmentId: environment.id,
+    status: "idle",
+  });
+
+  if (history) {
+    seedTimelineTurns(h.db, thread, {
+      itemsPerTurn: [0],
+      completeLastTurn: true,
+    });
+    seedThreadIdentity(h.deps, {
+      threadId: thread.id,
+      environmentId: environment.id,
+      providerThreadId: "source-session",
+    });
+    expect(getLastStoredProviderThreadId(h.db, thread.id)).toBe(
+      "source-session",
+    );
+  }
+
+  const owner = { threadId: thread.id, ownerUserId: LOCAL_OWNER_USER_ID };
+  const listing = await listIdleMachines(h.deps, owner);
+  expect(listing?.machines.find((m) => m.hostId === to)).toMatchObject({
+    eligible: true,
+  });
+
+  const args = {
+    ...owner,
+    kind: "move" as const,
+    moveId: randomUUID(),
+    hostId: to,
+    expectedHostId: from,
+    expectedEnvironmentId: environment.id,
+    expectedSequence: listing!.sequence,
+    includeLocalEdits: false,
+  };
+
+  return { owner, environment, thread, args };
+}
+
+function send(h: TestAppHarness, id: string, expectedEnvironmentId: string) {
+  return h.app.request("/api/v1/threads/" + id + "/send", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      input: textInput("What next?"),
+      expectedEnvironmentId,
+      mode: "auto",
+    }),
+  });
+}
+
+it.each([true, false])(
+  "publishes an idle destination without an agent, with history %s",
+  async (history) => {
+    await withTestHarness(async (h) => {
+      const { owner, thread, args, environment } = await setup(h, history);
+
+      const listing = await h.app.request(
+        "/api/v1/threads/" + thread.id + "/idle-machines",
+      );
+
+      expect(listing.status).toBe(200);
+
+      const initial = listEvents(h.db, { threadId: thread.id }).filter(
+        (e) => e.type === "client/turn/requested",
+      ).length;
+
+      const pending = moveIdleThread(h.deps, args, ready);
+
+      const attach = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "environment.attach",
+        4000,
+      );
+
+      if (attach.command.type !== "environment.attach")
+        throw Error("Missing attach");
+      expect(attach.row.hostId).toBe(to);
+      expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+      expect(await moveIdleThread(h.deps, args, ready)).toMatchObject({
+        kind: "preparing",
+      });
+      expect((await send(h, thread.id, environment.id)).status).toBe(409);
+      await reportQueuedCommandSuccess(h, attach, {
+        path: attach.command.path,
+        isGitRepo: false,
+        isWorktree: false,
+        branchName: null,
+        defaultBranch: null,
+        transcript: [],
+      });
+      expect(await pending).toMatchObject({ kind: "moved" });
+      expect(await moveIdleThread(h.deps, args, ready)).toMatchObject({
+        kind: "moved",
+      });
+      expect(
+        await moveIdleThread(h.deps, {
+          ...owner,
+          kind: "cancel",
+          moveId: args.moveId,
+        }),
+      ).toMatchObject({ kind: "moved" });
+      await expect(
+        moveIdleThread(h.deps, { ...args, hostId: "different" }, ready),
+      ).rejects.toThrow("different request");
+      const moved = getThread(h.db, thread.id)!;
+      expect(moved.status).toBe("idle");
+      expect(getEnvironment(h.db, moved.environmentId!)?.hostId).toBe(to);
+      expect(
+        getThreadPluginMetadata(h.db, thread.id, "concurrency-limit").metadata
+          .machinePinned,
+      ).toBe(true);
+      expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(0);
+      expect(
+        listEvents(h.db, { threadId: thread.id }).filter(
+          (e) => e.type === "client/turn/requested",
+        ),
+      ).toHaveLength(initial);
+      expect(getLastStoredProviderThreadId(h.db, thread.id)).toBeNull();
+      expect(pendingIdleHistory(h.db, thread.id)).not.toBeNull();
+      expect((await send(h, thread.id, environment.id)).status).toBe(409);
+
+      const unsafe = await h.app.request(
+        "/api/v1/threads/" + thread.id + "/send",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            input: [{ type: "localFile", path: "/tmp/old.txt" }],
+            expectedEnvironmentId: moved.environmentId,
+            mode: "auto",
+          }),
+        },
+      );
+
+      expect(unsafe.status).toBe(409);
+      expect(pendingIdleHistory(h.db, thread.id)).not.toBeNull();
+      const response = await send(h, thread.id, moved.environmentId!);
+      expect(response.status).toBe(200);
+
+      const start = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "thread.start",
+        4000,
+      );
+
+      expect(start.row.hostId).toBe(to);
+      expect(start.command).toMatchObject({
+        threadId: thread.id,
+        input: [
+          ...(history
+            ? [{ text: expect.stringContaining("User message 1") }]
+            : []),
+          { text: "What next?" },
+        ],
+      });
+      await reportQueuedCommandSuccess(h, start, {
+        providerThreadId: "destination-session",
+      });
+      seedTurnStarted(h.deps, {
+        threadId: thread.id,
+        environmentId: moved.environmentId,
+        turnId: "first-at-target",
+        providerThreadId: "destination-session",
+      });
+      expect(pendingIdleHistory(h.db, thread.id)).toBeNull();
+    });
+  },
+);
+
+it("keeps the original and refuses a claimed or scheduled queue item", async () => {
+  await withTestHarness(async (h) => {
+    const { args, thread, environment } = await setup(h);
+    seedQueuedMessage(h.deps, {
+      threadId: thread.id,
+      content: textInput("Later"),
+      sendAt: Date.now() + 60000,
+    });
+    await expect(moveIdleThread(h.deps, args, ready)).rejects.toThrow("queue");
+    expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(1);
+    expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+  });
+});
+
+it("rejects forged caller metadata, non-owners and stale listings", async () => {
+  await withTestHarness(async (h) => {
+    const { args, thread } = await setup(h);
+    await expect(
+      moveIdleThread(h.deps, { ...args, ownerUserId: "other" }, ready),
+    ).rejects.toThrow();
+    await expect(
+      moveIdleThread(
+        h.deps,
+        { ...args, expectedSequence: args.expectedSequence + 1 },
+        ready,
+      ),
+    ).rejects.toThrow("changed");
+
+    const response = await h.app.request(
+      "/api/v1/threads/" + thread.id + "/idle-move",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...args, initiator: { kind: "person" } }),
+      },
+    );
+
+    expect(response.status).toBe(400);
+  });
+});
+
+it("rejects a second choice, cancels and ignores late preparation", async () => {
+  await withTestHarness(async (h) => {
+    const { owner, args, thread, environment } = await setup(h);
+    let unblock!: (ok: boolean) => void;
+
+    const gate = new Promise<boolean>((resolve) => {
+      unblock = resolve;
+    });
+
+    const move = moveIdleThread(h.deps, args, {
+      ...ready,
+      agentReady: () => gate,
+    });
+
+    await expect(
+      moveIdleThread(h.deps, { ...args, moveId: randomUUID() }, ready),
+    ).rejects.toThrow();
+    await moveIdleThread(h.deps, {
+      ...owner,
+      kind: "cancel",
+      moveId: args.moveId,
+    });
+    unblock(true);
+    expect(await move).toMatchObject({ kind: "cancelled" });
+    expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+  });
+});
+
+it("reconciles an interrupted attempt without creating another workspace", async () => {
+  await withTestHarness(async (h) => {
+    const { owner, args, thread } = await setup(h);
+    h.db
+      .insert(threadIdleMoves)
+      .values({
+        threadId: thread.id,
+        moveId: args.moveId,
+        targetHostId: to,
+        status: "preparing",
+        request: "[]",
+        createdAt: Date.now(),
+      })
+      .run();
+    recoverIdleMoves(h.deps);
+
+    const result = await moveIdleThread(h.deps, {
+      ...owner,
+      kind: "status",
+      moveId: args.moveId,
+    });
+
+    expect(result.kind).toBe("failed");
+    expect(getThread(h.db, thread.id)?.environmentId).toBe(
+      thread.environmentId,
+    );
+  });
+});
+
+it("refuses incompatible models and preserves the original preference", async () => {
+  await withTestHarness(async (h) => {
+    const { args, thread, environment } = await setup(h);
+
+    const reply = await moveIdleThread(h.deps, args, {
+      ...ready,
+      modelOffered: async () => false,
+    });
+
+    expect(reply).toMatchObject({
+      kind: "failed",
+      message: expect.stringMatching(/model/),
+    });
+    expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+    expect(
+      getThreadPluginMetadata(h.db, thread.id, "concurrency-limit").metadata
+        .machinePinned,
+    ).toBeUndefined();
+    expect(pendingIdleHistory(h.db, thread.id)).toBeNull();
+  });
+});
+
+it("rechecks the queue at publication if an independent writer admitted work", async () => {
+  await withTestHarness(async (h) => {
+    const { args, thread, environment } = await setup(h);
+    const pending = moveIdleThread(h.deps, args, ready);
+
+    const attach = await waitForQueuedCommand(
+      h,
+      (q) => q.command.type === "environment.attach",
+      4000,
+    );
+
+    if (attach.command.type !== "environment.attach")
+      throw Error("Missing attach");
+    seedQueuedMessage(h.deps, {
+      threadId: thread.id,
+      content: textInput("Unrelated work"),
+      sendAt: Date.now() + 60000,
+    });
+    await reportQueuedCommandSuccess(h, attach, {
+      path: attach.command.path,
+      isGitRepo: false,
+      isWorktree: false,
+      branchName: null,
+      defaultBranch: null,
+      transcript: [],
+    });
+    expect(await pending).toMatchObject({ kind: "failed" });
+    expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+    expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(1);
+    expect(pendingIdleHistory(h.db, thread.id)).toBeNull();
+  });
+});
+
+async function finishWorkspace(h: TestAppHarness) {
+  const attach = await waitForQueuedCommand(
+    h,
+    (q) => q.command.type === "environment.attach",
+    4000,
+  );
+
+  if (attach.command.type !== "environment.attach")
+    throw Error("Missing attach");
+  expect(attach.command.initiator).toBeNull();
+  await reportQueuedCommandSuccess(h, attach, {
+    path: attach.command.path,
+    isGitRepo: false,
+    isWorktree: false,
+    branchName: null,
+    defaultBranch: null,
+    transcript: [],
+  });
+}
+
+it("does not reserve a slot and keeps a subsequent wait on the chosen host", async () => {
+  await withTestHarness(async (h) => {
+    const { args, thread } = await setup(h, false);
+    const hooks: { [K in PluginHookName]: PluginHookRegistration<K>[] } = {
+      "message.dispatch": [
+        {
+          pluginId: "concurrency-limit",
+          handler: (context) =>
+            context.host?.id === to
+              ? { action: "wait", reason: "Machine is full" }
+              : { action: "proceed" },
+        },
+      ],
+    };
+    setPluginHookProvider({
+      listHooks: (hook) => hooks[hook],
+      invokeHook: (_id, _label, run) => invokePluginInline(run),
+      decisionTimeoutMs: 10000,
+    });
+
+    try {
+      const move = moveIdleThread(h.deps, args, ready);
+      await finishWorkspace(h);
+      expect(await move).toMatchObject({ kind: "moved" });
+      const current = getThread(h.db, thread.id)!;
+      expect(current.status).toBe("idle");
+      expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(0);
+      const waiting = await send(h, thread.id, current.environmentId!);
+      expect(await waiting.json()).toMatchObject({ delivery: "queued" });
+      expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(1);
+      expect(pendingIdleHistory(h.db, thread.id)).not.toBeNull();
+      expect(getThread(h.db, thread.id)?.environmentId).toBe(
+        current.environmentId,
+      );
+    } finally {
+      setPluginHookProvider(undefined);
+    }
+  });
+});
+
+it("refuses a live machine-local history attachment, then allows a cleared chat", async () => {
+  await withTestHarness(async (h) => {
+    const { owner, thread } = await setup(h, false);
+    const turnId = "turn-1";
+    const headers = buildTurnHeaderEvents({ turn: 1, turnId });
+    const first = headers[0]!;
+    first.data = JSON.stringify({
+      ...JSON.parse(first.data),
+      input: [
+        ...textInput("Original file"),
+        { type: "localFile", path: "/Users/me/video.mov" },
+      ],
+    });
+    insertEvents(h.db, noopNotifier, [
+      ...headers.map((e, i) => ({
+        ...e,
+        threadId: thread.id,
+        sequence: i + 1,
+      })),
+      {
+        type: "turn/completed",
+        threadId: thread.id,
+        sequence: 4,
+        scope: turnScope(turnId),
+        providerThreadId: "provider-root",
+        itemId: null,
+        itemKind: null,
+        parentToolCallId: null,
+        data: JSON.stringify({
+          status: "completed",
+          providerThreadId: "provider-root",
+        }),
+      },
+    ]);
+    await expect(listIdleMachines(h.deps, owner)).rejects.toThrow(
+      "file on the original machine",
+    );
+    appendThreadEvent(h.deps, {
+      type: "system/operation",
+      threadId: thread.id,
+      environmentId: thread.environmentId,
+      scope: threadScope(),
+      data: {
+        operation: THREAD_CONTEXT_CLEAR_OPERATION,
+        operationId: createEventId(),
+        status: "completed",
+        message: "Cleared.",
+      },
+    });
+    expect((await listIdleMachines(h.deps, owner))?.machines).toContainEqual(
+      expect.objectContaining({ hostId: to, eligible: true }),
+    );
+  });
+});
+
+it("prepares a non-Git placeholder once, without an overflow grant", async () => {
+  await withTestHarness(async (h) => {
+    seedHostSession(h.deps, { id: from, name: "Origin" });
+    seedHostSession(h.deps, { id: to, name: "Target" });
+    const { project, source } = seedProjectWithSource(h.deps, { hostId: from });
+    const environment = seedEnvironment(h.deps, {
+      hostId: from,
+      projectId: project.id,
+      path: source.path,
+      isGitRepo: false,
+      environmentProviderId: "project-checkout",
+      environmentProviderPluginId: "environment-project-checkout",
+    });
+    const thread = seedThread(h.deps, {
+      projectId: project.id,
+      environmentId: environment.id,
+      status: "idle",
+    });
+    const owner = { threadId: thread.id, ownerUserId: LOCAL_OWNER_USER_ID };
+    const provider = installFakeEnvironmentProvider({
+      id: "temporary-copy",
+      pluginId: "environment-temporary-copy",
+      displayName: "Copy",
+      requires: {
+        projectCheckout: false,
+        gitCheckout: false,
+        gitRemote: false,
+        projectless: false,
+      },
+      inputs: z.object({}).passthrough(),
+      decide: () => ({
+        action: "ready",
+        environment: {
+          type: "host",
+          hostId: to,
+          path: "/tmp/agent-workspace",
+          ownsPath: true,
+        },
+      }),
+    });
+    const listing = await listIdleMachines(h.deps, owner);
+    expect(listing?.notice).toContain("Project files stay here");
+    expect(provider.contexts).toHaveLength(0);
+    const move = moveIdleThread(
+      h.deps,
+      {
+        ...owner,
+        kind: "move",
+        moveId: randomUUID(),
+        hostId: to,
+        expectedHostId: from,
+        expectedEnvironmentId: environment.id,
+        expectedSequence: listing!.sequence,
+        includeLocalEdits: false,
+      },
+      ready,
+    );
+    expect(await provider.waitForProvision()).toMatchObject({
+      host: { id: to },
+      inputs: { sourceHostId: from, folderSourceId: source.id },
+    });
+    await finishWorkspace(h);
+    expect(await move).toMatchObject({ kind: "moved" });
+    await expect(listIdleMachines(h.deps, owner)).rejects.toThrow(
+      "Temporary copies cannot move again",
+    );
+  });
+});

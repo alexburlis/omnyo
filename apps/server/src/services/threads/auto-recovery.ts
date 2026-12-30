@@ -29,6 +29,7 @@ import { isQueuedMessageHeldByFailurePause } from "./queued-messages.js";
 import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
 import { checkoutForRequest } from "./checkout-recovery.js";
 import { readThreadProvisionContext } from "./thread-startup-store.js";
+import { recoverIdleMoves } from "./idle-move.js";
 import { buildTurnFailedEvent } from "./turn-failed.js";
 
 const AUTO_RECOVERY_WINDOW_MS = 10 * 60_000;
@@ -330,6 +331,8 @@ export async function recoverServerStartupThreads(
   deps: LoggedPendingInteractionWorkSessionDeps,
 ): Promise<{ reemitted: string[]; recovered: string[] }> {
   const now = Date.now();
+
+  recoverIdleMoves(deps);
 
   const deciding = deps.db
     .select({ threadId: threadFailures.threadId })

@@ -1678,6 +1678,17 @@ export function rollbackMoveThreadStartTransaction({
   }
 }
 
+export function expectedChatEnvironment(
+  queryClient: QueryClient,
+  threadId: string,
+) {
+  const expectedEnvironmentId = queryClient.getQueryData<ThreadResponse>(
+    threadQueryKey(threadId),
+  )?.environmentId;
+
+  return expectedEnvironmentId ? { expectedEnvironmentId } : {};
+}
+
 export function invalidateThreadStartMachinesQuery({
   queryClient,
   threadId,

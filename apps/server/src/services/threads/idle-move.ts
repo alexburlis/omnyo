@@ -1,0 +1,749 @@
+import {
+  findLatestUnresolvedClientTurnRequestIdAfterSequence,
+  findLastCompletedRootStoredTurn,
+  getEnvironment,
+  getHost,
+  getLatestThreadSequence,
+  getThreadHistoryEpoch,
+  listPendingInteractionsByThread,
+  getNativeThreadImport,
+  getProjectSourceByHost,
+  getThread,
+  getThreadPluginMetadata,
+  getThreadStartupContext,
+  hasThreadUpdateBackgroundWork,
+  isThreadQueueAutoSendPaused,
+  listPublicHosts,
+  listQueuedThreadMessages,
+  patchThreadPluginMetadata,
+  noopNotifier,
+  threadIdleMoves,
+  updateThread,
+  getPreparingEnvironment,
+  type DbConnection,
+} from "@omnyo/db";
+import { clampPermissionModeToCeiling, threadScope } from "@omnyo/domain";
+import type {
+  IdleMoveListing,
+  IdleMoveRequest,
+  IdleMoveResult,
+} from "@omnyo/server-contract";
+import { and, eq } from "drizzle-orm";
+import type {
+  AppDeps,
+  LoggedPendingInteractionWorkSessionDeps,
+} from "../../types.js";
+import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
+import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/environment-provider-ids.js";
+import {
+  cancelProviderEnvironmentCreation,
+  markProviderEnvironmentAttached,
+  prepareDetachedWorkspace,
+} from "../environments/environment-engine.js";
+import { getExplicitClaim } from "../inbox/explicit-dispatch.js";
+import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
+import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
+import {
+  isServerMoveFrozen,
+  isServerMoveSnapshotFenced,
+} from "../server-move/freeze-state.js";
+import {
+  isHostUpdateDraining,
+  isServerUpdateDraining,
+} from "../system/server-update-drain.js";
+import {
+  OVERFLOW_PLUGIN_ID,
+  TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID,
+  isDefaultCheckout,
+  verifyCopySource,
+} from "./automatic-overflow.js";
+import { assertOrdinaryThread } from "./bot-guard.js";
+import {
+  idleMoveFilePreview,
+  prepareIdleMoveFiles,
+} from "./idle-move-files.js";
+import { sourceReady } from "./existing-overflow.js";
+import { idleHistory } from "./idle-move-history.js";
+import { idleConflict, idleMoveAttempt } from "./idle-move-state.js";
+import { buildExecutionOptionsNow } from "./thread-commands.js";
+import { isThreadContinuationInFlight } from "./thread-continuation-admission.js";
+import { withThreadContextClearGuard } from "./thread-context-mutation-guard.js";
+import {
+  resolveProviderOperationContext,
+  prepareProviderEnvironment,
+} from "./thread-environment-placement.js";
+import {
+  appendThreadEventInTransaction,
+  getActiveTurnId,
+  requireDispatchableProviderThreadId,
+} from "./thread-events.js";
+import {
+  assertHostAllowsExecutionForUser,
+  isSharedRunWorkspace,
+} from "./thread-host-admission.js";
+import {
+  hasLiveThreadStartInFlight,
+  hasLiveThreadStopInFlight,
+} from "./thread-lifecycle.js";
+import { resolvePendingThreadSessionOptions } from "./thread-session-options.js";
+import {
+  hostRpcTargetProbe,
+  routeWaitingStartMove,
+  type StartMoveTargetProbe,
+} from "./thread-start-move.js";
+
+type Choice = Extract<IdleMoveRequest, { kind: "move" }>;
+
+type Owner = { threadId: string; ownerUserId: string };
+
+type Args = Choice & Owner;
+
+const running = new WeakMap<DbConnection, Map<string, AbortController>>();
+
+function source(deps: AppDeps, owner: Owner) {
+  const thread = getThread(deps.db, owner.threadId);
+
+  if (
+    !thread ||
+    thread.ownerUserId !== owner.ownerUserId ||
+    thread.deletedAt !== null
+  )
+    throw new ApiError(404, "thread_not_found", "Chat not found.");
+  assertOrdinaryThread(deps.db, thread.id);
+
+  if (
+    thread.status !== "idle" ||
+    !thread.environmentId ||
+    thread.archivedAt !== null ||
+    thread.parentThreadId ||
+    thread.lifecycleOwnerThreadId ||
+    thread.pluginHome ||
+    thread.quiet ||
+    thread.sourceThreadId ||
+    thread.originKind ||
+    thread.originPluginId ||
+    thread.visibility !== "visible" ||
+    thread.claudeProfileBinding ||
+    thread.shelvedAt !== null ||
+    getNativeThreadImport(deps.db, thread.id)
+  )
+    idleConflict("Only an idle, independent chat can move.");
+  const { db } = deps;
+
+  if (
+    getThreadStartupContext(db, thread.id) !== null ||
+    getExplicitClaim(db, thread.id) ||
+    hasThreadUpdateBackgroundWork(db, thread.id) ||
+    isThreadQueueAutoSendPaused(db, thread.id) ||
+    listPendingInteractionsByThread(db, {
+      threadId: thread.id,
+      statuses: ["pending", "resolving"],
+    }).length ||
+    getActiveTurnId(deps, thread.id) !== null ||
+    findLatestUnresolvedClientTurnRequestIdAfterSequence(db, {
+      threadId: thread.id,
+      afterSequence:
+        findLastCompletedRootStoredTurn(db, { threadId: thread.id })
+          ?.completedSequence ?? 0,
+    }) ||
+    hasLiveThreadStartInFlight(thread.id) ||
+    hasLiveThreadStopInFlight(thread.id) ||
+    isThreadContinuationInFlight(thread.id) ||
+    listQueuedThreadMessages(db, thread.id, { includeClaimed: true }).length
+  )
+    idleConflict(
+      "Finish pending work and clear the queue before moving this chat.",
+    );
+  requireDispatchableProviderThreadId(deps, thread.id);
+  const pin = getThreadPluginMetadata(db, thread.id, OVERFLOW_PLUGIN_ID);
+
+  if (
+    pin.corrupt ||
+    (pin.metadata.machinePinned !== undefined &&
+      typeof pin.metadata.machinePinned !== "boolean")
+  )
+    idleConflict("This chat’s machine preference cannot be verified.");
+  const environment = getEnvironment(db, thread.environmentId);
+
+  if (
+    !environment ||
+    !environment.path ||
+    environment.status !== "ready" ||
+    environment.teardownStatus !== null ||
+    isSharedRunWorkspace(environment.resource) ||
+    environment.projectId !== thread.projectId
+  )
+    idleConflict("The current workspace is unavailable.");
+  const provider = environment.environmentProviderId;
+
+  const registered = getProjectSourceByHost(
+    db,
+    thread.projectId,
+    environment.hostId,
+  );
+
+  if (
+    provider !== providers.personalWorkspace &&
+    (provider !== providers.projectCheckout ||
+      environment.path !== registered?.path ||
+      !isDefaultCheckout(
+        environment.environmentProviderSelection?.inputs ?? null,
+        registered.path,
+      ))
+  )
+    idleConflict(
+      "Use a personal workspace or the project’s default checkout. Temporary copies cannot move again.",
+    );
+  assertHostAllowsExecutionForUser(deps, {
+    hostId: environment.hostId,
+    ownerUserId: owner.ownerUserId,
+    ownerOnly: true,
+  });
+  const sequence = getLatestThreadSequence(db, { threadId: thread.id });
+
+  return {
+    thread,
+    environment,
+    registered,
+    provider,
+    sequence,
+    pin: pin.metadata.machinePinned,
+  };
+}
+
+function target(
+  deps: AppDeps,
+  current: ReturnType<typeof source>,
+  hostId: string,
+  includeLocalEdits: boolean,
+) {
+  const { thread, environment, provider, registered } = current;
+  const origin = environment.hostId;
+
+  if (
+    isServerMoveFrozen(deps.db) ||
+    isServerMoveSnapshotFenced(deps.db) ||
+    isServerUpdateDraining(deps, hostId) ||
+    isHostUpdateDraining(deps, origin)
+  )
+    idleConflict("A machine is updating. Try the move again later.");
+
+  if (hostId === origin) idleConflict("The chat is already on this machine.");
+  assertHostAllowsExecutionForUser(deps, {
+    hostId,
+    ownerUserId: thread.ownerUserId,
+    ownerOnly: true,
+  });
+  const host = getHost(deps.db, hostId);
+  const session = deps.hub.getDaemonSessionIdForHost(hostId);
+
+  if (
+    !host ||
+    host.type !== "persistent" ||
+    host.phase !== "active" ||
+    host.availability !== "available" ||
+    !session ||
+    getNonDestroyedHostWithStatus(deps, hostId)?.status !== "connected"
+  )
+    idleConflict("Choose an available, connected machine.");
+
+  if (
+    provider === providers.projectCheckout &&
+    getNonDestroyedHostWithStatus(deps, origin)?.status !== "connected"
+  )
+    idleConflict("Reconnect the original machine to copy its checkout.");
+
+  if (
+    includeLocalEdits &&
+    (provider !== providers.projectCheckout || !environment.isGitRepo)
+  )
+    idleConflict("Local edits are only available for Git checkouts.");
+  const execution = buildExecutionOptionsNow(deps, {}, { threadId: thread.id });
+
+  if (
+    clampPermissionModeToCeiling({
+      ceiling: host.maxPermissionMode,
+      permissionMode: execution.permissionMode,
+    }) !== execution.permissionMode
+  )
+    idleConflict("The machine’s permission ceiling is too low.");
+
+  const route = routeWaitingStartMove(provider, {
+    inputs: null,
+    originHostId: origin,
+    originSourcePath: registered?.path ?? null,
+    ...(provider === providers.projectCheckout
+      ? {
+          includeLocalEdits,
+          ...(!environment.isGitRepo && registered
+            ? { folderSourceId: registered.id }
+            : {}),
+        }
+      : {}),
+    targetHasCheckout: false,
+    temporaryCopyAvailable:
+      getEnvironmentProvider(TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID) !==
+      undefined,
+  });
+
+  if ("kind" in route) idleConflict(route.message);
+  const record = getEnvironmentProvider(route.environmentProviderId);
+
+  if (!record) idleConflict("Required workspace provider unavailable.");
+  const selections = resolvePendingThreadSessionOptions(deps.db, thread.id);
+
+  return {
+    execution,
+    route,
+    record,
+    selections,
+    version: JSON.stringify([
+      thread.providerId,
+      current.pin,
+      getThreadHistoryEpoch(deps.db, thread.id),
+      record.pluginId,
+      registered?.id,
+      environment.path,
+      execution,
+      selections,
+      session,
+      route,
+    ]),
+  };
+}
+
+function safeReason(error: unknown) {
+  return error instanceof ApiError && error.status < 500
+    ? error.message
+    : "Could not prepare this machine. Check its connection and workspace.";
+}
+
+export async function listIdleMachines(
+  deps: AppDeps,
+  owner: Owner,
+): Promise<IdleMoveListing | null> {
+  const candidate = getThread(deps.db, owner.threadId);
+
+  if (
+    !candidate ||
+    candidate.status !== "idle" ||
+    listQueuedThreadMessages(deps.db, owner.threadId, { includeClaimed: true })
+      .length
+  )
+    return null;
+  const current = source(deps, owner);
+  const { environment, thread, provider, sequence } = current;
+  idleHistory(deps.db, thread, sequence);
+  const project = provider === providers.projectCheckout;
+
+  const notice = project
+    ? environment.isGitRepo
+      ? "Temporary copy. Setup hooks may run. This copy cannot move again."
+      : "Agent workspace only. Project files stay here. This copy cannot move again."
+    : "Personal workspace. Only portable attachments follow.";
+
+  const machines = await Promise.all(
+    listPublicHosts(deps.db, { ownerUserId: owner.ownerUserId })
+      .filter((h) => h.id !== environment.hostId)
+      .map(async (h) => {
+        const info = { hostId: h.id, name: h.name };
+
+        try {
+          const { route } = target(deps, current, h.id, false);
+
+          return {
+            ...info,
+            eligible: true,
+            environmentProviderId: route.environmentProviderId,
+            reason: await idleMoveFilePreview(deps, thread, h.id),
+          };
+        } catch (error) {
+          return {
+            ...info,
+            eligible: false,
+            environmentProviderId: null,
+            reason: safeReason(error),
+          };
+        }
+      }),
+  );
+
+  return {
+    machines,
+    originHostId: environment.hostId,
+    environmentId: environment.id,
+    sequence,
+    supportsLocalEdits: project && !!environment.isGitRepo,
+    activeMoveId: idleMoveAttempt(deps.db, thread.id)?.moveId ?? null,
+    notice: notice + " Pin this chat to the chosen machine. No agent starts.",
+  };
+}
+
+function check(deps: AppDeps, args: Args) {
+  const current = source(deps, args);
+
+  if (
+    current.sequence !== args.expectedSequence ||
+    current.environment.id !== args.expectedEnvironmentId ||
+    current.environment.hostId !== args.expectedHostId
+  )
+    idleConflict("The chat changed. Refresh and choose a machine again.");
+  const checked = target(deps, current, args.hostId, args.includeLocalEdits);
+
+  return { ...current, ...checked };
+}
+
+async function prepareAndCommit(
+  deps: AppDeps,
+  args: Args,
+  signal: AbortSignal,
+  probe: StartMoveTargetProbe,
+) {
+  const initial = check(deps, args);
+
+  const { thread, route, execution, selections, record, sequence, version } =
+    initial;
+
+  const checkCheckout = async () => {
+    if (
+      !(await sourceReady(deps, {
+        ...initial,
+        route: { includeLocalEdits: args.includeLocalEdits },
+      }))
+    )
+      idleConflict(
+        "Check the original workspace for local edits or choose Include local edits.",
+      );
+  };
+
+  const { threadId, hostId, ownerUserId, moveId } = args;
+
+  const verify = () => {
+    signal.throwIfAborted();
+
+    if (
+      idleMoveAttempt(deps.db, threadId)?.moveId !== moveId ||
+      check(deps, args).version !== version
+    )
+      idleConflict("The chat or its destination changed while moving.");
+
+    if (route.environmentProviderId === TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID)
+      verifyCopySource(deps, {
+        projectId: thread.projectId,
+        ownerUserId,
+        hostId,
+        inputs: route.inputs,
+        idleOrigin: args.expectedHostId,
+      });
+  };
+
+  const provider = { hostId, providerId: thread.providerId, ownerUserId };
+  idleHistory(deps.db, thread, sequence);
+
+  const checkProvider = async () => {
+    if (!(await probe.agentReady(provider)))
+      idleConflict("The agent is unavailable on the destination.");
+
+    if (
+      !(await probe.modelOffered({
+        ...provider,
+        model: execution.model,
+        selections,
+      }))
+    )
+      idleConflict(
+        "The model or its options are unavailable on the destination.",
+      );
+  };
+
+  await checkProvider();
+  verify();
+  await checkCheckout();
+  verify();
+
+  const operation = await resolveProviderOperationContext(
+    deps,
+    { ...thread, environmentId: null },
+    {
+      type: "provider",
+      environmentProviderId: route.environmentProviderId,
+      inputs: route.inputs,
+      machine: { type: "existing", hostId },
+      selectionResolved: false,
+    },
+    record,
+    null,
+  );
+
+  if (!operation || operation.host.id !== hostId)
+    idleConflict("Unable to prepare the selected workspace.");
+  verify();
+
+  const files = await prepareIdleMoveFiles(deps, {
+    thread,
+    hostId,
+    moveId,
+    signal,
+  });
+
+  verify();
+
+  const previous = getPreparingEnvironment(deps.db, threadId);
+
+  if (previous && previous.teardownStatus !== "removed")
+    idleConflict("The previous workspace is still being cleaned up.");
+
+  const decision = prepareProviderEnvironment(deps, record, operation, {
+    advance: false,
+  });
+
+  if (decision.action === "reject") idleConflict(decision.message);
+  const reserved = getPreparingEnvironment(deps.db, threadId);
+
+  if (!reserved || reserved.status !== "creating" || reserved.hostId !== hostId)
+    idleConflict("Unable to reserve the workspace.");
+
+  const ready = await prepareDetachedWorkspace(
+    deps,
+    record,
+    reserved,
+    operation,
+    signal,
+    verify,
+  );
+
+  verify();
+  await checkCheckout();
+  await checkProvider();
+  verify();
+  deps.db.transaction(
+    (tx) => {
+      verify();
+      files(tx);
+      const environment = getEnvironment(tx, ready.id);
+
+      if (
+        !environment ||
+        environment.teardownStatus !== null ||
+        environment.ownerThreadId !== threadId ||
+        environment.status !== "ready" ||
+        !environment.path ||
+        environment.hostId !== hostId ||
+        environment.projectId !== thread.projectId
+      )
+        idleConflict("The destination is no longer ready.");
+      markProviderEnvironmentAttached(tx, threadId, ready.id);
+      updateThread(tx, noopNotifier, threadId, { environmentId: ready.id });
+
+      if (
+        !patchThreadPluginMetadata(tx, {
+          threadId,
+          pluginId: OVERFLOW_PLUGIN_ID,
+          set: { machinePinned: true },
+          remove: [],
+        }).ok
+      )
+        idleConflict("Unable to pin this chat. Check its machine preferences.");
+
+      const boundary = appendThreadEventInTransaction(tx, {
+        type: "system/operation",
+        threadId,
+        environmentId: ready.id,
+        scope: threadScope(),
+        data: {
+          operation: "idle_machine_move",
+          operationId: moveId,
+          status: "completed",
+          message: `Idle on ${operation.host.name}.`,
+        },
+      });
+
+      const changed = tx
+        .update(threadIdleMoves)
+        .set({ status: "moved", sequence: boundary })
+        .where(
+          and(
+            eq(threadIdleMoves.moveId, moveId),
+            eq(threadIdleMoves.status, "preparing"),
+          ),
+        )
+        .run();
+
+      if (changed.changes !== 1)
+        idleConflict("This move is no longer current.");
+    },
+    { behavior: "immediate" },
+  );
+  deps.hub.notifyThread(
+    threadId,
+    ["events-appended", "environment-changed"],
+    audienceForThread(deps.db, threadId),
+  );
+}
+
+function outcome(row: typeof threadIdleMoves.$inferSelect): IdleMoveResult {
+  return { moveId: row.moveId, kind: row.status, message: row.detail };
+}
+
+export function recoverIdleMoves(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+) {
+  const active = running.get(deps.db);
+
+  for (const row of deps.db
+    .select()
+    .from(threadIdleMoves)
+    .where(eq(threadIdleMoves.status, "preparing"))
+    .all()) {
+    if (active?.has(row.moveId)) continue;
+    deps.db
+      .update(threadIdleMoves)
+      .set({
+        status: "failed",
+        detail:
+          "The coordinator restarted before the move completed. Check the workspace before retrying.",
+      })
+      .where(
+        and(
+          eq(threadIdleMoves.moveId, row.moveId),
+          eq(threadIdleMoves.status, "preparing"),
+        ),
+      )
+      .run();
+    void cancelProviderEnvironmentCreation(deps, row.threadId).catch(() =>
+      deps.logger.warn(
+        { threadId: row.threadId },
+        "Interrupted move cleanup pending",
+      ),
+    );
+  }
+}
+
+export async function moveIdleThread(
+  deps: AppDeps,
+  args: Owner & IdleMoveRequest,
+  probe: StartMoveTargetProbe = hostRpcTargetProbe(deps),
+): Promise<IdleMoveResult> {
+  const { db } = deps;
+  const { threadId, moveId } = args;
+  const thread = getThread(db, threadId);
+
+  if (
+    !thread ||
+    thread.ownerUserId !== args.ownerUserId ||
+    thread.deletedAt !== null
+  )
+    throw new ApiError(404, "thread_not_found", "Chat not found.");
+  const active = running.get(db) ?? new Map<string, AbortController>();
+  running.set(db, active);
+
+  const saved = db
+    .select()
+    .from(threadIdleMoves)
+    .where(eq(threadIdleMoves.moveId, moveId))
+    .get();
+
+  if (saved && saved.threadId !== threadId)
+    idleConflict("Move ID already in use.");
+
+  if (args.kind !== "move") {
+    if (!saved) idleConflict("No matching move. Refresh the chat.");
+
+    if (args.kind === "cancel" && saved.status === "preparing")
+      active.get(moveId)?.abort();
+
+    return outcome(saved);
+  }
+
+  const request = JSON.stringify([
+    args.expectedEnvironmentId,
+    args.expectedHostId,
+    args.expectedSequence,
+    args.hostId,
+    args.includeLocalEdits,
+  ]);
+
+  if (saved) {
+    if (saved.request !== request)
+      idleConflict("This move ID belongs to a different request.");
+
+    return outcome(saved);
+  }
+
+  const controller = new AbortController();
+
+  const signal = AbortSignal.any([
+    controller.signal,
+    AbortSignal.timeout(30 * 60_000),
+  ]);
+
+  return withThreadContextClearGuard(threadId, async () => {
+    db.transaction(
+      (tx) => {
+        check(deps, args);
+
+        if (idleMoveAttempt(tx, threadId))
+          idleConflict("A move is already being prepared.");
+
+        const pending = getPreparingEnvironment(tx, threadId);
+
+        if (pending && pending.teardownStatus !== "removed")
+          idleConflict("Workspace setup is already in progress.");
+        tx.insert(threadIdleMoves)
+          .values({
+            threadId,
+            moveId,
+            targetHostId: args.hostId,
+            status: "preparing",
+            request,
+            createdAt: Date.now(),
+          })
+          .run();
+      },
+      { behavior: "immediate" },
+    );
+    active.set(moveId, controller);
+
+    try {
+      await prepareAndCommit(deps, args, signal, probe);
+    } catch (error) {
+      const cancelled = controller.signal.aborted;
+
+      const detail = cancelled
+        ? "Move cancelled."
+        : signal.aborted
+          ? "Move expired. Check your workspace before retrying."
+          : safeReason(error);
+
+      const changed = db
+        .update(threadIdleMoves)
+        .set({ status: cancelled ? "cancelled" : "failed", detail })
+        .where(
+          and(
+            eq(threadIdleMoves.moveId, moveId),
+            eq(threadIdleMoves.status, "preparing"),
+          ),
+        )
+        .run();
+
+      if (changed.changes === 1) {
+        await cancelProviderEnvironmentCreation(deps, threadId).catch(() =>
+          deps.logger.warn({ threadId }, "Move cleanup pending"),
+        );
+      }
+    } finally {
+      active.delete(moveId);
+    }
+
+    const result = db
+      .select()
+      .from(threadIdleMoves)
+      .where(eq(threadIdleMoves.moveId, moveId))
+      .get();
+
+    if (!result) idleConflict("This chat is no longer available.");
+
+    return outcome(result);
+  });
+}

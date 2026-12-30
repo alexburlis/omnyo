@@ -129,7 +129,7 @@ export function insertThreadPluginMetadata(
 }
 
 export function patchThreadPluginMetadata(
-  db: DbConnection,
+  db: DbQueryConnection,
   input: ThreadPluginMetadataPatch,
 ): ThreadPluginMetadataPatchResult {
   return db.transaction(

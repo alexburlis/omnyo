@@ -461,6 +461,7 @@ export const forkThreadRequestSchema = z
 export type ForkThreadRequest = z.infer<typeof forkThreadRequestSchema>;
 
 const sendMessageRequestFieldsSchema = z.object({
+  expectedEnvironmentId: z.string().min(1).optional(),
   requestId: clientTurnRequestIdSchema.optional(),
   input: z.array(promptInputSchema).min(1),
   model: z.string().optional(),
@@ -639,6 +640,39 @@ export type ThreadStartMachinesResponse = z.infer<
   typeof threadStartMachinesResponseSchema
 >;
 
+export const idleMoveRequestSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("move"),
+      moveId: z.string().uuid(),
+      hostId: z.string().min(1),
+      expectedHostId: z.string().min(1),
+      expectedEnvironmentId: z.string().min(1),
+      expectedSequence: z.number().int().nonnegative(),
+      includeLocalEdits: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({ kind: z.enum(["status", "cancel"]), moveId: z.string().uuid() })
+    .strict(),
+]);
+
+export type IdleMoveRequest = z.infer<typeof idleMoveRequestSchema>;
+
+export interface IdleMoveResult {
+  kind: "preparing" | "moved" | "cancelled" | "failed";
+  moveId: string;
+  message: string | null;
+}
+
+export interface IdleMoveListing extends ThreadStartMachinesResponse {
+  environmentId: string;
+  sequence: number;
+  activeMoveId: string | null;
+  supportsLocalEdits: boolean;
+  notice: string;
+}
+
 export const retryTurnRequestSchema = z
   .object({
     turnRequestId: clientTurnRequestIdSchema.nullable().default(null),
@@ -803,6 +837,7 @@ export const sendQueuedMessageModeSchema = z.enum(["auto", "steer"]);
 export type SendQueuedMessageMode = z.infer<typeof sendQueuedMessageModeSchema>;
 
 export const createQueuedMessageRequestSchema = z.object({
+  expectedEnvironmentId: z.string().min(1).optional(),
   input: z.array(promptInputSchema).min(1),
   model: z.string().optional(),
   serviceTier: serviceTierSchema.optional(),

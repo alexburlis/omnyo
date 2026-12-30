@@ -144,6 +144,7 @@ import {
 } from "./thread-commands.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
 import { ApiError } from "../../errors.js";
+import { pendingIdleHistory, idleMoveAttempt } from "./idle-move-state.js";
 import { overflowRoute, overflowHookActive } from "./automatic-overflow.js";
 import { resolveNativeImportFork } from "./native-import-fork.js";
 import { isHostUnavailableApiError } from "../hosts/online-rpc.js";
@@ -2354,6 +2355,7 @@ function dispatchThreadStartFromRequest(
         !currentThread ||
         currentThread.deletedAt !== null ||
         currentThread.archivedAt !== null ||
+        idleMoveAttempt(tx, args.threadId) ||
         currentThread.status === "stopping"
       ) {
         return {
@@ -2380,6 +2382,7 @@ function dispatchThreadStartFromRequest(
           );
 
           if (
+            pendingIdleHistory(tx, args.threadId) !== null ||
             !overflowHookActive() ||
             route.kind !== "explicit" ||
             route.existingChats === "off" ||

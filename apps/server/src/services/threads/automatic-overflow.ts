@@ -250,6 +250,7 @@ export function verifyCopySource(
     hostId: string;
     inputs: JsonValue | null;
     automaticOrigin?: string;
+    idleOrigin?: string;
   },
 ): void {
   const { inputs, hostId, ownerUserId, projectId, automaticOrigin } = args;
@@ -277,7 +278,8 @@ export function verifyCopySource(
     source === hostId ||
     registered?.path !== inputs.sourcePath ||
     (inputs.folderSourceId !== undefined &&
-      (!automaticOrigin || inputs.folderSourceId !== registered.id))
+      (!(automaticOrigin || args.idleOrigin) ||
+        inputs.folderSourceId !== registered.id))
   )
     throw invalid();
 
@@ -287,6 +289,16 @@ export function verifyCopySource(
       ownerUserId,
       ownerOnly: true,
     });
+
+  if (args.idleOrigin !== undefined) {
+    if (
+      source !== args.idleOrigin ||
+      typeof inputs.includeLocalEdits !== "boolean"
+    )
+      throw invalid();
+
+    return;
+  }
 
   if (automaticOrigin === undefined) {
     if (inputs.includeLocalEdits !== undefined) throw invalid();

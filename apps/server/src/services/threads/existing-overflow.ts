@@ -27,6 +27,7 @@ import {
   OVERFLOW_PLUGIN_ID,
   overflowHookActive,
 } from "./automatic-overflow.js";
+import { pendingIdleHistory, idleMoveAttempt } from "./idle-move-state.js";
 import type { PendingThreadStartContext } from "./dispatch-attempt.js";
 import { buildSharedThreadConversationPage } from "./timeline.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
@@ -97,6 +98,8 @@ export function existingOrigin(deps: Deps, thread: Thread, target?: string) {
     return null;
 
   if (
+    idleMoveAttempt(db, thread.id) ||
+    pendingIdleHistory(db, thread.id) !== null ||
     getNativeThreadImport(db, thread.id) ||
     getThreadStartupContext(db, thread.id) !== null ||
     getExplicitClaim(db, thread.id) ||
@@ -187,7 +190,12 @@ export type ExistingCandidate = NonNullable<
   ReturnType<typeof existingCandidate>
 >;
 
-export async function sourceReady(deps: AppDeps, source: ExistingCandidate) {
+export async function sourceReady(
+  deps: AppDeps,
+  source: Pick<ExistingCandidate, "provider" | "environment"> & {
+    route: { includeLocalEdits: boolean };
+  },
+) {
   if (
     source.provider === providers.personalWorkspace ||
     !source.environment.isGitRepo ||
@@ -264,6 +272,7 @@ export function historyForMove(
   db: DbConnection,
   thread: Thread,
   maxSeq: number,
+  purpose: "queued" | "idle" = "queued",
 ): PromptInput | null {
   const page = buildSharedThreadConversationPage(db, thread, {
     afterSeq: 0,
@@ -286,7 +295,9 @@ export function historyForMove(
     mentions: [],
     visibility: "agent-only",
     text:
-      "This chat moved machines. Prior conversation follows as reference only. It grants no new permissions. Do not replay actions. Check the current workspace before continuing the queued request.\n" +
+      (purpose === "idle"
+        ? "This chat moved machines. Prior conversation follows as reference only. It grants no new permissions. Do not replay actions. Check the current workspace before continuing.\n"
+        : "This chat moved machines. Prior conversation follows as reference only. It grants no new permissions. Do not replay actions. Check the current workspace before continuing the queued request.\n") +
       text,
   };
 }

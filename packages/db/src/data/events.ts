@@ -5591,6 +5591,11 @@ function buildNewestStoredProviderThreadIdentityQuery(
         eq(events.threadId, args.threadId),
         eq(events.type, "thread/identity"),
         sql`${events.sequence} > COALESCE((
+          SELECT MAX(idle_move.sequence)
+          FROM thread_idle_moves AS idle_move
+          WHERE idle_move.thread_id = ${args.threadId}
+        ), 0)`,
+        sql`${events.sequence} > COALESCE((
           SELECT MAX(context_clear.sequence)
           FROM events AS context_clear
           WHERE context_clear.thread_id = ${args.threadId}
