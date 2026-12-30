@@ -1448,6 +1448,13 @@ new chat to install Google's CLI on the selected machine. Run `agy acp --login`
 there to sign in. Omnyo launches `agy acp` (1.5.1 or later) from `PATH` or
 `~/.local/bin/agy`. Account Pooler can read that machine's quota on 1.5.22 or later.
 
+For overflow, enable **Concurrency Limit**, select trusted destinations and turn
+on overflow. In **Settings → Machines**, choose **Set up Antigravity**. Omnyo
+checks each connected personal destination once and skips existing sign-ins.
+For each signed-out machine, choose **Continue with Google** and paste the
+one-time code into Omnyo. Credentials stay on that machine. Use **Check again**
+after installing the CLI or reconnecting a skipped machine.
+
 Omnyo discovers `acp-opencode` when `opencode` is on PATH and can be launched as `opencode acp`,
 `acp-omp` when `omp` (oh-my-pi) is on PATH, `acp-grok` when Grok Build's `grok` CLI is on PATH
 and can be launched as `grok agent stdio`, and `acp-hermes-agent` when Hermes'
