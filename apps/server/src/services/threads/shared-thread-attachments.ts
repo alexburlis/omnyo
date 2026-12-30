@@ -4,6 +4,7 @@ import {
   getLatestThreadSequence,
   type DbConnection,
 } from "@omnyo/db";
+import { MANAGED_FILE_PREFIX } from "@omnyo/domain";
 import { and, eq, isNull, isNotNull } from "drizzle-orm";
 import type { RequestPrincipal } from "../../request-context.js";
 import { requirePublicThread } from "../lib/entity-lookup.js";
@@ -48,7 +49,11 @@ export function listSharedThreadAttachments(
       ),
     )
     .all()
-    .filter((attachment) => visiblePaths.has(attachment.path))
+    .filter(
+      (attachment) =>
+        !attachment.path.startsWith(MANAGED_FILE_PREFIX) &&
+        visiblePaths.has(attachment.path),
+    )
     .map((attachment) => ({
       ...attachment,
       url: `/api/v1/projects/${encodeURIComponent(attachment.projectId)}/attachments/content?threadId=${encodeURIComponent(threadId)}&path=${encodeURIComponent(attachment.path)}`,

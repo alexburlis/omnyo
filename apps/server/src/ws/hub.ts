@@ -1185,6 +1185,15 @@ export class NotificationHub implements DbNotifier {
   private readonly seatbeltSessions = new Set<string>();
 
   private readonly catalogRevisionSessions = new Set<string>();
+  private readonly managedFileSessions = new Set<string>();
+
+  recordManagedFileSupport(sessionId: string): void {
+    this.managedFileSessions.add(sessionId);
+  }
+
+  supportsManagedFiles(sessionId: string): boolean {
+    return this.managedFileSessions.has(sessionId);
+  }
   private readonly forcedUpdateStopSessions = new Set<string>();
   private readonly antigravityLoginSessions = new Set<string>();
 
@@ -1314,6 +1323,7 @@ export class NotificationHub implements DbNotifier {
     this.contentSearchSessions.delete(sessionId);
     this.seatbeltSessions.delete(sessionId);
     this.catalogRevisionSessions.delete(sessionId);
+    this.managedFileSessions.delete(sessionId);
     this.forcedUpdateStopSessions.delete(sessionId);
     this.antigravityLoginSessions.delete(sessionId);
     this.daemonSessionLocalApiPortsBySessionId.delete(sessionId);

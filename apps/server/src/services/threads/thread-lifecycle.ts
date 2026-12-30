@@ -9,6 +9,7 @@ import {
   getExplicitClaim,
   rejectExplicitDispatch,
 } from "../inbox/explicit-dispatch.js";
+import { hasManagedContext } from "../projects/managed-context.js";
 import { purgeHistoryCacheThread } from "./history-cache-writer.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
@@ -2380,6 +2381,7 @@ function dispatchThreadStartFromRequest(
           );
 
           if (
+            hasManagedContext(deps.db, currentThread) ||
             !overflowHookActive() ||
             route.kind !== "explicit" ||
             route.existingChats === "off" ||

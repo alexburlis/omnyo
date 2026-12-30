@@ -8,7 +8,8 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { encodeClientTurnRequestIdNumber } from "@omnyo/domain";
+import { createHash } from "node:crypto";
+import { managedFileKey, encodeClientTurnRequestIdNumber } from "@omnyo/domain";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FetchProjectAttachment } from "../project-attachments.js";
@@ -46,6 +47,48 @@ afterEach(async () => {
 });
 
 describe("prompt attachment staging", () => {
+  it("verifies the staged working copy without buffering it via the legacy downloader", async () => {
+    const { args, stagingDir } = await stagingFixture();
+    const bytes = Buffer.from("managed contents");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const id = "file-1";
+    const dir = path.join(stagingDir, id);
+    await mkdir(dir, { recursive: true });
+    const file = path.join(dir, "file-clip.txt");
+    await writeFile(file, bytes);
+    const fetchProjectAttachment = vi.fn<FetchProjectAttachment>();
+
+    const input = [
+      {
+        type: "localFile" as const,
+        name: "clip.txt",
+        path: managedFileKey({
+          threadId: args.threadId,
+          hostId: "host_1",
+          id,
+          sha256,
+          sizeBytes: bytes.length,
+        }),
+      },
+    ];
+
+    const staged = await stagePromptAttachments({
+      ...args,
+      input,
+      fetchProjectAttachment,
+    });
+
+    expect(staged.input[0]).toMatchObject({ path: file });
+    await staged.cleanup();
+    expect(await readFile(file)).toEqual(bytes);
+    await writeFile(file, "edited");
+    await expect(
+      stagePromptAttachments({ ...args, input, fetchProjectAttachment }),
+    ).rejects.toThrow();
+    expect(await readFile(file, "utf8")).toEqual("edited");
+    expect(fetchProjectAttachment).not.toHaveBeenCalled();
+  });
+
   it("overlaps bounded downloads across groups and stages files in input order", async () => {
     const { args, stagingDir } = await stagingFixture();
     const firstDownload = createDeferredPromise<void>();
