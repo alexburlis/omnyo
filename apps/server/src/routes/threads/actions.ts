@@ -29,8 +29,16 @@ import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
 import {
   assertHostAllowedForCaller,
+  assertNotMachineGate,
+  assertNotThreadCaller,
+  getRequestAuthSource,
   getRequestPrincipal,
 } from "../../request-context.js";
+import {
+  listIdleMachines,
+  moveIdleThread,
+} from "../../services/threads/idle-move.js";
+import { assertIdlePlacement } from "../../services/threads/idle-move-state.js";
 import { audienceForThread, audienceForUser } from "../../ws/audience.js";
 import { acknowledgeOwnerMessageNow, requestInboxActor } from "../inbox.js";
 import { createHash } from "node:crypto";
@@ -356,6 +364,7 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
+    assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
     const actor = requestInboxActor(context);
 
     assertInteractiveOnlyProviderAllowed(deps, {
@@ -1071,6 +1080,50 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
     return context.json({ ok: true });
   });
 
+  const idleOwner = (
+    context: Parameters<typeof getRequestPrincipal>[0] &
+      Parameters<typeof assertNotThreadCaller>[0],
+    threadId: string,
+  ) => {
+    assertNotMachineGate(context, "move chats");
+    assertNotThreadCaller(context, "move chats");
+    const source = getRequestAuthSource(context);
+
+    if (
+      (source !== "local-owner" && source !== "gate-session") ||
+      requestInboxActor(context).kind !== "owner"
+    )
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Only the chat owner may move a chat.",
+      );
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const thread = requirePublicThread(deps.db, threadId, ownerUserId);
+
+    if (thread.ownerUserId !== ownerUserId)
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Only the chat owner may move a chat.",
+      );
+
+    return { threadId, ownerUserId };
+  };
+
+  get(routes.idleMachines, async (context) =>
+    context.json(
+      await listIdleMachines(deps, idleOwner(context, context.req.param("id"))),
+    ),
+  );
+  post(routes.idleMove, async (context, payload) =>
+    context.json(
+      await moveIdleThread(deps, {
+        ...payload,
+        ...idleOwner(context, context.req.param("id")),
+      }),
+    ),
+  );
   get(routes.startMachines, async (context, query) => {
     const thread = requirePublicThread(
       deps.db,

@@ -12,6 +12,7 @@ import { ApiError } from "../../errors.js";
 import { audienceForThread } from "../../ws/audience.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
+import { assertIdleDraft } from "./idle-move-state.js";
 import { attemptDispatch } from "./dispatch-attempt.js";
 import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
 import { requireThreadCommandEnvironment } from "./thread-command-environment.js";
@@ -31,6 +32,8 @@ export async function acceptThreadSendRequest(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: AcceptThreadSendRequestArgs,
 ): Promise<SendMessageResponse> {
+  if (args.actor?.kind === "owner")
+    assertIdleDraft(deps.db, args.thread, args.payload);
   assertInteractiveOnlyProviderAllowed(deps, {
     providerId: args.thread.providerId,
     actor: args.actor ?? OWNER_ACTOR,

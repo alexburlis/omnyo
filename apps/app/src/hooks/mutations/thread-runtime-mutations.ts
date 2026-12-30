@@ -94,6 +94,7 @@ import {
   type ThreadBannerCancellationTransaction,
   type UpdateQueuedMessageTransaction,
 } from "../cache-owners/thread-runtime-cache-owner";
+import { expectedChatEnvironment } from "../cache-owners/thread-state-cache-owner";
 import { resolvePendingProjectId } from "../cache-owners/project-cache-owner";
 import {
   invalidateThreadBannerQueries,
@@ -491,6 +492,7 @@ function threadMessageSendMutation({
       const request = {
         requestId,
         threadId: id,
+        ...expectedChatEnvironment(queryClient, id),
         input,
         model,
         serviceTier,
@@ -583,6 +585,7 @@ function threadQueuedMessageCreateMutation({
 
       const request = {
         threadId: id,
+        ...expectedChatEnvironment(queryClient, id),
         input,
         model,
         serviceTier,

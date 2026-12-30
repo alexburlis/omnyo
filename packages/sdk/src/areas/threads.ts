@@ -84,6 +84,9 @@ import type {
   ResolveThreadMentionsResponse,
   RetryTurnRequest,
   RetryTurnResponse,
+  IdleMoveRequest,
+  IdleMoveListing,
+  IdleMoveResult,
   ThreadStartMachineRequestInput,
   ThreadStartMachineResponse,
   ThreadStartMachinesResponse,
@@ -834,6 +837,12 @@ export interface ThreadsArea {
   restoreEnvironment(
     args: ThreadActionArgs,
   ): Promise<ThreadRestoreEnvironmentResult>;
+  experimental_listIdleMachines(
+    args: ThreadActionArgs,
+  ): Promise<IdleMoveListing | null>;
+  experimental_moveIdle(
+    args: ThreadActionArgs & IdleMoveRequest,
+  ): Promise<IdleMoveResult>;
   experimental_listStartMachines(
     args: ThreadActionArgs & { pluginId?: string },
   ): Promise<ThreadStartMachinesResponse>;
@@ -971,6 +980,9 @@ function updateJson(args: ThreadUpdateArgs): UpdateThreadRequest {
 
 function sendJson(args: ThreadSendArgs): SendMessageRequest {
   return {
+    ...(args.expectedEnvironmentId
+      ? { expectedEnvironmentId: args.expectedEnvironmentId }
+      : {}),
     requestId: args.requestId,
     input: args.input,
     mode: args.mode,
@@ -1939,6 +1951,22 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       return transport.readJson(
         transport.api.v1.threads["native-sessions"].$get(
           { query },
+          ...signalRequestArgs(signal),
+        ),
+      );
+    },
+    async experimental_listIdleMachines({ threadId, signal }) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"]["idle-machines"].$get(
+          { param: { id: threadId } },
+          ...signalRequestArgs(signal),
+        ),
+      );
+    },
+    async experimental_moveIdle({ threadId, signal, ...json }) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"]["idle-move"].$post(
+          { param: { id: threadId }, json },
           ...signalRequestArgs(signal),
         ),
       );

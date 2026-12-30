@@ -475,12 +475,76 @@ async function invokeRestore(
   return createResultSchema.parse(invocation.value);
 }
 
+/** Prepare an idle destination without attaching it to a live thread or waking dispatch. */
+export async function prepareDetachedWorkspace(
+  deps: Deps,
+  record: PluginEnvironmentProviderRecord,
+  reserved: EnvironmentRow,
+  context: ProviderOperationContext,
+  signal: AbortSignal,
+  recheck: () => void,
+): Promise<EnvironmentRow> {
+  const map = perDbRegistry(environmentOperations, deps.db);
+
+  if (map.has(reserved.id))
+    throw new Error("Workspace setup is already in progress");
+  recheck();
+  await runTrackedOperation({
+    kind: "create",
+    map,
+    key: reserved.id,
+    run: (inner) =>
+      runCreate(
+        deps,
+        record,
+        reserved,
+        context,
+        AbortSignal.any([signal, inner]),
+        recheck,
+      ),
+  }).done;
+  recheck();
+  const row = getPreparingEnvironment(deps.db, context.thread.id);
+
+  if (
+    !row ||
+    row.hostId !== context.host.id ||
+    !row.path ||
+    row.teardownStatus !== null
+  )
+    throw new Error("Workspace creation failed");
+
+  if (row.status === "provisioning") {
+    await runTrackedEnvironmentAttach(deps, {
+      hostId: row.hostId,
+      command: buildEnvironmentProvisionCommand({
+        environmentId: row.id,
+        hostId: row.hostId,
+        path: row.path,
+        initiator: null,
+        setupScriptTimeoutMs: row.providerOwnsPath
+          ? ENVIRONMENT_HOOK_TIMEOUT_MS
+          : null,
+      }),
+      timeoutMs: ENVIRONMENT_HOOK_TIMEOUT_MS + LIVE_DAEMON_COMMAND_TIMEOUT_MS,
+    });
+  }
+
+  const current = getEnvironment(deps.db, row.id);
+
+  if (!current || current.status !== "ready")
+    throw new Error("Workspace did not finish setup");
+
+  return current;
+}
+
 async function runCreate(
   deps: Deps,
   record: PluginEnvironmentProviderRecord,
   provisioning: EnvironmentRow,
   context: ProviderOperationContext,
   outerSignal: AbortSignal,
+  idleCopyCheck?: () => void,
 ): Promise<void> {
   const signal = outerSignal;
   let changed = false;
@@ -496,6 +560,9 @@ async function runCreate(
 
     function assertCopyAllowed() {
       signal.throwIfAborted();
+
+      if (idleCopyCheck && record.pluginId === "environment-temporary-copy")
+        return idleCopyCheck();
       const thread = getThread(deps.db, context.thread.id);
 
       const intent = getThreadProvisionContext(deps.db, context.thread.id)
@@ -786,8 +853,9 @@ async function runCreate(
     });
   } finally {
     if (
-      changed ||
-      getPreparingEnvironment(deps.db, context.thread.id)?.status === "ready"
+      !idleCopyCheck &&
+      (changed ||
+        getPreparingEnvironment(deps.db, context.thread.id)?.status === "ready")
     ) {
       const row = getPreparingEnvironment(deps.db, context.thread.id);
       const startup = getThreadProvisionContext(deps.db, context.thread.id);

@@ -1,3 +1,4 @@
+import { expectedChatEnvironment } from "@/hooks/cache-owners/thread-state-cache-owner";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   buildCreateQueuedFollowUpRequest,
@@ -36,6 +37,7 @@ export async function stageTimelineFollowUp({
   sourceOf: (attachment: PromptDraftAttachment) => File | null;
 }): Promise<boolean> {
   const submissionId = createSubmissionId();
+  const placement = expectedChatEnvironment(queryClient, threadId);
 
   addStagingFollowUp({
     submissionId,
@@ -80,6 +82,7 @@ export async function stageTimelineFollowUp({
         attachments: staged.attachments,
         message: {
           ...message,
+          ...placement,
           input: staged.input.map((part) => ({ ...part, submissionId })),
           messageSource: { kind: "user" },
         },
