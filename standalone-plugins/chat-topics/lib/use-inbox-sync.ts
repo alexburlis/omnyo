@@ -67,7 +67,7 @@ function getStatusOrderSnapshot() {
 }
 
 export function setLocalInboxStatusOrder(next: ReadonlyMap<string, readonly string[]>) {
-  if (next === statusOrderState) return;
+  if (next === statusOrderState || sameStatusOrder(next, statusOrderState)) return;
   statusOrderState = next;
   emitStatusOrder();
 }

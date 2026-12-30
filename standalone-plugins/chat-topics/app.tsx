@@ -119,6 +119,7 @@ import {
 } from "./lib/grouping.ts";
 import { useShelfSidebarThreads, type ShelfPages } from "./lib/plugin-sdk-shelf.ts";
 import { useScrollFade } from "./lib/scroll-fade.ts";
+import { useOrderFreeze, usePinnedSectionedOrder } from "./lib/use-order-freeze.ts";
 import { withHeldShelf, type ShelfSlot } from "./lib/shelf-order.ts";
 import { useShelfReorder } from "./lib/use-shelf-reorder.ts";
 import { readStored, writeStored } from "./lib/storage.ts";
@@ -802,9 +803,12 @@ function ChatList(props: PluginThreadListProps) {
 
   const claimedByCoworkers = useMemo(() => coworkerClaims(knownProjectItems), [knownProjectItems]);
 
+  const frameRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  useScrollFade(scrollRef);
+  useScrollFade(scrollRef, frameRef);
   useListDiagnostics(scrollRef);
+  const orderFreeze = useOrderFreeze(scrollRef);
+  const flushOrder = orderFreeze.flushForUserAction;
   const [hint, setHint] = useState<Hint | null>(null);
   const hintTimer = useRef<number | undefined>(undefined);
   const lastActive = useRef<string | null>(null);
@@ -962,14 +966,18 @@ function ChatList(props: PluginThreadListProps) {
 
   const isFolded = useCallback((key: string, fallback: boolean) => folds[key] ?? fallback, [folds]);
 
-  const toggleFold = useCallback((key: string, fallback: boolean) => {
-    setFolds((previous) => {
-      const next = { ...previous, [key]: !(previous[key] ?? fallback) };
-      writeStored(FOLDS_KEY, next);
+  const toggleFold = useCallback(
+    (key: string, fallback: boolean) => {
+      orderFreeze.flushForUserAction();
+      setFolds((previous) => {
+        const next = { ...previous, [key]: !(previous[key] ?? fallback) };
+        writeStored(FOLDS_KEY, next);
 
-      return next;
-    });
-  }, []);
+        return next;
+      });
+    },
+    [orderFreeze],
+  );
 
   const isInboxSectionFolded = useCallback(
     (key: InboxFoldKey) => inboxSectionFolded(folds, key),
@@ -986,10 +994,18 @@ function ChatList(props: PluginThreadListProps) {
     [toggleFold],
   );
 
-  const changeView = useCallback((next: ViewMode) => {
-    setStoredView(next);
-    writeStored(VIEW_KEY, next);
-  }, []);
+  const changeView = useCallback(
+    (next: ViewMode) => {
+      orderFreeze.flushForUserAction();
+      setStoredView(next);
+      writeStored(VIEW_KEY, next);
+    },
+    [orderFreeze],
+  );
+
+  useEffect(() => {
+    flushOrder();
+  }, [scopeKey, view, flushOrder]);
 
   const endHint = useCallback(() => {
     window.clearTimeout(hintTimer.current);
@@ -1032,6 +1048,78 @@ function ChatList(props: PluginThreadListProps) {
       onNavigate();
     },
     [navigate, onNavigate],
+  );
+
+  const projectGroups = useMemo(() => {
+    if (view === "inbox") return [];
+
+    if (scopedGroup !== null) return [scopedGroup];
+
+    const groups = groupProjects(tree);
+
+    for (const project of projects)
+      if (
+        !groups.some((group) => group.projectId === project.id) &&
+        projectItems.some((group) => group.projectId === project.id && group.items.length > 0)
+      )
+        groups.push(projectGroup(project.id, [], []));
+
+    return groups;
+  }, [view, scopedGroup, tree, projects, projectItems]);
+
+  const liveProjectPlacedRows = useMemo(() => {
+    type PlacedProjectRow = {
+      readonly id: string;
+      readonly projectId: string;
+      readonly sectionKey: ProjectSectionKey;
+      readonly row: PlacedSection["rows"][number];
+    };
+
+    const rows: PlacedProjectRow[] = [];
+
+    for (const group of projectGroups) {
+      const placed = placeProject(group, chatGroups);
+
+      for (const section of placed.sections) {
+        for (const row of section.rows) {
+          rows.push({
+            id:
+              row.kind === "chat" ? `thread:${row.entry.node.thread.id}` : `group:${row.group.id}`,
+            projectId: group.projectId,
+            sectionKey: section.key,
+            row,
+          });
+        }
+      }
+
+      if (placed.shelf !== null) {
+        for (const row of placed.shelf.rows) {
+          rows.push({
+            id:
+              row.kind === "chat" ? `thread:${row.entry.node.thread.id}` : `group:${row.group.id}`,
+            projectId: group.projectId,
+            sectionKey: placed.shelf.key,
+            row,
+          });
+        }
+      }
+    }
+
+    return rows;
+  }, [projectGroups, chatGroups]);
+
+  const placedRowId = useCallback((entry: (typeof liveProjectPlacedRows)[number]) => entry.id, []);
+
+  const placedRowSection = useCallback(
+    (entry: (typeof liveProjectPlacedRows)[number]) => `${entry.projectId}:${entry.sectionKey}`,
+    [],
+  );
+
+  const pinnedProjectPlacedRows = usePinnedSectionedOrder(
+    orderFreeze,
+    liveProjectPlacedRows,
+    placedRowId,
+    placedRowSection,
   );
 
   const items = useMemo(() => {
@@ -1166,12 +1254,79 @@ function ChatList(props: PluginThreadListProps) {
         });
     };
 
+    const pinnedByProjectSection = new Map<string, PlacedSection["rows"]>();
+
+    for (const { item, section } of pinnedProjectPlacedRows) {
+      const existing = pinnedByProjectSection.get(section);
+
+      if (existing !== undefined) existing.push(item.row);
+      else pinnedByProjectSection.set(section, [item.row]);
+    }
+
+    const sectionMeta = new Map<ProjectSectionKey, { label: string; folded: boolean }>(
+      PROJECT_SECTIONS.map((section) => [
+        section.key,
+        { label: section.label, folded: section.folded },
+      ]),
+    );
+
     const appendSections = (group: ProjectGroup) => {
       const placed = placeProject(group, chatGroups);
+      const sectionOrderKeys: ProjectSectionKey[] = placed.sections.map((section) => section.key);
 
-      for (const section of placed.sections) appendSection(group.projectId, section, null);
+      for (const meta of PROJECT_SECTIONS) {
+        const key = `${group.projectId}:${meta.key}`;
 
-      if (placed.shelf !== null) appendSection(group.projectId, placed.shelf, shelfPages);
+        if (
+          meta.key !== "shelf" &&
+          !sectionOrderKeys.includes(meta.key) &&
+          (pinnedByProjectSection.get(key)?.length ?? 0) > 0
+        ) {
+          sectionOrderKeys.push(meta.key);
+        }
+      }
+
+      for (const sectionKey of sectionOrderKeys) {
+        const liveSection = placed.sections.find((section) => section.key === sectionKey);
+        const rows = pinnedByProjectSection.get(`${group.projectId}:${sectionKey}`) ?? [];
+
+        if (rows.length === 0) continue;
+        const meta = liveSection ?? sectionMeta.get(sectionKey);
+
+        if (meta === undefined) continue;
+
+        const count = rows.reduce(
+          (sum, row) => sum + (row.kind === "chat" ? 1 : row.members.length),
+          0,
+        );
+
+        appendSection(
+          group.projectId,
+          { key: sectionKey, label: meta.label, folded: meta.folded, rows, count },
+          null,
+        );
+      }
+
+      const shelfRows = pinnedByProjectSection.get(`${group.projectId}:shelf`) ?? [];
+
+      if (placed.shelf !== null || shelfRows.length > 0) {
+        const count = shelfRows.reduce(
+          (sum, row) => sum + (row.kind === "chat" ? 1 : row.members.length),
+          0,
+        );
+
+        appendSection(
+          group.projectId,
+          {
+            key: "shelf",
+            label: placed.shelf?.label ?? "Shelf",
+            folded: placed.shelf?.folded ?? true,
+            rows: shelfRows,
+            count,
+          },
+          shelfPages,
+        );
+      }
     };
 
     if (view === "inbox") return result;
@@ -1183,16 +1338,7 @@ function ChatList(props: PluginThreadListProps) {
       return result;
     }
 
-    const groups = groupProjects(tree);
-
-    for (const project of projects)
-      if (
-        !groups.some((group) => group.projectId === project.id) &&
-        projectItems.some((group) => group.projectId === project.id && group.items.length > 0)
-      )
-        groups.push(projectGroup(project.id, [], []));
-
-    for (const group of groups) {
+    for (const group of projectGroups) {
       const key = `project:${group.projectId}`;
       const collapsed = isFolded(key, false);
 
@@ -1220,8 +1366,9 @@ function ChatList(props: PluginThreadListProps) {
   }, [
     view,
     scopedGroup,
+    projectGroups,
+    pinnedProjectPlacedRows,
     tree,
-    projects,
     projectItems,
     projectNames,
     byId,
@@ -1249,6 +1396,8 @@ function ChatList(props: PluginThreadListProps) {
     !props.isCompactViewport && !shelfReorder.busy,
     scrollRef,
     (list, movedId, targetId, place) => {
+      orderFreeze.flushForUserAction();
+
       const slots = items.flatMap((item): ShelfSlot[] =>
         item.kind === "chat" && item.shelfList === list
           ? [{ id: item.thread.id, keyed: item.node.thread.shelfSortKey !== null }]
@@ -1282,7 +1431,7 @@ function ChatList(props: PluginThreadListProps) {
   }, [showToolbar]);
 
   useLayoutEffect(() => {
-    scrollRef.current?.style.setProperty("--ct-toolbar-height", `${toolbarHeight}px`);
+    frameRef.current?.style.setProperty("--ct-toolbar-height", `${toolbarHeight}px`);
   }, [toolbarHeight]);
 
   useLayoutEffect(() => {
@@ -1360,6 +1509,7 @@ function ChatList(props: PluginThreadListProps) {
       ].map((key) => [key, false]),
     );
 
+    orderFreeze.flushForUserAction();
     setFolds((previous) => {
       const next = { ...previous, ...unfolded };
       writeStored(FOLDS_KEY, next);
@@ -1378,8 +1528,30 @@ function ChatList(props: PluginThreadListProps) {
 
     if (index < 0) return;
     lastActive.current = effectiveActiveThreadId;
+
+    if (orderFreeze.wasRecentlyClicked(effectiveActiveThreadId)) return;
+
+    const list = scrollRef.current;
+
+    if (list !== null) {
+      const row = list.querySelector<HTMLElement>(
+        `[data-chat-motion-key="${CSS.escape(effectiveActiveThreadId)}"]`,
+      );
+
+      if (row !== null) {
+        const listRect = list.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+
+        if (
+          rowRect.top >= listRect.top + toolbarHeight - 1 &&
+          rowRect.bottom <= listRect.bottom + 1
+        )
+          return;
+      }
+    }
+
     virtualizer.scrollToIndex(index, { align: "auto" });
-  }, [effectiveActiveThreadId, items, virtualizer]);
+  }, [effectiveActiveThreadId, items, virtualizer, orderFreeze, toolbarHeight]);
 
   const total = useMemo(
     () =>
@@ -1456,292 +1628,298 @@ function ChatList(props: PluginThreadListProps) {
         }
       }}
     >
-      <InboxViewMenu disabled={view !== "inbox" || props.isCompactViewport}>
-        <ChatSelection
-          scope={JSON.stringify([scopeKey, view])}
-          activeThreadId={activeThreadId}
-          visibleOrder={selectionOrder}
-          ref={scrollRef}
-          className="ct-list"
-          data-chat-topics={view}
-          data-chat-scope={scopeKey ?? undefined}
-          data-chat-total={total}
-          data-chat-reachable={reachable}
-          onScroll={endHint}
-        >
-          {showToolbar ? (
-            <div ref={toolbarRef} className="ct-toolbar">
-              <ViewToggle view={view} onChange={changeView} />
-            </div>
-          ) : null}
-          {tagState.failed ? (
-            <p role="alert" className="ct-notice">
-              Could not load tags. Chats keep their titles.
-            </p>
-          ) : null}
-          {shelfPages?.status === "error" ? (
-            <p role="alert" className="ct-notice">
-              Could not load shelved chats. Refresh Omnyo to try again.
-            </p>
-          ) : null}
-          {actionError === null ? null : (
-            <p role="alert" className="ct-notice">
-              {actionError}
-            </p>
-          )}
-          {shelfReorder.failed ? (
-            <p role="alert" className="ct-notice">
-              Could not move that chat on the Shelf. Try again.
-            </p>
-          ) : null}
-          {status !== "ready" ? (
-            <p role={status === "error" ? "alert" : "status"} className="ct-notice">
-              {status === "error"
-                ? "Could not load chats. Refresh Omnyo to try again."
-                : "Loading chats…"}
-            </p>
-          ) : view === "inbox" ? (
-            <InboxFeed
-              list={scrollRef}
-              threads={threads}
-              byId={byId}
-              projectNames={projectNames}
-              coworkerClaims={claimedByCoworkers}
-              activeThreadId={effectiveActiveThreadId}
-              touch={props.isCompactViewport}
-              usage={usage}
-              isSectionFolded={isInboxSectionFolded}
-              shelfReorder={shelfReorder}
-              tags={tags}
-              tagOf={tagOf}
-              onTag={setTag}
-              onToggleSection={toggleInboxSection}
-              onVisibleOrderChange={handleInboxVisibleOrder}
-              onNavigate={onNavigate}
-            />
-          ) : scopedGroup !== null &&
-            scopedGroup.sections.length === 0 &&
-            scopedGroup.shelf === null &&
-            !projectItems.some(
-              (group) => group.projectId === scopedGroup.projectId && group.items.length > 0,
-            ) ? (
-            <div className="ct-empty">
-              <p className="m-0 text-xs text-muted-foreground">No chats yet</p>
-              <button
-                type="button"
-                className="ct-empty-new"
-                onClick={() => composeIn(scopedGroup.projectId)}
+      <div ref={frameRef} className="ct-list-frame">
+        <InboxViewMenu disabled={view !== "inbox" || props.isCompactViewport}>
+          <ChatSelection
+            scope={JSON.stringify([scopeKey, view])}
+            activeThreadId={activeThreadId}
+            visibleOrder={selectionOrder}
+            ref={scrollRef}
+            className="ct-list"
+            data-chat-topics={view}
+            data-chat-scope={scopeKey ?? undefined}
+            data-chat-total={total}
+            data-chat-reachable={reachable}
+            onScroll={endHint}
+          >
+            {showToolbar ? (
+              <div ref={toolbarRef} className="ct-toolbar">
+                <ViewToggle view={view} onChange={changeView} />
+              </div>
+            ) : null}
+            {tagState.failed ? (
+              <p role="alert" className="ct-notice">
+                Could not load tags. Chats keep their titles.
+              </p>
+            ) : null}
+            {shelfPages?.status === "error" ? (
+              <p role="alert" className="ct-notice">
+                Could not load shelved chats. Refresh Omnyo to try again.
+              </p>
+            ) : null}
+            {actionError === null ? null : (
+              <p role="alert" className="ct-notice">
+                {actionError}
+              </p>
+            )}
+            {shelfReorder.failed ? (
+              <p role="alert" className="ct-notice">
+                Could not move that chat on the Shelf. Try again.
+              </p>
+            ) : null}
+            {status !== "ready" ? (
+              <p role={status === "error" ? "alert" : "status"} className="ct-notice">
+                {status === "error"
+                  ? "Could not load chats. Refresh Omnyo to try again."
+                  : "Loading chats…"}
+              </p>
+            ) : view === "inbox" ? (
+              <InboxFeed
+                list={scrollRef}
+                orderFreeze={orderFreeze}
+                threads={threads}
+                byId={byId}
+                projectNames={projectNames}
+                coworkerClaims={claimedByCoworkers}
+                activeThreadId={effectiveActiveThreadId}
+                touch={props.isCompactViewport}
+                usage={usage}
+                isSectionFolded={isInboxSectionFolded}
+                shelfReorder={shelfReorder}
+                tags={tags}
+                tagOf={tagOf}
+                onTag={setTag}
+                onToggleSection={toggleInboxSection}
+                onVisibleOrderChange={handleInboxVisibleOrder}
+                onNavigate={onNavigate}
+              />
+            ) : scopedGroup !== null &&
+              scopedGroup.sections.length === 0 &&
+              scopedGroup.shelf === null &&
+              !projectItems.some(
+                (group) => group.projectId === scopedGroup.projectId && group.items.length > 0,
+              ) ? (
+              <div className="ct-empty">
+                <p className="m-0 text-xs text-muted-foreground">No chats yet</p>
+                <button
+                  type="button"
+                  className="ct-empty-new"
+                  onClick={() => composeIn(scopedGroup.projectId)}
+                >
+                  <Icon name="Plus" aria-hidden className="size-3.5" />
+                  New chat
+                </button>
+              </div>
+            ) : items.length === 0 ? (
+              <p className="ct-notice">No chats yet.</p>
+            ) : (
+              <ListMotion
+                scopeKey={scopeKey}
+                motionOrder={motionOrder}
+                orderFrozen={orderFreeze.frozen}
+                className="ct-space"
+                style={{ height: virtualizer.getTotalSize() }}
               >
-                <Icon name="Plus" aria-hidden className="size-3.5" />
-                New chat
-              </button>
-            </div>
-          ) : items.length === 0 ? (
-            <p className="ct-notice">No chats yet.</p>
-          ) : (
-            <ListMotion
-              scopeKey={scopeKey}
-              motionOrder={motionOrder}
-              className="ct-space"
-              style={{ height: virtualizer.getTotalSize() }}
-            >
-              {virtualizer.getVirtualItems().map((row) => {
-                const item = items[row.index];
+                {virtualizer.getVirtualItems().map((row) => {
+                  const item = items[row.index];
 
-                if (item === undefined) return null;
+                  if (item === undefined) return null;
 
-                return (
-                  <div
-                    key={item.key}
-                    ref={virtualizer.measureElement}
-                    data-index={row.index}
-                    data-chat-motion-key={item.key}
-                    data-kind={item.kind}
-                    data-first={row.index === 0 ? "" : undefined}
-                    className="ct-item"
-                    style={{ transform: `translateY(${row.start - toolbarHeight}px)` }}
-                  >
-                    {item.kind === "project-items" ? (
-                      <ProjectItems
-                        groups={projectItems}
-                        projectId={item.projectId}
-                        pinned={item.pinned}
-                        activeThreadId={activeThreadId}
-                        onNavigate={onNavigate}
-                      />
-                    ) : item.kind === "chat" ? (
-                      <ChatRow
-                        item={item}
-                        usage={usage}
-                        tag={tagOf(item.thread.id)}
-                        tags={tags}
-                        onTag={setTag}
-                        active={item.thread.id === effectiveActiveThreadId}
-                        openInPane={
-                          item.thread.id !== effectiveActiveThreadId &&
-                          openThreadIds.has(item.thread.id)
-                        }
-                        compact={props.isCompactViewport}
-                        scoped={scopeProjectId !== null}
-                        expanded={expanded.has(item.thread.id)}
-                        onRetry={retryOne}
-                        onToggle={toggleSubchats}
-                        onNavigate={onNavigate}
-                        onHint={startHint}
-                        onHintEnd={endHint}
-                        shelfDrag={shelfDrag.stateOf(item.thread.id)}
-                        onShelfPointerDown={shelfDrag.begin}
-                        waitEntry={
-                          item.section === "waiting" && item.depth === 0
-                            ? (waitingByThreadId.get(item.thread.id) ?? null)
-                            : null
-                        }
-                        waitPeekOpen={
-                          item.section === "waiting" &&
-                          item.depth === 0 &&
-                          peekedWaitId === item.thread.id
-                        }
-                        waitNow={item.section === "waiting" && item.depth === 0 ? now : 0}
-                        waitActionPending={pendingWaitId === item.thread.id}
-                        onToggleWaitPeek={toggleWaitPeek}
-                        onWaitAction={runWaitAction}
-                      />
-                    ) : item.kind === "group" ? (
-                      <ChatGroupRow
-                        groupId={item.groupId}
-                        name={item.name}
-                        count={item.count}
-                        collapsed={item.collapsed}
-                        dot={item.dot}
-                        dotLabel={DOT_LABEL[item.dot]}
-                        onToggle={toggleGroup}
-                      />
-                    ) : item.kind === "project" ? (
-                      <div className="ct-project" data-project-id={item.projectId}>
-                        <button
-                          type="button"
-                          className="ct-project-button"
-                          aria-expanded={!item.collapsed}
-                          aria-label={`${item.name}, ${chatCount(item.count)}`}
-                          onClick={() => toggleFold(item.key, false)}
-                        >
-                          <Icon
-                            name={item.collapsed ? "ChevronRight" : "ChevronDown"}
-                            aria-hidden
-                            className="shrink-0 text-muted-foreground size-3"
-                          />
-                          <span className="ct-project-name">{item.name}</span>
-                          <span className="ct-count" title={`${item.count} top-level chats`}>
-                            {item.count} chats
-                          </span>
-                        </button>
-                        <RollBadges
-                          roll={item.roll}
-                          onInspect={(state) => inspectProjectState(item.projectId, state)}
+                  return (
+                    <div
+                      key={item.key}
+                      ref={virtualizer.measureElement}
+                      data-index={row.index}
+                      data-chat-motion-key={item.key}
+                      data-kind={item.kind}
+                      data-first={row.index === 0 ? "" : undefined}
+                      className="ct-item"
+                      style={{ top: `${row.start - toolbarHeight}px` }}
+                    >
+                      {item.kind === "project-items" ? (
+                        <ProjectItems
+                          groups={projectItems}
+                          projectId={item.projectId}
+                          pinned={item.pinned}
+                          activeThreadId={activeThreadId}
+                          onNavigate={onNavigate}
                         />
-                        <button
-                          type="button"
-                          className="ct-project-new"
-                          aria-label={`New chat in ${item.name}`}
-                          title="New chat"
-                          onClick={() => composeIn(item.projectId)}
-                        >
-                          <Icon name="Plus" aria-hidden className="size-3.5" />
-                        </button>
-                      </div>
-                    ) : item.kind === "section" ? (
-                      <div className="ct-section-row" data-section={item.section}>
-                        <button
-                          type="button"
-                          className={
-                            item.section === "waiting"
-                              ? "ct-section ct-section-waiting"
-                              : "ct-section"
+                      ) : item.kind === "chat" ? (
+                        <ChatRow
+                          item={item}
+                          usage={usage}
+                          tag={tagOf(item.thread.id)}
+                          tags={tags}
+                          onTag={setTag}
+                          active={item.thread.id === effectiveActiveThreadId}
+                          openInPane={
+                            item.thread.id !== effectiveActiveThreadId &&
+                            openThreadIds.has(item.thread.id)
                           }
-                          data-section={item.section}
-                          aria-expanded={!item.collapsed}
-                          aria-label={[
-                            item.label,
-                            chatCount(item.count, item.more),
-                            item.whisper ?? undefined,
-                          ]
-                            .filter(Boolean)
-                            .join(", ")}
-                          onClick={() => {
-                            if (item.section === "waiting" && !item.collapsed)
-                              setPeekedWaitId(null);
-                            toggleFold(item.key, item.folded);
-                          }}
-                        >
-                          {item.section === "waiting" ? (
-                            <>
-                              <WaitingIndicator checking={item.checking} />
-                              <span className="ct-section-name">{item.label}</span>
-                              <span className="ctf-wait-count">
-                                {item.count}
-                                {item.more ? "+" : ""}
-                              </span>
-                              <Icon
-                                name="ChevronRight"
-                                aria-hidden
-                                className="ct-section-fold size-3"
-                              />
-                              {item.whisper === null ? null : (
-                                <span className="ctf-wait-whisper">{item.whisper}</span>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              <span className="ct-section-name">{item.label}</span>
-                              <Icon
-                                name="ChevronRight"
-                                aria-hidden
-                                className="ct-section-fold size-3"
-                              />
-                              {item.section === "failed" ? null : (
-                                <span
-                                  className="ct-count"
-                                  data-tone={
-                                    item.section === "need" &&
-                                    scopeProjectId !== null &&
-                                    item.count > 0
-                                      ? "attention"
-                                      : undefined
-                                  }
-                                >
+                          compact={props.isCompactViewport}
+                          scoped={scopeProjectId !== null}
+                          expanded={expanded.has(item.thread.id)}
+                          onRetry={retryOne}
+                          onToggle={toggleSubchats}
+                          onNavigate={onNavigate}
+                          onHint={startHint}
+                          onHintEnd={endHint}
+                          shelfDrag={shelfDrag.stateOf(item.thread.id)}
+                          onShelfPointerDown={shelfDrag.begin}
+                          waitEntry={
+                            item.section === "waiting" && item.depth === 0
+                              ? (waitingByThreadId.get(item.thread.id) ?? null)
+                              : null
+                          }
+                          waitPeekOpen={
+                            item.section === "waiting" &&
+                            item.depth === 0 &&
+                            peekedWaitId === item.thread.id
+                          }
+                          waitNow={item.section === "waiting" && item.depth === 0 ? now : 0}
+                          waitActionPending={pendingWaitId === item.thread.id}
+                          onToggleWaitPeek={toggleWaitPeek}
+                          onWaitAction={runWaitAction}
+                        />
+                      ) : item.kind === "group" ? (
+                        <ChatGroupRow
+                          groupId={item.groupId}
+                          name={item.name}
+                          count={item.count}
+                          collapsed={item.collapsed}
+                          dot={item.dot}
+                          dotLabel={DOT_LABEL[item.dot]}
+                          onToggle={toggleGroup}
+                        />
+                      ) : item.kind === "project" ? (
+                        <div className="ct-project" data-project-id={item.projectId}>
+                          <button
+                            type="button"
+                            className="ct-project-button"
+                            aria-expanded={!item.collapsed}
+                            aria-label={`${item.name}, ${chatCount(item.count)}`}
+                            onClick={() => toggleFold(item.key, false)}
+                          >
+                            <Icon
+                              name={item.collapsed ? "ChevronRight" : "ChevronDown"}
+                              aria-hidden
+                              className="shrink-0 text-muted-foreground size-3"
+                            />
+                            <span className="ct-project-name">{item.name}</span>
+                            <span className="ct-count" title={`${item.count} top-level chats`}>
+                              {item.count} chats
+                            </span>
+                          </button>
+                          <RollBadges
+                            roll={item.roll}
+                            onInspect={(state) => inspectProjectState(item.projectId, state)}
+                          />
+                          <button
+                            type="button"
+                            className="ct-project-new"
+                            aria-label={`New chat in ${item.name}`}
+                            title="New chat"
+                            onClick={() => composeIn(item.projectId)}
+                          >
+                            <Icon name="Plus" aria-hidden className="size-3.5" />
+                          </button>
+                        </div>
+                      ) : item.kind === "section" ? (
+                        <div className="ct-section-row" data-section={item.section}>
+                          <button
+                            type="button"
+                            className={
+                              item.section === "waiting"
+                                ? "ct-section ct-section-waiting"
+                                : "ct-section"
+                            }
+                            data-section={item.section}
+                            aria-expanded={!item.collapsed}
+                            aria-label={[
+                              item.label,
+                              chatCount(item.count, item.more),
+                              item.whisper ?? undefined,
+                            ]
+                              .filter(Boolean)
+                              .join(", ")}
+                            onClick={() => {
+                              if (item.section === "waiting" && !item.collapsed)
+                                setPeekedWaitId(null);
+                              toggleFold(item.key, item.folded);
+                            }}
+                          >
+                            {item.section === "waiting" ? (
+                              <>
+                                <WaitingIndicator checking={item.checking} />
+                                <span className="ct-section-name">{item.label}</span>
+                                <span className="ctf-wait-count">
                                   {item.count}
                                   {item.more ? "+" : ""}
                                 </span>
-                              )}
-                            </>
-                          )}
+                                <Icon
+                                  name="ChevronRight"
+                                  aria-hidden
+                                  className="ct-section-fold size-3"
+                                />
+                                {item.whisper === null ? null : (
+                                  <span className="ctf-wait-whisper">{item.whisper}</span>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <span className="ct-section-name">{item.label}</span>
+                                <Icon
+                                  name="ChevronRight"
+                                  aria-hidden
+                                  className="ct-section-fold size-3"
+                                />
+                                {item.section === "failed" ? null : (
+                                  <span
+                                    className="ct-count"
+                                    data-tone={
+                                      item.section === "need" &&
+                                      scopeProjectId !== null &&
+                                      item.count > 0
+                                        ? "attention"
+                                        : undefined
+                                    }
+                                  >
+                                    {item.count}
+                                    {item.more ? "+" : ""}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </button>
+                          {item.failedThreadIds.length > 0 ? (
+                            <RetryAllButton
+                              className="ct-section-action"
+                              onRetry={() => retryChats(item.failedThreadIds)}
+                            />
+                          ) : null}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ct-more"
+                          disabled={
+                            !item.pages.isFetchNextPageError || item.pages.isFetchingNextPage
+                          }
+                          onClick={() => void item.pages.fetchNextPage()}
+                        >
+                          {item.pages.isFetchNextPageError ? "Retry loading" : "Loading…"}
                         </button>
-                        {item.failedThreadIds.length > 0 ? (
-                          <RetryAllButton
-                            className="ct-section-action"
-                            onRetry={() => retryChats(item.failedThreadIds)}
-                          />
-                        ) : null}
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="ct-more"
-                        disabled={!item.pages.isFetchNextPageError || item.pages.isFetchingNextPage}
-                        onClick={() => void item.pages.fetchNextPage()}
-                      >
-                        {item.pages.isFetchNextPageError ? "Retry loading" : "Loading…"}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </ListMotion>
-          )}
-          {hint === null ? null : <HoverHint hint={hint} onDismiss={endHint} />}
-        </ChatSelection>
-      </InboxViewMenu>
-      <OverlayScrollbar target={scrollRef} topInset={toolbarHeight} />
+                      )}
+                    </div>
+                  );
+                })}
+              </ListMotion>
+            )}
+            {hint === null ? null : <HoverHint hint={hint} onDismiss={endHint} />}
+          </ChatSelection>
+        </InboxViewMenu>
+        <OverlayScrollbar target={scrollRef} topInset={toolbarHeight} />
+      </div>
       {taskManagerInFooter ? null : (
         <div className="ct-task-footer">
           <TaskManagerToggle />
