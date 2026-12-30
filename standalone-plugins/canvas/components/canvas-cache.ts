@@ -13,7 +13,7 @@ const MAX_BOARD_CACHE_BYTES = 8 * 1024 * 1024;
 
 const MAX_WARMED_IMAGES = 24;
 
-function estimateJsonBytes(value: unknown): number {
+function estimateJsonBytes(value: Board | readonly SourceState[]): number {
   try {
     return JSON.stringify(value).length * 2;
   } catch {
