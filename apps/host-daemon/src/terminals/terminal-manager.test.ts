@@ -1335,6 +1335,60 @@ describe("TerminalManager", () => {
     });
   });
 
+  it("serves read-only attach on an exited session without waiting behind a blocked open", async () => {
+    let releaseShell!: () => void;
+
+    const shellGate = new Promise<void>((resolve) => {
+      releaseShell = resolve;
+    });
+
+    let blockShell = false;
+
+    const harness = createHarnessWithOptions({
+      exitedRetentionMs: 60_000,
+      onSendMessage: () => undefined,
+      resolveShell: async () => {
+        if (blockShell) await shellGate;
+
+        return "/bin/zsh";
+      },
+    });
+
+    const pty = await openTerminal(harness);
+    pty.emitData("exited output\n");
+    pty.emitExit(0);
+
+    blockShell = true;
+
+    const pendingOpen = harness.manager.handleMessage({
+      type: "terminal.open",
+      contributedEnv: [],
+      requestId: "reopen-blocked",
+      terminalId: "term-1",
+      target: { kind: "host_path", cwd: os.tmpdir() },
+      cols: 80,
+      rows: 24,
+      start: DEFAULT_TERMINAL_START,
+    });
+
+    await attachTerminal(harness, {
+      requestId: "attach-unblocked",
+      terminalId: "term-1",
+    });
+
+    expect(harness.messages).toContainEqual({
+      type: "terminal.replay",
+      requestId: "attach-unblocked",
+      terminalId: "term-1",
+      chunks: [textChunk("exited output\n", 0)],
+      replayStartSeq: 0,
+      nextSeq: 1,
+    });
+
+    releaseShell();
+    await pendingOpen;
+  });
+
   it("forgets retained scrollback once the retention window passes", async () => {
     vi.useFakeTimers();
 

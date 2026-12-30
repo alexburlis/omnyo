@@ -963,7 +963,7 @@ describe.sequential("watchWorkspaceStatus", () => {
     await fs.writeFile(path.join(repoPath, ".gitignore"), "dist/\n", "utf8");
     await runGit({ args: ["add", ".gitignore"], cwd: repoPath });
     await runGit({ args: ["commit", "-m", "Ignore dist"], cwd: repoPath });
-    const childPath = path.join(repoPath, "vendor", "child");
+    const childPath = path.join(repoPath, "packages", "child");
     await fs.mkdir(childPath, { recursive: true });
     await initRepo(childPath);
     await fs.writeFile(path.join(childPath, ".gitignore"), "out/\n", "utf8");
