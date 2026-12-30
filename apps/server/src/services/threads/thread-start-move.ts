@@ -364,6 +364,13 @@ function checkMovableThread(
     return refuse("not_waiting", "This chat is scheduled to start later.");
   }
 
+  if (
+    args.initiator.kind === "plugin" &&
+    (startRow.editHeldUntil ?? 0) > Date.now()
+  ) {
+    return refuse("not_waiting", "The first message is being edited.");
+  }
+
   if (startRow.claimedAt !== null) {
     return refuse("start_claimed", "This chat is starting right now.");
   }
