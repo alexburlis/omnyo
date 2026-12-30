@@ -139,14 +139,15 @@ describe("observed command catalog", () => {
       expect(observed.watches).toEqual([
         {
           rootPath: root,
-          ignoredPaths: ["**/node_modules/**", "**/.git/**", existing],
+          ignoredPaths: ["**/node_modules/**", "**/.git/**"],
+          shallow: true,
           targets: [{ path: missing, shallow: false }],
         },
       ]);
     });
   });
 
-  it("refreshes missing-root and ignore preflight even when metadata is cached", async () => {
+  it("refreshes missing-root preflight without churning on unrelated sibling directories", async () => {
     await fixture(async (root, cache) => {
       const parent = path.join(root, "new-parent");
       const missing = path.join(parent, "missing");
@@ -169,10 +170,16 @@ describe("observed command catalog", () => {
       expect(second.watches).toEqual([
         {
           rootPath: parent,
-          ignoredPaths: ["**/node_modules/**", "**/.git/**", unrelated],
+          ignoredPaths: ["**/node_modules/**", "**/.git/**"],
+          shallow: true,
           targets: [{ path: missing, shallow: false }],
         },
       ]);
+      const anotherUnrelated = path.join(parent, "another-unrelated");
+      await fs.mkdir(anotherUnrelated);
+      const third = await cache.getSnapshot("key", build);
+      expect(third.watches).toEqual(second.watches);
+      await fs.rmdir(anotherUnrelated);
       await fs.rmdir(unrelated);
       await fs.rmdir(parent);
       expect((await cache.getSnapshot("key", build)).watches).toEqual(

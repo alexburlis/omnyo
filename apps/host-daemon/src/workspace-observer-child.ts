@@ -1,5 +1,6 @@
 import { isMissingWatchPath } from "./watcher/watch-error.js";
 import { createHostWatcher, setParcelWatcherBackend } from "./watcher/index.js";
+import { toNativeParcelSubscribeOptions } from "./watcher/parcel-watcher-backend.js";
 import parcelWatcher from "@parcel/watcher";
 import { enableInheritedProcessGroup } from "@omnyo/process-utils";
 import { WatchManager } from "./watch-manager.js";
@@ -62,7 +63,7 @@ setParcelWatcherBackend({
             );
           else callback(error, events);
         },
-        options,
+        toNativeParcelSubscribeOptions(options),
       )
       .catch((error: unknown) => {
         if (
@@ -202,6 +203,7 @@ async function handle(input: unknown): Promise<void> {
             stop = start({
               rootPath: watch.rootPath,
               ignoredPaths: watch.ignoredPaths,
+              ...(watch.shallow ? { shallow: true } : {}),
               onReady,
               onWatchError,
               onRescanRequired: () => send({ kind: "watch-rescan", watchId }),
