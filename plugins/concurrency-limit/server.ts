@@ -17,12 +17,16 @@ import {
 } from "./contract.js";
 import {
   automaticHostLimit,
+  DEFAULT_CHECKOUT_CONCURRENCY_LIMIT,
   isCheckoutSlotAvailable,
   MAX_LIMIT_VALUE,
   normalizeCheckoutKey,
   parseLimitValue,
+  resolveCheckoutConcurrencyLimit,
   resolveEffectiveHostLimit,
+  resolveHostCapacity,
   resolveHostLimit,
+  type HostCapacity,
   type HostLoadInput,
   type MemoryPressureTier,
 } from "./limits.js";
@@ -275,8 +279,44 @@ function normalizeConfiguration(configuration: Configuration): Configuration {
   };
 }
 
-function waitDecision(limit: number, scopeLabel: string): DispatchReadiness {
-  return waitReason(`${limit} of ${limit} running on ${scopeLabel}`);
+const capacityReasons = {
+  load: "High load",
+  memory: "High memory pressure",
+  both: "High load and memory pressure",
+};
+
+function slotUsage(used: number): string {
+  return `${used} ${used === 1 ? "slot" : "slots"} in use`;
+}
+
+function waitDecision(
+  scope: string,
+  used: number,
+  { limit, cause }: HostCapacity,
+  canOverflow = false,
+): DispatchReadiness {
+  const otherMachine = "Waiting for an eligible machine";
+
+  if (cause !== null) {
+    const detail =
+      limit === 0
+        ? "Retrying automatically"
+        : `Limit reduced to ${limit} · ${slotUsage(used)}`;
+
+    return waitReason(
+      `${capacityReasons[cause]} on ${scope} · ${canOverflow ? otherMachine : detail}`,
+    );
+  }
+
+  if (limit === 0) {
+    return waitReason(
+      `New turns paused on ${scope} · ${canOverflow ? otherMachine : "Limit set to 0"}`,
+    );
+  }
+
+  if (canOverflow) return waitReason(otherMachine);
+
+  return waitReason(`${slotUsage(used)} on ${scope} · Limit ${limit}`);
 }
 
 function waitReason(reason: string): DispatchReadiness {
@@ -817,7 +857,7 @@ export default async function concurrencyLimitPlugin(
       name: "concurrency-limit",
       summary: "Configure thread limits and overflow to other machines",
       description:
-        "A limit holds new turns in line until a running thread goes idle. The automatic host limit is one thread per available processor. With overflow on, a waiting new chat starts on another machine that has free slots and meets its project's needs.",
+        "Auto allows up to one thread per available processor. High load or memory pressure can reduce any host limit or pause new turns. Overflow can move eligible chats to trusted machines.",
       commands: {
         status: cliCommand({
           summary: "Show effective limits, machine facts and overflow",
@@ -1409,9 +1449,12 @@ export default async function concurrencyLimitPlugin(
 
       if (loadTargets.length > 0) {
         const previousLimits = new Map(
-          loadTargets.map((entry) => [
-            entry.hostId,
-            effectiveLimitFor(entry.hostId),
+          loadTargets.map(({ hostId }) => [
+            hostId,
+            {
+              host: capacityFor(hostId).limit,
+              checkout: resolveCheckoutConcurrencyLimit(loadFor(hostId)),
+            },
           ]),
         );
 
@@ -1438,9 +1481,13 @@ export default async function concurrencyLimitPlugin(
 
         if (signal?.aborted || cycle !== healthCycle) return { changed: false };
 
-        for (const entry of loadTargets) {
+        for (const { hostId } of loadTargets) {
+          const prior = previousLimits.get(hostId);
+
           if (
-            previousLimits.get(entry.hostId) !== effectiveLimitFor(entry.hostId)
+            !prior ||
+            prior.host !== capacityFor(hostId).limit ||
+            prior.checkout !== resolveCheckoutConcurrencyLimit(loadFor(hostId))
           ) {
             changed = true;
           }
@@ -1799,8 +1846,8 @@ export default async function concurrencyLimitPlugin(
     ).limit;
   }
 
-  function effectiveLimitFor(hostId: string): number {
-    return resolveEffectiveHostLimit(
+  function capacityFor(hostId: string): HostCapacity {
+    return resolveHostCapacity(
       limitFor(hostId),
       hostPressureByHostId.get(hostId) ?? null,
       loadFor(hostId),
@@ -1988,7 +2035,14 @@ export default async function concurrencyLimitPlugin(
       )
         return null;
 
-      return { problem };
+      if (problem) return { problem };
+
+      const { limit, cause } = capacityFor(origin);
+
+      const full =
+        occupied.filter((row) => row.hostId === origin).length >= limit;
+
+      return { problem: full && cause ? capacityReasons[cause] : null };
     }
 
     movesInFlight.add(threadId);
@@ -2063,7 +2117,7 @@ export default async function concurrencyLimitPlugin(
         const originName = hosts.get(origin)?.name ?? origin;
 
         const free = (id: string) =>
-          effectiveLimitFor(id) -
+          capacityFor(id).limit -
           occupied.filter((row) => row.hostId === id).length;
 
         const target = chooseOverflowTarget({
@@ -2372,7 +2426,12 @@ export default async function concurrencyLimitPlugin(
     const occupied = occupiedSlots(running, threadId);
     let canOverflow = false;
 
-    if (dispatch && host) {
+    if (
+      dispatch &&
+      host &&
+      (configuration.globalLimit === null ||
+        occupied.length < configuration.globalLimit)
+    ) {
       const { overflow } = configuration;
       const placement = dispatch.experimental_startPlacement;
       const moved = placement === "moved";
@@ -2392,10 +2451,15 @@ export default async function concurrencyLimitPlugin(
           moved,
         );
 
-        if (problem)
+        if (problem) {
+          const next = canOverflow
+            ? "Waiting for an eligible machine"
+            : "Retrying automatically";
+
           return waitReason(
-            `Waiting for a compatible machine. ${host.name || host.id} (${problem})`,
+            `${host.name.trim() || host.id} · ${problem} · ${next}`,
           );
+        }
       } else if (
         placement === "movable" &&
         overflow.enabled &&
@@ -2446,21 +2510,27 @@ export default async function concurrencyLimitPlugin(
     const globalLimit = configuration.globalLimit;
 
     if (globalLimit !== null && occupied.length >= globalLimit) {
-      return waiting(waitDecision(globalLimit, "all hosts"));
+      return waiting(
+        waitDecision("all machines", occupied.length, {
+          limit: globalLimit,
+          cause: null,
+        }),
+      );
     }
 
-    const placementWait =
-      dispatch && dispatch.canOverflow
-        ? waitReason("Waiting for a free slot on an eligible machine")
-        : null;
-
+    const canOverflow = dispatch && dispatch.canOverflow;
     const onHost = occupied.filter((entry) => entry.hostId === hostId);
-    const hostLimit = host === null ? null : effectiveLimitFor(host.id);
+    const capacity = host === null ? null : capacityFor(host.id);
+    const hostLimit = capacity?.limit ?? null;
 
-    if (host !== null && hostLimit !== null && onHost.length >= hostLimit) {
+    if (host && capacity && onHost.length >= capacity.limit) {
       return waiting(
-        placementWait ??
-          waitDecision(hostLimit, `host ${host.name.trim() || host.id}`),
+        waitDecision(
+          host.name.trim() || host.id,
+          onHost.length,
+          capacity,
+          canOverflow,
+        ),
       );
     }
 
@@ -2471,11 +2541,24 @@ export default async function concurrencyLimitPlugin(
     });
 
     if (!checkoutAvailability.allowed) {
+      if (
+        !canOverflow &&
+        checkoutAvailability.limit < DEFAULT_CHECKOUT_CONCURRENCY_LIMIT
+      ) {
+        return waiting(
+          waitReason(
+            `High load on ${host?.name || "this machine"} · One turn at a time in this checkout`,
+          ),
+        );
+      }
+
       return waiting(
-        placementWait ?? {
-          action: "wait",
-          reason: `Waiting for checkout slot (${checkoutAvailability.limit} of ${checkoutAvailability.limit} running on this checkout)`,
-        },
+        waitDecision(
+          "this checkout",
+          checkoutAvailability.used,
+          { limit: checkoutAvailability.limit, cause: null },
+          canOverflow,
+        ),
       );
     }
 
@@ -2513,7 +2596,7 @@ export default async function concurrencyLimitPlugin(
           (entry) => entry.hostId === waiter.hostId,
         );
 
-        const peerLimit = effectiveLimitFor(waiter.hostId);
+        const peerLimit = capacityFor(waiter.hostId).limit;
 
         return (
           peers.length < peerLimit &&

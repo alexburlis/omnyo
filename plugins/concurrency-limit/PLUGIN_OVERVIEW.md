@@ -2,7 +2,9 @@ Limit how many chats run at once. When a machine is busy, Omnyo can run waiting 
 
 ## Set limits
 
-Open **Plugins → Installed plugins → Concurrency Limit**. Auto allows one thread per processor on each host. Set a fixed limit or clear it for Auto. Overall limit starts unlimited; 0 pauses ordinary starts. New turns wait at capacity while active turns and compaction continue.
+Open **Plugins → Installed plugins → Concurrency Limit**. Auto allows up to one chat per available processor on each host. Set a fixed maximum or clear it for Auto. The overall limit starts unlimited. Setting a limit to 0 pauses new turns until you change it.
+
+Omnyo checks machine health every five seconds, even with overflow off. High load or memory pressure can temporarily lower both automatic and fixed host limits. A one-minute load average at or above the processor count halves the limit, and at 1.5 times that count new turns pause. Critical memory pressure also pauses new turns. Running turns and compaction continue. Omnyo rechecks queued messages as capacity returns.
 
 ## Choose trusted destinations
 
@@ -24,7 +26,7 @@ A new chat can move once before its first turn when the origin is full, overload
 
 Under **Project needs**, leave blank for automatic matching or enter comma-separated tags (`macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`, `nvidia-gpu`, `tag:<name>`). Per-machine rules allow cross-OS by default; iOS simulator requests still require a Mac runtime.
 
-Explicit machine choices, forks, child chats and machine-bound checkouts stay put. Moved Git chats use a [temporary copy](../environment-temporary-copy/PLUGIN_OVERVIEW.md). For a default project folder outside Git, the agent starts in an empty workspace on the trusted machine. It can reuse a verified local checkout, clone an authorized repository, install dependencies, or run commands on the original machine using existing access. Omnyo leaves the original folder and any nested repositories in place.
+Explicit machine choices, handoffs, forks, child chats and machine-bound checkouts stay put. Moved Git chats use a [temporary copy](../environment-temporary-copy/PLUGIN_OVERVIEW.md). For a default project folder outside Git, the agent starts in an empty workspace on the trusted machine. It can reuse a verified local checkout, clone an authorized repository, install dependencies, or run commands on the original machine using existing access. Omnyo leaves the original folder and any nested repositories in place.
 
 ## For agents and scripts
 

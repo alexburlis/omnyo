@@ -115,6 +115,7 @@ interface SetupOptions {
   hosts?: HostResponse[] | (() => HostResponse[]);
   running?: RunningThread[];
   detectedParallelism?: number;
+  loadAverage?: (hostId: string) => number;
   detectedFacts?: DetectedFacts | null;
   detectedByHost?: Record<string, DetectedFacts>;
   projects?: Array<{
@@ -202,6 +203,13 @@ async function setup(options: SetupOptions = {}) {
       },
     },
     experimental_callHostRpc: (call) => {
+      if (call.method === "getLoadAverage") {
+        return {
+          availableParallelism: options.detectedParallelism ?? 8,
+          loadavg1m: options.loadAverage?.(call.hostId) ?? 0,
+        };
+      }
+
       if (call.method === "getMachineFacts") {
         if (options.detectedFacts === null) {
           throw new Error("Unknown host method getMachineFacts");
@@ -656,7 +664,7 @@ describe("message.dispatch", () => {
 
     await expect(hook(dispatchContext())).resolves.toEqual({
       action: "wait",
-      reason: "1 of 1 running on host host-a",
+      reason: "1 slot in use on host-a · Limit 1",
     });
   });
 
@@ -677,7 +685,7 @@ describe("message.dispatch", () => {
 
     await expect(hook(dispatchContext())).resolves.toEqual({
       action: "wait",
-      reason: "8 of 8 running on host host-a",
+      reason: "8 slots in use on host-a · Limit 8",
     });
   });
 
@@ -692,7 +700,7 @@ describe("message.dispatch", () => {
 
     await expect(hook(dispatchContext({ hostId: "host-a" }))).resolves.toEqual({
       action: "wait",
-      reason: "1 of 1 running on host host-a",
+      reason: "1 slot in use on host-a · Limit 1",
     });
     await expect(hook(dispatchContext({ hostId: "host-b" }))).resolves.toEqual({
       action: "proceed",
@@ -707,7 +715,7 @@ describe("message.dispatch", () => {
 
     await expect(hook(dispatchContext())).resolves.toEqual({
       action: "wait",
-      reason: "1 of 1 running on all hosts",
+      reason: "1 slot in use on all machines · Limit 1",
     });
   });
 
@@ -720,7 +728,7 @@ describe("message.dispatch", () => {
       global.hook(dispatchContext({ hostId: null })),
     ).resolves.toEqual({
       action: "wait",
-      reason: "0 of 0 running on all hosts",
+      reason: "New turns paused on all machines · Limit set to 0",
     });
 
     const host = await setup({
@@ -732,7 +740,7 @@ describe("message.dispatch", () => {
 
     await expect(host.hook(dispatchContext())).resolves.toEqual({
       action: "wait",
-      reason: "0 of 0 running on host host-a",
+      reason: "New turns paused on host-a · Limit set to 0",
     });
   });
 
@@ -855,7 +863,7 @@ describe("capacity wake events", () => {
 
     await expect(hook(dispatchContext())).resolves.toEqual({
       action: "wait",
-      reason: "1 of 1 running on all hosts",
+      reason: "1 slot in use on all machines · Limit 1",
     });
 
     await harness.behavior.emitThreadEvent("experimental_thread.maintenance", {
@@ -878,7 +886,7 @@ describe("capacity wake events", () => {
     expect(harness.recheckCount).toBe(1);
     await expect(hook(dispatchContext())).resolves.toEqual({
       action: "wait",
-      reason: "1 of 1 running on all hosts",
+      reason: "1 slot in use on all machines · Limit 1",
     });
   });
 
@@ -902,7 +910,7 @@ describe("capacity wake events", () => {
 
     await expect(hook(dispatchContext())).resolves.toEqual({
       action: "wait",
-      reason: "1 of 1 running on all hosts",
+      reason: "1 slot in use on all machines · Limit 1",
     });
     await harness.behavior.emitThreadEvent("thread.idle", {
       thread: makeThreadResponse({ id: "thr_other", status: "idle" }),
@@ -951,7 +959,7 @@ describe("read-only dispatch readiness", () => {
         }),
       ).resolves.toEqual({
         action: "wait",
-        reason: "1 of 1 running on all hosts",
+        reason: "1 slot in use on all machines · Limit 1",
       });
       active.splice(0);
       threadChanged?.({
@@ -991,7 +999,10 @@ describe("read-only dispatch readiness", () => {
         configuration: { globalLimit: 1, hostOverrides: [] },
         running: [running()],
       },
-      expected: { action: "wait", reason: "1 of 1 running on all hosts" },
+      expected: {
+        action: "wait",
+        reason: "1 slot in use on all machines · Limit 1",
+      },
     },
     {
       name: "host capacity",
@@ -1002,7 +1013,7 @@ describe("read-only dispatch readiness", () => {
         },
         running: [running()],
       },
-      expected: { action: "wait", reason: "1 of 1 running on host host-a" },
+      expected: { action: "wait", reason: "1 slot in use on host-a · Limit 1" },
     },
     {
       name: "available capacity",
@@ -1118,7 +1129,7 @@ describe("overflow", () => {
         waitingOn: {
           kind: "plugin",
           pluginId: PLUGIN_ID,
-          reason: "1 of 1 running on host Laptop",
+          reason: "1 slot in use on Laptop · Limit 1",
         },
       }),
     });
@@ -1204,6 +1215,132 @@ describe("overflow", () => {
 
     return { ...fake, ...recorder, stop };
   }
+
+  it("explains a load pause by default and rechecks as capacity recovers", async () => {
+    vi.useFakeTimers();
+    let load = 12;
+
+    const { hook, harness, stop } = await nativeSetup({
+      configuration: undefined,
+      running: Array.from({ length: 5 }, (_, i) => running({ id: String(i) })),
+      hostsHealth: async () => ({ hosts: [health(laptop.id)] }),
+      loadAverage: () => load,
+    });
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+
+      const context = dispatchContext({
+        hostName: "Laptop",
+        thread: { status: "idle" },
+      });
+
+      const held = {
+        action: "wait",
+        reason: "High load on Laptop · Retrying automatically",
+      };
+
+      await expect(hook(context)).resolves.toEqual(held);
+      await expect(
+        harness.behavior.callRpc("getDispatchReadiness", {
+          thread: { id: context.thread.id, status: "idle" },
+          host: { id: laptop.id, name: "Laptop" },
+        }),
+      ).resolves.toEqual(held);
+      await expect(
+        hook(dispatchContext({ thread: { status: "active" } })),
+      ).resolves.toEqual({ action: "proceed" });
+
+      const before = harness.recheckCount;
+      load = 8;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(harness.recheckCount).toBeGreaterThan(before);
+      await expect(hook(context)).resolves.toEqual({
+        action: "wait",
+        reason: "High load on Laptop · Limit reduced to 4 · 5 slots in use",
+      });
+
+      load = 3;
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(hook(context)).resolves.toEqual({ action: "proceed" });
+    } finally {
+      await stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("explains overload and moves an eligible chat to a trusted machine", async () => {
+    const { hook, harness, moves, stop } = await nativeSetup({
+      hostsHealth: async () => ({ hosts: [health(laptop.id), health(air.id)] }),
+      loadAverage: (id) => (id === laptop.id ? 12 : 1),
+    });
+
+    try {
+      await vi.waitFor(async () => {
+        await expect(hook(pending("Refactor the app"))).resolves.toEqual({
+          action: "wait",
+          reason: "High load on Laptop · Waiting for an eligible machine",
+        });
+      });
+      await queueWaitingChat(harness);
+      await vi.waitFor(() =>
+        expect(moves[0]).toMatchObject({
+          hostId: air.id,
+          note: expect.stringContaining("High load"),
+        }),
+      );
+      await expect(
+        hook(pending("Refactor the app", "pin", "pinned")),
+      ).resolves.toEqual({
+        action: "wait",
+        reason: "High load on Laptop · Retrying automatically",
+      });
+    } finally {
+      await stop();
+    }
+  });
+
+  it("rechecks a shared checkout when load falls below the single-turn threshold", async () => {
+    vi.useFakeTimers();
+    let load = 7;
+
+    const { hook, harness, stop } = await nativeSetup({
+      configuration: undefined,
+      hostsHealth: async () => ({ hosts: [health(laptop.id)] }),
+      loadAverage: () => load,
+    });
+
+    const check = (id: string) =>
+      hook(
+        makeMessageDispatchHookContext({
+          thread: { id, status: "idle" },
+          host: laptop,
+          environment: {
+            environmentProviderId: "project-checkout",
+            hostId: laptop.id,
+            path: "/repo",
+            isWorktree: false,
+          },
+        }),
+      );
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(check("one")).resolves.toEqual({ action: "proceed" });
+      await expect(check("two")).resolves.toEqual({
+        action: "wait",
+        reason: "High load on Laptop · One turn at a time in this checkout",
+      });
+      const before = harness.recheckCount;
+      load = 3;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(harness.recheckCount).toBeGreaterThan(before);
+      await expect(check("two")).resolves.toEqual({ action: "proceed" });
+    } finally {
+      await stop();
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps origin choices when toggled, rejects invalid grants and preserves legacy settings", async () => {
     const { harness, api } = await setup({
@@ -1711,11 +1848,11 @@ describe("overflow", () => {
       });
       await expect(check("three", "pinned")).resolves.toMatchObject({
         action: "wait",
-        reason: "Waiting for checkout slot (2 of 2 running on this checkout)",
+        reason: "2 slots in use on this checkout · Limit 2",
       });
       await expect(check("four", "movable")).resolves.toMatchObject({
         action: "wait",
-        reason: "Waiting for a free slot on an eligible machine",
+        reason: "Waiting for an eligible machine",
       });
       await expect(check("four", "moved")).resolves.toMatchObject({
         action: "proceed",
@@ -1736,13 +1873,13 @@ describe("overflow", () => {
     try {
       await expect(hook(pending("Refactor the app"))).resolves.toMatchObject({
         action: "wait",
-        reason: "Waiting for a free slot on an eligible machine",
+        reason: "Waiting for an eligible machine",
       });
       await expect(
         hook(pending("Refactor the app", "pin", "pinned")),
       ).resolves.toMatchObject({
         action: "wait",
-        reason: "1 of 1 running on host Laptop",
+        reason: "1 slot in use on Laptop · Limit 1",
       });
     } finally {
       await stop();
@@ -1759,7 +1896,7 @@ describe("overflow", () => {
         hook(pending("Run on Windows", "pin", "pinned")),
       ).resolves.toMatchObject({
         action: "wait",
-        reason: "1 of 1 running on host Laptop",
+        reason: "1 slot in use on Laptop · Limit 1",
       });
       await queueWaitingChat(harness, "pin");
       await expect(
@@ -2241,7 +2378,7 @@ describe("overflow", () => {
           waitingOn: {
             kind: "plugin",
             pluginId: PLUGIN_ID,
-            reason: "1 of 1 running on host Laptop",
+            reason: "1 slot in use on Laptop · Limit 1",
           },
         }),
       });
@@ -2284,7 +2421,7 @@ describe("overflow", () => {
           waitingOn: {
             kind: "plugin",
             pluginId: PLUGIN_ID,
-            reason: "1 of 1 running on host Laptop",
+            reason: "1 slot in use on Laptop · Limit 1",
           },
         }),
       });
@@ -2515,7 +2652,10 @@ describe("overflow", () => {
     try {
       await vi.waitFor(async () => {
         const decision = await hook(dispatchContext({ hostId: "host-a" }));
-        expect(decision.action).toBe("wait");
+        expect(decision).toEqual({
+          action: "wait",
+          reason: "High memory pressure on host-a · Retrying automatically",
+        });
       });
 
       const view = await harness.behavior.callRpc("getConfiguration", null);
