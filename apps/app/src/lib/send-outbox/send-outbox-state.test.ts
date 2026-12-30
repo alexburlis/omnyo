@@ -137,6 +137,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+
   for (const client of clients.splice(0)) client.clear();
   vi.unstubAllGlobals();
 });
@@ -185,7 +187,7 @@ function fixture() {
   return { queryClient, sidebar, args };
 }
 
-it("keeps staged input running when connected until a real delivery receipt", async () => {
+it("keeps staged input pending while connected until a real delivery receipt", async () => {
   const outbox = await import("./send-outbox");
   const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
   const { readTurnStartSubmissions } = await import("./turn-start-submissions");
@@ -193,9 +195,9 @@ it("keeps staged input running when connected until a real delivery receipt", as
   await outbox.startSendOutbox(queryClient);
   expect(await stageTimelineFollowUp(args)).toBe(true);
   expect(sidebar()).toMatchObject({
-    status: "active",
-    runtime: { displayStatus: "active" },
-    queuedWork: "none",
+    status: "idle",
+    runtime: { displayStatus: "idle" },
+    queuedWork: "waiting",
     work: {
       primary: { label: "working" },
       waits: [],
@@ -207,6 +209,7 @@ it("keeps staged input running when connected until a real delivery receipt", as
   const delivered = state.onDelivered;
 
   if (delivered === null) throw new Error("No delivery callback");
+  vi.useFakeTimers();
   delivered({
     entry,
     receipt: {
@@ -221,6 +224,10 @@ it("keeps staged input running when connected until a real delivery receipt", as
     },
   });
   expect(readTurnStartSubmissions().has(entry.submissionId)).toBe(true);
+  expect(
+    queryClient.getQueryState(sidebarNavigationQueryKey())?.isInvalidated,
+  ).toBe(false);
+  await vi.advanceTimersByTimeAsync(2_000);
   expect(
     queryClient.getQueryState(sidebarNavigationQueryKey())?.isInvalidated,
   ).toBe(true);
@@ -288,7 +295,7 @@ it("clears a failed durable entry while preserving another pending send (offline
   expect(sidebar()?.work?.waits ?? []).toEqual([]);
 });
 
-it("starts running on first connected send, keeps follow-up clean, and clears turn-start on failure", async () => {
+it("tracks the first connected send and clears its turn-start on failure", async () => {
   const outbox = await import("./send-outbox");
   const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
   const { readTurnStartSubmissions } = await import("./turn-start-submissions");
@@ -301,8 +308,8 @@ it("starts running on first connected send, keeps follow-up clean, and clears tu
   const second = state.entries[1]!;
 
   expect(sidebar()).toMatchObject({
-    status: "active",
-    queuedWork: "none",
+    status: "idle",
+    queuedWork: "waiting",
     work: { primary: { label: "working" }, waits: [] },
   });
   expect(readTurnStartSubmissions().has(first.submissionId)).toBe(true);

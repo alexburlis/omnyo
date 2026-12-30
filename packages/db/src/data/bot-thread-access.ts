@@ -52,6 +52,13 @@ export function mayReceiveThreadCallback(
   const source = protectionReader(db).read(sourceId);
   const receiver = protectionReader(db).read(receiverId);
 
+  return callbackMarkersMatch(source, receiver);
+}
+
+export function callbackMarkersMatch(
+  source: Marker | null | undefined,
+  receiver: Marker | undefined,
+) {
   if (!source || !receiver || source.owner !== receiver.owner) return false;
 
   if (source.scope === null && source.digest === null)

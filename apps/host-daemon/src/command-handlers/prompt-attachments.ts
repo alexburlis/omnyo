@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import {
+  parseManagedFileKey,
   PROMPT_ATTACHMENT_MAX_BYTES,
   type ClientTurnRequestId,
   type PromptInput,
@@ -12,6 +13,7 @@ import {
   type CommandDispatchOptions,
 } from "../command-dispatch-support.js";
 import { isFsErrorWithCode } from "../fs-errors.js";
+import { stageManagedFile } from "../managed-files.js";
 import type { FetchedProjectAttachment } from "../project-attachments.js";
 
 type AttachmentPromptInput = Extract<
@@ -289,6 +291,35 @@ export async function stagePromptAttachmentGroups(
   try {
     const stagedPaths = new Set<string>();
     const inputGroups = args.inputGroups.map((group) => [...group]);
+
+    for (const group of inputGroups) {
+      for (const [index, item] of group.entries()) {
+        if (!shouldStageAttachment(item)) continue;
+        const ref = parseManagedFileKey(item.path);
+
+        if (!ref) continue;
+
+        if (ref.threadId !== args.threadId || item.type !== "localFile")
+          throw new CommandDispatchError(
+            "attachment_unavailable",
+            "The attachment belongs to another chat.",
+          );
+
+        const path = await stageManagedFile({
+          ...ref,
+          threadStorageRootPath: args.threadStorageRootPath,
+          name: item.name ?? "attachment",
+          openSource: async () => {
+            throw new CommandDispatchError(
+              "attachment_unavailable",
+              "The local attachment changed. Reattach and retry.",
+            );
+          },
+        });
+
+        group[index] = { ...item, path };
+      }
+    }
 
     const attachments = inputGroups
       .flatMap((group) =>

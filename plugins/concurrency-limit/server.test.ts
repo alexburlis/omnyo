@@ -1585,6 +1585,77 @@ describe("overflow", () => {
     }
   });
 
+  it("scopes checkout slots to the chosen machine during overflow", async () => {
+    const { hook, stop } = await nativeSetup({
+      configuration: overflowConfiguration({
+        overflow: explicit,
+        hostOverrides: [],
+      }),
+      hostsHealth: async () => ({
+        hosts: [health("host-a"), health("host-b")],
+      }),
+    });
+
+    const check = (id: string, placement: "movable" | "pinned" | "moved") =>
+      hook(
+        makeMessageDispatchHookContext({
+          ...pending("Refactor the app", id, placement),
+          environment: {
+            environmentProviderId: "project-checkout",
+            hostId: placement === "moved" ? air.id : laptop.id,
+            path: "/repo",
+            isWorktree: false,
+          },
+        }),
+      );
+
+    try {
+      await expect(check("one", "pinned")).resolves.toMatchObject({
+        action: "proceed",
+      });
+      await expect(check("two", "pinned")).resolves.toMatchObject({
+        action: "proceed",
+      });
+      await expect(check("three", "pinned")).resolves.toMatchObject({
+        action: "wait",
+        reason: "Waiting for checkout slot (2 of 2 running on this checkout)",
+      });
+      await expect(check("four", "movable")).resolves.toMatchObject({
+        action: "wait",
+        reason: "Waiting for a free slot on an eligible machine",
+      });
+      await expect(check("four", "moved")).resolves.toMatchObject({
+        action: "proceed",
+      });
+    } finally {
+      await stop();
+    }
+  });
+
+  it("reports movable capacity across destinations, but names a pinned machine", async () => {
+    const { hook, stop } = await nativeSetup({
+      running: [running()],
+      hostsHealth: async () => ({
+        hosts: [health("host-a"), health("host-b")],
+      }),
+    });
+
+    try {
+      await expect(hook(pending("Refactor the app"))).resolves.toMatchObject({
+        action: "wait",
+        reason: "Waiting for a free slot on an eligible machine",
+      });
+      await expect(
+        hook(pending("Refactor the app", "pin", "pinned")),
+      ).resolves.toMatchObject({
+        action: "wait",
+        reason: "1 of 1 running on host Laptop",
+      });
+    } finally {
+      await stop();
+    }
+  });
+
   it("honors pins and explicit local hardware requests under load", async () => {
     const { hook, harness, moves, stop } = await nativeSetup({
       running: [running()],

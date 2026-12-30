@@ -42,9 +42,11 @@ export function NeedsYouAction({ kind, title, disabled = false, onAct }: NeedsYo
 
 export function RetryAllButton({
   className,
+  count,
   onRetry,
 }: {
   className: string;
+  count: number;
   onRetry: () => Promise<void>;
 }) {
   const [pending, setPending] = useState(false);
@@ -64,7 +66,7 @@ export function RetryAllButton({
         }
       }}
     >
-      Retry all
+      Retry ({count})
     </button>
   );
 }

@@ -301,6 +301,12 @@ export function registerInternalSessionRoutes(
 
     if (
       payload.platform === "darwin" &&
+      context.req.header("x-omnyo-managed-files") === "1"
+    )
+      deps.hub.recordManagedFileSupport(session.id);
+
+    if (
+      payload.platform === "darwin" &&
       payload.isolationReport?.backend === "darwin-seatbelt" &&
       payload.isolationReport.verified
     ) {

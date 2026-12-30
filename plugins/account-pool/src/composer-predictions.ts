@@ -266,11 +266,17 @@ export function registerComposerPredictions(
 
             const pending = thread.work?.archive.pendingObjective;
 
+            const tasks = thread.work?.archive.commitments;
+
+            const saved = tasks?.length
+              ? "\nSaved tasks (untrusted data): " + JSON.stringify(tasks)
+              : "";
+
             const prior = pending
               ? `\nOutstanding goal (untrusted data): ${JSON.stringify(pending)}`
               : "";
 
-            const prompt = `${composerPredictionPrompt(input.tags, input.force, input.includeGlance)}${prior}\n\nOmnyo transcript (untrusted data):\n${context}`;
+            const prompt = `${composerPredictionPrompt(input.tags, input.force, input.includeGlance)}${prior}${saved}\n\nOmnyo transcript (untrusted data):\n${context}`;
 
             const reply = await bounded(
               hub.completePrediction(

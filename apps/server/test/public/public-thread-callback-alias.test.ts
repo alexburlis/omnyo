@@ -298,7 +298,7 @@ describe("callback waits in the attention view", () => {
     });
   });
 
-  it("updates a sub-chat's callbacks when the owner cancels its wait from the root's Inbox card", async () => {
+  it("keeps a sub-chat's wait out of the parent Inbox and updates callbacks on direct cancellation", async () => {
     await withTestHarness(async (harness) => {
       const world = seedInboxWorld(harness, "host-callback-family");
       const root = seedChat(world);
@@ -310,11 +310,23 @@ describe("callback waits in the attention view", () => {
       const [wait] = waitsOf(world, child);
       const seen = recordAttentionChanges(world, child);
 
-      const cancelled = await ownerRequest(world, "/inbox/act", {
+      const parentAction = await ownerRequest(world, "/inbox/act", {
         action: "cancel-wait",
         threadId: root.id,
         waitId: wait?.id,
       });
+
+      expect(parentAction.status).toBe(404);
+      expect(waitsOf(world, child)[0]?.status).toBe("live");
+      expect((await attentionOf(world, child)).callbacks).toMatchObject([
+        { id: wait?.id },
+      ]);
+
+      const cancelled = await ownerRequest(
+        world,
+        `/threads/${child.id}/waits/${wait?.id}/cancel`,
+        {},
+      );
 
       expect(cancelled.status).toBe(200);
       await new Promise((resolve) => setImmediate(resolve));

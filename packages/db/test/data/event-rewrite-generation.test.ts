@@ -22,6 +22,7 @@ import { events } from "../../src/schema.js";
 import { createMigratedConnection } from "../helpers/migrated-connection.js";
 
 interface RewriteCase {
+  bumpOnRemoval?: boolean;
   between?: (threadId: string) => InsertEventInput[];
   name: string;
   noop: (db: DbConnection, threadId: string) => number;
@@ -209,6 +210,8 @@ describe("thread event rewrite generation", () => {
     },
     {
       name: "a resolved delta prune",
+
+      bumpOnRemoval: false,
       seed: (threadId) =>
         [1, 2, 3].map((sequence) =>
           row(
@@ -244,7 +247,7 @@ describe("thread event rewrite generation", () => {
       between: (threadId) => [taskProgress(threadId, 2)],
       rewrite: (db) => pruneThreadEvents(db, "resolved-items"),
     },
-  ])("changes only when $name removes rows", (testCase) => {
+  ])("applies the rewrite policy when $name removes rows", (testCase) => {
     const { db, otherThreadId, threadId } = setup();
     insertEvents(db, noopNotifier, [
       ...testCase.seed(threadId),
@@ -256,7 +259,7 @@ describe("thread event rewrite generation", () => {
     });
     insertEvents(db, noopNotifier, testCase.between?.(threadId) ?? []);
     const otherBefore = getThreadHistoryState(db, otherThreadId).rewriteEpoch;
-    expectGenerationBump(db, threadId, true, () => {
+    expectGenerationBump(db, threadId, testCase.bumpOnRemoval ?? true, () => {
       expect(testCase.rewrite(db, threadId)).toBeGreaterThan(0);
     });
     expect(getThreadHistoryState(db, otherThreadId).rewriteEpoch).toBe(

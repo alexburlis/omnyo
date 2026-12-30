@@ -1,4 +1,7 @@
-import { mayReceiveThreadCallback } from "@omnyo/db";
+import {
+  invalidateArchiveAssessment,
+  mayReceiveThreadCallback,
+} from "@omnyo/db";
 import { randomUUID } from "node:crypto";
 import {
   and,
@@ -192,6 +195,8 @@ export interface NewWait {
 }
 
 export function insertWait(db: DbQueryConnection, wait: NewWait): WaitRow {
+  invalidateArchiveAssessment(db, wait.threadId);
+
   return db
     .insert(threadWaits)
     .values({
@@ -402,6 +407,9 @@ export function updateWait(
       .where(eq(threadWaits.id, id))
       .returning()
       .get() ?? null;
+
+  if (updated && patch.status !== undefined)
+    invalidateArchiveAssessment(db, updated.threadId);
 
   if (patch.status === "closed") settleChatStallReceipts(db, [id], now);
 
@@ -722,6 +730,9 @@ export function insertReceipt(
     now: number;
   },
 ): ReceiptRow {
+  if (args.cause !== "result" || args.waitId !== null)
+    invalidateArchiveAssessment(db, args.threadId);
+
   const last = db
     .select({ seq: max(threadReceipts.seq) })
     .from(threadReceipts)
@@ -1147,6 +1158,8 @@ export function insertProducer(
     now: number;
   },
 ): ProducerRow {
+  invalidateArchiveAssessment(db, args.threadId);
+
   return db
     .insert(threadProducers)
     .values({
@@ -1230,12 +1243,16 @@ export function updateProducer(
   >,
   now: number,
 ): ProducerRow | null {
-  return (
+  const producer =
     db
       .update(threadProducers)
       .set({ ...patch, updatedAt: now })
       .where(eq(threadProducers.id, id))
       .returning()
-      .get() ?? null
-  );
+      .get() ?? null;
+
+  if (producer && patch.status !== undefined)
+    invalidateArchiveAssessment(db, producer.threadId);
+
+  return producer;
 }

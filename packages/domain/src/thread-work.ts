@@ -113,6 +113,20 @@ const assessedOutcome = z.discriminatedUnion("kind", [
   }),
 ]);
 
+export const archiveCommitmentsSchema = z
+  .array(
+    z
+      .object({
+        requestSeq: z.number().int().nonnegative(),
+        task: z.string().trim().min(1).max(120),
+        status: z.enum(["verified", "open", "cancelled"]),
+        evidence: z.string().trim().max(180),
+        referenceSeq: z.number().int().nonnegative().nullable(),
+      })
+      .strict(),
+  )
+  .max(64);
+
 export const threadWorkAssessmentSchema = z
   .object({
     basis: text,
@@ -134,6 +148,7 @@ export const threadWorkAssessmentSchema = z
     outcome: assessedOutcome.optional(),
     objective: z
       .object({
+        commitments: archiveCommitmentsSchema.optional(),
         goal: z.string().trim().min(1).max(160),
         status: z.enum(["fulfilled", "ongoing", "uncertain"]),
       })
@@ -207,6 +222,7 @@ export const threadWorkSummarySchema = z.object({
   archive: z.object({
     verifiedObjective: z.string().optional(),
     pendingObjective: z.string().optional(),
+    commitments: archiveCommitmentsSchema.optional(),
     dismissal: archiveDismissalSchema.optional(),
     eligible: z.boolean(),
     recommended: z.boolean(),

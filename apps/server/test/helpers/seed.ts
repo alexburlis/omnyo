@@ -451,11 +451,22 @@ export function seedStoredEvent(
   ]);
 }
 
+export function seedArchiveTasks(...sequences: number[]) {
+  return sequences.map((requestSeq) => ({
+    requestSeq,
+    task: "Implement the requested fix",
+    status: "verified" as const,
+    evidence: "The regression check passed.",
+    referenceSeq: null,
+  }));
+}
+
 export function seedChatCompletionReport(
   db: AppDeps["db"],
   threadId: string,
   turnId: string,
   requestSeq: number,
+  commitments = seedArchiveTasks(requestSeq),
 ): void {
   setPluginKvValue(
     db,
@@ -467,7 +478,11 @@ export function seedChatCompletionReport(
       report: {
         status: "complete",
         kind: "action",
-        objective: { goal: "Implement the requested fix", status: "fulfilled" },
+        objective: {
+          commitments,
+          goal: "Implement the requested fix",
+          status: "fulfilled",
+        },
         outcome: "The requested fix is implemented.",
         evidence: "The regression check passed.",
       },

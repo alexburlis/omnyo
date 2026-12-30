@@ -85,6 +85,7 @@ import {
   type CreateReconnectingWebSocket,
 } from "./server-connection.js";
 import { runtimeErrorLogFields, summarizeError } from "./error-utils.js";
+import { pruneManagedPartials } from "./managed-files.js";
 import { ensureThreadStorageRoot } from "./thread-storage-root.js";
 import { resolveManagedScratchRootPath } from "./managed-scratch-root.js";
 import { reconcileCowWorkspacesOnStartup } from "omnyo-environment-provider-host/cow-workspace";
@@ -408,6 +409,9 @@ export async function createHostDaemonApp(
   );
 
   const threadStorageRootPath = await ensureThreadStorageRoot(options.dataDir);
+  await pruneManagedPartials(options.dataDir).catch(() =>
+    options.logger.warn("Could not clean stale attachment staging"),
+  );
 
   const dataDirSkillsRootPath = await ensureDataDirSkillsRootPath(
     options.dataDir,

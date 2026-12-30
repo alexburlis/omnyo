@@ -52,6 +52,20 @@ export const omnyoDesktopToastOverlayItemSchema = z
       .string()
       .max(OMNYO_DESKTOP_TOAST_OVERLAY_MAX_DESCRIPTION_LENGTH)
       .nullable(),
+    descriptionLink: z
+      .object({
+        index: z
+          .number()
+          .int()
+          .min(0)
+          .max(OMNYO_DESKTOP_TOAST_OVERLAY_MAX_ACTIONS - 1),
+        badge: z.string().max(OMNYO_DESKTOP_TOAST_OVERLAY_MAX_LABEL_LENGTH),
+        accessibleSuffix: z
+          .string()
+          .max(OMNYO_DESKTOP_TOAST_OVERLAY_MAX_LABEL_LENGTH),
+      })
+      .strict()
+      .optional(),
     actions: z
       .array(omnyoDesktopToastOverlayActionSchema)
       .max(OMNYO_DESKTOP_TOAST_OVERLAY_MAX_ACTIONS),
@@ -71,6 +85,7 @@ export type OmnyoDesktopToastOverlayItem = z.infer<
 
 export const omnyoDesktopToastOverlayStateSchema = z
   .object({
+    measure: z.literal(true).optional(),
     bounds: omnyoDesktopBrowserViewBoundsSchema,
     items: z
       .array(omnyoDesktopToastOverlayItemSchema)
@@ -85,6 +100,14 @@ export type OmnyoDesktopToastOverlayState = z.infer<
 export const omnyoDesktopToastOverlayEventSchema = z.discriminatedUnion(
   "type",
   [
+    z
+      .object({
+        type: z.literal("size"),
+        key: z.string().min(1).max(OMNYO_DESKTOP_TOAST_OVERLAY_MAX_KEY_LENGTH),
+        width: z.number().finite().positive(),
+        height: z.number().finite().positive(),
+      })
+      .strict(),
     z
       .object({
         type: z.literal("action"),

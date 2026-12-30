@@ -9,6 +9,7 @@ import {
   desktopUpdatePromptOptions,
   desktopUpdateTitle,
 } from "../src/components/app-update/DesktopUpdatePromptHost";
+import { ArchivedThreadToastDescription } from "../src/components/thread/ArchivedThreadToastDescription";
 import { appToast } from "../src/components/ui/app-toast";
 import { whenToasterSettled } from "../src/components/ui/app-toast-runtime";
 import { BrowserTabDeck } from "../src/components/secondary-panel/BrowserTabDeck";
@@ -146,10 +147,28 @@ export async function* decisionBrowser() {
     yield "dismissed";
 
     let opened = false;
+    let undone = false;
+    let followed = false;
 
-    const pluginId = sonnerToast("Check Omnyo native overflow feature", {
+    const archiveId = appToast.success("Thread archived", {
+      description: (
+        <ArchivedThreadToastDescription
+          archivedThreadCount={2}
+          threadTitle="Investigate intermittent build failures when switching between several long-running projects on the same development machine"
+          onOpenThread={() => {
+            followed = true;
+          }}
+        />
+      ),
+      undo: () => {
+        undone = true;
+      },
+      duration: Infinity,
+    });
+
+    const pluginId = sonnerToast("Build verification finished", {
       description:
-        "TL;DR: Yes — PR #552 is merged and already live in 1.0.400 on Mac Pro and all 3 connected workers.",
+        "The app passed all checks. You can review the latest build results and the remaining changes in the original conversation before publishing.",
       action: {
         label: "Open chat",
         onClick: () => {
@@ -173,15 +192,29 @@ export async function* decisionBrowser() {
 
       yield pluginToast.getBoundingClientRect().toJSON();
 
+      for (let i = 0; i < 80 && !followed; i++) await nextFrame();
+
+      if (!followed || undone)
+        throw new Error("Archive title must open its thread without undoing");
+      yield "archive-opened";
+
       for (let i = 0; i < 80 && pluginToast.isConnected; i++) await nextFrame();
 
       if (!opened || pluginToast.isConnected)
         throw new Error("Open chat did not run from the native toast overlay");
+      yield "plugin-dismissed";
+
+      for (let i = 0; i < 80 && !undone; i++) await nextFrame();
+
+      if (!undone)
+        throw new Error("Undo did not reach the archive notification");
     } finally {
       if (!opened) sonnerToast.dismiss(pluginId);
+
+      if (!undone) appToast.dismiss(archiveId);
     }
 
-    yield "plugin-dismissed";
+    yield "archive-dismissed";
 
     client.setQueryData(threadAttentionQueryKey, {
       callbacks: [],

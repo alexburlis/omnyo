@@ -74,6 +74,7 @@ export interface HostPathWatchChange {
 export interface WatchPathRootArgs {
   rootPath: string;
   ignoredPaths: readonly string[];
+  shallow?: boolean;
   onChange: (changes: readonly HostPathWatchChange[]) => void;
   onReady: () => void;
   onRescanRequired: () => void;

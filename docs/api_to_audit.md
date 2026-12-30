@@ -137,6 +137,13 @@ empty adjacent banner only to publish its composer suggestion. Git uses the
 attached row for its changes tray. Before stabilization, decide whether
 additional placements are needed and who owns chip sizing.
 
+Adjacent banners can render the optional `experimental_ChildThreadStatus`
+component alongside a visible status and link for a child thread. Pass its
+`threadId` to omit that child from the current composer's activity summary.
+Unmounting the row, including when a plugin is disabled or fails, restores the
+standard summary. Pursue uses this for plan runs with an Open run link. Child
+interaction prompts remain independent.
+
 ## Project scope and Needs you
 
 `experimental_useScope()` returns `{ projectId }` from the shared rail. A

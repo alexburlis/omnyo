@@ -26,6 +26,7 @@ export function ArchivedThreadToastDescription({
     <span className="flex min-w-0 items-baseline gap-1">
       <button
         type="button"
+        data-toast-link=""
         className="min-w-0 flex-1 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         title={displayTitle}
         onClick={onOpenThread}
@@ -34,7 +35,7 @@ export function ArchivedThreadToastDescription({
       </button>
       {childThreadCount > 0 ? (
         <>
-          <span className="shrink-0" aria-hidden>
+          <span data-toast-badge="" className="shrink-0" aria-hidden>
             +{childThreadCount}
           </span>
           <span className="sr-only">

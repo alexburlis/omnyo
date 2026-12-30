@@ -39,6 +39,7 @@ import {
 import { stubHostArtifact } from "../../helpers/provider-registry.js";
 import {
   seedChatCompletionReport,
+  seedArchiveTasks,
   seedEnvironment,
   seedHost,
   seedHostSession,
@@ -447,6 +448,11 @@ async function publishArchiveReady(
       text: "",
       noSuggestionReason: null,
       waitingOn: null,
+      objective: {
+        goal: "Implement the requested fix",
+        status: "fulfilled",
+        commitments: seedArchiveTasks(conversation.lastInput),
+      },
       archiveReady: true,
     },
   });

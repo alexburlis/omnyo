@@ -1,3 +1,12 @@
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type {
   ThreadListEntry,
   ThreadRuntimeDisplayStatus,
@@ -11,6 +20,45 @@ export interface ComposerChildThread extends ChildThreadPendingAttentionSource {
   progress?: string;
   paused?: "Blocked" | "Waiting";
   resumes?: boolean;
+}
+
+type BannerRow = { threadId: string };
+
+export const ChildThreadBannerContext = createContext<Dispatch<
+  SetStateAction<BannerRow[]>
+> | null>(null);
+
+/**
+ * Unmounting a banner releases just its row, even when another mounted
+ * row represents the same child.
+ */
+export function ChildThreadStatus({ threadId }: BannerRow) {
+  const setRows = useContext(ChildThreadBannerContext);
+
+  useLayoutEffect(() => {
+    if (!setRows) return;
+    const row = { threadId };
+    setRows((rows) => [...rows, row]);
+
+    return () => setRows((rows) => rows.filter((entry) => entry !== row));
+  }, [setRows, threadId]);
+
+  return null;
+}
+
+export function useComposerChildThreads(
+  threads: readonly ComposerChildThread[],
+) {
+  const [rows, setBannerRows] = useState<BannerRow[]>([]);
+
+  const childThreads = useMemo(() => {
+    if (!rows.length) return threads;
+    const shown = new Set(rows.map((row) => row.threadId));
+
+    return threads.filter((child) => !shown.has(child.id));
+  }, [rows, threads]);
+
+  return { childThreads, setBannerRows };
 }
 
 export function selectComposerChildThreads(

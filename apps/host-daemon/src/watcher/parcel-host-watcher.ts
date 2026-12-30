@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isPathWithinDirectory } from "@omnyo/process-utils";
-import { RootSubscription } from "./root-subscription.js";
+import { acquireSharedRootSubscription } from "./shared-root-subscription.js";
 import { toWatchErrorMessage } from "./watch-error.js";
 import { watchPathChanges } from "./watch-path.js";
 import { watchWorkspaceStatus } from "./watch-status.js";
@@ -128,12 +128,13 @@ function watchDataDirSkillsRoot(
 }
 
 function watchPathRoot(args: WatchPathRootArgs): () => Promise<void> {
-  const subscription = new RootSubscription({
+  const subscription = acquireSharedRootSubscription({
     rootPath: path.resolve(args.rootPath),
     subscribeOptions:
       args.ignoredPaths.length === 0
         ? undefined
         : { ignore: [...args.ignoredPaths] },
+    shallow: args.shallow,
     retryDelayMs: 250,
     maxRetryDelayMs: 30_000,
     onEvents: (events) => {
@@ -152,8 +153,6 @@ function watchPathRoot(args: WatchPathRootArgs): () => Promise<void> {
       args.onWatchError({ rootPath: args.rootPath, message });
     },
   });
-
-  subscription.start();
 
   return () => subscription.dispose();
 }

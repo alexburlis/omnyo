@@ -20,6 +20,8 @@ import {
 } from "@/hooks/usePromptDraftStorage";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useInlineQueuedMessageEditing } from "./useInlineQueuedMessageEditing";
+import { useHosts } from "@/hooks/queries/host-queries";
+import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useComposerAttachmentUploads } from "./useComposerAttachmentUploads";
 import { inlineQueuedExecutionControls } from "./inline-queued-execution";
 import { useQueuedMessageComposerHost } from "./useQueuedMessageComposerHost";
@@ -64,6 +66,12 @@ export function useFollowUpComposerController({
   const inlineDraftSessionRef = useLatestRef(queuedMessageDraftSession);
 
   const promptDraft = usePromptDraftController(draftScope);
+  const { localHostId } = useHostDaemon();
+  const remote = Boolean(targetHostId && targetHostId !== localHostId);
+
+  const host = useHosts({ enabled: remote }).data?.find(
+    (item) => item.id === targetHostId,
+  );
 
   const handleChangeMessage = useCallback<
     FollowUpComposerProps["onChangeMessage"]
@@ -106,6 +114,10 @@ export function useFollowUpComposerController({
     isAttachingInlineFiles,
     inlinePendingUploads,
   } = useComposerAttachmentUploads({
+    destination:
+      remote && host?.managedFiles
+        ? { threadId: ownerThreadId, hostId: host.id, hostName: host.name }
+        : undefined,
     projectId,
     draftKey: promptDraft.storageKey,
     addDraftAttachment: promptDraft.addAttachment,

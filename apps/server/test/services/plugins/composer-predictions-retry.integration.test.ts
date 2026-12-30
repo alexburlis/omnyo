@@ -10,6 +10,7 @@ import { expect, it, vi } from "vitest";
 import { setThreadWorkContributorStates } from "../../../src/services/threads/thread-work.js";
 import {
   seedChatCompletionReport,
+  seedArchiveTasks,
   seedEvent,
   seedThreadRuntimeState,
   seedThreadFixture,
@@ -119,7 +120,11 @@ it("stores a completion assessment after consecutive admission timeouts without 
               promptVersion: "desktop-v1",
               archiveReadiness: {
                 ready: true,
-                objective: { goal: "Deliver the request", status: "fulfilled" },
+                objective: {
+                  commitments: seedArchiveTasks(2),
+                  goal: "Deliver the request",
+                  status: "fulfilled",
+                },
                 kind: "action",
                 reason: "The requested work and verification are complete.",
                 waitingOn: null,

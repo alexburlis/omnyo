@@ -222,3 +222,33 @@ it("keeps a healthy sibling when an optional root fails during observer startup"
   expect(second).not.toHaveBeenCalled();
   expect(children[0]?.sent.filter((x) => x.kind === "watch")).toHaveLength(2);
 });
+
+it("forwards shallow flag for path watches over observer IPC", async () => {
+  const manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
+  managers.push(manager);
+
+  manager.hostWatcher.watchPathRoot!({
+    rootPath: "/shallow-root",
+    ignoredPaths: ["**/node_modules/**"],
+    shallow: true,
+    onReady: vi.fn(),
+    onChange: vi.fn(),
+    onWatchError: vi.fn(),
+    onRescanRequired: vi.fn(),
+  });
+
+  await vi.waitFor(() =>
+    expect(
+      children[0]?.sent.filter((command) => command.kind === "watch"),
+    ).toHaveLength(1),
+  );
+
+  expect(
+    children[0]?.sent.find((command) => command.kind === "watch")?.watch,
+  ).toEqual({
+    kind: "path",
+    rootPath: "/shallow-root",
+    ignoredPaths: ["**/node_modules/**"],
+    shallow: true,
+  });
+});

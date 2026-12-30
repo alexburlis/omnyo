@@ -1894,6 +1894,7 @@ function ChatList(props: PluginThreadListProps) {
                           {item.failedThreadIds.length > 0 ? (
                             <RetryAllButton
                               className="ct-section-action"
+                              count={item.failedThreadIds.length}
                               onRetry={() => retryChats(item.failedThreadIds)}
                             />
                           ) : null}

@@ -51,7 +51,7 @@ export function desktopToastOverlayThemeCss(): string {
   return `:root {
       --warning-text: light-dark(oklch(0.52 0.14 50), oklch(0.75 0.16 50));
       --timeline-accent: light-dark(oklch(0.55 0.1 250), oklch(0.72 0.09 250));
-      --toast-surface: color-mix(in srgb, var(--popover) 92%, transparent);
+      --toast-surface: var(--popover);
       --toast-glint-soft: color-mix(in srgb, white 3%, transparent);
       --toast-glint-medium: color-mix(in srgb, white 7%, transparent);
       --toast-glint-strong: color-mix(in srgb, white 14%, transparent);

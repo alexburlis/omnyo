@@ -298,6 +298,7 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
     listener: (bounds: OmnyoDesktopBrowserViewBounds | null) => void,
   ): OmnyoDesktopInfoUnsubscribe;
   setWindowFindOccluded?(occluded: boolean): void;
+  supportsMeasuredToasts?: boolean;
   setToastOverlay?(state: OmnyoDesktopToastOverlayState | null): void;
   onToastOverlayEvent?(
     listener: (event: OmnyoDesktopToastOverlayEvent) => void,
@@ -315,6 +316,24 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   setWindowPalette?(palette: OmnyoDesktopWindowPalette): void;
   setWindowVibrancy?(options: OmnyoDesktopWindowVibrancy): void;
   writeClipboard?(content: OmnyoDesktopClipboardContent): Promise<void>;
+  uploadManagedFile?(
+    file: File,
+    target: {
+      id: string;
+      threadId: string;
+      hostId: string;
+      projectId: string;
+      displayName: string;
+    },
+    onProgress: (message: string) => void,
+  ): Promise<{
+    type: "localFile";
+    path: string;
+    name: string;
+    sizeBytes: number;
+    sourceProjectId: string;
+  }>;
+  cancelManagedFile?(id: string): Promise<void>;
   hasNativePaths?(files: readonly File[]): boolean;
   resolveNativeFiles?(
     files: readonly File[],
