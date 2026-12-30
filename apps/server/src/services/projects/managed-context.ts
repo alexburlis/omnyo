@@ -36,10 +36,11 @@ export function activeManagedFiles(
   db: DbConnection,
   thread: Thread,
   maxSeq?: number,
+  skipUnlinked = false,
 ) {
   const retained = retainedManagedFiles(db, thread.id);
 
-  if (!retained.length) return [];
+  if (skipUnlinked && !retained.length) return [];
 
   const paths = sharedThreadAttachmentPaths(db, thread, {
     completedTurnDisplay: "flat",
@@ -74,5 +75,5 @@ export function activeManagedFiles(
 }
 
 export function hasManagedContext(db: DbConnection, thread: Thread) {
-  return activeManagedFiles(db, thread).length > 0;
+  return activeManagedFiles(db, thread, undefined, true).length > 0;
 }
