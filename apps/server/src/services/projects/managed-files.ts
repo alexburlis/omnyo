@@ -82,6 +82,13 @@ export function assertManagedTarget(
       "Reconnect the destination machine and retry.",
     );
 
+  if (!deps.hub.supportsManagedFiles(session))
+    throw new ApiError(
+      409,
+      "placement_refused",
+      "Update the destination Mac to receive managed files.",
+    );
+
   return session;
 }
 
