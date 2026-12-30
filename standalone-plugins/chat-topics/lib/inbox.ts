@@ -1142,30 +1142,9 @@ export function predictRetry(snapshot: InboxSnapshot, threadId: string): InboxSn
 
 export function predictRetryAll(
   snapshot: InboxSnapshot,
-  targetThreadIds?: readonly string[],
+  targetThreadIds: readonly string[],
 ): InboxSnapshot {
-  const wanted = targetThreadIds === undefined ? null : new Set(targetThreadIds);
-  let next = snapshot;
-
-  for (const entry of [...snapshot.inbox, ...snapshot.waiting]) {
-    const isFailed =
-      entry.state === "failed" ||
-      entry.card?.kind === "problem" ||
-      entry.reason.kind === "failure" ||
-      entry.waiting?.retry != null;
-
-    if (!isFailed) continue;
-
-    const targetId = entry.card?.failure?.threadId ?? entry.threadId;
-
-    if (wanted !== null && !wanted.has(entry.threadId) && !wanted.has(targetId)) {
-      continue;
-    }
-
-    next = predictRetry(next, targetId);
-  }
-
-  return next;
+  return targetThreadIds.reduce(predictRetry, snapshot);
 }
 
 export function leavesInbox(

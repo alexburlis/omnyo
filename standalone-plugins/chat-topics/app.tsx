@@ -9,7 +9,6 @@ import { z } from "zod";
 import {
   definePluginApp,
   experimental_Icon as Icon,
-  experimental_useInboxSnapshot,
   experimental_useSidebarThreadSplit,
   experimental_useAppNavigate,
   experimental_useProjectSidebarItems,
@@ -34,9 +33,8 @@ import { ChatGroupRow } from "./components/chat-group-row.tsx";
 import { useInlineTitleEdit } from "./components/title-edit.tsx";
 import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
-import { NeedsYouAction, NeedsYouFoot } from "./components/needs-you.tsx";
+import { NeedsYouAction, RetryAllButton } from "./components/needs-you.tsx";
 import {
-  FocusComposer,
   InboxFeed,
   WaitPeekPanel,
   WaitDetailsButton,
@@ -51,7 +49,7 @@ import {
   type InboxActRequest,
   type InboxEntry,
 } from "./lib/inbox.ts";
-import { type NeedsYouTone } from "./lib/needs-you.ts";
+import { useInbox } from "./lib/use-inbox.ts";
 import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
@@ -178,7 +176,6 @@ interface SectionItem {
   more: boolean;
   folded: boolean;
   collapsed: boolean;
-  tone: NeedsYouTone | null;
   failedThreadIds: readonly string[];
   whisper: string | null;
   checking: boolean;
@@ -205,12 +202,6 @@ interface GroupItem {
   dot: DotKind;
 }
 
-interface NeedsFootItem {
-  kind: "needs-foot";
-  key: string;
-  failedThreadIds: readonly string[];
-}
-
 interface MoreItem {
   kind: "more";
   key: string;
@@ -224,14 +215,7 @@ interface ProjectItemsItem {
   pinned: boolean;
 }
 
-type Item =
-  | ProjectItem
-  | SectionItem
-  | ChatItem
-  | GroupItem
-  | NeedsFootItem
-  | MoreItem
-  | ProjectItemsItem;
+type Item = ProjectItem | SectionItem | ChatItem | GroupItem | MoreItem | ProjectItemsItem;
 
 const NO_GROUPS: readonly ChatGroup[] = [];
 
@@ -362,7 +346,6 @@ interface ChatRowProps {
   scoped: boolean;
   expanded: boolean;
   onRetry?: (threadId: string) => void;
-  onReply: (threadId: string) => void;
   onToggle: (id: string) => void;
   onNavigate: () => void;
   onHint: (row: HTMLElement, title: string, summary: string | null) => void;
@@ -389,7 +372,6 @@ const ChatRow = memo(function ChatRow({
   scoped,
   expanded,
   onRetry,
-  onReply,
   onToggle,
   onNavigate,
   onHint,
@@ -634,14 +616,7 @@ const ChatRow = memo(function ChatRow({
         ) : null}
         <RowRail
           lead={
-            rowFailure !== null ? null : waitsOnYou ? (
-              <NeedsYouAction
-                kind="reply"
-                title={title}
-                opensThread
-                onAct={() => onReply(thread.id)}
-              />
-            ) : isFailedRow && onRetry !== undefined ? (
+            rowFailure === null && isFailedRow && onRetry !== undefined ? (
               <NeedsYouAction kind="retry" title={title} onAct={() => onRetry(thread.id)} />
             ) : null
           }
@@ -857,13 +832,12 @@ function ChatList(props: PluginThreadListProps) {
   );
 
   const [inspectTarget, setInspectTarget] = useState<string | null>(null);
-  const [composerFor, setComposerFor] = useState<string | null>(null);
   const [peekedWaitId, setPeekedWaitId] = useState<string | null>(null);
   const [pendingWaitId, setPendingWaitId] = useState<string | null>(null);
-  const [waitError, setWaitError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const endReply = useCallback(() => setComposerFor(null), []);
-  const { snapshot: inboxSnapshot, refresh: refreshInbox } = experimental_useInboxSnapshot();
+  const { load, refresh: refreshInbox, retryAll } = useInbox();
+  const inboxSnapshot = load.status === "ready" ? load.snapshot : null;
 
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -899,7 +873,7 @@ function ChatList(props: PluginThreadListProps) {
 
   useEffect(() => {
     setPeekedWaitId(null);
-    setWaitError(null);
+    setActionError(null);
   }, [scopeKey, view]);
 
   const waitingByThreadId = useMemo(() => {
@@ -916,7 +890,7 @@ function ChatList(props: PluginThreadListProps) {
 
   const runWaitAction = useCallback(
     (request: InboxActRequest) => {
-      setWaitError(null);
+      setActionError(null);
       setPendingWaitId(request.threadId);
       setPeekedWaitId((current) => (current === request.threadId ? null : current));
       void sdk.experimental_inbox
@@ -925,7 +899,7 @@ function ChatList(props: PluginThreadListProps) {
           refreshInbox();
         })
         .catch(() => {
-          setWaitError("Couldn't update that wait.");
+          setActionError("Couldn't update that wait.");
         })
         .finally(() => {
           setPendingWaitId((current) => (current === request.threadId ? null : current));
@@ -1113,10 +1087,10 @@ function ChatList(props: PluginThreadListProps) {
       const failedThreadIds = isFailedSection
         ? section.rows
             .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
+            .filter((entry) => rootAttention(entry.node).state === "failed")
             .map((entry) => entry.node.thread.id)
         : [];
 
-      const waits = section.key === "need" && scopedGroup !== null;
       const waitEntries: InboxEntry[] = [];
 
       if (section.key === "waiting") {
@@ -1151,14 +1125,7 @@ function ChatList(props: PluginThreadListProps) {
         more,
         folded: section.folded,
         collapsed,
-        tone:
-          waits && section.count > 0
-            ? "attention"
-            : isFailedSection && scopedGroup !== null && section.count > 0
-              ? "failed"
-              : null,
-        failedThreadIds:
-          isFailedSection && scopedGroup !== null && !collapsed ? [] : failedThreadIds,
+        failedThreadIds,
         whisper: waitWhisper?.text ?? null,
         checking: waitWhisper?.checking ?? false,
       });
@@ -1190,13 +1157,6 @@ function ChatList(props: PluginThreadListProps) {
         for (const member of row.members)
           appendNode(member.node, 0, section.key, null, row.group.id);
       }
-
-      if (isFailedSection && scopedGroup !== null && failedThreadIds.length > 1)
-        result.push({
-          kind: "needs-foot",
-          key: `needs-foot:${key}`,
-          failedThreadIds,
-        });
 
       if (more) result.push({ kind: "more", key: `more:${key}`, pages });
     };
@@ -1359,8 +1319,6 @@ function ChatList(props: PluginThreadListProps) {
 
       if (item.kind === "more") return 24;
 
-      if (item.kind === "needs-foot") return 25;
-
       const peekExtra =
         item.kind === "chat" &&
         item.section === "waiting" &&
@@ -1459,34 +1417,19 @@ function ChatList(props: PluginThreadListProps) {
         ? "Chats by what needs you"
         : "Chats by project and state";
 
-  const retryOne = useCallback(
-    (threadId: string) => {
-      void sdk.threads.experimental_continue({ threadId, now: true }).catch(() => {});
+  const retryChats = useCallback(
+    async (ids: readonly string[]) => {
+      setActionError(null);
+      const outcome = await retryAll(ids);
+
+      if (outcome.kind === "refused" || outcome.kind === "failed") {
+        setActionError(outcome.message ?? "Could not retry the failed chats.");
+      }
     },
-    [sdk],
+    [retryAll],
   );
 
-  const retryMany = useCallback(
-    async (threadIds: readonly string[]) => {
-      const unique = Array.from(new Set(threadIds));
-      let cursor = 0;
-
-      const workers = Array.from({ length: Math.min(6, unique.length) }, async () => {
-        while (cursor < unique.length) {
-          const id = unique[cursor++];
-
-          if (id === undefined) break;
-
-          try {
-            await sdk.threads.experimental_continue({ threadId: id, now: true });
-          } catch {}
-        }
-      });
-
-      await Promise.all(workers);
-    },
-    [sdk],
-  );
+  const retryOne = useCallback((id: string) => void retryChats([id]), [retryChats]);
 
   const [inboxVisibleOrder, setInboxVisibleOrder] = useState<readonly string[]>([]);
 
@@ -1506,15 +1449,6 @@ function ChatList(props: PluginThreadListProps) {
     [items, view, inboxVisibleOrder],
   );
 
-  const replyTo = useCallback(
-    (threadId: string) => {
-      onNavigate();
-      navigate.toThread(threadId, chatTapOptions());
-      setComposerFor(threadId);
-    },
-    [navigate, onNavigate],
-  );
-
   return (
     <div
       className="ct-shell"
@@ -1527,9 +1461,6 @@ function ChatList(props: PluginThreadListProps) {
         }
       }}
     >
-      {composerFor === null ? null : (
-        <FocusComposer key={composerFor} threadId={composerFor} onDone={endReply} />
-      )}
       <InboxViewMenu disabled={view !== "inbox" || props.isCompactViewport}>
         <ChatSelection
           scope={JSON.stringify([scopeKey, view])}
@@ -1558,9 +1489,9 @@ function ChatList(props: PluginThreadListProps) {
               Could not load shelved chats. Refresh Omnyo to try again.
             </p>
           ) : null}
-          {waitError === null ? null : (
+          {actionError === null ? null : (
             <p role="alert" className="ct-notice">
-              {waitError}
+              {actionError}
             </p>
           )}
           {shelfReorder.failed ? (
@@ -1659,7 +1590,6 @@ function ChatList(props: PluginThreadListProps) {
                         scoped={scopeProjectId !== null}
                         expanded={expanded.has(item.thread.id)}
                         onRetry={retryOne}
-                        onReply={replyTo}
                         onToggle={toggleSubchats}
                         onNavigate={onNavigate}
                         onHint={startHint}
@@ -1773,29 +1703,31 @@ function ChatList(props: PluginThreadListProps) {
                                 aria-hidden
                                 className="ct-section-fold size-3"
                               />
-                              <span className="ct-count" data-tone={item.tone ?? undefined}>
-                                {item.count}
-                                {item.more ? "+" : ""}
-                              </span>
+                              {item.section === "failed" ? null : (
+                                <span
+                                  className="ct-count"
+                                  data-tone={
+                                    item.section === "need" &&
+                                    scopeProjectId !== null &&
+                                    item.count > 0
+                                      ? "attention"
+                                      : undefined
+                                  }
+                                >
+                                  {item.count}
+                                  {item.more ? "+" : ""}
+                                </span>
+                              )}
                             </>
                           )}
                         </button>
-                        {item.failedThreadIds.length > 1 ? (
-                          <button
-                            type="button"
+                        {item.failedThreadIds.length > 0 ? (
+                          <RetryAllButton
                             className="ct-section-action"
-                            aria-label="Retry all failed chats"
-                            onClick={() => void retryMany(item.failedThreadIds)}
-                          >
-                            Retry {item.failedThreadIds.length} failed
-                          </button>
+                            onRetry={() => retryChats(item.failedThreadIds)}
+                          />
                         ) : null}
                       </div>
-                    ) : item.kind === "needs-foot" ? (
-                      <NeedsYouFoot
-                        failed={item.failedThreadIds.length}
-                        onRetryAll={() => void retryMany(item.failedThreadIds)}
-                      />
                     ) : (
                       <button
                         type="button"

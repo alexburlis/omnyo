@@ -772,6 +772,7 @@ try {
       inboxRequests: [],
       inboxActions: [],
       readCalls: [],
+      retries: [],
       glanceCards: [],
       questions: [],
       answers: [],
@@ -929,7 +930,13 @@ try {
           fixture.readCalls.push({ action: "unread", threadId });
           fixture.patch(threadId, { isUnread: true });
         },
-        experimental_continue: async () => {},
+        experimental_continue: async (input) => {
+          fixture.retries.push(input);
+
+          return fixture.blockRetry === input.threadId
+            ? { outcome: "blocked", message: "Retry blocked" }
+            : { outcome: "sent" };
+        },
         experimental_reorderShelved: async (input) => {
           fixture.shelfMoves.push(input);
           fixture.patch(input.threadId, { experimental_shelfSortKey: "a0" });
@@ -3076,6 +3083,79 @@ try {
     });
   }
 
+  if (process.argv.includes("--retry-all-only")) {
+    const assertRetry = async (heading, expected) => {
+      const button = heading.getByRole("button", { name: "Retry all", exact: true });
+      await button.waitFor();
+      assert.equal(await heading.locator(".ct-count, .ctf-heading-count").count(), 0);
+      assert.equal(await page.getByRole("button", { name: /^Retry (all|\d+ failed)$/ }).count(), 1);
+      const toggle = heading.locator("[aria-expanded]");
+      const actionBox = await button.boundingBox();
+      const toggleBox = await toggle.boundingBox();
+      assert.ok(toggleBox.x + toggleBox.width <= actionBox.x);
+      assert.ok(actionBox.x + actionBox.width <= page.viewportSize().width);
+      const expanded = await toggle.getAttribute("aria-expanded");
+      await button.click();
+      assert.deepEqual(
+        await page.evaluate(() => globalThis.__rowInteractions.retries.splice(0)),
+        expected.map((threadId) => ({ threadId, now: true })),
+      );
+      assert.equal(await toggle.getAttribute("aria-expanded"), expanded);
+      assert.equal(await activeId(), "active");
+    };
+
+    await patchThread("error", { experimental_work: work("failed") });
+    const project = page.locator('.ct-section-row[data-section="failed"]');
+    await assertRetry(project, ["error"]);
+    await page.evaluate((failedWork) => {
+      const fixture = globalThis.__rowInteractions;
+
+      fixture.setGroups([{ id: "group", projectId: "row-fixture-project", name: "Mixed" }]);
+      fixture.patch("error", { experimental_groupId: "group", experimental_work: failedWork });
+      fixture.patch("active", { experimental_groupId: "group" });
+    }, work("failed"));
+    await project.locator(".ct-section").click();
+    await assertRetry(project, ["error"]);
+    checks.push("Project retry works expanded and folded and skips healthy folder members");
+
+    await setScope({ kind: "inbox" }, "active");
+
+    const failed = (id, target) =>
+      inboxEntry(id, {
+        state: "failed",
+        card: card(
+          { kind: "archive" },
+          { kind: "problem", failure: { threadId: target, label: "Upload failed" } },
+        ),
+      });
+
+    await supplyInbox(
+      fixtureInbox({
+        inbox: [
+          failed("error", "child"),
+          failed("pinned", "pinned"),
+          needsYou("human", "Question"),
+        ],
+      }),
+    );
+    const inbox = page.locator('[data-group-heading="failed"]');
+    await page.locator('[data-feed-row="error"] [data-dot="failed"]').waitFor();
+    await inbox.locator(".ctf-shelf-toggle").click();
+    await assertRetry(inbox, ["child", "pinned"]);
+    checks.push("Folded Inbox retries only failed targets, including the failing child");
+    await page.setViewportSize({ width: 390, height: 800 });
+    await inbox.locator(".ctf-shelf-toggle").click();
+    await page.evaluate(() => {
+      globalThis.__rowInteractions.blockRetry = "child";
+    });
+    await assertRetry(inbox, ["child", "pinned"]);
+    await page.getByRole("alert").filter({ hasText: "Could not retry 1 of 2 chats" }).waitFor();
+    checks.push(
+      "Expanded Inbox keeps Retry all reachable at phone width and shows partial failures",
+    );
+    await finishRun({ digest: true });
+  }
+
   if (needsYouOnly) {
     const waitingIds = ["extra-0", "extra-1", "extra-2", "extra-3", "human", "pinned"];
 
@@ -3167,10 +3247,8 @@ try {
     assert.equal(layout.opacity, 0.8);
 
     await answerCard.getByRole("textbox", { name: "Type an answer" }).fill("Keep it small");
-    await page
-      .locator('[data-feed-row="extra-1"]')
-      .getByRole("button", { name: /^Reply to / })
-      .focus();
+    assert.equal(await rows.locator('[data-need-action="reply"]').count(), 0);
+    await page.locator('[data-sidebar-thread-id="extra-1"]').focus();
     await page.locator('[data-sidebar-thread-id="extra-1"]').press("j");
     await answerCard.waitFor({ state: "detached" });
     await questionRow.locator(".ctf-row-main").hover();
@@ -3180,7 +3258,7 @@ try {
       "Keep it small",
       "a half-typed answer survives leaving the row",
     );
-    assert.equal(await questionRow.locator('[data-need-action="reply"]').count(), 1);
+    assert.equal(await questionRow.locator("[data-need-action]").count(), 0);
     await answerCard.getByRole("button", { name: "Postgres" }).click();
     await page.waitForFunction(() => globalThis.__rowInteractions.answers.length === 1);
 
@@ -3232,6 +3310,7 @@ try {
     const waiting = await projectIds();
 
     assert.deepEqual([...waiting].sort(), [...waitingIds].sort());
+    assert.equal(await projectRows.locator("[data-need-action]").count(), 0);
     const last = waiting.at(-1);
 
     await setActive(last);

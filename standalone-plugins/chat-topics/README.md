@@ -200,14 +200,12 @@ server decides each chat's view, card, primary and order; the list shows them as
 given and never works them out itself.
 
 **Needs you lists every waiting chat.** Each row has the title and one line that
-says why it waits. The row itself stays uncoloured: one amber dot beside the
-section's count marks the group, red when everything in it failed. Resting rows
-end in their age, or a red mark for a failed chat. Hover a row or reach it with
-the keyboard and its one action takes that place: Answer, Reply or Retry. On a
-touch screen the action is always there as an icon. Questions come first, then
-failures, in the order Omnyo gives. With two or more failed chats, the line
-under the rows offers Retry for all of them. When the section is folded, its heading
-does.
+says why it waits. An amber dot marks the section count. Click a row to open the
+chat. When you can answer a question in the list, hover the row or focus it with
+the keyboard to reveal Answer. On touch screens the action is always visible.
+
+Failed chats keep their red mark and individual Retry action. **Retry all** in
+the Failed heading retries the chats in that section, even when it’s folded.
 
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats
 they own stay out of the list in both views.

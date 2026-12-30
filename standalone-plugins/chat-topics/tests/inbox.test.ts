@@ -1271,7 +1271,7 @@ describe("predictRetry and predictRetryAll", () => {
     );
     assert.equal(partial.waiting.length, 1);
 
-    const all = predictRetryAll(base);
+    const all = predictRetryAll(base, ["thr_1", "thr_2", "thr_retry_wait"]);
     assert.deepEqual(
       all.running.map((item) => item.threadId),
       ["thr_retry_wait", "thr_2", "thr_1"],

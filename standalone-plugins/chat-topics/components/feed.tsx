@@ -35,14 +35,12 @@ import type {
   PluginSidebarThreadSplit,
   PluginThreadActionsInlineItem,
 } from "@omnyo/plugin-sdk/app";
-import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
-import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
+import { NeedsYouAction, RetryAllButton } from "./needs-you.tsx";
 import { rowLine, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
-import { type NeedsYouTone } from "../lib/needs-you.ts";
 import {
   INBOX_GROUP_LABEL,
   inboxGroupOf,
@@ -448,7 +446,7 @@ function openRowFromClick(
 
 const EDITABLE = "input, textarea, select, [contenteditable], [data-sidebar-rename-editor]";
 
-export function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => void }) {
+function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => void }) {
   const composer = useComposer();
   const ready = composer.scope.kind === "thread" && composer.scope.threadId === threadId;
 
@@ -592,6 +590,10 @@ function retryRowButton(
   );
 }
 
+function failedTarget(item: Item): string {
+  return item.entry.card?.failure?.threadId ?? itemThreadId(item);
+}
+
 function needsYouRowButton(
   item: Item,
   title: string,
@@ -599,7 +601,7 @@ function needsYouRowButton(
   context: FeedContext,
 ): ReactNode {
   if (feedItemSection(item) === "failed") {
-    const targetThreadId = item.entry.card?.failure?.threadId ?? itemThreadId(item);
+    const targetThreadId = failedTarget(item);
 
     return (
       <NeedsYouAction
@@ -615,14 +617,7 @@ function needsYouRowButton(
 
   return !unfolded && context.answerOf(item)?.kind === "quick" ? (
     <NeedsYouAction kind="answer" title={title} onAct={() => context.answerHere(item)} />
-  ) : (
-    <NeedsYouAction
-      kind="reply"
-      title={title}
-      opensThread
-      onAct={() => context.command("reply", item, false)}
-    />
-  );
+  ) : null;
 }
 
 function RowMenu({
@@ -1685,7 +1680,7 @@ function FeedRow({
               }
               action={
                 !waitsOnYou && !failedRow && failed
-                  ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
+                  ? retryRowButton(item, failedTarget(item), title, context)
                   : null
               }
             />
@@ -1899,7 +1894,6 @@ interface FeedHeadingProps {
   lead?: ReactNode;
   whisper?: string | null;
   count: number;
-  tone?: NeedsYouTone | null;
   open: boolean;
   drag?: ReturnType<ReturnType<typeof useSectionDrag<InboxGroupKey>>["heading"]>;
   actions?: ReactNode;
@@ -1914,7 +1908,6 @@ function FeedHeading({
   lead = null,
   whisper = null,
   count,
-  tone = null,
   open,
   drag,
   actions,
@@ -1956,9 +1949,11 @@ function FeedHeading({
             <>
               <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
               {subtitle && <span className="ctf-heading-context">{subtitle}</span>}
-              {groupKey === undefined && actions ? null : (
-                <span className="ctf-heading-count" data-tone={tone ?? undefined}>
-                  {tone === "failed" ? <StatusDot tone="error" /> : null}
+              {groupKey === "failed" || (groupKey === undefined && actions) ? null : (
+                <span
+                  className="ctf-heading-count"
+                  data-tone={groupKey === "need" && count > 0 ? "attention" : undefined}
+                >
                   {count}
                 </span>
               )}
@@ -3164,7 +3159,7 @@ export function InboxFeed({
   const retryAll = async () => {
     setNotice(null);
     setOverlay(null);
-    const outcome = await inbox.retryAll();
+    const outcome = await inbox.retryAll(rootItems.filter(isFailedFeedItem).map(failedTarget));
 
     if (outcome.kind === "refused") setNotice(outcome.message);
     else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
@@ -4215,7 +4210,7 @@ export function InboxFeed({
     </div>
   );
 
-  const failedList = (failedCount: number): ReactNode => (
+  const failedList = (): ReactNode => (
     <div
       ref={sectionContainersRef.current.failed}
       className="ctf-section"
@@ -4223,7 +4218,6 @@ export function InboxFeed({
       data-arrive={arrive("failed")}
     >
       {renderSection("failed", failedEntries, renderMemberEntry)}
-      <NeedsYouFoot failed={failedCount} onRetryAll={() => void retryAll()} />
     </div>
   );
 
@@ -4299,9 +4293,6 @@ export function InboxFeed({
   const groupBlocks = groupLayout.flatMap(({ key, count, open, sections: filled }) => {
     if (count === 0 && !showEmpty) return [];
 
-    const failedCount = key === "failed" ? count : 0;
-
-    const retryLabel = `Retry ${failedCount} failed`;
     const isWaitGroup = key === "waiting";
 
     return [
@@ -4329,31 +4320,12 @@ export function InboxFeed({
           lead={isWaitGroup && count > 0 ? <WaitingIndicator checking={whisper.checking} /> : null}
           whisper={isWaitGroup && count > 0 ? whisper.text : null}
           count={count}
-          tone={
-            key === "need"
-              ? count > 0
-                ? "attention"
-                : null
-              : key === "failed"
-                ? count > 0
-                  ? "failed"
-                  : null
-                : null
-          }
           open={open}
           drag={groupDrag.heading(key, INBOX_GROUP_LABEL[key])}
           actions={
-            open || failedCount < 2 ? null : (
-              <button
-                type="button"
-                className="ctf-row-act ctf-heading-action"
-                onClick={() => void retryAll()}
-                aria-label={retryLabel}
-                title={retryLabel}
-              >
-                <span>{retryLabel}</span>
-              </button>
-            )
+            key === "failed" && count > 0 ? (
+              <RetryAllButton className="ctf-row-act ctf-heading-action" onRetry={retryAll} />
+            ) : null
           }
           onToggle={() => toggleSection(key, open)}
         />
@@ -4362,7 +4334,7 @@ export function InboxFeed({
         ) : key === "need" ? (
           needsList()
         ) : key === "failed" ? (
-          failedList(failedCount)
+          failedList()
         ) : isWaitGroup ? (
           <div ref={sectionContainersRef.current.waiting} className="ctf-wait-tray">
             {memberBody.waiting()}
