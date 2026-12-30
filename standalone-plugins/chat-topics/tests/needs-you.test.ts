@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { needsYouTone } from "../lib/needs-you.ts";
 
 describe("needs you", () => {
-  it("marks the heading once, as failed only when nothing else waits", () => {
-    assert.equal(needsYouTone(0, 0), null);
-    assert.equal(needsYouTone(3, 0), "attention");
-    assert.equal(needsYouTone(3, 2), "attention");
-    assert.equal(needsYouTone(2, 2), "failed");
-  });
-
   it("opts thread-opening needs-you actions into instant touch tap haptics and dismisses drawer before navigation", () => {
     const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 

@@ -50,26 +50,22 @@ export function NeedsYouAction({
   );
 }
 
-interface NeedsYouFootProps {
-  failed: number;
-  onRetryAll: () => void;
+interface RetryFailedButtonProps {
+  count: number;
+  onRetry: () => void;
 }
 
-export function NeedsYouFoot({ failed, onRetryAll }: NeedsYouFootProps) {
-  if (failed < 2) return null;
-
+export function RetryFailedButton({ count, onRetry }: RetryFailedButtonProps) {
   return (
-    <div className="ct-need-foot">
-      <Button
-        type="button"
-        size="xs"
-        variant="ghost"
-        className="ct-need-retry-all"
-        data-need-retry-all=""
-        onClick={onRetryAll}
-      >
-        Retry {failed} failed
-      </Button>
-    </div>
+    <Button
+      type="button"
+      size="xs"
+      variant="ghost"
+      className="shrink-0 tabular-nums"
+      data-need-retry-all=""
+      onClick={onRetry}
+    >
+      Retry ({count})
+    </Button>
   );
 }

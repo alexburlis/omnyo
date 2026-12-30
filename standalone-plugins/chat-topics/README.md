@@ -204,15 +204,12 @@ The Inbox renders the server's snapshot from `sdk.experimental_inbox`. The
 server decides each chat's view, card, primary and order; the list shows them as
 given and never works them out itself.
 
-**Needs you lists every waiting chat.** Each row has the title and one line that
-says why it waits. The row itself stays uncoloured: one amber dot beside the
-section's count marks the group, red when everything in it failed. Resting rows
-end in their age, or a red mark for a failed chat. Hover a row or reach it with
-the keyboard and Reply or Retry takes its place. On a
-touch screen the action is always there as an icon. Questions come first, then
-failures, in the order Omnyo gives. With two or more failed chats, the line
-under the rows offers Retry for all of them. When the section is folded, its heading
-does.
+**Needs you** lists every waiting chat. An amber dot marks the section count.
+**Failed** shows **Retry (2)** at the right of its heading when two chats fail.
+The count updates with the list, and the button stays in place when folded.
+Each row shows the chat title and why it needs attention. Hover or focus a row
+to replace its age or red failure mark with **Reply** or **Retry**. Touch screens
+always show the action as an icon.
 
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats
 they own stay out of the list in both views.

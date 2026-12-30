@@ -771,6 +771,7 @@ try {
       tagged: [],
       inboxRequests: [],
       inboxActions: [],
+      retries: [],
       readCalls: [],
       glanceCards: [],
       questions: [],
@@ -929,7 +930,11 @@ try {
           fixture.readCalls.push({ action: "unread", threadId });
           fixture.patch(threadId, { isUnread: true });
         },
-        experimental_continue: async () => {},
+        experimental_continue: async ({ threadId, now }) => {
+          fixture.retries.push({ threadId, now });
+
+          return { outcome: "sent" };
+        },
         experimental_reorderShelved: async (input) => {
           fixture.shelfMoves.push(input);
           fixture.patch(input.threadId, { experimental_shelfSortKey: "a0" });
@@ -3159,6 +3164,33 @@ try {
   }
 
   if (needsYouOnly) {
+    const checkRetryHeader = async (header, expectedIds) => {
+      const toggle = header.getByRole("button", { name: /^Failed, /u });
+      const retry = header.getByRole("button", { name: "Retry (2)", exact: true });
+
+      await retry.waitFor();
+      assert.equal(await retry.textContent(), "Retry (2)");
+      assert.equal(await page.locator("[data-need-retry-all]").count(), 1);
+      assert.equal(await header.locator(".ct-count, .ctf-heading-count").count(), 0);
+      assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+      const heading = await header.boundingBox();
+      const action = await retry.boundingBox();
+
+      assert.ok(Math.abs(heading.x + heading.width - action.x - action.width) <= 12);
+      assert.ok(Math.abs(heading.y + heading.height / 2 - action.y - action.height / 2) <= 4);
+      await toggle.click();
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      await retry.click();
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      const retries = await page.evaluate(() => globalThis.__rowInteractions.retries.splice(0));
+
+      assert.deepEqual(
+        retries.sort((a, b) => a.threadId.localeCompare(b.threadId)),
+        expectedIds.map((threadId) => ({ threadId, now: true })),
+      );
+      await toggle.click();
+    };
+
     const waitingIds = ["extra-0", "extra-1", "extra-2", "extra-3", "human", "pinned"];
 
     await page.evaluate(() => {
@@ -3201,6 +3233,21 @@ try {
         inbox: [
           { ...asking, card: question("q-database") },
           ...waitingIds.slice(1).map((id) => needsYou(id, `Waiting ${id}`)),
+          ...["error", "callback"].map((threadId) =>
+            inboxEntry(threadId, {
+              state: "failed",
+              card: card(
+                { kind: "archive" },
+                {
+                  kind: "problem",
+                  failure: {
+                    threadId: threadId === "error" ? "child" : threadId,
+                    label: "Upload failed",
+                  },
+                },
+              ),
+            }),
+          ),
         ],
         running: [inboxEntry("active", { title: "Active chat", view: "running", card: null })],
         waiting: [],
@@ -3246,12 +3293,35 @@ try {
     assert.deepEqual(await shown(), waitingIds);
     checks.push("J reaches waiting chats beyond the fourth row");
 
+    const failed = page.locator('[data-feed-group="failed"]');
+
+    assert.equal(await failed.locator('.ctf-row-mark[data-dot="failed"]').count(), 2);
+    await checkRetryHeader(failed.locator('[data-group-heading="failed"]'), ["callback", "child"]);
+    checks.push("Inbox keeps one Retry (2) in the Failed heading and both row marks");
+
     await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
     await page.locator(".ct-list").waitFor();
 
     const projectRows = page.locator(".ct-row[data-needs-you]");
     await patchThread("error", { experimental_work: work("failed") });
     await page.locator('.ct-row[data-failed-row] [data-sidebar-thread-id="error"]').waitFor();
+
+    const projectHeader = page.locator('.ct-section-row[data-section="failed"]');
+
+    await projectHeader.getByRole("button", { name: "Retry (1)", exact: true }).waitFor();
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+
+      fixture.setGroups([{ id: "batch", projectId: "row-fixture-project", name: "Batch" }]);
+      fixture.patch("active", { experimental_groupId: "batch" });
+    });
+    await patchThread("callback", {
+      experimental_groupId: "batch",
+      experimental_work: work("failed"),
+    });
+    await checkRetryHeader(projectHeader, ["callback", "error"]);
+    await page.evaluate(() => globalThis.__rowInteractions.setGroups([]));
+    checks.push("Project Retry tracks the failed count and only retries that section");
 
     for (const id of waitingIds)
       await patchThread(id, {

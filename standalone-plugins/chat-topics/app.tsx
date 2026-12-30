@@ -34,7 +34,7 @@ import { ChatGroupRow } from "./components/chat-group-row.tsx";
 import { useInlineTitleEdit } from "./components/title-edit.tsx";
 import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
-import { NeedsYouAction, NeedsYouFoot } from "./components/needs-you.tsx";
+import { NeedsYouAction, RetryFailedButton } from "./components/needs-you.tsx";
 import {
   FocusComposer,
   InboxFeed,
@@ -51,7 +51,6 @@ import {
   type InboxActRequest,
   type InboxEntry,
 } from "./lib/inbox.ts";
-import { type NeedsYouTone } from "./lib/needs-you.ts";
 import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
@@ -179,7 +178,7 @@ interface SectionItem {
   more: boolean;
   folded: boolean;
   collapsed: boolean;
-  tone: NeedsYouTone | null;
+  needsAttention: boolean;
   failedThreadIds: readonly string[];
   whisper: string | null;
   checking: boolean;
@@ -206,12 +205,6 @@ interface GroupItem {
   dot: DotKind;
 }
 
-interface NeedsFootItem {
-  kind: "needs-foot";
-  key: string;
-  failedThreadIds: readonly string[];
-}
-
 interface MoreItem {
   kind: "more";
   key: string;
@@ -225,14 +218,7 @@ interface ProjectItemsItem {
   pinned: boolean;
 }
 
-type Item =
-  | ProjectItem
-  | SectionItem
-  | ChatItem
-  | GroupItem
-  | NeedsFootItem
-  | MoreItem
-  | ProjectItemsItem;
+type Item = ProjectItem | SectionItem | ChatItem | GroupItem | MoreItem | ProjectItemsItem;
 
 const NO_GROUPS: readonly ChatGroup[] = [];
 
@@ -1105,15 +1091,14 @@ function ChatList(props: PluginThreadListProps) {
       const collapsed = isFolded(key, section.folded);
       const more = pages !== null && pages.hasNextPage;
 
-      const isFailedSection = section.key === "failed";
+      const failedThreadIds =
+        section.key === "failed"
+          ? section.rows
+              .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
+              .filter((entry) => rootAttention(entry.node).state === "failed")
+              .map((entry) => entry.node.thread.id)
+          : [];
 
-      const failedThreadIds = isFailedSection
-        ? section.rows
-            .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
-            .map((entry) => entry.node.thread.id)
-        : [];
-
-      const waits = section.key === "need" && scopedGroup !== null;
       const waitEntries: InboxEntry[] = [];
 
       if (section.key === "waiting") {
@@ -1148,14 +1133,8 @@ function ChatList(props: PluginThreadListProps) {
         more,
         folded: section.folded,
         collapsed,
-        tone:
-          waits && section.count > 0
-            ? "attention"
-            : isFailedSection && scopedGroup !== null && section.count > 0
-              ? "failed"
-              : null,
-        failedThreadIds:
-          isFailedSection && scopedGroup !== null && !collapsed ? [] : failedThreadIds,
+        needsAttention: section.key === "need" && scopedGroup !== null && section.count > 0,
+        failedThreadIds,
         whisper: waitWhisper?.text ?? null,
         checking: waitWhisper?.checking ?? false,
       });
@@ -1187,13 +1166,6 @@ function ChatList(props: PluginThreadListProps) {
         for (const member of row.members)
           appendNode(member.node, 0, section.key, null, row.group.id);
       }
-
-      if (isFailedSection && scopedGroup !== null && failedThreadIds.length > 1)
-        result.push({
-          kind: "needs-foot",
-          key: `needs-foot:${key}`,
-          failedThreadIds,
-        });
 
       if (more) result.push({ kind: "more", key: `more:${key}`, pages });
     };
@@ -1355,8 +1327,6 @@ function ChatList(props: PluginThreadListProps) {
       if (item.kind === "group") return 30;
 
       if (item.kind === "more") return 24;
-
-      if (item.kind === "needs-foot") return 25;
 
       const peekExtra =
         item.kind === "chat" &&
@@ -1770,29 +1740,25 @@ function ChatList(props: PluginThreadListProps) {
                                 aria-hidden
                                 className="ct-section-fold size-3"
                               />
-                              <span className="ct-count" data-tone={item.tone ?? undefined}>
-                                {item.count}
-                                {item.more ? "+" : ""}
-                              </span>
+                              {item.failedThreadIds.length === 0 ? (
+                                <span
+                                  className="ct-count"
+                                  data-tone={item.needsAttention ? "attention" : undefined}
+                                >
+                                  {item.count}
+                                  {item.more ? "+" : ""}
+                                </span>
+                              ) : null}
                             </>
                           )}
                         </button>
-                        {item.failedThreadIds.length > 1 ? (
-                          <button
-                            type="button"
-                            className="ct-section-action"
-                            aria-label="Retry all failed chats"
-                            onClick={() => void retryMany(item.failedThreadIds)}
-                          >
-                            Retry {item.failedThreadIds.length} failed
-                          </button>
+                        {item.failedThreadIds.length > 0 ? (
+                          <RetryFailedButton
+                            count={item.failedThreadIds.length}
+                            onRetry={() => void retryMany(item.failedThreadIds)}
+                          />
                         ) : null}
                       </div>
-                    ) : item.kind === "needs-foot" ? (
-                      <NeedsYouFoot
-                        failed={item.failedThreadIds.length}
-                        onRetryAll={() => void retryMany(item.failedThreadIds)}
-                      />
                     ) : (
                       <button
                         type="button"

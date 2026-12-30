@@ -489,27 +489,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   width: 100%;
   min-width: 0;
 }
-.ct-section-action {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  height: 20px;
-  padding: 0 calc(var(--spacing) * 1.75);
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted-foreground);
-  background: transparent;
-  cursor: pointer;
-}
-.ct-section-action:hover:not(:disabled) {
-  color: var(--foreground);
-  background: var(--accent);
-}
-.ct-section-action:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .ct-project-button,
 .ct-section {
   display: flex;
@@ -2305,7 +2284,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ct-row-link:focus-visible,
 .cg-row-menu:focus-visible,
 .ct-retry-button:focus-visible,
-.ct-section-action:focus-visible,
 .ct-more:focus-visible,
 .ct-task-toggle:focus-visible,
 .ct-tags-button:focus-visible,
@@ -2718,32 +2696,6 @@ html[data-reduced-transparency="true"] .ct-list::after {
 .omnyo-sidebar-selected-row .ct-need-act {
   background: color-mix(in oklab, currentColor 14%, transparent);
   color: inherit;
-}
-.ct-need-foot {
-  display: flex;
-  align-items: center;
-  min-height: 24px;
-  margin-top: calc(var(--spacing) * 0.25);
-  padding-inline-start: calc(var(--spacing) * 0.5);
-}
-.ctf-root .ct-need-foot {
-  padding-inline-start: calc(var(--spacing) * 7.5);
-}
-.ct-need-foot > button {
-  color: var(--muted-foreground);
-  font-weight: 500;
-}
-.ct-need-foot > button:hover {
-  color: var(--foreground);
-}
-.ct-need-foot > .ct-need-retry-all {
-  margin-inline-start: auto;
-}
-.ctf-cluster:is([data-feed-group="need"], [data-feed-group="failed"])
-  > .ctf-heading
-  > .ctf-heading-action:not(:hover) {
-  background: none;
-  color: var(--ctf-label2);
 }
 @media (pointer: fine) {
   .ct-rail-lead {
