@@ -39,19 +39,14 @@ import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
 import { recordTimelineGapTrace } from "@/lib/timeline-gap-trace";
 import {
   clearThreadOpenCachesForRuntimeChange,
-  discardPersistedThreadTimelineDisplayIfChanged,
   getThreadTimelineHistoryGeneration,
   getThreadOpenRuntimeId,
   getThreadTimelineRuntimeId,
   isThreadTimelineForRuntimeCurrent,
   rememberThreadOpenRuntimeId,
-  peekPersistedThreadTimelineDisplay,
-  readPersistedThreadTimelineDisplay,
   rememberThreadTimelineVisitedPages,
   restoreThreadTimelineVisitedPages,
-  schedulePersistedThreadTimelineDisplay,
   THREAD_TIMELINE_DEFER_CONTENT,
-  type PersistedThreadTimelineDisplay,
   type ThreadTimelineHistoryGeneration,
   type ThreadTimelineVisitedPage,
   type ThreadTimelineVisitedPages,
@@ -406,25 +401,6 @@ export function useThreadTimelineController({
       ? runtimeId
       : undefined;
 
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
-
-  const peekOpeningDisplay = (): PersistedThreadTimelineDisplay | null =>
-    enabled &&
-    !notFound &&
-    origin !== "" &&
-    queryClient.getQueryData(threadTimelineQueryKey(threadId)) === undefined
-      ? peekPersistedThreadTimelineDisplay({ origin, threadId })
-      : null;
-
-  const [persistedDisplay, setPersistedDisplay] = useState<{
-    threadId: string;
-    display: PersistedThreadTimelineDisplay | null;
-  }>(() => ({ threadId, display: peekOpeningDisplay() }));
-
-  if (persistedDisplay.threadId !== threadId) {
-    setPersistedDisplay({ threadId, display: peekOpeningDisplay() });
-  }
-
   const [isPageHidden, setIsPageHidden] = useState(false);
   const pageHiddenRef = useRef(false);
   const olderPageRequestRef = useRef<PendingOlderPageRequest | null>(null);
@@ -513,9 +489,7 @@ export function useThreadTimelineController({
     ) {
       clearThreadOpenCachesForRuntimeChange(queryClient, verifiedRuntimeId);
     } else if (threadRuntimeChanged) {
-      purgeThreadOpenHistoryCache(queryClient, threadId, {
-        retainPersistedDisplay: true,
-      });
+      purgeThreadOpenHistoryCache(queryClient, threadId);
       void queryClient.resetQueries({
         queryKey: threadTimelineQueryKey(threadId),
         exact: true,
@@ -527,51 +501,7 @@ export function useThreadTimelineController({
     } else {
       rememberThreadOpenRuntimeId(queryClient, verifiedRuntimeId);
     }
-
-    if (!enabled || !origin || notFound || timelineNotFound) {
-      return;
-    }
-
-    const liveTimeline = queryClient.getQueryData<ThreadTimelineResponse>(
-      threadTimelineQueryKey(threadId),
-    );
-
-    const hasCurrentLiveTimeline =
-      liveTimeline !== undefined &&
-      isThreadTimelineForRuntimeCurrent(
-        queryClient,
-        threadId,
-        verifiedRuntimeId,
-      );
-
-    if (!hasCurrentLiveTimeline && !latestTimelineQuery.isLoadingError) {
-      return;
-    }
-
-    const display = hasCurrentLiveTimeline
-      ? null
-      : readPersistedThreadTimelineDisplay({
-          origin,
-          runtimeId: verifiedRuntimeId,
-          threadId,
-        });
-
-    // oxlint-disable-next-line react/set-state-in-effect -- Refresh external display storage after runtime verification.
-    setPersistedDisplay((previous) =>
-      previous.threadId === threadId && previous.display === display
-        ? previous
-        : { threadId, display },
-    );
-  }, [
-    enabled,
-    latestTimelineQuery.isLoadingError,
-    notFound,
-    origin,
-    queryClient,
-    verifiedRuntimeId,
-    threadId,
-    timelineNotFound,
-  ]);
+  }, [queryClient, verifiedRuntimeId, threadId]);
 
   const historyGeneration = getThreadTimelineHistoryGeneration(
     queryClient,
@@ -815,7 +745,6 @@ export function useThreadTimelineController({
     purgeThreadOpenHistoryCache(queryClient, threadId, {
       removeTimeline: true,
     });
-    setPersistedDisplay({ threadId, display: null });
     setLoadedTimelineTracker({
       historyGeneration: getThreadTimelineHistoryGeneration(
         queryClient,
@@ -861,51 +790,6 @@ export function useThreadTimelineController({
     queryClient,
     runtimeId,
     threadId,
-  ]);
-
-  useEffect(() => {
-    if (
-      !runtimeId ||
-      verifiedRuntimeId !== runtimeId ||
-      !origin ||
-      notFound ||
-      timelineNotFound ||
-      !latestTimeline ||
-      !latestTimelineQuery.isSuccess ||
-      getThreadTimelineRuntimeId(queryClient, threadId) !== runtimeId
-    ) {
-      return;
-    }
-
-    if (latestTimeline.delta === undefined) {
-      discardPersistedThreadTimelineDisplayIfChanged({
-        origin,
-        response: latestTimeline,
-        runtimeId,
-        surfaceKey,
-        threadId,
-      });
-
-      schedulePersistedThreadTimelineDisplay({
-        origin,
-        response: latestTimeline,
-        runtimeId,
-        surfaceKey,
-        threadId,
-        queryClient,
-      });
-    }
-  }, [
-    latestTimeline,
-    latestTimelineQuery.isSuccess,
-    origin,
-    queryClient,
-    runtimeId,
-    verifiedRuntimeId,
-    surfaceKey,
-    threadId,
-    timelineNotFound,
-    notFound,
   ]);
 
   const [isLoadingOlderTimelineRows, setIsLoadingOlderTimelineRows] =
@@ -1225,22 +1109,13 @@ export function useThreadTimelineController({
         currentTracker.runtimeId === knownRuntimeId) ||
       (currentTracker.runtimeId === undefined && runtimeId !== undefined));
 
-  const cachedDisplay =
-    !confirmedNotFound && persistedDisplay.threadId === threadId
-      ? persistedDisplay.display
-      : null;
-
   const timelineRows = confirmedNotFound
     ? NO_TIMELINE_ROWS
     : trackerRuntimeMatches &&
         loadedTimeline.surfaceKey === surfaceKey &&
         loadedTimeline.rows.length > 0
       ? loadedTimeline.rows
-      : (latestTimeline?.rows ??
-        (latestTimelineQuery.isLoadingError
-          ? cachedDisplay?.rows
-          : undefined) ??
-        NO_TIMELINE_ROWS);
+      : (latestTimeline?.rows ?? NO_TIMELINE_ROWS);
 
   const displayedMaxSeq = confirmedNotFound
     ? undefined
@@ -1259,13 +1134,6 @@ export function useThreadTimelineController({
     [confirmedNotFound, displayedMaxSeq, pending, threadId, timelineRows],
   );
 
-  const hasDisplaySnapshot =
-    !confirmedNotFound &&
-    latestTimeline === undefined &&
-    latestTimelineQuery.isLoadingError &&
-    cachedDisplay !== null &&
-    cachedDisplay.rows.length > 0;
-
   const hasResolvedTimeline = latestTimeline !== undefined;
 
   const timelineQueryState = useConnectionAwareQueryState({
@@ -1274,9 +1142,6 @@ export function useThreadTimelineController({
     isLoadingError: latestTimelineQuery.isLoadingError,
     isRecoverableLoadingError: isTransientReadError(latestTimelineQuery.error),
   });
-
-  const failedFirstReadWithDisplay =
-    hasDisplaySnapshot && latestTimelineQuery.isError && !timelineNotFound;
 
   const hasUnseenTimelineEvents = hasThreadTimelineUnseenEvents(
     queryClient,
@@ -1291,7 +1156,6 @@ export function useThreadTimelineController({
 
   const timelineLoading =
     !confirmedNotFound &&
-    !failedFirstReadWithDisplay &&
     (latestTimelineQuery.isLoading ||
       (!hasResolvedTimeline &&
         (timelineQueryState.status === "loading" ||
@@ -1301,13 +1165,13 @@ export function useThreadTimelineController({
     enabled &&
     latestTimelineQuery.isFetching &&
     !failedCatchUp &&
-    ((hasUnseenTimelineEvents && latestTimeline !== undefined) ||
-      hasDisplaySnapshot) &&
+    hasUnseenTimelineEvents &&
+    latestTimeline !== undefined &&
     displayedTimelineRows.length > 0;
 
   const timelineError = timelineNotFound
     ? latestTimelineQuery.error
-    : failedFirstReadWithDisplay || failedCatchUp
+    : failedCatchUp
       ? (latestTimelineQuery.error ?? null)
       : timelineLoading || timelineQueryState.status !== "unavailable"
         ? null
@@ -1318,10 +1182,7 @@ export function useThreadTimelineController({
     activeThinking: latestTimeline?.activeThinking ?? null,
     activeWorkflows: latestTimeline?.activeWorkflows ?? [],
     activeBackgroundCommands: latestTimeline?.activeBackgroundCommands ?? [],
-    contextBoundarySeq:
-      latestTimeline?.contextBoundarySeq ??
-      cachedDisplay?.contextBoundarySeq ??
-      null,
+    contextBoundarySeq: latestTimeline?.contextBoundarySeq ?? null,
     contextWindowUsage: latestTimeline?.contextWindowUsage,
     goal: latestTimeline?.goal ?? null,
     providerCommands: latestTimeline?.providerCommands ?? null,
@@ -1336,7 +1197,7 @@ export function useThreadTimelineController({
     refetchLatestTimeline,
     timelineError,
     timelineLoading,
-    isReadOnlyDisplay: hasDisplaySnapshot,
+    isReadOnlyDisplay: false,
     imageDimensions: latestTimeline?.imageDimensions,
     timelineRows: displayedTimelineRows,
     threadNotFound: confirmedNotFound,

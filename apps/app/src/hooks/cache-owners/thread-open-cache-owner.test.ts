@@ -2,44 +2,33 @@
 
 import { QueryClient } from "@tanstack/react-query";
 import type { TimelineUserConversationRow } from "@omnyo/server-contract";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OmnyoHttpError } from "@/lib/sdk";
 import {
   makeThreadResponse,
   makeThreadTimelineResponse,
 } from "@/test/fixtures/thread-responses";
 import {
-  commandRow,
-  conversationRow,
-} from "@/test/fixtures/thread-timeline-rows";
-import {
   threadDetailBootstrapQueryKey,
   threadOpenRuntimeIdentityQueryKey,
   threadTimelineQueryKey,
 } from "../queries/query-keys";
 import {
-  clearPersistedThreadTimelineDisplays,
-  estimateThreadTimelineBytes,
   evictInactiveThreadPayloadCaches,
   forgetThreadOpenCache,
   getCompletedThreadTimelineDetails,
   getThreadTimelineHistoryGeneration,
   hasThreadOpenDisplay,
   normalizeThreadTimelineVisitedPages,
-  peekPersistedThreadTimelineDisplay,
   pruneExpiredThreadPayloadCaches,
   rememberCompletedThreadTimelineDetails,
-  rememberThreadTimelineVisitedPages,
-  restoreThreadTimelineVisitedPages,
-  subscribeThreadOpenBudget,
-  THREAD_OPEN_CACHE_GC_MS,
-  THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES,
-  readPersistedThreadTimelineDisplay,
   rememberThreadOpenRuntimeId,
   rememberThreadTimelineRuntimeId,
-  schedulePersistedThreadTimelineDisplay,
+  rememberThreadTimelineVisitedPages,
+  restoreThreadTimelineVisitedPages,
+  THREAD_OPEN_CACHE_GC_MS,
   THREAD_OPEN_CACHE_MAX_THREADS,
-  THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES,
+  THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES,
   touchThreadOpenCache,
 } from "./thread-open-cache-owner";
 import { registerThreadUiStateCleanup } from "@/lib/thread-ui-state-cleanup";
@@ -64,24 +53,36 @@ function warmThread() {
   return client;
 }
 
+function userRow(threadId: string, text: string): TimelineUserConversationRow {
+  return {
+    id: `${threadId}:row`,
+    kind: "conversation",
+    role: "user",
+    threadId,
+    turnId: null,
+    sourceSeqStart: 1,
+    sourceSeqEnd: 1,
+    messageSeq: 1,
+    startedAt: 1,
+    createdAt: 1,
+    text,
+    mentions: [],
+    attachments: null,
+    initiator: "user",
+    senderThreadId: null,
+    systemMessageKind: "unlabeled",
+    systemMessageSubject: null,
+    turnRequest: {
+      clientRequestId: null,
+      isGrouped: false,
+      kind: "message",
+      status: "accepted",
+    },
+  };
+}
+
 afterEach(() => {
   for (const client of clients.splice(0)) client.clear();
-});
-
-it("skips activity lookups for hydrated and updated chats under budget", () => {
-  const client = warmThread();
-  const response = makeThreadTimelineResponse({ runtimeId: "runtime" });
-  client.setQueryData(threadTimelineQueryKey("other"), response);
-  const lookups = vi.spyOn(client, "defaultQueryOptions");
-  const stop = subscribeThreadOpenBudget(client, vi.fn());
-
-  expect(lookups).toHaveBeenCalledTimes(1);
-  lookups.mockClear();
-  client.setQueryData(threadTimelineQueryKey("thread"), response);
-  expect(
-    lookups.mock.calls.map(([options]) => options.queryKey),
-  ).not.toContainEqual(threadTimelineQueryKey("other"));
-  stop();
 });
 
 describe("warm thread display admission", () => {
@@ -196,377 +197,51 @@ describe("warm thread display admission", () => {
   });
 });
 
-describe("persisted display cache reads", () => {
-  const scope = {
-    origin: window.location.origin,
-    runtimeId: "runtime",
-    threadId: "thread",
-  };
+describe("thread open count-LRU cache", () => {
+  it("retains up to THREAD_OPEN_CACHE_MAX_THREADS inactive chats and evicts the oldest", () => {
+    const client = new QueryClient();
+    clients.push(client);
+    expect(THREAD_OPEN_CACHE_MAX_THREADS).toBe(12);
 
-  function userRow(id: string): TimelineUserConversationRow {
-    return {
-      id,
-      kind: "conversation",
-      role: "user",
-      threadId: "thread",
-      turnId: null,
-      sourceSeqStart: 1,
-      sourceSeqEnd: 1,
-      messageSeq: 1,
-      startedAt: 1,
-      createdAt: 1,
-      text: id,
-      mentions: [],
-      attachments: null,
-      initiator: "user",
-      senderThreadId: null,
-      systemMessageKind: "unlabeled",
-      systemMessageSubject: null,
-      turnRequest: {
-        clientRequestId: null,
-        isGrouped: false,
-        kind: "message",
-        status: "accepted",
-      },
-    };
-  }
+    for (let index = 0; index < THREAD_OPEN_CACHE_MAX_THREADS + 2; index += 1) {
+      const id = `chat-${index}`;
+      client.setQueryData(
+        threadTimelineQueryKey(id),
+        makeThreadTimelineResponse({ runtimeId: "runtime" }),
+      );
+      touchThreadOpenCache(client, id);
+    }
 
-  function persist(rows: TimelineUserConversationRow[]) {
-    const writes: Array<() => void> = [];
-    vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) => {
-      writes.push(() => callback({ didTimeout: true, timeRemaining: () => 0 }));
-
-      return writes.length;
-    });
-    vi.stubGlobal("cancelIdleCallback", vi.fn());
-    readPersistedThreadTimelineDisplay(scope);
-    schedulePersistedThreadTimelineDisplay({
-      ...scope,
-      surfaceKey: "thread",
-      response: {
-        ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
-        rows,
-        timelinePage: {
-          ...makeThreadTimelineResponse().timelinePage,
-          historySnapshot: "snapshot",
-        },
-      },
-    });
-
-    for (const write of writes) write();
-    vi.unstubAllGlobals();
-  }
-
-  afterEach(() => {
-    clearPersistedThreadTimelineDisplays();
+    expect(
+      client.getQueryData(threadTimelineQueryKey("chat-0")),
+    ).toBeUndefined();
+    expect(
+      client.getQueryData(threadTimelineQueryKey("chat-1")),
+    ).toBeUndefined();
+    expect(client.getQueryData(threadTimelineQueryKey("chat-2"))).toBeDefined();
+    expect(
+      client.getQueryData(
+        threadTimelineQueryKey(`chat-${THREAD_OPEN_CACHE_MAX_THREADS + 1}`),
+      ),
+    ).toBeDefined();
   });
 
-  it("follows storage rewritten by another tab between reads", () => {
-    persist([userRow("first")]);
-    expect(readPersistedThreadTimelineDisplay(scope)?.rows).toEqual([
-      userRow("first"),
-    ]);
-
-    const stored = window.localStorage.getItem(
-      "omnyo.threadTimelineDisplay.v1",
-    );
-
-    if (stored === null) throw new Error("Expected a persisted display");
-    window.localStorage.setItem(
-      "omnyo.threadTimelineDisplay.v1",
-      stored.replaceAll('"first"', '"second"'),
-    );
-    window.dispatchEvent(
-      new StorageEvent("storage", { key: "omnyo.threadTimelineDisplay.v1" }),
-    );
-
-    expect(readPersistedThreadTimelineDisplay(scope)?.rows).toEqual([
-      userRow("second"),
-    ]);
-
-    window.localStorage.removeItem("omnyo.threadTimelineDisplay.v1");
-    window.dispatchEvent(
-      new StorageEvent("storage", { key: "omnyo.threadTimelineDisplay.v1" }),
-    );
-    expect(readPersistedThreadTimelineDisplay(scope)).toBeNull();
-  });
-});
-
-describe("persisted display writes for opened chats", () => {
-  const origin = window.location.origin;
-  const storageKey = "omnyo.threadTimelineDisplay.v1";
-  const idleWrites: Array<() => void> = [];
-
-  function row(threadId: string, text: string): TimelineUserConversationRow {
-    return {
-      id: `${threadId}:row`,
-      kind: "conversation",
-      role: "user",
-      threadId,
-      turnId: null,
-      sourceSeqStart: 1,
-      sourceSeqEnd: 1,
-      messageSeq: 1,
-      startedAt: 1,
-      createdAt: 1,
-      text,
-      mentions: [],
-      attachments: null,
-      initiator: "user",
-      senderThreadId: null,
-      systemMessageKind: "unlabeled",
-      systemMessageSubject: null,
-      turnRequest: {
-        clientRequestId: null,
-        isGrouped: false,
-        kind: "message",
-        status: "accepted",
-      },
-    };
-  }
-
-  it("rejects oversized payloads before serializing them and keeps the fitting prefix", () => {
-    const first = { rows: [row("thread", "🗂")], olderCursor: null };
+  it("matches exact UTF-8 JSON byte length and enforces visited page cap", () => {
+    const first = { rows: [userRow("thread", "alpha 🗂")], olderCursor: null };
 
     const large = {
       rows: [
-        row("thread", "x".repeat(THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES + 1)),
+        userRow("thread", "x".repeat(THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES + 1)),
       ],
       olderCursor: null,
     };
 
-    const stringify = vi.spyOn(JSON, "stringify");
-
-    try {
-      const result = normalizeThreadTimelineVisitedPages([first, large]);
-      expect(stringify.mock.calls.some(([value]) => value === large)).toBe(
-        false,
-      );
-      expect(result?.pages).toEqual([first]);
-      expect(result?.bytes).toBe(
-        new TextEncoder().encode(JSON.stringify(first)).length,
-      );
-      expect(normalizeThreadTimelineVisitedPages([large])).toBeNull();
-    } finally {
-      stringify.mockRestore();
-    }
-  });
-
-  function schedule(
-    threadId: string,
-    runtimeId: string,
-    text: string,
-    queryClient?: QueryClient,
-  ) {
-    schedulePersistedThreadTimelineDisplay({
-      origin,
-      runtimeId,
-      threadId,
-      surfaceKey: threadId,
-      queryClient,
-      response: {
-        ...makeThreadTimelineResponse({ runtimeId }),
-        rows: [row(threadId, text)],
-        timelinePage: {
-          ...makeThreadTimelineResponse().timelinePage,
-          historySnapshot: `${threadId}-snapshot`,
-        },
-      },
-    });
-
-    for (const write of idleWrites.splice(0)) write();
-  }
-
-  beforeEach(() => {
-    idleWrites.length = 0;
-    vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) => {
-      idleWrites.push(() =>
-        callback({ didTimeout: true, timeRemaining: () => 0 }),
-      );
-
-      return idleWrites.length;
-    });
-    vi.stubGlobal("cancelIdleCallback", vi.fn());
-    clearPersistedThreadTimelineDisplays();
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    clearPersistedThreadTimelineDisplays();
-  });
-
-  it("writes the current runtime's display although storage still names the previous runtime", () => {
-    readPersistedThreadTimelineDisplay({
-      origin,
-      runtimeId: "runtime-old",
-      threadId: "opened",
-    });
-    schedule("opened", "runtime-old", "before restart");
-
-    const client = new QueryClient();
-    clients.push(client);
-    schedule("opened", "runtime-new", "unverified write");
-    expect(
-      peekPersistedThreadTimelineDisplay({ origin, threadId: "opened" })?.rows,
-    ).toEqual([row("opened", "before restart")]);
-
-    rememberThreadOpenRuntimeId(client, "runtime-new");
-    schedule("opened", "runtime-new", "after restart", client);
-    expect(
-      peekPersistedThreadTimelineDisplay({ origin, threadId: "opened" })?.rows,
-    ).toEqual([row("opened", "after restart")]);
-  });
-
-  it("keeps an opened chat's display when the in-memory thread cache evicts it", () => {
-    const client = new QueryClient();
-    clients.push(client);
-    rememberThreadOpenRuntimeId(client, "runtime");
-    readPersistedThreadTimelineDisplay({
-      origin,
-      runtimeId: "runtime",
-      threadId: "opened",
-    });
-    schedule("opened", "runtime", "opened chat", client);
-    touchThreadOpenCache(client, "opened");
-
-    for (let index = 0; index <= THREAD_OPEN_CACHE_MAX_THREADS; index += 1)
-      touchThreadOpenCache(client, `browsed-${index}`);
-
-    expect(
-      peekPersistedThreadTimelineDisplay({ origin, threadId: "opened" })?.rows,
-    ).toEqual([row("opened", "opened chat")]);
-  });
-
-  it("bounds stored displays by thread count and total bytes, keeping the most recent", () => {
-    const client = new QueryClient();
-    clients.push(client);
-    rememberThreadOpenRuntimeId(client, "runtime");
-    const text = "x".repeat(90 * 1024);
-    const threadIds = Array.from({ length: 30 }, (_, index) => `chat-${index}`);
-
-    for (const threadId of threadIds)
-      schedule(threadId, "runtime", text, client);
-
-    const stored = window.localStorage.getItem(storageKey) ?? "";
-
-    expect(new TextEncoder().encode(stored).byteLength).toBeLessThanOrEqual(
-      THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES,
-    );
-
-    const retained = threadIds.filter(
-      (threadId) =>
-        peekPersistedThreadTimelineDisplay({ origin, threadId }) !== null,
-    );
-
-    expect(retained.length).toBeGreaterThan(0);
-    expect(retained.length).toBeLessThanOrEqual(THREAD_OPEN_CACHE_MAX_THREADS);
-    expect(retained).toEqual(threadIds.slice(-retained.length));
-  });
-
-  it("matches exact UTF-8 JSON byte length for multi-row visited pages with multibyte text", () => {
-    const page = {
-      rows: [row("thread", "alpha 🗂"), row("thread-2", "über 日本語 🚀")],
-      olderCursor: null,
-    };
-
-    const result = normalizeThreadTimelineVisitedPages([page]);
-
+    const result = normalizeThreadTimelineVisitedPages([first, large]);
+    expect(result?.pages).toEqual([first]);
     expect(result?.bytes).toBe(
-      new TextEncoder().encode(JSON.stringify(page)).length,
+      new TextEncoder().encode(JSON.stringify(first)).length,
     );
-  });
-
-  it("coalesces intermediate streaming display writes while keeping the oldest small fallback and newest response", () => {
-    const client = new QueryClient();
-    clients.push(client);
-    rememberThreadOpenRuntimeId(client, "runtime");
-
-    const scheduleResponse = (
-      text: string,
-      kind: "assistant" | "running-command" = "assistant",
-    ) => {
-      const targetRow =
-        kind === "assistant"
-          ? conversationRow({
-              id: "stream:row",
-              role: "assistant",
-              threadId: "stream",
-              turnId: "turn-1",
-              seq: 1,
-              text,
-            })
-          : commandRow({
-              id: "stream:row",
-              threadId: "stream",
-              turnId: "turn-1",
-              seq: 1,
-              command: "stream-cmd",
-              output: text,
-              status: "pending",
-            });
-
-      schedulePersistedThreadTimelineDisplay({
-        origin,
-        runtimeId: "runtime",
-        threadId: "stream",
-        surfaceKey: "stream",
-        queryClient: client,
-        response: {
-          ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
-          rows: [targetRow],
-          timelinePage: {
-            ...makeThreadTimelineResponse().timelinePage,
-            historySnapshot: "stream-snapshot",
-          },
-        },
-      });
-    };
-
-    scheduleResponse("oldest-fallback");
-    scheduleResponse("intermediate-should-be-dropped");
-    scheduleResponse(
-      "x".repeat(THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES + 1),
-      "running-command",
-    );
-
-    for (const write of idleWrites.splice(0)) write();
-
-    const persisted = peekPersistedThreadTimelineDisplay({
-      origin,
-      threadId: "stream",
-    });
-
-    expect(persisted?.rows).toHaveLength(1);
-    expect(persisted?.rows[0]).toMatchObject({ text: "oldest-fallback" });
-
-    scheduleResponse("oldest-2");
-    scheduleResponse("intermediate-2");
-    scheduleResponse("newest-wins");
-
-    for (const write of idleWrites.splice(0)) write();
-
-    expect(
-      peekPersistedThreadTimelineDisplay({ origin, threadId: "stream" })
-        ?.rows[0],
-    ).toMatchObject({ text: "newest-wins" });
-  });
-
-  it("skips redundant localStorage writes when the persisted display snapshot is unchanged", () => {
-    const client = new QueryClient();
-    clients.push(client);
-    rememberThreadOpenRuntimeId(client, "runtime");
-
-    const setItem = vi.spyOn(Storage.prototype, "setItem");
-
-    try {
-      schedule("unchanged", "runtime", "same text", client);
-      expect(setItem).toHaveBeenCalledTimes(1);
-
-      schedule("unchanged", "runtime", "same text", client);
-      expect(setItem).toHaveBeenCalledTimes(1);
-    } finally {
-      setItem.mockRestore();
-    }
+    expect(normalizeThreadTimelineVisitedPages([large])).toBeNull();
   });
 
   it("triggers registered UI state cleanup listeners when forgetting a thread cache", () => {
@@ -581,116 +256,6 @@ describe("persisted display writes for opened chats", () => {
     } finally {
       unregister();
     }
-  });
-
-  it("estimates UTF-16 text bytes and extrapolates large tool payloads past the node budget", () => {
-    const text = "a".repeat(10_000);
-
-    const textBytes = estimateThreadTimelineBytes({
-      ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
-      rows: [
-        conversationRow({
-          id: "u1",
-          role: "assistant",
-          threadId: "thread",
-          turnId: "t1",
-          seq: 1,
-          text,
-        }),
-      ],
-    });
-
-    expect(textBytes).toBeGreaterThanOrEqual(20_000);
-
-    const largeItems = Array.from({ length: 2_500 }, () => ({
-      value: "x".repeat(100),
-    }));
-
-    const payloadBytes = estimateThreadTimelineBytes({
-      ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
-      rows: [
-        {
-          id: "tool-1",
-          kind: "work",
-          workKind: "tool",
-          threadId: "thread",
-          turnId: "t1",
-          sourceSeqStart: 1,
-          sourceSeqEnd: 1,
-          createdAt: 1,
-          startedAt: 1,
-          completedAt: 1,
-          status: "completed",
-          title: "Search",
-          toolName: "search",
-          toolArgs: { items: largeItems },
-          output: null,
-          detail: null,
-          error: null,
-          durationMs: 1,
-          callId: "c1",
-          parentToolCallId: null,
-          childRows: [],
-          presentation: null,
-        } as unknown as Parameters<
-          typeof estimateThreadTimelineBytes
-        >[0]["rows"][number],
-      ],
-    });
-
-    expect(payloadBytes).toBeGreaterThan(2_500 * 200);
-
-    const nestedPayload = {
-      l1: {
-        l2: {
-          l3: {
-            l4: {
-              l5: {
-                l6: {
-                  l7: {
-                    l8: "z".repeat(4_000),
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    };
-
-    const nestedBytes = estimateThreadTimelineBytes({
-      ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
-      rows: [
-        {
-          id: "tool-nested",
-          kind: "work",
-          workKind: "tool",
-          threadId: "thread",
-          turnId: "t1",
-          sourceSeqStart: 2,
-          sourceSeqEnd: 2,
-          createdAt: 2,
-          startedAt: 2,
-          completedAt: 2,
-          status: "completed",
-          title: "Nested",
-          toolName: "nested",
-          toolArgs: nestedPayload,
-          output: null,
-          detail: null,
-          error: null,
-          durationMs: 1,
-          callId: "c2",
-          parentToolCallId: null,
-          childRows: [],
-          presentation: null,
-        } as unknown as Parameters<
-          typeof estimateThreadTimelineBytes
-        >[0]["rows"][number],
-      ],
-    });
-
-    expect(nestedBytes).toBeGreaterThanOrEqual(8_000);
   });
 
   it("evicts inactive thread visited pages, details, and queries without touching active or sidebar queries", () => {
@@ -726,12 +291,12 @@ describe("persisted display writes for opened chats", () => {
       historyGeneration: generation,
       latestWindowEndSequence: 10,
       surfaceKey: "desktop",
-      pages: [{ rows: [row("inactive", "older")], olderCursor: null }],
+      pages: [{ rows: [userRow("inactive", "older")], olderCursor: null }],
     });
     rememberCompletedThreadTimelineDetails({
       identity: detailIdentity,
       queryClient: client,
-      response: { rows: [row("inactive", "detail")] } as never,
+      response: { rows: [userRow("inactive", "detail")] } as never,
     });
 
     const unsubscribe = client.getQueryCache().subscribe(() => {});
@@ -797,7 +362,7 @@ describe("persisted display writes for opened chats", () => {
         historyGeneration: generation,
         latestWindowEndSequence: 5,
         surfaceKey: "desktop",
-        pages: [{ rows: [row("stale", "old")], olderCursor: null }],
+        pages: [{ rows: [userRow("stale", "old")], olderCursor: null }],
       });
 
       expect(pruneExpiredThreadPayloadCaches(client, baseNow + 1_000)).toBe(0);

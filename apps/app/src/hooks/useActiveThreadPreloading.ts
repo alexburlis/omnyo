@@ -44,9 +44,6 @@ import {
   getThreadTimelineRuntimeId,
   rememberThreadOpenRuntimeId,
   retainThreadOpenPreloadTargets,
-  subscribeThreadOpenBudget,
-  isThreadOpenBudgetCold,
-  activateThreadOpenCache,
   THREAD_OPEN_CACHE_GC_MS,
 } from "./cache-owners/thread-open-cache-owner";
 
@@ -66,7 +63,7 @@ const MOBILE_BACKGROUND_CONCURRENCY = 1;
 
 const MOBILE_BACKGROUND_PRELOAD_LIMIT = 4;
 
-export const DESKTOP_BACKGROUND_PRELOAD_LIMIT = 6;
+export const DESKTOP_BACKGROUND_PRELOAD_LIMIT = 12;
 
 export const DESKTOP_OLDER_PAGE_PRELOAD_LIMIT = 2;
 
@@ -249,12 +246,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     refreshDetail = false,
     refreshTimeline = false,
   ) => {
-    if (
-      !shouldPreloadOtherChats() ||
-      !targets.has(threadId) ||
-      isThreadOpenBudgetCold(queryClient, threadId)
-    )
-      return;
+    if (!shouldPreloadOtherChats() || !targets.has(threadId)) return;
     const previous = queued.get(threadId);
     queued.set(threadId, {
       refreshDetail: refreshDetail || previous?.refreshDetail === true,
@@ -279,11 +271,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     for (const threadId of olderQueued) {
       olderQueued.delete(threadId);
 
-      if (
-        !olderTargets.has(threadId) ||
-        isThreadOpenBudgetCold(queryClient, threadId)
-      )
-        continue;
+      if (!olderTargets.has(threadId)) continue;
 
       const state = queryClient.getQueryState<ThreadTimelineResponse>(
         threadTimelineQueryKey(threadId),
@@ -397,7 +385,6 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
           if (
             isDisposed() ||
             !targets.has(threadId) ||
-            isThreadOpenBudgetCold(queryClient, threadId) ||
             isTimelineActive(threadId)
           )
             return false;
@@ -464,35 +451,10 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     );
   };
 
-  const unsubscribeBudget = subscribeThreadOpenBudget(queryClient, (event) => {
-    if (!targets.has(event.threadId)) return;
-
-    if (event.kind === "cold") {
-      queued.delete(event.threadId);
-      olderQueued.delete(event.threadId);
-      cancelOlder(event.threadId);
-
-      for (const release of retainedObservers.get(event.threadId) ?? [])
-        release();
-      retainedObservers.delete(event.threadId);
-    } else {
-      retain(event.threadId);
-
-      const refreshDetail =
-        queryClient.getQueryData(
-          threadDetailBootstrapQueryKey(event.threadId),
-        ) === undefined;
-
-      if (!isTimelineActive(event.threadId))
-        enqueue(event.threadId, refreshDetail);
-    }
-  });
-
   const unsubscribeUnseen = subscribeThreadTimelineUnseenEvents(
     queryClient,
-    (threadId, sequence, turnMayHaveCompleted) => {
+    (threadId, _sequence, turnMayHaveCompleted) => {
       if (!targets.has(threadId)) return;
-      activateThreadOpenCache(queryClient, threadId, sequence);
 
       if (turnMayHaveCompleted && !isTimelineActive(threadId))
         enqueue(threadId, false, true);
@@ -658,8 +620,6 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     }
 
     for (const threadId of targets) {
-      if (isThreadOpenBudgetCold(queryClient, threadId)) continue;
-
       if (olderTargets.has(threadId)) olderQueued.add(threadId);
       const state = queryClient.getQueryState(threadTimelineQueryKey(threadId));
 
@@ -771,11 +731,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       }
 
       for (const threadId of targets) {
-        if (
-          retainedObservers.has(threadId) ||
-          isThreadOpenBudgetCold(queryClient, threadId)
-        )
-          continue;
+        if (retainedObservers.has(threadId)) continue;
         retain(threadId);
         enqueue(threadId);
       }
@@ -795,7 +751,6 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       cancelOlder();
       unsubscribeCache();
       unsubscribeVisibility();
-      unsubscribeBudget();
       unsubscribeUnseen();
       unsubscribeForeground();
 

@@ -21,13 +21,30 @@ describe("kept thread views", () => {
     vi.useRealTimers();
   });
 
-  it("evicts the least recently used hidden chat without counting or evicting shown ones", async () => {
+  it("does not retain ordinary hidden chats when switching on desktop", async () => {
     const store = await loadStore();
-    store.showThreadView("pane-1", view("shown"));
-    store.focusThreadViewScope("pane-1");
+    expect(store.KEPT_THREAD_VIEW_LIMIT).toBe(0);
 
-    for (let index = 0; index < store.KEPT_THREAD_VIEW_LIMIT + 2; index += 1)
-      store.keepThreadView(view(`intent-${index}`));
+    store.showThreadView("pane-1", view("first"));
+    store.showThreadView("pane-1", view("second"));
+
+    const { result } = renderHook(() =>
+      store.useKeptThreadViews("pane-1", view("second")),
+    );
+
+    expect(result.current.map((entry) => entry.threadId)).toEqual(["second"]);
+  });
+
+  it("retains up to MAX_RETAINED_INTERACTIVE_THREAD_VIEWS hidden interactive chats and evicts oldest", async () => {
+    const store = await loadStore();
+    store.setThreadViewRetainedInteractive("term-0", true);
+    store.setThreadViewRetainedInteractive("term-1", true);
+    store.setThreadViewRetainedInteractive("term-2", true);
+
+    store.showThreadView("pane-1", view("term-0"));
+    store.showThreadView("pane-1", view("term-1"));
+    store.showThreadView("pane-1", view("term-2"));
+    store.showThreadView("pane-1", view("shown"));
 
     const { result } = renderHook(() =>
       store.useKeptThreadViews("pane-1", view("shown")),
@@ -35,31 +52,25 @@ describe("kept thread views", () => {
 
     const ids = result.current.map((entry) => entry.threadId);
 
-    expect(ids).toHaveLength(store.KEPT_THREAD_VIEW_LIMIT + 1);
+    expect(ids).toHaveLength(store.MAX_RETAINED_INTERACTIVE_THREAD_VIEWS + 1);
     expect(ids).toContain("shown");
-    expect(ids).not.toContain("intent-0");
-    expect(ids).not.toContain("intent-1");
-    expect(ids).toContain("intent-2");
-    expect(ids).toContain("intent-3");
-  });
+    expect(ids).not.toContain("term-0");
+    expect(ids).toContain("term-1");
+    expect(ids).toContain("term-2");
 
-  it("keeps hidden warm chats when switching back and forth on desktop", async () => {
-    const store = await loadStore();
-    store.showThreadView("pane-1", view("first"));
-    store.showThreadView("pane-1", view("second"));
-    store.showThreadView("pane-1", view("first"));
+    store.setThreadViewRetainedInteractive("term-1", false);
 
-    const { result } = renderHook(() =>
-      store.useKeptThreadViews("pane-1", view("first")),
+    const afterClose = renderHook(() =>
+      store.useKeptThreadViews("pane-1", view("shown")),
     );
 
-    expect(result.current.map((entry) => entry.threadId)).toEqual([
-      "first",
-      "second",
+    expect(afterClose.result.current.map((entry) => entry.threadId)).toEqual([
+      "term-2",
+      "shown",
     ]);
   });
 
-  it("drops hidden chats immediately on coarse pointers", async () => {
+  it("drops hidden interactive chats immediately on coarse pointers", async () => {
     const originalMatchMedia = window.matchMedia;
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("pointer: coarse"),
@@ -74,11 +85,8 @@ describe("kept thread views", () => {
 
     try {
       const store = await loadStore();
+      store.setThreadViewRetainedInteractive("first", true);
       store.showThreadView("pane-1", view("first"));
-      store.focusThreadViewScope("pane-1");
-      store.keepThreadView(view("hovered"));
-      expect(store.isThreadViewKept("hovered")).toBe(false);
-
       store.showThreadView("pane-1", view("second"));
 
       const { result } = renderHook(() =>
@@ -94,6 +102,7 @@ describe("kept thread views", () => {
 
   it("renders the routed chat before the store has recorded it", async () => {
     const store = await loadStore();
+    store.setThreadViewRetainedInteractive("earlier", true);
     store.showThreadView("pane-1", view("earlier"));
 
     const { result } = renderHook(() =>
@@ -106,11 +115,11 @@ describe("kept thread views", () => {
     ]);
   });
 
-  it("keeps each pane's chats separate and sends intent to the focused pane", async () => {
+  it("keeps each pane's chats separate", async () => {
     const store = await loadStore();
+    store.setThreadViewRetainedInteractive("right-chat", true);
     store.showThreadView("right", view("right-chat"));
     store.focusThreadViewScope("right");
-    store.keepThreadView(view("hovered"));
 
     const left = renderHook(() =>
       store.useKeptThreadViews("left", view("left-chat")),
@@ -125,11 +134,9 @@ describe("kept thread views", () => {
     ]);
     expect(right.result.current.map((entry) => entry.threadId)).toEqual([
       "right-chat",
-      "hovered",
     ]);
 
     store.releaseThreadViewScope("right");
-    store.keepThreadView(view("ignored"));
     right.rerender();
 
     expect(right.result.current.map((entry) => entry.threadId)).toEqual([
