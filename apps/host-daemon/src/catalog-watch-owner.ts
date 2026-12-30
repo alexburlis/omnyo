@@ -41,11 +41,13 @@ function orderedWatches(watches: CatalogWatch[]): CatalogWatch[] {
     .map((watch) => ({
       rootPath: watch.rootPath,
       ignoredPaths: [...watch.ignoredPaths].sort(),
+      ...(watch.shallow ? { shallow: true } : {}),
       targets: [...watch.targets].sort((a, b) => a.path.localeCompare(b.path)),
     }))
     .sort(
       (a, b) =>
         a.rootPath.localeCompare(b.rootPath) ||
+        Number(Boolean(a.shallow)) - Number(Boolean(b.shallow)) ||
         JSON.stringify(a.ignoredPaths).localeCompare(
           JSON.stringify(b.ignoredPaths),
         ),
@@ -213,7 +215,12 @@ export class CatalogWatchOwner {
   }
 
   private acquire(entry: Interest, watch: CatalogWatch): Lease {
-    const key = JSON.stringify([watch.rootPath, watch.ignoredPaths]);
+    const key = JSON.stringify([
+      watch.rootPath,
+      watch.ignoredPaths,
+      watch.shallow === true,
+    ]);
+
     let subscription = this.subscriptions.get(key);
 
     if (!subscription) {
@@ -244,6 +251,7 @@ export class CatalogWatchOwner {
       state.stop = start.call(this.watcher, {
         rootPath: watch.rootPath,
         ignoredPaths: watch.ignoredPaths,
+        ...(watch.shallow ? { shallow: true } : {}),
         onReady: () => {
           const recovered = state.error !== null;
           state.error = null;

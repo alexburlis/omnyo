@@ -704,11 +704,12 @@ describe.sequential("watchWorkspaceStatus", () => {
     }
   });
 
-  it("rescans after dropped FSEvents errors and after watcher recovery", async () => {
+  it("rescans without tearing down the live subscription after dropped FSEvents errors", async () => {
     const repoPath = await initRepo();
 
     const {
       emitWorkspaceRootError,
+      emitWorkspaceRootEvents,
       getWorkspaceRootSubscriptionCount,
       ready,
       watchWorkspaceStatus,
@@ -746,15 +747,17 @@ describe.sequential("watchWorkspaceStatus", () => {
       };
 
       expect(calls[0]).toEqual(expectedChange);
+      await ensureCallCountStays(getWorkspaceRootSubscriptionCount, 1, 350);
 
-      await waitForCallCount(
-        getWorkspaceRootSubscriptionCount,
-        2,
-        WATCH_TEST_TIMEOUT_MS,
-      );
+      emitWorkspaceRootEvents([
+        { path: path.join(repoPath, "README.md"), type: "update" },
+      ]);
       await waitForCallCount(() => calls.length, 2, WATCH_TEST_TIMEOUT_MS);
       expect(watchErrors).toHaveLength(0);
-      expect(calls).toEqual([expectedChange, expectedChange]);
+      expect(calls[1]).toEqual({
+        changedPaths: [path.join(normalizeWatchPath(repoPath), "README.md")],
+        changeKinds: ["workspace-content-changed"],
+      });
     } finally {
       stopWatching();
     }
@@ -1633,5 +1636,76 @@ describe.sequential("watchWorkspaceStatus", () => {
       "objects",
       "worktrees",
     ]);
+  });
+
+  it("shares one common-dir subscription across worktrees of the same repo", async () => {
+    const repoPath = await initRepo();
+    const firstWorktree = await addDetachedWorktree(repoPath);
+    const secondWorktree = await addDetachedWorktree(repoPath);
+    const commonDir = normalizeWatchPath(path.join(repoPath, ".git"));
+    const unsubscribeByRoot = new Map<string, ReturnType<typeof vi.fn>>();
+    const callbacksByRoot = new Map<string, ParcelWatcherCallback>();
+    let commonDirSubscribeCount = 0;
+
+    vi.spyOn(parcelWatcher, "subscribe").mockImplementation(
+      async (rootPath, callback) => {
+        const normalized = normalizeWatchPath(rootPath);
+        callbacksByRoot.set(normalized, callback);
+
+        if (normalized === commonDir) {
+          commonDirSubscribeCount += 1;
+        }
+
+        const unsubscribe = vi.fn(async () => undefined);
+        unsubscribeByRoot.set(normalized, unsubscribe);
+
+        return { unsubscribe };
+      },
+    );
+
+    const firstChanges: WorkspaceStatusChangeEvent[] = [];
+    const secondChanges: WorkspaceStatusChangeEvent[] = [];
+
+    const stopFirst = watchWorkspaceStatusImpl(firstWorktree, {
+      onChange: (event) => firstChanges.push(event),
+      onWatchError: ignoreWatchError,
+    });
+
+    const stopSecond = watchWorkspaceStatusImpl(secondWorktree, {
+      onChange: (event) => secondChanges.push(event),
+      onWatchError: ignoreWatchError,
+    });
+
+    try {
+      await waitForCallCount(
+        () => (callbacksByRoot.has(commonDir) ? 1 : 0),
+        1,
+        WATCH_TEST_TIMEOUT_MS,
+      );
+      await sleep(100);
+      expect(commonDirSubscribeCount).toBe(1);
+
+      await stopFirst();
+      expect(unsubscribeByRoot.get(commonDir)).not.toHaveBeenCalled();
+
+      const refPath = path.join(commonDir, "refs", "heads", "shared-branch");
+      callbacksByRoot.get(commonDir)?.(null, [
+        { path: refPath, type: "update" },
+      ]);
+      await waitForCallCount(
+        () => secondChanges.length,
+        1,
+        WATCH_TEST_TIMEOUT_MS,
+      );
+      expect(secondChanges[0]).toEqual({
+        changedPaths: [refPath],
+        changeKinds: ["shared-git-refs-changed"],
+      });
+      expect(firstChanges).toHaveLength(0);
+    } finally {
+      await stopSecond();
+    }
+
+    expect(unsubscribeByRoot.get(commonDir)).toHaveBeenCalledTimes(1);
   });
 });

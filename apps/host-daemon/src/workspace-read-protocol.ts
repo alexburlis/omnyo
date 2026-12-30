@@ -43,6 +43,7 @@ export const workspaceSnapshotSchema = z.object({
 export const catalogWatchSchema = z.object({
   rootPath: z.string(),
   ignoredPaths: z.array(z.string()),
+  shallow: z.boolean().optional(),
   targets: z.array(z.object({ path: z.string(), shallow: z.boolean() })),
 });
 
