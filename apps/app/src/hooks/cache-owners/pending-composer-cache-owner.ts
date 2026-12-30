@@ -16,6 +16,7 @@ import {
   threadQueryKey,
   threadsQueryKey,
 } from "../queries/query-keys";
+import { withoutDispatchedSubmissions } from "./pending-sent-messages";
 import { patchCachedQueryData } from "./cache-effect-utils";
 import { isPagedThreadListQueryKey } from "./query-cache";
 import {
@@ -56,7 +57,6 @@ interface ComposerInput {
   kind: "active" | "queued";
   accepted: boolean;
   acceptedAfter: number | null;
-  awaitsQueueDispatch: boolean;
   queuedMessage: LocalQueuedMessage | null;
   localWork: QueuedMessageWork | null;
 }
@@ -116,7 +116,6 @@ export function retainPendingComposerThreadState(
   previous: ThreadStatusFields | undefined,
   queuedMessage: LocalQueuedMessage | null = null,
   localWork: QueuedMessageWork | null = null,
-  awaitsQueueDispatch = false,
 ): void {
   const state = composerThreadState(queryClient, threadId);
   state.authoritative ??= previous ? threadStatusSnapshot(previous) : null;
@@ -124,7 +123,6 @@ export function retainPendingComposerThreadState(
     kind,
     accepted: false,
     acceptedAfter: null,
-    awaitsQueueDispatch,
     queuedMessage,
     localWork,
   });
@@ -333,31 +331,6 @@ export function hasPendingComposerThreadState(
   ].some((input) => !input.accepted);
 }
 
-function isDispatchingAcceptedQueue(incoming: ThreadStatusFields): boolean {
-  if (incoming.status !== "idle") return false;
-
-  if (carriesWork(incoming) && incoming.work !== null)
-    return (
-      incoming.work.primary.label === "working" &&
-      incoming.work.activity.some((item) => item.kind === "queue") &&
-      incoming.work.requiredInput.length === 0 &&
-      incoming.work.failures.length === 0 &&
-      incoming.work.waits.length === 0
-    );
-
-  if ("queuedWork" in incoming && incoming.queuedWork === "waiting")
-    return true;
-
-  if (
-    "queuedMessageCount" in incoming &&
-    typeof incoming.queuedMessageCount === "number" &&
-    incoming.queuedMessageCount > 0
-  )
-    return true;
-
-  return false;
-}
-
 export function reconcileComposerThreadState<T extends ThreadStatusFields>(
   queryClient: QueryClient,
   threadId: string,
@@ -388,15 +361,19 @@ export function reconcileComposerThreadState<T extends ThreadStatusFields>(
     (incoming.status === "idle" || incoming.status === "error");
 
   for (const [token, input] of state.inputs) {
+    if (
+      source !== "stale-read" &&
+      input.localWork?.kind === "activity" &&
+      (incoming.status === "starting" || incoming.status === "active")
+    ) {
+      state.inputs.delete(token);
+      continue;
+    }
+
     if (!input.accepted) continue;
 
     if (
-      (source === "fresh-read" &&
-        !(
-          input.kind === "active" &&
-          input.awaitsQueueDispatch &&
-          isDispatchingAcceptedQueue(incoming)
-        )) ||
+      source === "fresh-read" ||
       (stoppedAfterAcceptance &&
         input.kind === "active" &&
         input.acceptedAfter !== null &&
@@ -414,9 +391,6 @@ export function reconcileComposerThreadState<T extends ThreadStatusFields>(
     previous !== null && incoming.updatedAt < previous.updatedAt
       ? { ...incoming, ...previous }
       : incoming;
-
-  let clearInterimQueuedWork = false;
-  let hasQueuedInput = false;
 
   for (const input of state.inputs.values()) {
     if (
@@ -438,30 +412,11 @@ export function reconcileComposerThreadState<T extends ThreadStatusFields>(
                 : "active",
         },
       };
-
-      if (
-        input.accepted &&
-        input.awaitsQueueDispatch &&
-        isDispatchingAcceptedQueue(incoming)
-      )
-        clearInterimQueuedWork = true;
     }
 
-    if (input.kind === "queued") {
-      hasQueuedInput = true;
-
-      if ("queuedWork" in incoming)
-        projected = { ...projected, queuedWork: "waiting" };
-    }
+    if (input.kind === "queued" && "queuedWork" in incoming)
+      projected = { ...projected, queuedWork: "waiting" };
   }
-
-  if (
-    clearInterimQueuedWork &&
-    !hasQueuedInput &&
-    "queuedWork" in projected &&
-    projected.queuedWork === "waiting"
-  )
-    projected = { ...projected, queuedWork: "none" };
 
   const unaccepted = [...state.inputs.values()].filter(
     (input) => !input.accepted,
@@ -544,11 +499,15 @@ export function beginPendingQueuedMessagesRead(
   }
 
   return (fetched) =>
-    mergePendingComposerQueuedMessages(
+    withoutDispatchedSubmissions(
       queryClient,
       threadId,
-      fetched,
-      acceptedBeforeRead,
+      mergePendingComposerQueuedMessages(
+        queryClient,
+        threadId,
+        fetched,
+        acceptedBeforeRead,
+      ),
     );
 }
 

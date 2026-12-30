@@ -29,12 +29,13 @@ import {
   localQueuedMessageWork,
   withLocalThreadWork,
 } from "./local-thread-work";
-import { predictCachedThreadSendWait } from "./dispatch-readiness-cache-owner";
+import { optimisticSendWait } from "./dispatch-readiness-cache-owner";
 import {
   retainPendingComposerQueuedMessage,
   retainPendingComposerThreadState,
   settlePendingComposerThreadState,
 } from "./pending-composer-cache-owner";
+import { withoutDispatchedSubmissions } from "./pending-sent-messages";
 import { carryQueuedMessageRenderKey } from "./queued-message-render-keys";
 import {
   applyToCachedThreadListsAndSidebarNavigation,
@@ -63,22 +64,6 @@ interface OutboxWorkThread {
   status: ThreadStatus;
   runtime: ThreadRuntimeState;
   work?: ThreadWorkSummary | null;
-}
-
-function withAcceptedTurnStatus<
-  T extends { status: ThreadStatus; runtime: ThreadRuntimeState },
->(thread: T): T {
-  return {
-    ...thread,
-    status: "active",
-    runtime: {
-      ...thread.runtime,
-      displayStatus:
-        thread.runtime.displayStatus === "waiting-for-host"
-          ? "waiting-for-host"
-          : "active",
-    },
-  };
 }
 
 const CONNECTED_DELIVERY_RECONCILE_DELAY_MS = 2_000;
@@ -260,10 +245,7 @@ export function beginOutboxThreadMessageTransaction({
 
   const beginQueuedFact = (
     fact: QueuedMessageWork,
-    options: {
-      markWaiting: boolean;
-      inboxPrediction: InboxPrediction | null;
-    },
+    startsTurn = false,
   ): OutboxThreadPrediction => {
     cancelReads();
     retainPendingComposerThreadState(
@@ -277,15 +259,14 @@ export function beginOutboxThreadMessageTransaction({
     );
 
     let rollback!: ReturnType<typeof projectCachedThreadListEntries>;
+    let inboxPrediction: InboxPrediction | null = null;
     notifyManager.batch(() => {
       rollback = projectCachedThreadListEntries(
         queryClient,
         threadId,
         (current) =>
           withLocalThreadWork<ThreadListEntry>(
-            options.markWaiting
-              ? { ...current, queuedWork: "waiting" }
-              : current,
+            { ...current, queuedWork: "waiting" },
             [fact],
             { preserveFailures: true },
           ),
@@ -294,6 +275,18 @@ export function beginOutboxThreadMessageTransaction({
       updateCachedThread(queryClient, threadId, (current) =>
         withLocalThreadWork(current, [fact], { preserveFailures: true }),
       );
+
+      if (fact.kind === "wait")
+        inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
+          queueInboxSend(snapshot, threadId, fact.wait.reason, inboxFallback),
+        );
+      else if (startsTurn)
+        inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
+          startInboxTurn(snapshot, threadId, {
+            fallback: inboxFallback,
+            label: "Sending",
+          }),
+        );
     });
 
     const dataUpdateCount = queryClient.getQueryState(
@@ -301,7 +294,7 @@ export function beginOutboxThreadMessageTransaction({
     )?.dataUpdateCount;
 
     return {
-      startsTurn: false,
+      startsTurn,
       settle() {
         if (finished) return;
         finished = true;
@@ -311,7 +304,7 @@ export function beginOutboxThreadMessageTransaction({
           token,
           "queued",
         );
-        options.inboxPrediction?.settle();
+        inboxPrediction?.settle();
         refresh();
       },
       discard() {
@@ -323,7 +316,7 @@ export function beginOutboxThreadMessageTransaction({
           token,
           "failed",
         );
-        options.inboxPrediction?.discard();
+        inboxPrediction?.discard();
         restoreCachedThreadListEntries(queryClient, rollback);
         applyToCachedThreadListsAndSidebarNavigation(queryClient, (threads) =>
           threads.map((current) =>
@@ -355,14 +348,7 @@ export function beginOutboxThreadMessageTransaction({
       },
     };
 
-    const inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
-      queueInboxSend(snapshot, threadId, reason, inboxFallback),
-    );
-
-    return beginQueuedFact(fact, {
-      markWaiting: true,
-      inboxPrediction,
-    });
+    return beginQueuedFact(fact);
   }
 
   if (alreadyRunning || hasFailure || hasRequiredInput) {
@@ -373,152 +359,29 @@ export function beginOutboxThreadMessageTransaction({
     };
   }
 
-  const predictedWait = predictCachedThreadSendWait(queryClient, {
-    id: threadId,
-    mode: "queue-if-active",
-  });
+  const waitingOn = optimisticSendWait(
+    queryClient,
+    { id: threadId, mode: "queue-if-active" },
+    previousThread,
+  );
 
-  if (predictedWait !== undefined) {
-    const waitThread: OutboxWorkThread = thread ?? {
+  const fact = localQueuedMessageWork(
+    thread ?? {
       id: threadId,
       status: "idle",
       runtime: { displayStatus: "idle" },
-      work: null,
-    };
-
-    const fact = localQueuedMessageWork(waitThread, {
-      id: token,
-      sendAt: null,
-      waitingOn: predictedWait,
-    });
-
-    if (fact.kind === "wait") {
-      const inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
-        queueInboxSend(snapshot, threadId, fact.wait.reason, inboxFallback),
-      );
-
-      return beginQueuedFact(fact, {
-        markWaiting: true,
-        inboxPrediction,
-      });
-    }
-
-    if (fact.kind === "activity") {
-      const inboxPrediction =
-        predictedWait.kind === "stopping"
-          ? null
-          : predictInboxSnapshot(queryClient, (snapshot) =>
-              startInboxTurn(snapshot, threadId, { fallback: inboxFallback }),
-            );
-
-      return beginQueuedFact(fact, {
-        markWaiting: false,
-        inboxPrediction,
-      });
-    }
-
-    return {
-      startsTurn: false,
-      settle: onceRefresh,
-      discard: onceRefresh,
-    };
-  }
-
-  cancelReads();
-  retainPendingComposerThreadState(
-    queryClient,
-    threadId,
-    token,
-    "active",
-    thread,
-    null,
-    null,
-    true,
+    },
+    { id: token, sendAt: null, waitingOn: waitingOn ?? null },
   );
 
-  let rollback!: ReturnType<typeof projectCachedThreadListEntries>;
-  let inboxPrediction!: InboxPrediction;
-  let dataUpdateCount: number | undefined;
+  if (fact.kind !== "activity" && fact.kind !== "wait")
+    return { startsTurn: false, settle: onceRefresh, discard: onceRefresh };
 
-  notifyManager.batch(() => {
-    rollback = projectCachedThreadListEntries(
-      queryClient,
-      threadId,
-      (current) => withLocalThreadWork(withAcceptedTurnStatus(current), []),
-    );
+  const startsTurn =
+    waitingOn === undefined &&
+    !work?.activity.some((item) => item.kind === "queue");
 
-    updateCachedThread(queryClient, threadId, (current) =>
-      withLocalThreadWork(withAcceptedTurnStatus(current), []),
-    );
-
-    dataUpdateCount = queryClient.getQueryState(
-      threadQueryKey(threadId),
-    )?.dataUpdateCount;
-
-    inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
-      startInboxTurn(snapshot, threadId, { fallback: inboxFallback }),
-    );
-  });
-
-  return {
-    startsTurn: true,
-    settle() {
-      if (finished) return;
-      finished = true;
-      settlePendingComposerThreadState(queryClient, threadId, token, "sent");
-      inboxPrediction.settle();
-      refresh();
-    },
-    discard() {
-      if (finished) return;
-      finished = true;
-
-      const restore = settlePendingComposerThreadState(
-        queryClient,
-        threadId,
-        token,
-        "failed",
-      );
-
-      inboxPrediction.discard();
-      restoreCachedThreadListEntries(queryClient, rollback);
-
-      if (restore !== null) {
-        applyToCachedThreadListsAndSidebarNavigation(queryClient, (threads) =>
-          threads.map((current) =>
-            current.id === threadId &&
-            current.updatedAt <= restore.updatedAt &&
-            (current.status !== restore.status ||
-              current.runtime.displayStatus !== restore.runtime.displayStatus)
-              ? withLocalThreadWork({ ...current, ...restore }, [], {
-                  preserveFailures: true,
-                })
-              : current,
-          ),
-        );
-      }
-
-      if (
-        previousThread !== undefined &&
-        queryClient.getQueryState(threadQueryKey(threadId))?.dataUpdateCount ===
-          dataUpdateCount
-      ) {
-        queryClient.setQueryData(threadQueryKey(threadId), previousThread);
-      } else if (restore !== null) {
-        updateCachedThread(queryClient, threadId, (current) =>
-          current.updatedAt <= restore.updatedAt &&
-          (current.status !== restore.status ||
-            current.runtime.displayStatus !== restore.runtime.displayStatus)
-            ? withLocalThreadWork({ ...current, ...restore }, [], {
-                preserveFailures: true,
-              })
-            : current,
-        );
-      }
-
-      refresh(true);
-    },
-  };
+  return beginQueuedFact(fact, startsTurn);
 }
 
 function buildDeliveredOutboxQueuedMessage({
@@ -630,6 +493,12 @@ export function applyOutboxThreadMessageDelivered({
       receipt,
       submissionId: entry.submissionId,
     });
+
+    if (
+      !withoutDispatchedSubmissions(queryClient, receipt.threadId, [delivered])
+        .length
+    )
+      return;
 
     retainPendingComposerQueuedMessage(
       queryClient,

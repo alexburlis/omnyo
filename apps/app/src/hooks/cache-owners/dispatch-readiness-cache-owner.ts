@@ -70,6 +70,7 @@ export function optimisticSendWait(
     "id" | "mode" | "sendAt" | "sendNow" | "expectedPluginWait"
   >,
   thread: ThreadWithRuntime | undefined,
+  preview = false,
 ): NonNullable<ThreadQueuedMessage["waitingOn"]> | undefined {
   const sendNow = request.sendNow === true;
 
@@ -116,7 +117,7 @@ export function optimisticSendWait(
       ? { kind: "thread-busy" }
       : undefined;
 
-  if (sendNow) return undefined;
+  if (sendNow || !preview) return undefined;
 
   return readCachedThreadDispatchWait({ queryClient, threadId: request.id });
 }
@@ -132,6 +133,7 @@ export function predictCachedThreadSendWait(
     queryClient,
     request,
     queryClient.getQueryData<ThreadResponse>(threadQueryKey(request.id)),
+    true,
   );
 }
 
