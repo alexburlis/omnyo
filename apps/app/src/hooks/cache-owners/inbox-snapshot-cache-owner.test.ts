@@ -1,6 +1,12 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InboxSnapshot } from "@omnyo/domain";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import {
+  makeThreadListEntry,
+  makeThreadWorkSummary,
+} from "@omnyo/test-helpers/domain-fixtures";
+import { startInboxTurn } from "@/lib/inbox-predictions";
 import {
   INBOX_SNAPSHOT_QUERY_KEY,
   INBOX_SNAPSHOT_QUERY_POLICY,
@@ -8,16 +14,20 @@ import {
   inboxServerRevision,
   markInboxSnapshotDirty,
   inboxSnapshotState,
+  patchInboxSnapshotFromThreadListEntries,
   predictInboxSnapshot,
   readPredictedInboxSnapshot,
   subscribeInboxSnapshot,
 } from "./inbox-snapshot-cache-owner";
-import { REALTIME_THREAD_CHANGE_REGISTRY } from "./realtime-cache-registry";
+import {
+  applyRealtimeThreadPatchesBatch,
+  REALTIME_THREAD_CHANGE_REGISTRY,
+} from "./realtime-cache-registry";
 
 afterEach(() => vi.useRealTimers());
 
 describe("shared Inbox snapshot", () => {
-  it("registers attention changes, excluding session settings and timeline-only messages", () => {
+  it("refreshes on attention changes but skips read receipts, settings and timeline-only events", () => {
     for (const [kind, entry] of Object.entries(
       REALTIME_THREAD_CHANGE_REGISTRY,
     )) {
@@ -33,6 +43,7 @@ describe("shared Inbox snapshot", () => {
           "execution-changed",
           "events-appended",
           "history-compacted",
+          "read-state-changed",
           "tabs-changed",
           "terminals-changed",
         ].includes(kind),
@@ -40,7 +51,7 @@ describe("shared Inbox snapshot", () => {
     }
   });
 
-  it("refreshes in the next task, coalescing changes and retaining a trailing refresh while a request is in flight", async () => {
+  it("coalesces changes and retains a trailing refresh while a request is in flight", async () => {
     vi.useFakeTimers();
     const client = new QueryClient();
     let finish: (() => void) | undefined;
@@ -63,13 +74,14 @@ describe("shared Inbox snapshot", () => {
     markInboxSnapshotDirty(client);
     markInboxSnapshotDirty(client);
     expect(fetch).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersToNextTimerAsync();
     expect(fetch).toHaveBeenCalledTimes(2);
     markInboxSnapshotDirty(client);
     await vi.advanceTimersByTimeAsync(500);
     expect(fetch).toHaveBeenCalledTimes(2);
     finish?.();
     await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersToNextTimerAsync();
     expect(fetch).toHaveBeenCalledTimes(3);
     unsubscribe();
     client.clear();
@@ -104,48 +116,127 @@ describe("shared Inbox snapshot", () => {
     client.clear();
   });
 
+  const server = (revision: string, titles: string[]): InboxSnapshot => ({
+    revision,
+    generatedAt: 0,
+    inbox: titles.map((title) => ({
+      threadId: title,
+      projectId: "proj",
+      title,
+      shelved: false,
+      automationId: null,
+      state: "finished",
+      reason: { kind: "recap", text: `Summary for ${title}`, threadId: title },
+      recap: null,
+      archiveReady: false,
+      optionalQuestion: null,
+      pendingResults: 0,
+      view: "inbox",
+      card: null,
+      waiting: null,
+      running: null,
+      runs: null,
+      incident: null,
+      sortAt: 100,
+      latch: "inbox",
+    })),
+    waiting: [],
+    running: [],
+    shelf: [],
+    counts: {
+      needsYou: 0,
+      inbox: titles.length,
+      questions: 0,
+      running: 0,
+      waiting: 0,
+      onYou: [],
+      nextBackAt: null,
+    },
+    lastMove: null,
+  });
+
+  it.each([{ ids: ["a"] }, { ids: ["a", "b"] }])(
+    "keeps result subtitles and order while opening $ids during a refresh",
+    async ({ ids }) => {
+      const client = new QueryClient();
+      const initial = server("r1", ["a", "b"]);
+      client.setQueryData(INBOX_SNAPSHOT_QUERY_KEY, initial);
+      const pending = createDeferredPromise<InboxSnapshot>();
+
+      const refresh = client.fetchQuery({
+        queryKey: INBOX_SNAPSHOT_QUERY_KEY,
+        queryFn: () => fetchInboxSnapshot(client, () => pending.promise),
+      });
+
+      applyRealtimeThreadPatchesBatch(
+        client,
+        ids.map((threadId) => ({
+          threadId,
+          changes: ["read-state-changed"],
+          hasPendingInteraction: undefined,
+          statusChange: undefined,
+          listEntry: makeThreadListEntry({
+            id: threadId,
+            lastReadAt: 200,
+            updatedAt: 200,
+            work: makeThreadWorkSummary(),
+          }),
+        })),
+      );
+
+      const during = readPredictedInboxSnapshot(client);
+      const fresh = server("r2", ["a", "b"]);
+      fresh.inbox[0]!.reason.text = "Updated result";
+      pending.resolve(fresh);
+      await refresh;
+      expect(during?.inbox).toEqual(initial.inbox);
+      expect(readPredictedInboxSnapshot(client)?.inbox).toEqual(fresh.inbox);
+      client.clear();
+    },
+  );
+
+  it("keeps running details on read and applies real activity and stop updates", () => {
+    const client = new QueryClient();
+    const label = "Checking the build";
+
+    const snapshot = startInboxTurn(server("r1", ["a"]), "a", {
+      label,
+      at: 100,
+    });
+
+    client.setQueryData(INBOX_SNAPSHOT_QUERY_KEY, snapshot);
+
+    const active = makeThreadListEntry({
+      id: "a",
+      status: "active",
+      runtime: { displayStatus: "active" },
+      work: makeThreadWorkSummary({
+        primary: {
+          label: "working",
+          reason: { code: "owned-work", text: "Working" },
+        },
+      }),
+    });
+
+    patchInboxSnapshotFromThreadListEntries(client, [active]);
+    expect(readPredictedInboxSnapshot(client)?.running[0]?.running?.label).toBe(
+      label,
+    );
+
+    patchInboxSnapshotFromThreadListEntries(client, [
+      { ...active, status: "stopping", lastMessageAt: 200, updatedAt: 300 },
+    ]);
+    expect(readPredictedInboxSnapshot(client)?.running[0]).toMatchObject({
+      sortAt: 200,
+      reason: { kind: "activity", text: "Stopping" },
+      running: { label: "Stopping" },
+    });
+    client.clear();
+  });
+
   it("shows a prediction at once and keeps it until a fetch that started after the server confirmed", async () => {
     vi.useFakeTimers();
     const client = new QueryClient();
-
-    const server = (revision: string, titles: string[]): InboxSnapshot => ({
-      revision,
-      generatedAt: 0,
-      inbox: titles.map((title) => ({
-        threadId: title,
-        projectId: "proj",
-        title,
-        shelved: false,
-        automationId: null,
-        state: "finished",
-        reason: { kind: "none", text: "", threadId: title },
-        recap: null,
-        archiveReady: false,
-        optionalQuestion: null,
-        pendingResults: 0,
-        view: "inbox",
-        card: null,
-        waiting: null,
-        running: null,
-        runs: null,
-        incident: null,
-        sortAt: 0,
-        latch: "inbox",
-      })),
-      waiting: [],
-      running: [],
-      shelf: [],
-      counts: {
-        needsYou: 0,
-        inbox: titles.length,
-        questions: 0,
-        running: 0,
-        waiting: 0,
-        onYou: [],
-        nextBackAt: null,
-      },
-      lastMove: null,
-    });
 
     const responses: ((snapshot: InboxSnapshot) => void)[] = [];
 
@@ -190,7 +281,7 @@ describe("shared Inbox snapshot", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(titles()).toEqual(["b"]);
 
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersToNextTimerAsync();
     responses.shift()?.(server("r3", ["b"]));
     await vi.advanceTimersByTimeAsync(0);
     expect(titles()).toEqual(["b"]);
