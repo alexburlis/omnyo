@@ -507,6 +507,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   border-radius: 6px;
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
   background: transparent;
   cursor: pointer;
@@ -1289,6 +1290,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ctf-heading-action {
   flex-shrink: 0;
   margin-inline: auto calc(var(--spacing) * 1.5);
+  font-variant-numeric: tabular-nums;
 }
 .ctf-heading-count {
   flex-shrink: 0;
