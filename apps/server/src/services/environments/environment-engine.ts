@@ -483,6 +483,7 @@ export async function prepareDetachedWorkspace(
   context: ProviderOperationContext,
   signal: AbortSignal,
   recheck: () => void,
+  filesReady: Promise<unknown>,
 ): Promise<EnvironmentRow> {
   const map = perDbRegistry(environmentOperations, deps.db);
 
@@ -515,6 +516,21 @@ export async function prepareDetachedWorkspace(
     throw new Error("Workspace creation failed");
 
   if (row.status === "provisioning") {
+    await filesReady;
+    signal.throwIfAborted();
+    recheck();
+    const pending = getPreparingEnvironment(deps.db, context.thread.id);
+
+    if (
+      pending?.id !== row.id ||
+      pending.attempt !== row.attempt ||
+      pending.hostId !== row.hostId ||
+      pending.path !== row.path ||
+      pending.status !== "provisioning" ||
+      pending.teardownStatus !== null
+    )
+      throw new Error("Workspace changed while staging attachments");
+
     await runTrackedEnvironmentAttach(deps, {
       hostId: row.hostId,
       command: buildEnvironmentProvisionCommand({
