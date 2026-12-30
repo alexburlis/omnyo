@@ -300,7 +300,13 @@ const pullSchema = z
 
 const retentionContract = defineRpcContract({
   gitRetentionEvidence: {
-    input: z.object({ repo: repoNameSchema, projectId: nonBlankStringSchema }).strict(),
+    input: z
+      .object({
+        repo: repoNameSchema,
+        projectId: nonBlankStringSchema,
+        candidateBranches: z.array(z.string().min(1)).max(500).optional(),
+      })
+      .strict(),
     output: gitRetentionResult,
   },
 });
@@ -2879,7 +2885,6 @@ export default async function plugin(api: PluginApi) {
       throw ghUnavailable(`sync failed for all ${failed} repo(s); last error: ${lastFailure}`);
     }
 
-    invalidateRepoCatalog();
     const total = [...synced.values()].reduce((sum, count) => sum + count, 0);
     const activeRepoNames = new Set<string>();
 
@@ -3364,7 +3369,7 @@ export default async function plugin(api: PluginApi) {
   api.rpc.register(
     retentionContract,
     {
-      async gitRetentionEvidence({ repo, projectId }, context) {
+      async gitRetentionEvidence({ repo, projectId, candidateBranches }, context) {
         const caller = context.experimental_caller;
 
         if (caller.kind !== "plugin" || caller.pluginId !== "omnyo--storage-retention")
@@ -3426,7 +3431,14 @@ export default async function plugin(api: PluginApi) {
           const raw = await gh(gitRetentionArgs(repo), 30_000, signal);
           const evidence = gitRetentionEvidence(repo, raw);
 
-          const verified = evidence.merged.length
+          const candidateSet = candidateBranches === undefined ? null : new Set(candidateBranches);
+
+          const needsBranchList =
+            candidateSet === null
+              ? evidence.merged.length > 0
+              : candidateSet.size > 0 && evidence.merged.some((pr) => candidateSet.has(pr.branch));
+
+          const verified = needsBranchList
             ? verifyBranchList(evidence, await gh(branchListArgs(repo), 30_000, signal))
             : evidence;
 

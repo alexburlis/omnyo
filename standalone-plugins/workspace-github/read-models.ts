@@ -41,7 +41,10 @@ type Entry<Value> = {
   load: (() => Promise<Value>) | null;
   revision: number;
   scheduled: boolean;
+  gcTimer: ReturnType<typeof setTimeout> | null;
 };
+
+const IDLE_ENTRY_GC_MS = 60_000;
 
 function projectSnapshot<Value>(phase: EntryPhase<Value>): Snapshot<Value> {
   switch (phase.kind) {
@@ -135,6 +138,11 @@ export class ReadModels<Value> {
     for (const entry of this.entries.values()) {
       entry.revision++;
       entry.load = null;
+
+      if (entry.gcTimer !== null) {
+        clearTimeout(entry.gcTimer);
+        entry.gcTimer = null;
+      }
     }
 
     this.entries.clear();
@@ -151,6 +159,7 @@ export class ReadModels<Value> {
         load: null,
         revision: 0,
         scheduled: false,
+        gcTimer: null,
       };
       this.entries.set(key, entry);
     }
@@ -173,6 +182,12 @@ export class ReadModels<Value> {
 
   subscribe(key: string, listener: () => void): () => void {
     const entry = this.ensureEntry(key);
+
+    if (entry.gcTimer !== null) {
+      clearTimeout(entry.gcTimer);
+      entry.gcTimer = null;
+    }
+
     entry.listeners.add(listener);
     this.entries.delete(key);
     this.entries.set(key, entry);
@@ -189,6 +204,21 @@ export class ReadModels<Value> {
         ) {
           this.commit(entry, settledFallback(entry.phase));
         }
+
+        if (entry.gcTimer !== null) clearTimeout(entry.gcTimer);
+        entry.gcTimer = setTimeout(() => {
+          entry.gcTimer = null;
+
+          if (
+            entry.listeners.size === 0 &&
+            !isPending(entry.phase) &&
+            this.entries.get(key) === entry
+          ) {
+            entry.revision++;
+            this.entries.delete(key);
+          }
+        }, IDLE_ENTRY_GC_MS);
+        entry.gcTimer.unref?.();
       }
 
       this.trim();
@@ -342,6 +372,12 @@ export class ReadModels<Value> {
       if (this.entries.size <= this.maxEntries && bytes <= this.maxBytes) break;
 
       if (entry.listeners.size > 0 || isPending(entry.phase)) continue;
+
+      if (entry.gcTimer !== null) {
+        clearTimeout(entry.gcTimer);
+        entry.gcTimer = null;
+      }
+
       bytes -= entryBytes(entry.phase);
       this.entries.delete(key);
     }

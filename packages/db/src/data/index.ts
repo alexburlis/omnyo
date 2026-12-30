@@ -472,6 +472,7 @@ export {
   getLatestStoredRateLimitsEvent,
   getLatestStoredThreadEventOfTypes,
   listLatestThreadStateEventRowsByThreadIds,
+  trimLatestThreadStateCache,
   listLatestTimelineHeadStateEventRows,
   listTodoSnapshotEventRowsForThread,
   listOpenTurnInputAcceptedRowsByThreadIds,

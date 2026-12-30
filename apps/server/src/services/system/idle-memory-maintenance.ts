@@ -1,4 +1,5 @@
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
+import { trimLatestThreadStateCache, type DbConnection } from "@omnyo/db";
 import { trimThreadContextCatalogs } from "../threads/context-catalog.js";
 import { runEventLoopWorkSync } from "./event-loop-work.js";
 
@@ -75,6 +76,10 @@ export function createIdleMemoryMaintenance(
   function trimCatalogs(currentNow: number): void {
     try {
       trimThreadContextCatalogs({ maxAgeMs: idleMs, now: currentNow });
+    } catch {}
+
+    try {
+      trimLatestThreadStateCache(args.db as DbConnection);
     } catch {}
   }
 

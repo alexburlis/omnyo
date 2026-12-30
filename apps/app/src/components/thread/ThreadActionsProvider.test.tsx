@@ -964,8 +964,11 @@ describe("ThreadActionsProvider delete and rename dialogs", () => {
     const failed = mocks.deleteDialog;
 
     if (!failed?.target) throw new Error("Missing failed preview");
-    act(() => failed.onDelete(failed.target!));
-    expect(mocks.mutation).not.toHaveBeenCalled();
+    mocks.mutation.mockResolvedValueOnce({ ok: true });
+    await act(async () => failed.onDelete(failed.target!));
+    expect(mocks.mutation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: parent.id, childThreadsConfirmed: false }),
+    );
     fireEvent.click(open);
     await vi.waitFor(() =>
       expect(mocks.deleteDialog?.target?.childSummaryState).toBe("ready"),

@@ -432,6 +432,61 @@ function transitionVoiceJob(
   }
 }
 
+const MAX_COMPLETED_JOBS = 16;
+
+const MAX_ALIAS_ENTRIES = 128;
+
+const MAX_SNAPSHOT_ENTRIES = 128;
+
+const MAX_FAILED_SENDS = 64;
+
+function trimMapLru<K, V>(map: Map<K, V>, max: number): void {
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function isTerminalVoiceJob(job: VoiceJobRecord): boolean {
+  if (job.state.kind === "cancelled") return true;
+
+  if (job.state.kind === "resolved") return true;
+
+  if (job.state.kind === "failed" && isJobDismissed(job.delivery)) return true;
+
+  return false;
+}
+
+function pruneCompletedVoiceJobs(): void {
+  const completed: string[] = [];
+
+  for (const [id, job] of jobs) {
+    if (isTerminalVoiceJob(job)) completed.push(id);
+  }
+
+  while (completed.length > MAX_COMPLETED_JOBS) {
+    const oldestId = completed.shift();
+
+    if (oldestId === undefined) break;
+    const oldestJob = jobs.get(oldestId);
+
+    if (oldestJob === undefined) continue;
+    jobs.delete(oldestId);
+    jobListenersById.delete(oldestId);
+    rebuildTargetSnapshot(oldestJob.targetKey);
+  }
+}
+
+function deleteEmptyTargetListenerSet(key: string): void {
+  const listeners = targetListeners.get(key);
+
+  if (listeners !== undefined && listeners.size === 0) {
+    targetListeners.delete(key);
+  }
+}
+
 const EMPTY_JOBS: readonly VoiceTranscriptionSnapshot[] = [];
 
 const EMPTY_FAILED_SENDS: readonly FailedVoiceSendEntry[] = [];
@@ -682,7 +737,14 @@ function rebuildTargetSnapshot(targetKey: string): void {
   }
 
   items.sort((left, right) => left.createdAtMs - right.createdAtMs);
-  targetSnapshots.set(resolvedKey, items.length === 0 ? EMPTY_JOBS : items);
+
+  if (items.length === 0) {
+    targetSnapshots.delete(resolvedKey);
+  } else {
+    targetSnapshots.delete(resolvedKey);
+    targetSnapshots.set(resolvedKey, items);
+    trimMapLru(targetSnapshots, MAX_SNAPSHOT_ENTRIES);
+  }
 
   const listeners = targetListeners.get(resolvedKey);
 
@@ -703,6 +765,8 @@ function notifyJobListeners(job: VoiceJobRecord): void {
   job.snapshot = buildSnapshot(job);
   rebuildTargetSnapshot(job.targetKey);
   notifyJobIdListeners(job.id);
+
+  if (isTerminalVoiceJob(job)) pruneCompletedVoiceJobs();
 }
 
 function rebuildFailedSendSnapshot(conversationKey: string): void {
@@ -715,10 +779,13 @@ function rebuildFailedSendSnapshot(conversationKey: string): void {
     }
   }
 
-  failedSendSnapshots.set(
-    resolvedKey,
-    items.length === 0 ? EMPTY_FAILED_SENDS : items,
-  );
+  if (items.length === 0) {
+    failedSendSnapshots.delete(resolvedKey);
+  } else {
+    failedSendSnapshots.delete(resolvedKey);
+    failedSendSnapshots.set(resolvedKey, items);
+    trimMapLru(failedSendSnapshots, MAX_SNAPSHOT_ENTRIES);
+  }
 }
 
 function notifyFailedSendListeners(conversationKey?: string): void {
@@ -1374,9 +1441,12 @@ export function moveVoiceTranscriptionJobs(
 
     for (const listener of fromListeners) toListeners.add(listener);
     fromListeners.clear();
+    targetListeners.delete(from);
   }
 
+  targetAliases.delete(from);
   targetAliases.set(from, to);
+  trimMapLru(targetAliases, MAX_ALIAS_ENTRIES);
   targetSnapshots.delete(from);
   rebuildTargetSnapshot(to);
 
@@ -1398,7 +1468,9 @@ export function moveFailedVoiceSends(
     }
   }
 
+  conversationAliases.delete(from);
   conversationAliases.set(from, to);
+  trimMapLru(conversationAliases, MAX_ALIAS_ENTRIES);
   failedSendSnapshots.delete(from);
   notifyFailedSendListeners(to);
 }
@@ -1433,7 +1505,9 @@ export function recordFailedVoiceSend(entry: FailedVoiceSendEntry): void {
     conversationKey: resolvedKey,
   };
 
+  failedSends.delete(entry.id);
   failedSends.set(entry.id, normalized);
+  trimMapLru(failedSends, MAX_FAILED_SENDS);
 
   for (const jobId of entry.jobIds) appToast.dismiss(jobId);
   notifyFailedSendListeners(resolvedKey);
@@ -1479,7 +1553,9 @@ export function useDraftVoiceTranscriptions(
         return () => {
           const currentKey = resolveTargetKey(targetKey);
           targetListeners.get(currentKey)?.delete(listener);
+          deleteEmptyTargetListenerSet(currentKey);
           set.delete(listener);
+          deleteEmptyTargetListenerSet(resolved);
         };
       },
       [targetKey],

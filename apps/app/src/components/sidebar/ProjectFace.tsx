@@ -56,7 +56,35 @@ const ICON_TONE_IMAGE_CLASS: Readonly<Record<IconTone, string>> = {
   "light-mark": "invert hue-rotate-180 dark:invert-0 dark:hue-rotate-0",
 };
 
+const MAX_MEASURED_ICON_TONES = 64;
+
 const measuredIconTones = new Map<string, IconTone>();
+
+function iconToneCacheKey(src: string): string {
+  if (!src.startsWith("data:")) return src;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+
+  for (let index = 0; index < src.length; index += 1) {
+    const code = src.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+
+  return `data:${src.length}:${h1.toString(36)}-${h2.toString(36)}`;
+}
+
+function setMeasuredIconTone(key: string, tone: IconTone): void {
+  measuredIconTones.delete(key);
+  measuredIconTones.set(key, tone);
+
+  while (measuredIconTones.size > MAX_MEASURED_ICON_TONES) {
+    const oldest = measuredIconTones.keys().next().value;
+
+    if (oldest === undefined) break;
+    measuredIconTones.delete(oldest);
+  }
+}
 
 function pixelLuma(red: number, green: number, blue: number): number {
   return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
@@ -149,15 +177,17 @@ export function TileIconImage({
     tone: IconTone;
   } | null>(null);
 
+  const cacheKey = iconToneCacheKey(src);
+
   const tone = !src.startsWith("data:")
     ? "artwork"
     : measured?.src === src
       ? measured.tone
-      : measuredIconTones.get(src);
+      : measuredIconTones.get(cacheKey);
 
   const measure = (image: HTMLImageElement) => {
-    const known = measuredIconTones.get(src) ?? sampleIconTone(image);
-    measuredIconTones.set(src, known);
+    const known = measuredIconTones.get(cacheKey) ?? sampleIconTone(image);
+    setMeasuredIconTone(cacheKey, known);
     setMeasured({ src, tone: known });
   };
 

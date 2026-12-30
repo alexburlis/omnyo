@@ -526,6 +526,7 @@ export function useThreadDecisionRequest(
       );
 
       shellHaptic("impact-medium");
+      onResolved?.(kind);
 
       try {
         await resolveApprovalMutation.mutateAsync({
@@ -535,25 +536,26 @@ export function useThreadDecisionRequest(
         });
 
         if (note && !isPromptDraftInputEmpty(note)) {
-          try {
-            await sendMessageMutation.mutateAsync({
+          void sendMessageMutation
+            .mutateAsync({
               id: threadId,
               input: promptDraftToInput(note),
               mode: "queue-if-active",
+            })
+            .catch((noteError: unknown) => {
+              shellHaptic("error");
+              appToast.error(
+                "Decision saved, but your note couldn’t be sent.",
+                {
+                  description: getMutationErrorMessage({
+                    error: noteError,
+                    fallbackMessage: "The server did not accept the message.",
+                    lifecycleOperation: "send_message",
+                  }),
+                },
+              );
             });
-          } catch (noteError) {
-            shellHaptic("error");
-            appToast.error("Decision saved, but your note couldn’t be sent.", {
-              description: getMutationErrorMessage({
-                error: noteError,
-                fallbackMessage: "The server did not accept the message.",
-                lifecycleOperation: "send_message",
-              }),
-            });
-          }
         }
-
-        onResolved?.(kind);
       } catch (error) {
         shellHaptic("error");
         throw error;

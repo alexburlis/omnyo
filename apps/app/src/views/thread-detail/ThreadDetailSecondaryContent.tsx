@@ -2,7 +2,7 @@ import { defineSplit } from "@/lib/define-split";
 import { ThreadMetadataLoadingSkeleton } from "@/components/secondary-panel/ThreadMetadataCard";
 import type { ThreadDetailInspectorProps } from "./ThreadDetailInspectorBody";
 import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import { PluginComposerHostScopeProvider } from "@/components/plugin/plugin-composer-host";
 import { PluginThreadView } from "@/components/plugin/PluginThreadView";
 import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
@@ -77,15 +77,17 @@ interface ThreadDetailSecondaryContentProps {
   commentFocusRequestCount?: number;
 }
 
-export function ThreadDetailSecondaryContent(
-  props: ThreadDetailSecondaryContentProps,
-) {
-  return (
-    <PluginComposerHostScopeProvider>
-      <ThreadDetailSecondaryContentBody {...props} />
-    </PluginComposerHostScopeProvider>
-  );
-}
+export const ThreadDetailSecondaryContent = memo(
+  function ThreadDetailSecondaryContent(
+    props: ThreadDetailSecondaryContentProps,
+  ) {
+    return (
+      <PluginComposerHostScopeProvider>
+        <ThreadDetailSecondaryContentBody {...props} />
+      </PluginComposerHostScopeProvider>
+    );
+  },
+);
 
 function ThreadDetailSecondaryContentBody({
   footer,
@@ -118,7 +120,7 @@ function ThreadDetailSecondaryContentBody({
 
   const { renderBrowserDeck, ...threadSecondaryPanelProps } = secondaryPanel;
 
-  const metadataContent = (
+  const metadataContent = isSecondaryPanelOpen ? (
     <ThreadDetailInspector
       metadata={metadata}
       git={git}
@@ -136,7 +138,7 @@ function ThreadDetailSecondaryContentBody({
       onActiveInspectorSubTabChange={onActiveInspectorSubTabChange}
       commentFocusRequestCount={commentFocusRequestCount}
     />
-  );
+  ) : null;
 
   const isInactiveSplitBody = pane?.isSplitPane === true && !pane.isFocused;
 

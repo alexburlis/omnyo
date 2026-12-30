@@ -158,3 +158,40 @@ it("stops only the last scope's subscription and fences a read retired during re
     await owner.dispose();
   }
 });
+
+it("does not emit dirty notifications when onWatchError fires before onReady and clears dirty on release", async () => {
+  const { owner, opened, notify } = fixture();
+  const scope = { cwd: "/pre-ready", providerId: "test" };
+
+  try {
+    const read = owner.read(scope, async () => ({
+      result: "ok",
+      watches: watches("/pre-ready"),
+    }));
+
+    const rejected = expect(read).rejects.toThrow("initial watch failure");
+    await vi.waitFor(() => expect(opened.has("/pre-ready")).toBe(true));
+    opened.get("/pre-ready")?.onWatchError({
+      rootPath: "/pre-ready",
+      message: "initial watch failure",
+    });
+    await rejected;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(notify).not.toHaveBeenCalled();
+
+    const readyRead = owner.read(scope, async () => ({
+      result: "ok",
+      watches: watches("/pre-ready-2"),
+    }));
+
+    await vi.waitFor(() => expect(opened.has("/pre-ready-2")).toBe(true));
+    opened.get("/pre-ready-2")?.onReady();
+    await readyRead;
+    opened.get("/pre-ready-2")?.onRescanRequired();
+    await owner.retain([]);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    await owner.dispose();
+  }
+});

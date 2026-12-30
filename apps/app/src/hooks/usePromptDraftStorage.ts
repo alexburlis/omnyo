@@ -38,6 +38,8 @@ export type { PromptDraftScope } from "@/lib/prompt-draft-recovery-v1";
 
 const PROMPT_DRAFT_PERSIST_DEBOUNCE_MS = 250;
 
+const PROMPT_DRAFT_ASYNC_PERSIST_DELAY_MS = 50;
+
 interface PromptDraftCacheEntry {
   rawValue: string | null;
   draft: PromptDraftState;
@@ -49,6 +51,7 @@ interface PromptDraftWriteOptions {
   persist: "immediate" | "async" | "deferred";
   imageAliases?: "keep" | "reset";
   editorSync?: boolean;
+  editorAlreadyCleared?: boolean;
 }
 
 const EMPTY_PROMPT_DRAFT = emptyPromptDraftState();
@@ -57,12 +60,22 @@ const PROMPT_DRAFT_CACHE_MAX_ENTRIES = 128;
 
 const promptDraftCache = new Map<string, PromptDraftCacheEntry>();
 
+const hasDraftByStorageKey = new Map<string, boolean>();
+
+function updateDraftPresence(
+  storageKey: string,
+  draft: PromptDraftState,
+): void {
+  hasDraftByStorageKey.set(storageKey, !isPromptDraftEmpty(draft));
+}
+
 function setBoundedPromptDraftCache(
   storageKey: string,
   entry: PromptDraftCacheEntry,
 ): void {
   promptDraftCache.delete(storageKey);
   promptDraftCache.set(storageKey, entry);
+  updateDraftPresence(storageKey, entry.draft);
 
   if (promptDraftCache.size <= PROMPT_DRAFT_CACHE_MAX_ENTRIES) return;
 
@@ -76,6 +89,8 @@ function setBoundedPromptDraftCache(
     }
 
     promptDraftCache.delete(candidateKey);
+    externalRevisionByKey.delete(candidateKey);
+    lastEditorTokenByKey.delete(candidateKey);
 
     if (promptDraftCache.size <= PROMPT_DRAFT_CACHE_MAX_ENTRIES) break;
   }
@@ -116,20 +131,20 @@ function readPromptDraft(storageKey: string | null): PromptDraftState {
     return EMPTY_PROMPT_DRAFT;
   }
 
-  if (pendingPromptDraftStorageKeys.has(storageKey)) {
-    return promptDraftCache.get(storageKey)?.draft ?? EMPTY_PROMPT_DRAFT;
-  }
+  ensurePromptDraftStorageObserver();
 
-  const rawValue = window.localStorage.getItem(storageKey);
   const cachedEntry = promptDraftCache.get(storageKey);
 
-  if (cachedEntry && cachedEntry.rawValue === rawValue) {
-    promptDraftCache.delete(storageKey);
-    promptDraftCache.set(storageKey, cachedEntry);
+  if (cachedEntry) {
+    if (!pendingPromptDraftStorageKeys.has(storageKey)) {
+      promptDraftCache.delete(storageKey);
+      promptDraftCache.set(storageKey, cachedEntry);
+    }
 
     return cachedEntry.draft;
   }
 
+  const rawValue = window.localStorage.getItem(storageKey);
   const draft = parsePromptDraftStorage(rawValue);
   setBoundedPromptDraftCache(storageKey, {
     rawValue,
@@ -137,6 +152,33 @@ function readPromptDraft(storageKey: string | null): PromptDraftState {
   });
 
   return draft;
+}
+
+function readPromptDraftHasValue(storageKey: string): boolean {
+  if (typeof window === "undefined") return false;
+  ensurePromptDraftStorageObserver();
+
+  const cachedEntry = promptDraftCache.get(storageKey);
+
+  if (cachedEntry) {
+    const hasDraft = !isPromptDraftEmpty(cachedEntry.draft);
+    hasDraftByStorageKey.set(storageKey, hasDraft);
+
+    return hasDraft;
+  }
+
+  const cachedPresence = hasDraftByStorageKey.get(storageKey);
+
+  if (cachedPresence !== undefined) return cachedPresence;
+
+  const rawValue = window.localStorage.getItem(storageKey);
+
+  const hasDraft =
+    rawValue !== null && !isPromptDraftEmpty(parsePromptDraftStorage(rawValue));
+
+  hasDraftByStorageKey.set(storageKey, hasDraft);
+
+  return hasDraft;
 }
 
 function emitPromptDraftChange(storageKey: string): void {
@@ -241,6 +283,7 @@ function ensurePromptDraftStorageObserver(): void {
     if (pendingPromptDraftStorageKeys.has(event.key)) return;
     failedPromptDraftStorageKeys.delete(event.key);
     promptDraftCache.delete(event.key);
+    hasDraftByStorageKey.delete(event.key);
     bumpExternalRevision(event.key);
     emitPromptDraftChange(event.key);
   });
@@ -309,14 +352,14 @@ function writePromptDraft(
         : draft,
   });
 
-  if (!options.editorSync) {
+  if (!options.editorSync && !options.editorAlreadyCleared) {
     bumpExternalRevision(storageKey);
   }
 
   if (options.persist === "deferred") {
     schedulePromptDraftPersist(storageKey, PROMPT_DRAFT_PERSIST_DEBOUNCE_MS);
   } else if (options.persist === "async") {
-    schedulePromptDraftPersist(storageKey, 0);
+    schedulePromptDraftPersist(storageKey, PROMPT_DRAFT_ASYNC_PERSIST_DELAY_MS);
   } else {
     persistPromptDraftCache(storageKey);
   }
@@ -445,7 +488,10 @@ export interface PromptDraftController {
     update: (attachments: PromptDraftAttachment[]) => PromptDraftAttachment[],
   ) => void;
   clear: () => void;
-  clearIfCurrentMatches: (expectedDraft: PromptDraftState) => boolean;
+  clearIfCurrentMatches: (
+    expectedDraft: PromptDraftState,
+    options?: { editorAlreadyCleared?: boolean },
+  ) => boolean;
   restoreIfEmpty: (nextDraft: PromptDraftState) => void;
   restoreFailedDraft: (nextDraft: PromptDraftState) => void;
 }
@@ -667,7 +713,7 @@ function createPromptDraftController(
         persist: "async",
         imageAliases: "reset",
       }),
-    clearIfCurrentMatches: (expectedDraft) => {
+    clearIfCurrentMatches: (expectedDraft, options) => {
       if (
         !arePromptDraftStatesEqual(readPromptDraft(storageKey), expectedDraft)
       ) {
@@ -677,6 +723,7 @@ function createPromptDraftController(
       writePromptDraft(storageKey, EMPTY_PROMPT_DRAFT, {
         persist: "async",
         imageAliases: "reset",
+        editorAlreadyCleared: options?.editorAlreadyCleared,
       });
 
       return true;
@@ -799,10 +846,7 @@ export function usePromptDraftHasInput(scope: PromptDraftScope): boolean {
       (listener) => subscribePromptDraft(storageKey, listener),
       [storageKey],
     ),
-    useCallback(
-      () => !isPromptDraftEmpty(readPromptDraft(storageKey)),
-      [storageKey],
-    ),
+    useCallback(() => readPromptDraftHasValue(storageKey), [storageKey]),
     () => false,
   );
 }
@@ -822,7 +866,7 @@ function getEmptyPresenceSnapshot(): string {
 }
 
 function readPromptDraftPresenceBit(storageKey: string): "0" | "1" {
-  return isPromptDraftEmpty(readPromptDraft(storageKey)) ? "0" : "1";
+  return readPromptDraftHasValue(storageKey) ? "1" : "0";
 }
 
 function createPromptDraftPresenceStore(

@@ -1646,6 +1646,39 @@ describe("thread runtime cache owner", () => {
     expect(displayedTimelineRows(queryClient, TIMELINE_KEY)).toEqual([]);
   });
 
+  it("shows an optimistic user row when sending a queued message with messageSource kind user", async () => {
+    const queryClient = createCacheQueryClient();
+    const thread = idleThread({ updatedAt: 1 });
+
+    const queued = makeQueuedMessage({
+      id: "qmsg-user-source",
+      messageSource: { kind: "user" },
+    });
+
+    seedRuntimeCache(queryClient, {
+      thread,
+      queue: [queued],
+      timeline: makeTimelineResponse(),
+    });
+
+    await beginSendQueuedMessageTransaction({
+      queryClient,
+      request: {
+        id: THREAD_ID,
+        mode: "auto",
+        requestId: "creq_3333333333",
+        queuedMessageId: queued.id,
+      },
+    });
+
+    const rows = displayedTimelineRows(queryClient, TIMELINE_KEY);
+    expect(rows).toHaveLength(1);
+    expect(rows?.[0]).toMatchObject({
+      kind: "conversation",
+      role: "user",
+    });
+  });
+
   it.each(["inline", "queued"] as const)(
     "preserves a confirmed timeline and newer idle state when %s admission is acknowledged late",
     async (kind) => {

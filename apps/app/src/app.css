@@ -1467,6 +1467,17 @@
       backdrop-filter: none;
     }
 
+    html[data-window-focused="false"]
+      :is(
+        [data-follow-up-composer-anchor][data-composer-prompt-visible],
+        [data-follow-up-composer-anchor][data-composer-prompt-placeholder],
+        [data-follow-up-composer-anchor][data-composer-mobile-action]
+      ) {
+      background-color: color-mix(in oklab, var(--card) 94%, transparent);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
     @supports (mask-composite: exclude) {
       [data-follow-up-composer-anchor]:is(
           [data-composer-prompt-visible],

@@ -12,7 +12,27 @@ interface AnswerCardProps {
   onOpen: () => void;
 }
 
+const MAX_ANSWER_DRAFTS = 32;
+
 const drafts = new Map<string, string>();
+
+function setDraft(questionId: string, value: string): void {
+  if (value === "") {
+    drafts.delete(questionId);
+
+    return;
+  }
+
+  drafts.delete(questionId);
+  drafts.set(questionId, value);
+
+  while (drafts.size > MAX_ANSWER_DRAFTS) {
+    const oldest = drafts.keys().next().value;
+
+    if (oldest === undefined) break;
+    drafts.delete(oldest);
+  }
+}
 
 export function AnswerSent({ outcome }: { outcome: AnswerOutcome }) {
   return (
@@ -68,6 +88,11 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
   const sending = flight?.kind === "sending";
   const blocked = sending || editing || text.length > ANSWER_TEXT_MAX;
 
+  const skip = () => {
+    if (questionId !== null) drafts.delete(questionId);
+    onSkip();
+  };
+
   if (model.kind === "open")
     return (
       <div
@@ -79,7 +104,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
           prompt={model.prompt}
           count={model.questions.length}
           sending={sending}
-          onSkip={onSkip}
+          onSkip={skip}
         />
         <div className="ctf-answer-options">
           <button
@@ -112,7 +137,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
       data-answer-card="quick"
       aria-busy={sending || undefined}
     >
-      <AnswerHead prompt={model.prompt} count={1} sending={sending || editing} onSkip={onSkip} />
+      <AnswerHead prompt={model.prompt} count={1} sending={sending || editing} onSkip={skip} />
       {model.options.length === 0 ? null : (
         <div className="ctf-answer-options" role="group" aria-label="Answers">
           {model.options.map((option) => (
@@ -146,7 +171,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
                 value={text}
                 onChange={(next) => {
                   setText(next);
-                  drafts.set(model.question.id, next);
+                  setDraft(model.question.id, next);
                 }}
                 disabled={sending}
                 onBusyChange={setEditing}
@@ -173,7 +198,7 @@ export function AnswerCard({ model, flight, keys, onAnswer, onSkip, onOpen }: An
               }}
               onChange={(event) => {
                 setText(event.target.value);
-                drafts.set(model.question.id, event.target.value);
+                setDraft(model.question.id, event.target.value);
               }}
             />
           )}

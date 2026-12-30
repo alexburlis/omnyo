@@ -7,14 +7,88 @@ import { supportsCanvas2d } from "./grid-canvas";
 
 export type CanvasRpcClient = ReturnType<typeof useRpc<CanvasRpcContract>>;
 
+const MAX_BOARDS = 16;
+
+const MAX_BOARD_CACHE_BYTES = 8 * 1024 * 1024;
+
+const MAX_WARMED_IMAGES = 24;
+
+function estimateJsonBytes(value: unknown): number {
+  try {
+    return JSON.stringify(value).length * 2;
+  } catch {
+    return 0;
+  }
+}
+
 export function createCanvasCache() {
   return {
     boards: new Map<string, Board>(),
+    boardBytes: new Map<string, number>(),
     sources: new Map<string, readonly SourceState[]>(),
+    sourceBytes: new Map<string, number>(),
     manifests: new Map<string, Promise<MediaManifest>>(),
     resolvedManifests: new Map<string, MediaManifest>(),
     warmedImages: new Set<string>(),
   };
+}
+
+function pruneBoardEntries(cache: CanvasCache): void {
+  let totalBytes = 0;
+
+  for (const size of cache.boardBytes.values()) totalBytes += size;
+
+  for (const size of cache.sourceBytes.values()) totalBytes += size;
+
+  while (
+    cache.boards.size > MAX_BOARDS ||
+    (cache.boards.size > 1 && totalBytes > MAX_BOARD_CACHE_BYTES)
+  ) {
+    const oldest = cache.boards.keys().next().value;
+
+    if (oldest === undefined) break;
+    totalBytes -= cache.boardBytes.get(oldest) ?? 0;
+    totalBytes -= cache.sourceBytes.get(oldest) ?? 0;
+    cache.boards.delete(oldest);
+    cache.boardBytes.delete(oldest);
+    cache.sources.delete(oldest);
+    cache.sourceBytes.delete(oldest);
+  }
+
+  while (cache.sources.size > MAX_BOARDS) {
+    const oldest = cache.sources.keys().next().value;
+
+    if (oldest === undefined) break;
+    cache.sources.delete(oldest);
+    cache.sourceBytes.delete(oldest);
+  }
+}
+
+export function rememberBoard(cache: CanvasCache, key: string, board: Board): void {
+  cache.boards.delete(key);
+  cache.boardBytes.delete(key);
+  cache.boards.set(key, board);
+  cache.boardBytes.set(key, estimateJsonBytes(board));
+  pruneBoardEntries(cache);
+}
+
+export function rememberSources(
+  cache: CanvasCache,
+  key: string,
+  sources: readonly SourceState[],
+): void {
+  cache.sources.delete(key);
+  cache.sourceBytes.delete(key);
+  cache.sources.set(key, sources);
+  cache.sourceBytes.set(key, estimateJsonBytes(sources));
+  pruneBoardEntries(cache);
+}
+
+export function deleteCachedBoard(cache: CanvasCache, key: string): void {
+  cache.boards.delete(key);
+  cache.boardBytes.delete(key);
+  cache.sources.delete(key);
+  cache.sourceBytes.delete(key);
 }
 
 export type CanvasCache = ReturnType<typeof createCanvasCache>;
@@ -56,10 +130,11 @@ function warmDecodeImage({ warmedImages }: CanvasCache, url: string): void {
   if (!supportsCanvas2d() || typeof Image === "undefined" || warmedImages.has(url)) return;
   warmedImages.add(url);
 
-  if (warmedImages.size > 256) {
+  while (warmedImages.size > MAX_WARMED_IMAGES) {
     const oldest = warmedImages.values().next().value;
 
-    if (oldest !== undefined) warmedImages.delete(oldest);
+    if (oldest === undefined) break;
+    warmedImages.delete(oldest);
   }
 
   const img = new Image();
@@ -126,13 +201,15 @@ export async function fetchBoardsBatch(
 
         for (const entry of response.entries) {
           if (entry.board !== null) {
-            cache.boards.set(entry.key, entry.board);
+            rememberBoard(cache, entry.key, entry.board);
 
-            if (entry.sources !== undefined) cache.sources.set(entry.key, entry.sources);
-            else cache.sources.delete(entry.key);
+            if (entry.sources !== undefined) rememberSources(cache, entry.key, entry.sources);
+            else {
+              cache.sources.delete(entry.key);
+              cache.sourceBytes.delete(entry.key);
+            }
           } else {
-            cache.boards.delete(entry.key);
-            cache.sources.delete(entry.key);
+            deleteCachedBoard(cache, entry.key);
           }
 
           results.set(entry.key, entry.board);
@@ -158,8 +235,8 @@ export async function fetchBoardsBatch(
     );
 
     for (const entry of fallback) {
-      if (entry.board !== null) cache.boards.set(entry.sectionId, entry.board);
-      else cache.boards.delete(entry.sectionId);
+      if (entry.board !== null) rememberBoard(cache, entry.sectionId, entry.board);
+      else deleteCachedBoard(cache, entry.sectionId);
 
       results.set(entry.sectionId, entry.board);
     }

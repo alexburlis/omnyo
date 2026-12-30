@@ -72,9 +72,9 @@ interface PooledPromptEditor {
   bindingsRef: { current: PromptEditorDynamicBindings };
 }
 
-const POST_CLAIM_WARMUP_DELAY_MS = 500;
+const STANDBY_POOL_CAPACITY = 2;
 
-let standbyEditor: PooledPromptEditor | null = null;
+const standbyEditors: PooledPromptEditor[] = [];
 
 type WarmupHandle =
   | { kind: "timeout"; id: number; delayed: boolean }
@@ -262,8 +262,24 @@ function cancelScheduledWarmup(): void {
   warmupHandle = null;
 }
 
+function pruneDestroyedStandbyEditors(): void {
+  for (let index = standbyEditors.length - 1; index >= 0; index -= 1) {
+    if (standbyEditors[index]!.editor.isDestroyed) {
+      standbyEditors.splice(index, 1);
+    }
+  }
+}
+
 export function hasWarmPromptEditor(): boolean {
-  return standbyEditor !== null && !standbyEditor.editor.isDestroyed;
+  pruneDestroyedStandbyEditors();
+
+  return standbyEditors.length > 0;
+}
+
+function isStandbyPoolFull(): boolean {
+  pruneDestroyedStandbyEditors();
+
+  return standbyEditors.length >= STANDBY_POOL_CAPACITY;
 }
 
 export function schedulePromptEditorWarmup(delayMs = 0): void {
@@ -271,7 +287,7 @@ export function schedulePromptEditorWarmup(delayMs = 0): void {
     return;
   }
 
-  if (hasWarmPromptEditor()) {
+  if (isStandbyPoolFull()) {
     return;
   }
 
@@ -286,7 +302,7 @@ export function schedulePromptEditorWarmup(delayMs = 0): void {
   const warm = () => {
     warmupHandle = null;
 
-    if (hasWarmPromptEditor()) return;
+    if (isStandbyPoolFull()) return;
 
     if (isForegroundThreadOpenBusy()) {
       enqueueIdle();
@@ -294,12 +310,16 @@ export function schedulePromptEditorWarmup(delayMs = 0): void {
       return;
     }
 
-    standbyEditor = createPooledPromptEditor();
+    standbyEditors.push(createPooledPromptEditor());
+
+    if (!isStandbyPoolFull()) {
+      enqueueIdle();
+    }
   };
 
   const enqueueIdle = () => {
     const schedule = () => {
-      if (hasWarmPromptEditor() || warmupHandle !== null) return;
+      if (isStandbyPoolFull() || warmupHandle !== null) return;
 
       if (typeof window.requestIdleCallback === "function") {
         warmupHandle = {
@@ -344,7 +364,7 @@ export function schedulePromptEditorWarmup(delayMs = 0): void {
       id: window.setTimeout(() => {
         warmupHandle = null;
 
-        if (hasWarmPromptEditor()) return;
+        if (isStandbyPoolFull()) return;
         enqueueIdle();
       }, delayMs),
     };
@@ -365,15 +385,8 @@ export function claimPromptEditor(
   bindings: PromptEditorDynamicBindings,
   initialContent: JSONContent | string,
 ): ClaimedPromptEditor {
-  let pooled: PooledPromptEditor;
-
-  if (standbyEditor !== null && !standbyEditor.editor.isDestroyed) {
-    pooled = standbyEditor;
-    standbyEditor = null;
-  } else {
-    standbyEditor = null;
-    pooled = createPooledPromptEditor();
-  }
+  pruneDestroyedStandbyEditors();
+  const pooled = standbyEditors.pop() ?? createPooledPromptEditor();
 
   const { editor, bindingsRef } = pooled;
   bindingsRef.current = bindings;
@@ -393,7 +406,7 @@ export function claimPromptEditor(
   }
 
   bindings.editorOptions.onCreate?.({ editor });
-  schedulePromptEditorWarmup(POST_CLAIM_WARMUP_DELAY_MS);
+  schedulePromptEditorWarmup(0);
 
   let destroyed = false;
 
@@ -412,7 +425,7 @@ export function claimPromptEditor(
         editor.destroy();
       }
 
-      schedulePromptEditorWarmup(POST_CLAIM_WARMUP_DELAY_MS);
+      schedulePromptEditorWarmup(0);
     },
   };
 }
@@ -420,9 +433,8 @@ export function claimPromptEditor(
 export function resetPromptEditorPoolForTest(): void {
   cancelScheduledWarmup();
 
-  if (standbyEditor !== null) {
-    const current = standbyEditor;
-    standbyEditor = null;
+  while (standbyEditors.length > 0) {
+    const current = standbyEditors.pop()!;
     current.bindingsRef.current = INERT_BINDINGS;
 
     if (!current.editor.isDestroyed) {

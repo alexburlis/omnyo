@@ -19,6 +19,7 @@ interface Subscription {
   key: string;
   leases: Set<Lease>;
   ready: Promise<void>;
+  settledReady: boolean;
   cancelReady: (error: Error) => void;
   error: Error | null;
   stop: () => void | Promise<void>;
@@ -216,6 +217,7 @@ export class CatalogWatchOwner {
         key,
         leases: new Set(),
         ready: pending,
+        settledReady: false,
         cancelReady: reject,
         error: null,
         stop: () => undefined,
@@ -227,6 +229,7 @@ export class CatalogWatchOwner {
         onReady: () => {
           const recovered = state.error !== null;
           state.error = null;
+          state.settledReady = true;
           state.ready = Promise.resolve();
           ready();
 
@@ -241,7 +244,29 @@ export class CatalogWatchOwner {
         onWatchError: ({ message }) => {
           state.error = new Error(message);
           reject(state.error);
-          this.changed(state);
+
+          let hasSettledOwnerLease = state.settledReady;
+
+          if (!hasSettledOwnerLease) {
+            const owners = new Set(
+              [...state.leases].map((lease) => lease.owner),
+            );
+
+            for (const existing of this.subscriptions.values()) {
+              if (existing === state || !existing.settledReady) continue;
+
+              for (const lease of existing.leases) {
+                if (owners.has(lease.owner)) {
+                  hasSettledOwnerLease = true;
+                  break;
+                }
+              }
+
+              if (hasSettledOwnerLease) break;
+            }
+          }
+
+          if (hasSettledOwnerLease) this.changed(state);
         },
       });
       this.subscriptions.set(key, state);
@@ -289,16 +314,34 @@ export class CatalogWatchOwner {
 
   private async release(leases: Lease[]): Promise<void> {
     const stops = [];
+    const touchedOwners = new Set<Interest>();
 
     for (const lease of leases) {
       const root = lease.subscription;
       root.leases.delete(lease);
+      touchedOwners.add(lease.owner);
 
       if (root.leases.size || this.subscriptions.get(root.key) !== root)
         continue;
       this.subscriptions.delete(root.key);
       root.cancelReady(new Error("Command catalog watch was released"));
       stops.push(root.stop());
+    }
+
+    if (touchedOwners.size > 0 && this.dirty.size > 0) {
+      const ownersWithLeases = new Set<Interest>();
+
+      for (const subscription of this.subscriptions.values()) {
+        for (const lease of subscription.leases) {
+          ownersWithLeases.add(lease.owner);
+        }
+      }
+
+      for (const owner of touchedOwners) {
+        if (!ownersWithLeases.has(owner)) {
+          this.dirty.delete(scopeKey(owner.scope));
+        }
+      }
     }
 
     await Promise.all(stops);

@@ -7,7 +7,7 @@ import {
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import { realtimeChannel, realtimePayloadSchema, type CanvasRpcContract } from "../contract";
-import { fetchBoardsBatch, useCanvasCache } from "./canvas-cache";
+import { fetchBoardsBatch, rememberBoard, useCanvasCache } from "./canvas-cache";
 import type { OverviewBoard } from "./overview-layout";
 
 type SectionRequestState =
@@ -68,7 +68,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
               error: reportError("Load canvas section", new Error("Section board is unavailable"))
                 .message,
             };
-          cache.boards.set(sectionId, board);
+          rememberBoard(cache, sectionId, board);
 
           return { kind: "ready", board } satisfies OverviewBoard;
         })

@@ -127,6 +127,17 @@
   }
 }
 
+html[data-window-focused="false"]
+  .chat-page-header[data-scrolled="true"]::before,
+html[data-window-focused="false"]
+  [data-chat-scroll-under]
+  [data-sticky-user-message][data-state="open"]
+  > [data-sticky-user-strip]::before {
+  background: color-mix(in oklab, var(--background) 94%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 @media (width < 48rem) {
   html[data-native-platform="ios"]
     [data-app-page-header][data-scroll-under]:has(

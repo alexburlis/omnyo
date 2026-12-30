@@ -111,11 +111,18 @@ function flushPersist(): void {
   }
 }
 
+const PERSIST_DEFER_MS = 50;
+
 function ensureFlushListener(): void {
   if (flushListenerRegistered || typeof window === "undefined") return;
   flushListenerRegistered = true;
   window.addEventListener("beforeunload", flushPersist);
   window.addEventListener("pagehide", flushPersist);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      flushPersist();
+    }
+  });
 }
 
 function persist(): void {
@@ -123,7 +130,7 @@ function persist(): void {
   ensureFlushListener();
 
   if (persistTimer !== null) return;
-  persistTimer = setTimeout(flushPersist, 0);
+  persistTimer = setTimeout(flushPersist, PERSIST_DEFER_MS);
 }
 
 export function beginComposerSubmission({

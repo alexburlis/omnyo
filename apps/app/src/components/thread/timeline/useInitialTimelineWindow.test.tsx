@@ -435,3 +435,24 @@ it("defers reveal while a touch scroll is in flight and cancels cleanly on unmou
   secondView.unmount();
   expect(abortSignal?.aborted).toBe(true);
 });
+
+it("appends new rows without a render-phase setState double-render", () => {
+  const onCommit = vi.fn();
+
+  const view = render(
+    <BottomAnchorContext value={anchor}>
+      <Timeline count={20} onCommit={onCommit} />
+    </BottomAnchorContext>,
+  );
+
+  onCommit.mockClear();
+
+  view.rerender(
+    <BottomAnchorContext value={anchor}>
+      <Timeline count={21} onCommit={onCommit} />
+    </BottomAnchorContext>,
+  );
+
+  expect(onCommit).toHaveBeenCalledTimes(1);
+  view.unmount();
+});

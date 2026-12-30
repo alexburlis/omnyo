@@ -1862,6 +1862,8 @@ interface ThreadStorageDeletionWait {
 
 const threadStorageDeletionWaits = new Map<string, ThreadStorageDeletionWait>();
 
+const loggedOfflineStorageDeletionHosts = new Set<string>();
+
 const threadStorageDeletionFailureCounts = new Map<
   string,
   { hostId: string; count: number }
@@ -2089,11 +2091,30 @@ export function requestThreadStorageDeletion(
       if (Date.now() < wait.retryAt) return;
     } else {
       if (!deps.hub.hasDaemonForHost(environment.hostId)) return;
+      loggedOfflineStorageDeletionHosts.delete(environment.hostId);
       deps.logger.info(
         hostLogFields,
         "Thread storage deletion resumed after its host reconnected",
       );
     }
+  }
+
+  if (!deps.hub.hasDaemonForHost(environment.hostId)) {
+    threadStorageDeletionWaits.set(thread.id, {
+      hostId: environment.hostId,
+      phase: "pending",
+      retryAt: null,
+    });
+
+    if (!loggedOfflineStorageDeletionHosts.has(environment.hostId)) {
+      loggedOfflineStorageDeletionHosts.add(environment.hostId);
+      deps.logger.debug(
+        hostLogFields,
+        "Thread storage deletion is waiting for its host to reconnect",
+      );
+    }
+
+    return;
   }
 
   threadStorageDeletionWaits.delete(thread.id);
@@ -2166,10 +2187,14 @@ export function requestThreadStorageDeletion(
             phase: "pending",
             retryAt: null,
           });
-          deps.logger.warn(
-            { ...hostLogFields, err: error },
-            "Thread storage deletion is waiting for its host to reconnect",
-          );
+
+          if (!loggedOfflineStorageDeletionHosts.has(environment.hostId)) {
+            loggedOfflineStorageDeletionHosts.add(environment.hostId);
+            deps.logger.debug(
+              { ...hostLogFields, err: error },
+              "Thread storage deletion is waiting for its host to reconnect",
+            );
+          }
 
           return;
         }

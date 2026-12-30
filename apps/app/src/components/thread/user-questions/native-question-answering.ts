@@ -1,6 +1,10 @@
 import { useMemo } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ThreadQuestion, ThreadQuestionAnswer } from "@omnyo/domain";
+import type {
+  ThreadAttentionSnapshot,
+  ThreadQuestion,
+  ThreadQuestionAnswer,
+} from "@omnyo/domain";
 import type {
   Question,
   QuestionAnswer,
@@ -12,7 +16,10 @@ import {
   nativeQuestionSubmissionKey,
   useNativeQuestionSubmission,
 } from "@/hooks/queries/native-question-submissions";
-import { applyThreadQuestionCommandResult } from "@/hooks/cache-owners/thread-attention-cache-owner";
+import {
+  applyThreadQuestionCommandResult,
+  threadAttentionQueryKey,
+} from "@/hooks/cache-owners/thread-attention-cache-owner";
 import {
   isCachedThreadRunning,
   beginResolvedThreadQuestionTransaction,
@@ -107,7 +114,23 @@ export function useNativeQuestionAnswering(
       }),
     onMutate: (answers) => {
       const questionIds = answers.map((entry) => entry.id);
+      const questionIdSet = new Set(questionIds);
       const answered = answers.some((entry) => entry.answer !== null);
+
+      void client.cancelQueries({ queryKey: threadAttentionQueryKey });
+
+      const previousAttention = client.getQueryData<ThreadAttentionSnapshot>(
+        threadAttentionQueryKey,
+      );
+
+      if (previousAttention) {
+        client.setQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey, {
+          ...previousAttention,
+          questions: previousAttention.questions.filter(
+            (entry) => !questionIdSet.has(entry.id),
+          ),
+        });
+      }
 
       const inbox = predictInboxSnapshot(client, (snapshot) =>
         answerInboxQuestions(
@@ -124,9 +147,16 @@ export function useNativeQuestionAnswering(
         resolution: answered ? "answered" : "skipped",
       });
 
-      return { inbox, lists };
+      return { inbox, lists, previousAttention };
     },
     onError: (error, _answers, context) => {
+      if (context?.previousAttention !== undefined) {
+        client.setQueryData<ThreadAttentionSnapshot>(
+          threadAttentionQueryKey,
+          context.previousAttention,
+        );
+      }
+
       context?.inbox.discard();
       context?.lists.rollback();
       invalidateThreadListQueries({ queryClient: client });

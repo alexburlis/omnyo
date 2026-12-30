@@ -22,7 +22,10 @@
 .report-bug-shimmer {
   background: color-mix(in oklab, var(--muted) 75%, transparent);
   animation: report-bug-shimmer 1.6s ease-in-out infinite;
-  will-change: opacity;
+}
+
+html[data-window-focused="false"] .report-bug-shimmer {
+  animation-play-state: paused;
 }
 
 .report-bug-thankyou-stage {

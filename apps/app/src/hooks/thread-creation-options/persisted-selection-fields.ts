@@ -5,6 +5,7 @@ import {
   unstable_withStorageValidator,
 } from "jotai/utils";
 import { atomFamily } from "jotai-family";
+import { registerBoundedAtomFamily } from "@/lib/thread-ui-state-cleanup";
 import { useCallback, useMemo } from "react";
 import {
   sessionOptionSelectionsSchema,
@@ -135,6 +136,8 @@ const modelAtomFamily = atomFamily((providerId: string) =>
   ),
 );
 
+const touchModelFamily = registerBoundedAtomFamily(modelAtomFamily, 32);
+
 const serviceTierAtom = atomWithStorage<StoredServiceTier>(
   SERVICE_TIER_STORAGE_KEY,
   "",
@@ -155,6 +158,11 @@ const reasoningLevelAtomFamily = atomFamily((providerId: string) =>
     providerReasoningStorage,
     { getOnInit: true },
   ),
+);
+
+const touchReasoningLevelFamily = registerBoundedAtomFamily(
+  reasoningLevelAtomFamily,
+  32,
 );
 
 const NO_SESSION_OPTION_SELECTIONS: SessionOptionSelections = {};
@@ -190,6 +198,11 @@ const sessionOptionsAtomFamily = atomFamily((providerId: string) =>
   ),
 );
 
+const touchSessionOptionsFamily = registerBoundedAtomFamily(
+  sessionOptionsAtomFamily,
+  32,
+);
+
 const emptySessionOptionsAtom = atom<SessionOptionSelections>(
   NO_SESSION_OPTION_SELECTIONS,
 );
@@ -198,9 +211,15 @@ export function usePromptBoxSessionOptionsPreference(providerId: string): {
   value: SessionOptionSelections;
   setValue: (value: SessionOptionSelections) => void;
 } {
-  const [value, setAtomValue] = useAtom(
-    providerId ? sessionOptionsAtomFamily(providerId) : emptySessionOptionsAtom,
-  );
+  const selectionAtom = providerId
+    ? (() => {
+        touchSessionOptionsFamily(providerId);
+
+        return sessionOptionsAtomFamily(providerId);
+      })()
+    : emptySessionOptionsAtom;
+
+  const [value, setAtomValue] = useAtom(selectionAtom);
 
   const setValue = useCallback(
     (nextValue: SessionOptionSelections) => {
@@ -222,7 +241,13 @@ export function usePromptBoxSessionOptionsPreferences(
 
     return atom(
       (get) =>
-        new Map(ids.map((id) => [id, get(sessionOptionsAtomFamily(id))])),
+        new Map(
+          ids.map((id) => {
+            touchSessionOptionsFamily(id);
+
+            return [id, get(sessionOptionsAtomFamily(id))];
+          }),
+        ),
     );
   }, [providerIdsKey]);
 
@@ -269,6 +294,11 @@ const projectEnvironmentSelectionAtomFamily = atomFamily((projectId: string) =>
   ),
 );
 
+const touchProjectEnvironmentFamily = registerBoundedAtomFamily(
+  projectEnvironmentSelectionAtomFamily,
+  32,
+);
+
 const machineSelectionAtomFamily = atomFamily((projectId: string) =>
   atomWithStorage<string>(
     getProjectScopedStorageKey(MACHINE_STORAGE_KEY, projectId),
@@ -276,6 +306,11 @@ const machineSelectionAtomFamily = atomFamily((projectId: string) =>
     stringSelectionStorage,
     { getOnInit: true },
   ),
+);
+
+const touchMachineSelectionFamily = registerBoundedAtomFamily(
+  machineSelectionAtomFamily,
+  32,
 );
 
 type PendingCheckout = {
@@ -309,20 +344,26 @@ const pendingCheckoutFamily = atomFamily((key: string) =>
   ),
 );
 
+const touchPendingCheckoutFamily = registerBoundedAtomFamily(
+  pendingCheckoutFamily,
+  32,
+);
+
 export function usePendingCheckout(projectId: string, draftKey: string) {
-  return useAtom(
-    pendingCheckoutFamily(
-      getProjectScopedStorageKey(
-        "omnyo.pending-checkout-" + encodeURIComponent(draftKey),
-        projectId,
-      ),
-    ),
+  const key = getProjectScopedStorageKey(
+    "omnyo.pending-checkout-" + encodeURIComponent(draftKey),
+    projectId,
   );
+
+  touchPendingCheckoutFamily(key);
+
+  return useAtom(pendingCheckoutFamily(key));
 }
 
 export function usePromptBoxMachinePreference(
   projectId: string,
 ): PersistedStringSelectionField {
+  touchMachineSelectionFamily(projectId);
   const [value, setAtomValue] = useAtom(machineSelectionAtomFamily(projectId));
 
   const setValue = useCallback(
@@ -348,7 +389,11 @@ export function usePromptBoxModelPreference(
   providerId: string,
 ): PersistedStringSelectionField {
   const selectionAtom = providerId
-    ? modelAtomFamily(providerId)
+    ? (() => {
+        touchModelFamily(providerId);
+
+        return modelAtomFamily(providerId);
+      })()
     : emptyModelAtom;
 
   const [value, setAtomValue] = useAtom(selectionAtom);
@@ -380,7 +425,11 @@ export function usePromptBoxReasoningLevelPreference(
   providerId: string,
 ): PersistedReasoningLevelSelectionField {
   const selectionAtom = providerId
-    ? reasoningLevelAtomFamily(providerId)
+    ? (() => {
+        touchReasoningLevelFamily(providerId);
+
+        return reasoningLevelAtomFamily(providerId);
+      })()
     : emptyReasoningLevelAtom;
 
   const [value, setAtomValue] = useAtom(selectionAtom);
@@ -403,6 +452,8 @@ export function useSetPromptBoxProviderModelReasoningPreference(): (
   return useCallback(
     ({ providerId, model, reasoningLevel }) => {
       if (providerId.length === 0) return;
+      touchModelFamily(providerId);
+      touchReasoningLevelFamily(providerId);
       store.set(modelAtomFamily(providerId), model);
       store.set(reasoningLevelAtomFamily(providerId), reasoningLevel);
     },
@@ -428,10 +479,12 @@ export function usePromptBoxEnvironmentPreference(
 ): PersistedStringSelectionField {
   const normalizedProjectId = projectId?.trim();
 
-  const atom =
-    normalizedProjectId && normalizedProjectId.length > 0
-      ? projectEnvironmentSelectionAtomFamily(normalizedProjectId)
-      : environmentSelectionAtom;
+  let atom = environmentSelectionAtom;
+
+  if (normalizedProjectId && normalizedProjectId.length > 0) {
+    touchProjectEnvironmentFamily(normalizedProjectId);
+    atom = projectEnvironmentSelectionAtomFamily(normalizedProjectId);
+  }
 
   const [value, setAtomValue] = useAtom(atom);
 

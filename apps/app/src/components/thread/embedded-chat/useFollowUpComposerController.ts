@@ -16,7 +16,6 @@ import type {
 import {
   isPromptDraftInputEmpty,
   usePromptDraftController,
-  usePromptDraftInputEmpty,
   type PromptDraftScope,
 } from "@/hooks/usePromptDraftStorage";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -65,7 +64,6 @@ export function useFollowUpComposerController({
   const inlineDraftSessionRef = useLatestRef(queuedMessageDraftSession);
 
   const promptDraft = usePromptDraftController(draftScope);
-  const promptDraftInputEmpty = usePromptDraftInputEmpty(promptDraft);
 
   const handleChangeMessage = useCallback<
     FollowUpComposerProps["onChangeMessage"]
@@ -180,7 +178,6 @@ export function useFollowUpComposerController({
     beginEditQueuedMessage,
     beginQueuedMessageEditSave,
     promptDraft,
-    promptDraftInputEmpty,
     handleChangeMessage,
     setBottomAttachmentError,
     bottomPendingUploads,

@@ -427,6 +427,7 @@ it("does not rebroadcast an unchanged refresh failure to clients", async () => {
     async ({
       harness,
       projectId,
+      hostId,
       metadata,
       changed,
       signalChange,
@@ -454,7 +455,7 @@ it("does not rebroadcast an unchanged refresh failure to clients", async () => {
       expect(broadcasts()).toBe(0);
 
       metadata.fail = false;
-      signalChange();
+      harness.hub.notifyHost(hostId, ["host-connected"], OWNER_AUDIENCE);
       await expect.poll(async () => (await snapshot()).state).toBe("ready");
       expect(broadcasts()).toBeGreaterThan(0);
     },
@@ -866,4 +867,41 @@ it("skips periodic reconciliation when no UI clients are connected", async () =>
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("honors exponential backoff on source changes and demotes repeated unchanged failures to debug", async () => {
+  await withCatalog(
+    async ({ harness, hostId, metadata, signalChange, snapshot, complete }) => {
+      const warn = vi.spyOn(harness.deps.logger, "warn");
+      const debug = vi.spyOn(harness.deps.logger, "debug");
+
+      await complete();
+      metadata.fail = true;
+      signalChange();
+      await expect.poll(async () => (await snapshot()).state).toBe("failed");
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          code: "command_catalog_failed",
+          failureCount: 1,
+          retryAfterMs: 30_000,
+          error: expect.stringContaining("Private worker diagnostic"),
+        }),
+        "Command catalog refresh failed",
+      );
+
+      const callsAfterFirstFailure = metadata.calls;
+      warn.mockClear();
+      debug.mockClear();
+
+      signalChange();
+      await setImmediate();
+      await setImmediate();
+      expect(metadata.calls).toBe(callsAfterFirstFailure);
+
+      metadata.fail = false;
+      harness.hub.notifyHost(hostId, ["host-connected"], OWNER_AUDIENCE);
+      await expect.poll(async () => (await snapshot()).state).toBe("ready");
+    },
+  );
 });

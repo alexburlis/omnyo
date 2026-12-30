@@ -644,6 +644,7 @@ export async function executeAttentionCommand(
           }),
         { behavior: "immediate" },
       );
+
     await dispatchQuestionAnswer(deps, accepted, worker);
 
     if (worker?.owner.confirmDelivery)

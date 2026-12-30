@@ -925,6 +925,17 @@ export function settleThreadListMembershipMutation({
   invalidateThreadListMembershipQueries({ queryClient, threadId });
 }
 
+const MAX_ARCHIVED_REMEMBERED = 32;
+
+function trimMapLru<K, V>(map: Map<K, V>, max: number): void {
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 const archivedListEntries = new WeakMap<
   QueryClient,
   Map<string, ThreadListEntry>
@@ -945,8 +956,13 @@ function rememberArchivedInboxRows(
   for (const threadId of threadIds) {
     const rows = captureInboxRows(snapshot, [threadId]);
 
-    if (hasInboxRows(rows)) remembered.set(threadId, rows);
+    if (hasInboxRows(rows)) {
+      remembered.delete(threadId);
+      remembered.set(threadId, rows);
+    }
   }
+
+  trimMapLru(remembered, MAX_ARCHIVED_REMEMBERED);
 }
 
 function takeArchivedInboxRows(
@@ -1073,7 +1089,12 @@ function beginArchiveMatchingThreadsTransaction({
   const remembered = archivedListEntries.get(queryClient) ?? new Map();
   archivedListEntries.set(queryClient, remembered);
 
-  for (const entry of liveEntries) remembered.set(entry.id, entry);
+  for (const entry of liveEntries) {
+    remembered.delete(entry.id);
+    remembered.set(entry.id, entry);
+  }
+
+  trimMapLru(remembered, MAX_ARCHIVED_REMEMBERED);
 
   const archivedEntries = liveEntries.map((entry) => ({
     ...entry,

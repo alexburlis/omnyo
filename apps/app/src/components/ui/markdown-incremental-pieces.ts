@@ -738,6 +738,14 @@ export function createMarkdownPieceCache(): MarkdownPieceCache {
   };
 }
 
+export function clearMarkdownPieceCache(cache: MarkdownPieceCache): void {
+  cache.config = null;
+  cache.entries = [];
+  cache.htmlPrefix = null;
+  cache.latchedWholeDocumentPrefix = null;
+  cache.resolved = null;
+}
+
 export function resolveMarkdownPieces(
   cache: MarkdownPieceCache,
   config: MarkdownPieceRenderConfig,

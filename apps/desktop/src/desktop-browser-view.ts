@@ -89,6 +89,10 @@ const RENDERER_RECOVERY_MAX_ATTEMPTS = 2;
 
 export const MAX_HIDDEN_LIVE_BROWSER_VIEWS = 1;
 
+export const MAX_HIDDEN_LIVE_AGENT_VIEWS = 2;
+
+export const LEASE_WATCHDOG_TTL_MS = 10 * 60_000;
+
 export const HIDDEN_VIEW_SUSPEND_DELAY_MS = 60_000;
 
 export const AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS = 60_000;
@@ -629,6 +633,7 @@ export function createDesktopBrowserViewManager(
   let hardenedSession: Session | null = null;
   const automationControlled = new WeakSet<WebContents>();
   const leasedPages = new WeakSet<WebContents>();
+  const leasedPageTimestamps = new WeakMap<WebContents, number>();
   const pendingHostFocusReturns = new WeakSet<DesktopBrowserHostWindow>();
 
   function resolveBackgroundColor(hostWebContentsId: number): string {
@@ -1107,6 +1112,7 @@ export function createDesktopBrowserViewManager(
               generation: child.generation,
               openerTabId: tabId,
             });
+            sweepHiddenViews(hostWindow);
 
             return child.webContents;
           },
@@ -1283,6 +1289,7 @@ export function createDesktopBrowserViewManager(
     entries.delete(key);
     entriesByWebContents.delete(entry.webContents);
     leasedPages.delete(entry.webContents);
+    leasedPageTimestamps.delete(entry.webContents);
     clearEntryRendererRecoveryTimer(entry);
 
     for (const popupWindow of [...entry.popupWindows]) {
@@ -1414,7 +1421,19 @@ export function createDesktopBrowserViewManager(
     }> = [];
 
     for (const [key, entry] of entries) {
-      if (!key.startsWith(prefix) || !isSuspendEligible(entry)) continue;
+      if (!key.startsWith(prefix)) continue;
+
+      if (leasedPages.has(entry.webContents)) {
+        const leasedAt = leasedPageTimestamps.get(entry.webContents) ?? now;
+        const lastActivity = entry.lastActivityAtMs ?? leasedAt;
+
+        if (now - lastActivity >= LEASE_WATCHDOG_TTL_MS) {
+          leasedPages.delete(entry.webContents);
+          leasedPageTimestamps.delete(entry.webContents);
+        }
+      }
+
+      if (!isSuspendEligible(entry)) continue;
       eligible.push({
         key,
         tabId: key.slice(prefix.length),
@@ -1427,6 +1446,7 @@ export function createDesktopBrowserViewManager(
 
     const remaining: typeof eligible = [];
     const remainingUserOwned: typeof eligible = [];
+    const remainingAgentOwned: typeof eligible = [];
 
     for (const item of eligible) {
       if (now - item.idleStartMs >= suspendDelayForEntry(item.entry)) {
@@ -1434,7 +1454,9 @@ export function createDesktopBrowserViewManager(
       } else {
         remaining.push(item);
 
-        if (!item.entry.agentOwned && !isActiveControlled(item.entry)) {
+        if (item.entry.agentOwned && !isActiveControlled(item.entry)) {
+          remainingAgentOwned.push(item);
+        } else if (!item.entry.agentOwned && !isActiveControlled(item.entry)) {
           remainingUserOwned.push(item);
         }
       }
@@ -1442,6 +1464,16 @@ export function createDesktopBrowserViewManager(
 
     while (remainingUserOwned.length > MAX_HIDDEN_LIVE_BROWSER_VIEWS) {
       const oldest = remainingUserOwned.shift();
+
+      if (!oldest) break;
+      const index = remaining.indexOf(oldest);
+
+      if (index >= 0) remaining.splice(index, 1);
+      suspendEntry(hostWindow, oldest.key, oldest.tabId, oldest.entry);
+    }
+
+    while (remainingAgentOwned.length > MAX_HIDDEN_LIVE_AGENT_VIEWS) {
+      const oldest = remainingAgentOwned.shift();
 
       if (!oldest) break;
       const index = remaining.indexOf(oldest);
@@ -1881,8 +1913,14 @@ export function createDesktopBrowserViewManager(
     setTabLeased(ref, leased) {
       const entry = requireNativeEntry(ref);
 
-      if (leased) leasedPages.add(entry.webContents);
-      else leasedPages.delete(entry.webContents);
+      if (leased) {
+        leasedPages.add(entry.webContents);
+        leasedPageTimestamps.set(entry.webContents, Date.now());
+      } else {
+        leasedPages.delete(entry.webContents);
+        leasedPageTimestamps.delete(entry.webContents);
+      }
+
       recordEntryActivity(entry);
     },
     attach({ hostWindow, request }) {
@@ -2103,6 +2141,8 @@ export function createDesktopBrowserViewManager(
         entry.lastHiddenAtMs = Date.now();
         applyEntryVisibility(entry);
       }
+
+      sweepHiddenViews(hostWindow);
     },
     releaseWindow(hostWebContentsId) {
       clearHiddenSweepTimer(hostWebContentsId);

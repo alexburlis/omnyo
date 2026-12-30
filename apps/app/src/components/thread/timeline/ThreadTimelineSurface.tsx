@@ -2,6 +2,7 @@ import { useAtomValue } from "jotai";
 import { minimalistLiveActivityAtom } from "@/lib/interface-detail";
 import { PreviewAnnouncementsProvider } from "@/components/ui/preview-announcements";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -164,7 +165,7 @@ function useTimelineRowsWithPendingStop(
   }, [rows, isStopping, stoppingAnchorAt, threadId]);
 }
 
-export function ThreadTimelineSurface({
+export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
   completion,
   activeThinking,
   displayedPendingInteractions,
@@ -465,7 +466,7 @@ export function ThreadTimelineSurface({
       </PreviewAnnouncementsProvider>
     </TimelineReasoningExpansionProvider>
   );
-}
+});
 
 function LoadOlderMessages({
   hasOlderTimelineRows,

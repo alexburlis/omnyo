@@ -59,6 +59,7 @@ import type { Editor, EditorOptions } from "@tiptap/react";
 import { isComposerDraftEmpty } from "@omnyo/plugin-sdk/internal/composer-view";
 import { usePersistentTipTapEditor } from "./editor/use-persistent-tiptap-editor";
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -1397,7 +1398,7 @@ const noopDraftSubscribe = () => () => {};
 
 const getNullDraft = (): PromptDraftState | null => null;
 
-export function PromptBoxInternal({
+export const PromptBoxInternal = memo(function PromptBoxInternal({
   id,
   value: draftText,
   mentionRanges: draftMentions,
@@ -2903,7 +2904,6 @@ export function PromptBoxInternal({
 
     if (dom.getAttribute("data-placeholder") !== nextPlaceholder) {
       dom.setAttribute("data-placeholder", nextPlaceholder);
-      shouldDispatch = true;
     }
 
     if (dom.getAttribute("enterkeyhint") !== editorEnterKeyHint) {
@@ -5761,4 +5761,4 @@ export function PromptBoxInternal({
       </form>
     </PromptImageAnchorContext.Provider>
   );
-}
+});

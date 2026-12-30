@@ -2,6 +2,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ThreadTimelineResponse } from "@omnyo/server-contract";
 import { threadTimelineQueryKey } from "../queries/query-keys";
 
+const MAX_UNSEEN_SEQUENCES = 512;
+
 const unseenTimelineSequencesByClient = new WeakMap<
   QueryClient,
   Map<string, number>
@@ -51,7 +53,15 @@ export function markThreadTimelineUnseenEvents(
     }
 
     const previous = sequences.get(threadId) ?? 0;
+    sequences.delete(threadId);
     sequences.set(threadId, Math.max(previous, sequence));
+
+    while (sequences.size > MAX_UNSEEN_SEQUENCES) {
+      const oldest = sequences.keys().next().value;
+
+      if (oldest === undefined) break;
+      sequences.delete(oldest);
+    }
   }
 
   for (const listener of listenersByClient.get(queryClient) ?? [])

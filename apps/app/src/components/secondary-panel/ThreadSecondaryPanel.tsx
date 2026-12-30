@@ -139,6 +139,8 @@ const EMPTY_DIFF_FILES: readonly DiffFileEntry[] = [];
 
 type FilePreviewScrollPositions = Map<string, { scrollTop: number }>;
 
+const MAX_FILE_PREVIEW_SCROLL_THREADS = 32;
+
 const scopedFilePreviewScrollPositions = new Map<
   string,
   FilePreviewScrollPositions
@@ -157,9 +159,24 @@ function getScopedFilePreviewScrollPositions(
 ): FilePreviewScrollPositions {
   const existing = scopedFilePreviewScrollPositions.get(panelStateId);
 
-  if (existing !== undefined) return existing;
+  if (existing !== undefined) {
+    scopedFilePreviewScrollPositions.delete(panelStateId);
+    scopedFilePreviewScrollPositions.set(panelStateId, existing);
+
+    return existing;
+  }
+
   const positions: FilePreviewScrollPositions = new Map();
   scopedFilePreviewScrollPositions.set(panelStateId, positions);
+
+  while (
+    scopedFilePreviewScrollPositions.size > MAX_FILE_PREVIEW_SCROLL_THREADS
+  ) {
+    const oldest = scopedFilePreviewScrollPositions.keys().next().value;
+
+    if (oldest === undefined) break;
+    scopedFilePreviewScrollPositions.delete(oldest);
+  }
 
   return positions;
 }

@@ -6,7 +6,11 @@ import {
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { SETTINGS_NAV_SECTIONS } from "@/components/settings/settings-sections";
 import { OwnerOnlyUsageCountNotice } from "@/components/settings/UsagePrivacyControls";
-import { type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   useCallback,
   useEffect,
@@ -1023,24 +1027,14 @@ export function AppLayout({ children }: AppLayoutProps) {
   const projectName = projectId ? project?.name : undefined;
   const projectLabel = projectName ?? (projectId ? projectId : undefined);
 
-  const { data: thread } = useThread(threadId ?? "", {
-    enabled:
-      Boolean(threadId) && (!isThreadView || hasThreadDetailBootstrapSettled),
-    refetchOnMount:
-      isThreadView &&
-      didThreadDetailBootstrapRefreshAfterMount(threadDetailBootstrapQuery)
-        ? false
-        : true,
-  });
+  const threadQueryEnabled =
+    Boolean(threadId) && (!isThreadView || hasThreadDetailBootstrapSettled);
 
-  const threadDisplayTitle = thread
-    ? resolveThreadTitleDisplayText(
-        getThreadDisplayTitle(thread),
-        titleMentionResources,
-      )
-    : threadId
-      ? `Thread ${threadId.slice(0, 8)}`
-      : "Thread";
+  const threadQueryRefetchOnMount =
+    isThreadView &&
+    didThreadDetailBootstrapRefreshAfterMount(threadDetailBootstrapQuery)
+      ? false
+      : true;
 
   const toolsBreadcrumbs = resolveToolsBreadcrumbs(
     location.pathname,
@@ -1082,7 +1076,7 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   const pageDocumentTitle = (() => {
     if (isThreadView) {
-      return threadDisplayTitle;
+      return threadId ? `Thread ${threadId.slice(0, 8)}` : "Thread";
     }
 
     if (pluginPanel) {
@@ -1106,11 +1100,6 @@ export function AppLayout({ children }: AppLayoutProps) {
 
     return routeTitle && routeTitle.length > 0 ? routeTitle : "Omnyo";
   })();
-
-  const documentTitle = scopedWindowTitle(
-    pageDocumentTitle,
-    scopedProject?.name ?? null,
-  );
 
   const pageDocumentTitleRef = useLatestRef(pageDocumentTitle);
   const windowRightPanelOpen = useAtomValue(windowRightPanelOpenAtom);
@@ -1157,26 +1146,6 @@ export function AppLayout({ children }: AppLayoutProps) {
     currentSidebarScope,
     windowRightPanelOpen,
   ]);
-
-  const currentThreadPendingInteractionsQuery = useThreadPendingInteractions(
-    threadId ?? "",
-    { enabled: isThreadView && Boolean(threadId) },
-  );
-
-  const currentThreadHasPendingInteraction =
-    (currentThreadPendingInteractionsQuery.data?.length ?? 0) > 0;
-
-  const faviconBadge = shouldShowFaviconAttentionDot({
-    currentThreadHasPendingInteraction,
-    currentThreadId: threadId,
-    isThreadView,
-    sidebarThreads,
-    thread,
-  })
-    ? "unread"
-    : "none";
-
-  useFaviconBadge(faviconBadge);
 
   const handleResizeMouseDown = useCallback(
     (event: SidebarResizeMouseEvent) => {
@@ -1284,11 +1253,6 @@ export function AppLayout({ children }: AppLayoutProps) {
     };
   }, [finishSidebarResize, isSidebarResizing, store]);
 
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    document.title = documentTitle;
-  }, [documentTitle]);
-
   const setSidebarWidth = useCallback(
     (nextWidth: number) => {
       const clamped = clampSidebarWidth(nextWidth);
@@ -1317,6 +1281,23 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   return (
     <SidebarThreadEntriesProvider navigation={sidebarNavigationQuery.data}>
+      <AppWindowTitle
+        isThreadView={isThreadView}
+        threadId={threadId}
+        enabled={threadQueryEnabled}
+        refetchOnMount={threadQueryRefetchOnMount}
+        titleMentionResources={titleMentionResources}
+        fallbackPageTitle={pageDocumentTitle}
+        scopedProjectName={scopedProject?.name ?? null}
+        pageDocumentTitleRef={pageDocumentTitleRef}
+      />
+      <AppFaviconBadge
+        isThreadView={isThreadView}
+        threadId={threadId}
+        enabled={threadQueryEnabled}
+        refetchOnMount={threadQueryRefetchOnMount}
+        sidebarThreads={sidebarThreads}
+      />
       <ProjectActionsProvider>
         <ThreadTitleMentionResourcesProvider {...titleMentionResources}>
           <ActionHistoryProvider>
@@ -1368,14 +1349,12 @@ export function AppLayout({ children }: AppLayoutProps) {
                             {restoreIOSViewportOnKeyboardDismissal ? null : (
                               <ServerConnectionBanner />
                             )}
-                            {isThreadView &&
-                            threadId &&
-                            thread?.id === threadId &&
-                            thread.environmentId ? (
-                              <MacosPermissionsCatcherBanner
+                            {isThreadView && threadId ? (
+                              <AppMacosPermissionsBanner
                                 key={threadId}
                                 threadId={threadId}
-                                environmentId={thread.environmentId}
+                                enabled={threadQueryEnabled}
+                                refetchOnMount={threadQueryRefetchOnMount}
                                 padForTrafficLights={reserveMacosTrafficLights}
                               />
                             ) : null}
@@ -1401,10 +1380,11 @@ export function AppLayout({ children }: AppLayoutProps) {
                       </ToolbarScrollEdgeContext.Provider>
                     </AppShellFrame>
                   </SidebarResizeProvider>
-                  <SidebarTriggerOverlay
-                    hideCompactSidebarTrigger={
-                      isThreadView && thread?.archivedAt === null
-                    }
+                  <AppSidebarTriggerOverlay
+                    isThreadView={isThreadView}
+                    threadId={threadId}
+                    enabled={threadQueryEnabled}
+                    refetchOnMount={threadQueryRefetchOnMount}
                     reserveMacosTrafficLights={reserveMacosTrafficLights}
                     usesDesktopChrome={usesDesktopChrome}
                   />
@@ -1436,5 +1416,155 @@ export function AppLayout({ children }: AppLayoutProps) {
         </ThreadTitleMentionResourcesProvider>
       </ProjectActionsProvider>
     </SidebarThreadEntriesProvider>
+  );
+}
+
+function AppWindowTitle({
+  isThreadView,
+  threadId,
+  enabled,
+  refetchOnMount,
+  titleMentionResources,
+  fallbackPageTitle,
+  scopedProjectName,
+  pageDocumentTitleRef,
+}: {
+  isThreadView: boolean;
+  threadId: string | undefined;
+  enabled: boolean;
+  refetchOnMount: boolean;
+  titleMentionResources: ReturnType<
+    typeof useSidebarThreadTitleMentionResources
+  >;
+  fallbackPageTitle: string;
+  scopedProjectName: string | null;
+  pageDocumentTitleRef: RefObject<string>;
+}) {
+  const { data: thread } = useThread(threadId ?? "", {
+    enabled: isThreadView && enabled,
+    refetchOnMount,
+  });
+
+  const resolvedPageTitle = isThreadView
+    ? thread
+      ? resolveThreadTitleDisplayText(
+          getThreadDisplayTitle(thread),
+          titleMentionResources,
+        )
+      : fallbackPageTitle
+    : fallbackPageTitle;
+
+  pageDocumentTitleRef.current = resolvedPageTitle;
+
+  const documentTitle = scopedWindowTitle(resolvedPageTitle, scopedProjectName);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = documentTitle;
+  }, [documentTitle]);
+
+  useLayoutEffect(() => {
+    updateCurrentAppRouteHistorySnapshot();
+  }, [resolvedPageTitle]);
+
+  return null;
+}
+
+function AppFaviconBadge({
+  isThreadView,
+  threadId,
+  enabled,
+  refetchOnMount,
+  sidebarThreads,
+}: {
+  isThreadView: boolean;
+  threadId: string | undefined;
+  enabled: boolean;
+  refetchOnMount: boolean;
+  sidebarThreads: Parameters<
+    typeof shouldShowFaviconAttentionDot
+  >[0]["sidebarThreads"];
+}) {
+  const { data: thread } = useThread(threadId ?? "", {
+    enabled,
+    refetchOnMount,
+  });
+
+  const currentThreadPendingInteractionsQuery = useThreadPendingInteractions(
+    threadId ?? "",
+    { enabled: isThreadView && Boolean(threadId) },
+  );
+
+  const currentThreadHasPendingInteraction =
+    (currentThreadPendingInteractionsQuery.data?.length ?? 0) > 0;
+
+  const faviconBadge = shouldShowFaviconAttentionDot({
+    currentThreadHasPendingInteraction,
+    currentThreadId: threadId,
+    isThreadView,
+    sidebarThreads,
+    thread,
+  })
+    ? "unread"
+    : "none";
+
+  useFaviconBadge(faviconBadge);
+
+  return null;
+}
+
+function AppMacosPermissionsBanner({
+  threadId,
+  enabled,
+  refetchOnMount,
+  padForTrafficLights,
+}: {
+  threadId: string;
+  enabled: boolean;
+  refetchOnMount: boolean;
+  padForTrafficLights: boolean;
+}) {
+  const { data: thread } = useThread(threadId, {
+    enabled,
+    refetchOnMount,
+  });
+
+  if (thread?.id !== threadId || !thread.environmentId) return null;
+
+  return (
+    <MacosPermissionsCatcherBanner
+      threadId={threadId}
+      environmentId={thread.environmentId}
+      padForTrafficLights={padForTrafficLights}
+    />
+  );
+}
+
+function AppSidebarTriggerOverlay({
+  isThreadView,
+  threadId,
+  enabled,
+  refetchOnMount,
+  reserveMacosTrafficLights,
+  usesDesktopChrome,
+}: {
+  isThreadView: boolean;
+  threadId: string | undefined;
+  enabled: boolean;
+  refetchOnMount: boolean;
+  reserveMacosTrafficLights: boolean;
+  usesDesktopChrome: boolean;
+}) {
+  const { data: thread } = useThread(threadId ?? "", {
+    enabled: isThreadView && enabled,
+    refetchOnMount,
+  });
+
+  return (
+    <SidebarTriggerOverlay
+      hideCompactSidebarTrigger={isThreadView && thread?.archivedAt === null}
+      reserveMacosTrafficLights={reserveMacosTrafficLights}
+      usesDesktopChrome={usesDesktopChrome}
+    />
   );
 }

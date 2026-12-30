@@ -170,6 +170,8 @@ function openDatabase(): Promise<IDBDatabase | null> {
 
 const pendingReads = new Map<string, Promise<SnapshotRecord | null>>();
 
+const MAX_ATTEMPTED_SEED_IDS = 256;
+
 const attemptedSeedIdsByClient = new WeakMap<QueryClient, Set<string>>();
 
 export function resetThreadOpenSnapshotsForTest(): void {
@@ -626,6 +628,13 @@ export async function seedThreadOpenSnapshots(
   const attempted = attemptedSeedIds(queryClient);
 
   for (const id of attempted) if (!threadIds.includes(id)) attempted.delete(id);
+
+  while (attempted.size > MAX_ATTEMPTED_SEED_IDS) {
+    const oldest = attempted.values().next().value;
+
+    if (oldest === undefined) break;
+    attempted.delete(oldest);
+  }
 
   const queue = threadIds.filter(
     (threadId) =>

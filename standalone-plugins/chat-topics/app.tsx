@@ -918,10 +918,10 @@ function ChatList(props: PluginThreadListProps) {
     (request: InboxActRequest) => {
       setWaitError(null);
       setPendingWaitId(request.threadId);
+      setPeekedWaitId((current) => (current === request.threadId ? null : current));
       void sdk.experimental_inbox
         .act({ request })
         .then(() => {
-          setPeekedWaitId((current) => (current === request.threadId ? null : current));
           refreshInbox();
         })
         .catch(() => {

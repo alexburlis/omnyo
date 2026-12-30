@@ -291,7 +291,6 @@
   bottom: -64px;
   left: 0;
   pointer-events: none;
-  will-change: transform;
   contain: strict;
 }
 
@@ -328,6 +327,11 @@
   left: 0;
   top: 0;
   transform-origin: 0 0;
+}
+
+.cnv-board:is([data-interacting="true"], [data-dragging="true"]) .cnv-grid,
+.cnv-board:is([data-interacting="true"], [data-dragging="true"]) .cnv-world,
+.cnv-world[data-animate="true"] {
   will-change: transform;
 }
 

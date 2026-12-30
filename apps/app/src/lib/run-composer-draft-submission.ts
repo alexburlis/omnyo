@@ -12,7 +12,11 @@ export type ComposerAttachmentSubmission = ReturnType<
 export type ComposerDraftClearMode =
   | {
       kind: "match";
-      clearIfCurrentMatches: (draft: PromptDraftState) => boolean;
+      clearIfCurrentMatches: (
+        draft: PromptDraftState,
+        options?: { editorAlreadyCleared?: boolean },
+      ) => boolean;
+      clearEditor?: () => void;
       requireCleared?: boolean;
     }
   | {
@@ -127,7 +131,16 @@ export async function runComposerDraftSubmission<TResult = void>({
   let clearedDraft = false;
 
   if (clearDraft.kind === "match") {
-    clearedDraft = clearDraft.clearIfCurrentMatches(draft);
+    const clearEditor = clearDraft.clearEditor;
+
+    if (clearEditor) {
+      clearEditor();
+      clearedDraft = clearDraft.clearIfCurrentMatches(draft, {
+        editorAlreadyCleared: true,
+      });
+    } else {
+      clearedDraft = clearDraft.clearIfCurrentMatches(draft);
+    }
 
     if (!clearedDraft && clearDraft.requireCleared !== false) {
       sendReservation?.cancel();

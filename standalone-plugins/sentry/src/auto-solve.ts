@@ -713,7 +713,9 @@ export class SentryAutoSolve {
       }
 
       if (coldRouteIds.length > 0) {
-        await this.runner.sync(false, coldRouteIds);
+        void this.runner.sync(false, coldRouteIds).catch(() => {
+          this.api.log.warn("Sentry cold sync failed; retrying after backoff.");
+        });
       } else if (staleRouteIds.length > 0) {
         void this.runner.sync(false, staleRouteIds).catch(() => {
           this.api.log.warn("Sentry background sync failed; using the last known inbox.");

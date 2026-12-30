@@ -698,4 +698,41 @@ describe("coordinator usage privacy", () => {
       ),
     ).toBe(true);
   });
+
+  it("writes usageActors once per drain batch and skips actors read on same-day prune", async () => {
+    const usage = await service();
+
+    const granted = usage.choose({
+      purpose: "product",
+      choice: "granted",
+      source: "settings",
+    });
+
+    if (!granted.proof) throw new Error("Expected actor proof");
+
+    const prepareSpy = vi.spyOn(db.$client, "prepare");
+
+    submit(usage, granted.proof);
+    submit(usage, granted.proof);
+    prepareSpy.mockClear();
+
+    usage.prune();
+
+    const sameDayPruneReads = prepareSpy.mock.calls.filter(([sql]) =>
+      /FROM\s+["`]?app_settings_values["`]?/i.test(String(sql)),
+    ).length;
+
+    expect(sameDayPruneReads).toBe(0);
+
+    prepareSpy.mockClear();
+    drain(usage);
+    await tick();
+
+    const drainWrites = prepareSpy.mock.calls.filter(([sql]) =>
+      /INSERT\s+INTO\s+["`]?app_settings_values["`]?/i.test(String(sql)),
+    ).length;
+
+    expect(drainWrites).toBeLessThanOrEqual(1);
+    prepareSpy.mockRestore();
+  });
 });

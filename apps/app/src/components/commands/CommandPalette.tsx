@@ -1,15 +1,17 @@
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import { whenForegroundThreadIdle } from "@/lib/foreground-thread-priority";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import {
+  Activity,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
 import { readClientUsageConsent } from "@/lib/usage-consent";
-import {
-  pluginCommandId,
-  pluginCommandIdSchema,
-  type KeyboardCommandId,
-} from "@omnyo/domain";
+import { pluginCommandId, type KeyboardCommandId } from "@omnyo/domain";
 import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import {
   useAppCommandHandler,
@@ -63,7 +65,6 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
   const shortcuts = useAppCommandShortcuts(PALETTE_COMMAND_IDS);
 
   const [open, setOpen] = useState(false);
-  const [openCount, setOpenCount] = useState(0);
 
   useEffect(() => {
     if (!open || !readClientUsageConsent().active) return;
@@ -201,11 +202,16 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
             isCommandAvailable: isAvailable,
             dispatch: runner.dispatch,
           }),
-        ].map((action) => ({
-          ...action,
-          shortcut:
-            pluginShortcuts.get(pluginCommandIdSchema.parse(action.id)) ?? null,
-        })),
+        ].map((action) => {
+          const parsedShortcut = pluginShortcuts.get(
+            action.id as Parameters<typeof pluginShortcuts.get>[0],
+          );
+
+          return {
+            ...action,
+            shortcut: parsedShortcut ?? null,
+          };
+        }),
       ];
     },
     [
@@ -225,7 +231,6 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
       if (!open) openTargetRef.current = target;
       setActions(buildActions(openTargetRef.current));
       setQuery("");
-      setOpenCount((count) => count + 1);
       void appQueryClient
         .fetchQuery(pluginListQueryOptions({ enabled: true }))
         .then(setInstalledPlugins, () => {});
@@ -277,7 +282,7 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
 
   const closeAndRun = useCallback((run: () => void) => {
     ranActionRef.current = true;
-    flushSync(() => setOpen(false));
+    setOpen(false);
     run();
   }, []);
 
@@ -382,9 +387,8 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
         data-testid="command-palette"
       >
         <DialogTitle className="sr-only">Quick palette</DialogTitle>
-        {!searchingThreads ? (
+        <Activity mode={open && !searchingThreads ? "visible" : "hidden"}>
           <LazyCommandPaletteBody
-            key={openCount}
             actions={actions}
             installedPlugins={installedPlugins}
             recents={recents}
@@ -392,14 +396,15 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
             onQueryChange={setQuery}
             onChoose={chooseAction}
           />
-        ) : (
+        </Activity>
+        {searchingThreads ? (
           <ThreadSearchPaletteMode
             query={query}
             onQueryChange={setQuery}
             onExit={exitMode}
             onChoose={closeAndRun}
           />
-        )}
+        ) : null}
       </DialogContent>
     </Dialog>
   );

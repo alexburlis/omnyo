@@ -371,6 +371,7 @@ export default async function plugin(api: PluginApi) {
   let disposed = false;
   const disposeController = new AbortController();
   const firstGeneration = Date.now();
+  const MAX_PREDICTIONS_CACHE = 256;
   const predictions = new Map<string, Prediction>();
 
   const preparing = new Map<
@@ -1132,7 +1133,12 @@ export default async function plugin(api: PluginApi) {
   function prediction(threadId: string): Prediction {
     const existing = predictions.get(threadId);
 
-    if (existing) return existing;
+    if (existing) {
+      predictions.delete(threadId);
+      predictions.set(threadId, existing);
+
+      return existing;
+    }
 
     const created: Prediction = {
       state: {
@@ -1162,6 +1168,24 @@ export default async function plugin(api: PluginApi) {
     };
 
     predictions.set(threadId, created);
+
+    if (predictions.size > MAX_PREDICTIONS_CACHE) {
+      for (const [oldId, old] of predictions) {
+        if (predictions.size <= MAX_PREDICTIONS_CACHE) break;
+
+        if (
+          oldId === threadId ||
+          old.controller !== null ||
+          old.task !== null ||
+          old.activeRequest !== null
+        ) {
+          continue;
+        }
+
+        clearRetry(old);
+        predictions.delete(oldId);
+      }
+    }
 
     return created;
   }
@@ -2338,18 +2362,30 @@ export default async function plugin(api: PluginApi) {
         );
       }, SWEEP_INTERVAL_MS);
 
-      try {
-        await seed()
-          .then((open) => pruneCache(open))
-          .catch(() =>
-            api.log.warn("Prediction prewarm could not inspect idle chats."),
-          );
+      let initialSeedTimer: ReturnType<typeof setTimeout> | null = null;
 
-        if (!signal.aborted)
+      try {
+        if (!signal.aborted) {
+          initialSeedTimer = setTimeout(() => {
+            initialSeedTimer = null;
+
+            if (signal.aborted) return;
+            void seed()
+              .then((open) => pruneCache(open))
+              .catch(() =>
+                api.log.warn(
+                  "Prediction prewarm could not inspect idle chats.",
+                ),
+              );
+          }, 8_000);
+          initialSeedTimer.unref?.();
+
           await new Promise<void>((resolve) =>
             signal.addEventListener("abort", () => resolve(), { once: true }),
           );
+        }
       } finally {
+        if (initialSeedTimer !== null) clearTimeout(initialSeedTimer);
         clearInterval(sweep);
         unsubscribe();
         unsubscribeHosts();

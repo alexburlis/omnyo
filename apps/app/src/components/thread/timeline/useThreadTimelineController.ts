@@ -35,6 +35,7 @@ import {
 } from "@/hooks/queries/thread-queries";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import { useDocumentVisible } from "@/lib/document-visibility";
+import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
 import { recordTimelineGapTrace } from "@/lib/timeline-gap-trace";
 import {
   clearThreadOpenCachesForRuntimeChange,
@@ -726,9 +727,59 @@ export function useThreadTimelineController({
   );
 
   const hasLatestTimeline = latestTimeline !== undefined;
+  const keptLifecycle = useKeptThreadLifecycle();
+
+  useEffect(() => {
+    const registerOnHide = keptLifecycle?.registerOnHide;
+
+    if (!registerOnHide) return;
+
+    let trimTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTrimTimer = () => {
+      if (trimTimer !== null) {
+        clearTimeout(trimTimer);
+        trimTimer = null;
+      }
+    };
+
+    const unregister = registerOnHide(() => {
+      clearTrimTimer();
+      trimTimer = setTimeout(() => {
+        trimTimer = null;
+        updateLoadedTimeline((current) => {
+          if (current.pages.length <= 1 || !current.latestTimeline) {
+            return current;
+          }
+
+          const reconciled = reconcileLoadedTimelinePages(
+            buildEmptyLoadedTimelineState(surfaceKey),
+            current.latestTimeline,
+            [],
+            surfaceKey,
+          );
+
+          return {
+            ...current,
+            loaded: reconciled.loaded,
+            pages: reconciled.pages,
+            ranges: reconciled.ranges,
+          };
+        });
+      }, 60_000);
+
+      return clearTrimTimer;
+    });
+
+    return () => {
+      clearTrimTimer();
+      unregister();
+    };
+  }, [keptLifecycle, surfaceKey, updateLoadedTimeline]);
 
   useEffect(() => {
     if (!hasLatestTimeline || currentTracker.pages.length === 0) return;
+
     rememberThreadTimelineVisitedPages(queryClient, threadId, {
       historyGeneration,
       historySnapshot: currentTracker.loaded.historySnapshot,

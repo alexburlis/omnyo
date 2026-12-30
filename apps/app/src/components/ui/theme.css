@@ -2616,6 +2616,10 @@ body.sidebar-resizing [data-sidebar="panel"] {
     animation: indeterminate-progress 1.5s var(--motion-ease-in-out) infinite;
   }
 
+  html[data-window-focused="false"] .animate-indeterminate-progress {
+    animation-play-state: paused;
+  }
+
   /* Reduced motion: drop the pulse and render the active cue as plain
      full-strength text/glyph. */
   @media (prefers-reduced-motion: reduce) {

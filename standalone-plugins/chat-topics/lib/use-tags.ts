@@ -203,8 +203,18 @@ export function createThreadTagsController(client: ThreadTagsClient, retryMs = R
     cancelRetry();
     const requestId = load.requestId + 1;
     const ids = key === "" ? [] : key.split(",");
+    const activeIds = new Set(ids);
+    let prunedEntries: Map<string, ThreadTagEntry> | null = null;
+
+    for (const [id, entry] of entries) {
+      if (!activeIds.has(id) && entry.kind !== "saving") {
+        if (prunedEntries === null) prunedEntries = new Map(entries);
+        prunedEntries.delete(id);
+      }
+    }
+
     const startVersions = captureVersions(ids);
-    emit({ kind: "loading", requestId }, entries);
+    emit({ kind: "loading", requestId }, prunedEntries ?? entries);
 
     void client.loadMetadata(ids).then(
       (found) => {

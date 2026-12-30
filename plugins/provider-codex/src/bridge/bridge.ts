@@ -211,18 +211,16 @@ const CODEX_SHARED_APP_SERVER_ENV = "OMNYO_CODEX_SHARED_APP_SERVER";
 
 const CODEX_IDLE_RECYCLE_BYTES_ENV = "OMNYO_CODEX_IDLE_RECYCLE_BYTES";
 
-const DEFAULT_CODEX_IDLE_RECYCLE_BYTES = 384 * 1024 * 1024;
+const DEFAULT_CODEX_IDLE_RECYCLE_BYTES = 256 * 1024 * 1024;
 
 const CODEX_BUSY_DRAIN_BYTES_ENV = "OMNYO_CODEX_BUSY_DRAIN_BYTES";
 
-const DEFAULT_CODEX_BUSY_DRAIN_BYTES = 512 * 1024 * 1024;
+const DEFAULT_CODEX_BUSY_DRAIN_BYTES = 384 * 1024 * 1024;
 
 const CODEX_MAX_THREADS_PER_SHARED_APP_SERVER_ENV =
   "OMNYO_CODEX_MAX_THREADS_PER_SHARED_APP_SERVER";
 
 const DEFAULT_MAX_THREADS_PER_SHARED_APP_SERVER = 2;
-
-const MAX_DRAINING_SHARED_CONNECTIONS_PER_POOL = 2;
 
 const CODEX_IDLE_RECYCLE_CHECK_INTERVAL_MS = 30_000;
 
@@ -889,6 +887,7 @@ interface SharedCodexAppServer {
   activeStartingSession: CodexBridgeSession | null;
   startMutex: Promise<void>;
   lastFootprintCheckAtMs: number;
+  lastFootprintBytes: number | null;
   footprintCheckInFlight: boolean;
   poolTokenExpiresAtMs: number | null;
   lifecycle: SharedConnectionLifecycle;
@@ -1727,23 +1726,6 @@ async function maybeDrainBloatedSharedConnection(
     return;
   }
 
-  let drainingCount = 0;
-
-  for (const candidate of activeSharedConnections) {
-    if (
-      candidate.key === shared.key &&
-      candidate.lifecycle.state === "draining" &&
-      candidate.lifecycle.reason === "footprint" &&
-      !candidate.connection.exited
-    ) {
-      drainingCount += 1;
-    }
-  }
-
-  if (drainingCount >= MAX_DRAINING_SHARED_CONNECTIONS_PER_POOL) {
-    return;
-  }
-
   const now = Date.now();
 
   if (
@@ -1765,6 +1747,7 @@ async function maybeDrainBloatedSharedConnection(
 
   try {
     const footprintBytes = await readProcessFootprintBytes(pid);
+    shared.lastFootprintBytes = footprintBytes;
 
     if (
       footprintBytes === null ||
@@ -1777,8 +1760,19 @@ async function maybeDrainBloatedSharedConnection(
     }
 
     markSharedDraining(shared, "footprint");
+
+    for (const sibling of [...shared.attachedSessions]) {
+      if (sibling !== shared.activeStartingSession && isSessionIdle(sibling)) {
+        void detachSessionFromShared(sibling, { keepConnectionAlive: true });
+      }
+    }
+
+    const lifecycleAfterDrain = (shared as SharedCodexAppServer).lifecycle
+      .state;
+
     shouldRecycleNow =
-      shared.attachedSessions.size > 0 &&
+      lifecycleAfterDrain === "draining" &&
+      !shared.connection.exited &&
       shared.activeStartingSession === null &&
       areAllAttachedSessionsIdle(shared);
   } finally {
@@ -1796,7 +1790,6 @@ async function maybeRecycleIdleSharedConnection(
   if (
     shared.lifecycle.state === "closing" ||
     shared.connection.exited ||
-    shared.attachedSessions.size === 0 ||
     shared.activeStartingSession !== null ||
     shared.footprintCheckInFlight
   ) {
@@ -1816,7 +1809,6 @@ async function maybeRecycleIdleSharedConnection(
       if (
         shared.lifecycle.state !== "draining" ||
         shared.connection.exited ||
-        shared.attachedSessions.size === 0 ||
         shared.activeStartingSession !== null ||
         !areAllAttachedSessionsIdle(shared)
       ) {
@@ -1857,13 +1849,13 @@ async function maybeRecycleIdleSharedConnection(
 
   try {
     const footprintBytes = await readProcessFootprintBytes(pid);
+    shared.lastFootprintBytes = footprintBytes;
 
     if (
       footprintBytes === null ||
       footprintBytes <= threshold ||
       shared.lifecycle.state !== "active" ||
       shared.connection.exited ||
-      shared.attachedSessions.size === 0 ||
       shared.activeStartingSession !== null ||
       !areAllAttachedSessionsIdle(shared)
     ) {
@@ -1907,9 +1899,18 @@ function acquireSharedConnection(
   }
 
   let best: SharedCodexAppServer | null = null;
+  const idleRecycleBytes = readCodexIdleRecycleBytes();
 
   for (const candidate of candidates) {
     if (candidate.lifecycle.state !== "active" || candidate.connection.exited) {
+      continue;
+    }
+
+    if (
+      idleRecycleBytes !== null &&
+      candidate.lastFootprintBytes !== null &&
+      candidate.lastFootprintBytes > idleRecycleBytes
+    ) {
       continue;
     }
 
@@ -2022,6 +2023,7 @@ function acquireSharedConnection(
     activeStartingSession: null,
     startMutex: Promise.resolve(),
     lastFootprintCheckAtMs: 0,
+    lastFootprintBytes: null,
     footprintCheckInFlight: false,
     poolTokenExpiresAtMs: incomingTokenExpiresAtMs,
     lifecycle: { state: "active" },

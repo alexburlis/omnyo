@@ -129,7 +129,9 @@ describe("usePromptDraftStorage", () => {
     });
 
     expect(result.current.text).toBe("immediate replacement");
-    act(() => vi.advanceTimersByTime(0));
+    act(() => vi.advanceTimersByTime(49));
+    expect(window.localStorage.getItem(result.current.storageKey)).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
     expect(window.localStorage.getItem(result.current.storageKey)).toBe(
       storedDraft("immediate replacement"),
     );
@@ -727,6 +729,30 @@ describe("usePromptDraftController", () => {
 
     pinnedAccessor.clear();
     vi.runAllTimers();
+  });
+
+  it("does not read localStorage again on warm keys and skips bumping externalRevision when editorAlreadyCleared is true", () => {
+    vi.useFakeTimers();
+    const scope = uniqueScope();
+    const accessor = getPromptDraftAccessor(scope);
+    accessor.setTextAndMentions("hello world", []);
+    vi.runAllTimers();
+
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem");
+    expect(accessor.getCurrent().text).toBe("hello world");
+    expect(getItemSpy).not.toHaveBeenCalled();
+
+    const initialRevision = accessor.getExternalRevision();
+
+    const cleared = accessor.clearIfCurrentMatches(accessor.getCurrent(), {
+      editorAlreadyCleared: true,
+    });
+
+    expect(cleared).toBe(true);
+    expect(accessor.getExternalRevision()).toBe(initialRevision);
+    expect(getItemSpy).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    getItemSpy.mockRestore();
   });
 
   it("detects goal drafts with or without leading whitespace and skips non-goal text", () => {

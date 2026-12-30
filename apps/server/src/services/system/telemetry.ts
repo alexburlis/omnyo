@@ -672,6 +672,8 @@ export async function createTelemetryService(
     );
   }
 
+  let lastPruneDay = new Date(Date.now()).toISOString().slice(0, 10);
+
   function drain(force = false): void {
     const now = Date.now();
 
@@ -680,22 +682,48 @@ export async function createTelemetryService(
     const items = [...pending.values()];
     pending.clear();
 
+    if (items.length === 0) return;
+
+    const minDay = new Date(now - 86400000).toISOString().slice(0, 10);
+    const effectiveByProof = new Map<string | undefined, boolean>();
+
+    const isEffective = (proof: string | undefined): boolean => {
+      const cached = effectiveByProof.get(proof);
+
+      if (cached !== undefined) return cached;
+      const effective = status(proof).product.effective;
+      effectiveByProof.set(proof, effective);
+
+      return effective;
+    };
+
+    const rows = actors();
+    const actorsBySubject = new Map(rows.map((row) => [row.subject, row]));
+    let dirty = false;
+    const toSend: typeof items = [];
+
     for (const item of items) {
-      if (
-        item.report.day < new Date(now - 86400000).toISOString().slice(0, 10) ||
-        !status(item.proof).product.effective
-      )
-        continue;
-      const rows = actors();
-      const actor = rows.find((row) => row.subject === item.report.subject);
+      if (item.report.day < minDay || !isEffective(item.proof)) continue;
+      const actor = actorsBySubject.get(item.report.subject);
 
       const counter =
         actor?.day === item.report.day
           ? actor.keys.find((row) => row.key === item.key)
           : undefined;
 
-      if (counter) counter.sentCount = item.report.count;
+      if (counter && counter.sentCount !== item.report.count) {
+        counter.sentCount = item.report.count;
+        dirty = true;
+      }
+
+      toSend.push(item);
+    }
+
+    if (dirty) {
       writeUsageActors(args.db, rows);
+    }
+
+    for (const item of toSend) {
       send(
         "/metrics/product",
         JSON.stringify(item.report),
@@ -718,7 +746,13 @@ export async function createTelemetryService(
   return {
     status,
     prune() {
-      actors();
+      const today = new Date(Date.now()).toISOString().slice(0, 10);
+
+      if (today !== lastPruneDay) {
+        lastPruneDay = today;
+        actors();
+      }
+
       drain();
     },
     stop() {

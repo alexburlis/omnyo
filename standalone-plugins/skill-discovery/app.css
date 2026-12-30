@@ -1860,6 +1860,10 @@ div.sd-notice > .sd-notice-footer {
   animation: sd-shimmer 1.2s ease-in-out infinite;
 }
 
+html[data-window-focused="false"] .sd-pack-skeleton-row {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sd-modal-dialog {
     animation: none;

@@ -20,6 +20,7 @@ import { captureDesktopBrowserPage } from "../src/desktop-browser-capture.js";
 import {
   AGENT_HIDDEN_VIEW_SUSPEND_DELAY_MS,
   LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS,
+  MAX_HIDDEN_LIVE_AGENT_VIEWS,
   browserPageEvaluationSource,
   createDesktopBrowserViewManager as createProductionDesktopBrowserViewManager,
   type CreateDesktopBrowserViewManagerArgs,
@@ -3873,6 +3874,39 @@ describe("DesktopBrowserViewManager", () => {
 
       vi.advanceTimersByTime(LEASED_HIDDEN_VIEW_SUSPEND_DELAY_MS + 60_000);
       expect(view.webContents.isDestroyed()).toBe(false);
+      manager.destroyAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caps simultaneous hidden agent-owned live views at MAX_HIDDEN_LIVE_AGENT_VIEWS", () => {
+    vi.useFakeTimers();
+
+    try {
+      const hostWindow = new FakeHostWindow({
+        webContentsId: 102,
+        contentBounds: { width: 800, height: 600 },
+      });
+
+      const manager = createDesktopBrowserViewManager();
+      const created: Array<(typeof electronMock.fakeViews)[number]> = [];
+
+      for (let index = 0; index < MAX_HIDDEN_LIVE_AGENT_VIEWS + 1; index += 1) {
+        manager.createTab({
+          hostWindow,
+          threadId: "thread-agent-cap",
+          tabId: `browser:agent-${index}`,
+          url: `https://example.com/agent-${index}`,
+          viewport: { width: 800, height: 600 },
+        });
+        created.push(requireFakeView(index));
+        vi.advanceTimersByTime(1_000);
+      }
+
+      expect(created[0]?.webContents.isDestroyed()).toBe(true);
+      expect(created[1]?.webContents.isDestroyed()).toBe(false);
+      expect(created[2]?.webContents.isDestroyed()).toBe(false);
       manager.destroyAll();
     } finally {
       vi.useRealTimers();

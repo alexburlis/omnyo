@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { promptDraftToInput } from "@omnyo/client-core";
 import type { ThreadQueuedMessage } from "@omnyo/domain";
 import type { SendQueuedMessageMode } from "@omnyo/server-contract";
@@ -180,6 +180,13 @@ export function useQueuedMessageActions({
   const queuedMessagesRef = useRef<readonly ThreadQueuedMessage[]>([]);
   queuedMessagesRef.current = queuedMessages;
 
+  const pendingOptimisticSendsRef = useRef(
+    new Map<
+      string,
+      { mode: SendQueuedMessageMode; guard: QueuedMessageSendGuard }
+    >(),
+  );
+
   const displayedProcessingQueuedMessage = useMemo(
     () =>
       sendProcessingPersistence === "until-left-queue"
@@ -195,7 +202,16 @@ export function useQueuedMessageActions({
 
   const sendQueuedMessageById = useCallback(
     async ({ guard, messageId, mode }: SendQueuedMessageByIdArgs) => {
-      if (messageId.startsWith("optimistic-queued-")) return;
+      if (messageId.startsWith("optimistic-queued-")) {
+        const submissionId = messageId.slice("optimistic-queued-".length);
+
+        if (submissionId.length > 0) {
+          pendingOptimisticSendsRef.current.set(submissionId, { mode, guard });
+          setProcessingQueuedMessage({ id: messageId, action: "send" });
+        }
+
+        return;
+      }
 
       if (
         guard !== "none" &&
@@ -243,6 +259,33 @@ export function useQueuedMessageActions({
     },
     [onSendSuccess, sendProcessingPersistence, sendQueuedMessage, threadId],
   );
+
+  useEffect(() => {
+    const pending = pendingOptimisticSendsRef.current;
+
+    if (pending.size === 0) return;
+
+    for (const message of queuedMessages) {
+      if (message.id.startsWith("optimistic-queued-")) continue;
+
+      const submissionId = message.content.find(
+        (part) => part.submissionId,
+      )?.submissionId;
+
+      if (!submissionId) continue;
+
+      const intent = pending.get(submissionId);
+
+      if (!intent) continue;
+
+      pending.delete(submissionId);
+      void sendQueuedMessageById({
+        messageId: message.id,
+        mode: intent.mode,
+        guard: intent.guard,
+      });
+    }
+  }, [queuedMessages, sendQueuedMessageById]);
 
   const handleSaveInlineQueuedMessage = useCallback(async () => {
     if (

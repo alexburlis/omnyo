@@ -386,4 +386,84 @@ describe("rowsFromMountedHistory", () => {
     const short = assemble(1);
     expect(assemble(126)).toBe(short);
   });
+
+  it("evicts oldest ranges beyond the row budget while preserving a valid olderCursor", () => {
+    const olderCursor = { anchorSeq: 1, anchorId: "before-all" };
+    const ranges: MountedTimelineRange[] = [];
+
+    for (let index = 0; index < 320; index += 1) {
+      const seq = index * 2 + 1;
+
+      ranges.push({
+        id: `page-${index}`,
+        rows: [
+          conversationRow({ id: `u-${index}`, text: "prompt", seq }),
+          conversationRow({
+            id: `a-${index}`,
+            role: "assistant",
+            text: "reply",
+            seq: seq + 1,
+          }),
+        ],
+        start: seq,
+        end: seq + 1,
+        olderCursor:
+          index === 0
+            ? olderCursor
+            : { anchorSeq: seq - 1, anchorId: `u-${index - 1}` },
+        historySnapshot: "snap-1",
+      });
+    }
+
+    const head = makeThreadTimelineResponse({
+      rows: [conversationRow({ id: "head", text: "latest", seq: 641 })],
+      maxSeq: 641,
+      timelinePage: {
+        olderCursor: { anchorSeq: 640, anchorId: "a-319" },
+        hasOlderRows: true,
+      },
+    });
+
+    const reconciled = reconcileMountedHistory(ranges, head, 640);
+    const totalRows = rowsFromMountedHistory(reconciled).length;
+    expect(totalRows).toBeLessThanOrEqual(600);
+    expect(reconciled[0]?.olderCursor).not.toBeNull();
+    expect(reconciled.at(-1)?.id).toBe("head:641");
+  });
+
+  it("evicts oldest ranges beyond the 32 MB byte budget while keeping the head range", () => {
+    const largeText = "x".repeat(6_000_000);
+
+    const ranges: MountedTimelineRange[] = Array.from(
+      { length: 3 },
+      (_, index) => ({
+        id: `big-${index}`,
+        rows: [
+          conversationRow({
+            id: `big-row-${index}`,
+            text: largeText,
+            seq: index + 1,
+          }),
+        ],
+        start: index + 1,
+        end: index + 1,
+        olderCursor: { anchorSeq: index, anchorId: `prev-${index}` },
+        historySnapshot: "snap-1",
+      }),
+    );
+
+    const head = makeThreadTimelineResponse({
+      rows: [conversationRow({ id: "head-big", text: largeText, seq: 4 })],
+      maxSeq: 4,
+      timelinePage: {
+        olderCursor: { anchorSeq: 3, anchorId: "big-row-2" },
+        hasOlderRows: true,
+      },
+    });
+
+    const reconciled = reconcileMountedHistory(ranges, head, 3);
+    expect(reconciled.length).toBeLessThan(4);
+    expect(reconciled.at(-1)?.id).toBe("head:4");
+    expect(reconciled[0]?.olderCursor).not.toBeNull();
+  });
 });

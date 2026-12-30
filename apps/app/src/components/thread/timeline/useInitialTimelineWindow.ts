@@ -73,18 +73,15 @@ export function useInitialTimelineWindow({
     retained: INITIAL_TIMELINE_ROWS,
   });
 
-  if (windowState.count !== count)
-    setWindowState({
-      count,
-      retained:
-        windowState.count === 0 || count === 0
-          ? INITIAL_TIMELINE_ROWS
-          : Math.min(
-              count,
-              windowState.retained + Math.max(0, count - windowState.count),
-            ),
-    });
-  const retained = windowState.retained;
+  const retained =
+    windowState.count === count
+      ? windowState.retained
+      : windowState.count === 0 || count === 0
+        ? INITIAL_TIMELINE_ROWS
+        : Math.min(
+            count,
+            windowState.retained + Math.max(0, count - windowState.count),
+          );
 
   const start =
     enabled && anchor && !anchor.initialRestoreRowId
@@ -141,11 +138,21 @@ export function useInitialTimelineWindow({
         reason === "all" ? total : Math.min(total, mounted + batch);
 
       const update = () =>
-        setWindowState((value) =>
-          value.count !== total || value.retained >= target
+        setWindowState((value) => {
+          const currentRetained =
+            value.count === total
+              ? value.retained
+              : value.count === 0 || total === 0
+                ? INITIAL_TIMELINE_ROWS
+                : Math.min(
+                    total,
+                    value.retained + Math.max(0, total - value.count),
+                  );
+
+          return value.count === total && currentRetained >= target
             ? value
-            : { count: total, retained: target },
-        );
+            : { count: total, retained: Math.max(currentRetained, target) };
+        });
 
       if (current && !following) {
         const list = listRef.current;

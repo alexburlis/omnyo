@@ -7,7 +7,11 @@ const WAL_HEADER_BYTES = 32;
 
 const WAL_CHECKPOINT_BYTES = 2 * 1024 * 1024;
 
-const WAL_TRUNCATE_BYTES = 32 * 1024 * 1024;
+const WAL_TRUNCATE_BYTES = 8 * 1024 * 1024;
+
+const WAL_IDLE_TRUNCATE_BYTES = 4 * 1024 * 1024;
+
+const INCREMENTAL_VACUUM_INTERVAL_MS = 5 * 60_000;
 
 const QUIESCENT_CHECKPOINT_DELAY_MS = 10_000;
 
@@ -36,7 +40,16 @@ function runPass() {
     if (wal === null || wal.size <= ${WAL_HEADER_BYTES}) {
       state.lastSize = 0;
       state.lastMtimeMs = wal === null ? null : wal.mtimeMs;
+      state.lastCheckpointedSize = 0;
+      state.lastCheckpointedMtimeMs = wal === null ? null : wal.mtimeMs;
       state.dirtySinceMs = null;
+      continue;
+    }
+
+    if (
+      state.lastCheckpointedMtimeMs === wal.mtimeMs &&
+      state.lastCheckpointedSize === wal.size
+    ) {
       continue;
     }
 
@@ -59,14 +72,31 @@ function runPass() {
       db = new Database(dbPath, { fileMustExist: true, timeout: 0 });
       db.pragma("synchronous = NORMAL");
       db.pragma("wal_autocheckpoint = 0");
-      db.pragma(
-        wal.size >= ${WAL_TRUNCATE_BYTES}
-          ? "wal_checkpoint(TRUNCATE)"
-          : "wal_checkpoint(PASSIVE)",
-      );
+      if (wal.size >= ${WAL_TRUNCATE_BYTES}) {
+        db.pragma("wal_checkpoint(TRUNCATE)");
+      } else {
+        const rows = db.pragma("wal_checkpoint(PASSIVE)");
+        const row = Array.isArray(rows) ? rows[0] : null;
+        if (
+          row &&
+          row.busy === 0 &&
+          row.log === row.checkpointed &&
+          wal.size >= ${WAL_IDLE_TRUNCATE_BYTES}
+        ) {
+          db.pragma("wal_checkpoint(TRUNCATE)");
+        }
+      }
+      if (now - state.lastVacuumMs >= ${INCREMENTAL_VACUUM_INTERVAL_MS}) {
+        db.pragma("incremental_vacuum(200)");
+        state.lastVacuumMs = now;
+      }
       const after = statWal(dbPath);
-      state.lastSize = after === null ? 0 : after.size;
-      state.lastMtimeMs = after === null ? null : after.mtimeMs;
+      const afterSize = after === null ? 0 : after.size;
+      const afterMtimeMs = after === null ? null : after.mtimeMs;
+      state.lastSize = afterSize;
+      state.lastMtimeMs = afterMtimeMs;
+      state.lastCheckpointedSize = afterSize;
+      state.lastCheckpointedMtimeMs = afterMtimeMs;
       state.dirtySinceMs = null;
     } catch {
       // Skip busy/removed/inaccessible DBs cleanly without pinning handles.
@@ -88,7 +118,14 @@ parentPort.on("message", (msg) => {
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "add" && typeof msg.path === "string") {
     if (!paths.has(msg.path)) {
-      paths.set(msg.path, { lastSize: 0, lastMtimeMs: null, dirtySinceMs: null });
+      paths.set(msg.path, {
+        lastSize: 0,
+        lastMtimeMs: null,
+        lastCheckpointedSize: 0,
+        lastCheckpointedMtimeMs: null,
+        lastVacuumMs: 0,
+        dirtySinceMs: null,
+      });
     }
     ensureTimer();
   } else if (msg.type === "remove" && typeof msg.path === "string") {
@@ -131,6 +168,11 @@ function ensureWorker(): Worker {
   });
 
   worker.unref();
+  worker.on("error", () => {
+    if (sharedWorker === worker) {
+      sharedWorker = null;
+    }
+  });
   worker.on("exit", () => {
     if (sharedWorker === worker) {
       sharedWorker = null;

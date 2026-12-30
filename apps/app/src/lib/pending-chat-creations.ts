@@ -489,7 +489,18 @@ function restoreDescriptors(): void {
   }
 }
 
-function persistStoredDescriptors(): void {
+let descriptorPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+let descriptorFlushRegistered = false;
+
+function flushStoredDescriptors(): void {
+  if (descriptorPersistTimer !== null) {
+    clearTimeout(descriptorPersistTimer);
+    descriptorPersistTimer = null;
+  }
+
+  if (typeof window === "undefined") return;
+
   try {
     const persisted = [...entries.values()].map(
       ({ id, projectId, lifecycle }) => ({
@@ -507,6 +518,26 @@ function persistStoredDescriptors(): void {
       error,
     );
   }
+}
+
+function ensureDescriptorFlushListener(): void {
+  if (descriptorFlushRegistered || typeof window === "undefined") return;
+  descriptorFlushRegistered = true;
+  window.addEventListener("beforeunload", flushStoredDescriptors);
+  window.addEventListener("pagehide", flushStoredDescriptors);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      flushStoredDescriptors();
+    }
+  });
+}
+
+function persistStoredDescriptors(): void {
+  if (typeof window === "undefined") return;
+  ensureDescriptorFlushListener();
+
+  if (descriptorPersistTimer !== null) return;
+  descriptorPersistTimer = setTimeout(flushStoredDescriptors, 50);
 }
 
 function listViewChanged(
@@ -1050,9 +1081,13 @@ export function cancelPendingChat(id: string): void {
     request: entry.lifecycle.request,
     createdAt: entry.lifecycle.createdAt,
     handoff: entry.lifecycle.handoff,
-    creation: entry.lifecycle.creation,
+    creation: null,
   };
+  entry.send = null;
+  entry.prepare = null;
+  entry.queueOwner = null;
   publish(id, { persistDescriptors: false });
+  schedulePendingChatCleanup(id);
 }
 
 export function retryPendingChat(id: string): void {
@@ -1129,6 +1164,32 @@ export async function preparePendingChatRoute(
   }
 }
 
+const retiredCleanupTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function schedulePendingChatCleanup(id: string): void {
+  const existing = retiredCleanupTimers.get(id);
+
+  if (existing !== undefined) clearTimeout(existing);
+
+  const timer = setTimeout(() => {
+    retiredCleanupTimers.delete(id);
+    const current = entries.get(id);
+
+    if (
+      current &&
+      (current.lifecycle.kind === "cancelled" ||
+        (current.renderer === null && !current.handoffPending))
+    ) {
+      entries.delete(id);
+      storedDescriptors.delete(id);
+      snapshots = [...entries.values()].map((item) => item.snapshot);
+      persistStoredDescriptors();
+    }
+  }, RECENT_HANDOFF_WINDOW_MS + 50);
+
+  retiredCleanupTimers.set(id, timer);
+}
+
 export function retirePendingChatSurface(
   id: string,
   { composerHeight = null }: { composerHeight?: number | null } = {},
@@ -1149,13 +1210,18 @@ export function retirePendingChatSurface(
     request: null,
     handoff: null,
     messages: [],
+    creation: null,
   };
 
   if (entry.renderer !== null)
     entry.retirement = { at: performance.now(), composerHeight };
   entry.renderer = null;
+  entry.send = null;
+  entry.prepare = null;
+  entry.queueOwner = null;
   entry.handoffPending = true;
   publish(id, { persistDescriptors: false });
+  schedulePendingChatCleanup(id);
 }
 
 function findRecentPendingChatRetirement(
@@ -1189,10 +1255,11 @@ export function pendingChatHandoffComposerHeight(
 }
 
 export function takePendingChatHandoff(threadId: string): boolean {
-  for (const entry of entries.values()) {
+  for (const [id, entry] of entries.entries()) {
     if (!entry.handoffPending || entry.snapshot.realThreadId !== threadId)
       continue;
     entry.handoffPending = false;
+    schedulePendingChatCleanup(id);
 
     return true;
   }

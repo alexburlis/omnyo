@@ -14,7 +14,22 @@ const storedHeights = z.record(
   z.tuple([z.number().finite().nonnegative(), z.string().max(400)]),
 );
 
+const MAX_MEASURED_BOARDS = 64;
+
 const boards = new Map<string, MeasuredHeights>();
+
+function setBoardHeights(boardId: string, heights: MeasuredHeights): void {
+  boards.delete(boardId);
+  boards.set(boardId, heights);
+
+  while (boards.size > MAX_MEASURED_BOARDS) {
+    const oldest = boards.keys().next().value;
+
+    if (oldest === undefined) break;
+    boards.delete(oldest);
+    unsaved.delete(oldest);
+  }
+}
 
 const unsaved = new Set<string>();
 
@@ -40,11 +55,16 @@ function read(boardId: string): MeasuredHeights {
 export function rememberedHeights(boardId: string): MeasuredHeights {
   const known = boards.get(boardId);
 
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    boards.delete(boardId);
+    boards.set(boardId, known);
+
+    return known;
+  }
 
   const stored = read(boardId);
 
-  boards.set(boardId, stored);
+  setBoardHeights(boardId, stored);
 
   return stored;
 }
@@ -73,7 +93,7 @@ export function flushRememberedHeights(): void {
 
 export function rememberHeights(boardId: string, heights: MeasuredHeights): void {
   if (boards.get(boardId) === heights) return;
-  boards.set(boardId, heights);
+  setBoardHeights(boardId, heights);
   unsaved.add(boardId);
 
   if (!listening && typeof window !== "undefined") {

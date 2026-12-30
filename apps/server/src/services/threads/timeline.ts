@@ -1399,7 +1399,7 @@ function selectStandardTimelineEventRows(
       ? eventFloor
       : Math.max(eventFloor ?? epochSequenceStart, dataFloor.sequenceStart);
 
-  const hintedSequenceStart =
+  let hintedSequenceStart =
     contentCursor !== undefined && page.kind === "older"
       ? page.beforeCursor.anchorSeq
       : selectTimelineWindowStart(
@@ -1408,6 +1408,8 @@ function selectStandardTimelineEventRows(
           page.segmentLimit,
           epochSequenceStart,
         );
+
+  let forceHasOlderRows = false;
 
   const groupingContext = measureThreadTimelineStage(
     profile,
@@ -1458,13 +1460,30 @@ function selectStandardTimelineEventRows(
       maxInlineOutputChars,
     });
 
-    boundRowsToSequenceWindow =
-      lifecycleRows.some(
-        (row) =>
-          row.type === "turn/started" &&
-          row.parentToolCallId === null &&
-          row.sequence < budgetFloor,
-      ) && !lifecycleRows.some((row) => row.type === "turn/completed");
+    const startedBeforeFloor = lifecycleRows.some(
+      (row) =>
+        row.type === "turn/started" &&
+        row.parentToolCallId === null &&
+        row.sequence < budgetFloor,
+    );
+
+    const completedRow = lifecycleRows.find(
+      (row) => row.type === "turn/completed" && row.turnId === turnId,
+    );
+
+    if (startedBeforeFloor && completedRow === undefined) {
+      boundRowsToSequenceWindow = true;
+    } else if (startedBeforeFloor && completedRow !== undefined) {
+      const nextHint = hints
+        .filter((hint) => hint.sequence > completedRow.sequence)
+        .sort((left, right) => left.sequence - right.sequence)[0];
+
+      if (nextHint !== undefined) {
+        hintedSequenceStart = nextHint.sequence;
+        forceHasOlderRows = true;
+        boundRowsToSequenceWindow = budgetFloor > hintedSequenceStart;
+      }
+    }
   }
 
   const sequenceStart =
@@ -1524,6 +1543,7 @@ function selectStandardTimelineEventRows(
   const fetchedTurns = new Set<string>();
   const unstartedTurnIds = new Set<string>();
   const completedRootTurnIds = new Set<string>();
+  let trimWindowStart: number | null = null;
   rows = measureThreadTimelineStage(profile, "group-context-query", () => {
     let selectedRows = rows;
 
@@ -1556,7 +1576,6 @@ function selectStandardTimelineEventRows(
 
       const turnIds = requestedTurnIds.filter(
         (turnId) =>
-          boundRowsToSequenceWindow ||
           rootCache === null ||
           loadCompletedRootProjection(db, rootCache, turnId, maxSeq) === null,
       );
@@ -1611,6 +1630,56 @@ function selectStandardTimelineEventRows(
       }
 
       if (boundRowsToSequenceWindow && completedRootTurnIds.size > 0) {
+        if (budgetFloor !== undefined) {
+          let candidateTrim: number | null = null;
+          let canTrimAll = true;
+
+          for (const turnId of completedRootTurnIds) {
+            const startedRow = lifecycleRows.find(
+              (row) =>
+                row.type === "turn/started" &&
+                row.turnId === turnId &&
+                row.parentToolCallId === null,
+            );
+
+            const completedRow = lifecycleRows.find(
+              (row) => row.type === "turn/completed" && row.turnId === turnId,
+            );
+
+            const hasNewer =
+              completedRow !== undefined &&
+              completedRow.sequence + 1 < beforeSequence &&
+              (selectedRows.some(
+                (row) => row.sequence > completedRow.sequence,
+              ) ||
+                hints.some((hint) => hint.sequence > completedRow.sequence));
+
+            if (
+              startedRow === undefined ||
+              startedRow.sequence >= budgetFloor ||
+              completedRow === undefined ||
+              !hasNewer
+            ) {
+              canTrimAll = false;
+              break;
+            }
+
+            const nextStart = completedRow.sequence + 1;
+
+            if (candidateTrim === null || nextStart > candidateTrim) {
+              candidateTrim = nextStart;
+            }
+          }
+
+          if (
+            canTrimAll &&
+            candidateTrim !== null &&
+            candidateTrim > sequenceStart
+          ) {
+            trimWindowStart = candidateTrim;
+          }
+        }
+
         return selectedRows;
       }
 
@@ -1675,6 +1744,19 @@ function selectStandardTimelineEventRows(
   });
 
   if (boundRowsToSequenceWindow && completedRootTurnIds.size > 0) {
+    if (trimWindowStart !== null) {
+      return selectStandardTimelineEventRows({
+        ...query,
+        knownBudgetFloor: {
+          sequence: Math.max(
+            budgetFloor ?? epochSequenceStart,
+            trimWindowStart,
+          ),
+        },
+        allowBoundedWindow: true,
+      });
+    }
+
     return selectStandardTimelineEventRows({
       ...query,
       knownBudgetFloor: { sequence: budgetFloor },
@@ -1783,15 +1865,16 @@ function selectStandardTimelineEventRows(
   const ownedSequenceStart = sequenceStart;
 
   const hasOlder =
-    ownedSequenceStart > epochSequenceStart &&
-    findTimelineWindowBudgetFloorSequence(db, {
-      threadId: thread.id,
-      sequenceStart: epochSequenceStart,
-      beforeSequence: ownedSequenceStart,
-      eventBudget: 0,
-      excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
-      excludeDiagnosticEvents,
-    }) !== undefined;
+    forceHasOlderRows ||
+    (ownedSequenceStart > epochSequenceStart &&
+      findTimelineWindowBudgetFloorSequence(db, {
+        threadId: thread.id,
+        sequenceStart: epochSequenceStart,
+        beforeSequence: ownedSequenceStart,
+        eventBudget: 0,
+        excludedTypes: THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
+        excludeDiagnosticEvents,
+      }) !== undefined);
 
   return {
     hints,
@@ -1983,6 +2066,7 @@ function buildThreadTimelineInternal(
           threadId: thread.id,
           status: snapshot.status,
           maxSeq: snapshot.maxSeq,
+          includeDiagnosticOperations: options.includeDiagnosticOperations,
         }
       : null;
 

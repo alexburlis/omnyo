@@ -190,10 +190,11 @@ export const NodeCard = memo(function NodeCard({
     acknowledgedChanges.delete(changeMarker);
     acknowledgedChanges.set(changeMarker, node.updatedRevision);
 
-    if (acknowledgedChanges.size > 4000) {
+    while (acknowledgedChanges.size > 128) {
       const first = acknowledgedChanges.keys().next().value;
 
-      if (first !== undefined) acknowledgedChanges.delete(first);
+      if (first === undefined) break;
+      acknowledgedChanges.delete(first);
     }
   }
 

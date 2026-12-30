@@ -93,7 +93,8 @@
     transform: translateX(290%);
   }
 }
-:root[data-document-hidden] .pa-meter-indeterminate .pa-meter-fill {
+:root[data-document-hidden] .pa-meter-indeterminate .pa-meter-fill,
+html[data-window-focused="false"] .pa-meter-indeterminate .pa-meter-fill {
   animation-play-state: paused;
 }
 .pa-status {
