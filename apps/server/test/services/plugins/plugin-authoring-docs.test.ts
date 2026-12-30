@@ -414,7 +414,7 @@ void _assertAllContentScriptRegistrationFieldsListed;
 const FRONTEND_SLOT_PROP_FIELDS = {
   experimental_projectSidebarItems: ["id", "useItems"],
   homepageSection: ["projectId"],
-  settingsSection: [],
+  settingsSection: ["experimental_AntigravitySignIn"],
   experimental_appOverlay: [],
   experimental_sidebarFooterCard: ["experimental_placement"],
   experimental_sidebarEntry: [
