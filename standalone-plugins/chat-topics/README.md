@@ -25,10 +25,10 @@ Escape discards the edit. The normal Rename menu action remains available.
 Sub-chats appear only under their parent, including when they need an answer.
 Opening a chat reveals its sub-chats in Projects and Inbox. Switching to another
 family collapses the branch you left; moving between a parent and its sub-chats
-keeps their shared ancestors open. Working chats appear at 60% opacity. Their
-project icon has a silver spinner around its edge. Rows without a project
-icon keep the spinner at the far right, where it counts nested chats and live
-subagents, including on Shelf. A rise in background commands, agents or
+keeps their shared ancestors open. Working chats show a silver spinner around
+the project icon or a small spinner before the title when there is no icon.
+The small spinner counts nested chats and live subagents, including on Shelf.
+A rise in background commands, agents or
 workflows speeds up the round spinner from 90% to 105%. Another advance
 within four seconds raises it to 120%. Four quiet seconds restore the normal
 pace. Both shapes stop moving when hidden or offscreen. With Reduce Motion
@@ -244,11 +244,13 @@ sits in Working until the work stops, then its card shows every earlier result.
 Questions, failures and decisions still appear as cards while work runs. The
 footer capsule expands Working in place; Esc collapses it.
 
-- **Rows.** A working chat shows a moving silver border around its project
-  icon and briefly shows a mint check when it finishes. Other rows show a state
-  mark or age at the trailing edge.
-  Under Waiting, the heading says it, so a row there keeps its own timing instead. A long title fades out at its trailing edge instead of ending in an
-  ellipsis. Open a question to answer it in the original chat or sub-chat.
+- **Rows.** Working, Results, Waiting and Shelf use the same disclosure button,
+  title column and right-aligned count. In minimalist mode the rows show the chat
+  title and a remote platform icon, state, time or age when applicable. Waiting
+  shows the next check in the folded heading and a countdown on a dated row.
+  Hovering or focusing a row with the keyboard reveals its actions in place
+  of the trailing label. On touch screens the actions remain visible.
+  Open a question to answer it in the original chat or sub-chat.
   Reply also focuses that chat’s composer.
   Hovering a Needs you row shows its kind and every outstanding cause.
   The primary action, Wait and Reply sit at the top of
