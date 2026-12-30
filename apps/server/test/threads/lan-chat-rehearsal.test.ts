@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { join, isAbsolute } from "node:path";
-import { mkdtemp, rm, stat, statfs, access } from "node:fs/promises";
+import { mkdtemp, rm, stat, statfs, access, writeFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import {
   heartbeatSession,
@@ -305,6 +305,7 @@ it.runIf(mode !== undefined)(
     const peers = new Set<Peer>();
     const machines = new Set<string>();
     const usage: Record<string, number> = {};
+    let report: string;
     let server: Awaited<ReturnType<typeof start>> | undefined;
 
     let participants:
@@ -608,47 +609,45 @@ it.runIf(mode !== undefined)(
           expect(duration).toBeGreaterThan(0);
       }
 
-      console.log(
-        "LAN_REHEARSAL",
-        JSON.stringify({
-          mode,
-          machines: machines.size,
-          sizeBytes,
-          sha256: file.sha256,
-          verifiedDigests: {
-            original: verifiedOriginal.value.sha256,
-            origin: first.sha256,
-            moved: copy.sha256,
-            recovered: refreshed.sha256,
-          },
-          outcome,
-          startsDuringMove,
-          startsAfterRelease,
-          staleStatus,
-          restartSequence: sequence,
-          nativeAddresses: participants?.addressCount,
-          interruptedAt: sent.interruptedAt,
-          offset: sent.offset,
-          resentBytes: sent.resentBytes,
-          traffic,
-          lanBytes: {
-            upload: sent.lanBytes,
-            origin: first.lanBytes,
-            move: copy.lanBytes,
-            reuse: reused.lanBytes,
-            rehydrate: refreshed.lanBytes,
-          },
-          allocatedFileBytes: {
-            sender: sent.diskBytes,
-            coordinator: (await stat(original)).blocks * 512,
-            origin: first.diskBytes,
-            target: refreshed.diskBytes,
-          },
-          elapsedMs: Math.round(performance.now() - started),
-          timingsMs,
-          maxRSSKiB: { ...usage, coordinator: process.resourceUsage().maxRSS },
-        }),
-      );
+      report = JSON.stringify({
+        mode,
+        machines: machines.size,
+        sizeBytes,
+        sha256: file.sha256,
+        verifiedDigests: {
+          original: verifiedOriginal.value.sha256,
+          origin: first.sha256,
+          moved: copy.sha256,
+          recovered: refreshed.sha256,
+        },
+        outcome,
+        startsDuringMove,
+        startsAfterRelease,
+        staleStatus,
+        restartSequence: sequence,
+        nativeAddresses: participants?.addressCount,
+        interruptedAt: sent.interruptedAt,
+        offset: sent.offset,
+        resentBytes: sent.resentBytes,
+        traffic,
+        lanBytes: {
+          upload: sent.lanBytes,
+          origin: first.lanBytes,
+          move: copy.lanBytes,
+          reuse: reused.lanBytes,
+          rehydrate: refreshed.lanBytes,
+        },
+        allocatedFileBytes: {
+          sender: sent.diskBytes,
+          coordinator: (await stat(original)).blocks * 512,
+          origin: first.diskBytes,
+          target: refreshed.diskBytes,
+        },
+        elapsedMs: Math.round(performance.now() - started),
+        timingsMs,
+        maxRSSKiB: { ...usage, coordinator: process.resourceUsage().maxRSS },
+      });
+      console.log("LAN_REHEARSAL", report);
     } finally {
       const stopped = await Promise.allSettled([
         server?.stop(),
@@ -665,6 +664,12 @@ it.runIf(mode !== undefined)(
       await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
       console.log("LAN_CLEANUP_CONFIRMED");
     }
+
+    await writeFile(
+      join(scratch, `lan-rehearsal-${mode}-${randomUUID()}.json`),
+      report,
+      { flag: "wx", mode: 0o600, flush: true },
+    );
   },
   physical ? 90 * 60_000 : 120000,
 );

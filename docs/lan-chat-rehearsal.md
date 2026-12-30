@@ -55,7 +55,11 @@ Both sides verify exact certificate fingerprints before exchanging test metadata
 
 ## Read the result
 
-Require a passing test **and** successful queue exit. Save the `LAN_REHEARSAL` record. Physical runs require three distinct machines. Neither smoke mode demonstrates traffic between Macs.
+Require a passing test **and** successful queue exit. Physical runs require three distinct machines. Neither smoke mode demonstrates traffic between Macs.
+
+After validation and cleanup, the coordinator writes `lan-rehearsal-<mode>-<uuid>.json` directly under `OMNYO_LAN_SCRATCH`. It creates a new file exclusively with mode `0600` and flushes it before the test returns. The file contains just the JSON after `LAN_REHEARSAL `, including `timingsMs`. A write failure fails the test.
+
+Record existing report names before the run. Identify the single new file for that mode, parse it and compare its bytes with the JSON on stdout when available. Keep a protected copy before releasing scratch. If terminal output is lost, use that file and the matching exit status. Never rerun a physical transfer to recover terminal output.
 
 - A deliberately truncated PUT ends 4 MiB beyond the halfway checkpoint. HEAD and the second PUT must resume at halfway. The source, durable original and all three GETs must agree by SHA-256.
 - The donor process exits before the move. An unavailable LAN must leave placement unchanged. The successful move must stay idle with no free slots. Reopen the database and listener, refuse a stale send, preserve a locally edited copy and rehydrate a clean sibling. Releasing capacity must start the queued stub once.
