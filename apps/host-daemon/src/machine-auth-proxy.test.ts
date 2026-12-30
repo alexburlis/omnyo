@@ -1842,6 +1842,7 @@ describe("startMachineAuthProxy", () => {
           {
             method: "POST",
             headers: {
+              connection: "close",
               "content-length": mib * 1024 * 1024 + 1,
               "x-omnyo-account-pool-token": "fixture",
             },
