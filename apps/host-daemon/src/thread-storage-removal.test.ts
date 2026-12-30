@@ -15,6 +15,12 @@ const fixture = vi.hoisted(() => ({
   calls: [] as string[],
 }));
 
+vi.mock("./managed-files.js", () => ({
+  removeThreadManagedCopies: vi.fn(async () => {
+    fixture.calls.push("remove copies");
+  }),
+}));
+
 vi.mock("node:fs/promises", () => ({
   default: {
     lstat: vi.fn(async (value: string) => {
@@ -94,7 +100,13 @@ it.each(["ignore", "error"] as const)(
   "checks receipt before and after idle inspection with %s missing behavior",
   async (missingDirectory) => {
     await removeThreadStorage({ ...args, missingDirectory });
-    expect(fixture.calls).toEqual(["receipt", "inspect", "receipt", "remove"]);
+    expect(fixture.calls).toEqual([
+      "receipt",
+      "inspect",
+      "receipt",
+      "remove",
+      "remove copies",
+    ]);
   },
 );
 
@@ -162,7 +174,7 @@ it("preserves distinct missing directory contracts", async () => {
   await expect(
     removeThreadStorage({ ...args, missingDirectory: "error" }),
   ).rejects.toMatchObject({ code: "ENOENT" });
-  expect(fixture.calls).toEqual([]);
+  expect(fixture.calls).toEqual(["remove copies"]);
 });
 
 it("propagates unreadable receipt errors without terminating processes", async () => {
@@ -217,5 +229,11 @@ it("retries deferred storage after the target becomes idle", async () => {
   fixture.processState = "idle";
   fixture.calls.length = 0;
   await expect(removeThreadStorage(deferred)).resolves.toBeUndefined();
-  expect(fixture.calls).toEqual(["receipt", "inspect", "receipt", "remove"]);
+  expect(fixture.calls).toEqual([
+    "receipt",
+    "inspect",
+    "receipt",
+    "remove",
+    "remove copies",
+  ]);
 });

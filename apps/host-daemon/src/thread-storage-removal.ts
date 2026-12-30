@@ -9,6 +9,7 @@ import {
   ExpectedCommandDispatchError,
 } from "./command-errors.js";
 import { resolveNonSymlinkDirectoryPath } from "./command-handlers/root-path.js";
+import { removeThreadManagedCopies } from "./managed-files.js";
 import { getSharedDirectoryProcessInspectionSession } from "./native-session-path.js";
 
 async function resolveThreadStoragePath(args: {
@@ -66,7 +67,8 @@ export async function removeThreadStorage(args: {
 }): Promise<void> {
   const storagePath = await resolveThreadStoragePath(args);
 
-  if (storagePath === null) return;
+  if (storagePath === null)
+    return removeThreadManagedCopies(args.rootPath, args.threadId);
   const receiptPath = path.join(storagePath, "storage-retention.json");
 
   async function requireUnretained() {
@@ -122,4 +124,5 @@ export async function removeThreadStorage(args: {
     recursive: true,
     force: args.missingDirectory === "ignore",
   });
+  await removeThreadManagedCopies(args.rootPath, args.threadId);
 }

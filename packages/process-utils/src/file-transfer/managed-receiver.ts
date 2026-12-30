@@ -202,6 +202,7 @@ export async function receiveManagedFile(
   args: Receiver & {
     destinationPath: string;
     openSource: ManagedSource;
+    preserveVerified?: (partial: string) => Promise<void>;
   },
 ) {
   assertManagedFile(args);
@@ -309,6 +310,16 @@ export async function receiveManagedFile(
 
     if (meta.sizeBytes !== offset) throw new Error("Attachment changed");
     check();
+
+    // SAFETY: Capture a verified private copy before the working path can be edited.
+    if (args.preserveVerified) {
+      await args.preserveVerified(partial);
+      await verifyDirectory();
+      await verifyDestination();
+      await assertRevision(file, partial, meta.revision);
+      check();
+    }
+
     // SAFETY: Atomic create-only publication of fresh downloaded bytes. Never link to the original.
     await fs.link(partial, args.destinationPath);
     remove = true;
