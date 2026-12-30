@@ -97,6 +97,7 @@ const hostCommandWakePolicy = {
   "host.device_skills": "never",
   "host.export_device_skill": "never",
   "host.attach_device_skill": "never",
+  "host.stage_managed_file": "never",
   "host.list_skills": "work",
   "host.read_workspace_agent_context": "work",
   "host.delete_skill": "work",

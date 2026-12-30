@@ -2,6 +2,53 @@ import { type PromptInput } from "./shared-types.js";
 
 export class ProjectAttachmentError extends Error {}
 
+export const MANAGED_FILE_PREFIX = ".managed-v1/";
+
+export interface ManagedFileReference {
+  threadId: string;
+  hostId: string;
+  id: string;
+  sha256: string;
+  sizeBytes: number;
+}
+
+export function managedFileKey(file: ManagedFileReference): string {
+  const key =
+    MANAGED_FILE_PREFIX +
+    [file.threadId, file.hostId, file.id, file.sha256, file.sizeBytes].join(
+      "/",
+    );
+
+  if (!parseManagedFileKey(key))
+    throw new ProjectAttachmentError("Invalid managed attachment");
+
+  return key;
+}
+
+export function parseManagedFileKey(key: string): ManagedFileReference | null {
+  if (!key.startsWith(MANAGED_FILE_PREFIX)) return null;
+  const fields = key.slice(MANAGED_FILE_PREFIX.length).split("/");
+  const [threadId, hostId, id, sha256, size] = fields;
+
+  if (
+    fields.length !== 5 ||
+    !threadId ||
+    !hostId ||
+    !id ||
+    !sha256 ||
+    !size ||
+    ![threadId, hostId, id].every((value) =>
+      /^[a-zA-Z0-9_-]{1,128}$/u.test(value),
+    ) ||
+    !/^[a-f0-9]{64}$/u.test(sha256) ||
+    !/^[1-9][0-9]*$/u.test(size) ||
+    !Number.isSafeInteger(Number(size))
+  )
+    return null;
+
+  return { threadId, hostId, id, sha256, sizeBytes: Number(size) };
+}
+
 export function pathLooksRuntimeReadable(path: string): boolean {
   return /^[\\/]|^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(path);
 }

@@ -250,7 +250,9 @@ export function isBareOmnyoRealtimeWs(
   return path === "/ws" || path.startsWith("/ws?") || path.startsWith("/ws/");
 }
 
-export function httpBodyLimit(frame: OpenHttpFrame): number {
+export function httpBodyLimit(
+  frame: OpenHttpFrame | Pick<OpenHttpFrame, "method" | "path" | "target">,
+): number {
   if (frame.target === undefined && frame.method === "POST") {
     switch (frame.path.split("?", 1)[0]) {
       case "/api/v1/plugins/account-pool/http/v1/responses":

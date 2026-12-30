@@ -756,6 +756,7 @@ async function sendThreadMessageWithoutContextClear(
   const threadOwnerUserId = getThread(deps.db, thread.id)?.ownerUserId;
 
   const resolvedUnpreparedInput = await resolvePromptAttachmentReferences({
+    threadId: thread.id,
     db: deps.db,
     dataDir: deps.config.dataDir,
     input: unpreparedInput,

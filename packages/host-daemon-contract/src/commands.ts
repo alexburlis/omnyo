@@ -2442,6 +2442,31 @@ export const hostDaemonCommandRegistry = {
     hostDaemonSkillTreeSchema,
     true,
   ),
+  "host.stage_managed_file": onlineRpc(
+    "host.stage_managed_file",
+    z
+      .object({
+        type: z.literal("host.stage_managed_file"),
+        threadId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u),
+        id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u),
+        name: z.string().min(1).max(1024),
+        sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+        grant: z.string().min(1).max(4096),
+        endpoint: z
+          .object({
+            version: z.literal(1),
+            origins: z.array(z.string().max(512)).min(1).max(64),
+            certificate: z.string().min(1).max(16384),
+            challenge: z.string().min(1).max(256),
+            receipt: z.string().min(1).max(256),
+            expiresAt: z.number().int().positive(),
+          })
+          .strict(),
+      })
+      .strict(),
+    z.object({ path: z.string().min(1) }).strict(),
+  ),
   "host.attach_device_skill": onlineRpc(
     "host.attach_device_skill",
     z

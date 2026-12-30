@@ -4,6 +4,16 @@ import type {
 } from "@omnyo/plugin-sdk";
 import { getOmnyoDesktopInfo } from "./omnyo-desktop";
 
+const originalSelections = new WeakMap<File, File>();
+
+export function rememberNativeSelection(display: File, source: File) {
+  originalSelections.set(display, source);
+}
+
+export function desktopSelection(file: File) {
+  return originalSelections.get(file) ?? file;
+}
+
 export function hasNativeFilePaths(files: readonly File[]): boolean {
   const desktop = getOmnyoDesktopInfo();
 

@@ -5,6 +5,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import type { Editor } from "@tiptap/react";
+import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
 import { nanoid } from "nanoid";
 import {
   isSamePromptDraftAttachment,
@@ -25,6 +26,7 @@ import {
 import {
   getNativeFileResolver,
   hasNativeFilePaths,
+  rememberNativeSelection,
   partitionNativeFiles,
 } from "@/lib/native-files";
 import {
@@ -178,6 +180,7 @@ function withUniqueAttachmentNames(
       lastModified: file.lastModified,
     });
 
+    rememberNativeSelection(renamed, file);
     carryAttachmentObservation(file, renamed);
 
     return renamed;
@@ -428,7 +431,11 @@ export function useAttachmentHistory({
         const text = promptEditorValueFromDoc(currentEditor.state.doc).text;
 
         files.forEach((file, index) => {
-          if (!file.type.startsWith("image/")) return;
+          if (
+            !file.type.startsWith("image/") ||
+            file.size > PROMPT_ATTACHMENT_MAX_BYTES
+          )
+            return;
 
           const label = nextPromptImageAlias({
             text,
@@ -596,7 +603,11 @@ export function useAttachmentHistory({
             onUpdateAttachmentsRef.current
           ) {
             const attachment: PromptDraftAttachment = {
-              type: file.type.startsWith("image/") ? "localImage" : "localFile",
+              type:
+                file.type.startsWith("image/") &&
+                file.size <= PROMPT_ATTACHMENT_MAX_BYTES
+                  ? "localImage"
+                  : "localFile",
               path,
               hostId: targetHostId,
               name: named[index]!.name,

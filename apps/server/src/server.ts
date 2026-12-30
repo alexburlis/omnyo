@@ -112,6 +112,8 @@ import { registerPrivateUpdateFeedRoutes } from "./routes/private-update-feed.js
 import { registerShortEnrollmentRoutes } from "./routes/short-enrollment.js";
 import { registerMachineAccessRoutes } from "./routes/machine-access.js";
 import { registerHostRoutes } from "./routes/hosts.js";
+import { registerManagedAttachmentRoutes } from "./routes/managed-attachments.js";
+import { managedStreamResponse } from "./services/projects/managed-files.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerThreadSectionRoutes } from "./routes/thread-sections.js";
 import { registerThreadGroupRoutes } from "./routes/thread-groups.js";
@@ -1252,6 +1254,13 @@ export function createApp(
       );
     }
   });
+
+  app.on(
+    ["GET", "HEAD", "PUT", "DELETE"],
+    "/internal/managed-files/:id",
+    (context) =>
+      managedStreamResponse(deps, context.req.raw, context.req.param("id")),
+  );
   app.use("*", async (context, next) => {
     captureTrustedRemoteAddress(context);
     const signal = context.req.raw.signal;
@@ -2640,6 +2649,7 @@ export function createApp(
   publicApi.use("/plugins/automations/rpc/:method", botAccess.scriptApproval);
   publicApi.use("/threads/:id/attention", botAccess.plugins);
   publicApi.use("/thread-attention", botAccess.plugins);
+  registerManagedAttachmentRoutes(publicApi, deps);
   registerProjectRoutes(publicApi, deps);
   registerPromptHistoryRoutes(publicApi, deps);
   registerThreadSectionRoutes(publicApi, deps);

@@ -631,6 +631,7 @@ async function runDispatchAttempt(
     args.source.kind === "inline"
   ) {
     const input = await resolvePromptAttachmentReferences({
+      threadId: thread.id,
       db: deps.db,
       dataDir: deps.config.dataDir,
       input: payload.input,

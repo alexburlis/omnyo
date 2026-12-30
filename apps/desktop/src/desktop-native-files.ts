@@ -6,7 +6,13 @@ import {
   type OmnyoDesktopNativeFileClassification,
 } from "@omnyo/desktop-contract";
 import { assertTrustedApplicationIpcSender } from "./desktop-ipc-sender.js";
-import { OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL } from "./desktop-window-command-ipc.js";
+import { selection, uploadDesktopSelection } from "./managed-upload.js";
+import {
+  OMNYO_DESKTOP_UPLOAD_MANAGED_CHANNEL,
+  OMNYO_DESKTOP_CANCEL_MANAGED_CHANNEL,
+  OMNYO_DESKTOP_MANAGED_PROGRESS_CHANNEL,
+  OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL,
+} from "./desktop-window-command-ipc.js";
 
 interface ApplicationNavigation {
   url: string;
@@ -43,6 +49,74 @@ export function registerDesktopNativeFilesIpc(args: {
     };
   }
 
+  const active = new Map<string, AbortController>();
+  ipcMain.handle(OMNYO_DESKTOP_CANCEL_MANAGED_CHANNEL, (event, id: unknown) => {
+    requireSender(event);
+
+    if (typeof id === "string") active.get(event.sender.id + ":" + id)?.abort();
+  });
+  ipcMain.handle(
+    OMNYO_DESKTOP_UPLOAD_MANAGED_CHANNEL,
+    async (event, payload: unknown) => {
+      const admitted = requireSender(event);
+      const input = selection.parse(payload);
+
+      if (!path.isAbsolute(input.path))
+        throw new Error("Missing native file selection.");
+      const key = event.sender.id + ":" + input.id;
+
+      if (active.has(key))
+        throw new Error("File transfer already in progress.");
+      const controller = new AbortController();
+      active.set(key, controller);
+      const cancel = () => controller.abort();
+
+      const current = () => {
+        const now = requireSender(event);
+
+        if (
+          now.frame !== admitted.frame ||
+          now.frameUrl !== admitted.frameUrl ||
+          now.serverGeneration !== admitted.serverGeneration ||
+          now.navigationGeneration !== admitted.navigationGeneration
+        ) {
+          cancel();
+          throw new Error("The selected server changed.");
+        }
+      };
+
+      event.sender.once("destroyed", cancel);
+      event.sender.once("did-start-navigation", cancel);
+
+      try {
+        const attachment = await uploadDesktopSelection(input, {
+          origin: admitted.url,
+          signal: controller.signal,
+          current,
+          request: (url, init) => event.sender.session.fetch(url, init),
+          progress: (message) => {
+            current();
+            event.sender.send(OMNYO_DESKTOP_MANAGED_PROGRESS_CHANNEL, {
+              id: input.id,
+              message,
+            });
+          },
+        });
+
+        current();
+
+        return attachment;
+      } catch {
+        throw new Error(
+          "Transfer stopped. Check the original file, LAN connection and destination space, then retry.",
+        );
+      } finally {
+        active.delete(key);
+        event.sender.removeListener("destroyed", cancel);
+        event.sender.removeListener("did-start-navigation", cancel);
+      }
+    },
+  );
   ipcMain.handle(
     OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL,
     // oxlint-disable-next-line anti-slop/no-unknown-parameters
