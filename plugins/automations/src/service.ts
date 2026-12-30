@@ -177,11 +177,11 @@ function computeNextRunAt(
   });
 }
 
-async function assertNotRecursiveCreation(
+async function readAutomationCreator(
   api: Pick<ServiceApi, "sdk">,
   db: Db,
   createdByThreadId: string | undefined,
-): Promise<void> {
+) {
   if (createdByThreadId === undefined) return;
 
   if (listRunningAutomationRunsByThread(db, createdByThreadId).length > 0) {
@@ -195,6 +195,72 @@ async function assertNotRecursiveCreation(
   if (thread.originPluginId === "automations") {
     throw new Error("Automation-spawned threads cannot create automations");
   }
+
+  return thread;
+}
+
+type AgentRequest = Extract<AutomationExecutionRequest, { mode: "agent" }>;
+
+type ChatDefault =
+  | {
+      kind: "creator";
+      projectId: string;
+      thread: Awaited<ReturnType<typeof readAutomationCreator>>;
+    }
+  | { kind: "existing"; threadId: string | null };
+
+async function resolveAgentWrite(
+  api: ServiceApi,
+  execution: AgentRequest,
+  newChatPerRun: boolean | undefined,
+  fallback: ChatDefault,
+): Promise<AgentRequest> {
+  const { environment } = execution;
+  let targetThreadId = execution.targetThreadId;
+
+  if (newChatPerRun && targetThreadId)
+    throw new Error("Cannot combine --target-thread with --new-chat-per-run.");
+
+  if (!newChatPerRun && !targetThreadId) {
+    if (fallback.kind === "creator") {
+      if (!fallback.thread || fallback.thread.projectId !== fallback.projectId)
+        throw new Error(
+          "Choose --target-thread in the scheduled project or use --new-chat-per-run.",
+        );
+
+      targetThreadId = fallback.thread.id;
+    } else {
+      targetThreadId = fallback.threadId ?? undefined;
+    }
+
+    if (targetThreadId && environment.type !== "project-default") {
+      const thread =
+        fallback.kind === "creator"
+          ? fallback.thread
+          : await api.sdk.threads.get({ threadId: targetThreadId });
+
+      if (
+        environment.type !== "reuse" ||
+        environment.environmentId !== thread?.environmentId
+      )
+        throw new Error(
+          "The requested workspace differs from the chat. Choose --target-thread or explicitly use --new-chat-per-run.",
+        );
+    }
+  }
+
+  await resolvePermissionMode(
+    api,
+    execution.providerId,
+    execution.permissionMode,
+    providerRoutingForEnvironment(environment),
+  );
+
+  if (!targetThreadId) return execution;
+
+  await assertAutomationTargetThreadAllowed(api, targetThreadId);
+
+  return { ...execution, targetThreadId };
 }
 
 type ResolvedStoredExecution = {
@@ -821,22 +887,27 @@ export function createAutomationService(args: {
       const project = await requireProjectAvailable(api, payload.projectId);
       const now = Date.now();
       validateTrigger(payload.trigger, now);
-      await assertNotRecursiveCreation(api, db, payload.createdByThreadId);
 
-      if (payload.execution.mode === "agent") {
-        await resolvePermissionMode(
+      const creator = await readAutomationCreator(
+        api,
+        db,
+        payload.createdByThreadId,
+      );
+
+      let execution = payload.execution;
+
+      if (execution.mode === "script" && payload.newChatPerRun)
+        throw new Error("--new-chat-per-run requires an agent automation.");
+
+      if (execution.mode === "agent") {
+        execution = await resolveAgentWrite(
           api,
-          payload.execution.providerId,
-          payload.execution.permissionMode,
-          providerRoutingForEnvironment(payload.execution.environment),
+          execution,
+          payload.newChatPerRun,
+          creator || payload.origin === "agent"
+            ? { kind: "creator", projectId: payload.projectId, thread: creator }
+            : { kind: "existing", threadId: null },
         );
-
-        if (payload.execution.targetThreadId !== undefined) {
-          await assertAutomationTargetThreadAllowed(
-            api,
-            payload.execution.targetThreadId,
-          );
-        }
       }
 
       const automationId = createAutomationId();
@@ -844,10 +915,10 @@ export function createAutomationService(args: {
       const stored = await resolveStoredExecution({
         pluginDataDir,
         automationId,
-        execution: payload.execution,
+        execution,
         defaultWorkingDirectory:
-          payload.execution.mode === "script" &&
-          payload.execution.workingDirectory === undefined
+          execution.mode === "script" &&
+          execution.workingDirectory === undefined
             ? defaultScriptWorkingDirectory(project, await executionHostId())
             : AUTOMATION_STORAGE_WORKING_DIRECTORY,
       });
@@ -937,32 +1008,42 @@ export function createAutomationService(args: {
         patch.trigger = input.trigger;
       }
 
-      if (input.execution !== undefined) {
-        if (input.execution.mode === "agent") {
-          await resolvePermissionMode(
-            api,
-            input.execution.providerId,
-            input.execution.permissionMode,
-            providerRoutingForEnvironment(input.execution.environment),
-          );
+      if (
+        input.newChatPerRun &&
+        input.execution?.mode !== "agent" &&
+        input.agent?.target?.type !== "environment"
+      )
+        throw new Error(
+          "--new-chat-per-run requires an agent workspace and cannot be combined with --target-thread.",
+        );
 
-          if (input.execution.targetThreadId !== undefined) {
-            await assertAutomationTargetThreadAllowed(
-              api,
-              input.execution.targetThreadId,
-            );
-          }
+      if (input.execution !== undefined) {
+        let execution = input.execution;
+
+        if (execution.mode === "agent") {
+          execution = await resolveAgentWrite(
+            api,
+            execution,
+            input.newChatPerRun,
+            {
+              kind: "existing",
+              threadId:
+                currentExecution.mode === "agent"
+                  ? current.targetThreadId
+                  : current.createdByThreadId,
+            },
+          );
         }
 
         const stored = await resolveStoredExecution({
           pluginDataDir,
           automationId: current.id,
-          execution: input.execution,
+          execution,
           defaultWorkingDirectory:
             currentExecution.mode === "script"
               ? currentExecution.workingDirectory
-              : input.execution.mode === "script" &&
-                  input.execution.workingDirectory === undefined
+              : execution.mode === "script" &&
+                  execution.workingDirectory === undefined
                 ? defaultScriptWorkingDirectory(
                     project,
                     await executionHostId(),
@@ -975,6 +1056,16 @@ export function createAutomationService(args: {
       }
 
       if (input.agent !== undefined) {
+        if (
+          input.agent.target?.type === "environment" &&
+          current.targetThreadId &&
+          !input.newChatPerRun
+        ) {
+          throw new Error(
+            "Changing the workspace would detach this chat. Choose --target-thread or explicitly use --new-chat-per-run.",
+          );
+        }
+
         const updatedExecution = applyAgentExecutionUpdate(
           currentExecution,
           input.agent,

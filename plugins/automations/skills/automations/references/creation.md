@@ -21,11 +21,20 @@ Agent mode flags:
 --service-tier <tier>          Literal tier id the provider lists, including none
 --clear-service-tier           Clear the tier; cannot combine with --service-tier
 --permission-mode <mode>       accept-edits, auto, or full
---target-thread <id>           Reuse/re-prompt an existing thread
+--target-thread <id>           Send all runs to this existing chat
+--new-chat-per-run             Open a separate chat for every run
 --environment <id-or-path>     Existing environment ID or unmanaged workspace path
 --new-environment <kind>       Create a new environment (worktree)
 --base-branch <branch>         Base branch for new managed worktrees
 ```
+
+An agent schedule created in a chat defaults to that chat, even across
+multiple one-time schedules. You can omit the workspace or supply the current
+environment ID. To use another workspace, choose an existing chat there with
+`--target-thread` alone. A path or new worktree requires `--new-chat-per-run`
+when scheduling from a chat. Never combine that flag with `--target-thread`.
+Outside a chat, pass `--target-thread` to reuse one conversation. Otherwise
+each run starts a new chat. Existing schedules keep their saved behavior.
 
 When `--permission-mode` is omitted, the plugin chooses Approve for me
 (`auto`) when the provider supports it and otherwise uses Full Access

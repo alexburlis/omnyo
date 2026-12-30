@@ -550,6 +550,7 @@ export const createAutomationInputSchema = z
     execution: automationExecutionRequestSchema,
     origin: automationOriginSchema,
     createdByThreadId: z.string().min(1).optional(),
+    newChatPerRun: z.literal(true).optional(),
   })
   .strict();
 
@@ -567,6 +568,7 @@ export const updateAutomationInputSchema = z
     trigger: automationTriggerSchema.optional(),
     execution: automationExecutionRequestSchema.optional(),
     agent: agentExecutionUpdateSchema.optional(),
+    newChatPerRun: z.literal(true).optional(),
     script: scriptExecutionUpdateSchema.optional(),
   })
   .strict()

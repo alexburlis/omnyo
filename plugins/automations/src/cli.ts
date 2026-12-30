@@ -144,7 +144,13 @@ const AGENT_OPTIONS = {
   "target-thread": {
     type: "string",
     placeholder: "thread-id",
-    description: "Re-prompt this existing thread instead of spawning one",
+    description:
+      "Send each check to this chat. Defaults to the chat creating the schedule.",
+  },
+  "new-chat-per-run": {
+    type: "boolean",
+    description:
+      "Start a separate chat for each run. Cannot be combined with --target-thread.",
   },
   environment: {
     type: "string",
@@ -225,6 +231,7 @@ interface AgentOptionValues {
   "clear-service-tier": boolean | undefined;
   "permission-mode": PermissionMode | undefined;
   "target-thread": string | undefined;
+  "new-chat-per-run": boolean | undefined;
   environment: string | undefined;
   "new-environment": "worktree" | undefined;
   "base-branch": string | undefined;
@@ -421,6 +428,13 @@ function validateAgentTargetOptions(options: AgentOptionValues): void {
 
   if (targetThread !== undefined) {
     requireOptionValue("target-thread", targetThread);
+
+    if (options["new-chat-per-run"]) {
+      throw cliError(
+        "Cannot combine --target-thread with --new-chat-per-run.",
+        "unexpected_argument",
+      );
+    }
   }
 
   if (environment !== undefined) requireOptionValue("environment", environment);
@@ -754,18 +768,7 @@ async function buildExecution(
     };
   }
 
-  if (
-    options.provider !== undefined ||
-    options.model !== undefined ||
-    options.reasoning !== undefined ||
-    options["service-tier"] !== undefined ||
-    options["clear-service-tier"] === true ||
-    options["permission-mode"] !== undefined ||
-    options["target-thread"] !== undefined ||
-    options.environment !== undefined ||
-    options["new-environment"] !== undefined ||
-    options["base-branch"] !== undefined
-  ) {
+  if (hasAgentOptions(options)) {
     throw cliError(
       "Script automations do not accept agent execution flags.",
       "unexpected_argument",
@@ -831,6 +834,7 @@ function hasAgentOptions(options: AgentOptionValues): boolean {
     options["clear-service-tier"] || undefined,
     options["permission-mode"],
     options["target-thread"],
+    options["new-chat-per-run"] || undefined,
     options.environment,
     options["new-environment"],
     options["base-branch"],
@@ -926,6 +930,7 @@ async function buildAgentExecutionUpdate(
       threadId: requireOptionValue("target-thread", options["target-thread"]),
     };
   } else if (
+    options["new-chat-per-run"] ||
     options.environment !== undefined ||
     options["new-environment"] !== undefined
   ) {
@@ -950,6 +955,8 @@ async function buildUpdateRequest(
 }> {
   const projectId = requireProjectId(options.project, ctx);
   const request: UpdateAutomationInput = { projectId, automationId };
+
+  if (options["new-chat-per-run"]) request.newChatPerRun = true;
 
   if (options.name !== undefined) request.name = options.name;
 
@@ -1068,6 +1075,7 @@ function printAutomation(
 
   if (automation.execution.mode === "agent") {
     lines.push(
+      `  Chat:      ${automation.execution.targetThreadId ?? "New chat per run"}`,
       `  Provider:  ${automation.execution.providerId}`,
       `  Model:     ${automation.execution.model}`,
       `  Reasoning: ${automation.execution.reasoningLevel}`,
@@ -1255,7 +1263,7 @@ export function registerAutomationCli(args: {
         create: cliCommand({
           summary: "Create an automation",
           description:
-            "Pick exactly one schedule flag and one execution mode: agent (--prompt --provider --model) or script (--script or --script-file).",
+            "Agent checks scheduled from a chat return to it by default. Choose one schedule and either an agent (--prompt --provider --model) or a script (--script or --script-file).",
           options: {
             project: PROJECT_OPTION,
             name: {
@@ -1296,6 +1304,9 @@ export function registerAutomationCli(args: {
                 trigger: buildTrigger(input.options),
                 execution,
                 origin: ctx.threadId ? "agent" : "human",
+                ...(input.options["new-chat-per-run"]
+                  ? { newChatPerRun: true }
+                  : {}),
                 ...(ctx.threadId ? { createdByThreadId: ctx.threadId } : {}),
               };
 
@@ -1389,7 +1400,7 @@ export function registerAutomationCli(args: {
         update: cliCommand({
           summary: "Update automation configuration",
           description:
-            "Patch an existing agent or script with any subset of its flags; omitted settings keep their values. --prompt --provider --model together replace the execution with a new agent, and script flags on an agent automation replace it with a script (--script/--script-file required).",
+            "Partial updates keep omitted settings. --prompt --provider --model together replace agent settings and keep the chat target. Use --new-chat-per-run to detach it. Switching to a script requires --script or --script-file.",
           positionals: [AUTOMATION_ID_POSITIONAL],
           options: {
             project: PROJECT_OPTION,

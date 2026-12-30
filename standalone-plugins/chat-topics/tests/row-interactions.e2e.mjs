@@ -2981,6 +2981,20 @@ try {
       "the selection reaches Omnyo in display order, skips group rows, adopts Omnyo's clear and empties on unmount",
     );
 
+    await patchThread("human", {
+      originPluginId: "automations",
+      experimental_work: work("needs-you", {
+        requiredInput: [{ id: "q", kind: "question", label: "Choose scope" }],
+        activity: [{ id: "turn", kind: "turn", label: "Working", phase: "running" }],
+      }),
+    });
+    await row("human").locator(".ct-row-title").dblclick();
+    await input.waitFor();
+    await input.fill("Pending check");
+    await input.press("Enter");
+    await row("human").locator(".ct-row-title", { hasText: "Pending check" }).waitFor();
+    checks.push("A grouped automation with a pending question can be renamed");
+
     await folder.click({ button: "right" });
     await page.locator('[data-group-action="ungroup"]').click();
     await folder.waitFor({ state: "detached" });
@@ -3091,6 +3105,8 @@ try {
       ];
       fixture.append(4);
       fixture.patch("extra-0", {
+        title: "Pick a database",
+        displayTitle: "Pick a database",
         experimental_attention: { requiredCount: 1, optionalCount: 0 },
       });
     });
@@ -3193,6 +3209,8 @@ try {
     await page.locator(".ct-list").waitFor();
 
     const projectRows = page.locator(".ct-row[data-needs-you]");
+    await patchThread("error", { experimental_work: work("failed") });
+    await page.locator('.ct-row[data-failed-row] [data-sidebar-thread-id="error"]').waitFor();
 
     for (const id of waitingIds)
       await patchThread(id, {
@@ -3428,8 +3446,23 @@ try {
     await waiting.locator('[data-feed-row="callback"]').waitFor();
 
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
+    await patchThread("human", { originPluginId: "automations" });
     await title.dblclick();
+    await input.waitFor();
+    assert.equal(await input.inputValue(), "Needs input");
+    await input.fill("Question pending");
+    await input.press("Enter");
+    await title.filter({ hasText: "Question pending" }).waitFor();
+    assert.equal(await page.evaluate(() => globalThis.__rowInteractions.answers.length), 0);
+    await title.dblclick();
+    assert.equal(await input.inputValue(), "Question pending");
+    await input.press("Escape");
+    await patchThread("human", { originPluginId: null });
+    await page.locator('[data-feed-row="human"] [data-bot-origin]').waitFor({ state: "detached" });
+    const surface = page.locator('[data-feed-row="human"] > .ctf-row-surface').first();
+    await surface.dispatchEvent("dblclick", { bubbles: true });
     assert.equal(await page.locator("[data-sidebar-rename-editor]").count(), 0);
+    checks.push("Needs you allows title rename and protects the card body");
     await title.evaluate((node) => {
       node.click();
       const comment = document.createElement("textarea");

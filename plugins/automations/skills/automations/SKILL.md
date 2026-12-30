@@ -7,12 +7,19 @@ description: "Schedule or manage recurring and one-shot Omnyo agent or script au
 
 An automation is a scheduled task. When due it runs in one of two modes:
 
-agent Spawn a thread or re-prompt a target thread with a configured prompt.
+agent Send a scheduled prompt to the current chat by default.
 script Run a stored script on its execution host and capture stdout/stderr/exit.
 
 Use the top-level `omnyo automation` command. The CLI routes it to this plugin.
 
 Pass `--project` explicitly for every automation command. Inside a thread, automations are stamped origin `agent` and record the creating thread automatically. Threads created by automations cannot create automations, and neither can a thread while an automation run is executing in it; once that run finishes, the thread can create automations again.
+
+Keep repeated checks in one chat. When scheduling from this chat, omit the
+target for every checkpoint. If the owner requests a dedicated monitoring
+chat, create it once and pass the same `--target-thread <id>` to every check.
+Use `--new-chat-per-run` only when the owner explicitly requests a separate chat
+for each run. Never use it to bypass a workspace conflict. Verify the saved
+`execution.targetThreadId` before reporting the schedule.
 
 Personal supports automations with `--project proj_personal`. Use `omnyo project list --include-personal --json` to include it in discovery; an empty default project list does not mean Personal is unavailable.
 
