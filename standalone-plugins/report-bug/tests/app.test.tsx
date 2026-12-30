@@ -71,7 +71,7 @@ describe("report-bug UI and optimistic submission", () => {
 
     const rpc = makeDefaultHandlers();
 
-    const slot = renderSlot<Record<string, never>, typeof rpcContract>(
+    const slot = renderSlot(
       captured.settingsSections[0]!,
       {},
       {
