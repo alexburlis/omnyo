@@ -2740,3 +2740,46 @@ describe("canonical inbox classification and counting", () => {
     ).toBe("archive");
   });
 });
+
+it("keeps a delegated task as one running entry until the callback source stops", () => {
+  const input = family({ waits: [wait()] });
+
+  const working = projectInboxFamily({
+    ...input,
+    chats: [
+      chat({
+        running: true,
+        working: true,
+        runningLabel: "1 agent working",
+        delegated: {
+          label: "working",
+          threadId: "child",
+          text: "1 agent working",
+        },
+      }),
+    ],
+  });
+
+  expect(working).toMatchObject({
+    state: "working",
+    view: "running",
+    running: { label: "1 agent working" },
+  });
+  expect(projectInboxFamily(input).view).toBe("waiting");
+
+  for (const label of ["blocked", "needs-you"]) {
+    const issue = projectInboxFamily({
+      ...input,
+      chats: [
+        chat({ delegated: { label, threadId: "child", text: "Check child" } }),
+      ],
+    });
+
+    expect(issue).toMatchObject({
+      state: label,
+      view: "inbox",
+      reason: { threadId: "child" },
+    });
+    expect(issue.card?.questionIds).toEqual([]);
+  }
+});

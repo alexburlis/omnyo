@@ -982,6 +982,64 @@ describe("Account Pool settings", () => {
     );
   });
 
+  it("finishes re-login across countdown ticks and a pending poll", async () => {
+    const existing = account({ provider: "codex", label: "Existing" });
+    const first = deferred<{ status: "pending" }>();
+
+    const poll = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValue({ status: "complete", account: existing });
+
+    const slot = render([existing], {
+      "codexLogin.start": () => ({ ...codexLoginStart(), intervalMs: 5_000 }),
+      "codexLogin.poll": poll,
+    });
+
+    fireEvent.pointerDown(
+      await slot.findByRole("button", { name: "Existing actions" }),
+    );
+    const signIn = await slot.findByText("Sign in again…");
+    vi.useFakeTimers();
+
+    try {
+      await act(async () => {
+        fireEvent.click(signIn);
+      });
+
+      const advance = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      for (let tick = 0; tick < 6; tick++) await advance(1_000);
+      expect(poll).toHaveBeenCalledTimes(1);
+      await act(async () => first.resolve({ status: "pending" }));
+
+      for (let tick = 0; tick < 5; tick++) await advance(1_000);
+      expect(slot.getByText("Signed in again to Existing")).toBeTruthy();
+      await advance(5_000);
+      expect(poll).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers a restart if the login status request throws", async () => {
+    const slot = render([], {
+      "codexLogin.start": () => ({ ...codexLoginStart(), intervalMs: 1 }),
+      "codexLogin.poll": () => {
+        throw new Error("Connection interrupted");
+      },
+    });
+
+    await startCodexFromMenu(slot);
+    expect(
+      await slot.findByRole("button", { name: "Start again" }),
+    ).toBeTruthy();
+    expect(slot.queryByText(/Waiting for you to authorize/)).toBeNull();
+  });
+
   it("offers a fresh Codex login after device-code polling fails", async () => {
     let starts = 0;
 

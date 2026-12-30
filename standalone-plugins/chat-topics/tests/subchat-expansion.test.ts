@@ -58,3 +58,9 @@ describe("subchat expansion", () => {
     assert.equal("chat-4" in stored, false);
   });
 });
+
+it("reveals working children unless explicitly collapsed", () => {
+  const active = buildTree([chat("p", "working"), chat("c", "working", { parentThreadId: "p" })]);
+  assert.ok(expandedThreads(active, new Set(), {}).has("p"));
+  assert.ok(!expandedThreads(active, new Set(), { p: false }).has("p"));
+});

@@ -11,6 +11,7 @@ import {
 } from "@omnyo/db";
 import {
   buildInboxSnapshot,
+  delegatedActivity,
   formatErrorWithCode,
   isGenericFailureReason,
   isChatStallReceipt,
@@ -31,7 +32,7 @@ import { readActiveRootWorkSignals } from "../threads/thread-work.js";
 import { ThreadWorkFacts } from "../threads/thread-work-facts.js";
 import { resolveFailedTurnDetails } from "../threads/turn-failed.js";
 import { isAdmittingToInbox } from "./admission.js";
-import { type InboxThreadRow } from "./family.js";
+import { listFamilyThreads, type InboxThreadRow } from "./family.js";
 import { readTurnProgress } from "./turn-progress.js";
 import {
   getLatestMove,
@@ -230,6 +231,36 @@ export function collectInboxEntries(
       (entry) => [entry.id, entry],
     ),
   );
+
+  const families = listFamilyThreads(db, memberIds, {
+    excludeHandoffPredecessors: true,
+  });
+
+  const children = roots.flatMap((root) =>
+    (families.get(root.id) ?? [])
+      .filter(
+        (row) =>
+          row.ownerUserId === root.ownerUserId &&
+          row.parentThreadId !== null &&
+          row.visibility === "visible" &&
+          row.archivedAt === null &&
+          row.shelvedAt === null &&
+          row.originKind === null,
+      )
+      .map((row) => row.id),
+  );
+
+  const childEntries = children.length
+    ? toThreadListEntryResponses(deps, {
+        threads: listThreadsWithPendingInteractionState(db, {
+          threadIds: children,
+          includeHidden: false,
+        }),
+        workFacts,
+      })
+    : [];
+
+  const delegated = delegatedActivity([...entries.values(), ...childEntries]);
 
   const disconnectedHostIds = new Set<string>();
 
@@ -464,6 +495,19 @@ export function collectInboxEntries(
     const pluginWaits = rootSignals?.pluginWaits ?? [];
 
     const members = [root];
+    const display = delegated.get(root.id)?.work;
+    const sourceId = display?.nextActors[0]?.id;
+
+    const agents =
+      display?.primary.label === "working"
+        ? display.nextActors.flatMap((actor) =>
+            actor.id
+              ? [{ threadId: actor.id, ...readTurnProgress(db, actor.id) }]
+              : [],
+          )
+        : [];
+
+    const childTurn = agents[0];
 
     const chats: InboxChatFacts[] = members.map((member) => {
       const entry = entries.get(member.id);
@@ -501,7 +545,9 @@ export function collectInboxEntries(
         runtime === "stopping";
 
       const working =
-        liveTurn || (failure === undefined && (work?.activity.length ?? 0) > 0);
+        liveTurn ||
+        display?.primary.label === "working" ||
+        (failure === undefined && (work?.activity.length ?? 0) > 0);
 
       const running =
         working ||
@@ -555,9 +601,26 @@ export function collectInboxEntries(
         hidden: member.visibility === "hidden",
         running,
         working,
+        ...(display && sourceId
+          ? {
+              delegated: {
+                label: display.primary.label,
+                text: display.primary.reason.text,
+                threadId: sourceId,
+              },
+            }
+          : {}),
         runningLabel:
-          turn?.note ?? work?.activity[0]?.label ?? producer?.label ?? null,
-        runningProgress: turn?.progress ?? null,
+          (childTurn
+            ? [display?.primary.reason.text, childTurn.note]
+                .filter(Boolean)
+                .join(" · ")
+            : null) ??
+          turn?.note ??
+          work?.activity[0]?.label ??
+          producer?.label ??
+          null,
+        runningProgress: childTurn?.progress ?? turn?.progress ?? null,
         ...(work?.interactiveOnly &&
           work.primary.label === "blocked" && {
             blockedLabel: work.primary.reason.text,
@@ -783,7 +846,14 @@ export function collectInboxEntries(
             },
     };
 
-    result.push(projectInboxFamily(facts));
+    const projected = projectInboxFamily(facts);
+
+    if (projected.running && agents.length)
+      projected.running.agents = agents.map(({ threadId, note }) => ({
+        threadId,
+        note,
+      }));
+    result.push(projected);
   }
 
   return result;

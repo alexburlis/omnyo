@@ -27,6 +27,8 @@ import {
 } from "./explicit-driver.js";
 import {
   agentRequest,
+  entryOf,
+  snapshot,
   endTurn,
   ownerSend,
   pendingSubmitCount,
@@ -88,6 +90,14 @@ describe("a waited-on sub-chat reports through its condition", () => {
       expect(registered.status).toBe(200);
       await endTurn(world, parentTurn, "completed");
       expect(pendingSubmitCount(world, parent.id)).toBe(0);
+
+      const current = await snapshot(world);
+      expect(entryOf(current, parent.id)).toMatchObject({
+        state: "working",
+        view: "running",
+        running: { agents: [{ threadId: child.id }] },
+      });
+      expect(entryOf(current, child.id)).toBeNull();
 
       await endTurn(world, childTurn, "completed");
       await settle(world, parent.id);
