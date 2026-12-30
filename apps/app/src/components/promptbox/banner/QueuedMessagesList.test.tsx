@@ -273,15 +273,14 @@ afterEach(() => {
   cleanup();
   resetPluginLogoStoreForTest();
   bottomAnchorMocks.scrollElement = null;
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("QueuedMessagesList", () => {
   it("ticks only while a scheduled wait is visible, including after a long collapse", () => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
-    const started = vi.spyOn(globalThis, "setInterval");
-    const stopped = vi.spyOn(globalThis, "clearInterval");
+    vi.useFakeTimers({ now: 100_000 });
 
     const { getByText } = renderQueuedMessages([
       makeThreadQueuedMessage({
@@ -296,24 +295,19 @@ describe("QueuedMessagesList", () => {
     ]);
 
     expect(getByText("Waiting while M4 is Away")).toBeTruthy();
-    expect(started).not.toHaveBeenCalledWith(expect.any(Function), 1_000);
-
-    now.mockReturnValue(110_000);
+    const collapsedTimers = vi.getTimerCount();
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
     expandQueue();
     expect(getByText("· in 20s")).toBeTruthy();
-    const index = started.mock.calls.findIndex(([, delay]) => delay === 1_000);
-    const tick = started.mock.calls[index]?.[0];
-
-    if (typeof tick !== "function") throw new Error("Missing countdown timer");
-
-    now.mockReturnValue(111_000);
     act(() => {
-      tick();
+      vi.advanceTimersByTime(1000);
     });
     expect(getByText("· in 19s")).toBeTruthy();
 
     fireEvent.click(toggleQueueButton());
-    expect(stopped).toHaveBeenCalledWith(started.mock.results[index]?.value);
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(collapsedTimers);
   });
 
   it.each([

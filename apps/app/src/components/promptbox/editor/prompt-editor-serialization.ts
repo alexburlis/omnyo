@@ -737,6 +737,9 @@ export function promptCommandResourceFromSuggestion({
     source: suggestion.source,
     origin: suggestion.origin,
     label: suggestion.name,
+    ...(suggestion.skillSelection
+      ? { skillSelection: suggestion.skillSelection }
+      : {}),
     argumentHint: suggestion.argumentHint,
   };
 }

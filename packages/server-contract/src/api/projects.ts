@@ -342,7 +342,20 @@ export const providerCommandOriginSchema = z.enum([
 
 export type ProviderCommandOrigin = z.infer<typeof providerCommandOriginSchema>;
 
+const skillChoiceSchema = z.object({
+  id: z.string().regex(/^[a-f0-9]{64}$/u),
+  label: z.string().min(1).max(100),
+  kind: z.enum(["global", "device", "plugin"]),
+  description: z.string(),
+  revision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
+  unavailable: z.boolean().optional(),
+});
+
 export const providerCommandSchema = z.object({
+  skillChoices: z.array(skillChoiceSchema).optional(),
   name: z.string(),
   source: providerCommandSourceSchema,
   origin: providerCommandOriginSchema,
@@ -387,6 +400,20 @@ export function providerCommandSectionRank(cmd: {
 }
 
 export const commandListResponseSchema = z.object({
+  skillStatus: z
+    .object({
+      offline: z.array(
+        z.object({
+          name: z.string(),
+          label: z.string(),
+          expiresAt: z.number(),
+        }),
+      ),
+      devicesIncomplete: z.boolean(),
+      globalUnavailable: z.boolean(),
+      pending: z.boolean(),
+    })
+    .optional(),
   commands: z.array(providerCommandSchema),
 });
 
@@ -407,6 +434,12 @@ export type CommandCatalogResponse = z.infer<
 
 export const projectCommandsQuerySchema = z
   .object({
+    verifySkillId: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
+    verifySkill: z.string().min(1).max(128).optional(),
+    retrySkills: z.literal("1").optional(),
     ...projectWorkspaceRoutingFields,
     provider: z.string().min(1),
   })

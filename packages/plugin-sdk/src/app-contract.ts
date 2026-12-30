@@ -3443,6 +3443,13 @@ export type ComposerMention = {
   | {
       kind: "command";
       trigger: "/" | "$";
+      skillSelection?: {
+        version: 1;
+        id: string;
+        revision: string;
+        label: string;
+        environmentId?: string;
+      };
       name: string;
       source: "skill" | "command";
       origin: "builtin" | "project" | "user";

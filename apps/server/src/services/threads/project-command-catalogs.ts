@@ -8,7 +8,16 @@ import type {
   HostDaemonServerWsMessage,
 } from "@omnyo/host-daemon-contract";
 import { getHost } from "@omnyo/db";
-import { resolveDeviceSkills } from "../skills/device-skills.js";
+import {
+  projectChoices,
+  verifyChoices,
+  selectionChanged,
+  type SkillSources,
+} from "../skills/skill-choices.js";
+import {
+  resolveDeviceCandidates,
+  isCurrentDevice,
+} from "../skills/device-skills.js";
 import { ApiError } from "../../errors.js";
 import { ALL_USERS_AUDIENCE } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
@@ -56,6 +65,7 @@ type CatalogDiscovery =
 interface CatalogEntry {
   scope: CatalogScope;
   snapshot: CommandCatalogResponse;
+  sources?: SkillSources;
   bindingVersion: number;
   bytes: number;
   failedUntil: number | null;
@@ -183,7 +193,74 @@ export class ProjectCommandCatalogs {
   snapshot(request: CatalogRequest): CommandCatalogResponse {
     const entry = this.track(request);
 
-    return entry?.snapshot ?? { state: "ready", commands: [] };
+    if (!entry) return { state: "ready", commands: [] };
+
+    if (request.retrySkills && entry.discovery.kind === "idle")
+      this.schedule(entry);
+
+    if (!entry.sources || !request.ownerUserId) return entry.snapshot;
+
+    return projectChoices(
+      this.deps,
+      this.skillScope(entry, request),
+      entry.sources,
+      entry.snapshot,
+    );
+  }
+
+  private skillScope(entry: CatalogEntry, request: CatalogRequest) {
+    return {
+      target: entry.scope.hostId,
+      owner: request.ownerUserId!,
+      project: request.projectId,
+      provider: request.provider,
+      ...(request.environmentId
+        ? { environmentId: request.environmentId, workspace: entry.scope.cwd }
+        : {}),
+    };
+  }
+
+  async verify(request: CatalogRequest, name: string) {
+    const entry = this.track(request);
+
+    if (!entry?.sources || !request.ownerUserId) throw selectionChanged();
+    const version = entry.bindingVersion;
+    const sources = entry.sources;
+    const scope = this.skillScope(entry, request);
+    const snapshot = projectChoices(this.deps, scope, sources, entry.snapshot);
+
+    const verified = await verifyChoices(
+      this.deps,
+      scope,
+      sources,
+      snapshot,
+      name,
+      request.verifySkillId,
+    );
+
+    if (
+      this.disposed ||
+      entry.sources !== sources ||
+      this.rebind(entry) !== "current" ||
+      version !== entry.bindingVersion ||
+      this.entries.get(entry.scope.key) !== entry
+    )
+      throw selectionChanged();
+
+    const current = projectChoices(
+      this.deps,
+      scope,
+      sources,
+      entry.snapshot,
+    ).commands.find((c) => c.name === name && c.source === "skill");
+
+    if (
+      JSON.stringify(current?.skillChoices?.map((c) => c.id)) !==
+      JSON.stringify(verified.commands[0]?.skillChoices?.map((c) => c.id))
+    )
+      throw selectionChanged();
+
+    return verified;
   }
 
   async complete(request: CatalogRequest): Promise<CommandListResponse> {
@@ -191,6 +268,13 @@ export class ProjectCommandCatalogs {
 
     if (entry === null) return { commands: [] };
     const response = await this.schedule(entry);
+
+    if (entry.sources?.globalUnavailable)
+      throw new ApiError(
+        503,
+        "global_skills_unavailable",
+        "Global skills unavailable",
+      );
 
     if (this.scope(request)?.key !== entry.scope.key)
       throw new ApiError(
@@ -441,6 +525,7 @@ export class ProjectCommandCatalogs {
     this.bytes -= entry.bytes;
     entry.scope = scope;
     entry.snapshot = this.defaults(scope);
+    delete entry.sources;
     entry.bytes = Buffer.byteLength(JSON.stringify(entry.snapshot));
     entry.failedUntil = null;
     entry.failureCount = 0;
@@ -619,6 +704,119 @@ export class ProjectCommandCatalogs {
     }
   }
 
+  private prepareSources(entry: CatalogEntry) {
+    const { scope, bindingVersion } = entry;
+    const owner = scope.request.ownerUserId;
+    const previous = entry.sources;
+
+    const sources: SkillSources = {
+      globals: previous?.globals ?? [],
+      blocked: previous?.blocked ?? [],
+      devices: previous?.devices ?? [],
+      pending: true,
+      devicesIncomplete: previous?.devicesIncomplete ?? false,
+      globalUnavailable: previous?.globalUnavailable ?? false,
+    };
+
+    entry.sources = sources;
+
+    const current = () =>
+      !this.disposed &&
+      entry.sources === sources &&
+      bindingVersion === entry.bindingVersion &&
+      this.entries.get(scope.key) === entry;
+
+    let published = false;
+
+    const publish = (update: Partial<SkillSources>) => {
+      if (!current()) return;
+      const next = { ...sources, ...update };
+
+      const bytes =
+        Buffer.byteLength(JSON.stringify(entry.snapshot)) +
+        Buffer.byteLength(JSON.stringify(next));
+
+      if (this.bytes - entry.bytes + bytes > 16 * 1024 * 1024 - 32 * 1024) {
+        sources.devicesIncomplete = true;
+
+        return;
+      }
+
+      this.bytes += bytes - entry.bytes;
+      entry.bytes = bytes;
+
+      const changed = Object.keys(update).some(
+        (key) =>
+          key !== "pending" &&
+          (key !== "devicesIncomplete" || !!previous) &&
+          JSON.stringify(sources[key as keyof SkillSources]) !==
+            JSON.stringify(next[key as keyof SkillSources]),
+      );
+
+      Object.assign(sources, next);
+
+      if (changed) {
+        published = true;
+        this.changed();
+      }
+    };
+
+    let unavailable = false;
+
+    const roots = this.deps.commandMetadata.serverSources(() => {
+      unavailable = true;
+    });
+
+    const globals = roots
+      .then((inputs) =>
+        this.deps.commandMetadata.resolve(
+          { projectSources: [], sharedSources: [] },
+          inputs,
+        ),
+      )
+      .then(
+        (result) =>
+          publish({ globals: result, globalUnavailable: unavailable }),
+        () => publish({ globals: [], globalUnavailable: true }),
+      );
+
+    const batches: SkillSources["devices"] = [];
+    let incomplete = false;
+
+    const devices = owner
+      ? resolveDeviceCandidates(
+          this.deps,
+          scope.hostId,
+          owner,
+          true,
+          (batch, partial) => {
+            incomplete ||= partial;
+            batches.push(...batch);
+
+            if (!previous?.devices.length && batch.length)
+              publish({ devices: [...batches] });
+          },
+        ).catch(() => {
+          incomplete = true;
+
+          return [];
+        })
+      : Promise.resolve([]);
+
+    const done = Promise.all([globals, devices]).then(([, all]) => {
+      publish({ devices: all, devicesIncomplete: incomplete, pending: false });
+
+      if (current()) {
+        sources.pending = false;
+
+        if ((published || !previous) && entry.snapshot.state !== "preparing")
+          this.changed();
+      }
+    });
+
+    return { sources, done, roots };
+  }
+
   private async discover(entry: CatalogEntry): Promise<CommandListResponse> {
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -641,6 +839,8 @@ export class ProjectCommandCatalogs {
         if (entry.discovery.kind === "pending") {
           entry.discovery = { ...entry.discovery, refreshRequested: false };
         }
+
+        const { sources, done, roots } = this.prepareSources(entry);
 
         const { limit, maxFileBytes, excludeNames } =
           workspaceProjectSkillReadPolicy();
@@ -683,34 +883,37 @@ export class ProjectCommandCatalogs {
 
         if (bindingVersion !== entry.bindingVersion) continue;
 
-        const skillCatalog = await this.deps.commandMetadata.resolve({
-          projectSources: result.projectSkills.map((skill) => ({
-            ...skill,
-            kind: "metadata",
-            sourceType: "project",
-          })),
-          sharedSources: result.sharedSkills.flatMap((skill) =>
-            skill.description !== null &&
-            (skill.rootKind === "shared-project" ||
-              skill.rootKind === "shared-user")
-              ? [
-                  {
-                    kind: "metadata",
-                    sourceType: skill.rootKind,
-                    name: skill.name,
-                    description: skill.description,
-                    sourceRootPath: hostPathDirname(skill.filePath),
-                    ...(skill.authors && skill.authors.length > 0
-                      ? { authors: skill.authors }
-                      : {}),
-                    ...(skill.installedAt !== undefined
-                      ? { installedAt: skill.installedAt }
-                      : {}),
-                  },
-                ]
-              : [],
-          ),
-        });
+        const skillCatalog = await this.deps.commandMetadata.resolve(
+          {
+            projectSources: result.projectSkills.map((skill) => ({
+              ...skill,
+              kind: "metadata",
+              sourceType: "project",
+            })),
+            sharedSources: result.sharedSkills.flatMap((skill) =>
+              skill.description !== null &&
+              (skill.rootKind === "shared-project" ||
+                skill.rootKind === "shared-user")
+                ? [
+                    {
+                      kind: "metadata",
+                      sourceType: skill.rootKind,
+                      name: skill.name,
+                      description: skill.description,
+                      sourceRootPath: hostPathDirname(skill.filePath),
+                      ...(skill.authors && skill.authors.length > 0
+                        ? { authors: skill.authors }
+                        : {}),
+                      ...(skill.installedAt !== undefined
+                        ? { installedAt: skill.installedAt }
+                        : {}),
+                    },
+                  ]
+                : [],
+            ),
+          },
+          await roots,
+        );
 
         if (this.disposed || this.entries.get(entry.scope.key) !== entry)
           throw new ApiError(
@@ -733,47 +936,35 @@ export class ProjectCommandCatalogs {
         if (binding !== "current" || bindingVersion !== entry.bindingVersion)
           continue;
 
-        const devices = scope.request.ownerUserId
-          ? await resolveDeviceSkills(
-              this.deps,
-              scope.hostId,
-              scope.request.ownerUserId,
-              [
-                ...skillCatalog.map((skill) => skill.runtimeSource.name),
-                ...result.commands.map((command) => command.name),
-              ],
-            )
-          : [];
+        const blocked = [
+          ...new Set([
+            ...result.commands
+              .filter((c) => c.source === "skill")
+              .map((c) => c.name),
+            ...skillCatalog
+              .filter((c) => c.runtimeSource.sourceType !== "data-dir")
+              .map((c) => c.runtimeSource.name),
+          ]),
+        ];
 
-        if (
-          bindingVersion !== entry.bindingVersion ||
-          this.disposed ||
-          this.entries.get(entry.scope.key) !== entry
-        )
-          continue;
+        const blockedChanged =
+          JSON.stringify(sources.blocked) !== JSON.stringify(blocked);
 
-        const response = buildCommandListResponse({
-          commands: [
-            ...result.commands,
-            ...devices.map(({ name, description }) => ({
-              source: "skill" as const,
-              origin: "user" as const,
-              name,
-              description,
-              argumentHint: null,
-            })),
-          ],
-          includeBuiltinCompact:
-            scope.registration.serverCapabilities.supportsManualCompaction,
-          skillCatalog,
-        });
+        sources.blocked = blocked;
 
         const snapshot: CommandCatalogResponse = {
-          ...response,
+          ...buildCommandListResponse({
+            commands: result.commands,
+            includeBuiltinCompact:
+              scope.registration.serverCapabilities.supportsManualCompaction,
+            skillCatalog,
+          }),
           state: "ready",
         };
 
-        const bytes = Buffer.byteLength(JSON.stringify(snapshot));
+        const bytes =
+          Buffer.byteLength(JSON.stringify(snapshot)) +
+          Buffer.byteLength(JSON.stringify(sources));
 
         if (bytes > 16 * 1024 * 1024 - 32 * 1024)
           throw new ApiError(
@@ -795,9 +986,46 @@ export class ProjectCommandCatalogs {
         entry.failureCount = 0;
         this.clearRetryTimer(entry.scope.key);
 
-        if (changed) this.changed();
+        if (changed || blockedChanged) this.changed();
 
-        return response;
+        await done;
+
+        if (
+          bindingVersion !== entry.bindingVersion ||
+          this.disposed ||
+          this.entries.get(scope.key) !== entry ||
+          this.rebind(entry) !== "current"
+        )
+          continue;
+
+        const occupied = new Set(snapshot.commands.map((c) => c.name));
+
+        const devices = sources.devices.filter((skill) => {
+          if (
+            occupied.has(skill.name) ||
+            !isCurrentDevice(this.deps, skill, scope.request.ownerUserId)
+          )
+            return false;
+          occupied.add(skill.name);
+
+          return true;
+        });
+
+        return buildCommandListResponse({
+          commands: [
+            ...result.commands,
+            ...devices.map(({ name, description }) => ({
+              source: "skill" as const,
+              origin: "user" as const,
+              name,
+              description,
+              argumentHint: null,
+            })),
+          ],
+          includeBuiltinCompact:
+            scope.registration.serverCapabilities.supportsManualCompaction,
+          skillCatalog,
+        });
       }
 
       throw new ApiError(
@@ -889,7 +1117,11 @@ export class ProjectCommandCatalogs {
 
     entry.failureCount += 1;
     entry.failedUntil = Date.now() + delay;
-    const bytes = Buffer.byteLength(JSON.stringify(entry.snapshot));
+
+    const bytes =
+      Buffer.byteLength(JSON.stringify(entry.snapshot)) +
+      Buffer.byteLength(JSON.stringify(entry.sources ?? null));
+
     this.bytes += bytes - entry.bytes;
     entry.bytes = bytes;
 
