@@ -11,6 +11,7 @@ export {
 } from "./proof.js";
 
 export {
+  httpBodyLimit,
   isBareOmnyoRealtimeWs,
   TunnelSession,
   type StreamOriginResult,

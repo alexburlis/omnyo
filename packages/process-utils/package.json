@@ -34,6 +34,11 @@
       "types": "./src/split-asset-attempt.ts",
       "default": "./src/split-asset-attempt.ts"
     },
+    "./lan-route": {
+      "source": "./src/lan-route.ts",
+      "types": "./src/lan-route.ts",
+      "default": "./src/lan-route.ts"
+    },
     "./file-transfer": {
       "source": "./src/file-transfer/index.ts",
       "types": "./src/file-transfer/index.ts",

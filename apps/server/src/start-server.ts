@@ -130,6 +130,7 @@ import {
   setPluginToolCallRegistry,
 } from "./services/plugins/plugin-tool-calls.js";
 import { startHttpListener } from "./http-listener.js";
+import { registerLanListener } from "./services/machines/lan-listener.js";
 import { lockServerDataDir } from "./services/system/data-dir-lock.js";
 import { createIdleMemoryMaintenance } from "./services/system/idle-memory-maintenance.js";
 
@@ -922,6 +923,7 @@ async function runServerWithDataDirLock(
     serverConfig,
   });
 
+  const stopLanListener = registerLanListener(appDeps, app.fetch);
   injectWebSocket(server);
 
   logger.info(
@@ -1043,6 +1045,7 @@ async function runServerWithDataDirLock(
 
     shutdownPromise = (async () => {
       unregisterTunnelProof();
+      await stopLanListener();
       telemetry.stop();
       await commandCatalogs.dispose();
       await commandMetadata.dispose();
