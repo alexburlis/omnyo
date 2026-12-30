@@ -547,6 +547,7 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
   },
   "host.device_skills": { skills: [] },
   "host.export_device_skill": { treeHash: "0".repeat(64), entries: [] },
+  "host.stage_managed_file": { path: "/tmp/attachment.txt" },
   "host.attach_device_skill": {
     basePath: "/runtime/skill-store/example/content",
   },

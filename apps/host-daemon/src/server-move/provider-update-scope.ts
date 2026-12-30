@@ -81,6 +81,7 @@ export const PROVIDER_UPDATE_COMMAND_CLASS = {
   "host.device_skills": "independent",
   "host.export_device_skill": "independent",
   "host.attach_device_skill": "independent",
+  "host.stage_managed_file": "independent",
   "host.list_skills": "independent",
   "host.macos_permissions": "independent",
   "host.macos_permissions.open_settings": "independent",
