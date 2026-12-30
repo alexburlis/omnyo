@@ -547,7 +547,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "PluginFileOpenerProps",
           "PluginFileOpenerSource",
         ],
-        firstParty: ["Docs", "File Editor", "PDF Preview"],
+        firstParty: ["Docs", "File Editor"],
       },
       {
         id: "app-overlay",
@@ -1869,7 +1869,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Keep Awake",
           "Memory",
           "Modal Sandbox [Experimental]",
-          "PDF Preview",
           "Personal Workspace",
           "Pi Provider",
           "Project Checkout",

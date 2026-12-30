@@ -59,7 +59,9 @@ interface ImageFilePreview extends FilePreviewBase {
 
 export interface PdfFilePreview extends FilePreviewBase {
   kind: "pdf";
-  blob: Blob;
+  bytes: Uint8Array<ArrayBuffer>;
+  sizeBytes: number;
+  etag: string | null;
 }
 
 interface VideoFilePreview extends FilePreviewBase {
@@ -201,6 +203,7 @@ interface BuildFilePreviewArgs extends FilePreviewTarget {
 }
 
 interface BuildFilePreviewFromSampleArgs extends FilePreviewTarget {
+  etag?: string | null;
   mimeType: string;
   sampleBytes: Uint8Array;
   sizeBytes: number;
@@ -316,7 +319,9 @@ export function buildFilePreview(args: BuildFilePreviewArgs): FilePreview {
     return {
       kind: "pdf",
       ...base,
-      blob: new Blob([args.contentBytes], { type: PDF_MIME_TYPE }),
+      bytes: args.contentBytes,
+      sizeBytes,
+      etag: null,
     };
   }
 
@@ -386,9 +391,20 @@ export function buildFilePreviewFromSample(
   }
 
   if (args.mimeType === PDF_MIME_TYPE) {
-    return args.sizeBytes > PROMPT_ATTACHMENT_MAX_BYTES
-      ? unsupported("too-large")
-      : null;
+    // INVARIANT: Only combine reads from the same revision.
+    if (!args.etag || args.sizeBytes > 0xffffffff) {
+      return args.sizeBytes > PROMPT_ATTACHMENT_MAX_BYTES
+        ? unsupported("too-large")
+        : null;
+    }
+
+    return {
+      ...base,
+      kind: "pdf",
+      bytes: args.sampleBytes.slice(),
+      sizeBytes: args.sizeBytes,
+      etag: args.etag,
+    };
   }
 
   const isText = isKnownTextMimeType(args.mimeType)

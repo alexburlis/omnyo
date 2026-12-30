@@ -65,7 +65,44 @@ describe("loadFilePreview", () => {
     });
   });
 
-  it("loads the full PDF for a binary range and preserves the attachment URL", async () => {
+  it("hands a 500 MB PDF to the viewer after only its first range", async () => {
+    const sample = partialResponse(
+      "%PDF-1.7\n",
+      "application/pdf",
+      500_000_000,
+    );
+
+    sample.headers.set("etag", 'W/"revision"');
+    fetchMock.mockResolvedValueOnce(sample);
+    const preview = await loadFilePreview(target);
+    expect(preview).toMatchObject({
+      kind: "pdf",
+      sizeBytes: 500_000_000,
+      etag: 'W/"revision"',
+      url: target.url,
+    });
+    expect(preview.kind === "pdf" && preview.bytes.length).toBe(9);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("cancels a large PDF when the server ignores the range", async () => {
+    const cancel = vi.fn();
+    fetchMock.mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel }), {
+        headers: {
+          "content-type": "application/pdf",
+          "content-length": "500000000",
+        },
+      }),
+    );
+    expect(await loadFilePreview(target)).toMatchObject({
+      kind: "unsupported",
+      reason: "too-large",
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("loads a small unversioned PDF in one complete response and preserves the attachment URL", async () => {
     const bytes = new Uint8Array(583 * 1024);
     bytes.set(new TextEncoder().encode("%PDF-1.7\n"));
 
@@ -90,7 +127,8 @@ describe("loadFilePreview", () => {
     expect(preview).toMatchObject({
       kind: "pdf",
       url: attachment.url,
-      blob: { type: "application/pdf", size: bytes.length },
+      sizeBytes: bytes.length,
+      etag: null,
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(requestedRange(1)).toBeNull();

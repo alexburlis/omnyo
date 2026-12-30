@@ -1197,24 +1197,25 @@ describe("FilePreview", () => {
     expect(view.container.querySelector("iframe")).toBeNull();
   });
 
-  it("displays complete PDFs in a local viewer and releases the URL on close", () => {
-    const createObjectURL = vi.fn(() => "blob:local-pdf");
-    const revokeObjectURL = vi.fn();
+  it("starts the PDF worker without browser plugin support and stops it on close", () => {
+    const postMessage = vi.fn();
+    const terminate = vi.fn();
+    vi.stubGlobal("navigator", { pdfViewerEnabled: false });
     vi.stubGlobal(
-      "URL",
-      class extends URL {
-        static createObjectURL = createObjectURL;
-        static revokeObjectURL = revokeObjectURL;
+      "Worker",
+      class {
+        postMessage = postMessage;
+        terminate = terminate;
       },
     );
-
     const path = "report.pdf";
+    const bytes = new TextEncoder().encode("%PDF-1.7\n%%EOF");
 
     const filePreview = buildFilePreview({
       path,
       url: "/files/opaque-id",
       mimeType: "application/pdf",
-      contentBytes: new TextEncoder().encode("%PDF-1.7\n%%EOF"),
+      contentBytes: bytes,
     });
 
     const view = render(
@@ -1225,21 +1226,20 @@ describe("FilePreview", () => {
       />,
     );
 
-    const frame = view.container.querySelector("iframe");
-    expect(frame?.getAttribute("src")).toBe("blob:local-pdf");
-    expect(frame?.title).toBe(path);
-    expect(frame?.hasAttribute("sandbox")).toBe(false);
-    expect(createObjectURL).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "application/pdf" }),
+    expect(view.container.querySelector("iframe")).toBeNull();
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "open",
+        source: expect.objectContaining({ bytes, sizeBytes: bytes.length }),
+      }),
     );
     expect(fetch).not.toHaveBeenCalled();
-
     view.unmount();
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:local-pdf");
+    expect(terminate).toHaveBeenCalledOnce();
   });
 
-  it("preserves Download when the browser has no PDF viewer", () => {
-    vi.stubGlobal("navigator", { ...navigator, pdfViewerEnabled: false });
+  it("preserves Download when workers are unavailable", () => {
+    vi.stubGlobal("Worker", undefined);
     const path = "docs/report.pdf";
 
     const filePreview = buildFilePreview({

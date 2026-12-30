@@ -1,3 +1,4 @@
+import { PdfViewer } from "./pdf/PdfViewer";
 import { SourceLoadingSkeleton } from "@/components/code/code-loading-skeletons";
 import {
   SegmentedControl,
@@ -136,6 +137,7 @@ interface FilePreviewProps {
 }
 
 interface FilePreviewBodyProps {
+  onRefresh?: () => void;
   iframePreview: ReactNode;
   state: FilePreviewState;
   path: string;
@@ -668,6 +670,7 @@ export function FilePreview({
         />
       ) : null}
       <FilePreviewBody
+        onRefresh={onRefresh}
         iframePreview={iframePreview}
         state={state}
         path={path}
@@ -681,6 +684,7 @@ export function FilePreview({
 }
 
 function FilePreviewBody({
+  onRefresh,
   iframePreview,
   state,
   path,
@@ -741,7 +745,7 @@ function FilePreviewBody({
   }
 
   if (state.kind === "pdf") {
-    return <FilePreviewPdf file={state} />;
+    return <PdfViewer key={state.url} file={state} onRefresh={onRefresh} />;
   }
 
   if (state.kind === "video") {
@@ -1352,46 +1356,6 @@ function FilePreviewImage({ url, alt }: FilePreviewImageProps) {
         />
       ) : null}
     </div>
-  );
-}
-
-function FilePreviewPdf({ file }: { file: PdfFilePreview }) {
-  const { blob, path } = file;
-  const [failed, setFailed] = useState<Blob | null>(null);
-  const frame = useRef<HTMLIFrameElement>(null);
-  const canPreview = navigator.pdfViewerEnabled !== false && failed !== blob;
-
-  useEffect(() => {
-    if (!canPreview || !frame.current) return;
-
-    // SAFETY: Only a local PDF blob may enter the unsandboxed viewer. The raw URL can change content.
-    const url = URL.createObjectURL(blob);
-    frame.current.src = url;
-
-    return () => URL.revokeObjectURL(url);
-  }, [blob, canPreview]);
-
-  if (!canPreview) {
-    return (
-      <UnsupportedFilePreview
-        file={{
-          mimeType: file.mimeType,
-          name: file.name ?? path.split("/").at(-1) ?? path,
-          reason: "binary",
-          sizeBytes: blob.size,
-          url: file.url,
-        }}
-      />
-    );
-  }
-
-  return (
-    <iframe
-      ref={frame}
-      title={path}
-      className="block min-h-0 w-full flex-1 border-0"
-      onError={() => setFailed(blob)}
-    />
   );
 }
 
