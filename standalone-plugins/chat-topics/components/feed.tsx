@@ -1024,7 +1024,7 @@ function ItemLink({
         prefetchHandlers.onFocus();
       }}
       draggable={inboxSection(item.entry) === "need" ? false : undefined}
-      href={context.byId.get(targetThreadId)?.href}
+      href={editing ? undefined : context.byId.get(targetThreadId)?.href}
       tabIndex={0}
       className="ctf-row-link"
       data-feed-item=""
@@ -1510,7 +1510,12 @@ function FeedRow({
   const thread = context.byId.get(threadId);
   const node = context.tree.nodes.get(threadId);
   const tag = context.tagOf(threadId);
-  const title = card === null ? (item.family?.thread.displayTitle ?? entry.title) : entry.title;
+  const needCard = card !== null && inboxSection(entry) === "need";
+
+  const title = needCard
+    ? (thread?.displayTitle ?? entry.title)
+    : ((card === null ? item.family?.thread.displayTitle : undefined) ?? entry.title);
+
   const changedAt = card === null ? undefined : context.changes.get(threadId);
   const waiting = item.section === "waiting" && threadId === entry.threadId;
   const isPeekWait = isInlinePeekWaitItem(item);
@@ -1607,8 +1612,11 @@ function FeedRow({
         <div
           className="ctf-row-surface"
           onDoubleClick={
-            card !== null && inboxSection(entry) === "need"
-              ? (event) => event.stopPropagation()
+            needCard
+              ? (event) => {
+                  if (!(event.target instanceof Element) || !event.target.closest(".ctf-title"))
+                    event.stopPropagation();
+                }
               : undefined
           }
           onPointerDown={(event) =>

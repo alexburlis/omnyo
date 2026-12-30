@@ -27,12 +27,14 @@ omnyo automation update <automationId> --project <id> \
 omnyo automation update <automationId> --project <id> \
   --target-thread <thread-id>
 omnyo automation update <automationId> --project <id> \
-  --new-environment worktree [--base-branch <branch>]
+  --new-chat-per-run --new-environment worktree [--base-branch <branch>]
 ```
 
 `--target-thread`, `--environment`, and `--new-environment` are mutually
-exclusive. These flags apply only to agent automations; script automations have
-no execution environment.
+exclusive. A workspace change cannot silently detach a target chat.
+Use `--target-thread` to redirect all runs to another chat. Use
+`--new-chat-per-run` only to deliberately switch to separate chats.
+These flags apply only to agent automations.
 
 - A partial script update preserves every omitted execution field and edits the
   existing script automation in place. Use any combination of `--script` or
@@ -48,7 +50,7 @@ omnyo automation update <automationId> --project <id> \
   --working-directory automation-storage|project|<absolute-path>
 ```
 
-- A complete replacement discards the previous execution. `--prompt`,
+- Replacing agent settings keeps the current chat target unless explicitly changed. `--prompt`,
   `--provider`, and `--model` together always replace the execution with an
   agent, even on an agent automation; add `--reasoning` and `--service-tier`
   when needed. Script flags on an agent automation replace

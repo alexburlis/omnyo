@@ -31,7 +31,13 @@ Agent execution:
 [--service-tier <tier>]
 [--permission-mode <accept-edits|auto|full>]
 [--environment <environment-id|path> | --new-environment worktree]
-[--base-branch <branch>] [--target-thread <thread-id>]
+[--base-branch <branch>] [--target-thread <thread-id> | --new-chat-per-run]
+
+Agent checks created from a chat return to that chat by default. Omit the
+workspace or pass its current environment ID. For one dedicated monitoring
+chat, use the same `--target-thread` for all checkpoints and omit workspace
+flags. Use `--new-chat-per-run` only when the owner requests separate chats.
+Outside a chat, an agent schedule without a target starts a new chat each run.
 
 Script execution:
 
@@ -75,7 +81,7 @@ variable map, and `'{}'` removes every variable. A new `--script-file` keeps the
 current interpreter. `--prompt`, `--provider`, and `--model` together always
 replace the execution with an agent. Script flags on an agent automation
 replace it with a script and require `--script` or `--script-file`. A
-replacement gives omitted settings their creation defaults. Agent and script
+replacement keeps the existing agent chat target and resets other omitted settings to their creation defaults. Agent and script
 flags cannot be combined. Pass provider, model, reasoning, service tier, and
 permission together when switching providers.
 

@@ -233,7 +233,12 @@ async function bootAutomationsPlugin(
       threads: {
         async get({ threadId }) {
           return {
-            ...makeThreadResponse({ id: threadId }),
+            ...makeThreadResponse({
+              id: threadId,
+              projectId: PROJECT_ID,
+              environmentId: "env_here",
+              providerId: "codex",
+            }),
             id: threadId,
             archivedAt: null,
             deletedAt: null,
@@ -839,6 +844,178 @@ describe("automations server plugin harness", () => {
     cron: "0 9 * * *",
     timezone: "UTC",
   } as const;
+
+  const scheduleCheck = (
+    harness: FakePluginHost["harness"],
+    flags: string[] = [],
+    hours = 2,
+  ) =>
+    harness.runCli(
+      [
+        "create",
+        "--project",
+        PROJECT_ID,
+        "--name",
+        "Check " + hours,
+        "--in",
+        hours + "h",
+        "--prompt",
+        "Check progress",
+        "--provider",
+        "codex",
+        "--model",
+        "gpt-5",
+        ...flags,
+        "--json",
+      ],
+      { threadId: THREAD_ID },
+    );
+
+  it("delivers twelve scheduled checks to the creator without spawning any chats", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const { harness } = await bootAutomationsPlugin();
+    const { send, waits } = trackChatWaits(harness);
+    const checks = [];
+
+    for (let hour = 2; hour <= 24; hour += 2) {
+      const result = await scheduleCheck(
+        harness,
+        hour === 2 ? [] : ["--environment", "env_here"],
+        hour,
+      );
+
+      expect(result.exitCode, result.stderr).toBe(0);
+
+      const check = automationDetailResponseSchema.parse(
+        JSON.parse(result.stdout ?? ""),
+      );
+
+      expect(check.execution).toMatchObject({ targetThreadId: THREAD_ID });
+      checks.push(check);
+    }
+
+    expect(waits.size).toBe(12);
+
+    for (const [index, check] of checks.entries()) {
+      vi.setSystemTime(check.nextRunAt!);
+      const sweep = harness.runService("automation-sweep");
+
+      try {
+        await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(index + 1));
+        expect(send).toHaveBeenLastCalledWith(
+          expect.objectContaining({ threadId: THREAD_ID }),
+        );
+        await harness.emitThreadEvent("thread.idle", {
+          thread: makeThreadResponse({ id: THREAD_ID }),
+          lastAssistantText: "Checked",
+        });
+        await vi.waitFor(() => expect(waits.size).toBe(11 - index));
+      } finally {
+        sweep.controller.abort();
+        await sweep.done;
+      }
+    }
+
+    expect(harness.sdk.callsTo("threads.spawn")).toHaveLength(0);
+  });
+
+  it("applies the chat default at RPC creation and fails closed on missing context", async () => {
+    const { harness } = await bootAutomationsPlugin();
+
+    const request = {
+      projectId: PROJECT_ID,
+      name: "Monitor",
+      origin: "agent",
+      trigger: daily,
+      execution: agentExecution(),
+    };
+
+    await expect(
+      harness.callRpc("automations_create", request),
+    ).rejects.toThrow("--target-thread");
+    const fromChat = { ...request, createdByThreadId: THREAD_ID };
+
+    const created = await harness.callRpcParsed(
+      "automations_create",
+      fromChat,
+      { schema: automationDetailResponseSchema },
+    );
+
+    expect(created.execution).toMatchObject({ targetThreadId: THREAD_ID });
+    await expect(
+      harness.callRpc("automations_create", {
+        ...fromChat,
+        execution: agentExecution(THREAD_ID),
+        newChatPerRun: true,
+      }),
+    ).rejects.toThrow("--new-chat-per-run");
+
+    const fresh = await harness.callRpcParsed(
+      "automations_create",
+      { ...fromChat, newChatPerRun: true },
+      { schema: automationDetailResponseSchema },
+    );
+
+    expect(fresh.execution).not.toHaveProperty("targetThreadId");
+    await harness.callRpc("automations_run", {
+      projectId: PROJECT_ID,
+      automationId: fresh.id,
+    });
+    await vi.waitFor(() =>
+      expect(harness.sdk.callsTo("threads.spawn")).toHaveLength(1),
+    );
+    expect(harness.sdk.callsTo("threads.send")).toHaveLength(0);
+  });
+
+  it("requires explicit spawning and retains the target through full replacements", async () => {
+    const { harness } = await bootAutomationsPlugin();
+
+    for (const flags of [
+      ["--environment", "env_other"],
+      ["--new-environment", "worktree"],
+      ["--new-chat-per-run", "--target-thread", THREAD_ID],
+    ]) {
+      const result = await scheduleCheck(harness, flags);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("--new-chat-per-run");
+    }
+
+    const result = await scheduleCheck(harness, [
+      "--target-thread",
+      "thr_monitor",
+    ]);
+
+    const created = automationDetailResponseSchema.parse(
+      JSON.parse(result.stdout ?? ""),
+    );
+
+    const update = (...args: string[]) =>
+      harness.runCli(
+        ["update", created.id, "--project", PROJECT_ID, ...args, "--json"],
+        { threadId: THREAD_ID },
+      );
+
+    expect((await update("--environment", "env_other")).exitCode).toBe(1);
+
+    const replaced = await update(
+      "--prompt",
+      "Updated",
+      "--provider",
+      "codex",
+      "--model",
+      "gpt-5",
+    );
+
+    expect(JSON.parse(replaced.stdout ?? "").execution.targetThreadId).toBe(
+      "thr_monitor",
+    );
+    const fresh = await update("--new-chat-per-run");
+    expect(fresh.exitCode, fresh.stderr).toBe(0);
+    expect(JSON.parse(fresh.stdout ?? "").execution).not.toHaveProperty(
+      "targetThreadId",
+    );
+  });
 
   it("owns a recurring target before its first run and follows its schedule through edits, retarget, pause, resume and deletion", async () => {
     const { harness } = await bootAutomationsPlugin();
@@ -2020,6 +2197,7 @@ describe("automations server plugin harness", () => {
       created.id,
       "--project",
       PROJECT_ID,
+      "--new-chat-per-run",
       "--new-environment",
       "worktree",
       "--base-branch",
@@ -2094,6 +2272,7 @@ describe("automations server plugin harness", () => {
           "codex",
           "--model",
           "gpt-5",
+          "--new-chat-per-run",
           ...flags,
           "--json",
         ],
