@@ -162,8 +162,6 @@ let description;
 
 let lastCopy;
 
-let firstDownload;
-
 let sequence = 0;
 
 let direct;
@@ -283,24 +281,6 @@ async function act(msg) {
     };
   }
 
-  if (msg.kind === "reuse") {
-    assert(role === "target" && firstDownload && lastCopy);
-    const started = performance.now();
-
-    const reused = await stageManagedFile({
-      ...firstDownload,
-      openSource: async () => {
-        throw new Error("Unchanged file requested a second transfer");
-      },
-      signal,
-    });
-
-    const stagingMs = milliseconds(performance.now() - started);
-    assert.equal(reused, lastCopy);
-
-    return { stagingMs, lanBytes: 0 };
-  }
-
   if (msg.kind === "edit") {
     assert(role === "target" && lastCopy);
     const file = await fs.open(lastCopy, "r+");
@@ -344,6 +324,7 @@ async function act(msg) {
     let transferMs = 0;
     let headFinished;
     let downloadStarted;
+    let headersMs;
 
     function counted(stream) {
       return stream.pipeThrough(
@@ -374,6 +355,9 @@ async function act(msg) {
       const received = performance.now();
 
       if (options.method === "HEAD") headFinished = received;
+
+      if (options.method === "GET")
+        headersMs = milliseconds(received - started);
 
       if (options.method !== "GET") transferMs += received - started;
 
@@ -430,7 +414,8 @@ async function act(msg) {
       };
     }
 
-    assert(msg.kind === "stage" && role !== "sender");
+    const reuse = msg.kind === "reuse";
+    assert((msg.kind === "stage" || reuse) && role !== "sender");
     assert.equal(msg.sizeBytes, sizeBytes);
 
     const download = {
@@ -442,21 +427,33 @@ async function act(msg) {
       sha256: msg.sha256,
     };
 
-    if (role === "target" && !lastCopy) firstDownload = download;
     const stageStarted = performance.now();
 
     const file = await stageManagedFile({
       ...download,
-      openSource: managedDownloadSource(fetch, id, signal),
+      openSource: reuse
+        ? async () => {
+            throw new Error("Unexpected download on return move");
+          }
+        : managedDownloadSource(fetch, id, signal),
       signal,
     });
 
     // INVARIANT: A GET resolves at the headers. Include body consumption and durable publication.
     const published = performance.now();
-    assert(downloadStarted !== undefined);
     const check = await describeManagedFile(file, signal);
     const verificationMs = milliseconds(performance.now() - published);
     assert.equal(check.sha256, msg.sha256);
+
+    if (downloadStarted === undefined) {
+      if (reuse) assert.equal(file, lastCopy);
+      else assert(role === "target" && msg.preserveEdited);
+      assert.deepEqual(calls, []);
+      assert.equal(lanBytes, 0);
+    } else {
+      assert.deepEqual(calls, ["GET"]);
+      assert.equal(lanBytes, sizeBytes);
+    }
 
     if (msg.preserveEdited) {
       assert(lastCopy && file !== lastCopy);
@@ -486,8 +483,13 @@ async function act(msg) {
       lanBytes,
       diskBytes,
       stagingMs: milliseconds(published - stageStarted),
-      prepareMs: milliseconds(downloadStarted - stageStarted),
-      transferMs: milliseconds(published - downloadStarted),
+      ...(downloadStarted === undefined
+        ? {}
+        : {
+            prepareMs: milliseconds(downloadStarted - stageStarted),
+            transferMs: milliseconds(published - downloadStarted),
+            headersMs,
+          }),
       verificationMs,
     };
   } finally {

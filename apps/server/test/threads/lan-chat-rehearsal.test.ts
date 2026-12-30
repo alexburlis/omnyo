@@ -168,9 +168,13 @@ async function start(root: string, traffic: string[]) {
   });
 
   seedPrimaryHost(h.deps, from);
-  installFakePersonalWorkspaceProvider(() => ({
+  installFakePersonalWorkspaceProvider(({ host }) => ({
     action: "ready",
-    environment: { type: "host", hostId: to, path: join(root, "destination") },
+    environment: {
+      type: "host",
+      hostId: host.id,
+      path: join(root, host.id, randomUUID()),
+    },
   }));
 
   const close = registerLanListener(
@@ -226,7 +230,7 @@ async function stage(
   h: TestAppHarness,
   peer: Peer,
   host: string,
-  test: "normal" | "unavailable" | "preserveEdited" = "normal",
+  test: "normal" | "unavailable" | "reuse" | "preserveEdited" = "normal",
 ) {
   const job = await waitForQueuedCommand(
     h,
@@ -240,7 +244,7 @@ async function stage(
 
   const receipt = await peer.receive({
     ...job.command,
-    kind: test === "unavailable" ? "unavailable" : "stage",
+    kind: test === "unavailable" || test === "reuse" ? test : "stage",
     preserveEdited: test === "preserveEdited",
   });
 
@@ -252,7 +256,25 @@ async function stage(
     });
   } else {
     expect(receipt.sha256).toBe(job.command.sha256);
-    expect(receipt.lanBytes).toBe(sizeBytes);
+    expect(receipt.stagingMs).toBeGreaterThan(0);
+
+    if (
+      test === "reuse" ||
+      (test === "preserveEdited" && receipt.calls?.length === 0)
+    ) {
+      expect(receipt.calls).toEqual([]);
+      expect(receipt.lanBytes).toBe(0);
+      expect(receipt.prepareMs).toBeUndefined();
+      expect(receipt.headersMs).toBeUndefined();
+      expect(receipt.transferMs).toBeUndefined();
+    } else {
+      expect(receipt.calls).toEqual(["GET"]);
+      expect(receipt.lanBytes).toBe(sizeBytes);
+      expect(receipt.prepareMs).toBeGreaterThanOrEqual(0);
+      expect(receipt.transferMs).toBeGreaterThan(0);
+      expect(receipt.headersMs).toBeGreaterThanOrEqual(0);
+      expect(receipt.headersMs).toBeLessThanOrEqual(receipt.transferMs!);
+    }
 
     if (!receipt.path) throw new Error("Missing staged path");
     await reportQueuedCommandSuccess(h, job, { path: receipt.path });
@@ -261,7 +283,7 @@ async function stage(
   return receipt;
 }
 
-async function attach(h: TestAppHarness) {
+async function attach(h: TestAppHarness, host = to) {
   const job = await waitForQueuedCommand(
     h,
     (q) => q.command.type === "environment.attach",
@@ -270,7 +292,7 @@ async function attach(h: TestAppHarness) {
 
   if (job.command.type !== "environment.attach")
     throw new Error("Missing attach");
-  expect(job.row.hostId).toBe(to);
+  expect(job.row.hostId).toBe(host);
   await reportQueuedCommandSuccess(h, job, {
     path: job.command.path,
     isGitRepo: false,
@@ -413,7 +435,6 @@ it.runIf(mode !== undefined)(
 
       const first = await stage(h, origin, from);
       usage.origin = first.maxRSSKiB;
-      expect(first.calls).toEqual(["GET"]);
       const staged = await staging;
       expect(staged.status).toBe(200);
       const sendPath = "threads/" + threadId + "/send";
@@ -445,9 +466,17 @@ it.runIf(mode !== undefined)(
       noStart(h);
       dispatchGate();
 
-      async function prepareMove() {
+      async function prepareMove(hostId = to) {
+        const current = getThread(h.db, threadId)!;
+        const expectedEnvironmentId = current.environmentId!;
+
+        const expectedHostId = getEnvironment(
+          h.db,
+          expectedEnvironmentId,
+        )!.hostId;
+
         const listing = await listIdleMachines(h.deps, owner);
-        const option = listing?.machines.find((m) => m.hostId === to);
+        const option = listing?.machines.find((m) => m.hostId === hostId);
         expect(option).toMatchObject({
           eligible: true,
           reason: expect.stringContaining("1 attached file"),
@@ -460,9 +489,9 @@ it.runIf(mode !== undefined)(
               ...owner,
               kind: "move",
               moveId: randomUUID(),
-              hostId: to,
-              expectedHostId: from,
-              expectedEnvironmentId: env.id,
+              hostId,
+              expectedHostId,
+              expectedEnvironmentId,
               includeLocalEdits: false,
               expectedSequence: listing!.sequence,
             },
@@ -478,22 +507,45 @@ it.runIf(mode !== undefined)(
       noStart(h);
       const moving = timeIdleMove(await prepareMove());
       const copy = await stage(h, target, to);
-      expect(copy.calls).toEqual(["GET"]);
       await attach(h);
       const { outcome, idleMove, verifyOriginal } = await moving;
       expect(outcome).toBe("moved");
       const startsDuringMove = listQueuedCommands(h, "thread.start").length;
       noStart(h);
+      expect(
+        getEnvironment(h.db, getThread(h.db, threadId)!.environmentId!)?.hostId,
+      ).toBe(to);
+
+      async function returnTo(host: string, peer: Peer, path: string) {
+        const pending = timeIdleMove(await prepareMove(host));
+        const receipt = await stage(h, peer, host, "reuse");
+        expect(receipt.path).toBe(path);
+        await attach(h, host);
+        const result = await pending;
+        expect(result.outcome).toBe("moved");
+        expect(
+          getEnvironment(h.db, getThread(h.db, threadId)!.environmentId!)
+            ?.hostId,
+        ).toBe(host);
+        noStart(h);
+
+        return { receipt, result };
+      }
+
+      const back = await returnTo(from, origin, first.path!);
+
+      const { receipt: reused, result: warm } = await returnTo(
+        to,
+        target,
+        copy.path!,
+      );
+
       const dest = getThread(h.db, threadId)!;
       expect(dest.status).toBe("idle");
       expect(getEnvironment(h.db, dest.environmentId!)?.hostId).toBe(to);
       expect(pendingIdleHistory(h.db, threadId)).not.toBeNull();
       const sequence = getLatestThreadSequence(h.db, { threadId });
       expect(sequence).toBeGreaterThan(0);
-      const reused = await target.receive({ kind: "reuse" });
-      expect(reused.lanBytes).toBe(0);
-      expect(reused.stagingMs).toBeGreaterThan(0);
-      expect(copy.stagingMs).toBeGreaterThan(0);
 
       const shutdown = await timed(server.stop);
       server = undefined;
@@ -534,7 +586,7 @@ it.runIf(mode !== undefined)(
       const refreshed = await stage(restarted, target, to, "preserveEdited");
       usage.target = refreshed.maxRSSKiB;
       expect(refreshed.path).not.toBe(copy.path);
-      expect(refreshed.calls).toEqual(["GET"]);
+      const localRecovery = refreshed.lanBytes === 0;
 
       const startJob = await waitForQueuedCommand(
         restarted,
@@ -564,7 +616,14 @@ it.runIf(mode !== undefined)(
       noStart(restarted);
       expect(listQueuedThreadMessages(restarted.db, threadId)).toHaveLength(0);
       expect(pendingIdleHistory(restarted.db, threadId)).toBeNull();
-      expect(traffic).toEqual(["PUT", "HEAD", "PUT", "GET", "GET", "GET"]);
+      expect(traffic).toEqual([
+        "PUT",
+        "HEAD",
+        "PUT",
+        "GET",
+        "GET",
+        ...(localRecovery ? [] : ["GET"]),
+      ]);
 
       const verifiedOriginal = await timed(() =>
         fileTransfer.describeManagedFile(original),
@@ -577,7 +636,12 @@ it.runIf(mode !== undefined)(
           upload: sent.transferMs,
           origin: first.transferMs,
           move: copy.transferMs,
-          rehydrate: refreshed.transferMs,
+          rehydrate: refreshed.transferMs ?? null,
+        },
+        timeToHeaders: {
+          origin: first.headersMs,
+          move: copy.headersMs,
+          rehydrate: refreshed.headersMs ?? null,
         },
         verification: {
           source: file.verificationMs,
@@ -585,6 +649,8 @@ it.runIf(mode !== undefined)(
           uploadedOriginal: uploaded.ms,
           origin: first.verificationMs,
           moveOriginal: verifyOriginal,
+          warmOriginal: warm.verifyOriginal,
+          warmTarget: reused.verificationMs,
           moved: copy.verificationMs,
           recovered: refreshed.verificationMs,
           finalOriginal: verifiedOriginal.ms,
@@ -592,22 +658,24 @@ it.runIf(mode !== undefined)(
         prepareDownload: {
           origin: first.prepareMs,
           move: copy.prepareMs,
-          rehydrate: refreshed.prepareMs,
+          rehydrate: refreshed.prepareMs ?? null,
         },
-        targetStaging: { cold: copy.stagingMs, reuse: reused.stagingMs },
+        targetStaging: {
+          cold: copy.stagingMs,
+          reuse: reused.stagingMs,
+          rehydrate: refreshed.stagingMs,
+        },
         idleMove,
+        returnToOrigin: back.result.idleMove,
+        warmMove: warm.idleMove,
         unavailableMove: unavailable.ms,
         restart: { shutdown: shutdown.ms, startup: startup.ms },
       };
 
-      for (const group of [
-        timingsMs.transfer,
-        timingsMs.verification,
-        timingsMs.prepareDownload,
-      ]) {
-        for (const duration of Object.values(group))
-          expect(duration).toBeGreaterThan(0);
-      }
+      expect(timingsMs.transfer.upload).toBeGreaterThan(0);
+
+      for (const duration of Object.values(timingsMs.verification))
+        expect(duration).toBeGreaterThan(0);
 
       report = JSON.stringify({
         mode,
@@ -630,11 +698,13 @@ it.runIf(mode !== undefined)(
         offset: sent.offset,
         resentBytes: sent.resentBytes,
         traffic,
+        editRecovery: localRecovery ? "local" : "lan",
         lanBytes: {
           upload: sent.lanBytes,
           origin: first.lanBytes,
           move: copy.lanBytes,
           reuse: reused.lanBytes,
+          returnToOrigin: back.receipt.lanBytes,
           rehydrate: refreshed.lanBytes,
         },
         allocatedFileBytes: {

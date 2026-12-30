@@ -27,6 +27,7 @@ const result = z.object({
   stagingMs: z.number().positive().optional(),
   prepareMs: z.number().nonnegative().optional(),
   transferMs: z.number().positive().optional(),
+  headersMs: z.number().nonnegative().optional(),
   verificationMs: z.number().positive().optional(),
   diskBytes: z.number().optional(),
   resentBytes: z.number().optional(),
