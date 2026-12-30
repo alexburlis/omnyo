@@ -68,6 +68,7 @@ import {
 import { carryQueuedMessageRenderKey } from "./queued-message-render-keys";
 import {
   applyQueuedMessageReorder,
+  removeQueuedMessagesAndRepairGroupEdges,
   collectLeadQueuedMessageGroupIds,
   preserveLeadQueuedMessageGroupAfterReorder,
   type QueuedMessageReorderRequest,
@@ -454,28 +455,6 @@ function queuedMessageSendGroup(
   }
 
   return group;
-}
-
-function removeQueuedMessagesAndRepairGroupEdges(
-  queuedMessages: ThreadQueuedMessageListResponse | undefined,
-  removeIds: ReadonlySet<string>,
-): ThreadQueuedMessageListResponse | undefined {
-  if (!queuedMessages) return queuedMessages;
-
-  return queuedMessages.flatMap((queuedMessage, index) => {
-    if (removeIds.has(queuedMessage.id)) return [];
-    const nextQueuedMessage = queuedMessages[index + 1];
-
-    if (
-      nextQueuedMessage &&
-      removeIds.has(nextQueuedMessage.id) &&
-      queuedMessage.groupWithNext
-    ) {
-      return [{ ...queuedMessage, groupWithNext: false }];
-    }
-
-    return [queuedMessage];
-  });
 }
 
 function getCachedDefaultExecutionOptions(
@@ -1343,6 +1322,19 @@ export function beginSendThreadMessageTransaction({
   }
 
   if (alreadyRunning) {
+    const trackAdmission = request.mode === "auto";
+
+    if (trackAdmission)
+      beginPendingComposerStatus(
+        queryClient,
+        request.id,
+        optimisticRow.id,
+        "active",
+        {
+          cancelReads: false,
+        },
+      );
+
     addPendingSentMessage(queryClient, request.id, optimisticRow);
 
     return {
@@ -1354,7 +1346,7 @@ export function beginSendThreadMessageTransaction({
       optimisticRowId: optimisticRow.id,
       optimisticThreadDataUpdateCount: null,
       deferredActivation: false,
-      touchedThreadStatus: false,
+      touchedThreadStatus: trackAdmission,
     };
   }
 
@@ -1606,7 +1598,10 @@ export function applySendThreadMessageSuccess({
     );
 
     if (transaction?.kind === "accepted-turn" && optimisticTimelineRowRemoved) {
-      if (transaction.touchedThreadStatus) {
+      if (
+        transaction.listRollback.size > 0 ||
+        transaction.optimisticThreadDataUpdateCount !== null
+      ) {
         restoreCachedThreadListEntries(
           queryClient,
           transaction.listRollback,
@@ -1621,7 +1616,9 @@ export function applySendThreadMessageSuccess({
       } else {
         applyToCachedThreadListsAndSidebarNavigation(queryClient, (threads) =>
           threads.map((thread) =>
-            thread.id === request.id
+            thread.id === request.id &&
+            (transaction.previousThread === undefined ||
+              thread.updatedAt <= transaction.previousThread.updatedAt)
               ? { ...thread, queuedWork: "waiting" }
               : thread,
           ),

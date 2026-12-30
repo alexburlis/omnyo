@@ -3052,10 +3052,17 @@ describe("ThreadDetailPromptArea", () => {
 
     const editor = screen.getByTestId("composer-boundary");
     expect(
-      within(editor).getByRole("button", {
-        name: /Running 1 child thread.*Check changes/,
-      }),
-    ).toBeTruthy();
+      within(editor)
+        .getByRole("button", {
+          name: "Running 1 child thread",
+        })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(
+      within(editor)
+        .getByRole("link", { name: "Check changes" })
+        .getAttribute("href"),
+    ).toBe(childThreads[0].href);
     expect(screen.getByTestId("prompt-stack").textContent).not.toContain(
       "Check changes",
     );
