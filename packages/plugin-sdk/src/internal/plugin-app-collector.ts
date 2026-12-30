@@ -1138,6 +1138,9 @@ export function collectPluginAppRegistrations(
         requireUniqueId(kind, seenIds.messageDirective, id);
         collected.messageDirectives.push({
           id,
+          ...(registration.syntax === "text"
+            ? { syntax: "text" as const }
+            : {}),
           component: requireComponent(kind, registration.component),
         });
       },
