@@ -1457,39 +1457,20 @@
       }
     }
 
-    html[data-window-focused="false"] [data-glance-glass] {
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-    }
-
-    html[data-window-focused="false"]
-      :is(
-        [data-follow-up-composer-anchor][data-composer-prompt-visible],
-        [data-follow-up-composer-anchor][data-composer-prompt-placeholder],
-        [data-follow-up-composer-anchor][data-composer-mobile-action]
-      ) {
-      background-color: color-mix(in oklab, var(--card) 94%, transparent);
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-    }
-
-    @supports (mask-composite: exclude) {
+    :root:not([data-material-finish="matte"])
       [data-follow-up-composer-anchor]:is(
-          [data-composer-prompt-visible],
-          [data-composer-mobile-action]
-        )::before {
-        content: "";
-        position: absolute;
-        inset: 0;
-        border-radius: inherit;
-        pointer-events: none;
-        padding: var(--material-glass-rim-width);
-        background: var(--composer-rim, var(--material-glass-rim));
-        mask:
-          linear-gradient(black 0 0) content-box,
-          linear-gradient(black 0 0);
-        mask-composite: exclude;
-      }
+        [data-composer-prompt-visible],
+        [data-composer-mobile-action]
+      )::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      box-shadow:
+        inset 0 0 0 var(--material-glass-rim-width) var(--material-glint-medium),
+        inset 1px 1px 0 var(--material-glint-strong),
+        inset -1px -1px 0 var(--material-glint-soft);
     }
 
     [data-scroll-footer] > [data-page-shell-footer],
@@ -1820,7 +1801,7 @@ html[data-window-vibrancy]
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   [data-composer-working] {
     animation: omnyo-composer-rim-breathe var(--composer-sweep-duration)
-      var(--motion-ease-in-out) infinite;
+      steps(16) infinite;
   }
 
   html[data-window-focused="false"] [data-composer-working],
@@ -2547,6 +2528,17 @@ html[data-window-vibrancy]
   .omnyo-spinner {
     animation-timing-function: linear;
   }
+}
+
+@media (pointer: coarse) {
+  .animate-spin,
+  .motion-safe\:animate-spin {
+    animation-timing-function: linear;
+  }
+}
+
+[data-sidebar="content"]:has(.ct-shell) {
+  overflow: hidden;
 }
 
 /* These surfaces stay mounted for measurement or fast reopening. Pause

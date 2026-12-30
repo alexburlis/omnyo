@@ -52,6 +52,8 @@ uncommitted files print under their own advisory heading: they never block
 readiness, and in a shared checkout they often belong to other chats. Missing or stale relevant evidence prevents
 the core recommendation.
 
+Suggestions wait at least one hour after a verified action or 24 hours after
+an informational reply. A new request invalidates the previous result.
 Tidy refreshes on work changes and reconnects. Its Archive action rechecks the
 current work basis in core before changing the chat. A concurrent turn or
 obligation can withdraw readiness. Reading only changes unread status, and
@@ -76,6 +78,6 @@ pinned above the composer, if you mention it at all.
 ## Not done
 
 Use `omnyo tidy dismiss [<chat-id>|.]` or `omnyo tidy resume [<chat-id>|.]` only
-when the user asks. Not done persists until a later request verifies the whole
-conversation goal. A second dismissal pauses suggestions until manually resumed.
+when the user asks. Not done pauses suggestions until explicitly resumed,
+even if a later request verifies the whole conversation goal.
 Resume restores normal assessment and leaves the chat open.

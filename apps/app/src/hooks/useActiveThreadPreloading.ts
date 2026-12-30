@@ -66,7 +66,7 @@ const MOBILE_BACKGROUND_CONCURRENCY = 1;
 
 const MOBILE_BACKGROUND_PRELOAD_LIMIT = 4;
 
-export const DESKTOP_BACKGROUND_PRELOAD_LIMIT = 3;
+export const DESKTOP_BACKGROUND_PRELOAD_LIMIT = 6;
 
 export const DESKTOP_OLDER_PAGE_PRELOAD_LIMIT = 2;
 
@@ -514,6 +514,14 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
   };
 
   const unsubscribeCache = queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "observerAdded" ||
+      event.type === "observerOptionsUpdated" ||
+      event.type === "observerResultsUpdated"
+    ) {
+      return;
+    }
+
     if (
       event.query.queryHash === accountQueryHash &&
       event.type === "updated" &&

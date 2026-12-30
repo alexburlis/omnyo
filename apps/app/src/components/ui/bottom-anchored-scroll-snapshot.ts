@@ -48,12 +48,30 @@ export function isTimelineScrollSnapshot(
   );
 }
 
+const viewportTopInsetCache = new WeakMap<
+  HTMLElement,
+  { inset: number; dpr: number }
+>();
+
+export function invalidateTimelineViewportTopInset(
+  viewport: HTMLElement,
+): void {
+  viewportTopInsetCache.delete(viewport);
+}
+
 /** The desktop transcript scrolls behind the title. Its top padding reserves
  * that covered strip, so reading offsets stay relative to the visible area. */
 export function timelineViewportTop(
   viewport: HTMLElement,
   rect = viewport.getBoundingClientRect(),
 ): number {
+  const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+  const cached = viewportTopInsetCache.get(viewport);
+
+  if (cached !== undefined && cached.dpr === dpr) {
+    return rect.top + cached.inset;
+  }
+
   const viewportPadding =
     Number.parseFloat(getComputedStyle(viewport).paddingTop) || 0;
 
@@ -64,7 +82,10 @@ export function timelineViewportTop(
           getComputedStyle(viewport.firstElementChild).paddingTop,
         ) || 0;
 
-  return rect.top + viewportPadding + contentInset;
+  const inset = viewportPadding + contentInset;
+  viewportTopInsetCache.set(viewport, { inset, dpr });
+
+  return rect.top + inset;
 }
 
 export function findFirstVisibleRow<T extends Element>(

@@ -675,6 +675,135 @@ describe("ConnectTunnel socket lifecycle", () => {
     expect(fingerprint).toBe("en0:IPv4:192.168.1.50");
   });
 
+  it("ignores ephemeral interfaces, link-local addresses, and rotating IPv6 privacy suffixes", () => {
+    const base = computeNetworkFingerprint({
+      awdl0: [
+        {
+          address: "fe80::1",
+          netmask: "ffff:ffff:ffff:ffff::",
+          family: "IPv6",
+          mac: "00:00:00:00:00:01",
+          internal: false,
+          cidr: "fe80::1/64",
+          scopeid: 1,
+        },
+      ],
+      llw0: [
+        {
+          address: "fe80::2",
+          netmask: "ffff:ffff:ffff:ffff::",
+          family: "IPv6",
+          mac: "00:00:00:00:00:02",
+          internal: false,
+          cidr: "fe80::2/64",
+          scopeid: 2,
+        },
+      ],
+      anpi0: [
+        {
+          address: "169.254.1.1",
+          netmask: "255.255.0.0",
+          family: "IPv4",
+          mac: "00:00:00:00:00:03",
+          internal: false,
+          cidr: "169.254.1.1/16",
+        },
+      ],
+      anri0: [
+        {
+          address: "10.9.8.7",
+          netmask: "255.255.255.0",
+          family: "IPv4",
+          mac: "00:00:00:00:00:04",
+          internal: false,
+          cidr: "10.9.8.7/24",
+        },
+      ],
+      bridge100: [
+        {
+          address: "192.168.64.1",
+          netmask: "255.255.255.0",
+          family: "IPv4",
+          mac: "00:00:00:00:00:05",
+          internal: false,
+          cidr: "192.168.64.1/24",
+        },
+      ],
+      en0: [
+        {
+          address: "169.254.9.9",
+          netmask: "255.255.0.0",
+          family: "IPv4",
+          mac: "aa:bb:cc:dd:ee:ff",
+          internal: false,
+          cidr: "169.254.9.9/16",
+        },
+        {
+          address: "fe80::abcd:1234",
+          netmask: "ffff:ffff:ffff:ffff::",
+          family: "IPv6",
+          mac: "aa:bb:cc:dd:ee:ff",
+          internal: false,
+          cidr: "fe80::abcd:1234/64",
+          scopeid: 5,
+        },
+        {
+          address: "2001:db8:abcd:1234:1111:2222:3333:4444",
+          netmask: "ffff:ffff:ffff:ffff::",
+          family: "IPv6",
+          mac: "aa:bb:cc:dd:ee:ff",
+          internal: false,
+          cidr: "2001:db8:abcd:1234:1111:2222:3333:4444/64",
+          scopeid: 0,
+        },
+        {
+          address: "2001:db8:abcd:1234:aaaa:bbbb:cccc:dddd",
+          netmask: "ffff:ffff:ffff:ffff::",
+          family: "IPv6",
+          mac: "aa:bb:cc:dd:ee:ff",
+          internal: false,
+          cidr: "2001:db8:abcd:1234:aaaa:bbbb:cccc:dddd/64",
+          scopeid: 0,
+        },
+        {
+          address: "192.168.1.50",
+          netmask: "255.255.255.0",
+          family: "IPv4",
+          mac: "aa:bb:cc:dd:ee:ff",
+          internal: false,
+          cidr: "192.168.1.50/24",
+        },
+      ],
+    });
+
+    const rotatedPrivacy = computeNetworkFingerprint({
+      en0: [
+        {
+          address: "2001:db8:abcd:1234:9999:8888:7777:6666",
+          netmask: "ffff:ffff:ffff:ffff::",
+          family: "IPv6",
+          mac: "aa:bb:cc:dd:ee:ff",
+          internal: false,
+          cidr: "2001:db8:abcd:1234:9999:8888:7777:6666/64",
+          scopeid: 0,
+        },
+        {
+          address: "192.168.1.50",
+          netmask: "255.255.255.0",
+          family: "IPv4",
+          mac: "aa:bb:cc:dd:ee:ff",
+          internal: false,
+          cidr: "192.168.1.50/24",
+        },
+      ],
+    });
+
+    expect(base).toBe(
+      "en0:IPv4:192.168.1.50|en0:IPv6:2001:0db8:abcd:1234::/64",
+    );
+    expect(rotatedPrivacy).toBe(base);
+  });
+
   it("probes immediately when network interfaces change while connected", async () => {
     vi.useFakeTimers();
     let fingerprint = "en0:IPv4:192.168.1.10";

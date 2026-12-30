@@ -36,7 +36,7 @@ describe("chat style invalidation", () => {
     expect(rule).not.toContain(".animate-out");
   });
 
-  it("keeps live spinners running when unfocused while pausing the working composer rim and dropping glance blur", () => {
+  it("keeps live spinners running when unfocused while pausing the working composer rim and keeping glass blur intact", () => {
     expect(css).not.toMatch(
       /html\[data-window-focused="false"\][^{]*\.(?:omnyo-spinner|ctf-orbit|ct-dot-ring|ctf-wait-watch)[^{]*\{\s*animation-play-state:\s*paused;\s*\}/,
     );
@@ -53,14 +53,22 @@ describe("chat style invalidation", () => {
 
     expect(workingMotionRule).not.toContain("will-change: opacity;");
     expect(workingMotionRule).toContain("omnyo-composer-rim-breathe");
+    expect(workingMotionRule).toContain("steps(16)");
     expect(css).toMatch(
       /html\[data-window-focused="false"\] \[data-composer-working\],[\s\S]*?animation-play-state:\s*paused;/,
     );
     expect(css).toMatch(
       /\[data-scroll-footer\] > \[data-page-shell-footer\] \[data-glance-glass\] \{\s*@container chat-footer scroll-state\(stuck: none\) \{[^}]*backdrop-filter:\s*none;/,
     );
+    expect(css).not.toMatch(
+      /html\[data-window-focused="false"\][^{]*backdrop-filter:\s*none;/,
+    );
+    expect(css).not.toContain("mask-composite: exclude");
     expect(css).toMatch(
-      /html\[data-window-focused="false"\] \[data-glance-glass\] \{[^}]*backdrop-filter:\s*none;/,
+      /\[data-sidebar="content"\]:has\(\.ct-shell\)\s*\{\s*overflow:\s*hidden;/,
+    );
+    expect(css).toMatch(
+      /@media \(pointer: coarse\)\s*\{\s*\.animate-spin,\s*\.motion-safe\\:animate-spin\s*\{[^}]*animation-timing-function:\s*linear;/,
     );
   });
 

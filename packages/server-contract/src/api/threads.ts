@@ -1856,7 +1856,7 @@ export const threadTimelineResponseSchema = z.object({
   pendingTodos: threadTimelinePendingTodosSchema.nullable(),
   goal: threadTimelineGoalSchema.nullable(),
   providerCommands: z
-    .array(providerCommandSchema.omit({ pluginId: true }))
+    .array(providerCommandSchema.omit({ pluginId: true, skillChoices: true }))
     .nullable(),
   sessionOptions: z.array(threadTimelineSessionOptionSchema).nullable(),
   modelFallback: threadTimelineModelFallbackSchema.nullable(),

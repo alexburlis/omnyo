@@ -8,6 +8,10 @@ import parcelWatcher from "@parcel/watcher";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchWorkspaceStatus } from "../../src/watcher/watch-status.js";
+import {
+  clearIgnoreDiscoveryFailureCache,
+  resolveWorkspaceRootIgnores,
+} from "../../src/watcher/workspace-root-ignores.js";
 import type { WorkspaceStatusChangeEvent } from "../../src/watcher/watch-status-types.js";
 
 const execFileAsync = promisify(execFile);
@@ -148,6 +152,7 @@ async function measureWorkspaceRootWatch(root: string): Promise<{
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  clearIgnoreDiscoveryFailureCache();
 
   for (const dir of tempDirs.splice(0)) {
     await fs.rm(dir, { force: true, recursive: true });
@@ -309,4 +314,95 @@ describe("workspace root watch events inside nested heavy directories (#1779)", 
     },
     TEST_TIMEOUT_MS,
   );
+});
+
+describe("workspace root ignore discovery skips heavy/hidden dirs and backs off failures", () => {
+  it("skips build/vendor directories and hidden dot-directories inside untracked roots", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-skip-dirs-"));
+    tempDirs.push(root);
+    await initRepo(root);
+
+    const skippedNames = [
+      "SourcePackages",
+      ".week-verify",
+      "Pods",
+      "Carthage",
+      "vendor",
+      "dist",
+      "build",
+      ".hidden-cache",
+    ];
+
+    for (const name of skippedNames) {
+      await initRepo(path.join(root, name, "nested-repo"));
+      await fs.writeFile(
+        path.join(root, name, "nested-repo", ".gitignore"),
+        "ignored-marker/\n",
+      );
+      await git(path.join(root, name, "nested-repo"), "add", ".gitignore");
+      await git(
+        path.join(root, name, "nested-repo"),
+        "commit",
+        "-q",
+        "-m",
+        "ignore marker",
+      );
+      await fs.mkdir(path.join(root, name, "nested-repo", "ignored-marker"), {
+        recursive: true,
+      });
+    }
+
+    await initRepo(path.join(root, "real-pkg"));
+    await fs.writeFile(
+      path.join(root, "real-pkg", ".gitignore"),
+      "ignored-out/\n",
+    );
+    await git(path.join(root, "real-pkg"), "add", ".gitignore");
+    await git(path.join(root, "real-pkg"), "commit", "-q", "-m", "ignore out");
+    await fs.mkdir(path.join(root, "real-pkg", "ignored-out"), {
+      recursive: true,
+    });
+
+    const result = await resolveWorkspaceRootIgnores({
+      cwd: await fs.realpath(root),
+      gitRoot: true,
+    });
+
+    expect(result.failures).toEqual([]);
+    expect(result.ignore).toContain("real-pkg/ignored-out");
+
+    for (const name of skippedNames) {
+      expect(result.ignore).not.toContain(`${name}/nested-repo/ignored-marker`);
+    }
+  });
+
+  it("caches failed ignore-discovery paths with backoff", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-backoff-"));
+    tempDirs.push(root);
+    const brokenPath = path.join(root, "broken");
+    await fs.mkdir(brokenPath, { recursive: true });
+    await fs.mkdir(path.join(brokenPath, ".git", "objects"), {
+      recursive: true,
+    });
+    await fs.mkdir(path.join(brokenPath, ".git", "refs", "heads"), {
+      recursive: true,
+    });
+    await fs.writeFile(path.join(brokenPath, ".git", "HEAD"), "bad\n");
+
+    const realRoot = await fs.realpath(brokenPath);
+
+    const first = await resolveWorkspaceRootIgnores({
+      cwd: realRoot,
+      gitRoot: true,
+    });
+
+    expect(first.failures.length).toBeGreaterThan(0);
+
+    const second = await resolveWorkspaceRootIgnores({
+      cwd: realRoot,
+      gitRoot: true,
+    });
+
+    expect(second.failures).toEqual([]);
+  });
 });

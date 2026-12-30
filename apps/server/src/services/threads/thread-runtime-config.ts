@@ -15,6 +15,7 @@ import {
   getEnvironment,
   getHost,
   getNativeClaudeProfilesOwnerPilot,
+  getAcceptedGoalInput,
   getThread,
   getProject,
   listLatestThreadStateEventRowsByThreadIds,
@@ -26,6 +27,8 @@ import {
   claudeGoalPayloadSchema,
   codexGoalPayloadSchema,
   parseGoalPrompt,
+  promptInputSchema,
+  goalSkillTokens,
 } from "@omnyo/domain";
 import { PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS } from "@omnyo/plugin-sdk/internal/host-policy";
 import type {
@@ -72,9 +75,15 @@ import {
 } from "./context-catalog.js";
 import { assertAllBundledPluginsClassified } from "./context-classification.js";
 import {
-  resolveDeviceSkills,
-  attachDeviceSkill,
+  resolveDeviceCandidates,
+  prepareDeviceSkillAttachment,
+  offlineSkills,
 } from "../skills/device-skills.js";
+
+import {
+  matchSelections,
+  skillSelections,
+} from "../skills/skill-selections.js";
 import { resolveSkillCatalog } from "../skills/skill-catalog.js";
 import { discoverPluginSkillIds } from "../skills/injected-skills.js";
 import { UPDATE_ENVIRONMENT_DIRECTORY_TOOL } from "./thread-environment-directory.js";
@@ -436,7 +445,29 @@ function goalSkillInput(
 
   if (!goal.success || (goal.data.status !== "active" && !command)) return [];
 
-  return [{ type: "text", text: "/goal " + goal.data.objective, mentions: [] }];
+  const objective = goal.data.objective;
+
+  if (!goalSkillTokens(objective).next().done) {
+    const accepted = getAcceptedGoalInput(deps.db, {
+      threadId: thread.id,
+      before: row.sequence,
+      objective,
+    });
+
+    if (accepted) {
+      const recorded = promptInputSchema.array().parse(JSON.parse(accepted));
+      const first = recorded[0];
+
+      if (
+        first?.type === "text" &&
+        parseGoalPrompt(first.text, first.mentions)?.objective === objective &&
+        skillSelections(recorded).size
+      )
+        return recorded;
+    }
+  }
+
+  return [{ type: "text", text: "/goal " + objective, mentions: [] }];
 }
 
 export async function resolveThreadRuntimeCommandConfig(
@@ -693,6 +724,17 @@ export async function resolveThreadRuntimeCommandConfig(
       ? [...(args.input ?? []), ...goalInput]
       : args.input;
 
+  const bindings = skillSelections(skillInput);
+
+  const scope = {
+    owner: actorUserId,
+    project: project.id,
+    target: targetHostId,
+    environmentId: environment.id,
+    workspace: environment.path,
+    provider: args.thread.providerId,
+  };
+
   const explicitSkillMentions = new Set<string>();
 
   for (const chunk of skillInput ?? []) {
@@ -709,11 +751,10 @@ export async function resolveThreadRuntimeCommandConfig(
     }
   }
 
-  const deviceSkillsPromise = resolveDeviceSkills(
+  const deviceSkillsPromise = resolveDeviceCandidates(
     deps,
     targetHostId,
     actorUserId,
-    [],
     false,
   );
 
@@ -739,72 +780,132 @@ export async function resolveThreadRuntimeCommandConfig(
     }),
   ]);
 
-  const skillCatalogEntries = resolveSkillCatalog(deps, {
+  const catalog = resolveSkillCatalog(deps, {
     projectSkillSources: workspaceAgentContext.projectSkillSources,
     sharedSkillSources: workspaceAgentContext.sharedSkills.runtimeSources,
     pluginSkillSelections: conditionalConfiguration.selectedSkillIdsByPlugin,
   });
 
+  const localByName = new Map(
+    catalog.map((entry) => [entry.runtimeSource.name, entry]),
+  );
+
+  const names = new Set([
+    ...localByName.keys(),
+    ...allDeviceSkills.map((skill) => skill.name),
+  ]);
+
+  if (
+    !bindings.size &&
+    [...explicitSkillMentions].some((name) => !names.has(name))
+  ) {
+    allDeviceSkills = await resolveDeviceCandidates(
+      deps,
+      targetHostId,
+      actorUserId,
+      true,
+    );
+  }
+
+  const offline = offlineSkills(deps, targetHostId, actorUserId);
+
+  const requested = extractExplicitSkillNames(
+    skillInput,
+    new Set([
+      ...names,
+      ...allDeviceSkills.map((skill) => skill.name),
+      ...offline.map((hint) => hint.name),
+    ]),
+  );
+
+  const selectedDevices = matchSelections(
+    bindings,
+    scope,
+    localByName,
+    allDeviceSkills,
+  );
+
+  for (const name of requested) {
+    if (bindings.has(name)) continue;
+    const local = localByName.get(name);
+
+    if (local && local.runtimeSource.kind !== "tree") continue;
+
+    const count =
+      allDeviceSkills.filter((skill) => skill.name === name).length +
+      Number(!!local);
+
+    if (!count)
+      throw new ApiError(
+        409,
+        "skill_source_offline",
+        "This skill’s source is offline. Reconnect or choose another skill.",
+      );
+
+    if (count > 1)
+      throw new ApiError(
+        409,
+        "skill_choice_required",
+        "More than one source provides this skill. Choose a version from the slash menu.",
+      );
+  }
+
+  const skillCatalogEntries = catalog.filter(
+    (entry) => !selectedDevices.has(entry.runtimeSource.name),
+  );
+
   const injectedSkillSources = skillCatalogEntries.map(
     (entry) => entry.runtimeSource,
   );
 
-  const occupiedSkillNames = new Set(
-    injectedSkillSources.map((skill) => skill.name),
-  );
+  const occupied = new Set(injectedSkillSources.map((skill) => skill.name));
 
-  if (explicitSkillMentions.size > 0) {
-    const cachedDeviceSkillNames = new Set(
-      allDeviceSkills.map((skill) => skill.name),
+  const sources = allDeviceSkills.filter((skill) => {
+    const chosen = selectedDevices.get(skill.name)?.id;
+
+    if (occupied.has(skill.name) || (chosen && chosen !== skill.id))
+      return false;
+    occupied.add(skill.name);
+
+    return true;
+  });
+
+  const prepare = (skill: (typeof sources)[number]) =>
+    prepareDeviceSkillAttachment(
+      deps,
+      threadId,
+      targetHostId,
+      actorUserId,
+      skill,
+      bindings.get(skill.name)?.revision,
     );
 
-    const missingExplicitSkill = [...explicitSkillMentions].some(
-      (name) =>
-        !occupiedSkillNames.has(name) && !cachedDeviceSkillNames.has(name),
-    );
+  const deviceSkills: DeviceSkillReference[] = sources.map((skill) => {
+    const revision = bindings.get(skill.name)?.revision;
 
-    if (missingExplicitSkill) {
-      allDeviceSkills = await resolveDeviceSkills(
-        deps,
-        targetHostId,
-        actorUserId,
-        [],
-        true,
-      );
-    }
-  }
-
-  const sources = allDeviceSkills.filter(
-    (skill) => !occupiedSkillNames.has(skill.name),
-  );
-
-  const deviceSkills: DeviceSkillReference[] = sources.map((skill) => ({
-    id: skill.id,
-    name: skill.name,
-    description: skill.description,
-    load: () =>
-      attachDeviceSkill(deps, threadId, targetHostId, actorUserId, skill),
-  }));
-
-  const selected = extractExplicitSkillNames(
-    skillInput,
-    new Set(deviceSkills.map((skill) => skill.name)),
-  );
+    return {
+      id: revision ? skill.id + "@" + revision : skill.id,
+      name: skill.name,
+      description: skill.description,
+      load: async () => (await prepare(skill))(),
+    };
+  });
 
   const workspaceInstructions = agentWorkspaceInstructions(
     deps.db,
     environment,
   );
 
-  const selectedDeviceSkills = selected.flatMap((name) => {
-    const skill = deviceSkills.find((item) => item.name === name);
+  const selected = requested.flatMap((name) =>
+    sources.filter((source) => source.name === name),
+  );
 
-    return skill ? [{ name, skill }] : [];
-  });
+  const prepared = await Promise.all(selected.map(prepare));
 
   const skillInstructions = await Promise.all(
-    selectedDeviceSkills.map(async ({ name, skill }) => {
-      const loaded = await skill.load();
+    prepared.map(async (attach, index) => {
+      const name = selected[index]!.name;
+      const loaded = await attach();
 
       return (
         "Use the explicitly requested skill " +

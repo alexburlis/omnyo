@@ -509,8 +509,12 @@ function useThreadReadStateMutation({
         transaction: context,
       });
     },
-    onSuccess: (thread) => {
-      applyThreadReadStateResult({ queryClient, thread });
+    onSuccess: (thread, _variables, context) => {
+      applyThreadReadStateResult({
+        queryClient,
+        thread,
+        readQueueSeq: context?.readQueueSeq,
+      });
     },
     onSettled: (_data, _error, _input, transaction) => {
       settleThreadReadStateTransaction({ queryClient, transaction });

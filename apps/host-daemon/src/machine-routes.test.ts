@@ -101,6 +101,39 @@ function fixture(headers: Record<string, string> = offer) {
 }
 
 describe("Connect machine routing", () => {
+  it("negotiates LAN separately from the control connection and never sends file bodies through Connect", async () => {
+    const { client, calls, post, respond } = fixture({ "x-omnyo-lan": "1" });
+    await client.openSession(request);
+    expect(calls[0]?.headers.get("x-omnyo-lan")).toBe("1");
+    expect(client.routes?.direct).toBeUndefined();
+    respond.mockResolvedValueOnce(Response.json(null));
+    await expect(
+      client.routes?.lanFetch("/internal/managed-files/one", {
+        method: "PUT",
+        body: "private",
+      }),
+    ).rejects.toThrow("Waiting for LAN");
+    expect(calls.at(-1)?.url).toBe(relay + "/internal/session/lan");
+    expect(calls.at(-1)?.headers.get("x-omnyo-lan-session")).toBe("s");
+    await post();
+    expect(calls.at(-1)?.url).toBe(relay + "/internal/session/events");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("invalidates session offers on disconnect and does not probe old servers", async () => {
+    for (const headers of [{}, { "x-omnyo-lan": "1" }] as Record<
+      string,
+      string
+    >[]) {
+      const { client, calls } = fixture(headers);
+      await client.openSession(request);
+
+      if ("x-omnyo-lan" in headers) client.routes?.disconnect();
+      expect(await client.routes?.providerRoute()).toBeUndefined();
+      expect(calls).toHaveLength(1);
+    }
+  });
+
   it("verifies the coordinator without credentials before using direct daemon HTTP", async () => {
     const { client, calls, post } = fixture();
     await client.openSession(request);

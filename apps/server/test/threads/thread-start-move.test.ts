@@ -1,3 +1,5 @@
+import { registerHostRpcResponder } from "../helpers/host-rpc.js";
+import { healthAnswer } from "../helpers/provider-model-catalogs.js";
 import {
   verifyCopySource,
   overflowRoute,
@@ -24,6 +26,7 @@ import { isDispatchRequeuedRecently } from "../../src/services/threads/dispatch-
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
 import {
+  hostRpcTargetProbe,
   listWaitingStartMachines,
   moveWaitingThreadStart,
   routeWaitingStartMove,
@@ -200,6 +203,32 @@ const idle = {
 };
 
 describe("automatic placement", () => {
+  it("rechecks the destination Google sign-in before moving even with fresh readiness", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps, { id: TARGET });
+
+      const health = vi
+        .fn()
+        .mockReturnValueOnce(healthAnswer("ready"))
+        .mockReturnValue(healthAnswer("unauthenticated"));
+
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: ({ command }) => {
+          if (command.type !== "provider.health") throw new Error(command.type);
+
+          return health();
+        },
+      });
+      const probe = hostRpcTargetProbe(harness.deps);
+      const target = { hostId: host.id, providerId: "acp-antigravity" };
+      expect(await probe.agentReady(target)).toBe(true);
+      expect(await probe.agentReady(target)).toBe(false);
+      expect(health).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("does not reserve a remote slot before the chat is due", async () => {
     await withTestHarness(async (harness) => {
       const thread = await waitingChat(harness);

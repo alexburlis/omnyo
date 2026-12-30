@@ -195,3 +195,37 @@ it("does not emit dirty notifications when onWatchError fires before onReady and
     await owner.dispose();
   }
 });
+
+it.each([
+  "Watched path does not exist yet: /work/.agents",
+  "inotify_add_watch on '/work/.codex' failed: No such file or directory",
+])(
+  "re-resolves an optional root after a registration race (%s)",
+  async (message) => {
+    const { owner, opened, closed, invalidate } = fixture();
+
+    const scan = vi
+      .fn()
+      .mockResolvedValueOnce({
+        result: "old",
+        watches: watches("/work/.agents"),
+      })
+      .mockResolvedValue({ result: "fresh", watches: watches("/work") });
+
+    try {
+      const work = owner.read({ cwd: "/work", providerId: "test" }, scan);
+      void work.catch(() => undefined);
+      await vi.waitFor(() => expect(opened.has("/work/.agents")).toBe(true));
+      opened
+        .get("/work/.agents")!
+        .onWatchError({ rootPath: "/work/.agents", message });
+      await vi.waitFor(() => expect(opened.has("/work")).toBe(true));
+      opened.get("/work")!.onReady();
+      await expect(work).resolves.toBe("fresh");
+      expect(invalidate).toHaveBeenCalled();
+      expect(closed).toHaveBeenCalledWith("/work/.agents");
+    } finally {
+      await owner.dispose();
+    }
+  },
+);

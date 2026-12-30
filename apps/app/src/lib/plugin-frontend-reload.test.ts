@@ -1762,6 +1762,79 @@ describe("createPluginFrontendReconcileScheduler", () => {
 });
 
 describe("bounded frontend imports", () => {
+  it.each(["loaded", "late", "rejected", "stalled", "disposed"])(
+    "keeps discovery open through one bounded retry after an import timeout (%s)",
+    async (outcome) => {
+      vi.useFakeTimers();
+
+      try {
+        const state = createPluginFrontendReconcileState();
+        const deps = makeDeps([candidate("chat-topics", "v1")]);
+        deps.routePluginId = () => "chat-topics";
+        const settlePlugin = vi.fn();
+        deps.discovery = {
+          beginPass: vi.fn(),
+          settlePlugin,
+          finishPass: vi.fn(),
+        };
+        deps.importModule
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve, reject) => {
+                if (outcome === "stalled" || outcome === "loaded") return;
+                setTimeout(() => {
+                  if (outcome === "late") resolve(pluginModule("Original"));
+                  else reject(new TypeError("Original failed"));
+                }, 17_000);
+              }),
+          )
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve, reject) => {
+                if (outcome === "stalled") return;
+                setTimeout(() => {
+                  if (outcome === "loaded") resolve(pluginModule("Inbox"));
+                  else reject(new TypeError("Load failed"));
+                }, 8_000);
+              }),
+          );
+
+        const loading = reconcilePluginFrontends(state, deps);
+        await vi.advanceTimersByTimeAsync(16_200);
+        expect(state.diagnostics.has("chat-topics")).toBe(false);
+        expect(settlePlugin).not.toHaveBeenCalled();
+        expect(deps.importModule).toHaveBeenLastCalledWith(
+          "/api/v1/plugins/chat-topics/assets/app.js?h=v1&omnyo_retry=1",
+        );
+
+        if (outcome === "disposed") await disposePluginFrontends(state, deps);
+        await vi.advanceTimersByTimeAsync(13_800);
+        await loading;
+        expect(deps.importModule).toHaveBeenCalledTimes(2);
+        expect(settlePlugin).toHaveBeenCalledOnce();
+        const diagnostic = state.diagnostics.get("chat-topics");
+
+        if (outcome === "loaded" || outcome === "late") {
+          expect(diagnostic?.status).toBe("active");
+          expect(deps.setRegistrations).toHaveBeenCalledOnce();
+        } else if (outcome === "disposed") {
+          expect(diagnostic).toBeUndefined();
+        } else {
+          expect(diagnostic).toMatchObject({
+            status: "failed",
+            lastFailure:
+              outcome === "stalled"
+                ? { code: "timeout" }
+                : { message: "Load failed" },
+          });
+          expect(deps.setRegistrations).not.toHaveBeenCalled();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("settles a held import and allows the next import to succeed", async () => {
     vi.useFakeTimers();
 

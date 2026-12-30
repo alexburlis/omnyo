@@ -674,6 +674,7 @@ function handleSharedCopy(): void {
 }
 
 function attachSharedDocumentListeners(): void {
+  const hasPointerEvents = typeof window.PointerEvent !== "undefined";
   document.addEventListener("pointerdown", handleSharedPointerDown, {
     passive: true,
   });
@@ -683,7 +684,11 @@ function attachSharedDocumentListeners(): void {
   document.addEventListener("pointercancel", handleSharedPointerCancel, {
     passive: true,
   });
-  document.addEventListener("mouseup", handleSharedPointerRelease);
+
+  if (!hasPointerEvents) {
+    document.addEventListener("mouseup", handleSharedPointerRelease);
+  }
+
   document.addEventListener("selectionchange", handleSharedSelectionChange);
   document.addEventListener("keyup", handleSharedKeyUp);
   document.addEventListener("copy", handleSharedCopy);

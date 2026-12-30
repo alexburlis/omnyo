@@ -423,13 +423,16 @@ export function hostRpcTargetProbe(deps: AppDeps): StartMoveTargetProbe {
         ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
       };
 
-      if (readiness.isFreshReady(readinessKey)) {
+      const verifyLogin = providerId === "acp-antigravity" && probeOnUnknown;
+
+      if (!verifyLogin && readiness.isFreshReady(readinessKey)) {
         return true;
       }
 
       const preflight = await checkMachineReadinessForPreflight(deps, {
         ...readinessKey,
         probeOnUnknown,
+        forceRefresh: verifyLogin,
       });
 
       if (

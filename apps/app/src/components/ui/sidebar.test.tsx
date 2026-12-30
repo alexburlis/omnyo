@@ -283,10 +283,17 @@ describe("collapsed desktop sidebar", () => {
       </CompactViewportOverrideProvider>,
     );
 
-    const { root, gap } = getDesktopSidebarParts();
+    const { root, gap, panel } = getDesktopSidebarParts();
     const probe = screen.getByTestId("showing-probe");
     expect(root.dataset.collapsible).toBe("");
     expect(probe.dataset.showing).toBe("true");
+    expect(panel.className).not.toContain("translate-x-0");
+    expect(panel.className).toContain(
+      "group-data-[collapsible=offcanvas]:hidden",
+    );
+    expect(panel.className).not.toContain(
+      "group-data-[collapsible=offcanvas]:invisible",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
@@ -481,21 +488,44 @@ describe("SidebarTrigger", () => {
 });
 
 describe("SidebarContent", () => {
-  it("owns the sidebar surface used behind transparent and sticky rows", () => {
-    render(
+  it("paints the window backdrop on the framed panel and outer frame lips instead of the full-window wrapper", () => {
+    const view = render(
       <CompactViewportOverrideProvider isCompactViewport={false}>
-        <SidebarProvider framed data-testid="wrapper">
-          <Sidebar>
+        <SidebarProvider framed data-testid="wrapper" defaultOpen>
+          <Sidebar data-testid="panel">
             <SidebarContent data-testid="content">Rows</SidebarContent>
           </Sidebar>
+          <SidebarTrigger />
         </SidebarProvider>
       </CompactViewportOverrideProvider>,
     );
 
-    expect(screen.getByTestId("wrapper").classList).toContain(
-      "bg-(--window-backdrop)",
-    );
+    const wrapper = screen.getByTestId("wrapper");
+    expect(wrapper.classList).not.toContain("bg-(--window-backdrop)");
     expect(screen.getByTestId("content").classList).not.toContain("bg-sidebar");
+    expect(screen.getByTestId("panel").className).toContain(
+      "group-data-[framed]/sidebar-wrapper:before:bg-(--window-backdrop)",
+    );
+    expect(
+      view.container.querySelector('[data-sidebar-frame-lip="top"]')?.classList,
+    ).toContain("bg-(--window-backdrop)");
+    expect(
+      view.container.querySelector('[data-sidebar-frame-lip="bottom"]')
+        ?.classList,
+    ).toContain("bg-(--window-backdrop)");
+    expect(
+      view.container.querySelector('[data-sidebar-frame-lip="right"]')
+        ?.classList,
+    ).toContain("bg-(--window-backdrop)");
+    expect(
+      view.container.querySelector('[data-sidebar-frame-lip="left"]'),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    expect(
+      view.container.querySelector('[data-sidebar-frame-lip="left"]')
+        ?.classList,
+    ).toContain("bg-(--window-backdrop)");
   });
 });
 

@@ -101,36 +101,19 @@ function setup(deferAbort = false) {
   return { ...harness, ...mount(), requests, mount };
 }
 
-it("cancels optimistic reads on departure and retries after reopening", async () => {
-  const { rerender, requests, queryClient } = setup();
+it("does not abort in-flight reads on departure or unmount", async () => {
+  const { rerender, unmount, requests, queryClient } = setup();
   await waitFor(() => expect(requests).toHaveLength(1));
   expect(
     queryClient.getQueryData<ThreadWithRuntime>(threadQueryKey("A"))
       ?.lastReadAt,
   ).toBeGreaterThan(20);
   rerender({ id: "B" });
-  await waitFor(() => expect(requests[0]?.signal?.aborted).toBe(true));
   await waitFor(() => expect(requests).toHaveLength(2));
-  rerender({ id: "A" });
-  await waitFor(() => expect(requests).toHaveLength(3));
-  expect(requests[1]?.signal?.aborted).toBe(true);
-  expect(requests[2]?.threadId).toBe("A");
-  expect(requests[2]?.signal?.aborted).toBe(false);
-});
-
-it("rolls back an optimistic read after unmount so a new mount can retry", async () => {
-  const { unmount, requests, queryClient, mount } = setup();
-  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]?.signal?.aborted ?? false).toBe(false);
   unmount();
-  await waitFor(() => expect(requests[0]?.signal?.aborted).toBe(true));
-  await waitFor(() =>
-    expect(
-      queryClient.getQueryData<ThreadWithRuntime>(threadQueryKey("A"))
-        ?.lastReadAt,
-    ).toBe(10),
-  );
-  mount();
-  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[0]?.signal?.aborted ?? false).toBe(false);
+  expect(requests[1]?.signal?.aborted ?? false).toBe(false);
 });
 
 it("keeps a completed read and respects manual unread until new attention", async () => {
@@ -158,7 +141,7 @@ it("keeps a completed read and respects manual unread until new attention", asyn
   await waitFor(() => expect(requests).toHaveLength(2));
 });
 
-it("does not undo a newer manual unread when an older read is cancelled", async () => {
+it("does not undo a newer manual unread when an older in-flight read resolves", async () => {
   const { requests, result, rerender, queryClient } = setup();
   await waitFor(() => expect(requests).toHaveLength(1));
   vi.mocked(sdk.threads.markUnread).mockResolvedValue(
@@ -168,16 +151,16 @@ it("does not undo a newer manual unread when an older read is cancelled", async 
     await result.current.mutateAsync({ threadId: "A" });
   });
   rerender({ id: "B" });
-  await waitFor(() => expect(requests[0]?.signal?.aborted).toBe(true));
-  await waitFor(() => expect(queryClient.isMutating()).toBe(1));
+  await act(async () => requests[0]?.resolve());
+  await waitFor(() => expect(requests).toHaveLength(2));
   expect(
     queryClient.getQueryData<ThreadWithRuntime>(threadQueryKey("A"))
       ?.lastReadAt,
   ).toBeNull();
 });
 
-it("cancels every attention request without rolling back newer thread data", async () => {
-  const { requests, queryClient, unmount } = setup();
+it("keeps newer thread data intact across multiple attention reads", async () => {
+  const { requests, queryClient } = setup();
   await waitFor(() => expect(requests).toHaveLength(1));
   act(() =>
     queryClient.setQueryData<ThreadWithRuntime>(
@@ -196,24 +179,8 @@ it("cancels every attention request without rolling back newer thread data", asy
     threadQueryKey("A"),
   )?.latestAttentionAt;
 
-  unmount();
-  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
-  expect(requests.every((request) => request.signal?.aborted)).toBe(true);
+  await act(async () => requests[0]?.resolve());
   expect(
     queryClient.getQueryData<ThreadWithRuntime>(threadQueryKey("A")),
   ).toMatchObject({ title: "New title", latestAttentionAt: attention });
-});
-
-it("retries after returning before the cancelled request has finished", async () => {
-  const { requests, rerender } = setup(true);
-  await waitFor(() => expect(requests).toHaveLength(1));
-  rerender({ id: "B" });
-  await waitFor(() => expect(requests).toHaveLength(2));
-  rerender({ id: "A" });
-  expect(requests[0]?.signal?.aborted).toBe(true);
-  await act(async () => requests[0]?.reject());
-  await waitFor(() => expect(requests).toHaveLength(3));
-  expect(requests[2]?.threadId).toBe("A");
-  await act(async () => requests[1]?.reject());
-  expect(requests[2]?.signal?.aborted).toBe(false);
 });

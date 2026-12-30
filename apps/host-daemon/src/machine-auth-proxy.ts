@@ -15,6 +15,8 @@ import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
 import type { MachineRoutes } from "./machine-routes.js";
+import { httpBodyLimit } from "@omnyo/tunnel-client";
+import { LAN_SESSION_HEADER } from "@omnyo/process-utils/lan-route";
 import {
   isSharedRunProviderRequest,
   SHARED_PROVIDER_BASE_PATH,
@@ -486,6 +488,7 @@ function openUpstreamRequest(
   run?: RunAuthorization,
   history?: { patch: HistoryPatch | null },
   catalogValidator?: string,
+  agent?: https.Agent,
 ): http.ClientRequest {
   const requestFn = target.protocol === "https:" ? https.request : http.request;
 
@@ -502,6 +505,21 @@ function openUpstreamRequest(
 
   delete headers["x-omnyo-connect-machine"];
   delete headers["x-omnyo-connect-session"];
+  delete headers[LAN_SESSION_HEADER];
+
+  if (agent) {
+    delete headers.expect;
+    delete headers["x-omnyo-local-token"];
+    delete headers.cookie;
+
+    for (const name of Object.keys(headers))
+      if (
+        name.startsWith("x-omnyo-connect-") ||
+        name.startsWith("x-omnyo-gate-")
+      )
+        delete headers[name];
+  }
+
   delete headers[OMNYO_RUN_TOKEN_HEADER];
   delete headers[HISTORY_HEADER];
   delete headers[HISTORY_ENCODING_HEADER];
@@ -534,6 +552,7 @@ function openUpstreamRequest(
 
   return requestFn({
     protocol: target.protocol,
+    ...(agent ? { agent } : {}),
     hostname: target.hostname,
     port: target.port,
     method: request.method,
@@ -678,6 +697,19 @@ async function proxyRequest(args: {
     if (!args.response.writableFinished) upstream?.destroy();
   });
 
+  const poolToken = isAccountPoolTokenLiftTarget(args.request.url)
+    ? liftAccountPoolToken(args.request.headers)
+    : undefined;
+
+  let direct =
+    (args.run || poolToken) &&
+    isSharedRunProviderRequest(
+      args.request.method ?? "",
+      args.request.url ?? "",
+    )
+      ? await args.routes?.providerRoute()
+      : undefined;
+
   const forward = (
     attempt: number,
     phase: "full" | "patch" | "fallback",
@@ -696,19 +728,34 @@ async function proxyRequest(args: {
       return;
     }
 
-    const poolToken = isAccountPoolTokenLiftTarget(args.request.url)
-      ? liftAccountPoolToken(args.request.headers)
-      : undefined;
+    if (
+      !direct &&
+      args.serverHeaders["x-omnyo-connect-machine"] &&
+      isAccountPoolTokenLiftTarget(args.request.url)
+    ) {
+      const size =
+        patch?.body.length ??
+        bufferedBody?.length ??
+        Number(args.request.headers["content-length"]);
 
-    // SAFETY: Replacing Authorization requires an independently authenticated pool request.
-    const direct =
-      (args.run || poolToken !== undefined) &&
-      isSharedRunProviderRequest(
-        args.request.method ?? "",
-        args.request.url ?? "",
-      )
-        ? args.routes?.direct
-        : undefined;
+      const limit = httpBodyLimit({
+        method: args.request.method ?? "",
+        path: patch
+          ? SHARED_PROVIDER_BASE_PATH + HISTORY_ROUTE
+          : (args.request.url ?? ""),
+      });
+
+      if (size > limit) {
+        args.request.resume();
+        args.response
+          .writeHead(413, { "content-type": "text/plain" })
+          .end(
+            "Request exceeds Connect limit. Restore a direct connection or reduce the request.",
+          );
+
+        return;
+      }
+    }
 
     const target = direct?.target ?? args.target;
     let startedWrite = false;
@@ -720,6 +767,7 @@ async function proxyRequest(args: {
       args.run,
       history === undefined ? undefined : { patch },
       catalogScope ? (cached?.digest ?? "offer") : undefined,
+      direct?.agent,
     );
 
     upstream = current;
@@ -747,6 +795,14 @@ async function proxyRequest(args: {
 
     current.once("response", async (upstreamResponse) => {
       const status = upstreamResponse.statusCode ?? 502;
+
+      if (direct?.agent && status >= 300 && status < 400) {
+        upstreamResponse.destroy();
+        args.response.writeHead(502).end("LAN redirect refused");
+
+        return;
+      }
+
       const headers = upstreamResponse.headers;
       const marker = headers[HISTORY_HEADER];
       delete headers[HISTORY_HEADER];
@@ -872,15 +928,21 @@ async function proxyRequest(args: {
 
       if (direct) {
         direct.failed();
+        direct = undefined;
 
-        if (!startedWrite) {
+        if (!startedWrite && !current.headersSent) {
           forward(1, phase);
 
           return;
         }
       }
 
-      if (phase === "full" && shouldRetryUpstream(error, attempt)) {
+      if (
+        !startedWrite &&
+        !current.headersSent &&
+        phase === "full" &&
+        shouldRetryUpstream(error, attempt)
+      ) {
         forward(attempt + 1, "full");
 
         return;

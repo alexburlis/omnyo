@@ -1,5 +1,9 @@
 import { useMemo } from "react";
-import { useQueries, type UseQueryResult } from "@tanstack/react-query";
+import {
+  useQueries,
+  useQueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import {
   buildProviderCliIssue,
   hasProviderCliAction,
@@ -156,6 +160,7 @@ export function useModelPickerCatalogs({
   useSystemRealtimeSubscription({ enabled });
   useHostListRealtimeSubscription({ enabled });
 
+  const queryClient = useQueryClient();
   const environmentId = routing.environmentId ?? null;
   const hostId = routing.hostId ?? null;
 
@@ -164,18 +169,43 @@ export function useModelPickerCatalogs({
     [providers, selectedProviderId],
   );
 
-  const states = useQueries({
-    queries: siblings.map((provider) => ({
-      ...systemExecutionOptionsQueryOptions({
+  const activeStates = useQueries({
+    queries: enabled
+      ? siblings.map((provider) => ({
+          ...systemExecutionOptionsQueryOptions({
+            environmentId,
+            hostId,
+            providerId: provider.id,
+            writeLastKnown: false,
+          }),
+          enabled: true,
+        }))
+      : [],
+    combine: combineCatalogQueries,
+  });
+
+  const states = useMemo<CatalogQueryState[]>(() => {
+    if (enabled) return activeStates;
+
+    return siblings.map((provider) => {
+      const options = systemExecutionOptionsQueryOptions({
         environmentId,
         hostId,
         providerId: provider.id,
         writeLastKnown: false,
-      }),
-      enabled,
-    })),
-    combine: combineCatalogQueries,
-  });
+      });
+
+      const cached = queryClient.getQueryState<SystemExecutionOptionsResponse>(
+        options.queryKey,
+      );
+
+      return {
+        data: cached?.data,
+        isError: cached?.status === "error",
+        isPlaceholderData: false,
+      };
+    });
+  }, [activeStates, enabled, environmentId, hostId, queryClient, siblings]);
 
   const hiddenModels = useAtomValue(modelPickerHiddenModelsAtom);
 
