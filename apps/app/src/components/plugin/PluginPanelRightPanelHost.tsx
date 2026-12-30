@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { atom, useAtom, useAtomValue, useStore } from "jotai";
 import { atomFamily } from "jotai-family";
+import { registerBoundedAtomFamily } from "@/lib/thread-ui-state-cleanup";
 import type { Host, JsonValue } from "@omnyo/domain";
 import { jsonValueSchema } from "@omnyo/domain";
 import type { PluginFixedTabDeclaration } from "@omnyo/plugin-sdk";
@@ -111,6 +112,11 @@ const compactDrawerOpenAtomFamily = atomFamily((_panelStateId: string) =>
   atom(false),
 );
 
+const touchCompactDrawerOpenFamily = registerBoundedAtomFamily(
+  compactDrawerOpenAtomFamily,
+  64,
+);
+
 interface FixedTabSessionTarget {
   sequence: number;
   target: JsonValue;
@@ -118,6 +124,11 @@ interface FixedTabSessionTarget {
 
 const fixedTabTargetAtomFamily = atomFamily((_targetId: string) =>
   atom<FixedTabSessionTarget | null>(null),
+);
+
+const touchFixedTabTargetFamily = registerBoundedAtomFamily(
+  fixedTabTargetAtomFamily,
+  64,
 );
 
 function marketplacePluginDetailTab(pluginId: string) {
@@ -148,9 +159,9 @@ function PluginFixedTabContent({
 }) {
   const targetStore = useStore();
 
-  const targetAtom = fixedTabTargetAtomFamily(
-    `${panelStateId}\0${registration.id}`,
-  );
+  const targetId = `${panelStateId}\0${registration.id}`;
+  touchFixedTabTargetFamily(targetId);
+  const targetAtom = fixedTabTargetAtomFamily(targetId);
 
   const targetSnapshot = useAtomValue(targetAtom);
 
@@ -337,6 +348,8 @@ export function PluginPanelRightPanelHost({
     activePluginDetailId,
     setPluginDetailTabMetadata,
   ]);
+
+  touchCompactDrawerOpenFamily(panelStateId);
 
   const [isCompactDrawerOpen, setCompactDrawerOpen] = useAtom(
     compactDrawerOpenAtomFamily(panelStateId),

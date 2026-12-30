@@ -327,6 +327,14 @@
           transparent 100%
         );
       }
+
+      html[data-window-focused="false"]
+        [data-app-content-shell][data-compact-chat-chromeless]
+        [data-bottom-anchored-scroll]::before {
+        background: color-mix(in oklab, var(--canvas) 94%, transparent);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
     }
   }
   [data-app-content-shell]:not([data-compact-chat-chromeless]):has(

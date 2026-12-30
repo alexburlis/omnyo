@@ -260,11 +260,12 @@ export function beginPendingSentMessageRead({
           entry.supersededAtSeq === null &&
           (acceptedBeforeRead.has(rowId) || isSent(entry, sent));
 
-        changed ||= superseded;
-        next.set(
-          rowId,
-          superseded ? { ...entry, supersededAtSeq: timeline.maxSeq } : entry,
-        );
+        if (superseded) {
+          changed = true;
+          continue;
+        }
+
+        next.set(rowId, entry);
       }
 
       return changed ? next : null;

@@ -10,6 +10,55 @@ import {
 
 const MAX_HISTORY_RANGES = 128;
 
+const MAX_HISTORY_ROWS = 240;
+
+const MAX_HISTORY_BYTES = 4 * 1024 * 1024;
+
+function countRangeRows(rows: readonly TimelineRow[]): number {
+  let count = 0;
+
+  for (const row of rows) {
+    const children = nestedRows(row);
+
+    if (children && children.length > 0) count += countRangeRows(children);
+    else count += 1;
+  }
+
+  return count;
+}
+
+function estimateValueBytes(
+  value: unknown,
+  seen = new WeakSet<object>(),
+): number {
+  if (typeof value === "string") return value.length * 2;
+
+  if (typeof value !== "object" || value === null) return 8;
+
+  if (seen.has(value)) return 0;
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    let total = 16;
+
+    for (const item of value) total += estimateValueBytes(item, seen);
+
+    return total;
+  }
+
+  let total = 32;
+
+  for (const [key, entry] of Object.entries(value)) {
+    total += key.length * 2 + estimateValueBytes(entry, seen);
+  }
+
+  return total;
+}
+
+function estimateRangeBytes(range: MountedTimelineRange): number {
+  return estimateValueBytes(range.rows);
+}
+
 export interface MountedTimelineRange {
   id: string;
   rows: TimelineRow[];
@@ -193,6 +242,41 @@ function compactMountedHistory(
       end: newer.end,
       historySnapshot: newer.historySnapshot,
     });
+  }
+
+  if (ranges.length <= 1) return ranges;
+
+  let totalRows = 0;
+  let totalBytes = 0;
+  const counts: number[] = [];
+  const sizes: number[] = [];
+
+  for (const range of ranges) {
+    const rowCount = countRangeRows(range.rows);
+    const byteSize = estimateRangeBytes(range);
+    counts.push(rowCount);
+    sizes.push(byteSize);
+    totalRows += rowCount;
+    totalBytes += byteSize;
+  }
+
+  while (
+    ranges.length > 1 &&
+    (totalRows > MAX_HISTORY_ROWS || totalBytes > MAX_HISTORY_BYTES)
+  ) {
+    const evicted = ranges.shift();
+    const evictedRows = counts.shift() ?? 0;
+    const evictedBytes = sizes.shift() ?? 0;
+
+    if (!evicted) break;
+    totalRows -= evictedRows;
+    totalBytes -= evictedBytes;
+
+    const first = ranges[0];
+
+    if (first && first.olderCursor === null && evicted.olderCursor !== null) {
+      ranges[0] = { ...first, olderCursor: evicted.olderCursor };
+    }
   }
 
   return ranges;

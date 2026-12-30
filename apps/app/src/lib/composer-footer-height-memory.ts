@@ -95,6 +95,18 @@ function scheduleFlush(): void {
       for (const { key } of oldestFirst.slice(0, keys.length - THREAD_LIMIT)) {
         threadCache.remove(key);
       }
+
+      const retainedScopes = new Set(
+        oldestFirst
+          .slice(keys.length - THREAD_LIMIT)
+          .map(({ key }) => key.slice(threadCache.key("").length)),
+      );
+
+      for (const scope of threadHeights.keys()) {
+        if (!retainedScopes.has(scope) && !pendingThreadWrites.has(scope)) {
+          threadHeights.delete(scope);
+        }
+      }
     }
   });
 }

@@ -346,6 +346,10 @@
     animation: stm-halo calc(var(--motion-duration-slow) * 8) var(--motion-ease-out) infinite;
   }
 
+  html[data-window-focused="false"] .stm-cause-glyph::after {
+    animation-play-state: paused;
+  }
+
   .stm-decision-recorded-glyph {
     animation: stm-pop var(--motion-duration-slow) var(--motion-ease-out) both;
   }

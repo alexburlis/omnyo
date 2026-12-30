@@ -8,7 +8,7 @@ import { boundSourceSignature } from "../lib/node-rendering";
 import { BoardLayer, useBoardLayer } from "./board-layer";
 import type { NodeWorkspace } from "./node";
 import { readCachedWorkspace } from "./shared-rpc";
-import { useCanvasCache } from "./canvas-cache";
+import { rememberSources, useCanvasCache } from "./canvas-cache";
 import { sourceRealtimeChannel, type SourceState } from "../source-contract";
 import { z } from "zod";
 import { useCanvasAccessState, useCanvasRpc } from "./access-data";
@@ -163,7 +163,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     void rpc.call("source.list", { board: { sectionId: section.id } }).then(
       (value) => {
         if (active) {
-          cache.sources.set(section.id, value.sources);
+          rememberSources(cache, section.id, value.sources);
           setSourcesState({ kind: "ready", bound, sources: value.sources });
           setActionError(null);
         }

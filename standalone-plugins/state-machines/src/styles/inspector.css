@@ -957,7 +957,6 @@ li.stm-token {
   border-radius: 999px;
   background: var(--stm-now-ring);
   pointer-events: none;
-  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: no-preference) {

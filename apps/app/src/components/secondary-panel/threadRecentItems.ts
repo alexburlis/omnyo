@@ -2,6 +2,10 @@ import { useCallback } from "react";
 import { atom, useAtomValue, useSetAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { atomFamily } from "jotai-family";
+import {
+  registerBoundedAtomFamily,
+  registerThreadUiStateCleanup,
+} from "@/lib/thread-ui-state-cleanup";
 import { z } from "zod";
 import { createLocalStorageSyncStorage } from "@/lib/browser-storage";
 import { hasThreadId } from "@/lib/thread-id";
@@ -112,10 +116,20 @@ const threadRecentItemsAtomFamily = atomFamily((threadId: string) =>
   ),
 );
 
+registerThreadUiStateCleanup((threadId) => {
+  threadRecentItemsAtomFamily.remove(threadId);
+});
+
+const touchThreadRecentItemsFamily = registerBoundedAtomFamily(
+  threadRecentItemsAtomFamily,
+  64,
+);
+
 function getThreadRecentItemsAtom(threadId: string | null | undefined) {
-  return hasThreadId(threadId)
-    ? threadRecentItemsAtomFamily(threadId)
-    : disabledThreadRecentItemsAtom;
+  if (!hasThreadId(threadId)) return disabledThreadRecentItemsAtom;
+  touchThreadRecentItemsFamily(threadId);
+
+  return threadRecentItemsAtomFamily(threadId);
 }
 
 export function useThreadRecentItems(

@@ -30,6 +30,7 @@ import {
 } from "@omnyo/server-contract";
 import { PromptMentionPill } from "@/components/thread/timeline/ConversationMessageMentions";
 import { useThread } from "@/hooks/queries/thread-queries";
+import { subscribeQueryHashes } from "@/hooks/queries/useCachedQueryData";
 import { threadQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
@@ -880,9 +881,7 @@ function createCachedThreadsStore(
     subscribe: (onChange: () => void) =>
       queryClient === undefined || threadIds.length === 0
         ? () => {}
-        : queryClient.getQueryCache().subscribe((event) => {
-            if (queryHashes.has(event.query.queryHash)) onChange();
-          }),
+        : subscribeQueryHashes(queryClient, queryHashes, onChange),
   };
 }
 

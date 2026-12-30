@@ -54,9 +54,43 @@ export function frameData(
     .replaceAll(String.fromCharCode(0x2029), "\\u2029");
 }
 
-const frameDocCache = new Map<string, string>();
+const frameDocCache = new Map<string, { doc: string; bytes: number }>();
 
-const maxFrameDocCache = 128;
+const maxFrameDocCache = 32;
+
+const maxFrameDocCacheBytes = 4 * 1024 * 1024;
+
+let frameDocCacheBytes = 0;
+
+function fnv1aHash(value: string, seed = 0x811c9dc5): number {
+  let hash = seed >>> 0;
+
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+
+  return hash >>> 0;
+}
+
+function frameDocumentCacheKey(
+  scheme: string,
+  canvasNavigation: boolean,
+  declarations: string,
+  html: string,
+  data: string | null,
+): string {
+  const payload = data ?? "";
+
+  const h1 = fnv1aHash(
+    `${scheme}\0${canvasNavigation ? "1" : "0"}\0${declarations}\0${html}\0${payload}`,
+    0x811c9dc5,
+  );
+
+  const h2 = fnv1aHash(`${payload}\0${html}\0${declarations}\0${scheme}`, 0x9e3779b9);
+
+  return `${h1.toString(36)}-${h2.toString(36)}:${declarations.length}:${html.length}:${payload.length}`;
+}
 
 export const interactiveTarget =
   "a, button, input, textarea, select, video, [contenteditable], [role='button']";
@@ -73,14 +107,14 @@ export function frameDocument(
     .join("");
 
   const scheme = /^(?:light|dark)(?: (?:light|dark))?$/u.test(colorScheme) ? colorScheme : "normal";
-  const cacheKey = `${scheme}\0${canvasNavigation ? "1" : "0"}\0${declarations}\0${html}\0${data ?? ""}`;
+  const cacheKey = frameDocumentCacheKey(scheme, canvasNavigation, declarations, html, data);
   const cached = frameDocCache.get(cacheKey);
 
   if (cached !== undefined) {
     frameDocCache.delete(cacheKey);
     frameDocCache.set(cacheKey, cached);
 
-    return cached;
+    return cached.doc;
   }
 
   const aliases =
@@ -120,12 +154,27 @@ export function frameDocument(
 
   const doc = `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:${scheme};${declarations}${aliases}}${canvasFrameStyles}${navigationCss}</style>${dataScript}${selectionScript}<script>${frameValuesScript}</script></head><body>${html}<script>(function(){let layoutRetries=0;let lastH=-1;let lastOx=false;let lastOy=false;let lastText="";function post(){const body=document.body;const box=body.getBoundingClientRect();if(innerWidth===0||box.width===0){if(layoutRetries<50){layoutRetries+=1;setTimeout(post,40);}return;}const styles=getComputedStyle(body);const height=Math.max(1,Math.ceil(Math.max(body.scrollHeight,box.height)+parseFloat(styles.marginTop)+parseFloat(styles.marginBottom)));const ox=document.documentElement.scrollWidth>innerWidth+1;const oy=document.documentElement.scrollHeight>innerHeight+1;const text=body.innerText.slice(0,3500);if(height===lastH&&ox===lastOx&&oy===lastOy&&text===lastText)return;lastH=height;lastOx=ox;lastOy=oy;lastText=text;parent.postMessage({canvasFrameHeight:height,canvasFrameReport:{text:text,overflowX:ox,overflowY:oy}},"*")}new ResizeObserver(post).observe(document.body);addEventListener("load",post);addEventListener("resize",post);post();addEventListener("click",function(event){const anchor=event.target instanceof Element?event.target.closest("a[href]"):null;const href=anchor&&anchor.getAttribute("href");if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||!href||!href.startsWith("#canvas-node-"))return;event.preventDefault();parent.postMessage({canvasFrameNavigate:href.slice(13)},"*");});${engagement}${navigation}})()</script></body></html>`;
 
-  frameDocCache.set(cacheKey, doc);
+  const docBytes = doc.length * 2;
+  const previous = frameDocCache.get(cacheKey);
 
-  if (frameDocCache.size > maxFrameDocCache) {
-    const oldest = frameDocCache.keys().next().value;
+  if (previous !== undefined) {
+    frameDocCacheBytes -= previous.bytes;
+    frameDocCache.delete(cacheKey);
+  }
 
-    if (oldest !== undefined) frameDocCache.delete(oldest);
+  frameDocCache.set(cacheKey, { doc, bytes: docBytes });
+  frameDocCacheBytes += docBytes;
+
+  while (
+    frameDocCache.size > maxFrameDocCache ||
+    (frameDocCache.size > 1 && frameDocCacheBytes > maxFrameDocCacheBytes)
+  ) {
+    const oldestKey = frameDocCache.keys().next().value;
+
+    if (oldestKey === undefined) break;
+    const oldest = frameDocCache.get(oldestKey);
+    frameDocCacheBytes -= oldest?.bytes ?? 0;
+    frameDocCache.delete(oldestKey);
   }
 
   return doc;

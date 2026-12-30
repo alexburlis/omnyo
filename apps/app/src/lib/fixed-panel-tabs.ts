@@ -10,6 +10,10 @@ import { atom } from "jotai";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { atomFamily } from "jotai-family";
+import {
+  registerBoundedAtomFamily,
+  registerThreadUiStateCleanup,
+} from "./thread-ui-state-cleanup";
 import type { TerminalCreateTarget } from "@omnyo/server-contract";
 import {
   booleanLocalStorage,
@@ -125,10 +129,20 @@ export function resetFixedPanelTabsStateForTest(): void {
   fixedPanelTabsStateAtomFamily.setShouldRemove(null);
 }
 
+registerThreadUiStateCleanup((threadId) => {
+  fixedPanelTabsStateAtomFamily.remove(threadId);
+});
+
+const touchFixedPanelTabsFamily = registerBoundedAtomFamily(
+  fixedPanelTabsStateAtomFamily,
+  64,
+);
+
 function getFixedPanelTabsStateAtom(threadId: string | null | undefined) {
-  return hasThreadId(threadId)
-    ? fixedPanelTabsStateAtomFamily(threadId)
-    : disabledFixedPanelTabsStateAtom;
+  if (!hasThreadId(threadId)) return disabledFixedPanelTabsStateAtom;
+  touchFixedPanelTabsFamily(threadId);
+
+  return fixedPanelTabsStateAtomFamily(threadId);
 }
 
 function buildSecondaryPanelTab(panel: ThreadSecondaryPanel): FixedPanelTab {

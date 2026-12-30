@@ -14,6 +14,7 @@ import { removeEnvironmentDiffPatchQueries } from "../cache-owners/query-cache";
 import {
   bumpAllDiffPatchEvictionGenerations,
   bumpDiffPatchFreshnessGeneration,
+  writeDiffPatchEntry,
 } from "../cache-owners/environment-diff-patch-cache-owner";
 import { environmentDiffPatchQueryKey } from "./query-keys";
 import { HEAVY_PAYLOAD_GC_TIME_MS } from "./query-policies";
@@ -598,5 +599,52 @@ describe("useEnvironmentDiffPatches cache retention", () => {
     });
     expect(queryClient.getQueryData(patchKey())).toEqual(freshPatch);
     unmount();
+  });
+
+  it("evicts older diff patch targets beyond two per environment", () => {
+    const { queryClient } = createQueryClientTestHarness();
+
+    for (const key of ["main", "develop", "release"]) {
+      writeDiffPatchEntry({
+        queryClient,
+        identity: {
+          environmentId: ENVIRONMENT_ID,
+          targetType: "branch_committed",
+          targetKey: key,
+        },
+        entry: { path: PATH, patch: `diff-${key}`, truncated: false },
+      });
+    }
+
+    expect(
+      queryClient.getQueryData(
+        environmentDiffPatchQueryKey(
+          ENVIRONMENT_ID,
+          "branch_committed",
+          "main",
+          PATH,
+        ),
+      ),
+    ).toBeUndefined();
+    expect(
+      queryClient.getQueryData(
+        environmentDiffPatchQueryKey(
+          ENVIRONMENT_ID,
+          "branch_committed",
+          "develop",
+          PATH,
+        ),
+      ),
+    ).toBeDefined();
+    expect(
+      queryClient.getQueryData(
+        environmentDiffPatchQueryKey(
+          ENVIRONMENT_ID,
+          "branch_committed",
+          "release",
+          PATH,
+        ),
+      ),
+    ).toBeDefined();
   });
 });

@@ -4,7 +4,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useCachedQueryData } from "./useCachedQueryData";
+import { subscribeQueryHash, useCachedQueryData } from "./useCachedQueryData";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -35,5 +35,40 @@ describe("useCachedQueryData", () => {
       queryClient.getQueryCache().find({ queryKey })?.getObserversCount(),
     ).toBe(0);
     expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it("shares a single QueryCache subscription across multiple hooks and notifies only matching hashes", () => {
+    const queryClient = new QueryClient();
+    const subscribeSpy = vi.spyOn(queryClient.getQueryCache(), "subscribe");
+    const keyA = ["thread", "thr_a"] as const;
+    const keyB = ["thread", "thr_b"] as const;
+    const listenerA = vi.fn();
+    const listenerB = vi.fn();
+
+    const unsubA = subscribeQueryHash(
+      queryClient,
+      JSON.stringify(keyA),
+      listenerA,
+    );
+
+    const unsubB = subscribeQueryHash(
+      queryClient,
+      JSON.stringify(keyB),
+      listenerB,
+    );
+
+    expect(subscribeSpy).toHaveBeenCalledTimes(1);
+
+    queryClient.setQueryData(keyA, { title: "A" });
+    expect(listenerA).toHaveBeenCalledTimes(1);
+    expect(listenerB).not.toHaveBeenCalled();
+
+    queryClient.setQueryData(keyB, { title: "B" });
+    expect(listenerA).toHaveBeenCalledTimes(1);
+    expect(listenerB).toHaveBeenCalledTimes(1);
+
+    unsubA();
+    unsubB();
+    expect(subscribeSpy).toHaveBeenCalledTimes(1);
   });
 });

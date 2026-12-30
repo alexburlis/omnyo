@@ -243,7 +243,7 @@ function invalidateQueryKeyWithThrottledActiveRefetch(
   }
 
   const run = () => {
-    entries.set(scheduleKey, { lastRunAt: Date.now(), timer: null });
+    entries.delete(scheduleKey);
     refetchActiveQueriesWithoutCanceling(queryClient, queryKey, exact);
   };
 

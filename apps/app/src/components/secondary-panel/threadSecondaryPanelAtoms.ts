@@ -3,6 +3,10 @@ import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { atomFamily } from "jotai-family";
 import {
+  registerBoundedAtomFamily,
+  registerThreadUiStateCleanup,
+} from "@/lib/thread-ui-state-cleanup";
+import {
   booleanLocalStorage,
   createLocalStorageSyncStorage,
 } from "@/lib/browser-storage";
@@ -69,12 +73,22 @@ const threadWidthAtomFamily = atomFamily((threadId: string) =>
   ),
 );
 
+registerThreadUiStateCleanup((threadId) => {
+  threadWidthAtomFamily.remove(threadId);
+});
+
+const touchThreadWidthFamily = registerBoundedAtomFamily(
+  threadWidthAtomFamily,
+  64,
+);
+
 export function getSecondaryPanelWidthAtom(
   threadId: ThreadSecondaryPanelThreadId,
 ) {
-  return hasThreadId(threadId)
-    ? threadWidthAtomFamily(threadId)
-    : secondaryPanelWidthPercentAtom;
+  if (!hasThreadId(threadId)) return secondaryPanelWidthPercentAtom;
+  touchThreadWidthFamily(threadId);
+
+  return threadWidthAtomFamily(threadId);
 }
 
 export const SecondaryPanelWidthContext = createContext(
@@ -130,10 +144,20 @@ const threadConversationCollapsedAtomFamily = atomFamily(
 
 const disabledThreadConversationCollapsedAtom = atom(false);
 
+registerThreadUiStateCleanup((threadId) => {
+  threadConversationCollapsedAtomFamily.remove(threadId);
+});
+
+const touchThreadConversationCollapsedFamily = registerBoundedAtomFamily(
+  threadConversationCollapsedAtomFamily,
+  64,
+);
+
 export function getThreadConversationCollapsedAtom(
   threadId: ThreadSecondaryPanelThreadId,
 ) {
-  return hasThreadId(threadId)
-    ? threadConversationCollapsedAtomFamily(threadId)
-    : disabledThreadConversationCollapsedAtom;
+  if (!hasThreadId(threadId)) return disabledThreadConversationCollapsedAtom;
+  touchThreadConversationCollapsedFamily(threadId);
+
+  return threadConversationCollapsedAtomFamily(threadId);
 }

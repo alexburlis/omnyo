@@ -142,8 +142,13 @@ export function settlePendingComposerThreadState(
 
   if (input === undefined) return null;
 
-  if (outcome === "failed") state.inputs.delete(token);
-  else {
+  if (outcome === "failed") {
+    state.inputs.delete(token);
+
+    if (state.inputs.size === 0 && state.authoritative === null) {
+      threadStateByClient.get(queryClient)?.delete(threadId);
+    }
+  } else {
     input.accepted = true;
     input.acceptedAfter = state.authoritative?.updatedAt ?? null;
     input.kind = outcome === "sent" ? "active" : "queued";

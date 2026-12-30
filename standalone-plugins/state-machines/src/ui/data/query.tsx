@@ -46,9 +46,14 @@ type EntryState =
 interface Entry {
   state: EntryState;
   snapshot: QuerySnapshot<QueryValue>;
-  fetcher: () => Promise<QueryValue>;
+  fetcher: (() => Promise<QueryValue>) | null;
   listeners: Set<() => void>;
+  gcTimer: ReturnType<typeof setTimeout> | null;
 }
+
+const ENTRY_GC_MS = 60_000;
+
+const MAX_QUERY_ENTRIES = 64;
 
 const EMPTY: QuerySnapshot<QueryValue> = {
   data: undefined,
@@ -75,9 +80,19 @@ export class QueryStore {
         snapshot: EMPTY,
         fetcher,
         listeners: new Set(),
+        gcTimer: null,
       };
-      this.entries.set(key, entry);
+    } else {
+      if (entry.gcTimer !== null) {
+        clearTimeout(entry.gcTimer);
+        entry.gcTimer = null;
+      }
+
+      this.entries.delete(key);
     }
+
+    this.entries.set(key, entry);
+    this.evictOverCapacity();
 
     entry.fetcher = fetcher;
     entry.listeners.add(listener);
@@ -88,15 +103,49 @@ export class QueryStore {
     )
       void this.fetch(key);
 
+    const subscribedEntry = entry;
+
     return () => {
-      entry.listeners.delete(listener);
+      subscribedEntry.listeners.delete(listener);
+
+      if (subscribedEntry.listeners.size === 0) {
+        subscribedEntry.fetcher = null;
+
+        if (subscribedEntry.gcTimer !== null) clearTimeout(subscribedEntry.gcTimer);
+        subscribedEntry.gcTimer = setTimeout(() => {
+          subscribedEntry.gcTimer = null;
+
+          if (subscribedEntry.listeners.size === 0 && this.entries.get(key) === subscribedEntry) {
+            this.entries.delete(key);
+          }
+        }, ENTRY_GC_MS);
+        subscribedEntry.gcTimer.unref?.();
+      }
     };
+  }
+
+  private evictOverCapacity(): void {
+    if (this.entries.size <= MAX_QUERY_ENTRIES) return;
+
+    for (const [key, candidate] of this.entries) {
+      if (this.entries.size <= MAX_QUERY_ENTRIES) break;
+
+      if (candidate.listeners.size > 0) continue;
+
+      if (candidate.gcTimer !== null) {
+        clearTimeout(candidate.gcTimer);
+        candidate.gcTimer = null;
+      }
+
+      candidate.fetcher = null;
+      this.entries.delete(key);
+    }
   }
 
   async fetch(key: string): Promise<void> {
     const entry = this.entries.get(key);
 
-    if (entry === undefined) return;
+    if (entry === undefined || entry.fetcher === null) return;
 
     if (entry.state.kind === "loading" || entry.state.kind === "refreshing") {
       entry.state = { ...entry.state, dirty: true };
@@ -146,8 +195,16 @@ export class QueryStore {
   ): Promise<void> {
     let shouldRefetch = false;
 
+    const fetcher = entry.fetcher;
+
+    if (fetcher === null) {
+      resolveRun();
+
+      return;
+    }
+
     try {
-      const data = await entry.fetcher();
+      const data = await fetcher();
 
       if (
         (entry.state.kind === "loading" || entry.state.kind === "refreshing") &&

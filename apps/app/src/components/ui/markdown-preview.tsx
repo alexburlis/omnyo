@@ -130,6 +130,7 @@ import {
   type CodeFenceLanguageLookup,
 } from "./markdown-code-fence-renderers.js";
 import {
+  clearMarkdownPieceCache,
   createMarkdownPieceCache,
   findMarkdownPieceCandidates,
   resolveMarkdownPieces,
@@ -2587,9 +2588,9 @@ function MarkdownFrontmatter({ source }: { source: string }) {
   );
 }
 
-const MARKDOWN_PIECE_LRU_MAX = 48;
+const MARKDOWN_PIECE_LRU_MAX = 16;
 
-const MARKDOWN_PIECE_LRU_MAX_CHARS = 500_000;
+const MARKDOWN_PIECE_LRU_MAX_CHARS = 150_000;
 
 interface MarkdownPieceLruEntry {
   charLength: number;
@@ -2806,6 +2807,12 @@ function MarkdownPreviewComponent({
     useState<ExpandedMarkdownImage | null>(null);
 
   const [markdownPieceCache] = useState(createMarkdownPieceCache);
+
+  useEffect(() => {
+    return () => {
+      clearMarkdownPieceCache(markdownPieceCache);
+    };
+  }, [markdownPieceCache]);
   const mayRenderHtml = allowHtml && content.includes("<");
 
   const usesIncrementalBlocks =

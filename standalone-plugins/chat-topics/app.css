@@ -100,6 +100,9 @@
 :root[data-document-hidden] .ctf-wait-watch[data-checking] {
   animation-play-state: paused;
 }
+html[data-window-focused="false"] .ctf-wait-pulse {
+  animation-play-state: paused;
+}
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
   background: color-mix(in oklab, var(--sidebar, var(--background)) 88%, transparent);
 
@@ -896,6 +899,7 @@
   opacity: 0;
   width: 10px;
   height: 10px;
+  contain: layout style paint;
   fill: none;
   stroke: color-mix(in oklab, var(--foreground) 72%, transparent);
   stroke-width: var(--icon-stroke-width, 1.3);

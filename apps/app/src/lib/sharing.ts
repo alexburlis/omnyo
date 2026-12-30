@@ -411,7 +411,7 @@ export function useSharingOperations(
         initialData: EMPTY_SHARING_OPERATIONS,
         enabled: false,
         staleTime: Number.POSITIVE_INFINITY,
-        gcTime: Number.POSITIVE_INFINITY,
+        gcTime: 5 * 60_000,
       },
       client,
     ).data ?? EMPTY_SHARING_OPERATIONS

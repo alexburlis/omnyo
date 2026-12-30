@@ -571,12 +571,15 @@
   border-radius: inherit;
   border: 4px solid var(--stm-live-ring);
   pointer-events: none;
-  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .stm-node--current-executing:not(.stm-node--paused)::after {
     animation: stm-breathe calc(var(--motion-duration-slow) * 7) var(--motion-ease-in-out) infinite;
+  }
+
+  html[data-window-focused="false"] .stm-node--current-executing:not(.stm-node--paused)::after {
+    animation-play-state: paused;
   }
 }
 

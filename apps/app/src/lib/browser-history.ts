@@ -2,6 +2,10 @@ import { useCallback } from "react";
 import { atom, useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { atomFamily } from "jotai-family";
+import {
+  registerBoundedAtomFamily,
+  registerThreadUiStateCleanup,
+} from "./thread-ui-state-cleanup";
 import { z } from "zod";
 import { createLocalStorageSyncStorage } from "./browser-storage";
 
@@ -80,12 +84,24 @@ function hasThreadId(threadId: string | null | undefined): threadId is string {
   );
 }
 
+registerThreadUiStateCleanup((threadId) => {
+  browserHistoryAtomFamily.remove(threadId);
+});
+
+const touchBrowserHistoryFamily = registerBoundedAtomFamily(
+  browserHistoryAtomFamily,
+  64,
+);
+
 export function useBrowserHistory(
   threadId: string | null | undefined,
 ): BrowserHistoryController {
-  const historyAtom = hasThreadId(threadId)
-    ? browserHistoryAtomFamily(threadId)
-    : disabledBrowserHistoryAtom;
+  let historyAtom = disabledBrowserHistoryAtom;
+
+  if (hasThreadId(threadId)) {
+    touchBrowserHistoryFamily(threadId);
+    historyAtom = browserHistoryAtomFamily(threadId);
+  }
 
   const [entries, setEntries] = useAtom(historyAtom);
 

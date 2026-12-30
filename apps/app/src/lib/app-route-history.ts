@@ -244,6 +244,8 @@ export function formatRouteHistoryLabel(url: string): string {
   return parts.join(" / ") || url;
 }
 
+const MAX_HISTORY_ENTRIES = 200;
+
 function reduceHistory(
   state: AppRouteHistoryState,
   navigationType: AppRouteNavigationType,
@@ -253,6 +255,10 @@ function reduceHistory(
     case "PUSH": {
       const entries = state.entries.slice(0, state.index + 1);
       entries.push(entry);
+
+      if (entries.length > MAX_HISTORY_ENTRIES) {
+        entries.splice(0, entries.length - MAX_HISTORY_ENTRIES);
+      }
 
       return { entries, index: entries.length - 1 };
     }

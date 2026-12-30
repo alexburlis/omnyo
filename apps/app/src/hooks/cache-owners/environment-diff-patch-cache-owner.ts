@@ -12,6 +12,27 @@ export interface PatchQueryIdentity {
   targetKey: string | null;
 }
 
+const MAX_DIFF_PATCH_TARGETS_PER_ENV = 2;
+
+const MAX_DIFF_PATCH_BYTES_PER_ENV = 16 * 1024 * 1024;
+
+function diffPatchTargetKey(
+  targetType: string | null,
+  targetKey: string | null,
+): string {
+  return JSON.stringify([targetType, targetKey]);
+}
+
+function estimateDiffPatchBytes(entry: DiffPatchEntry): number {
+  let total = entry.path.length * 2 + 64;
+
+  for (const [key, value] of Object.entries(entry)) {
+    if (typeof value === "string") total += key.length * 2 + value.length * 2;
+  }
+
+  return total;
+}
+
 const diffPatchEvictionGenerations = new Map<string, number>();
 
 const diffPatchFreshnessGenerations = new Map<string, number>();
@@ -58,6 +79,147 @@ const diffPatchFreshnessByClient = new WeakMap<
   QueryClient,
   Map<string, Map<string, number>>
 >();
+
+const diffPatchTargetOrderByClient = new WeakMap<
+  QueryClient,
+  Map<string, string[]>
+>();
+
+const diffPatchBytesByClient = new WeakMap<
+  QueryClient,
+  Map<string, Map<string, number>>
+>();
+
+function getDiffPatchTargetOrder(
+  queryClient: QueryClient,
+  environmentId: string,
+): string[] {
+  let byEnv = diffPatchTargetOrderByClient.get(queryClient);
+
+  if (byEnv === undefined) {
+    byEnv = new Map();
+    diffPatchTargetOrderByClient.set(queryClient, byEnv);
+  }
+
+  let order = byEnv.get(environmentId);
+
+  if (order === undefined) {
+    order = [];
+    byEnv.set(environmentId, order);
+  }
+
+  return order;
+}
+
+function getDiffPatchBytesMap(
+  queryClient: QueryClient,
+  environmentId: string,
+): Map<string, number> {
+  let byEnv = diffPatchBytesByClient.get(queryClient);
+
+  if (byEnv === undefined) {
+    byEnv = new Map();
+    diffPatchBytesByClient.set(queryClient, byEnv);
+  }
+
+  let bytes = byEnv.get(environmentId);
+
+  if (bytes === undefined) {
+    bytes = new Map();
+    byEnv.set(environmentId, bytes);
+  }
+
+  return bytes;
+}
+
+function touchDiffPatchTarget(
+  queryClient: QueryClient,
+  environmentId: string,
+  targetId: string,
+): void {
+  const order = getDiffPatchTargetOrder(queryClient, environmentId);
+  const index = order.indexOf(targetId);
+
+  if (index >= 0) order.splice(index, 1);
+  order.push(targetId);
+}
+
+function evictTargetEntries(
+  queryClient: QueryClient,
+  environmentId: string,
+  targetId: string,
+): void {
+  const entries = getDiffPatchFreshnessEntries(queryClient, environmentId);
+  const bytes = getDiffPatchBytesMap(queryClient, environmentId);
+
+  for (const key of Array.from(entries.keys())) {
+    const [targetType, targetKey, path] = JSON.parse(key) as [
+      string | null,
+      string | null,
+      string,
+    ];
+
+    if (diffPatchTargetKey(targetType, targetKey) !== targetId) continue;
+
+    entries.delete(key);
+    bytes.delete(key);
+    queryClient.removeQueries({
+      exact: true,
+      queryKey: environmentDiffPatchQueryKey(
+        environmentId,
+        targetType,
+        targetKey,
+        path,
+      ),
+    });
+  }
+}
+
+function enforceDiffPatchBudget(
+  queryClient: QueryClient,
+  environmentId: string,
+  activeTargetId: string,
+): void {
+  const order = getDiffPatchTargetOrder(queryClient, environmentId);
+
+  while (order.length > MAX_DIFF_PATCH_TARGETS_PER_ENV) {
+    const oldest = order.shift();
+
+    if (oldest === undefined || oldest === activeTargetId) break;
+    evictTargetEntries(queryClient, environmentId, oldest);
+  }
+
+  const bytes = getDiffPatchBytesMap(queryClient, environmentId);
+  const entries = getDiffPatchFreshnessEntries(queryClient, environmentId);
+  let totalBytes = 0;
+
+  for (const size of bytes.values()) totalBytes += size;
+
+  if (totalBytes <= MAX_DIFF_PATCH_BYTES_PER_ENV) return;
+
+  for (const key of Array.from(bytes.keys())) {
+    if (totalBytes <= MAX_DIFF_PATCH_BYTES_PER_ENV) break;
+
+    const [targetType, targetKey, path] = JSON.parse(key) as [
+      string | null,
+      string | null,
+      string,
+    ];
+
+    totalBytes -= bytes.get(key) ?? 0;
+    bytes.delete(key);
+    entries.delete(key);
+    queryClient.removeQueries({
+      exact: true,
+      queryKey: environmentDiffPatchQueryKey(
+        environmentId,
+        targetType,
+        targetKey,
+        path,
+      ),
+    });
+  }
+}
 
 function getDiffPatchFreshnessEntries(
   queryClient: QueryClient,
@@ -141,14 +303,26 @@ export function writeDiffPatchEntry({
     entry.path,
   );
 
-  queryClient
-    .getQueryCache()
-    .build(queryClient, { queryKey, gcTime: Infinity });
+  const hasActiveLease =
+    (getDiffPatchRetentionLeases(queryClient).get(identity.environmentId)
+      ?.readers ?? 0) > 0;
+
+  queryClient.getQueryCache().build(queryClient, {
+    queryKey,
+    gcTime: hasActiveLease ? Infinity : HEAVY_PAYLOAD_GC_TIME_MS,
+  });
   queryClient.setQueryData<DiffPatchEntry>(queryKey, entry);
+  const entryKey = diffPatchEntryFreshnessKey(identity, entry.path);
   getDiffPatchFreshnessEntries(queryClient, identity.environmentId).set(
-    diffPatchEntryFreshnessKey(identity, entry.path),
+    entryKey,
     freshnessGeneration,
   );
+  const bytes = getDiffPatchBytesMap(queryClient, identity.environmentId);
+  bytes.delete(entryKey);
+  bytes.set(entryKey, estimateDiffPatchBytes(entry));
+  const targetId = diffPatchTargetKey(identity.targetType, identity.targetKey);
+  touchDiffPatchTarget(queryClient, identity.environmentId, targetId);
+  enforceDiffPatchBudget(queryClient, identity.environmentId, targetId);
 }
 
 export function pruneDiffPatchEntries({
@@ -162,10 +336,19 @@ export function pruneDiffPatchEntries({
 }): void {
   const retainedPaths = new Set(paths);
 
+  const activeTargetId = diffPatchTargetKey(
+    identity.targetType,
+    identity.targetKey,
+  );
+
+  touchDiffPatchTarget(queryClient, identity.environmentId, activeTargetId);
+
   const entries = getDiffPatchFreshnessEntries(
     queryClient,
     identity.environmentId,
   );
+
+  const bytes = getDiffPatchBytesMap(queryClient, identity.environmentId);
 
   for (const key of Array.from(entries.keys())) {
     const [targetType, targetKey, path] = JSON.parse(key) as [
@@ -183,6 +366,7 @@ export function pruneDiffPatchEntries({
     }
 
     entries.delete(key);
+    bytes.delete(key);
     queryClient.removeQueries({
       exact: true,
       queryKey: environmentDiffPatchQueryKey(
@@ -193,6 +377,8 @@ export function pruneDiffPatchEntries({
       ),
     });
   }
+
+  enforceDiffPatchBudget(queryClient, identity.environmentId, activeTargetId);
 }
 
 interface DiffPatchRetentionLease {
@@ -263,6 +449,10 @@ export function retainDiffPatchQueries({
       leases.delete(environmentId);
       bumpDiffPatchEvictionGeneration(environmentId);
       diffPatchFreshnessByClient.get(queryClient)?.delete(environmentId);
+      diffPatchTargetOrderByClient.get(queryClient)?.delete(environmentId);
+      diffPatchBytesByClient.get(queryClient)?.delete(environmentId);
+      diffPatchEvictionGenerations.delete(environmentId);
+      diffPatchFreshnessGenerations.delete(environmentId);
       queryClient.removeQueries({
         queryKey: environmentDiffPatchQueryKeyPrefix(environmentId),
       });

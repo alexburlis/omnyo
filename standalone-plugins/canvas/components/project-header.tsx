@@ -36,6 +36,8 @@ const closedHeader: HeaderState = {
   empty: false,
 };
 
+const MAX_HEADER_STATES = 64;
+
 const headerStates = new Map<string, HeaderState>();
 
 const headerListeners = new Set<() => void>();
@@ -52,7 +54,15 @@ function publishHeader(projectId: string, next: HeaderState) {
     current.empty === next.empty
   )
     return;
+  headerStates.delete(projectId);
   headerStates.set(projectId, next);
+
+  while (headerStates.size > MAX_HEADER_STATES) {
+    const oldest = headerStates.keys().next().value;
+
+    if (oldest === undefined) break;
+    headerStates.delete(oldest);
+  }
 
   for (const listener of headerListeners) listener();
 }

@@ -357,6 +357,28 @@ export const HtmlFrame = memo(function HtmlFrame({
     };
   }, [board, canvasNavigation, loaded.generation, source, syncWindowListener]);
 
+  useEffect(() => {
+    const targetFrame = frame.current;
+
+    if (targetFrame === null) return;
+
+    const syncVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        targetFrame.removeAttribute("srcdoc");
+      } else if (targetFrame.getAttribute("srcdoc") === null) {
+        targetFrame.setAttribute("srcdoc", source);
+      }
+    };
+
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      targetFrame.removeAttribute("srcdoc");
+    };
+  }, [source]);
+
   if (!active && !loaded.source)
     return (
       <div className="cnv-frame-placeholder" aria-busy={active || undefined} style={{ height }} />

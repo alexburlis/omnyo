@@ -30,10 +30,27 @@ function readStoredDraft(storageKey: string): string | null {
 
 const uploadingDrafts = new Set<string>();
 
+const MAX_QUESTION_DRAFTS = 32;
+
 const drafts = new Map<
   string,
   { raw: string | null; signature: string; draft: QuestionDraft }
 >();
+
+function setCachedDraft(
+  storageKey: string,
+  entry: { raw: string | null; signature: string; draft: QuestionDraft },
+): void {
+  drafts.delete(storageKey);
+  drafts.set(storageKey, entry);
+
+  while (drafts.size > MAX_QUESTION_DRAFTS) {
+    const oldest = drafts.keys().next().value;
+
+    if (oldest === undefined) break;
+    drafts.delete(oldest);
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -182,7 +199,7 @@ export function useQuestionFormDraft(
     if (cached?.raw === raw && cached.signature === signature)
       return cached.draft;
     const draft = parseDraft(raw, questions) ?? initialDraft;
-    drafts.set(storageKey, { raw, signature, draft });
+    setCachedDraft(storageKey, { raw, signature, draft });
 
     return draft;
   }, [storageKey, questions, signature, initialDraft]);
@@ -241,7 +258,7 @@ export function useQuestionFormDraft(
       storedRaw = raw;
     } catch {}
 
-    drafts.set(storageKey, { raw: storedRaw, signature, draft });
+    setCachedDraft(storageKey, { raw: storedRaw, signature, draft });
     window.dispatchEvent(new Event(CHANGE_EVENT));
   };
 

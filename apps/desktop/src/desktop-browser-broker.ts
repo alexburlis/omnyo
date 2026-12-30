@@ -205,13 +205,28 @@ export function createDesktopBrowserBroker(args: {
     }
 
     for (const instance of instances.values()) {
+      const activeThreadIds = new Set<string>();
+
       for (const tab of args.manager.listTabs({
         hostWebContentsId: instance.webContentsId,
         threadId: null,
-      }))
+      })) {
         instance.threads.add(tab.threadId);
+        activeThreadIds.add(tab.threadId);
+      }
 
-      for (const threadId of instance.threads) publish(instance, threadId);
+      for (const lease of leases.values()) {
+        if (lease.instance === instance) activeThreadIds.add(lease.threadId);
+      }
+
+      for (const threadId of [...instance.threads]) {
+        publish(instance, threadId);
+
+        if (!activeThreadIds.has(threadId)) {
+          instance.threads.delete(threadId);
+          snapshots.delete(`${instance.descriptor.instanceId}:${threadId}`);
+        }
+      }
     }
   }
 
@@ -432,6 +447,12 @@ export function createDesktopBrowserBroker(args: {
 
       for (const lease of [...leases.values()])
         if (lease.instance === instance) revoke(lease);
+      const snapshotPrefix = `${instance.descriptor.instanceId}:`;
+
+      for (const key of [...snapshots.keys()]) {
+        if (key.startsWith(snapshotPrefix)) snapshots.delete(key);
+      }
+
       instances.delete(instance.descriptor.instanceId);
 
       for (const listener of registryListeners) listener();
