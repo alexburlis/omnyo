@@ -1,0 +1,538 @@
+import { randomUUID, createHash } from "node:crypto";
+import { hostname } from "node:os";
+import { join, isAbsolute } from "node:path";
+import { mkdtemp, rm, stat, statfs, access } from "node:fs/promises";
+import { expect, it } from "vitest";
+import {
+  heartbeatSession,
+  getEnvironment,
+  getThread,
+  LOCAL_OWNER_USER_ID,
+  listQueuedThreadMessages,
+  getLatestThreadSequence,
+} from "@omnyo/db";
+import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
+import {
+  deriveLocalSessionCookieValue,
+  LOCAL_AUTH_COOKIE_NAME,
+} from "@omnyo/config/local-auth";
+import { describeManagedFile } from "@omnyo/process-utils/file-transfer";
+import { isLanFileTarget } from "@omnyo/process-utils/lan-route";
+import type { PluginHookName } from "@omnyo/plugin-sdk";
+import { registerLanListener } from "../../src/services/machines/lan-listener.js";
+import {
+  moveIdleThread,
+  listIdleMachines,
+  recoverIdleMoves,
+} from "../../src/services/threads/idle-move.js";
+import { pendingIdleHistory } from "../../src/services/threads/idle-move-state.js";
+import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
+import {
+  invokePluginInline,
+  setPluginHookProvider,
+  type PluginHookRegistration,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
+import {
+  createTestAppHarness,
+  type TestAppHarness,
+} from "../helpers/test-app.js";
+import { installFakePersonalWorkspaceProvider } from "../helpers/environment-provider.js";
+import {
+  seedEnvironment,
+  seedHostSession,
+  seedPrimaryHost,
+  seedThread,
+  seedThreadIdentity,
+  seedTurnStarted,
+} from "../helpers/seed.js";
+import {
+  listQueuedCommands,
+  reportQueuedCommandError,
+  reportQueuedCommandSuccess,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
+import { textInput } from "../helpers/prompt-input.js";
+import { startSubmittedTurn, endTurn } from "../inbox/inbox-driver.js";
+import {
+  localPeer,
+  remotePeer,
+  remoteConfig,
+  type Peer,
+  type Role,
+} from "./lan-rehearsal-peer.js";
+
+const from = "host-origin";
+
+const to = "host-target";
+
+const projectId = PERSONAL_PROJECT_ID;
+
+const ready = { agentReady: async () => true, modelOffered: async () => true };
+
+const mode = process.env.OMNYO_LAN_REHEARSAL;
+
+const physical = mode === "physical";
+
+const sizeBytes = (physical ? 10240 : 320) * 1024 ** 2;
+
+const transferTimeout = physical ? 30 * 60_000 : 25_000;
+
+function dispatchGate() {
+  let full = true;
+
+  const hooks: { [K in PluginHookName]: PluginHookRegistration<K>[] } = {
+    "message.dispatch": [
+      {
+        pluginId: "concurrency-limit",
+        handler: (context) =>
+          full && context.host?.id === to
+            ? { action: "wait", reason: "Machine is full" }
+            : { action: "proceed" },
+      },
+    ],
+  };
+
+  setPluginHookProvider({
+    listHooks: (hook) => hooks[hook],
+    invokeHook: (_id, _label, run) => invokePluginInline(run),
+    decisionTimeoutMs: 10000,
+  });
+
+  return () => {
+    full = false;
+  };
+}
+
+async function start(root: string, traffic: string[]) {
+  const h = await createTestAppHarness({
+    databaseSource: join(root, "isolated.sqlite"),
+    dataDir: root,
+  });
+
+  const sessions = [from, to].map((id) => {
+    const { session } = seedHostSession(h.deps, { id, name: id });
+    h.hub.recordManagedFileSupport(session.id);
+
+    return session;
+  });
+
+  seedPrimaryHost(h.deps, from);
+  installFakePersonalWorkspaceProvider(() => ({
+    action: "ready",
+    environment: { type: "host", hostId: to, path: join(root, "destination") },
+  }));
+
+  const close = registerLanListener(
+    h.deps,
+    async (request) => {
+      if (!isLanFileTarget(request.method, new URL(request.url).pathname))
+        return new Response(null, { status: 403 });
+      traffic.push(request.method);
+
+      return h.rawApp.fetch(request);
+    },
+    { loopbackOnly: mode === "smoke" },
+  );
+
+  recoverIdleMoves(h.deps);
+
+  const heartbeats = setInterval(() => {
+    for (const session of sessions) {
+      heartbeatSession(h.db, session.id, Date.now() + session.leaseTimeoutMs);
+    }
+  }, 5000);
+
+  heartbeats.unref();
+
+  return {
+    h,
+    async stop() {
+      clearInterval(heartbeats);
+      setPluginHookProvider(undefined);
+      await close();
+      await h.cleanup();
+
+      if (h.db.$client.open) h.db.$client.close();
+    },
+  };
+}
+
+function post(h: TestAppHarness, path: string, data: unknown) {
+  return h.app.request("/api/v1/" + path, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      cookie:
+        LOCAL_AUTH_COOKIE_NAME +
+        "=" +
+        deriveLocalSessionCookieValue(h.localAuthToken),
+    },
+    body: JSON.stringify(data),
+  });
+}
+
+async function stage(
+  h: TestAppHarness,
+  peer: Peer,
+  host: string,
+  test: "normal" | "unavailable" | "preserveEdited" = "normal",
+) {
+  const job = await waitForQueuedCommand(
+    h,
+    (q) => q.command.type === "host.stage_managed_file",
+    transferTimeout,
+  );
+
+  if (job.command.type !== "host.stage_managed_file")
+    throw new Error("Missing file request");
+  expect(job.row.hostId).toBe(host);
+
+  const receipt = await peer.receive({
+    ...job.command,
+    kind: test === "unavailable" ? "unavailable" : "stage",
+    preserveEdited: test === "preserveEdited",
+  });
+
+  if (test === "unavailable") {
+    expect(receipt.unavailable).toBe(true);
+    await reportQueuedCommandError(h, job, {
+      errorCode: "attachment_unavailable",
+      errorMessage: "Waiting for LAN",
+    });
+  } else {
+    expect(receipt.sha256).toBe(job.command.sha256);
+    expect(receipt.lanBytes).toBe(sizeBytes);
+
+    if (!receipt.path) throw new Error("Missing staged path");
+    await reportQueuedCommandSuccess(h, job, { path: receipt.path });
+  }
+
+  return receipt;
+}
+
+async function attach(h: TestAppHarness) {
+  const job = await waitForQueuedCommand(
+    h,
+    (q) => q.command.type === "environment.attach",
+    8000,
+  );
+
+  if (job.command.type !== "environment.attach")
+    throw new Error("Missing attach");
+  expect(job.row.hostId).toBe(to);
+  await reportQueuedCommandSuccess(h, job, {
+    path: job.command.path,
+    isGitRepo: false,
+    isWorktree: false,
+    branchName: null,
+    defaultBranch: null,
+    transcript: [],
+  });
+}
+
+function noStart(h: TestAppHarness) {
+  for (const key of ["thread.start", "turn.submit"] as const)
+    expect(listQueuedCommands(h, key).length).toBe(0);
+}
+
+it.runIf(mode !== undefined)(
+  "rehearses an interrupted LAN attachment across an idle move and coordinator restart",
+  async () => {
+    expect(["smoke", "terminal-smoke", "physical"]).toContain(mode);
+    const scratch = process.env.OMNYO_LAN_SCRATCH;
+    const bundle = process.env.OMNYO_LAN_BUNDLE ?? "";
+
+    if (!scratch || !isAbsolute(scratch) || !bundle || !isAbsolute(bundle))
+      throw new Error("Managed scratch and peer bundle required");
+    const space = await statfs(scratch);
+    const reserve = 12 * 1024 ** 3;
+    expect(space.bavail * space.bsize).toBeGreaterThanOrEqual(
+      sizeBytes * (physical ? 2 : 5) + reserve,
+    );
+    const started = Date.now();
+    const root = await mkdtemp(join(scratch, "lan-control-"));
+    const traffic: string[] = [];
+    const peers = new Set<Peer>();
+    const machines = new Set<string>();
+    const usage: Record<string, number> = {};
+    let server: Awaited<ReturnType<typeof start>> | undefined;
+
+    async function launch(role: Role) {
+      const peer =
+        (physical || mode === "terminal-smoke") && role !== "origin"
+          ? await remotePeer(
+              bundle,
+              role,
+              remoteConfig.parse(
+                JSON.parse(
+                  process.env["OMNYO_LAN_" + role.toUpperCase()] ?? "null",
+                ),
+              ),
+              physical,
+            )
+          : localPeer(bundle, root, role, physical);
+
+      peers.add(peer);
+      const info = await peer.receive();
+      expect(info.ready).toBe(true);
+      expect(info.role).toBe(role);
+
+      if (!info.machine) throw new Error("No machine identity");
+      machines.add(info.machine);
+
+      if (role === "origin")
+        expect(info.machine).toBe(
+          createHash("sha256").update(hostname()).digest("hex"),
+        );
+
+      return peer;
+    }
+
+    async function finish(peer: Peer) {
+      peers.delete(peer);
+      await peer.finish();
+    }
+
+    try {
+      const sender = await launch("sender");
+      const origin = await launch("origin");
+      const target = await launch("target");
+      expect(machines.size).toBe(physical ? 3 : 1);
+      const file = await sender.receive({ kind: "generate" });
+      expect(file.sizeBytes).toBe(sizeBytes);
+      server = await start(root, traffic);
+      const { h } = server;
+
+      const env = seedEnvironment(h.deps, {
+        hostId: from,
+        projectId,
+        environmentProviderId: "personal-workspace",
+      });
+
+      const thread = seedThread(h.deps, {
+        projectId,
+        environmentId: env.id,
+        status: "idle",
+      });
+
+      seedThreadIdentity(h.deps, {
+        threadId: thread.id,
+        environmentId: env.id,
+        providerThreadId: "source-session",
+      });
+      const threadId = thread.id;
+      const owner = { threadId, ownerUserId: LOCAL_OWNER_USER_ID };
+      const endpoint = "projects/" + projectId + "/managed-attachments";
+
+      const upload = await post(h, endpoint, {
+        action: "begin",
+        threadId,
+        hostId: from,
+        name: "recording.bin",
+        sha256: file.sha256,
+        sizeBytes,
+      });
+
+      expect(upload.status).toBe(200);
+      const data = await upload.json();
+      const sent = await sender.receive({ ...data, kind: "upload" });
+      usage.sender = sent.maxRSSKiB;
+      expect(sent.offset).toBe(sizeBytes / 2);
+      expect(sent.resentBytes).toBe(4 * 1024 ** 2);
+      expect(sent.lanBytes).toBe(sizeBytes + 4 * 1024 ** 2);
+
+      const original = join(
+        root,
+        "attachments",
+        ".managed-v1",
+        data.id,
+        "original",
+      );
+
+      expect((await describeManagedFile(original)).sha256).toBe(file.sha256);
+
+      const staging = post(h, endpoint, {
+        action: "stage",
+        threadId,
+        hostId: from,
+        path: data.path,
+      });
+
+      const first = await stage(h, origin, from);
+      usage.origin = first.maxRSSKiB;
+      expect(first.calls).toEqual(["GET"]);
+      const staged = await staging;
+      expect(staged.status).toBe(200);
+      const sendPath = "threads/" + threadId + "/send";
+
+      const initial = await post(h, sendPath, {
+        input: [...textInput("Original file"), await staged.json()],
+        mode: "auto",
+        model: "gpt-5",
+        expectedEnvironmentId: env.id,
+      });
+
+      expect(initial.status).toBe(200);
+
+      const world = {
+        harness: h,
+        environmentId: env.id,
+        projectId,
+        sessionId: h.hub.getDaemonSessionIdForHost(from)!,
+        providerThreadIds: new Map([[threadId, "source-session"]]),
+        turnCounter: { value: 0 },
+      };
+
+      await endTurn(
+        world,
+        await startSubmittedTurn(world, threadId),
+        "completed",
+      );
+      await finish(sender);
+      noStart(h);
+      dispatchGate();
+
+      async function move() {
+        const listing = await listIdleMachines(h.deps, owner);
+        const option = listing?.machines.find((m) => m.hostId === to);
+        expect(option).toMatchObject({
+          eligible: true,
+          reason: expect.stringContaining("1 attached file"),
+        });
+
+        return moveIdleThread(
+          h.deps,
+          {
+            ...owner,
+            kind: "move",
+            moveId: randomUUID(),
+            hostId: to,
+            expectedHostId: from,
+            expectedEnvironmentId: env.id,
+            includeLocalEdits: false,
+            expectedSequence: listing!.sequence,
+          },
+          ready,
+        );
+      }
+
+      const blocked = move();
+      await stage(h, target, to, "unavailable");
+      expect((await blocked).kind).toBe("failed");
+      expect(getThread(h.db, threadId)?.environmentId).toBe(env.id);
+      noStart(h);
+      const moving = move();
+      const copy = await stage(h, target, to);
+      expect(copy.calls).toEqual(["GET"]);
+      await attach(h);
+      expect((await moving).kind).toBe("moved");
+      noStart(h);
+      const dest = getThread(h.db, threadId)!;
+      expect(dest.status).toBe("idle");
+      expect(getEnvironment(h.db, dest.environmentId!)?.hostId).toBe(to);
+      expect(pendingIdleHistory(h.db, threadId)).not.toBeNull();
+      const sequence = getLatestThreadSequence(h.db, { threadId });
+      expect(sequence).toBeGreaterThan(0);
+      await server.stop();
+      server = undefined;
+      expect((await target.receive({ kind: "edit" })).edited).toBe(true);
+      server = await start(root, traffic);
+      const restarted = server.h;
+      const release = dispatchGate();
+      expect(getLatestThreadSequence(restarted.db, { threadId })).toBe(
+        sequence,
+      );
+      expect(getThread(restarted.db, threadId)?.environmentId).toBe(
+        dest.environmentId,
+      );
+      expect(pendingIdleHistory(restarted.db, threadId)).not.toBeNull();
+
+      const send = (expectedEnvironmentId: string) =>
+        post(restarted, sendPath, {
+          input: textInput("What next?"),
+          mode: "auto",
+          model: "gpt-5",
+          expectedEnvironmentId,
+        });
+
+      expect((await send(env.id)).status).toBe(409);
+      expect(listQueuedThreadMessages(restarted.db, threadId)).toHaveLength(0);
+      const submitted = await send(dest.environmentId!);
+      expect(await submitted.json()).toMatchObject({ delivery: "queued" });
+      expect(listQueuedThreadMessages(restarted.db, threadId)).toHaveLength(1);
+      noStart(restarted);
+      release();
+
+      const drain = runQueuedMessageDispatch(restarted.deps, {
+        kind: "plugin-recheck",
+      });
+
+      const refreshed = await stage(restarted, target, to, "preserveEdited");
+      usage.target = refreshed.maxRSSKiB;
+      expect(refreshed.path).not.toBe(copy.path);
+      expect(refreshed.calls).toEqual(["GET"]);
+
+      const startJob = await waitForQueuedCommand(
+        restarted,
+        (q) => q.command.type === "thread.start",
+        5000,
+      );
+
+      expect(startJob.row.hostId).toBe(to);
+      expect(listQueuedCommands(restarted, "thread.start")).toHaveLength(1);
+      expect(JSON.stringify(startJob.command)).toContain(refreshed.path);
+      await reportQueuedCommandSuccess(restarted, startJob, {
+        providerThreadId: "mock-target",
+      });
+      seedTurnStarted(restarted.deps, {
+        threadId,
+        environmentId: dest.environmentId,
+        turnId: "first-at-target",
+        providerThreadId: "mock-target",
+      });
+      await drain;
+      noStart(restarted);
+      expect(listQueuedThreadMessages(restarted.db, threadId)).toHaveLength(0);
+      expect(pendingIdleHistory(restarted.db, threadId)).toBeNull();
+      expect(traffic).toEqual(["PUT", "HEAD", "PUT", "GET", "GET", "GET"]);
+      expect((await describeManagedFile(original)).sha256).toBe(file.sha256);
+      console.log(
+        "LAN_REHEARSAL",
+        JSON.stringify({
+          mode,
+          machines: machines.size,
+          sizeBytes,
+          sha256: file.sha256,
+          offset: sent.offset,
+          resentBytes: sent.resentBytes,
+          traffic,
+          lanBytes: {
+            upload: sent.lanBytes,
+            origin: first.lanBytes,
+            move: copy.lanBytes,
+            rehydrate: refreshed.lanBytes,
+          },
+          allocatedFileBytes: {
+            sender: sent.diskBytes,
+            coordinator: (await stat(original)).blocks * 512,
+            origin: first.diskBytes,
+            target: refreshed.diskBytes,
+          },
+          elapsedMs: Date.now() - started,
+          maxRSSKiB: { ...usage, coordinator: process.resourceUsage().maxRSS },
+        }),
+      );
+    } finally {
+      const stopped = await Promise.allSettled([
+        server?.stop(),
+        ...[...peers].map(finish),
+      ]);
+
+      await rm(root, { recursive: true, force: true });
+
+      for (const item of stopped) expect(item.status).toBe("fulfilled");
+      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  },
+  physical ? 90 * 60_000 : 120000,
+);
