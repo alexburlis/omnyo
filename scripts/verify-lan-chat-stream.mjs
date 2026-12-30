@@ -1,6 +1,6 @@
 /**
  * Run with node --conditions=source --import tsx through scripts/build-queue.mjs.
- * Set OMNYO_LAN_LARGE_FIXTURE=1 only in a managed scratch allocation with 32 GiB spare.
+ * Set OMNYO_LAN_LARGE_FIXTURE=1 only in a managed scratch allocation with at least 42 GiB free.
  */
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
@@ -17,6 +17,7 @@ import {
   uploadManagedFile,
 } from "../packages/process-utils/src/file-transfer/index.ts";
 import { fetchLanFile } from "../packages/process-utils/src/lan-route.ts";
+import { MAX_TOTAL_BUFFERED_BYTES } from "../packages/tunnel-client/src/session.ts";
 
 const mib = 1024 ** 2;
 
@@ -29,8 +30,12 @@ assert(
   "Supply OMNYO_LAN_SCRATCH with the managed verification directory",
 );
 
-// INVARIANT: Both fixtures exceed the ordinary upload limit and the 128 MiB relay ceiling.
-const sizeBytes = large ? 10 * 1024 * mib : 160 * mib;
+const sizeBytes = large ? 10 * 1024 * mib : 320 * mib;
+
+assert(
+  sizeBytes > MAX_TOTAL_BUFFERED_BYTES,
+  "Increase the LAN transfer fixture above the tunnel budget",
+);
 
 const space = await fs.statfs(scratch);
 
