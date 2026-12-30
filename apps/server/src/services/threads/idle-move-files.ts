@@ -54,7 +54,15 @@ export async function idleMoveFilePreview(
       file.projectId,
       file.storedPath,
       owner,
-    );
+    ).catch(() => {
+      throw new ApiError(
+        409,
+        "placement_refused",
+        "The original for " +
+          file.originalName +
+          " is unavailable. Restore it on the coordinator before moving.",
+      );
+    });
   const bytes = files.reduce((sum, file) => sum + file.sizeBytes, 0);
 
   return (

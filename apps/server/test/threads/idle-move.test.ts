@@ -167,7 +167,6 @@ it.runIf(process.platform === "darwin")(
       );
 
       await mkdir(directory, { recursive: true });
-      await writeFile(join(directory, "original"), body);
       recordProjectAttachment(h.db, {
         projectId,
         storedPath: path,
@@ -214,6 +213,13 @@ it.runIf(process.platform === "darwin")(
           }),
         },
       ]);
+      const missing = await listIdleMachines(h.deps, owner);
+      expect(missing?.machines.find((m) => m.hostId === to)).toMatchObject({
+        eligible: false,
+        reason: expect.stringContaining("recording.mov"),
+      });
+      expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+      await writeFile(join(directory, "original"), body);
       const listing = await listIdleMachines(h.deps, owner);
       expect(listing?.machines.find((m) => m.hostId === to)).toMatchObject({
         eligible: true,
