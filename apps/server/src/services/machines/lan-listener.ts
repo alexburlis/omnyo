@@ -269,7 +269,11 @@ export async function offerLanEndpoint(
   return (await offers.get(deps.db)?.(includeLoopback)) ?? null;
 }
 
-export function registerLanListener(deps: Deps, dispatch: Handler) {
+export function registerLanListener(
+  deps: Deps,
+  dispatch: Handler,
+  options: { loopbackOnly?: boolean } = {},
+) {
   let opening: Promise<Listener> | undefined;
 
   const available = () =>
@@ -282,12 +286,13 @@ export function registerLanListener(deps: Deps, dispatch: Handler) {
 
     try {
       opening ??= openLanListener({
+        ...options,
         available,
         dispatch,
         authorize: (request) => authorizeLanProvider(deps, request),
       });
 
-      return (await opening).offer(loopback);
+      return (await opening).offer(loopback || options.loopbackOnly === true);
     } catch {
       opening = undefined;
 

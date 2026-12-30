@@ -251,7 +251,7 @@ export function isBareOmnyoRealtimeWs(
 }
 
 export function httpBodyLimit(
-  frame: Pick<OpenHttpFrame, "method" | "path" | "target">,
+  frame: OpenHttpFrame | Pick<OpenHttpFrame, "method" | "path" | "target">,
 ): number {
   if (frame.target === undefined && frame.method === "POST") {
     switch (frame.path.split("?", 1)[0]) {
