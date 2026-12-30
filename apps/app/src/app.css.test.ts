@@ -139,6 +139,9 @@ describe("chat style invalidation", () => {
       "utf8",
     );
 
+    expect(chatTopicsCss).toMatch(
+      /@media \(pointer: coarse\)\s*\{\s*\.ctf-orbit,\s*\.ctf-wait-watch\[data-checking\]\s*\{[^}]*animation-timing-function:\s*linear;/,
+    );
     expect(chatTopicsCss).toContain(
       ":root[data-document-hidden] .ctf-orbit-svg",
     );
@@ -167,13 +170,13 @@ describe("app.css compact prompt controls", () => {
   it("matches the resting composer height on mobile and desktop without layout shift", () => {
     const rules = css.replace(/\s+/gu, " ");
     expect(rules).toContain(
-      "[data-composer-prompt-placeholder] .thread-composer-placeholder { min-height: calc(35px + 3rem); }",
+      "[data-composer-prompt-placeholder] .thread-composer-placeholder { min-height: calc(56px + 3rem); }",
     );
     expect(rules).toContain(
       "[data-composer-placeholder-strip] { min-height: 2.5rem; }",
     );
     expect(rules).toContain(
-      ".thread-route-loading .thread-composer-placeholder { min-height: calc(35px + 3rem + 2.5rem); }",
+      ".thread-route-loading .thread-composer-placeholder { min-height: calc(56px + 3rem + 2.5rem); }",
     );
     expect(rules).toContain(
       "@media (width >= 48rem) { .thread-composer-placeholder { min-height: 87.5px; }",
@@ -190,6 +193,13 @@ describe("app.css compact prompt controls", () => {
       "utf8",
     ).replace(/\s+/gu, " ");
 
+    expect(panelsCss).toContain(
+      "min-height: calc(2lh + var(--editor-top) + var(--editor-bottom))",
+    );
+    expect(panelsCss).toContain(
+      "[data-promptbox-resize] { position: absolute;",
+    );
+    expect(panelsCss).toContain("scroll-padding-top: var(--editor-top)");
     expect(panelsCss).toContain(
       ":is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] )",
     );
@@ -448,8 +458,8 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(selectors).toContain(
       "[data-composer-banner-band-content]:has(> [data-composer-strip][data-has-trailing])",
     );
-    expect(composerPanelsCss).toContain(
-      "&[data-scrolled-above] { mask-image: linear-gradient(to bottom, transparent, black min(1rem, 35%)); }",
+    expect(selectors).toContain(
+      "&[data-scrolled-above] { mask-image: linear-gradient(to bottom, transparent calc(var(--editor-top) - 6px), black var(--editor-top)); }",
     );
     expect(composerPanelsCss).toContain(
       "--composer-leading-radius: var(--mobile-composer-radius);",
@@ -515,7 +525,7 @@ describe("mobile composer dock rounding and queue attachment", () => {
       "[data-compact-composer-dock-host] [data-promptbox] { border-radius: 20px; }",
     );
     expect(flatAppCss).toContain(
-      "[data-compact-composer-dock-host] [data-promptbox-editor-scroll] { padding-top: calc(var(--spacing) * 3); padding-bottom: calc(var(--spacing) * 1.5); }",
+      "[data-promptbox-editor-content]:not([data-promptbox-suggestion] ~ *)",
     );
     expect(flatAppCss).toContain(
       "[data-compact-composer-dock-host] [data-promptbox-action-row]:not([data-promptbox-compact] *) { padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2.5) calc(var(--spacing) * 2); }",

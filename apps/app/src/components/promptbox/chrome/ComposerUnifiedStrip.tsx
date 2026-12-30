@@ -179,6 +179,18 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
     ) {
       event.stopPropagation();
       event.preventDefault();
+
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-composer-strip-drawer]")
+      ) {
+        event.currentTarget
+          .querySelector<HTMLButtonElement>(
+            '[data-composer-strip-main] button[aria-expanded="true"], [data-composer-strip-overflow][aria-expanded="true"]',
+          )
+          ?.focus({ preventScroll: true });
+      }
+
       closeDrawer();
     }
   };
@@ -255,7 +267,7 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
         <div
           data-composer-strip-main=""
           className={cn(
-            "order-10 row-start-2 flex min-h-9 min-w-0 items-stretch max-md:min-h-10",
+            "@container/composer-main order-10 row-start-2 flex min-h-9 min-w-0 items-stretch overflow-x-auto overscroll-x-contain [scrollbar-width:none] max-md:min-h-10",
             toneTintClass,
           )}
         >

@@ -1221,9 +1221,10 @@ describe("ComposerAboveDock combinations", () => {
       container.querySelector('[data-composer-suggestion-card="loading"]')
         ?.className,
     ).toContain("flex-1");
-    expect(screen.getByText("Suggesting a reply…").className).toContain(
-      "flex-1",
-    );
+    expect(
+      screen.getByText("Suggesting a reply…").closest('[role="status"]')
+        ?.className,
+    ).toContain("flex-1");
 
     rerender(
       <FollowUpPromptBox
@@ -1263,6 +1264,58 @@ describe("ComposerAboveDock combinations", () => {
     );
 
     expect(screen.getByText("Waiting on CI").className).toContain("truncate");
+  });
+
+  it("keeps suggestion details and actions available beside Glance and Archive", () => {
+    viewportMocks.isCompactViewport = true;
+    const onRequest = vi.fn();
+    const onDismiss = vi.fn();
+    const onArchive = vi.fn();
+    const reason = "The release is waiting for checks to finish.".repeat(8);
+
+    render(
+      <ComposerPanelsProvider>
+        <ComposerPanel title="Glance" icon={null}>
+          Chat progress
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          stack={
+            <ComposerSuggestionCard
+              suggestion={{ status: "none", reason, onRequest, onDismiss }}
+              animate={false}
+            />
+          }
+          mobileArchiveAction={
+            <MobileTwoTapArchiveButton threadId="thr_1" onArchive={onArchive} />
+          }
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    const heading = screen.getByRole("button", { name: "No suggested reply" });
+    fireEvent.click(screen.getByRole("button", { name: "Glance" }));
+    expect(screen.getByText("Chat progress")).toBeTruthy();
+    fireEvent.click(heading);
+    expect(screen.queryByText("Chat progress")).toBeNull();
+
+    const drawer = screen.getByRole("region", { name: "Notices" });
+    expect(drawer.textContent).toContain(reason);
+
+    const request = screen.getByRole("button", {
+      name: "Suggest a reply anyway",
+    });
+
+    expect(drawer.contains(request)).toBe(true);
+    fireEvent.click(request);
+    expect(onRequest).toHaveBeenCalledOnce();
+    request.focus();
+    fireEvent.keyDown(request, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Notices" })).toBeNull();
+    expect(document.activeElement).toBe(heading);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss suggestion" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onArchive).not.toHaveBeenCalled();
   });
 
   it("surfaces dismissed mobile Needs you across the full strip without a trailing ghost button", () => {

@@ -1193,10 +1193,13 @@ function revealPromptEditorSelection(
     return;
   }
 
+  const topInset =
+    parseFloat(getComputedStyle(scrollContainer).scrollPaddingTop) || 0;
+
   const topOverflow =
     selectionRect.top -
     scrollContainerRect.top -
-    PROMPTBOX_SELECTION_REVEAL_MARGIN;
+    Math.max(PROMPTBOX_SELECTION_REVEAL_MARGIN, topInset);
 
   if (topOverflow < 0) {
     scrollContainer.scrollTop = Math.max(
@@ -1385,6 +1388,22 @@ function usePostCompositionKeyDownEvents(): WeakSet<KeyboardEvent> {
   const [events] = useState(() => new WeakSet<KeyboardEvent>());
 
   return events;
+}
+
+function isDirectKeyboardEdit(event: InputEvent): boolean {
+  if (event.isComposing || event.defaultPrevented) return false;
+
+  switch (event.inputType) {
+    case "insertText":
+      return event.data !== null && /^.$/u.test(event.data);
+    case "deleteContentBackward":
+    case "deleteContentForward":
+    case "insertLineBreak":
+    case "insertParagraph":
+      return true;
+    default:
+      return false;
+  }
 }
 
 function isIPadHardwareEnterCandidate(event: KeyboardEvent): boolean {
@@ -1817,9 +1836,8 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     !showCompactLayout && !isCompactViewport && plusMenu !== "attachments",
   );
 
-  const placeholderRef = useLatestRef(
-    suggestionOverlayShown ? "" : effectivePlaceholder,
-  );
+  const editorPlaceholder = suggestionOverlayShown ? "" : effectivePlaceholder;
+  const placeholderRef = useLatestRef(editorPlaceholder);
 
   const composerLayout = showCompactLayout ? "compact" : "expanded";
 
@@ -2248,7 +2266,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     editorProps: {
       attributes: {
         "aria-label": editorLabel,
-        "data-placeholder": effectivePlaceholder,
+        "data-placeholder": editorPlaceholder,
         ...(onModifierSubmit
           ? { "aria-keyshortcuts": modifierSubmitShortcutAria() }
           : {}),
@@ -2267,6 +2285,22 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
         promptEditorClipboardTextFromSlice(slice, view.state.schema),
       handleDOMEvents: {
         auxclick: (_view, event) => suppressPromptEditorAnchorActivation(event),
+        beforeinput: (view, event) => {
+          if (
+            isPointerCoarse &&
+            view.editable &&
+            !view.composing &&
+            isDirectKeyboardEdit(event) &&
+            view.dom.ownerDocument.body.hasAttribute(
+              "data-software-keyboard",
+            ) &&
+            view.hasFocus()
+          ) {
+            shellHaptic("selection");
+          }
+
+          return false;
+        },
         focus: () => {
           if (composerMenuRef.current?.kind === "plugin") dismissComposerMenu();
 
@@ -2888,7 +2922,6 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     if (!editor || editor.isDestroyed) return;
 
     const dom = editor.view.dom;
-    const nextPlaceholder = suggestionOverlayShown ? "" : effectivePlaceholder;
 
     const nextKeyShortcuts = onModifierSubmit
       ? modifierSubmitShortcutAria()
@@ -2902,8 +2935,10 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
       shouldDispatch = true;
     }
 
-    if (dom.getAttribute("data-placeholder") !== nextPlaceholder) {
-      dom.setAttribute("data-placeholder", nextPlaceholder);
+    if (dom.getAttribute("data-placeholder") !== editorPlaceholder) {
+      dom.setAttribute("data-placeholder", editorPlaceholder);
+      /** TipTap paints a separate decoration on the empty paragraph. */
+      shouldDispatch = true;
     }
 
     if (dom.getAttribute("enterkeyhint") !== editorEnterKeyHint) {
@@ -2933,10 +2968,9 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     editor,
     editorEnterKeyHint,
     editorLabel,
-    effectivePlaceholder,
+    editorPlaceholder,
     id,
     onModifierSubmit,
-    suggestionOverlayShown,
   ]);
 
   const isFocusedPane = useOptionalPaneContext()?.isFocused ?? true;

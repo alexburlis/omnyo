@@ -17,7 +17,6 @@ import { isFetchFailureMessage } from "./http-error";
 import { appSurfaceRequestInit } from "./app-surface";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
-  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -117,7 +116,6 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { getThreadConversationCollapsedAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
 import { useVisibleAppContext } from "./visible-app-context";
 import { useChatOpenHaptic } from "./visible-chat-haptics";
-import { isCompactSidebarClosePaintPending } from "@/components/ui/sidebar-mobile-drawer-visibility";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { openThreadInSplit } from "@/lib/split-layout/openThreadInSplit";
 import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
@@ -722,22 +720,12 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
   const playChatOpenHaptic = useChatOpenHaptic();
   const foregroundReleaseRef = useRef<(() => void) | null>(null);
-  const pendingCompactRouteFrameRef = useRef<number | null>(null);
   const cancelPendingOpen = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => () => cancelPendingOpen.current?.(), [location.key]);
 
   useEffect(
     () => () => {
-      if (
-        pendingCompactRouteFrameRef.current !== null &&
-        typeof window !== "undefined" &&
-        typeof window.cancelAnimationFrame === "function"
-      ) {
-        window.cancelAnimationFrame(pendingCompactRouteFrameRef.current);
-      }
-
-      pendingCompactRouteFrameRef.current = null;
       foregroundReleaseRef.current?.();
       foregroundReleaseRef.current = null;
     },
@@ -746,15 +734,6 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
   const navigateThreadRoute = useCallback(
     (routePath: string) => {
-      if (
-        pendingCompactRouteFrameRef.current !== null &&
-        typeof window !== "undefined" &&
-        typeof window.cancelAnimationFrame === "function"
-      ) {
-        window.cancelAnimationFrame(pendingCompactRouteFrameRef.current);
-        pendingCompactRouteFrameRef.current = null;
-      }
-
       foregroundReleaseRef.current?.();
       const release = beginForegroundThreadOpen(routePath);
       foregroundReleaseRef.current = release;
@@ -767,40 +746,18 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
         release();
       };
 
-      const scheduleReleaseAfterPaint = () => {
-        if (
-          typeof window !== "undefined" &&
-          typeof window.requestAnimationFrame === "function"
-        ) {
-          window.requestAnimationFrame(releaseAfterPaint);
-        } else {
-          setTimeout(releaseAfterPaint, 0);
-        }
-      };
+      navigateImmediately(routePath);
 
       if (
-        isCompact &&
-        isCompactSidebarClosePaintPending() &&
         typeof window !== "undefined" &&
         typeof window.requestAnimationFrame === "function"
       ) {
-        pendingCompactRouteFrameRef.current = window.requestAnimationFrame(
-          () => {
-            pendingCompactRouteFrameRef.current = null;
-            startTransition(() => {
-              navigateImmediately(routePath);
-            });
-            scheduleReleaseAfterPaint();
-          },
-        );
-
-        return;
+        window.requestAnimationFrame(releaseAfterPaint);
+      } else {
+        setTimeout(releaseAfterPaint, 0);
       }
-
-      navigateImmediately(routePath);
-      scheduleReleaseAfterPaint();
     },
-    [isCompact, navigateImmediately],
+    [navigateImmediately],
   );
 
   const toThread = useCallback<experimental_AppNavigate["toThread"]>(
@@ -844,11 +801,13 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       };
 
       cancelPendingOpen.current?.();
-      cancelPendingOpen.current = resolveThreadOpenProject(
-        queryClient,
-        threadId,
-        open,
-      );
+      const cancel = resolveThreadOpenProject(queryClient, threadId, open);
+
+      if (isCompact && routeNavigation && cancel) {
+        routeNavigation.trackCompactThreadOpen(cancel);
+      } else {
+        cancelPendingOpen.current = cancel;
+      }
     },
     [
       isCompact,
@@ -856,6 +815,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       navigateThreadRoute,
       playChatOpenHaptic,
       queryClient,
+      routeNavigation,
       store,
     ],
   );

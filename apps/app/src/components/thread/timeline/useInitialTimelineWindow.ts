@@ -61,10 +61,12 @@ export function useInitialTimelineWindow({
   listRef,
   count,
   enabled,
+  restoreInTail = false,
 }: {
   listRef: RefObject<HTMLDivElement | null>;
   count: number;
   enabled: boolean;
+  restoreInTail?: boolean;
 }) {
   const anchor = useBottomAnchoredScrollActions();
 
@@ -84,7 +86,7 @@ export function useInitialTimelineWindow({
           );
 
   const start =
-    enabled && anchor && !anchor.initialRestoreRowId
+    enabled && anchor && (!anchor.initialRestoreRowId || restoreInTail)
       ? Math.max(0, count - retained)
       : 0;
 

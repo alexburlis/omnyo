@@ -615,7 +615,7 @@
     min-width: 0;
   }
 
-  [data-promptbox-editor-content]
+  [data-promptbox-editor-content]:not([data-promptbox-suggestion] ~ *)
     .ProseMirror
     p.is-editor-empty:first-child::before {
     content: attr(data-placeholder);
@@ -881,10 +881,10 @@
 }
 
 @media (width < 48rem) {
-  /* The compact editor has a 35px input and a 3rem action row. The footer
+  /* The compact editor has two 21px lines, 14px padding and a 3rem action row. The footer
      already accounts for the safe area around the dock. */
   [data-composer-prompt-placeholder] .thread-composer-placeholder {
-    min-height: calc(35px + 3rem);
+    min-height: calc(56px + 3rem);
   }
 
   /* The Archive action and panel toggles share one row. */
@@ -893,7 +893,7 @@
   }
 
   .thread-route-loading .thread-composer-placeholder {
-    min-height: calc(35px + 3rem + 2.5rem);
+    min-height: calc(56px + 3rem + 2.5rem);
   }
 }
 
@@ -1384,11 +1384,6 @@
 @media (width < 48rem) {
   [data-compact-composer-dock-host] [data-promptbox] {
     border-radius: 20px;
-  }
-
-  [data-compact-composer-dock-host] [data-promptbox-editor-scroll] {
-    padding-top: calc(var(--spacing) * 3);
-    padding-bottom: calc(var(--spacing) * 1.5);
   }
 
   [data-compact-composer-dock-host]

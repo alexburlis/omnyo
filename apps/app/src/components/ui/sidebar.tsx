@@ -34,8 +34,6 @@ import {
 } from "@/lib/visible-chat-haptics";
 import { APP_OVERLAY_LAYER } from "./app-overlay-layers.js";
 import {
-  clearCompactSidebarClosePaintPending,
-  markCompactSidebarClosePaintPending,
   setCompactSidebarDragging,
   setCompactSidebarDrawerShowing,
 } from "./sidebar-mobile-drawer-visibility.js";
@@ -855,7 +853,6 @@ function clearSidebarMobileDragStyles({
   cancelPanelAnimations?: boolean;
 } = {}) {
   cancelSidebarMobileDragFrame();
-  clearCompactSidebarClosePaintPending();
   setCompactSidebarDragging(false);
 
   if (cancelPanelAnimations) {
@@ -1531,7 +1528,6 @@ const SidebarProvider = React.forwardRef<
     const cancelMobileMotion = React.useCallback(() => {
       const active = mobileMotionRef.current;
       mobileMotionRef.current = { direction: null, cancel: null };
-      clearCompactSidebarClosePaintPending();
       clearMobileSettleTimeout();
       cancelSidebarMobileSpringAnimations();
       active.cancel?.();
@@ -1568,7 +1564,6 @@ const SidebarProvider = React.forwardRef<
         clearSidebarMobileDragStyles();
 
         if (next) realizeMobileSidebar();
-        else markCompactSidebarClosePaintPending();
         setSuppressMobileOpenAnimation(next);
         setSuppressMobileCloseAnimation(!next);
         setOpenMobile(next);

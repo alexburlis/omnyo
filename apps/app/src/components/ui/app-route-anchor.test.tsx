@@ -134,7 +134,7 @@ function ProgrammaticNavigation() {
 }
 
 describe("RouteAnchor transition navigation", () => {
-  it("swaps the route in a later commit than the tap and signals pending in between", async () => {
+  it("commits known destinations directly even on repeated taps", async () => {
     const shell = installNativeShellForTest();
     samples.length = 0;
     optimisticSamples.length = 0;
@@ -163,11 +163,8 @@ describe("RouteAnchor transition navigation", () => {
       { type: "haptic", kind: "impact-light" },
     ]);
 
-    expect(samples).toContainEqual({
-      isPending: true,
-      pathname: "/threads/thr-old",
-    });
-    expect(optimisticSamples).toContain("/threads/thr-new");
+    expect(samples.some((sample) => sample.isPending)).toBe(false);
+    expect(optimisticSamples.every((path) => path === null)).toBe(true);
     expect(samples.at(-1)).toEqual({
       isPending: false,
       pathname: "/threads/thr-new",

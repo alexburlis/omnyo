@@ -50,6 +50,10 @@ describe("Icon core/extended split", () => {
     document.head.append(style);
 
     try {
+      expect(style.textContent).toMatch(
+        /@media \(pointer: coarse\)\s*\{\s*\.omnyo-spinner\s*\{[^}]*animation-timing-function:\s*linear;/,
+      );
+
       const keyframes = Array.from(style.sheet!.cssRules).filter(
         (rule): rule is CSSKeyframesRule =>
           rule.type === CSSRule.KEYFRAMES_RULE,
