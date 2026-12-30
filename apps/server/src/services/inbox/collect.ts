@@ -218,20 +218,6 @@ export function collectInboxEntries(
 
   const memberIds = roots.map((root) => root.id);
 
-  const listRows = listThreadsWithPendingInteractionState(db, {
-    threadIds: memberIds,
-    includeHidden: true,
-  });
-
-  const workFacts = new ThreadWorkFacts(db);
-  workFacts.ensure(memberIds);
-
-  const entries = new Map<string, ThreadListEntry>(
-    toThreadListEntryResponses(deps, { threads: listRows, workFacts }).map(
-      (entry) => [entry.id, entry],
-    ),
-  );
-
   const families = listFamilyThreads(db, memberIds, {
     excludeHandoffPredecessors: true,
   });
@@ -250,17 +236,24 @@ export function collectInboxEntries(
       .map((row) => row.id),
   );
 
-  const childEntries = children.length
-    ? toThreadListEntryResponses(deps, {
-        threads: listThreadsWithPendingInteractionState(db, {
-          threadIds: children,
-          includeHidden: false,
-        }),
-        workFacts,
-      })
-    : [];
+  const workFacts = new ThreadWorkFacts(db);
 
-  const delegated = delegatedActivity([...entries.values(), ...childEntries]);
+  const allEntries = toThreadListEntryResponses(deps, {
+    threads: listThreadsWithPendingInteractionState(db, {
+      threadIds: [...memberIds, ...children],
+      includeHidden: true,
+    }),
+    workFacts,
+  });
+
+  const rootIds = new Set(memberIds);
+  const entries = new Map<string, ThreadListEntry>();
+
+  for (const entry of allEntries) {
+    if (rootIds.has(entry.id)) entries.set(entry.id, entry);
+  }
+
+  const delegated = delegatedActivity(allEntries);
 
   const disconnectedHostIds = new Set<string>();
 
