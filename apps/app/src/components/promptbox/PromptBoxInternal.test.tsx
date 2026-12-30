@@ -35,6 +35,7 @@ import {
   createVoiceConfigMock,
 } from "@/test/mocks/composer";
 import {
+  installControlledResizeObserver,
   withFakeTimers,
   withIPadOSWebKit,
   withNavigatorIdentity,
@@ -6307,6 +6308,8 @@ describe("PromptBoxInternal prompt actions", () => {
   ])(
     "stacks the toolbar groups on their own lines only when %s",
     (_case, leadingContentWidth, buttonSpill, narrow) => {
+      const resize = installControlledResizeObserver();
+
       const widthOf = (element: Element, scroll: boolean) => {
         if (element.hasAttribute("data-promptbox-action-row")) return 200;
 
@@ -6340,6 +6343,7 @@ describe("PromptBoxInternal prompt actions", () => {
         renderPromptBox("", {
           props: { footerStart: <button type="button">Model</button> },
         });
+        act(() => resize.triggerObserved());
         const actionRow = document.querySelector("[data-promptbox-action-row]");
 
         const [start, end] = document.querySelectorAll(
@@ -6352,6 +6356,7 @@ describe("PromptBoxInternal prompt actions", () => {
         expect(end?.classList.contains("basis-full")).toBe(narrow);
         expect(end?.classList.contains("shrink-0")).toBe(!narrow);
       } finally {
+        resize.restore();
         clientWidth.mockRestore();
         scrollWidth.mockRestore();
       }
@@ -6361,7 +6366,7 @@ describe("PromptBoxInternal prompt actions", () => {
   it("rechecks toolbar wrapping on pane resize and holds it steady as controls change", () => {
     let rowWidth = 200;
     let leadingOverflows = true;
-    const observers: Array<() => void> = [];
+    const resize = installControlledResizeObserver();
 
     const widthOf = (element: Element, scroll: boolean) => {
       if (element.hasAttribute("data-promptbox-action-row")) return rowWidth;
@@ -6385,27 +6390,13 @@ describe("PromptBoxInternal prompt actions", () => {
         return widthOf(this, true);
       });
 
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(callback: () => void) {
-          observers.push(callback);
-        }
-
-        observe() {}
-
-        unobserve() {}
-
-        disconnect() {}
-      },
-    );
-
-    const reportResize = () => act(() => observers.at(-1)?.());
+    const reportResize = () => act(() => resize.triggerObserved());
 
     try {
       renderPromptBox("", {
         props: { footerStart: <button type="button">Model</button> },
       });
+      reportResize();
       const actionRow = document.querySelector("[data-promptbox-action-row]");
       expect(actionRow?.classList.contains("flex-wrap")).toBe(true);
 
@@ -6430,7 +6421,7 @@ describe("PromptBoxInternal prompt actions", () => {
       reportResize();
       expect(actionRow?.classList.contains("flex-wrap")).toBe(true);
     } finally {
-      vi.unstubAllGlobals();
+      resize.restore();
       clientWidth.mockRestore();
       scrollWidth.mockRestore();
     }
