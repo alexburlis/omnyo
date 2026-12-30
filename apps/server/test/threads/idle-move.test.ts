@@ -1,5 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { connectLan, requestLanFile } from "@omnyo/process-utils/lan-route";
+import { registerLanListener } from "../../src/services/machines/lan-listener.js";
 import {
+  recordProjectAttachment,
   insertEvents,
   noopNotifier,
   createEventId,
@@ -25,6 +30,7 @@ import {
   threadScope,
   turnScope,
   PERSONAL_PROJECT_ID,
+  managedFileKey,
 } from "@omnyo/domain";
 import { expect, it } from "vitest";
 import {
@@ -40,6 +46,7 @@ import {
 import {
   seedEnvironment,
   seedHostSession,
+  seedPrimaryHost,
   seedQueuedMessage,
   seedThread,
   seedThreadIdentity,
@@ -129,6 +136,197 @@ function send(h: TestAppHarness, id: string, expectedEnvironmentId: string) {
     }),
   });
 }
+
+it.runIf(process.platform === "darwin")(
+  "moves the active managed version, verifies its bytes on the target and refreshes the reference on the first Send",
+  async () => {
+    await withTestHarness(async (h) => {
+      const { owner, thread, args, environment } = await setup(h, false);
+      const session = h.deps.hub.getDaemonSessionIdForHost(to)!;
+      h.deps.hub.recordManagedFileSupport(session);
+      seedPrimaryHost(h.deps, to);
+      const body = Buffer.from("original recording");
+      const sha256 = createHash("sha256").update(body).digest("hex");
+      const id = randomUUID();
+
+      const path = managedFileKey({
+        threadId: thread.id,
+        hostId: from,
+        id,
+        sha256,
+        sizeBytes: body.length,
+      });
+
+      const projectId = thread.projectId;
+
+      const directory = join(
+        h.deps.config.dataDir,
+        "attachments",
+        ".managed-v1",
+        id,
+      );
+
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, "original"), body);
+      recordProjectAttachment(h.db, {
+        projectId,
+        storedPath: path,
+        originalName: "recording.mov",
+        sizeBytes: body.length,
+        mimeType: null,
+        createdAt: Date.now(),
+        readyAt: Date.now(),
+        ownerUserId: owner.ownerUserId,
+      });
+      const headers = buildTurnHeaderEvents({ turn: 1, turnId: "turn-1" });
+      const first = headers[0]!;
+      first.data = JSON.stringify({
+        ...JSON.parse(first.data),
+        input: [
+          ...textInput("Original file"),
+          {
+            type: "localFile",
+            name: "recording.mov",
+            path,
+            sourceProjectId: projectId,
+            sizeBytes: body.length,
+          },
+        ],
+      });
+      insertEvents(h.db, noopNotifier, [
+        ...headers.map((e, i) => ({
+          ...e,
+          threadId: thread.id,
+          sequence: i + 1,
+        })),
+        {
+          type: "turn/completed",
+          threadId: thread.id,
+          sequence: 4,
+          scope: turnScope("turn-1"),
+          providerThreadId: "provider-root",
+          itemId: null,
+          itemKind: null,
+          parentToolCallId: null,
+          data: JSON.stringify({
+            status: "completed",
+            providerThreadId: "provider-root",
+          }),
+        },
+      ]);
+      const listing = await listIdleMachines(h.deps, owner);
+      expect(listing?.machines.find((m) => m.hostId === to)).toMatchObject({
+        eligible: true,
+        reason: expect.stringContaining("1 attached file"),
+      });
+
+      const close = registerLanListener(h.deps, h.rawApp.fetch, {
+        loopbackOnly: true,
+      });
+
+      const stage = async (index: number) => {
+        const job = await waitForQueuedCommand(
+          h,
+          (q) => q.command.type === "host.stage_managed_file",
+          5000,
+        );
+
+        if (job.command.type !== "host.stage_managed_file")
+          throw Error("Missing transfer");
+        expect(job.row.hostId).toBe(to);
+        expect(job.command).toMatchObject({
+          threadId: thread.id,
+          id,
+          sha256,
+          sizeBytes: body.length,
+        });
+
+        if (!index) {
+          const lan = await connectLan(job.command.endpoint);
+
+          try {
+            const received = await requestLanFile(
+              lan,
+              "/internal/managed-files/" + id,
+              {
+                method: "GET",
+                headers: { "x-omnyo-file-grant": job.command.grant },
+              },
+            );
+
+            expect(received.status).toBe(200);
+            expect(Buffer.from(await received.arrayBuffer())).toEqual(body);
+          } finally {
+            lan.agent.destroy();
+          }
+        }
+
+        await reportQueuedCommandSuccess(h, job, {
+          path: "/target/verified-" + index + ".mov",
+        });
+      };
+
+      try {
+        const moving = moveIdleThread(
+          h.deps,
+          { ...args, expectedSequence: listing!.sequence },
+          ready,
+        );
+
+        await stage(0);
+
+        const attach = await waitForQueuedCommand(
+          h,
+          (q) => q.command.type === "environment.attach",
+          4000,
+        );
+
+        if (attach.command.type !== "environment.attach")
+          throw Error("Missing attach");
+        expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+        await reportQueuedCommandSuccess(h, attach, {
+          path: attach.command.path,
+          isGitRepo: false,
+          isWorktree: false,
+          branchName: null,
+          defaultBranch: null,
+          transcript: [],
+        });
+        expect(await moving).toMatchObject({ kind: "moved" });
+        const moved = getThread(h.db, thread.id)!;
+        expect(moved.status).toBe("idle");
+        expect(
+          listEvents(h.db, { threadId: thread.id }).filter(
+            (e) => e.type === "client/turn/requested",
+          ),
+        ).toHaveLength(1);
+        const sending = send(h, thread.id, moved.environmentId!);
+        await stage(1);
+        expect((await sending).status).toBe(200);
+
+        const start = await waitForQueuedCommand(
+          h,
+          (q) => q.command.type === "thread.start",
+          4000,
+        );
+
+        expect(start.row.hostId).toBe(to);
+        expect(JSON.stringify(start.command)).toContain(
+          "/target/verified-1.mov",
+        );
+        expect(JSON.stringify(start.command)).not.toContain(
+          "/target/verified-0.mov",
+        );
+        await reportQueuedCommandSuccess(h, start, {
+          providerThreadId: "new-host",
+        });
+      } finally {
+        await close();
+      }
+    });
+  },
+  25000,
+);
 
 it.each([true, false])(
   "publishes an idle destination without an agent, with history %s",
@@ -425,6 +623,7 @@ async function finishWorkspace(h: TestAppHarness) {
 it("does not reserve a slot and keeps a subsequent wait on the chosen host", async () => {
   await withTestHarness(async (h) => {
     const { args, thread } = await setup(h, false);
+
     const hooks: { [K in PluginHookName]: PluginHookRegistration<K>[] } = {
       "message.dispatch": [
         {
@@ -436,6 +635,7 @@ it("does not reserve a slot and keeps a subsequent wait on the chosen host", asy
         },
       ],
     };
+
     setPluginHookProvider({
       listHooks: (hook) => hooks[hook],
       invokeHook: (_id, _label, run) => invokePluginInline(run),
@@ -522,6 +722,7 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
     seedHostSession(h.deps, { id: from, name: "Origin" });
     seedHostSession(h.deps, { id: to, name: "Target" });
     const { project, source } = seedProjectWithSource(h.deps, { hostId: from });
+
     const environment = seedEnvironment(h.deps, {
       hostId: from,
       projectId: project.id,
@@ -530,12 +731,15 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
       environmentProviderId: "project-checkout",
       environmentProviderPluginId: "environment-project-checkout",
     });
+
     const thread = seedThread(h.deps, {
       projectId: project.id,
       environmentId: environment.id,
       status: "idle",
     });
+
     const owner = { threadId: thread.id, ownerUserId: LOCAL_OWNER_USER_ID };
+
     const provider = installFakeEnvironmentProvider({
       id: "temporary-copy",
       pluginId: "environment-temporary-copy",
@@ -557,9 +761,11 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
         },
       }),
     });
+
     const listing = await listIdleMachines(h.deps, owner);
     expect(listing?.notice).toContain("Project files stay here");
     expect(provider.contexts).toHaveLength(0);
+
     const move = moveIdleThread(
       h.deps,
       {
@@ -574,6 +780,7 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
       },
       ready,
     );
+
     expect(await provider.waitForProvision()).toMatchObject({
       host: { id: to },
       inputs: { sourceHostId: from, folderSourceId: source.id },
