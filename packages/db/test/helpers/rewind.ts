@@ -249,6 +249,7 @@ export function rewindRepositoryMembers(db: DbConnection): void {
   dropIndexes(db, ["thread_moves_root_idx"]);
   dropColumnsIfPresent(db, "threads", ["storage_retention"]);
   dropTables(db, [
+    "thread_idle_moves",
     "thread_handoffs",
     "native_cleanup_holds",
     "environment_repo_members",
