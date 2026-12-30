@@ -157,10 +157,10 @@ const SIDEBAR_MOBILE_WHEEL_SWIPE_OPEN_DISTANCE_PX = 90;
 const SIDEBAR_MOBILE_WHEEL_SWIPE_RESET_MS = 250;
 
 const SIDEBAR_FRAME_CLASS =
-  "bg-(--window-backdrop) pt-(--omnyo-window-frame-top) pr-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] pb-(--omnyo-window-frame-bottom) [--omnyo-window-frame-top:calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-top))] [--omnyo-window-frame-lip:0.5rem] [--omnyo-window-frame-bottom:calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-bottom))]";
+  "relative pt-(--omnyo-window-frame-top) pr-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] pb-(--omnyo-window-frame-bottom) [--omnyo-window-frame-top:calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-top))] [--omnyo-window-frame-lip:0.5rem] [--omnyo-window-frame-bottom:calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-bottom))]";
 
 const SIDEBAR_FRAMED_PANEL_CLASS =
-  "group-data-[framed]/sidebar-wrapper:top-[env(safe-area-inset-top)] group-data-[framed]/sidebar-wrapper:h-[calc(var(--omnyo-shell-height)_-_env(safe-area-inset-top)_-_var(--omnyo-window-frame-bottom))] group-data-[framed]/sidebar-wrapper:border-r-0! group-data-[framed]/sidebar-wrapper:bg-transparent";
+  "group-data-[framed]/sidebar-wrapper:top-[env(safe-area-inset-top)] group-data-[framed]/sidebar-wrapper:h-[calc(var(--omnyo-shell-height)_-_env(safe-area-inset-top)_-_var(--omnyo-window-frame-bottom))] group-data-[framed]/sidebar-wrapper:border-r-0! group-data-[framed]/sidebar-wrapper:bg-transparent group-data-[framed]/sidebar-wrapper:before:pointer-events-none group-data-[framed]/sidebar-wrapper:before:absolute group-data-[framed]/sidebar-wrapper:before:inset-x-0 group-data-[framed]/sidebar-wrapper:before:top-(--omnyo-window-frame-lip) group-data-[framed]/sidebar-wrapper:before:bottom-0 group-data-[framed]/sidebar-wrapper:before:-z-10 group-data-[framed]/sidebar-wrapper:before:bg-(--window-backdrop) group-data-[framed]/sidebar-wrapper:before:content-['']";
 
 const SIDEBAR_FRAMED_CARD_EDGE_CLASS =
   "border-y border-l border-(--card-edge) dark:shadow-[inset_0_1px_0_color-mix(in_oklab,var(--ink)_4%,transparent)]";
@@ -1867,6 +1867,32 @@ const SidebarProvider = React.forwardRef<
                         ref={ref}
                         {...props}
                       >
+                        {isFramed ? (
+                          <>
+                            <div
+                              aria-hidden="true"
+                              data-sidebar-frame-lip="top"
+                              className="pointer-events-none absolute inset-x-0 top-0 h-(--omnyo-window-frame-top) bg-(--window-backdrop)"
+                            />
+                            <div
+                              aria-hidden="true"
+                              data-sidebar-frame-lip="bottom"
+                              className="pointer-events-none absolute inset-x-0 bottom-0 h-(--omnyo-window-frame-bottom) bg-(--window-backdrop)"
+                            />
+                            <div
+                              aria-hidden="true"
+                              data-sidebar-frame-lip="right"
+                              className="pointer-events-none absolute top-(--omnyo-window-frame-top) right-0 bottom-(--omnyo-window-frame-bottom) w-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] bg-(--window-backdrop)"
+                            />
+                            {!open ? (
+                              <div
+                                aria-hidden="true"
+                                data-sidebar-frame-lip="left"
+                                className="pointer-events-none absolute top-(--omnyo-window-frame-top) bottom-(--omnyo-window-frame-bottom) left-0 w-(--omnyo-window-frame-lip) bg-(--window-backdrop)"
+                              />
+                            ) : null}
+                          </>
+                        ) : null}
                         {children}
                       </div>
                     </SidebarFramedContext.Provider>
@@ -1983,8 +2009,8 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
         <div
           data-sidebar="panel"
           className={cn(
-            "fixed inset-y-0 left-0 z-10 flex h-(--omnyo-shell-height) w-(--sidebar-width) translate-x-0 select-none flex-col bg-(--material-chrome) text-sidebar-foreground",
-            "group-data-[collapsible=offcanvas]:invisible group-data-[collapsible=offcanvas]:-translate-x-full",
+            "fixed inset-y-0 left-0 z-10 flex h-(--omnyo-shell-height) w-(--sidebar-width) select-none flex-col bg-(--material-chrome) text-sidebar-foreground",
+            "group-data-[collapsible=offcanvas]:hidden group-data-[collapsible=offcanvas]:-translate-x-full",
             "border-(--material-line) group-data-[side=left]:border-r-[0.5px]",
             SIDEBAR_FRAMED_PANEL_CLASS,
             className,

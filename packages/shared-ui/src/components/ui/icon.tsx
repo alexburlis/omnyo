@@ -1,3 +1,4 @@
+import { lockSpinnerPhase } from "./spinner.js";
 import {
   Component,
   createContext,
@@ -428,6 +429,8 @@ function PluginAssetIcon({
   );
 }
 
+export { lockSpinnerPhase };
+
 function BuiltinIcon({
   name,
   className,
@@ -450,6 +453,7 @@ function BuiltinIcon({
         role={ariaLabel ? "img" : undefined}
         data-icon={name}
         data-icon-root=""
+        onAnimationStart={lockSpinnerPhase}
       >
         <circle
           cx="12"
