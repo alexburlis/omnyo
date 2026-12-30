@@ -634,7 +634,14 @@ export function createServerClient(
           headers: {
             ...headers(),
             ...(probe ? { [MACHINE_ROUTE_PROBE]: "1" } : {}),
-            ...(lan ? { [LAN_CAPABILITY]: "1" } : {}),
+            ...(lan
+              ? {
+                  [LAN_CAPABILITY]: "1",
+                  ...(process.platform === "darwin"
+                    ? { "x-omnyo-managed-files": "1" }
+                    : {}),
+                }
+              : {}),
           },
           body: JSON.stringify(body),
         });

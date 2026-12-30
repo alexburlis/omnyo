@@ -57,7 +57,8 @@ type HostLookupHub = Pick<
   | "getDaemonSessionIdForHost"
   | "getDaemonSessionRuntimeVersion"
   | "getDaemonPlatformForHost"
->;
+> &
+  Partial<Pick<NotificationHub, "supportsManagedFiles">>;
 
 interface HostLookupDeps {
   db: DbConnection;
@@ -111,6 +112,14 @@ export function toHostWithStatus(deps: HostLookupDeps, row: HostRow): Host {
   );
 
   const platform = deps.hub.getDaemonPlatformForHost(row.id);
+
+  if (
+    platform === "darwin" &&
+    process.platform === "darwin" &&
+    process.env.OMNYO_DISABLE_LAN !== "1" &&
+    deps.hub.supportsManagedFiles?.(session.id)
+  )
+    return { ...host, platform, managedFiles: true };
 
   return platform && platform !== "unknown" ? { ...host, platform } : host;
 }

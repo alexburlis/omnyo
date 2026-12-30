@@ -1,7 +1,8 @@
-import type { PromptInput } from "@omnyo/domain";
+import { managedFileKey, type PromptInput } from "@omnyo/domain";
 import {
   createConnection,
   getProjectAttachment,
+  recordProjectAttachment,
   migrate,
   projects,
 } from "@omnyo/db";
@@ -53,6 +54,73 @@ afterEach(async () => {
 });
 
 describe("project attachments", () => {
+  it("accepts only the original chat, host and owner for a verified managed attachment", async () => {
+    const dataDir = await makeTempDir();
+
+    const ref = {
+      threadId: "thr_x",
+      hostId: "host_a",
+      id: "original-id",
+      sha256: "a".repeat(64),
+      sizeBytes: 4,
+    };
+
+    const storedPath = managedFileKey(ref);
+    const dir = join(dataDir, "attachments", ".managed-v1", ref.id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "original"), "test");
+    recordProjectAttachment(db, {
+      projectId: "proj_test",
+      storedPath,
+      originalName: "safe.txt",
+      mimeType: null,
+      sizeBytes: 4,
+      readyAt: Date.now(),
+      createdAt: Date.now(),
+    });
+
+    const args = {
+      db,
+      dataDir,
+      projectId: "proj_test",
+      hostId: ref.hostId,
+      ownerUserId: "local-owner",
+      threadId: ref.threadId,
+      input: [
+        { type: "localFile" as const, path: storedPath, name: "renamed" },
+      ],
+    };
+
+    await expect(
+      resolvePromptAttachmentReferences(args),
+    ).resolves.toMatchObject([
+      { name: "safe.txt", path: storedPath, sizeBytes: 4 },
+    ]);
+
+    for (const changed of [
+      { threadId: "thr_y" },
+      { threadId: undefined },
+      { ownerUserId: "other" },
+      { hostId: "host_b" },
+      { input: [{ type: "localImage" as const, path: storedPath }] },
+    ]) {
+      await expect(
+        resolvePromptAttachmentReferences({ ...args, ...changed }),
+      ).rejects.toThrow();
+    }
+
+    await expect(
+      copyProjectAttachments(db, dataDir, "proj_test", "proj_target", [
+        storedPath,
+      ]),
+    ).rejects.toThrow();
+    await expect(
+      readAttachment(dataDir, "proj_test", storedPath),
+    ).rejects.toThrow();
+    await rm(join(dir, "original"));
+    await expect(resolvePromptAttachmentReferences(args)).rejects.toThrow();
+  });
+
   it("reads attachments from inside the project attachment directory", async () => {
     const dataDir = await makeTempDir();
     const attachmentDir = join(dataDir, "attachments", "proj_test");
