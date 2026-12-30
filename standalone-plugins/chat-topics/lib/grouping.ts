@@ -180,7 +180,14 @@ export function newestFirst(a: ChatNode, b: ChatNode): number {
  * group ordered newest first so recent work and latest predecessors come first.
  */
 export function childOrder(a: ChatNode, b: ChatNode): number {
-  return Number(a.continuation) - Number(b.continuation) || newestFirst(a, b);
+  const live = (node: ChatNode) =>
+    !node.continuation && (node.state === "run" || node.state === "need");
+
+  return (
+    Number(a.continuation) - Number(b.continuation) ||
+    Number(live(b)) - Number(live(a)) ||
+    newestFirst(a, b)
+  );
 }
 
 export interface ChatTree {

@@ -232,7 +232,7 @@ describe("shared work grouping", () => {
     assert.equal(showsUnread(root), true);
     assert.deepEqual(
       root.children.map((child) => child.thread.id),
-      ["newer", "older"],
+      ["older", "newer"],
     );
     assert.equal(countReachable(tree.roots), 3);
   });

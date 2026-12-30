@@ -475,3 +475,132 @@ export const threadListEntrySchema = threadWithRuntimeSchema.extend({
 });
 
 export type ThreadListEntry = z.infer<typeof threadListEntrySchema>;
+
+export function delegatedActivity(entries: readonly ThreadListEntry[]) {
+  const parents = new Map(entries.map((entry) => [entry.id, entry]));
+
+  type Group = {
+    running: ThreadListEntry[];
+    question?: ThreadListEntry;
+    blocked?: ThreadListEntry;
+    waiting?: ThreadListEntry;
+  };
+
+  const groups = new Map<string, Group>();
+
+  const visible = (e: ThreadListEntry) =>
+    e.visibility === "visible" &&
+    e.deletedAt == null &&
+    e.archivedAt == null &&
+    e.shelvedAt == null &&
+    !e.pluginHome;
+
+  for (const child of entries) {
+    if (!child.parentThreadId || !visible(child) || child.originKind !== null)
+      continue;
+    const label = child.work?.primary.label;
+    const question = label === "needs-you" || child.hasPendingInteraction;
+    const blocked = label === "failed" || label === "blocked";
+
+    const waiting =
+      label === "waiting" ||
+      label === "external" ||
+      child.runtime.displayStatus === "waiting-for-host";
+
+    const running =
+      !waiting &&
+      !question &&
+      !blocked &&
+      (label === "working" ||
+        (!child.work &&
+          ["active", "starting", "provisioning"].includes(
+            child.runtime.displayStatus,
+          )));
+
+    if (!question && !blocked && !waiting && !running) continue;
+    let cursor: ThreadListEntry | undefined = child;
+    const visited = new Set([child.id]);
+
+    while (cursor?.parentThreadId && cursor.originKind === null) {
+      cursor = parents.get(cursor.parentThreadId);
+
+      if (!cursor || !visible(cursor) || visited.has(cursor.id)) break;
+      visited.add(cursor.id);
+      const group: Group = groups.get(cursor.id) ?? { running: [] };
+
+      if (question) group.question ??= child;
+      else if (running) group.running.push(child);
+      else if (blocked) {
+        const skipped = cursor.work?.notices?.some(
+          (notice) =>
+            notice.sourceId === child.id && notice.code === "step-skipped",
+        );
+
+        if (!skipped) group.blocked ??= child;
+      } else group.waiting ??= child;
+      groups.set(cursor.id, group);
+    }
+  }
+
+  const views = new Map<string, ThreadListEntry>();
+
+  for (const [id, group] of groups) {
+    const parent = parents.get(id);
+    const work = parent?.work;
+
+    if (
+      !parent ||
+      !work ||
+      parent.hasPendingInteraction ||
+      work.primary.label === "needs-you" ||
+      work.primary.label === "failed"
+    )
+      continue;
+
+    const source =
+      group.question ?? group.running[0] ?? group.blocked ?? group.waiting;
+
+    if (!source) continue;
+    const count = group.running.length;
+    const own = work.primary.label === "working";
+
+    if (own && !group.question && !count) continue;
+
+    const label = group.question
+      ? "needs-you"
+      : count
+        ? "working"
+        : group.blocked
+          ? "blocked"
+          : "waiting";
+
+    const title = source.title || source.titleFallback || "Child chat";
+
+    const text =
+      label === "working"
+        ? `${count} agent${count === 1 ? "" : "s"} working${count === 1 ? " · " + title : ""}`
+        : label === "needs-you"
+          ? `${title} needs you`
+          : label === "blocked"
+            ? `${title} is blocked`
+            : `${title} is waiting`;
+
+    views.set(id, {
+      ...parent,
+      work: {
+        ...work,
+        primary: { label, reason: { code: "delegated-" + label, text } },
+        nextActors: (label === "working" ? group.running : [source]).map(
+          (agent) => ({
+            kind: "thread" as const,
+            id: agent.id,
+            label: agent.title || agent.titleFallback || "Child chat",
+          }),
+        ),
+        archive: { ...work.archive, eligible: false, recommended: false },
+      },
+    });
+  }
+
+  return views;
+}

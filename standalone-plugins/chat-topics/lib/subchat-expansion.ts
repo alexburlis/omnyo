@@ -61,7 +61,19 @@ export function expandedThreads(
   for (const [id, node] of tree.nodes) {
     if (node.children.length === 0) continue;
 
-    if (stored[id] ?? revealed.has(id)) expanded.add(id);
+    if (
+      stored[id] ??
+      (revealed.has(id) ||
+        node.children.some(
+          (child) =>
+            !child.continuation &&
+            (child.state === "run" ||
+              child.state === "need" ||
+              child.state === "failed" ||
+              child.state === "blk"),
+        ))
+    )
+      expanded.add(id);
   }
 
   return expanded;

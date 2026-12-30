@@ -34,6 +34,26 @@ describe("ThreadBackgroundCommandsCard", () => {
     displayStatus: "active",
   } as const;
 
+  it("keeps live progress with the child link and shows only a confirmed return", () => {
+    const card = (resumes: boolean, progress: string) => (
+      <MemoryRouter>
+        <ThreadBackgroundCommandsCard
+          commands={[]}
+          childThreads={[{ ...child, resumes, progress }]}
+          isExpanded={false}
+          onToggle={() => {}}
+        />
+      </MemoryRouter>
+    );
+
+    const { rerender } = render(card(false, "Building"));
+    expect(screen.getByRole("link").textContent).toContain("Building");
+    expect(screen.queryByText(/resume automatically/)).toBeNull();
+    rerender(card(true, "Checking tests"));
+    expect(screen.getByRole("link").textContent).toContain("Checking tests");
+    expect(screen.getByText(/resume automatically/)).toBeTruthy();
+  });
+
   it.each([false, true])(
     "shows a child without a parent command and clears it on completion (compact %s)",
     (compact) => {
@@ -53,11 +73,12 @@ describe("ThreadBackgroundCommandsCard", () => {
       const { rerender } = render(card(true));
 
       const toggle = screen.getByRole("button", {
-        name: /Running 1 child thread.*Investigate failing checks/,
+        name: /Running 1 child thread/,
       });
 
-      expect(toggle.textContent).toContain(child.title);
-      expect(screen.queryByRole("link")).toBeNull();
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.getByRole("link").textContent).toContain(child.title);
+      expect(screen.getByRole("link").getAttribute("href")).toBe(child.href);
       rerender(card(false));
       expect(screen.queryByRole("region")).toBeNull();
     },
@@ -171,7 +192,8 @@ describe("ThreadBackgroundCommandsCard", () => {
 
   it("summarizes and expands a single background command in compact mode", () => {
     const description = "Poll all CI runs for batching head until completion";
-    const setIntervalSpy = vi.spyOn(window, "setInterval");
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    const ticks = () => timer.mock.calls.filter(([, delay]) => delay === 1000);
 
     function CompactCard() {
       const [isExpanded, setIsExpanded] = useState(false);
@@ -201,13 +223,13 @@ describe("ThreadBackgroundCommandsCard", () => {
     });
 
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(setIntervalSpy).not.toHaveBeenCalled();
+    expect(ticks()).toHaveLength(0);
 
     fireEvent.click(toggle);
 
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText(description).textContent).toBe(description);
-    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(ticks()).toHaveLength(1);
   });
 
   it("uses the card width when a narrow composer sits in a wide viewport, even when the first command starts after mount", () => {

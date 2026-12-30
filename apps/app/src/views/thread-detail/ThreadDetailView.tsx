@@ -2513,8 +2513,12 @@ function ThreadDetailViewContent(
   );
 
   const childThreads = useMemo(
-    () => selectComposerChildThreads(childThreadSubsetQuery.data ?? []),
-    [childThreadSubsetQuery.data],
+    () =>
+      selectComposerChildThreads(
+        childThreadSubsetQuery.data ?? [],
+        thread?.work,
+      ),
+    [childThreadSubsetQuery.data, thread?.work],
   );
 
   const childPendingInteractions = useChildThreadPendingAttention(childThreads);
@@ -3028,6 +3032,24 @@ function ThreadDetailViewContent(
     inboxReasonParentId,
   );
 
+  const agentUpdates = inboxReasonData.entry?.running?.agents;
+
+  const liveChildren = useMemo(() => {
+    if (!agentUpdates?.length) return childThreads;
+
+    const notes = new Map(
+      agentUpdates.map((update) => [update.threadId, update.note]),
+    );
+
+    return childThreads.map((child) => {
+      const note = notes.get(child.id);
+
+      return note && !child.paused && !child.hasPendingInteraction
+        ? { ...child, progress: note }
+        : child;
+    });
+  }, [agentUpdates, childThreads]);
+
   const [dismissedProseKey, setDismissedProseKey] = useState<string | null>(
     null,
   );
@@ -3456,7 +3478,19 @@ function ThreadDetailViewContent(
       <ThreadDetailHeader
         hasComposer={hasComposer}
         actionsMenu={renderThreadActionsMenu}
-        details={hasComposer ? null : chatDetails.content}
+        details={
+          <>
+            {completionWork?.primary.reason.code.startsWith("delegated-") && (
+              <span
+                className="min-w-0 max-w-48 truncate text-xs text-muted-foreground"
+                title={completionWork.primary.reason.text}
+              >
+                {completionWork.primary.reason.text}
+              </span>
+            )}
+            {hasComposer ? null : chatDetails.content}
+          </>
+        }
         isSecondaryPanelOpen={isSecondaryPanelOpen}
         onClosePane={onRequestClose ?? undefined}
         onToggleSecondaryPanel={toggleSecondaryPanel}
@@ -3643,7 +3677,7 @@ function ThreadDetailViewContent(
           ownerRecovery={ownerRecovery}
           parentThreadSection={parentThreadSection}
           childPendingInteractions={childPendingInteractions}
-          childThreads={childThreads}
+          childThreads={liveChildren}
           dismissedNeedsYouKey={dismissedProseKey}
           onDismissNeedsYou={setDismissedProseKey}
           thread={thread}

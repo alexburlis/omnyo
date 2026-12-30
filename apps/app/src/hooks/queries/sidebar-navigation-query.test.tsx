@@ -32,6 +32,7 @@ import { createQueryNotificationScheduler } from "@/test/queryNotificationSchedu
 import {
   useImmediateSidebarNavigation,
   useSidebarNavigation,
+  withDelegatedActivity,
   useSidebarNavigationThreadSelection,
 } from "./sidebar-navigation-query";
 import { sidebarNavigationQueryKey } from "./query-keys";
@@ -568,4 +569,58 @@ describe("useImmediateSidebarNavigation", () => {
       notifications.restore();
     }
   });
+});
+
+it("projects visible agents across projects without changing ownership or persisting activity", () => {
+  const make = (
+    id: string,
+    parentThreadId: string | null,
+    label: "working" | "waiting" | "needs-you" | "failed" | "open",
+  ) =>
+    makeThreadListEntry({
+      id,
+      parentThreadId,
+      title: id,
+      work: makeThreadWorkSummary({
+        primary: { label, reason: { code: "fixture", text: "test" } },
+      }),
+    });
+
+  const root = make("p", null, "waiting");
+  const child = make("c", "p", "working");
+
+  function display(...threads: ThreadListEntry[]) {
+    const source = makeSidebarBootstrapResponse({
+      projects: [
+        makeProjectWithThreadsResponse({ id: "one", threads: [root] }),
+        makeProjectWithThreadsResponse({ id: "two", threads }),
+      ],
+    });
+
+    return withDelegatedActivity(source).projects[0]?.threads[0];
+  }
+
+  expect(display(child)?.work?.primary).toMatchObject({
+    label: "working",
+    reason: { text: "1 agent working · c" },
+  });
+  expect(
+    display(child, make("d", "c", "working"))?.work?.primary.reason.text,
+  ).toBe("2 agents working");
+  expect(display(child, make("q", "p", "needs-you"))?.work?.primary.label).toBe(
+    "needs-you",
+  );
+  expect(display(make("e", "p", "failed"))?.work?.primary.label).toBe(
+    "blocked",
+  );
+  expect(
+    display(
+      { ...child, visibility: "hidden" },
+      { ...child, id: "x", archivedAt: 4 },
+      { ...child, id: "y", originKind: "fork" },
+    ),
+  ).toBe(root);
+  expect(display(make("c", "p", "open"))).toBe(root);
+  expect(root.work?.primary.label).toBe("waiting");
+  expect(display(child)?.work?.activity).toEqual(root.work?.activity);
 });
