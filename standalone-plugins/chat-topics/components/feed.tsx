@@ -2211,7 +2211,8 @@ function VirtualizedSectionRows({
           const key = elementKeyRef.current.get(resizeEntry.target);
 
           if (key === undefined) continue;
-          const next = resizeEntry.target.getBoundingClientRect().height;
+
+          const next = resizeEntry.borderBoxSize?.[0]?.blockSize ?? resizeEntry.contentRect.height;
 
           if (!Number.isFinite(next) || next <= 0) continue;
           const prev = heights.get(key);

@@ -1801,7 +1801,7 @@ html[data-window-vibrancy]
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   [data-composer-working] {
     animation: omnyo-composer-rim-breathe var(--composer-sweep-duration)
-      steps(16) infinite;
+      var(--motion-ease-in-out) infinite;
   }
 
   html[data-window-focused="false"] [data-composer-working],
@@ -2533,19 +2533,6 @@ html[data-window-vibrancy]
 
 [data-sidebar="panel"][data-vaul-drawer-direction] [data-sidebar="sidebar"] {
   contain: layout style paint;
-}
-
-@media (pointer: coarse) {
-  .omnyo-spinner {
-    animation-timing-function: linear;
-  }
-}
-
-@media (pointer: coarse) {
-  .animate-spin,
-  .motion-safe\:animate-spin {
-    animation-timing-function: linear;
-  }
 }
 
 [data-sidebar="content"]:has(.ct-shell) {

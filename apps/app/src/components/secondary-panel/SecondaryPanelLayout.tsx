@@ -274,9 +274,7 @@ export function SecondaryPanelLayout({
         return;
       }
 
-      let frame: number | null = null;
       let settleTimer: number | null = null;
-      let pendingWidth: number | null = null;
 
       const clearSettleTimer = () => {
         if (settleTimer !== null) {
@@ -285,15 +283,7 @@ export function SecondaryPanelLayout({
         }
       };
 
-      const applyWidth = () => {
-        frame = null;
-        const width = pendingWidth;
-        pendingWidth = null;
-
-        if (width === null) {
-          return;
-        }
-
+      const applyWidth = (width: number) => {
         const nextLimits = computeSecondaryPanelLimits(width);
         hasMeasuredWidthRef.current = true;
         minimumSizeRef.current = nextLimits;
@@ -348,24 +338,17 @@ export function SecondaryPanelLayout({
       };
 
       const observer = new ResizeObserver(([entry]) => {
-        pendingWidth =
+        const width =
           entry?.borderBoxSize?.[0]?.inlineSize ??
           element.getBoundingClientRect().width;
 
-        if (frame === null) {
-          frame = window.requestAnimationFrame(applyWidth);
-        }
+        applyWidth(width);
       });
 
       observer.observe(element);
 
       return () => {
         observer.disconnect();
-
-        if (frame !== null) {
-          window.cancelAnimationFrame(frame);
-        }
-
         clearSettleTimer();
       };
     },

@@ -11,6 +11,7 @@ import {
 import { createStore, Provider as JotaiProvider } from "jotai";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import type { ExperimentalThreadCompanionProps } from "@omnyo/plugin-sdk";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { chatWidthPreferenceAtom } from "@/lib/chat-width-preference";
@@ -51,6 +52,10 @@ function registerCompanion() {
   );
 }
 
+let activeResizeObserver: ReturnType<
+  typeof installControlledResizeObserver
+> | null = null;
+
 function givePaneWidth(width: number) {
   const measure = HTMLElement.prototype.getBoundingClientRect;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
@@ -60,6 +65,29 @@ function givePaneWidth(width: number) {
         : new DOMRect(0, 0, width, 0);
     },
   );
+  activeResizeObserver = installControlledResizeObserver();
+}
+
+function flushPaneWidth(width: number) {
+  const observer = activeResizeObserver;
+
+  if (!observer) return;
+
+  const strip = document.querySelector<HTMLElement>(
+    "[data-thread-pane-top-overlay]",
+  );
+
+  if (!strip) return;
+
+  act(() => {
+    observer.trigger([
+      {
+        target: strip,
+        borderBoxSize: [{ inlineSize: width, blockSize: 0 }],
+        contentRect: new DOMRect(0, 0, width, 0),
+      } as unknown as ResizeObserverEntry,
+    ]);
+  });
 }
 
 function Pane({
@@ -112,6 +140,14 @@ function renderPane({
 
   const { rerender } = render(wrap({ compact, focused }));
 
+  const strip = document.querySelector<HTMLElement>(
+    "[data-thread-pane-top-overlay]",
+  );
+
+  if (strip && activeResizeObserver) {
+    flushPaneWidth(strip.getBoundingClientRect().width);
+  }
+
   const toolbar = document.querySelector<HTMLElement>(
     "[data-thread-companion-toolbar]",
   );
@@ -135,7 +171,9 @@ function renderPane({
 
 afterEach(() => {
   cleanup();
+  activeResizeObserver = null;
   resetPluginSlotStoreForTest();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.localStorage.clear();
   document.body.replaceChildren();
@@ -228,15 +266,17 @@ it("repositions for live width preferences without a resize, preserving companio
   const { aside, toolbar, store } = renderPane();
   fireEvent.click(within(aside()).getByRole("button"));
   act(() => store.set(chatWidthPreferenceAtom, "full"));
+  flushPaneWidth(2000);
   expect(within(toolbar).getByRole("button").textContent).toBe(
     "thr_1 toolbar 1",
   );
   expect(aside().childElementCount).toBe(0);
   act(() => store.set(chatWidthPreferenceAtom, 600));
+  flushPaneWidth(2000);
   expect(within(aside()).getByRole("button").textContent).toBe("thr_1 aside 1");
 });
 
-it("re-measures pane width synchronously after mounting hidden at width 0", () => {
+it("re-measures pane width when ResizeObserver reports growth from 0", () => {
   registerCompanion();
   let currentWidth = 0;
   const measure = HTMLElement.prototype.getBoundingClientRect;
@@ -247,6 +287,7 @@ it("re-measures pane width synchronously after mounting hidden at width 0", () =
         : new DOMRect(0, 0, currentWidth, 0);
     },
   );
+  activeResizeObserver = installControlledResizeObserver();
 
   const { aside, toolbar, rerender } = renderPane({ focused: true });
   expect(within(toolbar).getByRole("button").textContent).toBe(
@@ -256,6 +297,7 @@ it("re-measures pane width synchronously after mounting hidden at width 0", () =
   currentWidth = 1600;
   rerender({ compact: true, focused: true });
   rerender({ compact: false, focused: true });
+  flushPaneWidth(currentWidth);
   expect(within(aside()).getByRole("button").textContent).toBe("thr_1 aside 0");
 });
 

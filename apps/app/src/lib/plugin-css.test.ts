@@ -277,4 +277,58 @@ describe("warmPluginCss", () => {
     });
     expect(sheet.media).toBe("not all");
   });
+
+  it("keeps deferred appOverlay stylesheets at media='not all' until inline or portal content mounts", async () => {
+    vi.useFakeTimers();
+    applyPluginCss("overlay", "/overlay.css?h=1");
+
+    const ref = { current: null as HTMLDivElement | null };
+
+    function DeferredOverlay({ children }: { children?: React.ReactNode }) {
+      usePluginCss("overlay", { deferUntilContent: true, rootRef: ref });
+
+      return createElement(
+        "div",
+        { ref, "data-omnyo-plugin": "overlay" },
+        children,
+      );
+    }
+
+    const view = render(createElement(DeferredOverlay));
+    dispatchLinkEvent('link[data-omnyo-plugin-css="overlay"]', "load");
+
+    const sheet = document.head.querySelector<HTMLLinkElement>(
+      'link[data-omnyo-plugin-css="overlay"]',
+    )!;
+
+    expect(sheet.media).toBe("not all");
+
+    view.rerender(
+      createElement(DeferredOverlay, null, createElement("span", null, "hi")),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(sheet.media).toBe("all");
+
+    view.rerender(createElement(DeferredOverlay));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(sheet.media).toBe("not all");
+
+    const portal = document.createElement("div");
+    portal.setAttribute("data-omnyo-plugin", "overlay");
+    await act(async () => {
+      document.body.appendChild(portal);
+      await Promise.resolve();
+    });
+    expect(sheet.media).toBe("all");
+
+    await act(async () => {
+      portal.remove();
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(sheet.media).toBe("not all");
+  });
 });

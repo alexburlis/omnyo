@@ -2,7 +2,12 @@ import {
   identifyPluginError,
   PLUGIN_READ_DEADLINE_MS,
 } from "./plugin-request-error";
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
 import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
 import {
@@ -24,6 +29,7 @@ const CSS_RELEASE_GRACE_MS = 1_500;
 
 interface PluginCssRecord {
   consumers: number;
+  warmConsumers: number;
   cleanupEpoch: number;
   cleanupTimer: ReturnType<typeof setTimeout> | null;
   failure: Error | null;
@@ -64,6 +70,7 @@ function recordFor(pluginId: string): PluginCssRecord {
 
   const created: PluginCssRecord = {
     consumers: 0,
+    warmConsumers: 0,
     cleanupEpoch: 0,
     cleanupTimer: null,
     failure: null,
@@ -358,7 +365,8 @@ export function applyPluginCss(pluginId: string, url: string | null): void {
     record.preload = null;
     deactivateStylesheet(record);
 
-    if (record.consumers === 0) recordsByPluginId.delete(pluginId);
+    if (record.consumers === 0 && record.warmConsumers === 0)
+      recordsByPluginId.delete(pluginId);
     notify();
 
     return;
@@ -366,6 +374,7 @@ export function applyPluginCss(pluginId: string, url: string | null): void {
 
   if (record.url === url) {
     if (record.consumers > 0) activateStylesheet(pluginId, record, url);
+    else if (record.warmConsumers > 0) warmPluginCss(pluginId);
     else startPreload(pluginId, record, url);
 
     return;
@@ -380,6 +389,9 @@ export function applyPluginCss(pluginId: string, url: string | null): void {
 
   if (record.consumers > 0) {
     activateStylesheet(pluginId, record, url);
+  } else if (record.warmConsumers > 0) {
+    deactivateStylesheet(record);
+    activateStylesheet(pluginId, record, url, true, "not all");
   } else {
     deactivateStylesheet(record);
     startPreload(pluginId, record, url);
@@ -407,7 +419,100 @@ export function retainPluginCss(pluginId: string): () => void {
   };
 }
 
-export function usePluginCss(pluginId: string | null): void {
+const bodyPluginSubscribers = new Set<() => void>();
+
+let bodyPluginObserver: MutationObserver | null = null;
+
+function subscribeBodyPluginRoots(listener: () => void): () => void {
+  bodyPluginSubscribers.add(listener);
+
+  if (
+    bodyPluginObserver === null &&
+    typeof MutationObserver !== "undefined" &&
+    typeof document !== "undefined" &&
+    document.body
+  ) {
+    bodyPluginObserver = new MutationObserver(() => {
+      for (const subscriber of bodyPluginSubscribers) subscriber();
+    });
+    bodyPluginObserver.observe(document.body, { childList: true });
+  }
+
+  return () => {
+    bodyPluginSubscribers.delete(listener);
+
+    if (bodyPluginSubscribers.size === 0 && bodyPluginObserver !== null) {
+      bodyPluginObserver.disconnect();
+      bodyPluginObserver = null;
+    }
+  };
+}
+
+function hasPluginBodyPortal(
+  pluginId: string,
+  excludeRoot: HTMLElement | null,
+): boolean {
+  if (typeof document === "undefined" || !document.body) return false;
+
+  for (const child of document.body.children) {
+    if (child.id === "root") continue;
+
+    if (
+      child !== excludeRoot &&
+      child.getAttribute("data-omnyo-plugin") === pluginId
+    ) {
+      return true;
+    }
+
+    for (const node of child.querySelectorAll("[data-omnyo-plugin]")) {
+      if (
+        node !== excludeRoot &&
+        node.getAttribute("data-omnyo-plugin") === pluginId
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function retainWarmPluginCss(pluginId: string): () => void {
+  const record = recordFor(pluginId);
+  record.warmConsumers += 1;
+
+  if (record.url !== null && record.consumers === 0) {
+    warmPluginCss(pluginId);
+  }
+
+  let released = false;
+
+  return () => {
+    if (released) return;
+    released = true;
+    record.warmConsumers = Math.max(0, record.warmConsumers - 1);
+
+    if (
+      record.consumers === 0 &&
+      record.warmConsumers === 0 &&
+      record.url === null
+    ) {
+      recordsByPluginId.delete(pluginId);
+    }
+  };
+}
+
+export interface UsePluginCssOptions {
+  deferUntilContent?: boolean;
+  rootRef?: RefObject<HTMLDivElement | null>;
+}
+
+export function usePluginCss(
+  pluginId: string | null,
+  options?: UsePluginCssOptions,
+): void {
+  const deferUntilContent = options?.deferUntilContent === true;
+  const rootRef = options?.rootRef;
   const initialLoad = useThreadInitialLoad();
   const keptLifecycle = useKeptThreadLifecycle();
 
@@ -418,6 +523,60 @@ export function usePluginCss(pluginId: string | null): void {
   } | null>(null);
 
   useLayoutEffect(() => {
+    if (deferUntilContent) {
+      if (retainedRef.current !== null) {
+        const previous = retainedRef.current;
+        retainedRef.current = null;
+        previous.unregister();
+        previous.release();
+      }
+
+      if (pluginId === null) return undefined;
+
+      const releaseWarm = retainWarmPluginCss(pluginId);
+      let releaseActive: (() => void) | null = null;
+
+      const sync = () => {
+        const root = rootRef?.current ?? null;
+
+        const hasContent =
+          (root !== null && root.childNodes.length > 0) ||
+          hasPluginBodyPortal(pluginId, root);
+
+        if (hasContent && releaseActive === null) {
+          releaseActive = retainPluginCss(pluginId);
+        } else if (!hasContent && releaseActive !== null) {
+          const release = releaseActive;
+          releaseActive = null;
+          release();
+        }
+      };
+
+      sync();
+
+      const unsubscribeBody = subscribeBodyPluginRoots(sync);
+      const root = rootRef?.current ?? null;
+      let rootObserver: MutationObserver | null = null;
+
+      if (root !== null && typeof MutationObserver !== "undefined") {
+        rootObserver = new MutationObserver(sync);
+        rootObserver.observe(root, { childList: true });
+      }
+
+      return () => {
+        rootObserver?.disconnect();
+        unsubscribeBody();
+
+        if (releaseActive !== null) {
+          const release = releaseActive;
+          releaseActive = null;
+          release();
+        }
+
+        releaseWarm();
+      };
+    }
+
     if (keptLifecycle !== null) {
       if (retainedRef.current?.pluginId === pluginId) {
         return undefined;
@@ -455,7 +614,7 @@ export function usePluginCss(pluginId: string | null): void {
     }
 
     return pluginId === null ? undefined : retainPluginCss(pluginId);
-  }, [keptLifecycle, pluginId]);
+  }, [deferUntilContent, keptLifecycle, pluginId, rootRef]);
   useLayoutEffect(() => {
     if (pluginId === null || initialLoad === null) return;
     const link = recordsByPluginId.get(pluginId)?.pendingStylesheet;
@@ -537,6 +696,13 @@ export function useAllPluginCssSettled(): boolean {
 }
 
 export function resetPluginCssForTest(): void {
+  bodyPluginSubscribers.clear();
+
+  if (bodyPluginObserver !== null) {
+    bodyPluginObserver.disconnect();
+    bodyPluginObserver = null;
+  }
+
   for (const record of recordsByPluginId.values()) {
     cancelDeferredDeactivate(record);
     removeLink(record.preload);

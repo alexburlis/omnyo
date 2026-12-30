@@ -165,7 +165,7 @@ describe("timeline and overlay materials", () => {
       "--material-composer-filter: none; --footer-fade-filter: none;",
     );
     expect(css).toContain(
-      "animation: omnyo-composer-rim-breathe var(--composer-sweep-duration) steps(16) infinite;",
+      "animation: omnyo-composer-rim-breathe var(--composer-sweep-duration) var(--motion-ease-in-out) infinite;",
     );
   });
 

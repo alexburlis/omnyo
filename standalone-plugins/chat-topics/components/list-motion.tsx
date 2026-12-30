@@ -22,6 +22,7 @@ export class ListMotion extends Component<ListMotionProps> {
   private resize: ResizeObserver | null = null;
   private lastScrollTop = 0;
   private measuredScrollTop = 0;
+  private lastObservedWidth = -1;
 
   componentDidMount() {
     this.scroll = this.root.current?.closest<HTMLElement>(".ct-list") ?? null;
@@ -32,7 +33,22 @@ export class ListMotion extends Component<ListMotionProps> {
     document.addEventListener("pointerup", this.release, true);
     document.addEventListener("pointercancel", this.release, true);
     this.ordered = this.order();
-    this.resize = new ResizeObserver(this.paint);
+    this.resize = new ResizeObserver((entries) => {
+      const entry = entries[0];
+
+      const width = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width;
+
+      if (
+        width !== undefined &&
+        Math.abs(width - this.lastObservedWidth) < 0.5 &&
+        this.ordered === this.order()
+      ) {
+        return;
+      }
+
+      if (width !== undefined) this.lastObservedWidth = width;
+      this.paint();
+    });
 
     if (this.root.current !== null) this.resize.observe(this.root.current);
     this.paint();

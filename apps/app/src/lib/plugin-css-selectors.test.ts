@@ -188,7 +188,7 @@ it("drops plugin utilities that repeat a host rule under the same conditions", (
   ].entries())
     sheet.insertRule(rule, index);
 
-  expect(dropHostDuplicatePluginRules(sheet, "demo", [host])).toBe(2);
+  expect(dropHostDuplicatePluginRules(sheet, "demo", [host])).toBe(3);
   expect(
     [...sheet.cssRules].map((rule) => rule.cssText.replace(/\s+/g, " ")),
   ).toEqual([
@@ -244,5 +244,70 @@ it("keeps a plugin override that the host repeats while the plugin's earlier rul
   expect(remainingRules(sheet)).toEqual([
     expect.stringContaining("color: red"),
     expect.stringContaining("color: blue"),
+  ]);
+});
+
+it("unwraps double :where() scoped rules and deduplicates them against host utilities", () => {
+  const host = new CSSStyleSheet();
+  host.insertRule(
+    "@layer utilities { :where(.space-y-2 > :not(:last-child)) { margin-block-start: 0.5rem; } }",
+  );
+  const sheet = new CSSStyleSheet();
+  sheet.insertRule(
+    `@layer utilities { :where(${scope} .space-y-2 > :not(:last-child)), :where(${scope}.space-y-2 > :not(:last-child)) { margin-block-start: 0.5rem; } }`,
+  );
+  sheet.insertRule(
+    `@layer utilities { :where(${scope} .plugin-space > :not(:last-child)) { margin-block-start: 1rem; } }`,
+    1,
+  );
+
+  expect(normalizePluginStylesheet(sheet, "demo")).toBe(2);
+  expect(dropHostDuplicatePluginRules(sheet, "demo", [host])).toBe(1);
+  expect(remainingRules(sheet)).toEqual([
+    "@layer utilities { }",
+    expect.stringContaining(".plugin-space"),
+  ]);
+});
+
+it("strips only host-duplicated arms from multi-selector plugin rules", () => {
+  const host = new CSSStyleSheet();
+  host.insertRule(".border-border { border-color: var(--border); }");
+  const attributed = ':where([data-omnyo-plugin="demo"])';
+  const preview = ":where([data-omnyo-plugin-root]:not([data-omnyo-plugin]))";
+  const sheet = new CSSStyleSheet();
+  sheet.insertRule(
+    `${attributed} .border-border, ${preview} .border-border, ${attributed} .plugin-border { border-color: var(--border); }`,
+  );
+
+  expect(dropHostDuplicatePluginRules(sheet, "demo", [host])).toBe(2);
+  expect(remainingRules(sheet)).toEqual([
+    ':where([data-omnyo-plugin="demo"]) .plugin-border { border-color: var(--border); }',
+  ]);
+});
+
+it("drops duplicate @layer properties and @layer theme rules while keeping plugin-specific tokens", () => {
+  const host = new CSSStyleSheet();
+  host.insertRule(
+    "@layer properties { *, ::before, ::after { --tw-border-style: solid; } }",
+  );
+  host.insertRule(
+    "@layer theme { :root, :host { --spacing: 0.25rem; --color-bg: white; } }",
+    1,
+  );
+  const sheet = new CSSStyleSheet();
+  sheet.insertRule(
+    "@layer properties { *, ::before, ::after { --tw-border-style: solid; } }",
+  );
+  sheet.insertRule("@layer theme { :root, :host { --spacing: 0.25rem; } }", 1);
+  sheet.insertRule(
+    "@layer theme { :root, :host { --spacing: 0.25rem; --plugin-only: 12px; } }",
+    2,
+  );
+
+  expect(dropHostDuplicatePluginRules(sheet, "demo", [host])).toBe(2);
+  expect(remainingRules(sheet)).toEqual([
+    "@layer properties { }",
+    "@layer theme { }",
+    expect.stringContaining("--plugin-only: 12px"),
   ]);
 });

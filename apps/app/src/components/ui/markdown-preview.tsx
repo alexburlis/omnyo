@@ -2214,6 +2214,9 @@ interface MarkdownTableGeometryRegistration {
   content: HTMLElement;
   lastClipWidth: number;
   lastContentWidth: number;
+  cachedParent: HTMLElement | null;
+  cachedParentPaddingLeft: number;
+  cachedParentPaddingRight: number;
 }
 
 type MarkdownTableBreakoutLimitMeasurement =
@@ -2234,15 +2237,30 @@ const markdownTableRegistrationsByElement = new Map<
 
 let sharedMarkdownTableResizeObserver: ResizeObserver | null = null;
 
+function entryInlineWidth(
+  entry: ResizeObserverEntry | undefined,
+): number | null {
+  if (!entry) return null;
+
+  return (
+    entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? null
+  );
+}
+
 function measureMarkdownTableGeometry(
   registrations: Iterable<MarkdownTableGeometryRegistration>,
+  observedWidths?: ReadonlyMap<HTMLElement, number>,
 ): void {
   const measurements: MarkdownTableGeometryMeasurement[] = [];
 
   for (const registration of registrations) {
     const { breakout, clip, content } = registration;
-    const contentWidth = content.getBoundingClientRect().width;
-    const clipWidth = clip?.clientWidth ?? -1;
+
+    const contentWidth =
+      observedWidths?.get(content) ?? content.getBoundingClientRect().width;
+
+    const clipWidth =
+      clip === null ? -1 : (observedWidths?.get(clip) ?? clip.clientWidth);
 
     if (
       contentWidth === registration.lastContentWidth &&
@@ -2255,7 +2273,11 @@ function measureMarkdownTableGeometry(
     registration.lastClipWidth = clipWidth;
     measurements.push({
       breakout,
-      breakoutLimit: readMarkdownTableBreakoutLimit(breakout, clip),
+      breakoutLimit: readMarkdownTableBreakoutLimit(
+        breakout,
+        clip,
+        registration,
+      ),
       contentWidth,
     });
   }
@@ -2269,9 +2291,13 @@ function measureMarkdownTableGeometry(
 function getSharedMarkdownTableResizeObserver(): ResizeObserver {
   sharedMarkdownTableResizeObserver ??= new ResizeObserver((entries) => {
     const registrations = new Set<MarkdownTableGeometryRegistration>();
+    const observedWidths = new Map<HTMLElement, number>();
 
     for (const entry of entries) {
       if (!(entry.target instanceof HTMLElement)) continue;
+      const width = entryInlineWidth(entry);
+
+      if (width !== null) observedWidths.set(entry.target, width);
 
       for (const registration of markdownTableRegistrationsByElement.get(
         entry.target,
@@ -2280,7 +2306,7 @@ function getSharedMarkdownTableResizeObserver(): ResizeObserver {
       }
     }
 
-    measureMarkdownTableGeometry(registrations);
+    measureMarkdownTableGeometry(registrations, observedWidths);
   });
 
   return sharedMarkdownTableResizeObserver;
@@ -2353,6 +2379,9 @@ function useMarkdownTableContentWidthVariable(timeline: boolean) {
       content,
       lastClipWidth: -1,
       lastContentWidth: -1,
+      cachedParent: null,
+      cachedParentPaddingLeft: 0,
+      cachedParentPaddingRight: 0,
     };
 
     if (typeof ResizeObserver === "undefined") {
@@ -2418,6 +2447,7 @@ function findHorizontalClipAncestor(element: HTMLElement): HTMLElement | null {
 function readMarkdownTableBreakoutLimit(
   breakout: HTMLElement,
   clip: HTMLElement | null,
+  registration?: MarkdownTableGeometryRegistration,
 ): MarkdownTableBreakoutLimitMeasurement {
   const parent = breakout.parentElement;
 
@@ -2425,17 +2455,30 @@ function readMarkdownTableBreakoutLimit(
     return { kind: "remove" };
   }
 
-  const parentStyle = getComputedStyle(parent);
+  let padLeft: number;
+  let padRight: number;
+
+  if (registration && registration.cachedParent === parent) {
+    padLeft = registration.cachedParentPaddingLeft;
+    padRight = registration.cachedParentPaddingRight;
+  } else {
+    const parentStyle = getComputedStyle(parent);
+    padLeft = cssPixels(parentStyle.paddingLeft);
+    padRight = cssPixels(parentStyle.paddingRight);
+
+    if (registration) {
+      registration.cachedParent = parent;
+      registration.cachedParentPaddingLeft = padLeft;
+      registration.cachedParentPaddingRight = padRight;
+    }
+  }
 
   const parentPaddingLeft =
     parent.getBoundingClientRect().left + parent.clientLeft + clip.scrollLeft;
 
-  const parentLeft = parentPaddingLeft + cssPixels(parentStyle.paddingLeft);
+  const parentLeft = parentPaddingLeft + padLeft;
 
-  const parentRight =
-    parentPaddingLeft +
-    parent.clientWidth -
-    cssPixels(parentStyle.paddingRight);
+  const parentRight = parentPaddingLeft + parent.clientWidth - padRight;
 
   const parentWidth = parentRight - parentLeft;
 

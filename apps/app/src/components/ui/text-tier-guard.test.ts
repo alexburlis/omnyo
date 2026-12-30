@@ -4,22 +4,61 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(resolve(__dirname, "theme.css"), "utf8").replaceAll(
-  "\\_",
-  "_",
-);
+const css = readFileSync(resolve(__dirname, "theme.css"), "utf8");
 
 const repoRoot = resolve(__dirname, "../../../../..");
 
+function cssEscapeClass(ident: string): string {
+  let out = "";
+
+  for (let i = 0; i < ident.length; i += 1) {
+    const ch = ident[i]!;
+    const code = ident.charCodeAt(i);
+
+    if (/[a-zA-Z0-9_-]/.test(ch)) {
+      if (i === 0 && /[0-9]/.test(ch)) out += `\\3${ch} `;
+      else out += ch;
+    } else if (code >= 0x80) {
+      out += ch;
+    } else {
+      out += `\\${ch}`;
+    }
+  }
+
+  return out;
+}
+
 const guards = [
   ...css.matchAll(
-    /:where\(([^{}]*?)\)\s*\{\s*--muted-foreground:\s*var\(--muted-foreground-on-fill\);\s*--subtle-foreground:\s*var\(--(subtle|muted)-foreground-on-fill\);\s*\}/g,
+    /((?::where\([^;{}]+\)\s*,?\s*)+)\{\s*--muted-foreground:\s*var\(--muted-foreground-on-fill\);\s*--subtle-foreground:\s*var\(--(subtle|muted)-foreground-on-fill\);\s*\}/g,
   ),
 ];
 
-const normal = guards.find((match) => match[2] === "subtle")?.[1];
+const normal = guards
+  .find((match) => match[2] === "subtle")?.[1]
+  ?.replace(/\s+/g, " ");
 
-const strong = guards.find((match) => match[2] === "muted")?.[1];
+const strong = guards
+  .find((match) => match[2] === "muted")?.[1]
+  ?.replace(/\s+/g, " ");
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasClassSelector(
+  selectorList: string | undefined,
+  utility: string,
+): boolean {
+  if (!selectorList) return false;
+  const needle = `.${cssEscapeClass(utility)}`;
+
+  const pattern = new RegExp(
+    `(?:^|[\\s(>~.])${escapeRegExp(needle)}(?=[\\s):\\[,]|$)`,
+  );
+
+  return pattern.test(selectorList);
+}
 
 function matches(
   classes: string,
@@ -35,10 +74,14 @@ function matches(
 
   if (!selector) throw new Error("Missing zero-specificity text guard");
 
-  return element.matches(`:where(${selector})`);
+  return element.matches(selector);
 }
 
 describe("text tiers on filled surfaces", () => {
+  it("avoids linear-scan [class~=] attribute selectors in text-tier guards", () => {
+    expect(css).not.toContain("[class~=");
+    expect(guards.length).toBeGreaterThanOrEqual(2);
+  });
   it("matches whole resting utility tokens and opacity forms, leaving a ghost label widened", () => {
     expect(matches("bg-muted")).toBe(true);
     expect(matches("bg-foreground/15")).toBe(true);
@@ -109,8 +152,8 @@ describe("text tiers on filled surfaces", () => {
 
         if (
           tint &&
-          !normal?.includes(`[class~="${utility}"]`) &&
-          !strong?.includes(`[class~="${utility}"]`)
+          !hasClassSelector(normal, utility) &&
+          !hasClassSelector(strong, utility)
         )
           omitted.add(`${file}: ${utility}`);
       }
@@ -162,8 +205,8 @@ describe("text tiers on filled surfaces", () => {
         checked += 1;
 
         if (
-          normal?.includes(`[class~="${utility}"]`) ||
-          strong?.includes(`[class~="${utility}"]`)
+          hasClassSelector(normal, utility) ||
+          hasClassSelector(strong, utility)
         )
           continue;
 
