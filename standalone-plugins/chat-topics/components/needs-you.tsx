@@ -1,12 +1,11 @@
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon, type BuiltinIconName } from "@omnyo/shared-ui/icon";
 
-export type NeedsYouActionKind = "answer" | "reply" | "retry";
+export type NeedsYouActionKind = "reply" | "retry";
 
 const ACTION: Readonly<
   Record<NeedsYouActionKind, { label: string; icon: BuiltinIconName; on: string }>
 > = {
-  answer: { label: "Answer", icon: "MessageQuestion", on: "Answer" },
   reply: { label: "Reply", icon: "MessageSquare", on: "Reply to" },
   retry: { label: "Retry", icon: "RotateCcw", on: "Retry" },
 };

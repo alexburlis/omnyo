@@ -37,7 +37,6 @@ import type {
 } from "@omnyo/plugin-sdk/app";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
-import { AnswerCard, AnswerSent } from "./answer-card.tsx";
 import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
 import { rowLine, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
@@ -51,15 +50,6 @@ import {
   type InboxMemberLayout,
   type InboxGroupKey,
 } from "../lib/inbox-groups.ts";
-import {
-  answerModel,
-  modelQuestions,
-  resolveAnswer,
-  skipCommands,
-  type AnswerModel,
-} from "../lib/questions.ts";
-import { useQuestions } from "../lib/use-questions.ts";
-import type { AnswerFlights } from "../lib/ui-machines.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
 import { useThreadPrefetchHandlers } from "../lib/thread-prefetch.ts";
 import { setRunningExpanded, useRunningExpanded } from "../lib/feed-store.ts";
@@ -351,11 +341,6 @@ interface FeedContext {
   peekedWaitKey: string | null;
   toggleWaitPeek: (item: Item) => void;
   stepOf: (entry: InboxEntry) => string | null;
-  answerOf: (item: Item) => AnswerModel | null;
-  answerFlights: AnswerFlights;
-  answer: (item: Item, value: string | null, text: string) => void;
-  answerHere: (item: Item) => void;
-  skip: (item: Item) => void;
   setRowPinned: (rowKey: string, source: string, pinned: boolean) => void;
 }
 
@@ -406,7 +391,7 @@ function isInlinePeekWaitItem(item: Item): boolean {
 }
 
 const ROW_CLICK_EXCLUDED =
-  "a, button, input, textarea, select, form, [role]:not([role='status']), [contenteditable], .ctf-card-body:not(.ctf-answer), .ctf-wait-peek";
+  "a, button, input, textarea, select, form, [role]:not([role='status']), [contenteditable], .ctf-card-body, .ctf-wait-peek";
 
 const ROW_POINTER_EXCLUDED =
   "a, button, input, textarea, select, [role='button'], [contenteditable], .ctf-card-body, .ctf-wait-peek";
@@ -592,12 +577,7 @@ function retryRowButton(
   );
 }
 
-function needsYouRowButton(
-  item: Item,
-  title: string,
-  unfolded: boolean,
-  context: FeedContext,
-): ReactNode {
+function needsYouRowButton(item: Item, title: string, context: FeedContext): ReactNode {
   if (feedItemSection(item) === "failed") {
     const targetThreadId = item.entry.card?.failure?.threadId ?? itemThreadId(item);
 
@@ -613,9 +593,7 @@ function needsYouRowButton(
 
   if (proposalOf(item.entry)) return null;
 
-  return !unfolded && context.answerOf(item)?.kind === "quick" ? (
-    <NeedsYouAction kind="answer" title={title} onAct={() => context.answerHere(item)} />
-  ) : (
+  return (
     <NeedsYouAction
       kind="reply"
       title={title}
@@ -1264,7 +1242,6 @@ function FeedCard(props: FeedMemberProps) {
   const card = entry.card;
 
   if (card === null) return null;
-  const focused = context.cursorKey === item.key;
   const overlay = context.overlay;
   const mine = overlay !== null && overlay.kind !== "bulk" && overlay.key === item.key;
   const project = context.projectNames.get(entry.projectId);
@@ -1276,22 +1253,6 @@ function FeedCard(props: FeedMemberProps) {
   const line = waitsOnYou || failedRow ? needsYouLine(item) : needsYouSubtitle(entry);
   const summary = inNeedSection ? line : cardSummary(card, context.now);
   const proposal = proposalOf(entry);
-  const answer = inNeedSection && card.kind === "question" ? context.answerOf(item) : null;
-
-  const sentFlight = card.questionIds
-    .map((id) => context.answerFlights.get(id))
-    .find((flight) => flight?.kind === "sent");
-
-  const answerFlight =
-    answer === null
-      ? null
-      : (modelQuestions(answer)
-          .map((question) => context.answerFlights.get(question.id))
-          .find((flight) => flight !== undefined) ?? null);
-
-  const unfolded =
-    answer?.kind === "quick" &&
-    (focused || answerFlight?.kind === "sending" || answerFlight?.kind === "failed");
 
   return (
     <MemoFeedRow
@@ -1300,7 +1261,6 @@ function FeedCard(props: FeedMemberProps) {
       dot={STATE_DOT[entry.state]}
       dotLabel={project === undefined ? kind : `${kind}. ${project}`}
       summary={summary}
-      unfolded={unfolded}
       overlay={
         mine ? (
           <div className="ctf-card-body">
@@ -1321,18 +1281,6 @@ function FeedCard(props: FeedMemberProps) {
             />
           </div>
         </div>
-      ) : sentFlight?.kind === "sent" ? (
-        <AnswerSent outcome={sentFlight.outcome} />
-      ) : answer !== null && (unfolded || !waitsOnYou) ? (
-        <AnswerCard
-          key={answer.kind === "quick" ? answer.question.id : "open"}
-          model={answer}
-          flight={answerFlight}
-          keys={focused && !context.touch}
-          onAnswer={(value, text) => context.answer(item, value, text)}
-          onSkip={() => context.skip(item)}
-          onOpen={() => context.open(item, false)}
-        />
       ) : line !== null ? (
         <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
           {line}
@@ -1473,7 +1421,6 @@ interface FeedRowProps extends FeedMemberProps {
   action?: ReactNode;
   progress?: RunningProgress | null;
   summary?: string | null;
-  unfolded?: boolean;
   children?: ReactNode;
   overlay?: ReactNode;
 }
@@ -1487,7 +1434,6 @@ function FeedRow({
   action = null,
   progress = null,
   summary = null,
-  unfolded = false,
   children,
   overlay,
   groupedWait = false,
@@ -1680,9 +1626,7 @@ function FeedRow({
               onRename={rename}
               extra={menuItems}
               meta={card === null && item.family === null ? newReplies(entry) : null}
-              lead={
-                waitsOnYou || failedRow ? needsYouRowButton(item, title, unfolded, context) : null
-              }
+              lead={waitsOnYou || failedRow ? needsYouRowButton(item, title, context) : null}
               action={
                 !waitsOnYou && !failedRow && failed
                   ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
@@ -2386,7 +2330,6 @@ export function InboxFeed({
   const [arriving, setArriving] = useState<InboxGroupKey | InboxSectionKey | null>(null);
 
   const glance = useGlanceCards();
-  const questions = useQuestions(threads);
 
   useEffect(() => {
     if (arriving === null) return;
@@ -3255,7 +3198,7 @@ export function InboxFeed({
 
         return true;
       case "reply":
-        reply(replyTarget(entry));
+        reply(replyTarget(entry, threads));
 
         return true;
       case "archive":
@@ -3349,8 +3292,6 @@ export function InboxFeed({
         });
 
         return true;
-      case "answer":
-        return command("open", item, focused);
     }
   };
 
@@ -3392,13 +3333,7 @@ export function InboxFeed({
       return true;
     }
 
-    if (activeOverlay !== null || touch || inboxSection(current.entry) !== "need") return false;
-    const model = answerOf(current);
-
-    if (model === null || model.kind !== "quick") return false;
-    const option = model.options.find((entry) => entry.digit === digit);
-
-    return option === undefined ? false : answerItem(current, option.value, "");
+    return false;
   };
 
   const undoMove = (shown: ToastState): boolean => {
@@ -3554,18 +3489,6 @@ export function InboxFeed({
       return true;
     }
 
-    if (
-      current !== null &&
-      needsYou(current) &&
-      itemThreadId(current) !== activeThreadId &&
-      answerOf(current)?.kind === "quick"
-    ) {
-      setCursor(null);
-      scheduleFocus(current.key);
-
-      return true;
-    }
-
     const runningShown =
       sectionOrder.includes("run") &&
       (showEmpty || rootItems.some((item) => item.section === "running"));
@@ -3646,64 +3569,6 @@ export function InboxFeed({
     [onTag],
   );
 
-  const answerOf = useCallback(
-    (item: Item): AnswerModel | null => {
-      const card = item.entry.card;
-
-      if (card === null || card.kind !== "question") return null;
-
-      return answerModel(card, openTarget(item.entry, threads), questions.questions);
-    },
-    [questions.questions, threads],
-  );
-
-  const answerItem = (item: Item, value: string | null, text: string): boolean => {
-    const model = answerOf(item);
-
-    if (model === null || model.kind !== "quick") return false;
-
-    if (questions.flights.get(model.question.id)?.kind === "sending") return true;
-    const resolution = resolveAnswer(model, value, text);
-
-    if (resolution === null) return false;
-    setNotice(null);
-    void questions.resolve({ threadId: model.threadId, answers: [resolution] }).then((sent) => {
-      if (sent) inbox.refresh();
-    });
-
-    return true;
-  };
-
-  const answerHere = (item: Item) => {
-    setCursor({ section: item.section, threadId: itemThreadId(item) });
-    setOverlay(null);
-    cancelAnimationFrame(focusFrame.current);
-    focusFrame.current = requestAnimationFrame(() => {
-      focusFrame.current = 0;
-      elementOf(item.key)
-        ?.closest("[data-inbox-card]")
-        ?.querySelector<HTMLElement>(
-          "[data-answer-card] :is([data-answer-option], input:not([type=file])):enabled, [data-answer-card] [contenteditable=true]",
-        )
-        ?.focus();
-    });
-  };
-
-  const skipItem = async (item: Item) => {
-    const model = answerOf(item);
-
-    if (
-      model === null ||
-      modelQuestions(model).some(({ id }) => questions.flights.get(id)?.kind === "sending")
-    )
-      return;
-
-    setNotice(null);
-    const sent = await Promise.all(skipCommands(model).map(questions.resolve));
-
-    if (sent.includes(true)) inbox.refresh();
-  };
-
   const stepOf = useCallback(
     (entry: InboxEntry) => runningStep(entry, glance.cards.get(entry.threadId) ?? null),
     [glance.cards],
@@ -3750,9 +3615,6 @@ export function InboxFeed({
   const stopItem = (item: Item) => void send(item, archiveRequest(item.entry, true, true));
 
   const contextActionsRef = useRef({
-    answerItem,
-    answerHere,
-    skipItem,
     select,
     primary,
     decideItem,
@@ -3770,9 +3632,6 @@ export function InboxFeed({
 
   useLayoutEffect(() => {
     contextActionsRef.current = {
-      answerItem,
-      answerHere,
-      skipItem,
       select,
       primary,
       decideItem,
@@ -3791,10 +3650,6 @@ export function InboxFeed({
 
   const contextActions = useMemo(
     () => ({
-      answer: (item: Item, value: string | null, text: string) =>
-        void contextActionsRef.current.answerItem(item, value, text),
-      answerHere: (item: Item) => contextActionsRef.current.answerHere(item),
-      skip: (item: Item) => void contextActionsRef.current.skipItem(item),
       open: (item: Item, open: boolean | ExperimentalAppOpenIntent) =>
         contextActionsRef.current.select(item, true, open),
       primary: (item: Item, focused: boolean) =>
@@ -3825,8 +3680,6 @@ export function InboxFeed({
     () => ({
       justFinished,
       stepOf,
-      answerOf,
-      answerFlights: questions.flights,
       usage,
       tree,
       memberItems,
@@ -3856,8 +3709,6 @@ export function InboxFeed({
     [
       justFinished,
       stepOf,
-      answerOf,
-      questions.flights,
       usage,
       tree,
       memberItems,

@@ -41,18 +41,18 @@ Inbox cards show each chat's Question, Result, Returned, Problem, Runs or
 Chain. Waiting lists show what returns on its own.
 
 **Needs you** lists waiting chats and why they wait. **Failed** lists errors
-with retry actions. Hover a row for **Answer**, **Reply** or **Retry**.
+with retry actions. Hover a row for **Reply** or **Retry**. Open a question to answer it in the chat that asked.
 Working rows show the current step and progress. Click a card to open it.
 
-| Key          | Action                                                 |
-| ------------ | ------------------------------------------------------ |
-| J / K, ↓ / ↑ | Move between cards                                     |
-| Enter        | Do the card's main action                              |
-| E            | Archive (asks first if work is still running)          |
-| Shift+E      | Review and archive every card that is ready to go      |
-| R / W / S    | Reply, wait, or move to the Shelf                      |
-| 1–9          | Pick from the open menu, or answer a question's choice |
-| Z            | Undo the last move                                     |
+| Key          | Action                                            |
+| ------------ | ------------------------------------------------- |
+| J / K, ↓ / ↑ | Move between cards                                |
+| Enter        | Do the card's main action                         |
+| E            | Archive (asks first if work is still running)     |
+| Shift+E      | Review and archive every card that is ready to go |
+| R / W / S    | Reply, wait, or move to the Shelf                 |
+| 1–9          | Pick from the open menu                           |
+| Z            | Undo the last move                                |
 
 The Inbox groups chats into Needs you, Failed, Working, Results, Waiting and
 Shelf. Waiting starts folded. Empty groups stay hidden by default and fold

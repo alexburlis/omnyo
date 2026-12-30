@@ -2974,18 +2974,18 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       return (
         <>
           <Sidebar>
-            <div className="ctf-card-body" data-answer-card="open">
+            <div>
               <button
                 type="button"
                 data-sidebar-thread-tap=""
                 onClick={() => openThreadFromButton("thr_open")}
               >
-                Choose in the chat
+                Reply
               </button>
               <button type="button" data-sidebar-thread-tap="" disabled>
                 Disabled reply
               </button>
-              <button type="button">Quick answer</button>
+              <button type="button">Retry</button>
             </div>
           </Sidebar>
           <SidebarInset>
@@ -3008,9 +3008,9 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     const inset = document.querySelector('[data-sidebar="inset"]');
     expect(inset?.className).toContain("max-md:touch-pan-y");
 
-    const optInBtn = screen.getByRole("button", { name: "Choose in the chat" });
+    const optInBtn = screen.getByRole("button", { name: "Reply" });
     const disabledBtn = screen.getByRole("button", { name: "Disabled reply" });
-    const regularBtn = screen.getByRole("button", { name: "Quick answer" });
+    const regularBtn = screen.getByRole("button", { name: "Retry" });
 
     fireTouch(disabledBtn, "touchstart", createTouch(80, 140, 1));
     fireTouchEnd(disabledBtn, createTouch(80, 140, 1));

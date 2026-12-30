@@ -128,7 +128,7 @@ Family: [Keycaps](../migration/keycaps.md). Recognise them by a raw `<kbd` in a 
 | Soft hint copy | `AppCommandShortcutHint.tsx` `AppCommandShortcutPill` (`bg-state-hover`, `px-1.5 py-1`, `opacity-60`) | `<Kbd variant="soft">`; drop the opacity. |
 | Trailing shortcut text in a row | `AccountCard.tsx` Settings row; `standalone-plugins/chat-groups/app.tsx`, `branch-tree/app.tsx`, `chat-topics/app.tsx` row shortcuts; `plugins/team-chat/app.tsx` search button (⌘F) | `<Kbd variant="soft">` |
 | "/" to focus hints | `standalone-plugins/canvas/components/project-chat.tsx` (`.cnv-project-kbd`), `skill-discovery/library-page.tsx` (`.sd-search kbd`) | `<Kbd>`; delete the CSS rule. |
-| Digit hints in choice buttons | `standalone-plugins/chat-topics/components/answer-card.tsx`, `feed.tsx` (`.ctf-choice kbd`, `.ctf-row-act kbd`) | `<Kbd variant="soft">` |
+| Digit hints in choice buttons | `standalone-plugins/chat-topics/components/feed.tsx` (`.ctf-choice kbd`, `.ctf-row-act kbd`) | `<Kbd variant="soft">` |
 | Shortcut list | `standalone-plugins/state-machines/src/ui/graph/Canvas.tsx` (`.stm-kbd`) | `<Kbd aria-hidden={false}>` |
 | Hint on a primary button | `standalone-plugins/report-bug/app.tsx` (⌘↵ in Send report, `bg-primary-foreground/15`) | Undecided; see Open questions. |
 | Shortcut in tooltip text | `WindowTopRowControls.tsx`, `SidebarHistoryNavigationControls.tsx` | Leave for now; see Rules. |

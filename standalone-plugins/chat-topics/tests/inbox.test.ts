@@ -486,8 +486,8 @@ describe("Inbox keys", () => {
       },
     );
 
-    assert.equal(replyTarget(entry("root", { card: failure })), "kid");
-    assert.equal(replyTarget(entry("root")), "root");
+    assert.equal(replyTarget(entry("root", { card: failure }), []), "kid");
+    assert.equal(replyTarget(entry("root"), []), "root");
   });
 });
 
@@ -931,8 +931,11 @@ describe("Inbox data from the server", () => {
 
     const before = JSON.stringify({ optional, family });
     assert.equal(questionThreadId(optional, "root", family), "kid");
-    assert.deepEqual(primaryIntent(entry("root", { card: optional }), optional, true, false), {
-      kind: "answer",
+    const root = entry("root", { card: optional });
+    assert.equal(replyTarget(root, family), "kid");
+    assert.deepEqual(primaryIntent(root, optional, true, false), {
+      kind: "command",
+      command: "open",
     });
     assert.equal(JSON.stringify({ optional, family }), before);
   });

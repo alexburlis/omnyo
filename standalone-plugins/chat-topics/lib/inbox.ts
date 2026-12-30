@@ -86,8 +86,7 @@ export interface ChoiceItem {
 export type CardIntent =
   | { kind: "act"; request: InboxActRequest }
   | { kind: "command"; command: InboxCommand }
-  | { kind: "choose"; items: readonly ChoiceItem[] }
-  | { kind: "answer" };
+  | { kind: "choose"; items: readonly ChoiceItem[] };
 
 export type WaitChoice =
   | { digit: number; label: string; step: "date"; until: number }
@@ -323,7 +322,6 @@ export function primaryIntent(
 
   switch (primary.kind) {
     case "answer":
-      return { kind: "answer" };
     case "accept-proposal":
       // Enter and navigation open the review. Only an explicit decision can authorize a watch.
       return { kind: "command", command: "open" };
@@ -501,8 +499,8 @@ export function cancelWaitId(entry: InboxEntry): string | null {
   return entry.waiting.waitId;
 }
 
-export function replyTarget(entry: InboxEntry): string {
-  return entry.card?.failure?.threadId ?? entry.threadId;
+export function replyTarget(entry: InboxEntry, threads: readonly AskingThread[]): string {
+  return entry.card?.failure?.threadId ?? openTarget(entry, threads);
 }
 
 export function bulkArchive(

@@ -203,7 +203,7 @@ given and never works them out itself.
 says why it waits. The row itself stays uncoloured: one amber dot beside the
 section's count marks the group, red when everything in it failed. Resting rows
 end in their age, or a red mark for a failed chat. Hover a row or reach it with
-the keyboard and its one action takes that place: Answer, Reply or Retry. On a
+the keyboard and Reply or Retry takes its place. On a
 touch screen the action is always there as an icon. Questions come first, then
 failures, in the order Omnyo gives. With two or more failed chats, the line
 under the rows offers Retry for all of them. When the section is folded, its heading
@@ -244,13 +244,8 @@ footer capsule expands Working in place; Esc collapses it.
   icon and briefly shows a mint check when it finishes. Other rows show a state
   mark or age at the trailing edge.
   Under Waiting, the heading says it, so a row there keeps its own timing instead. A long title fades out at its trailing edge instead of ending in an
-  ellipsis. A chat with one open single-choice or text question offers Answer:
-  choose it, or move to the row with J / K, and the question, its choices and a
-  reply field unfold in the list; the recommended choice is marked, and typed
-  text goes with the choice as a note when the question allows notes. A chat with several open questions or a
-  multi-select question shows a button that opens the chat that asked, often a
-  sub-chat, and you answer there. The X beside the question skips it, or all of
-  them, without an answer; clicking a card outside its controls opens the chat.
+  ellipsis. Open a question to answer it in the original chat or sub-chat.
+  Reply also focuses that chat’s composer.
   Hovering a Needs you row shows its kind and every outstanding cause.
   The primary action, Wait and Reply sit at the top of
   the row's ⋯ menu, beside Archive and Shelve. Right-click shows the usual chat
@@ -294,7 +289,7 @@ With the list focused:
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | J / K, ↓ / ↑ | Move between rows and show the chat                                                                                                            |
 | Enter        | The card's primary. Reply only focuses the composer; Your call and a failed chat open a chooser; a question opens the chat that asked it       |
-| 1–9          | Pick a chooser item. On a focused question card with choices, answer with that choice                                                          |
+| 1–9          | Pick an item from the open menu                                                                                                                |
 | R            | Open the chat and focus its composer                                                                                                           |
 | E            | Archive. With running work or an open question, 1 Stop and archive confirms. Not on Runs                                                       |
 | W            | Tomorrow 09:00, Monday 09:00, Pick a date, On you (When I report it). A Returned card keeps its wait armed instead. Not on Question or Problem |
