@@ -3174,6 +3174,7 @@ try {
         name: `Retry (${expected.length})`,
         exact: true,
       });
+
       await button.waitFor();
       assert.equal(await heading.locator(".ct-count, .ctf-heading-count").count(), 0);
       assert.equal(await page.getByRole("button", { name: /^Retry \(\d+\)$/ }).count(), 1);
