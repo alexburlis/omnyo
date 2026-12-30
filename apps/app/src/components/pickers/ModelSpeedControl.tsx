@@ -1,4 +1,3 @@
-import { useId } from "react";
 import {
   DEFAULT_SERVICE_TIER,
   type ProviderOptionDescriptor,
@@ -51,44 +50,12 @@ export function SpeedBolt({
   className: string;
   active?: boolean;
 }) {
-  const id = useId();
-
   return (
-    <>
-      {active && (
-        <svg
-          aria-hidden
-          width="0"
-          height="0"
-          className="pointer-events-none absolute"
-        >
-          <defs>
-            <linearGradient id={id} x1="30%" y1="0%" x2="70%" y2="100%">
-              <stop offset="0%" stopColor="currentColor" />
-              <stop
-                offset="36%"
-                stopColor="var(--glass-bolt-highlight, currentColor)"
-              />
-              <stop
-                offset="46%"
-                stopColor="var(--glass-bolt-tint, currentColor)"
-              />
-              <stop offset="82%" stopColor="currentColor" />
-              <stop
-                offset="100%"
-                stopColor="var(--glass-bolt-highlight, currentColor)"
-              />
-            </linearGradient>
-          </defs>
-        </svg>
-      )}
-      <Icon
-        name="Zap"
-        aria-hidden
-        className={cn("shrink-0", className)}
-        style={active ? { fill: `url(#${id}) currentColor` } : undefined}
-      />
-    </>
+    <Icon
+      name="Zap"
+      aria-hidden
+      className={cn("shrink-0", active && "fill-current", className)}
+    />
   );
 }
 
