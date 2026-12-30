@@ -85,7 +85,6 @@ import { releaseOrphanedQueuedMessageDispatchClaims } from "../threads/queued-me
 import { recoverServerStartupThreads } from "../threads/auto-recovery.js";
 import { runEventLoopWork, runEventLoopWorkSync } from "./event-loop-work.js";
 import { purgeCompactedThreadHistories } from "../threads/history-compaction.js";
-import { purgeHistoryCacheThread } from "../threads/history-cache-writer.js";
 import { createAutoCompactionSweep } from "../threads/auto-compaction.js";
 
 type DatabaseMaintenanceSweepDeps = Pick<AppDeps, "db" | "logger">;
@@ -558,7 +557,6 @@ async function runThreadTeardownSweeps(
     deps.terminalSessions.closeDeletedThreadTerminals({ threadId: thread.id });
 
     if (thread.storageDeletedAt !== null) {
-      await purgeHistoryCacheThread(deps.db, thread.id);
       finalizeStoppedThread(deps, { threadId: thread.id });
       continue;
     }

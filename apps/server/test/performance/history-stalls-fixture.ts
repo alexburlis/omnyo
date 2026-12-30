@@ -14,7 +14,6 @@ export const benchmarkSourcePaths = [
   "apps/server/src/services/system/periodic-sweeps.ts",
   "apps/server/src/services/system/thread-pruning-sweep.ts",
   "apps/server/src/services/threads/timeline-worker-contract.ts",
-  "apps/server/src/services/threads/timeline-root-cache.ts",
   "apps/server/src/services/threads/timeline-cache.ts",
   "apps/server/src/services/threads/thread-history-redaction.ts",
   "apps/server/src/services/threads/timeline-output-truncation.ts",
@@ -34,11 +33,7 @@ export const benchmarkSourcePaths = [
   "apps/server/src/services/threads/timeline.ts",
   "apps/server/src/services/threads/timeline-worker.ts",
   "apps/server/src/services/threads/timeline-page-builder.ts",
-  "apps/server/src/services/threads/history-cache-writer.ts",
-  "apps/server/src/services/threads/history-cache-access.ts",
-  "apps/server/src/services/threads/conversation-outline-cache.ts",
   "packages/db/src/data/events.ts",
-  "packages/db/src/history-cache.ts",
   "packages/db/drizzle/0147_lucky_madelyne_pryor.sql",
 ];
 

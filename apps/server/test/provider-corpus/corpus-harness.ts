@@ -29,8 +29,6 @@ import type { ThreadTimelinePageRequest } from "../../src/services/threads/timel
 import { resolveProviderPlanCommand } from "../../src/services/providers/provider-plan-command.js";
 import type { ProviderRegistryService } from "../../src/services/providers/provider-registry.js";
 import { previewTimelineResponseOutputs } from "../../src/services/threads/timeline-output-preview.js";
-import { clearStoredEventDecodeCache } from "../../src/services/threads/stored-event-decode-cache.js";
-import { clearTimelineSelectionMemo } from "../../src/services/threads/timeline-selection-memo.js";
 import {
   DEFAULT_MAX_INLINE_OUTPUT_CHARS,
   truncateTimelineResponseOutputs,
@@ -218,24 +216,12 @@ export function buildRouteTimelinePage(
   };
 }
 
-export function clearCrossBuildTimelineCaches(db: DbConnection): void {
-  clearStoredEventDecodeCache(db);
-  clearTimelineSelectionMemo(db);
-}
+export function clearCrossBuildTimelineCaches(_db: DbConnection): void {}
 
 export function selectionWasReused(
-  profile: ThreadTimelineBuildProfile,
+  _profile: ThreadTimelineBuildProfile,
 ): boolean {
-  const stages = new Set(profile.stageTimings.map((timing) => timing.stage));
-
-  return (
-    stages.has("selection-memo-lookup") &&
-    !stages.has("group-context-query") &&
-    !stages.has("group-context-turns") &&
-    !stages.has("group-context-requests") &&
-    !stages.has("group-context-head") &&
-    !stages.has("ordering-context-query")
-  );
+  return false;
 }
 
 export function latestTimelinePage(): ThreadTimelinePageRequest {

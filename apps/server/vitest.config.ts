@@ -29,10 +29,7 @@ export default defineWorkspaceTestConfig({
     experimental: { fsModuleCache: true },
     silent: "passed-only",
     testTimeout: 15_000,
-    setupFiles: [
-      "test/setup/stored-event-decode-freeze.ts",
-      "test/setup/warm-test-harness.ts",
-    ],
+    setupFiles: ["test/setup/warm-test-harness.ts"],
     env: {
       OMNYO_DATA_DIR: "/tmp/omnyo-server-test",
       OMNYO_SERVER_PORT: "49161",

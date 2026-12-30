@@ -4,8 +4,6 @@ import { threadCpuUsage } from "node:process";
 import { events } from "@omnyo/db";
 import { eq, sql } from "drizzle-orm";
 import { buildThreadTimelineWithProfile } from "../../src/services/threads/timeline.js";
-import { clearStoredEventDecodeCache } from "../../src/services/threads/stored-event-decode-cache.js";
-import { clearTimelineSelectionMemo } from "../../src/services/threads/timeline-selection-memo.js";
 import { createSyntheticThread } from "./synthetic-thread.js";
 
 const WARMUPS = 5;
@@ -66,8 +64,6 @@ const results = cases.map(({ name, command }) => {
 
   for (let sample = -WARMUPS; sample < SAMPLES; sample += 1) {
     const maxSeq = fixture.eventCount - 20 + ((sample + WARMUPS) % 21);
-    clearStoredEventDecodeCache(db);
-    clearTimelineSelectionMemo(db);
     const cpuStart = threadCpuUsage();
     const start = performance.now();
 

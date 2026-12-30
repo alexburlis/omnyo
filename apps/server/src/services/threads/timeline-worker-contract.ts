@@ -11,11 +11,6 @@ import {
   threadTimelineResponseSchema,
   timelinePaginationCursorSchema,
 } from "@omnyo/server-contract";
-import { completedRootRecordSchema } from "./timeline-root-cache.js";
-import {
-  historyCacheWriteSchema,
-  historyCacheAdmissionSchema,
-} from "./history-cache-writer.js";
 import type {
   BuildThreadTimelineOptions,
   BuildTimelineTurnSummaryDetailsOptions,
@@ -75,7 +70,6 @@ const profileSchema = z.object({
       durationMs: z.number(),
       stage: z.enum([
         "event-query",
-        "selection-memo-lookup",
         "group-context-query",
         "group-context-turns",
         "group-context-requests",
@@ -206,8 +200,6 @@ export type TimelineWorkerRequest = Exclude<
 >;
 
 export const timelineWorkerResultSchema = z.object({
-  cacheAdmissions: z.array(historyCacheAdmissionSchema).optional(),
-  cacheTouches: z.array(z.string()).max(1024).optional(),
   queries: z
     .array(
       z.object({
@@ -219,7 +211,6 @@ export const timelineWorkerResultSchema = z.object({
     .optional(),
   response: threadTimelineResponseSchema,
   profile: profileSchema,
-  completedRootRecords: z.array(completedRootRecordSchema),
   expiresAt: z.number().nullable(),
   threadIdentity: z.string(),
   historyEpoch: z.string().regex(/^[a-f0-9]{32}$/u),
@@ -239,8 +230,6 @@ export const outlineWorkerResultSchema = z.object({
       }),
     )
     .optional(),
-  cacheAdmissions: z.array(historyCacheAdmissionSchema).optional(),
-  cacheTouches: z.array(z.string()).max(1024).optional(),
   body: z.string(),
   maxSeq: z.number().int().nonnegative(),
   historySequenceStart: z.number().int().nonnegative(),
@@ -304,15 +293,11 @@ export const timelineWorkerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("result"),
     id: z.string(),
     result: timelineWorkerResultSchema,
-    cacheWrite: historyCacheWriteSchema.optional(),
-    cacheTouches: z.array(z.string()).max(1024),
   }),
   z.object({
     type: z.literal("outline-result"),
     id: z.string(),
     result: outlineWorkerResultSchema,
-    cacheWrite: historyCacheWriteSchema.optional(),
-    cacheTouches: z.array(z.string()).max(1024),
   }),
   z.object({
     type: z.literal("search-result"),

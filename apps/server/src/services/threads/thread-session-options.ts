@@ -26,7 +26,7 @@ import {
 import { ApiError } from "../../errors.js";
 import { audienceForThread } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
-import { decodeStoredEventRowCached } from "./stored-event-decode-cache.js";
+import { parseStoredEvent } from "./thread-data.js";
 import {
   appendThreadEvent,
   appendThreadEventsInTransaction,
@@ -55,7 +55,7 @@ function readLatestThreadState(
     threadIds: [threadId],
     kind,
   })) {
-    const event = decodeStoredEventRowCached(db, row);
+    const event = parseStoredEvent(row);
 
     if (event.type === "thread/extensionState/updated" && event.kind === kind) {
       return {
@@ -233,7 +233,7 @@ function readSpeedOverrides(
     kind: SPEED_STATE_KIND,
   })) {
     if ((requestSequences.get(row.threadId) ?? -1) > row.sequence) continue;
-    const event = decodeStoredEventRowCached(db, row);
+    const event = parseStoredEvent(row);
 
     if (event.type !== "thread/extensionState/updated") continue;
     const parsed = serviceTierSchema.safeParse(event.payload);

@@ -25,7 +25,7 @@ import {
   isHumanThreadInput,
   type AcceptedClientRequestContext,
 } from "@omnyo/thread-view";
-import { decodeStoredEventRowCached } from "../../src/services/threads/stored-event-decode-cache.js";
+import { parseStoredEvent } from "../../src/services/threads/thread-data.js";
 import { resolveConversationHistorySequenceStart } from "../../src/services/threads/timeline.js";
 
 const CONVERSATION_OUTLINE_PREVIEW_MAX_LENGTH = 200;
@@ -121,7 +121,7 @@ export function buildThreadConversationOutline(
   });
 
   const toEventWithMeta = (row: (typeof rawEventRows)[number]) => ({
-    event: decodeStoredEventRowCached(db, row),
+    event: parseStoredEvent(row),
     meta: {
       id: row.id,
       seq: row.sequence,

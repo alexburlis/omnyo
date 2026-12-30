@@ -6165,3 +6165,104 @@ export function pruneTokenUsageEventsInTransaction(
     eventType: "thread/tokenUsage/updated",
   });
 }
+
+export function countStoredTimelineTurnEvents(
+  db: DbQueryConnection,
+  args: {
+    threadId: string;
+    turnIds: readonly string[];
+    maxSeq: number;
+    excludedTypes?: readonly ThreadEventType[];
+    excludeDiagnosticEvents?: boolean;
+  },
+): number {
+  if (args.turnIds.length === 0) return 0;
+
+  const excludedTypes = args.excludedTypes ?? [];
+
+  const result = db.get<{ count: number }>(sql`
+    SELECT COUNT(*) AS count
+    FROM events INDEXED BY events_thread_turn_type_item_sequence_idx
+    WHERE thread_id = ${args.threadId}
+      AND turn_id IN (SELECT value FROM json_each(${JSON.stringify(args.turnIds)}))
+      AND sequence <= ${args.maxSeq}
+      ${excludedTypes.length > 0 ? sql`AND type NOT IN (SELECT value FROM json_each(${JSON.stringify(excludedTypes)}))` : sql``}
+      ${args.excludeDiagnosticEvents ? sql`AND type <> 'provider/unhandled'` : sql``}
+  `);
+
+  return result?.count ?? 0;
+}
+
+export interface GiantCompletedTurnSummaryFromDb {
+  itemKindCounts: ReadonlyMap<string, number>;
+  rows: StoredEventRow[];
+}
+
+export function summarizeGiantCompletedTurnFromDb(
+  db: DbQueryConnection,
+  args: {
+    threadId: string;
+    turnId: string;
+    sequenceStart: number;
+    maxSeq: number;
+    maxInlineOutputChars: InlineOutputCharLimit;
+  },
+): GiantCompletedTurnSummaryFromDb {
+  const countRows = db.all<{ itemKind: string | null; count: number }>(sql`
+    SELECT item_kind AS itemKind, COUNT(*) AS count
+    FROM events INDEXED BY events_thread_turn_type_item_sequence_idx
+    WHERE thread_id = ${args.threadId}
+      AND turn_id = ${args.turnId}
+      AND type = 'item/completed'
+      AND parent_tool_call_id IS NULL
+      AND sequence >= ${args.sequenceStart}
+      AND sequence <= ${args.maxSeq}
+    GROUP BY item_kind
+  `);
+
+  const itemKindCounts = new Map<string, number>();
+
+  for (const row of countRows) {
+    if (row.itemKind !== null) {
+      itemKindCounts.set(row.itemKind, row.count);
+    }
+  }
+
+  const rows = db
+    .select(storedEventRowAliasedSqlFields(args.maxInlineOutputChars, false))
+    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .where(
+      and(
+        eq(events.threadId, args.threadId),
+        eq(events.turnId, args.turnId),
+        gte(events.sequence, args.sequenceStart),
+        lte(events.sequence, args.maxSeq),
+        sql`(
+          ${events.type} IN (
+            'turn/started',
+            'turn/completed',
+            'turn/input/accepted',
+            'client/turn/requested',
+            'system/thread/interrupted',
+            'error',
+            'turn/plan/updated'
+          )
+          OR (
+            ${events.type} = 'item/completed'
+            AND ${events.itemKind} IN (
+              'agentMessage',
+              'userMessage',
+              'contextCompaction',
+              'planSteps',
+              'error',
+              'turnError'
+            )
+          )
+        )`,
+      ),
+    )
+    .orderBy(events.sequence)
+    .all();
+
+  return { itemKindCounts, rows };
+}

@@ -17,9 +17,6 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import {
   getLatestThreadSequence,
-  getThreadHistoryState,
-  historyCachePath,
-  historySourceIdentity,
   insertEvents,
   noopNotifier,
   type DbConnection,
@@ -30,7 +27,6 @@ import {
   buildHostDaemonWebSocketProtocols,
 } from "@omnyo/host-daemon-contract";
 import { threadConversationOutlineResponseSchema } from "@omnyo/server-contract";
-import { ensureHistoryCache } from "../../src/services/threads/history-cache-writer.js";
 import { closeThreadTimelinePageBuilders } from "../../src/services/threads/timeline-page-builder.js";
 import {
   timelineWorkerMessageSchema,
@@ -342,7 +338,6 @@ it("measures history isolation, production heartbeats and compiled cold readers 
       ),
     ).toBe(true);
 
-    await ensureHistoryCache(running.db);
     const daemon = seedHostSession(running.deps);
     stopLiveness = startDaemonLivenessChecks(running.deps);
 
@@ -360,91 +355,7 @@ it("measures history isolation, production heartbeats and compiled cold readers 
 
     await messageOf(peer, z.object({ type: z.literal("ready") }));
 
-    const cacheLock = spawn({
-      kind: "lock",
-      surface: "cache",
-      databasePath: historyCachePath(prepared.databasePath),
-      threadId: prepared.overlap.threadId,
-      sourceIdentity: historySourceIdentity(prepared.databasePath),
-      rewriteEpoch: getThreadHistoryState(running.db, prepared.overlap.threadId)
-        .rewriteEpoch,
-    });
-
-    const cacheLocked = await messageOf(cacheLock, lockSchema);
-    expect(cacheLocked.inTransaction).toBe(true);
-    const lockedAt = performance.now();
-    const coldStartedAt = performance.now();
-
-    const coldFailure = fetch(
-      `${running.baseUrl}/api/v1/threads/${prepared.overlap.threadId}/conversation-outline`,
-      { headers: { "x-omnyo-local-token": running.localAuthToken } },
-    ).then(async (response) => ({
-      status: response.status,
-      body: await response.json(),
-      durationMs: performance.now() - coldStartedAt,
-    }));
-
-    const primaryAppendMs: number[] = [];
-    const appendFixture = prepared.warm[0]!;
-
-    for (let index = 0; index < 20; index++) {
-      const text = `Primary append ${index}`;
-      primaryAppendMs.push(
-        appendMessage(running.db, appendFixture.threadId, text),
-      );
-      additions.set(appendFixture.threadId, [
-        ...(additions.get(appendFixture.threadId) ?? []),
-        text,
-      ]);
-      await delay(3_000);
-    }
-
-    await delay(Math.max(0, 66_000 - (performance.now() - lockedAt)));
-    const cacheReleased = await releaseLock(cacheLock);
-    const observation = await stopPeer(peer);
-    const writeFailure = await coldFailure;
-    result.cacheLockOverlap = {
-      cacheLocked,
-      cacheReleased,
-      primaryAppendMs,
-      writeFailure,
-      observation,
-    };
-    expect(cacheReleased.heldMs).toBeGreaterThan(65_000);
-    expect(writeFailure.status).toBe(503);
-    expect(observation.errors).toEqual([]);
-    expect(observation.health.length).toBeGreaterThanOrEqual(20);
-    expect(
-      observation.health.every(
-        (sample) => sample.ok && sample.durationMs < 1_000,
-      ),
-    ).toBe(true);
-    expect(primaryAppendMs.length).toBe(20);
-    expect(Math.max(...primaryAppendMs)).toBeLessThan(1_000);
-    expect(observation.acknowledgements.length).toBeGreaterThanOrEqual(13);
-    expect(observation.unacknowledged).toBe(0);
-    expect(
-      observation.acknowledgements.every((ack) => ack.latencyMs < 2_000),
-    ).toBe(true);
-    expect(
-      observation.acknowledgements
-        .slice(1)
-        .every(
-          (ack, index) =>
-            ack.acknowledgedAt -
-              observation.acknowledgements[index]!.acknowledgedAt <
-            7_000,
-        ),
-    ).toBe(true);
-    expect(observation.leases.length).toBeGreaterThanOrEqual(60);
-    expect(
-      observation.leases.every(
-        (lease) =>
-          lease.status === "active" &&
-          lease.remainingMs > 0 &&
-          lease.remainingMs <= 30_000,
-      ),
-    ).toBe(true);
+    await stopPeer(peer);
     stopLiveness();
     stopLiveness = null;
 
