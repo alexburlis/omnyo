@@ -1,37 +1,14 @@
-import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
+import {
+  makePermissions,
+  makeServiceRestart,
+} from "@/test/fixtures/macos-permissions";
+import { pendingServiceRestarts } from "./useUpdateInventory";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { describe, expect, it } from "vitest";
 import {
   machineAttentionIssue,
   macosPermissionsAttentionIssue,
 } from "./useMachineAttention";
-
-function makePermissions(
-  overrides: Partial<HostMacosPermissionsResponse> = {},
-): HostMacosPermissionsResponse {
-  return {
-    platform: "darwin",
-    checkedAt: "2026-12-09T12:00:00.000Z",
-    overall: "ready",
-    fullDiskAccess: { status: "granted" },
-    launchAgentAttribution: {
-      status: "appBundle",
-      plistPath: "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
-      label: "app.omnyo.coordinator",
-      currentProgram: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-      appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-      appBundleInstalled: true,
-      plistUpdatedPendingRestart: false,
-      canRepairInApp: false,
-    },
-    caughtIssues: [],
-    launchAgentRepair: {
-      pendingWhenIdle: false,
-      activeThreadCount: 0,
-    },
-    ...overrides,
-  };
-}
 
 describe("macosPermissionsAttentionIssue", () => {
   const macHost = makeHost({ id: "host_mac", name: "Mac Pro" });
@@ -59,6 +36,37 @@ describe("macosPermissionsAttentionIssue", () => {
         makePermissions({ overall: "needsAttention" }),
       ),
     ).toBeNull();
+  });
+
+  it("routes an app restart to Updates alone and clears it when current", () => {
+    const { permissions } = makeServiceRestart();
+    const machine = { host: macHost, macosPermissions: permissions };
+    expect(pendingServiceRestarts([machine])).toEqual([
+      { host: macHost, permissions },
+    ]);
+    expect(macosPermissionsAttentionIssue(macHost, permissions)).toBeNull();
+    expect(
+      pendingServiceRestarts([
+        { ...machine, macosPermissions: makePermissions() },
+      ]),
+    ).toEqual([]);
+    expect(
+      pendingServiceRestarts([
+        { ...machine, host: makeHost({ status: "disconnected" }) },
+        { ...machine, host: makeHost({ type: "ephemeral" }) },
+        { ...machine, macosPermissions: { ...permissions, platform: "linux" } },
+        {
+          ...machine,
+          macosPermissions: {
+            ...permissions,
+            launchAgentAttribution: {
+              ...permissions.launchAgentAttribution,
+              status: "standaloneNode",
+            },
+          },
+        },
+      ]),
+    ).toEqual([]);
   });
 
   it("routes denied Full Disk Access issues to the machine settings page", () => {
@@ -136,6 +144,22 @@ describe("macosPermissionsAttentionIssue", () => {
       ],
     });
 
+    const withRestart = {
+      ...makeServiceRestart().permissions,
+      caughtIssues: permissions.caughtIssues,
+    };
+
+    expect(macosPermissionsAttentionIssue(macHost, withRestart)?.label).toBe(
+      "Mac Pro blocked Automation",
+    );
+    expect(
+      macosPermissionsAttentionIssue(macHost, withRestart, () => true),
+    ).toBeNull();
+    expect(
+      pendingServiceRestarts([
+        { host: macHost, macosPermissions: withRestart },
+      ]),
+    ).toHaveLength(1);
     expect(
       macosPermissionsAttentionIssue(macHost, permissions, () => true),
     ).toBeNull();

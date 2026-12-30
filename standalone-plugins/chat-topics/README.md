@@ -210,7 +210,7 @@ given and never works them out itself.
 says why it waits. An amber dot marks the section count. Click a row to open the
 chat.
 
-Failed chats keep their red mark and individual Retry action. **Retry all** in
+Failed chats keep their red mark and individual Retry action. **Retry (N)** in
 the Failed heading retries the chats in that section, even when it’s folded.
 
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats

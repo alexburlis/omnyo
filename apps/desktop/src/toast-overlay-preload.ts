@@ -97,6 +97,7 @@ function contentSignature(item: OmnyoDesktopToastOverlayItem): string {
     item.tone,
     item.title,
     item.description,
+    item.descriptionLink,
     item.actions,
     item.dismissible,
     item.hasCloseButton,
@@ -110,7 +111,6 @@ function applyCardGeometry(
   element.style.left = `${item.x}px`;
   element.style.top = `${item.y}px`;
   element.style.width = `${item.width}px`;
-  element.style.minHeight = `${item.height}px`;
   element.style.opacity = String(item.opacity);
 }
 
@@ -141,105 +141,75 @@ function populateCard(
   element.dataset.variant = item.variant;
   element.setAttribute("role", item.tone === "error" ? "alert" : "status");
 
-  if (item.variant === "app") {
-    const row = document.createElement("div");
-    row.className = "app-row";
+  const row = document.createElement("div");
+  row.className = "app-row";
 
-    const tile = document.createElement("div");
-    tile.className = `tone-tile tone-${item.tone}`;
-    tile.appendChild(createSvgIcon(item.tone));
-    row.appendChild(tile);
+  const tile = document.createElement("div");
+  tile.className = `tone-tile tone-${item.tone}`;
+  tile.appendChild(createSvgIcon(item.tone));
+  row.appendChild(tile);
 
-    const body = document.createElement("div");
-    body.className = "app-body";
+  const body = document.createElement("div");
+  body.className = "app-body";
 
-    const text = document.createElement("div");
-    text.className = "app-text";
-
-    const title = document.createElement("div");
-    title.className = "app-title";
-    title.textContent = item.title;
-    text.appendChild(title);
-
-    if (item.description !== null && item.description.length > 0) {
-      const description = document.createElement("div");
-      description.className = "app-description";
-      description.textContent = item.description;
-      text.appendChild(description);
-    }
-
-    body.appendChild(text);
-
-    if (item.actions.length > 0) {
-      const actions = document.createElement("div");
-      actions.className = "actions";
-
-      if (item.actions.length > 1) {
-        actions.dataset.wrap = "true";
-      }
-
-      for (const action of item.actions) {
-        actions.appendChild(createActionButton(item.key, action));
-      }
-
-      body.appendChild(actions);
-    }
-
-    row.appendChild(body);
-
-    if (item.hasCloseButton) {
-      const closeButton = document.createElement("button");
-      closeButton.type = "button";
-      closeButton.className = "close-btn";
-      closeButton.dataset.toastClose = "";
-      closeButton.setAttribute("aria-label", "Dismiss notification");
-      closeButton.appendChild(createSvgIcon("close"));
-      closeButton.addEventListener("click", (event) => {
-        event.stopPropagation();
-        sendEvent({ type: "close", key: item.key });
-      });
-      row.appendChild(closeButton);
-    }
-
-    element.appendChild(row);
-
-    return;
-  }
-
-  if (item.tone !== "default") {
-    const iconWrap = document.createElement("div");
-    iconWrap.className = `sonner-icon tone-${item.tone}`;
-    iconWrap.appendChild(createSvgIcon(item.tone));
-    element.appendChild(iconWrap);
-  }
-
-  const content = document.createElement("div");
-  content.className = "sonner-content";
+  const text = document.createElement("div");
+  text.className = "app-text";
 
   const title = document.createElement("div");
-  title.className = "sonner-title";
+  title.className = "app-title";
   title.textContent = item.title;
-  content.appendChild(title);
+  text.appendChild(title);
 
   if (item.description !== null && item.description.length > 0) {
     const description = document.createElement("div");
-    description.className = "sonner-description";
-    description.textContent = item.description;
-    content.appendChild(description);
+    description.className = "app-description";
+    const link = item.descriptionLink;
+
+    if (link) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "description-link";
+      button.title = button.textContent = item.description;
+      button.setAttribute(
+        "aria-label",
+        [item.description, link.accessibleSuffix].filter(Boolean).join(" "),
+      );
+      button.addEventListener("click", () => {
+        sendEvent({ type: "action", key: item.key, actionIndex: link.index });
+      });
+      description.appendChild(button);
+
+      if (link.badge) {
+        const badge = document.createElement("span");
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = link.badge;
+        description.appendChild(badge);
+      }
+    } else {
+      description.textContent = item.description;
+    }
+
+    text.appendChild(description);
   }
 
-  element.appendChild(content);
+  body.appendChild(text);
 
   if (item.actions.length > 0) {
     const actions = document.createElement("div");
-    actions.className = "sonner-actions";
+    actions.className = "actions";
+
+    if (item.actions.length > 1) {
+      actions.dataset.wrap = "true";
+    }
 
     for (const action of item.actions) {
       actions.appendChild(createActionButton(item.key, action));
     }
 
-    element.appendChild(actions);
+    body.appendChild(actions);
   }
+
+  row.appendChild(body);
 
   if (item.hasCloseButton) {
     const closeButton = document.createElement("button");
@@ -252,8 +222,10 @@ function populateCard(
       event.stopPropagation();
       sendEvent({ type: "close", key: item.key });
     });
-    element.appendChild(closeButton);
+    row.appendChild(closeButton);
   }
+
+  element.appendChild(row);
 }
 
 function attachSwipeHandlers(record: CardRecord): void {
@@ -328,6 +300,24 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   const cards = new Map<string, CardRecord>();
+
+  const reportSize = (record: CardRecord) => {
+    const { element, item } = record;
+    const { width, height } = element.getBoundingClientRect();
+
+    if (width > 0 && height > 0 && Math.abs(height - item.height) > 0.01) {
+      sendEvent({ type: "size", key: item.key, width, height });
+    }
+  };
+
+  const observer = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const record = cards.get((target as HTMLElement).dataset.toastKey ?? "");
+
+      if (record) reportSize(record);
+    }
+  });
+
   let hovered = false;
 
   const setHovered = (next: boolean) => {
@@ -367,6 +357,7 @@ window.addEventListener("DOMContentLoaded", () => {
       if (!parsed.success) return;
 
       const seen = new Set<string>();
+      const changed: CardRecord[] = [];
 
       for (const item of parsed.data.items) {
         seen.add(item.key);
@@ -382,7 +373,19 @@ window.addEventListener("DOMContentLoaded", () => {
           attachSwipeHandlers(record);
           cards.set(item.key, record);
           root.appendChild(element);
+
+          if (parsed.data.measure) {
+            observer.observe(element, { box: "border-box" });
+            changed.push(record);
+          }
         } else {
+          if (
+            parsed.data.measure &&
+            (record.signature !== signature || record.item.width !== item.width)
+          ) {
+            changed.push(record);
+          }
+
           record.item = item;
 
           if (record.signature !== signature) {
@@ -396,10 +399,14 @@ window.addEventListener("DOMContentLoaded", () => {
 
       for (const [key, record] of cards) {
         if (!seen.has(key)) {
+          observer.unobserve(record.element);
           record.element.remove();
           cards.delete(key);
         }
       }
+
+      // INVARIANT: Hidden child views can delay ResizeObserver. Batch initial measurements after all writes.
+      for (const record of changed) reportSize(record);
     },
   );
 });

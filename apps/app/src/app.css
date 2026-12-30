@@ -2173,6 +2173,13 @@ html[data-window-vibrancy]
   border: 0;
 }
 
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-title] {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.375;
+  letter-spacing: -0.01em;
+}
+
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-content] {
   min-width: 0;
   max-height: min(10rem, 18dvh);
@@ -2186,6 +2193,10 @@ html[data-window-vibrancy]
   [data-description] {
   color: var(--muted-foreground);
   font-size: 0.75rem;
+  line-height: 1.35;
+  max-height: 3lh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {

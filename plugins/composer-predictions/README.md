@@ -107,6 +107,16 @@ any scope changes the user approved. A progress update or a side question can
 be answered while the conversation goal remains ongoing. Missing goal evidence
 leaves suggestions off. Fixed Codex supplies the same fields in its existing call.
 
+Both assessment paths carry `objective.commitments`. Use a separate task for
+each part of each request. Preserve its request sequence and task wording.
+Use zero for the latest user request if its sequence is unknown. A verified
+task needs evidence. A command reference must identify a successful completed
+command in this chat. A cancellation needs a later user message reference and
+a direct quote. The model judges meaning. Core checks coverage, stable task
+identity, references and conflicting evidence. Missing coverage, older reports
+without tasks and more than 64 tasks leave suggestions off. Manual archive
+remains available.
+
 The chat’s archive control uses this assessment. External acceptance blocks only when it is
 part of the requested finish line; a requested submission is complete after
 verified submission. Decisions, approvals, access or work still owed by the user
@@ -172,10 +182,11 @@ The server-owned `thread.work` summary supplies the composer status and archive
 recommendation. Composer Predictions publishes its existing result with the
 work `basis` captured before inference through
 `sdk.threads.experimental_publishWork`. The basis identifies the conversation: it
-moves only on new input, a started turn or a completed turn. A verdict therefore
-stays valid while jobs, telemetry, status changes and restarts come and go. Core
-evaluates those live facts at every read and vetoes the recommendation while they
-are open. One completed turn needs one inference. When Omnyo compacts an idle
+moves only on new input, a started turn or a completed turn. Telemetry and restarts preserve a verdict. Job, queue,
+interaction, callback and wait transitions can invalidate archive readiness
+through the last completed turn without changing the prediction basis. Only
+a later normal turn can restore it. Core also checks live obligations at every
+read. One completed turn needs one inference. When Omnyo compacts an idle
 chat on its own before its prompt cache expires, the stored suggestion and verdict
 stay current, and the compaction starts no inference.
 

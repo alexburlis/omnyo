@@ -30,6 +30,28 @@ export function applyQueuedMessageReorder<
   });
 }
 
+export function removeQueuedMessagesAndRepairGroupEdges(
+  queuedMessages: ThreadQueuedMessage[] | undefined,
+  removeIds: ReadonlySet<string>,
+): ThreadQueuedMessage[] | undefined {
+  if (!queuedMessages) return queuedMessages;
+
+  return queuedMessages.flatMap((queuedMessage, index) => {
+    if (removeIds.has(queuedMessage.id)) return [];
+    const nextQueuedMessage = queuedMessages[index + 1];
+
+    if (
+      nextQueuedMessage &&
+      removeIds.has(nextQueuedMessage.id) &&
+      queuedMessage.groupWithNext
+    ) {
+      return [{ ...queuedMessage, groupWithNext: false }];
+    }
+
+    return [queuedMessage];
+  });
+}
+
 export function collectLeadQueuedMessageGroupIds(
   queuedMessages: readonly ThreadQueuedMessage[],
 ): string[] {

@@ -1,5 +1,6 @@
-import { inArray } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import {
+  archiveCommitmentsSchema,
   parsePersistedPluginMetadata,
   threadWorkAssessmentSchema,
   threadWorkSignalsSchema,
@@ -9,7 +10,7 @@ import {
   type ThreadWorkAssessment,
 } from "@omnyo/domain";
 import type { DbConnection, DbQueryConnection } from "../connection.js";
-import { threadPluginMetadata } from "../schema.js";
+import { threadPluginMetadata, events } from "../schema.js";
 import {
   getThreadConversationSequences,
   type ThreadConversationSequences,
@@ -68,6 +69,8 @@ export interface StoredThreadWork {
     intentRevision: number | null;
   }>;
   pendingArchiveObjective?: string;
+  archiveInvalidThrough?: number;
+  archiveCommitments?: ReturnType<typeof archiveCommitmentsSchema.parse>;
   assessments: Array<{
     version: number;
     value: ThreadWorkAssessment;
@@ -125,6 +128,11 @@ export function readStoredThreadWork(
       }
 
       if (row.pluginId === coreNamespace) {
+        const invalid = metadata.archiveInvalidThrough;
+
+        if (typeof invalid === "number" && Number.isSafeInteger(invalid))
+          state.archiveInvalidThrough = invalid;
+        else if (invalid !== undefined) state.corrupt = true;
         const revision = metadata[revisionKey];
 
         if (
@@ -159,6 +167,18 @@ export function readStoredThreadWork(
 
         if (typeof goal === "string" && goal.trim() && goal.length <= 160)
           state.pendingArchiveObjective = goal;
+        else state.corrupt = true;
+      }
+
+      if (
+        row.pluginId === "omnyo--composer-predictions" &&
+        "archiveCommitments" in metadata
+      ) {
+        const parsed = archiveCommitmentsSchema.safeParse(
+          metadata.archiveCommitments,
+        );
+
+        if (parsed.success) state.archiveCommitments = parsed.data;
         else state.corrupt = true;
       }
 
@@ -264,6 +284,38 @@ export function advanceThreadHistoryRewriteRevision(
   advanceCoreRevision(db, threadId, historyRewriteKey);
 }
 
+export function invalidateArchiveAssessment(
+  db: DbQueryConnection,
+  threadId: string,
+): void {
+  const last = db.get<{ seq: number }>(
+    sql`SELECT sequence AS seq FROM ${events} WHERE thread_id=${threadId} AND type='turn/completed' ORDER BY sequence DESC LIMIT 1`,
+  );
+
+  if (!last) return;
+
+  const { metadata, corrupt } = getThreadPluginMetadata(
+    db,
+    threadId,
+    coreNamespace,
+  );
+
+  if (corrupt || metadata.archiveInvalidThrough === last.seq) return;
+
+  const metadataJson = JSON.stringify({
+    ...metadata,
+    archiveInvalidThrough: last.seq,
+  });
+
+  db.insert(threadPluginMetadata)
+    .values({ threadId, pluginId: coreNamespace, metadataJson })
+    .onConflictDoUpdate({
+      target: [threadPluginMetadata.threadId, threadPluginMetadata.pluginId],
+      set: { metadataJson },
+    })
+    .run();
+}
+
 export function publishThreadWork(
   db: DbConnection,
   threadId: string,
@@ -318,8 +370,22 @@ export function publishThreadWork(
   if (!result.ok)
     throw new Error("Work observation exceeds the thread metadata limit");
 
-  if (input.contribution.kind === "signals")
+  if (input.contribution.kind === "signals") {
     advanceThreadWorkObligationRevision(db, threadId);
+
+    const before = threadWorkSignalsSchema.safeParse(parsed?.value).data;
+
+    const obligations = (signal?: ThreadWorkSignals) =>
+      JSON.stringify([
+        signal?.complete ?? true,
+        signal?.activity ?? [],
+        signal?.waits ?? [],
+        signal?.failures ?? [],
+      ]);
+
+    if (obligations(before) !== obligations(input.contribution.signals))
+      invalidateArchiveAssessment(db, threadId);
+  }
 
   return true;
 }

@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import type { ComposerView } from "@omnyo/plugin-sdk";
 import { COMPOSER_BANNER_GRID_CLASS } from "@/components/promptbox/ComposerBannerStack";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import { ChildThreadStatus } from "@/components/promptbox/child-thread-activity";
 import { useResolvedComposerBanners } from "./composer-slot-hooks";
 import { PluginSlotMount } from "./PluginSlotMount";
 import {
@@ -58,6 +59,13 @@ function ComposerBannerRows({
         continue;
 
       const rows = adjacent ? adjacentRows : defaultRows;
+
+      const content = adjacent ? (
+        <banner.component experimental_ChildThreadStatus={ChildThreadStatus} />
+      ) : (
+        <banner.component />
+      );
+
       rows.push(
         <PluginSlotMount
           key={`${key}/${scopeKey}`}
@@ -67,10 +75,10 @@ function ComposerBannerRows({
           crashFallback={<></>}
         >
           {banner.chrome === "bare" ? (
-            <banner.component />
+            content
           ) : (
             <PromptStackCard ariaLabel={pluginId} className="empty:hidden">
-              <banner.component />
+              {content}
             </PromptStackCard>
           )}
         </PluginSlotMount>,

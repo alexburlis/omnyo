@@ -1,3 +1,4 @@
+import { archiveRequestContext } from "../threads/archive-scope.js";
 import { invalidateThreadContextCatalogs } from "../threads/context-catalog.js";
 import { invokingToolScope } from "./plugin-tool-calls.js";
 import type { PluginApplyUpdateRequest } from "@omnyo/server-contract";
@@ -2997,7 +2998,15 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
               value: provider({
                 ...context,
                 pluginMetadata: deepFreezePluginMetadata(
-                  metadataByPluginId.get(pluginId) ?? {},
+                  pluginId === "omnyo--composer-predictions"
+                    ? {
+                        ...metadataByPluginId.get(pluginId),
+                        archiveRequestContext: archiveRequestContext(
+                          deps.db,
+                          context.thread.id,
+                        ),
+                      }
+                    : (metadataByPluginId.get(pluginId) ?? {}),
                 ),
               }),
             }),

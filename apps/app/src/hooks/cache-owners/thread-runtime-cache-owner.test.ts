@@ -26,7 +26,11 @@ import {
 } from "@/test/fixtures/thread-responses";
 import { conversationRow, turnRow } from "@/test/fixtures/thread-timeline-rows";
 import { displayedTimelineRows } from "@/test/displayed-timeline-rows";
-import { mergePendingComposerQueuedMessages } from "./pending-composer-cache-owner";
+import {
+  beginPendingQueuedMessagesRead,
+  mergePendingComposerQueuedMessages,
+} from "./pending-composer-cache-owner";
+import { applyOutboxThreadMessageDelivered } from "./outbox-thread-state-cache-owner";
 import { projectLocalThreadWork } from "./local-thread-work";
 import {
   beginPendingSentMessageRead,
@@ -1799,7 +1803,7 @@ describe("thread runtime cache owner", () => {
     "starting",
     "invalidated",
   ])(
-    "uses only an explicit current readiness wait for %s admission",
+    "keeps plugin readiness advisory during %s admission",
     async (scenario) => {
       const queryClient = createCacheQueryClient();
 
@@ -1865,21 +1869,14 @@ describe("thread runtime cache owner", () => {
         },
       });
 
-      if (scenario === "wait" || scenario === "paused") {
+      if (scenario === "paused") {
         expect(transaction.kind).toBe("queued-message");
         expect(queryClient.getQueryData(THREAD_KEY)).toMatchObject({
           status: "idle",
         });
         expect(queuedOf(queryClient)).toMatchObject([
           {
-            waitingOn:
-              scenario === "paused"
-                ? { kind: "server-update" }
-                : {
-                    kind: "plugin",
-                    pluginId: "test-admission",
-                    reason: "All slots occupied",
-                  },
+            waitingOn: { kind: "server-update" },
           },
         ]);
         expect(displayedTimelineRows(queryClient, TIMELINE_KEY)).toEqual([]);
@@ -1900,7 +1897,159 @@ describe("thread runtime cache owner", () => {
     },
   );
 
-  it("keeps an idle send queued before the server confirms its hold", async () => {
+  it.each(["queue", "timeline"])(
+    "retires a stale machine hold once its submission is in the timeline (%s arrives first)",
+    (first) => {
+      const queryClient = createCacheQueryClient();
+      const submissionId = "sub_0123456789abcdef0123456789abcdef";
+      const other = makeQueuedMessage({ id: "another" });
+
+      const held = makeQueuedMessage({
+        content: [{ type: "text", text: "Send", mentions: [], submissionId }],
+        waitingOn: {
+          kind: "plugin",
+          pluginId: "concurrency-limit",
+          reason: "1 of 1 running on host Origin",
+        },
+      });
+
+      const timeline = makeTimelineResponse({
+        maxSeq: 2,
+        rows: [
+          conversationRow({
+            threadId: THREAD_ID,
+            role: "user",
+            text: "Send",
+            seq: 2,
+            turnRequest: {
+              kind: "message",
+              status: "accepted",
+              clientRequestId: null,
+              isGrouped: false,
+              submissionId,
+            },
+          }),
+        ],
+      });
+
+      const readQueue = beginPendingQueuedMessagesRead(queryClient, THREAD_ID);
+
+      const readTimeline = beginPendingSentMessageRead({
+        queryClient,
+        threadId: THREAD_ID,
+        displayedMaxSeq: 1,
+      });
+
+      const deliverQueue = () =>
+        queryClient.setQueryData(QUEUE_KEY, readQueue([held, other]));
+
+      if (first === "queue") deliverQueue();
+      readTimeline(timeline);
+      queryClient.setQueryData(TIMELINE_KEY, timeline);
+
+      if (first === "timeline") deliverQueue();
+      expect(queuedOf(queryClient)).toEqual([other]);
+    },
+  );
+
+  it("keeps a real hold until its own turn is accepted and preserves retries", () => {
+    const queryClient = createCacheQueryClient();
+    const submissionId = "sub_0123456789abcdef0123456789abcdef";
+
+    const content = [
+      { type: "text" as const, text: "Send", mentions: [], submissionId },
+    ];
+
+    const held = makeQueuedMessage({
+      content,
+      waitingOn: {
+        kind: "plugin",
+        pluginId: "concurrency-limit",
+        reason: "Host full",
+      },
+    });
+
+    const retry = makeQueuedMessage({
+      id: "retry",
+      content,
+      payload: {
+        kind: "retry",
+        attempt: 2,
+        retryOfTurnRequestId: "creq_failed",
+        reason: "Retry",
+      },
+    });
+
+    const previous = makeQueuedMessage({ id: "previous", groupWithNext: true });
+    const queue = [previous, held, retry];
+    const readQueue = beginPendingQueuedMessagesRead(queryClient, THREAD_ID);
+
+    const row = (threadId: string, status: "accepted" | "pending") =>
+      conversationRow({
+        threadId,
+        role: "user",
+        text: "Send",
+        seq: 2,
+        turnRequest: {
+          kind: "message",
+          status,
+          clientRequestId: null,
+          isGrouped: false,
+          submissionId,
+        },
+      });
+
+    queryClient.setQueryData(
+      TIMELINE_KEY,
+      makeTimelineResponse({
+        rows: [row(THREAD_ID, "pending"), row("elsewhere", "accepted")],
+      }),
+    );
+    expect(readQueue(queue)).toEqual(queue);
+    queryClient.setQueryData(
+      TIMELINE_KEY,
+      makeTimelineResponse({
+        rows: [turnRow({ children: [row(THREAD_ID, "accepted")] })],
+      }),
+    );
+    expect(readQueue(queue)).toEqual([
+      { ...previous, groupWithNext: false },
+      retry,
+    ]);
+
+    queryClient.setQueryData(QUEUE_KEY, [retry]);
+    applyOutboxThreadMessageDelivered({
+      queryClient,
+      entry: {
+        schema: 1,
+        sequence: 1,
+        state: { kind: "waiting" },
+        storeId: "store",
+        submissionId,
+        createdAt: 1,
+        attachments: [],
+        action: {
+          kind: "thread-message",
+          projectId: "project-1",
+          target: { threadId: THREAD_ID },
+          message: { input: content },
+        },
+      },
+      receipt: {
+        version: 1,
+        submissionId,
+        storeId: "store",
+        action: "thread-message",
+        threadId: THREAD_ID,
+        queuedMessageId: held.id,
+        acceptedAt: 2,
+        replayed: false,
+      },
+    });
+    expect(queuedOf(queryClient)).toEqual([retry]);
+  });
+
+  it("applies a plugin hold only when the server confirms it", async () => {
     const queryClient = createCacheQueryClient();
     seedRuntimeCache(queryClient, {
       thread: {
@@ -1934,10 +2083,8 @@ describe("thread runtime cache owner", () => {
       request,
     });
 
-    expect(transaction.kind).toBe("queued-message");
-    expect(queuedOf(queryClient)).toMatchObject([
-      { waitingOn: { kind: "plugin", pluginId: "limiter", reason: "busy" } },
-    ]);
+    expect(transaction.kind).toBe("accepted-turn");
+    expect(queuedOf(queryClient)).toEqual([]);
 
     applySendThreadMessageSuccess({
       queryClient,

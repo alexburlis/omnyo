@@ -3,6 +3,9 @@ import type { TimelineConversationTurnRequest } from "@omnyo/server-contract";
 export function turnRequestLabel(
   turnRequest: TimelineConversationTurnRequest,
 ): string | null {
+  if (turnRequest.kind === "message" && turnRequest.status === "pending")
+    return "Sending";
+
   if (turnRequest.kind !== "steer") {
     return null;
   }

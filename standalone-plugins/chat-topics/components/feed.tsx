@@ -4304,7 +4304,11 @@ export function InboxFeed({
           drag={groupDrag.heading(key, INBOX_GROUP_LABEL[key])}
           actions={
             key === "failed" && count > 0 ? (
-              <RetryAllButton className="ctf-row-act ctf-heading-action" onRetry={retryAll} />
+              <RetryAllButton
+                className="ctf-row-act ctf-heading-action"
+                count={count}
+                onRetry={retryAll}
+              />
             ) : null
           }
           onToggle={() => toggleSection(key, open)}

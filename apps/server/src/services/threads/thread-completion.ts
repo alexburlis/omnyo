@@ -6,12 +6,16 @@ import {
   threads,
   type DbConnection,
 } from "@omnyo/db";
-import type { ThreadWorkAssessment } from "@omnyo/domain";
+import {
+  archiveCommitmentsSchema,
+  type ThreadWorkAssessment,
+} from "@omnyo/domain";
 import { z } from "zod";
 
 const reportText = z.string().trim().min(1).max(400);
 
 const objectiveSchema = z.object({
+  commitments: archiveCommitmentsSchema.optional(),
   goal: z.string().trim().min(1).max(160),
   status: z.enum(["fulfilled", "ongoing", "uncertain"]),
 });
@@ -132,6 +136,8 @@ export function confirmArchiveAssessment(
   mode: "codex" | "same-chat" | null,
   continued: boolean,
   pendingObjective?: string,
+  commitments?: ReturnType<typeof archiveCommitmentsSchema.parse>,
+  changed = false,
 ): ThreadWorkAssessment {
   const report = bound?.report;
   const withheld = { ...assessment, archiveReady: false, recap: null };
@@ -181,6 +187,34 @@ export function confirmArchiveAssessment(
       reason: pendingObjective
         ? "The outstanding conversation objective has not been verified."
         : "No completion report or prediction verifies the whole conversation objective.",
+    };
+
+  const latest =
+    commitments?.reduce((max, task) => Math.max(max, task.requestSeq), 0) ?? 0;
+
+  const matches = (items: typeof commitments) =>
+    JSON.stringify(commitments) ===
+    JSON.stringify(
+      items?.map((item) => ({
+        ...item,
+        requestSeq: item.requestSeq || latest,
+        referenceSeq: item.referenceSeq === 0 ? latest : item.referenceSeq,
+      })),
+    );
+
+  if (
+    changed ||
+    !commitments?.length ||
+    commitments.some((item) => item.status === "open" || !item.evidence) ||
+    !matches(objective.commitments) ||
+    (report?.objective && !matches(report.objective.commitments)) ||
+    (assessment.objective && !matches(assessment.objective.commitments))
+  )
+    return {
+      ...withheld,
+      reason: changed
+        ? "Work changed after the last completed turn."
+        : "Every requested task needs current verification or an explicit cancellation.",
     };
 
   if (

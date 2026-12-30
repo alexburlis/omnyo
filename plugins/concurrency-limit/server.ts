@@ -2307,26 +2307,25 @@ export default async function concurrencyLimitPlugin(
     }
 
     const occupied = occupiedSlots(running, threadId);
+    let canOverflow = false;
 
-    if (
-      dispatch &&
-      host &&
-      (context.thread.status === "pending" ||
-        dispatch.experimental_startPlacement !== undefined)
-    ) {
-      const moved = dispatch.experimental_startPlacement === "moved";
+    if (dispatch && host) {
+      const { overflow } = configuration;
+      const placement = dispatch.experimental_startPlacement;
+      const moved = placement === "moved";
 
       const movable =
-        dispatch.experimental_startPlacement === "movable" &&
-        activeOrigin(configuration.overflow, host.id);
+        placement === "movable" && activeOrigin(overflow, host.id);
 
       if (moved || movable) {
+        const intent = executionIntent(dispatch.input.text);
+        canOverflow = movable && !intent.keepLocal;
         await ensureFreshHealth({ staleWhileRevalidate: true });
 
         const problem = placementProblem(
           host.id,
           dispatch.project.id,
-          executionIntent(dispatch.input.text),
+          intent,
           moved,
         );
 
@@ -2334,17 +2333,29 @@ export default async function concurrencyLimitPlugin(
           return waitReason(
             `Waiting for a compatible machine. ${host.name || host.id} (${problem})`,
           );
+      } else if (
+        placement === "movable" &&
+        overflow.enabled &&
+        overflow.origins === undefined
+      ) {
+        canOverflow = homeMachineWord(dispatch.input.text) === null;
       }
     }
 
-    return admission(threadId, host, occupied, dispatch !== false, checkoutKey);
+    return admission(
+      threadId,
+      host,
+      occupied,
+      dispatch && { canOverflow },
+      checkoutKey,
+    );
   }
 
   function admission(
     threadId: string,
     host: { id: string; name: string } | null,
     occupied: ReturnType<typeof occupiedSlots>,
-    dispatch: boolean,
+    dispatch: false | { canOverflow: boolean },
     checkoutKey: string | null = null,
   ): DispatchReadiness {
     const team = api.experimental_team;
@@ -2375,12 +2386,18 @@ export default async function concurrencyLimitPlugin(
       return waiting(waitDecision(globalLimit, "all hosts"));
     }
 
+    const placementWait =
+      dispatch && dispatch.canOverflow
+        ? waitReason("Waiting for a free slot on an eligible machine")
+        : null;
+
     const onHost = occupied.filter((entry) => entry.hostId === hostId);
     const hostLimit = host === null ? null : effectiveLimitFor(host.id);
 
     if (host !== null && hostLimit !== null && onHost.length >= hostLimit) {
       return waiting(
-        waitDecision(hostLimit, `host ${host.name.trim() || host.id}`),
+        placementWait ??
+          waitDecision(hostLimit, `host ${host.name.trim() || host.id}`),
       );
     }
 
@@ -2391,10 +2408,12 @@ export default async function concurrencyLimitPlugin(
     });
 
     if (!checkoutAvailability.allowed) {
-      return waiting({
-        action: "wait",
-        reason: `Waiting for checkout slot (${checkoutAvailability.limit} of ${checkoutAvailability.limit} running on this checkout)`,
-      });
+      return waiting(
+        placementWait ?? {
+          action: "wait",
+          reason: `Waiting for checkout slot (${checkoutAvailability.limit} of ${checkoutAvailability.limit} running on this checkout)`,
+        },
+      );
     }
 
     if (userId !== null) {

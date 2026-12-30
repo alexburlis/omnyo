@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import type { ProviderCliKey } from "@omnyo/host-daemon-contract";
 import {
   appUpdateProgressLabel,
@@ -12,25 +11,47 @@ import {
   pluginAttentionLabel,
   pluginsNeedingAttention,
 } from "@/hooks/usePluginAttention";
-import { useUpdateInventory } from "@/hooks/useUpdateInventory";
+import {
+  useUpdateInventory,
+  type ServiceRestart,
+} from "@/hooks/useUpdateInventory";
 
 export interface StaleProviderItem {
   provider: ProviderCliKey;
   displayName: string;
 }
 
+function serviceRestartSummary(restarts: ServiceRestart[]) {
+  if (!restarts.length) return null;
+
+  const pending = restarts.filter(
+    ({ permissions }) => !permissions.launchAgentRepair.pendingWhenIdle,
+  );
+
+  const queued = pending.length === 0;
+  const affected = queued ? restarts : pending;
+
+  const name =
+    affected.length === 1 ? affected[0]?.host.name : `${affected.length} Macs`;
+
+  return {
+    queued,
+    icon: queued ? "Clock" : "ArrowReloadHorizontal",
+    label: queued
+      ? `Restart queued on ${name}`
+      : `Update requires restart on ${name}`,
+  } as const;
+}
+
 export function useUpdateAttention() {
   const inventory = useUpdateInventory();
 
-  const machineHosts = useMemo(
-    () => inventory.machines.map((machine) => machine.host),
-    [inventory.machines],
-  );
-
   const machineAttention = useMachineAttention(
-    machineHosts,
+    inventory.machines,
     inventory.isLoading,
   );
+
+  const serviceRestart = serviceRestartSummary(inventory.serviceRestarts);
 
   const appUpdate = inventory.appUpdate;
   const updateNowState = omnyoUpdateNowState(appUpdate);
@@ -59,6 +80,11 @@ export function useUpdateAttention() {
 
   const staleProviders = [...staleProvidersByKey.values()];
 
+  const hasOtherUpdates =
+    inventory.desktopUpdateReady ||
+    omnyoUpdateAvailable ||
+    staleProviders.length > 0;
+
   return {
     inventory,
     appUpdate,
@@ -74,6 +100,9 @@ export function useUpdateAttention() {
       null,
     staleProviders,
     machineAttention,
+    serviceRestart,
+    serviceOnlyIcon: hasOtherUpdates ? null : serviceRestart?.icon,
+    hasAnyUpdate: hasOtherUpdates || serviceRestart !== null,
   };
 }
 

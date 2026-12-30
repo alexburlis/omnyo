@@ -308,6 +308,12 @@ it.each([0, 3])(
           )
           .digest("hex");
 
+        expect(inbox).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ threadId: root.id, archiveReady: false }),
+          ]),
+        );
+        expect(work).toMatchObject({ archive: { recommended: false } });
         expect(digest).toMatchSnapshot();
         const queue = observation.counts.queued_thread_messages;
 
