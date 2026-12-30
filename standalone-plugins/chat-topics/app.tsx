@@ -52,7 +52,7 @@ import {
   type InboxEntry,
 } from "./lib/inbox.ts";
 import { type NeedsYouTone } from "./lib/needs-you.ts";
-import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
+import { sidebarSubtitle } from "./lib/subtitle.ts";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
 import {
@@ -345,7 +345,7 @@ function secondLine(item: ChatItem, scoped: boolean): string | null {
   return (
     rowSummary(item.node, item.thread.experimental_subtitle) ??
     (rowWaitsOnYou(item, scoped) || rowIsFailed(item, scoped)
-      ? cleanNeedsYouSubtitle(rowLine(item.node).reason, item.thread.displayTitle)
+      ? sidebarSubtitle(rowLine(item.node).reason, item.thread.displayTitle)
       : null)
   );
 }
@@ -441,11 +441,9 @@ const ChatRow = memo(function ChatRow({
   const summary = secondLine(item, scoped);
 
   const label =
-    dot === "run" && node.thread.work === null
+    (dot === "run" && node.thread.work === null) || node.state === "idle" || node.state === "done"
       ? `${detail.verb} · ${reason}`
-      : (node.state === "idle" || node.state === "done") && summary
-        ? summary
-        : reason;
+      : reason;
 
   const waitsOnYou = rowWaitsOnYou(item, scoped);
   const isFailedRow = rowIsFailed(item, scoped);

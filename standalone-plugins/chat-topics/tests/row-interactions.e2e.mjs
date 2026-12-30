@@ -1521,6 +1521,9 @@ try {
       fixture.patch("active", { isUnread: true });
     });
     await update([archived, result], []);
+    const readyRow = sidebar.getByRole("button", { name: /Completed design/ });
+    await readyRow.waitFor();
+    assert.equal(await readyRow.locator(".ct-inbox-sidebar-sub").count(), 0);
     await button("Queue").click();
     await deck.getByRole("button", { name: /Completed design/ }).click();
     await button("Archive").click();
@@ -3254,12 +3257,21 @@ try {
   }
 
   if (summariesOnly) {
+    const prompt = "May I correct the alerts release filter? The change affects live alerts.";
+    await patchThread("human", { indicatorLabel: prompt });
+
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 800 });
       await frame();
+      const need = row("human");
+      assert.equal(
+        await need.locator(".ct-row-summary").textContent(),
+        "Correct the alerts release filter?",
+      );
+      assert.equal(await need.locator(".ct-row-link").getAttribute("aria-description"), prompt);
       const open = row("pinned");
       assert.equal(await open.locator(".ct-row-title").textContent(), "Pinned chat");
-      assert.equal(await open.locator(".ct-row-summary").textContent(), "Open · Recorded work");
+      assert.equal(await open.locator(".ct-row-summary").textContent(), "Recorded work");
       assert.equal(
         await row("active").locator(".ct-row-summary").count(),
         0,
@@ -3286,8 +3298,16 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
     await frame();
 
+    const draftRail = row("pinned").locator(".ct-rail");
+    assert.ok(
+      await draftRail.evaluate((rail) => parseFloat(getComputedStyle(rail).paddingInlineEnd) >= 24),
+      "a draft reserves menu space at rest",
+    );
+    await patchThread("callback", { status: "idle", indicator: null, runtimeStatus: "idle" });
+    await row("callback").locator(".ct-row-summary").waitFor();
+
     const summaryStyle = () =>
-      row("pinned")
+      row("callback")
         .locator(".ct-row-summary")
         .evaluate((element) => {
           const style = getComputedStyle(element);
@@ -3300,7 +3320,7 @@ try {
         });
 
     const restingSummary = await summaryStyle();
-    await row("pinned").hover();
+    await row("callback").hover();
     await frame();
     const hoverSummary = await summaryStyle();
     assert.equal(restingSummary.maskImage, "none", "resting summary avoids GPU mask layers");
@@ -3342,17 +3362,25 @@ try {
       experimental_work: null,
     });
     await frame();
-    assert.equal(
-      await row("pinned").locator(".ct-row-summary").textContent(),
-      "Unassessed · Work summary unavailable",
+    assert.equal(await row("pinned").locator(".ct-row-summary").count(), 0);
+    await patchThread("pinned", {
+      experimental_work: work("ready-to-archive"),
+      experimental_subtitle: "Earlier result",
+    });
+    await frame();
+    assert.equal(await row("pinned").locator(".ct-row-summary").count(), 0);
+    assert.match(
+      await row("pinned").locator(".ct-row-link").getAttribute("aria-description"),
+      /Ready to archive/,
     );
     await finishRun({
       reportedChecks: [
         "desktop and narrow sidebar show title and current summary on separate lines",
         "a running chat shows only its title",
-        "hover fades the summary under the time and menu",
+        "draft and standard rows reserve space for the menu",
         "Shelf rows show only titles",
-        "repeated title is omitted",
+        "Needs you shows a short question and keeps the full accessible description",
+        "Ready to archive and missing summaries leave no second line",
         "compact rows do not inherit summary markup",
       ],
       digest: true,

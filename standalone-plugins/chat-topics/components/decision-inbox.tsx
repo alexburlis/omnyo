@@ -258,7 +258,7 @@ export function DecisionInbox() {
                   />
                   <span className="ct-decision-queue-copy">
                     <span>{item.title}</span>
-                    <small>{itemContent.sidebarSubtitle}</small>
+                    {itemContent.sidebarSubtitle && <small>{itemContent.sidebarSubtitle}</small>}
                   </span>
                 </span>
                 <small>{names.get(item.projectId) ?? item.projectId}</small>

@@ -39,6 +39,7 @@ import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
 import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
+import { sidebarSubtitle } from "../lib/subtitle.ts";
 import { rowLine, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
@@ -1212,7 +1213,7 @@ function InboxReason({
   text: string;
 }) {
   return (
-    <p className="ctf-row-detail" data-inbox-reason={entry.state} title={text}>
+    <p className="ctf-row-detail" data-inbox-reason={entry.state} title={entry.reason.text}>
       {entry.reason.kind === "recap" && entry.reason.threadId !== entry.threadId ? (
         <a
           className="ctf-row-detail-text underline decoration-dotted"
@@ -1254,7 +1255,6 @@ function newReplies(entry: InboxEntry): ReactNode {
 interface FeedMemberProps {
   item: Item;
   context: FeedContext;
-  groupedWait?: boolean;
   pinKey?: string;
 }
 
@@ -1275,6 +1275,7 @@ function FeedCard(props: FeedMemberProps) {
   const inNeedSection = inboxSection(entry) === "need";
   const line = waitsOnYou || failedRow ? needsYouLine(item) : needsYouSubtitle(entry);
   const summary = inNeedSection ? line : cardSummary(card, context.now);
+  const subtitle = sidebarSubtitle(line, entry.title);
   const proposal = proposalOf(entry);
   const answer = inNeedSection && card.kind === "question" ? context.answerOf(item) : null;
 
@@ -1333,9 +1334,13 @@ function FeedCard(props: FeedMemberProps) {
           onSkip={() => context.skip(item)}
           onOpen={() => context.open(item, false)}
         />
-      ) : line !== null ? (
-        <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
-          {line}
+      ) : subtitle !== null ? (
+        <p
+          className="ctf-row-detail ctf-card-summary"
+          data-inbox-summary=""
+          title={line ?? undefined}
+        >
+          {subtitle}
         </p>
       ) : null}
     </MemoFeedRow>
@@ -1490,7 +1495,6 @@ function FeedRow({
   unfolded = false,
   children,
   overlay,
-  groupedWait = false,
   pinKey,
   context,
 }: FeedRowProps) {
@@ -1530,15 +1534,15 @@ function FeedRow({
     waitCopy !== null
       ? waitCopy.secondary
       : waiting
-        ? waitingSubtitle(entry, groupedWait)
-        : rowDetail;
+        ? waitingSubtitle(entry)
+        : sidebarSubtitle(rowDetail, displayTitle);
 
   const description =
     waitCopy !== null
       ? waitCopy.peekDetail
       : waiting
         ? (waitingLabel(entry, context.now) ?? detail)
-        : detail;
+        : rowDetail;
 
   const titleEdit = useInlineTitleEdit(thread);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
@@ -1736,8 +1740,8 @@ function FeedRow({
           ) : null}
           {progress === null ? null : <RunProgress progress={progress} />}
           {showRunContext ? <RunContext thread={thread} /> : null}
-          {assessment !== null ? (
-            <InboxReason entry={entry} context={context} text={assessment.text} />
+          {assessment?.subtitle ? (
+            <InboxReason entry={entry} context={context} text={assessment.subtitle} />
           ) : null}
           <ThreadUsage usage={context.usage} threadId={threadId} status={thread?.status} />
           {overlay}
@@ -3939,6 +3943,8 @@ export function InboxFeed({
       const peekExtra =
         isInlinePeekWaitItem(item) && activePeekKey === item.key ? PEEK_WAIT_EXTRA_HEIGHT : 0;
 
+      if (feedItemSection(item) === "ready") return DEFAULT_ROW_HEIGHT;
+
       if (item.shown !== null) return CARD_ROW_ESTIMATE + peekExtra;
 
       if (needsYou(item) || isFailedFeedItem(item)) return DETAIL_ROW_ESTIMATE + peekExtra;
@@ -4180,14 +4186,7 @@ export function InboxFeed({
       );
     }
 
-    return (
-      <MemoFeedMember
-        key={entry.key}
-        item={entry.item}
-        context={context}
-        groupedWait={mixedWaits}
-      />
-    );
+    return <MemoFeedMember key={entry.key} item={entry.item} context={context} />;
   };
 
   const renderShelfEntry = (entry: VirtualSectionEntry): ReactNode => {
