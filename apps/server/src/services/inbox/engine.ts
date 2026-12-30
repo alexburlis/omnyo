@@ -8,6 +8,7 @@ import {
 import {
   FAILURE_ERROR_CODES,
   INBOX_GOAL_VERDICT_HOLD_MS,
+  INBOX_TERMINAL_EXIT_EVENT_PREFIX,
   clientTurnRequestIdSchema,
   INBOX_RETRY_DECISION_MS,
   formatErrorWithCode,
@@ -23,7 +24,7 @@ import { resolveFailedTurnDetails } from "../threads/turn-failed.js";
 import { ApiError } from "../../errors.js";
 import { z } from "zod";
 import {
-  findWaitByDispatchRequest,
+  findWaitsByDispatchRequest,
   getOpenTurnMark,
   getOwnerInputByRequest,
   getProducer,
@@ -130,8 +131,30 @@ export function onTurnInputAccepted(
 ): void {
   if (isMaintenanceTurnRequest(db, args)) return;
 
-  if (getTurnMark(db, args.threadId, args.turnId)?.endedAt != null) return;
-  const wait = findWaitByDispatchRequest(db, args.requestId);
+  const existing = getTurnMark(db, args.threadId, args.turnId);
+
+  if (existing?.endedAt != null) return;
+
+  const deliveries = findWaitsByDispatchRequest(
+    db,
+    args.threadId,
+    args.requestId,
+  );
+
+  const wait = deliveries[0];
+  const primaryId = existing ? existing.waitId : wait?.id;
+
+  for (const delivery of deliveries) {
+    if (
+      delivery.id !== primaryId &&
+      delivery.status === "dispatched" &&
+      delivery.explicitPhase === null &&
+      delivery.kind === "event" &&
+      delivery.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
+    )
+      closeWait(db, delivery, "resumed", args.now);
+  }
+
   const withdrawn = wait?.explicitPhase === "closed";
   const predecessorTurnId = acceptExplicitDispatch(db, args);
   bindChatRequests(db, { ...args, predecessorTurnId });
@@ -141,9 +164,8 @@ export function onTurnInputAccepted(
   if (owner !== null && owner.state === "running")
     updateOwnerInputs(db, [owner.id], { turnId: args.turnId }, args.now);
 
+  if (existing !== null) return;
   const mark = getOpenTurnMark(db, args.threadId);
-
-  if (mark !== null && mark.turnId === args.turnId) return;
 
   if (mark !== null) updateTurnMark(db, mark, { endedAt: args.now });
 

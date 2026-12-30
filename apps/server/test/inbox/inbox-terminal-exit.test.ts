@@ -31,7 +31,11 @@ import { onDaemonSocketMessage } from "../../src/ws/daemon-protocol.js";
 import { seedSession } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
+  acceptSteer,
   agentRequest,
+  entryOf,
+  ownerRequest,
+  snapshot,
   endTurn,
   ownerSend,
   pendingSubmitCount,
@@ -393,6 +397,65 @@ describe("thread command terminal completion waits", () => {
       await settleDispatch(world);
 
       expect(getWait(harness.db, wait.id)?.dispatchQueuedMessageId).toBeNull();
+      expect(pendingSubmitCount(world, thread.id)).toBe(0);
+    });
+  });
+
+  it("leaves only pending commands for Stop waiting after multiple exits reach a running turn", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      await ownerSend(world, thread.id, "Run the jobs");
+      const turn = await startSubmittedTurn(world, thread.id);
+      const jobs = [];
+
+      for (let i = 0; i < 3; i++) {
+        const terminal = seedTerminal(world, thread);
+        const response = await registerTerminalWait(world, thread, terminal);
+
+        const { wait } = inboxWaitRegisterResponseSchema.parse(
+          await response.json(),
+        );
+
+        jobs.push({ terminal, wait });
+      }
+
+      for (const { terminal, wait } of jobs.slice(0, 2)) {
+        deliverExit(world, terminal);
+        await settleDispatch(world);
+        const id = getWait(harness.db, wait.id)?.dispatchQueuedMessageId;
+
+        const sent = await ownerRequest(
+          world,
+          `/threads/${thread.id}/queued-messages/${id}/send`,
+          { mode: "steer" },
+        );
+
+        expect(sent.status).toBe(200);
+        await acceptSteer(world, turn);
+      }
+
+      await endTurn(world, turn, "completed");
+
+      for (const { wait } of jobs.slice(0, 2)) {
+        expect(getWait(harness.db, wait.id)?.status).toBe("closed");
+        expect(storedResult(world, wait.id)).toBe("Exit code 0.");
+      }
+
+      const pending = jobs[2]!;
+      const waiting = entryOf(await snapshot(world), thread.id)?.waiting;
+      expect(waiting?.waitId).toBe(pending.wait.id);
+
+      const cancelled = await ownerRequest(world, "/inbox/act", {
+        action: "cancel-wait",
+        threadId: thread.id,
+        waitId: waiting?.waitId,
+      });
+
+      expect(cancelled.status).toBe(200);
+      expect((await snapshot(world)).waiting).toHaveLength(0);
+      deliverExit(world, pending.terminal);
+      await settleDispatch(world);
       expect(pendingSubmitCount(world, thread.id)).toBe(0);
     });
   });

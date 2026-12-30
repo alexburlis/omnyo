@@ -236,6 +236,28 @@ describe("inbox projection", () => {
     expect(projected.waiting?.kind).toBe(expected);
   });
 
+  it("shows how many waits remain while targeting only the first one", () => {
+    const first = wait({ kind: "event", forText: "Build finishes" });
+
+    const second = wait({
+      id: "wait-2",
+      kind: "event",
+      forText: "Tests finish",
+    });
+
+    const project = (...waits: InboxWaitFacts[]) =>
+      projectInboxFamily(family({ waits })).waiting;
+
+    expect(project(first, second)).toMatchObject({
+      waitId: first.id,
+      reason: "2 waits · Build finishes",
+    });
+    expect(project(second)).toMatchObject({
+      waitId: second.id,
+      reason: "Tests finish",
+    });
+  });
+
   it("describes both Mac capacity requirements without exposing the target", () => {
     const condition = {
       key: "capacity",
