@@ -32,6 +32,7 @@ export type MessageDirectiveRegistry = ReadonlyMap<
 >;
 
 export interface MountedMessageDirective {
+  standalone?: boolean;
   attributes: Readonly<Record<string, string>>;
   index: number;
   slot: PluginMessageDirectiveSlot;
@@ -296,7 +297,9 @@ function gluedDirectiveSyntax(registry: MessageDirectiveRegistry): Extension {
 
               const entry = registry.get(name);
 
-              return hasAttributes && entry?.status === "ok"
+              return hasAttributes &&
+                entry?.status === "ok" &&
+                entry.slot.syntax !== "text"
                 ? ok(code)
                 : nok(code);
             },
@@ -346,8 +349,33 @@ export function remarkMessageDirectives(
       typeof file.value === "string" ? file.value : String(file.value ?? "");
 
     mounts.length = 0;
-    visit(tree, (node, index, parent: Parent | undefined) => {
+    // INVARIANT: Decide from the original tree, before block directives split paragraphs.
+    const standalone = new Set<Nodes>();
+
+    if (tree.type === "root") {
+      for (const child of tree.children) {
+        if (
+          child.type === "paragraph" &&
+          child.children.length === 1 &&
+          asDirectiveNode(child.children[0])
+        ) {
+          standalone.add(child.children[0]!);
+        }
+      }
+    }
+
+    const insideLink = new WeakSet<Nodes>();
+    visit(tree, (node, index, parent) => {
       if (parent === undefined || index === undefined) return;
+
+      if (
+        node.type === "link" ||
+        node.type === "linkReference" ||
+        insideLink.has(parent)
+      ) {
+        insideLink.add(node);
+      }
+
       const paragraph = node.type === "paragraph" ? node : null;
 
       const paragraphDirectiveIndex =
@@ -384,6 +412,36 @@ export function remarkMessageDirectives(
       );
 
       const entry = registry.get(name);
+
+      if (entry?.status === "ok" && entry.slot.syntax === "text") {
+        if (
+          directive.type !== "textDirective" ||
+          isGlued ||
+          insideLink.has(node) ||
+          directive.children?.length ||
+          !source.startsWith(`:${name}{`) ||
+          !source.endsWith("}") ||
+          mounts.length >= limit
+        ) {
+          return spliceLiteralDirective(parent, index, directive.type, source);
+        }
+
+        const mountIndex = indexBase + mounts.length;
+        mounts.push({
+          attributes,
+          index: mountIndex,
+          slot: entry.slot,
+          source,
+          standalone: standalone.has(node),
+        });
+        node.data = {
+          ...node.data,
+          hName: MESSAGE_DIRECTIVE_HAST_NAME,
+          hProperties: { [MESSAGE_DIRECTIVE_INDEX_PROPERTY]: mountIndex },
+        };
+
+        return SKIP;
+      }
 
       if (
         (!isGlued && directive.type !== "leafDirective") ||
@@ -444,10 +502,14 @@ export const EMPTY_MOUNTED_MESSAGE_DIRECTIVES: readonly MountedMessageDirective[
 export const MessageDirectiveMountsContext = createContext<{
   mounts: readonly MountedMessageDirective[];
   render: MessageDirectiveRenderContext | null;
+  streamingTail?: boolean;
 }>({ mounts: EMPTY_MOUNTED_MESSAGE_DIRECTIVES, render: null });
 
 export function MessageDirectiveElement(props: MessageDirectiveElementProps) {
-  const { mounts, render } = useContext(MessageDirectiveMountsContext);
+  const { mounts, render, streamingTail } = useContext(
+    MessageDirectiveMountsContext,
+  );
+
   const rawIndex = props["data-directive-index"];
 
   if (rawIndex === undefined || render === null) {
@@ -467,6 +529,9 @@ export function MessageDirectiveElement(props: MessageDirectiveElementProps) {
   const element = (
     <Component
       attributes={attributes}
+      {...(slot.syntax === "text"
+        ? { standalone: Boolean(mount.standalone && !streamingTail) }
+        : {})}
       source={source}
       message={message}
       openWorkspaceFile={openWorkspaceFile}
@@ -478,6 +543,7 @@ export function MessageDirectiveElement(props: MessageDirectiveElementProps) {
       key={`${slot.pluginId}/${slot.id}/${slot.generation}`}
       pluginId={slot.pluginId}
       slotKind="messageDirective"
+      inline={slot.syntax === "text"}
       slotId={slot.id}
       crashFallback={source}
     >

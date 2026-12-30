@@ -23,6 +23,7 @@ import {
   ArtifactTemplateDirective,
   BrowserCompleteDirective,
   CodeCommentDirective,
+  FileCitationDirective,
 } from "./src/message-directives.js";
 import {
   codexMcpPermissionSchema,
@@ -269,6 +270,11 @@ function CodexMcpElicitation(props: PluginPendingInteractionProps) {
 }
 
 export default definePluginApp((app) => {
+  app.slots.messageDirective({
+    id: "codex-file-citation",
+    syntax: "text",
+    component: FileCitationDirective,
+  });
   app.slots.messageDirective({
     id: "browser-complete",
     component: BrowserCompleteDirective,

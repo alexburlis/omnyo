@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import * as fileTransfer from "@omnyo/process-utils/file-transfer";
 import { connectLan, requestLanFile } from "@omnyo/process-utils/lan-route";
 import { registerLanListener } from "../../src/services/machines/lan-listener.js";
 import {
@@ -9,6 +10,7 @@ import {
   noopNotifier,
   createEventId,
   getEnvironment,
+  getPreparingEnvironment,
   getLastStoredProviderThreadId,
   getThread,
   listEvents,
@@ -32,7 +34,7 @@ import {
   PERSONAL_PROJECT_ID,
   managedFileKey,
 } from "@omnyo/domain";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   moveIdleThread,
   listIdleMachines,
@@ -54,6 +56,7 @@ import {
   seedTurnStarted,
 } from "../helpers/seed.js";
 import {
+  listQueuedCommands,
   reportQueuedCommandSuccess,
   waitForQueuedCommand,
 } from "../helpers/commands.js";
@@ -138,9 +141,11 @@ function send(h: TestAppHarness, id: string, expectedEnvironmentId: string) {
   });
 }
 
-it.runIf(process.platform === "darwin")(
-  "moves the active managed version, verifies its bytes on the target and refreshes the reference on the first Send",
-  async () => {
+it
+  .runIf(process.platform === "darwin")
+  .each(["download", "reuse", "corrupt", "cancel"])(
+  "pre-stages only on selection and gates the move on both checks (%s)",
+  async (scenario) => {
     await withTestHarness(async (h) => {
       const { owner, thread, args, environment } = await setup(h, false);
       const session = h.deps.hub.getDaemonSessionIdForHost(to)!;
@@ -227,9 +232,41 @@ it.runIf(process.platform === "darwin")(
         reason: expect.stringContaining("1 attached file"),
       });
 
-      const close = registerLanListener(h.deps, h.rawApp.fetch, {
-        loopbackOnly: true,
+      expect(listQueuedCommands(h, "host.stage_managed_file")).toHaveLength(0);
+      expect(getPreparingEnvironment(h.db, thread.id)).toBeNull();
+
+      // INVARIANT: Only local checks and workspace creation may proceed while verification is pending.
+      let release!: () => void;
+
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
       });
+
+      let requested!: () => void;
+
+      const requestSeen = new Promise<void>((resolve) => {
+        requested = resolve;
+      });
+
+      const matches = fileTransfer.matchesManagedFile;
+
+      const verifying = vi
+        .spyOn(fileTransfer, "matchesManagedFile")
+        .mockImplementationOnce(async (...params) => {
+          await gate;
+
+          return matches(...params);
+        });
+
+      const close = registerLanListener(
+        h.deps,
+        (request) => {
+          if (request.method === "GET") requested();
+
+          return h.rawApp.fetch(request);
+        },
+        { loopbackOnly: true },
+      );
 
       const stage = async (index: number) => {
         const job = await waitForQueuedCommand(
@@ -249,10 +286,20 @@ it.runIf(process.platform === "darwin")(
         });
 
         if (!index) {
+          expect(verifying).toHaveBeenCalledTimes(1);
+          await vi.waitFor(() => {
+            expect(getPreparingEnvironment(h.db, thread.id)?.status).toBe(
+              "provisioning",
+            );
+          });
+          expect(listQueuedCommands(h, "environment.attach")).toHaveLength(0);
+        }
+
+        if (!index && (scenario === "download" || scenario === "corrupt")) {
           const lan = await connectLan(job.command.endpoint);
 
           try {
-            const received = await requestLanFile(
+            const response = requestLanFile(
               lan,
               "/internal/managed-files/" + id,
               {
@@ -260,6 +307,23 @@ it.runIf(process.platform === "darwin")(
                 headers: { "x-omnyo-file-grant": job.command.grant },
               },
             );
+
+            await requestSeen;
+
+            if (scenario === "corrupt")
+              await writeFile(
+                join(directory, "original"),
+                Buffer.alloc(body.length),
+              );
+            release();
+            const received = await response;
+
+            if (scenario === "corrupt") {
+              expect(received.status).toBe(403);
+              expect(await received.text()).toBe("");
+
+              return;
+            }
 
             expect(received.status).toBe(200);
             expect(Buffer.from(await received.arrayBuffer())).toEqual(body);
@@ -281,6 +345,31 @@ it.runIf(process.platform === "darwin")(
         );
 
         await stage(0);
+
+        if (scenario === "reuse" || scenario === "cancel") {
+          expect(listQueuedCommands(h, "environment.attach")).toHaveLength(0);
+
+          if (scenario === "cancel")
+            await moveIdleThread(h.deps, {
+              ...owner,
+              kind: "cancel",
+              moveId: args.moveId,
+            });
+          release();
+        }
+
+        if (scenario === "corrupt" || scenario === "cancel") {
+          expect(await moving).toMatchObject({
+            kind: scenario === "cancel" ? "cancelled" : "failed",
+          });
+          expect(getThread(h.db, thread.id)?.environmentId).toBe(
+            environment.id,
+          );
+          expect(listQueuedCommands(h, "environment.attach")).toHaveLength(0);
+          expect(listQueuedCommands(h, "thread.start")).toHaveLength(0);
+
+          return;
+        }
 
         const attach = await waitForQueuedCommand(
           h,
@@ -328,6 +417,8 @@ it.runIf(process.platform === "darwin")(
           providerThreadId: "new-host",
         });
       } finally {
+        release();
+        verifying.mockRestore();
         await close();
       }
     });

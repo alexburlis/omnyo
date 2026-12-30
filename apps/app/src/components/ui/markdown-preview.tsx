@@ -1987,7 +1987,7 @@ function MarkdownLink(props: MarkdownAnchorProps) {
   const { hasThreadMentions, linkRouting, rewriteLocalhostLinks } =
     useMarkdownMediaConfig();
 
-  const { children, ...anchorProps } = props;
+  const { node: _node, children, ...anchorProps } = props;
 
   const candidates = useMemo(
     () => (hasThreadMentions ? rawThreadIdLabelCandidates(children) : []),
@@ -3439,8 +3439,9 @@ function MarkdownPreviewComponent({
         messageDirectiveMounts?.mounts ??
         EMPTY_MOUNTED_MESSAGE_DIRECTIVES,
       render: messageDirectiveMounts,
+      streamingTail,
     }),
-    [markdownPieces?.mounts, messageDirectiveMounts],
+    [markdownPieces?.mounts, messageDirectiveMounts, streamingTail],
   );
 
   const hasThreadMentions = threadMentions !== undefined;
