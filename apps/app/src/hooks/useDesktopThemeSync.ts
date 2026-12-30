@@ -30,16 +30,34 @@ export function useDesktopThemeSync(): void {
 
     if (!send) return;
 
-    const sync = () => send(readDesktopWindowPalette());
-    const unsubscribe = subscribeAppThemeChange(sync);
-    const observer = new MutationObserver(sync);
+    let frame: number | null = null;
+    let lastSerialized: string | null = null;
+
+    const flush = () => {
+      frame = null;
+      const palette = readDesktopWindowPalette();
+      const serialized = JSON.stringify(palette);
+
+      if (serialized === lastSerialized) return;
+      lastSerialized = serialized;
+      send(palette);
+    };
+
+    const scheduleSync = () => {
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(flush);
+    };
+
+    const unsubscribe = subscribeAppThemeChange(scheduleSync);
+    const observer = new MutationObserver(scheduleSync);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "data-system-accent", "data-window-focused"],
+      attributeFilter: ["class", "data-system-accent"],
     });
-    sync();
+    flush();
 
     return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
       unsubscribe();
       observer.disconnect();
     };
