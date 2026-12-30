@@ -737,6 +737,7 @@ function toThreadListEntryResponse(
 
   return {
     ...thread,
+    agentLaunched: args.thread.launchedByThreadId !== null,
     work: null,
     activity: args.activity,
     queuedWork: args.queuedWork,
