@@ -1,37 +1,14 @@
-import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
+import {
+  makePermissions,
+  makeServiceRestart,
+} from "@/test/fixtures/macos-permissions";
+import { pendingServiceRestarts } from "./useUpdateInventory";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { describe, expect, it } from "vitest";
 import {
   machineAttentionIssue,
   macosPermissionsAttentionIssue,
 } from "./useMachineAttention";
-
-function makePermissions(
-  overrides: Partial<HostMacosPermissionsResponse> = {},
-): HostMacosPermissionsResponse {
-  return {
-    platform: "darwin",
-    checkedAt: "2026-12-09T12:00:00.000Z",
-    overall: "ready",
-    fullDiskAccess: { status: "granted" },
-    launchAgentAttribution: {
-      status: "appBundle",
-      plistPath: "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
-      label: "app.omnyo.coordinator",
-      currentProgram: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-      appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-      appBundleInstalled: true,
-      plistUpdatedPendingRestart: false,
-      canRepairInApp: false,
-    },
-    caughtIssues: [],
-    launchAgentRepair: {
-      pendingWhenIdle: false,
-      activeThreadCount: 0,
-    },
-    ...overrides,
-  };
-}
 
 describe("macosPermissionsAttentionIssue", () => {
   const macHost = makeHost({ id: "host_mac", name: "Mac Pro" });
@@ -61,34 +38,35 @@ describe("macosPermissionsAttentionIssue", () => {
     ).toBeNull();
   });
 
-  it("reports a replaced app before any command fails and until the service reloads", () => {
-    const permissions = makePermissions({
-      overall: "needsAttention",
-      launchAgentAttribution: {
-        ...makePermissions().launchAgentAttribution,
-        plistUpdatedPendingRestart: true,
-        canRepairInApp: true,
-      },
-    });
-
-    expect(macosPermissionsAttentionIssue(macHost, permissions)).toMatchObject({
-      serviceRestart: { hostName: "Mac Pro", queued: false },
-      label:
-        "Restart the background service on Mac Pro to finish updating Omnyo",
-      targetPath: "/settings/machines/host_mac#macos-permissions",
-    });
+  it("routes an app restart to Updates alone and clears it when current", () => {
+    const { permissions } = makeServiceRestart();
+    const machine = { host: macHost, macosPermissions: permissions };
+    expect(pendingServiceRestarts([machine])).toEqual([
+      { host: macHost, permissions },
+    ]);
+    expect(macosPermissionsAttentionIssue(macHost, permissions)).toBeNull();
     expect(
-      macosPermissionsAttentionIssue(macHost, {
-        ...permissions,
-        launchAgentRepair: { pendingWhenIdle: true, activeThreadCount: 2 },
-      }),
-    ).toMatchObject({
-      serviceRestart: { hostName: "Mac Pro", queued: true },
-      label: "Background service restart queued on Mac Pro",
-    });
+      pendingServiceRestarts([
+        { ...machine, macosPermissions: makePermissions() },
+      ]),
+    ).toEqual([]);
     expect(
-      macosPermissionsAttentionIssue(macHost, makePermissions()),
-    ).toBeNull();
+      pendingServiceRestarts([
+        { ...machine, host: makeHost({ status: "disconnected" }) },
+        { ...machine, host: makeHost({ type: "ephemeral" }) },
+        { ...machine, macosPermissions: { ...permissions, platform: "linux" } },
+        {
+          ...machine,
+          macosPermissions: {
+            ...permissions,
+            launchAgentAttribution: {
+              ...permissions.launchAgentAttribution,
+              status: "standaloneNode",
+            },
+          },
+        },
+      ]),
+    ).toEqual([]);
   });
 
   it("routes denied Full Disk Access issues to the machine settings page", () => {
@@ -147,7 +125,6 @@ describe("macosPermissionsAttentionIssue", () => {
 
     expect(dynamicCaught?.label).toBe("Mac Pro blocked Automation");
     expect(dynamicCaught?.key).not.toBe(baseline?.key);
-    expect(dynamicCaught).not.toHaveProperty("serviceRestart");
   });
 
   it("removes a dismissed warning while preserving independent permission problems", () => {
@@ -167,6 +144,22 @@ describe("macosPermissionsAttentionIssue", () => {
       ],
     });
 
+    const withRestart = {
+      ...makeServiceRestart().permissions,
+      caughtIssues: permissions.caughtIssues,
+    };
+
+    expect(macosPermissionsAttentionIssue(macHost, withRestart)?.label).toBe(
+      "Mac Pro blocked Automation",
+    );
+    expect(
+      macosPermissionsAttentionIssue(macHost, withRestart, () => true),
+    ).toBeNull();
+    expect(
+      pendingServiceRestarts([
+        { host: macHost, macosPermissions: withRestart },
+      ]),
+    ).toHaveLength(1);
     expect(
       macosPermissionsAttentionIssue(macHost, permissions, () => true),
     ).toBeNull();
@@ -180,36 +173,6 @@ describe("macosPermissionsAttentionIssue", () => {
         () => true,
       )?.label,
     ).toBe("Check Full Disk Access on Mac Pro");
-  });
-
-  it("keeps a pending update visible alongside a blocked or dismissed command", () => {
-    const permissions = makePermissions({
-      overall: "needsAttention",
-      launchAgentAttribution: {
-        ...makePermissions().launchAgentAttribution,
-        plistUpdatedPendingRestart: true,
-      },
-      caughtIssues: [
-        {
-          permission: "automation",
-          source: "command",
-          summary: "Automation blocked",
-          detail: "Permission denied.",
-          targetPath: null,
-          threadId: "thr_1",
-          detectedAt: "2026-12-09T19:00:00.000Z",
-          occurrenceCount: 1,
-        },
-      ],
-    });
-
-    for (const dismissed of [false, true]) {
-      expect(
-        macosPermissionsAttentionIssue(macHost, permissions, () => dismissed),
-      ).toMatchObject({
-        serviceRestart: { hostName: "Mac Pro", queued: false },
-      });
-    }
   });
 
   it("identifies the next service action and distinguishes grants in the attention key", () => {
@@ -276,7 +239,6 @@ describe("macosPermissionsAttentionIssue", () => {
     expect(switchOnly?.label).toBe(
       "Switch the background service on Mac Pro to Omnyo.app",
     );
-    expect(pendingRestart).not.toHaveProperty("serviceRestart");
     expect(pendingRestart?.label).toBe(
       "Restart the background service on Mac Pro to apply macOS permissions",
     );

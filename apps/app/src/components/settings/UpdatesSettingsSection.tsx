@@ -5,6 +5,10 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { useMacosPermissionsActions } from "@/hooks/queries/macos-permissions-queries";
+import { isLaunchAgentRepairBusy } from "@/components/permissions/macos-permissions-presentation";
+import { getMacosPermissionsRoutePath } from "@/lib/route-paths";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import type { ProviderInfo } from "@omnyo/domain";
@@ -99,6 +103,7 @@ import { useRetryHostUpdate } from "@/hooks/mutations/host-mutations";
 import {
   useUpdateInventory,
   type UpdateInventoryMachine,
+  type ServiceRestart,
 } from "@/hooks/useUpdateInventory";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
@@ -1708,6 +1713,65 @@ export function MachineUpdateRow({
   );
 }
 
+function ServiceRestartRow({ host, permissions }: ServiceRestart) {
+  const { actionError, canRepairLaunchAgent, repairLaunchAgent, repairPhase } =
+    useMacosPermissionsActions({
+      hostId: host.id,
+      settingsTarget: "machine",
+      attribution: permissions.launchAgentAttribution,
+      pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
+    });
+
+  const queued = repairPhase === "scheduled_when_idle";
+  const busy = isLaunchAgentRepairBusy(repairPhase);
+
+  return (
+    <UpdatesRow
+      leading={
+        <Icon
+          name={queued ? "Clock" : "ArrowReloadHorizontal"}
+          className="size-4"
+          aria-hidden
+        />
+      }
+      actions={
+        queued ? (
+          <RowStateCaption state="in-progress">Restart queued</RowStateCaption>
+        ) : canRepairLaunchAgent && !permissions.workerSetup ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            aria-label={`Restart background service on ${host.name}`}
+            onClick={() => void repairLaunchAgent("auto")}
+          >
+            {busy ? "Restarting…" : "Restart service"}
+          </Button>
+        ) : (
+          <Button asChild size="sm" variant="outline">
+            <Link to={getMacosPermissionsRoutePath(host.id)}>Review setup</Link>
+          </Button>
+        )
+      }
+    >
+      <span className="min-w-0">
+        <span className="block truncate font-medium">{host.name}</span>
+        <span className="block text-xs text-muted-foreground">
+          {queued
+            ? "The Omnyo service will restart when chats finish."
+            : "Restart the background service to finish updating Omnyo."}
+        </span>
+        {actionError ? (
+          <span role="alert" className="block text-xs text-destructive-text">
+            {actionError}
+          </span>
+        ) : null}
+      </span>
+    </UpdatesRow>
+  );
+}
+
 export function OmnyoUpdatesCard({
   children,
   headerAction,
@@ -2194,7 +2258,10 @@ export function UpdatesSettingsSection() {
     isDesktop && appUpdate !== undefined && !isDesktopOwnedServer(appUpdate);
 
   const hasUpdateWork =
-    appUpdateVisible || hasProviderUpdates || hasStalledMachine;
+    appUpdateVisible ||
+    inventory.serviceRestarts.length > 0 ||
+    hasProviderUpdates ||
+    hasStalledMachine;
 
   const fleetIsHealthy = relevantFleetMachines.length === 0;
 
@@ -2322,6 +2389,9 @@ export function UpdatesSettingsSection() {
           {serverRunsSeparately ? serverAppRow : appRow}
         </MobileUpdateLogin>
         {serverRunsSeparately ? desktopClientRow : null}
+        {inventory.serviceRestarts.map((restart) => (
+          <ServiceRestartRow key={restart.host.id} {...restart} />
+        ))}
       </OmnyoUpdatesCard>
 
       <SettingsWithControl

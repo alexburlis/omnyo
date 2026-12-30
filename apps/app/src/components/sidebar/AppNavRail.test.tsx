@@ -104,7 +104,7 @@ import {
   PrimaryPluginNavUnreadDot,
   type AppBrowser,
 } from "./AppNavRail";
-import type { ServiceRestart } from "@/hooks/useMachineAttention";
+import { makeServiceRestart } from "@/test/fixtures/macos-permissions";
 import { SidebarFooterBar } from "./SidebarFooterBar";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
@@ -127,7 +127,8 @@ const mocks = vi.hoisted(() => ({
   navigate: (() => {}) as NavigateFunction,
   connectionProblem: null as { label: string } | null,
   machineAttentionLabel: null as string | null,
-  serviceRestarts: [] as ServiceRestart[],
+  appUpdateAvailable: true,
+  serviceRestarts: [] as ReturnType<typeof makeServiceRestart>[],
   desktopInfo: null as {
     pendingVersion: string | null;
     latestVersion: string | null;
@@ -190,7 +191,8 @@ vi.mock("@/components/tools/ResourceSidebar", () => ({
 
 vi.mock("@/hooks/useUpdateInventory", () => ({
   useUpdateInventory: () => ({
-    appUpdateAvailable: true,
+    appUpdateAvailable: mocks.appUpdateAvailable,
+    serviceRestarts: mocks.serviceRestarts,
     systemVersion: { currentVersion: "1.0.1" },
     desktopInfo: mocks.desktopInfo,
     desktopUpdateReady: mocks.desktopInfo !== null,
@@ -210,7 +212,6 @@ vi.mock("@/hooks/useMachineAttention", () => ({
       ? null
       : mocks.machineAttentionLabel,
     issueLabel: mocks.machineAttentionLabel,
-    serviceRestarts: mocks.serviceRestarts,
     acknowledge: mocks.acknowledgeMachines,
   }),
 }));
@@ -536,6 +537,7 @@ beforeEach(() => {
   mocks.connectionProblem = null;
   mocks.machineAttentionLabel = null;
   mocks.serviceRestarts = [];
+  mocks.appUpdateAvailable = true;
   mocks.desktopInfo = null;
   mocks.pendingApprovals = 0;
   setPluginSlotRegistrations(
@@ -2432,51 +2434,62 @@ describe("Rail account card and hover outline", () => {
     expect(reportBugSpy).toHaveBeenCalledTimes(1);
   });
 
-  const restart: ServiceRestart = {
-    hostName: "Mac Pro",
-    queued: false,
-    targetPath: "/settings/machines/host_mac#macos-permissions",
-  };
+  it.each([false, true])(
+    "uses only the existing Updates button for a service restart (other updates: %s)",
+    (otherUpdates) => {
+      mocks.appUpdateAvailable = otherUpdates;
+      mocks.serviceRestarts = [makeServiceRestart()];
+      renderRail("/", { teamRole: "owner" });
+      const bar = screen.getByTestId("sidebar-footer-bar");
+      const footer = within(bar);
 
-  it("keeps the footer restart link alongside updates after machine warnings are acknowledged", () => {
-    mocks.machineAttentionLabel = "Mac Pro blocked Automation";
-    mocks.acknowledgeMachines();
-    mocks.serviceRestarts = [restart];
+      const updates = footer.getByRole("button", {
+        name: /Update requires restart on Mac Pro/,
+      });
+
+      expect(updates.closest(".sidebar-tray")).toBe(bar);
+      expect(footer.queryAllByRole("button", { name: /updates?/i })).toEqual([
+        updates,
+      ]);
+      expect(footer.queryByRole("link")).toBeNull();
+      expect(
+        updates
+          .querySelector('[data-slot="nav-badge"]')
+          ?.getAttribute("data-tone"),
+      ).toBe("attention");
+      expect(
+        footer
+          .getByTestId("rail-machines-button")
+          .querySelector('[data-slot="nav-badge"]'),
+      ).toBeNull();
+      fireEvent.click(updates);
+      expect(pathname()).toBe("/settings/updates");
+      expect(mocks.acknowledgeMachines).not.toHaveBeenCalled();
+    },
+  );
+
+  it("shows a queued restart on the same button without an action dot", () => {
+    mocks.appUpdateAvailable = false;
+    mocks.serviceRestarts = [makeServiceRestart("Mac Pro", true)];
     renderRail("/", { teamRole: "owner" });
-    const footer = within(screen.getByTestId("sidebar-footer-bar"));
-    const link = footer.getByRole("link", { name: /Update requires restart/ });
-    expect(link.textContent).toContain("Mac Pro · Omnyo service");
-    expect(link.getAttribute("href")).toBe(
-      "/settings/machines/host_mac#macos-permissions",
-    );
-    expect(footer.getByRole("button", { name: "View updates" })).toBeDefined();
-    fireEvent.click(link);
-    expect(pathname()).toBe("/settings/machines/host_mac");
-    expect(mocks.acknowledgeMachines).toHaveBeenCalledTimes(1);
+
+    const button = screen.getByRole("button", {
+      name: /Restart queued on Mac Pro/,
+    });
+
+    expect(button.querySelector('[data-slot="nav-badge"]')).toBeNull();
   });
 
-  it("shows a queued restart without asking for another restart", () => {
-    mocks.serviceRestarts = [{ ...restart, queued: true }];
-    renderRail("/", { teamRole: "owner" });
-    expect(
-      screen.getByRole("link", { name: /Restart queued/ }).textContent,
-    ).toContain("Mac Pro");
-    expect(screen.queryByText("Update requires restart")).toBeNull();
-  });
-
-  it("summarizes multiple Macs without hiding a restart that still needs action", () => {
+  it("counts Macs that need action separately from queued restarts", () => {
     mocks.serviceRestarts = [
-      { ...restart, queued: true },
-      {
-        hostName: "MacBook",
-        queued: false,
-        targetPath: "/settings/machines/host_laptop#macos-permissions",
-      },
+      makeServiceRestart("Mac Pro", true),
+      makeServiceRestart("MacBook"),
+      makeServiceRestart("Studio"),
     ];
     renderRail("/", { teamRole: "owner" });
-    const link = screen.getByRole("link", { name: /Update requires restart/ });
-    expect(link.textContent).toContain("2 Macs");
-    expect(link.getAttribute("href")).toBe("/settings/machines");
+    expect(
+      screen.getByRole("button", { name: /Update requires restart on 2 Macs/ }),
+    ).toBeDefined();
   });
 
   it("puts the Machines button after the avatar and opens Settings → Machines from it", async () => {
@@ -2512,9 +2525,11 @@ describe("Rail account card and hover outline", () => {
   it.each(["member", "admin"] as const)(
     "keeps update notices without restricted actions for a %s",
     async (teamRole) => {
-      mocks.serviceRestarts = [restart];
+      mocks.serviceRestarts = [makeServiceRestart()];
       renderRail("/", { teamRole });
-      expect(screen.queryByText("Update requires restart")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /restart on Mac Pro/i }),
+      ).toBeNull();
       expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
       expect(
         screen.getByTestId("rail-account-dot").getAttribute("data-tone"),

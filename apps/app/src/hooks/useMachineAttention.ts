@@ -5,9 +5,9 @@ import type { Host } from "@omnyo/domain";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import {
   macosPermissionDisplayLabel,
-  useHostsMacosPermissions,
   useMacosIssueDismissed,
 } from "@/hooks/queries/macos-permissions-queries";
+import type { UpdateInventoryMachine } from "@/hooks/useUpdateInventory";
 import { hostCanRetryUpdate } from "@/lib/host-update-status";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import {
@@ -15,14 +15,7 @@ import {
   getSettingsRoutePath,
 } from "@/lib/route-paths";
 
-export interface ServiceRestart {
-  hostName: string;
-  queued: boolean;
-  targetPath: string;
-}
-
 export interface MachineAttentionIssue {
-  serviceRestart?: ServiceRestart;
   key: string;
   label: string;
   offline: boolean;
@@ -109,11 +102,12 @@ export function macosPermissionsAttentionIssue(
   );
 
   if (
-    reported.length > 0 &&
+    (reported.length > 0 ||
+      (attribution.status === "appBundle" &&
+        attribution.plistUpdatedPendingRestart)) &&
     caughtIssues.length === 0 &&
     fdaStatus !== "denied" &&
-    attribution.status !== "standaloneNode" &&
-    !attribution.plistUpdatedPendingRestart
+    attribution.status !== "standaloneNode"
   )
     return null;
   const topCaughtIssue = caughtIssues[0] ?? null;
@@ -128,30 +122,11 @@ export function macosPermissionsAttentionIssue(
     caughtIssues.map((issue) => [issue.permission, issue.occurrenceCount]),
   ]);
 
-  const targetPath = getMacosPermissionsRoutePath(host.id);
-
-  // INVARIANT: A pending switch from standalone Node is setup, not an app update.
-  const serviceRestart =
-    attribution.status === "appBundle" && attribution.plistUpdatedPendingRestart
-      ? {
-          hostName: host.name,
-          queued: permissions.launchAgentRepair.pendingWhenIdle,
-          targetPath,
-        }
-      : null;
-
   let label: string;
 
   if (topCaughtIssue !== null) {
     label = `${host.name} blocked ${macosPermissionDisplayLabel(topCaughtIssue.permission)}`;
-  } else if (serviceRestart) {
-    label = serviceRestart.queued
-      ? `Background service restart queued on ${host.name}`
-      : `Restart the background service on ${host.name} to finish updating Omnyo`;
-  } else if (
-    attribution.status === "standaloneNode" ||
-    attribution.plistUpdatedPendingRestart
-  ) {
+  } else if (attribution.status === "standaloneNode") {
     if (!attribution.appBundleInstalled) {
       label = `Install Omnyo on ${host.name} to use app permissions`;
     } else if (attribution.plistUpdatedPendingRestart) {
@@ -167,31 +142,25 @@ export function macosPermissionsAttentionIssue(
     key,
     label,
     offline: false,
-    targetPath,
-    ...(serviceRestart && { serviceRestart }),
+    targetPath: getMacosPermissionsRoutePath(host.id),
   };
 }
 
 export function useMachineAttention(
-  hosts: Host[],
+  machines: UpdateInventoryMachine[],
   isLoading: boolean,
 ): {
   label: string | null;
   issueLabel: string | null;
-  serviceRestarts: ServiceRestart[];
   acknowledge: () => void;
   targetPath?: string;
 } {
   const [acknowledged, setAcknowledged] = useAtom(acknowledgedIssuesAtom);
   const isDismissed = useMacosIssueDismissed();
 
-  const macosPermissionsByHost = useHostsMacosPermissions(hosts, {
-    enabled: !isLoading,
-  });
-
   const issues = useMemo(
     () =>
-      hosts.flatMap((host) => {
+      machines.flatMap(({ host, macosPermissions }) => {
         const result: MachineAttentionIssue[] = [];
         const lifecycleIssue = machineAttentionIssue(host);
 
@@ -201,7 +170,7 @@ export function useMachineAttention(
 
         const permissionsIssue = macosPermissionsAttentionIssue(
           host,
-          macosPermissionsByHost.get(host.id),
+          macosPermissions,
           isDismissed,
         );
 
@@ -211,11 +180,11 @@ export function useMachineAttention(
 
         return result;
       }),
-    [hosts, isDismissed, macosPermissionsByHost],
+    [machines, isDismissed],
   );
 
   useEffect(() => {
-    if (isLoading || hosts.length === 0) return;
+    if (isLoading || machines.length === 0) return;
 
     const remaining = acknowledged.filter((key) =>
       issues.some((issue) => issue.key === key),
@@ -224,7 +193,7 @@ export function useMachineAttention(
     if (remaining.length !== acknowledged.length) {
       setAcknowledged(remaining);
     }
-  }, [acknowledged, hosts.length, isLoading, issues, setAcknowledged]);
+  }, [acknowledged, machines.length, isLoading, issues, setAcknowledged]);
 
   const unacknowledged = issues.filter(
     (issue) => !acknowledged.includes(issue.key),
@@ -246,8 +215,6 @@ export function useMachineAttention(
 
   return {
     issueLabel,
-    // INVARIANT: Acknowledging a machine warning does not finish an update.
-    serviceRestarts: issues.flatMap((issue) => issue.serviceRestart ?? []),
     label: unacknowledged.length === 0 ? null : issueLabel,
     acknowledge: () => setAcknowledged(issues.map((issue) => issue.key)),
     targetPath,

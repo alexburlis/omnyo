@@ -23,6 +23,7 @@ import type {
 } from "@/hooks/useUpdateInventory";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { makeServiceRestart } from "@/test/fixtures/macos-permissions";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
 
 const { inventoryStore, runningJobKeyStore } = vi.hoisted(() => {
@@ -76,7 +77,7 @@ vi.mock("@/components/provider-cli/provider-cli-install", async () => {
 });
 
 function setInventory(inventory: Partial<UpdateInventory>) {
-  act(() => inventoryStore.set(inventory));
+  act(() => inventoryStore.set({ serviceRestarts: [], ...inventory }));
 }
 
 vi.mock("@/lib/sdk", async () => {
@@ -244,6 +245,36 @@ describe("SidebarUpdatesBadge", () => {
   it("renders nothing when no update needs attention", () => {
     const result = renderBadge({});
     expect(result.container.innerHTML).toBe("");
+  });
+
+  it("includes service restarts in the unified Updates badge without a duplicate machine warning", () => {
+    const restart = makeServiceRestart();
+
+    const machines = [
+      machine({ host: restart.host, macosPermissions: restart.permissions }),
+    ];
+
+    renderBadge({ machines, serviceRestarts: [restart] });
+    const badge = screen.getByTestId("sidebar-updates-badge");
+    expect(badge.getAttribute("aria-label")).toBe(
+      "Update requires restart on Mac Pro",
+    );
+    expect(badge.getAttribute("href")).toBe("/settings/updates");
+    expect(screen.queryByTestId("sidebar-machines-attention-badge")).toBeNull();
+
+    setInventory({
+      machines,
+      serviceRestarts: [restart],
+      appUpdateAvailable: true,
+    });
+    expect(badge.getAttribute("aria-label")).toContain(
+      "Server update available",
+    );
+    expect(badge.getAttribute("aria-label")).toContain(
+      "Update requires restart on Mac Pro",
+    );
+    setInventory({ machines: [] });
+    expect(screen.queryByTestId("sidebar-updates-badge")).toBeNull();
   });
 
   it("shows one compact update button with itemized tooltip linking to Settings", async () => {

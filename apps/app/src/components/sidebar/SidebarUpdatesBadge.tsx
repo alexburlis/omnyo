@@ -55,7 +55,7 @@ const COMPACT_WARNING_CLASS = cn(
 function UpdateChipContent({
   icon,
 }: {
-  icon: "Download" | "ArrowReloadHorizontal";
+  icon: "Download" | "ArrowReloadHorizontal" | "Clock";
 }) {
   return (
     <span className="relative flex size-3.5 shrink-0 items-center justify-center max-md:pointer-coarse:size-5">
@@ -92,6 +92,9 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
     desktopVersion,
     staleProviders,
     machineAttention,
+    serviceRestart,
+    serviceOnlyIcon,
+    hasAnyUpdate,
   } = useUpdateAttention();
 
   const providerUpdateRunning = inventory.machines.some((machine) =>
@@ -102,12 +105,7 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
     ),
   );
 
-  if (
-    !omnyoUpdateAvailable &&
-    !desktopUpdateReady &&
-    staleProviders.length === 0 &&
-    machineAttention.label === null
-  ) {
+  if (!hasAnyUpdate && machineAttention.label === null) {
     return null;
   }
 
@@ -131,10 +129,9 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
     staleProviders.map((stale) => stale.displayName),
   )} ${staleProviders.length === 1 ? "update" : "updates"} available`;
 
-  const hasAnyUpdate =
-    omnyoUpdateAvailable || desktopUpdateReady || staleProviders.length > 0;
-
   const updateSummaryItems: string[] = [];
+
+  if (serviceRestart) updateSummaryItems.push(serviceRestart.label);
 
   if (desktopUpdateReady) {
     updateSummaryItems.push(
@@ -274,11 +271,12 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
                     ) : (
                       <UpdateChipContent
                         icon={
-                          desktopUpdateReady &&
+                          serviceOnlyIcon ??
+                          (desktopUpdateReady &&
                           !omnyoUpdateAvailable &&
                           staleProviders.length === 0
                             ? "ArrowReloadHorizontal"
-                            : "Download"
+                            : "Download")
                         }
                       />
                     )}
