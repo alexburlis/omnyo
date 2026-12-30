@@ -770,4 +770,190 @@ describe("canonical completed-root projection reuse", () => {
       closeFixture(db);
     }
   });
+
+  it("keeps latest bounded and caches completed roots with mid-turn steers, extension state, and delegated children (thr_7vt6gqa3ut model)", () => {
+    const fixture = setup();
+    const { db, thread, emit, root, maxSeq } = fixture;
+
+    try {
+      emit("turn/started", "giant-root", {});
+      emit("thread/extensionState/updated", null, {
+        kind: "provider-codex/goal",
+        value: { status: "active" },
+      });
+
+      for (let index = 0; index < 80; index += 1) {
+        emit("item/completed", "giant-root", {
+          item: {
+            type: "commandExecution",
+            id: `giant-cmd-${index}`,
+            command: `step ${index}`,
+            cwd: "/inert/root",
+            approvalStatus: null,
+            status: "completed",
+            aggregatedOutput: "α🦊漢".repeat(120),
+            exitCode: 0,
+            durationMs: 1,
+          },
+        });
+      }
+
+      const steerRequestId = encodeClientTurnRequestIdNumber(101);
+      emit("client/turn/requested", null, {
+        direction: "outbound",
+        source: "tell",
+        initiator: "user",
+        senderThreadId: null,
+        requestId: steerRequestId,
+        input: [{ type: "text", text: "mid-turn steer" }],
+        target: { kind: "steer", expectedTurnId: "giant-root" },
+        request: { method: "turn/steer", params: {} },
+        execution: { model: "gpt-5" },
+      });
+      emit("turn/input/accepted", "giant-root", {
+        clientRequestId: steerRequestId,
+        source: "tell",
+        initiator: "user",
+      });
+      emit(
+        "item/started",
+        "giant-root",
+        {
+          item: {
+            type: "toolCall",
+            id: "delegate-1",
+            tool: "Agent",
+            arguments: { prompt: "child work" },
+            status: "pending",
+          },
+        },
+        { itemId: "delegate-1", itemKind: "toolCall" },
+      );
+      emit(
+        "turn/started",
+        "child-1",
+        { parentToolCallId: "delegate-1" },
+        { parentToolCallId: "delegate-1" },
+      );
+      emit(
+        "item/completed",
+        "child-1",
+        {
+          item: {
+            type: "agentMessage",
+            id: "child-msg-1",
+            text: "child finished",
+          },
+        },
+        { parentToolCallId: "delegate-1", itemId: "child-msg-1" },
+      );
+      emit(
+        "turn/completed",
+        "child-1",
+        { status: "completed" },
+        { parentToolCallId: "delegate-1" },
+      );
+      emit(
+        "item/completed",
+        "giant-root",
+        {
+          item: {
+            type: "toolCall",
+            id: "delegate-1",
+            tool: "Agent",
+            arguments: { prompt: "child work" },
+            status: "completed",
+          },
+        },
+        { itemId: "delegate-1", itemKind: "toolCall" },
+      );
+      emit("turn/completed", "giant-root", { status: "completed" });
+
+      root("newer-root", 3, true);
+
+      const capturedTip = maxSeq();
+
+      const first = buildThreadTimelineWithProfile(db, thread, {
+        compactionOfferEnabled: false,
+        completedTurnDisplay: "collapse",
+        deferContent: true,
+        eventBudget: 25,
+        includeClearedContextHistory: false,
+        includeDiagnosticOperations: false,
+        includeNestedRows: true,
+        maxInlineOutputChars: 32_000,
+        maxSeq: capturedTip,
+        page: { kind: "latest", segmentLimit: 1 },
+        cacheCompletedRoots: true,
+      });
+
+      expect(first.response.timelinePage.hasOlderRows).toBe(true);
+      expect(
+        first.completedRootProjections.map((p) => p.rootTurnId),
+      ).not.toHaveLength(0);
+
+      const full = buildThreadTimelineWithProfile(db, thread, {
+        compactionOfferEnabled: false,
+        completedTurnDisplay: "collapse",
+        deferContent: true,
+        eventBudget: 1500,
+        includeClearedContextHistory: false,
+        includeDiagnosticOperations: false,
+        includeNestedRows: true,
+        maxInlineOutputChars: 32_000,
+        maxSeq: capturedTip,
+        page: { kind: "latest", segmentLimit: 20 },
+        cacheCompletedRoots: true,
+      });
+
+      expect(full.completedRootProjections.map((p) => p.rootTurnId)).toContain(
+        "giant-root",
+      );
+      storeCompletedRootProjections(
+        db,
+        thread.id,
+        full.completedRootProjections,
+      );
+      clearTimelineSelectionMemo(db);
+
+      const cached = payloadReads(db, () =>
+        build(db, thread, capturedTip, true),
+      );
+
+      expect(cached.result.response).toEqual(full.response);
+      expect(cached.bytes).toBeLessThan(32_000);
+    } finally {
+      closeFixture(db);
+    }
+  });
+
+  it("still caches a revisioned completed root when activeThinking belongs to an unrelated newer turn", () => {
+    const fixture = openChildFixture();
+    const { db, thread, emit, maxSeq } = fixture;
+
+    try {
+      emit("turn/started", "newer-active", {});
+      emit(
+        "item/started",
+        "newer-active",
+        {
+          item: {
+            type: "reasoning",
+            id: "newer-reasoning",
+            summary: ["thinking on newer turn"],
+            content: [],
+          },
+        },
+        { itemId: "newer-reasoning", itemKind: "reasoning" },
+      );
+
+      const built = build(db, thread, maxSeq(), true);
+
+      expect(built.completedRootProjections.map((p) => p.rootTurnId)).toContain(
+        "giant",
+      );
+    } finally {
+      closeFixture(db);
+    }
+  });
 });

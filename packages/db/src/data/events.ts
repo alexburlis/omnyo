@@ -2306,6 +2306,14 @@ const latestThreadStateCaches = new WeakMap<
   LatestThreadStateCache
 >();
 
+export function trimLatestThreadStateCache(db: DbConnection): void {
+  const cache = latestThreadStateCaches.get(db);
+
+  if (cache === undefined) return;
+  cache.entries.clear();
+  cache.totalBytes = 0;
+}
+
 function estimateLatestThreadStateCacheEntryBytes(
   key: string,
   rewriteEpoch: string,

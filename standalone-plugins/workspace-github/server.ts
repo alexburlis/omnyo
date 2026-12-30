@@ -300,7 +300,13 @@ const pullSchema = z
 
 const retentionContract = defineRpcContract({
   gitRetentionEvidence: {
-    input: z.object({ repo: repoNameSchema, projectId: nonBlankStringSchema }).strict(),
+    input: z
+      .object({
+        repo: repoNameSchema,
+        projectId: nonBlankStringSchema,
+        candidateBranches: z.array(z.string().min(1)).max(500).optional(),
+      })
+      .strict(),
     output: gitRetentionResult,
   },
 });
@@ -2879,7 +2885,6 @@ export default async function plugin(api: PluginApi) {
       throw ghUnavailable(`sync failed for all ${failed} repo(s); last error: ${lastFailure}`);
     }
 
-    invalidateRepoCatalog();
     const total = [...synced.values()].reduce((sum, count) => sum + count, 0);
     const activeRepoNames = new Set<string>();
 
@@ -3361,10 +3366,14 @@ export default async function plugin(api: PluginApi) {
     return true;
   }
 
+  const verifiedRetentionOrigins = new Map<string, number>();
+  const RETENTION_ORIGIN_CACHE_TTL_MS = 5 * 60_000;
+  const RETENTION_ORIGIN_CACHE_MAX = 128;
+
   api.rpc.register(
     retentionContract,
     {
-      async gitRetentionEvidence({ repo, projectId }, context) {
+      async gitRetentionEvidence({ repo, projectId, candidateBranches }, context) {
         const caller = context.experimental_caller;
 
         if (caller.kind !== "plugin" || caller.pluginId !== "omnyo--storage-retention")
@@ -3372,8 +3381,15 @@ export default async function plugin(api: PluginApi) {
 
         const signal = context.experimental_signal;
         const key = repo.toLowerCase();
+        const originCacheKey = `${projectId}\0${key}`;
 
         async function requireOrigin() {
+          const cachedUntil = verifiedRetentionOrigins.get(originCacheKey);
+
+          if (cachedUntil !== undefined && cachedUntil > Date.now()) {
+            return;
+          }
+
           const [{ primaryHostId: hostId }, projects] = await Promise.all([
             api.sdk.system.config(),
             api.sdk.projects.list({ includePersonal: true }),
@@ -3398,11 +3414,28 @@ export default async function plugin(api: PluginApi) {
             return repos.some((entry) => entry.repo.toLowerCase() === key);
           }
 
+          const rememberOrigin = () => {
+            if (verifiedRetentionOrigins.size >= RETENTION_ORIGIN_CACHE_MAX) {
+              const oldest = verifiedRetentionOrigins.keys().next().value;
+
+              if (oldest !== undefined) verifiedRetentionOrigins.delete(oldest);
+            }
+
+            verifiedRetentionOrigins.set(
+              originCacheKey,
+              Date.now() + RETENTION_ORIGIN_CACHE_TTL_MS,
+            );
+          };
+
           const sources = project.sources.flatMap((source) =>
             source.type === "local_path" && source.hostId === hostId ? [source.path] : [],
           );
 
-          if (await matches(sources)) return;
+          if (await matches(sources)) {
+            rememberOrigin();
+
+            return;
+          }
 
           for (let offset = 0; ; offset += 100) {
             const page = await api.sdk.environments.list({ hostId, limit: 100, offset });
@@ -3413,7 +3446,11 @@ export default async function plugin(api: PluginApi) {
                 : [],
             );
 
-            if (await matches(roots)) return;
+            if (await matches(roots)) {
+              rememberOrigin();
+
+              return;
+            }
 
             if (page.length < 100) throw unavailable;
           }
@@ -3426,7 +3463,14 @@ export default async function plugin(api: PluginApi) {
           const raw = await gh(gitRetentionArgs(repo), 30_000, signal);
           const evidence = gitRetentionEvidence(repo, raw);
 
-          const verified = evidence.merged.length
+          const candidateSet = candidateBranches === undefined ? null : new Set(candidateBranches);
+
+          const needsBranchList =
+            candidateSet === null
+              ? evidence.merged.length > 0
+              : candidateSet.size > 0 && evidence.merged.some((pr) => candidateSet.has(pr.branch));
+
+          const verified = needsBranchList
             ? verifyBranchList(evidence, await gh(branchListArgs(repo), 30_000, signal))
             : evidence;
 

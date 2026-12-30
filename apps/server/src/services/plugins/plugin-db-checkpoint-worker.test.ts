@@ -72,4 +72,55 @@ describe("registerPluginDatabaseForBackgroundCheckpoint", () => {
       db.close();
     }
   }, 20_000);
+
+  it("truncates a WAL exceeding 8 MB", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omnyo-plugin-ckpt-trunc-"));
+    tempDirs.push(dir);
+    const dbPath = join(dir, "data.db");
+
+    const db = new Database(dbPath);
+    db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = NORMAL");
+    db.pragma("wal_autocheckpoint = 0");
+    db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT)");
+    const insert = db.prepare("INSERT INTO items (body) VALUES (?)");
+    const chunk = "y".repeat(4096);
+
+    const insertMany = db.transaction(() => {
+      for (let i = 0; i < 2400; i += 1) {
+        insert.run(chunk);
+      }
+    });
+
+    insertMany();
+
+    const walPath = `${dbPath}-wal`;
+    expect(statSync(walPath).size).toBeGreaterThan(8 * 1024 * 1024);
+
+    const unregister = registerPluginDatabaseForBackgroundCheckpoint(dbPath);
+
+    try {
+      const deadline = Date.now() + 15_000;
+      let truncated = false;
+
+      while (Date.now() < deadline) {
+        try {
+          if (statSync(walPath).size < 1024 * 1024) {
+            truncated = true;
+            break;
+          }
+        } catch {
+          truncated = true;
+          break;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
+      expect(truncated).toBe(true);
+    } finally {
+      unregister();
+      db.close();
+    }
+  }, 20_000);
 });

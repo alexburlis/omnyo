@@ -447,17 +447,31 @@ function listPromptBannerActivityCandidateRows(
   deps: ThreadPromptBannerDeps,
   threads: readonly Thread[],
 ): StoredEventRow[] {
-  const threadIds = threads.map((thread) => thread.id);
+  const codexThreadIds: string[] = [];
+  const claudeThreadIds: string[] = [];
+
+  for (const thread of threads) {
+    if (thread.providerId === "claude-code") {
+      claudeThreadIds.push(thread.id);
+    } else {
+      codexThreadIds.push(thread.id);
+    }
+  }
 
   const latestGoalRows = [
-    LEGACY_CODEX_GOAL_EXTENSION_KIND,
-    CLAUDE_GOAL_EXTENSION_KIND,
-  ].flatMap((kind) =>
-    listLatestThreadStateEventRowsByThreadIds(deps.db, {
-      threadIds,
-      kind,
-    }),
-  );
+    ...(codexThreadIds.length > 0
+      ? listLatestThreadStateEventRowsByThreadIds(deps.db, {
+          threadIds: codexThreadIds,
+          kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
+        })
+      : []),
+    ...(claudeThreadIds.length > 0
+      ? listLatestThreadStateEventRowsByThreadIds(deps.db, {
+          threadIds: claudeThreadIds,
+          kind: CLAUDE_GOAL_EXTENSION_KIND,
+        })
+      : []),
+  ];
 
   const openAcceptedRows = listOpenTurnInputAcceptedRowsByThreadIds(deps.db, {
     threadIds: threads

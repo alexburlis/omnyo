@@ -166,6 +166,7 @@ export interface TimelineRootCacheContext {
   threadId: string;
   status: ThreadStatus;
   maxSeq: number;
+  includeDiagnosticOperations?: boolean;
   snapshotIdentity?: string;
   interruptionSequence?: number | null;
 }
@@ -385,7 +386,31 @@ const STABLE_ROOT_EVENT_TYPES = new Set([
   "item/plan/delta",
   "item/toolCall/progress",
   "item/mcpToolCall/progress",
+  "provider/error",
 ]);
+
+const NON_TIMELINE_THREAD_EVENT_TYPES = new Set([
+  "thread/tokenUsage/updated",
+  "thread/contextWindowUsage/updated",
+  "thread/extensionState/updated",
+  "thread/goal/updated",
+  "thread/goal/cleared",
+]);
+
+const DIAGNOSTIC_THREAD_EVENT_TYPES = new Set([
+  "provider/warning",
+  "provider/unhandled",
+  "provider.env-resolved",
+]);
+
+function activeThinkingTurnId(
+  activeThinking: { id: string } | null,
+): string | null {
+  if (activeThinking === null) return null;
+  const match = /\|turn:([^|]+)\|parent:/u.exec(activeThinking.id);
+
+  return match?.[1] ?? null;
+}
 
 export function collectCompletedRootProjections(
   db: DbConnection,
@@ -516,8 +541,11 @@ export function collectCompletedRootProjections(
           meta.seq <= last &&
           (event.scope.kind === "turn"
             ? !members.has(event.scope.turnId)
-            : event.type !== "thread/tokenUsage/updated" &&
-              event.type !== "thread/contextWindowUsage/updated" &&
+            : !NON_TIMELINE_THREAD_EVENT_TYPES.has(event.type) &&
+              !(
+                !cache.includeDiagnosticOperations &&
+                DIAGNOSTIC_THREAD_EVENT_TYPES.has(event.type)
+              ) &&
               !(
                 event.type === "client/turn/requested" &&
                 requestSet.has(event.requestId)
@@ -547,7 +575,14 @@ export function collectCompletedRootProjections(
       pendingItems.size > 0 ||
       !projected.every(settled);
 
-    if (revisioned && auxiliaryState.activeThinking !== null) continue;
+    const thinkingTurnId = activeThinkingTurnId(auxiliaryState.activeThinking);
+
+    if (
+      revisioned &&
+      auxiliaryState.activeThinking !== null &&
+      (thinkingTurnId === null || members.has(thinkingTurnId))
+    )
+      continue;
 
     const identity = revisioned ? snapshotIdentity(db, cache) : cache.identity;
 

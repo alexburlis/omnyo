@@ -59,6 +59,7 @@ interface CatalogEntry {
   bindingVersion: number;
   bytes: number;
   failedUntil: number | null;
+  failureCount: number;
   discovery: CatalogDiscovery;
 }
 
@@ -77,7 +78,9 @@ export const COMMAND_CATALOG_RECONCILE_MS = 120_000;
 
 const COMMAND_CATALOG_CHANGED_RETRY_MS = 1_000;
 
-const COMMAND_CATALOG_FAILURE_RETRY_MS = 30_000;
+const COMMAND_CATALOG_FAILURE_BACKOFF_MS = [
+  30_000, 60_000, 120_000, 300_000,
+] as const;
 
 export class ProjectCommandCatalogs {
   private readonly entries = new Map<string, CatalogEntry>();
@@ -413,6 +416,7 @@ export class ProjectCommandCatalogs {
         bindingVersion: 0,
         bytes: Buffer.byteLength(JSON.stringify(snapshot)),
         failedUntil: null,
+        failureCount: 0,
         discovery: { kind: "idle" },
       };
       this.entries.set(scope.key, entry);
@@ -439,6 +443,8 @@ export class ProjectCommandCatalogs {
     entry.snapshot = this.defaults(scope);
     entry.bytes = Buffer.byteLength(JSON.stringify(entry.snapshot));
     entry.failedUntil = null;
+    entry.failureCount = 0;
+    this.clearRetryTimer(entry.scope.key);
     entry.bindingVersion++;
 
     if (entry.discovery.kind === "pending") {
@@ -504,6 +510,8 @@ export class ProjectCommandCatalogs {
       if (reason === "binding" && binding === "current") {
         entry.bindingVersion++;
         entry.failedUntil = null;
+        entry.failureCount = 0;
+        this.clearRetryTimer(entry.scope.key);
       }
 
       if (entry.discovery.kind === "pending") {
@@ -513,10 +521,12 @@ export class ProjectCommandCatalogs {
       }
 
       if (
-        reason === "reconcile" &&
+        (reason === "reconcile" || reason === "source") &&
         entry.failedUntil !== null &&
         Date.now() < entry.failedUntil
       ) {
+        this.scheduleRetryAt(entry, entry.failedUntil - Date.now());
+
         return;
       }
 
@@ -770,6 +780,8 @@ export class ProjectCommandCatalogs {
 
         entry.snapshot = snapshot;
         entry.failedUntil = null;
+        entry.failureCount = 0;
+        this.clearRetryTimer(entry.scope.key);
 
         if (changed) this.changed();
 
@@ -854,21 +866,66 @@ export class ProjectCommandCatalogs {
           : "Failed to refresh commands",
       },
     };
-    entry.failedUntil = Date.now() + COMMAND_CATALOG_FAILURE_RETRY_MS;
+
+    const delay =
+      COMMAND_CATALOG_FAILURE_BACKOFF_MS[
+        Math.min(
+          entry.failureCount,
+          COMMAND_CATALOG_FAILURE_BACKOFF_MS.length - 1,
+        )
+      ]!;
+
+    entry.failureCount += 1;
+    entry.failedUntil = Date.now() + delay;
     const bytes = Buffer.byteLength(JSON.stringify(entry.snapshot));
     this.bytes += bytes - entry.bytes;
     entry.bytes = bytes;
-    this.deps.logger.warn(
-      {
-        projectId: entry.scope.request.projectId,
-        providerId: entry.scope.request.provider,
-        hostId: entry.scope.hostId,
-        code: entry.snapshot.error.code,
+
+    const logFields = {
+      projectId: entry.scope.request.projectId,
+      providerId: entry.scope.request.provider,
+      hostId: entry.scope.hostId,
+      code: entry.snapshot.error.code,
+      failureCount: entry.failureCount,
+      retryAfterMs: delay,
+      error: error instanceof Error ? error.message : String(error),
+    };
+
+    if (unchanged) {
+      this.deps.logger.debug(logFields, "Command catalog refresh failed");
+    } else {
+      this.deps.logger.warn(logFields, "Command catalog refresh failed");
+      this.changed();
+    }
+
+    this.scheduleRetryAt(entry, delay);
+  }
+
+  private clearRetryTimer(key: string): void {
+    const timer = this.retryTimers.get(key);
+
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    this.retryTimers.delete(key);
+  }
+
+  private scheduleRetryAt(entry: CatalogEntry, delayMs: number): void {
+    const key = entry.scope.key;
+
+    if (this.retryTimers.has(key) || this.disposed) return;
+
+    const timer = setTimeout(
+      () => {
+        this.retryTimers.delete(key);
+
+        if (this.disposed || this.entries.get(key) !== entry) return;
+        this.maintain(entry, "reconcile");
       },
-      "Command catalog refresh failed",
+      Math.max(0, delayMs),
     );
 
-    if (!unchanged) this.changed();
+    timer.unref?.();
+    this.retryTimers.set(key, timer);
   }
 
   private changed(): void {

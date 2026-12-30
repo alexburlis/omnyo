@@ -46,7 +46,7 @@ const FAST_ZSTD = {
   params: { [constants.ZSTD_c_compressionLevel]: 1 },
 };
 
-const CACHE_BYTES = 24 * 1024 * 1024;
+const CACHE_BYTES = 12 * 1024 * 1024;
 
 const CACHE_ENTRIES = 12;
 
@@ -734,6 +734,8 @@ interface CachedChunk {
   expiresAt: number;
 }
 
+const DEFAULT_HISTORY_CHUNK_POOL_BYTES = 24 * 1024 * 1024;
+
 /** One bounded pool per hub or proxy. The sender retains digests only. */
 export class HistoryChunks {
   private readonly entries = new Map<string, CachedChunk>();
@@ -742,7 +744,7 @@ export class HistoryChunks {
 
   constructor(
     private readonly side: "sender" | "receiver",
-    private readonly maxBytes = MAX_HISTORY_BYTES,
+    private readonly maxBytes = DEFAULT_HISTORY_CHUNK_POOL_BYTES,
   ) {}
 
   has(scope: string): boolean {

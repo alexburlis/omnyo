@@ -1862,6 +1862,8 @@ interface ThreadStorageDeletionWait {
 
 const threadStorageDeletionWaits = new Map<string, ThreadStorageDeletionWait>();
 
+const loggedOfflineStorageDeletionHosts = new Set<string>();
+
 const threadStorageDeletionFailureCounts = new Map<
   string,
   { hostId: string; count: number }
@@ -2089,11 +2091,30 @@ export function requestThreadStorageDeletion(
       if (Date.now() < wait.retryAt) return;
     } else {
       if (!deps.hub.hasDaemonForHost(environment.hostId)) return;
+      loggedOfflineStorageDeletionHosts.delete(environment.hostId);
       deps.logger.info(
         hostLogFields,
         "Thread storage deletion resumed after its host reconnected",
       );
     }
+  }
+
+  if (!deps.hub.hasDaemonForHost(environment.hostId)) {
+    threadStorageDeletionWaits.set(thread.id, {
+      hostId: environment.hostId,
+      phase: "pending",
+      retryAt: null,
+    });
+
+    if (!loggedOfflineStorageDeletionHosts.has(environment.hostId)) {
+      loggedOfflineStorageDeletionHosts.add(environment.hostId);
+      deps.logger.debug(
+        hostLogFields,
+        "Thread storage deletion is waiting for its host to reconnect",
+      );
+    }
+
+    return;
   }
 
   threadStorageDeletionWaits.delete(thread.id);
@@ -2166,10 +2187,14 @@ export function requestThreadStorageDeletion(
             phase: "pending",
             retryAt: null,
           });
-          deps.logger.warn(
-            { ...hostLogFields, err: error },
-            "Thread storage deletion is waiting for its host to reconnect",
-          );
+
+          if (!loggedOfflineStorageDeletionHosts.has(environment.hostId)) {
+            loggedOfflineStorageDeletionHosts.add(environment.hostId);
+            deps.logger.debug(
+              { ...hostLogFields, err: error },
+              "Thread storage deletion is waiting for its host to reconnect",
+            );
+          }
 
           return;
         }
@@ -3130,6 +3155,70 @@ async function stopThreadExplicitly(
       ["queue-changed"],
       audienceForThread(deps.db, thread.id),
     );
+
+  if (options.requireStopped === false) {
+    const current = getThread(deps.db, thread.id);
+
+    if (
+      current !== null &&
+      environment !== null &&
+      hasLiveThreadRuntime(deps, current)
+    ) {
+      markThreadStopRequested(
+        deps,
+        {
+          environmentId: environment.id,
+          hostId: environment.hostId,
+          threadId: thread.id,
+          interruptionReason: interruptionReason ?? "manual-stop",
+        },
+        true,
+      );
+    }
+
+    void (async () => {
+      try {
+        await revokeThreadDesktopBrowserControl(deps, thread.id);
+
+        const failure = await threadStopRequestDeduper.run(thread.id, () =>
+          stopThreadUntilSettled(deps, thread.id, environment, {
+            interruptionReason: interruptionReason ?? "manual-stop",
+            forceForUpdate:
+              options.intent === "app-update"
+                ? options.forceForUpdate
+                : undefined,
+          }),
+        );
+
+        if (failure === "unconfirmed" || failure === null) {
+          return;
+        }
+
+        const stillRunning = getThread(deps.db, thread.id)?.status;
+
+        if (
+          continuationId !== null &&
+          (stillRunning === "active" ||
+            stillRunning === "starting" ||
+            hasThreadUpdateBackgroundWork(deps.db, thread.id))
+        ) {
+          deleteQueuedThreadMessage(deps.db, deps.hub, continuationId);
+        }
+
+        deps.logger.warn(
+          { err: failure.error, threadId: thread.id, intent: failure.intent },
+          "Background thread stop settlement failed",
+        );
+      } catch (error) {
+        deps.logger.warn(
+          { err: error, threadId: thread.id },
+          "Background thread stop failed",
+        );
+      }
+    })();
+
+    return;
+  }
 
   await revokeThreadDesktopBrowserControl(deps, thread.id);
 

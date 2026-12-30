@@ -22,6 +22,7 @@ import {
   githubRetryAt,
   GitHubAppClient,
   GitHubAppError,
+  OPERATION_PERMISSIONS,
 } from "@omnyo/server-contract/github-app-issuer";
 import { createKeyedLock } from "../lib/async-deduper.js";
 import { createAsyncTtlMemo } from "../lib/async-ttl-memo.js";
@@ -93,7 +94,7 @@ export const BROKER_GITHUB_OPERATIONS: ReadonlySet<GitHubAppOperation> =
 
 const TOKEN_CACHE_EXPIRY_BUFFER_MS = 5 * 60_000;
 
-const STATUS_CACHE_TTL_MS = 60_000;
+const STATUS_CACHE_TTL_MS = 300_000;
 
 const STORAGE_CACHE_TTL_MS = 60_000;
 
@@ -385,11 +386,38 @@ export function createIntegration(
       ? `custom:${config.appId}:${config.installationId}:${JSON.stringify(config.repositories)}`
       : `relay:${account!.serverId}:${account!.baseUrl}:${account!.credential}`;
 
-    const cacheKey = `${configFingerprint}\0${normalizedRepo}\0${request.operation}`;
+    const repoCachePrefix = `${configFingerprint}\0${normalizedRepo}\0`;
+    const cacheKey = `${repoCachePrefix}${request.operation}`;
+    const nowMs = Date.now();
     const cached = tokenCache.get(cacheKey);
 
-    if (cached !== undefined && cached.refreshBeforeMs > Date.now()) {
+    if (cached !== undefined && cached.refreshBeforeMs > nowMs) {
       return { token: cached.token, cacheHit: true };
+    }
+
+    if (request.operation === "git-retention-read") {
+      const required = OPERATION_PERMISSIONS["git-retention-read"];
+
+      for (const [key, entry] of tokenCache) {
+        if (!key.startsWith(repoCachePrefix) || entry.refreshBeforeMs <= nowMs)
+          continue;
+
+        const candidateOp = key.slice(
+          repoCachePrefix.length,
+        ) as GitHubAppOperation;
+
+        const perms = OPERATION_PERMISSIONS[candidateOp];
+
+        if (
+          perms !== undefined &&
+          Object.values(perms).every((level) => level === "read") &&
+          Object.entries(required).every(
+            ([scope, level]) => perms[scope] === level,
+          )
+        ) {
+          return { token: entry.token, cacheHit: true };
+        }
+      }
     }
 
     const pending = tokenInFlight.get(cacheKey);

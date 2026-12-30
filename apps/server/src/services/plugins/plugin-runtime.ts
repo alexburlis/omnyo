@@ -3711,7 +3711,17 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
 
     for (const service of plugin.services) {
-      runService(row.id, service);
+      const targetId = row.id;
+      const targetPlugin = plugin;
+      setImmediate(() => {
+        if (
+          shuttingDown ||
+          loaded.get(targetId) !== targetPlugin ||
+          targetPlugin.stopping.signal.aborted
+        )
+          return;
+        runService(targetId, service);
+      });
     }
 
     if (!needsConfiguration.has(row.id)) {

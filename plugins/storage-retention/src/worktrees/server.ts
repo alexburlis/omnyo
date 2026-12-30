@@ -421,6 +421,12 @@ export function registerWorktrees(
       record.snapshot === activeSnapshot &&
       readRetention().revision === policy.revision;
 
+    const eligible: Array<{
+      entry: (typeof entries)[number];
+      rules: ReturnType<typeof projectPolicy>;
+      githubRepo: string;
+    }> = [];
+
     for (const entry of entries) {
       const { projectId, repo } = entry;
       const rules = projectPolicy(policy, projectId);
@@ -448,97 +454,142 @@ export function registerWorktrees(
         continue;
       }
 
-      let issue =
-        "Couldn’t verify pull requests. Check the Workspace GitHub connection and repository settings.";
+      eligible.push({ entry, rules, githubRepo });
+    }
 
-      try {
-        const checkedAt = Date.now();
+    const RETENTION_PREFETCH_CONCURRENCY = 4;
 
-        const evidence = await api.sdk.plugins.callRpc({
-          pluginId: "workspace-github",
-          method: "gitRetentionEvidence",
-          input: { repo: githubRepo, projectId },
-          outputSchema: verificationResult,
-        });
+    for (
+      let offset = 0;
+      offset < eligible.length;
+      offset += RETENTION_PREFETCH_CONCURRENCY
+    ) {
+      if (!current() || scanFlight || cleaning) return;
 
-        if (evidence.repo.toLowerCase() !== githubRepo)
-          throw new Error("Repository changed.");
+      const batch = eligible.slice(
+        offset,
+        offset + RETENTION_PREFETCH_CONCURRENCY,
+      );
 
-        if ("blocked" in evidence) {
-          if (evidence.blocked === "excluded")
-            skippedRepos.push({
-              projectId,
-              repo: githubRepo,
-              reason: "excluded",
-            });
-          else
-            review.issues.push(
-              githubRepo +
-                " · The workspace GitHub App has no access to this repository. Cleanup skipped.",
-            );
-          continue;
-        }
+      const prefetched = await Promise.all(
+        batch.map(async (item) => {
+          const checkedAt = Date.now();
 
-        const candidates = selectCandidates(
-          entry,
-          rules,
-          evidence,
-          review,
-          started,
-        );
-
-        for (const candidate of candidates) {
-          if (!current() || scanFlight || cleaning) return;
-          issue =
-            "Couldn’t confirm the current machine or active chats. The next scheduled scan will check again.";
-          const input = await envelope(candidate);
-
-          if (!current() || scanFlight || cleaning) return;
-
-          if (input.metadata.hostId !== scanHost)
-            throw new Error("Host changed");
-
-          if (Date.now() - checkedAt > 60_000) {
-            issue = "GitHub verification took too long. Cleanup skipped.";
-            throw new Error("Stale evidence");
-          }
-
-          cleaning = true;
+          const candidateBranches = item.entry
+            .repo!.branches.map((branch) => branch.name)
+            .filter((name) => !item.rules.protectedBranches.has(name));
 
           try {
-            issue =
-              "Couldn’t confirm cleanup for " +
-              candidate.pull.branch +
-              ". Check project ownership and rescan to see the current local state.";
+            const evidence = await api.sdk.plugins.callRpc({
+              pluginId: "workspace-github",
+              method: "gitRetentionEvidence",
+              input: {
+                repo: item.githubRepo,
+                projectId: item.entry.projectId,
+                candidateBranches,
+              },
+              outputSchema: verificationResult,
+            });
 
-            const outcome = await host.call(
-              "cleanIntegrated",
-              input,
-              options(input),
-            );
+            return { item, checkedAt, ok: true as const, evidence };
+          } catch (error) {
+            return { item, checkedAt, ok: false as const, error };
+          }
+        }),
+      );
 
-            result.removed.push(...outcome.removed);
-            result.skipped.push(...outcome.skipped);
-            const skipped = outcome.skipped[0];
+      for (const fetched of prefetched) {
+        if (!current() || scanFlight || cleaning) return;
+        const { entry, rules, githubRepo } = fetched.item;
+        const { projectId } = entry;
+        const checkedAt = fetched.checkedAt;
 
-            if (skipped)
-              review.items.push({
+        let issue =
+          "Couldn’t verify pull requests. Check the Workspace GitHub connection and repository settings.";
+
+        try {
+          if (!fetched.ok) throw fetched.error;
+          const evidence = fetched.evidence;
+
+          if (evidence.repo.toLowerCase() !== githubRepo)
+            throw new Error("Repository changed.");
+
+          if ("blocked" in evidence) {
+            if (evidence.blocked === "excluded")
+              skippedRepos.push({
                 projectId,
                 repo: githubRepo,
-                branch: candidate.pull.branch,
-                reason: skipped.reason,
+                reason: "excluded",
               });
-            updateCleanup(outcome, {
-              ...result,
-              finishedAt: new Date().toISOString(),
-            });
-            activeSnapshot = snapshot();
-          } finally {
-            cleaning = false;
+            else
+              review.issues.push(
+                githubRepo +
+                  " · The workspace GitHub App has no access to this repository. Cleanup skipped.",
+              );
+            continue;
           }
+
+          const candidates = selectCandidates(
+            entry,
+            rules,
+            evidence,
+            review,
+            started,
+          );
+
+          for (const candidate of candidates) {
+            if (!current() || scanFlight || cleaning) return;
+            issue =
+              "Couldn’t confirm the current machine or active chats. The next scheduled scan will check again.";
+            const input = await envelope(candidate);
+
+            if (!current() || scanFlight || cleaning) return;
+
+            if (input.metadata.hostId !== scanHost)
+              throw new Error("Host changed");
+
+            if (Date.now() - checkedAt > 60_000) {
+              issue = "GitHub verification took too long. Cleanup skipped.";
+              throw new Error("Stale evidence");
+            }
+
+            cleaning = true;
+
+            try {
+              issue =
+                "Couldn’t confirm cleanup for " +
+                candidate.pull.branch +
+                ". Check project ownership and rescan to see the current local state.";
+
+              const outcome = await host.call(
+                "cleanIntegrated",
+                input,
+                options(input),
+              );
+
+              result.removed.push(...outcome.removed);
+              result.skipped.push(...outcome.skipped);
+              const skipped = outcome.skipped[0];
+
+              if (skipped)
+                review.items.push({
+                  projectId,
+                  repo: githubRepo,
+                  branch: candidate.pull.branch,
+                  reason: skipped.reason,
+                });
+              updateCleanup(outcome, {
+                ...result,
+                finishedAt: new Date().toISOString(),
+              });
+              activeSnapshot = snapshot();
+            } finally {
+              cleaning = false;
+            }
+          }
+        } catch {
+          review.issues.push(githubRepo + " · " + issue);
         }
-      } catch {
-        review.issues.push(githubRepo + " · " + issue);
       }
     }
 

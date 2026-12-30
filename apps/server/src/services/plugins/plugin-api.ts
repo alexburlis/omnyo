@@ -1305,10 +1305,10 @@ export function createPluginApi(options: {
       database.pragma("auto_vacuum = INCREMENTAL");
       database.pragma("journal_mode = WAL");
       database.pragma("synchronous = NORMAL");
-      database.pragma("cache_size = -4096");
+      database.pragma("cache_size = -1024");
       database.pragma("mmap_size = 16777216");
       database.pragma("wal_autocheckpoint = 0");
-      database.pragma("journal_size_limit = 67108864");
+      database.pragma("journal_size_limit = 8388608");
       database.pragma("busy_timeout = 5000");
 
       stopDatabaseCheckpoint = registerPluginDatabaseForBackgroundCheckpoint(
