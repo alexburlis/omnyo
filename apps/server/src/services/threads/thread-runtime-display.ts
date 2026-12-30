@@ -2,7 +2,7 @@ import {
   readActiveThreadServiceTiers,
   readThreadServiceTier,
 } from "./thread-session-options.js";
-import type { ThreadWorkFacts } from "./thread-work-facts.js";
+import { ThreadWorkFacts } from "./thread-work-facts.js";
 import { getLastExecutionOptions } from "./thread-events.js";
 import { buildThreadWorkSummaries } from "./thread-work.js";
 import {
@@ -610,39 +610,38 @@ function buildThreadActivityStateByThreadId(
   return result;
 }
 
-function buildThreadQueuedWorkByThreadId(
-  deps: ThreadRuntimeDisplayDeps,
-  threads: readonly Thread[],
-): Map<string, ThreadQueuedWork> {
-  const result = new Map<string, ThreadQueuedWork>();
+function queuedWorkFromFacts(
+  facts: ThreadWorkFacts,
+  id: string,
+): ThreadQueuedWork {
+  let state: ThreadQueuedWork = "none";
 
-  for (const counts of listQueuedThreadMessageCountsByThreadIds(deps.db, {
-    threadIds: threads.map((thread) => thread.id),
-  })) {
-    if (counts.queuedMessageCount === 0) continue;
-    result.set(
-      counts.threadId,
-      counts.failedQueuedMessageCount > 0 ? "failed" : "waiting",
-    );
+  for (const entry of facts.queue.get(id) ?? []) {
+    if (entry.payloadKind === "retry") continue;
+
+    if (entry.failureReason !== null) return "failed";
+    state = "waiting";
   }
 
-  return result;
+  return state;
 }
 
 export function toThreadListEntryResponses(
   deps: ThreadPromptBannerDeps,
   args: ToThreadListEntryResponsesArgs,
 ): ThreadListEntry[] {
-  const { entries, attentionFacts } = buildThreadListEntriesWithoutWork(
-    deps,
-    args,
-  );
+  const workFacts = args.workFacts ?? new ThreadWorkFacts(deps.db);
+
+  const { entries, attentionFacts } = buildThreadListEntriesWithoutWork(deps, {
+    ...args,
+    workFacts,
+  });
 
   const summaries = buildThreadWorkSummaries(
     deps,
     entries,
     attentionFacts,
-    args.workFacts,
+    workFacts,
   );
 
   return entries.map((entry) => ({
@@ -653,7 +652,7 @@ export function toThreadListEntryResponses(
 
 function buildThreadListEntriesWithoutWork(
   deps: ThreadRuntimeDisplayDeps,
-  args: ToThreadListEntryResponsesArgs,
+  args: ToThreadListEntryResponsesArgs & { workFacts: ThreadWorkFacts },
 ): {
   entries: ThreadListEntry[];
   attentionFacts: ReturnType<typeof readThreadAttentionFacts>;
@@ -677,10 +676,7 @@ function buildThreadListEntriesWithoutWork(
     args.now,
   );
 
-  const queuedWorkByThreadId = buildThreadQueuedWorkByThreadId(
-    deps,
-    args.threads,
-  );
+  args.workFacts.ensure(ids);
 
   const serviceTiers = readActiveThreadServiceTiers(
     deps.db,
@@ -694,7 +690,7 @@ function buildThreadListEntriesWithoutWork(
   const entries = args.threads.map((thread) => {
     const entry = toThreadListEntryResponse({
       activity: activityByThreadId.get(thread.id) ?? EMPTY_THREAD_ACTIVITY,
-      queuedWork: queuedWorkByThreadId.get(thread.id) ?? "none",
+      queuedWork: queuedWorkFromFacts(args.workFacts, thread.id),
       waitingForHost:
         thread.environmentHostId !== null &&
         waitingHosts.has(thread.environmentHostId),
