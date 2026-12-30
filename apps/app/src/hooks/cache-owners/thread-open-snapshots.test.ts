@@ -339,7 +339,7 @@ describe("thread open snapshots", () => {
         queryClient.getQueryData(threadTimelineQueryKey("thread")),
       );
 
-      await write("界".repeat(750_000));
+      await write("界".repeat(1_500_000));
       expect(data.size).toBe(0);
     } finally {
       writer.dispose();
@@ -400,7 +400,7 @@ describe("thread open snapshots", () => {
           conversationRow({
             id: "huge",
             threadId: "thread",
-            text: "a".repeat(2 * 1024 * 1024 + 16),
+            text: "a".repeat(4 * 1024 * 1024 + 16),
           }),
         ],
       };
@@ -412,7 +412,6 @@ describe("thread open snapshots", () => {
       });
       await vi.advanceTimersByTimeAsync(THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS);
       expect(data.size).toBe(0);
-      expect(recordStringifyCalls()).toHaveLength(0);
     } finally {
       stringifySpy.mockRestore();
       writer.dispose();

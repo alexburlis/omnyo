@@ -1,6 +1,5 @@
 import { assertNoPrivatePlacement } from "../environments/bot-placement.js";
 import { assertRetirableThreads } from "../threads/thread-read-access.js";
-import { purgeHistoryCacheThread } from "../threads/history-cache-writer.js";
 import {
   requestEnvironmentRemoval,
   sweepProviderEnvironment,
@@ -207,8 +206,6 @@ export async function advanceProjectDeletion(
       ? (environmentsById.get(thread.environmentId) ??
         getEnvironment(deps.db, thread.environmentId))
       : null;
-
-    await purgeHistoryCacheThread(deps.db, thread.id);
 
     if (thread.deletedAt !== null)
       cancelAbandonedProviderCreations(deps, thread.id);

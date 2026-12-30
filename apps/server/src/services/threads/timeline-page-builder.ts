@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { captureProcessError } from "@omnyo/process-utils/error-reporting";
-import type { Worker } from "node:worker_threads";
+import { Worker } from "node:worker_threads";
+import { createSourceWorker } from "@omnyo/process-utils";
 import {
   findThreadSearchMatches,
   getLatestThreadSequence,
@@ -33,15 +34,6 @@ import type {
   MessageBuildOptions,
 } from "./timeline-worker-contract.js";
 import { timelineProjectionDiagnosticSchema } from "./timeline-projection-diagnostics.js";
-
-import {
-  ensureHistoryCache,
-  historyCacheWriteSchema,
-  persistHistoryCache,
-  closeHistoryCacheWriter,
-  startTimelineWorker,
-} from "./history-cache-writer.js";
-import { TIMELINE_SELECTION_MEMO_MAX_ENTRIES } from "./timeline-selection-memo.js";
 import { historyRedactionLimitError } from "./thread-history-redaction.js";
 import {
   shapeConversationOutlineResponse,
@@ -72,7 +64,6 @@ interface Subscriber {
 interface Job {
   queuedAt: number;
   startedAt: number | null;
-  awaitCachePersist: boolean;
   key: string;
   baseKey: string;
   lane: LaneName;
@@ -128,7 +119,6 @@ interface BuildThreadOutlineArgs {
   options: OutlineBuildOptions;
   signal?: AbortSignal;
   priority?: Priority;
-  awaitCachePersist?: boolean;
 }
 
 interface BuildTurnDetailsArgs {
@@ -176,16 +166,43 @@ interface BuildThreadTimelinePageArgs {
   options: BuildThreadTimelineOptions;
   signal?: AbortSignal;
   priority?: Priority;
-  awaitCachePersist?: boolean;
 }
 
 const builders = new WeakMap<DbConnection, PageBuilder>();
 
 const MAX_QUEUED_JOBS = 32;
 
-const IDLE_MS = 15_000;
+const MAX_WARM_HISTORIES_PER_WORKER = 64;
+
+const IDLE_MS = 10 * 60_000;
 
 const ACTIVE_JOB_MS = 60_000;
+
+const TIMELINE_WORKER_MAX_OLD_GEN_MB = 96;
+
+const TIMELINE_SOURCE_WORKER_MAX_OLD_GEN_MB = 256;
+
+function startTimelineWorker(databasePath: string): Worker {
+  const workerData = { databasePath };
+
+  if (!import.meta.url.endsWith(".ts"))
+    return new Worker(new URL("./timeline-worker.js", import.meta.url), {
+      workerData,
+      execArgv: [],
+      env: {},
+      resourceLimits: {
+        maxOldGenerationSizeMb: TIMELINE_WORKER_MAX_OLD_GEN_MB,
+      },
+    });
+
+  return createSourceWorker(new URL("./timeline-worker.ts", import.meta.url), {
+    workerData,
+    env: {},
+    resourceLimits: {
+      maxOldGenerationSizeMb: TIMELINE_SOURCE_WORKER_MAX_OLD_GEN_MB,
+    },
+  });
+}
 
 const trustedResultObject = <T>() =>
   z.custom<T>((value) => typeof value === "object" && value !== null);
@@ -215,20 +232,20 @@ const trustedTimelineWorkerResultEnvelopeSchema =
  * in-process timeline worker without recursively re-validating every row.
  * Persisted SQLite cache hits remain fully validated via timelineWorkerResultSchema.
  */
+export const timelineWorkerLauncher = {
+  startTimelineWorker,
+};
+
 const timelineWorkerEnvelopeSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("result"),
     id: z.string(),
     result: trustedTimelineWorkerResultEnvelopeSchema,
-    cacheWrite: historyCacheWriteSchema.optional(),
-    cacheTouches: z.array(z.string()).max(1024),
   }),
   z.object({
     type: z.literal("outline-result"),
     id: z.string(),
     result: trustedResultObject<OutlineWorkerResult>(),
-    cacheWrite: historyCacheWriteSchema.optional(),
-    cacheTouches: z.array(z.string()).max(1024),
   }),
   z.object({
     type: z.literal("search-result"),
@@ -340,7 +357,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   });
 
   const lanes: Record<LaneName, Lane> = {
-    foreground: lane("foreground", 1),
+    foreground: lane("foreground", 2),
     secondary: lane("secondary", 1),
   };
 
@@ -380,7 +397,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
 
     owner.histories.set(threadId, timer);
 
-    if (owner.histories.size > TIMELINE_SELECTION_MEMO_MAX_ENTRIES)
+    if (owner.histories.size > MAX_WARM_HISTORIES_PER_WORKER)
       releaseHistory(owner, owner.histories.keys().next().value!);
   }
 
@@ -555,7 +572,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
       worker = owner.state.worker;
     } else {
       try {
-        worker = startTimelineWorker(db.$client.name, "read");
+        worker = timelineWorkerLauncher.startTimelineWorker(db.$client.name);
       } catch {
         finish(job, unavailable());
         retire(owner);
@@ -586,29 +603,6 @@ function createPageBuilder(db: DbConnection): PageBuilder {
         }
 
         try {
-          const cacheWrite =
-            parsed.data.type === "result" ||
-            parsed.data.type === "outline-result"
-              ? parsed.data.cacheWrite
-              : undefined;
-
-          const cacheTouches =
-            parsed.data.type === "result" ||
-            parsed.data.type === "outline-result"
-              ? parsed.data.cacheTouches
-              : undefined;
-
-          const cacheAdmissions =
-            cacheWrite === undefined
-              ? []
-              : current.awaitCachePersist
-                ? await persistHistoryCache(db, cacheWrite)
-                : (() => {
-                    void persistHistoryCache(db, cacheWrite).catch(() => {});
-
-                    return [];
-                  })();
-
           if (
             owner.state.kind !== "busy" ||
             owner.state.worker !== worker ||
@@ -652,13 +646,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
                       ? parsed.data.code
                       : undefined,
                   )
-              : parsed.data.type === "search-result"
-                ? parsed.data.result
-                : {
-                    ...parsed.data.result,
-                    cacheAdmissions,
-                    cacheTouches,
-                  },
+              : parsed.data.result,
           );
           drain(lanes[owner.lane]);
         } catch {
@@ -794,9 +782,6 @@ function createPageBuilder(db: DbConnection): PageBuilder {
       const targetLane: LaneName =
         priority === "background" ? "secondary" : "foreground";
 
-      const awaitCachePersist =
-        "awaitCachePersist" in args ? (args.awaitCachePersist ?? true) : true;
-
       let job =
         jobs.get(key) ??
         [...jobs.values()].find(
@@ -812,7 +797,6 @@ function createPageBuilder(db: DbConnection): PageBuilder {
           key,
           baseKey,
           lane: targetLane,
-          awaitCachePersist,
           request:
             args.kind === "timeline"
               ? {
@@ -862,8 +846,6 @@ function createPageBuilder(db: DbConnection): PageBuilder {
         jobs.set(key, job);
         lanes[targetLane].queue.push(job);
       } else {
-        if (awaitCachePersist) job.awaitCachePersist = true;
-
         if (
           targetLane === "foreground" &&
           job.lane === "secondary" &&
@@ -906,7 +888,6 @@ function createPageBuilder(db: DbConnection): PageBuilder {
           key,
           baseKey: key,
           lane: "secondary",
-          awaitCachePersist: true,
           request: {
             kind: "search",
             id: randomUUID(),
@@ -969,8 +950,7 @@ export async function buildThreadTimelinePage(
             : args.options.maxSeq,
       };
 
-      const { completedRootProjections: _projections, ...timeline } =
-        buildThreadTimelineWithProfile(db, thread, options);
+      const timeline = buildThreadTimelineWithProfile(db, thread, options);
 
       const response = shapeTimelinePageResponse(
         db,
@@ -982,7 +962,6 @@ export async function buildThreadTimelinePage(
       return {
         ...timeline,
         response,
-        completedRootRecords: [],
         threadIdentity: threadTimelineBuildIdentity(db, thread, options),
         historyEpoch: getThreadHistoryEpoch(db, thread.id),
         workerThreadId: null,
@@ -998,7 +977,6 @@ export async function buildThreadTimelinePage(
     builders.set(db, builder);
   }
 
-  await ensureHistoryCache(db);
   const result = await builder.build({ ...args, kind: "timeline" });
 
   if (!("response" in result)) throw unavailable();
@@ -1047,7 +1025,6 @@ export async function buildThreadConversationOutlinePage(
     };
   }
 
-  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1085,7 +1062,6 @@ export async function loadTimelineTurnSummaryDetails(
     };
   }
 
-  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1118,7 +1094,6 @@ export async function loadThreadEventListBody(
       ),
     };
 
-  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1160,7 +1135,6 @@ export async function loadThreadConversationBody(
     };
   }
 
-  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1198,7 +1172,6 @@ export async function loadThreadMessageBody(
     };
   }
 
-  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1227,7 +1200,6 @@ export async function findThreadSearchMatchesInWorker(
       ownerUserId: args.ownerUserId,
     });
 
-  await ensureHistoryCache(db);
   let builder = builders.get(db);
 
   if (builder === undefined) {
@@ -1252,7 +1224,6 @@ export async function closeThreadTimelinePageBuilders(
   const builder = builders.get(db);
   builders.delete(db);
   await builder?.close();
-  await closeHistoryCacheWriter(db);
 }
 
 export function invalidateThreadHistoryBuilders(

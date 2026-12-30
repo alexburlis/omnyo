@@ -17,7 +17,7 @@ import { patchCachedQueryData } from "./cache-effect-utils";
 export const INBOX_SNAPSHOT_QUERY_KEY = ["inbox", "snapshot"] as const;
 
 export const INBOX_SNAPSHOT_QUERY_POLICY = {
-  staleTime: 250,
+  staleTime: 60_000,
   refetchOnMount: true,
   refetchOnWindowFocus: true,
   refetchOnReconnect: true,

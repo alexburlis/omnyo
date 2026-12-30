@@ -1,16 +1,13 @@
 import { useMemo, useRef, useSyncExternalStore } from "react";
-import { type QueryClient } from "@tanstack/react-query";
-import type { ThreadWithIncludesResponse } from "@omnyo/server-contract";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
-import { threadDetailBootstrapQueryKey } from "@/hooks/queries/query-keys";
 
-export const KEPT_THREAD_VIEW_LIMIT = 4;
+export const KEPT_THREAD_VIEW_LIMIT = 0;
 
 export const COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT = 0;
 
-export const THREAD_VIEW_INTENT_DELAY_MS = 150;
+export const MAX_RETAINED_INTERACTIVE_THREAD_VIEWS = 2;
 
 export interface KeptThreadView {
   projectId: string;
@@ -34,6 +31,8 @@ let focusedScope: string | null = null;
 
 const shownByScope = new Map<string, string>();
 
+const retainedInteractiveThreadIds = new Set<string>();
+
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void): () => void {
@@ -44,10 +43,10 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-function resolveKeptThreadViewLimit(): number {
+function resolveInteractiveViewLimit(): number {
   return getMediaQuerySnapshot(POINTER_COARSE_QUERY)
     ? COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT
-    : KEPT_THREAD_VIEW_LIMIT;
+    : MAX_RETAINED_INTERACTIVE_THREAD_VIEWS;
 }
 
 function isShown(entry: KeptThreadViewEntry): boolean {
@@ -95,32 +94,16 @@ function publish(next: readonly KeptThreadViewEntry[]): void {
   for (const listener of listeners) listener();
 }
 
-function touch(scope: string, view: KeptThreadView): void {
-  if (isPendingChatId(view.threadId)) return;
-  clock += 1;
-  const usedAt = clock;
+function pruneHiddenEntries(
+  candidates: readonly KeptThreadViewEntry[],
+): readonly KeptThreadViewEntry[] {
+  const hiddenLimit = resolveInteractiveViewLimit();
 
-  const existing = entries.find(
-    (entry) => entry.scope === scope && entry.threadId === view.threadId,
+  let next = candidates.filter(
+    (entry) =>
+      isShown(entry) ||
+      (hiddenLimit > 0 && retainedInteractiveThreadIds.has(entry.threadId)),
   );
-
-  const hiddenLimit = resolveKeptThreadViewLimit();
-
-  if (
-    existing === undefined &&
-    hiddenLimit <= 0 &&
-    !isShown({ ...view, scope, usedAt }) &&
-    !entries.some((entry) => !isShown(entry))
-  ) {
-    return;
-  }
-
-  let next =
-    existing === undefined
-      ? [...entries, { ...view, scope, usedAt }]
-      : entries.map((entry) =>
-          entry === existing ? { ...entry, ...view, usedAt } : entry,
-        );
 
   let hiddenCount = next.filter((entry) => !isShown(entry)).length;
 
@@ -138,7 +121,43 @@ function touch(scope: string, view: KeptThreadView): void {
     hiddenCount -= 1;
   }
 
-  publish(next);
+  return next;
+}
+
+function touch(scope: string, view: KeptThreadView): void {
+  if (isPendingChatId(view.threadId)) return;
+  clock += 1;
+  const usedAt = clock;
+
+  const existing = entries.find(
+    (entry) => entry.scope === scope && entry.threadId === view.threadId,
+  );
+
+  const updated =
+    existing === undefined
+      ? [...entries, { ...view, scope, usedAt }]
+      : entries.map((entry) =>
+          entry === existing ? { ...entry, ...view, usedAt } : entry,
+        );
+
+  publish(pruneHiddenEntries(updated));
+}
+
+export function setThreadViewRetainedInteractive(
+  threadId: string,
+  retained: boolean,
+): void {
+  if (retained) {
+    retainedInteractiveThreadIds.add(threadId);
+
+    return;
+  }
+
+  if (!retainedInteractiveThreadIds.delete(threadId)) return;
+
+  if (entries.some((entry) => !isShown(entry) && entry.threadId === threadId)) {
+    publish(pruneHiddenEntries(entries));
+  }
 }
 
 export function showThreadView(scope: string, view: KeptThreadView): void {
@@ -157,11 +176,6 @@ export function releaseThreadViewScope(scope: string): void {
 
   if (entries.some((entry) => entry.scope === scope))
     publish(entries.filter((entry) => entry.scope !== scope));
-}
-
-export function keepThreadView(view: KeptThreadView): void {
-  if (focusedScope === null) return;
-  touch(focusedScope, view);
 }
 
 export function isThreadViewKept(threadId: string): boolean {
@@ -197,19 +211,6 @@ export function useKeptThreadViews(
     ...kept.filter((view) => view.threadId !== current.threadId),
     current,
   ];
-}
-
-export function resolveThreadViewIntent(
-  queryClient: QueryClient,
-  threadId: string,
-): KeptThreadView | null {
-  const thread = queryClient.getQueryData<ThreadWithIncludesResponse>(
-    threadDetailBootstrapQueryKey(threadId),
-  );
-
-  if (thread?.id !== threadId || thread.archivedAt !== null) return null;
-
-  return { projectId: thread.projectId, threadId };
 }
 
 export function useStableThreadViewOrder(

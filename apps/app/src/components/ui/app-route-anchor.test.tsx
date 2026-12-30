@@ -16,8 +16,9 @@ import { PluginContext } from "@/components/plugin/plugin-context";
 import * as threadQueries from "@/hooks/queries/thread-queries";
 import {
   focusThreadViewScope,
-  keepThreadView,
   releaseThreadViewScope,
+  setThreadViewRetainedInteractive,
+  showThreadView,
 } from "@/lib/kept-thread-views";
 import { experimental_useAppNavigate } from "@/lib/plugin-sdk-hooks";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -316,7 +317,8 @@ describe("RouteAnchor transition navigation", () => {
 
     try {
       focusThreadViewScope("search");
-      keepThreadView({ projectId, threadId });
+      setThreadViewRetainedInteractive(threadId, true);
+      showThreadView("search", { projectId, threadId });
       samples.length = 0;
       render(
         <QueryClientProvider client={client}>

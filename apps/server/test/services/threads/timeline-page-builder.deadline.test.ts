@@ -15,16 +15,17 @@ import {
   noopNotifier,
   type DbConnection,
 } from "@omnyo/db";
-import * as historyWorkers from "../../../src/services/threads/history-cache-writer.js";
+import {
+  buildThreadTimelinePage,
+  closeThreadTimelinePageBuilders,
+  timelineWorkerLauncher,
+} from "../../../src/services/threads/timeline-page-builder.js";
+
 import {
   buildThreadTimelineWithProfile,
   threadTimelineBuildIdentity,
 } from "../../../src/services/threads/timeline.js";
 import { timelineWorkerResultSchema } from "../../../src/services/threads/timeline-worker-contract.js";
-import {
-  buildThreadTimelinePage,
-  closeThreadTimelinePageBuilders,
-} from "../../../src/services/threads/timeline-page-builder.js";
 
 const options = {
   compactionOfferEnabled: false,
@@ -91,12 +92,10 @@ function fixtureResponse(
     maxSeq: getLatestThreadSequence(db, { threadId }),
   };
 
-  const { completedRootProjections: _projections, ...timeline } =
-    buildThreadTimelineWithProfile(db, thread, effectiveOptions);
+  const timeline = buildThreadTimelineWithProfile(db, thread, effectiveOptions);
 
   return timelineWorkerResultSchema.parse({
     ...timeline,
-    completedRootRecords: [],
     historyEpoch: getThreadHistoryEpoch(db, threadId),
     threadIdentity: threadTimelineBuildIdentity(db, thread, effectiveOptions),
     workerThreadId: 0,
@@ -127,47 +126,46 @@ describe("active timeline worker deadlines", () => {
           ),
         );
 
-        await historyWorkers.ensureHistoryCache(db);
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
         const started = new Promise<Worker>((resolve) => {
           let hungStarted = false;
 
-          vi.spyOn(historyWorkers, "startTimelineWorker").mockImplementation(
-            (databasePath, mode) => {
-              expect(databasePath).toBe(db.$client.name);
-              expect(mode).toBe("read");
+          vi.spyOn(
+            timelineWorkerLauncher,
+            "startTimelineWorker",
+          ).mockImplementation((databasePath) => {
+            expect(databasePath).toBe(db.$client.name);
 
-              if (hungStarted) {
-                return new Worker(
-                  `
+            if (hungStarted) {
+              return new Worker(
+                `
                 const { parentPort, threadId, workerData } = require("node:worker_threads");
                 parentPort.on("message", (request) => {
                   const result = workerData[JSON.stringify([request.threadId, request.options.includeNestedRows !== false])];
                   if (!result) throw new Error("Fixture response missing");
-                  parentPort.postMessage({ type: "result", id: request.id, result: { ...result, workerThreadId: threadId }, cacheTouches: [] });
+                  parentPort.postMessage({ type: "result", id: request.id, result: { ...result, workerThreadId: threadId } });
                 });
               `,
-                  { eval: true, execArgv: [], env: {}, workerData: responses },
-                );
-              }
-
-              hungStarted = true;
-
-              const worker = new Worker(
-                'require("node:worker_threads").parentPort.on("message", () => {});',
-                {
-                  eval: true,
-                  execArgv: [],
-                  env: {},
-                },
+                { eval: true, execArgv: [], env: {}, workerData: responses },
               );
+            }
 
-              resolve(worker);
+            hungStarted = true;
 
-              return worker;
-            },
-          );
+            const worker = new Worker(
+              'require("node:worker_threads").parentPort.on("message", () => {});',
+              {
+                eval: true,
+                execArgv: [],
+                env: {},
+              },
+            );
+
+            resolve(worker);
+
+            return worker;
+          });
         });
 
         const controller = new AbortController();

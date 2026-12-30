@@ -9,7 +9,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryObserver } from "@tanstack/react-query";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { PendingInteraction, ThreadListEntry } from "@omnyo/domain";
 import type {
@@ -73,9 +72,6 @@ import {
   rememberThreadTimelineRuntimeId,
   getThreadTimelineRuntimeId,
   purgeThreadOpenHistoryCache,
-  clearPersistedThreadTimelineDisplays,
-  readPersistedThreadTimelineDisplay,
-  rememberThreadOpenRuntimeId,
 } from "../cache-owners/thread-open-cache-owner";
 import { teamMeQueryKey } from "../cache-owners/team-cache-owner";
 import { seedThreadOpenSnapshot } from "../cache-owners/thread-open-snapshots";
@@ -99,7 +95,6 @@ import {
   hasThreadTimelineUnseenEvents,
   markThreadTimelineUnseenEvents,
 } from "../cache-owners/thread-timeline-unseen-events";
-import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -917,7 +912,7 @@ describe("useThreadDetailBootstrap", () => {
     });
   });
 
-  it("starts plugin data, execution options and the timeline before thread detail settles", async () => {
+  it("starts the timeline immediately and defers plugin data and execution options until foreground open settles", async () => {
     const { queryClient } = createQueryClientTestHarness();
     const detail = createDeferredPromise<ThreadWithIncludesResponse>();
 
@@ -931,15 +926,22 @@ describe("useThreadDetailBootstrap", () => {
 
     try {
       expect(sdk.threads.timeline).toHaveBeenCalledOnce();
-      expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
-        expect.objectContaining({ threadId: "thread-1" }),
-      );
-      expect(sdk.threads.get).toHaveBeenCalledTimes(2);
+      expect(sdk.threads.get).toHaveBeenCalledTimes(1);
       expect(sdk.threads.get).toHaveBeenCalledWith(
         expect.objectContaining({
           threadId: "thread-1",
           include: "environment,host",
         }),
+      );
+      expect(sdk.threads.defaultExecutionOptions).not.toHaveBeenCalled();
+    } finally {
+      detail.resolve(THREAD_WITH_INCLUDES);
+      await opened;
+    }
+
+    await waitFor(() => {
+      expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "thread-1" }),
       );
       expect(sdk.threads.get).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -947,12 +949,9 @@ describe("useThreadDetailBootstrap", () => {
           include: "experimental_pluginData",
         }),
       );
-    } finally {
-      detail.resolve(THREAD_WITH_INCLUDES);
-      await opened.finally(() => queryClient.clear());
-    }
-
+    });
     expect(sdk.threads.get).toHaveBeenCalledTimes(2);
+    queryClient.clear();
   });
 
   it("uses the cached timeline sequence and merges a prefetched delta", async () => {
@@ -1240,84 +1239,8 @@ describe("useThreadDetailBootstrap", () => {
     queryClient.clear();
   });
 
-  it.each([false, true])(
-    "completes background timeline reads without exact cache scans and persists only inactive queries (active=%s)",
-    async (active) => {
-      const { queryClient } = createQueryClientTestHarness({
-        queries: {
-          queryKeyHashFn: (key) => JSON.stringify(["global", key]),
-        },
-      });
-
-      const queryKey = threadTimelineQueryKey("thread-1");
-
-      if (active)
-        queryClient.setQueryDefaults([queryKey[0]], {
-          queryKeyHashFn: (key) => JSON.stringify(["timeline", key]),
-        });
-      const row = conversationRow({ text: "Saved background answer" });
-
-      const response = makeThreadTimelineResponse({
-        maxSeq: 1,
-        rows: [row],
-        timelinePage: { historySnapshot: "background-read" },
-      });
-
-      let complete!: (value: ThreadTimelineResponse) => void;
-      vi.mocked(sdk.threads.timeline).mockReturnValueOnce(
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-      );
-      clearPersistedThreadTimelineDisplays();
-      rememberThreadOpenRuntimeId(queryClient, RUNTIME_IDENTITY.runtimeId);
-
-      const observer = new QueryObserver(queryClient, {
-        queryKey,
-        enabled: false,
-        staleTime: Infinity,
-      });
-
-      const unsubscribe = observer.subscribe(() => {});
-      const scan = vi.spyOn(queryClient.getQueryCache(), "find");
-
-      try {
-        const read = prefetchThreadOpen(queryClient, "thread-1", false, {
-          priority: "background",
-        });
-
-        await waitFor(() =>
-          expect(sdk.threads.timeline).toHaveBeenCalledOnce(),
-        );
-        observer.setOptions({ ...observer.options, enabled: active });
-        complete(response);
-        await read;
-        await new Promise((resolve) => window.setTimeout(resolve, 0));
-
-        expect(queryClient.getQueryData(queryKey)).toMatchObject({
-          rows: [row],
-          maxSeq: 1,
-        });
-        expect(sdk.threads.timeline).toHaveBeenCalledOnce();
-
-        const display = readPersistedThreadTimelineDisplay({
-          origin: window.location.origin,
-          runtimeId: RUNTIME_IDENTITY.runtimeId,
-          threadId: "thread-1",
-        });
-
-        if (active) expect(display).toBeNull();
-        else expect(display?.rows).toEqual([row]);
-        expect(scan).not.toHaveBeenCalled();
-      } finally {
-        unsubscribe();
-        queryClient.clear();
-        clearPersistedThreadTimelineDisplays();
-      }
-    },
-  );
-
   it.each([
+    ["a git workspace", makeEnvironment({ id: "env_git" }), null, 1],
     ["a git workspace", makeEnvironment({ id: "env_git" }), null, 1],
     ["an archived chat", makeEnvironment({ id: "env_git" }), 5, 0],
     [

@@ -11,7 +11,6 @@ import {
 import { redactThreadHistory } from "../../services/threads/thread-history-redaction.js";
 import { observeRunningRead } from "../../services/system/running-read-diagnostics.js";
 import { buildThreadResponse, registerThreadGetRoute } from "./get.js";
-import { purgeHistoryCacheThread } from "../../services/threads/history-cache-writer.js";
 import { findThreadSearchMatchesInWorker } from "../../services/threads/timeline-page-builder.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
@@ -1064,9 +1063,6 @@ export function registerThreadBaseRoutes(
           : getEnvironment(deps.db, deleted.environmentId),
       );
     }
-
-    for (const dependent of dependents)
-      await purgeHistoryCacheThread(deps.db, dependent.id);
 
     return context.json({ ok: true });
   });

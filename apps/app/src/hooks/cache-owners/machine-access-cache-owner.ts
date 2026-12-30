@@ -22,7 +22,8 @@ export function useMachineAccess(
   return useQuery({
     queryKey: [...accessKey, ownerId, view === "recent" ? "settings" : view],
     enabled: visible && ownerId !== null,
-    gcTime: 0,
+    staleTime: 15_000,
+    gcTime: 5 * 60_000,
     retry: false,
 
     refetchInterval: view === "recent" ? false : 15_000,

@@ -2090,9 +2090,11 @@ function pruningCandidates(args: PruningWindow & { threadId: string }): SQL {
   if (args.candidateIds.length > 500)
     throw new Error("Pruning candidate limit exceeded");
 
+  const candidateIdsJson = JSON.stringify(args.candidateIds);
+
   return args.candidateIds.length === 0
     ? sql`SELECT id FROM events WHERE 0`
-    : sql`SELECT id FROM events INDEXED BY sqlite_autoindex_events_1 WHERE ${inArray(events.id, [...args.candidateIds])} AND thread_id = ${args.threadId}
+    : sql`SELECT id FROM events INDEXED BY sqlite_autoindex_events_1 WHERE id IN (SELECT value FROM json_each(${candidateIdsJson})) AND thread_id = ${args.threadId}
         AND sequence > ${args.afterSequence} AND sequence <= ${args.throughSequence}`;
 }
 
@@ -4675,40 +4677,36 @@ export function getFirstParentedTimelineBoundarySequence(
   args: { threadId: string; sequenceStart: number; maxSeq: number },
 ): number | null {
   const result = db.get<{ sequence: number | null }>(sql`
-    WITH nested_history AS MATERIALIZED (
-      SELECT 1
+    WITH child_spans AS MATERIALIZED (
+      SELECT parent_tool_call_id AS item_id, max(sequence) AS end
       FROM events INDEXED BY events_parent_tool_call_thread_parent_sequence_idx
-      WHERE thread_id = ${args.threadId} AND parent_tool_call_id IS NOT NULL
-      LIMIT 1
-    ), parents AS MATERIALIZED (
-      SELECT item_id, turn_id, min(sequence) AS start
-      FROM nested_history CROSS JOIN events INDEXED BY events_delegating_item_lookup_idx
       WHERE thread_id = ${args.threadId}
-        AND item_kind IN ('toolCall', 'delegation')
-        AND parent_tool_call_id IS NULL
-        AND sequence >= ${args.sequenceStart} AND sequence <= ${args.maxSeq}
-        AND EXISTS (
-          SELECT 1 FROM events AS root_start INDEXED BY events_thread_turn_type_item_sequence_idx
-          WHERE root_start.thread_id = events.thread_id
-            AND root_start.turn_id = events.turn_id
-            AND root_start.type = 'turn/started'
-            AND root_start.parent_tool_call_id IS NULL
-            AND root_start.sequence <= ${args.maxSeq}
-        )
-      GROUP BY item_id, turn_id
-    ), spans AS MATERIALIZED (
-      SELECT start, (
-        SELECT max(child.sequence)
-        FROM events AS child INDEXED BY events_parent_tool_call_thread_parent_sequence_idx
-        WHERE child.thread_id = ${args.threadId}
-          AND child.parent_tool_call_id IS NOT NULL
-          AND child.parent_tool_call_id = parents.item_id
-          AND child.sequence <= ${args.maxSeq}
-      ) AS end FROM parents
+        AND parent_tool_call_id IS NOT NULL
+        AND sequence <= ${args.maxSeq}
+      GROUP BY parent_tool_call_id
+    ), parents AS MATERIALIZED (
+      SELECT events.item_id, events.turn_id, min(events.sequence) AS start, max(child_spans.end) AS end
+      FROM child_spans
+      CROSS JOIN events INDEXED BY events_delegating_item_lookup_idx
+        ON events.thread_id = ${args.threadId}
+        AND events.item_kind IN ('toolCall', 'delegation')
+        AND events.item_id = child_spans.item_id
+        AND events.parent_tool_call_id IS NULL
+        AND events.sequence >= ${args.sequenceStart}
+        AND events.sequence <= ${args.maxSeq}
+      WHERE EXISTS (
+        SELECT 1 FROM events AS root_start INDEXED BY events_thread_turn_type_item_sequence_idx
+        WHERE root_start.thread_id = events.thread_id
+          AND root_start.turn_id = events.turn_id
+          AND root_start.type = 'turn/started'
+          AND root_start.parent_tool_call_id IS NULL
+          AND root_start.sequence <= ${args.maxSeq}
+      )
+      GROUP BY events.item_id, events.turn_id
     )
     SELECT min(${events.sequence}) AS sequence
-    FROM events INNER JOIN spans
-      ON ${events.sequence} > spans.start AND ${events.sequence} < spans.end
+    FROM events INNER JOIN parents
+      ON ${events.sequence} > parents.start AND ${events.sequence} < parents.end
     WHERE ${events.type} = 'client/turn/requested'
       AND ${events.threadId} = ${args.threadId}
       AND ${visibleTimelineRequestInputSql}
@@ -6166,4 +6164,105 @@ export function pruneTokenUsageEventsInTransaction(
     ...args,
     eventType: "thread/tokenUsage/updated",
   });
+}
+
+export function countStoredTimelineTurnEvents(
+  db: DbQueryConnection,
+  args: {
+    threadId: string;
+    turnIds: readonly string[];
+    maxSeq: number;
+    excludedTypes?: readonly ThreadEventType[];
+    excludeDiagnosticEvents?: boolean;
+  },
+): number {
+  if (args.turnIds.length === 0) return 0;
+
+  const excludedTypes = args.excludedTypes ?? [];
+
+  const result = db.get<{ count: number }>(sql`
+    SELECT COUNT(*) AS count
+    FROM events INDEXED BY events_thread_turn_type_item_sequence_idx
+    WHERE thread_id = ${args.threadId}
+      AND turn_id IN (SELECT value FROM json_each(${JSON.stringify(args.turnIds)}))
+      AND sequence <= ${args.maxSeq}
+      ${excludedTypes.length > 0 ? sql`AND type NOT IN (SELECT value FROM json_each(${JSON.stringify(excludedTypes)}))` : sql``}
+      ${args.excludeDiagnosticEvents ? sql`AND type <> 'provider/unhandled'` : sql``}
+  `);
+
+  return result?.count ?? 0;
+}
+
+export interface GiantCompletedTurnSummaryFromDb {
+  itemKindCounts: ReadonlyMap<string, number>;
+  rows: StoredEventRow[];
+}
+
+export function summarizeGiantCompletedTurnFromDb(
+  db: DbQueryConnection,
+  args: {
+    threadId: string;
+    turnId: string;
+    sequenceStart: number;
+    maxSeq: number;
+    maxInlineOutputChars: InlineOutputCharLimit;
+  },
+): GiantCompletedTurnSummaryFromDb {
+  const countRows = db.all<{ itemKind: string | null; count: number }>(sql`
+    SELECT item_kind AS itemKind, COUNT(*) AS count
+    FROM events INDEXED BY events_thread_turn_type_item_sequence_idx
+    WHERE thread_id = ${args.threadId}
+      AND turn_id = ${args.turnId}
+      AND type = 'item/completed'
+      AND parent_tool_call_id IS NULL
+      AND sequence >= ${args.sequenceStart}
+      AND sequence <= ${args.maxSeq}
+    GROUP BY item_kind
+  `);
+
+  const itemKindCounts = new Map<string, number>();
+
+  for (const row of countRows) {
+    if (row.itemKind !== null) {
+      itemKindCounts.set(row.itemKind, row.count);
+    }
+  }
+
+  const rows = db
+    .select(storedEventRowAliasedSqlFields(args.maxInlineOutputChars, false))
+    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .where(
+      and(
+        eq(events.threadId, args.threadId),
+        eq(events.turnId, args.turnId),
+        gte(events.sequence, args.sequenceStart),
+        lte(events.sequence, args.maxSeq),
+        sql`(
+          ${events.type} IN (
+            'turn/started',
+            'turn/completed',
+            'turn/input/accepted',
+            'client/turn/requested',
+            'system/thread/interrupted',
+            'error',
+            'turn/plan/updated'
+          )
+          OR (
+            ${events.type} = 'item/completed'
+            AND ${events.itemKind} IN (
+              'agentMessage',
+              'userMessage',
+              'contextCompaction',
+              'planSteps',
+              'error',
+              'turnError'
+            )
+          )
+        )`,
+      ),
+    )
+    .orderBy(events.sequence)
+    .all();
+
+  return { itemKindCounts, rows };
 }

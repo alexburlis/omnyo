@@ -173,6 +173,10 @@ describe("useAutoLoadOlderRows", () => {
       onLoadOlderRows,
     });
 
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
+
     expect(onLoadOlderRows).toHaveBeenCalledTimes(1);
     await act(async () => {});
     view.rerender({ isLoading: true });
@@ -231,6 +235,10 @@ describe("useAutoLoadOlderRows", () => {
       onLoadOlderRows,
     });
 
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
+
     scroll.scrollTo(200);
     expect(onLoadOlderRows).toHaveBeenCalledTimes(1);
     view.rerender({ isLoading: true });
@@ -239,6 +247,10 @@ describe("useAutoLoadOlderRows", () => {
     scroll.scrollTo(700);
     view.rerender({ isLoading: false });
     expect(onLoadOlderRows).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
 
     scroll.scrollTo(400);
     expect(onLoadOlderRows).toHaveBeenCalledTimes(2);
@@ -448,6 +460,10 @@ describe("useAutoLoadOlderRows", () => {
     const view = renderAutoLoad({
       anchor: createBottomAnchor(scroll.element),
       onLoadOlderRows,
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
     });
 
     scroll.scrollTo(200);

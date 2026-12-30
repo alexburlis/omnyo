@@ -99,7 +99,13 @@ export function useAutoLoadOlderRows({
     const hasLocalHistory = () =>
       scrollElement.querySelector("[data-initial-history-pending]") !== null;
 
+    let lastScrollTop: number | null = null;
+
     const fillViewport = () => {
+      if (lastScrollTop === null) {
+        lastScrollTop = scrollElement.scrollTop;
+      }
+
       if (
         scrollElement.clientHeight > 0 &&
         scrollElement.scrollHeight <= scrollElement.clientHeight &&
@@ -107,8 +113,6 @@ export function useAutoLoadOlderRows({
       )
         startLoad();
     };
-
-    fillViewport();
 
     const observer =
       typeof ResizeObserver === "undefined"
@@ -120,10 +124,17 @@ export function useAutoLoadOlderRows({
 
     if (content) observer?.observe(content);
 
-    let lastScrollTop = scrollElement.scrollTop;
+    const fillFrameId = window.requestAnimationFrame(fillViewport);
 
     const onScroll = () => {
       const scrollTop = scrollElement.scrollTop;
+
+      if (lastScrollTop === null) {
+        lastScrollTop = scrollTop;
+
+        return;
+      }
+
       const movedUp = scrollTop < lastScrollTop;
       lastScrollTop = scrollTop;
 
@@ -208,6 +219,7 @@ export function useAutoLoadOlderRows({
     scrollElement.addEventListener("wheel", onWheel, { passive: true });
 
     return () => {
+      if (fillFrameId !== null) window.cancelAnimationFrame(fillFrameId);
       scrollElement.removeEventListener(
         LOCAL_TIMELINE_HISTORY_READY,
         fillViewport,
