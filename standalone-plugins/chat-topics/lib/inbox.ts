@@ -3,7 +3,7 @@ import type { experimental_PluginBrowserSdk } from "@omnyo/plugin-sdk/app";
 import type { DotKind } from "../components/state-dot.tsx";
 import { upcomingDay, upcomingLabel, type GlanceCard } from "./feed.ts";
 import { familyRoots } from "./family-roots.ts";
-import { cleanNeedsYouSubtitle } from "./subtitle.ts";
+import { cleanNeedsYouSubtitle, sidebarSubtitle } from "./subtitle.ts";
 import { z } from "zod";
 
 type InboxArea = experimental_PluginBrowserSdk["experimental_inbox"];
@@ -704,18 +704,14 @@ export function waitingLabel(entry: InboxEntry, now: number): string | null {
     .join(" · ");
 }
 
-export function waitingSubtitle(entry: InboxEntry, grouped: boolean): string | null {
+export function waitingSubtitle(entry: InboxEntry): string | null {
   const row = entry.waiting;
 
-  if (row === null) return fallbackWaitReason(entry);
-  const lane = waitingLane(row);
-  const reason = cleanNeedsYouSubtitle(waitingCondition(row) ?? row.reason, entry.title);
-  const category = WAITING_LANE_LABEL[lane];
+  if (row === null) return sidebarSubtitle(fallbackWaitReason(entry), entry.title);
 
-  if (grouped || (lane === "check" && row.checking) || (lane === "event" && row.waitId === null))
-    return reason === category ? null : reason;
+  const reason = sidebarSubtitle(waitingCondition(row) ?? row.reason, entry.title);
 
-  return reason && reason !== category ? `${category} · ${reason}` : category;
+  return reason === WAITING_LANE_LABEL[waitingLane(row)] ? null : reason;
 }
 
 export function waitingCondition(row: InboxWaitingRow): string | null {
@@ -895,7 +891,12 @@ export function inboxAssessment(entry: InboxEntry) {
 
   const reason = entry.reason.text.trim();
 
-  return { label, reason, text: reason ? `${label} · ${reason}` : label };
+  return {
+    label,
+    reason,
+    text: reason ? `${label} · ${reason}` : label,
+    subtitle: entry.archiveReady ? null : sidebarSubtitle(reason, entry.title),
+  };
 }
 
 export type RowMark = "failed" | "need" | "blk" | "run" | "stop" | "wait" | "done" | "ready";
@@ -1140,30 +1141,9 @@ export function predictRetry(snapshot: InboxSnapshot, threadId: string): InboxSn
 
 export function predictRetryAll(
   snapshot: InboxSnapshot,
-  targetThreadIds?: readonly string[],
+  targetThreadIds: readonly string[],
 ): InboxSnapshot {
-  const wanted = targetThreadIds === undefined ? null : new Set(targetThreadIds);
-  let next = snapshot;
-
-  for (const entry of [...snapshot.inbox, ...snapshot.waiting]) {
-    const isFailed =
-      entry.state === "failed" ||
-      entry.card?.kind === "problem" ||
-      entry.reason.kind === "failure" ||
-      entry.waiting?.retry != null;
-
-    if (!isFailed) continue;
-
-    const targetId = entry.card?.failure?.threadId ?? entry.threadId;
-
-    if (wanted !== null && !wanted.has(entry.threadId) && !wanted.has(targetId)) {
-      continue;
-    }
-
-    next = predictRetry(next, targetId);
-  }
-
-  return next;
+  return targetThreadIds.reduce(predictRetry, snapshot);
 }
 
 export function leavesInbox(

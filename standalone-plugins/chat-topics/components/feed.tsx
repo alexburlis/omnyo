@@ -35,13 +35,12 @@ import type {
   PluginSidebarThreadSplit,
   PluginThreadActionsInlineItem,
 } from "@omnyo/plugin-sdk/app";
-import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
-import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
+import { NeedsYouAction, RetryAllButton } from "./needs-you.tsx";
+import { sidebarSubtitle } from "../lib/subtitle.ts";
 import { rowLine, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
-import { type NeedsYouTone } from "../lib/needs-you.ts";
 import {
   INBOX_GROUP_LABEL,
   inboxGroupOf,
@@ -434,7 +433,7 @@ function openRowFromClick(
 
 const EDITABLE = "input, textarea, select, [contenteditable], [data-sidebar-rename-editor]";
 
-export function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => void }) {
+function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => void }) {
   const composer = useComposer();
   const ready = composer.scope.kind === "thread" && composer.scope.threadId === threadId;
 
@@ -580,9 +579,13 @@ function retryRowButton(
   );
 }
 
+function failedTarget(item: Item): string {
+  return item.entry.card?.failure?.threadId ?? itemThreadId(item);
+}
+
 function needsYouRowButton(item: Item, title: string, context: FeedContext): ReactNode {
   if (feedItemSection(item) === "failed") {
-    const targetThreadId = item.entry.card?.failure?.threadId ?? itemThreadId(item);
+    const targetThreadId = failedTarget(item);
 
     return (
       <NeedsYouAction
@@ -594,16 +597,7 @@ function needsYouRowButton(item: Item, title: string, context: FeedContext): Rea
     );
   }
 
-  if (proposalOf(item.entry)) return null;
-
-  return (
-    <NeedsYouAction
-      kind="reply"
-      title={title}
-      opensThread
-      onAct={() => context.command("reply", item, false)}
-    />
-  );
+  return null;
 }
 
 function RowMenu({
@@ -1196,7 +1190,7 @@ function InboxReason({
   text: string;
 }) {
   return (
-    <p className="ctf-row-detail" data-inbox-reason={entry.state} title={text}>
+    <p className="ctf-row-detail" data-inbox-reason={entry.state} title={entry.reason.text}>
       {entry.reason.kind === "recap" && entry.reason.threadId !== entry.threadId ? (
         <a
           className="ctf-row-detail-text underline decoration-dotted"
@@ -1238,7 +1232,6 @@ function newReplies(entry: InboxEntry): ReactNode {
 interface FeedMemberProps {
   item: Item;
   context: FeedContext;
-  groupedWait?: boolean;
   pinKey?: string;
 }
 
@@ -1258,6 +1251,7 @@ function FeedCard(props: FeedMemberProps) {
   const inNeedSection = inboxSection(entry) === "need";
   const line = waitsOnYou || failedRow ? needsYouLine(item) : needsYouSubtitle(entry);
   const summary = inNeedSection ? line : cardSummary(card, context.now);
+  const subtitle = sidebarSubtitle(line, entry.title);
   const proposal = proposalOf(entry);
 
   return (
@@ -1287,9 +1281,13 @@ function FeedCard(props: FeedMemberProps) {
             />
           </div>
         </div>
-      ) : line !== null ? (
-        <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
-          {line}
+      ) : subtitle !== null ? (
+        <p
+          className="ctf-row-detail ctf-card-summary"
+          data-inbox-summary=""
+          title={line ?? undefined}
+        >
+          {subtitle}
         </p>
       ) : null}
     </MemoFeedRow>
@@ -1442,7 +1440,6 @@ function FeedRow({
   summary = null,
   children,
   overlay,
-  groupedWait = false,
   pinKey,
   context,
 }: FeedRowProps) {
@@ -1482,15 +1479,15 @@ function FeedRow({
     waitCopy !== null
       ? waitCopy.secondary
       : waiting
-        ? waitingSubtitle(entry, groupedWait)
-        : rowDetail;
+        ? waitingSubtitle(entry)
+        : sidebarSubtitle(rowDetail, displayTitle);
 
   const description =
     waitCopy !== null
       ? waitCopy.peekDetail
       : waiting
         ? (waitingLabel(entry, context.now) ?? detail)
-        : detail;
+        : rowDetail;
 
   const titleEdit = useInlineTitleEdit(thread);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
@@ -1631,7 +1628,7 @@ function FeedRow({
               lead={waitsOnYou || failedRow ? needsYouRowButton(item, title, context) : null}
               action={
                 !waitsOnYou && !failedRow && failed
-                  ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
+                  ? retryRowButton(item, failedTarget(item), title, context)
                   : null
               }
             />
@@ -1682,8 +1679,8 @@ function FeedRow({
           ) : null}
           {progress === null ? null : <RunProgress progress={progress} />}
           {showRunContext ? <RunContext thread={thread} /> : null}
-          {assessment !== null ? (
-            <InboxReason entry={entry} context={context} text={assessment.text} />
+          {assessment?.subtitle ? (
+            <InboxReason entry={entry} context={context} text={assessment.subtitle} />
           ) : null}
           <ThreadUsage usage={context.usage} threadId={threadId} status={thread?.status} />
           {overlay}
@@ -1845,7 +1842,6 @@ interface FeedHeadingProps {
   lead?: ReactNode;
   whisper?: string | null;
   count: number;
-  tone?: NeedsYouTone | null;
   open: boolean;
   drag?: ReturnType<ReturnType<typeof useSectionDrag<InboxGroupKey>>["heading"]>;
   actions?: ReactNode;
@@ -1860,7 +1856,6 @@ function FeedHeading({
   lead = null,
   whisper = null,
   count,
-  tone = null,
   open,
   drag,
   actions,
@@ -1902,9 +1897,11 @@ function FeedHeading({
             <>
               <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
               {subtitle && <span className="ctf-heading-context">{subtitle}</span>}
-              {groupKey === undefined && actions ? null : (
-                <span className="ctf-heading-count" data-tone={tone ?? undefined}>
-                  {tone === "failed" ? <StatusDot tone="error" /> : null}
+              {groupKey === "failed" || (groupKey === undefined && actions) ? null : (
+                <span
+                  className="ctf-heading-count"
+                  data-tone={groupKey === "need" && count > 0 ? "attention" : undefined}
+                >
                   {count}
                 </span>
               )}
@@ -3109,7 +3106,7 @@ export function InboxFeed({
   const retryAll = async () => {
     setNotice(null);
     setOverlay(null);
-    const outcome = await inbox.retryAll();
+    const outcome = await inbox.retryAll(rootItems.filter(isFailedFeedItem).map(failedTarget));
 
     if (outcome.kind === "refused") setNotice(outcome.message);
     else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
@@ -3792,6 +3789,8 @@ export function InboxFeed({
       const peekExtra =
         isInlinePeekWaitItem(item) && activePeekKey === item.key ? PEEK_WAIT_EXTRA_HEIGHT : 0;
 
+      if (feedItemSection(item) === "ready") return DEFAULT_ROW_HEIGHT;
+
       if (item.shown !== null) return CARD_ROW_ESTIMATE + peekExtra;
 
       if (needsYou(item) || isFailedFeedItem(item)) return DETAIL_ROW_ESTIMATE + peekExtra;
@@ -4033,14 +4032,7 @@ export function InboxFeed({
       );
     }
 
-    return (
-      <MemoFeedMember
-        key={entry.key}
-        item={entry.item}
-        context={context}
-        groupedWait={mixedWaits}
-      />
-    );
+    return <MemoFeedMember key={entry.key} item={entry.item} context={context} />;
   };
 
   const renderShelfEntry = (entry: VirtualSectionEntry): ReactNode => {
@@ -4068,7 +4060,7 @@ export function InboxFeed({
     </div>
   );
 
-  const failedList = (failedCount: number): ReactNode => (
+  const failedList = (): ReactNode => (
     <div
       ref={sectionContainersRef.current.failed}
       className="ctf-section"
@@ -4076,7 +4068,6 @@ export function InboxFeed({
       data-arrive={arrive("failed")}
     >
       {renderSection("failed", failedEntries, renderMemberEntry)}
-      <NeedsYouFoot failed={failedCount} onRetryAll={() => void retryAll()} />
     </div>
   );
 
@@ -4152,9 +4143,6 @@ export function InboxFeed({
   const groupBlocks = groupLayout.flatMap(({ key, count, open, sections: filled }) => {
     if (count === 0 && !showEmpty) return [];
 
-    const failedCount = key === "failed" ? count : 0;
-
-    const retryLabel = `Retry ${failedCount} failed`;
     const isWaitGroup = key === "waiting";
 
     return [
@@ -4182,31 +4170,12 @@ export function InboxFeed({
           lead={isWaitGroup && count > 0 ? <WaitingIndicator checking={whisper.checking} /> : null}
           whisper={isWaitGroup && count > 0 ? whisper.text : null}
           count={count}
-          tone={
-            key === "need"
-              ? count > 0
-                ? "attention"
-                : null
-              : key === "failed"
-                ? count > 0
-                  ? "failed"
-                  : null
-                : null
-          }
           open={open}
           drag={groupDrag.heading(key, INBOX_GROUP_LABEL[key])}
           actions={
-            open || failedCount < 2 ? null : (
-              <button
-                type="button"
-                className="ctf-row-act ctf-heading-action"
-                onClick={() => void retryAll()}
-                aria-label={retryLabel}
-                title={retryLabel}
-              >
-                <span>{retryLabel}</span>
-              </button>
-            )
+            key === "failed" && count > 0 ? (
+              <RetryAllButton className="ctf-row-act ctf-heading-action" onRetry={retryAll} />
+            ) : null
           }
           onToggle={() => toggleSection(key, open)}
         />
@@ -4215,7 +4184,7 @@ export function InboxFeed({
         ) : key === "need" ? (
           needsList()
         ) : key === "failed" ? (
-          failedList(failedCount)
+          failedList()
         ) : isWaitGroup ? (
           <div ref={sectionContainersRef.current.waiting} className="ctf-wait-tray">
             {memberBody.waiting()}

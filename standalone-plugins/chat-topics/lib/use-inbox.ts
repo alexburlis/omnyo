@@ -1,11 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { experimental_useInboxSnapshot, useSdk } from "@omnyo/plugin-sdk/app";
-import {
-  predictRetry,
-  predictRetryAll,
-  type InboxActRequest,
-  type InboxSnapshot,
-} from "./inbox.ts";
+import { predictRetryAll, type InboxActRequest, type InboxSnapshot } from "./inbox.ts";
 import { inboxLoad, inboxOutcome, type InboxLoad, type InboxOutcome } from "./inbox-store.ts";
 
 export type { InboxLoad, InboxOutcome } from "./inbox-store.ts";
@@ -23,7 +18,7 @@ export interface InboxSource {
   act: (request: InboxActRequest) => Promise<InboxOutcome>;
   undo: (moveId: string) => Promise<InboxOutcome>;
   retry: (targetThreadId: string) => Promise<InboxOutcome>;
-  retryAll: (targetThreadIds?: readonly string[]) => Promise<InboxOutcome>;
+  retryAll: (targetThreadIds: readonly string[]) => Promise<InboxOutcome>;
 }
 
 const RETRY_ALL_CONCURRENCY = 6;
@@ -61,102 +56,44 @@ export function useInbox(): InboxSource {
     [sdk, refresh],
   );
 
-  const retry = useCallback(
-    async (targetThreadId: string) => {
-      const release = preview((current) => predictRetry(current, targetThreadId));
+  const continueChat = useCallback(
+    async (threadId: string) => {
+      if (sdk.threads.experimental_continue === undefined) {
+        await sdk.threads.retry({ threadId });
 
-      try {
-        return await inboxOutcome(async () => {
-          const continueThread: typeof sdk.threads.experimental_continue | undefined =
-            sdk.threads.experimental_continue;
+        return;
+      }
 
-          if (continueThread !== undefined) {
-            const response = await continueThread({
-              threadId: targetThreadId,
-              now: true,
-            });
+      const response = await sdk.threads.experimental_continue({ threadId, now: true });
 
-            if (response.outcome === "blocked") {
-              throw new Error(response.message ?? "Could not continue this chat.");
-            }
-          } else {
-            await sdk.threads.retry({ threadId: targetThreadId });
-          }
-
-          return { moveId: null, entry: null };
-        }, refresh);
-      } finally {
-        release();
+      if (response.outcome === "blocked") {
+        throw new Error(response.message ?? "Could not continue this chat.");
       }
     },
-    [sdk, refresh, preview],
+    [sdk],
   );
 
   const retryAll = useCallback(
-    async (targetThreadIds?: readonly string[]) => {
-      const release = preview((current) => predictRetryAll(current, targetThreadIds));
+    async (targetThreadIds: readonly string[]) => {
+      const ids = [...new Set(targetThreadIds)];
+      const release = preview((current) => predictRetryAll(current, ids));
 
       try {
         return await inboxOutcome(async () => {
-          const continueThread: typeof sdk.threads.experimental_continue | undefined =
-            sdk.threads.experimental_continue;
+          const failures: PromiseRejectedResult[] = [];
 
-          const continueAllThreads: typeof sdk.threads.experimental_continueAll | undefined =
-            sdk.threads.experimental_continueAll;
+          for (let offset = 0; offset < ids.length; offset += RETRY_ALL_CONCURRENCY) {
+            const batch = ids.slice(offset, offset + RETRY_ALL_CONCURRENCY);
+            const results = await Promise.allSettled(batch.map(continueChat));
 
-          if (targetThreadIds === undefined && continueAllThreads !== undefined) {
-            const response = await continueAllThreads();
-
-            if (
-              response.results.length > 0 &&
-              response.results.every((result) => result.outcome === "blocked")
-            ) {
-              throw new Error(
-                response.results.find((result) => result.message)?.message ??
-                  "Could not continue failed chats.",
-              );
+            for (const result of results) {
+              if (result.status === "rejected") failures.push(result);
             }
-          } else if (targetThreadIds !== undefined && continueThread !== undefined) {
-            type ContinueResult = Awaited<ReturnType<typeof sdk.threads.experimental_continue>>;
+          }
 
-            const outcomes: Array<PromiseSettledResult<ContinueResult>> = [];
-
-            for (let offset = 0; offset < targetThreadIds.length; offset += RETRY_ALL_CONCURRENCY) {
-              const batch = targetThreadIds.slice(offset, offset + RETRY_ALL_CONCURRENCY);
-
-              outcomes.push(
-                ...(await Promise.allSettled(
-                  batch.map((threadId) => continueThread({ threadId, now: true })),
-                )),
-              );
-            }
-
-            if (
-              targetThreadIds.length > 0 &&
-              outcomes.every(
-                (entry) => entry.status === "rejected" || entry.value.outcome === "blocked",
-              )
-            ) {
-              const rejected = outcomes.find(
-                (entry): entry is PromiseRejectedResult => entry.status === "rejected",
-              );
-
-              const blocked = outcomes.find(
-                (entry): entry is PromiseFulfilledResult<ContinueResult> =>
-                  entry.status === "fulfilled" && Boolean(entry.value.message),
-              );
-
-              throw new Error(
-                blocked?.value.message ??
-                  (rejected?.reason instanceof Error
-                    ? rejected.reason.message
-                    : "Could not continue failed chats."),
-              );
-            }
-          } else if (targetThreadIds !== undefined) {
-            await Promise.allSettled(
-              targetThreadIds.map((threadId) => sdk.threads.retry({ threadId })),
-            );
+          if (failures.length > 0) {
+            if (ids.length === 1) throw failures[0].reason;
+            throw new Error(`Could not retry ${failures.length} of ${ids.length} chats.`);
           }
 
           return { moveId: null, entry: null };
@@ -165,8 +102,10 @@ export function useInbox(): InboxSource {
         release();
       }
     },
-    [sdk, refresh, preview],
+    [continueChat, refresh, preview],
   );
+
+  const retry = useCallback((threadId: string) => retryAll([threadId]), [retryAll]);
 
   return useMemo(
     () => ({ load, refresh, act, undo, retry, retryAll, preview }),

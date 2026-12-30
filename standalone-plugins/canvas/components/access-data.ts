@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
+import { useRealtime, useRpc, useSdk } from "@omnyo/plugin-sdk/app";
 import { experimental_errorMessage } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { LOCAL_OWNER, accessRealtimeChannel, rpcAccess, type AccessRule } from "../access-contract";
@@ -65,7 +65,8 @@ function useCanvasResource<Value>(load: () => Promise<Value>, retainOnFailure = 
 
 export function useCanvasViewerState() {
   const rpc = useRpc<CanvasRpcContract>();
-  const load = useCallback(() => readCachedCanvasViewer(rpc), [rpc]);
+  const sdk = useSdk();
+  const load = useCallback(() => readCachedCanvasViewer(rpc, sdk), [rpc, sdk]);
 
   const state = useCanvasResource(load);
   useRealtime(accessRealtimeChannel, state.reload);

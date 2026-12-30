@@ -772,6 +772,7 @@ try {
       inboxRequests: [],
       inboxActions: [],
       readCalls: [],
+      retries: [],
       glanceCards: [],
       questions: [],
       answers: [],
@@ -929,7 +930,13 @@ try {
           fixture.readCalls.push({ action: "unread", threadId });
           fixture.patch(threadId, { isUnread: true });
         },
-        experimental_continue: async () => {},
+        experimental_continue: async (input) => {
+          fixture.retries.push(input);
+
+          return fixture.blockRetry === input.threadId
+            ? { outcome: "blocked", message: "Retry blocked" }
+            : { outcome: "sent" };
+        },
         experimental_reorderShelved: async (input) => {
           fixture.shelfMoves.push(input);
           fixture.patch(input.threadId, { experimental_shelfSortKey: "a0" });
@@ -1527,6 +1534,9 @@ try {
       fixture.patch("active", { isUnread: true });
     });
     await update([archived, result], []);
+    const readyRow = sidebar.getByRole("button", { name: /Completed design/ });
+    await readyRow.waitFor();
+    assert.equal(await readyRow.locator(".ct-inbox-sidebar-sub").count(), 0);
     await button("Queue").click();
     await deck.getByRole("button", { name: /Completed design/ }).click();
     await button("Archive").click();
@@ -3158,6 +3168,79 @@ try {
     });
   }
 
+  if (process.argv.includes("--retry-all-only")) {
+    const assertRetry = async (heading, expected) => {
+      const button = heading.getByRole("button", { name: "Retry all", exact: true });
+      await button.waitFor();
+      assert.equal(await heading.locator(".ct-count, .ctf-heading-count").count(), 0);
+      assert.equal(await page.getByRole("button", { name: /^Retry (all|\d+ failed)$/ }).count(), 1);
+      const toggle = heading.locator("[aria-expanded]");
+      const actionBox = await button.boundingBox();
+      const toggleBox = await toggle.boundingBox();
+      assert.ok(toggleBox.x + toggleBox.width <= actionBox.x);
+      assert.ok(actionBox.x + actionBox.width <= page.viewportSize().width);
+      const expanded = await toggle.getAttribute("aria-expanded");
+      await button.click();
+      assert.deepEqual(
+        await page.evaluate(() => globalThis.__rowInteractions.retries.splice(0)),
+        expected.map((threadId) => ({ threadId, now: true })),
+      );
+      assert.equal(await toggle.getAttribute("aria-expanded"), expanded);
+      assert.equal(await activeId(), "active");
+    };
+
+    await patchThread("error", { experimental_work: work("failed") });
+    const project = page.locator('.ct-section-row[data-section="failed"]');
+    await assertRetry(project, ["error"]);
+    await page.evaluate((failedWork) => {
+      const fixture = globalThis.__rowInteractions;
+
+      fixture.setGroups([{ id: "group", projectId: "row-fixture-project", name: "Mixed" }]);
+      fixture.patch("error", { experimental_groupId: "group", experimental_work: failedWork });
+      fixture.patch("active", { experimental_groupId: "group" });
+    }, work("failed"));
+    await project.locator(".ct-section").click();
+    await assertRetry(project, ["error"]);
+    checks.push("Project retry works expanded and folded and skips healthy folder members");
+
+    await setScope({ kind: "inbox" }, "active");
+
+    const failed = (id, target) =>
+      inboxEntry(id, {
+        state: "failed",
+        card: card(
+          { kind: "archive" },
+          { kind: "problem", failure: { threadId: target, label: "Upload failed" } },
+        ),
+      });
+
+    await supplyInbox(
+      fixtureInbox({
+        inbox: [
+          failed("error", "child"),
+          failed("pinned", "pinned"),
+          needsYou("human", "Question"),
+        ],
+      }),
+    );
+    const inbox = page.locator('[data-group-heading="failed"]');
+    await page.locator('[data-feed-row="error"] [data-dot="failed"]').waitFor();
+    await inbox.locator(".ctf-shelf-toggle").click();
+    await assertRetry(inbox, ["child", "pinned"]);
+    checks.push("Folded Inbox retries only failed targets, including the failing child");
+    await page.setViewportSize({ width: 390, height: 800 });
+    await inbox.locator(".ctf-shelf-toggle").click();
+    await page.evaluate(() => {
+      globalThis.__rowInteractions.blockRetry = "child";
+    });
+    await assertRetry(inbox, ["child", "pinned"]);
+    await page.getByRole("alert").filter({ hasText: "Could not retry 1 of 2 chats" }).waitFor();
+    checks.push(
+      "Expanded Inbox keeps Retry all reachable at phone width and shows partial failures",
+    );
+    await finishRun({ digest: true });
+  }
+
   if (needsYouOnly) {
     const waitingIds = ["extra-0", "extra-1", "extra-2", "extra-3", "human", "pinned"];
 
@@ -3223,8 +3306,10 @@ try {
     const questionLink = questionRow.locator('[data-sidebar-thread-id="extra-0"]');
 
     await questionRow.locator(".ctf-row-main").hover();
-    await questionRow.getByRole("button", { name: "Reply to Pick a database" }).click();
-    await page.waitForFunction(() => globalThis.__rowInteractions.focusedComposer === "extra-0");
+    assert.equal(await rows.locator('[data-need-action="reply"]').count(), 0);
+    assert.equal(await questionRow.locator("[data-need-action]").count(), 0);
+    await questionLink.click();
+    await page.waitForFunction(() => globalThis.__rowInteractions.active === "extra-0");
     assert.equal(await activeId(), "extra-0");
     await questionLink.focus();
     await page.keyboard.press("1");
@@ -3232,7 +3317,7 @@ try {
     assert.equal(await questionRow.getByRole("textbox").count(), 0);
     assert.equal(await questionRow.getByRole("button", { name: "SQLite" }).count(), 0);
     assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.answers), []);
-    checks.push("Reply opens the asking chat and number keys leave the question unanswered");
+    checks.push("Needs you rows omit inline Answer and Reply controls and open the chat cleanly");
 
     for (const id of ["extra-1", "extra-2", "extra-3", "human"]) {
       await page.keyboard.press("j");
@@ -3273,6 +3358,7 @@ try {
     const waiting = await projectIds();
 
     assert.deepEqual([...waiting].sort(), [...waitingIds].sort());
+    assert.equal(await projectRows.locator("[data-need-action]").count(), 0);
     const last = waiting.at(-1);
 
     await setActive(last);
@@ -3295,12 +3381,21 @@ try {
   }
 
   if (summariesOnly) {
+    const prompt = "May I correct the alerts release filter? The change affects live alerts.";
+    await patchThread("human", { indicatorLabel: prompt });
+
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 800 });
       await frame();
+      const need = row("human");
+      assert.equal(
+        await need.locator(".ct-row-summary").textContent(),
+        "Correct the alerts release filter?",
+      );
+      assert.equal(await need.locator(".ct-row-link").getAttribute("aria-description"), prompt);
       const open = row("pinned");
       assert.equal(await open.locator(".ct-row-title").textContent(), "Pinned chat");
-      assert.equal(await open.locator(".ct-row-summary").textContent(), "Open · Recorded work");
+      assert.equal(await open.locator(".ct-row-summary").textContent(), "Recorded work");
       assert.equal(
         await row("active").locator(".ct-row-summary").count(),
         0,
@@ -3327,8 +3422,16 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
     await frame();
 
+    const draftRail = row("pinned").locator(".ct-rail");
+    assert.ok(
+      await draftRail.evaluate((rail) => parseFloat(getComputedStyle(rail).paddingInlineEnd) >= 24),
+      "a draft reserves menu space at rest",
+    );
+    await patchThread("callback", { status: "idle", indicator: null, runtimeStatus: "idle" });
+    await row("callback").locator(".ct-row-summary").waitFor();
+
     const summaryStyle = () =>
-      row("pinned")
+      row("callback")
         .locator(".ct-row-summary")
         .evaluate((element) => {
           const style = getComputedStyle(element);
@@ -3341,7 +3444,7 @@ try {
         });
 
     const restingSummary = await summaryStyle();
-    await row("pinned").hover();
+    await row("callback").hover();
     await frame();
     const hoverSummary = await summaryStyle();
     assert.equal(restingSummary.maskImage, "none", "resting summary avoids GPU mask layers");
@@ -3383,17 +3486,25 @@ try {
       experimental_work: null,
     });
     await frame();
-    assert.equal(
-      await row("pinned").locator(".ct-row-summary").textContent(),
-      "Unassessed · Work summary unavailable",
+    assert.equal(await row("pinned").locator(".ct-row-summary").count(), 0);
+    await patchThread("pinned", {
+      experimental_work: work("ready-to-archive"),
+      experimental_subtitle: "Earlier result",
+    });
+    await frame();
+    assert.equal(await row("pinned").locator(".ct-row-summary").count(), 0);
+    assert.match(
+      await row("pinned").locator(".ct-row-link").getAttribute("aria-description"),
+      /Ready to archive/,
     );
     await finishRun({
       reportedChecks: [
         "desktop and narrow sidebar show title and current summary on separate lines",
         "a running chat shows only its title",
-        "hover fades the summary under the time and menu",
+        "draft and standard rows reserve space for the menu",
         "Shelf rows show only titles",
-        "repeated title is omitted",
+        "Needs you shows a short question and keeps the full accessible description",
+        "Ready to archive and missing summaries leave no second line",
         "compact rows do not inherit summary markup",
       ],
       digest: true,

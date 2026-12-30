@@ -166,9 +166,10 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
                       ? null
                       : (projectNames.get(entry.projectId) ?? null);
 
-                    const subtitle = projectName
-                      ? `${content.sidebarSubtitle} · ${projectName}`
-                      : content.sidebarSubtitle;
+                    const subtitle =
+                      section === "ready"
+                        ? null
+                        : [content.sidebarSubtitle, projectName].filter(Boolean).join(" · ");
 
                     return (
                       <button
@@ -188,7 +189,7 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
                         />
                         <span className="ct-inbox-sidebar-copy">
                           <span className="ct-inbox-sidebar-title">{entry.title}</span>
-                          <span className="ct-inbox-sidebar-sub">{subtitle}</span>
+                          {subtitle && <span className="ct-inbox-sidebar-sub">{subtitle}</span>}
                         </span>
                       </button>
                     );

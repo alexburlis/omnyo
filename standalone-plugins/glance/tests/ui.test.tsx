@@ -2015,7 +2015,7 @@ describe("Glance user journeys", () => {
         },
       );
 
-      await waitFor(() => expect(subtitles).toEqual(["Unassessed · Candidate review finished"]));
+      await waitFor(() => expect(subtitles).toEqual(["Candidate review finished"]));
       slot.unmount();
       await waitFor(() => expect(subtitles.at(-1)).toBeNull());
     });
@@ -3207,8 +3207,8 @@ describe("shared Inbox archive readiness", () => {
 
 describe("finished subtitles", () => {
   it.each([
-    ["finished", false, "Unassessed · Candidate review finished"],
-    ["finished", true, "Ready to archive · Candidate review finished"],
+    ["finished", false, "Candidate review finished"],
+    ["finished", true, null],
     ["needs-you", false, null],
     ["failed", false, null],
   ] as const)("a %s chat (archive ready %s) gets %s", (state, archiveReady, expected) => {
@@ -3229,13 +3229,27 @@ describe("finished subtitles", () => {
     snapshot.inbox[0]!.reason.kind = "recap";
     const cards = [{ ...entry, status: "done" as const }];
     const views = viewsFromSnapshot(snapshot);
-    expect(finishedSubtitles(cards, [], views).get("thr_one")).toBe("Open · Run the release check");
+    expect(finishedSubtitles(cards, [], views).get("thr_one")).toBe("Run the release check");
     expect(finishedSubtitles(cards, [{ ...thread("thr_one"), status: "active" }], views).size).toBe(
       0,
     );
   });
 
-  it("skips chats without a server view and clips long reasons to 140 characters", () => {
+  it("clears a saved open subtitle when the current thread is ready", () => {
+    const { entry } = fixtures();
+    const snapshot = statusSnapshot("finished", "Open - Run the release check");
+    const views = viewsFromSnapshot(snapshot);
+
+    const ready = {
+      ...thread("thr_one"),
+      experimental_work: serverWork("ready-to-archive", "Delivered"),
+    };
+
+    expect(finishedSubtitles([entry], [], views).get("thr_one")).toBe("Run the release check");
+    expect(finishedSubtitles([entry], [ready], views).size).toBe(0);
+  });
+
+  it("skips chats without a server view and bounds long single-token reasons", () => {
     const { entry } = fixtures();
 
     expect(finishedSubtitles([{ ...entry, status: "done" }], [], new Map()).size).toBe(0);
@@ -3246,8 +3260,7 @@ describe("finished subtitles", () => {
       viewsFromSnapshot(statusSnapshot("finished", "A".repeat(160))),
     ).get("thr_one");
 
-    expect(text).toHaveLength(140);
-    expect(text?.startsWith("Unassessed · ")).toBe(true);
+    expect(text).toHaveLength(48);
     expect(text?.endsWith("…")).toBe(true);
   });
 

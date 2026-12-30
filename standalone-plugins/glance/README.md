@@ -276,7 +276,8 @@ Run the standalone checks here. Keep prior verified runtime packages
 until the replacement is verified. Disabling Glance removes its UI/tools while
 leaving its SQLite database intact.
 
-The sidebar subtitle requires the host's optional experimental subtitle setter.
+Open and unassessed chats show a short reason without a status prefix. Ready to
+archive chats have no subtitle. The sidebar subtitle requires the host's optional experimental subtitle setter.
 Older hosts continue to render the card and Glance page without a subtitle.
 
 ## Loading and revisits
