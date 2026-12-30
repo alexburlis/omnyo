@@ -103,7 +103,21 @@ async function seedAssessedTurn(
   } = {},
 ) {
   seedConversationEvent(harness, threadId, requestSeq, "client/turn/requested");
-  seedConversationEvent(harness, threadId, requestSeq + 1, "turn/started");
+  seedStoredEvent(harness.deps, {
+    threadId,
+    sequence: requestSeq + 1,
+    type: "item/completed",
+    scope: turnScope("turn-1"),
+    data: {
+      item: {
+        type: "fileChange",
+        id: "edit",
+        approvalStatus: null,
+        status: "completed",
+        changes: [{ path: "example.ts", kind: "update", diff: "+fixed" }],
+      },
+    },
+  });
   seedStoredEvent(harness.deps, {
     threadId,
     sequence: completedSeq,
@@ -190,6 +204,32 @@ const archiveDismissal: ThreadWorkContribution = {
 };
 
 describe("shared thread work API", () => {
+  it("keeps complete earlier requests within budget without duplicating current input", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      const first = "x".repeat(1210) + " and test";
+
+      const add = (sequence: number, text: string) =>
+        seedStoredEvent(harness.deps, {
+          threadId: thread.id,
+          sequence,
+          type: "client/turn/requested",
+          scope: threadScope(),
+          data: { initiator: "user", input: [{ type: "text", text }] },
+        });
+
+      add(1, first);
+      expect(archiveRequestContext(harness.db, thread.id)).toEqual([]);
+      add(2, "ok");
+      add(3, "y".repeat(5000));
+      add(4, "latest");
+      expect(archiveRequestContext(harness.db, thread.id)).toEqual([
+        [1, first],
+        [2, "ok"],
+        [3],
+      ]);
+    });
+  });
   it("keeps every commitment across detours, checks cancellations and rejects failed command evidence", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedThreadFixture(harness);
@@ -215,7 +255,7 @@ describe("shared thread work API", () => {
           sequence,
           type: "turn/completed",
           scope: turnScope("turn-1"),
-          createdAt: Date.now() - 2 * 60 * 60_000,
+          createdAt: Date.now() - 25 * 60 * 60_000,
           data: { status: "completed" },
         });
 
@@ -243,7 +283,7 @@ describe("shared thread work API", () => {
             requestSeq,
             report: {
               status: "complete",
-              kind: "action",
+              kind: requestSeq === 1 ? "action" : "informational",
               objective,
               outcome: "Done",
               evidence: "Checked",
@@ -290,6 +330,7 @@ describe("shared thread work API", () => {
           data: {
             item: {
               type: "commandExecution",
+              command: "pnpm build",
               status: exitCode ? "failed" : "completed",
               exitCode,
             },
@@ -316,6 +357,12 @@ describe("shared thread work API", () => {
       expect(await decide(1, 5)).toBe(false);
       expect(await decide(1, 5, [build, ship])).toBe(false);
       expect(await decide(1, 5, [build])).toBe(false);
+      expect(
+        await decide(1, 5, [
+          build,
+          { ...ship, status: "verified", referenceSeq: 4, evidence: "Shipped" },
+        ]),
+      ).toBe(false);
       owner(6, "Skip shipping. What changed?");
       seedConversationEvent(harness, id, 7, "turn/started");
       end(8);
@@ -336,8 +383,7 @@ describe("shared thread work API", () => {
       };
 
       expect(archiveRequestContext(harness.db, id)).toEqual([
-        { seq: 1, text: "Build and ship", truncated: false },
-        { seq: 6, text: "Skip shipping. What changed?", truncated: false },
+        [1, "Build and ship"],
       ]);
       expect(await decide(6, 8, [side])).toBe(false);
       expect(
@@ -367,6 +413,24 @@ describe("shared thread work API", () => {
         now: Date.now(),
       });
       expect((await read(harness, id)).archive.recommended).toBe(true);
+      owner(9, "Still failing");
+      end(10);
+
+      const correctionTask: Task = {
+        ...side,
+        task: "Check regression",
+        evidence: "Investigated",
+      };
+
+      expect(
+        await decide(9, 10, [
+          build,
+          cancel,
+          { ...side, requestSeq: 6 },
+          correctionTask,
+        ]),
+      ).toBe(false);
+
       harness.hub.notifyThread(id, ["queue-changed"], OWNER_AUDIENCE);
       expect(await decide(6, 8, [build, cancel, side])).toBe(false);
     });

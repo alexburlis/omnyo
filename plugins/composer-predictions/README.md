@@ -110,11 +110,19 @@ leaves suggestions off. Fixed Codex supplies the same fields in its existing cal
 Both assessment paths carry `objective.commitments`. Use a separate task for
 each part of each request. Preserve its request sequence and task wording.
 Use zero for the latest user request if its sequence is unknown. A verified
-task needs evidence. A command reference must identify a successful completed
-command in this chat. A cancellation needs a later user message reference and
-a direct quote. The model judges meaning. Core checks coverage, stable task
-identity, references and conflicting evidence. Missing coverage, older reports
-without tasks and more than 64 tasks leave suggestions off. Manual archive
+task needs distinct evidence. Quote the full sentence of a later, explicit
+cancellation naming the task. Local checks use the full redacted requests,
+including corrections and compound requests. They bind actions to recent
+successful events in this chat, using a citation when provided. A build or
+edit cannot prove external delivery. Unsupported operations and ambiguous
+evidence withhold suggestions. These conservative English checks can miss
+paraphrases and other languages. Missing coverage, older reports without
+tasks and more than 64 tasks also leave suggestions off.
+
+No extra prediction runs. Saved tasks use compact triples without evidence
+text. Same-chat context skips the current input and packs whole earlier
+messages, opening request first, within 2,048 serialized characters of text.
+Manual archive
 remains available.
 
 The chat’s archive control uses this assessment. External acceptance blocks only when it is
