@@ -2259,7 +2259,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
-.ctf-button[data-approve],
 .ctf-button[data-primary] {
   background: var(--ctf-select);
   box-shadow: none;
@@ -2406,7 +2405,6 @@ html[data-reduced-transparency="true"] .ct-list::after {
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-row-act[data-confirm]:hover,
-.ctf-button[data-approve]:hover,
 .ctf-button[data-primary]:hover {
   background: color-mix(in oklab, var(--ctf-select) 86%, var(--foreground));
 
@@ -2655,152 +2653,6 @@ html[data-reduced-transparency="true"] .ct-list::after {
   background: color-mix(in oklab, var(--muted) 55%, transparent);
 }
 
-.ctf-answer {
-  gap: calc(var(--spacing) * 1.5);
-  padding: 0 calc(var(--spacing) * 2.5) calc(var(--spacing) * 2) calc(var(--spacing) * 9);
-  cursor: default;
-}
-.ctf-answer-head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing);
-}
-.ctf-answer-skip {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  margin: calc(var(--spacing) * -0.75) calc(var(--spacing) * -1) calc(var(--spacing) * -0.75) 0;
-  border-radius: 6px;
-  color: var(--ctf-label2);
-  cursor: pointer;
-}
-.ctf-answer-skip:hover {
-  background: color-mix(in oklab, var(--foreground) 9%, transparent);
-  color: var(--foreground);
-}
-.ctf-answer-prompt {
-  flex: 1;
-  min-width: 0;
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-  font-size: 12px;
-  line-height: 16px;
-  overflow-wrap: anywhere;
-  color: var(--foreground);
-  opacity: 0.8;
-}
-.ctf-answer-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing);
-}
-.ctf-answer-option {
-  max-width: 100%;
-  min-width: 0;
-  height: auto;
-  min-height: 24px;
-  padding-block: calc(var(--spacing) * 0.75);
-  background: color-mix(in oklab, var(--foreground) 9%, transparent);
-  text-align: start;
-}
-.ctf-answer-option[data-recommended] {
-  background: var(--ctf-select);
-  color: var(--background);
-}
-.ctf-answer-option[data-recommended]:hover {
-  background: color-mix(in oklab, var(--ctf-select) 86%, var(--foreground));
-}
-.ctf-answer-option[data-recommended] kbd {
-  color: color-mix(in oklab, var(--background) 70%, transparent);
-}
-.ctf-answer-option:disabled,
-.ctf-answer-skip:disabled,
-.ctf-answer-send:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.ctf-answer-option-label {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.ctf-answer-reply {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing);
-}
-.ctf-answer-reply .ctf-input {
-  background: color-mix(in oklab, var(--background) 55%, transparent);
-}
-.ctf-answer-send {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--ctf-select);
-  color: var(--background);
-  cursor: pointer;
-}
-.ctf-answer-skip:focus-visible,
-.ctf-answer-send:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
-}
-.ctf-answer-note {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--spacing) * 1.5);
-  margin: calc(var(--spacing) * -1) 0 0;
-  padding: 0 calc(var(--spacing) * 2.5) calc(var(--spacing) * 1.5) calc(var(--spacing) * 9);
-  font-size: 11.5px;
-  line-height: 15px;
-  color: var(--ctf-label2);
-}
-.ctf-answer > .ctf-answer-note {
-  margin: 0;
-  padding: 0;
-}
-.ctf-answer-note[data-tone="error"] {
-  color: var(--destructive-text, var(--destructive, var(--foreground)));
-}
-.ctf-answer-note-icon {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-  color: var(--success-foreground, var(--success, var(--foreground)));
-}
-@media (pointer: coarse) {
-  .ctf-answer-option {
-    min-height: 32px;
-    padding-inline: calc(var(--spacing) * 3);
-  }
-  .ctf-answer-reply .ctf-input,
-  .ctf-answer-send {
-    height: 34px;
-  }
-  .ctf-answer-send {
-    width: 34px;
-  }
-  .ctf-answer-skip {
-    width: 32px;
-    height: 32px;
-    margin: calc(var(--spacing) * -2) calc(var(--spacing) * -2) calc(var(--spacing) * -2) 0;
-  }
-  .ctf-answer-reply .ctf-input {
-    font-size: 16px;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .ctf-progress-fill {
     transition: none;
@@ -2827,7 +2679,7 @@ html[data-reduced-transparency="true"] .ct-list::after {
 }
 :is(.ctf-row[data-needs-you], .ctf-row[data-failed-row])
   > .ctf-row-surface
-  > .ctf-row-main:has(+ :is(.ctf-row-detail, .ctf-answer-note))
+  > .ctf-row-main:has(+ .ctf-row-detail)
   > .ctf-row-link {
   padding-block: calc(var(--spacing) * 0.5) 0;
 }
@@ -2840,12 +2692,6 @@ html[data-reduced-transparency="true"] .ct-list::after {
   font-size: 12px;
   line-height: 16px;
   color: var(--ctf-label2);
-}
-:is(.ctf-row[data-needs-you], .ctf-row[data-failed-row])
-  > .ctf-row-surface
-  > .ctf-row-main
-  + .ctf-answer-note {
-  margin: 0;
 }
 .ct-rail-lead {
   display: flex;

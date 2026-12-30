@@ -56,7 +56,6 @@ async function assertUnreadGutter(page, rowSelector, partSelectors) {
 
 function jRow(state, active) {
   const id = `j-${state}-${active}`;
-  const answers = state === "need";
   const unread = !active && UNREAD_J_STATES.includes(state);
   const mark = J_MARK[state];
 
@@ -68,18 +67,19 @@ function jRow(state, active) {
       ? ""
       : `<span class="ctf-row-mark" data-dot="${mark}">${mark === "need" ? '<svg data-tone="warning"></svg>' : ""}</span>`;
 
-  const reply = answers
-    ? '<div class="ctf-reply"><p class="ctf-reply-ask">Pick the release scope</p><div class="ctf-reply-row"><button type="button" class="ctf-button" data-approve="">Approve</button><button type="button" class="ctf-button">Send</button></div></div>'
-    : "";
+  const reply =
+    state === "need"
+      ? '<button type="button" class="ct-need-act" data-need-action="reply">Reply</button>'
+      : "";
 
-  return `<div class="ctf-row" data-feed-row="${id}" data-state="${state}" ${state === "run" ? "data-working" : ""} data-unread="${unread}" data-active="${active}" data-cursor="${active}"><div class="ctf-row-surface"><div class="ctf-row-main"><a class="ctf-row-link" href="#${id}" data-unread="${unread}" aria-label="${id}. Kind. Verb: The reason">${unread ? UNREAD_DOT : ""}${project}<span class="ctf-title">${id}</span>${indicator}</a>${answers ? '<button type="button" class="ctf-act" data-reply-toggle="" aria-expanded="true">Reply</button>' : ""}<div class="ct-rail" data-kids="false"><span class="ct-rail-age"><time class="ct-age">4h</time></span><span class="ct-rail-end"></span></div></div>${active ? "" : reply}</div></div>`;
+  return `<div class="ctf-row" data-feed-row="${id}" data-state="${state}" ${state === "run" ? "data-working" : ""} data-unread="${unread}" data-active="${active}" data-cursor="${active}"><div class="ctf-row-surface"><div class="ctf-row-main"><a class="ctf-row-link" href="#${id}" data-unread="${unread}" aria-label="${id}. Kind. Verb: The reason">${unread ? UNREAD_DOT : ""}${project}<span class="ctf-title">${id}</span>${indicator}</a><div class="ct-rail" data-kids="false"><span class="ct-rail-lead">${reply}</span><span class="ct-rail-age"><time class="ct-age">4h</time></span><span class="ct-rail-end"></span></div></div></div></div>`;
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true, chromiumSandbox: true });
 
 try {
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  const css = await readFile(process.argv[2] ?? new URL("../app.css", import.meta.url), "utf8");
+  const css = `:root { --spacing: 0.25rem; } ${await readFile(process.argv[2] ?? new URL("../app.css", import.meta.url), "utf8")}`;
 
   for (const width of [200, 280, 360]) {
     for (const working of [false, true]) {
@@ -316,7 +316,7 @@ try {
           unread: row.dataset.unread === "true",
           opacity: getComputedStyle(link.querySelector(".ctf-title")).opacity,
           iconOpacity: getComputedStyle(icon).opacity,
-          spin: orbit === null ? null : getComputedStyle(orbit, "::before").animationName,
+          spin: orbit === null ? null : getComputedStyle(orbit).animationName,
           lineOpacity: getComputedStyle(
             row.querySelector(":scope > .ctf-row-surface > .ctf-row-main"),
           ).opacity,

@@ -173,7 +173,6 @@ Keep the mix only when no text token is within about 0.02 lightness in both mode
 | Palette previews | `plugins/theme-preview/`, provider `iconTint` hex, `tasks/story-fixtures.ts` | Swatches, brand marks and fixture data. |
 | Shared-ui modules | `packages/shared-ui/src/components/ui/nav-strip.tsx:524` | The target itself. It moves to `text-attention-foreground` with the [Build first](#build-first) commit. |
 | Ghost suggestion text | `ComposerSuggestion.tsx:25` | No text token is that faint (see [When no token fits](#when-no-token-fits)). |
-| A key hint on the recommended answer | `chat-topics/app.css:2526` (`.ctf-answer-option[data-recommended] kbd`, `--background` at 70% alpha on a `--timeline-accent` fill) | Secondary text on an accent fill; no token. Add the comment [When no token fits](#when-no-token-fits) asks for. |
 | Plugin category glyphs | `PluginCategoryIcon`, `apps/app/src/components/plugin/management/plugin-ui.tsx:138` (`--file-accent`, `--success`, `--warning`, `--attention` or `--pr-merged` mixed 75% with ink, by category) | A hue per category, not a state. Same question as the categorical hues above. |
 | Tasks project colours | `plugins/tasks/views/manage/shared.tsx:5` (`COLOR_PALETTE`, CSS named colours such as `steelblue`) | Colours a person picks for a project and stores with it. |
 | Drawings of the product | `apps/app/src/components/showcase-hero/*` (`showcase-tokens.ts`), `plugins/plugin-api-docs/src/wireframes.tsx` | Illustrations of the interface, as [Cards](./cards.md) also leaves them. |

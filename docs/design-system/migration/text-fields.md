@@ -177,7 +177,6 @@ Delete the error classes only. The four sites already set `aria-invalid`, and `I
 | `apps/app/src/components/secondary-panel/BrowserTabContent.tsx:266` | The browser address bar |
 | `plugins/tasks/views/manage/new-task-dialog.tsx:512`, `plugins/tasks/views/detail/sections.tsx:137` | Borderless title fields that sit inside their own frame (a dialog title, a 36 px sub-task row) |
 | `standalone-plugins/canvas/components/project-chat.tsx:880` | A one-line chat line; it follows the [Chat toolbar](../patterns/chat-toolbar.md) pattern |
-| `standalone-plugins/chat-topics/components/answer-card.tsx:85` | The free-text answer of an agent question card; the card belongs to [Option cards](option-cards.md) and moves to [Question form](../components/question-form.md) as a whole |
 | `type="hidden"` inputs (`plugins/automations/src/webhook-fields.tsx`, `bot-schedule-panel.tsx:711`) | Form values; nothing is drawn |
 | `packages/plugin-sdk/src/testing/app.tsx`, `plugins/plugin-api-docs/src/wireframes.tsx` | Test doubles and drawings of the UI |
 | `plugins/docs/raw-html.ts:94`, `plugins/browser-automation/smoke-visuals.ts:65` | HTML inside strings, not React |

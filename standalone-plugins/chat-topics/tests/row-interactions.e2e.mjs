@@ -1105,6 +1105,12 @@ try {
         strongest: (values) => values.find((value) => value !== null) ?? null,
       },
       useSdk: () => sdk,
+      useComposer: () => ({
+        scope: { kind: "thread", threadId: fixture.active },
+        focus: () => {
+          fixture.focusedComposer = fixture.active;
+        },
+      }),
       experimental_useScope: () => ({
         projectId: fixture.scope.kind === "project" ? fixture.scope.projectId : null,
       }),
@@ -3117,7 +3123,7 @@ try {
     await supplyInbox(
       inboxSnapshot({
         inbox: [
-          { ...asking, card: { ...asking.card, questionIds: ["q-database"] } },
+          { ...asking, card: question("q-database") },
           ...waitingIds.slice(1).map((id) => needsYou(id, `Waiting ${id}`)),
         ],
         running: [inboxEntry("active", { title: "Active chat", view: "running", card: null })],
@@ -3138,60 +3144,19 @@ try {
     checks.push("all six waiting chats appear immediately");
 
     const questionRow = page.locator('[data-feed-row="extra-0"]');
-    const answerCard = questionRow.locator("[data-answer-card]");
+    const questionLink = questionRow.locator('[data-sidebar-thread-id="extra-0"]');
 
-    assert.equal(await page.locator("[data-answer-card]").count(), 0, "no question unfolds itself");
     await questionRow.locator(".ctf-row-main").hover();
-    await questionRow.getByRole("button", { name: "Answer Pick a database" }).click();
-    await answerCard.waitFor();
-    await page.waitForFunction(
-      () => document.activeElement?.getAttribute("data-answer-option") === "sqlite",
-    );
-    assert.equal(await activeId(), "active", "answering in the list opens no chat");
-
-    const layout = await questionRow.evaluate((row) => {
-      const title = row.querySelector(".ctf-title");
-      const prompt = row.querySelector(".ctf-answer-prompt");
-      const box = prompt.getBoundingClientRect();
-      const style = getComputedStyle(prompt);
-
-      return {
-        lines: box.height / parseFloat(style.lineHeight),
-        gap: box.top - title.getBoundingClientRect().bottom,
-        opacity: Number(style.opacity) / Number(getComputedStyle(title).opacity),
-      };
-    });
-
-    assert.equal(layout.lines, 2);
-    assert.ok(layout.gap >= 4, `Expected space below the title, got ${layout.gap}px`);
-    assert.equal(layout.opacity, 0.8);
-
-    await answerCard.getByRole("textbox", { name: "Type an answer" }).fill("Keep it small");
-    await page
-      .locator('[data-feed-row="extra-1"]')
-      .getByRole("button", { name: /^Reply to / })
-      .focus();
-    await page.locator('[data-sidebar-thread-id="extra-1"]').press("j");
-    await answerCard.waitFor({ state: "detached" });
-    await questionRow.locator(".ctf-row-main").hover();
-    await questionRow.getByRole("button", { name: "Answer Pick a database" }).click();
-    assert.equal(
-      await answerCard.getByRole("textbox", { name: "Type an answer" }).inputValue(),
-      "Keep it small",
-      "a half-typed answer survives leaving the row",
-    );
-    assert.equal(await questionRow.locator('[data-need-action="reply"]').count(), 1);
-    await answerCard.getByRole("button", { name: "Postgres" }).click();
-    await page.waitForFunction(() => globalThis.__rowInteractions.answers.length === 1);
-
-    const sent = await page.evaluate(() => globalThis.__rowInteractions.answers[0]);
-
-    assert.equal(sent.threadId, "extra-0");
-    assert.equal(sent.command.answers[0].id, "q-database");
-    await questionRow.locator("[data-answer-sent]").waitFor();
-    checks.push("Answer unfolds the question in its row, focuses the first choice and sends it");
-
-    await page.locator('[data-sidebar-thread-id="extra-0"]').focus();
+    await questionRow.getByRole("button", { name: "Reply to Pick a database" }).click();
+    await page.waitForFunction(() => globalThis.__rowInteractions.focusedComposer === "extra-0");
+    assert.equal(await activeId(), "extra-0");
+    await questionLink.focus();
+    await page.keyboard.press("1");
+    await frame();
+    assert.equal(await questionRow.getByRole("textbox").count(), 0);
+    assert.equal(await questionRow.getByRole("button", { name: "SQLite" }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.answers), []);
+    checks.push("Reply opens the asking chat and number keys leave the question unanswered");
 
     for (const id of ["extra-1", "extra-2", "extra-3", "human"]) {
       await page.keyboard.press("j");

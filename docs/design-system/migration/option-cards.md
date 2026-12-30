@@ -8,7 +8,7 @@ Hand-made choice cards and radio tiles move onto one shared option card, `RadioG
 | --- | --- | --- |
 | One of a few options shown as bordered tiles, each with a label and often a line of explanation | `OptionCard` in `OptionCardGroup` (to build) | No |
 | One of a few settings in a framed list, each with an explanation | [Radio group](../components/radio-group.md) with `Label` | Yes |
-| An answer to an agent's question, in Chat Topics or on a Canvas decision node | [Question form](../components/question-form.md) | Yes, after the decision in [Open questions](#open-questions) |
+| An answer to an agent's question, on a Canvas decision node | [Question form](../components/question-form.md) | Yes, after the decision in [Open questions](#open-questions) |
 
 Neighbouring families:
 
@@ -18,8 +18,7 @@ Neighbouring families:
 | Colour swatch pickers (`plugins/tasks/views/manage/shared.tsx:54`, Canvas "Island accent" at `standalone-plugins/canvas/components/editor.tsx:294`) | [`app-parts-to-share`](app-parts-to-share.md) |
 | The plain radio list `RadioField` (`standalone-plugins/state-machines/src/ui/inspector/fields.tsx:184`) | [`other-native-inputs`](other-native-inputs.md). A native radio inside a tile is not: the tile and its radio move here whole, and `other-native-inputs` excludes those three files, so each tile is counted once. |
 | The tile surface of `.sd-source-card` and `.stm-choice-card` | Counted here only; [`cards`](cards.md) skips them. |
-| `DecisionView`'s `KeyHint` keycap, and the digit `<kbd>` in Chat Topics' answer options | Counted in [`keycaps`](keycaps.md). Both go away when their cards move here. |
-| `title` on Chat Topics' answer options | Counted in [`tooltips`](tooltips.md). The question form's description replaces it. |
+| `DecisionView`'s `KeyHint` keycap | Counted in [`keycaps`](keycaps.md). It goes away when its card moves here. |
 
 ## Spot it
 
@@ -90,24 +89,6 @@ A `<label>` tile around a native radio or a `RadioGroupItem`, with a border and 
 [`apps/app/src/views/MachineSettingsView.tsx:146`](../../../apps/app/src/views/MachineSettingsView.tsx) `PermissionLimitCards`: a `<button role="radio">` per `SettingsRow`, with its own 16 px circle and an 8 px `bg-foreground` dot, `focus-visible:ring-2`, `opacity-70` when disabled. Tab reaches every option; arrow keys do nothing.
 
 ### Answer options that send on click
-
-[`standalone-plugins/chat-topics/components/answer-card.tsx:57`](../../../standalone-plugins/chat-topics/components/answer-card.tsx), an agent question in an inbox card. Each option is a `.ctf-choice` chip (24 px, 12 px type, `app.css:1711` and `:2509`) that sends its answer on click. The recommended one is filled with `--ctf-select`. The description is only a `title`.
-
-```tsx
-<div className="ctf-answer-options" role="group" aria-label="Answers">
-  {model.options.map((option) => (
-    <button key={option.value} type="button" className="ctf-choice ctf-answer-option"
-      data-answer-option={option.value} data-recommended={option.recommended ? "" : undefined}
-      aria-keyshortcuts={keys ? String(option.digit) : undefined}
-      title={option.description ?? option.label} disabled={sending} onClick={() => send(option.value)}>
-      {keys ? <kbd>{option.digit}</kbd> : null}
-      <span className="ctf-answer-option-label">{option.label}</span>
-    </button>
-  ))}
-</div>
-```
-
-Under the options, a `.ctf-input` text field (`answer-card.tsx:85`, "Type an answer") sends a typed answer; it moves with the card.
 
 [`standalone-plugins/canvas/components/node.tsx:774`](../../../standalone-plugins/canvas/components/node.tsx), the options of a Canvas decision node: one `.cnv-option` button per option (`app.css:645` to `:679`: full width, bordered, a stronger edge on `data-recommended`), with a "Recommended" word on the recommended one. A click sends the choice to the agent at once (`actions.choose`) and the chosen button shows a `✓`.
 
@@ -237,9 +218,7 @@ const groupId = useId();
 
 ### Answer options, to the question form
 
-`DESIGN.md`: "An agent question: `useQuestionFormController` and the parts in `@omnyo/shared-ui/question-form`. Never a local option list." Build the inbox card's question as a `Question` (`prompt`, `options` with `label`, `description`, `recommended`) and render `QuestionOptionCards` with `QuestionNoteField` for the free-text answer, in place of the chips and the text input. The digit hints come from the app's question-form host through the SDK. This changes behaviour: today one click sends; with the form, a click chooses and Submit or Return sends. Decide that first (Open questions).
-
-The Canvas decision node does the same, after the same decision:
+`DESIGN.md`: "An agent question: `useQuestionFormController` and the parts in `@omnyo/shared-ui/question-form`. Never a local option list." The Canvas decision node sends an answer on click. Decide whether to keep that behavior before switching to the question form.
 
 ```tsx
 // Before — standalone-plugins/canvas/components/node.tsx:774
@@ -284,7 +263,7 @@ The wrapper keeps a press on the form from dragging the node. The "✓" on the s
 | A card with an icon or picture | Not in the spec. Add a `leading` slot to `option-card` first, with a story, or keep the plain card. |
 | A tile with no mark (`.stm-choice-card`) | The card always shows its mark. Accept the mark. |
 | A control inside the tile (`SharePopover`'s permission `Select`, `SetupOptionCard`'s clone destination) | `OptionCard` is a `<button>` and cannot hold another control. Move the control after the group, shown while that card is chosen (see Open questions). |
-| One-click answers (Chat Topics, the Canvas decision node) | Not in the question form. Decide first; do not keep a local option list. |
+| One-click answers (Canvas decision node) | Not in the question form. Decide first; do not keep a local option list. |
 | Several choices at once in cards | `OptionCardGroup selection="multiple"`; the cards become toggle buttons with square marks. |
 
 ## Leave alone
@@ -299,7 +278,7 @@ The wrapper keeps a press on the form from dragging the node. The "✓" on the s
 
 ## Check your work
 
-- Tests, through the build queue: `pnpm test --package @omnyo/app -- src/components/thread/decision-view/ThreadDecisionViewLayer.test.tsx src/components/ui/question-form.test.tsx src/components/thread/user-questions/QuestionForm.test.tsx src/views/MachineSettingsView.test.tsx`, then the site's own: `pnpm test --package omnyo-plugin-state-machines -- tests/ui/panel.test.tsx`. For the other tiles: `pnpm test --package @omnyo/app -- src/components/sharing/SharePopover.test.tsx src/components/dialogs/ProjectMachineSetupDialog.test.tsx` and `pnpm test --package omnyo-plugin-keep-awake -- app.test.tsx`. `BrowserImportDialog`, the Automations tiles and Skill Discovery have no test of their own; open them in the app. Chat Topics' tests are `node --test` over `tests/*.test.ts` and do not render `AnswerCard`.
+- Tests, through the build queue: `pnpm test --package @omnyo/app -- src/components/thread/decision-view/ThreadDecisionViewLayer.test.tsx src/components/ui/question-form.test.tsx src/components/thread/user-questions/QuestionForm.test.tsx src/views/MachineSettingsView.test.tsx`, then the site's own: `pnpm test --package omnyo-plugin-state-machines -- tests/ui/panel.test.tsx`. For the other tiles: `pnpm test --package @omnyo/app -- src/components/sharing/SharePopover.test.tsx src/components/dialogs/ProjectMachineSetupDialog.test.tsx` and `pnpm test --package omnyo-plugin-keep-awake -- app.test.tsx`. `BrowserImportDialog`, the Automations tiles and Skill Discovery have no test of their own; open them in the app. Chat Topics' tests are `node --test` over `tests/*.test.ts`.
 - Catalog: Components → Option card (`components--option-card--overview`) once built; Radio group (`components--radio-group--overview`); Question form (`components--question-form--overview`).
 - Keyboard: in a single-choice group, Tab lands on the chosen card (or the first when none is chosen); arrows choose as they move and wrap; Home and End go to the ends. Digit keys in `DecisionView` still choose, and Cmd or Ctrl + Return still sends.
 - Light and dark: rest cards sit on `--surface-raised` with a `--material-line` edge; the chosen card on `--surface-selected` with its border. Tiles that used `--sd-line`, `--card` or `shadow-control` change fill.
@@ -376,7 +355,6 @@ Catalog page: `apps/app/src/components/ui/option-card.stories.tsx` (`Overview`),
   { "id": "dock-project-grid", "tag": "button", "pattern": "className=\\{cellClassName\\}", "paths": ["apps/app/src/components/promptbox/dock/NewChatDock.tsx"], "leave": true, "note": "The new-chat dock's project tiles and its More projects cell: `aria-pressed` tiles inside `ContextMenuTrigger asChild`, part of the dock's own design (segmented-controls says the same)." }
 ],
   "sites": [
-    { "file": "standalone-plugins/chat-topics/components/answer-card.tsx", "symbol": "AnswerCard: answer options, free-text answer", "lines": [119, 162], "note": "Agent answer chips that send on click (group at line 113) and the typed answer beside them. Question form with `QuestionNoteField`, after the one-click decision." },
     { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "DecisionContent options (.cnv-option)", "lines": [811], "note": "Answers to an agent's decision node that send on click, with a recommended mark. Question form after the one-click decision; delete `.cnv-option` (`app.css:645` to `:679`)." },
     {"file": "apps/app/src/components/promptbox/dock/NewChatDock.tsx", "symbol": "Project and machine tiles", "lines": [304, 359, 738, 767], "note": "Keep the dedicated project and machine tiles.", "leave": true},
     {"file": "plugins/composer-predictions/app.tsx", "symbol": "Prediction model", "lines": [764], "note": "Use the shared option cards pattern."},
@@ -385,10 +363,9 @@ Catalog page: `apps/app/src/components/ui/option-card.stories.tsx` (`Overview`),
 ```
 
 <!-- inventory:start -->
-
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**21 matching lines in 10 files** (app 13 · plugins 4 · standalone plugins 4), plus 4 listed by hand.
+**21 matching lines in 10 files** (app 13 · plugins 4 · standalone plugins 4), plus 3 listed by hand.
 
 ### `browser-profile-tile` — 1 elements in 1 files
 
@@ -453,7 +430,6 @@ A bordered tile around a shared RadioGroupItem: SharePopover visibility, Keep Aw
 
 | File | Where | Change |
 | --- | --- | --- |
-| [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | `AnswerCard: answer options, free-text answer`, lines 119, 162 | Agent answer chips that send on click (group at line 113) and the typed answer beside them. Question form with `QuestionNoteField`, after the one-click decision. |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `DecisionContent options (.cnv-option)`, lines 811 | Answers to an agent's decision node that send on click, with a recommended mark. Question form after the one-click decision; delete `.cnv-option` (`app.css:645` to `:679`). |
 | [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | `Prediction model`, lines 764 | Use the shared option cards pattern. |
 | [standalone-plugins/chat-topics/components/decision-field.tsx](../../../standalone-plugins/chat-topics/components/decision-field.tsx) | `Question options`, lines 94 | Use the shared option cards pattern. |
@@ -473,11 +449,10 @@ None.
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | `Project and machine tiles`, lines 304, 359, 738, 767 | Keep the dedicated project and machine tiles. |
-
 <!-- inventory:end -->
 
 ## Open questions
 
 - `DecisionView`'s approvals (`DecisionView.tsx:833`) could take the new `OptionCard` or become a single-choice `Question` in `QuestionForm`; the [Question form](../components/question-form.md) page asks the same. **Until decided:** leave the approvals as they are and build `option-card` as specified, since the radio tiles need it either way.
-- **Owner:** Chat Topics answers on one click (`answer-card.tsx:57`), and so does the Canvas decision node (`node.tsx:774`); the question form chooses on click and sends on Submit or Return. Add a one-click mode to the question form, or accept the extra step? **Until decided:** leave `AnswerCard` and the Canvas options as they are.
+- **Owner:** The Canvas decision node sends answers on one click (`node.tsx:774`); the question form chooses on click and sends on Submit or Return. Add a one-click mode to the question form, or accept the extra step? **Until decided:** leave the Canvas options as they are.
 - `SharePopover`'s "Everyone in …" tile holds a permission `Select` and `SetupOptionCard` holds the clone destination, and a card `<button>` cannot contain a control. `OptionCardGroup` could get a slot after the chosen card. **Until decided:** put the control directly after the group, shown while that card is chosen, as the recipe says.

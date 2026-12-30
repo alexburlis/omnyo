@@ -11,10 +11,8 @@ import type { InboxSectionKey } from "../lib/inbox-order.ts";
 import { transitionPointerGesture, type PointerGesture } from "../lib/selection-sync.ts";
 import { transitionPopover, type PopoverState } from "../lib/task-manager.ts";
 import {
-  transitionAnswers,
   transitionInlineEdit,
   transitionSaveState,
-  type AnswerFlights,
   type InlineEditState,
   type SaveState,
 } from "../lib/ui-machines.ts";
@@ -258,42 +256,5 @@ describe("PointerGesture (SM-113)", () => {
     state = transitionPointerGesture(state, { type: "MOVE", pointerId: 8, id: "b" });
     state = transitionPointerGesture(state, { type: "POINTER_UP", pointerId: 8 });
     assert.deepEqual(state, { kind: "swallow-click" });
-  });
-});
-
-describe("AnswerFlights (SM-116)", () => {
-  it("tracks one answer from sending to sent and forgets it when the question reopens", () => {
-    let state: AnswerFlights = new Map();
-    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
-    assert.deepEqual(state.get("q1"), { kind: "sending", outcome: "answered" });
-    assert.equal(transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" }), state);
-    assert.equal(transitionAnswers(state, { type: "REOPENED", ids: ["q1"] }), state);
-
-    state = transitionAnswers(state, { type: "SENT", id: "q1" });
-    assert.deepEqual(state.get("q1"), { kind: "sent", outcome: "answered" });
-    assert.equal(transitionAnswers(state, { type: "REOPENED", ids: ["q2"] }), state);
-
-    state = transitionAnswers(state, { type: "REOPENED", ids: ["q1"] });
-    assert.equal(state.has("q1"), false);
-  });
-
-  it("keeps a failure until the answer is sent again and ignores results nobody awaits", () => {
-    let state: AnswerFlights = new Map();
-    assert.equal(transitionAnswers(state, { type: "SENT", id: "q1" }), state);
-    assert.equal(transitionAnswers(state, { type: "FAILED", id: "q1", message: "No" }), state);
-
-    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
-    state = transitionAnswers(state, { type: "FAILED", id: "q1", message: "Offline" });
-    assert.deepEqual(state.get("q1"), { kind: "failed", message: "Offline" });
-
-    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "answered" });
-    assert.deepEqual(state.get("q1"), { kind: "sending", outcome: "answered" });
-  });
-
-  it("remembers that a sent question was skipped", () => {
-    let state: AnswerFlights = new Map();
-    state = transitionAnswers(state, { type: "SEND", id: "q1", outcome: "skipped" });
-    state = transitionAnswers(state, { type: "SENT", id: "q1" });
-    assert.deepEqual(state.get("q1"), { kind: "sent", outcome: "skipped" });
   });
 });
