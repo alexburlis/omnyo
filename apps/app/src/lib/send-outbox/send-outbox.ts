@@ -25,6 +25,7 @@ import {
   createOutboxAttachment,
   createSubmissionId,
   outboxConversationKey,
+  resolveOutboxAlias,
   type OutboxAttachment,
   type OutboxEntry,
 } from "./send-outbox-entry";
@@ -236,7 +237,10 @@ async function settleNewChatWaiters(
 
     if (entry.state.kind === "paused") {
       newChatWaiters.delete(submissionId);
-      await store.discard(submissionId);
+      await store.resolvePause(submissionId, {
+        kind: "discard",
+        pauseId: entry.state.pauseId,
+      });
       waiter.reject(new Error(entry.state.message));
     }
   }
@@ -252,6 +256,15 @@ async function refreshSnapshot(store: SendOutboxStore): Promise<void> {
   const entries = await store.list();
 
   await settleNewChatWaiters(store, entries);
+
+  for (const [index, entry] of entries.entries()) {
+    if (
+      entry.storeId === storeId &&
+      entry.action.kind === "thread-message" &&
+      "pendingChatId" in entry.action.target
+    )
+      entries[index] = await resolveOutboxAlias(entry, store.readAlias);
+  }
 
   if (revision !== snapshotRevision) return;
 
@@ -608,11 +621,14 @@ function hasMachineLocalInput(
   });
 }
 
-export async function retryOutboxEntry(submissionId: string): Promise<void> {
+export async function retryOutboxEntry(
+  submissionId: string,
+  pauseId?: string,
+): Promise<void> {
   const { drainer, store } = ensureRuntime();
   const entry = snapshot.find((item) => item.submissionId === submissionId);
 
-  if (entry?.state.kind !== "paused") return;
+  if (entry?.state.kind !== "paused" || entry.state.pauseId !== pauseId) return;
 
   const { action } = entry;
   let expectedEnvironmentId: string | undefined;
@@ -646,21 +662,22 @@ export async function retryOutboxEntry(submissionId: string): Promise<void> {
     expectedEnvironmentId = thread.environmentId;
   }
 
-  await store.reset(submissionId, expectedEnvironmentId);
+  await store.resolvePause(submissionId, {
+    kind: "retry",
+    pauseId,
+    expectedEnvironmentId,
+  });
   drainer.wake();
 }
 
-export async function discardOutboxEntry(submissionId: string): Promise<void> {
-  const prediction = threadMessagePredictions.get(submissionId);
-  threadMessagePredictions.delete(submissionId);
-
-  try {
-    await ensureRuntime().store.discard(submissionId);
-    prediction?.discard();
-  } catch (error) {
-    if (prediction) threadMessagePredictions.set(submissionId, prediction);
-    throw error;
-  }
+export async function discardOutboxEntry(
+  submissionId: string,
+  pauseId?: string,
+): Promise<void> {
+  await ensureRuntime().store.resolvePause(submissionId, {
+    kind: "discard",
+    pauseId,
+  });
 }
 
 export function subscribeSendOutbox(listener: () => void): () => void {

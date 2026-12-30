@@ -55,23 +55,31 @@ const state = vi.hoisted(() => {
       if (entry) entry.state = next;
       announce();
     },
-    async reset(id, expectedEnvironmentId) {
-      const { resetOutboxEntry } = await import("./send-outbox-entry");
-      const index = entries.findIndex((entry) => entry.submissionId === id);
-      const entry = entries[index];
+    async resolvePause(submissionId, resolution) {
+      const { resolveOutboxPause } = await import("./send-outbox-entry");
 
-      if (entry)
-        entries[index] = resetOutboxEntry(entry, expectedEnvironmentId);
-      announce();
-    },
-    async discard(id) {
-      const index = entries.findIndex((entry) => entry.submissionId === id);
+      const index = entries.findIndex(
+        (entry) => entry.submissionId === submissionId,
+      );
 
-      if (index >= 0) entries.splice(index, 1);
+      const current = entries[index];
+
+      if (current) {
+        const next = resolveOutboxPause(current, resolution);
+
+        if (next === null) entries.splice(index, 1);
+        else entries[index] = next;
+      }
+
       announce();
     },
     async settle({ submissionId }) {
-      await store.discard(submissionId);
+      const index = entries.findIndex(
+        (entry) => entry.submissionId === submissionId,
+      );
+
+      if (index >= 0) entries.splice(index, 1);
+      announce();
     },
     async readAlias() {
       return null;
@@ -295,6 +303,81 @@ it("retains the original placement when retrying unrelated refusals", async () =
   });
 });
 
+it("protects the next refusal when a previous retry finishes its machine lookup late", async () => {
+  const { entry, outbox, thread, get } = await pausedFollowUp();
+  const lookup = createDeferredPromise<typeof thread>();
+  get.mockClear().mockReturnValue(lookup.promise);
+  const retry = outbox.retryOutboxEntry(entry.submissionId);
+  await vi.waitFor(() => expect(get).toHaveBeenCalled());
+  await state.store.setState(entry.submissionId, {
+    kind: "paused",
+    code: "placement_refused",
+    pauseId: "new",
+    message: "Moved again",
+  });
+  lookup.resolve({ ...thread, environmentId: "after" });
+  await retry;
+  await outbox.discardOutboxEntry(entry.submissionId);
+  expect(state.entries).toMatchObject([
+    {
+      submissionId: entry.submissionId,
+      state: { kind: "paused", pauseId: "new" },
+    },
+  ]);
+  await outbox.discardOutboxEntry(entry.submissionId, "new");
+  expect(state.entries).toHaveLength(0);
+});
+
+it("shows a refused pending-chat message on its created chat and verifies that chat on retry", async () => {
+  const { entry, outbox, thread, get } = await pausedFollowUp();
+
+  if (entry.action.kind !== "thread-message")
+    throw new Error("Missing message");
+  const alias = vi.spyOn(state.store, "readAlias").mockResolvedValue(thread.id);
+
+  try {
+    entry.action.target = { pendingChatId: "pending-chat" };
+    await state.store.setState(entry.submissionId, {
+      kind: "paused",
+      pauseId: "aliased",
+      code: "placement_refused",
+      message: "Moved",
+    });
+    await vi.waitFor(() =>
+      expect(
+        outbox.outboxEntriesForConversation(
+          outbox.readSendOutboxSnapshot(),
+          thread.id,
+        ),
+      ).toMatchObject([{ state: { pauseId: "aliased" } }]),
+    );
+    get.mockClear().mockResolvedValue({ ...thread, environmentId: "after" });
+    await outbox.retryOutboxEntry(entry.submissionId, "aliased");
+    expect(get).toHaveBeenCalledWith({ threadId: thread.id });
+    expect(state.entries).toMatchObject([
+      {
+        state: { kind: "waiting" },
+        action: {
+          target: { pendingChatId: "pending-chat" },
+          message: { expectedEnvironmentId: "after" },
+        },
+      },
+    ]);
+  } finally {
+    alias.mockRestore();
+  }
+});
+
+it("ignores a stale discard after another tab has retried a paused send", async () => {
+  const { entry, outbox, thread, get } = await pausedFollowUp();
+  get.mockResolvedValue({ ...thread, environmentId: "after" });
+  await outbox.retryOutboxEntry(entry.submissionId);
+  await outbox.discardOutboxEntry(entry.submissionId);
+  expect(state.entries).toMatchObject([
+    { submissionId: entry.submissionId, state: { kind: "waiting" } },
+  ]);
+});
+
 it("keeps staged input pending while connected until a real delivery receipt", async () => {
   const outbox = await import("./send-outbox");
   const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
@@ -339,10 +422,10 @@ it("keeps staged input pending while connected until a real delivery receipt", a
   expect(
     queryClient.getQueryState(sidebarNavigationQueryKey())?.isInvalidated,
   ).toBe(true);
-  await state.store.discard(entry.submissionId);
+  await state.store.settle({ submissionId: entry.submissionId, alias: null });
 });
 
-it("restores offline outbox state and clears a discard from another tab without a server event", async () => {
+it("restores offline outbox state and clears a delivery from another tab without a server event", async () => {
   state.connection = "reconnecting";
   await state.store.stage({
     submissionId: "sub_00000000000000000000000000000001",
@@ -371,7 +454,10 @@ it("restores offline outbox state and clears a discard from another tab without 
       },
     },
   });
-  await state.store.discard(state.entries[0]!.submissionId);
+  await state.store.settle({
+    submissionId: state.entries[0]!.submissionId,
+    alias: null,
+  });
   await vi.waitFor(() => expect(sidebar()?.queuedWork).toBe("none"));
   expect(sidebar()?.work?.waits ?? []).toEqual([]);
 });
@@ -398,8 +484,12 @@ it("clears a failed durable entry while preserving another pending send (offline
       `outbox:${second.submissionId}`,
     ]),
   );
-  await outbox.discardOutboxEntry(second.submissionId);
-  expect(sidebar()?.queuedWork).toBe("none");
+  await outbox.discardOutboxEntry(first.submissionId);
+  expect(state.entries.map((item) => item.submissionId)).toEqual([
+    second.submissionId,
+  ]);
+  await state.store.settle({ submissionId: second.submissionId, alias: null });
+  await vi.waitFor(() => expect(sidebar()?.queuedWork).toBe("none"));
   expect(sidebar()?.work?.waits ?? []).toEqual([]);
 });
 
@@ -430,7 +520,10 @@ it("tracks the first connected send and clears its turn-start on failure", async
   });
   await vi.waitFor(() => expect(sidebar()?.status).toBe("idle"));
   expect(readTurnStartSubmissions().has(first.submissionId)).toBe(false);
-  await outbox.discardOutboxEntry(second.submissionId);
+  await outbox.discardOutboxEntry(first.submissionId);
+  expect(state.entries.map((item) => item.submissionId)).toEqual([
+    second.submissionId,
+  ]);
 });
 
 it("keeps a busy-thread follow-up continuously in the queue cache across delivery, settle, and stale reads", async () => {
@@ -604,7 +697,7 @@ it("carries the render key on a replayed receipt without inserting a duplicate p
   expect(queuedMessageRenderKey(queryClient, "qtm_replayed")).toBe(
     `optimistic-queued-${entry.submissionId}`,
   );
-  await state.store.discard(entry.submissionId);
+  await state.store.settle({ submissionId: entry.submissionId, alias: null });
 });
 
 it("does not resurrect a deleted queued message from a stale pre-delivery read", async () => {
@@ -749,7 +842,7 @@ it("publishes a staged send once, including when IndexedDB reads back an equal c
     await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(2));
     expect(sent[0]?.state.kind).toBe("waiting");
     expect(outbox.readSendOutboxSnapshot()[0]?.state.kind).toBe("paused");
-    await state.store.discard(id);
+    await outbox.discardOutboxEntry(id);
     await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(3));
     expect(outbox.readSendOutboxSnapshot()).toHaveLength(0);
   } finally {
