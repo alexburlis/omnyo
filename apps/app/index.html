@@ -141,6 +141,8 @@
             return response.text().then(function (text) {
               return {
                 status: response.status,
+                web: surface === "web",
+                gate: response.headers.get("x-omnyo-gate-reauth") === "1",
                 text: text,
                 receivedAt: Date.now(),
               };

@@ -3,10 +3,7 @@ import { and, eq, like, lte } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import { z } from "zod";
 import type { BotOwnerDialog } from "@omnyo/config/bot-owner-dialog";
-import {
-  LOCAL_AUTH_TOKEN_HEADER,
-  LOCAL_AUTH_COOKIE_NAME,
-} from "@omnyo/config/local-auth";
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
 import { appSettingsValues, getTeamMember } from "@omnyo/db";
 import { INBOX_CALLER_PLUGIN_HEADER } from "@omnyo/domain";
 import {
@@ -24,6 +21,7 @@ import {
   getRequestAuthSource,
   LOCAL_OWNER_USER_ID,
   readCookieValue,
+  verifyLocalSessionCookie,
   resolveRequestAppSurface,
 } from "../../request-context.js";
 import type { ServerAppDeps } from "../../types.js";
@@ -201,8 +199,11 @@ export function createBotAccess(
 
     if (source === "local-owner" && caller === "app") {
       if (
-        readCookieValue(c.req.header("cookie"), LOCAL_AUTH_COOKIE_NAME) !==
-        localSession
+        !verifyLocalSessionCookie(
+          c.req.header("cookie"),
+          localSession,
+          deps.config.serverPort,
+        )
       )
         return null;
       identity = LOCAL_OWNER_USER_ID;

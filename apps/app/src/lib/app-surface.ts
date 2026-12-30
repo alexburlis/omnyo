@@ -135,7 +135,7 @@ export async function fetchWithAppSurface(
 
   if (surface === APP_SURFACE_WEB) {
     if (!reloadForGateReauth(response)) {
-      void checkLocalAuthRequired(response);
+      if (response.status === 401) await checkLocalAuthRequired(response);
     }
   } else if (
     response.status === 401 &&
@@ -145,7 +145,7 @@ export async function fetchWithAppSurface(
       (surface === APP_SURFACE_MOBILE &&
         nativeShellServerSummary()?.mode === "direct"))
   ) {
-    void checkLocalAuthRequired(response);
+    await checkLocalAuthRequired(response);
   }
 
   return response;

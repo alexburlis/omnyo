@@ -1,3 +1,4 @@
+import { approveBrowser } from "./browser-approval.js";
 import { homedir } from "node:os";
 import { Command } from "commander";
 import {
@@ -35,6 +36,25 @@ export function registerAuthCommands(
   const auth = program
     .command("auth")
     .description("Manage local coordinator access authentication");
+
+  auth
+    .command("approve")
+    .description("Approve a waiting browser on this computer")
+    .action(
+      action(async () => {
+        const owner = readLocalAuthTokenSync({
+          dataDir: resolveDataDir(),
+          env: {},
+        });
+
+        if (!owner)
+          throw new CliExitError(
+            "Start the local coordinator, then approve from the same user account.",
+            1,
+          );
+        await approveBrowser(getBaseUrl(), owner);
+      }),
+    );
 
   auth
     .command("token")

@@ -114,6 +114,9 @@ export async function installTestBuiltinPlugin(
 
 export type TestAppHarnessConfigOverrides = Partial<ServerRuntimeConfig> & {
   databaseSource?: string;
+
+  persistentFixture?: { dataDir: string; port: number };
+  listenerHost?: "127.0.0.1" | "0.0.0.0";
   workerQuestions?: ServerAppDeps["workerQuestions"];
   staticDir?: string;
   botOwnerDialog?: import("@omnyo/config/bot-owner-dialog").BotOwnerDialog;
@@ -324,6 +327,8 @@ async function createInternalTestAppHarness(
 ): Promise<InternalTestAppHarnessResult> {
   const {
     databaseSource,
+    persistentFixture,
+    listenerHost,
     workerQuestions,
     botOwnerDialog,
     teamBotExecution,
@@ -339,7 +344,11 @@ async function createInternalTestAppHarness(
   } = overrides;
 
   const logger = createTestLogger();
-  const dataDir = await mkdtemp(join(tmpdir(), "omnyo-server-test-"));
+
+  const dataDir =
+    persistentFixture?.dataDir ??
+    (await mkdtemp(join(tmpdir(), "omnyo-server-test-")));
+
   const vault = await openSecretVault(dataDir);
 
   const db =
@@ -542,6 +551,14 @@ async function createInternalTestAppHarness(
     serverMove,
     tunnelProofToken,
   } = createApp(deps, {
+    listenerHost: listenerHost ?? "127.0.0.1",
+    ...(persistentFixture
+      ? {
+          localAuthToken: await (
+            await import("@omnyo/config/local-auth")
+          ).readOrCreateLocalAuthToken({ dataDir, env: {} }),
+        }
+      : {}),
     botOwnerDialog: botOwnerDialog ?? null,
     ...(teamBotExecution && { teamBotExecution }),
     ...(staticDir ? { staticDir } : {}),
@@ -573,12 +590,14 @@ async function createInternalTestAppHarness(
         setPluginEnvironmentProviderBridge(undefined);
         await pluginService.stop();
         await closeThreadTimelinePageBuilders(db);
-        await rm(dataDir, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 50,
-        });
+
+        if (!persistentFixture)
+          await rm(dataDir, {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+            retryDelay: 50,
+          });
       },
     },
     closeWebSockets,
@@ -637,7 +656,7 @@ export async function startTestServer(
     server = serve(
       {
         hostname: TEST_SERVER_HOST,
-        port: 0,
+        port: overrides.persistentFixture?.port ?? 0,
         fetch: harness.rawApp.fetch,
       },
       resolveAddress,

@@ -151,6 +151,7 @@ it.skipIf(!modulePath || !dist)(
           page.setDefaultTimeout(10000);
 
           await page.goto(url);
+          await page.getByRole("button", { name: "Advanced" }).click();
           await page
             .getByLabel("Local access token")
             .fill(server.localAuthToken);
@@ -488,6 +489,7 @@ it.skipIf(!modulePath || !dist)(
 
         owner.setDefaultTimeout(15000);
         await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner.getByRole("button", { name: "Advanced" }).click();
         await owner
           .getByLabel("Local access token")
           .fill(server.localAuthToken);
@@ -742,6 +744,7 @@ it.skipIf(!modulePath || !dist)(
           owner.getByRole("button", { name, exact: true });
 
         await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner.getByRole("button", { name: "Advanced" }).click();
         await owner
           .getByLabel("Local access token")
           .fill(server.localAuthToken);
@@ -908,6 +911,7 @@ it.skipIf(!modulePath || !dist)(
           owner.getByRole("button", { name, exact: true });
 
         await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner.getByRole("button", { name: "Advanced" }).click();
         await owner
           .getByLabel("Local access token")
           .fill(server.localAuthToken);
@@ -1045,6 +1049,7 @@ it.skipIf(!modulePath || !dist)(
 
         owner.setDefaultTimeout(15000);
         await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner.getByRole("button", { name: "Advanced" }).click();
         await owner
           .getByLabel("Local access token")
           .fill(server.localAuthToken);
@@ -1265,6 +1270,7 @@ it.skipIf(!modulePath || !dist)(
           owner.getByRole("heading", { name, exact: true });
 
         await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner.getByRole("button", { name: "Advanced" }).click();
         await owner
           .getByLabel("Local access token")
           .fill(server.localAuthToken);

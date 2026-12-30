@@ -80,8 +80,7 @@ export const overlayRegistry = [
     id: "LocalUnlock",
     kind: "native",
     sites: [
-      components +
-        "/LocalAuthUnlockOverlay.tsx#LocalAuthUnlockOverlay DialogContent",
+      components + "/LocalAuthUnlockOverlay.tsx#Unlock DialogContent",
       shared + "/dialog.tsx#Dialog.body Dialog",
       shared + "/dialog.tsx#DialogContent DialogContent",
       shared + "/dialog.tsx#DialogContent DialogPortal",

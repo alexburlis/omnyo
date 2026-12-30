@@ -36,6 +36,32 @@ async function startApp(): Promise<void> {
   importLegacyBrowserPreferences();
 
   try {
+    const boot = Reflect.get(window, "__omnyoBootV1") as
+      | {
+          promise?: Promise<{
+            status: number;
+            web: boolean;
+            gate: boolean;
+            text: string;
+          }>;
+        }
+      | undefined;
+
+    const result = await boot?.promise?.catch(() => null);
+
+    if (result?.web && result.status === 401 && !result.gate) {
+      const { isLocalAuthResponse, requireLocalAuth } =
+        await import("./lib/local-auth-prompt");
+
+      if (isLocalAuthResponse(result.text)) {
+        requireLocalAuth("boot");
+        const { showBrowserUnlock } = await import("./browser-unlock");
+        showBrowserUnlock();
+
+        return;
+      }
+    }
+
     await import("./app-entry");
   } catch {
     showStartupError("Could not start the app", "Reload to try again.");

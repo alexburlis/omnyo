@@ -6,8 +6,7 @@ import {
   settle,
 } from "./overlay-interactions.mjs";
 
-const gate = () =>
-  document.querySelector('input[type="password"]')?.closest('[role="dialog"]');
+const gate = () => document.querySelector("[data-local-unlock]");
 
 export async function checkUnlock(compact) {
   if (!compact) {
@@ -33,6 +32,14 @@ export async function checkUnlock(compact) {
       "Missing focused unlock " + (compact ? "drawer" : "dialog"),
     );
 
+  if (!panel.querySelector('input[type="password"]')) {
+    Array.from(panel.querySelectorAll("button"))
+      .find((el) => el.textContent === "Advanced")
+      ?.click();
+    await settle();
+  }
+
+  const first = panel.querySelector("button");
   const field = panel.querySelector('input[type="password"]');
   const submit = panel.querySelector('button[type="submit"]');
 
@@ -91,7 +98,7 @@ export async function checkUnlock(compact) {
 
     if (
       !event.defaultPrevented ||
-      document.activeElement !== (shiftKey ? submit : field)
+      document.activeElement !== (shiftKey ? submit : first)
     )
       throw new Error(
         "Unlock did not wrap " + (shiftKey ? "Shift+Tab" : "Tab"),
