@@ -20,7 +20,7 @@ import {
   getProject,
   listLatestThreadStateEventRowsByThreadIds,
 } from "@omnyo/db";
-import { decodeStoredEventRowCached } from "./stored-event-decode-cache.js";
+import { parseStoredEvent } from "./thread-data.js";
 import {
   CLAUDE_GOAL_EXTENSION_KIND,
   LEGACY_CODEX_GOAL_EXTENSION_KIND,
@@ -434,7 +434,7 @@ function goalSkillInput(
   });
 
   if (!row) return [];
-  const event = decodeStoredEventRowCached(deps.db, row);
+  const event = parseStoredEvent(row);
 
   if (event.type !== "thread/extensionState/updated" || event.kind !== kind)
     return [];

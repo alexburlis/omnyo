@@ -18,7 +18,6 @@ import {
   type ThreadTimelineResponse,
   type TimelineRow,
 } from "@omnyo/server-contract";
-import { countTimelineSelectionMemoEntries } from "../../src/services/threads/timeline-selection-memo.js";
 import { readJson } from "../helpers/json.js";
 import {
   seedEvent,
@@ -742,10 +741,6 @@ describe("GET /threads/:id/timeline?afterSequence (row-patch delta)", () => {
         );
         before = { ...tick, rows: merged };
       }
-
-      expect(
-        countTimelineSelectionMemoEntries(harness.deps.db),
-      ).toBeGreaterThan(0);
     });
   });
 

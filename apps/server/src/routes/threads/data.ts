@@ -10,11 +10,6 @@ import {
 } from "../../services/threads/timeline-page-builder.js";
 import { resolveTimelineImageDimensions } from "../../services/threads/timeline-image-dimensions.js";
 import { shapeThreadEventListResponse } from "../../services/threads/timeline-response-shaping.js";
-import {
-  purgeHistoryCacheThread,
-  touchHistoryCache,
-} from "../../services/threads/history-cache-writer.js";
-import { TIMELINE_PROJECTION_FORMAT_VERSION } from "../../services/threads/timeline-root-cache.js";
 import { randomUUID } from "node:crypto";
 import { clearTimelineOrderingContextCache } from "../../services/threads/timeline-context-order.js";
 import {
@@ -88,8 +83,11 @@ import type {
   ThreadTimelinePageRequest,
 } from "../../services/threads/timeline-pagination.js";
 import { createSlowThreadTimelineBuildLogger } from "../../services/threads/timeline-build-log.js";
-import { createThreadTimelineCache } from "../../services/threads/timeline-cache.js";
-import { createTimelineLatestRowsCache } from "../../services/threads/timeline-latest-rows-cache.js";
+import {
+  createThreadTimelineCache,
+  createTimelineLatestRowsCache,
+  TIMELINE_PROJECTION_FORMAT_VERSION,
+} from "../../services/threads/timeline-cache.js";
 import { DEFAULT_MAX_INLINE_OUTPUT_CHARS } from "../../services/threads/timeline-output-truncation.js";
 import { computeTimelineRowDelta } from "@omnyo/server-contract";
 import {
@@ -338,12 +336,6 @@ export function registerThreadDataRoutes(
 
     if (message.changes.includes("thread-deleted")) {
       invalidateThreadHistoryBuilders(deps.db, message.id);
-      void purgeHistoryCacheThread(deps.db, message.id).catch((error) =>
-        deps.logger.error(
-          { error, threadId: message.id },
-          "History cache deletion failed",
-        ),
-      );
       timelineDeltaFloorByThreadId.delete(message.id);
       timelineCache.invalidateThread(message.id);
       timelineLatestRowsCache.invalidateThread(message.id);
@@ -364,14 +356,6 @@ export function registerThreadDataRoutes(
 
     invalidateThreadHistoryBuilders(deps.db, message.id);
 
-    if (rewritten)
-      void purgeHistoryCacheThread(deps.db, message.id).catch((error) =>
-        deps.logger.error(
-          { error, threadId: message.id },
-          "History cache invalidation failed",
-        ),
-      );
-
     timelineCache.invalidateThread(message.id);
     timelineLatestRowsCache.invalidateThread(message.id);
     timelineDeltaFloorByThreadId.set(
@@ -383,19 +367,6 @@ export function registerThreadDataRoutes(
   const slowTimelineBuildLogger = createSlowThreadTimelineBuildLogger({
     logger: deps.logger,
   });
-
-  const touchReadHistory = (
-    threadId: string,
-    keys: readonly string[] | undefined,
-  ) => {
-    if (keys === undefined || keys.length === 0) return;
-    void touchHistoryCache(deps.db, keys, threadId).catch((error) =>
-      deps.logger.warn(
-        { error, threadId },
-        "History cache access update failed",
-      ),
-    );
-  };
 
   const resolveConversationRowsOptions = (thread: Thread) => {
     const providerDisplayName = resolveThreadProviderDisplayName(
@@ -645,10 +616,7 @@ export function registerThreadDataRoutes(
         options,
         signal: context.req.raw.signal,
         priority: query.priority === "background" ? "background" : "foreground",
-        awaitCachePersist: false,
       });
-
-      touchReadHistory(thread.id, built.cacheTouches);
 
       const current = () => {
         if (context.req.raw.signal.aborted)
@@ -915,10 +883,7 @@ export function registerThreadDataRoutes(
         threadId: thread.id,
         options,
         signal: context.req.raw.signal,
-        awaitCachePersist: false,
       });
-
-      touchReadHistory(thread.id, built.cacheTouches);
 
       if (context.req.raw.signal.aborted)
         throw new DOMException("Loading canceled", "AbortError");

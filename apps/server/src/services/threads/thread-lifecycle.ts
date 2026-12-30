@@ -10,7 +10,6 @@ import {
   rejectExplicitDispatch,
 } from "../inbox/explicit-dispatch.js";
 import { hasManagedContext } from "../projects/managed-context.js";
-import { purgeHistoryCacheThread } from "./history-cache-writer.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
 import { advanceEnvironmentProvisioning } from "../environments/environment-engine.js";
@@ -2021,8 +2020,6 @@ export async function prunePendingDeletedContent(
   });
 
   if (complete === null) return;
-
-  if (wait.phase === "pending") await purgeHistoryCacheThread(db, threadId);
 
   wait.phase = complete ? "drained" : "purging";
 }

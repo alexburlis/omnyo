@@ -42,7 +42,6 @@ vi.mock("../../services/threads/timeline-page-builder.js", () => ({
         expiresAt: null,
         historyEpoch: getThreadHistoryEpoch(db, args.threadId),
         threadIdentity: threadTimelineBuildIdentity(db, thread, args.options),
-        cacheTouches: [],
         profile: {},
         response: {
           threadId: args.threadId,

@@ -1,24 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import {
-  closeHistoryCacheWriter,
-  ensureHistoryCache,
-  persistHistoryCache,
-} from "../../src/services/threads/history-cache-writer.js";
 import { textInput } from "../helpers/prompt-input.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   claimProjectAttachments,
   getThread,
-  getThreadHistoryState,
-  historyCachePath,
-  historySourceIdentity,
   markThreadDeleted,
   markThreadStorageDeleted,
   queuedThreadMessages,
-  openHistoryCache,
   projectAttachmentBackfills,
   projectAttachments,
   projectAttachmentThreads,
@@ -48,11 +36,7 @@ import {
   seedThread,
   seedThreadRuntimeState,
 } from "../helpers/seed.js";
-import {
-  createTestAppHarness,
-  withTestHarness,
-  type TestAppHarness,
-} from "../helpers/test-app.js";
+import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
 const SWEEPS_WHILE_DISCONNECTED = 3;
 
@@ -350,66 +334,6 @@ describe("thread storage deletion on a disconnected host", () => {
       });
     },
   );
-
-  it("recovers a cache-only deletion after the marking transaction and rejects stale cache writes", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "omnyo-deleted-cache-"));
-
-    const h = await createTestAppHarness({
-      databaseSource: join(directory, "app.db"),
-    });
-
-    try {
-      const { thread } = seedOffline(h, "host_cache_offline");
-      await ensureHistoryCache(h.db);
-      const sourceIdentity = historySourceIdentity(h.db.$client.name);
-      const state = getThreadHistoryState(h.db, thread.id);
-
-      const write = () =>
-        persistHistoryCache(h.db, {
-          threadId: thread.id,
-          historyEpoch: state.epoch,
-          rewriteEpoch: state.rewriteEpoch,
-          records: [
-            {
-              key: thread.id,
-              threadId: thread.id,
-              sourceIdentity,
-              rewriteEpoch: state.rewriteEpoch,
-              kind: "page",
-              body: "{}",
-              createdAt: Date.now(),
-              expiresAt: null,
-              sequence: 0,
-            },
-          ],
-        });
-
-      await write();
-
-      const cache = openHistoryCache(historyCachePath(h.db.$client.name), {
-        readonly: true,
-      });
-
-      try {
-        expect(cache.storageUsage().records).toBe(1);
-        markThreadDeleted(h.db, h.hub, { threadId: thread.id });
-        await runThreadLifecycleSweep(h.deps);
-        await sleep(25);
-        await runThreadLifecycleSweep(h.deps);
-        expect(cache.storageUsage().records).toBe(0);
-        await write();
-        expect(cache.storageUsage().records).toBe(0);
-        expect(getThread(h.db, thread.id)?.storageDeletedAt).toBeNull();
-      } finally {
-        cache.close();
-      }
-    } finally {
-      await closeHistoryCacheWriter(h.db);
-      await h.cleanup();
-      h.db.$client.close();
-      await rm(directory, { recursive: true });
-    }
-  }, 60_000);
 
   it("waits for the host to reconnect instead of retrying on every sweep", async () => {
     await withTestHarness(async (harness) => {
