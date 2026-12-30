@@ -234,6 +234,7 @@ function FileAttachmentName({
 }
 
 function FileUploadPreview({
+  progress,
   file,
   cancel,
   retry,
@@ -242,6 +243,7 @@ function FileUploadPreview({
   file: File;
   cancel?: () => void;
   retry?: () => void;
+  progress?: string;
   error?: string | null;
 }) {
   return (
@@ -260,7 +262,7 @@ function FileUploadPreview({
               {error ? `Failed · ${error}` : "Upload failed"}
             </span>
           ) : (
-            "Uploading…"
+            (progress ?? "Uploading…")
           )
         }
       >
@@ -587,6 +589,7 @@ export function AttachmentPreview({
               ))}
               {fileUploads.map((upload) => (
                 <FileUploadPreview
+                  progress={upload.progress}
                   key={upload.id}
                   file={upload.file}
                   cancel={upload.cancel}

@@ -49,6 +49,15 @@ export const OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL =
 export const OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL =
   "omnyo-desktop:write-clipboard";
 
+export const OMNYO_DESKTOP_UPLOAD_MANAGED_CHANNEL =
+  "omnyo-desktop:upload-managed";
+
+export const OMNYO_DESKTOP_CANCEL_MANAGED_CHANNEL =
+  "omnyo-desktop:cancel-managed";
+
+export const OMNYO_DESKTOP_MANAGED_PROGRESS_CHANNEL =
+  "omnyo-desktop:managed-progress";
+
 export const OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL =
   "omnyo-desktop:resolve-native-files";
 

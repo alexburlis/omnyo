@@ -1,0 +1,153 @@
+import { basename } from "node:path";
+import {
+  describeManagedFile,
+  uploadManagedFile,
+} from "@omnyo/process-utils/file-transfer";
+import { connectLan, requestLanFile } from "@omnyo/process-utils/lan-route";
+import { z } from "zod";
+
+const session = z.object({
+  version: z.literal(1),
+  origins: z.array(z.string()).max(8),
+  certificate: z.string(),
+  challenge: z.string(),
+  receipt: z.string(),
+  expiresAt: z.number(),
+});
+
+const beginResult = z.discriminatedUnion("ready", [
+  z.object({ ready: z.literal(true), path: z.string() }),
+  z.object({
+    ready: z.literal(false),
+    path: z.string(),
+    id: z.string(),
+    grant: z.string(),
+    endpoint: session,
+  }),
+]);
+
+const dest = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
+
+export const selection = z
+  .object({
+    id: z.string().uuid(),
+    projectId: dest,
+    threadId: dest,
+    hostId: dest,
+    path: z.string().min(1).max(8192),
+  })
+  .strict();
+
+interface UploadControl {
+  request: (url: string, init: RequestInit) => Promise<Response>;
+  origin: string;
+  current: () => void;
+  signal: AbortSignal;
+  progress: (message: string) => void;
+}
+
+export async function uploadDesktopSelection(
+  input: z.infer<typeof selection>,
+  args: UploadControl,
+) {
+  const { threadId, hostId, projectId, path } = input;
+  const { signal, progress } = args;
+
+  const url = new URL(
+    "/api/v1/projects/" +
+      encodeURIComponent(projectId) +
+      "/managed-attachments",
+    args.origin,
+  );
+
+  const control = async (fields: Record<string, string | number>) => {
+    args.current();
+    signal.throwIfAborted();
+
+    const response = await args.request(url.href, {
+      method: "POST",
+      credentials: "include",
+      redirect: "error",
+      signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId, hostId, ...fields }),
+    });
+
+    args.current();
+
+    if (!response.ok)
+      throw new Error(
+        response.status === 403
+          ? "Only the chat owner can attach this file."
+          : "Check the selected machine, disk space and LAN connection. Retry the attachment.",
+      );
+
+    return response.json();
+  };
+
+  progress("Verifying file…");
+  const description = await describeManagedFile(path, signal);
+  const { sizeBytes, sha256 } = description;
+
+  const upload = beginResult.parse(
+    await control({ action: "begin", name: basename(path), sizeBytes, sha256 }),
+  );
+
+  if (!upload.ready) {
+    progress("Connecting over LAN…");
+    const connection = await connectLan(upload.endpoint);
+    const route = "/internal/managed-files/" + upload.id;
+    const grant = { "x-omnyo-file-grant": upload.grant };
+    let last = -1;
+
+    try {
+      await uploadManagedFile({
+        ...description,
+        path,
+        id: upload.id,
+        signal,
+        fetch: (key, init) => {
+          args.current();
+
+          if (key !== route) throw new Error("Attachment target changed.");
+          const headers = new Headers(init.headers);
+          headers.set("x-omnyo-file-grant", upload.grant);
+
+          return requestLanFile(connection, key, { ...init, headers });
+        },
+        onProgress: (sent) => {
+          const percent = Math.floor((sent / sizeBytes) * 100);
+
+          if (percent !== last) {
+            args.current();
+            last = percent;
+            progress("LAN · " + percent + "%");
+          }
+        },
+      });
+    } catch (error) {
+      if (signal.aborted)
+        await requestLanFile(connection, route, {
+          method: "DELETE",
+          headers: grant,
+          signal: AbortSignal.timeout(2000),
+        }).catch(() => undefined);
+      throw error;
+    } finally {
+      connection.agent.destroy();
+    }
+  }
+
+  progress("Preparing on destination…");
+  const result = await control({ action: "stage", path: upload.path });
+
+  return z
+    .object({
+      type: z.literal("localFile"),
+      path: z.literal(upload.path),
+      sourceProjectId: z.literal(projectId),
+      sizeBytes: z.literal(sizeBytes),
+      name: z.string(),
+    })
+    .parse(result);
+}

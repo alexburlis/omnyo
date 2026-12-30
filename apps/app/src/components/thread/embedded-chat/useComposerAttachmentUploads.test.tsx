@@ -12,9 +12,101 @@ import {
   type CapturedAttachmentUploads,
 } from "@/components/promptbox/usePendingAttachmentUploads";
 import {
+  uploadChatFile,
   useComposerAttachmentUploads,
   useDraftAttachmentUploads,
 } from "./useComposerAttachmentUploads";
+
+describe("managed desktop uploads", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const destination = { threadId: "thr_example", hostId: "host_target" };
+  it("uses the OS selection for a known remote chat and forwards progress", async () => {
+    const file = new File(["movie"], "clip.mov");
+
+    const result = {
+      type: "localFile",
+      name: file.name,
+      path: ".managed-v1/test",
+      sizeBytes: file.size,
+      sourceProjectId: "project",
+    };
+
+    const legacy = vi.fn();
+    const progress = vi.fn();
+
+    const upload = vi.fn(
+      async (
+        _file: File,
+        _target: object,
+        report: (message: string) => void,
+      ) => {
+        report("LAN · 70%");
+
+        return result;
+      },
+    );
+
+    vi.stubGlobal("omnyoDesktop", {
+      hasNativePaths: () => true,
+      uploadManagedFile: upload,
+    });
+    await expect(
+      uploadChatFile(
+        file,
+        new AbortController().signal,
+        progress,
+        "project",
+        destination,
+        legacy,
+      ),
+    ).resolves.toEqual(result);
+    expect(upload).toHaveBeenCalledWith(
+      file,
+      expect.objectContaining({ ...destination, projectId: "project" }),
+      progress,
+    );
+    expect(progress).toHaveBeenCalledWith("LAN · 70%");
+    expect(legacy).not.toHaveBeenCalled();
+  });
+  it("preserves ordinary images and never sends an interrupted movie to the old upload route", async () => {
+    const legacy = vi.fn();
+    const cancel = vi.fn(async () => {});
+    const controller = new AbortController();
+
+    const upload = vi.fn(async () => {
+      controller.abort();
+      throw new Error("cancel");
+    });
+
+    vi.stubGlobal("omnyoDesktop", {
+      hasNativePaths: () => true,
+      uploadManagedFile: upload,
+      cancelManagedFile: cancel,
+    });
+    await uploadChatFile(
+      new File(["x"], "pic.png", { type: "image/png" }),
+      controller.signal,
+      vi.fn(),
+      "project",
+      destination,
+      legacy,
+    );
+    expect(legacy).toHaveBeenCalledTimes(1);
+    expect(upload).not.toHaveBeenCalled();
+    await expect(
+      uploadChatFile(
+        new File(["x"], "clip.mov"),
+        controller.signal,
+        vi.fn(),
+        "project",
+        destination,
+        legacy,
+      ),
+    ).rejects.toThrow();
+    expect(legacy).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+});
 
 let projectSequence = 0;
 
