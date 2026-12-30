@@ -109,6 +109,21 @@ describe("analyzeWorkFailureRecovery", () => {
     succeeded: outcome === "pass",
   });
 
+  it("identifies which attempts still need attention after a partial recovery", () => {
+    const earlier = cmd("pnpm build", "fail");
+    const latest = cmd("pnpm build", "fail");
+    const remaining: WorkFailureStep[] = [];
+
+    const result = analyzeWorkFailureRecovery(
+      [earlier, cmd("pnpm test", "pass"), latest],
+      (step) => remaining.push(step),
+    );
+
+    expect(result.unrecoveredCount).toBe(1);
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]).toBe(latest);
+  });
+
   it("recovers test, build, lint, and exploration misses appropriately", () => {
     expect(
       analyzeWorkFailureRecovery([

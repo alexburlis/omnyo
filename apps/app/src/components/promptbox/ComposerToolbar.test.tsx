@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Provider } from "jotai";
+import { arrangement } from "./composer-layout";
 import {
   cleanup,
   fireEvent,
@@ -22,6 +23,29 @@ afterEach(() => {
   localStorage.removeItem("omnyo.composer.unpinned");
   localStorage.removeItem("omnyo.contextPercentage");
   localStorage.removeItem("omnyo.composer.layout");
+});
+
+it("defaults secondary controls to More without changing a saved toolbar", () => {
+  const tools = [
+    "Terminal",
+    "Fast mode",
+    "Compaction",
+    "Dev servers",
+    "Model",
+    "Permissions",
+  ].map((name) => ({ name, id: name, fold: true, overflow: false }));
+
+  const detailed = arrangement(tools, null, []);
+  const compact = arrangement(tools, null, [], true);
+  expect(compact.more.sort()).toEqual([
+    "Compaction",
+    "Dev servers",
+    "Fast mode",
+    "Terminal",
+  ]);
+  expect(compact.left).toEqual(["Model"]);
+  expect(compact.right).toEqual(["Permissions"]);
+  expect(arrangement(tools, detailed, [], true)).toEqual(detailed);
 });
 
 function renderToolbar(narrow = false) {

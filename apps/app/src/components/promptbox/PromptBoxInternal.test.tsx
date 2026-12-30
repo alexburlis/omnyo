@@ -5,6 +5,7 @@ const nativeHost = vi.hoisted(() => ({ localHostId: "host-local" }));
 vi.mock("@/hooks/useHostDaemon", () => ({ useHostDaemon: () => nativeHost }));
 
 import { createStore } from "jotai";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { interfaceDetailPreferenceAtom } from "@/lib/interface-detail";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
 import {
@@ -6336,10 +6337,13 @@ describe("PromptBoxInternal prompt actions", () => {
           return widthOf(this, true);
         });
 
+      const observer = installControlledResizeObserver();
+
       try {
         renderPromptBox("", {
           props: { footerStart: <button type="button">Model</button> },
         });
+        act(() => observer.triggerObserved());
         const actionRow = document.querySelector("[data-promptbox-action-row]");
 
         const [start, end] = document.querySelectorAll(
@@ -6352,6 +6356,7 @@ describe("PromptBoxInternal prompt actions", () => {
         expect(end?.classList.contains("basis-full")).toBe(narrow);
         expect(end?.classList.contains("shrink-0")).toBe(!narrow);
       } finally {
+        observer.restore();
         clientWidth.mockRestore();
         scrollWidth.mockRestore();
       }
@@ -6407,6 +6412,7 @@ describe("PromptBoxInternal prompt actions", () => {
         props: { footerStart: <button type="button">Model</button> },
       });
       const actionRow = document.querySelector("[data-promptbox-action-row]");
+      reportResize();
       expect(actionRow?.classList.contains("flex-wrap")).toBe(true);
 
       rowWidth = 240;

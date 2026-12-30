@@ -183,6 +183,28 @@ afterEach(() => {
 });
 
 describe("BrowsePluginsTab", () => {
+  it("shows search first and mounts examples on demand in Minimalist", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    try {
+      renderBrowse({ entries: [MEMORY_ENTRY], collections: [] });
+      const toggle = await screen.findByRole("button", { name: "Examples" });
+      expect(document.querySelector("[data-resource-toolbar]")).toBeTruthy();
+      expect(
+        screen.queryByRole("tablist", { name: "Plugin examples" }),
+      ).toBeNull();
+      fireEvent.click(toggle);
+      expect(
+        await screen.findByRole("tablist", { name: "Plugin examples" }),
+      ).toBeTruthy();
+      fireEvent.click(toggle);
+      expect(
+        screen.queryByRole("tablist", { name: "Plugin examples" }),
+      ).toBeNull();
+    } finally {
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
   it("puts the shared create action in the compact toolbar and keeps the page description", async () => {
     stubCatalog({ entries: [MEMORY_ENTRY], collections: [] });
     const { wrapper } = createQueryClientTestHarness();

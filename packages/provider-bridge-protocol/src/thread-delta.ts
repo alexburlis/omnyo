@@ -147,7 +147,11 @@ export const deltaItemShapeSchema = z.discriminatedUnion("type", [
     durationMs: z.number().optional(),
   }),
   z.object({ type: z.literal("compaction") }),
-  z.object({ type: z.literal("agentMessage"), text: z.string() }),
+  z.object({
+    type: z.literal("agentMessage"),
+    text: z.string(),
+    phase: z.enum(["commentary", "final_answer"]).optional(),
+  }),
   z.object({
     type: z.literal("reasoning"),
     summary: z.array(z.string()),

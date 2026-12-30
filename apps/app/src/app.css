@@ -30,6 +30,44 @@
   --timeline-rail: color-mix(in oklch, var(--ink) 15%, var(--canvas));
 }
 
+[data-minimalist-activity]:has(button[aria-expanded="true"]) > p,
+[data-working-time="false"] [data-workflow-elapsed] {
+  display: none;
+}
+
+[data-fold-plugins]
+  :is(
+    [data-thread-companion-toolbar],
+    [data-omnyo-plugin-slot-id] > [role="group"]
+  ):not(
+    :has(
+      [aria-busy="true"],
+      [aria-pressed="true"],
+      [aria-expanded="true"],
+      [data-pinned="true"],
+      [role="alert"],
+      [role="status"],
+      [data-tone="active"],
+      [data-tone="error"],
+      [data-tone="warning"],
+      .pa-failed,
+      .cnv-header-button,
+      .cg-project-pill
+    )
+  ) {
+  display: none;
+}
+
+[data-interface-detail="minimalist"]
+  .cnv-header-button
+  > span:not([aria-hidden]) {
+  display: none;
+}
+
+[data-git-changes="false"] [data-git-changes-chip] [data-git-line-totals] {
+  display: none;
+}
+
 [data-git-number="true"] {
   --omnyo-git-number: inline;
 }

@@ -53,8 +53,20 @@ import {
 import { useAtomValue } from "jotai";
 import {
   minimalistLiveActivityAtom,
+  useMinimalist,
   useInterfaceOption,
 } from "@/lib/interface-detail";
+import {
+  isActivityRow,
+  minimalistActivityRows,
+  type ActivityRow,
+} from "./minimalist-activity";
+import {
+  LiveElapsedText,
+  WorkingTodoChecklist,
+} from "./TimelineWorkingIndicator";
+import { TimelineWorkingDot } from "./TimelineStatusIndicator";
+import type { TimelineLiveProgressRowProps } from "./TimelineLiveProgressRow";
 import { collectLiveTimelineExpansionRowIds } from "./timeline-live-expansion";
 import {
   isFailedTimelineWork,
@@ -93,7 +105,6 @@ import {
   createTimelineViewRowsCache,
   hasTimelineExplorationIntent,
   findActiveLatestBundleId,
-  foldLiveTimelineActivity,
   isHumanThreadInput,
   isChildActivityRow,
   isPreviewActivityRow,
@@ -288,10 +299,17 @@ export interface ThreadTimelineRowsProps {
   threadId?: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
   hasLiveProgressTail?: boolean;
+  liveActivity?: TimelineLiveProgressRowProps;
   readOnly?: boolean;
   unreadDividerPlacement?: ThreadTimelineUnreadDividerPlacement | null;
   workspaceRootPath: string | undefined;
 }
+
+const ActivityContext = createContext<TimelineLiveProgressRowProps | undefined>(
+  undefined,
+);
+
+const InsideActivityContext = createContext(false);
 
 const TimelineLiveProgressTailContext = createContext(false);
 
@@ -2427,6 +2445,111 @@ function MaintenanceRunRow({
   );
 }
 
+const sentences =
+  typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "sentence" })
+    : null;
+
+function MinimalistActivity({
+  row,
+  showAssistantMessageActions,
+}: {
+  row: ActivityRow;
+  showAssistantMessageActions: boolean;
+}) {
+  const live = row.status === "pending";
+  const activity = useContext(ActivityContext);
+  const expand = useInterfaceOption("liveSteps");
+  const timing = useInterfaceOption("workingTime");
+  const search = useContext(TimelineSearchExpansionContext);
+  const { initialAutoExpandedRowIds } = useTimelineTurnStateContext();
+  const todos = live ? activity?.pendingTodos?.items : undefined;
+  const details = live ? activity?.details : undefined;
+  const label = live ? (activity?.label ?? "Working") : "Activity";
+
+  const title: TimelineTitle = {
+    plain: label,
+    tone: "summary",
+    segments: [{ text: label, em: false, shimmer: false, truncate: true }],
+    decorations: [],
+    action: null,
+  };
+
+  const progress = row.progress?.text.trim();
+
+  const preview = progress
+    ? (sentences?.segment(progress)[Symbol.iterator]().next().value?.segment ??
+      progress)
+    : null;
+
+  const startedAt = activity?.startedAt ?? row.startedAt;
+  const canOpen = row.children.length > 0 || !!details || !!todos?.length;
+
+  return (
+    <div
+      data-minimalist-activity={live ? "running" : "finished"}
+      className="min-w-0"
+    >
+      {preview ? (
+        <p
+          aria-live="polite"
+          className="mb-1 text-sm leading-relaxed wrap-anywhere"
+        >
+          {preview}
+        </p>
+      ) : null}
+      <ExpandableTimelineRow
+        expansionKey={row.id}
+        title={title}
+        horizontalPadding="flush"
+        contentClassName="px-0"
+        headerClassName="min-h-7 text-subtle-foreground hover:bg-transparent"
+        chevronAlwaysVisible
+        expandable={canOpen}
+        autoExpanded={
+          (live && expand) ||
+          row.children.some((child) => initialAutoExpandedRowIds.has(child.id))
+        }
+        forceExpanded={search.has(row.id)}
+        titleContent={
+          live ? (
+            <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+              <TimelineWorkingDot />
+              <span className="truncate">{label}</span>
+              {timing ? (
+                <span className="shrink-0 tabular-nums">
+                  · <LiveElapsedText startedAt={startedAt} />
+                </span>
+              ) : null}
+            </span>
+          ) : (
+            <TimelineTurnActivityLine row={row} />
+          )
+        }
+        renderBody={() => (
+          <InsideActivityContext.Provider value={true}>
+            <div
+              data-turn-activity-details=""
+              className="border-l border-border-hairline pl-3"
+            >
+              <TimelineRowsList
+                rows={row.children}
+                scopeActive={live}
+                showAssistantMessageActions={showAssistantMessageActions}
+                compactActivityIntents={false}
+                spacing="nested"
+                unreadDividerPlacement={null}
+              />
+              {details ? <TimelineReasoningDetail text={details} /> : null}
+              {todos?.length ? <WorkingTodoChecklist items={todos} /> : null}
+            </div>
+          </InsideActivityContext.Provider>
+        )}
+      />
+    </div>
+  );
+}
+
 function TimelineRowView({
   activeLatestBundleId,
   compactActivityIntents,
@@ -2452,6 +2575,25 @@ function TimelineRowView({
 
   const staticLeadingIconUrl = useLeadingIconUrlForRow(row);
   const hasLiveProgressTail = useContext(TimelineLiveProgressTailContext);
+  const insideActivity = useContext(InsideActivityContext);
+
+  if (isActivityRow(row))
+    return (
+      <MinimalistActivity
+        row={row}
+        showAssistantMessageActions={showAssistantMessageActions}
+      />
+    );
+
+  if (insideActivity && row.kind === "turn")
+    return (
+      <TurnRowBody
+        row={row}
+        scopeActive={false}
+        compactActivityIntents={false}
+        showAssistantMessageActions={showAssistantMessageActions}
+      />
+    );
 
   if (row.kind === "conversation") {
     if (row.role === "user" && row.maintenance === "auto-compaction") {
@@ -3426,19 +3568,36 @@ function TimelineRowsList({
 
   const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
 
-  const foldLive =
-    minimalistLiveActivity && scopeActive && spacing !== "bundle";
+  const insideActivity = useContext(InsideActivityContext);
+  const showLive = useContext(ActivityContext) !== undefined;
+  const minimalist = useMinimalist();
 
   const displayRows = useMemo(() => {
-    const grouped = isTopLevelList
-      ? groupUnattendedTurns(
-          foldWarningsIntoFinishedTurns(rows),
-          unreadCutoffAt,
-        )
-      : rows;
+    if (!isTopLevelList) return rows;
 
-    return foldLive ? foldLiveTimelineActivity(grouped) : grouped;
-  }, [foldLive, isTopLevelList, rows, unreadCutoffAt]);
+    if (minimalistLiveActivity)
+      return minimalistActivityRows(
+        rows,
+        scopeActive || showLive,
+        unreadCutoffAt,
+        showLive,
+      );
+
+    if (minimalist) return rows;
+
+    return groupUnattendedTurns(
+      foldWarningsIntoFinishedTurns(rows),
+      unreadCutoffAt,
+    );
+  }, [
+    minimalistLiveActivity,
+    minimalist,
+    showLive,
+    scopeActive,
+    isTopLevelList,
+    rows,
+    unreadCutoffAt,
+  ]);
 
   const searchExpandedRowIds = useTimelineSearchExpansionRowIds(displayRows);
   const stableSearchExpandedRowIds = useStableReadonlySet(searchExpandedRowIds);
@@ -3498,7 +3657,9 @@ function TimelineRowsList({
       unreadDividerPlacement,
     );
 
-    return spacing === "bundle"
+    return spacing === "bundle" ||
+      insideActivity ||
+      (minimalistLiveActivity && isTopLevelList)
       ? base
       : applyMiddleFoldToItems(
           base,
@@ -3507,6 +3668,8 @@ function TimelineRowsList({
           foldRoutineSteps,
         );
   }, [
+    insideActivity,
+    minimalistLiveActivity,
     foldRoutineSteps,
     displayRows,
     expandedFoldKeys,
@@ -4199,24 +4362,26 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
                         <TimelineLiveProgressTailContext.Provider
                           value={props.hasLiveProgressTail ?? false}
                         >
-                          <TimelineRowsList
-                            completion={props.completion}
-                            completionMessageId={completionMessageId}
-                            hasPagedHistory={props.hasPagedHistory}
-                            hasOlderTimelineRows={props.hasOlderTimelineRows}
-                            isLoadingOlderTimelineRows={
-                              props.isLoadingOlderTimelineRows
-                            }
-                            onLoadOlderRows={props.onLoadOlderRows}
-                            rows={rows}
-                            scopeActive={scopeActive}
-                            showAssistantMessageActions={!props.readOnly}
-                            compactActivityIntents={false}
-                            spacing="top-level"
-                            unreadDividerPlacement={
-                              props.unreadDividerPlacement ?? null
-                            }
-                          />
+                          <ActivityContext.Provider value={props.liveActivity}>
+                            <TimelineRowsList
+                              completion={props.completion}
+                              completionMessageId={completionMessageId}
+                              hasPagedHistory={props.hasPagedHistory}
+                              hasOlderTimelineRows={props.hasOlderTimelineRows}
+                              isLoadingOlderTimelineRows={
+                                props.isLoadingOlderTimelineRows
+                              }
+                              onLoadOlderRows={props.onLoadOlderRows}
+                              rows={rows}
+                              scopeActive={scopeActive}
+                              showAssistantMessageActions={!props.readOnly}
+                              compactActivityIntents={false}
+                              spacing="top-level"
+                              unreadDividerPlacement={
+                                props.unreadDividerPlacement ?? null
+                              }
+                            />
+                          </ActivityContext.Provider>
                         </TimelineLiveProgressTailContext.Provider>
                       </MaintenanceRunOutcomesContext.Provider>
                     </CollapsedDecisionProseContext.Provider>

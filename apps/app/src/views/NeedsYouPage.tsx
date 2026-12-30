@@ -1,3 +1,4 @@
+import { useMinimalist } from "@/lib/interface-detail";
 import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
@@ -43,6 +44,8 @@ function notificationFocus(state: unknown): string | null {
 }
 
 function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
+  const minimalist = useMinimalist();
+  const [expanded, setExpanded] = useState(false);
   const { archive, pending } = useNeedsYou();
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const rowBusy = pending.has(row.key) || runningAction !== null;
@@ -78,7 +81,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
   const handleRowPointerDown = (event: PointerEvent<HTMLLIElement>) => {
     if (
       event.target instanceof Element &&
-      event.target.closest("button, a, input")
+      event.target.closest("button, a, input, summary")
     ) {
       return;
     }
@@ -117,21 +120,23 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
           />
           <div className="min-w-0 flex-[1_1_12rem]">
             <h3 className="text-sm font-medium break-words">{row.title}</h3>
-            {row.description || row.code ? (
+            {row.description || (row.code && (!minimalist || expanded)) ? (
               <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                 {row.description ? (
                   <p className="text-xs break-words text-muted-foreground">
                     {row.description}
                   </p>
                 ) : null}
-                {row.code ? (
+                {row.code && (!minimalist || expanded) ? (
                   <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
                     {row.code}
                   </code>
                 ) : null}
               </div>
             ) : null}
-            {row.details && row.details.length > 0 ? (
+            {(!minimalist || expanded) &&
+            row.details &&
+            row.details.length > 0 ? (
               <ul className="mt-1 space-y-0.5 text-xs text-subtle-foreground">
                 {row.details.map((detail, index) => (
                   <li
@@ -145,40 +150,67 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
             ) : null}
           </div>
           <div className="ms-auto flex flex-wrap justify-end gap-1">
-            {row.actions?.slice(0, 2).map((action) => (
+            {row.actions
+              ?.slice(0, minimalist ? (expanded ? row.actions.length : 1) : 2)
+              .map((action) => (
+                <Button
+                  key={action.label}
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  disabled={rowBusy}
+                  aria-busy={runningAction === action.label}
+                  onClick={() => runRowAction(action.label, action.run)}
+                >
+                  {runningAction === action.label ? (
+                    <Icon
+                      name="Spinner"
+                      aria-hidden
+                      className="size-3.5 animate-spin"
+                    />
+                  ) : action.label === "Retry" ? (
+                    <Icon name="RotateCcw" aria-hidden className="size-3.5" />
+                  ) : null}
+                  {action.label}
+                </Button>
+              ))}
+            {!minimalist || expanded || !row.actions?.length ? (
               <Button
-                key={action.label}
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={row.open}
+              >
+                Open
+              </Button>
+            ) : null}
+            {!minimalist || expanded ? (
+              <Button
                 variant="ghost"
                 size="sm"
                 type="button"
                 disabled={rowBusy}
-                aria-busy={runningAction === action.label}
-                onClick={() => runRowAction(action.label, action.run)}
+                onClick={() => archive(row)}
               >
-                {runningAction === action.label ? (
-                  <Icon
-                    name="Spinner"
-                    aria-hidden
-                    className="size-3.5 animate-spin"
-                  />
-                ) : action.label === "Retry" ? (
-                  <Icon name="RotateCcw" aria-hidden className="size-3.5" />
-                ) : null}
-                {action.label}
+                Archive
               </Button>
-            ))}
-            <Button variant="ghost" size="sm" type="button" onClick={row.open}>
-              Open
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              disabled={rowBusy}
-              onClick={() => archive(row)}
-            >
-              Archive
-            </Button>
+            ) : null}
+            {minimalist ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((value) => !value)}
+              >
+                Details{" "}
+                <Icon
+                  name={expanded ? "ChevronUp" : "ChevronDown"}
+                  aria-hidden
+                  className="size-3"
+                />
+              </Button>
+            ) : null}
           </div>
         </li>
       </ContextMenuTrigger>
@@ -244,6 +276,7 @@ export default function NeedsYouPage() {
   const [filter, setFilter] = useState<NeedsYouSpaceFilter>("all");
   const [params, setParams] = useSearchParams();
   const location = useLocation();
+  const minimalist = useMinimalist();
   const recent = params.get("tab") === "recent";
 
   if (!enabled) return <Navigate to="/" replace />;
@@ -252,7 +285,11 @@ export default function NeedsYouPage() {
     filter === "all" ? rows : rows.filter((row) => row.space === filter);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="needs-you-page">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-needs-you-page=""
+      data-testid="needs-you-page"
+    >
       <AppPageHeader
         center={<h1 className="truncate text-sm font-semibold">Needs you</h1>}
         actions={
@@ -289,39 +326,41 @@ export default function NeedsYouPage() {
             />
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div
-                  role="group"
-                  aria-label="Filter by space"
-                  className="flex flex-wrap gap-1"
-                >
-                  {NEEDS_YOU_SPACE_FILTERS.map(({ id, label }) => (
-                    <Button
-                      key={id}
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      aria-pressed={filter === id}
-                      aria-label={`${label}, ${id === "all" ? counts.total : counts.bySpace[id]}`}
-                      onClick={() => setFilter(id)}
-                    >
-                      {label}
-                      <span className="text-xs tabular-nums text-subtle-foreground">
-                        {id === "all" ? counts.total : counts.bySpace[id]}
-                      </span>
-                    </Button>
-                  ))}
+              {!minimalist || rows.length > 0 || filter !== "all" ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="group"
+                    aria-label="Filter by space"
+                    className="flex flex-wrap gap-1"
+                  >
+                    {NEEDS_YOU_SPACE_FILTERS.map(({ id, label }) => (
+                      <Button
+                        key={id}
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        aria-pressed={filter === id}
+                        aria-label={`${label}, ${id === "all" ? counts.total : counts.bySpace[id]}`}
+                        onClick={() => setFilter(id)}
+                      >
+                        {label}
+                        <span className="text-xs tabular-nums text-subtle-foreground">
+                          {id === "all" ? counts.total : counts.bySpace[id]}
+                        </span>
+                      </Button>
+                    ))}
+                  </div>
+                  {minimalist || generatedAt === null ? null : (
+                    <span className="text-xs text-subtle-foreground">
+                      Updated{" "}
+                      {formatRelativeTime({
+                        timestamp: generatedAt,
+                        now: Date.now(),
+                      })}
+                    </span>
+                  )}
                 </div>
-                {generatedAt === null ? null : (
-                  <span className="text-xs text-subtle-foreground">
-                    Updated{" "}
-                    {formatRelativeTime({
-                      timestamp: generatedAt,
-                      now: Date.now(),
-                    })}
-                  </span>
-                )}
-              </div>
+              ) : null}
               {unavailable ? (
                 <Notice
                   tone="warning"

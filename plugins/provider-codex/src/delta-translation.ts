@@ -932,7 +932,14 @@ function translateCodexItemShape(
     case "agentMessage":
       return {
         kind: "translated",
-        shape: { type: "agentMessage", text: parsedItem.text },
+        shape: {
+          type: "agentMessage",
+          text: parsedItem.text,
+          ...(parsedItem.phase === "commentary" ||
+          parsedItem.phase === "final_answer"
+            ? { phase: parsedItem.phase }
+            : {}),
+        },
         presentation: AGENT_MESSAGE_PRESENTATION,
         status: "completed",
         approvalDenied: false,
