@@ -200,6 +200,25 @@ export type PendingThreadStartContext = z.infer<
   typeof pendingThreadStartContextSchema
 >;
 
+export function pendingStartPlacement(
+  deps: Pick<LoggedPendingInteractionWorkSessionDeps, "db">,
+  projectId: string,
+  start: PendingThreadStartContext,
+  input: readonly PromptInput[],
+) {
+  const intent = start.environmentIntent;
+
+  if (intent.type === "provider" && intent.automaticOrigin) return "moved";
+
+  return start.machinePinned ||
+    start.fork !== null ||
+    start.providerInput !== undefined ||
+    !canRouteStart(deps.db, projectId, intent) ||
+    input.some(referencesMachineFile)
+    ? "pinned"
+    : "movable";
+}
+
 export function readPendingThreadStartContext(
   deps: Pick<LoggedPendingInteractionWorkSessionDeps, "db">,
   threadId: string,
@@ -737,19 +756,12 @@ async function runDispatchAttempt(
     ? eligible
       ? "movable"
       : undefined
-    : automaticOrigin
-      ? "moved"
-      : pendingStart.machinePinned ||
-          pendingStart.fork !== null ||
-          pendingStart.providerInput !== undefined ||
-          !canRouteStart(
-            deps.db,
-            thread.projectId,
-            pendingStart.environmentIntent,
-          ) ||
-          payload.input.some(referencesMachineFile)
-        ? "pinned"
-        : "movable";
+    : pendingStartPlacement(
+        deps,
+        thread.projectId,
+        pendingStart,
+        payload.input,
+      );
 
   const author = resolveDispatchAuthor({
     retrying:

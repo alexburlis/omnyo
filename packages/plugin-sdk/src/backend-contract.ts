@@ -907,11 +907,27 @@ export interface PluginHookSignatures {
 
 export type PluginHookName = keyof PluginHookSignatures;
 
-export type PluginHookHandler<K extends PluginHookName> = (
-  context: PluginHookSignatures[K]["context"],
-) =>
-  | PluginHookSignatures[K]["decision"]
-  | Promise<PluginHookSignatures[K]["decision"]>;
+export type PluginHookHandler<K extends PluginHookName> = {
+  (
+    context: PluginHookSignatures[K]["context"],
+  ):
+    | PluginHookSignatures[K]["decision"]
+    | Promise<PluginHookSignatures[K]["decision"]>;
+  /**
+   * Optional concurrency-limit placement before the coordinator claims a
+   * composer's first prompt. Only a committed move changes the destination.
+   * Admission still runs normally on the resulting machine.
+   */
+  experimental_placeStart?(start: {
+    threadId: string;
+    projectId: string;
+    hostId: string;
+    text: string;
+    checkoutPath: string | null;
+    /** Recheck after asynchronous probes, before reserving or moving. */
+    isCurrent(): boolean;
+  }): Promise<void>;
+};
 
 export interface PluginHooks {
   /**
@@ -938,9 +954,9 @@ export interface PluginHooks {
    * answer needs real work, return `wait` with a `sendAt` and answer again on
    * the re-attempt.
    *
-   * The whole pass runs under one server-wide lock, so a counting handler never
-   * races another attempt. It also means a handler that blocks delays every
-   * other attempt, up to the box.
+   * Pending chats share a server-wide lock through first admission and commit.
+   * Placement probes run before this lock. Later attempts serialize per thread
+   * and can overlap across threads, so keep reservations for shared capacity.
    *
    * Passes re-run on every drain, on restart and on retry. A handler must be
    * idempotent for one logical dispatch.

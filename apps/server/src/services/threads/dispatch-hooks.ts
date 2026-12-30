@@ -349,7 +349,7 @@ export async function runMessageDispatchHookPass(
   const diagnosticsEnabled = isPerformanceDiagnosticsEnabled(deps.db);
   const enqueuedAt = diagnosticsEnabled ? performance.now() : 0;
 
-  return withEvaluationLock(request.thread.id, async () => {
+  const evaluate = async (): Promise<MessageDispatchHookPassOutcome> => {
     const startedAt = diagnosticsEnabled ? performance.now() : 0;
     const queueWaitMs = startedAt - enqueuedAt;
     let outcome: "failed" | "wait" | "proceed" = "failed";
@@ -452,7 +452,11 @@ export async function runMessageDispatchHookPass(
         );
       }
     }
-  });
+  };
+
+  return request.thread.status === "pending"
+    ? withEvaluationLock(evaluate)
+    : withEvaluationLock(request.thread.id, evaluate);
 }
 
 export function dispatchWaitReasonForPass(

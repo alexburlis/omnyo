@@ -13,7 +13,12 @@ import {
   LOCAL_OWNER_USER_ID,
 } from "@omnyo/db";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
-import type { PluginHookName } from "@omnyo/plugin-sdk";
+import * as pluginEvents from "../../src/services/plugins/plugin-thread-events.js";
+import {
+  submissionContractSchema,
+  submissionReceiptSchema,
+} from "@omnyo/server-contract";
+import type { PluginHookName, PluginHookHandler } from "@omnyo/plugin-sdk";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -100,24 +105,26 @@ afterEach(() => {
   setPluginHookProvider(undefined);
 });
 
-function holdStartsOn(...heldHostIds: string[]): void {
+function installDispatchHook(
+  handler: PluginHookHandler<"message.dispatch">,
+): void {
   const registry: HookRegistry = {
-    "message.dispatch": [
-      {
-        pluginId: PLUGIN.pluginId,
-        handler: (context) =>
-          context.host !== null && heldHostIds.includes(context.host.id)
-            ? { action: "wait", reason: context.host.name + " is full" }
-            : { action: "proceed" },
-      },
-    ],
+    "message.dispatch": [{ pluginId: PLUGIN.pluginId, handler }],
   };
 
   setPluginHookProvider({
     listHooks: (hook) => registry[hook],
-    invokeHook: (_pluginId, _label, run) => invokePluginInline(run),
+    invokeHook: (_record, _label, run) => invokePluginInline(run),
     decisionTimeoutMs: 10_000,
   });
+}
+
+function holdStartsOn(...heldHostIds: string[]): void {
+  installDispatchHook((context) =>
+    context.host !== null && heldHostIds.includes(context.host.id)
+      ? { action: "wait", reason: context.host.name + " is full" }
+      : { action: "proceed" },
+  );
 }
 
 function seedMachines(harness: TestAppHarness): void {
@@ -203,6 +210,148 @@ const idle = {
 };
 
 describe("automatic placement", () => {
+  it.each([
+    ["remote", ["moved", "admit:host-target", "dispatched"]],
+    ["unhealthy", ["target_unavailable", "admit:host-origin", "held"]],
+    ["local", ["stay", "admit:host-origin", "dispatched"]],
+    ["pinned", ["admit:host-origin", "held"]],
+    ["pinned-remote", ["admit:host-target", "dispatched"]],
+    ["disabled", ["admit:host-origin", "held"]],
+    ["failure", ["error", "admit:host-origin", "held"]],
+  ] as const)("orders composer events for %s", async (scenario, expected) => {
+    await withTestHarness(async (harness) => {
+      seedMachines(harness);
+      installFakePersonalWorkspaceProvider();
+      configureOverflow(harness, scenario !== "disabled");
+
+      if (scenario !== "unhealthy")
+        harness.hub.machineHealth.ping(TARGET, idle);
+
+      const machineChoice = scenario.startsWith("pinned")
+        ? "explicit"
+        : "default";
+
+      const events: string[] = [];
+
+      const queued = vi
+        .spyOn(pluginEvents, "emitPluginMessageQueued")
+        .mockImplementation((entry) => {
+          events.push(entry.waitingOn?.kind === "plugin" ? "held" : "queued");
+        });
+
+      const dispatched = vi
+        .spyOn(pluginEvents, "emitPluginMessageDispatched")
+        .mockImplementation(() => {
+          events.push("dispatched");
+        });
+
+      const handler: PluginHookHandler<"message.dispatch"> = (context) => {
+        events.push("admit:" + context.host?.id);
+
+        return scenario !== "local" && context.host?.id === ORIGIN
+          ? { action: "wait", reason: "Origin is full" }
+          : { action: "proceed" };
+      };
+
+      handler.experimental_placeStart = async ({
+        threadId,
+        hostId,
+        isCurrent,
+      }) => {
+        if (!isCurrent()) return;
+
+        if (scenario === "local") {
+          events.push("stay");
+
+          return;
+        }
+
+        if (scenario === "failure") {
+          events.push("error");
+          throw new Error("Placement failed");
+        }
+
+        const result = await moveWaitingThreadStart(
+          harness.deps,
+          {
+            threadId,
+            expectedHostId: hostId,
+            hostId: TARGET,
+            initiator: PLUGIN,
+            note: "Origin is full.",
+          },
+          readyProbe,
+        );
+
+        events.push(result.kind === "moved" ? "moved" : result.code);
+      };
+
+      installDispatchHook(handler);
+
+      try {
+        const contract = await harness.app.request(
+          "/api/v1/submissions/contract",
+        );
+
+        const { storeId } = submissionContractSchema.parse(
+          await contract.json(),
+        );
+
+        const response = await harness.app.request("/api/v1/submissions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            version: 1,
+            storeId,
+            submissionId: "sub_0123456789abcdef0123456789abcdef",
+            attachments: [],
+            action: {
+              kind: "new-thread",
+              thread: {
+                environment: {
+                  type: "host",
+                  hostId: scenario === "pinned-remote" ? TARGET : ORIGIN,
+                  workspace: { type: "personal" },
+                  machineChoice,
+                },
+                input: textInput("Plan the week"),
+                origin: "app",
+                projectId: PERSONAL_PROJECT_ID,
+                providerId: "codex",
+                model: "gpt-5-mini",
+              },
+            },
+          }),
+        });
+
+        expect(response.status).toBe(200);
+
+        const { threadId, queuedMessageId } = submissionReceiptSchema.parse(
+          await response.json(),
+        );
+
+        await vi.waitFor(() =>
+          expect(
+            queued.mock.calls.length + dispatched.mock.calls.length,
+          ).toBeGreaterThan(0),
+        );
+
+        if (dispatched.mock.calls.length)
+          await runQueuedMessageDispatch(harness.deps, {
+            kind: "thread-ready",
+            threadId,
+          });
+        expect(events).toEqual(expected);
+        expect((dispatched.mock.calls[0] ?? queued.mock.calls[0])?.[0].id).toBe(
+          queuedMessageId,
+        );
+      } finally {
+        queued.mockRestore();
+        dispatched.mockRestore();
+      }
+    });
+  });
+
   it("rechecks the destination Google sign-in before moving even with fresh readiness", async () => {
     await withTestHarness(async (harness) => {
       const { host, session } = seedHostSession(harness.deps, { id: TARGET });
@@ -229,30 +378,33 @@ describe("automatic placement", () => {
     });
   });
 
-  it("does not reserve a remote slot before the chat is due", async () => {
-    await withTestHarness(async (harness) => {
-      const thread = await waitingChat(harness);
-      harness.db
-        .update(queuedThreadMessages)
-        .set({ sendAt: Date.now() + 60_000 })
-        .where(eq(queuedThreadMessages.threadId, thread.id))
-        .run();
-      const probe = { ...readyProbe, agentReady: vi.fn(async () => true) };
-      expect(
-        await moveWaitingThreadStart(
-          harness.deps,
-          {
-            threadId: thread.id,
-            hostId: TARGET,
-            expectedHostId: ORIGIN,
-            initiator: PLUGIN,
-          },
-          probe,
-        ),
-      ).toMatchObject({ kind: "refused", code: "not_waiting" });
-      expect(probe.agentReady).not.toHaveBeenCalled();
-    });
-  });
+  it.each(["sendAt", "editHeldUntil"] as const)(
+    "does not reserve a remote slot while %s blocks a start",
+    async (field) => {
+      await withTestHarness(async (harness) => {
+        const thread = await waitingChat(harness);
+        harness.db
+          .update(queuedThreadMessages)
+          .set({ [field]: Date.now() + 60_000 })
+          .where(eq(queuedThreadMessages.threadId, thread.id))
+          .run();
+        const probe = { ...readyProbe, agentReady: vi.fn(async () => true) };
+        expect(
+          await moveWaitingThreadStart(
+            harness.deps,
+            {
+              threadId: thread.id,
+              hostId: TARGET,
+              expectedHostId: ORIGIN,
+              initiator: PLUGIN,
+            },
+            probe,
+          ),
+        ).toMatchObject({ kind: "refused", code: "not_waiting" });
+        expect(probe.agentReady).not.toHaveBeenCalled();
+      });
+    },
+  );
   it("rejects direct copy selection before probing the target machine", async () => {
     await withTestHarness(async (harness) => {
       seedMachines(harness);

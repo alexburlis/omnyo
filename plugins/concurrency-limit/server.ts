@@ -5,6 +5,7 @@ import {
   defineCli,
   type MessageDispatchHookContext,
   type PluginApi,
+  type PluginHookHandler,
   type PluginThreadEventName,
 } from "@omnyo/plugin-sdk";
 import { isStandaloneBuiltinCompactCommand } from "@omnyo/plugin-sdk/provider-bridge";
@@ -1897,10 +1898,34 @@ export default async function concurrencyLimitPlugin(
     }
   }
 
-  async function attemptOverflow(threadId: string): Promise<void> {
-    const route = waiting.get(threadId);
+  type ComposerStart = Parameters<
+    NonNullable<
+      PluginHookHandler<"message.dispatch">["experimental_placeStart"]
+    >
+  >[0];
+
+  async function attemptOverflow(
+    threadId: string,
+    start?: ComposerStart,
+  ): Promise<void> {
     const policy = configuration;
     const { overflow } = policy;
+    let route = waiting.get(threadId);
+
+    if (start) {
+      if (route || !overflow.enabled) return;
+
+      if (overflow.origins === undefined) {
+        if (homeMachineWord(start.text) !== null) return;
+        route = { kind: "legacy" };
+      } else {
+        route = {
+          kind: "movable",
+          hostId: start.hostId,
+          intent: executionIntent(start.text),
+        };
+      }
+    }
 
     if (
       !route ||
@@ -1927,13 +1952,68 @@ export default async function concurrencyLimitPlugin(
     if ((cooldownUntil.get(threadId) ?? 0) > Date.now()) return;
 
     const current = () =>
-      waiting.get(threadId) === route &&
+      (start
+        ? !waiting.has(threadId) && start.isCurrent()
+        : waiting.get(threadId) === route) &&
       configuration === policy &&
       !starts.has(threadId);
+
+    const checkoutKey = start
+      ? normalizeCheckoutKey(start.hostId, start.checkoutPath)
+      : (waitingCheckoutKeys.get(threadId) ?? null);
+
+    const intent = route.kind === "movable" ? route.intent : undefined;
+
+    function checkOrigin(
+      origin: string,
+      projectId: string,
+      occupied: ReturnType<typeof occupiedSlots>,
+    ) {
+      if (policy.globalLimit !== null && occupied.length >= policy.globalLimit)
+        return null;
+
+      const problem = intent
+        ? placementProblem(origin, projectId, intent, false)
+        : null;
+
+      if (
+        !problem &&
+        admission(
+          threadId,
+          { id: origin, name: origin },
+          occupied,
+          false,
+          checkoutKey,
+        ).action === "proceed"
+      )
+        return null;
+
+      return { problem };
+    }
 
     movesInFlight.add(threadId);
 
     try {
+      if (start) {
+        const [running] = await Promise.all([
+          listCountedRunning(),
+          ensureFreshHealth({ staleWhileRevalidate: true }),
+        ]);
+
+        if (checkoutKey !== null)
+          await hydrateCheckoutKeys(running, start.hostId, threadId);
+
+        if (
+          !current() ||
+          !checkOrigin(
+            start.hostId,
+            start.projectId,
+            occupiedSlots(running, threadId),
+          )
+        )
+          return;
+      }
+
       const [listing, thread] = await Promise.all([
         api.sdk.threads.experimental_listStartMachines({ threadId }),
         api.sdk.threads.get({ threadId }),
@@ -1941,6 +2021,8 @@ export default async function concurrencyLimitPlugin(
 
       if (!current()) return;
       const origin = listing.originHostId;
+
+      if (start && start.hostId !== origin) return;
 
       if (origin === null) {
         waiting.delete(threadId);
@@ -1973,35 +2055,16 @@ export default async function concurrencyLimitPlugin(
         const now = Date.now();
         const occupied = occupiedSlots(running, threadId);
 
-        if (
-          policy.globalLimit !== null &&
-          occupied.length >= policy.globalLimit
-        )
-          return;
+        const originCheck = checkOrigin(origin, thread.projectId, occupied);
 
+        if (!originCheck) return;
+        const { problem } = originCheck;
         const hosts = new Map(availableHosts.map((host) => [host.id, host]));
         const originName = hosts.get(origin)?.name ?? origin;
-        const intent = route.kind === "movable" ? route.intent : undefined;
-
-        const problem = intent
-          ? placementProblem(origin, thread.projectId, intent, false)
-          : null;
 
         const free = (id: string) =>
           effectiveLimitFor(id) -
           occupied.filter((row) => row.hostId === id).length;
-
-        if (
-          !problem &&
-          admission(
-            threadId,
-            { id: origin, name: originName },
-            occupied,
-            false,
-            waitingCheckoutKeys.get(threadId) ?? null,
-          ).action === "proceed"
-        )
-          return;
 
         const target = chooseOverflowTarget({
           originHostId: origin,
@@ -2510,7 +2573,7 @@ export default async function concurrencyLimitPlugin(
     return { action: "proceed" };
   }
 
-  api.experimental_hooks.on("message.dispatch", async (context) => {
+  const dispatch: PluginHookHandler<"message.dispatch"> = async (context) => {
     if (
       context.attempt === "join-turn" ||
       (context.thread.status !== "pending" &&
@@ -2564,5 +2627,9 @@ export default async function concurrencyLimitPlugin(
     }
 
     return decision;
-  });
+  };
+
+  dispatch.experimental_placeStart = (start) =>
+    attemptOverflow(start.threadId, start);
+  api.experimental_hooks.on("message.dispatch", dispatch);
 }
