@@ -40,11 +40,13 @@ export const PROVIDER_MODEL_CATALOG_PUSH_COALESCE_MS = 250;
 
 export const PROVIDER_MODEL_CATALOG_MEMORY_ENTRY_LIMIT = 256;
 
-const FRESH_MS = 10 * 60_000;
+const FRESH_MS = 30 * 60_000;
 
 const VALIDATION_MIN_AGE_MS = 60_000;
 
 const FAILURE_TTL_MS = 30_000;
+
+const AUTH_FAILURE_BACKOFF_MS = 60 * 60_000;
 
 const SETUP_FAILURE_BACKOFF_MAX_MS = 5 * 60_000;
 
@@ -371,10 +373,11 @@ function lacksRequiredModel(
 function failureCooldownMs(
   failure: Extract<CatalogLastError, { kind: "failure" }>,
 ): number {
-  if (
-    failure.code === "auth_required" ||
-    failure.code === "missing_executable"
-  ) {
+  if (failure.code === "auth_required") {
+    return AUTH_FAILURE_BACKOFF_MS;
+  }
+
+  if (failure.code === "missing_executable") {
     return Math.min(
       SETUP_FAILURE_BACKOFF_MAX_MS,
       FAILURE_TTL_MS * 2 ** Math.min(failure.consecutiveCount - 1, 4),

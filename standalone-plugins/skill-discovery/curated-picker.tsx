@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   useComposer,
   useRpc,
@@ -6,6 +6,7 @@ import {
   experimental_useProviders,
   experimental_usePluginId,
   type ComposerDraftSnapshot,
+  type ComposerMention,
 } from "@omnyo/plugin-sdk/app";
 import { curatedMentionProviderId, curatedRpc, type CuratedEntry } from "./curated-contract";
 import { CuratedBrowser, type InstalledChoice } from "./curated-browser";
@@ -13,12 +14,39 @@ import { nativeSkillMention, replaceSkillMention, sameSkillPath } from "./curate
 import type { InstalledSource } from "./library-view";
 import { initialPickerState, pickerTransition, type PickerContext } from "./ui-fsm";
 
+type Choice = NonNullable<Extract<ComposerMention, { kind: "command" }>["skillSelection"]>;
+
 export const curatedPopupId = "find-skills";
 
 export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: string } = {}) {
   const composer = useComposer();
   const sdk = useSdk();
   const rpc = useRpc<typeof curatedRpc>();
+
+  type Snapshot = Awaited<ReturnType<typeof sdk.projects.commandCatalog>>;
+
+  const [discovery, setDiscovery] = useState<{ key: string; result: Snapshot } | null>(null);
+
+  const catalog =
+    discovery?.key === JSON.stringify([composer.key, composer.scope, composer.selection])
+      ? discovery.result
+      : null;
+
+  const hostId =
+    composer.scope.kind === "new-thread" && composer.selection?.environment?.type === "host"
+      ? composer.selection.environment.hostId
+      : null;
+
+  const route = (ctx: PickerContext) => ({
+    projectId: ctx.workspace.projectId,
+    provider: ctx.providerId,
+    ...(ctx.workspace.environmentId
+      ? { environmentId: ctx.workspace.environmentId }
+      : hostId
+        ? { hostId }
+        : {}),
+  });
+
   const providers = experimental_useProviders();
   const pluginId = experimental_usePluginId();
   const [picker, dispatch] = useReducer(pickerTransition, undefined, initialPickerState);
@@ -125,7 +153,29 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
       let loadedSources: InstalledSource[] = [];
 
       if (next !== null) {
-        const inventory = await sdk.skills.list({ ...next.workspace, signal: abort.signal });
+        const loadCatalog = async () => {
+          if (!next) return;
+
+          try {
+            const result = await sdk.projects.commandCatalog({
+              ...route(next),
+              signal: abort.signal,
+            });
+
+            if (!abort.signal.aborted && result?.skillStatus)
+              setDiscovery({ key: selectionKey, result });
+          } catch {
+            /* Older coordinators still expose the installed skill list. */
+          }
+        };
+
+        void loadCatalog();
+
+        const inventory = await sdk.skills.list({
+          ...next.workspace,
+          hostId: hostId ?? undefined,
+          signal: abort.signal,
+        });
 
         if (abort.signal.aborted) return;
 
@@ -171,6 +221,19 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
       .find((provider) => provider.id === context?.providerId)
       ?.composerActions.find((action) => action.kind === "skills")?.trigger ?? null;
 
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const next = catalog?.skillStatus?.offline.reduce(
+      (time, hint) => (hint.expiresAt > now ? Math.min(time, hint.expiresAt) : time),
+      Infinity,
+    );
+
+    if (!next || !Number.isFinite(next)) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now() + 1));
+
+    return () => clearTimeout(timer);
+  }, [catalog, now]);
+
   const installed: InstalledChoice[] = useMemo(() => {
     const compatible = sources.filter(
       (source) => source.provider === null || source.provider === context?.providerId,
@@ -197,30 +260,118 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
       });
     }
 
-    return [...byName.values()].map(({ source, count }) => ({
-      source,
-      variantCount: count,
-      disabledReason: trigger === null ? "This provider does not support skill pills." : null,
-    }));
-  }, [sources, context, trigger]);
+    const rows: InstalledChoice[] = [];
+
+    const row = (id: string, name: string, description: string): InstalledSource => ({
+      id,
+      name,
+      description,
+      scope: "shared-user",
+      provider: null,
+      pluginId: null,
+      manageable: false,
+      registrySkillId: null,
+      filePath: "",
+    });
+
+    for (const command of catalog?.commands ?? []) {
+      if (command.source !== "skill" || !command.skillChoices?.length) continue;
+      byName.delete(command.name);
+
+      for (const variant of command.skillChoices) {
+        rows.push({
+          source: row(variant.id, command.name, variant.description),
+          sourceLabel: variant.label,
+          choiceId: variant.id,
+          disabledReason: trigger === null ? "This provider does not support skill pills." : null,
+        });
+      }
+    }
+
+    for (const [index, hint] of (catalog?.skillStatus?.offline ?? []).entries()) {
+      if (hint.expiresAt > now)
+        rows.push({
+          source: row("offline-" + index, hint.name, ""),
+          sourceLabel: hint.label,
+          disabledReason: hint.label + " is offline. Reconnect to use this skill.",
+        });
+    }
+
+    return [
+      ...rows,
+      ...[...byName.values()].map(({ source, count }) => ({
+        source,
+        variantCount: count,
+        disabledReason: trigger === null ? "This provider does not support skill pills." : null,
+      })),
+    ];
+  }, [sources, context, trigger, catalog, now]);
 
   function finish() {
     composer.experimental_closePopup();
     composer.focus();
   }
 
-  function insertInstalled(source: InstalledSource, useOnceReference?: string | null) {
+  async function chooseSource(source: InstalledSource) {
+    const row = installed.find((item) => item.source === source);
+
+    if (!row || row.disabledReason) return;
+
+    if (!row.choiceId || !context) {
+      insertInstalled(source);
+
+      return;
+    }
+
+    const draft = composer.draft;
+
+    const verified = await sdk.projects.commandCatalog({
+      ...route(context),
+      verifySkill: source.name,
+      verifySkillId: row.choiceId,
+    });
+
+    if (!unchanged(draft, selectionKey)) return;
+
+    const item = verified.commands
+      .find((cmd) => cmd.source === "skill" && cmd.name === source.name)
+      ?.skillChoices?.find((choice) => choice.id === row.choiceId);
+
+    if (!item?.revision || item.unavailable)
+      throw new Error("Source unavailable. Reconnect it or choose another copy.");
+
+    const selection: Choice = {
+      version: 1,
+      id: item.id,
+      revision: item.revision,
+      label: item.label,
+    };
+
+    if (context.workspace.environmentId) selection.environmentId = context.workspace.environmentId;
+    insertInstalled(source, null, selection);
+  }
+
+  function insertInstalled(
+    source: InstalledSource,
+    useOnceReference?: string | null,
+    selection?: Choice,
+  ) {
     if (trigger === null)
       throw new Error(
         "This provider does not support skill pills. Open Skill Library to use the exact source.",
       );
 
-    const duplicate = composer.draft.mentions.some(
+    const mention = nativeSkillMention(source, trigger);
+
+    if (selection && mention.kind === "command") mention.skillSelection = selection;
+
+    const duplicate = composer.draft.mentions.find(
       (mention) =>
         mention.kind === "command" && mention.source === "skill" && mention.name === source.name,
     );
 
     if (duplicate) {
+      if (selection) composer.replace((draft) => replaceSkillMention(draft, duplicate, mention));
       finish();
 
       return;
@@ -237,10 +388,8 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
       );
 
     if (replacing) {
-      composer.replace((draft) =>
-        replaceSkillMention(draft, replacing, nativeSkillMention(source, trigger)),
-      );
-    } else composer.insert([nativeSkillMention(source, trigger), " "]);
+      composer.replace((draft) => replaceSkillMention(draft, replacing, mention));
+    } else composer.insert([mention, " "]);
     finish();
   }
 
@@ -297,14 +446,12 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
         workspace={context?.canInstall ? context.workspace : null}
         installed={installed}
         chooseInstalled={(source) => {
-          try {
-            insertInstalled(source);
-          } catch (cause) {
+          void chooseSource(source).catch((cause: unknown) => {
             dispatch({
               type: "action_failed",
               error: cause instanceof Error ? cause.message : "The skill could not be inserted.",
             });
-          }
+          });
         }}
         chooseCurated={chooseCurated}
         onReviewStart={() => {

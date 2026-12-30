@@ -1,3 +1,4 @@
+import { isMissingWatchPath } from "./watcher/watch-error.js";
 import { createHostWatcher, setParcelWatcherBackend } from "./watcher/index.js";
 import parcelWatcher from "@parcel/watcher";
 import { enableInheritedProcessGroup } from "@omnyo/process-utils";
@@ -42,7 +43,8 @@ setParcelWatcherBackend({
         (error, events) => {
           if (
             error &&
-            !error.message.includes("File system must be re-scanned")
+            !error.message.includes("File system must be re-scanned") &&
+            !isMissingWatchPath(error.message)
           ) {
             send({
               kind: "backend-failure",
@@ -65,7 +67,8 @@ setParcelWatcherBackend({
       .catch((error: unknown) => {
         if (
           error instanceof Error &&
-          error.message.includes("inotify_add_watch")
+          error.message.includes("inotify_add_watch") &&
+          !isMissingWatchPath(error.message)
         )
           send({
             kind: "backend-failure",

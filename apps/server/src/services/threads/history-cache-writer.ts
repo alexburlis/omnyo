@@ -74,9 +74,9 @@ interface CacheWriter {
 
 const writers = new WeakMap<DbConnection, CacheWriter>();
 
-export const HISTORY_CACHE_WRITER_IDLE_MS = 60_000;
+export const HISTORY_CACHE_WRITER_IDLE_MS = 15_000;
 
-const TIMELINE_WORKER_MAX_OLD_GEN_MB = 96;
+const TIMELINE_WORKER_MAX_OLD_GEN_MB = 64;
 
 const TIMELINE_SOURCE_WORKER_MAX_OLD_GEN_MB = 256;
 

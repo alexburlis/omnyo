@@ -15,11 +15,14 @@
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   .chat-page-header[data-scrolled="true"]::before {
-    background: var(--material-header-tint);
+    background: linear-gradient(
+      to bottom,
+      var(--material-header-tint) 0%,
+      color-mix(in srgb, var(--material-header-tint) 75%, transparent) 75%,
+      transparent 100%
+    );
     -webkit-backdrop-filter: var(--material-header-filter);
     backdrop-filter: var(--material-header-filter);
-    -webkit-mask-image: var(--material-header-mask);
-    mask-image: var(--material-header-mask);
   }
 }
 
@@ -48,9 +51,8 @@
 }
 
 [data-chat-scroll-under]:has([data-sticky-user-message][data-state="open"])
-  .chat-page-header::before {
-  -webkit-mask-image: none;
-  mask-image: none;
+  .chat-page-header[data-scrolled="true"]::before {
+  background: var(--material-header-tint);
 }
 
 /* Extend the split group's clip to the title. Its padding keeps the inspector
@@ -125,17 +127,6 @@
       }
     }
   }
-}
-
-html[data-window-focused="false"]
-  .chat-page-header[data-scrolled="true"]::before,
-html[data-window-focused="false"]
-  [data-chat-scroll-under]
-  [data-sticky-user-message][data-state="open"]
-  > [data-sticky-user-strip]::before {
-  background: color-mix(in oklab, var(--background) 94%, transparent);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 
 @media (width < 48rem) {

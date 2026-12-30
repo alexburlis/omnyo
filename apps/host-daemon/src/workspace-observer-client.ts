@@ -1,3 +1,4 @@
+import { isMissingWatchPath } from "./watcher/watch-error.js";
 import type { ChildProcess } from "node:child_process";
 import {
   abandonManagedChild,
@@ -522,7 +523,19 @@ export function createIsolatedWatchManager(
   ): Promise<void> {
     if (state.rawWatches.has(watchId) || !rawWatches.has(watchId)) return;
     state.rawWatches.add(watchId);
-    await send(state, watchCommand(watchId, watch));
+
+    try {
+      await send(state, watchCommand(watchId, watch));
+    } catch (error) {
+      if (
+        activeOwner() !== state ||
+        !(error instanceof Error) ||
+        !isMissingWatchPath(error.message)
+      )
+        throw error;
+
+      if (rawWatches.has(watchId)) rawError(watch, error.message);
+    }
   }
 
   function ensure(): Promise<ChildState> {

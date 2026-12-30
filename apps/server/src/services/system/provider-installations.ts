@@ -123,13 +123,7 @@ function providerStatusCacheEntry(
       );
 
       if (disconnected) {
-        cache.invalidateWhere((key) => key.startsWith(`${message.id} `));
-
-        for (const [key, info] of [...loaders.entries()]) {
-          if (info.hostId === message.id) {
-            loaders.delete(key);
-          }
-        }
+        cache.markStaleWhere((key) => key.startsWith(`${message.id} `));
 
         return;
       }

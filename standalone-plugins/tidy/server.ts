@@ -659,9 +659,9 @@ export default async function plugin(api: PluginApi) {
           postponement: resume
             ? null
             : {
-                reason: "Marked Not done. Waiting for the conversation objective to be verified.",
+                reason: "Marked Not done. Archive suggestions are paused until you resume them.",
                 until: null,
-                resumeActor: { kind: "user", id: null, label: "Continue the chat" },
+                resumeActor: { kind: "user", id: null, label: "Resume archive suggestions" },
               },
         },
       },
@@ -1041,8 +1041,7 @@ export default async function plugin(api: PluginApi) {
       },
       {
         name: "dismiss",
-        summary:
-          "Pause suggestions until verified completion, or indefinitely after a second dismissal",
+        summary: "Pause archive suggestions for this chat until you resume them",
         usage: "Omnyo tidy dismiss [<chat-id>|.] [--json]",
       },
       {

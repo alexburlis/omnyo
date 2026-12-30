@@ -1,4 +1,4 @@
-import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import { Icon, lockSpinnerPhase, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { ThreadListIndicatorKind } from "@omnyo/client-core";
 import { threadIndicatorLabel } from "@/lib/thread-indicator-label";
@@ -47,7 +47,11 @@ function WorkingThreadIndicator({
       )}
       aria-label={[label, count].filter(Boolean).join(" · ") || undefined}
     >
-      <span className="omnyo-spinner absolute inset-0" aria-hidden />
+      <span
+        className="omnyo-spinner absolute inset-0"
+        aria-hidden
+        onAnimationStart={lockSpinnerPhase}
+      />
       {count && (
         <span
           className={cn(

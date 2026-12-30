@@ -133,7 +133,7 @@ const FOLDER_PICKER_TIMEOUT_MS = 10 * 60 * 1000;
 
 const SPOTLIGHT_ADMIN_ACTION_TIMEOUT_MS = 5 * 60 * 1000;
 
-const MACOS_PERMISSIONS_CACHE_TTL_MS = 60_000;
+const MACOS_PERMISSIONS_CACHE_TTL_MS = 5 * 60_000;
 
 const macosPermissionsCaches = new WeakMap<
   object,
@@ -158,14 +158,14 @@ function getMacosPermissionsCache(
 
     if (typeof deps.hub.onChangedMessage === "function") {
       deps.hub.onChangedMessage((message) => {
-        if (
-          message.entity === "host" &&
-          message.changes.some(
-            (change) =>
-              change === "host-connected" || change === "host-disconnected",
-          )
-        ) {
+        if (message.entity !== "host") {
+          return;
+        }
+
+        if (message.changes.includes("host-connected")) {
           cache!.invalidateWhere((key) => key === message.id);
+        } else if (message.changes.includes("host-disconnected")) {
+          cache!.markStaleWhere((key) => key === message.id);
         }
       });
     }

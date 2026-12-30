@@ -13,7 +13,7 @@ import {
   type DbConnection,
 } from "@omnyo/db";
 
-interface TimelineGroupingContext {
+export interface TimelineGroupingContext {
   orderingBoundarySequence: number | null;
   acceptedTurnIds: ReadonlyMap<string, string>;
 }

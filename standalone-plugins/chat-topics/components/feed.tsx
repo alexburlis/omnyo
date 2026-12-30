@@ -35,13 +35,12 @@ import type {
   PluginSidebarThreadSplit,
   PluginThreadActionsInlineItem,
 } from "@omnyo/plugin-sdk/app";
-import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
-import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
+import { NeedsYouAction, RetryAllButton } from "./needs-you.tsx";
+import { sidebarSubtitle } from "../lib/subtitle.ts";
 import { rowLine, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
-import { type NeedsYouTone } from "../lib/needs-you.ts";
 import {
   INBOX_GROUP_LABEL,
   inboxGroupOf,
@@ -132,7 +131,6 @@ import {
 } from "../lib/inbox.ts";
 import {
   buildInboxFeedItems,
-  countFeedSections,
   feedItemKey,
   feedItemSection,
   feedStatusRow,
@@ -147,6 +145,7 @@ import {
   cardChanges,
   recentlyChanged,
   revealAbove,
+  sameStatusOrder,
   shownCards,
   orderInboxStatusRows,
   writeInboxStatusOrder,
@@ -154,6 +153,7 @@ import {
   type InboxLayout,
 } from "../lib/inbox-layout.ts";
 import { setLocalInboxStatusOrder, useSyncedInboxStatusOrder } from "../lib/use-inbox-sync.ts";
+import { usePinnedSectionedOrder, type OrderFreeze } from "../lib/use-order-freeze.ts";
 import { familyChildCount } from "../lib/subagents.ts";
 import type { Tag } from "../lib/tags.ts";
 import {
@@ -168,7 +168,7 @@ import { useInbox, type InboxOutcome } from "../lib/use-inbox.ts";
 import { ChatActionsMenu, ChatRowMenu } from "./chat-actions.tsx";
 import { RenameAlert, useInlineTitleEdit } from "./title-edit.tsx";
 import { ListMotion } from "./list-motion.tsx";
-import { ProjectOrbit } from "./chat-spinner.tsx";
+import { ProjectOrbit, syncStatusSpinClock } from "./chat-spinner.tsx";
 import {
   DOT_LABEL,
   StateDot,
@@ -434,7 +434,7 @@ function openRowFromClick(
 
 const EDITABLE = "input, textarea, select, [contenteditable], [data-sidebar-rename-editor]";
 
-export function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => void }) {
+function FocusComposer({ threadId, onDone }: { threadId: string; onDone: () => void }) {
   const composer = useComposer();
   const ready = composer.scope.kind === "thread" && composer.scope.threadId === threadId;
 
@@ -461,6 +461,18 @@ export function FocusComposer({ threadId, onDone }: { threadId: string; onDone: 
 const FINISH_MARK_MS = 1_800;
 
 const WAIT_PULSE_PERIOD_MS = 2_400;
+
+const STATUS_ORDER_DEBOUNCE_MS = 500;
+
+const ALL_INBOX_SECTIONS: readonly InboxSectionKey[] = [
+  "need",
+  "failed",
+  "run",
+  "finished",
+  "ready",
+  "waiting",
+  "shelf",
+];
 
 function useJustFinished(entries: readonly InboxEntry[]) {
   const working = useRef(new Set<string>());
@@ -580,9 +592,13 @@ function retryRowButton(
   );
 }
 
+function failedTarget(item: Item): string {
+  return item.entry.card?.failure?.threadId ?? itemThreadId(item);
+}
+
 function needsYouRowButton(item: Item, title: string, context: FeedContext): ReactNode {
   if (feedItemSection(item) === "failed") {
-    const targetThreadId = item.entry.card?.failure?.threadId ?? itemThreadId(item);
+    const targetThreadId = failedTarget(item);
 
     return (
       <NeedsYouAction
@@ -594,16 +610,7 @@ function needsYouRowButton(item: Item, title: string, context: FeedContext): Rea
     );
   }
 
-  if (proposalOf(item.entry)) return null;
-
-  return (
-    <NeedsYouAction
-      kind="reply"
-      title={title}
-      opensThread
-      onAct={() => context.command("reply", item, false)}
-    />
-  );
+  return null;
 }
 
 function RowMenu({
@@ -856,9 +863,21 @@ function KidRow({ node, thread, pinKey, context }: KidRowProps) {
 }
 
 export function WaitingIndicator({ checking }: { checking: boolean }) {
+  const watchRef = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    if (checking && watchRef.current !== null) syncStatusSpinClock(watchRef.current);
+  }, [checking]);
+
   if (checking) {
     return (
-      <span className="ctf-wait-watch" data-checking="" aria-hidden>
+      <span
+        ref={watchRef}
+        className="ctf-wait-watch"
+        data-checking=""
+        aria-hidden
+        onAnimationStart={(event) => syncStatusSpinClock(event.currentTarget)}
+      >
         <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
           <circle
             cx="6"
@@ -1196,7 +1215,7 @@ function InboxReason({
   text: string;
 }) {
   return (
-    <p className="ctf-row-detail" data-inbox-reason={entry.state} title={text}>
+    <p className="ctf-row-detail" data-inbox-reason={entry.state} title={entry.reason.text}>
       {entry.reason.kind === "recap" && entry.reason.threadId !== entry.threadId ? (
         <a
           className="ctf-row-detail-text underline decoration-dotted"
@@ -1238,7 +1257,6 @@ function newReplies(entry: InboxEntry): ReactNode {
 interface FeedMemberProps {
   item: Item;
   context: FeedContext;
-  groupedWait?: boolean;
   pinKey?: string;
 }
 
@@ -1258,6 +1276,7 @@ function FeedCard(props: FeedMemberProps) {
   const inNeedSection = inboxSection(entry) === "need";
   const line = waitsOnYou || failedRow ? needsYouLine(item) : needsYouSubtitle(entry);
   const summary = inNeedSection ? line : cardSummary(card, context.now);
+  const subtitle = sidebarSubtitle(line, entry.title);
   const proposal = proposalOf(entry);
 
   return (
@@ -1287,9 +1306,13 @@ function FeedCard(props: FeedMemberProps) {
             />
           </div>
         </div>
-      ) : line !== null ? (
-        <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
-          {line}
+      ) : subtitle !== null ? (
+        <p
+          className="ctf-row-detail ctf-card-summary"
+          data-inbox-summary=""
+          title={line ?? undefined}
+        >
+          {subtitle}
         </p>
       ) : null}
     </MemoFeedRow>
@@ -1442,7 +1465,6 @@ function FeedRow({
   summary = null,
   children,
   overlay,
-  groupedWait = false,
   pinKey,
   context,
 }: FeedRowProps) {
@@ -1482,15 +1504,15 @@ function FeedRow({
     waitCopy !== null
       ? waitCopy.secondary
       : waiting
-        ? waitingSubtitle(entry, groupedWait)
-        : rowDetail;
+        ? waitingSubtitle(entry)
+        : sidebarSubtitle(rowDetail, displayTitle);
 
   const description =
     waitCopy !== null
       ? waitCopy.peekDetail
       : waiting
         ? (waitingLabel(entry, context.now) ?? detail)
-        : detail;
+        : rowDetail;
 
   const titleEdit = useInlineTitleEdit(thread);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
@@ -1631,7 +1653,7 @@ function FeedRow({
               lead={waitsOnYou || failedRow ? needsYouRowButton(item, title, context) : null}
               action={
                 !waitsOnYou && !failedRow && failed
-                  ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
+                  ? retryRowButton(item, failedTarget(item), title, context)
                   : null
               }
             />
@@ -1682,8 +1704,8 @@ function FeedRow({
           ) : null}
           {progress === null ? null : <RunProgress progress={progress} />}
           {showRunContext ? <RunContext thread={thread} /> : null}
-          {assessment !== null ? (
-            <InboxReason entry={entry} context={context} text={assessment.text} />
+          {assessment?.subtitle ? (
+            <InboxReason entry={entry} context={context} text={assessment.subtitle} />
           ) : null}
           <ThreadUsage usage={context.usage} threadId={threadId} status={thread?.status} />
           {overlay}
@@ -1845,7 +1867,6 @@ interface FeedHeadingProps {
   lead?: ReactNode;
   whisper?: string | null;
   count: number;
-  tone?: NeedsYouTone | null;
   open: boolean;
   drag?: ReturnType<ReturnType<typeof useSectionDrag<InboxGroupKey>>["heading"]>;
   actions?: ReactNode;
@@ -1860,7 +1881,6 @@ function FeedHeading({
   lead = null,
   whisper = null,
   count,
-  tone = null,
   open,
   drag,
   actions,
@@ -1902,9 +1922,11 @@ function FeedHeading({
             <>
               <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
               {subtitle && <span className="ctf-heading-context">{subtitle}</span>}
-              {groupKey === undefined && actions ? null : (
-                <span className="ctf-heading-count" data-tone={tone ?? undefined}>
-                  {tone === "failed" ? <StatusDot tone="error" /> : null}
+              {groupKey === "failed" || (groupKey === undefined && actions) ? null : (
+                <span
+                  className="ctf-heading-count"
+                  data-tone={groupKey === "need" && count > 0 ? "attention" : undefined}
+                >
                   {count}
                 </span>
               )}
@@ -2284,6 +2306,7 @@ function VirtualizedSectionRows({
 
 export interface InboxFeedProps {
   list: RefObject<HTMLElement | null>;
+  orderFreeze: OrderFreeze;
   threads: readonly PluginSidebarThread[];
   byId: ReadonlyMap<string, PluginSidebarThread>;
   projectNames: ReadonlyMap<string, string>;
@@ -2303,6 +2326,7 @@ export interface InboxFeedProps {
 
 export function InboxFeed({
   list,
+  orderFreeze,
   threads,
   byId,
   projectNames,
@@ -2328,7 +2352,16 @@ export function InboxFeed({
   const groups = useMemo(() => inboxGroups(sections.order, sections.hidden), [sections]);
   const sectionOrder = useMemo(() => groups.flatMap((group) => group.members), [groups]);
   const showEmpty = sections.showEmpty;
-  const groupDrag = useSectionDrag<InboxGroupKey>(!touch, moveInboxGroup);
+
+  const moveGroup = useCallback(
+    (from: InboxGroupKey, to: InboxGroupKey, place: "before" | "after") => {
+      orderFreeze.flushForUserAction();
+      moveInboxGroup(from, to, place);
+    },
+    [orderFreeze],
+  );
+
+  const groupDrag = useSectionDrag<InboxGroupKey>(!touch, moveGroup);
   const [arriving, setArriving] = useState<InboxGroupKey | InboxSectionKey | null>(null);
 
   const glance = useGlanceCards();
@@ -2341,6 +2374,7 @@ export function InboxFeed({
   }, [arriving]);
 
   const toggleSection = (key: InboxFoldKey, open: boolean) => {
+    orderFreeze.flushForUserAction();
     setArriving(open ? null : key);
 
     if (key === "waiting" && open) setPeekedWaitKey(null);
@@ -2579,16 +2613,27 @@ export function InboxFeed({
 
   const busyFamilies = useMemo(() => busyRoots(threads), [threads]);
 
-  const focus: InboxFocus =
-    cursor === null || cursor.section === "running"
-      ? null
-      : cursor.section === "inbox"
-        ? { kind: "card", threadId: cursor.threadId }
-        : { kind: "below" };
+  const cursorSection = cursor?.section ?? null;
+  const cursorThreadId = cursor?.threadId ?? null;
 
-  const layout = snapshot === null ? null : arrangeInbox(memory, live, { focus, scrolledPast });
+  const focus = useMemo<InboxFocus>(
+    () =>
+      cursorSection === null || cursorThreadId === null || cursorSection === "running"
+        ? null
+        : cursorSection === "inbox"
+          ? { kind: "card", threadId: cursorThreadId }
+          : { kind: "below" },
+    [cursorSection, cursorThreadId],
+  );
 
-  if (layout !== null && layout !== memory) setMemory(layout);
+  const layout = useMemo(
+    () => (snapshot === null ? null : arrangeInbox(memory, live, { focus, scrolledPast })),
+    [snapshot, memory, live, focus, scrolledPast],
+  );
+
+  useEffect(() => {
+    if (layout !== null && layout !== memory) setMemory(layout);
+  }, [layout, memory]);
 
   const cards = useMemo(() => (layout === null ? [] : shownCards(layout, live)), [layout, live]);
 
@@ -2602,19 +2647,107 @@ export function InboxFeed({
     [rootItems, byId, tree],
   );
 
-  const nextStatusOrder =
-    snapshot === null ? statusOrder : orderInboxStatusRows(statusOrder, statusRows);
+  const nextStatusOrder = useMemo(
+    () => (snapshot === null ? statusOrder : orderInboxStatusRows(statusOrder, statusRows)),
+    [snapshot, statusOrder, statusRows],
+  );
+
+  const lastPersistedStatusOrderRef = useRef<ReadonlyMap<string, readonly string[]>>(statusOrder);
 
   useEffect(() => {
-    if (nextStatusOrder !== statusOrder) setLocalInboxStatusOrder(nextStatusOrder);
+    if (nextStatusOrder !== statusOrder && !sameStatusOrder(nextStatusOrder, statusOrder)) {
+      setLocalInboxStatusOrder(nextStatusOrder);
+    }
 
     if (!snapshotReady) return;
-    writeInboxStatusOrder(nextStatusOrder);
 
-    if (statusOrderHydrated) pushStatusOrder(nextStatusOrder);
+    const alreadyPersisted = sameStatusOrder(nextStatusOrder, lastPersistedStatusOrderRef.current);
+
+    if (alreadyPersisted && !statusOrderHydrated) return;
+
+    const timer = setTimeout(() => {
+      if (!sameStatusOrder(nextStatusOrder, lastPersistedStatusOrderRef.current)) {
+        lastPersistedStatusOrderRef.current = nextStatusOrder;
+        writeInboxStatusOrder(nextStatusOrder);
+      }
+
+      if (statusOrderHydrated) pushStatusOrder(nextStatusOrder);
+    }, STATUS_ORDER_DEBOUNCE_MS);
+
+    return () => clearTimeout(timer);
   }, [nextStatusOrder, statusOrder, snapshotReady, statusOrderHydrated, pushStatusOrder]);
 
-  const counts = useMemo(() => countFeedSections(rootItems), [rootItems]);
+  const orderedLiveRoots = useMemo(() => {
+    const byKey = new Map(rootItems.map((item) => [item.key, item]));
+    const ordered: Item[] = [];
+    const included = new Set<string>();
+
+    for (const section of ALL_INBOX_SECTIONS) {
+      const statusGroups = section === "waiting" ? ["on-you", "waiting"] : [section];
+
+      const rows = statusGroups.flatMap((group) =>
+        (nextStatusOrder?.get(group) ?? []).flatMap((key) => {
+          const item = byKey.get(key);
+
+          return item === undefined ? [] : [item];
+        }),
+      );
+
+      for (const item of section === "shelf"
+        ? inShelfOrder(rows, tree.shelf, itemThreadId)
+        : section === "waiting"
+          ? waitingOrder(rows, now, (row) => itemActivityAt(row, byId, tree))
+          : rows) {
+        if (included.has(item.key)) continue;
+        included.add(item.key);
+        ordered.push(item);
+      }
+    }
+
+    for (const item of rootItems) {
+      if (!included.has(item.key)) ordered.push(item);
+    }
+
+    return ordered;
+  }, [rootItems, nextStatusOrder, tree, byId, now]);
+
+  const pinnedRoots = usePinnedSectionedOrder(
+    orderFreeze,
+    orderedLiveRoots,
+    itemThreadId,
+    feedItemSection,
+  );
+
+  const rowsBySection = useMemo(() => {
+    const grouped: Record<InboxSectionKey, Item[]> = {
+      need: [],
+      failed: [],
+      run: [],
+      finished: [],
+      ready: [],
+      waiting: [],
+      shelf: [],
+    };
+
+    for (const { item, section } of pinnedRoots) {
+      grouped[section].push(item);
+    }
+
+    return grouped;
+  }, [pinnedRoots]);
+
+  const counts = useMemo<Record<InboxSectionKey, number>>(
+    () => ({
+      need: rowsBySection.need.length,
+      failed: rowsBySection.failed.length,
+      run: rowsBySection.run.length,
+      finished: rowsBySection.finished.length,
+      ready: rowsBySection.ready.length,
+      waiting: rowsBySection.waiting.length,
+      shelf: rowsBySection.shelf.length,
+    }),
+    [rowsBySection],
+  );
 
   const groupLayout = useMemo(
     () => inboxGroupLayout(groups, counts, isSectionFolded, runningExpanded),
@@ -2622,7 +2755,6 @@ export function InboxFeed({
   );
 
   const items = useMemo(() => {
-    const byKey = new Map(rootItems.map((item) => [item.key, item]));
     const visible: Item[] = [];
 
     const appendChildren = (node: ChatNode) => {
@@ -2641,21 +2773,7 @@ export function InboxFeed({
     )) {
       if (!open) continue;
 
-      const statusGroups = section === "waiting" ? ["on-you", "waiting"] : [section];
-
-      const rows = statusGroups.flatMap((group) =>
-        (nextStatusOrder?.get(group) ?? []).flatMap((key) => {
-          const item = byKey.get(key);
-
-          return item === undefined ? [] : [item];
-        }),
-      );
-
-      for (const item of section === "shelf"
-        ? inShelfOrder(rows, tree.shelf, itemThreadId)
-        : section === "waiting"
-          ? waitingOrder(rows, now, (row) => itemActivityAt(row, byId, tree))
-          : rows) {
+      for (const item of rowsBySection[section]) {
         visible.push(item);
         const node = tree.nodes.get(itemThreadId(item));
 
@@ -2664,7 +2782,7 @@ export function InboxFeed({
     }
 
     return visible;
-  }, [rootItems, memberItems, nextStatusOrder, groupLayout, tree, byId, expanded, now]);
+  }, [rowsBySection, memberItems, groupLayout, tree, expanded]);
 
   const allWaitingEntries = useMemo(() => {
     const entries: InboxEntry[] = [];
@@ -2704,12 +2822,23 @@ export function InboxFeed({
   const shelfDrag = useShelfDrag(
     !touch && !shelfReorder.busy,
     list,
-    (_list, movedId, targetId, place) => shelfReorder.move(shelfSlots, movedId, targetId, place),
+    (_list, movedId, targetId, place) => {
+      orderFreeze.flushForUserAction();
+      shelfReorder.move(shelfSlots, movedId, targetId, place);
+    },
   );
 
-  const cursorKey = cursor === null ? null : keyOf(cursor.section, cursor.threadId);
+  const rawCursorKey = cursor === null ? null : keyOf(cursor.section, cursor.threadId);
+
+  const current =
+    cursor === null
+      ? null
+      : (items.find((item) => item.key === rawCursorKey) ??
+        items.find((item) => itemThreadId(item) === cursor.threadId) ??
+        null);
+
+  const cursorKey = current?.key ?? rawCursorKey;
   const activeOverlay = deriveActiveOverlay(overlay, cursorKey);
-  const current = items.find((item) => item.key === cursorKey) ?? null;
 
   const needItems = useMemo(() => items.filter(needsYou), [items]);
 
@@ -2823,7 +2952,7 @@ export function InboxFeed({
   );
 
   const scheduleFocus = useCallback(
-    (key: string) => {
+    (key: string, allowScroll = true) => {
       cancelAnimationFrame(focusFrame.current);
       focusFrame.current = requestAnimationFrame(() => {
         focusFrame.current = 0;
@@ -2832,23 +2961,28 @@ export function InboxFeed({
         const target = elementOf(key);
 
         if (target !== null) {
-          target.focus();
+          target.focus({ preventScroll: true });
 
           return;
         }
 
-        if (!scrollToKey(key)) return;
+        if (!allowScroll || !scrollToKey(key)) return;
 
         focusFrame.current = requestAnimationFrame(() => {
           focusFrame.current = 0;
 
           if (document.activeElement?.closest(EDITABLE)) return;
-          elementOf(key)?.focus();
+          elementOf(key)?.focus({ preventScroll: true });
         });
       });
     },
     [elementOf, scrollToKey],
   );
+
+  useEffect(() => {
+    if (cursor === null || current === null || current.section === cursor.section) return;
+    setCursor({ section: current.section, threadId: cursor.threadId });
+  }, [cursor, current]);
 
   useEffect(() => {
     if (snapshot === null || cursor?.section !== "inbox" || current !== null) return;
@@ -2868,7 +3002,7 @@ export function InboxFeed({
     setCursor({ section: next.section, threadId: itemThreadId(next) });
     setOverlay(null);
 
-    if (focused) scheduleFocus(key);
+    if (focused) scheduleFocus(key, false);
   }, [snapshot, cursor, current, items, scheduleFocus]);
 
   const select = useCallback(
@@ -2882,6 +3016,7 @@ export function InboxFeed({
       const section = item.section;
       const entry = item.entry;
 
+      if (userInitiated) orderFreeze.noteClick(threadId);
       setCursor({ section, threadId });
       setOverlay(null);
 
@@ -2895,9 +3030,9 @@ export function InboxFeed({
         );
       }
 
-      scheduleFocus(keyOf(section, threadId));
+      scheduleFocus(keyOf(section, threadId), !userInitiated);
     },
-    [navigate, onNavigate, scheduleFocus, threads],
+    [navigate, onNavigate, orderFreeze, scheduleFocus, threads],
   );
 
   const advance = (key: string) => {
@@ -3043,6 +3178,12 @@ export function InboxFeed({
   };
 
   const send = async (item: Item, request: InboxActRequest) => {
+    const structural =
+      request.action === "archive" ||
+      request.action === "archive-runs" ||
+      request.action === "shelf";
+
+    if (structural) orderFreeze.flushForUserAction();
     setNotice(null);
     setOverlay(null);
 
@@ -3090,7 +3231,10 @@ export function InboxFeed({
     const advancedMove = advanceAfterMove(item, request);
 
     if (!advancedMove) advanceIfLeaving(item, (snapshot) => predictAct(snapshot, request));
-    settle(item, placed, await move, !advancedMove);
+    const outcome = await move;
+
+    if (structural && outcome?.kind === "done") orderFreeze.flushForUserAction();
+    settle(item, placed, outcome, !advancedMove);
   };
 
   const retry = async (item: Item, targetThreadId: string) => {
@@ -3109,7 +3253,7 @@ export function InboxFeed({
   const retryAll = async () => {
     setNotice(null);
     setOverlay(null);
-    const outcome = await inbox.retryAll();
+    const outcome = await inbox.retryAll(rootItems.filter(isFailedFeedItem).map(failedTarget));
 
     if (outcome.kind === "refused") setNotice(outcome.message);
     else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
@@ -3367,6 +3511,7 @@ export function InboxFeed({
   });
 
   const archiveBulk = async (entries: readonly InboxEntry[]) => {
+    orderFreeze.flushForUserAction();
     setOverlay(null);
     setNotice(null);
 
@@ -3443,6 +3588,7 @@ export function InboxFeed({
 
   const reveal = () => {
     if (layout === null) return;
+    orderFreeze.flushForUserAction();
     const shown = revealAbove(layout);
 
     const first = rootItems.find(
@@ -3792,6 +3938,8 @@ export function InboxFeed({
       const peekExtra =
         isInlinePeekWaitItem(item) && activePeekKey === item.key ? PEEK_WAIT_EXTRA_HEIGHT : 0;
 
+      if (feedItemSection(item) === "ready") return DEFAULT_ROW_HEIGHT;
+
       if (item.shown !== null) return CARD_ROW_ESTIMATE + peekExtra;
 
       if (needsYou(item) || isFailedFeedItem(item)) return DETAIL_ROW_ESTIMATE + peekExtra;
@@ -3800,25 +3948,6 @@ export function InboxFeed({
     },
     [activePeekKey],
   );
-
-  const rowsBySection = useMemo(() => {
-    const grouped: Record<InboxSectionKey, Item[]> = {
-      need: [],
-      failed: [],
-      run: [],
-      finished: [],
-      ready: [],
-      waiting: [],
-      shelf: [],
-    };
-
-    for (const item of items) {
-      if (item.nested) continue;
-      grouped[feedItemSection(item)].push(item);
-    }
-
-    return grouped;
-  }, [items]);
 
   const mixedWaits = useMemo(
     () => new Set(rowsBySection.waiting.map((item) => waitingLane(item.entry.waiting))).size > 1,
@@ -4033,14 +4162,7 @@ export function InboxFeed({
       );
     }
 
-    return (
-      <MemoFeedMember
-        key={entry.key}
-        item={entry.item}
-        context={context}
-        groupedWait={mixedWaits}
-      />
-    );
+    return <MemoFeedMember key={entry.key} item={entry.item} context={context} />;
   };
 
   const renderShelfEntry = (entry: VirtualSectionEntry): ReactNode => {
@@ -4068,7 +4190,7 @@ export function InboxFeed({
     </div>
   );
 
-  const failedList = (failedCount: number): ReactNode => (
+  const failedList = (): ReactNode => (
     <div
       ref={sectionContainersRef.current.failed}
       className="ctf-section"
@@ -4076,7 +4198,6 @@ export function InboxFeed({
       data-arrive={arrive("failed")}
     >
       {renderSection("failed", failedEntries, renderMemberEntry)}
-      <NeedsYouFoot failed={failedCount} onRetryAll={() => void retryAll()} />
     </div>
   );
 
@@ -4152,9 +4273,6 @@ export function InboxFeed({
   const groupBlocks = groupLayout.flatMap(({ key, count, open, sections: filled }) => {
     if (count === 0 && !showEmpty) return [];
 
-    const failedCount = key === "failed" ? count : 0;
-
-    const retryLabel = `Retry ${failedCount} failed`;
     const isWaitGroup = key === "waiting";
 
     return [
@@ -4182,31 +4300,12 @@ export function InboxFeed({
           lead={isWaitGroup && count > 0 ? <WaitingIndicator checking={whisper.checking} /> : null}
           whisper={isWaitGroup && count > 0 ? whisper.text : null}
           count={count}
-          tone={
-            key === "need"
-              ? count > 0
-                ? "attention"
-                : null
-              : key === "failed"
-                ? count > 0
-                  ? "failed"
-                  : null
-                : null
-          }
           open={open}
           drag={groupDrag.heading(key, INBOX_GROUP_LABEL[key])}
           actions={
-            open || failedCount < 2 ? null : (
-              <button
-                type="button"
-                className="ctf-row-act ctf-heading-action"
-                onClick={() => void retryAll()}
-                aria-label={retryLabel}
-                title={retryLabel}
-              >
-                <span>{retryLabel}</span>
-              </button>
-            )
+            key === "failed" && count > 0 ? (
+              <RetryAllButton className="ctf-row-act ctf-heading-action" onRetry={retryAll} />
+            ) : null
           }
           onToggle={() => toggleSection(key, open)}
         />
@@ -4215,7 +4314,7 @@ export function InboxFeed({
         ) : key === "need" ? (
           needsList()
         ) : key === "failed" ? (
-          failedList(failedCount)
+          failedList()
         ) : isWaitGroup ? (
           <div ref={sectionContainersRef.current.waiting} className="ctf-wait-tray">
             {memberBody.waiting()}
@@ -4241,6 +4340,7 @@ export function InboxFeed({
       <ListMotion
         scopeKey="inbox"
         motionOrder={motionOrder}
+        orderFrozen={orderFreeze.frozen}
         className="ctf"
         data-feed=""
         data-inbox=""

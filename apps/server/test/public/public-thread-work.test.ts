@@ -88,6 +88,7 @@ async function seedAssessedTurn(
   {
     requestSeq = 1,
     completedSeq = 3,
+    completedAt = Date.now() - 24 * 60 * 60_000,
     report = true,
     pluginId = "composer-predictions",
   } = {},
@@ -97,6 +98,7 @@ async function seedAssessedTurn(
   seedStoredEvent(harness.deps, {
     threadId,
     sequence: completedSeq,
+    createdAt: completedAt,
     type: "turn/completed",
     scope: turnScope("turn-1"),
     data: { status: "completed" },
@@ -552,7 +554,84 @@ describe("shared thread work API", () => {
     });
   });
 
-  it("holds Not done across input and duplicate clicks, then mutes after the next dismissal", async () => {
+  it.each([
+    { kind: "action", hours: 1 },
+    { kind: "informational", hours: 24 },
+  ])(
+    "waits $hours hours after the latest $kind completion before recommending archive",
+    async ({ kind, hours }) => {
+      await withTestHarness(async (harness) => {
+        const { thread } = seedThreadFixture(harness);
+        const id = thread.id;
+        const completedAt = Date.now();
+        const basis = await seedAssessedTurn(harness, id, { completedAt });
+        setPluginKvValue(
+          harness.db,
+          "omnyo--composer-predictions",
+          `completion-report:v1:${id}`,
+          JSON.stringify({
+            turnId: "turn-1",
+            requestSeq: 1,
+            report: {
+              status: "complete",
+              kind,
+              outcome: "Delivered the request",
+              evidence: "Verified delivery",
+              objective: { goal: "Deliver the request", status: "fulfilled" },
+            },
+          }),
+        );
+
+        const fresh = await read(harness, id);
+        expect(fresh).toMatchObject({
+          archive: {
+            recommended: false,
+            eligible: true,
+            verifiedObjective: "Deliver the request",
+          },
+          primary: { label: "open" },
+          assessment: { availability: "available", outcome: { kind } },
+          postponement: null,
+        });
+
+        const denied = await harness.app.request(
+          `/api/v1/threads/${id}/archive-ready`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ basis }),
+          },
+        );
+
+        expect(denied.status).toBe(409);
+
+        const threshold = completedAt + hours * 60 * 60_000;
+        const clock = vi.spyOn(Date, "now").mockReturnValue(threshold - 1);
+
+        try {
+          expect((await read(harness, id)).archive.recommended).toBe(false);
+          clock.mockReturnValue(threshold);
+          const ready = await read(harness, id);
+          expect(ready.archive.recommended).toBe(true);
+          expect(ready.revision).not.toBe(fresh.revision);
+          expect(ready.basis).toBe(basis);
+          await seedAssessedTurn(harness, id, {
+            requestSeq: 4,
+            completedSeq: 6,
+            completedAt: threshold,
+          });
+          expect((await read(harness, id)).archive.recommended).toBe(false);
+          seedConversationEvent(harness, id, 7, "client/turn/requested");
+          clock.mockReturnValue(threshold + 24 * 60 * 60_000);
+          expect((await read(harness, id)).archive.recommended).toBe(false);
+        } finally {
+          clock.mockRestore();
+        }
+      });
+    },
+  );
+
+  it("holds one Not done across input, duplicate clicks and verified completion until resumed", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedThreadFixture(harness);
       const id = thread.id;
@@ -609,8 +688,8 @@ describe("shared thread work API", () => {
       report({ goal: "Explain the prerequisites", status: "fulfilled" });
       expect((await read(harness, id)).archive.recommended).toBe(false);
       seedChatCompletionReport(harness.db, id, "turn-1", 4);
-      expect((await read(harness, id)).archive.recommended).toBe(true);
-      expect((await decide(true)).archive.dismissal?.count).toBe(2);
+      expect((await read(harness, id)).archive.recommended).toBe(false);
+      expect((await decide(true)).archive.dismissal?.count).toBe(1);
 
       const denied = await harness.app.request(
         `/api/v1/threads/${id}/archive-ready`,
@@ -624,7 +703,9 @@ describe("shared thread work API", () => {
       expect(denied.status).toBe(409);
       await seedAssessedTurn(harness, id, { requestSeq: 7, completedSeq: 9 });
       expect((await read(harness, id)).archive.recommended).toBe(false);
-      expect((await decide(false)).archive.recommended).toBe(true);
+      const resumed = await decide(false);
+      expect(resumed.archive.recommended).toBe(true);
+      expect(resumed.archive.dismissal).toBeUndefined();
       expect((await decide(true)).archive.dismissal?.count).toBe(1);
     });
   });
@@ -819,6 +900,30 @@ describe("shared thread work API", () => {
         }
 
         save(prediction);
+
+        for (const status of ["ongoing", "uncertain"]) {
+          setPluginKvValue(
+            harness.db,
+            pluginId,
+            `completion-report:v1:${thread.id}`,
+            JSON.stringify({
+              turnId: "turn-1",
+              requestSeq: 1,
+              report: {
+                status: "complete",
+                kind: "informational",
+                outcome: "Explained prerequisites",
+                evidence: "Reviewed the checklist",
+                objective: { goal: "Release", status },
+              },
+            }),
+          );
+          expect((await read(harness, thread.id)).archive.recommended).toBe(
+            false,
+          );
+        }
+
+        seedChatCompletionReport(harness.db, thread.id, "turn-1", 1);
         setPluginSettingsValues(harness.db, pluginId, { enabled: "false" });
         expect((await read(harness, thread.id)).archive.recommended).toBe(
           false,

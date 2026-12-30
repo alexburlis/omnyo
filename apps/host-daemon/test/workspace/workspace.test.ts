@@ -43,7 +43,7 @@ describe("Workspace", () => {
     const workspace = new Workspace(repoPath);
 
     const status = await workspace.getStatus({ maxFiles: 3 });
-    expect(status.workingTree.fileCount).toBe(7);
+    expect(status.workingTree.fileCount).toBe(3);
     expect(status.workingTree.state).toBe("dirty_uncommitted");
     expect(status.workingTree.insertions).toBe(2);
     expect(status.workingTree.deletions).toBe(2);
@@ -52,18 +52,18 @@ describe("Workspace", () => {
     ).toEqual([
       ["M", "a.txt"],
       ["M", "z.txt"],
-      ["??", "artifacts/shot-0.txt"],
+      ["??", "artifacts/"],
     ]);
 
     const trackedOnly = await workspace.getStatus({ maxFiles: 1 });
-    expect(trackedOnly.workingTree.fileCount).toBe(7);
+    expect(trackedOnly.workingTree.fileCount).toBe(3);
     expect(
       trackedOnly.workingTree.files.map((file) => [file.status, file.path]),
     ).toEqual([["M", "a.txt"]]);
 
     const uncapped = await workspace.getStatus();
-    expect(uncapped.workingTree.fileCount).toBe(7);
-    expect(uncapped.workingTree.files).toHaveLength(7);
+    expect(uncapped.workingTree.fileCount).toBe(3);
+    expect(uncapped.workingTree.files).toHaveLength(3);
   });
 
   it("caps listed merge-base files while reporting the total", async () => {

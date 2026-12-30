@@ -79,6 +79,12 @@ export type PromptMentionSuggestion =
     };
 
 export interface ProviderCommandSuggestion {
+  equivalent?: boolean;
+  skillChoices?: ProviderCommand["skillChoices"];
+  skillSelection?: Extract<
+    import("@omnyo/domain").PromptMentionResource,
+    { kind: "command" }
+  >["skillSelection"];
   kind: "command";
   name: string;
   source: ProviderCommandSource;
@@ -95,6 +101,7 @@ export function toProviderCommandSuggestion(
 ): ProviderCommandSuggestion {
   return {
     kind: "command",
+    ...(command.skillChoices ? { skillChoices: command.skillChoices } : {}),
     name: command.name,
     source: command.source,
     origin: command.origin,

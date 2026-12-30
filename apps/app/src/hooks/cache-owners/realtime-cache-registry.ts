@@ -2,6 +2,7 @@ import { createSnapshotInvalidator } from "./snapshot-invalidation";
 import {
   inboxChatWaitsKey,
   markInboxSnapshotDirty,
+  patchInboxSnapshotFromThreadListEntries,
 } from "./inbox-snapshot-cache-owner";
 import {
   matchQuery,
@@ -243,7 +244,7 @@ function invalidateQueryKeyWithThrottledActiveRefetch(
   }
 
   const run = () => {
-    entries.delete(scheduleKey);
+    entries.set(scheduleKey, { lastRunAt: Date.now(), timer: null });
     refetchActiveQueriesWithoutCanceling(queryClient, queryKey, exact);
   };
 
@@ -622,11 +623,7 @@ export const REALTIME_THREAD_CHANGE_REGISTRY = {
   },
   "read-state-changed": {
     flush: "debounced",
-    dirty: [
-      dirtyInboxSnapshot,
-      markThreadDetailQueryStale,
-      refreshThreadListEntryOrMarkStale,
-    ],
+    dirty: [markThreadDetailQueryStale, refreshThreadListEntryOrMarkStale],
   },
   "tabs-changed": {
     flush: "immediate",
@@ -1084,6 +1081,18 @@ export function applyRealtimeThreadPatchesBatch(
     if (shouldRefreshSidebarMembership) {
       refreshSidebarMembership({ queryClient });
     }
+
+    const inboxListEntries: ThreadListEntry[] = [];
+
+    for (const patch of patchesByThreadId.values()) {
+      if (patch.listEntry !== undefined) {
+        inboxListEntries.push(patch.listEntry);
+      }
+    }
+
+    if (inboxListEntries.length > 0) {
+      patchInboxSnapshotFromThreadListEntries(queryClient, inboxListEntries);
+    }
   });
 }
 
@@ -1091,17 +1100,23 @@ export function applyRealtimeThreadPatches(
   changes: readonly ThreadChangeKind[],
   context: ThreadRealtimePatchContext,
 ): void {
-  for (const changeKind of changes) {
-    const rule: ThreadChangeRule = REALTIME_THREAD_CHANGE_REGISTRY[changeKind];
+  notifyManager.batch(() => {
+    for (const changeKind of changes) {
+      const rule: ThreadChangeRule =
+        REALTIME_THREAD_CHANGE_REGISTRY[changeKind];
 
-    for (const patch of rule.patch ?? []) {
-      patch(context);
+      for (const patch of rule.patch ?? []) {
+        patch(context);
+      }
     }
-  }
 
-  if (context.listEntry) {
-    replaceCachedThreadListEntry(context.queryClient, context.listEntry);
-  }
+    if (context.listEntry) {
+      replaceCachedThreadListEntry(context.queryClient, context.listEntry);
+      patchInboxSnapshotFromThreadListEntries(context.queryClient, [
+        context.listEntry,
+      ]);
+    }
+  });
 }
 
 export interface ThreadChangesByFlushPriority {

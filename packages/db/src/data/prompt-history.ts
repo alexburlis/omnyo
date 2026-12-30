@@ -203,3 +203,27 @@ export function listPromptHistoryPage(
     .limit(args.limit)
     .all();
 }
+
+export function getAcceptedGoalInput(
+  db: DbQueryConnection,
+  args: { threadId: string; before: number; objective: string },
+) {
+  const text = sql`trim(json_extract(${promptHistoryEntries.input}, '$[0].text'), char(9,10,13,32))`;
+
+  return db
+    .select({ input: promptHistoryEntries.input })
+    .from(promptHistoryEntries)
+    .where(
+      and(
+        eq(promptHistoryEntries.threadId, args.threadId),
+        sql`${promptHistoryEntries.requestSequence} < ${args.before}`,
+        promptHistoryEntryWithinSizeLimit,
+        sql`case when json_valid(${promptHistoryEntries.input}) then
+      substr(${text},1,5)='/goal' and substr(${text},6,1) in (' ',char(9),char(10),char(13))
+      and trim(substr(${text},6),char(9,10,13,32))=${args.objective} else 0 end`,
+      ),
+    )
+    .orderBy(desc(promptHistoryEntries.requestSequence))
+    .limit(1)
+    .get()?.input;
+}

@@ -70,7 +70,9 @@ Slot props contracts (versioned, additive-only):
 
 - `homepageSection` → `{ projectId: string | null }` (project in view on
   the compose surface). Registration: `{ id, title, component }`.
-- `settingsSection` → `{}` (deliberately no props in V1). Rendered on the
+- `settingsSection` has no required props. Only Account Pooler’s accounts section
+  receives the optional `experimental_AntigravitySignIn` component for embedding
+  the app’s Google sign-in flow. Each section appears on the
   plugin detail page below the host-rendered declarative settings
   form for running, needs-configuration, and degraded plugins. Registration:
   `{ id, title?, description?, component }`; `title` is an optional host-rendered

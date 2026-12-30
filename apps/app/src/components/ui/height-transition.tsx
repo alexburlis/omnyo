@@ -106,9 +106,17 @@ export function HeightTransition({ visible, children }: HeightTransitionProps) {
     const inner = innerRef.current;
 
     if (!wrapper || !inner) return;
-    wrapper.style.height = visible ? `${inner.offsetHeight}px` : "0px";
 
-    if (typeof ResizeObserver === "undefined") return;
+    if (!visible) {
+      wrapper.style.height = "0px";
+    }
+
+    if (typeof ResizeObserver === "undefined") {
+      if (visible) wrapper.style.height = `${inner.offsetHeight}px`;
+
+      return;
+    }
+
     let lastWidth: number | null = null;
     let pendingVisibilitySnap = false;
     const snapState: SnapState = { restoreFrame: null };

@@ -81,6 +81,7 @@ import {
   MachineAccessInline,
   machineSharingSummary,
 } from "@/components/settings/MachineAccessSettings";
+import { OverflowAntigravitySetup } from "./OverflowAntigravitySetup";
 import { MachineRenameDialog } from "@/components/settings/MachineRenameDialog";
 import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { ShowMoreToggle } from "@/components/settings/ShowMoreToggle";
@@ -1249,6 +1250,18 @@ export function MachinesSettingsSection() {
             ) : null}
           </MachineHealthMonitor>
         </MachineAccessPermissions>
+        {ownerId &&
+        persistentHosts &&
+        !hostsQuery.isError &&
+        providerRoster?.some(
+          (provider) => provider.id === "acp-antigravity",
+        ) ? (
+          <OverflowAntigravitySetup
+            key={ownerId}
+            ownerId={ownerId}
+            hosts={persistentHosts}
+          />
+        ) : null}
       </SettingsSection>
 
       <AddMachineDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} />
