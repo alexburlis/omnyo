@@ -7,6 +7,7 @@
   min-width: 0;
 }
 .ct-list {
+  --ct-list-bottom-padding: calc(var(--spacing) * 2);
   flex: 1 1 0;
   position: relative;
   height: 100%;
@@ -15,7 +16,7 @@
   overflow-x: hidden;
   scrollbar-width: none;
   scroll-padding-block-end: 20px;
-  padding: 0 calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
+  padding: 0 calc(var(--spacing) * 1.5) var(--ct-list-bottom-padding);
 }
 .ct-list::-webkit-scrollbar {
   display: none;
@@ -2324,8 +2325,8 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   background: linear-gradient(to bottom, var(--sidebar, var(--background)), transparent);
 }
 .ct-list::after {
-  bottom: 0;
-  margin: -20px calc(var(--spacing) * -1.5) calc(var(--spacing) * -2);
+  bottom: calc(-1 * var(--ct-list-bottom-padding));
+  margin: -20px calc(var(--spacing) * -1.5) calc(-1 * var(--ct-list-bottom-padding));
   background: linear-gradient(to top, var(--sidebar, var(--background)), transparent);
 }
 .ct-list[data-fade-top]::before,
