@@ -13,6 +13,7 @@ import {
 } from "./watch-recovery.js";
 import {
   describeSubscribeFailure,
+  isMissingWatchPath,
   toWatchErrorMessage,
 } from "./watch-error.js";
 
@@ -150,20 +151,20 @@ export class RootSubscription {
       return;
     }
 
-    if (!(await pathExists(this.args.rootPath))) {
-      this.reportWatchError(
-        `Watched path does not exist yet: ${this.args.rootPath}`,
-      );
-      this.scheduleRetry();
-
-      return;
-    }
-
-    if (this.isDisposed()) {
-      return;
-    }
-
     try {
+      if (!(await pathExists(this.args.rootPath))) {
+        this.reportWatchError(
+          `Watched path does not exist yet: ${this.args.rootPath}`,
+        );
+        this.scheduleRetry();
+
+        return;
+      }
+
+      if (this.isDisposed()) {
+        return;
+      }
+
       let recoverableFailureObserved = false;
       let terminalFailureObserved = false;
 
@@ -176,6 +177,14 @@ export class RootSubscription {
 
           if (error) {
             const message = toWatchErrorMessage(error);
+
+            if (isMissingWatchPath(message)) {
+              recoverableFailureObserved = true;
+              this.reportWatchError(message);
+              this.handleRecoverableSubscriptionFailure();
+
+              return;
+            }
 
             if (isEventsDroppedMessage(message)) {
               this.args.onDroppedEvents();

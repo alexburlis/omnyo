@@ -1,5 +1,14 @@
 import ReconnectingWebSocket from "partysocket/ws";
-import { RealtimeTargetRetention } from "@omnyo/domain";
+import {
+  ENVIRONMENT_CHANGE_KINDS,
+  HOST_CHANGE_KINDS,
+  PROJECT_CHANGE_KINDS,
+  RealtimeTargetRetention,
+  SYSTEM_CHANGE_KINDS,
+  THREAD_CHANGE_KINDS,
+  threadEventTypeValues,
+  type ThreadEventType,
+} from "@omnyo/domain";
 import { assertNever } from "@omnyo/domain/core-ui";
 import {
   changedMessageLenientSchema,
@@ -137,6 +146,201 @@ type RealtimeConnectionLifecycle =
       probe: OpenProbeState;
     };
 
+const KNOWN_THREAD_CHANGE_KINDS: ReadonlySet<string> = new Set(
+  THREAD_CHANGE_KINDS,
+);
+
+const KNOWN_PROJECT_CHANGE_KINDS: ReadonlySet<string> = new Set(
+  PROJECT_CHANGE_KINDS,
+);
+
+const KNOWN_ENVIRONMENT_CHANGE_KINDS: ReadonlySet<string> = new Set(
+  ENVIRONMENT_CHANGE_KINDS,
+);
+
+const KNOWN_HOST_CHANGE_KINDS: ReadonlySet<string> = new Set(HOST_CHANGE_KINDS);
+
+const KNOWN_SYSTEM_CHANGE_KINDS: ReadonlySet<string> = new Set(
+  SYSTEM_CHANGE_KINDS,
+);
+
+const KNOWN_THREAD_EVENT_TYPES: ReadonlySet<string> = new Set(
+  threadEventTypeValues,
+);
+
+function filterKnownKinds<TKind extends string>(
+  raw: ArrayLike<string>,
+  known: ReadonlySet<string>,
+): TKind[] | null {
+  if (!Array.isArray(raw)) return null;
+  const filtered: TKind[] = [];
+
+  for (let index = 0; index < raw.length; index += 1) {
+    const value = raw[index];
+
+    if (typeof value !== "string") return null;
+
+    if (known.has(value)) filtered.push(value as TKind);
+  }
+
+  return filtered;
+}
+
+function tryFastParseChangedMessage(
+  record: Record<string, unknown>,
+): { success: true; data: ChangedMessage } | null {
+  const entity = record.entity;
+  const rawChanges = record.changes;
+
+  if (!Array.isArray(rawChanges)) return null;
+
+  if (entity === "thread") {
+    if (record.id !== undefined && typeof record.id !== "string") return null;
+    const rawMeta = record.metadata;
+
+    if (rawMeta !== undefined) {
+      if (typeof rawMeta !== "object" || rawMeta === null) return null;
+      const meta = rawMeta as Record<string, unknown>;
+
+      if (
+        meta.statusChange !== undefined ||
+        meta.listEntry !== undefined ||
+        meta.attentionItems !== undefined ||
+        meta.eventSequenceRange !== undefined
+      ) {
+        return null;
+      }
+
+      const timelineSequence = meta.timelineSequence;
+
+      if (
+        timelineSequence !== undefined &&
+        (typeof timelineSequence !== "number" ||
+          !Number.isInteger(timelineSequence) ||
+          timelineSequence < 0)
+      ) {
+        return null;
+      }
+
+      if (
+        meta.backgroundActivityChanged !== undefined &&
+        typeof meta.backgroundActivityChanged !== "boolean"
+      ) {
+        return null;
+      }
+
+      if (
+        meta.hasPendingInteraction !== undefined &&
+        typeof meta.hasPendingInteraction !== "boolean"
+      ) {
+        return null;
+      }
+
+      if (meta.projectId !== undefined && typeof meta.projectId !== "string") {
+        return null;
+      }
+
+      let eventTypes: ThreadEventType[] | undefined;
+
+      if (meta.eventTypes !== undefined) {
+        const filteredEvents = filterKnownKinds<ThreadEventType>(
+          meta.eventTypes as string[],
+          KNOWN_THREAD_EVENT_TYPES,
+        );
+
+        if (filteredEvents === null) return null;
+        eventTypes = filteredEvents;
+      }
+
+      const changes = filterKnownKinds<ChangedMessage["changes"][number]>(
+        rawChanges,
+        KNOWN_THREAD_CHANGE_KINDS,
+      );
+
+      if (changes === null) return null;
+
+      return {
+        success: true,
+        data: {
+          type: "changed",
+          entity: "thread",
+          ...(record.id !== undefined ? { id: record.id } : {}),
+          metadata: {
+            ...(timelineSequence !== undefined ? { timelineSequence } : {}),
+            ...(meta.backgroundActivityChanged !== undefined
+              ? { backgroundActivityChanged: meta.backgroundActivityChanged }
+              : {}),
+            ...(eventTypes !== undefined ? { eventTypes } : {}),
+            ...(meta.hasPendingInteraction !== undefined
+              ? { hasPendingInteraction: meta.hasPendingInteraction }
+              : {}),
+            ...(meta.projectId !== undefined
+              ? { projectId: meta.projectId }
+              : {}),
+          },
+          changes: changes as Extract<
+            ChangedMessage,
+            { entity: "thread" }
+          >["changes"],
+        },
+      };
+    }
+
+    const changes = filterKnownKinds<
+      Extract<ChangedMessage, { entity: "thread" }>["changes"][number]
+    >(rawChanges, KNOWN_THREAD_CHANGE_KINDS);
+
+    if (changes === null) return null;
+
+    return {
+      success: true,
+      data: {
+        type: "changed",
+        entity: "thread",
+        ...(record.id !== undefined ? { id: record.id } : {}),
+        changes,
+      },
+    };
+  }
+
+  if (entity === "system") {
+    const changes = filterKnownKinds<
+      Extract<ChangedMessage, { entity: "system" }>["changes"][number]
+    >(rawChanges, KNOWN_SYSTEM_CHANGE_KINDS);
+
+    if (changes === null) return null;
+
+    return { success: true, data: { type: "changed", entity, changes } };
+  }
+
+  if (entity === "project" || entity === "environment" || entity === "host") {
+    if (record.id !== undefined && typeof record.id !== "string") return null;
+
+    const known =
+      entity === "project"
+        ? KNOWN_PROJECT_CHANGE_KINDS
+        : entity === "environment"
+          ? KNOWN_ENVIRONMENT_CHANGE_KINDS
+          : KNOWN_HOST_CHANGE_KINDS;
+
+    const changes = filterKnownKinds<string>(rawChanges, known);
+
+    if (changes === null) return null;
+
+    return {
+      success: true,
+      data: {
+        type: "changed",
+        entity,
+        ...(record.id !== undefined ? { id: record.id } : {}),
+        changes,
+      } as ChangedMessage,
+    };
+  }
+
+  return null;
+}
+
 function parseRealtimeMessage(parsed: unknown) {
   if (typeof parsed !== "object" || parsed === null || !("type" in parsed)) {
     return null;
@@ -152,7 +356,10 @@ function parseRealtimeMessage(parsed: unknown) {
     case "plugin-signal":
       return pluginSignalLenientSchema.safeParse(parsed);
     case "changed":
-      return changedMessageLenientSchema.safeParse(parsed);
+      return (
+        tryFastParseChangedMessage(parsed as Record<string, unknown>) ??
+        changedMessageLenientSchema.safeParse(parsed)
+      );
     default:
       return null;
   }

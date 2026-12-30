@@ -1,5 +1,4 @@
-import { startTransition } from "react";
-import type { QueryClient } from "@tanstack/react-query";
+import { notifyManager, type QueryClient } from "@tanstack/react-query";
 import {
   type QueuedMessageWork,
   type ResolvedThreadExecutionOptions,
@@ -278,7 +277,7 @@ export function beginOutboxThreadMessageTransaction({
     );
 
     let rollback!: ReturnType<typeof projectCachedThreadListEntries>;
-    startTransition(() => {
+    notifyManager.batch(() => {
       rollback = projectCachedThreadListEntries(
         queryClient,
         threadId,
@@ -291,11 +290,11 @@ export function beginOutboxThreadMessageTransaction({
             { preserveFailures: true },
           ),
       );
-    });
 
-    updateCachedThread(queryClient, threadId, (current) =>
-      withLocalThreadWork(current, [fact], { preserveFailures: true }),
-    );
+      updateCachedThread(queryClient, threadId, (current) =>
+        withLocalThreadWork(current, [fact], { preserveFailures: true }),
+      );
+    });
 
     const dataUpdateCount = queryClient.getQueryState(
       threadQueryKey(threadId),
@@ -356,12 +355,9 @@ export function beginOutboxThreadMessageTransaction({
       },
     };
 
-    let inboxPrediction!: InboxPrediction;
-    startTransition(() => {
-      inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
-        queueInboxSend(snapshot, threadId, reason, inboxFallback),
-      );
-    });
+    const inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
+      queueInboxSend(snapshot, threadId, reason, inboxFallback),
+    );
 
     return beginQueuedFact(fact, {
       markWaiting: true,
@@ -397,12 +393,9 @@ export function beginOutboxThreadMessageTransaction({
     });
 
     if (fact.kind === "wait") {
-      let inboxPrediction!: InboxPrediction;
-      startTransition(() => {
-        inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
-          queueInboxSend(snapshot, threadId, fact.wait.reason, inboxFallback),
-        );
-      });
+      const inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
+        queueInboxSend(snapshot, threadId, fact.wait.reason, inboxFallback),
+      );
 
       return beginQueuedFact(fact, {
         markWaiting: true,
@@ -411,15 +404,12 @@ export function beginOutboxThreadMessageTransaction({
     }
 
     if (fact.kind === "activity") {
-      let inboxPrediction: InboxPrediction | null = null;
-      startTransition(() => {
-        inboxPrediction =
-          predictedWait.kind === "stopping"
-            ? null
-            : predictInboxSnapshot(queryClient, (snapshot) =>
-                startInboxTurn(snapshot, threadId, { fallback: inboxFallback }),
-              );
-      });
+      const inboxPrediction =
+        predictedWait.kind === "stopping"
+          ? null
+          : predictInboxSnapshot(queryClient, (snapshot) =>
+              startInboxTurn(snapshot, threadId, { fallback: inboxFallback }),
+            );
 
       return beginQueuedFact(fact, {
         markWaiting: false,
@@ -448,24 +438,23 @@ export function beginOutboxThreadMessageTransaction({
 
   let rollback!: ReturnType<typeof projectCachedThreadListEntries>;
   let inboxPrediction!: InboxPrediction;
+  let dataUpdateCount: number | undefined;
 
-  startTransition(() => {
+  notifyManager.batch(() => {
     rollback = projectCachedThreadListEntries(
       queryClient,
       threadId,
       (current) => withLocalThreadWork(withAcceptedTurnStatus(current), []),
     );
-  });
 
-  updateCachedThread(queryClient, threadId, (current) =>
-    withLocalThreadWork(withAcceptedTurnStatus(current), []),
-  );
+    updateCachedThread(queryClient, threadId, (current) =>
+      withLocalThreadWork(withAcceptedTurnStatus(current), []),
+    );
 
-  const dataUpdateCount = queryClient.getQueryState(
-    threadQueryKey(threadId),
-  )?.dataUpdateCount;
+    dataUpdateCount = queryClient.getQueryState(
+      threadQueryKey(threadId),
+    )?.dataUpdateCount;
 
-  startTransition(() => {
     inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
       startInboxTurn(snapshot, threadId, { fallback: inboxFallback }),
     );

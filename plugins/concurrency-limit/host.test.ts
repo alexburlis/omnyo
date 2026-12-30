@@ -10,6 +10,12 @@ describe("Concurrency limit host entry", () => {
     await expect(
       harness.experimental_call("getCapacity", null),
     ).resolves.toEqual({ availableParallelism: availableParallelism() });
+
+    const loadSample = await harness.experimental_call("getLoadAverage", null);
+
+    expect(loadSample.availableParallelism).toBe(availableParallelism());
+    expect(Number.isFinite(loadSample.loadavg1m)).toBe(true);
+    expect(loadSample.loadavg1m).toBeGreaterThanOrEqual(0);
     await harness.experimental_dispose();
   });
 

@@ -2329,7 +2329,7 @@ function observeMarkdownTableGeometry(
 function useMarkdownTableContentWidthVariable(timeline: boolean) {
   const breakoutRef = useRef<HTMLDivElement>(null);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const breakout = breakoutRef.current;
     const content = breakout?.closest<HTMLElement>("[data-markdown-preview]");
 
@@ -2374,20 +2374,45 @@ const HORIZONTAL_CLIP_OVERFLOW_VALUES = new Set([
   "scroll",
 ]);
 
+const horizontalClipAncestorCache = new WeakMap<
+  HTMLElement,
+  HTMLElement | null
+>();
+
 function findHorizontalClipAncestor(element: HTMLElement): HTMLElement | null {
+  const cached = horizontalClipAncestorCache.get(element);
+
+  if (cached !== undefined && (cached === null || cached.isConnected)) {
+    return cached;
+  }
+
+  const pageViewport = element.closest<HTMLElement>(
+    "[data-page-scroll-viewport]",
+  );
+
+  if (pageViewport !== null) {
+    horizontalClipAncestorCache.set(element, pageViewport);
+
+    return pageViewport;
+  }
+
   let current: HTMLElement | null = element;
+  let found: HTMLElement | null = null;
 
   while (current && current !== document.body) {
     if (
       HORIZONTAL_CLIP_OVERFLOW_VALUES.has(getComputedStyle(current).overflowX)
     ) {
-      return current;
+      found = current;
+      break;
     }
 
     current = current.parentElement;
   }
 
-  return null;
+  horizontalClipAncestorCache.set(element, found);
+
+  return found;
 }
 
 function readMarkdownTableBreakoutLimit(

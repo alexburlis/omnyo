@@ -247,6 +247,26 @@ describe("ACP provider maintenance", () => {
     },
   );
 
+  it("preserves verified sign-in when quota output is unavailable", async () => {
+    const { command, env } = createFakeAgyBinary("1.5.28");
+    writeFileSync(
+      command,
+      '#!/bin/sh\ncase "$*" in\n--version) echo 1.5.28;;\n"login --status") exit 0;;\n"usage --json") echo private;;\n*) exit 7;;\nesac\n',
+    );
+
+    const result = await getAcpProviderUsage({
+      maintenance: undefined,
+      dialectId: "antigravity",
+      command,
+      env,
+    });
+
+    expect(result).toMatchObject({
+      usage: { status: "error", signedIn: true },
+    });
+    expect(JSON.stringify(result)).not.toContain("private");
+  });
+
   it("reports signed out and suppresses raw errors", async () => {
     const { command, env } = createFakeAgyBinary("1.5.28");
     writeFileSync(

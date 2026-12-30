@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { experimental_PluginBrowserSdk } from "@omnyo/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type {
   AccountPoolConfig,
@@ -160,29 +161,34 @@ function render(
   );
 }
 
-it("reads native Antigravity quota only on the chosen connected machine", async () => {
-  const usageLimits = vi.fn().mockResolvedValue({
-    "acp-antigravity": {
-      status: "ok",
-      windows: [
-        { label: "Gemini Models · Weekly", usedPercent: 73, resetsAt: null },
-      ],
-    },
-  });
+type UsageLimits = experimental_PluginBrowserSdk["system"]["usageLimits"];
 
-  const slot = renderSlot(
+function renderAntigravity(
+  usageLimits: UsageLimits,
+  list = vi.fn().mockResolvedValue([machine("Mac"), machine("Linux")]),
+) {
+  return renderSlot(
     app.settingsSections[0]!,
-    {},
+    {
+      experimental_AntigravitySignIn: ({
+        hostId,
+        onSuccess,
+        onCancel,
+      }: {
+        hostId: string;
+        onSuccess: () => void;
+        onCancel: () => void;
+      }) => (
+        <>
+          <button onClick={onSuccess}>Approve {hostId}</button>
+          <button onClick={onCancel}>Cancel approval</button>
+        </>
+      ),
+    },
     {
       rpc: { "status.get": () => status([]), "config.get": () => config() },
       sdk: {
-        hosts: {
-          list: vi.fn().mockResolvedValue([
-            { id: "mac", name: "Mac", status: "connected" },
-            { id: "linux", name: "Linux", status: "connected" },
-            { id: "offline", name: "Offline", status: "disconnected" },
-          ]),
-        },
+        hosts: { list },
         system: { ...emptyMachines.system, usageLimits },
         providers: {
           claudeProfiles: {
@@ -197,21 +203,192 @@ it("reads native Antigravity quota only on the chosen connected machine", async 
       },
     },
   );
+}
 
-  fireEvent.click(await slot.findByText("Choose machine"));
-  const picker = await slot.findByLabelText("Antigravity machine");
-  expect(slot.queryByText("Offline")).toBeNull();
-  fireEvent.change(picker, { target: { value: "linux" } });
-  expect(usageLimits).not.toHaveBeenCalled();
-  fireEvent.click(slot.getByText("Check quota"));
-  expect(await slot.findByText("27% left")).toBeTruthy();
-  expect(usageLimits).toHaveBeenCalledWith({
-    providerId: "acp-antigravity",
-    hostId: "linux",
-    refresh: true,
+function machine(name: string) {
+  return {
+    id: name.toLowerCase(),
+    name,
+    type: "persistent",
+    status: "connected",
+    lifecycle: { phase: "active" },
+    availability: "available",
+    executionEnabled: true,
+    sharing: { audience: "personal" },
+  };
+}
+
+const quota: Awaited<ReturnType<UsageLimits>> = {
+  "acp-antigravity": {
+    accountEmail: null,
+    planLabel: null,
+    status: "ok",
+    windows: [
+      {
+        label: "Gemini Models · Weekly",
+        usedPercent: 73,
+        resetsAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        label: "Gemini Models · Five Hour",
+        usedPercent: 99.98,
+        resetsAt: null,
+      },
+    ],
+  },
+};
+
+it("lists every machine, probing only connected, active personal execution hosts", async () => {
+  const usageLimits = vi.fn<UsageLimits>(async (args) => {
+    if (args?.hostId === "linux") throw new Error("private diagnostic");
+
+    return quota;
   });
-  fireEvent.change(picker, { target: { value: "mac" } });
-  expect(slot.queryByText("27% left")).toBeNull();
+
+  const list = vi
+    .fn()
+    .mockResolvedValue([
+      machine("Mac"),
+      machine("Linux"),
+      { ...machine("Laptop"), status: "disconnected" },
+      { ...machine("Studio"), availability: "away" },
+      { ...machine("PC"), executionEnabled: false },
+      { ...machine("Work"), sharing: { audience: "workspace" } },
+      { ...machine("Old"), lifecycle: { phase: "removing" } },
+    ]);
+
+  const slot = renderAntigravity(usageLimits, list);
+
+  const panel = within(
+    await slot.findByRole("region", { name: "Antigravity" }),
+  );
+
+  expect(await panel.findByText("27% left")).toBeTruthy();
+  expect(panel.getByText("<0.1% left")).toBeTruthy();
+  expect(panel.getByText(/Resets/)).toBeTruthy();
+
+  for (const label of [
+    "Signed in",
+    "Sign-in and quota unavailable",
+    "Laptop",
+    "Offline",
+    "Away",
+    "Execution disabled",
+    "Personal machines only",
+    "Inactive",
+  ])
+    expect(panel.getByText(label)).toBeTruthy();
+  expect(slot.queryByText(/private diagnostic/)).toBeNull();
+  expect(usageLimits).toHaveBeenCalledTimes(2);
+
+  for (const hostId of ["mac", "linux"])
+    expect(usageLimits).toHaveBeenCalledWith({
+      providerId: "acp-antigravity",
+      hostId,
+      refresh: true,
+      signal: expect.any(AbortSignal),
+    });
+  list.mockResolvedValue([{ ...machine("Mac"), status: "disconnected" }]);
+  fireEvent.click(panel.getByRole("button", { name: "Refresh Antigravity" }));
+  await waitFor(() => expect(panel.queryByText("27% left")).toBeNull());
+  expect(panel.queryByText("Linux")).toBeNull();
+  expect(usageLimits).toHaveBeenCalledTimes(2);
+});
+
+it("signs in on the selected machine and refreshes quota after approval", async () => {
+  let authorized = false;
+
+  const usageLimits = vi.fn<UsageLimits>(async (args) =>
+    args?.hostId === "linux" && authorized
+      ? quota
+      : {
+          "acp-antigravity": {
+            status: args?.hostId === "linux" ? "unauthenticated" : "expired",
+          },
+        },
+  );
+
+  const slot = renderAntigravity(usageLimits);
+
+  const signIn = () =>
+    slot.findByRole("button", { name: "Sign in to Antigravity on Linux" });
+
+  fireEvent.click(await signIn());
+  expect(
+    slot
+      .getByRole("button", { name: "Sign in to Antigravity on Mac" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.click(slot.getByText("Cancel approval"));
+  fireEvent.click(await signIn());
+  authorized = true;
+  fireEvent.click(slot.getByText("Approve linux"));
+  expect(await slot.findByText("27% left")).toBeTruthy();
+  expect(slot.getByText("Sign-in expired")).toBeTruthy();
+  expect(slot.queryByText("Signed out")).toBeNull();
+});
+
+it("refreshes on return to the page and distinguishes verified sign-in from quota errors", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+
+  const usageLimits = vi.fn().mockResolvedValue({
+    "acp-antigravity": {
+      status: "error",
+      signedIn: true,
+      message: "private diagnostic",
+    },
+  });
+
+  const slot = renderAntigravity(
+    usageLimits,
+    vi.fn().mockResolvedValue([machine("Mac")]),
+  );
+
+  expect(await slot.findByText("Signed in · Quota unavailable")).toBeTruthy();
+  expect(slot.queryByText(/private diagnostic/)).toBeNull();
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(usageLimits).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+  usageLimits.mockResolvedValue(quota);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(await slot.findByText("27% left")).toBeTruthy();
+  expect(usageLimits).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes quota every minute without polling during a Google challenge", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  try {
+    const usageLimits = vi
+      .fn<UsageLimits>()
+      .mockResolvedValueOnce(quota)
+      .mockResolvedValue({ "acp-antigravity": { status: "unauthenticated" } });
+
+    const list = vi.fn().mockResolvedValue([machine("Mac")]);
+    const slot = renderAntigravity(usageLimits, list);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(slot.getByText("27% left")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    fireEvent.click(
+      slot.getByRole("button", { name: "Sign in to Antigravity on Mac" }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(usageLimits).toHaveBeenCalledTimes(2);
+    expect(slot.getByText("Approve mac")).toBeTruthy();
+    slot.unmount();
+    const calls = list.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(list).toHaveBeenCalledTimes(calls);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 async function openAddMenu(

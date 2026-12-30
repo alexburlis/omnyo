@@ -256,6 +256,7 @@ export function ModelPickerMatrix({
   const installs = editing ? undefined : cli?.installs;
   const login = editing ? null : cli?.antigravityLogin;
   const agy = "acp-antigravity";
+  const loginId = useId();
 
   const extraLogin =
     login &&
@@ -288,7 +289,7 @@ export function ModelPickerMatrix({
     if (login && provider === agy) {
       return (
         <div role="row" className="col-span-full">
-          <div role="gridcell" className="px-2 py-1">
+          <div role="gridcell" id={loginId} className="px-2 py-1">
             <AntigravitySignIn key={login.hostId} {...login} />
           </div>
         </div>
@@ -442,6 +443,7 @@ export function ModelPickerMatrix({
       {favorites === null || favorites.rows.length === 0 ? null : (
         <FavoritesRowGroup
           favorites={favorites}
+          loginProvider={login ? agy : undefined}
           compact={layout.compact}
           renderRow={(row, reasonId) => (
             <Fragment key={row.key}>
@@ -452,6 +454,7 @@ export function ModelPickerMatrix({
                 columns={columns}
                 highlighted={cursorOn(row.key)}
                 ringed={cursorOn(row.key)}
+                actionId={login && row.providerId === agy ? loginId : undefined}
                 reasonId={reasonId}
                 favorites={favorites}
                 claimMenu={claimMenu}
@@ -577,10 +580,12 @@ export function ModelPickerMatrix({
 }
 
 function FavoritesRowGroup({
+  loginProvider,
   favorites,
   compact,
   renderRow,
 }: {
+  loginProvider: string | undefined;
   favorites: ModelPickerMatrixFavorites;
   compact: boolean;
   renderRow: (row: FavoriteRow, reasonId: string | undefined) => ReactNode;
@@ -592,7 +597,7 @@ function FavoritesRowGroup({
     .find((pick) => pick.key === favorites.revealedKey);
 
   const reason =
-    revealed === undefined
+    revealed === undefined || revealed.selection.providerId === loginProvider
       ? null
       : favoriteUnavailableReason(revealed.availability);
 
@@ -1162,6 +1167,7 @@ interface FavoriteMatrixRowProps {
   columns: readonly ModelPickerColumn[];
   highlighted: boolean;
   ringed: boolean;
+  actionId: string | undefined;
   reasonId: string | undefined;
   favorites: ModelPickerMatrixFavorites;
   claimMenu: ClaimFavoriteMenu | undefined;
@@ -1174,6 +1180,7 @@ function FavoriteMatrixRow({
   columns,
   highlighted,
   ringed,
+  actionId,
   reasonId,
   favorites,
   claimMenu,
@@ -1201,6 +1208,7 @@ function FavoriteMatrixRow({
           pick={pick}
           landing={ringed && landsHere}
           nameLanding={landsHere}
+          actionId={actionId}
           reasonId={pick.key === favorites.revealedKey ? reasonId : undefined}
           favorites={favorites}
           onContextMenu={() => claimPick(pick)}
@@ -1322,6 +1330,7 @@ function FavoritePickChip({
   pick,
   landing,
   nameLanding,
+  actionId,
   reasonId,
   favorites,
   onContextMenu,
@@ -1330,6 +1339,7 @@ function FavoritePickChip({
   pick: FavoritePick;
   landing: boolean;
   nameLanding: boolean;
+  actionId: string | undefined;
   reasonId: string | undefined;
   favorites: ModelPickerMatrixFavorites;
   onContextMenu: () => void;
@@ -1343,7 +1353,7 @@ function FavoritePickChip({
       aria-label={favoriteActionLabel(row, pick)}
       aria-pressed={pick.current}
       aria-disabled={reason === null ? undefined : true}
-      aria-describedby={reasonId}
+      aria-describedby={actionId ?? reasonId}
       data-landing={landing ? "" : undefined}
       data-model-matrix-name-landing={nameLanding ? "" : undefined}
       onFocus={() => {
@@ -1376,7 +1386,9 @@ function FavoritePickChip({
         landing && LANDING_CHIP_CLASS_NAME,
       )}
     >
-      <span title={reason ?? undefined}>{pick.effortLabel}</span>
+      <span title={actionId ? undefined : (reason ?? undefined)}>
+        {pick.effortLabel}
+      </span>
     </button>
   );
 }

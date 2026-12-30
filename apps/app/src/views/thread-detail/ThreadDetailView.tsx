@@ -1,5 +1,4 @@
 import { ComposerPanelsProvider } from "@/components/promptbox/ComposerPanels";
-import { isCompactSidebarDrawerShowing } from "@/components/ui/sidebar-mobile-drawer-visibility";
 import { pendingSideChatTab, usePendingSideChat } from "./usePendingSideChat";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
@@ -523,7 +522,6 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let pendingThreadId: string | null = null;
     let preparedThreadId: string | null = null;
-    let touchOrigin: { threadId: string; x: number; y: number } | null = null;
 
     const prepareThreadView = (threadId: string) => {
       timer = null;
@@ -545,33 +543,10 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
           ?.getAttribute("data-sidebar-thread-id") ?? null;
 
       if ("pointerType" in event && event.pointerType === "touch") {
-        if (isCompactSidebarDrawerShowing()) {
-          touchOrigin = null;
-
-          return;
-        }
-
-        if (
-          event.type === "pointerdown" &&
-          event.isPrimary &&
-          threadId !== null &&
-          threadId !== currentThreadId
-        ) {
-          touchOrigin = { threadId, x: event.clientX, y: event.clientY };
-        }
-
         return;
       }
 
-      if (
-        "pointerType" in event &&
-        event.type === "pointerdown" &&
-        (!event.isPrimary || event.button !== 0)
-      ) {
-        return;
-      }
-
-      const immediate = event.type !== "pointerover";
+      const immediate = event.type === "focusin";
 
       if (threadId === pendingThreadId) {
         if (!immediate || preparedThreadId === threadId) return;
@@ -593,78 +568,15 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
         );
     };
 
-    const handlePointerMove = (event: PointerEvent) => {
-      if (
-        touchOrigin !== null &&
-        Math.hypot(
-          event.clientX - touchOrigin.x,
-          event.clientY - touchOrigin.y,
-        ) > 8
-      ) {
-        touchOrigin = null;
-      }
-    };
-
-    const handlePointerCancel = () => {
-      touchOrigin = null;
-    };
-
-    const handlePointerUp = (event: PointerEvent) => {
-      const origin = touchOrigin;
-      touchOrigin = null;
-
-      if (
-        event.pointerType !== "touch" ||
-        isCompactSidebarDrawerShowing() ||
-        origin === null ||
-        !(event.target instanceof Element)
-      ) {
-        return;
-      }
-
-      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) {
-        return;
-      }
-
-      const threadId =
-        event.target
-          .closest<HTMLElement>("[data-sidebar-thread-id]")
-          ?.getAttribute("data-sidebar-thread-id") ?? origin.threadId;
-
-      if (
-        threadId &&
-        threadId !== currentThreadId &&
-        preparedThreadId !== threadId
-      ) {
-        prepareThreadView(threadId);
-      }
-    };
-
     document.addEventListener("pointerover", handleIntent, {
       passive: true,
     });
 
     document.addEventListener("focusin", handleIntent);
-    document.addEventListener("pointerdown", handleIntent, {
-      passive: true,
-    });
-    document.addEventListener("pointermove", handlePointerMove, {
-      passive: true,
-    });
-    document.addEventListener("pointerup", handlePointerUp, {
-      passive: true,
-    });
-    document.addEventListener("pointercancel", handlePointerCancel, {
-      passive: true,
-    });
 
     return () => {
       document.removeEventListener("pointerover", handleIntent);
       document.removeEventListener("focusin", handleIntent);
-      document.removeEventListener("pointerdown", handleIntent);
-      document.removeEventListener("pointermove", handlePointerMove);
-      document.removeEventListener("pointerup", handlePointerUp);
-      document.removeEventListener("pointercancel", handlePointerCancel);
 
       if (timer !== null) clearTimeout(timer);
     };
@@ -710,7 +622,9 @@ function KeptThreadDetailViews({
       <KeptThreadDetailView
         projectId={view.projectId}
         threadId={view.threadId}
-        timelineEnabled={visible && timelineEnabled}
+        timelineEnabled={
+          visible && timelineEnabled && view.threadId === threadId
+        }
       />
     </KeptThreadLifecycleScope>
   ));
@@ -834,8 +748,6 @@ function LoadingThreadDetailView(
   const fallbackToPersistedDisplay =
     !hasOpenDisplay &&
     props.timelineEnabled &&
-    timelineState?.fetchStatus !== "fetching" &&
-    timelineState?.status === "error" &&
     hasPersistedThreadTimelineDisplay(props.threadId);
 
   const cachedRows = hasOpenDisplay
@@ -931,7 +843,7 @@ function ThreadDetailViewContent(
     error,
     refetch: refetchThread,
   } = useThread(threadId, {
-    enabled: hasThreadDetailBootstrapSettled,
+    enabled: Boolean(threadId),
     refetchOnMount: didThreadDetailBootstrapRefreshAfterMount(
       threadDetailBootstrapQuery,
     )
@@ -3101,18 +3013,24 @@ function ThreadDetailViewContent(
     ],
   );
 
+  const hasFastRevealRows =
+    timelineRows.length > 0 && thread !== undefined && !confirmedThreadNotFound;
+
   useThreadInitialLoadPending(
-    !hasThreadDetailBootstrapSettled ||
-      threadIsLoading ||
-      (isPlaceholderData && !error && !threadDetailBootstrapQuery.isError) ||
-      (thread !== undefined &&
-        !confirmedThreadNotFound &&
-        isThreadTimelinePending &&
-        !timelineError),
+    !hasFastRevealRows &&
+      (!hasThreadDetailBootstrapSettled ||
+        threadIsLoading ||
+        (isPlaceholderData && !error && !threadDetailBootstrapQuery.isError) ||
+        (thread !== undefined &&
+          !confirmedThreadNotFound &&
+          isThreadTimelinePending &&
+          !timelineError)),
     true,
   );
 
-  useThreadInitialLoadPending(pendingInteractionsQuery.isLoading);
+  useThreadInitialLoadPending(
+    !hasFastRevealRows && pendingInteractionsQuery.isLoading,
+  );
 
   const timelineNotFound =
     timelineError instanceof OmnyoHttpError && timelineError.status === 404;

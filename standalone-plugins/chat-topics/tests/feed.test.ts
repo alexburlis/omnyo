@@ -337,7 +337,32 @@ describe("sidebar summaries", () => {
     assert.equal(rowSummary(boilerplate, "Turn finished"), null);
   });
 
-  it("shows each archive outcome with its current reason instead of a saved subtitle", () => {
+  it("keeps the decision first and the full question available", () => {
+    const text =
+      "Needs you: May I correct the live repeat alerts release filter so we can retry the failed job?";
+
+    const item = node("needs-you", {
+      primary: { label: "needs-you", reason: { code: "question", text } },
+    });
+
+    assert.equal(rowSummary(item, null), "Correct the live repeat alerts release filter?");
+    assert.equal(rowLine(item).reason, text);
+  });
+
+  it("removes stacked status labels without stripping action verbs", () => {
+    const item = node("open");
+    const reason = item.thread.work!.primary.reason;
+    reason.text = "Unassessed · Open - Open the release notes";
+    assert.equal(rowSummary(item, null), "Open the release notes");
+    reason.text = "No completion assessment is available.";
+    assert.equal(rowSummary(item, null), null);
+    reason.text = "Open · one";
+    assert.equal(rowSummary(item, null), null);
+    reason.text = "Open — Run the release check on staging before deploying the new candidate";
+    assert.equal(rowSummary(item, null), "Run the release check on staging…");
+  });
+
+  it("keeps assessment labels out of subtitles and ready rows title-only", () => {
     for (const [label, code, status] of [
       ["open", "assessed-open", "Open"],
       ["open", "assessment-missing", "Unassessed"],
@@ -346,7 +371,10 @@ describe("sidebar summaries", () => {
       ["ready-to-archive", "assessed-complete", "Ready to archive"],
     ] as const) {
       const item = node(label, { primary: { label, reason: { code, text: "Current evidence" } } });
-      assert.equal(rowSummary(item, "Earlier result"), `${status} · Current evidence`);
+      assert.equal(
+        rowSummary(item, "Earlier result"),
+        label === "open" ? "Current evidence" : null,
+      );
       assert.equal(rowLine(item).verb, status);
     }
   });
@@ -360,12 +388,12 @@ describe("sidebar summaries", () => {
     );
   });
 
-  it("falls back to meaningful reasons and discloses a missing work summary", () => {
+  it("omits a missing work summary rather than reviving a saved subtitle", () => {
     assert.equal(rowSummary(node("waiting"), "Waiting"), "Recorded waiting reason");
     const item = node("open");
     item.thread.work = null;
-    assert.equal(rowSummary(item, "Earlier result"), "Unassessed · Work summary unavailable");
-    assert.equal(rowSummary(item, null), "Unassessed · Work summary unavailable");
+    assert.equal(rowSummary(item, "Earlier result"), null);
+    assert.equal(rowSummary(item, null), null);
   });
 });
 

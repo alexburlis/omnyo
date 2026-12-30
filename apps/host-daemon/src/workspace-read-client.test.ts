@@ -442,6 +442,33 @@ describe("isolated filesystem reader pool", () => {
     await Promise.all(repos.map((repo) => branches(owner, repo)));
     expect(runningPids().length).toBeLessThanOrEqual(1);
   });
+
+  it("deduplicates concurrent workspace.status reads for the same workspacePath", async () => {
+    const repo = await repository();
+    const before = children.length;
+
+    const command = {
+      type: "workspace.status" as const,
+      environmentId: "env-1",
+      workspaceContext: {
+        workspacePath: repo,
+      },
+      maxFiles: 50,
+      maxUntrackedLineStatFiles: 25,
+      maxUntrackedLineStatBytes: 256 * 1024,
+    };
+
+    const [first, second] = await Promise.all([
+      readIsolatedFilesystemCommand(command),
+      readIsolatedFilesystemCommand({ ...command, environmentId: "env-2" }),
+    ]);
+
+    expect(second).toEqual(first);
+    expect(first.outcome).toBe("available");
+    expect(children.length - before).toBe(1);
+    await drainIsolatedFilesystemReaders();
+    await waitForExit();
+  });
 });
 
 describe("isolated command metadata catalog", () => {

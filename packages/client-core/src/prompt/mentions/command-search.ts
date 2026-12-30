@@ -139,7 +139,17 @@ function getSearchMetadata(
     });
   }
 
-  const description = suggestion.description?.toLowerCase() ?? "";
+  const description = [
+    suggestion.description,
+    ...(suggestion.skillChoices?.flatMap((choice) => [
+      choice.description,
+      choice.label,
+    ]) ?? []),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
   const hint = suggestion.argumentHint?.toLowerCase() ?? "";
 
   const metadata: SearchMetadata = {

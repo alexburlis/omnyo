@@ -3,6 +3,7 @@ import { Component, createRef, type ComponentPropsWithoutRef } from "react";
 interface ListMotionProps extends ComponentPropsWithoutRef<"div"> {
   scopeKey: string | null;
   motionOrder?: string;
+  orderFrozen?: boolean;
 }
 
 interface Captured {
@@ -21,12 +22,10 @@ export class ListMotion extends Component<ListMotionProps> {
   private resize: ResizeObserver | null = null;
   private lastScrollTop = 0;
   private measuredScrollTop = 0;
-  private lastThreadClickAt = Number.NEGATIVE_INFINITY;
 
   componentDidMount() {
     this.scroll = this.root.current?.closest<HTMLElement>(".ct-list") ?? null;
     this.scroll?.addEventListener("scroll", this.onScroll, { passive: true });
-    this.root.current?.addEventListener("click", this.noteThreadClick, true);
     this.root.current?.addEventListener("pointerdown", this.press, true);
     this.root.current?.addEventListener("dragstart", this.startDrag, true);
     document.addEventListener("dragend", this.endDrag, true);
@@ -44,7 +43,6 @@ export class ListMotion extends Component<ListMotionProps> {
 
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.scroll?.removeEventListener("scroll", this.onScroll);
-    this.root.current?.removeEventListener("click", this.noteThreadClick, true);
     this.root.current?.removeEventListener("pointerdown", this.press, true);
     this.root.current?.removeEventListener("dragstart", this.startDrag, true);
     document.removeEventListener("dragend", this.endDrag, true);
@@ -86,15 +84,6 @@ export class ListMotion extends Component<ListMotionProps> {
   private order(rows = this.rows()) {
     return rows.map((element) => element.dataset.chatMotionKey ?? "").join("\n");
   }
-
-  private noteThreadClick = (event: MouseEvent) => {
-    if (
-      event.target instanceof Element &&
-      event.target.closest("a[data-sidebar-thread-id]") !== null
-    ) {
-      this.lastThreadClickAt = performance.now();
-    }
-  };
 
   private isHiddenOrClosing() {
     return (
@@ -155,13 +144,13 @@ export class ListMotion extends Component<ListMotionProps> {
   componentDidUpdate(previousProps: ListMotionProps) {
     const before = this.painted;
     const rescoped = previousProps.scopeKey !== this.props.scopeKey;
-    const recentThreadClick = performance.now() - this.lastThreadClickAt < 250;
+    const frozen = this.props.orderFrozen === true;
     const hiddenOrClosing = this.isHiddenOrClosing();
 
     const canAnchor =
       before !== null &&
       !rescoped &&
-      !recentThreadClick &&
+      !frozen &&
       !hiddenOrClosing &&
       !this.direct() &&
       this.scroll !== null &&
@@ -181,7 +170,7 @@ export class ListMotion extends Component<ListMotionProps> {
     }
 
     if (!canAnchor) {
-      if (!recentThreadClick && (!hiddenOrClosing || rescoped || before === null)) {
+      if (!frozen && (!hiddenOrClosing || rescoped || before === null)) {
         const rows = this.rows();
         const order = this.order(rows);
 
@@ -278,7 +267,12 @@ export class ListMotion extends Component<ListMotionProps> {
   }
 
   render() {
-    const { scopeKey: _scopeKey, ...props } = this.props;
+    const {
+      scopeKey: _scopeKey,
+      motionOrder: _motionOrder,
+      orderFrozen: _orderFrozen,
+      ...props
+    } = this.props;
 
     return <div {...props} ref={this.root} style={{ overflowAnchor: "none", ...props.style }} />;
   }

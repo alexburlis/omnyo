@@ -66,6 +66,15 @@ export function usePredictedSendWait({
   const subscribe = useCallback(
     (onChange: () => void) =>
       queryClient.getQueryCache().subscribe((event) => {
+        if (
+          event.type === "observerAdded" ||
+          event.type === "observerRemoved" ||
+          event.type === "observerOptionsUpdated" ||
+          event.type === "observerResultsUpdated"
+        ) {
+          return;
+        }
+
         if (isRelevantSendWaitQueryKey(event.query.queryKey, threadId)) {
           onChange();
         }

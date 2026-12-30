@@ -10,6 +10,7 @@ import {
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
+  useSdk,
   type PluginCommandRegistration,
   type PluginContentScriptRegistration,
   type PluginContentScriptContext,
@@ -356,6 +357,7 @@ export function ProjectEntryPoints() {
   const navigate = experimental_useAppNavigate();
   const context = experimental_useAppContext();
   const rpc = useRpc<CanvasRpcContract>();
+  const sdk = useSdk();
   const rowMarkError = useAdoptedChatMarks();
   const [dismissedRowMarkError, setDismissedRowMarkError] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<AdoptionOverlayState>({ kind: "idle", error: null });
@@ -387,7 +389,7 @@ export function ProjectEntryPoints() {
       const input = openInput.safeParse(event.detail);
 
       if (input.success) {
-        void readCachedCanvasViewer(rpc).then(
+        void readCachedCanvasViewer(rpc, sdk).then(
           (current) =>
             navigate.toPluginPanel("p", {
               subPath: current.userId === LOCAL_OWNER ? (input.data.projectId ?? "") : "",
@@ -422,7 +424,7 @@ export function ProjectEntryPoints() {
       window.removeEventListener(openEvent, open);
       window.removeEventListener(adoptionEvent, adopted);
     };
-  }, [navigate, owner, rpc]);
+  }, [navigate, owner, rpc, sdk]);
 
   const resolveView = useCallback(
     (target: ViewResolveTarget) => {

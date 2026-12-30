@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useAtomValue } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { useOptimisticPathname } from "@/components/ui/app-route-anchor";
 import { useRouteState } from "@/hooks/useRouteState";
 import type {
   ExperimentalWindowOpenItems,
@@ -68,26 +69,45 @@ const EMPTY_OPEN_THREADS: ReadonlySet<string> = new Set();
 
 export function useWindowOpenItems(): ExperimentalWindowOpenItems {
   const layout = useAtomValue(splitLayoutAtom);
+  const optimisticPathname = useOptimisticPathname();
 
   const { projectId: routeProjectId, threadId: routeThreadId } =
     useRouteState();
 
+  const optimisticThreadMatch = useMemo(() => {
+    if (!optimisticPathname) return null;
+
+    const match = /^(?:\/projects\/([^/]+))?\/threads\/([^/?#]+)\/?$/.exec(
+      optimisticPathname,
+    );
+
+    if (!match) return null;
+
+    return {
+      projectId: match[1] ? decodeURIComponent(match[1]) : undefined,
+      threadId: decodeURIComponent(match[2]!),
+    };
+  }, [optimisticPathname]);
+
+  const effectiveProjectId = optimisticThreadMatch?.projectId ?? routeProjectId;
+  const effectiveThreadId = optimisticThreadMatch?.threadId ?? routeThreadId;
+
   return useMemo<ExperimentalWindowOpenItems>(() => {
     if (layout === null) {
       return {
-        focusedThreadId: routeThreadId ?? null,
-        openThreadIds: routeThreadId
-          ? new Set([routeThreadId])
+        focusedThreadId: effectiveThreadId ?? null,
+        openThreadIds: effectiveThreadId
+          ? new Set([effectiveThreadId])
           : EMPTY_OPEN_THREADS,
       };
     }
 
     const effectiveLayout =
-      routeProjectId && routeThreadId
+      effectiveProjectId && effectiveThreadId
         ? reconcileLayoutForContent(layout, {
             kind: "thread",
-            projectId: routeProjectId,
-            threadId: routeThreadId,
+            projectId: effectiveProjectId,
+            threadId: effectiveThreadId,
           })
         : layout;
 
@@ -109,7 +129,7 @@ export function useWindowOpenItems(): ExperimentalWindowOpenItems {
     }
 
     return { focusedThreadId, openThreadIds };
-  }, [layout, routeProjectId, routeThreadId]);
+  }, [effectiveProjectId, effectiveThreadId, layout]);
 }
 
 const NO_SPLIT: PluginSidebarThreadSplit = {

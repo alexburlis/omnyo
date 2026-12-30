@@ -1,7 +1,10 @@
 import { it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { hosts, LOCAL_OWNER_USER_ID } from "@omnyo/db";
-import { skillListResponseSchema } from "@omnyo/server-contract";
+import {
+  commandCatalogResponseSchema,
+  skillListResponseSchema,
+} from "@omnyo/server-contract";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
   seedThreadFixture,
@@ -24,9 +27,11 @@ import { fileURLToPath } from "node:url";
 import { setHostSharing } from "../../src/services/hosts/host-sharing.js";
 import { hashSkillTreeEntries } from "../../src/services/skills/injected-skills.js";
 import {
+  offlineSkills,
   readDeviceSkill,
   resolveDeviceSkills,
 } from "../../src/services/skills/device-skills.js";
+import { validateQueuedSkills } from "../../src/services/skills/skill-selections.js";
 import { runWithCallerHostScope } from "../../src/services/hosts/caller-host-scope.js";
 import { resolveProjectCommandWorkspace } from "../../src/services/projects/project-workspace.js";
 
@@ -268,8 +273,157 @@ it("resolves one owner across two machines and loads only selected skills into t
         .set({ executionEnabled: 1 })
         .where(eq(hosts.id, source.host.id))
         .run();
+      const global = join(root, "skills", skill.name);
+      await mkdir(global, { recursive: true });
+      await writeFile(
+        join(global, "SKILL.md"),
+        "---\nname: sample-device\ndescription: Check files\n---\nGlobal revision",
+      );
+      const base = "/api/v1/projects/" + project.id;
+      const params = "?provider=codex&environmentId=" + environment.id;
+      await harness.app.request(base + "/commands" + params);
+
+      const verify = async () =>
+        commandCatalogResponseSchema.parse(
+          await (
+            await harness.app.request(
+              base + "/command-catalog" + params + "&verifySkill=" + skill.name,
+            )
+          ).json(),
+        );
+
+      const verified = await verify();
+      const choices = verified.commands[0]?.skillChoices ?? [];
+      expect(choices.map((c) => c.kind)).toEqual(["global", "device"]);
+      expect(new Set(choices.map((c) => c.revision)).size).toBe(2);
+
+      const selectedInput = (
+        index: number,
+      ): import("@omnyo/domain").PromptInput[] => [
+        {
+          type: "text",
+          text: "/sample-device",
+          mentions: [
+            {
+              start: 0,
+              end: 14,
+              resource: {
+                kind: "command",
+                source: "skill",
+                origin: "user",
+                trigger: "/",
+                name: skill.name,
+                label: skill.name,
+                argumentHint: null,
+                skillSelection: {
+                  version: 1,
+                  id: choices[index]!.id,
+                  revision: choices[index]!.revision!,
+                  environmentId: environment.id,
+                  label: "untrusted",
+                },
+              },
+            },
+          ],
+        },
+      ];
+
+      const bound = (index: number) =>
+        resolveThreadRuntimeCommandConfig(deps, {
+          thread,
+          environment,
+          model: "gpt-test",
+          contextMode: "compact",
+          discoveryStrategy: "native-tool-search",
+          input: selectedInput(index),
+        });
+
+      const admission = {
+        owner: LOCAL_OWNER_USER_ID,
+        project: project.id,
+        target: host.id,
+        provider: "codex",
+        environmentId: environment.id,
+      };
+
+      await validateQueuedSkills(deps, selectedInput(1), admission);
+      await expect(
+        validateQueuedSkills(deps, selectedInput(1), {
+          ...admission,
+          provider: "different",
+        }),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        validateQueuedSkills(
+          deps,
+          [...selectedInput(0), ...selectedInput(1)],
+          admission,
+        ),
+      ).rejects.toThrow("unavailable");
+      const original = deps.hub.getDaemonSessionIdForHost.bind(deps.hub);
+
+      const disconnected = vi
+        .spyOn(deps.hub, "getDaemonSessionIdForHost")
+        .mockImplementation((id) =>
+          id === source.host.id ? null : original(id),
+        );
+
+      try {
+        const offline = offlineSkills(deps, host.id, LOCAL_OWNER_USER_ID);
+        expect(offline).toHaveLength(1);
+        expect(offline[0]).toEqual({
+          name: skill.name,
+          label: source.host.name,
+          expiresAt: expect.any(Number),
+        });
+        expect(offlineSkills(deps, host.id, "other-owner")).toEqual([]);
+        expect(
+          (await verify()).commands[0]?.skillChoices?.map((c) => c.kind),
+        ).toEqual(["global"]);
+        const before = installed.length;
+        await expect(bound(1)).rejects.toThrow("unavailable");
+        expect(
+          (await bound(0)).injectedSkillSources.map((c) => c.name),
+        ).toContain(skill.name);
+        await expect(
+          validateQueuedSkills(deps, selectedInput(1), admission),
+        ).rejects.toThrow("unavailable");
+        expect(installed).toHaveLength(before);
+
+        const clock = vi
+          .spyOn(Date, "now")
+          .mockReturnValue(offline[0]!.expiresAt);
+
+        try {
+          expect(offlineSkills(deps, host.id, LOCAL_OWNER_USER_ID)).toEqual([]);
+        } finally {
+          clock.mockRestore();
+        }
+      } finally {
+        disconnected.mockRestore();
+      }
+
+      await expect(runtime("/sample-device")).rejects.toThrow(
+        "More than one source",
+      );
+      const remote = await bound(1);
+      expect(remote.instructions).toContain(body);
+      expect(remote.injectedSkillSources.map((c) => c.name)).not.toContain(
+        skill.name,
+      );
+      const local = await bound(0);
+      expect(local.injectedSkillSources.map((c) => c.name)).toContain(
+        skill.name,
+      );
+      await writeFile(join(dir, "helper.sh"), "changed helper");
+      await expect(bound(1)).rejects.toThrow("unavailable or changed");
+      await expect(
+        validateQueuedSkills(deps, selectedInput(1), admission),
+      ).rejects.toThrow("changed or is unavailable");
+      const count = installed.length;
       deps.hub.recordDaemonSeatbeltVerification(source.session.id);
-      await expectUnavailable();
+      await expect(bound(1)).rejects.toThrow("changed or is unavailable");
+      expect(installed).toHaveLength(count);
       expect(
         sourceRpc.requests.every(({ command }) =>
           ["host.device_skills", "host.export_device_skill"].includes(

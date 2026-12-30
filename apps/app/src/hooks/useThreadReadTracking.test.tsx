@@ -226,7 +226,12 @@ describe("useThreadReadTracking", () => {
   });
 
   it("marks a previously auto-read thread read when reopened after manual unread", async () => {
-    const markThreadRead = makeMarkThreadRead();
+    const markThreadRead = {
+      mutateAsync: vi.fn<MarkThreadReadMutation["mutateAsync"]>(async () => ({
+        lastReadAt: 20,
+        latestAttentionAt: 20,
+      })),
+    } satisfies MarkThreadReadMutation;
 
     type ReopenThreadProps = {
       lastReadAt: number | null;

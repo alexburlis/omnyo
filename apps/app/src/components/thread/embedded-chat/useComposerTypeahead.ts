@@ -114,6 +114,7 @@ export function useComposerTypeahead({
         resolveLink: resolveMentionLink,
       },
       command: {
+        resolver: commandSuggestions.resolver,
         triggers: commandSuggestions.triggers,
         suggestions: commandSuggestions.suggestions,
         isLoading: commandSuggestions.isLoading,
@@ -128,6 +129,7 @@ export function useComposerTypeahead({
     }),
     [
       providerId,
+      commandSuggestions.resolver,
       commandSuggestions.skillCatalog,
       commandSuggestions.hasMore,
       commandSuggestions.isError,

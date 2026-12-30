@@ -26,6 +26,8 @@ export type InstalledChoice = {
   source: InstalledSource;
   disabledReason: string | null;
   variantCount?: number;
+  sourceLabel?: string;
+  choiceId?: string;
 };
 
 function formatScope(scope: string): string {
@@ -588,70 +590,77 @@ export function CuratedBrowser({
               </p>
             )}
             {installedMatches.length > 0 && <h3>Installed</h3>}
-            {installedMatches.map(({ source, disabledReason, variantCount }, index) => {
-              const rowDisabled = pending || disabledReason !== null;
+            {installedMatches.map(
+              ({ source, disabledReason, variantCount, sourceLabel }, index) => {
+                const rowDisabled = pending || disabledReason !== null;
 
-              return (
-                <ResourceContextMenu
-                  key={source.id}
-                  label={source.name}
-                  items={[
-                    {
-                      label: "Insert in chat",
-                      icon: "MessageSquarePlus",
-                      disabled: rowDisabled || !chooseInstalled,
-                      disabledReason: disabledReason ?? undefined,
-                      onSelect: () => chooseInstalled?.(source),
-                    },
-                    {
-                      label: "Copy name",
-                      icon: "Copy",
-                      onSelect: () => void experimental_copyToClipboard({ text: source.name }),
-                    },
-                    ...(source.filePath
-                      ? [
-                          {
-                            label: "Copy path",
-                            icon: "Copy" as const,
-                            onSelect: () =>
-                              void experimental_copyToClipboard({ text: source.filePath }),
-                          },
-                        ]
-                      : []),
-                  ]}
-                >
-                  <div
-                    className="sd-curated-row"
-                    data-curated-row-index={index}
-                    data-highlighted={index === highlighted}
-                    onPointerMove={() => {
-                      if (!rowDisabled && highlight !== index) setHighlight(index);
-                    }}
+                return (
+                  <ResourceContextMenu
+                    key={source.id}
+                    label={source.name}
+                    items={[
+                      {
+                        label: "Insert in chat",
+                        icon: "MessageSquarePlus",
+                        disabled: rowDisabled || !chooseInstalled,
+                        disabledReason: disabledReason ?? undefined,
+                        onSelect: () => chooseInstalled?.(source),
+                      },
+                      {
+                        label: "Copy name",
+                        icon: "Copy",
+                        onSelect: () => void experimental_copyToClipboard({ text: source.name }),
+                      },
+                      ...(source.filePath
+                        ? [
+                            {
+                              label: "Copy path",
+                              icon: "Copy" as const,
+                              onSelect: () =>
+                                void experimental_copyToClipboard({ text: source.filePath }),
+                            },
+                          ]
+                        : []),
+                    ]}
                   >
-                    <button
-                      type="button"
-                      data-curated-primary
-                      className="sd-curated-primary"
-                      disabled={rowDisabled}
-                      onFocus={() => setHighlight(index)}
-                      aria-label={`Insert ${source.name}`}
-                      onClick={() => chooseInstalled?.(source)}
+                    <div
+                      className="sd-curated-row"
+                      data-curated-row-index={index}
+                      data-highlighted={index === highlighted}
+                      onPointerMove={() => {
+                        if (!rowDisabled && highlight !== index) setHighlight(index);
+                      }}
                     >
-                      <span className="sd-curated-row-head">
-                        <Icon name="Zap" className="sd-curated-icon" aria-hidden="true" />
-                        <strong>{source.name}</strong>
-                      </span>
-                      {source.description && <span>{source.description}</span>}
-                      <small>
-                        Installed · {source.provider ?? "Shared"} · {formatScope(source.scope)}
-                        {(variantCount ?? 1) > 1 ? ` · ${variantCount} sources` : ""}
-                      </small>
-                      {disabledReason && <small>{disabledReason}</small>}
-                    </button>
-                  </div>
-                </ResourceContextMenu>
-              );
-            })}
+                      <button
+                        type="button"
+                        data-curated-primary
+                        className="sd-curated-primary"
+                        disabled={rowDisabled}
+                        onFocus={() => setHighlight(index)}
+                        aria-label={`Insert ${source.name}${sourceLabel ? " from " + sourceLabel : ""}`}
+                        onClick={() => chooseInstalled?.(source)}
+                      >
+                        <span className="sd-curated-row-head">
+                          <Icon name="Zap" className="sd-curated-icon" aria-hidden="true" />
+                          <strong>{source.name}</strong>
+                        </span>
+                        {source.description && <span>{source.description}</span>}
+                        <small>
+                          {sourceLabel ?? (
+                            <>
+                              Installed · {source.provider ?? "Shared"} ·{" "}
+                              {formatScope(source.scope)}
+                            </>
+                          )}
+                          {(variantCount ?? 1) > 1 ? ` · ${variantCount} sources` : ""}
+                        </small>
+                        {disabledReason && <small>{disabledReason}</small>}
+                      </button>
+                    </div>
+                  </ResourceContextMenu>
+                );
+              },
+            )}
             <h3>Curated</h3>
             {catalogState.kind === "loading" && (
               <p role="status" className="sd-curated-empty sd-muted">

@@ -112,7 +112,7 @@ test("the chat menu can resume an active hold, including a muted completed chat"
   const canResume = (archive) => canResumeSuggestions({ experimental_work: { archive } });
   assert.equal(canResume({}), false);
   assert.equal(canResume({ dismissal: { count: 1 } }), true);
-  assert.equal(canResume({ dismissal: { count: 1 }, verifiedObjective: "Release" }), false);
+  assert.equal(canResume({ dismissal: { count: 1 }, verifiedObjective: "Release" }), true);
   assert.equal(canResume({ dismissal: { count: 2 }, verifiedObjective: "Release" }), true);
 });
 

@@ -686,6 +686,23 @@ export class TerminalManager {
   }
 
   async handleMessage(message: HostDaemonServerTerminalMessage): Promise<void> {
+    if (
+      message.type === "terminal.attach" &&
+      !this.sessions.has(message.terminalId)
+    ) {
+      const exited = this.exitedSessions.get(message.terminalId);
+
+      if (exited !== undefined) {
+        this.sendTerminalReplay({
+          message,
+          nextSeq: exited.nextSeq,
+          scrollback: exited.scrollback,
+        });
+
+        return;
+      }
+    }
+
     await this.runTerminalOperation({
       operation: () => this.handleSerializedMessage(message),
       terminalId: message.terminalId,
