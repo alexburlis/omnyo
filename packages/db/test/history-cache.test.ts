@@ -630,4 +630,50 @@ describe("isolated history cache", () => {
       f.cleanup();
     }
   });
+
+  it("reclaims freelist pages via incremental_vacuum after purging large records", () => {
+    const f = fixture();
+    const cache = f.open();
+
+    try {
+      const payload = JSON.stringify({ text: "z".repeat(400_000) });
+
+      for (let i = 0; i < 3; i += 1) {
+        cache.put(
+          record({
+            key: `outline:vac-${i}`,
+            threadId: "thread-vac",
+            body: payload,
+            sequence: i + 1,
+          }),
+        );
+      }
+
+      const reader = new Database(f.path, { readonly: true });
+
+      try {
+        const beforePages = Number(
+          reader.pragma("page_count", { simple: true }),
+        );
+
+        expect(beforePages).toBeGreaterThan(150);
+        expect(cache.purgeThread("thread-vac")).toBe(3);
+
+        const afterPages = Number(
+          reader.pragma("page_count", { simple: true }),
+        );
+
+        const afterFree = Number(
+          reader.pragma("freelist_count", { simple: true }),
+        );
+
+        expect(afterPages).toBeLessThan(beforePages);
+        expect(afterFree).toBeLessThan(128);
+      } finally {
+        reader.close();
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
 });

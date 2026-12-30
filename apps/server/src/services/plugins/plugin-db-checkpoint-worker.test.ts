@@ -123,4 +123,57 @@ describe("registerPluginDatabaseForBackgroundCheckpoint", () => {
       db.close();
     }
   }, 20_000);
+
+  it("upgrades and compacts a bloated legacy auto_vacuum=0 database", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omnyo-plugin-ckpt-legacy-"));
+    tempDirs.push(dir);
+    const dbPath = join(dir, "data.db");
+
+    const db = new Database(dbPath);
+    db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = NORMAL");
+    db.pragma("auto_vacuum = NONE");
+    db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT)");
+    const insert = db.prepare("INSERT INTO items (body) VALUES (?)");
+    const chunk = "z".repeat(4096);
+
+    db.transaction(() => {
+      for (let i = 0; i < 4500; i += 1) {
+        insert.run(chunk);
+      }
+    })();
+    db.exec("DELETE FROM items WHERE id > 10");
+    db.pragma("wal_checkpoint(TRUNCATE)");
+    const beforeSize = statSync(dbPath).size;
+    expect(db.pragma("auto_vacuum", { simple: true })).toBe(0);
+    expect(beforeSize).toBeGreaterThan(16 * 1024 * 1024);
+
+    const unregister = registerPluginDatabaseForBackgroundCheckpoint(dbPath);
+
+    try {
+      const deadline = Date.now() + 15_000;
+      let upgraded = false;
+
+      while (Date.now() < deadline) {
+        if (statSync(dbPath).size < beforeSize / 2) {
+          upgraded = true;
+          break;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
+      expect(upgraded).toBe(true);
+      const reopened = new Database(dbPath, { readonly: true });
+
+      try {
+        expect(reopened.pragma("auto_vacuum", { simple: true })).toBe(2);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      unregister();
+      db.close();
+    }
+  }, 20_000);
 });

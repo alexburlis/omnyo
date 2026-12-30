@@ -83,8 +83,14 @@ export function createIdleMemoryMaintenance(
     } catch {}
   }
 
-  function shrinkDatabases(currentNow: number): number {
-    shrinkMainDatabase();
+  function shrinkDatabases(
+    currentNow: number,
+    options: { shrinkMainDb: boolean },
+  ): number {
+    if (options.shrinkMainDb) {
+      shrinkMainDatabase();
+    }
+
     trimCatalogs(currentNow);
 
     let shrunkPluginDatabases = 0;
@@ -103,8 +109,14 @@ export function createIdleMemoryMaintenance(
     return shrunkPluginDatabases;
   }
 
-  async function shrinkDatabasesAsync(currentNow: number): Promise<number> {
-    shrinkMainDatabase();
+  async function shrinkDatabasesAsync(
+    currentNow: number,
+    options: { shrinkMainDb: boolean },
+  ): Promise<number> {
+    if (options.shrinkMainDb) {
+      shrinkMainDatabase();
+    }
+
     trimCatalogs(currentNow);
 
     let shrunkPluginDatabases = 0;
@@ -143,6 +155,7 @@ export function createIdleMemoryMaintenance(
   function decideAction(): {
     action: "none" | "deep-idle-shrink" | "soft-shrink";
     currentNow: number;
+    runningThreads: number;
   } {
     const currentNow = now();
     const runningThreads = args.countRunningThreads();
@@ -165,21 +178,24 @@ export function createIdleMemoryMaintenance(
       state.phase === "idle-pending" &&
       currentNow - state.lastActivityAt >= idleMs
     ) {
-      return { action: "deep-idle-shrink", currentNow };
+      return { action: "deep-idle-shrink", currentNow, runningThreads };
     }
 
     if (currentNow - state.lastSoftShrinkAt >= softShrinkMs) {
-      return { action: "soft-shrink", currentNow };
+      return { action: "soft-shrink", currentNow, runningThreads };
     }
 
-    return { action: "none", currentNow };
+    return { action: "none", currentNow, runningThreads };
   }
 
   function runStep(): IdleMemoryMaintenanceAction {
-    const { action, currentNow } = decideAction();
+    const { action, currentNow, runningThreads } = decideAction();
 
     if (action === "deep-idle-shrink") {
-      const shrunkPluginDatabases = shrinkDatabases(currentNow);
+      const shrunkPluginDatabases = shrinkDatabases(currentNow, {
+        shrinkMainDb: true,
+      });
+
       state = {
         phase: "idle-shrunk",
         lastActivityAt: state.lastActivityAt,
@@ -190,7 +206,9 @@ export function createIdleMemoryMaintenance(
     }
 
     if (action === "soft-shrink") {
-      const shrunkPluginDatabases = shrinkDatabases(currentNow);
+      const shrunkPluginDatabases = shrinkDatabases(currentNow, {
+        shrinkMainDb: runningThreads === 0,
+      });
 
       return { kind: "soft-shrink", shrunkPluginDatabases };
     }
@@ -206,10 +224,13 @@ export function createIdleMemoryMaintenance(
     asyncInFlight = true;
 
     try {
-      const { action, currentNow } = decideAction();
+      const { action, currentNow, runningThreads } = decideAction();
 
       if (action === "deep-idle-shrink") {
-        const shrunkPluginDatabases = await shrinkDatabasesAsync(currentNow);
+        const shrunkPluginDatabases = await shrinkDatabasesAsync(currentNow, {
+          shrinkMainDb: true,
+        });
+
         state = {
           phase: "idle-shrunk",
           lastActivityAt: state.lastActivityAt,
@@ -220,7 +241,9 @@ export function createIdleMemoryMaintenance(
       }
 
       if (action === "soft-shrink") {
-        const shrunkPluginDatabases = await shrinkDatabasesAsync(currentNow);
+        const shrunkPluginDatabases = await shrinkDatabasesAsync(currentNow, {
+          shrinkMainDb: runningThreads === 0,
+        });
 
         return { kind: "soft-shrink", shrunkPluginDatabases };
       }

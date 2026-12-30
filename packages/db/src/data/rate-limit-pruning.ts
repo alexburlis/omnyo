@@ -18,14 +18,14 @@ export function pruneRateLimitSnapshotWindow(
     ORDER BY sequence LIMIT ${args.limit}
   `);
 
+  const idsJson =
+    rows.length === 0 ? null : JSON.stringify(rows.map((row) => row.id));
+
   const removed =
-    rows.length === 0
+    idsJson === null
       ? 0
       : db.run(sql`
-    DELETE FROM events WHERE id IN (${sql.join(
-      rows.map((row) => sql`${row.id}`),
-      sql`, `,
-    )})
+    DELETE FROM events WHERE id IN (SELECT value FROM json_each(${idsJson}))
       AND ${isBeforeLatestThreadEvent(args.threadId)}
       AND (EXISTS (SELECT 1 FROM threads WHERE id = ${args.threadId} AND archived_at IS NOT NULL)
         OR sequence < (SELECT sequence FROM events WHERE thread_id = ${args.threadId}

@@ -109,28 +109,43 @@ export class ProjectCommandCatalogs {
 
   constructor(private readonly deps: CatalogDeps) {
     this.unsubscribe = deps.hub.onChangedMessage((message) => {
-      if (
-        message.entity === "host" &&
-        (message.changes.includes("host-connected") ||
-          message.changes.includes("host-disconnected"))
-      ) {
-        for (const hostId of message.id === undefined
-          ? deps.hub.listConnectedHostIds()
-          : [message.id])
-          this.retainHostScopes(hostId);
+      if (message.entity === "host") {
+        const hostConnected = message.changes.includes("host-connected");
+        const hostDisconnected = message.changes.includes("host-disconnected");
 
-        const sourceOwner = message.id
-          ? getHost(this.deps.db, message.id)?.ownerUserId
-          : undefined;
+        if (hostConnected) {
+          for (const hostId of message.id === undefined
+            ? deps.hub.listConnectedHostIds()
+            : [message.id])
+            this.retainHostScopes(hostId);
 
-        for (const entry of [...this.entries.values()]) {
-          if (message.id === undefined || entry.scope.hostId === message.id)
-            this.maintain(entry, "binding");
-          else if (
-            sourceOwner &&
-            entry.scope.request.ownerUserId === sourceOwner
-          )
-            this.maintain(entry, "reconcile");
+          const sourceOwner = message.id
+            ? getHost(this.deps.db, message.id)?.ownerUserId
+            : undefined;
+
+          for (const entry of [...this.entries.values()]) {
+            if (message.id === undefined || entry.scope.hostId === message.id)
+              this.maintain(entry, "binding");
+            else if (
+              sourceOwner &&
+              entry.scope.request.ownerUserId === sourceOwner
+            )
+              this.maintain(entry, "reconcile");
+          }
+        } else if (hostDisconnected) {
+          for (const entry of [...this.entries.values()]) {
+            if (message.id !== undefined && entry.scope.hostId !== message.id) {
+              continue;
+            }
+
+            if (this.rebind(entry) === "removed") continue;
+
+            if (!this.deps.hub.hasDaemonForHost(entry.scope.hostId)) {
+              this.markHostUnavailable(entry);
+            } else {
+              this.maintain(entry, "reconcile");
+            }
+          }
         }
       } else if (
         message.entity === "system" &&
@@ -195,8 +210,13 @@ export class ProjectCommandCatalogs {
 
     if (!entry) return { state: "ready", commands: [] };
 
-    if (request.retrySkills && entry.discovery.kind === "idle")
-      this.schedule(entry);
+    if (request.retrySkills && entry.discovery.kind === "idle") {
+      if (this.deps.hub.hasDaemonForHost(entry.scope.hostId)) {
+        this.schedule(entry);
+      } else {
+        this.markHostUnavailable(entry);
+      }
+    }
 
     if (!entry.sources || !request.ownerUserId) return entry.snapshot;
 
@@ -513,7 +533,13 @@ export class ProjectCommandCatalogs {
     this.entries.delete(entry.scope.key);
     this.entries.set(entry.scope.key, entry);
 
-    if (refresh) this.schedule(entry);
+    if (refresh) {
+      if (this.deps.hub.hasDaemonForHost(entry.scope.hostId)) {
+        this.schedule(entry);
+      } else {
+        this.markHostUnavailable(entry);
+      }
+    }
 
     return entry;
   }
@@ -623,6 +649,12 @@ export class ProjectCommandCatalogs {
         Date.now() < entry.failedUntil
       ) {
         this.scheduleRetryAt(entry, entry.failedUntil - Date.now());
+
+        return;
+      }
+
+      if (!this.deps.hub.hasDaemonForHost(entry.scope.hostId)) {
+        this.markHostUnavailable(entry);
 
         return;
       }
@@ -1142,7 +1174,54 @@ export class ProjectCommandCatalogs {
       this.changed();
     }
 
+    if (unavailable && !this.deps.hub.hasDaemonForHost(entry.scope.hostId)) {
+      this.clearRetryTimer(entry.scope.key);
+
+      return;
+    }
+
     this.scheduleRetryAt(entry, delay);
+  }
+
+  private markHostUnavailable(entry: CatalogEntry): void {
+    this.clearRetryTimer(entry.scope.key);
+
+    const unchanged =
+      entry.snapshot.state === "failed" &&
+      entry.snapshot.error.code === "host_unavailable";
+
+    entry.snapshot = {
+      state: "failed",
+      commands: entry.snapshot.commands,
+      error: {
+        code: "host_unavailable",
+        message: "Machine unavailable. Reconnect it to refresh commands.",
+      },
+    };
+    entry.failedUntil = null;
+
+    const bytes =
+      Buffer.byteLength(JSON.stringify(entry.snapshot)) +
+      Buffer.byteLength(JSON.stringify(entry.sources ?? null));
+
+    this.bytes += bytes - entry.bytes;
+    entry.bytes = bytes;
+
+    const logFields = {
+      projectId: entry.scope.request.projectId,
+      providerId: entry.scope.request.provider,
+      hostId: entry.scope.hostId,
+      code: "host_unavailable",
+      failureCount: entry.failureCount,
+      error: "Host is not connected",
+    };
+
+    if (unchanged) {
+      this.deps.logger.debug(logFields, "Command catalog refresh failed");
+    } else {
+      this.deps.logger.warn(logFields, "Command catalog refresh failed");
+      this.changed();
+    }
   }
 
   private clearRetryTimer(key: string): void {
