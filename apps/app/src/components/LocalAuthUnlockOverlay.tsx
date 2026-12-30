@@ -171,16 +171,19 @@ function Unlock() {
   return (
     <Dialog open onOpenChange={() => {}}>
       <DialogContent
-        data-local-unlock=""
         hideCloseButton
         onEscapeKeyDown={(event) => event.preventDefault()}
         onPointerDownOutside={(event) => event.preventDefault()}
         onInteractOutside={(event) => event.preventDefault()}
         className="max-w-md"
       >
-        <DialogHeader>
+        <DialogHeader data-local-unlock="">
           <DialogTitle className="text-lg">
-            {pending ? "Approve this browser" : "Sign in to local Omnyo"}
+            {pending
+              ? "Approve this browser"
+              : stage.kind === "choice" && stage.approval
+                ? "Open Omnyo on this Mac"
+                : "Open Omnyo"}
           </DialogTitle>
           <DialogDescription>
             {pending
@@ -240,9 +243,7 @@ function Unlock() {
         )}
         {pending && (
           <>
-            <code className="select-all rounded bg-muted p-3 text-center">
-              omnyo auth approve
-            </code>
+            <ApprovalCommand />
             <p role="status" className="text-center text-sm">
               {stage.kind === "waiting" ? (
                 <>
@@ -269,6 +270,35 @@ function Unlock() {
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ApprovalCommand() {
+  const [copy, setCopy] = useState<
+    "Copy" | "Copied" | "Select the command to copy"
+  >("Copy");
+
+  const command = "omnyo auth approve";
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-muted px-3 py-2">
+      <code className="select-all">{command}</code>
+      {navigator.clipboard && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-live="polite"
+          onClick={() => {
+            void navigator.clipboard?.writeText(command).then(
+              () => setCopy("Copied"),
+              () => setCopy("Select the command to copy"),
+            );
+          }}
+        >
+          {copy}
+        </Button>
+      )}
+    </div>
   );
 }
 

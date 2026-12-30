@@ -425,4 +425,9 @@ export function registerBrowserApproval(app: Hono, options: Options) {
       signal.removeEventListener("abort", abort);
     }
   });
+
+  return (origin: string) => {
+    for (const row of approvals.values())
+      if (row.origin === origin) remove(row, "cancelled");
+  };
 }

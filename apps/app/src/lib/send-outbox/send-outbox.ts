@@ -198,6 +198,7 @@ function reconcileThreadMessagePredictions(
 
 async function withDrainLock<TResult>(
   work: () => Promise<TResult>,
+  waitForTurn = false,
 ): Promise<TResult | null> {
   if (typeof navigator === "undefined" || navigator.locks === undefined) {
     return work();
@@ -205,7 +206,7 @@ async function withDrainLock<TResult>(
 
   return navigator.locks.request(
     DRAIN_LOCK,
-    { ifAvailable: true },
+    { ifAvailable: !waitForTurn },
     async (lock) => (lock === null ? null : work()),
   );
 }
@@ -275,12 +276,7 @@ function ensureRuntime(): SendOutboxRuntime {
   }
 
   const store = createIndexedDbSendOutboxStore();
-  subscribeLocalAuthRequired((required) => {
-    if (required) {
-      wsManager.disconnect();
-      drainer.wake();
-    }
-  });
+  subscribeLocalAuthRequired(() => drainer.wake());
 
   let prompting: string | undefined;
 
@@ -340,8 +336,9 @@ function ensureRuntime(): SendOutboxRuntime {
               prompting = undefined;
 
               return true;
-            }).then((ok) => {
-              if (!ok) failed();
+            }, true).then((ok) => {
+              if (ok) drainer.wake();
+              else failed();
             }, failed);
           },
         },

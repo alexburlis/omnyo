@@ -47,6 +47,9 @@ export async function checkBrowserSession(signal: AbortSignal) {
 
   if (!response.ok) return null;
 
+  if (!response.headers.get("content-type")?.includes("application/json"))
+    return null;
+
   const data = (await response.json()) as {
     version?: unknown;
     authorized?: unknown;

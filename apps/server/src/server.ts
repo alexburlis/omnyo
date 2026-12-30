@@ -1879,7 +1879,29 @@ export function createApp(
     });
   });
 
-  registerBrowserApproval(app, {
+  function completeLocalTokenExchange(context: Context, remoteAddress: string) {
+    localAuthFailures.delete(remoteAddress);
+    context.header(
+      "set-cookie",
+      buildLocalSessionCookieHeader(
+        context,
+        localSessionCookieValue,
+        31_536_000,
+      ),
+    );
+    const name = browserCookieName(deps.config.serverPort);
+
+    for (const key of [name, name + "_out"]) {
+      if (readCookieValue(context.req.header("cookie"), key) !== null)
+        context.header(
+          "set-cookie",
+          buildLocalSessionCookieHeader(context, "", 0, key),
+          { append: true },
+        );
+    }
+  }
+
+  const cancelApprovals = registerBrowserApproval(app, {
     port: () => deps.config.serverPort,
     localOnly:
       (options?.listenerHost ?? serverMoveOptions.bindHost) === "127.0.0.1",
@@ -1927,25 +1949,7 @@ export function createApp(
       );
     }
 
-    localAuthFailures.delete(remoteAddress);
-    context.header(
-      "set-cookie",
-      buildLocalSessionCookieHeader(
-        context,
-        localSessionCookieValue,
-        31_536_000,
-      ),
-    );
-    const name = browserCookieName(deps.config.serverPort);
-
-    for (const key of [name, name + "_out"]) {
-      if (readCookieValue(context.req.header("cookie"), key) !== null)
-        context.header(
-          "set-cookie",
-          buildLocalSessionCookieHeader(context, "", 0, key),
-          { append: true },
-        );
-    }
+    completeLocalTokenExchange(context, remoteAddress);
 
     return context.redirect("/", 302);
   });
@@ -2001,25 +2005,7 @@ export function createApp(
       );
     }
 
-    localAuthFailures.delete(remoteAddress);
-    context.header(
-      "set-cookie",
-      buildLocalSessionCookieHeader(
-        context,
-        localSessionCookieValue,
-        31_536_000,
-      ),
-    );
-    const name = browserCookieName(deps.config.serverPort);
-
-    for (const key of [name, name + "_out"]) {
-      if (readCookieValue(context.req.header("cookie"), key) !== null)
-        context.header(
-          "set-cookie",
-          buildLocalSessionCookieHeader(context, "", 0, key),
-          { append: true },
-        );
-    }
+    completeLocalTokenExchange(context, remoteAddress);
 
     return context.json({ ok: true });
   });
@@ -2045,6 +2031,14 @@ export function createApp(
     const current = context.req.header("cookie");
     const portCookie = browserCookieName(deps.config.serverPort);
 
+    const authenticated = verifyLocalSessionCookie(
+      current,
+      localSessionCookieValue,
+      deps.config.serverPort,
+    );
+
+    if (authenticated) cancelApprovals(new URL(context.req.url).origin);
+
     const clear = (name: string) =>
       context.header(
         "set-cookie",
@@ -2057,13 +2051,7 @@ export function createApp(
 
     if (readCookieValue(current, portCookie) !== null) clear(portCookie);
 
-    if (
-      verifyLocalSessionCookie(
-        current,
-        localSessionCookieValue,
-        deps.config.serverPort,
-      )
-    )
+    if (authenticated)
       context.header(
         "set-cookie",
         buildLocalSessionCookieHeader(

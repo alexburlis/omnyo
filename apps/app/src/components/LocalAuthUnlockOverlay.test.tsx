@@ -41,7 +41,7 @@ describe("LocalAuthUnlockOverlay", () => {
     });
 
     const dialog = await screen.findByRole("dialog", {
-      name: "Sign in to local Omnyo",
+      name: /^Open Omnyo/u,
     });
 
     expect(dialog).toBeTruthy();

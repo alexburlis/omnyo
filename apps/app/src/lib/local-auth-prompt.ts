@@ -25,17 +25,24 @@ export function subscribeLocalAuthRequired(
 }
 
 async function preserveWork() {
-  if (typeof window === "undefined" || typeof indexedDB === "undefined")
-    return true;
+  if (typeof window === "undefined") return true;
 
   try {
     await Promise.all([
+      import("./clear-boot-caches").then(({ clearLastKnownCaches }) =>
+        clearLastKnownCaches(),
+      ),
       import("./boot-snapshot-store").then(({ indexedDbBootSnapshotStore }) =>
         indexedDbBootSnapshotStore.clear(location.origin),
       ),
-      import("./send-outbox/send-outbox-store").then(({ holdPendingSends }) =>
-        holdPendingSends(),
-      ),
+      import("./browser-approval").then(async ({ localBrowser }) => {
+        if (!localBrowser()) return;
+
+        const { holdPendingSends } =
+          await import("./send-outbox/send-outbox-store");
+
+        await holdPendingSends();
+      }),
     ]);
 
     return true;

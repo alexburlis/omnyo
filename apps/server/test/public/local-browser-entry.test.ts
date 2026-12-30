@@ -240,6 +240,18 @@ it.skipIf(!modulePath || !dist || !cli || process.platform !== "darwin")(
           expect(await tab.locator("[data-local-unlock]").count()).toBe(0);
         };
 
+        let connect = 0;
+        await ctx.route(
+          "https://omnyo.link/**",
+          async (route: {
+            request(): { url(): string };
+            fulfill(args: { body: string }): Promise<void>;
+          }) => {
+            if (route.request().url() === "https://omnyo.link/dashboard")
+              connect++;
+            await route.fulfill({ body: "Synthetic account dashboard" });
+          },
+        );
         await page.goto(alias + path);
         await local.waitFor();
         expect(page.url()).toBe(origin + path);
@@ -251,6 +263,15 @@ it.skipIf(!modulePath || !dist || !cli || process.platform !== "darwin")(
         ).toBe(true);
         expect(await page.locator('input[type="password"]').count()).toBe(0);
         expect(sockets).toBe(0);
+        expect(connect).toBe(0);
+        const opened = ctx.waitForEvent("page");
+        await page
+          .getByRole("button", { name: "Sign in with Omnyo Connect" })
+          .click();
+        const dashboard = await opened;
+        await dashboard.getByText("Synthetic account dashboard").waitFor();
+        expect(connect).toBe(1);
+        await dashboard.close();
         expect(
           (await page.request.get(origin + "/api/v1/system/config")).status(),
         ).toBe(401);
@@ -338,6 +359,7 @@ it.skipIf(!modulePath || !dist || !cli || process.platform !== "darwin")(
           (await after.request.get(origin + "/api/v1/system/config")).status(),
         ).toBe(200);
         expect(requests).toBe(2);
+        expect(connect).toBe(1);
         expect(await identity()).toBe(before);
         await after.close();
 
@@ -375,9 +397,203 @@ it.skipIf(!modulePath || !dist || !cli || process.platform !== "darwin")(
         await draft
           .getByRole("button", { name: "Continue on this Mac" })
           .click();
+        await draft.locator("[data-approval-label]").waitFor();
+
+        const cancelled = draft.waitForResponse((response: { url(): string }) =>
+          response.url().endsWith("/browser/v1/cancel"),
+        );
+
         await draft.getByRole("button", { name: "Cancel" }).click();
+        expect([200, 410]).toContain((await cancelled).status());
         expect(
           (await draft.request.get(alias + "/api/v1/system/config")).status(),
+        ).toBe(401);
+
+        const contract = await ctx.request.get(
+          origin + "/api/v1/submissions/contract",
+        );
+
+        expect(contract.status()).toBe(200);
+        const { storeId } = (await contract.json()) as { storeId: string };
+        expect(Boolean(storeId)).toBe(true);
+        const submissionId = "sub_" + "a".repeat(32);
+
+        const input = {
+          storeId,
+          threadId: thread.id,
+          projectId: project.id,
+          submissionId,
+        };
+
+        await draft.evaluate(
+          async (data: {
+            storeId: string;
+            threadId: string;
+            projectId: string;
+            submissionId: string;
+          }) => {
+            const token = "omnyo-outbox-attachment:fixture";
+            const blob = new Blob(["saved"], { type: "text/plain" });
+
+            const digest = new Uint8Array(
+              await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()),
+            );
+
+            const sha256 = Array.from(digest, (b) =>
+              b.toString(16).padStart(2, "0"),
+            ).join("");
+
+            await new Promise<void>((done, fail) => {
+              const open = indexedDB.open("omnyo-send-outbox", 1);
+              open.onerror = () => fail(open.error);
+              open.onsuccess = () => {
+                const db = open.result;
+                const tx = db.transaction("entries", "readwrite");
+                tx.objectStore("entries").add({
+                  schema: 1,
+                  submissionId: data.submissionId,
+                  storeId: data.storeId,
+                  createdAt: Date.now(),
+                  sequence: 1,
+                  state: { kind: "waiting" },
+                  action: {
+                    kind: "thread-message",
+                    projectId: data.projectId,
+                    target: { threadId: data.threadId },
+                    message: {
+                      input: [
+                        { type: "text", text: "saved message", mentions: [] },
+                      ],
+                    },
+                  },
+                  attachments: [
+                    {
+                      token,
+                      blob,
+                      name: "saved.txt",
+                      mimeType: blob.type,
+                      sha256,
+                      sizeBytes: blob.size,
+                      uploadedPath: null,
+                    },
+                  ],
+                });
+                tx.oncomplete = () => {
+                  db.close();
+                  done();
+                };
+
+                tx.onabort = () => fail(tx.error);
+              };
+            });
+          },
+          input,
+        );
+
+        let uploads = 0;
+        const delivered: string[] = [];
+
+        interface DeliveryRoute {
+          request(): {
+            method(): string;
+            postDataJSON(): { submissionId: string; version: number };
+          };
+          continue(): Promise<void>;
+          fulfill(args: { json: unknown }): Promise<void>;
+        }
+
+        await saved.route(
+          "**/api/v1/projects/*/attachments",
+          async (route: DeliveryRoute) => {
+            if (route.request().method() !== "POST") return route.continue();
+            uploads++;
+            await route.fulfill({
+              json: {
+                type: "localFile",
+                name: "saved.txt",
+                path: "/fixture/saved.txt",
+                sizeBytes: 5,
+              },
+            });
+          },
+        );
+        await saved.route(
+          "**/api/v1/submissions",
+          async (route: DeliveryRoute) => {
+            if (route.request().method() !== "POST") return route.continue();
+            const request = route.request().postDataJSON();
+            delivered.push(request.submissionId);
+            await route.fulfill({
+              json: {
+                version: request.version,
+                submissionId: request.submissionId,
+                storeId,
+                action: "thread-message",
+                threadId: thread.id,
+                queuedMessageId: "fixture-queued",
+                acceptedAt: Date.now(),
+                replayed: false,
+              },
+            });
+          },
+        );
+
+        await draft.reload();
+        await draft
+          .getByRole("button", { name: "Continue on this Mac" })
+          .click();
+        await decide(
+          origin,
+          dataDir,
+          await draft.locator("[data-approval-label]").innerText(),
+          true,
+        );
+        await waitForChat(alias, draft);
+
+        const resume = draft
+          .getByRole("button", { name: "Resume sending" })
+          .first();
+
+        await resume.waitFor({ timeout: 15000 });
+        await draft.reload();
+        await resume.waitFor({ timeout: 15000 });
+        const sibling = await saved.newPage();
+        await sibling.goto(alias + path);
+        await waitForChat(alias, sibling);
+        await draft.evaluate(() => {
+          window.dispatchEvent(new Event("online"));
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        expect(uploads).toBe(0);
+        expect(delivered).toEqual([]);
+        expect(
+          await draft.evaluate(() =>
+            localStorage.getItem("omnyo.promptbox.contents.saved"),
+          ),
+        ).toBe("saved draft");
+        await sibling.close();
+        await resume.click();
+        await expect
+          .poll(() => ({ uploads, submissions: delivered.length }), {
+            timeout: 10000,
+          })
+          .toEqual({ uploads: 1, submissions: 1 });
+        expect(uploads).toBe(1);
+        expect(delivered).toEqual([submissionId]);
+
+        const logout = await saved.request.post(alias + "/_omnyo/auth/logout", {
+          data: {},
+          headers: { origin: alias },
+        });
+
+        expect(logout.status()).toBe(200);
+        await draft.reload();
+        await draft
+          .getByRole("button", { name: "Continue on this Mac" })
+          .waitFor({ timeout: 10000 });
+        expect(draft.url()).toBe(alias + path);
+        expect(
+          (await saved.request.get(alias + "/api/v1/system/config")).status(),
         ).toBe(401);
         await saved.close();
         await server.close();

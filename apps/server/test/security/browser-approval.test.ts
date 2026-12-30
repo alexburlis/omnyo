@@ -5,7 +5,7 @@ import {
   signBrowserOperation,
   deriveLocalCliAuthToken,
 } from "@omnyo/config/local-auth";
-import { it, expect, afterEach } from "vitest";
+import { it, expect, afterEach, vi } from "vitest";
 import {
   startTestServer,
   type RunningTestServer,
@@ -71,6 +71,52 @@ it("requires owner approval, consumes each proof once, and rejects a wildcard li
   }
 });
 
+it("expires approval requests, bounds address recovery and leaves protected reads locked", async () => {
+  server = await startTestServer();
+
+  const origin = server.baseUrl,
+    secret = verifier();
+
+  for (const path of [
+    "https://example.org",
+    "//example.org",
+    "/api/v1/system/config",
+    "/?next=home",
+    "/projects/a#private",
+  ]) {
+    expect((await post(origin, "choose", { path })).status).toBe(403);
+  }
+
+  const choose = await post(origin, "choose", { path: "/" });
+  expect(choose.status).toBe(200);
+  const { id } = (await choose.json()) as { id: string };
+  const source = origin + prefix + "visit?id=" + id;
+  expect((await fetch(source, { redirect: "manual" })).status).toBe(410);
+  const alternate = source.replace("127.0.0.1", "localhost");
+  const visit = await fetch(alternate, { redirect: "manual" });
+  expect(visit.status).toBe(303);
+  expect(visit.headers.has("set-cookie")).toBe(false);
+  expect((await fetch(alternate, { redirect: "manual" })).status).toBe(410);
+
+  const request = await post(origin, "start", { digest: hash(secret) });
+  const pending = (await request.json()) as { id: string; expires: number };
+  const clock = vi.spyOn(Date, "now").mockReturnValue(pending.expires + 1);
+
+  try {
+    const late = await post(origin, "finish", {
+      id: pending.id,
+      verifier: secret,
+    });
+
+    expect(late.status).toBe(410);
+    expect(late.headers.has("set-cookie")).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+
+  expect((await fetch(origin + "/api/v1/system/config")).status).toBe(401);
+});
+
 const verifier = () => randomBytes(32).toString("hex");
 
 const hash = (v: string) => createHash("sha256").update(v).digest("hex");
@@ -100,6 +146,9 @@ it("starts a browser request only on direct same-origin loopback and keeps the A
     { origin: "https://example.org" },
     { "x-forwarded-for": "127.0.0.1" },
     { "sec-fetch-site": "cross-site" },
+    { forwarded: "for=127.0.0.1" },
+    { "x-omnyo-app-surface": "desktop" },
+    { origin: origin.replace("127.0.0.1", "localhost") },
   ];
 
   for (const headers of refused) {

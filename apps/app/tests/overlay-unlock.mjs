@@ -6,7 +6,8 @@ import {
   settle,
 } from "./overlay-interactions.mjs";
 
-const gate = () => document.querySelector("[data-local-unlock]");
+const gate = () =>
+  document.querySelector("[data-local-unlock]")?.closest('[role="dialog"]');
 
 export async function checkUnlock(compact) {
   if (!compact) {
@@ -25,7 +26,7 @@ export async function checkUnlock(compact) {
 
   if (
     !ready() ||
-    !panel.textContent.includes("Sign in to local Omnyo") ||
+    !panel.textContent.includes("Open Omnyo") ||
     !panel.contains(document.activeElement)
   )
     throw new Error(

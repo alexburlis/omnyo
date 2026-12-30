@@ -136,13 +136,25 @@
             { once: true },
           );
         }
-        boot.promise = fetch("/api/v1/boot?parts=" + parts, options)
+        var bootResponse = fetch("/api/v1/boot?parts=" + parts, options);
+        if (surface === "web") {
+          boot.checkLocal = bootResponse.then(
+            function (response) {
+              return (
+                response.status === 401 &&
+                response.headers.get("x-omnyo-gate-reauth") !== "1"
+              );
+            },
+            function () {
+              return false;
+            },
+          );
+        }
+        boot.promise = bootResponse
           .then(function (response) {
             return response.text().then(function (text) {
               return {
                 status: response.status,
-                web: surface === "web",
-                gate: response.headers.get("x-omnyo-gate-reauth") === "1",
                 text: text,
                 receivedAt: Date.now(),
               };

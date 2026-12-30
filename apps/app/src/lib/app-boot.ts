@@ -1,4 +1,4 @@
-import { resetPluginPageSession } from "./plugin-session";
+import { isLocalAuthRequired } from "./local-auth-prompt";
 import type { QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import {
@@ -17,11 +17,7 @@ import {
   type PageBoot,
 } from "./boot-reads";
 import { indexedDbBootSnapshotStore } from "./boot-snapshot-store";
-import { clearCachedEnvironmentProviderLists } from "./environment-provider-list-cache";
-import { clearCachedModelCatalogs } from "./model-catalog-cache";
-import { clearCachedProviderLists } from "./provider-list-cache";
-import { clearCachedSidebarBootstrap } from "./sidebar-bootstrap-cache";
-import { clearCachedThreadExecutionOptions } from "./thread-execution-options-cache";
+import { clearLastKnownCaches } from "./clear-boot-caches";
 import { wsManager } from "./ws";
 
 const PAGE_BOOT_GLOBAL = "__omnyoBootV1";
@@ -89,19 +85,10 @@ async function requestBoot(
   }
 }
 
-function clearLastKnownCaches(): void {
-  resetPluginPageSession();
-  clearCachedSidebarBootstrap();
-  clearCachedProviderLists();
-  clearCachedModelCatalogs();
-  clearCachedEnvironmentProviderLists();
-  clearCachedThreadExecutionOptions();
-}
-
 let activeBootCache: { persist(): Promise<void> } | null = null;
 
 export function persistAppBootCacheNow(): void {
-  void activeBootCache?.persist();
+  if (!isLocalAuthRequired()) void activeBootCache?.persist();
 }
 
 export async function startAppBootCache(
@@ -153,6 +140,7 @@ export async function startAppBootCache(
 
   activeBootCache = cache;
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void cache.persist();
+    if (!isLocalAuthRequired() && document.visibilityState === "hidden")
+      void cache.persist();
   });
 }
