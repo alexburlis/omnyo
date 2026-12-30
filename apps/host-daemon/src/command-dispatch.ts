@@ -1,3 +1,4 @@
+import { stageManagedFileCommand } from "./command-handlers/managed-file.js";
 import { attachDeviceSkill } from "./device-skills.js";
 import { inspectCapabilities } from "./command-handlers/capability-inventory.js";
 import {
@@ -1069,6 +1070,7 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
   },
   "host.device_skills": readIsolatedHostCommand,
   "host.export_device_skill": readIsolatedHostCommand,
+  "host.stage_managed_file": stageManagedFileCommand,
   "host.attach_device_skill": (command, options) =>
     attachDeviceSkill(command, options),
   "host.list_skills": readIsolatedHostCommand,
