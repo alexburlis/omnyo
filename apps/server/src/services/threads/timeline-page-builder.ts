@@ -183,7 +183,7 @@ const builders = new WeakMap<DbConnection, PageBuilder>();
 
 const MAX_QUEUED_JOBS = 32;
 
-const IDLE_MS = 45_000;
+const IDLE_MS = 15_000;
 
 const ACTIVE_JOB_MS = 60_000;
 
@@ -340,7 +340,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
   });
 
   const lanes: Record<LaneName, Lane> = {
-    foreground: lane("foreground", 2),
+    foreground: lane("foreground", 1),
     secondary: lane("secondary", 1),
   };
 
