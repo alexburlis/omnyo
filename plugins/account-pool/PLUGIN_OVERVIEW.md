@@ -7,7 +7,7 @@ Account Pooler routes new Claude chats to signed-in profiles with quota and rout
 - Under **Add account**, choose a Mac or Linux worker for Claude Code, or use a ChatGPT device code for Codex. Both support API keys.
 - Codex uses priority order, then date added. Chats stay on their selected account while available.
 - Reorder accounts in settings with drag handles or Space and arrow keys, or `omnyo pool account reorder <claude|codex> <id>...`.
-- Choose a connected machine under Antigravity to check the local CLI quota. Google sign-ins stay on each machine.
+- Under Antigravity, see all machines, sign in remotely, and check remaining quota and reset times. Google credentials stay in each machine’s CLI.
 - Live account and model-family limits in settings and `omnyo pool status`.
 - A routing switch per provider and a per-thread bypass to the thread's own credentials.
 - Provider Retry recovery times, Composer Predictions, and selected-account Codex reset credits in the private distribution.

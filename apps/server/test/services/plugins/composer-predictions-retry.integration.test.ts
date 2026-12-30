@@ -10,6 +10,7 @@ import { expect, it, vi } from "vitest";
 import { setThreadWorkContributorStates } from "../../../src/services/threads/thread-work.js";
 import {
   seedChatCompletionReport,
+  seedArchiveTasks,
   seedEvent,
   seedThreadRuntimeState,
   seedThreadFixture,
@@ -119,7 +120,11 @@ it("stores a completion assessment after consecutive admission timeouts without 
               promptVersion: "desktop-v1",
               archiveReadiness: {
                 ready: true,
-                objective: { goal: "Deliver the request", status: "fulfilled" },
+                objective: {
+                  commitments: seedArchiveTasks(2),
+                  goal: "Deliver the request",
+                  status: "fulfilled",
+                },
                 kind: "action",
                 reason: "The requested work and verification are complete.",
                 waitingOn: null,
@@ -187,11 +192,19 @@ it("stores a completion assessment after consecutive admission timeouts without 
         expect(
           await sdk.threads.experimental_work({ threadId: thread.id }),
         ).toMatchObject({
-          primary: { label: "ready-to-archive" },
+          primary: { label: "open" },
           assessment: { availability: "available", sourceSeq: 4 },
-          archive: { recommended: true },
+          archive: { recommended: false },
         });
       });
+      vi.setSystemTime(Date.now() + 60 * 60_000);
+      expect(
+        await sdk.threads.experimental_work({ threadId: thread.id }),
+      ).toMatchObject({
+        primary: { label: "ready-to-archive" },
+        archive: { recommended: true },
+      });
+      expect(predictions).toBe(1);
       expect(
         readStoredThreadWork(server.db, [thread.id]).get(thread.id),
       ).toMatchObject({

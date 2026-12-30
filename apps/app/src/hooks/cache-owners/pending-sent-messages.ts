@@ -1,10 +1,16 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { PromptInput } from "@omnyo/domain";
+import type { PromptInput, ThreadQueuedMessage } from "@omnyo/domain";
 import type {
+  ThreadTimelineResponse,
   TimelineConversationAttachments,
   TimelineRow,
   TimelineUserConversationRow,
 } from "@omnyo/server-contract";
+import {
+  threadQueuedMessagesQueryKey,
+  threadTimelineQueryKey,
+} from "../queries/query-keys";
+import { removeQueuedMessagesAndRepairGroupEdges } from "@/lib/queued-message-reorder";
 import { collectPromptAttachments } from "@/lib/prompt-attachments";
 
 export interface PendingSentMessage {
@@ -183,29 +189,66 @@ function collectSentRequestIds(
   rows: readonly TimelineRow[],
   threadId: string,
   sent: Set<string>,
+  scope: "requests" | "accepted-submissions" = "requests",
 ): void {
   for (const row of rows) {
     if (
       row.threadId === threadId &&
       row.kind === "conversation" &&
-      row.role === "user"
+      row.role === "user" &&
+      (scope === "requests" || row.turnRequest.status === "accepted")
     ) {
-      if (row.turnRequest.clientRequestId)
+      if (scope === "requests" && row.turnRequest.clientRequestId)
         sent.add(row.turnRequest.clientRequestId);
 
       if (row.turnRequest.submissionId) sent.add(row.turnRequest.submissionId);
     }
 
     if (row.kind === "turn" && row.children !== null)
-      collectSentRequestIds(row.children, threadId, sent);
+      collectSentRequestIds(row.children, threadId, sent, scope);
 
     if (
       row.kind === "work" &&
       row.workKind === "delegation" &&
       row.childRows !== null
     )
-      collectSentRequestIds(row.childRows, threadId, sent);
+      collectSentRequestIds(row.childRows, threadId, sent, scope);
   }
+}
+
+export function withoutDispatchedSubmissions(
+  queryClient: QueryClient,
+  threadId: string,
+  messages: ThreadQueuedMessage[],
+  rows:
+    | readonly TimelineRow[]
+    | undefined = queryClient.getQueryData<ThreadTimelineResponse>(
+    threadTimelineQueryKey(threadId),
+  )?.rows,
+): ThreadQueuedMessage[] {
+  if (!rows?.length || !messages.length) return messages;
+
+  const removed = new Set<string>();
+  let sent: Set<string> | undefined;
+
+  for (const message of messages) {
+    if (message.threadId !== threadId || message.payload.kind !== "inline")
+      continue;
+    const id = message.content.find((part) => part.submissionId)?.submissionId;
+
+    if (!id) continue;
+
+    if (!sent) {
+      sent = new Set();
+      collectSentRequestIds(rows, threadId, sent, "accepted-submissions");
+    }
+
+    if (sent.has(id)) removed.add(message.id);
+  }
+
+  return removed.size === 0
+    ? messages
+    : (removeQueuedMessagesAndRepairGroupEdges(messages, removed) ?? messages);
 }
 
 function isSent(entry: PendingSentMessage, sent: ReadonlySet<string>): boolean {
@@ -249,6 +292,20 @@ export function beginPendingSentMessageRead({
   );
 
   return (timeline) => {
+    const key = threadQueuedMessagesQueryKey(threadId);
+    const queue = queryClient.getQueryData<ThreadQueuedMessage[]>(key);
+
+    if (queue?.length) {
+      const remaining = withoutDispatchedSubmissions(
+        queryClient,
+        threadId,
+        queue,
+        timeline.rows,
+      );
+
+      if (remaining !== queue) queryClient.setQueryData(key, remaining);
+    }
+
     updateEntries(queryClient, threadId, (entries) => {
       const sent = new Set<string>();
       collectSentRequestIds(timeline.rows, threadId, sent);

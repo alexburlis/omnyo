@@ -77,6 +77,7 @@ import {
   isActiveTurnMainRunIdle,
   isManualCompactionActive,
 } from "./thread-events.js";
+import { validateQueuedSkills } from "../skills/skill-selections.js";
 import { attemptDispatch, threadTargetHostId } from "./dispatch-attempt.js";
 import {
   QUEUED_MESSAGE_AUTO_SEND_PAUSED_CODE,
@@ -316,6 +317,13 @@ export async function prepareQueuedMessageAcceptance(
   ensureThreadQueueIsWritable(thread);
 
   const threadOwnerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+  await validateQueuedSkills(deps, payload.input, {
+    owner: threadOwnerUserId,
+    project: thread.projectId,
+    provider: thread.providerId,
+    target: threadTargetHostId(deps, thread),
+    environmentId: thread.environmentId,
+  });
 
   const input = await resolvePromptAttachmentReferences({
     threadId: thread.id,

@@ -19,6 +19,55 @@ import {
 } from "../src/prompt/prompt-draft.js";
 
 describe("prompt draft helpers", () => {
+  it.each(["/", "$"] as const)(
+    "preserves an exact %s skill across storage, queue conversion and restore",
+    (trigger) => {
+      const resource: PromptMentionResource = {
+        kind: "command",
+        name: "release",
+        label: "release",
+        trigger,
+        argumentHint: null,
+        source: "skill",
+        origin: "user",
+        skillSelection: {
+          version: 1,
+          id: "1".repeat(64),
+          revision: "2".repeat(64),
+          label: "Mac Pro",
+          environmentId: "env_1",
+        },
+      };
+
+      const draft = {
+        ...emptyPromptDraftState(),
+        text: "Use " + trigger + "release here",
+        mentions: [{ start: 4, end: 12, resource }],
+      };
+
+      const stored = parsePromptDraftStorage(
+        serializePromptDraftStorage(draft),
+      );
+
+      const restored = promptInputToDraft(promptDraftToInput(stored));
+      expect(restored).toEqual(draft);
+
+      const changed = {
+        ...resource,
+        skillSelection: {
+          ...resource.skillSelection!,
+          revision: "3".repeat(64),
+        },
+      };
+
+      expect(
+        arePromptDraftStatesEqual(draft, {
+          ...draft,
+          mentions: [{ start: 4, end: 12, resource: changed }],
+        }),
+      ).toBe(false);
+    },
+  );
   it("drops invalid legacy raw text drafts", () => {
     const parsed = parsePromptDraftStorage("Investigate flaky login redirect");
     expect(parsed).toEqual({

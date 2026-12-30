@@ -110,7 +110,7 @@ The combined project list also shows each chat's status before the title.
 - Failed has a red ring with a cross. Needs you has an amber dot. Blocked has an amber ring.
 - Working has a spinning ring with the running subagent count, if any. Waiting has a dashed ring.
 - Ready to archive has a grey check. External has a grey ring with a centre pip.
-- Open and Unassessed have no status mark. The row gives the reason. Unassessed means the current evidence could not establish an outcome.
+- Open and Unassessed have no status mark. The row gives a short reason when available. Unassessed means the current evidence could not establish an outcome.
 
 A project groups chats under Needs you, Failed, Working, Pinned, Chats, Waiting
 and Shelf. Ready to archive appears last in Chats. Waiting holds
@@ -121,7 +121,9 @@ event left that nobody in the chat can speed up, such as App Store review. The
 row reads "Awaiting" and names that event. Every view uses the server’s work
 summary when available. While the summary is missing, the project sidebar keeps
 an active chat in Working unless it is waiting for its machine to reconnect.
-The row shows the recorded reason when available. A running chat in Projects shows
+Ready to archive rows show just the title. Other subtitles show a short action,
+question or reason without repeating the section name. Open the chat for the full
+request. A running chat in Projects shows
 its title and any enabled run context. A required answer can coexist with
 independent work. Optional input does not force Needs you.
 Family badges use the same shared priority and identify the sub-chat supplying
@@ -205,14 +207,11 @@ server decides each chat's view, card, primary and order; the list shows them as
 given and never works them out itself.
 
 **Needs you lists every waiting chat.** Each row has the title and one line that
-says why it waits. The row itself stays uncoloured: one amber dot beside the
-section's count marks the group, red when everything in it failed. Resting rows
-end in their age, or a red mark for a failed chat. Hover a row or reach it with
-the keyboard and Reply or Retry takes its place. On a
-touch screen the action is always there as an icon. Questions come first, then
-failures, in the order Omnyo gives. With two or more failed chats, the line
-under the rows offers Retry for all of them. When the section is folded, its heading
-does.
+says why it waits. An amber dot marks the section count. Click a row to open the
+chat.
+
+Failed chats keep their red mark and individual Retry action. **Retry (N)** in
+the Failed heading retries the chats in that section, even when it’s folded.
 
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats
 they own stay out of the list in both views.

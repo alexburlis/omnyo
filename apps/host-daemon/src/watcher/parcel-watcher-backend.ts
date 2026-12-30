@@ -6,8 +6,23 @@ type ParcelWatcherCallback = Parameters<ParcelWatcherSubscribe>[1];
 
 export type ParcelWatcherEventBatch = Parameters<ParcelWatcherCallback>[1];
 
-export type ParcelWatcherSubscribeOptions =
+type NativeParcelWatcherSubscribeOptions =
   Parameters<ParcelWatcherSubscribe>[2];
+
+export type ParcelWatcherSubscribeOptions = Omit<
+  NonNullable<NativeParcelWatcherSubscribeOptions>,
+  "backend"
+> & {
+  backend?:
+    | NonNullable<NativeParcelWatcherSubscribeOptions>["backend"]
+    | "kqueue";
+};
+
+export function toNativeParcelSubscribeOptions(
+  opts?: ParcelWatcherSubscribeOptions,
+): NativeParcelWatcherSubscribeOptions {
+  return opts as NativeParcelWatcherSubscribeOptions;
+}
 
 export type ParcelAsyncSubscription = Awaited<
   ReturnType<ParcelWatcherSubscribe>
@@ -40,7 +55,11 @@ function createInProcessBackend(): ParcelWatcherBackend {
         throw new Error("Parcel watcher subscription was cancelled");
       }
 
-      const pending = parcelWatcher.subscribe(dir, callback, opts);
+      const pending = parcelWatcher.subscribe(
+        dir,
+        callback,
+        toNativeParcelSubscribeOptions(opts),
+      );
 
       if (!signal) {
         return pending;

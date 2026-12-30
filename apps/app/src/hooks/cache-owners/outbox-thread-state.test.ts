@@ -15,6 +15,7 @@ import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import {
   sidebarNavigationQueryKey,
   systemAppUpdateQueryKey,
+  threadPluginBootstrapQueryKey,
   threadQueryKey,
   threadQueuedMessagesQueryKey,
 } from "../queries/query-keys";
@@ -107,22 +108,43 @@ function fixture() {
 }
 
 describe("durable outbox thread state", () => {
-  it("shows a staged send as running immediately when connected", () => {
+  it("keeps a cached machine limit out of a new send", () => {
+    const { queryClient, idle, sidebar, begin } = fixture();
+    queryClient.setQueryData(threadPluginBootstrapQueryKey(idle.id), {
+      experimental_pluginData: [
+        {
+          pluginId: "concurrency-limit",
+          method: "getDispatchReadiness",
+          dispatchReadiness: true,
+          outcome: {
+            ok: true,
+            result: { action: "wait", reason: "1 of 1 running on host Origin" },
+          },
+        },
+      ],
+    });
+    const transaction = begin(true);
+    expect(sidebar()?.work?.activity).toMatchObject([{ kind: "queue" }]);
+    expect(sidebar()?.work?.activity[0]?.heldBy).toBeUndefined();
+    transaction.discard();
+  });
+
+  it("stages a connected send without claiming a running turn", () => {
     const { queryClient, idle, sidebar, begin } = fixture();
     const transaction = begin(true);
 
     expect(transaction.startsTurn).toBe(true);
     expect(sidebar()).toMatchObject({
-      status: "active",
-      runtime: { displayStatus: "active" },
-      queuedWork: "none",
+      status: "idle",
+      runtime: { displayStatus: "idle" },
+      queuedWork: "waiting",
     });
     expect(sidebar()?.work?.archive.recommended).toBe(false);
     expect(sidebar()?.work?.primary.label).toBe("working");
     expect(sidebar()?.work?.waits).toEqual([]);
     expect(queryClient.getQueryData(threadQueryKey(idle.id))).toMatchObject({
-      status: "active",
-      runtime: { displayStatus: "active" },
+      status: "idle",
+      runtime: { displayStatus: "idle" },
       work: { primary: { label: "working" } },
     });
 
@@ -135,7 +157,7 @@ describe("durable outbox thread state", () => {
         title: "Saved chat",
         view: "running",
         state: "working",
-        running: { label: "Working", progress: null },
+        running: { label: "Sending", progress: null },
       },
     ]);
     expect(inbox?.counts).toMatchObject({ running: 1, waiting: 0 });
@@ -187,7 +209,7 @@ describe("durable outbox thread state", () => {
     expect(readPredictedInboxSnapshot(queryClient)?.waiting).toEqual([]);
   });
 
-  it("keeps running through interim queue-dispatch reads after settle and retires on turn start or error", async () => {
+  it("follows the accepted queue through dispatch, plugin hold and error", async () => {
     const { queryClient, idle, navigation, sidebar, begin } = fixture();
     const transaction = begin(true);
 
@@ -232,10 +254,33 @@ describe("durable outbox thread state", () => {
     );
 
     expect(sidebar()).toMatchObject({
-      status: "active",
-      runtime: { displayStatus: "active" },
-      queuedWork: "none",
+      status: "idle",
+      runtime: { displayStatus: "idle" },
+      queuedWork: "waiting",
       work: { primary: { label: "working" } },
+    });
+
+    const held = {
+      ...interim,
+      work: {
+        ...interim.work,
+        activity: [
+          { ...interim.work.activity[0]!, heldBy: "concurrency-limit" },
+        ],
+      },
+    };
+
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      await readSidebarNavigation(queryClient, async () => ({
+        ...navigation,
+        projects: [{ ...navigation.projects[0]!, threads: [held] }],
+      })),
+    );
+    expect(sidebar()).toMatchObject({
+      status: "idle",
+      queuedWork: "waiting",
+      work: { activity: [{ heldBy: "concurrency-limit" }] },
     });
 
     const errored = {

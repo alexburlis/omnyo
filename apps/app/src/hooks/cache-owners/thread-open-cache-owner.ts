@@ -38,7 +38,7 @@ import {
 
 export const THREAD_OPEN_CACHE_GC_MS = 5 * 60_000;
 
-export const THREAD_OPEN_CACHE_MAX_THREADS = 4;
+export const THREAD_OPEN_CACHE_MAX_THREADS = 8;
 
 const STREAMING_BUDGET_COALESCE_MS = 2_000;
 

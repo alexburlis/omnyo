@@ -732,6 +732,40 @@ describe("ConversationMessageContent automation messages", () => {
   });
 });
 
+it("labels a pending user message until the server accepts it", () => {
+  const message = (status: "pending" | "accepted") => (
+    <MemoryRouter>
+      <ConversationMessageContent
+        role="user"
+        id="pending-send"
+        turnId={null}
+        attachments={null}
+        initiator="user"
+        mentions={[]}
+        senderThreadId={null}
+        senderThreadTitle={null}
+        senderIsPluginSideChat={false}
+        systemMessageKind="unlabeled"
+        systemMessageSubject={null}
+        text="Run this on the other machine"
+        timestamp={0}
+        threadId="thr_pending"
+        turnRequest={{
+          clientRequestId: null,
+          isGrouped: false,
+          kind: "message",
+          status,
+        }}
+      />
+    </MemoryRouter>
+  );
+
+  const view = render(message("pending"));
+  expect(screen.getByText("Sending")).toBeTruthy();
+  view.rerender(message("accepted"));
+  expect(screen.queryByText("Sending")).toBeNull();
+});
+
 describe("ConversationMessageContent undelivered automation messages", () => {
   it("names a rejected automation steer in the collapsed row", () => {
     render(

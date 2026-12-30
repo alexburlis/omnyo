@@ -212,7 +212,8 @@ describe("DesktopToastOverlayBridge", () => {
     title.textContent = "Desktop 1.2.3 ready";
     const desc = surface.appendChild(document.createElement("div"));
     desc.dataset.testid = "app-toast-description";
-    desc.textContent = "Chats keep running.";
+    desc.innerHTML =
+      'Chats keep running.<span class="sr-only">Screen reader details</span>';
     const install = surface.appendChild(document.createElement("button"));
     install.dataset.appToastAction = "soft";
     install.textContent = "Install now";
@@ -247,6 +248,82 @@ describe("DesktopToastOverlayBridge", () => {
 
     unmount();
     unregister();
+  });
+
+  it("reflows siblings from native measurements and keeps the archive link separate from Undo", async () => {
+    Object.assign(window.omnyoDesktop!, { supportsMeasuredToasts: true });
+    const browser = document.body.appendChild(document.createElement("div"));
+    placeAt(browser, { left: 700, top: 0, width: 580, height: 800 });
+    const unregister = registerLiveBrowserView(browser);
+    const toaster = document.body.appendChild(document.createElement("ol"));
+    toaster.dataset.sonnerToaster = "";
+
+    function addToast(top: number, index: number) {
+      const row = toaster.appendChild(document.createElement("li"));
+      Object.assign(row.dataset, {
+        sonnerToast: "",
+        mounted: "true",
+        visible: "true",
+        index: String(index),
+      });
+      const surface = row.appendChild(document.createElement("div"));
+      surface.dataset.appToastSurface = "";
+      placeAt(surface, { left: 900, top, width: 320, height: 60 });
+
+      return surface;
+    }
+
+    const first = addToast(64, 0);
+    first.innerHTML = '<div data-testid="app-toast-title">Finished</div>';
+    const archive = addToast(132, 1);
+    archive.innerHTML =
+      '<div data-testid="app-toast-description"><button data-toast-link title="Plan">Plan</button><span data-toast-badge aria-hidden="true">+1</span><span class="sr-only"> and 1 child thread</span></div><button data-app-toast-action="soft">Undo</button>';
+    const open = vi.fn();
+    const undo = vi.fn();
+    archive.querySelector("[data-toast-link]")!.addEventListener("click", open);
+    archive
+      .querySelector("[data-app-toast-action]")!
+      .addEventListener("click", undo);
+
+    const { unmount } = render(<DesktopToastOverlayBridge />);
+
+    try {
+      await flushFrame();
+      const state = () => setToastOverlay.mock.calls.at(-1)![0]!;
+      const [plugin, thread] = state().items;
+      expect(thread).toMatchObject({
+        description: "Plan",
+        descriptionLink: {
+          index: 1,
+          badge: "+1",
+          accessibleSuffix: "and 1 child thread",
+        },
+      });
+      emitEvent?.({ type: "action", key: thread!.key, actionIndex: 1 });
+      expect(open).toHaveBeenCalledOnce();
+      expect(undo).not.toHaveBeenCalled();
+      emitEvent?.({ type: "action", key: thread!.key, actionIndex: 0 });
+      expect(undo).toHaveBeenCalledOnce();
+
+      const initialHeight = state().bounds.height;
+
+      const resize = async (height: number, width = 320) => {
+        emitEvent?.({ type: "size", key: plugin!.key, height, width });
+        await flushFrame();
+      };
+
+      await resize(106);
+      expect(state().items[1]!.y).toBe(thread!.y + 46);
+      expect(state().bounds.height).toBe(initialHeight + 46);
+      await resize(64, 280);
+      expect(state().bounds.height).toBe(initialHeight + 46);
+      await resize(52);
+      expect(state().items[1]!.y).toBe(thread!.y - 8);
+      expect(state().bounds.height).toBe(initialHeight - 8);
+    } finally {
+      unmount();
+      unregister();
+    }
   });
 
   it("attaches no body observers or scroll listeners when no live browser view exists and avoids subtree body observation", async () => {

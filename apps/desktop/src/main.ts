@@ -202,6 +202,7 @@ import {
 import {
   createServerMenuItems,
   installApplicationMenu,
+  updateApplicationMenuState,
   type ServerMenuArgs,
 } from "./menu.js";
 
@@ -1487,6 +1488,22 @@ function focusedVersionSummary(): OmnyoDesktopVersionSummary | undefined {
   );
 }
 
+let lastBroadcastServerChoicesJson: string | null = null;
+
+function applyApplicationMenuStateInPlace(): boolean {
+  if (menuOpenCount > 0) {
+    menuRefreshPending = true;
+
+    return true;
+  }
+
+  return updateApplicationMenuState(
+    applicationMenuStates.get(
+      BrowserWindow.getFocusedWindow()?.webContents.id ?? -1,
+    ),
+  );
+}
+
 function refreshApplicationMenu(): void {
   if (menuOpenCount > 0) {
     menuRefreshPending = true;
@@ -1495,14 +1512,19 @@ function refreshApplicationMenu(): void {
   }
 
   const choices = listServerChoices();
+  const choicesJson = JSON.stringify(choices);
 
-  for (const browserWindow of BrowserWindow.getAllWindows()) {
-    if (applicationWindowWebContentsIds.has(browserWindow.webContents.id)) {
-      sendToApplicationRenderer(
-        browserWindow,
-        OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
-        choices,
-      );
+  if (choicesJson !== lastBroadcastServerChoicesJson) {
+    lastBroadcastServerChoicesJson = choicesJson;
+
+    for (const browserWindow of BrowserWindow.getAllWindows()) {
+      if (applicationWindowWebContentsIds.has(browserWindow.webContents.id)) {
+        sendToApplicationRenderer(
+          browserWindow,
+          OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
+          choices,
+        );
+      }
     }
   }
 
@@ -3472,7 +3494,10 @@ function registerDesktopUpdateIpc(): void {
   app.on("browser-window-focus", (_event, window) => {
     if (applicationWindowWebContentsIds.has(window.webContents.id))
       lastFocusedApplicationWindowId = window.id;
-    scheduleApplicationMenuRefresh();
+
+    if (!applyApplicationMenuStateInPlace()) {
+      scheduleApplicationMenuRefresh();
+    }
   });
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
@@ -3487,7 +3512,10 @@ function registerDesktopUpdateIpc(): void {
       )
         return;
       applicationMenuStates.set(event.sender.id, parsed.data);
-      scheduleApplicationMenuRefresh();
+
+      if (!applyApplicationMenuStateInPlace()) {
+        scheduleApplicationMenuRefresh();
+      }
     },
   );
   trustedApplicationIpc.on(

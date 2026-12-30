@@ -67,7 +67,7 @@ async function pruneCompletedRunArtifacts(
     if (!match) continue;
     const runId = match[1];
 
-    if (!runId) continue;
+    if (!runId || name === `${runId}.json`) continue;
 
     let info;
 

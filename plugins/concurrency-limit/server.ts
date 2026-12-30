@@ -16,10 +16,13 @@ import {
 } from "./contract.js";
 import {
   automaticHostLimit,
+  isCheckoutSlotAvailable,
   MAX_LIMIT_VALUE,
+  normalizeCheckoutKey,
   parseLimitValue,
   resolveEffectiveHostLimit,
   resolveHostLimit,
+  type HostLoadInput,
   type MemoryPressureTier,
 } from "./limits.js";
 import {
@@ -519,11 +522,104 @@ export default async function concurrencyLimitPlugin(
   >["hosts"][number];
 
   const hostPressureByHostId = new Map<string, MemoryPressureTier>();
+
+  const hostLoadByHostId = new Map<
+    string,
+    { loadavg1m: number; availableParallelism: number; at: number }
+  >();
+
   const healthByHostId = new Map<string, Health>();
   const confirmedFacts = new Set<string>();
 
   function fresh(at: number | null | undefined, now: number): boolean {
     return at != null && at <= now && now - at < MACHINE_STALE_MS;
+  }
+
+  function loadFor(hostId: string, now = Date.now()): HostLoadInput | null {
+    const sample = hostLoadByHostId.get(hostId);
+
+    if (!sample || !fresh(sample.at, now)) return null;
+
+    return {
+      loadavg1m: sample.loadavg1m,
+      availableParallelism: sample.availableParallelism,
+    };
+  }
+
+  function resolveCheckoutKeyForEnvironment(
+    hostId: string | null,
+    environment:
+      | {
+          environmentProviderId?: string | null;
+          path?: string | null;
+          isWorktree?: boolean;
+        }
+      | null
+      | undefined,
+  ): string | null {
+    if (
+      !environment ||
+      environment.environmentProviderId !== "project-checkout" ||
+      environment.isWorktree === true
+    ) {
+      return null;
+    }
+
+    return normalizeCheckoutKey(hostId, environment.path ?? null);
+  }
+
+  function resolveProjectLocalPathForHost(
+    project: {
+      sources?: readonly {
+        type?: string;
+        hostId?: string;
+        path?: string;
+      }[];
+    },
+    hostId: string,
+  ): string | null {
+    const source = Array.isArray(project.sources)
+      ? project.sources.find(
+          (candidate) =>
+            candidate.type === "local_path" &&
+            candidate.hostId === hostId &&
+            typeof candidate.path === "string" &&
+            candidate.path.length > 0,
+        )
+      : undefined;
+
+    return source?.path ?? null;
+  }
+
+  function resolveCheckoutKeyForDispatch(
+    hostId: string | null,
+    dispatch: MessageDispatchHookContext | false,
+  ): string | null {
+    if (!dispatch || hostId === null) return null;
+
+    if (dispatch.environment !== null) {
+      return resolveCheckoutKeyForEnvironment(hostId, dispatch.environment);
+    }
+
+    if (
+      dispatch.environmentIntent?.kind === "provider" &&
+      dispatch.environmentIntent.environmentProviderId === "project-checkout"
+    ) {
+      const projectWithSources = dispatch.project as {
+        sources?: readonly {
+          type?: string;
+          hostId?: string;
+          path?: string;
+        }[];
+      };
+
+      return normalizeCheckoutKey(
+        hostId,
+        resolveProjectLocalPathForHost(projectWithSources, hostId),
+      );
+    }
+
+    return null;
   }
 
   function receiverProblem(hostId: string, now = Date.now()): string | null {
@@ -634,6 +730,7 @@ export default async function concurrencyLimitPlugin(
             effectiveLimit: resolveEffectiveHostLimit(
               resolved.limit,
               hostPressureByHostId.get(id) ?? null,
+              loadFor(id),
             ),
             override: resolved.mode === "override" ? resolved.limit : null,
             facts: facts.get(id) ?? null,
@@ -1300,7 +1397,53 @@ export default async function concurrencyLimitPlugin(
 
       for (const id of previous.keys()) {
         hostPressureByHostId.delete(id);
+        hostLoadByHostId.delete(id);
         changed = true;
+      }
+
+      const loadTargets = entries.filter(
+        (entry) =>
+          entry.status !== "unreachable" && fresh(entry.lastWorkerAt, now),
+      );
+
+      if (loadTargets.length > 0) {
+        const previousLimits = new Map(
+          loadTargets.map((entry) => [
+            entry.hostId,
+            effectiveLimitFor(entry.hostId),
+          ]),
+        );
+
+        await Promise.all(
+          loadTargets.map(async (entry) => {
+            try {
+              const sample = await hostClient.call("getLoadAverage", null, {
+                hostId: entry.hostId,
+                ...(signal ? { signal } : {}),
+              });
+
+              if (signal?.aborted || cycle !== healthCycle) return;
+              hostLoadByHostId.set(entry.hostId, {
+                loadavg1m: sample.loadavg1m,
+                availableParallelism: sample.availableParallelism,
+                at: Date.now(),
+              });
+            } catch {
+              if (signal?.aborted || cycle !== healthCycle) return;
+              hostLoadByHostId.delete(entry.hostId);
+            }
+          }),
+        );
+
+        if (signal?.aborted || cycle !== healthCycle) return { changed: false };
+
+        for (const entry of loadTargets) {
+          if (
+            previousLimits.get(entry.hostId) !== effectiveLimitFor(entry.hostId)
+          ) {
+            changed = true;
+          }
+        }
       }
 
       if (changed) {
@@ -1403,10 +1546,12 @@ export default async function concurrencyLimitPlugin(
             confirmedFacts.clear();
             healthByHostId.clear();
             hostPressureByHostId.clear();
+            hostLoadByHostId.clear();
           } else {
             confirmedFacts.delete(hostId);
             healthByHostId.delete(hostId);
             hostPressureByHostId.delete(hostId);
+            hostLoadByHostId.delete(hostId);
           }
 
           healthCycle += 1;
@@ -1495,6 +1640,9 @@ export default async function concurrencyLimitPlugin(
   const reportedNoTarget = new Set<string>();
   const heldHome = new Map<string, string>();
   const maintenanceThreadIds = new Set<string>();
+  const checkoutKeyByThreadId = new Map<string, string | null>();
+  const waitingCheckoutKeys = new Map<string, string>();
+  const hydratingCheckoutThreads = new Set<string>();
 
   const fairWaiters = new Map<
     string,
@@ -1506,6 +1654,7 @@ export default async function concurrencyLimitPlugin(
     {
       userId: string | null;
       hostId: string | null;
+      checkoutKey: string | null;
       timer: ReturnType<typeof setTimeout>;
     }
   >();
@@ -1526,6 +1675,9 @@ export default async function concurrencyLimitPlugin(
     fairWaiters.delete(threadId);
     releaseStart(threadId);
     waiting.delete(threadId);
+    waitingCheckoutKeys.delete(threadId);
+    checkoutKeyByThreadId.delete(threadId);
+    hydratingCheckoutThreads.delete(threadId);
     reservations.delete(threadId);
     cooldownUntil.delete(threadId);
     noTargetAttempts.delete(threadId);
@@ -1552,7 +1704,11 @@ export default async function concurrencyLimitPlugin(
   function occupiedSlots(running: RunningThreads, threadId: string) {
     const rows = new Map<
       string,
-      { hostId: string | null; userId: string | null }
+      {
+        hostId: string | null;
+        userId: string | null;
+        checkoutKey: string | null;
+      }
     >();
 
     const team =
@@ -1569,6 +1725,7 @@ export default async function concurrencyLimitPlugin(
         rows.set(id, {
           hostId: reservation.hostId,
           userId: team?.getThreadOwnerUserId(id) ?? null,
+          checkoutKey: null,
         });
     }
 
@@ -1580,12 +1737,57 @@ export default async function concurrencyLimitPlugin(
       rows.set(thread.id, {
         hostId: thread.hostId,
         userId: team?.getThreadOwnerUserId(thread.id) ?? null,
+        checkoutKey: checkoutKeyByThreadId.get(thread.id) ?? null,
       });
     }
 
     rows.delete(threadId);
 
     return [...rows.values()];
+  }
+
+  async function hydrateCheckoutKeys(
+    running: RunningThreads,
+    hostId: string,
+    excludeThreadId: string,
+  ): Promise<void> {
+    const missing = running.filter(
+      (entry) =>
+        entry.id !== excludeThreadId &&
+        entry.hostId === hostId &&
+        !checkoutKeyByThreadId.has(entry.id),
+    );
+
+    if (missing.length === 0) return;
+
+    await Promise.all(
+      missing.map(async (entry) => {
+        hydratingCheckoutThreads.add(entry.id);
+
+        try {
+          const result = await api.sdk.threads.get({
+            threadId: entry.id,
+            include: "environment",
+          });
+
+          if (!hydratingCheckoutThreads.has(entry.id)) return;
+
+          const environment =
+            "environment" in result ? result.environment : null;
+
+          checkoutKeyByThreadId.set(
+            entry.id,
+            resolveCheckoutKeyForEnvironment(entry.hostId, environment),
+          );
+        } catch {
+          if (hydratingCheckoutThreads.has(entry.id)) {
+            checkoutKeyByThreadId.set(entry.id, null);
+          }
+        } finally {
+          hydratingCheckoutThreads.delete(entry.id);
+        }
+      }),
+    );
   }
 
   function limitFor(hostId: string): number {
@@ -1600,6 +1802,7 @@ export default async function concurrencyLimitPlugin(
     return resolveEffectiveHostLimit(
       limitFor(hostId),
       hostPressureByHostId.get(hostId) ?? null,
+      loadFor(hostId),
     );
   }
 
@@ -1790,8 +1993,13 @@ export default async function concurrencyLimitPlugin(
 
         if (
           !problem &&
-          admission(threadId, { id: origin, name: originName }, occupied, false)
-            .action === "proceed"
+          admission(
+            threadId,
+            { id: origin, name: originName },
+            occupied,
+            false,
+            waitingCheckoutKeys.get(threadId) ?? null,
+          ).action === "proceed"
         )
           return;
 
@@ -2088,27 +2296,36 @@ export default async function concurrencyLimitPlugin(
 
     const running = await listCountedRunning();
     const threadId = context.thread.id;
-    const occupied = occupiedSlots(running, threadId);
 
-    if (
-      dispatch &&
-      host &&
-      (context.thread.status === "pending" ||
-        dispatch.experimental_startPlacement !== undefined)
-    ) {
-      const moved = dispatch.experimental_startPlacement === "moved";
+    const checkoutKey = resolveCheckoutKeyForDispatch(
+      host?.id ?? null,
+      dispatch,
+    );
+
+    if (checkoutKey !== null && host !== null) {
+      await hydrateCheckoutKeys(running, host.id, threadId);
+    }
+
+    const occupied = occupiedSlots(running, threadId);
+    let canOverflow = false;
+
+    if (dispatch && host) {
+      const { overflow } = configuration;
+      const placement = dispatch.experimental_startPlacement;
+      const moved = placement === "moved";
 
       const movable =
-        dispatch.experimental_startPlacement === "movable" &&
-        activeOrigin(configuration.overflow, host.id);
+        placement === "movable" && activeOrigin(overflow, host.id);
 
       if (moved || movable) {
+        const intent = executionIntent(dispatch.input.text);
+        canOverflow = movable && !intent.keepLocal;
         await ensureFreshHealth({ staleWhileRevalidate: true });
 
         const problem = placementProblem(
           host.id,
           dispatch.project.id,
-          executionIntent(dispatch.input.text),
+          intent,
           moved,
         );
 
@@ -2116,17 +2333,30 @@ export default async function concurrencyLimitPlugin(
           return waitReason(
             `Waiting for a compatible machine. ${host.name || host.id} (${problem})`,
           );
+      } else if (
+        placement === "movable" &&
+        overflow.enabled &&
+        overflow.origins === undefined
+      ) {
+        canOverflow = homeMachineWord(dispatch.input.text) === null;
       }
     }
 
-    return admission(threadId, host, occupied, dispatch !== false);
+    return admission(
+      threadId,
+      host,
+      occupied,
+      dispatch && { canOverflow },
+      checkoutKey,
+    );
   }
 
   function admission(
     threadId: string,
     host: { id: string; name: string } | null,
     occupied: ReturnType<typeof occupiedSlots>,
-    dispatch: boolean,
+    dispatch: false | { canOverflow: boolean },
+    checkoutKey: string | null = null,
   ): DispatchReadiness {
     const team = api.experimental_team;
     const members = team?.listMembers() ?? [];
@@ -2156,12 +2386,33 @@ export default async function concurrencyLimitPlugin(
       return waiting(waitDecision(globalLimit, "all hosts"));
     }
 
+    const placementWait =
+      dispatch && dispatch.canOverflow
+        ? waitReason("Waiting for a free slot on an eligible machine")
+        : null;
+
     const onHost = occupied.filter((entry) => entry.hostId === hostId);
     const hostLimit = host === null ? null : effectiveLimitFor(host.id);
 
     if (host !== null && hostLimit !== null && onHost.length >= hostLimit) {
       return waiting(
-        waitDecision(hostLimit, `host ${host.name.trim() || host.id}`),
+        placementWait ??
+          waitDecision(hostLimit, `host ${host.name.trim() || host.id}`),
+      );
+    }
+
+    const checkoutAvailability = isCheckoutSlotAvailable({
+      occupied,
+      checkoutKey,
+      load: host === null ? null : loadFor(host.id),
+    });
+
+    if (!checkoutAvailability.allowed) {
+      return waiting(
+        placementWait ?? {
+          action: "wait",
+          reason: `Waiting for checkout slot (${checkoutAvailability.limit} of ${checkoutAvailability.limit} running on this checkout)`,
+        },
       );
     }
 
@@ -2226,8 +2477,16 @@ export default async function concurrencyLimitPlugin(
     if (dispatch) {
       fairWaiters.delete(threadId);
       reservations.delete(threadId);
+      waitingCheckoutKeys.delete(threadId);
 
-      if (starts.get(threadId)?.hostId !== hostId) {
+      if (checkoutKey !== null) {
+        checkoutKeyByThreadId.set(threadId, checkoutKey);
+      }
+
+      if (
+        starts.get(threadId)?.hostId !== hostId ||
+        starts.get(threadId)?.checkoutKey !== checkoutKey
+      ) {
         releaseStart(threadId);
 
         if (userId !== null) lastAdmission.set(userId, ++admissionOrder);
@@ -2244,7 +2503,7 @@ export default async function concurrencyLimitPlugin(
         }, RESERVATION_MS);
 
         timer.unref();
-        starts.set(threadId, { userId, hostId, timer });
+        starts.set(threadId, { userId, hostId, checkoutKey, timer });
       }
     }
 
@@ -2263,10 +2522,23 @@ export default async function concurrencyLimitPlugin(
     const decision = await readDispatchReadiness(context, context);
     const id = context.thread.id;
 
-    if (decision.action === "proceed") waiting.delete(id);
-    else if (
-      context.thread.status === "pending" ||
-      context.experimental_startPlacement !== undefined
+    if (decision.action === "proceed") {
+      waiting.delete(id);
+      waitingCheckoutKeys.delete(id);
+    } else {
+      const checkoutKey = resolveCheckoutKeyForDispatch(
+        context.host?.id ?? null,
+        context,
+      );
+
+      if (checkoutKey !== null) waitingCheckoutKeys.set(id, checkoutKey);
+      else waitingCheckoutKeys.delete(id);
+    }
+
+    if (
+      decision.action !== "proceed" &&
+      (context.thread.status === "pending" ||
+        context.experimental_startPlacement !== undefined)
     ) {
       if (context.experimental_startPlacement === "moved")
         waiting.set(id, { kind: "moved" });

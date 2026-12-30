@@ -1,3 +1,4 @@
+import { checkArchiveScope } from "../../services/threads/archive-scope.js";
 import { composerPredictionsId } from "../../services/threads/thread-completion.js";
 import {
   getThreadConversationSequences,
@@ -75,21 +76,59 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
           const hold = contribution.signals.postponement;
 
           if (hold && hold.until === null) {
-            const previous = current.archive.dismissal;
-
-            if (previous && !current.archive.recommended) return false;
+            if (current.archive.dismissal) return false;
 
             const inputSeq =
               getThreadConversationSequences(deps.db, [threadId])[threadId]
                 ?.lastInput ?? 0;
 
-            hold.archiveDismissal = { count: previous ? 2 : 1, inputSeq };
+            hold.archiveDismissal = { count: 1, inputSeq };
+            nextGoal ??= current.archive.verifiedObjective;
+          }
+        }
 
-            if (!previous) nextGoal ??= current.archive.verifiedObjective;
+        let scopeChanged = false;
 
-            if (previous)
-              hold.reason =
-                "Archive suggestions paused. Use omnyo tidy resume to re-enable them.";
+        if (
+          contribution.kind === "assessment" &&
+          contribution.assessment.availability === "available" &&
+          (pluginId === composerPredictionsId ||
+            contribution.assessment.archiveReady)
+        ) {
+          const assessment = contribution.assessment;
+          const previous = current.archive.commitments;
+
+          const { tasks, covered } = checkArchiveScope(
+            deps.db,
+            threadId,
+            assessment,
+            previous,
+          );
+
+          if (assessment.archiveReady && !covered) {
+            assessment.archiveReady = false;
+            assessment.reason =
+              "Each request needs verified evidence or an explicit cancellation.";
+          }
+
+          if (
+            tasks.length &&
+            JSON.stringify(previous) !== JSON.stringify(tasks)
+          ) {
+            const saved = patchThreadPluginMetadata(deps.db, {
+              threadId,
+              pluginId: composerPredictionsId,
+              set: { archiveCommitments: tasks },
+              remove: [],
+            });
+
+            if (!saved.ok)
+              throw new ApiError(
+                409,
+                "invalid_request",
+                "Could not retain the requested tasks",
+              );
+            scopeChanged = true;
           }
         }
 
@@ -137,7 +176,7 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
           return true;
         }
 
-        return published;
+        return published || scopeChanged;
       },
       { behavior: "immediate" },
     );

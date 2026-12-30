@@ -3246,7 +3246,7 @@ describe("PromptBoxInternal size controls", () => {
     ],
   ] as const)(
     "limits the %s composer to 20% until the edge is clicked, then resets on clear",
-    (layout, expandedHeight) => {
+    async (layout, expandedHeight) => {
       const onSubmit = vi.fn();
       const props = { editorLayout: layout, onSubmit, autoFocus: false };
       const view = renderBox(props);
@@ -3275,6 +3275,7 @@ describe("PromptBoxInternal size controls", () => {
       });
       const draft = { ...props, value: "A long draft".repeat(100) };
       rerenderBox(view, draft);
+      await nextAnimationFrame();
       expect(scroller.style.getPropertyValue("--composer-chrome-height")).toBe(
         "46px",
       );
@@ -7510,7 +7511,10 @@ describe("PromptBoxInternal command typeahead submit", () => {
     description: "Review a PR",
   });
 
-  function renderCommandPromptBox(suggestion: ProviderCommandSuggestion) {
+  function renderCommandPromptBox(
+    suggestion: ProviderCommandSuggestion,
+    resolver?: TypeaheadConfig["command"]["resolver"],
+  ) {
     const onSubmit = vi.fn();
     const changes: PromptChange[] = [];
     const promptBoxRef = createRef<PromptBoxHandle>();
@@ -7533,9 +7537,14 @@ describe("PromptBoxInternal command typeahead submit", () => {
               setMentionRanges(nextMentions);
             },
             onSubmit,
-            typeahead: buildTypeaheadConfig({
-              commandSuggestions: [suggestion],
-            }),
+            typeahead: {
+              ...buildTypeaheadConfig(),
+              command: {
+                ...buildTypeaheadConfig({ commandSuggestions: [suggestion] })
+                  .command,
+                resolver,
+              },
+            },
             promptBoxRef,
           })}
         />
@@ -7559,6 +7568,56 @@ describe("PromptBoxInternal command typeahead submit", () => {
     await act(async () => {});
     await waitFor(() => expect(screen.queryByText(name)).not.toBeNull());
   }
+
+  it("compares skill versions in place, goes back and keeps an offline selection in the draft", async () => {
+    const choices = ["Global", "Mac Pro"].map((label, i) => ({
+      label,
+      kind: i ? ("device" as const) : ("global" as const),
+      id: String(i).repeat(64),
+      description: "Check files",
+    }));
+
+    const suggestion = { ...userSkillSuggestion, skillChoices: choices };
+
+    const verified = choices.map(({ label, id }) => ({
+      ...suggestion,
+      skillSelection: { label, id, revision: id, version: 1 as const },
+    }));
+
+    const verify = vi.fn().mockResolvedValue(verified);
+
+    const { changes, onSubmit, promptBoxRef } = renderCommandPromptBox(
+      suggestion,
+      { key: "target", verify, notice: null, offline: [], retry: vi.fn() },
+    );
+
+    const key = async (key: string) => {
+      await act(async () => {
+        fireEvent.keyDown(getPromptEditorElement(), { key });
+      });
+    };
+
+    await openCommandMenu(promptBoxRef, "/rev", "review");
+    expect(screen.getByText("2 sources ›")).toBeTruthy();
+    await key("Enter");
+    expect(screen.getByText("Mac Pro")).toBeTruthy();
+    expect(latestValue(changes)).toBe("/rev");
+    await key("Escape");
+    expect(screen.getByText("review")).toBeTruthy();
+    await key("Enter");
+    await key("ArrowDown");
+    await key("Enter");
+    expect(latestValue(changes)).toBe("/review ");
+    expect(latestChange(changes)?.mentions[0]?.resource).toMatchObject({
+      skillSelection: verified[1]!.skillSelection,
+    });
+    verify.mockResolvedValueOnce([verified[0]]);
+    await key("Enter");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(latestValue(changes)).toBe("/review ");
+    await key("Enter");
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
 
   it("waits for the objective after accepting a built-in /goal with Enter", async () => {
     const { changes, onSubmit, promptBoxRef } = renderCommandPromptBox(

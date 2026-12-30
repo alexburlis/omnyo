@@ -18,9 +18,9 @@ type SnapshotInvalidationState =
   | { kind: "waiting-for-active"; unsubscribe: () => void }
   | { kind: "canceling-active" };
 
-const BACKGROUND_SNAPSHOT_INVALIDATION_DEBOUNCE_MS = 250;
+const BACKGROUND_SNAPSHOT_INVALIDATION_DEBOUNCE_MS = 50;
 
-const BACKGROUND_SNAPSHOT_INVALIDATION_MIN_INTERVAL_MS = 750;
+const BACKGROUND_SNAPSHOT_INVALIDATION_MIN_INTERVAL_MS = 250;
 
 export function createSnapshotInvalidator(queryKey: QueryKey) {
   const refreshStates = new WeakMap<QueryClient, SnapshotInvalidationState>();
@@ -100,6 +100,7 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
               }
 
               refreshStates.delete(queryClient);
+              lastBackgroundRefetchAt.set(queryClient, Date.now());
               void queryClient.refetchQueries(
                 { ...filters, type: "active" },
                 { cancelRefetch: false },
@@ -112,7 +113,16 @@ export function createSnapshotInvalidator(queryKey: QueryKey) {
         if (queryClient.isFetching(filters) > 0) {
           let active = true;
 
-          const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+          const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+            if (
+              event.type === "observerAdded" ||
+              event.type === "observerRemoved" ||
+              event.type === "observerOptionsUpdated" ||
+              event.type === "observerResultsUpdated"
+            ) {
+              return;
+            }
+
             if (!active || queryClient.isFetching(filters) > 0) {
               return;
             }

@@ -1,11 +1,26 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
+export const commitmentsSchema = z
+  .array(
+    z
+      .object({
+        requestSeq: z.number().int().nonnegative(),
+        task: z.string().trim().min(1).max(120),
+        status: z.enum(["verified", "open", "cancelled"]),
+        evidence: z.string().trim().max(180),
+        referenceSeq: z.number().int().nonnegative().nullable(),
+      })
+      .strict(),
+  )
+  .max(64);
+
 const archiveReadinessSchema = z
   .object({
     ready: z.boolean(),
     objective: z
       .object({
+        commitments: commitmentsSchema.optional(),
         goal: z.string().trim().min(1).max(160),
         status: z.enum(["fulfilled", "ongoing", "uncertain"]),
       })

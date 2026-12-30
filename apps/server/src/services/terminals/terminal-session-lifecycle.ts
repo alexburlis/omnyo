@@ -83,6 +83,8 @@ const HOST_HOME_INITIAL_CWD = "~";
 
 const BROWSER_TERMINAL_REPLAY_MAX_BYTES = 512 * 1024;
 
+const DEFAULT_TERMINAL_OUTPUT_TAIL_BYTES = 128 * 1024;
+
 const TERMINAL_EXIT_RETENTION_MINUTES = Math.round(
   HOST_DAEMON_TERMINAL_EXIT_RETENTION_MS / 60_000,
 );
@@ -1553,6 +1555,9 @@ export class TerminalSessionLifecycle {
       terminalId: args.session.id,
     }).promise;
 
+    const effectiveTailBytes =
+      args.query.tailBytes ?? DEFAULT_TERMINAL_OUTPUT_TAIL_BYTES;
+
     const sent = this.options.hub.sendDaemonSessionMessage(
       args.daemonSessionId,
       {
@@ -1563,8 +1568,7 @@ export class TerminalSessionLifecycle {
         ...(args.query.limitChunks === undefined
           ? {}
           : { limitChunks: args.query.limitChunks }),
-        tailBytes:
-          args.query.tailBytes ?? HOST_DAEMON_TERMINAL_SCROLLBACK_MAX_BYTES,
+        tailBytes: effectiveTailBytes,
       },
     );
 
@@ -1581,7 +1585,7 @@ export class TerminalSessionLifecycle {
 
     const bounded = applyTerminalOutputBounds({
       chunks: replay.chunks.map(toTerminalOutputChunk),
-      query: args.query,
+      query: { ...args.query, tailBytes: effectiveTailBytes },
       replayNextSeq: replay.nextSeq,
       requestedSinceSeq,
     });

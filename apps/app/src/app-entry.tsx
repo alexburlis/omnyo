@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { memo, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
@@ -78,6 +78,8 @@ void startSendOutbox(appQueryClient).catch((error: unknown) => {
   });
 });
 
+const MemoAppToaster = memo(AppToaster);
+
 function renderApp(): void {
   createRoot(document.getElementById("root")!, {
     onUncaughtError: createRootErrorHandler((error, errorInfo) => {
@@ -99,8 +101,8 @@ function renderApp(): void {
         <QueryClientProvider client={appQueryClient}>
           <BrowserRouter useTransitions={false}>
             <App />
-            <AppToaster />
           </BrowserRouter>
+          <MemoAppToaster />
         </QueryClientProvider>
       </AppErrorBoundary>
     </StrictMode>,

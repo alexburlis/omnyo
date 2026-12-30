@@ -1,3 +1,4 @@
+import { isMissingWatchPath } from "./watcher/watch-error.js";
 import {
   catalogWatchTouches,
   type CatalogWatch,
@@ -40,11 +41,13 @@ function orderedWatches(watches: CatalogWatch[]): CatalogWatch[] {
     .map((watch) => ({
       rootPath: watch.rootPath,
       ignoredPaths: [...watch.ignoredPaths].sort(),
+      ...(watch.shallow ? { shallow: true } : {}),
       targets: [...watch.targets].sort((a, b) => a.path.localeCompare(b.path)),
     }))
     .sort(
       (a, b) =>
         a.rootPath.localeCompare(b.rootPath) ||
+        Number(Boolean(a.shallow)) - Number(Boolean(b.shallow)) ||
         JSON.stringify(a.ignoredPaths).localeCompare(
           JSON.stringify(b.ignoredPaths),
         ),
@@ -127,7 +130,13 @@ export class CatalogWatchOwner {
           const leases = key === entry.snapshotKey ? entry.leases : staged;
 
           for (const lease of leases) {
-            if (lease.subscription.error) throw lease.subscription.error;
+            if (lease.subscription.error) {
+              if (!isMissingWatchPath(lease.subscription.error.message))
+                throw lease.subscription.error;
+              this.invalidateReader(entry.scope);
+
+              return result;
+            }
           }
 
           if (version !== entry.version) continue;
@@ -151,6 +160,17 @@ export class CatalogWatchOwner {
           await Promise.all(
             staged.map(({ subscription }) => subscription.ready),
           );
+        } catch (error) {
+          if (!(error instanceof Error) || !isMissingWatchPath(error.message))
+            throw error;
+          this.requireInterest(entry);
+          this.invalidateReader(entry.scope);
+          await this.release(staged);
+          staged = [];
+          stagedKey = null;
+
+          if (attempt === 2) return result;
+          continue;
         } finally {
           await this.release(previous);
         }
@@ -195,7 +215,12 @@ export class CatalogWatchOwner {
   }
 
   private acquire(entry: Interest, watch: CatalogWatch): Lease {
-    const key = JSON.stringify([watch.rootPath, watch.ignoredPaths]);
+    const key = JSON.stringify([
+      watch.rootPath,
+      watch.ignoredPaths,
+      watch.shallow === true,
+    ]);
+
     let subscription = this.subscriptions.get(key);
 
     if (!subscription) {
@@ -226,6 +251,7 @@ export class CatalogWatchOwner {
       state.stop = start.call(this.watcher, {
         rootPath: watch.rootPath,
         ignoredPaths: watch.ignoredPaths,
+        ...(watch.shallow ? { shallow: true } : {}),
         onReady: () => {
           const recovered = state.error !== null;
           state.error = null;

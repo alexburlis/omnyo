@@ -11,6 +11,7 @@ import {
 } from "./thread-list-cache-data";
 import { bumpDiffPatchEvictionGeneration } from "./environment-diff-patch-cache-owner";
 import { patchCachedQueryData } from "./cache-effect-utils";
+import { applyOptimisticReadFloor } from "./thread-read-queue";
 import { readCachedSidebarBootstrap } from "@/lib/sidebar-bootstrap-cache";
 import {
   getComposerThreadStateGeneration,
@@ -818,19 +819,27 @@ export function replaceCachedThreadListEntry(
       ? list.map((thread) =>
           thread.id !== entry.id
             ? thread
-            : placementCurrent
-              ? reconcileComposerThreadState(
-                  queryClient,
-                  entry.id,
-                  thread,
-                  entry,
-                )
-              : entry.updatedAt < thread.updatedAt
-                ? thread
-                : reconcileComposerThreadState(queryClient, entry.id, thread, {
-                    ...thread,
-                    work: entry.work,
-                  }),
+            : applyOptimisticReadFloor(
+                queryClient,
+                placementCurrent
+                  ? reconcileComposerThreadState(
+                      queryClient,
+                      entry.id,
+                      thread,
+                      entry,
+                    )
+                  : entry.updatedAt < thread.updatedAt
+                    ? thread
+                    : reconcileComposerThreadState(
+                        queryClient,
+                        entry.id,
+                        thread,
+                        {
+                          ...thread,
+                          work: entry.work,
+                        },
+                      ),
+              ),
         )
       : list,
   );
@@ -900,14 +909,19 @@ function captureThreadListRead(
         getComposerThreadStateGeneration(queryClient, thread.id) > generation ||
         hasPendingComposerThreadState(queryClient, thread.id);
 
-      if (stale && cached !== undefined) return cached;
+      if (stale && cached !== undefined) {
+        return applyOptimisticReadFloor(queryClient, cached);
+      }
 
-      return reconcileComposerThreadState(
+      return applyOptimisticReadFloor(
         queryClient,
-        thread.id,
-        cached,
-        thread,
-        stale ? "stale-read" : "fresh-read",
+        reconcileComposerThreadState(
+          queryClient,
+          thread.id,
+          cached,
+          thread,
+          stale ? "stale-read" : "fresh-read",
+        ),
       );
     });
   };
@@ -974,14 +988,19 @@ export async function readThreadState<
     generation !== getComposerThreadStateGeneration(queryClient, threadId) ||
     hasPendingComposerThreadState(queryClient, threadId);
 
-  if (stale && current !== undefined) return { ...response, ...current };
+  if (stale && current !== undefined) {
+    return applyOptimisticReadFloor(queryClient, { ...response, ...current });
+  }
 
-  return reconcileComposerThreadState(
+  return applyOptimisticReadFloor(
     queryClient,
-    threadId,
-    current ? { ...response, ...current } : undefined,
-    response,
-    stale ? "stale-read" : "fresh-read",
+    reconcileComposerThreadState(
+      queryClient,
+      threadId,
+      current ? { ...response, ...current } : undefined,
+      response,
+      stale ? "stale-read" : "fresh-read",
+    ),
   );
 }
 

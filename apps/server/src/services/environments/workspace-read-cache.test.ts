@@ -330,6 +330,39 @@ describe("WorkspaceReadCaches", () => {
     expect(await primed.readBoth()).toEqual({ status: 3, pullRequest: 3 });
   });
 
+  it("serves stale status immediately after markStaleHost while refreshing in the background", async () => {
+    const hub = createFakeHub();
+    const clock = createClock();
+    const caches = new WorkspaceReadCaches({ hub, now: clock.now });
+
+    const updatedStatus = {
+      outcome: "unavailable" as const,
+      failure: {
+        code: "unknown" as const,
+        workspacePath: "/tmp/env-1-after-write",
+        message: "updated",
+      },
+    };
+
+    const statusLoads = createCounter<typeof statusResult>([]);
+    const first = caches.status.read({ ...READ, load: statusLoads.load });
+    statusLoads.loads[0]?.resolve(statusResult);
+    expect(await first).toEqual(statusResult);
+
+    caches.markStaleHost("host-1");
+
+    const swr = await caches.status.read({ ...READ, load: statusLoads.load });
+    expect(swr).toEqual(statusResult);
+    expect(statusLoads.loads).toHaveLength(2);
+
+    statusLoads.loads[1]?.resolve(updatedStatus);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(
+      await caches.status.read({ ...READ, load: statusLoads.load }),
+    ).toEqual(updatedStatus);
+  });
+
   it("serves stale status immediately on git-refs-changed while refreshing in the background and hard-invalidates on delete", async () => {
     const hub = createFakeHub();
     const clock = createClock();

@@ -531,7 +531,7 @@ describe("provider model catalog store", () => {
       const pushes = capturePushes(harness);
       const held = createDeferredPromise<HostRpcHandlerResult>();
 
-      host.clock.now += 10 * MINUTE;
+      host.clock.now += 30 * MINUTE;
       host.setAnswer(() => held.promise);
 
       const [first, second] = await Promise.all([
@@ -551,7 +551,7 @@ describe("provider model catalog store", () => {
       await settleTimers();
       expect(pushes).toEqual([host.hostId]);
 
-      host.clock.now += 10 * MINUTE;
+      host.clock.now += 30 * MINUTE;
       host.setAnswer(() => catalogAnswer(modelList("claude-next")));
       await host.read("claude-code");
       await vi.waitFor(() => {
@@ -639,7 +639,7 @@ describe("provider model catalog store", () => {
           host.setAnswer(() => answer);
         }
 
-        host.clock.now += 10 * MINUTE;
+        host.clock.now += 30 * MINUTE;
         await host.read("claude-code");
         await vi.waitFor(() => {
           expect(logLines(SETTLED)).toHaveLength(2);
@@ -699,9 +699,14 @@ describe("provider model catalog store", () => {
       claudeAnswer = () => held.promise;
       expect(await readError("codex")).toBe("auth_required");
       expect(await readError("claude-code")).toBe("timeout");
+      expect(host.listRequests("codex")).toHaveLength(1);
+      await vi.waitFor(() => {
+        expect(host.listRequests("claude-code")).toHaveLength(2);
+      });
+      host.clock.now += 60 * MINUTE - 30 * SECOND;
+      expect(await readError("codex")).toBe("auth_required");
       await vi.waitFor(() => {
         expect(host.listRequests("codex")).toHaveLength(2);
-        expect(host.listRequests("claude-code")).toHaveLength(2);
       });
       codexHeld.resolve(catalogAnswer(modelList("gpt-ready")));
       await vi.waitFor(async () => {
@@ -711,7 +716,7 @@ describe("provider model catalog store", () => {
       expect(pushes).toEqual([host.hostId]);
       held.resolve(errorAnswer("command_timeout"));
 
-      host.clock.now += 10 * MINUTE;
+      host.clock.now += 30 * MINUTE;
       codexAnswer = () => errorAnswer("auth_required");
       expect(modelIds(await host.read("codex"))).toEqual(["gpt-ready"]);
       await vi.waitFor(() => {
@@ -750,32 +755,13 @@ describe("provider model catalog store", () => {
       expect(await readError()).toBe("auth_required");
       expect(host.listRequests("acp-antigravity")).toHaveLength(1);
 
-      const expectedCooldowns = [
-        30 * SECOND,
-        60 * SECOND,
-        120 * SECOND,
-        240 * SECOND,
-        5 * MINUTE,
-        5 * MINUTE,
-      ];
-
       let expectedRequests = 1;
 
-      for (const cooldown of expectedCooldowns) {
-        host.clock.now += cooldown - SECOND;
-        expect(await readError()).toBe("auth_required");
-        expect(host.listRequests("acp-antigravity")).toHaveLength(
-          expectedRequests,
-        );
-
-        host.clock.now += SECOND;
-        expect(await readError()).toBe("auth_required");
-        expectedRequests += 1;
-        await waitSettled(expectedRequests);
-        expect(host.listRequests("acp-antigravity")).toHaveLength(
-          expectedRequests,
-        );
-      }
+      host.clock.now += 60 * MINUTE - SECOND;
+      expect(await readError()).toBe("auth_required");
+      expect(host.listRequests("acp-antigravity")).toHaveLength(
+        expectedRequests,
+      );
 
       answer = () => catalogAnswer(modelList("gemini-ready"));
 
@@ -792,7 +778,7 @@ describe("provider model catalog store", () => {
         expectedRequests,
       );
 
-      host.clock.now += 5 * MINUTE;
+      host.clock.now += SECOND;
 
       const validated = await resolveSystemProviderModels(harness.deps, {
         hostId: host.hostId,
@@ -817,6 +803,30 @@ describe("provider model catalog store", () => {
       expectedRequests += 1;
       await waitSettled(expectedRequests);
       expect(await readError()).toBe("missing_executable");
+
+      const expectedMissingCooldowns = [
+        30 * SECOND,
+        60 * SECOND,
+        120 * SECOND,
+        240 * SECOND,
+        5 * MINUTE,
+      ];
+
+      for (const cooldown of expectedMissingCooldowns) {
+        host.clock.now += cooldown - SECOND;
+        expect(await readError()).toBe("missing_executable");
+        expect(host.listRequests("acp-antigravity")).toHaveLength(
+          expectedRequests,
+        );
+
+        host.clock.now += SECOND;
+        expect(await readError()).toBe("missing_executable");
+        expectedRequests += 1;
+        await waitSettled(expectedRequests);
+        expect(host.listRequests("acp-antigravity")).toHaveLength(
+          expectedRequests,
+        );
+      }
 
       host.store.clearFailure(host.hostId, "acp-antigravity");
       answer = () => catalogAnswer(modelList("gemini-installed"));

@@ -6,12 +6,16 @@ import {
   threads,
   type DbConnection,
 } from "@omnyo/db";
-import type { ThreadWorkAssessment } from "@omnyo/domain";
+import {
+  archiveCommitmentsSchema,
+  type ThreadWorkAssessment,
+} from "@omnyo/domain";
 import { z } from "zod";
 
 const reportText = z.string().trim().min(1).max(400);
 
 const objectiveSchema = z.object({
+  commitments: archiveCommitmentsSchema.optional(),
   goal: z.string().trim().min(1).max(160),
   status: z.enum(["fulfilled", "ongoing", "uncertain"]),
 });
@@ -116,10 +120,12 @@ const predictionReceiptSchema = z.object({
 });
 
 interface BoundEvidence {
+  completedAt: number;
   report?: OutcomeReceipt["report"];
   prediction?: {
     provider: "codex" | "same-chat";
     basis: string;
+    kind: "action" | "informational";
     objective: z.infer<typeof objectiveSchema>;
   };
 }
@@ -130,6 +136,8 @@ export function confirmArchiveAssessment(
   mode: "codex" | "same-chat" | null,
   continued: boolean,
   pendingObjective?: string,
+  commitments?: ReturnType<typeof archiveCommitmentsSchema.parse>,
+  changed = false,
 ): ThreadWorkAssessment {
   const report = bound?.report;
   const withheld = { ...assessment, archiveReady: false, recap: null };
@@ -169,6 +177,8 @@ export function confirmArchiveAssessment(
 
   if (
     objective?.status !== "fulfilled" ||
+    (report?.objective && report.objective.status !== "fulfilled") ||
+    (assessment.objective && assessment.objective.status !== "fulfilled") ||
     (pendingObjective && objective.goal !== pendingObjective)
   )
     return {
@@ -179,12 +189,44 @@ export function confirmArchiveAssessment(
         : "No completion report or prediction verifies the whole conversation objective.",
     };
 
+  const latest =
+    commitments?.reduce((max, task) => Math.max(max, task.requestSeq), 0) ?? 0;
+
+  const matches = (items: typeof commitments) =>
+    JSON.stringify(commitments) ===
+    JSON.stringify(
+      items?.map((item) => ({
+        ...item,
+        requestSeq: item.requestSeq || latest,
+        referenceSeq: item.referenceSeq === 0 ? latest : item.referenceSeq,
+      })),
+    );
+
+  if (
+    changed ||
+    !commitments?.length ||
+    commitments.some((item) => item.status === "open" || !item.evidence) ||
+    !matches(objective.commitments) ||
+    (report?.objective && !matches(report.objective.commitments)) ||
+    (assessment.objective && !matches(assessment.objective.commitments))
+  )
+    return {
+      ...withheld,
+      reason: changed
+        ? "Work changed after the last completed turn."
+        : "Every requested task needs current verification or an explicit cancellation.",
+    };
+
   if (
     mode === "codex" &&
     bound?.prediction?.provider === "codex" &&
     bound.prediction.basis === assessment.basis
   )
-    return { ...assessment, objective };
+    return {
+      ...assessment,
+      objective,
+      outcome: { kind: bound.prediction.kind },
+    };
 
   if (
     mode === "same-chat" &&
@@ -207,6 +249,28 @@ export function confirmArchiveAssessment(
         ? "No current Fixed Codex prediction verifies the requested outcome."
         : "No current completion report verifies the requested outcome.",
   };
+}
+
+const hour = 60 * 60_000;
+
+export function archiveDelayReason(
+  completedAt: number,
+  kind: "action" | "informational",
+  now: number,
+): string | undefined {
+  if (!Number.isSafeInteger(completedAt) || completedAt <= 0)
+    return "The completion time could not be verified.";
+
+  const age = now - completedAt;
+
+  if (kind === "informational")
+    return age < 24 * hour
+      ? "Archive suggestions wait 24 hours after an informational reply."
+      : undefined;
+
+  return age < hour
+    ? "Archive suggestions wait an hour after a completed action."
+    : undefined;
 }
 
 function parseRecord(value: string): unknown {
@@ -239,13 +303,15 @@ export function readBoundCompletionEvidence(
     threadId: string;
     requestSeq: number;
     completionSeq: number;
+    completedAt: number;
     turnId: string;
     isReport: number;
     value: string;
   }>(sql`
     SELECT outcome.thread_id AS threadId,
       json_extract(requested.value, '$.requestSeq') AS requestSeq,
-      outcome.sequence AS completionSeq, outcome.turn_id AS turnId, receipt.value,
+      outcome.sequence AS completionSeq, outcome.created_at AS completedAt,
+      outcome.turn_id AS turnId, receipt.value,
       (receipt.key = 'completion-report:v1:' || outcome.thread_id) AS isReport
     FROM json_each(${JSON.stringify(inputs)}) AS requested
     JOIN ${pluginKv} AS receipt ON receipt.plugin_id = ${composerPredictionsId}
@@ -265,7 +331,11 @@ export function readBoundCompletionEvidence(
 
   for (const row of rows) {
     if (row.requestSeq >= row.completionSeq) continue;
-    const entry = evidence.get(row.threadId) ?? {};
+
+    const entry: BoundEvidence = evidence.get(row.threadId) ?? {
+      completedAt: row.completedAt,
+    };
+
     const record = parseRecord(row.value);
 
     if (row.isReport) {
@@ -289,6 +359,7 @@ export function readBoundCompletionEvidence(
         entry.prediction = {
           provider: prediction.provider,
           basis: prediction.state.basis,
+          kind: prediction.state.archiveReadiness.kind,
           objective: prediction.state.archiveReadiness.objective,
         };
     }

@@ -70,6 +70,19 @@ const pendingPrediction = () => createDeferred<HostResult>();
 
 const cleanups = createCleanupStack();
 
+async function startPrewarm(harness: { runService(name: "prewarm"): unknown }) {
+  const fake = vi.isFakeTimers();
+
+  if (!fake) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  try {
+    harness.runService("prewarm");
+    await vi.advanceTimersByTimeAsync(8000);
+  } finally {
+    if (!fake) vi.useRealTimers();
+  }
+}
+
 async function setup(
   savedSettings: Record<string, string> = { provider: "codex" },
   options: { wrapApi?: (api: PluginApi) => PluginApi } = {},
@@ -768,7 +781,7 @@ describe("prediction server public boundaries", () => {
       ).toMatchObject({ noSuggestionReason: null });
       expect(poolCalls(reloaded)).toHaveLength(0);
 
-      reloaded.harness.runService("prewarm");
+      await startPrewarm(reloaded.harness);
       await vi.waitFor(() => expect(poolCalls(reloaded)).toHaveLength(1));
       expect(poolCalls(reloaded)[0]?.input.force).toBe(true);
     });
@@ -790,7 +803,7 @@ describe("prediction server public boundaries", () => {
       );
       const reloaded = await test.harness.reload(plugin);
       cleanups.add(() => reloaded.harness.dispose());
-      reloaded.harness.runService("prewarm");
+      await startPrewarm(reloaded.harness);
       await delay(10);
       expect(poolCalls(reloaded)).toHaveLength(0);
       expect(
@@ -1395,7 +1408,7 @@ describe("prediction server public boundaries", () => {
   it("lets the background sweep publish a child chat's skip without inference", async () => {
     const test = await setup();
     test.source.thread.parentThreadId = "thr_parent";
-    test.harness.runService("prewarm");
+    await startPrewarm(test.harness);
 
     await vi.waitFor(() =>
       expect(skipPublications(test)).toEqual([
@@ -1777,10 +1790,24 @@ describe("prediction server public boundaries", () => {
         }).report,
       );
 
+    const commitments = [
+      {
+        requestSeq: 1,
+        task: "Review all files",
+        status: "open",
+        referenceSeq: null,
+        evidence: "",
+      },
+    ];
+
     expect(
       report({
         status: "open",
-        objective: { goal: "Deliver the request", status: "ongoing" },
+        objective: {
+          goal: "Deliver the request",
+          status: "ongoing",
+          commitments,
+        },
         owner: "agent",
         blocker: "Review covered only a sample.",
         next: "Review the remaining files.",
@@ -1790,6 +1817,7 @@ describe("prediction server public boundaries", () => {
       ready: false,
       owner: "agent",
       reason: "Review covered only a sample.",
+      objective: { commitments },
     });
     expect(
       report({
@@ -2814,7 +2842,7 @@ describe("prediction server public boundaries", () => {
   it("warms a green chat after its pending question is resolved", async () => {
     const test = await setup();
     test.source.hasPendingInteraction = true;
-    test.harness.runService("prewarm");
+    await startPrewarm(test.harness);
 
     const subscribed = () =>
       test.harness.sdk
@@ -2846,7 +2874,7 @@ describe("prediction server public boundaries", () => {
   it("records once why background prediction skipped a chat", async () => {
     const test = await setup();
     test.source.hasPendingInteraction = true;
-    test.harness.runService("prewarm");
+    await startPrewarm(test.harness);
 
     const diagnostics = () =>
       test.harness.callRpc("diagnostics", { threadId: "thr_one" });
@@ -2990,7 +3018,7 @@ describe("prediction server public boundaries", () => {
 
       if (reload) cleanups.add(() => active.harness.dispose());
       const initialCalls = poolCalls(active).length;
-      active.harness.runService("prewarm");
+      await startPrewarm(active.harness);
       await delay(5);
       expect(poolCalls(active)).toHaveLength(initialCalls);
       expect(test.source.thread.work?.archive.recommended).toBe(false);
@@ -3048,7 +3076,7 @@ describe("prediction server public boundaries", () => {
       return { cancelled: true };
     });
     const earlierCalls = poolCalls(reloaded).length;
-    reloaded.harness.runService("prewarm");
+    await startPrewarm(reloaded.harness);
 
     await vi.waitFor(() =>
       expect(
@@ -3077,7 +3105,7 @@ describe("prediction server public boundaries", () => {
       { id: "thr_recent", updatedAt: 3 },
       { id: "thr_middle", updatedAt: 2 },
     ]);
-    test.harness.runService("prewarm");
+    await startPrewarm(test.harness);
 
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     expect(poolCalls(test)[0]?.input.threadId).toBe("thr_recent");
@@ -3218,7 +3246,7 @@ describe("prediction server public boundaries", () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 
       try {
-        test.harness.runService("prewarm");
+        await startPrewarm(test.harness);
         await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
 
         if (offline) test.source.host.status = "disconnected";
@@ -3403,7 +3431,7 @@ describe("prediction server public boundaries", () => {
   it("ignores repeated status changes for an archived chat without republishing", async () => {
     const test = await setup();
     test.source.thread.archivedAt = 5;
-    test.harness.runService("prewarm");
+    await startPrewarm(test.harness);
 
     const subscribed = () =>
       test.harness.sdk
@@ -3471,7 +3499,7 @@ describe("prediction server public boundaries", () => {
       try {
         test.source.host.status =
           phase === "startup" ? "disconnected" : "connected";
-        test.harness.runService("prewarm");
+        await startPrewarm(test.harness);
 
         if (phase === "startup") {
           await vi.waitFor(async () =>
@@ -3507,7 +3535,7 @@ describe("prediction server public boundaries", () => {
   it("warms already-read chats at startup and reuses their suggestion on opening", async () => {
     const test = await setup();
     test.source.thread.lastReadAt = 2;
-    test.harness.runService("prewarm");
+    await startPrewarm(test.harness);
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     await complete(test.pending, "Inspect the finished work.");
     test.source.thread.lastReadAt = 2;

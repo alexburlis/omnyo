@@ -113,6 +113,20 @@ const assessedOutcome = z.discriminatedUnion("kind", [
   }),
 ]);
 
+export const archiveCommitmentsSchema = z
+  .array(
+    z
+      .object({
+        requestSeq: z.number().int().nonnegative(),
+        task: z.string().trim().min(1).max(120),
+        status: z.enum(["verified", "open", "cancelled"]),
+        evidence: z.string().trim().max(180),
+        referenceSeq: z.number().int().nonnegative().nullable(),
+      })
+      .strict(),
+  )
+  .max(64);
+
 export const threadWorkAssessmentSchema = z
   .object({
     basis: text,
@@ -134,6 +148,7 @@ export const threadWorkAssessmentSchema = z
     outcome: assessedOutcome.optional(),
     objective: z
       .object({
+        commitments: archiveCommitmentsSchema.optional(),
         goal: z.string().trim().min(1).max(160),
         status: z.enum(["fulfilled", "ongoing", "uncertain"]),
       })
@@ -207,6 +222,7 @@ export const threadWorkSummarySchema = z.object({
   archive: z.object({
     verifiedObjective: z.string().optional(),
     pendingObjective: z.string().optional(),
+    commitments: archiveCommitmentsSchema.optional(),
     dismissal: archiveDismissalSchema.optional(),
     eligible: z.boolean(),
     recommended: z.boolean(),
@@ -265,6 +281,7 @@ export interface ThreadWorkEvidence {
   coverageComplete: boolean;
   unknownReason: string | null;
   assessment: ThreadWorkAssessment | null;
+  archiveDelayReason?: string;
   postponement: z.infer<typeof threadWorkPostponementSchema> | null;
   closed: boolean;
   snoozedRequiredQuestion?: {
@@ -588,7 +605,8 @@ export function projectThreadWork(
     fresh &&
     assessment.availability === "available" &&
     assessment.outcome?.kind !== "open" &&
-    candidate.archiveReady === true;
+    candidate.archiveReady === true &&
+    !evidence.archiveDelayReason;
 
   let label: ThreadWorkLabel = "open";
   let code = "assessment-" + assessment.availability;
@@ -675,7 +693,7 @@ export function projectThreadWork(
     reason = "Shelved.";
   } else if (fresh && assessment.availability === "available") {
     code = "assessed-open";
-    reason = candidate.reason;
+    reason = evidence.archiveDelayReason ?? candidate.reason;
   }
 
   const reportedOwner =
@@ -773,7 +791,7 @@ export function projectThreadWork(
               ? ownerAsk
               : externalEvent !== null
                 ? `Waiting on ${externalEvent}`
-                : assessment.reason,
+                : (evidence.archiveDelayReason ?? assessment.reason),
     },
   };
 }

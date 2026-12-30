@@ -30,6 +30,7 @@ import {
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import {
   seedChatCompletionReport,
+  seedArchiveTasks,
   seedQueuedMessage,
   seedStoredEvent,
   seedThread,
@@ -37,6 +38,7 @@ import {
 } from "../helpers/seed.js";
 import { textInput } from "../helpers/prompt-input.js";
 import { setThreadWorkContributorStates } from "../../src/services/threads/thread-work.js";
+import { archiveRequestContext } from "../../src/services/threads/archive-scope.js";
 import { writeReceipt } from "../../src/services/inbox/engine.js";
 import {
   insertConditions,
@@ -78,7 +80,13 @@ function seedConversationEvent(
     sequence,
     type,
     scope: type.startsWith("turn/") ? turnScope("turn-1") : threadScope(),
-    data: {},
+    data:
+      type === "client/turn/requested"
+        ? {
+            initiator: "user",
+            input: [{ type: "text", text: "Implement the requested fix" }],
+          }
+        : {},
   });
 }
 
@@ -87,7 +95,9 @@ async function seedAssessedTurn(
   threadId: string,
   {
     requestSeq = 1,
+    earlier = [] as number[],
     completedSeq = 3,
+    completedAt = Date.now() - 24 * 60 * 60_000,
     report = true,
     pluginId = "composer-predictions",
   } = {},
@@ -97,13 +107,22 @@ async function seedAssessedTurn(
   seedStoredEvent(harness.deps, {
     threadId,
     sequence: completedSeq,
+    createdAt: completedAt,
     type: "turn/completed",
     scope: turnScope("turn-1"),
     data: { status: "completed" },
   });
 
+  const commitments = seedArchiveTasks(...earlier, requestSeq);
+
   if (report)
-    seedChatCompletionReport(harness.db, threadId, "turn-1", requestSeq);
+    seedChatCompletionReport(
+      harness.db,
+      threadId,
+      "turn-1",
+      requestSeq,
+      commitments,
+    );
 
   const { basis } = await read(harness, threadId);
 
@@ -120,6 +139,11 @@ async function seedAssessedTurn(
       waitingOn: null,
       ask: null,
       recap: null,
+      objective: {
+        goal: "Implement the requested fix",
+        status: "fulfilled",
+        commitments,
+      },
       archiveReady: true,
     },
   });
@@ -166,6 +190,198 @@ const archiveDismissal: ThreadWorkContribution = {
 };
 
 describe("shared thread work API", () => {
+  it("keeps every commitment across detours, checks cancellations and rejects failed command evidence", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      const id = thread.id;
+      const pluginId = "omnyo--composer-predictions";
+      setThreadWorkContributorStates(
+        harness.db,
+        () => new Map([[pluginId, true]]),
+      );
+
+      const owner = (sequence: number, text: string) =>
+        seedStoredEvent(harness.deps, {
+          threadId: id,
+          sequence,
+          type: "client/turn/requested",
+          scope: threadScope(),
+          data: { initiator: "user", input: [{ type: "text", text }] },
+        });
+
+      const end = (sequence: number) =>
+        seedStoredEvent(harness.deps, {
+          threadId: id,
+          sequence,
+          type: "turn/completed",
+          scope: turnScope("turn-1"),
+          createdAt: Date.now() - 2 * 60 * 60_000,
+          data: { status: "completed" },
+        });
+
+      type Task = NonNullable<
+        Awaited<ReturnType<typeof read>>["archive"]["commitments"]
+      >[number];
+
+      const decide = async (
+        requestSeq: number,
+        sourceSeq: number,
+        commitments?: Task[],
+      ) => {
+        const objective = {
+          goal: "Release",
+          status: "fulfilled" as const,
+          commitments,
+        };
+
+        setPluginKvValue(
+          harness.db,
+          pluginId,
+          `completion-report:v1:${id}`,
+          JSON.stringify({
+            turnId: "turn-1",
+            requestSeq,
+            report: {
+              status: "complete",
+              kind: "action",
+              objective,
+              outcome: "Done",
+              evidence: "Checked",
+            },
+          }),
+        );
+        const { basis } = await read(harness, id);
+
+        const response = await publish(harness, id, pluginId, {
+          kind: "assessment",
+          assessment: {
+            basis,
+            sourceSeq,
+            objective,
+            availability: "available",
+            contractVersion: 1,
+            text: null,
+            ask: null,
+            recap: null,
+            waitingOn: null,
+            noSuggestionReason: null,
+            reason: "Checked",
+            archiveReady: true,
+          },
+        });
+
+        expect(response.status).toBe(200);
+
+        return (await read(harness, id)).archive.recommended;
+      };
+
+      owner(1, "Build and ship");
+      seedConversationEvent(harness, id, 2, "turn/started");
+
+      for (const [sequence, exitCode] of [
+        [3, 1],
+        [4, 0],
+      ] as const)
+        seedStoredEvent(harness.deps, {
+          threadId: id,
+          sequence,
+          type: "item/completed",
+          scope: turnScope("turn-1"),
+          data: {
+            item: {
+              type: "commandExecution",
+              status: exitCode ? "failed" : "completed",
+              exitCode,
+            },
+          },
+        });
+      end(5);
+
+      const build: Task = {
+        requestSeq: 1,
+        task: "Build",
+        status: "verified",
+        referenceSeq: 4,
+        evidence: "Build passed",
+      };
+
+      const ship: Task = {
+        ...build,
+        task: "Ship",
+        status: "open",
+        referenceSeq: null,
+        evidence: "",
+      };
+
+      expect(await decide(1, 5)).toBe(false);
+      expect(await decide(1, 5, [build, ship])).toBe(false);
+      expect(await decide(1, 5, [build])).toBe(false);
+      owner(6, "Skip shipping. What changed?");
+      seedConversationEvent(harness, id, 7, "turn/started");
+      end(8);
+
+      const side: Task = {
+        ...build,
+        requestSeq: 0,
+        task: "Explain changes",
+        referenceSeq: null,
+        evidence: "Explained the fix",
+      };
+
+      const cancel: Task = {
+        ...ship,
+        status: "cancelled",
+        referenceSeq: 6,
+        evidence: "Skip shipping.",
+      };
+
+      expect(archiveRequestContext(harness.db, id)).toEqual([
+        { seq: 1, text: "Build and ship", truncated: false },
+        { seq: 6, text: "Skip shipping. What changed?", truncated: false },
+      ]);
+      expect(await decide(6, 8, [side])).toBe(false);
+      expect(
+        await decide(6, 8, [build, { ...ship, status: "verified" }, side]),
+      ).toBe(false);
+      expect(
+        await decide(6, 8, [build, { ...cancel, referenceSeq: 1 }, side]),
+      ).toBe(false);
+      expect(
+        await decide(6, 8, [
+          build,
+          { ...cancel, evidence: "Never build" },
+          side,
+        ]),
+      ).toBe(false);
+      expect(
+        await decide(6, 8, [{ ...build, referenceSeq: 3 }, cancel, side]),
+      ).toBe(false);
+      expect(await decide(6, 8, [build, cancel, side])).toBe(true);
+      writeReceipt(harness.db, {
+        threadId: id,
+        cause: "result",
+        summary: "Turn finished",
+        outcomeRef: "turn-1",
+        waitId: null,
+        coveredInputIds: [],
+        now: Date.now(),
+      });
+      expect((await read(harness, id)).archive.recommended).toBe(true);
+      harness.hub.notifyThread(id, ["queue-changed"], OWNER_AUDIENCE);
+      expect(await decide(6, 8, [build, cancel, side])).toBe(false);
+    });
+  });
+  it("withholds a side-only verdict even before an initial assessment exists", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      seedConversationEvent(harness, thread.id, 1, "client/turn/requested");
+      await seedAssessedTurn(harness, thread.id, {
+        requestSeq: 4,
+        completedSeq: 6,
+      });
+      expect((await read(harness, thread.id)).archive.recommended).toBe(false);
+    });
+  });
   it("exposes a producer epoch stable through completion but invalidated by new input and reopen", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedThreadFixture(harness);
@@ -552,7 +768,88 @@ describe("shared thread work API", () => {
     });
   });
 
-  it("holds Not done across input and duplicate clicks, then mutes after the next dismissal", async () => {
+  it.each([
+    { kind: "action", hours: 1 },
+    { kind: "informational", hours: 24 },
+  ])(
+    "waits $hours hours after the latest $kind completion before recommending archive",
+    async ({ kind, hours }) => {
+      await withTestHarness(async (harness) => {
+        const { thread } = seedThreadFixture(harness);
+        const id = thread.id;
+        const completedAt = Date.now();
+        const basis = await seedAssessedTurn(harness, id, { completedAt });
+        setPluginKvValue(
+          harness.db,
+          "omnyo--composer-predictions",
+          `completion-report:v1:${id}`,
+          JSON.stringify({
+            turnId: "turn-1",
+            requestSeq: 1,
+            report: {
+              status: "complete",
+              kind,
+              outcome: "Delivered the request",
+              evidence: "Verified delivery",
+              objective: {
+                commitments: seedArchiveTasks(1),
+                goal: "Deliver the request",
+                status: "fulfilled",
+              },
+            },
+          }),
+        );
+
+        const fresh = await read(harness, id);
+        expect(fresh).toMatchObject({
+          archive: {
+            recommended: false,
+            eligible: true,
+            verifiedObjective: "Deliver the request",
+          },
+          primary: { label: "open" },
+          assessment: { availability: "available", outcome: { kind } },
+          postponement: null,
+        });
+
+        const denied = await harness.app.request(
+          `/api/v1/threads/${id}/archive-ready`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ basis }),
+          },
+        );
+
+        expect(denied.status).toBe(409);
+
+        const threshold = completedAt + hours * 60 * 60_000;
+        const clock = vi.spyOn(Date, "now").mockReturnValue(threshold - 1);
+
+        try {
+          expect((await read(harness, id)).archive.recommended).toBe(false);
+          clock.mockReturnValue(threshold);
+          const ready = await read(harness, id);
+          expect(ready.archive.recommended).toBe(true);
+          expect(ready.revision).not.toBe(fresh.revision);
+          expect(ready.basis).toBe(basis);
+          await seedAssessedTurn(harness, id, {
+            requestSeq: 4,
+            completedSeq: 6,
+            completedAt: threshold,
+          });
+          expect((await read(harness, id)).archive.recommended).toBe(false);
+          seedConversationEvent(harness, id, 7, "client/turn/requested");
+          clock.mockReturnValue(threshold + 24 * 60 * 60_000);
+          expect((await read(harness, id)).archive.recommended).toBe(false);
+        } finally {
+          clock.mockRestore();
+        }
+      });
+    },
+  );
+
+  it("holds one Not done across input, duplicate clicks and verified completion until resumed", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedThreadFixture(harness);
       const id = thread.id;
@@ -609,8 +906,8 @@ describe("shared thread work API", () => {
       report({ goal: "Explain the prerequisites", status: "fulfilled" });
       expect((await read(harness, id)).archive.recommended).toBe(false);
       seedChatCompletionReport(harness.db, id, "turn-1", 4);
-      expect((await read(harness, id)).archive.recommended).toBe(true);
-      expect((await decide(true)).archive.dismissal?.count).toBe(2);
+      expect((await read(harness, id)).archive.recommended).toBe(false);
+      expect((await decide(true)).archive.dismissal?.count).toBe(1);
 
       const denied = await harness.app.request(
         `/api/v1/threads/${id}/archive-ready`,
@@ -622,9 +919,15 @@ describe("shared thread work API", () => {
       );
 
       expect(denied.status).toBe(409);
-      await seedAssessedTurn(harness, id, { requestSeq: 7, completedSeq: 9 });
+      await seedAssessedTurn(harness, id, {
+        requestSeq: 7,
+        earlier: [1, 4],
+        completedSeq: 9,
+      });
       expect((await read(harness, id)).archive.recommended).toBe(false);
-      expect((await decide(false)).archive.recommended).toBe(true);
+      const resumed = await decide(false);
+      expect(resumed.archive.recommended).toBe(true);
+      expect(resumed.archive.dismissal).toBeUndefined();
       expect((await decide(true)).archive.dismissal?.count).toBe(1);
     });
   });
@@ -651,7 +954,14 @@ describe("shared thread work API", () => {
           report: false,
         });
 
-        const objective = { goal: name, status };
+        const objective = {
+          goal: name,
+          status,
+          commitments: seedArchiveTasks(
+            ...[1, 4, 7].filter((n) => n <= requestSeq),
+          ),
+        };
+
         setPluginKvValue(
           harness.db,
           pluginId,
@@ -732,7 +1042,11 @@ describe("shared thread work API", () => {
               ready: true,
               kind: "action",
               reason: "Release verified",
-              objective: { goal: "Release", status: "fulfilled" },
+              objective: {
+                commitments: seedArchiveTasks(1),
+                goal: "Release",
+                status: "fulfilled",
+              },
             },
           },
         };
@@ -819,6 +1133,30 @@ describe("shared thread work API", () => {
         }
 
         save(prediction);
+
+        for (const status of ["ongoing", "uncertain"]) {
+          setPluginKvValue(
+            harness.db,
+            pluginId,
+            `completion-report:v1:${thread.id}`,
+            JSON.stringify({
+              turnId: "turn-1",
+              requestSeq: 1,
+              report: {
+                status: "complete",
+                kind: "informational",
+                outcome: "Explained prerequisites",
+                evidence: "Reviewed the checklist",
+                objective: { goal: "Release", status },
+              },
+            }),
+          );
+          expect((await read(harness, thread.id)).archive.recommended).toBe(
+            false,
+          );
+        }
+
+        seedChatCompletionReport(harness.db, thread.id, "turn-1", 1);
         setPluginSettingsValues(harness.db, pluginId, { enabled: "false" });
         expect((await read(harness, thread.id)).archive.recommended).toBe(
           false,
@@ -851,7 +1189,9 @@ describe("shared thread work API", () => {
           kind: "signals",
           signals: { ...activeSignals.signals, activity: [] },
         });
-        expect((await read(harness, thread.id)).archive.recommended).toBe(true);
+        expect((await read(harness, thread.id)).archive.recommended).toBe(
+          false,
+        );
         seedConversationEvent(harness, thread.id, 4, "client/turn/requested");
         expect((await read(harness, thread.id)).archive.recommended).toBe(
           false,
@@ -891,7 +1231,11 @@ describe("shared thread work API", () => {
               status: "complete",
               kind,
               keepOpenReason,
-              objective: { goal: "Explain the delay", status: "fulfilled" },
+              objective: {
+                commitments: seedArchiveTasks(1),
+                goal: "Explain the delay",
+                status: "fulfilled",
+              },
               outcome: "Delay explained.",
               evidence: "Matched logs.",
             },
@@ -1142,6 +1486,11 @@ describe("shared thread work API", () => {
           waitingOn: null,
           ask: null,
           recap: null,
+          objective: {
+            goal: "Implement the requested fix",
+            status: "fulfilled" as const,
+            commitments: seedArchiveTasks(1),
+          },
           archiveReady: true,
         },
       };
@@ -1184,6 +1533,7 @@ describe("shared thread work API", () => {
 
       const settled = await seedAssessedTurn(harness, thread.id, {
         requestSeq: 5,
+        earlier: [1, 4],
         completedSeq: 7,
       });
 
@@ -1277,7 +1627,6 @@ describe("shared thread work API", () => {
       );
       seedConversationEvent(harness, thread.id, 6, "system/git-activity");
       harness.hub.notifyThread(thread.id, ["status-changed"], OWNER_AUDIENCE);
-      harness.hub.notifyThread(thread.id, ["queue-changed"], OWNER_AUDIENCE);
 
       const settled = await read(harness, thread.id);
       expect(settled.basis).toBe(basis);
@@ -1328,11 +1677,11 @@ describe("shared thread work API", () => {
 
       expect(cancelled.status).toBe(200);
       const restored = await read(harness, thread.id);
-      expect(restored.primary.label).toBe("ready-to-archive");
+      expect(restored.archive.recommended).toBe(false);
     });
   });
 
-  it("vetoes a formed verdict while work is owned and restores it without reassessment", async () => {
+  it("invalidates an old verdict even after a job is no longer active", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedThreadFixture(harness);
       const basis = await seedAssessedTurn(harness, thread.id);
@@ -1365,7 +1714,7 @@ describe("shared thread work API", () => {
       ).toBe(200);
       const cleared = await read(harness, thread.id);
       expect(cleared.basis).toBe(basis);
-      expect(cleared.archive.recommended).toBe(true);
+      expect(cleared.archive.recommended).toBe(false);
     });
   });
 
@@ -1940,7 +2289,7 @@ describe("work of chats a chat launched or parents", () => {
     });
   });
 
-  it("does not turn a visible child's unscheduled external assessment into a parent wait", async () => {
+  it("shows a delegated wait in the inbox without creating a parent wait", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1993,8 +2342,15 @@ describe("work of chats a chat launched or parents", () => {
       );
 
       expect(
-        snapshot.waiting.some((entry) => entry.threadId === parent.id),
-      ).toBe(false);
+        snapshot.waiting.find((entry) => entry.threadId === parent.id),
+      ).toMatchObject({
+        archiveReady: false,
+        waiting: {
+          reason: "External child is waiting",
+          waitId: null,
+          guaranteed: false,
+        },
+      });
     });
   });
 

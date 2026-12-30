@@ -290,6 +290,11 @@ describe("createDesktopToastOverlayManager", () => {
     );
 
     expect(handler).toBeDefined();
+    const size = { type: "size", key: "toast-1", height: 94, width: 316 };
+    handler?.({ sender: { id: view.webContents.id } }, size);
+    expect(host.sendCalls.pop()?.payload).toEqual(size);
+    expect(host.focusCount).toBe(0);
+    handler?.({ sender: { id: view.webContents.id } }, { ...size, height: -1 });
     handler?.({ sender: { id: 999 } }, { type: "hover", hovered: true });
     expect(host.sendCalls).toEqual([]);
 

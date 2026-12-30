@@ -1,4 +1,6 @@
+import { isMissingWatchPath } from "./watcher/watch-error.js";
 import { createHostWatcher, setParcelWatcherBackend } from "./watcher/index.js";
+import { toNativeParcelSubscribeOptions } from "./watcher/parcel-watcher-backend.js";
 import parcelWatcher from "@parcel/watcher";
 import { enableInheritedProcessGroup } from "@omnyo/process-utils";
 import { WatchManager } from "./watch-manager.js";
@@ -42,7 +44,8 @@ setParcelWatcherBackend({
         (error, events) => {
           if (
             error &&
-            !error.message.includes("File system must be re-scanned")
+            !error.message.includes("File system must be re-scanned") &&
+            !isMissingWatchPath(error.message)
           ) {
             send({
               kind: "backend-failure",
@@ -60,12 +63,13 @@ setParcelWatcherBackend({
             );
           else callback(error, events);
         },
-        options,
+        toNativeParcelSubscribeOptions(options),
       )
       .catch((error: unknown) => {
         if (
           error instanceof Error &&
-          error.message.includes("inotify_add_watch")
+          error.message.includes("inotify_add_watch") &&
+          !isMissingWatchPath(error.message)
         )
           send({
             kind: "backend-failure",
@@ -199,6 +203,7 @@ async function handle(input: unknown): Promise<void> {
             stop = start({
               rootPath: watch.rootPath,
               ignoredPaths: watch.ignoredPaths,
+              ...(watch.shallow ? { shallow: true } : {}),
               onReady,
               onWatchError,
               onRescanRequired: () => send({ kind: "watch-rescan", watchId }),

@@ -775,11 +775,14 @@ describe("file-backed canonical page workers", () => {
         status: "active",
       });
 
-      await Promise.all(
-        [threadId, small.id].map((id) =>
-          buildThreadTimelinePage(db, { threadId: id, options }),
-        ),
-      );
+      await Promise.all([
+        buildThreadTimelinePage(db, { threadId, options }),
+        buildThreadTimelinePage(db, {
+          threadId: small.id,
+          options,
+          priority: "background",
+        }),
+      ]);
       const output = "large pending command output ".repeat(75_000);
       insertEvents(db, noopNotifier, [
         {
@@ -849,6 +852,7 @@ describe("file-backed canonical page workers", () => {
       const opened = buildThreadTimelinePage(db, {
         threadId: small.id,
         options,
+        priority: "background",
       }).then((result) => {
         completed.push("small");
 
@@ -984,9 +988,9 @@ describe("file-backed canonical page workers", () => {
           buildThreadTimelinePage(db, { threadId: id, options });
 
         const first = await read(threadId);
-        vi.advanceTimersByTime(30_000);
+        vi.advanceTimersByTime(10_000);
         expect((await read(hot.id)).workerThreadId).toBe(first.workerThreadId);
-        vi.advanceTimersByTime(16_000);
+        vi.advanceTimersByTime(6_000);
 
         append("reopened\n");
         appendHot("still hot\n");

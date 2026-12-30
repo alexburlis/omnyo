@@ -1,5 +1,5 @@
 import { rootAttention, type ChatNode, type ChatState } from "./grouping.ts";
-import { cleanNeedsYouSubtitle } from "./subtitle.ts";
+import { sidebarSubtitle } from "./subtitle.ts";
 
 type FeedState = "failed" | "need" | "blk" | "run" | "wait";
 
@@ -129,6 +129,7 @@ export function rowLine(node: ChatNode): RowLine {
 }
 
 export function rowSummary(node: ChatNode, subtitle: string | null): string | null {
+  if (node.state === "done") return null;
   const asking = rootAttention(node).asking;
 
   if (node.thread.work?.primary.reason.code.startsWith("delegated-"))
@@ -136,62 +137,31 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
 
   if (node.state === "run" && !asking) return null;
 
-  if (node.state === "idle" || node.state === "done") {
-    const { verb, reason } = rowLine(node);
+  const { work, displayTitle } = node.thread;
+  const clean = (text: string | null | undefined) => sidebarSubtitle(text, displayTitle);
 
-    return reason ? `${verb} · ${reason}` : verb;
+  if (work && (asking || node.state === "idle")) {
+    for (const input of [...work.requiredInput, ...work.optionalInput]) {
+      const question = clean(input.label);
+
+      if (question) return question;
+    }
   }
 
-  const title = node.thread.displayTitle.trim().toLocaleLowerCase();
-  const work = node.thread.work;
-
-  if (asking && work !== null) {
-    const optionalQuestions = [
-      ...new Set(
-        work.optionalInput
-          .map((input) => cleanNeedsYouSubtitle(input.label, node.thread.displayTitle))
-          .filter((item): item is string => item !== null),
-      ),
-    ];
-
-    if (optionalQuestions.length > 0) return optionalQuestions.join(" · ");
-
-    const requiredQuestions = [
-      ...new Set(
-        work.requiredInput
-          .map((input) => cleanNeedsYouSubtitle(input.label, node.thread.displayTitle))
-          .filter((item): item is string => item !== null),
-      ),
-    ];
-
-    if (requiredQuestions.length > 0) return requiredQuestions.join(" · ");
-  }
-
-  if (asking || node.state === "need" || node.state === "blk") {
-    const text = work?.primary.reason.text ?? null;
-
-    return cleanNeedsYouSubtitle(text, node.thread.displayTitle);
-  }
-
-  const meaningful = (value: string | null) => {
-    const text = value?.trim();
-
-    if (!text || text.toLocaleLowerCase() === title) return null;
-
-    return cleanNeedsYouSubtitle(text) === null ? null : text;
-  };
+  if (asking || node.state === "need" || node.state === "blk" || node.state === "idle")
+    return clean(work?.primary.reason.text);
 
   const reconnect = reconnectReason(node);
 
-  if (reconnect !== null) return reconnect;
-  const reason = meaningful(rowLine(node).reason);
+  if (reconnect !== null) return clean(reconnect);
 
-  if (node.state === "failed") return reason;
-  const current = meaningful(subtitle);
+  if (node.state !== "failed" && subtitle && !/^needs you:/iu.test(subtitle.trim())) {
+    const current = clean(subtitle);
 
-  if (current !== null && !/^needs you:/iu.test(current)) return current;
+    if (current) return current;
+  }
 
-  return reason;
+  return clean(rowLine(node).reason);
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;

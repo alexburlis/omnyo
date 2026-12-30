@@ -39,6 +39,7 @@ import {
 import { stubHostArtifact } from "../../helpers/provider-registry.js";
 import {
   seedChatCompletionReport,
+  seedArchiveTasks,
   seedEnvironment,
   seedHost,
   seedHostSession,
@@ -415,6 +416,7 @@ async function publishArchiveReady(
   seedStoredEvent(harness.deps, {
     threadId,
     sequence: getLatestThreadSequence(harness.db, { threadId }) + 1,
+    createdAt: Date.now() - 60 * MINUTE,
     type: "turn/completed",
     scope: turnScope("turn-1"),
     data: { status: "completed" },
@@ -446,6 +448,11 @@ async function publishArchiveReady(
       text: "",
       noSuggestionReason: null,
       waitingOn: null,
+      objective: {
+        goal: "Implement the requested fix",
+        status: "fulfilled",
+        commitments: seedArchiveTasks(conversation.lastInput),
+      },
       archiveReady: true,
     },
   });

@@ -25,6 +25,7 @@ const rawWatchSchema = z.discriminatedUnion("kind", [
     kind: z.literal("path"),
     rootPath: z.string(),
     ignoredPaths: z.array(z.string()),
+    shallow: z.boolean().optional(),
   }),
   z.object({ kind: z.literal("thread-storage"), rootPath: z.string() }),
   z.object({ kind: z.literal("skills"), rootPath: z.string() }),

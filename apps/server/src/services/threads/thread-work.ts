@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import {
   advanceThreadHistoryRewriteRevision,
   advanceThreadWorkObligationRevision,
+  invalidateArchiveAssessment,
   installedPlugins,
   listRetryingFailures,
   pendingInteractions,
@@ -56,6 +57,7 @@ import {
 import { ThreadWorkFacts } from "./thread-work-facts.js";
 import {
   composerPredictionsId,
+  archiveDelayReason,
   confirmArchiveAssessment,
   readBoundCompletionEvidence,
   readWorkContinuations,
@@ -247,6 +249,16 @@ export function registerThreadWorkRevisions(
   registeredHubs.add(hub);
 
   hub.onThreadChanged((threadId, changes) => {
+    if (
+      changes.some(
+        (change) =>
+          change === "terminals-changed" ||
+          change === "interactions-changed" ||
+          change === "queue-changed",
+      )
+    )
+      invalidateArchiveAssessment(db, threadId);
+
     if (advancesObligation(db, threadId, changes)) {
       if (changes.includes("history-rewritten"))
         advanceThreadHistoryRewriteRevision(db, threadId);
@@ -930,7 +942,15 @@ export function buildThreadWorkSummaries(
           count: contribution.version > 1 ? 2 : 1,
           inputSeq: 0,
         };
-        archiveHold = hold;
+        archiveHold = {
+          ...hold,
+          reason: "Archive suggestions paused until you resume them.",
+          resumeActor: {
+            kind: "user",
+            id: null,
+            label: "Resume archive suggestions",
+          },
+        };
       } else if (
         contribution.intentRevision === saved?.obligationRevision &&
         (contribution.value.postponement?.until === null ||
@@ -1010,29 +1030,29 @@ export function buildThreadWorkSummaries(
         official ? completion.mode : "same-chat",
         continuations.has(source.id),
         saved?.pendingArchiveObjective,
+        saved?.archiveCommitments,
+        (assessment.sourceSeq ?? 0) <= (saved?.archiveInvalidThrough ?? 0),
       );
 
-      if (evidence.assessment.archiveReady)
+      if (evidence.assessment.archiveReady && bound) {
         verifiedObjective = evidence.assessment.objective?.goal;
-    }
-
-    if (dismissal && archiveHold) {
-      const verifiedLater =
-        dismissal.count === 1 &&
-        (conversation?.lastInput ?? 0) > dismissal.inputSeq &&
-        verifiedObjective !== undefined;
-
-      if (!verifiedLater) {
-        if (
-          source.archivedAt === null ||
-          source.deletedAt !== null ||
-          !evidence.coverageComplete
-        )
-          evidence.postponement ??= archiveHold;
-
-        if (dismissal.count === 1) verifiedObjective = undefined;
+        evidence.archiveDelayReason = archiveDelayReason(
+          bound.completedAt,
+          evidence.assessment.outcome?.kind === "action"
+            ? "action"
+            : "informational",
+          now,
+        );
       }
     }
+
+    if (
+      archiveHold &&
+      (source.archivedAt === null ||
+        source.deletedAt !== null ||
+        !evidence.coverageComplete)
+    )
+      evidence.postponement ??= archiveHold;
 
     const openMark = openMarksByThread.get(source.id);
 
@@ -1161,13 +1181,19 @@ export function buildThreadWorkSummaries(
         available.get(candidate.pluginId) ?? true,
       ]),
       evidence.assessment?.availability,
+      saved?.archiveInvalidThrough,
+      saved?.archiveCommitments,
       evidence.assessment?.archiveReady,
+      evidence.archiveDelayReason,
       evidence.assessment?.outcome,
       evidence.assessment?.reason,
       evidence.assessment?.recap,
       ...(evidence.interactiveOnly ? [true] : []),
     ]);
     const work = projectThreadWork(evidence);
+
+    if (saved?.archiveCommitments)
+      work.archive.commitments = saved.archiveCommitments;
 
     if (verifiedObjective) work.archive.verifiedObjective = verifiedObjective;
 

@@ -7,6 +7,7 @@ import {
   type CapturedPluginApp,
   type PluginRpcTestHandlers,
 } from "@omnyo/plugin-sdk/testing/app";
+import type { PluginSettingsSectionProps } from "@omnyo/plugin-sdk/app";
 import type { rpcContract, SubmitBugReportInput } from "../src/contract.ts";
 
 let captured: CapturedPluginApp;
@@ -71,7 +72,7 @@ describe("report-bug UI and optimistic submission", () => {
 
     const rpc = makeDefaultHandlers();
 
-    const slot = renderSlot<Record<string, never>, typeof rpcContract>(
+    const slot = renderSlot<PluginSettingsSectionProps, typeof rpcContract>(
       captured.settingsSections[0]!,
       {},
       {
