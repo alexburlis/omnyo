@@ -162,6 +162,8 @@ let description;
 
 let lastCopy;
 
+let firstDownload;
+
 let sequence = 0;
 
 let direct;
@@ -212,6 +214,7 @@ function reply(payload) {
       sizeBytes,
       offset,
       lanBytes,
+      stagingMs,
       cleaned,
       failed,
     } = receipt;
@@ -224,11 +227,16 @@ function reply(payload) {
         sizeBytes,
         offset,
         lanBytes,
+        stagingMs,
         cleaned,
         failed,
       }),
     );
   } else console.log(line);
+}
+
+function milliseconds(duration) {
+  return Number(duration.toFixed(3));
 }
 
 async function act(msg) {
@@ -239,19 +247,18 @@ async function act(msg) {
     const file = await fs.open(source, "wx", 0o600);
 
     try {
-      for (let i = 0; i < sizeBytes; i += 8 * mib) {
-        if (i % step === 0)
-          assert(
-            (await immediatelyFree()) >= reserve + step,
-            "Insufficient physical headroom",
-          );
+      for (let i = 0; i < sizeBytes; i += step) {
+        assert(
+          (await immediatelyFree()) >= reserve + step,
+          "Insufficient physical headroom",
+        );
         const block = randomBytes(4096);
 
         const { bytesWritten } = await file.write(
           block,
           0,
           block.length,
-          i + 8 * mib - block.length,
+          i + step - block.length,
         );
 
         assert.equal(bytesWritten, block.length);
@@ -262,15 +269,36 @@ async function act(msg) {
       await file.close();
     }
 
+    const hashStart = performance.now();
     description = await describeManagedFile(source, signal);
+    const verificationMs = milliseconds(performance.now() - hashStart);
 
     assert.equal(description.sizeBytes, sizeBytes);
 
     return {
       sha256: description.sha256,
+      verificationMs,
       sizeBytes,
       diskBytes: (await fs.stat(source)).blocks * 512,
     };
+  }
+
+  if (msg.kind === "reuse") {
+    assert(role === "target" && firstDownload && lastCopy);
+    const started = performance.now();
+
+    const reused = await stageManagedFile({
+      ...firstDownload,
+      openSource: async () => {
+        throw new Error("Unchanged file requested a second transfer");
+      },
+      signal,
+    });
+
+    const stagingMs = milliseconds(performance.now() - started);
+    assert.equal(reused, lastCopy);
+
+    return { stagingMs, lanBytes: 0 };
   }
 
   if (msg.kind === "edit") {
@@ -313,6 +341,9 @@ async function act(msg) {
     assert.equal(connection.target.hostname === "127.0.0.1", local);
 
     let lanBytes = 0;
+    let transferMs = 0;
+    let headFinished;
+    let downloadStarted;
 
     function counted(stream) {
       return stream.pipeThrough(
@@ -330,11 +361,21 @@ async function act(msg) {
       headers.set("x-omnyo-file-grant", grant);
       calls.push(options.method);
 
+      const started = performance.now();
+
+      if (options.method === "GET") downloadStarted = started;
+
       const response = await requestLanFile(connection, path, {
         ...options,
         headers,
         body: options.body ? counted(options.body) : undefined,
       });
+
+      const received = performance.now();
+
+      if (options.method === "HEAD") headFinished = received;
+
+      if (options.method !== "GET") transferMs += received - started;
 
       return options.method === "GET" && response.body
         ? new Response(counted(response.body), response)
@@ -357,6 +398,7 @@ async function act(msg) {
       await partial.body?.cancel();
       assert.equal(partial.status, 409);
       let offset;
+      let prefixMs;
       await uploadManagedFile({
         ...description,
         id,
@@ -364,7 +406,11 @@ async function act(msg) {
         path: source,
         signal,
         onProgress: (n) => {
-          offset ??= n;
+          if (offset === undefined) {
+            assert(headFinished !== undefined);
+            prefixMs = milliseconds(performance.now() - headFinished);
+            offset = n;
+          }
         },
       });
       assert.equal(offset, sizeBytes / 2);
@@ -375,6 +421,8 @@ async function act(msg) {
       return {
         offset,
         interruptedAt,
+        transferMs: milliseconds(transferMs),
+        verificationMs: prefixMs,
         lanBytes,
         diskBytes: (await fs.stat(source)).blocks * 512,
         resentBytes: interruptedAt - offset,
@@ -385,18 +433,29 @@ async function act(msg) {
     assert(msg.kind === "stage" && role !== "sender");
     assert.equal(msg.sizeBytes, sizeBytes);
 
-    const file = await stageManagedFile({
+    const download = {
       id,
       threadId: msg.threadId,
       name: "recording.bin",
       threadStorageRootPath: join(directory, "threads"),
       sizeBytes,
       sha256: msg.sha256,
+    };
+
+    if (role === "target" && !lastCopy) firstDownload = download;
+    const stageStarted = performance.now();
+
+    const file = await stageManagedFile({
+      ...download,
       openSource: managedDownloadSource(fetch, id, signal),
       signal,
     });
 
+    // INVARIANT: A GET resolves at the headers. Include body consumption and durable publication.
+    const published = performance.now();
+    assert(downloadStarted !== undefined);
     const check = await describeManagedFile(file, signal);
+    const verificationMs = milliseconds(performance.now() - published);
     assert.equal(check.sha256, msg.sha256);
 
     if (msg.preserveEdited) {
@@ -420,7 +479,17 @@ async function act(msg) {
     assert.equal(unexpectedRequests, 0);
     lastCopy = file;
 
-    return { path: file, sha256: check.sha256, calls, lanBytes, diskBytes };
+    return {
+      path: file,
+      sha256: check.sha256,
+      calls,
+      lanBytes,
+      diskBytes,
+      stagingMs: milliseconds(published - stageStarted),
+      prepareMs: milliseconds(downloadStarted - stageStarted),
+      transferMs: milliseconds(published - downloadStarted),
+      verificationMs,
+    };
   } finally {
     connection.agent.destroy();
     direct = undefined;
@@ -433,7 +502,7 @@ try {
   const steps =
     role === "sender"
       ? ["generate", "upload", "finish"]
-      : ["unavailable", "stage", "edit", "stage", "finish"];
+      : ["unavailable", "stage", "reuse", "edit", "stage", "finish"];
 
   let finished = false;
 

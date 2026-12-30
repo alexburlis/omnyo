@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { join, isAbsolute } from "node:path";
 import { mkdtemp, rm, stat, statfs, access } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   heartbeatSession,
   getEnvironment,
@@ -16,7 +16,8 @@ import {
   deriveLocalSessionCookieValue,
   LOCAL_AUTH_COOKIE_NAME,
 } from "@omnyo/config/local-auth";
-import { describeManagedFile } from "@omnyo/process-utils/file-transfer";
+import * as fileTransfer from "@omnyo/process-utils/file-transfer";
+import * as moveFiles from "../../src/services/threads/idle-move-files.js";
 import { isLanFileTarget } from "@omnyo/process-utils/lan-route";
 import type { PluginHookName } from "@omnyo/plugin-sdk";
 import { registerLanListener } from "../../src/services/machines/lan-listener.js";
@@ -75,6 +76,57 @@ const physical = mode === "physical";
 const sizeBytes = (physical ? 10240 : 320) * 1024 ** 2;
 
 const transferTimeout = physical ? 30 * 60_000 : 25_000;
+
+async function timed<T>(run: () => Promise<T>) {
+  const started = performance.now();
+  const value = await run();
+
+  return { value, ms: Number((performance.now() - started).toFixed(3)) };
+}
+
+// INVARIANT: Subtract only nested coordinator spans. Peer clocks need not agree.
+async function timeIdleMove(run: () => ReturnType<typeof moveIdleThread>) {
+  const prepare = moveFiles.prepareIdleMoveFiles;
+  const matches = fileTransfer.matchesManagedFile;
+  let files = 0;
+  let verifyOriginal = 0;
+
+  const preparation = vi
+    .spyOn(moveFiles, "prepareIdleMoveFiles")
+    .mockImplementation(async (...args) => {
+      const result = await timed(() => prepare(...args));
+      files += result.ms;
+
+      return result.value;
+    });
+
+  const verification = vi
+    .spyOn(fileTransfer, "matchesManagedFile")
+    .mockImplementation(async (...args) => {
+      const result = await timed(() => matches(...args));
+      verifyOriginal += result.ms;
+
+      return result.value;
+    });
+
+  try {
+    const { value, ms: total } = await timed(run);
+    expect(preparation).toHaveBeenCalledTimes(1);
+    expect(verification).toHaveBeenCalledTimes(1);
+    expect(verifyOriginal).toBeGreaterThan(0);
+    expect(files).toBeGreaterThan(verifyOriginal);
+    expect(total).toBeGreaterThanOrEqual(files);
+
+    return {
+      outcome: value.kind,
+      verifyOriginal,
+      idleMove: { total, files, overhead: Number((total - files).toFixed(3)) },
+    };
+  } finally {
+    verification.mockRestore();
+    preparation.mockRestore();
+  }
+}
 
 function dispatchGate() {
   let full = true;
@@ -248,7 +300,6 @@ it.runIf(mode !== undefined)(
     expect(space.bavail * space.bsize).toBeGreaterThanOrEqual(
       sizeBytes * (physical ? 2 : 5) + reserve,
     );
-    let started = Date.now();
     const root = await mkdtemp(join(scratch, "lan-control-"));
     const traffic: string[] = [];
     const peers = new Set<Peer>();
@@ -294,7 +345,7 @@ it.runIf(mode !== undefined)(
       const origin = await launch("origin");
       const target = await launch("target");
       expect(machines.size).toBe(physical ? 3 : 1);
-      started = Date.now();
+      const started = performance.now();
       const file = await sender.receive({ kind: "generate" });
       expect(file.sizeBytes).toBe(sizeBytes);
       server = await start(root, traffic);
@@ -346,7 +397,11 @@ it.runIf(mode !== undefined)(
         "original",
       );
 
-      expect((await describeManagedFile(original)).sha256).toBe(file.sha256);
+      const uploaded = await timed(() =>
+        fileTransfer.describeManagedFile(original),
+      );
+
+      expect(uploaded.value.sha256).toBe(file.sha256);
 
       const staging = post(h, endpoint, {
         action: "stage",
@@ -389,7 +444,7 @@ it.runIf(mode !== undefined)(
       noStart(h);
       dispatchGate();
 
-      async function move() {
+      async function prepareMove() {
         const listing = await listIdleMachines(h.deps, owner);
         const option = listing?.machines.find((m) => m.hostId === to);
         expect(option).toMatchObject({
@@ -397,32 +452,34 @@ it.runIf(mode !== undefined)(
           reason: expect.stringContaining("1 attached file"),
         });
 
-        return moveIdleThread(
-          h.deps,
-          {
-            ...owner,
-            kind: "move",
-            moveId: randomUUID(),
-            hostId: to,
-            expectedHostId: from,
-            expectedEnvironmentId: env.id,
-            includeLocalEdits: false,
-            expectedSequence: listing!.sequence,
-          },
-          ready,
-        );
+        return () =>
+          moveIdleThread(
+            h.deps,
+            {
+              ...owner,
+              kind: "move",
+              moveId: randomUUID(),
+              hostId: to,
+              expectedHostId: from,
+              expectedEnvironmentId: env.id,
+              includeLocalEdits: false,
+              expectedSequence: listing!.sequence,
+            },
+            ready,
+          );
       }
 
-      const blocked = move();
+      const blocked = timed(await prepareMove());
       await stage(h, target, to, "unavailable");
-      expect((await blocked).kind).toBe("failed");
+      const unavailable = await blocked;
+      expect(unavailable.value.kind).toBe("failed");
       expect(getThread(h.db, threadId)?.environmentId).toBe(env.id);
       noStart(h);
-      const moving = move();
+      const moving = timeIdleMove(await prepareMove());
       const copy = await stage(h, target, to);
       expect(copy.calls).toEqual(["GET"]);
       await attach(h);
-      const outcome = (await moving).kind;
+      const { outcome, idleMove, verifyOriginal } = await moving;
       expect(outcome).toBe("moved");
       const startsDuringMove = listQueuedCommands(h, "thread.start").length;
       noStart(h);
@@ -432,10 +489,16 @@ it.runIf(mode !== undefined)(
       expect(pendingIdleHistory(h.db, threadId)).not.toBeNull();
       const sequence = getLatestThreadSequence(h.db, { threadId });
       expect(sequence).toBeGreaterThan(0);
-      await server.stop();
+      const reused = await target.receive({ kind: "reuse" });
+      expect(reused.lanBytes).toBe(0);
+      expect(reused.stagingMs).toBeGreaterThan(0);
+      expect(copy.stagingMs).toBeGreaterThan(0);
+
+      const shutdown = await timed(server.stop);
       server = undefined;
       expect((await target.receive({ kind: "edit" })).edited).toBe(true);
-      server = await start(root, traffic);
+      const startup = await timed(() => start(root, traffic));
+      server = startup.value;
       const restarted = server.h;
       const release = dispatchGate();
       expect(getLatestThreadSequence(restarted.db, { threadId })).toBe(
@@ -501,8 +564,50 @@ it.runIf(mode !== undefined)(
       expect(listQueuedThreadMessages(restarted.db, threadId)).toHaveLength(0);
       expect(pendingIdleHistory(restarted.db, threadId)).toBeNull();
       expect(traffic).toEqual(["PUT", "HEAD", "PUT", "GET", "GET", "GET"]);
-      const verifiedOriginal = await describeManagedFile(original);
-      expect(verifiedOriginal.sha256).toBe(file.sha256);
+
+      const verifiedOriginal = await timed(() =>
+        fileTransfer.describeManagedFile(original),
+      );
+
+      expect(verifiedOriginal.value.sha256).toBe(file.sha256);
+
+      const timingsMs = {
+        transfer: {
+          upload: sent.transferMs,
+          origin: first.transferMs,
+          move: copy.transferMs,
+          rehydrate: refreshed.transferMs,
+        },
+        verification: {
+          source: file.verificationMs,
+          resumePrefix: sent.verificationMs,
+          uploadedOriginal: uploaded.ms,
+          origin: first.verificationMs,
+          moveOriginal: verifyOriginal,
+          moved: copy.verificationMs,
+          recovered: refreshed.verificationMs,
+          finalOriginal: verifiedOriginal.ms,
+        },
+        prepareDownload: {
+          origin: first.prepareMs,
+          move: copy.prepareMs,
+          rehydrate: refreshed.prepareMs,
+        },
+        targetStaging: { cold: copy.stagingMs, reuse: reused.stagingMs },
+        idleMove,
+        unavailableMove: unavailable.ms,
+        restart: { shutdown: shutdown.ms, startup: startup.ms },
+      };
+
+      for (const group of [
+        timingsMs.transfer,
+        timingsMs.verification,
+        timingsMs.prepareDownload,
+      ]) {
+        for (const duration of Object.values(group))
+          expect(duration).toBeGreaterThan(0);
+      }
+
       console.log(
         "LAN_REHEARSAL",
         JSON.stringify({
@@ -511,7 +616,7 @@ it.runIf(mode !== undefined)(
           sizeBytes,
           sha256: file.sha256,
           verifiedDigests: {
-            original: verifiedOriginal.sha256,
+            original: verifiedOriginal.value.sha256,
             origin: first.sha256,
             moved: copy.sha256,
             recovered: refreshed.sha256,
@@ -530,6 +635,7 @@ it.runIf(mode !== undefined)(
             upload: sent.lanBytes,
             origin: first.lanBytes,
             move: copy.lanBytes,
+            reuse: reused.lanBytes,
             rehydrate: refreshed.lanBytes,
           },
           allocatedFileBytes: {
@@ -538,7 +644,8 @@ it.runIf(mode !== undefined)(
             origin: first.diskBytes,
             target: refreshed.diskBytes,
           },
-          elapsedMs: Date.now() - started,
+          elapsedMs: Math.round(performance.now() - started),
+          timingsMs,
           maxRSSKiB: { ...usage, coordinator: process.resourceUsage().maxRSS },
         }),
       );
