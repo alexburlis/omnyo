@@ -47,6 +47,14 @@ export function subscribeQueryHash(
 
   if (dispatcher.unsubscribe === null) {
     dispatcher.unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === "observerAdded" ||
+        event.type === "observerRemoved" ||
+        event.type === "observerOptionsUpdated" ||
+        event.type === "observerResultsUpdated"
+      )
+        return;
+
       const listeners = dispatcher.listenersByHash.get(event.query.queryHash);
 
       if (listeners === undefined) return;

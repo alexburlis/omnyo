@@ -1,9 +1,4 @@
-import {
-  startTransition,
-  useMemo,
-  useSyncExternalStore,
-  type ComponentType,
-} from "react";
+import { useMemo, useSyncExternalStore, type ComponentType } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { assertNever } from "@omnyo/domain/core-ui";
 import type { AppCreateThreadRequest } from "@omnyo/client-core";
@@ -397,17 +392,7 @@ function predictPendingChatInbox(
   const prediction: InboxPrediction | null =
     entry === null || !(queueOwner instanceof QueryClient)
       ? null
-      : (() => {
-          let created: InboxPrediction | null = null;
-          startTransition(() => {
-            created = predictInboxSnapshot(
-              queueOwner,
-              showPendingChatInInbox(entry),
-            );
-          });
-
-          return created;
-        })();
+      : predictInboxSnapshot(queueOwner, showPendingChatInInbox(entry));
 
   return {
     created(threadId) {

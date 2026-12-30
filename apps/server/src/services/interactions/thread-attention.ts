@@ -645,19 +645,10 @@ export async function executeAttentionCommand(
         { behavior: "immediate" },
       );
 
-    if (worker) {
-      await dispatchQuestionAnswer(deps, accepted, worker);
+    await dispatchQuestionAnswer(deps, accepted, worker);
 
-      if (worker.owner.confirmDelivery)
-        notifyThreadAttentionChanged(deps, threadId);
-    } else {
-      void dispatchQuestionAnswer(deps, accepted, worker).catch((error) => {
-        deps.logger.error(
-          { err: error, threadId, questionId: accepted.id },
-          "Background question answer dispatch failed",
-        );
-      });
-    }
+    if (worker?.owner.confirmDelivery)
+      notifyThreadAttentionChanged(deps, threadId);
   }
 
   return {

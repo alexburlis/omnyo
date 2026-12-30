@@ -391,7 +391,7 @@ describe("rowsFromMountedHistory", () => {
     const olderCursor = { anchorSeq: 1, anchorId: "before-all" };
     const ranges: MountedTimelineRange[] = [];
 
-    for (let index = 0; index < 130; index += 1) {
+    for (let index = 0; index < 320; index += 1) {
       const seq = index * 2 + 1;
 
       ranges.push({
@@ -416,23 +416,23 @@ describe("rowsFromMountedHistory", () => {
     }
 
     const head = makeThreadTimelineResponse({
-      rows: [conversationRow({ id: "head", text: "latest", seq: 261 })],
-      maxSeq: 261,
+      rows: [conversationRow({ id: "head", text: "latest", seq: 641 })],
+      maxSeq: 641,
       timelinePage: {
-        olderCursor: { anchorSeq: 260, anchorId: "a-129" },
+        olderCursor: { anchorSeq: 640, anchorId: "a-319" },
         hasOlderRows: true,
       },
     });
 
-    const reconciled = reconcileMountedHistory(ranges, head, 260);
+    const reconciled = reconcileMountedHistory(ranges, head, 640);
     const totalRows = rowsFromMountedHistory(reconciled).length;
-    expect(totalRows).toBeLessThanOrEqual(240);
+    expect(totalRows).toBeLessThanOrEqual(600);
     expect(reconciled[0]?.olderCursor).not.toBeNull();
-    expect(reconciled.at(-1)?.id).toBe("head:261");
+    expect(reconciled.at(-1)?.id).toBe("head:641");
   });
 
-  it("evicts oldest ranges beyond the 4 MB byte budget while keeping the head range", () => {
-    const largeText = "x".repeat(900_000);
+  it("evicts oldest ranges beyond the 32 MB byte budget while keeping the head range", () => {
+    const largeText = "x".repeat(6_000_000);
 
     const ranges: MountedTimelineRange[] = Array.from(
       { length: 3 },

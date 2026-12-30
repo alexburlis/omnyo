@@ -734,60 +734,59 @@ export function useThreadTimelineController({
 
     if (!registerOnHide) return;
 
-    return registerOnHide(() => {
-      updateLoadedTimeline((current) => {
-        if (current.pages.length <= 1 || !current.latestTimeline) {
-          return current;
-        }
+    let trimTimer: ReturnType<typeof setTimeout> | null = null;
 
-        const reconciled = reconcileLoadedTimelinePages(
-          buildEmptyLoadedTimelineState(surfaceKey),
-          current.latestTimeline,
-          [],
-          surfaceKey,
-        );
+    const clearTrimTimer = () => {
+      if (trimTimer !== null) {
+        clearTimeout(trimTimer);
+        trimTimer = null;
+      }
+    };
 
-        return {
-          ...current,
-          loaded: reconciled.loaded,
-          pages: reconciled.pages,
-          ranges: reconciled.ranges,
-        };
-      });
+    const unregister = registerOnHide(() => {
+      clearTrimTimer();
+      trimTimer = setTimeout(() => {
+        trimTimer = null;
+        updateLoadedTimeline((current) => {
+          if (current.pages.length <= 1 || !current.latestTimeline) {
+            return current;
+          }
+
+          const reconciled = reconcileLoadedTimelinePages(
+            buildEmptyLoadedTimelineState(surfaceKey),
+            current.latestTimeline,
+            [],
+            surfaceKey,
+          );
+
+          return {
+            ...current,
+            loaded: reconciled.loaded,
+            pages: reconciled.pages,
+            ranges: reconciled.ranges,
+          };
+        });
+      }, 60_000);
+
+      return clearTrimTimer;
     });
+
+    return () => {
+      clearTrimTimer();
+      unregister();
+    };
   }, [keptLifecycle, surfaceKey, updateLoadedTimeline]);
 
   useEffect(() => {
     if (!hasLatestTimeline || currentTracker.pages.length === 0) return;
 
-    const persistVisitedPages = () => {
-      rememberThreadTimelineVisitedPages(queryClient, threadId, {
-        historyGeneration,
-        historySnapshot: currentTracker.loaded.historySnapshot,
-        latestWindowEndSequence: currentTracker.loaded.latestWindowEndSequence,
-        pages: currentTracker.pages,
-        surfaceKey,
-      });
-    };
-
-    if (
-      typeof window !== "undefined" &&
-      typeof window.requestIdleCallback === "function"
-    ) {
-      const idleId = window.requestIdleCallback(persistVisitedPages, {
-        timeout: 250,
-      });
-
-      return () => {
-        if (typeof window.cancelIdleCallback === "function") {
-          window.cancelIdleCallback(idleId);
-        }
-      };
-    }
-
-    const timerId = setTimeout(persistVisitedPages, 100);
-
-    return () => clearTimeout(timerId);
+    rememberThreadTimelineVisitedPages(queryClient, threadId, {
+      historyGeneration,
+      historySnapshot: currentTracker.loaded.historySnapshot,
+      latestWindowEndSequence: currentTracker.loaded.latestWindowEndSequence,
+      pages: currentTracker.pages,
+      surfaceKey,
+    });
   }, [
     currentTracker.loaded.historySnapshot,
     currentTracker.loaded.latestWindowEndSequence,

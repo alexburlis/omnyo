@@ -3366,10 +3366,6 @@ export default async function plugin(api: PluginApi) {
     return true;
   }
 
-  const verifiedRetentionOrigins = new Map<string, number>();
-  const RETENTION_ORIGIN_CACHE_TTL_MS = 5 * 60_000;
-  const RETENTION_ORIGIN_CACHE_MAX = 128;
-
   api.rpc.register(
     retentionContract,
     {
@@ -3381,15 +3377,8 @@ export default async function plugin(api: PluginApi) {
 
         const signal = context.experimental_signal;
         const key = repo.toLowerCase();
-        const originCacheKey = `${projectId}\0${key}`;
 
         async function requireOrigin() {
-          const cachedUntil = verifiedRetentionOrigins.get(originCacheKey);
-
-          if (cachedUntil !== undefined && cachedUntil > Date.now()) {
-            return;
-          }
-
           const [{ primaryHostId: hostId }, projects] = await Promise.all([
             api.sdk.system.config(),
             api.sdk.projects.list({ includePersonal: true }),
@@ -3414,28 +3403,11 @@ export default async function plugin(api: PluginApi) {
             return repos.some((entry) => entry.repo.toLowerCase() === key);
           }
 
-          const rememberOrigin = () => {
-            if (verifiedRetentionOrigins.size >= RETENTION_ORIGIN_CACHE_MAX) {
-              const oldest = verifiedRetentionOrigins.keys().next().value;
-
-              if (oldest !== undefined) verifiedRetentionOrigins.delete(oldest);
-            }
-
-            verifiedRetentionOrigins.set(
-              originCacheKey,
-              Date.now() + RETENTION_ORIGIN_CACHE_TTL_MS,
-            );
-          };
-
           const sources = project.sources.flatMap((source) =>
             source.type === "local_path" && source.hostId === hostId ? [source.path] : [],
           );
 
-          if (await matches(sources)) {
-            rememberOrigin();
-
-            return;
-          }
+          if (await matches(sources)) return;
 
           for (let offset = 0; ; offset += 100) {
             const page = await api.sdk.environments.list({ hostId, limit: 100, offset });
@@ -3446,11 +3418,7 @@ export default async function plugin(api: PluginApi) {
                 : [],
             );
 
-            if (await matches(roots)) {
-              rememberOrigin();
-
-              return;
-            }
+            if (await matches(roots)) return;
 
             if (page.length < 100) throw unavailable;
           }

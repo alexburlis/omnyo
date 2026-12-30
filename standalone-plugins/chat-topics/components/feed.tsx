@@ -2620,7 +2620,11 @@ export function InboxFeed({
     const at = Date.now();
 
     setChanges((previous) => {
-      const next = new Map(previous);
+      const next = new Map<string, number>();
+
+      for (const [id, recordedAt] of previous) {
+        if (recentlyChanged(previous, id, at)) next.set(id, recordedAt);
+      }
 
       for (const threadId of changed) next.set(threadId, at);
 
@@ -2986,7 +2990,18 @@ export function InboxFeed({
 
       if (outcome.kind === "updated") {
         setNotice(CHANGED_TEXT);
-        setChanges((previous) => new Map(previous).set(threadId, Date.now()));
+        setChanges((previous) => {
+          const at = Date.now();
+          const next = new Map<string, number>();
+
+          for (const [id, recordedAt] of previous) {
+            if (recentlyChanged(previous, id, at)) next.set(id, recordedAt);
+          }
+
+          next.set(threadId, at);
+
+          return next;
+        });
       } else {
         setNotice(
           outcome.kind === "refused" ? outcome.message : formatFailedOutcomeNotice(outcome),

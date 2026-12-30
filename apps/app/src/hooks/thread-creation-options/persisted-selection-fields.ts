@@ -211,12 +211,13 @@ export function usePromptBoxSessionOptionsPreference(providerId: string): {
   value: SessionOptionSelections;
   setValue: (value: SessionOptionSelections) => void;
 } {
-  let selectionAtom = emptySessionOptionsAtom;
+  const selectionAtom = providerId
+    ? (() => {
+        touchSessionOptionsFamily(providerId);
 
-  if (providerId) {
-    touchSessionOptionsFamily(providerId);
-    selectionAtom = sessionOptionsAtomFamily(providerId);
-  }
+        return sessionOptionsAtomFamily(providerId);
+      })()
+    : emptySessionOptionsAtom;
 
   const [value, setAtomValue] = useAtom(selectionAtom);
 
@@ -387,12 +388,13 @@ export function usePromptBoxProviderPreference(): PersistedStringSelectionField 
 export function usePromptBoxModelPreference(
   providerId: string,
 ): PersistedStringSelectionField {
-  let selectionAtom = emptyModelAtom;
+  const selectionAtom = providerId
+    ? (() => {
+        touchModelFamily(providerId);
 
-  if (providerId) {
-    touchModelFamily(providerId);
-    selectionAtom = modelAtomFamily(providerId);
-  }
+        return modelAtomFamily(providerId);
+      })()
+    : emptyModelAtom;
 
   const [value, setAtomValue] = useAtom(selectionAtom);
 
@@ -422,12 +424,13 @@ export function usePromptBoxServiceTierPreference(): PersistedServiceTierSelecti
 export function usePromptBoxReasoningLevelPreference(
   providerId: string,
 ): PersistedReasoningLevelSelectionField {
-  let selectionAtom = emptyReasoningLevelAtom;
+  const selectionAtom = providerId
+    ? (() => {
+        touchReasoningLevelFamily(providerId);
 
-  if (providerId) {
-    touchReasoningLevelFamily(providerId);
-    selectionAtom = reasoningLevelAtomFamily(providerId);
-  }
+        return reasoningLevelAtomFamily(providerId);
+      })()
+    : emptyReasoningLevelAtom;
 
   const [value, setAtomValue] = useAtom(selectionAtom);
 

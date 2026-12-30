@@ -948,8 +948,9 @@ it.each(["answer", "skip"] as const)(
       expect(sidebarThread()?.work?.primary.label).toBe("working"),
     );
     expect(
-      client.getQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey)
-        ?.questions,
+      client.getQueryData<{ questions: ThreadQuestion[] }>(
+        threadAttentionQueryKey,
+      )?.questions,
     ).toEqual([]);
     expect(readPredictedInboxSnapshot(client)?.running).toMatchObject([
       { threadId: "thr_one", view: "running" },
@@ -959,8 +960,9 @@ it.each(["answer", "skip"] as const)(
     await act(async () => rejectCommand(new Error("Answer delivery failed")));
 
     expect(
-      client.getQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey)
-        ?.questions,
+      client.getQueryData<{ questions: ThreadQuestion[] }>(
+        threadAttentionQueryKey,
+      )?.questions,
     ).toHaveLength(1);
     expect(sidebarThread()).toEqual(waiting);
     expect(readPredictedInboxSnapshot(client)).toBe(inbox);

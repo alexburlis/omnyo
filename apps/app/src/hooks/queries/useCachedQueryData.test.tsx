@@ -39,9 +39,11 @@ describe("useCachedQueryData", () => {
 
   it("shares a single QueryCache subscription across multiple hooks and notifies only matching hashes", () => {
     const queryClient = new QueryClient();
-    const subscribeSpy = vi.spyOn(queryClient.getQueryCache(), "subscribe");
     const keyA = ["thread", "thr_a"] as const;
     const keyB = ["thread", "thr_b"] as const;
+    queryClient.setQueryData(keyA, { title: "A0" });
+    queryClient.setQueryData(keyB, { title: "B0" });
+    const subscribeSpy = vi.spyOn(queryClient.getQueryCache(), "subscribe");
     const listenerA = vi.fn();
     const listenerB = vi.fn();
 

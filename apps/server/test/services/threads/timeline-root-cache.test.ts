@@ -779,7 +779,8 @@ describe("canonical completed-root projection reuse", () => {
       emit("turn/started", "giant-root", {});
       emit("thread/extensionState/updated", null, {
         kind: "provider-codex/goal",
-        value: { status: "active" },
+        providerThreadId: "prov-1",
+        payload: { status: "active" },
       });
 
       for (let index = 0; index < 80; index += 1) {
@@ -798,22 +799,26 @@ describe("canonical completed-root projection reuse", () => {
         });
       }
 
-      const steerRequestId = encodeClientTurnRequestIdNumber(101);
+      const steerRequestId = encodeClientTurnRequestIdNumber({ value: 101 });
       emit("client/turn/requested", null, {
         direction: "outbound",
         source: "tell",
         initiator: "user",
         senderThreadId: null,
         requestId: steerRequestId,
-        input: [{ type: "text", text: "mid-turn steer" }],
+        input: [{ type: "text", text: "mid-turn steer", mentions: [] }],
         target: { kind: "steer", expectedTurnId: "giant-root" },
-        request: { method: "turn/steer", params: {} },
-        execution: { model: "gpt-5" },
+        request: { method: "turn/start", params: {} },
+        execution: {
+          model: "gpt-5",
+          serviceTier: "default",
+          reasoningLevel: "medium",
+          permissionMode: "full",
+          source: "client/turn/requested",
+        },
       });
       emit("turn/input/accepted", "giant-root", {
         clientRequestId: steerRequestId,
-        source: "tell",
-        initiator: "user",
       });
       emit(
         "item/started",

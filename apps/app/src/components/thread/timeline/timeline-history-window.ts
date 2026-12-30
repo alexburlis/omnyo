@@ -10,9 +10,9 @@ import {
 
 const MAX_HISTORY_RANGES = 128;
 
-const MAX_HISTORY_ROWS = 240;
+const MAX_HISTORY_ROWS = 600;
 
-const MAX_HISTORY_BYTES = 4 * 1024 * 1024;
+const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
 
 function countRangeRows(rows: readonly TimelineRow[]): number {
   let count = 0;

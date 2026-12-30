@@ -399,7 +399,6 @@ const NON_TIMELINE_THREAD_EVENT_TYPES = new Set([
 
 const DIAGNOSTIC_THREAD_EVENT_TYPES = new Set([
   "provider/warning",
-  "provider/unhandled",
   "provider.env-resolved",
 ]);
 

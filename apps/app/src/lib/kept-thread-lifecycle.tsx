@@ -20,7 +20,7 @@ import { setPortalScopeVisibility } from "./plugin-portal-retention";
 
 export interface KeptThreadLifecycle {
   registerCleanup: (cleanup: () => void) => () => void;
-  registerOnHide?: (onHide: () => void) => () => void;
+  registerOnHide?: (onHide: () => (() => void) | void) => () => void;
 }
 
 const KeptThreadLifecycleContext = createContext<KeptThreadLifecycle | null>(
@@ -43,7 +43,8 @@ export function KeptThreadLifecycleScope({
   const scopes = useMemo(() => [...parents, id], [parents, id]);
   const [dismissals] = useState(() => new Set<() => void>());
   const cleanupsRef = useRef(new Set<() => void>());
-  const hideHandlersRef = useRef(new Set<() => void>());
+  const hideHandlersRef = useRef(new Set<() => (() => void) | void>());
+  const showCancelsRef = useRef(new Set<() => void>());
 
   const scope = useMemo<KeptThreadLifecycle>(
     () => ({
@@ -69,17 +70,33 @@ export function KeptThreadLifecycleScope({
   useLayoutEffect(() => {
     setPortalScopeVisibility(id, visible);
 
-    if (visible) return;
+    if (visible) {
+      const cancels = [...showCancelsRef.current];
+      showCancelsRef.current.clear();
+
+      for (const cancel of cancels) cancel();
+
+      return;
+    }
 
     for (const dismiss of dismissals) dismiss();
 
-    for (const onHide of hideHandlersRef.current) onHide();
+    for (const onHide of hideHandlersRef.current) {
+      const cancel = onHide();
+
+      if (typeof cancel === "function") showCancelsRef.current.add(cancel);
+    }
   }, [dismissals, id, visible]);
 
   useEffect(() => () => pluginPortalVisibility.forget(id), [id]);
 
   useEffect(
     () => () => {
+      const cancels = [...showCancelsRef.current];
+      showCancelsRef.current.clear();
+
+      for (const cancel of cancels) cancel();
+
       const cleanups = [...cleanupsRef.current];
       cleanupsRef.current.clear();
 

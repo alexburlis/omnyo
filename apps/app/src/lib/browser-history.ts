@@ -96,12 +96,13 @@ const touchBrowserHistoryFamily = registerBoundedAtomFamily(
 export function useBrowserHistory(
   threadId: string | null | undefined,
 ): BrowserHistoryController {
-  let historyAtom = disabledBrowserHistoryAtom;
+  const historyAtom = hasThreadId(threadId)
+    ? (() => {
+        touchBrowserHistoryFamily(threadId);
 
-  if (hasThreadId(threadId)) {
-    touchBrowserHistoryFamily(threadId);
-    historyAtom = browserHistoryAtomFamily(threadId);
-  }
+        return browserHistoryAtomFamily(threadId);
+      })()
+    : disabledBrowserHistoryAtom;
 
   const [entries, setEntries] = useAtom(historyAtom);
 

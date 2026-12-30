@@ -1767,8 +1767,11 @@ async function maybeDrainBloatedSharedConnection(
       }
     }
 
+    const lifecycleAfterDrain = (shared as SharedCodexAppServer).lifecycle
+      .state;
+
     shouldRecycleNow =
-      shared.lifecycle.state === "draining" &&
+      lifecycleAfterDrain === "draining" &&
       !shared.connection.exited &&
       shared.activeStartingSession === null &&
       areAllAttachedSessionsIdle(shared);

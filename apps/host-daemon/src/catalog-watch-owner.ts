@@ -245,7 +245,28 @@ export class CatalogWatchOwner {
           state.error = new Error(message);
           reject(state.error);
 
-          if (state.settledReady) this.changed(state);
+          let hasSettledOwnerLease = state.settledReady;
+
+          if (!hasSettledOwnerLease) {
+            const owners = new Set(
+              [...state.leases].map((lease) => lease.owner),
+            );
+
+            for (const existing of this.subscriptions.values()) {
+              if (existing === state || !existing.settledReady) continue;
+
+              for (const lease of existing.leases) {
+                if (owners.has(lease.owner)) {
+                  hasSettledOwnerLease = true;
+                  break;
+                }
+              }
+
+              if (hasSettledOwnerLease) break;
+            }
+          }
+
+          if (hasSettledOwnerLease) this.changed(state);
         },
       });
       this.subscriptions.set(key, state);

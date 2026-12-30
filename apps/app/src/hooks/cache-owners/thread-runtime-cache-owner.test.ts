@@ -1657,7 +1657,7 @@ describe("thread runtime cache owner", () => {
 
     seedRuntimeCache(queryClient, {
       thread,
-      queuedMessages: [queued],
+      queue: [queued],
       timeline: makeTimelineResponse(),
     });
 
@@ -1671,8 +1671,9 @@ describe("thread runtime cache owner", () => {
       },
     });
 
-    expect(displayedTimelineRows(queryClient, TIMELINE_KEY)).toHaveLength(1);
-    expect(displayedTimelineRows(queryClient, TIMELINE_KEY)[0]).toMatchObject({
+    const rows = displayedTimelineRows(queryClient, TIMELINE_KEY);
+    expect(rows).toHaveLength(1);
+    expect(rows?.[0]).toMatchObject({
       kind: "conversation",
       role: "user",
     });
