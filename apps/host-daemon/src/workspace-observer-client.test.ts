@@ -7,6 +7,7 @@ type SentCommand = { kind: string; id: number } & Record<string, unknown>;
 
 class FakeObserverChild extends EventEmitter {
   connected = true;
+  static rejectMissing = false;
   readonly sent: SentCommand[] = [];
 
   constructor(readonly pid: number) {
@@ -16,6 +17,23 @@ class FakeObserverChild extends EventEmitter {
   send(command: SentCommand, callback?: (error: Error | null) => void) {
     this.sent.push(command);
     callback?.(null);
+
+    if (
+      FakeObserverChild.rejectMissing &&
+      command.kind === "watch" &&
+      (command.watch as { rootPath: string }).rootPath === "/work/.agents"
+    ) {
+      queueMicrotask(() =>
+        this.reply({
+          kind: "failure",
+          id: command.id,
+          message: "Watched path does not exist yet: /work/.agents",
+        }),
+      );
+
+      return true;
+    }
+
     queueMicrotask(() =>
       this.reply({
         kind: "result",
@@ -69,6 +87,7 @@ const managers: { shutdown: () => Promise<void> }[] = [];
 afterEach(async () => {
   await Promise.all(managers.splice(0).map((manager) => manager.shutdown()));
   children.length = 0;
+  FakeObserverChild.rejectMissing = false;
 });
 
 describe("createIsolatedWatchManager thread-storage watches", () => {
@@ -175,4 +194,31 @@ describe("createIsolatedWatchManager thread-storage watches", () => {
     expect(warn).not.toHaveBeenCalled();
     expect(info).toHaveBeenCalledTimes(1);
   });
+});
+
+it("keeps a healthy sibling when an optional root fails during observer startup", async () => {
+  FakeObserverChild.rejectMissing = true;
+  const manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
+  managers.push(manager);
+
+  const first = vi.fn(),
+    second = vi.fn();
+
+  for (const [rootPath, onWatchError] of [
+    ["/work/.agents", first],
+    ["/other", second],
+  ] as const) {
+    manager.hostWatcher.watchPathRoot!({
+      rootPath,
+      ignoredPaths: [],
+      onReady: vi.fn(),
+      onChange: vi.fn(),
+      onWatchError,
+      onRescanRequired: vi.fn(),
+    });
+  }
+
+  await vi.waitFor(() => expect(first).toHaveBeenCalled());
+  expect(second).not.toHaveBeenCalled();
+  expect(children[0]?.sent.filter((x) => x.kind === "watch")).toHaveLength(2);
 });

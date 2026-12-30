@@ -5,7 +5,8 @@ export async function pathExists(targetPath: string): Promise<boolean> {
     await fs.access(targetPath);
 
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
   }
 }
