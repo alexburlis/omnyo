@@ -26,6 +26,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   definePluginApp,
+  type PluginSettingsSectionProps,
   experimental_copyToClipboard,
   experimental_useAppNavigate,
   usePluginResource,
@@ -1232,148 +1233,277 @@ type NativeQuota = Awaited<
   ReturnType<ReturnType<typeof useSdk>["system"]["usageLimits"]>
 >[string];
 
-function AntigravityQuota({ usage }: { usage: NativeQuota | undefined }) {
+type Machine = Awaited<
+  ReturnType<ReturnType<typeof useSdk>["hosts"]["list"]>
+>[number];
+
+function unavailableReason(host: Machine) {
+  if (host.status !== "connected") return "Offline";
+
+  if (host.lifecycle.phase !== "active") return "Inactive";
+
+  if (host.availability !== "available") return "Away";
+
+  if (!host.executionEnabled) return "Execution disabled";
+
+  if (host.sharing?.audience !== "personal") return "Personal machines only";
+
+  return null;
+}
+
+function signInStatus(usage: NativeQuota | undefined) {
   switch (usage?.status) {
     case "not_installed":
-      return (
-        <>Select Antigravity in a new chat on this machine to install it.</>
-      );
+      return "Not installed · Select Antigravity in a new chat to install";
     case "unauthenticated":
+      return "Signed out";
     case "expired":
-      return (
-        <>
-          Run <code>agy acp --login</code> on this machine to sign in.
-        </>
-      );
-    case "error":
-      return <>{usage.message}</>;
+      return "Sign-in expired";
     case "ok":
-      return (
-        <ul className="space-y-1">
-          {usage.windows.map((window) => (
-            <li
-              key={window.label}
-              className="flex flex-wrap justify-between gap-2"
-            >
-              <span>{window.label}</span>
-              <span className="tabular-nums">
-                {Math.round(100 - window.usedPercent)}% left
-                {window.resetsAt
-                  ? " · Resets " + new Date(window.resetsAt).toLocaleString()
-                  : null}
-              </span>
-            </li>
-          ))}
-        </ul>
-      );
+      return usage.windows.length
+        ? "Signed in"
+        : "Signed in · Quota unavailable";
+    case "error":
+      return usage.signedIn === true
+        ? "Signed in · Quota unavailable"
+        : "Sign-in and quota unavailable";
     default:
-      return (
-        <>
-          Quota unavailable. Check that Antigravity CLI 1.5.22 or later is
-          installed.
-        </>
-      );
+      return "Status unavailable · Check CLI version";
   }
 }
 
-function NativeAntigravity() {
+function remaining(used: number) {
+  const left = 100 - used;
+
+  if (left > 0 && left < 0.1) return "<0.1%";
+
+  return Math.round(left * 10) / 10 + "%";
+}
+
+function NativeAntigravity({
+  experimental_AntigravitySignIn: SignIn,
+}: PluginSettingsSectionProps) {
   const sdk = useSdk();
-  const [hosts, setHosts] = useState<{ id: string; name: string }[]>([]);
-  const [selected, setSelected] = useState("");
+  const [hosts, setHosts] = useState<Machine[] | null>(null);
 
-  const [result, setResult] = useState<
-    | { kind: "idle" | "loading" | "failed" }
-    | { kind: "loaded"; usage: NativeQuota | undefined }
-  >({ kind: "idle" });
+  const [results, setResults] = useState(
+    new Map<string, NativeQuota | undefined>(),
+  );
 
-  const loading = result.kind === "loading";
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [signingIn, setSigningIn] = useState<string | null>(null);
 
-  async function check() {
-    setResult({ kind: "loading" });
+  const activeLogin = useEffectEvent(() => signingIn);
 
-    try {
-      if (!selected) {
-        const connected = (await sdk.hosts.list({ type: "persistent" })).filter(
-          (host) => host.status === "connected",
-        );
-
-        setHosts(connected);
-        setSelected(connected[0]?.id ?? "");
-        setResult({ kind: connected.length ? "idle" : "failed" });
-
-        return;
-      }
-
-      const providerId = "acp-antigravity";
-
-      const usage = await sdk.system.usageLimits({
-        providerId,
-        hostId: selected,
-        refresh: true,
-      });
-
-      setResult({ kind: "loaded", usage: usage[providerId] });
-    } catch {
-      setResult({ kind: "failed" });
-      setHosts([]);
-      setSelected("");
-    }
+  function refresh() {
+    setRevision((value) => value + 1);
   }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number | undefined;
+    let checking = false;
+
+    async function check() {
+      if (checking || document.hidden) return;
+      window.clearTimeout(timer);
+      checking = true;
+      setLoading(true);
+
+      try {
+        const machines = await sdk.hosts.list({ type: "persistent", signal });
+
+        if (signal.aborted) return;
+        setFailed(false);
+        setHosts(machines);
+        const eligible = machines.filter((host) => !unavailableReason(host));
+        setResults(
+          (previous) =>
+            new Map(
+              [...previous].filter(([id]) =>
+                eligible.some((host) => host.id === id),
+              ),
+            ),
+        );
+        setSigningIn((id) =>
+          eligible.some((host) => host.id === id) ? id : null,
+        );
+        await Promise.all(
+          eligible.map(async ({ id }) => {
+            if (id === activeLogin()) return;
+            const providerId = "acp-antigravity";
+            let usage: NativeQuota | undefined;
+
+            try {
+              usage = (
+                await sdk.system.usageLimits({
+                  providerId,
+                  hostId: id,
+                  refresh: true,
+                  signal,
+                })
+              )[providerId];
+            } catch {
+              usage = {
+                status: "error",
+                message: "Quota unavailable",
+                accountEmail: null,
+                planLabel: null,
+              };
+            }
+
+            if (!signal.aborted && id !== activeLogin())
+              setResults((previous) => new Map(previous).set(id, usage));
+          }),
+        );
+      } catch {
+        if (signal.aborted) return;
+        setFailed(true);
+        setHosts(null);
+        setResults(new Map());
+        setSigningIn(null);
+      } finally {
+        checking = false;
+
+        if (!signal.aborted) {
+          setLoading(false);
+          timer = window.setTimeout(check, 60_000);
+        }
+      }
+    }
+
+    void check();
+    document.addEventListener("visibilitychange", check);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [sdk, revision]);
 
   return (
     <SettingsSection
       title="Antigravity"
-      description="Each machine uses its own Google sign-in. Account Pooler only reads quota."
+      description="Each machine uses its own Google sign-in. Quotas refresh every minute while this page is visible."
       action={
-        <div className="flex flex-wrap items-center gap-2">
-          {hosts.length ? (
-            <select
-              aria-label="Antigravity machine"
-              className="max-w-44 rounded border border-border bg-background px-2 py-1 text-sm"
-              disabled={loading}
-              value={selected}
-              onChange={(event) => {
-                setSelected(event.target.value);
-                setResult({ kind: "idle" });
-              }}
-            >
-              {hosts.map((host) => (
-                <option key={host.id} value={host.id}>
-                  {host.name}
-                </option>
-              ))}
-            </select>
-          ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={loading}
-            onClick={() => void check()}
-          >
-            {loading
-              ? "Checking…"
-              : selected
-                ? "Check quota"
-                : "Choose machine"}
-          </Button>
-        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label="Refresh Antigravity"
+          disabled={loading}
+          onClick={refresh}
+        >
+          {loading ? "Checking…" : "Refresh"}
+        </Button>
       }
     >
-      <div
-        role="status"
-        className="text-xs text-subtle-foreground not-empty:pt-3"
-      >
-        {result.kind === "loaded" ? (
-          <AntigravityQuota usage={result.usage} />
-        ) : result.kind === "failed" ? (
-          "Couldn’t load Antigravity. Check the machine connection and try again."
-        ) : null}
-      </div>
+      {failed ? (
+        <p role="alert" className="pt-3 text-xs">
+          Couldn’t load machines. Try refreshing.
+        </p>
+      ) : hosts === null ? (
+        <p role="status" className="pt-3 text-xs">
+          Loading machines…
+        </p>
+      ) : !hosts.length ? (
+        <p className="pt-3 text-xs">No persistent machines.</p>
+      ) : (
+        <ul className="divide-y divide-border text-xs text-subtle-foreground">
+          {hosts.map((host) => {
+            const reason = unavailableReason(host);
+            const usage = results.get(host.id);
+            const active = signingIn === host.id;
+
+            const needsLogin =
+              usage?.status === "unauthenticated" ||
+              usage?.status === "expired";
+
+            return (
+              <li key={host.id} className="space-y-2 py-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="min-w-0 break-words font-medium text-foreground">
+                    {host.name}
+                  </span>
+                  <span>
+                    {reason ??
+                      (active
+                        ? "Signing in…"
+                        : results.has(host.id)
+                          ? signInStatus(usage)
+                          : "Checking…")}
+                  </span>
+                  {!reason && needsLogin && !active ? (
+                    SignIn ? (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        className="ml-auto"
+                        disabled={signingIn !== null}
+                        aria-label={"Sign in to Antigravity on " + host.name}
+                        onClick={() => setSigningIn(host.id)}
+                      >
+                        Sign in
+                      </Button>
+                    ) : (
+                      <span>Sign in from the model picker.</span>
+                    )
+                  ) : null}
+                </div>
+                {!reason && active && SignIn ? (
+                  <SignIn
+                    hostId={host.id}
+                    hostName={host.name}
+                    autoStart
+                    onCancel={() => setSigningIn(null)}
+                    onSuccess={() => {
+                      setResults((previous) => {
+                        const next = new Map(previous);
+                        next.delete(host.id);
+
+                        return next;
+                      });
+                      setSigningIn(null);
+                      refresh();
+                    }}
+                  />
+                ) : null}
+                {!reason &&
+                usage?.status === "ok" &&
+                usage.windows.length > 0 ? (
+                  <ul className="space-y-1">
+                    {usage.windows.map((window) => (
+                      <li
+                        key={window.label}
+                        className="flex flex-wrap justify-between gap-x-2 gap-y-1"
+                      >
+                        <span>{window.label}</span>
+                        <span className="tabular-nums">
+                          <span className="font-medium text-foreground">
+                            {remaining(window.usedPercent)} left
+                          </span>
+                          {window.resetsAt
+                            ? " · Resets " +
+                              new Date(window.resetsAt).toLocaleString()
+                            : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </SettingsSection>
   );
 }
 
-function AccountPoolSettings() {
+function AccountPoolSettings(props: PluginSettingsSectionProps) {
   const rpc = useRpc<typeof accountPoolRpcContract>();
   const navigate = experimental_useAppNavigate();
   const [status, setStatus] = useState<PoolStatus | null>(readCachedStatus);
@@ -2077,7 +2207,9 @@ function AccountPoolSettings() {
             </SettingsSection>
           );
         })}
-        {poolOwner ? <NativeAntigravity /> : null}
+        {poolOwner && configResource.status === "success" ? (
+          <NativeAntigravity {...props} />
+        ) : null}
         {poolOwner && configResource.status === "success" ? (
           <RequestTraces />
         ) : null}

@@ -188,6 +188,27 @@ function formatLineage(root: EventLoopWorkFrame): string {
   return labels.join(" > ");
 }
 
+function isPassiveLongPollLabel(label: string): boolean {
+  return label.includes("waitForStatusChange");
+}
+
+function isInsidePassiveLongPoll(frame: EventLoopWorkFrame): boolean {
+  let current: EventLoopWorkFrame | undefined = frame;
+
+  while (current !== undefined) {
+    if (isPassiveLongPollLabel(current.label)) {
+      return true;
+    }
+
+    current =
+      current.parentId === null
+        ? undefined
+        : activeFrames.get(current.parentId);
+  }
+
+  return false;
+}
+
 function formatActiveWork(): string | null {
   if (activeFrames.size === 0) {
     return null;
@@ -195,9 +216,15 @@ function formatActiveWork(): string | null {
 
   const roots = [...activeFrames.values()]
     .filter(
-      (frame) => frame.parentId === null || !activeFrames.has(frame.parentId),
+      (frame) =>
+        !isInsidePassiveLongPoll(frame) &&
+        (frame.parentId === null || !activeFrames.has(frame.parentId)),
     )
     .sort((left, right) => left.id - right.id);
+
+  if (roots.length === 0) {
+    return null;
+  }
 
   return roots.map((root) => formatLineage(root)).join(" | ");
 }

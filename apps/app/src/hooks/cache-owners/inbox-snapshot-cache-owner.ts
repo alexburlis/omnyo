@@ -6,10 +6,13 @@ import {
 } from "@tanstack/react-query";
 import type {
   InboxActRequest,
+  InboxEntry,
   InboxSnapshot,
   InboxWaitView,
+  ThreadListEntry,
 } from "@omnyo/domain";
 import { predictInboxAct, type InboxPredict } from "@/lib/inbox-predictions";
+import { patchCachedQueryData } from "./cache-effect-utils";
 
 export const INBOX_SNAPSHOT_QUERY_KEY = ["inbox", "snapshot"] as const;
 
@@ -25,6 +28,111 @@ export const INBOX_SNAPSHOT_QUERY_POLICY = {
 export const { invalidate: markInboxSnapshotDirty } = createSnapshotInvalidator(
   INBOX_SNAPSHOT_QUERY_KEY,
 );
+
+function patchInboxEntryFromListEntry(
+  entry: InboxEntry,
+  listEntry: ThreadListEntry,
+): InboxEntry {
+  const isRunning =
+    listEntry.status === "active" ||
+    listEntry.status === "starting" ||
+    listEntry.runtime.displayStatus === "active" ||
+    listEntry.runtime.displayStatus === "provisioning";
+
+  const isStopping = listEntry.status === "stopping";
+  const nextSortAt = Math.max(entry.sortAt, listEntry.updatedAt);
+
+  const nextReasonText =
+    listEntry.work?.primary.label ??
+    (isStopping ? "Stopping" : isRunning ? "Working" : entry.reason.text);
+
+  const nextRunning =
+    entry.running !== null && (isRunning || isStopping)
+      ? {
+          ...entry.running,
+          label: isStopping
+            ? "Stopping"
+            : (listEntry.work?.primary.label ?? entry.running.label),
+        }
+      : entry.running;
+
+  if (
+    nextSortAt === entry.sortAt &&
+    nextReasonText === entry.reason.text &&
+    (nextRunning === entry.running ||
+      nextRunning?.label === entry.running?.label) &&
+    entry.shelved === (listEntry.shelvedAt !== null)
+  ) {
+    return entry;
+  }
+
+  return {
+    ...entry,
+    sortAt: nextSortAt,
+    shelved: listEntry.shelvedAt !== null,
+    reason:
+      nextReasonText === entry.reason.text
+        ? entry.reason
+        : { ...entry.reason, text: nextReasonText },
+    running: nextRunning,
+  };
+}
+
+/**
+ * Applies status/work/shelved updates from realtime ThreadListEntry payloads
+ * into INBOX_SNAPSHOT_QUERY_KEY inside the caller's notifyManager.batch()
+ * so Inbox and sidebarNavigation stay synchronized on the same frame.
+ */
+export function patchInboxSnapshotFromThreadListEntries(
+  queryClient: QueryClient,
+  entries: readonly ThreadListEntry[],
+): void {
+  if (entries.length === 0) return;
+
+  const current = readServerInboxSnapshot(queryClient);
+
+  if (current === undefined) return;
+
+  const byId = new Map<string, ThreadListEntry>();
+
+  for (const entry of entries) byId.set(entry.id, entry);
+
+  let anyChanged = false;
+
+  const mapList = (list: InboxEntry[]): InboxEntry[] => {
+    let listChanged = false;
+
+    const next = list.map((item) => {
+      const patch = byId.get(item.threadId);
+
+      if (!patch) return item;
+      const updated = patchInboxEntryFromListEntry(item, patch);
+
+      if (updated !== item) listChanged = true;
+
+      return updated;
+    });
+
+    if (listChanged) anyChanged = true;
+
+    return listChanged ? next : list;
+  };
+
+  const inbox = mapList(current.inbox);
+  const waiting = mapList(current.waiting);
+  const running = mapList(current.running);
+  const shelf = mapList(current.shelf);
+
+  if (!anyChanged) return;
+
+  patchCachedQueryData<InboxSnapshot>(queryClient, INBOX_SNAPSHOT_QUERY_KEY, {
+    ...current,
+    inbox,
+    waiting,
+    running,
+    shelf,
+  });
+}
 
 export function inboxSnapshotState<Snapshot>(query: {
   data: Snapshot | undefined;

@@ -1,3 +1,4 @@
+import { isMissingWatchPath } from "./watcher/watch-error.js";
 import {
   catalogWatchTouches,
   type CatalogWatch,
@@ -127,7 +128,13 @@ export class CatalogWatchOwner {
           const leases = key === entry.snapshotKey ? entry.leases : staged;
 
           for (const lease of leases) {
-            if (lease.subscription.error) throw lease.subscription.error;
+            if (lease.subscription.error) {
+              if (!isMissingWatchPath(lease.subscription.error.message))
+                throw lease.subscription.error;
+              this.invalidateReader(entry.scope);
+
+              return result;
+            }
           }
 
           if (version !== entry.version) continue;
@@ -151,6 +158,17 @@ export class CatalogWatchOwner {
           await Promise.all(
             staged.map(({ subscription }) => subscription.ready),
           );
+        } catch (error) {
+          if (!(error instanceof Error) || !isMissingWatchPath(error.message))
+            throw error;
+          this.requireInterest(entry);
+          this.invalidateReader(entry.scope);
+          await this.release(staged);
+          staged = [];
+          stagedKey = null;
+
+          if (attempt === 2) return result;
+          continue;
         } finally {
           await this.release(previous);
         }

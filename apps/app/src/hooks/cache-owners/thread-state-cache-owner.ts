@@ -72,6 +72,12 @@ import {
   holdPendingThreadUnarchives,
 } from "./pending-thread-membership";
 import {
+  beginManualUnread,
+  clearOptimisticReadFloor,
+  getOptimisticReadFloor,
+  recordOptimisticReadFloor,
+} from "./thread-read-queue";
+import {
   predictInboxSnapshot,
   readPredictedInboxSnapshot,
   type InboxPrediction,
@@ -276,6 +282,7 @@ export function applyThreadUpdateResult({
 }
 
 interface OptimisticThreadFieldTransactionOptions {
+  cancelSidebarNavigation?: boolean;
   patch?: Partial<ThreadWithRuntime>;
   patchThread?: (thread: ThreadWithRuntime) => ThreadWithRuntime;
   applyToLists: (queryClient: QueryClient, threadId: string) => void;
@@ -287,6 +294,7 @@ function runOptimisticThreadFieldTransaction(
   queryClient: QueryClient,
   threadId: string,
   {
+    cancelSidebarNavigation = true,
     applyToLists,
     patch,
     patchThread,
@@ -296,7 +304,10 @@ function runOptimisticThreadFieldTransaction(
 ): ThreadListMutationTransaction {
   void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
   void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
-  void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
+
+  if (cancelSidebarNavigation) {
+    void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
+  }
 
   const previousThread = queryClient.getQueryData<ThreadWithRuntime>(
     threadQueryKey(threadId),
@@ -425,10 +436,23 @@ export function beginThreadReadStateTransaction({
   queryClient,
   threadId,
 }: BeginThreadReadStateTransactionArgs): ThreadReadStateTransaction {
+  const existingThread = queryClient.getQueryData<ThreadWithRuntime>(
+    threadQueryKey(threadId),
+  );
+
+  const readQueueSeq =
+    lastReadAt === null
+      ? beginManualUnread(queryClient, threadId)
+      : recordOptimisticReadFloor(
+          queryClient,
+          threadId,
+          lastReadAt,
+          existingThread?.latestAttentionAt ?? 0,
+        );
+
   const interruptedQueryKeys = [
     threadQueryKey(threadId),
     threadsQueryKey(),
-    sidebarNavigationQueryKey(),
   ].flatMap((queryKey) =>
     queryClient
       .getQueryCache()
@@ -441,6 +465,7 @@ export function beginThreadReadStateTransaction({
     queryClient,
     threadId,
     {
+      cancelSidebarNavigation: false,
       applyToLists: (queryClient, threadId) =>
         applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) =>
           list.map((thread) =>
@@ -459,12 +484,13 @@ export function beginThreadReadStateTransaction({
     },
   );
 
-  return { ...transaction, lastReadAt, interruptedQueryKeys };
+  return { ...transaction, lastReadAt, interruptedQueryKeys, readQueueSeq };
 }
 
 export interface ThreadReadStateTransaction extends ThreadListMutationTransaction {
   lastReadAt: number | null;
   interruptedQueryKeys: QueryKey[];
+  readQueueSeq: number;
 }
 
 export function settleThreadReadStateTransaction({
@@ -490,7 +516,8 @@ export function rollbackThreadReadStateTransaction({
   transaction: ThreadReadStateTransaction | undefined;
 }): void {
   if (!transaction) return;
-  const { lastReadAt } = transaction;
+  const { lastReadAt, readQueueSeq } = transaction;
+  clearOptimisticReadFloor(queryClient, threadId, readQueueSeq);
 
   function restore<
     T extends Pick<
@@ -1690,7 +1717,16 @@ export function invalidateThreadStartMachinesQuery({
 export function applyThreadReadStateResult({
   queryClient,
   thread,
-}: ThreadRuntimeCacheArgs): void {
+  readQueueSeq,
+}: ThreadRuntimeCacheArgs & { readQueueSeq?: number }): void {
+  if (readQueueSeq !== undefined) {
+    const floor = getOptimisticReadFloor(queryClient, thread.id);
+
+    if (floor !== undefined && floor.seq !== readQueueSeq) {
+      return;
+    }
+  }
+
   queryClient.setQueryData<ThreadWithRuntime>(
     threadQueryKey(thread.id),
     thread,

@@ -49,6 +49,7 @@ function hold() {
 
 interface MetadataFixture {
   commands: HostProviderCommand[];
+  devices?: { id: string; name: string; description: string }[];
   calls: number;
   block: Promise<void> | null;
   blockCwd: string | null;
@@ -96,6 +97,9 @@ async function withCatalog(
       handle: async (request) => {
         if (request.command.type === "plugin.host.call")
           return { ok: true, result: { output: { skills: [], commands: [] } } };
+
+        if (request.command.type === "host.device_skills")
+          return { ok: true, result: { skills: metadata.devices ?? [] } };
 
         if (request.command.type !== "host.list_command_metadata")
           throw new Error("Unexpected catalog RPC");
@@ -904,4 +908,51 @@ it("honors exponential backoff on source changes and demotes repeated unchanged 
       await expect.poll(async () => (await snapshot()).state).toBe("ready");
     },
   );
+});
+
+it("publishes independent sources during a stalled first project scan and keeps them after failure", async () => {
+  await withCatalog(async ({ metadata, harness, snapshot }) => {
+    const gate = hold();
+    metadata.block = gate.pending;
+    metadata.fail = true;
+    metadata.devices = [
+      {
+        id: "skill_" + "1".repeat(64),
+        name: "quick-device",
+        description: "Portable",
+      },
+    ];
+
+    const global = {
+      provenance: { kind: "user" as const },
+      runtimeSource: {
+        kind: "metadata" as const,
+        sourceType: "data-dir" as const,
+        name: "quick-global",
+        description: "Global",
+        sourceRootPath: "/private/never-public",
+      },
+    };
+
+    const mock = vi
+      .spyOn(harness.deps.commandMetadata, "resolve")
+      .mockResolvedValue([global]);
+
+    try {
+      await expect
+        .poll(async () => (await snapshot()).commands.map((c) => c.name))
+        .toEqual(expect.arrayContaining(["quick-device", "quick-global"]));
+      expect((await snapshot()).state).toBe("preparing");
+      gate.release();
+      await expect.poll(async () => (await snapshot()).state).toBe("failed");
+      const partial = await snapshot();
+      expect(partial.commands.map((c) => c.name)).toEqual(
+        expect.arrayContaining(["quick-device", "quick-global"]),
+      );
+      expect(JSON.stringify(partial)).not.toContain("never-public");
+    } finally {
+      gate.release();
+      mock.mockRestore();
+    }
+  });
 });

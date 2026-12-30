@@ -187,11 +187,19 @@ it("stores a completion assessment after consecutive admission timeouts without 
         expect(
           await sdk.threads.experimental_work({ threadId: thread.id }),
         ).toMatchObject({
-          primary: { label: "ready-to-archive" },
+          primary: { label: "open" },
           assessment: { availability: "available", sourceSeq: 4 },
-          archive: { recommended: true },
+          archive: { recommended: false },
         });
       });
+      vi.setSystemTime(Date.now() + 60 * 60_000);
+      expect(
+        await sdk.threads.experimental_work({ threadId: thread.id }),
+      ).toMatchObject({
+        primary: { label: "ready-to-archive" },
+        archive: { recommended: true },
+      });
+      expect(predictions).toBe(1);
       expect(
         readStoredThreadWork(server.db, [thread.id]).get(thread.id),
       ).toMatchObject({

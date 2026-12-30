@@ -133,6 +133,7 @@ import {
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
 import { beginForegroundThreadOpen } from "@/lib/foreground-thread-priority";
 import { useOptionalRouteNavigation } from "@/components/ui/app-route-anchor";
+import { markThreadReadOptimistically } from "@/hooks/cache-owners/thread-read-queue";
 import { normalizeExperimentalFileOpenOptions } from "@/lib/live-file-navigation";
 import {
   getPluginFixedTabOwnerId,
@@ -734,6 +735,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
   const navigateThreadRoute = useCallback(
     (routePath: string) => {
+      routeNavigation?.setOptimisticPathname(routePath);
       foregroundReleaseRef.current?.();
       const release = beginForegroundThreadOpen(routePath);
       foregroundReleaseRef.current = release;
@@ -757,23 +759,33 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
         setTimeout(releaseAfterPaint, 0);
       }
     },
-    [navigateImmediately],
+    [navigateImmediately, routeNavigation],
   );
 
   const toThread = useCallback<experimental_AppNavigate["toThread"]>(
     (threadId, options) => {
-      if (
-        options &&
+      const isUserInitiated =
+        options !== undefined &&
         "experimental_userInitiated" in options &&
-        options.experimental_userInitiated === true
-      ) {
+        options.experimental_userInitiated === true;
+
+      if (isUserInitiated) {
         playChatOpenHaptic(threadId);
+      }
+
+      const openIntent = options?.open ?? (options?.split ? "beside" : "here");
+
+      if (
+        isUserInitiated &&
+        openIntent === "here" &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        markThreadReadOptimistically(queryClient, threadId);
       }
 
       void prefetchThreadOpen(queryClient, threadId);
       preloadThreadComposer(threadId);
-
-      const openIntent = options?.open ?? (options?.split ? "beside" : "here");
 
       const open = (projectId: string | undefined) => {
         if (projectId === undefined) {

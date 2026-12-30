@@ -166,7 +166,7 @@ test("uses Glance summaries, filters plumbing boilerplate, and preserves real fa
   );
   assert.equal(unreadContent.detail, "Finished the work.");
   assert.equal(unreadContent.facts.length, 3);
-  assert.equal(unreadContent.sidebarSubtitle, "Open · Finished the work.");
+  assert.equal(unreadContent.sidebarSubtitle, "Finished the work.");
   assert.deepEqual(unreadContent.extraCauses, []);
 
   const staleContent = decisionCardContent(
@@ -205,6 +205,20 @@ test("uses Glance summaries, filters plumbing boilerplate, and preserves real fa
   assert.deepEqual(failedContent.extraCauses, []);
 });
 
+test("shortens the queue question without rewriting the decision", () => {
+  const text = "May I correct the alerts release filter? This affects live alerts.";
+
+  const item = entry("chat", {
+    state: "needs-you",
+    card: question("q"),
+    reason: { kind: "question", text, threadId: "chat" },
+  });
+
+  const content = decisionCardContent({ section: "need", entry: item });
+  assert.equal(content.sidebarSubtitle, "Correct the alerts release filter?");
+  assert.equal(content.detail, text);
+});
+
 test("keeps the archive outcome and its reason distinct from a result recap", () => {
   for (const [section, kind, status] of [
     ["ready", "recap", "Ready to archive"],
@@ -220,7 +234,7 @@ test("keeps the archive outcome and its reason distinct from a result recap", ()
     const content = decisionCardContent({ section, entry: item });
     assert.equal(content.badgeLabel, status);
     assert.equal(content.detail, "Current evidence");
-    assert.equal(content.sidebarSubtitle, `${status} · Current evidence`);
+    assert.equal(content.sidebarSubtitle, section === "ready" ? null : "Current evidence");
     assert.equal(content.headline, "Result summary");
   }
 });

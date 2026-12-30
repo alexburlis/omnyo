@@ -1,5 +1,5 @@
 .omnyo-spinner {
-  --spinner-turn: calc(1.72s / 0.9);
+  --spinner-turn: 2s;
   --spinner-stroke: 1.7px;
   box-sizing: border-box;
   display: inline-block;

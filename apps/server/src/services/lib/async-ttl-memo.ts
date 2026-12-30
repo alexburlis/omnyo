@@ -1,6 +1,7 @@
 export interface AsyncTtlMemo<TKey, TValue> {
   clear(): void;
   invalidateWhere(predicate: (key: TKey) => boolean): void;
+  markStaleWhere(predicate: (key: TKey) => boolean): void;
   run(
     key: TKey,
     task: () => Promise<TValue>,
@@ -101,6 +102,24 @@ export function createAsyncTtlMemo<TKey, TValue>({
     invalidateWhere(predicate) {
       for (const key of settledByKey.keys()) {
         if (predicate(key)) deleteSettled(key);
+      }
+
+      for (const key of pendingByKey.keys()) {
+        if (predicate(key)) pendingByKey.delete(key);
+      }
+    },
+    markStaleWhere(predicate) {
+      const expiredAt = now() - 1;
+
+      for (const [key, entry] of settledByKey) {
+        if (predicate(key)) {
+          if (entry.expiry !== undefined) {
+            clearTimeout(entry.expiry);
+            delete entry.expiry;
+          }
+
+          entry.expiresAt = Math.min(entry.expiresAt, expiredAt);
+        }
       }
 
       for (const key of pendingByKey.keys()) {

@@ -4,7 +4,7 @@ import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
@@ -41,12 +41,19 @@ afterEach(() => {
 });
 
 describe("Icon core/extended split", () => {
-  it("animates the busy ring using only compositor transforms", () => {
-    const style = document.createElement("style");
-    style.textContent = readFileSync(
+  it("animates the busy ring using only compositor transforms on the 2s steps(24) clock", () => {
+    const spinnerCss = readFileSync(
       join(sharedUiIconDir, "spinner.css"),
       "utf8",
     );
+
+    expect(spinnerCss).toContain("--spinner-turn: 2s;");
+    expect(spinnerCss).toMatch(
+      /animation:\s*omnyo-spinner-turn var\(--spinner-turn\) steps\(24\) infinite;/,
+    );
+
+    const style = document.createElement("style");
+    style.textContent = spinnerCss;
     document.head.append(style);
 
     try {
@@ -68,6 +75,62 @@ describe("Icon core/extended split", () => {
       expect(new Set(animatedProperties)).toEqual(new Set(["transform"]));
     } finally {
       style.remove();
+    }
+  });
+
+  it("locks .omnyo-spinner animation startTime to 0 safely when CSSAnimation is available", async () => {
+    const { icon } = await freshIconModules();
+
+    const view = render(
+      <icon.Icon
+        name="Spinner"
+        aria-label="Working"
+        className="size-4 animate-spin"
+      />,
+    );
+
+    const mark = view.getByRole("img", { name: "Working" });
+
+    class FakeCSSAnimation {
+      animationName: string;
+      startTime: number | null = 123;
+
+      constructor(animationName: string) {
+        this.animationName = animationName;
+      }
+    }
+
+    const spinnerAnim = new FakeCSSAnimation("omnyo-spinner-turn");
+    const otherAnim = new FakeCSSAnimation("other");
+    const getAnimations = vi.fn(() => [spinnerAnim, otherAnim]);
+
+    vi.stubGlobal("CSSAnimation", FakeCSSAnimation);
+    Object.defineProperty(window, "CSSAnimation", {
+      configurable: true,
+      value: FakeCSSAnimation,
+    });
+    Object.defineProperty(mark, "getAnimations", {
+      configurable: true,
+      value: getAnimations,
+    });
+
+    try {
+      const hasNativeAnimationEvent = "AnimationEvent" in window;
+
+      if (!hasNativeAnimationEvent && "WebkitAnimation" in mark.style) {
+        mark.dispatchEvent(
+          new Event("webkitAnimationStart", { bubbles: true }),
+        );
+      } else {
+        fireEvent.animationStart(mark);
+      }
+
+      expect(getAnimations).toHaveBeenCalledOnce();
+      expect(spinnerAnim.startTime).toBe(0);
+      expect(otherAnim.startTime).toBe(123);
+    } finally {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(window, "CSSAnimation");
     }
   });
 

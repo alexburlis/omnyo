@@ -27,6 +27,7 @@ import { layoutAnimationInFlightCountAtom } from "./layoutAnimationAtoms.js";
 import {
   anchorScrollSnapshot,
   findFirstVisibleRow,
+  invalidateTimelineViewportTopInset,
   BOTTOM_SCROLL_SNAPSHOT,
   READING_ANCHOR_SELECTOR,
   resolveAnchorElement,
@@ -354,15 +355,12 @@ function captureBackupRowAnchors(
 }
 
 function contentOffsetOf(
-  scrollArea: HTMLElement,
+  viewportTop: number,
+  scrollTop: number,
   element: HTMLElement,
   edge: "top" | "bottom",
 ): number {
-  return (
-    element.getBoundingClientRect()[edge] -
-    timelineViewportTop(scrollArea) +
-    scrollArea.scrollTop
-  );
+  return element.getBoundingClientRect()[edge] - viewportTop + scrollTop;
 }
 
 function selectLeafReadingAnchors(row: HTMLElement) {
@@ -571,13 +569,14 @@ export function BottomAnchoredScrollBody({
         return false;
       }
 
-      scrollArea.scrollTop = top;
-      const applied = scrollArea.scrollTop;
-      lastScrollTopRef.current = applied;
+      const maxScroll = Math.max(0, scrollHeight - clientHeight);
+      const clampedTarget = Math.min(Math.max(0, top), maxScroll);
+      scrollArea.scrollTop = clampedTarget;
+      lastScrollTopRef.current = clampedTarget;
       expectedScrollTopRef.current =
-        Math.abs(applied - previous) >= 0.5 ? applied : null;
+        Math.abs(clampedTarget - previous) >= 0.5 ? clampedTarget : null;
 
-      if (applied === previous) return false;
+      if (Math.abs(clampedTarget - previous) < 0.5) return false;
       notifyToolbarScrollEdge(scrollArea);
 
       return true;
@@ -941,8 +940,12 @@ export function BottomAnchoredScrollBody({
         return;
       }
 
+      const viewportTop = timelineViewportTop(scrollArea);
+      const scrollTop = scrollArea.scrollTop;
+
       const drift =
-        contentOffsetOf(scrollArea, targetElement, targetEdge) - targetBaseline;
+        contentOffsetOf(viewportTop, scrollTop, targetElement, targetEdge) -
+        targetBaseline;
 
       const maxPlausibleDrift =
         Math.abs(scrollHeightDelta) + Math.abs(clientHeightDelta) + 4;
@@ -960,6 +963,14 @@ export function BottomAnchoredScrollBody({
         return;
       }
 
+      if (Math.abs(drift) < 0.5 && !targetReplaced && !usedBackup) {
+        syncScrollMetrics(scrollArea);
+
+        return;
+      }
+
+      let currentScrollTop = scrollTop;
+
       if (Math.abs(drift) >= 0.5 && (heightChanged || !targetReplaced)) {
         // INVARIANT: A shrinking range can already have moved the viewport partway.
         const previousTop = lastScrollTopRef.current;
@@ -967,15 +978,21 @@ export function BottomAnchoredScrollBody({
         const top =
           heightChanged && clampedToEnd(scrollArea, previousTop)
             ? previousTop
-            : scrollArea.scrollTop;
+            : scrollTop;
 
         if (
           writeScrollTop(top + drift) &&
           drift >= ANCHOR_GUARD_MIN_DRIFT_PX &&
-          scrollArea.scrollTop > top + 0.5
+          lastScrollTopRef.current > top + 0.5
         ) {
-          armAnchorGuard(top, scrollArea.scrollTop, scrollArea.scrollTop - top);
+          armAnchorGuard(
+            top,
+            lastScrollTopRef.current,
+            lastScrollTopRef.current - top,
+          );
         }
+
+        currentScrollTop = lastScrollTopRef.current;
       } else {
         syncScrollMetrics(scrollArea);
       }
@@ -996,7 +1013,8 @@ export function BottomAnchoredScrollBody({
 
       if (anchor.rowElement?.isConnected) {
         anchor.rowContentOffset = contentOffsetOf(
-          scrollArea,
+          viewportTop,
+          currentScrollTop,
           anchor.rowElement,
           "top",
         );
@@ -1007,7 +1025,8 @@ export function BottomAnchoredScrollBody({
 
       if (anchor.leafElement?.isConnected) {
         const nextLeafOffset = contentOffsetOf(
-          scrollArea,
+          viewportTop,
+          currentScrollTop,
           anchor.leafElement,
           anchor.edge,
         );
@@ -1033,7 +1052,12 @@ export function BottomAnchoredScrollBody({
           nextBackups.push({
             rowElement: el,
             rowId: backup.rowId,
-            rowContentOffset: contentOffsetOf(scrollArea, el, "top"),
+            rowContentOffset: contentOffsetOf(
+              viewportTop,
+              currentScrollTop,
+              el,
+              "top",
+            ),
           });
         }
 
@@ -1079,16 +1103,16 @@ export function BottomAnchoredScrollBody({
 
     const rowElement = resolveAnchorElement(scrollArea, rowId, null);
     const leafElement = element === rowElement ? null : element;
+    const viewportTop = timelineViewportTop(scrollArea);
+    const scrollTop = scrollArea.scrollTop;
 
     const rowContentOffset = rowElement
-      ? contentOffsetOf(scrollArea, rowElement, "top")
+      ? contentOffsetOf(viewportTop, scrollTop, rowElement, "top")
       : null;
 
     const leafContentOffset = leafElement
-      ? contentOffsetOf(scrollArea, leafElement, "top")
+      ? contentOffsetOf(viewportTop, scrollTop, leafElement, "top")
       : null;
-
-    const viewportTop = timelineViewportTop(scrollArea);
 
     enterReadingMode({
       rowElement,
@@ -1100,7 +1124,7 @@ export function BottomAnchoredScrollBody({
       edge: "top",
       fallbackContentOffset: leafContentOffset ?? rowContentOffset ?? 0,
       backups: rowElement
-        ? captureBackupRowAnchors(rowElement, viewportTop, scrollArea.scrollTop)
+        ? captureBackupRowAnchors(rowElement, viewportTop, scrollTop)
         : [],
     });
   }, [attach, enterReadingMode, writeScrollTop]);
@@ -1414,7 +1438,15 @@ export function BottomAnchoredScrollBody({
       writeScrollTop(
         Math.min(
           maxScrollOffset(scrollArea),
-          Math.max(0, contentOffsetOf(scrollArea, element, "top")),
+          Math.max(
+            0,
+            contentOffsetOf(
+              timelineViewportTop(scrollArea),
+              scrollArea.scrollTop,
+              element,
+              "top",
+            ),
+          ),
         ),
       );
 
@@ -1517,8 +1549,12 @@ export function BottomAnchoredScrollBody({
           const beforeTop = scrollArea.scrollTop;
 
           const drift =
-            contentOffsetOf(scrollArea, resolved.element, "top") -
-            resolved.baseline;
+            contentOffsetOf(
+              timelineViewportTop(scrollArea),
+              beforeTop,
+              resolved.element,
+              "top",
+            ) - resolved.baseline;
 
           if (Math.abs(drift) >= 0.5) {
             if (
@@ -1852,6 +1888,7 @@ export function BottomAnchoredScrollBody({
         : new ResizeObserver((entries) => {
             for (const entry of entries) {
               if (entry.target === scrollArea) {
+                invalidateTimelineViewportTopInset(scrollArea);
                 timelineWidth.resize(entry.contentRect.width);
               }
 
@@ -1862,12 +1899,16 @@ export function BottomAnchoredScrollBody({
 
             if (scrollArea.clientHeight === 0) return;
 
-            if (
-              modeRef.current.kind === "following-bottom" &&
+            const dimensionsUnchanged =
               scrollArea.scrollHeight === lastScrollHeightRef.current &&
               scrollArea.clientHeight === lastClientHeightRef.current &&
-              footerHeightRef.current === lastFooterHeightRef.current &&
-              isNearBottom(scrollArea)
+              footerHeightRef.current === lastFooterHeightRef.current;
+
+            if (
+              dimensionsUnchanged &&
+              (modeRef.current.kind === "reading" ||
+                (modeRef.current.kind === "following-bottom" &&
+                  isNearBottom(scrollArea)))
             ) {
               return;
             }

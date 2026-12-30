@@ -562,12 +562,23 @@ export function extractExplicitSkillNames(
       }
     }
 
-    const goal = parseGoalPrompt(chunk.text, chunk.mentions);
+    const raw = chunk.mentions.reduce(
+      (text, { start, end, resource }) =>
+        resource.kind === "command" &&
+        (resource.source === "skill" || resource.name !== "goal") &&
+        end <= text.length &&
+        end > start
+          ? text.slice(0, start) + " ".repeat(end - start) + text.slice(end)
+          : text,
+      chunk.text,
+    );
+
+    const goal = parseGoalPrompt(raw, chunk.mentions);
 
     const matches = goal
       ? goalSkillTokens(goal.objective)
-      : chunk.text.matchAll(
-          /(?:^|[\s(])([/$])([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\b/gu,
+      : raw.matchAll(
+          /(?:^|[\s(])([/$])([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)(?=[\s,;:!?)\]]|\.(?:\s|$)|$)/gu,
         );
 
     for (const match of matches) {

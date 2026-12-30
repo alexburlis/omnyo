@@ -133,6 +133,8 @@ import {
 } from "../plugins/plugin-extension-bridge.js";
 import { recordQuietParentChildActivity } from "./quiet-parent.js";
 
+import { validateQueuedSkills } from "../skills/skill-selections.js";
+
 type ThreadCreateDeps = LoggedPendingInteractionWorkSessionDeps;
 
 interface CreateProvisioningThreadArgs {
@@ -1522,6 +1524,13 @@ export async function createThreadFromRequest(
     }
   }
 
+  await validateQueuedSkills(deps, request.input, {
+    owner: ownerUserId,
+    project: request.projectId,
+    provider: request.providerId,
+    target: placedHostId,
+    environmentId,
+  });
   request.input = await resolvePromptAttachmentReferences({
     db: deps.db,
     dataDir: deps.config.dataDir,

@@ -22,6 +22,7 @@ import { previewTimelineRowOutputs } from "./timeline-output-preview.js";
 import {
   getTimelineGroupingContext,
   orderTimelineRowsUsingContext,
+  type TimelineGroupingContext,
 } from "./timeline-context-order.js";
 import {
   bindTimelineCursor,
@@ -228,6 +229,9 @@ type ThreadTimelineBuildProfileStage =
   | "event-query"
   | "selection-memo-lookup"
   | "group-context-query"
+  | "group-context-turns"
+  | "group-context-requests"
+  | "group-context-head"
   | "ordering-context-query"
   | "accepted-client-request-context-query"
   | "event-json-decode"
@@ -1285,6 +1289,7 @@ interface TimelineWindowQuery {
   maxSeq: number;
   contentCursor?: TimelineContentCursor;
   knownBudgetFloor: TimelineBudgetFloor | null;
+  knownGroupingContext?: TimelineGroupingContext;
   profile: ThreadTimelineBuildProfileAccumulator;
   allowBoundedWindow?: boolean;
   rootCache?: TimelineRootCacheContext | null;
@@ -1411,16 +1416,15 @@ function selectStandardTimelineEventRows(
 
   let forceHasOlderRows = false;
 
-  const groupingContext = measureThreadTimelineStage(
-    profile,
-    "ordering-context-query",
-    () =>
+  const groupingContext =
+    query.knownGroupingContext ??
+    measureThreadTimelineStage(profile, "ordering-context-query", () =>
       getTimelineGroupingContext(db, {
         threadId: thread.id,
         sequenceStart: epochSequenceStart,
         maxSeq,
       }),
-  );
+    );
 
   let boundRowsToSequenceWindow =
     allowBoundedWindow &&
@@ -1525,6 +1529,7 @@ function selectStandardTimelineEventRows(
     return selectStandardTimelineEventRows({
       ...query,
       knownBudgetFloor: { sequence: budgetFloor },
+      knownGroupingContext: groupingContext,
       allowBoundedWindow: false,
     });
   }
@@ -1544,7 +1549,7 @@ function selectStandardTimelineEventRows(
   const unstartedTurnIds = new Set<string>();
   const completedRootTurnIds = new Set<string>();
   let trimWindowStart: number | null = null;
-  rows = measureThreadTimelineStage(profile, "group-context-query", () => {
+  rows = measureThreadTimelineStage(profile, "group-context-turns", () => {
     let selectedRows = rows;
 
     for (;;) {
@@ -1753,6 +1758,7 @@ function selectStandardTimelineEventRows(
             trimWindowStart,
           ),
         },
+        knownGroupingContext: groupingContext,
         allowBoundedWindow: true,
       });
     }
@@ -1760,6 +1766,7 @@ function selectStandardTimelineEventRows(
     return selectStandardTimelineEventRows({
       ...query,
       knownBudgetFloor: { sequence: budgetFloor },
+      knownGroupingContext: groupingContext,
       allowBoundedWindow: false,
     });
   }
@@ -1776,7 +1783,7 @@ function selectStandardTimelineEventRows(
 
   const contextRows = measureThreadTimelineStage(
     profile,
-    "group-context-query",
+    "group-context-requests",
     () =>
       listStoredEventRows(db, {
         threadId: thread.id,
@@ -1885,7 +1892,7 @@ function selectStandardTimelineEventRows(
       ),
       headStateRows:
         page.kind === "latest"
-          ? measureThreadTimelineStage(profile, "group-context-query", () =>
+          ? measureThreadTimelineStage(profile, "group-context-head", () =>
               listLatestTimelineHeadStateRows(db, thread.id, maxSeq + 1).filter(
                 (row) =>
                   row.sequence <= maxSeq && !visibleSequences.has(row.sequence),

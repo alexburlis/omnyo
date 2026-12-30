@@ -1,5 +1,8 @@
-import { startTransition } from "react";
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import {
+  notifyManager,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { nanoid } from "nanoid";
 import type {
   ClientTurnRequestId,
@@ -2484,7 +2487,7 @@ export function beginStopThreadTransaction({
   let listRollback!: ReturnType<typeof applyOptimisticStopRequest>;
   let inboxPrediction!: ReturnType<typeof predictInboxSnapshot>;
 
-  startTransition(() => {
+  notifyManager.batch(() => {
     listRollback = applyOptimisticStopRequest(queryClient, threadId);
     inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
       stopInboxTurn(snapshot, threadId),

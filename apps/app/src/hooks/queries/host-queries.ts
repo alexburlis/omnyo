@@ -1,5 +1,10 @@
 import { useMemo } from "react";
-import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
+import {
+  queryOptions,
+  skipToken,
+  useQuery,
+  type QueryObserverOptions,
+} from "@tanstack/react-query";
 import { MACHINE_PING_MS, hostSchema, type Host } from "@omnyo/domain";
 import type {
   HostDirectoryListing,
@@ -21,22 +26,39 @@ import type { QueryOptions } from "./query-helpers";
 
 import { keepNewerByUpdatedAt } from "../cache-owners/cache-effect-utils";
 
+const hostsStructuralSharing: Exclude<
+  QueryObserverOptions<Host[]>["structuralSharing"],
+  boolean | undefined
+> = (cached, response) => {
+  const incoming = hostSchema.array().parse(response);
+
+  if (!Array.isArray(cached) || cached.length === 0) {
+    return incoming;
+  }
+
+  const cachedById = new Map<string, Host>();
+
+  for (const item of cached) {
+    if (
+      typeof item === "object" &&
+      item !== null &&
+      "id" in item &&
+      typeof item.id === "string"
+    ) {
+      cachedById.set(item.id, item as Host);
+    }
+  }
+
+  return incoming.map((host) =>
+    keepNewerByUpdatedAt(cachedById.get(host.id), host),
+  );
+};
+
 export function hostsQueryOptions(includeCreating = false) {
   return queryOptions<Host[]>({
     queryKey: hostsQueryKey(includeCreating),
     queryFn: ({ signal }) => sdk.hosts.list({ signal, includeCreating }),
-    structuralSharing(cached, response) {
-      const incoming = hostSchema.array().parse(response);
-      const previous = hostSchema.array().safeParse(cached);
-
-      const cachedById = new Map(
-        previous.success ? previous.data.map((host) => [host.id, host]) : [],
-      );
-
-      return incoming.map((host) =>
-        keepNewerByUpdatedAt(cachedById.get(host.id), host),
-      );
-    },
+    structuralSharing: hostsStructuralSharing,
     staleTime: 5 * 60_000,
   });
 }

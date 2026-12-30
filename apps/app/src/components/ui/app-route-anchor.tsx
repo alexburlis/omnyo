@@ -18,6 +18,7 @@ import {
   type NavigateOptions,
 } from "react-router-dom";
 import { hasThreadOpenDisplay } from "@/hooks/cache-owners/thread-open-cache-owner";
+import { markThreadReadOptimistically } from "@/hooks/cache-owners/thread-read-queue";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useStore } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -71,6 +72,7 @@ interface RouteNavigation {
   navigateImmediately: RouteNavigate;
   openInSplit: (path: string) => boolean;
   trackCompactThreadOpen: (cancel: (() => void) | undefined) => void;
+  setOptimisticPathname: (path: string | null) => void;
 }
 
 const RouteNavigationContext = createContext<RouteNavigation | null>(null);
@@ -166,7 +168,7 @@ export function RouteNavigationProvider({
   useLayoutEffect(() => {
     navigateRef.current = navigate;
   }, [navigate]);
-  const { key: locationKey } = useLocation();
+  const { key: locationKey, pathname: currentPathname } = useLocation();
   const [isNavigationPending, setNavigationPending] = useState(false);
   const pendingCompactOpen = useRef<(() => void) | undefined>(undefined);
 
@@ -198,6 +200,9 @@ export function RouteNavigationProvider({
     setOptimisticPathname(next);
   }, []);
 
+  const exposedOptimisticPathname =
+    optimisticPathname === currentPathname ? null : optimisticPathname;
+
   useEffect(
     () => () => {
       pendingCompactOpen.current?.();
@@ -210,6 +215,10 @@ export function RouteNavigationProvider({
   const navigateImmediately = useCallback<RouteNavigate>(
     (path, options) => {
       trackCompactThreadOpen(undefined);
+      const nextPathname = stripRoutePathSuffix(path);
+      updateOptimisticPathname(
+        nextPathname !== currentPathname ? nextPathname : null,
+      );
 
       if (options === undefined) {
         navigateRef.current(path);
@@ -219,7 +228,7 @@ export function RouteNavigationProvider({
 
       navigateRef.current(path, options);
     },
-    [trackCompactThreadOpen],
+    [currentPathname, trackCompactThreadOpen, updateOptimisticPathname],
   );
 
   const navigateRoute = useCallback<RouteNavigate>(
@@ -235,10 +244,17 @@ export function RouteNavigationProvider({
        * spaces and panels instead of wrapping navigation in useTransition.
        */
       if (target?.kind !== "thread") {
-        updateOptimisticPathname(null);
         navigateImmediately(path, options);
 
         return;
+      }
+
+      if (
+        queryClient !== undefined &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        markThreadReadOptimistically(queryClient, target.threadId);
       }
 
       const kept = isThreadViewKept(target.threadId);
@@ -265,7 +281,6 @@ export function RouteNavigationProvider({
       };
 
       foregroundNavigationReleaseRef.current = finish;
-      updateOptimisticPathname(null);
       navigateImmediately(path, options);
 
       if (document.visibilityState === "hidden") finish();
@@ -274,7 +289,7 @@ export function RouteNavigationProvider({
         window.requestAnimationFrame(finish);
       } else setTimeout(finish, 0);
     },
-    [navigateImmediately, queryClient, updateOptimisticPathname],
+    [navigateImmediately, queryClient],
   );
 
   const activateRoute = useCallback<RouteNavigate>(
@@ -332,6 +347,7 @@ export function RouteNavigationProvider({
       navigateImmediately,
       openInSplit,
       trackCompactThreadOpen,
+      setOptimisticPathname: updateOptimisticPathname,
     }),
     [
       activateRoute,
@@ -339,12 +355,13 @@ export function RouteNavigationProvider({
       navigateRoute,
       openInSplit,
       trackCompactThreadOpen,
+      updateOptimisticPathname,
     ],
   );
 
   return (
     <RouteNavigationContext.Provider value={value}>
-      <OptimisticPathnameContext.Provider value={optimisticPathname}>
+      <OptimisticPathnameContext.Provider value={exposedOptimisticPathname}>
         <RouteNavigationPendingContext.Provider value={isNavigationPending}>
           {queryClient ? (
             <AppRouteOriginProvider>{children}</AppRouteOriginProvider>

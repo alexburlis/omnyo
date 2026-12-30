@@ -33,6 +33,17 @@ function useWorkingMark<T extends Element = HTMLSpanElement>() {
   return ref;
 }
 
+export function syncStatusSpinClock(element: Element) {
+  const animations = element.getAnimations?.({ subtree: true });
+
+  if (animations === undefined) return;
+
+  for (const animation of animations) {
+    if (animation instanceof CSSAnimation && animation.animationName === "ct-status-spin")
+      animation.startTime = 0;
+  }
+}
+
 export function ProjectOrbit() {
   const ref = useWorkingMark();
 
@@ -41,12 +52,7 @@ export function ProjectOrbit() {
       ref={ref}
       aria-hidden
       className="ctf-orbit"
-      onAnimationStart={(event) => {
-        for (const animation of event.currentTarget.getAnimations({ subtree: true })) {
-          if (animation instanceof CSSAnimation && animation.animationName === "ct-status-spin")
-            animation.startTime = 0;
-        }
-      }}
+      onAnimationStart={(event) => syncStatusSpinClock(event.currentTarget)}
     >
       <svg className="ctf-orbit-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <circle

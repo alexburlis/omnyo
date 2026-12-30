@@ -195,6 +195,16 @@ const canonicalPromptMentionResourceSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("command"),
+    skillSelection: z
+      .object({
+        version: z.literal(1),
+        id: z.string().regex(/^[a-f0-9]{64}$/u),
+        revision: z.string().regex(/^[a-f0-9]{64}$/u),
+        label: z.string().min(1).max(100),
+        environmentId: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
     trigger: promptMentionCommandTriggerSchema,
     name: z.string(),
     source: promptMentionCommandSourceSchema,

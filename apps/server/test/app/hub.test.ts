@@ -1244,4 +1244,124 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
       metadata: { eventTypes: ["item/started"] },
     });
   });
+
+  it("coalesces noisy usage events for thread-detail and flushes immediately on lifecycle signals", () => {
+    vi.useFakeTimers();
+    const hub = new NotificationHub();
+    const detailSocket = createMockHubSocket();
+    subscribeMockHubSocket(hub, detailSocket, {
+      kind: "thread-detail",
+      threadId: "thread-1",
+    });
+
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
+      eventTypes: ["thread/tokenUsage/updated"],
+      timelineSequence: 10,
+      eventSequenceRange: { from: 10, to: 10 },
+    });
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
+      eventTypes: ["thread/contextWindowUsage/updated"],
+      timelineSequence: 11,
+      eventSequenceRange: { from: 11, to: 11 },
+    });
+
+    expect(detailSocket.messages).toHaveLength(0);
+
+    vi.advanceTimersByTime(149);
+    expect(detailSocket.messages).toHaveLength(0);
+
+    vi.advanceTimersByTime(1);
+    expect(detailSocket.messages).toHaveLength(1);
+    expect(messagesOf(detailSocket)[0]).toMatchObject({
+      changes: ["events-appended"],
+      metadata: {
+        eventTypes: [
+          "thread/tokenUsage/updated",
+          "thread/contextWindowUsage/updated",
+        ],
+        timelineSequence: 11,
+        eventSequenceRange: { from: 10, to: 11 },
+      },
+    });
+
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
+      eventTypes: ["thread/tokenUsage/updated"],
+      timelineSequence: 12,
+    });
+    expect(detailSocket.messages).toHaveLength(1);
+
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
+      eventTypes: ["turn/completed"],
+      timelineSequence: 13,
+    });
+    expect(detailSocket.messages).toHaveLength(3);
+    expect(messagesOf(detailSocket)[1]).toMatchObject({
+      metadata: {
+        eventTypes: ["thread/tokenUsage/updated"],
+        timelineSequence: 12,
+      },
+    });
+    expect(messagesOf(detailSocket)[2]).toMatchObject({
+      metadata: {
+        eventTypes: ["turn/completed"],
+        timelineSequence: 13,
+      },
+    });
+  });
+
+  it("coalesces backgroundActivityChanged thread-list broadcasts and resolver calls within 500ms", () => {
+    vi.useFakeTimers();
+    const hub = new NotificationHub();
+    const listSocket = createMockHubSocket();
+    const detailSocket = createMockHubSocket();
+    const listEntry = makeThreadListEntry({ id: "thread-1", title: "Worker" });
+    const resolver = vi.fn(() => listEntry);
+
+    hub.setThreadListEntryResolver(resolver);
+    subscribeMockHubSocket(hub, listSocket, { kind: "thread-list" });
+    subscribeMockHubSocket(hub, detailSocket, {
+      kind: "thread-detail",
+      threadId: "thread-1",
+    });
+
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
+      backgroundActivityChanged: true,
+      eventTypes: ["item/started"],
+      timelineSequence: 1,
+    });
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
+      backgroundActivityChanged: true,
+      eventTypes: ["item/backgroundTask/progress"],
+      timelineSequence: 2,
+    });
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
+      backgroundActivityChanged: true,
+      eventTypes: ["item/completed"],
+      timelineSequence: 3,
+    });
+
+    expect(resolver).toHaveBeenCalledTimes(1);
+    expect(listSocket.messages).toHaveLength(1);
+    expect(detailSocket.messages).toHaveLength(3);
+
+    vi.advanceTimersByTime(499);
+    expect(resolver).toHaveBeenCalledTimes(1);
+    expect(listSocket.messages).toHaveLength(1);
+
+    vi.advanceTimersByTime(1);
+    expect(resolver).toHaveBeenCalledTimes(2);
+    expect(listSocket.messages).toHaveLength(2);
+    expect(messagesOf(listSocket)[1]).toMatchObject({
+      metadata: {
+        backgroundActivityChanged: true,
+        eventTypes: [
+          "item/started",
+          "item/backgroundTask/progress",
+          "item/completed",
+        ],
+        timelineSequence: 3,
+        listEntry,
+      },
+    });
+  });
 });

@@ -288,7 +288,7 @@ export function openHistoryCache(
       sqlite.pragma("journal_size_limit = 16777216");
     }
 
-    sqlite.pragma("cache_size = -8192");
+    sqlite.pragma("cache_size = -2048");
     sqlite.pragma("mmap_size = 0");
 
     const readRecord = sqlite.prepare<

@@ -215,8 +215,11 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "A generic operation row carries a reasoning id only when the provider tied the operation to a reasoning block; absence means there is no reasoning to link to.",
+      "A generic operation row carries a reasoning id only when the provider tied the operation to a reasoning block; absence means there is no reasoning to link to. Only operations reporting a speed change carry the speed marker.",
     fields: [
+      "threadTimelineResponseSchema.delta.upsertRows.speedChange",
+      "threadTimelineResponseSchema.rows.speedChange",
+      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.speedChange",
       "threadTimelineResponseSchema.delta.upsertRows.reasoningId",
       "threadTimelineResponseSchema.rows.reasoningId",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.reasoningId",
@@ -586,9 +589,10 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "The timeline includes context-window usage when the provider reports it. Command authors and installation dates appear when the command source supplies them. The workspace includes edit review hints only when the worker supplies them.",
+      "The timeline includes image dimensions when known and context-window usage when the provider reports it. Command authors and installation dates appear when the command source supplies them. The workspace includes edit review hints only when the worker supplies them.",
     fields: [
       "environmentStatusResponseSchema.workspace.editReview",
+      "threadTimelineResponseSchema.imageDimensions",
       "threadTimelineResponseSchema.contextWindowUsage",
       "threadTimelineResponseSchema.providerCommands.authors",
       "threadTimelineResponseSchema.providerCommands.installedAt",

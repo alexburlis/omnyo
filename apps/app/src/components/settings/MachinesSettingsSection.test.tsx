@@ -47,7 +47,9 @@ vi.mock("@/lib/sdk", () => ({
       moveStatus: vi.fn(),
       startMove: vi.fn(),
     },
+    plugins: { callRpc: vi.fn() },
     hosts: {
+      antigravityLogin: vi.fn(),
       health: vi.fn(),
       delete: vi.fn(),
       list: vi.fn(),
@@ -324,10 +326,136 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.mocked(sdk.plugins.callRpc).mockReset();
+  vi.mocked(sdk.hosts.antigravityLogin).mockReset();
   vi.clearAllMocks();
 });
 
 describe("MachinesSettingsSection", () => {
+  function setupOverflow(role = "owner") {
+    const worker = (id: string, extra: Partial<Host> = {}) =>
+      host({
+        id,
+        name: id,
+        executionEnabled: true,
+        sharing: { audience: "personal", sandboxed: false, allowedUserIds: [] },
+        ...extra,
+      });
+
+    const hosts = [
+      primaryHost,
+      worker("busy"),
+      worker("ready"),
+      worker("needs-login"),
+      worker("blocked"),
+      worker("away", { availability: "away" }),
+      worker("disabled", { executionEnabled: false }),
+      worker("shared", {
+        sharing: { audience: "workspace", sandboxed: true, allowedUserIds: [] },
+      }),
+      worker("unselected"),
+      worker("host_remote", { name: "dev-vm", status: "disconnected" }),
+      sandboxHost,
+    ];
+
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue(hosts);
+    vi.mocked(sdk.hosts.providerCliStatus).mockResolvedValue(
+      providerCliStatusResponse(),
+    );
+    vi.mocked(sdk.providers.list).mockResolvedValue([
+      makeProviderInfo({ id: "acp-antigravity", displayName: "Antigravity" }),
+    ]);
+    vi.mocked(sdk.plugins.callRpc).mockResolvedValue({
+      overflow: {
+        enabled: true,
+        origins: [
+          {
+            hostId: primaryHost.id,
+            enabled: true,
+            destinationHostIds: hosts
+              .slice(1)
+              .map((h) => h.id)
+              .filter((id) => id !== "unselected"),
+          },
+          { hostId: "other", enabled: true, destinationHostIds: ["ready"] },
+          { hostId: "off", enabled: false, destinationHostIds: ["unselected"] },
+        ],
+      },
+      hosts: hosts.map(({ id }) => ({ id, takesOverflow: id !== "blocked" })),
+    });
+    stubSidebarBootstrapFetch(role);
+    renderSection();
+
+    return vi.mocked(sdk.hosts.antigravityLogin);
+  }
+
+  it("keeps overflow login discovery owner-only", async () => {
+    const login = setupOverflow("member");
+    await screen.findByRole("link", { name: "Open ready" });
+    expect(sdk.plugins.callRpc).not.toHaveBeenCalled();
+    expect(login).not.toHaveBeenCalled();
+  });
+
+  it("cancels the entire batch without starting another worker", async () => {
+    const login = setupOverflow();
+    login
+      .mockResolvedValueOnce({
+        status: "challenge",
+        url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture",
+      })
+      .mockResolvedValueOnce({ status: "cancelled" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Set up Antigravity" }),
+    );
+    await screen.findByLabelText("Antigravity sign-in code");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      await screen.findByRole("button", { name: "Set up Antigravity" }),
+    ).toBeTruthy();
+    expect(
+      login.mock.calls.map(([input]) => [input.hostId, input.request.action]),
+    ).toEqual([
+      ["busy", "start"],
+      ["busy", "cancel"],
+    ]);
+  });
+
+  it("checks only trusted personal overflow destinations and advances to the next Google sign-in", async () => {
+    const login = setupOverflow();
+    login
+      .mockResolvedValueOnce({ status: "busy" })
+      .mockResolvedValueOnce({ status: "ready" })
+      .mockResolvedValueOnce({
+        status: "challenge",
+        url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture",
+      })
+      .mockResolvedValueOnce({ status: "ready" });
+
+    const setup = await screen.findByRole("button", {
+      name: "Set up Antigravity",
+    });
+
+    expect(login).not.toHaveBeenCalled();
+    fireEvent.click(setup);
+    const field = await screen.findByLabelText("Antigravity sign-in code");
+    expect(login.mock.calls.map(([input]) => input.hostId)).toEqual([
+      "busy",
+      "ready",
+      "needs-login",
+    ]);
+    fireEvent.change(field, { target: { value: "sample-code" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("2 signed in")).toBeTruthy();
+    expect(screen.getByText(/Unavailable.*dev-vm/)).toBeTruthy();
+    expect(screen.getByText(/Skipped.*busy/)).toBeTruthy();
+    expect(login).toHaveBeenCalledTimes(4);
+    expect(login.mock.calls[3]![0]).toMatchObject({
+      hostId: "needs-login",
+      request: { action: "submit" },
+    });
+  });
+
   it("shows one row per machine with shared health data and owner-only access controls", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([

@@ -26,6 +26,7 @@ interface EnvironmentReadCacheOptions {
 interface EnvironmentReadCacheInvalidation {
   invalidateEnvironment(environmentId: string): void;
   invalidateHost(hostId: string): void;
+  markStaleHost(hostId: string): void;
 }
 
 export class EnvironmentReadCache<
@@ -116,6 +117,14 @@ export class EnvironmentReadCache<
     }
   }
 
+  markStaleHost(hostId: string): void {
+    for (const key of this.lastSettled.keys()) {
+      if (key.split(" ")[1] === hostId) {
+        this.staleKeys.add(key);
+      }
+    }
+  }
+
   invalidateHost(hostId: string): void {
     this.cache.invalidateWhere((key) => key.split(" ")[1] === hostId);
 
@@ -128,7 +137,7 @@ export class EnvironmentReadCache<
   }
 }
 
-const WORKSPACE_STATUS_CACHE_TTL_MS = 5_000;
+const WORKSPACE_STATUS_CACHE_TTL_MS = 15_000;
 
 const WORKSPACE_PULL_REQUEST_CACHE_TTL_MS = 30_000;
 
@@ -179,6 +188,12 @@ export class WorkspaceReadCaches {
   invalidateHost(hostId: string): void {
     for (const cache of this.caches) {
       cache.invalidateHost(hostId);
+    }
+  }
+
+  markStaleHost(hostId: string): void {
+    for (const cache of this.caches) {
+      cache.markStaleHost(hostId);
     }
   }
 

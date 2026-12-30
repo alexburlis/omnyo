@@ -43,26 +43,112 @@ const NETWORK_WATCH_INTERVAL_MS = 5_000;
 
 const NETWORK_WATCH_CONNECTED_INTERVAL_MS = 20_000;
 
+const EPHEMERAL_INTERFACE_PREFIXES = [
+  "awdl",
+  "llw",
+  "anpi",
+  "anri",
+  "bridge",
+] as const;
+
+function isEphemeralInterface(name: string): boolean {
+  return EPHEMERAL_INTERFACE_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+function expandIpv6Groups(address: string): number[] | null {
+  const withoutZone = address.split("%", 1)[0] ?? "";
+
+  if (isIP(withoutZone) !== 6) return null;
+
+  const halves = withoutZone.split("::");
+
+  if (halves.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (side === "") return [];
+    const parts = side.split(":");
+    const groups: number[] = [];
+
+    for (const part of parts) {
+      if (part.includes(".")) {
+        const octets = part.split(".").map((n) => Number.parseInt(n, 10));
+
+        if (octets.length !== 4 || octets.some((n) => Number.isNaN(n))) {
+          return null;
+        }
+
+        groups.push(
+          (octets[0]! << 8) | octets[1]!,
+          (octets[2]! << 8) | octets[3]!,
+        );
+      } else {
+        const value = Number.parseInt(part, 16);
+
+        if (Number.isNaN(value) || value < 0 || value > 0xffff) return null;
+        groups.push(value);
+      }
+    }
+
+    return groups;
+  };
+
+  const left = parseSide(halves[0] ?? "");
+  const right = halves.length === 2 ? parseSide(halves[1] ?? "") : [];
+
+  if (left === null || right === null) return null;
+
+  const missing = 8 - (left.length + right.length);
+
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return null;
+
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function ipv6GlobalUnicastPrefix64(address: string): string | null {
+  const groups = expandIpv6Groups(address);
+
+  if (groups === null || groups.length !== 8) return null;
+
+  if ((groups[0]! & 0xe000) !== 0x2000) return null;
+
+  const prefix = groups
+    .slice(0, 4)
+    .map((group) => group.toString(16).padStart(4, "0"))
+    .join(":");
+
+  return `${prefix}::/64`;
+}
+
 export function computeNetworkFingerprint(
   interfaces: Record<
     string,
     NetworkInterfaceInfo[] | undefined
   > = networkInterfaces(),
 ): string {
-  const entries: string[] = [];
+  const entries = new Set<string>();
 
   for (const [name, list] of Object.entries(interfaces)) {
-    if (list === undefined) continue;
+    if (list === undefined || isEphemeralInterface(name)) continue;
 
     for (const info of list) {
       if (info.internal) continue;
-      entries.push(`${name}:${info.family}:${info.address}`);
+
+      if (info.family === "IPv4") {
+        if (info.address.startsWith("169.254.")) continue;
+        entries.add(`${name}:IPv4:${info.address}`);
+        continue;
+      }
+
+      if (info.family === "IPv6") {
+        const prefix = ipv6GlobalUnicastPrefix64(info.address);
+
+        if (prefix === null) continue;
+        entries.add(`${name}:IPv6:${prefix}`);
+      }
     }
   }
 
-  entries.sort();
-
-  return entries.join("|");
+  return [...entries].sort().join("|");
 }
 
 export interface ConnectIdentity {

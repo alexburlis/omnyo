@@ -23,6 +23,15 @@ export const machineFactsSchema = z
 
 export type MachineFacts = z.infer<typeof machineFactsSchema>;
 
+export const hostLoadAverageSchema = z
+  .object({
+    loadavg1m: z.number().finite().nonnegative(),
+    availableParallelism: z.number().int().positive(),
+  })
+  .strict();
+
+export type HostLoadAverage = z.infer<typeof hostLoadAverageSchema>;
+
 export const concurrencyLimitHostContract = defineRpcContract({
   getCapacity: {
     input: z.null(),
@@ -31,6 +40,10 @@ export const concurrencyLimitHostContract = defineRpcContract({
         availableParallelism: z.number().int().positive(),
       })
       .strict(),
+  },
+  getLoadAverage: {
+    input: z.null(),
+    output: hostLoadAverageSchema,
   },
   getMachineFacts: {
     input: z.null(),

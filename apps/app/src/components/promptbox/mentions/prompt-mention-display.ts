@@ -74,7 +74,9 @@ export function promptMentionPillParts(
       trigger: resource.label.startsWith(resource.trigger)
         ? null
         : resource.trigger,
-      label: resource.label,
+      label: resource.skillSelection
+        ? resource.label + " · " + resource.skillSelection.label
+        : resource.label,
       kindTag: resource.source === "skill" ? "Skill" : "Command",
     };
   }
@@ -196,6 +198,16 @@ export function promptMentionTooltipLabel(
   }
 
   if (resource.kind === "command") {
+    if (resource.skillSelection)
+      return (
+        resource.trigger +
+        resource.name +
+        " · " +
+        resource.skillSelection.label +
+        " · " +
+        resource.skillSelection.revision.slice(0, 8)
+      );
+
     return `${resource.trigger}${resource.name}${resource.argumentHint ? ` ${resource.argumentHint}` : ""}`;
   }
 

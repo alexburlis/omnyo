@@ -79,6 +79,10 @@ const BACKGROUND_THREAD_INVALIDATION_DEBOUNCE_MS = 1_500;
 
 const BACKGROUND_THREAD_INVALIDATION_MAX_WAIT_MS = 2_500;
 
+const FOCUSED_THREAD_PATCH_COALESCE_MS = 32;
+
+const FOCUSED_THREAD_PATCH_MAX_WAIT_MS = 80;
+
 const BACKGROUND_THREAD_PATCH_COALESCE_MS = 400;
 
 function hasRealtimeThreadPatch(
@@ -545,6 +549,12 @@ export function createRealtimeCacheEffects({
     );
   };
 
+  const focusedPatchScheduler = createDebouncedCallbackScheduler({
+    debounceMs: FOCUSED_THREAD_PATCH_COALESCE_MS,
+    maxWaitMs: FOCUSED_THREAD_PATCH_MAX_WAIT_MS,
+    onFlush: flushBackgroundThreadPatches,
+  });
+
   const backgroundPatchScheduler = createDebouncedCallbackScheduler({
     debounceMs: BACKGROUND_THREAD_PATCH_COALESCE_MS,
     maxWaitMs: BACKGROUND_THREAD_PATCH_COALESCE_MS,
@@ -554,6 +564,7 @@ export function createRealtimeCacheEffects({
   const scheduleBackgroundThreadPatch = (
     threadId: string,
     message: Extract<ChangedMessage, { entity: "thread" }>,
+    focusedAndVisible: boolean,
   ): void => {
     const existing = pendingBackgroundThreadPatches.get(threadId);
     const metadata = message.metadata;
@@ -585,7 +596,11 @@ export function createRealtimeCacheEffects({
       });
     }
 
-    backgroundPatchScheduler.schedule();
+    if (focusedAndVisible) {
+      focusedPatchScheduler.schedule();
+    } else {
+      backgroundPatchScheduler.schedule();
+    }
   };
 
   const unfocusedInvalidationScheduler = createDebouncedCallbackScheduler({
@@ -692,6 +707,7 @@ export function createRealtimeCacheEffects({
   };
 
   const flushUnfocusedThreadChanges = (): void => {
+    focusedPatchScheduler.flush();
     backgroundPatchScheduler.flush();
     unfocusedInvalidationScheduler.flush();
   };
@@ -723,6 +739,7 @@ export function createRealtimeCacheEffects({
       }
 
       invalidationScheduler.dispose();
+      focusedPatchScheduler.dispose();
       backgroundPatchScheduler.dispose();
       unfocusedInvalidationScheduler.dispose();
       environmentInvalidator.dispose();
@@ -817,9 +834,16 @@ export function createRealtimeCacheEffects({
                 });
               }
             } else if (hasRealtimeThreadPatch(message)) {
-              scheduleBackgroundThreadPatch(message.id, message);
+              scheduleBackgroundThreadPatch(
+                message.id,
+                message,
+                documentVisible && !windowUnfocused,
+              );
             }
           }
+
+          const shouldUseUnfocusedScheduler =
+            windowUnfocused || !documentVisible;
 
           if (
             message.metadata?.eventTypes?.some(
@@ -833,9 +857,12 @@ export function createRealtimeCacheEffects({
               unfocusedInvalidationScheduler.flush();
               recordThreadChange(threadChangeState, message);
               invalidationScheduler.flush();
-            } else {
+            } else if (shouldUseUnfocusedScheduler) {
               recordThreadChange(unfocusedThreadChangeState, message);
               unfocusedInvalidationScheduler.schedule();
+            } else {
+              recordThreadChange(threadChangeState, message);
+              invalidationScheduler.schedule();
             }
 
             break;
@@ -873,7 +900,11 @@ export function createRealtimeCacheEffects({
           }
 
           if (debounced) {
-            if (!isActiveThread && !debounced.includes("thread-deleted")) {
+            if (
+              !isActiveThread &&
+              shouldUseUnfocusedScheduler &&
+              !debounced.includes("thread-deleted")
+            ) {
               recordThreadChange(unfocusedThreadChangeState, {
                 ...message,
                 changes: debounced,
