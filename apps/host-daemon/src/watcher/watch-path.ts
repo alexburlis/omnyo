@@ -3,9 +3,10 @@ import path from "node:path";
 import { createDebouncedCallbackScheduler } from "@omnyo/domain";
 import { isPathWithinDirectory } from "@omnyo/process-utils";
 import {
-  RootSubscription,
-  type ParcelWatcherEventBatch,
-} from "./root-subscription.js";
+  acquireSharedRootSubscription,
+  type SharedRootSubscriptionHandle,
+} from "./shared-root-subscription.js";
+import { type ParcelWatcherEventBatch } from "./root-subscription.js";
 import { toWatchErrorMessage } from "./watch-error.js";
 import type {
   PathChangeWatchArgs,
@@ -75,7 +76,7 @@ function collectTouchedTargetPaths(
 class PathChangeWatcher {
   private disposed = false;
   private readonly changedPaths = new Set<string>();
-  private readonly subscription: RootSubscription;
+  private readonly subscription: SharedRootSubscriptionHandle;
   private readonly changeScheduler;
   private readonly targetPath: string;
 
@@ -105,7 +106,7 @@ class PathChangeWatcher {
         }
       },
     });
-    this.subscription = new RootSubscription({
+    this.subscription = acquireSharedRootSubscription({
       rootPath: this.targetPath,
       subscribeOptions: { ignore: [...PATH_CHANGE_WATCH_IGNORES] },
       retryDelayMs: args.retryDelayMs,
@@ -132,9 +133,7 @@ class PathChangeWatcher {
     });
   }
 
-  start(): void {
-    this.subscription.start();
-  }
+  start(): void {}
 
   async dispose(): Promise<void> {
     this.disposed = true;

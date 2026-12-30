@@ -229,3 +229,61 @@ it.each([
     }
   },
 );
+
+it("preserves shallow flag and separates shallow from recursive subscriptions on the same root", async () => {
+  const { owner, opened } = fixture();
+
+  const openedCalls: WatchPathRootArgs[] = [];
+
+  const separateOwner = new CatalogWatchOwner(
+    {
+      ...createHostWatcher(),
+      watchPathRoot(args) {
+        openedCalls.push(args);
+
+        return () => undefined;
+      },
+    },
+    vi.fn(),
+    vi.fn(),
+  );
+
+  try {
+    const shallowRead = separateOwner.read(
+      { cwd: "/a", providerId: "test" },
+      async () => ({
+        result: "shallow",
+        watches: [
+          {
+            rootPath: "/shared",
+            ignoredPaths: [],
+            shallow: true,
+            targets: [{ path: "/shared/missing", shallow: false }],
+          },
+        ],
+      }),
+    );
+
+    await vi.waitFor(() => expect(openedCalls).toHaveLength(1));
+    expect(openedCalls[0]?.shallow).toBe(true);
+    openedCalls[0]?.onReady();
+    await expect(shallowRead).resolves.toBe("shallow");
+
+    const recursiveRead = separateOwner.read(
+      { cwd: "/b", providerId: "test" },
+      async () => ({
+        result: "recursive",
+        watches: watches("/shared"),
+      }),
+    );
+
+    await vi.waitFor(() => expect(openedCalls).toHaveLength(2));
+    expect(openedCalls[1]?.shallow).toBeUndefined();
+    openedCalls[1]?.onReady();
+    await expect(recursiveRead).resolves.toBe("recursive");
+    expect(opened.size).toBe(0);
+  } finally {
+    await separateOwner.dispose();
+    await owner.dispose();
+  }
+});

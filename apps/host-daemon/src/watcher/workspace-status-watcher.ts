@@ -4,9 +4,10 @@ import {
   createDebouncedCallbackScheduler,
 } from "@omnyo/domain";
 import {
-  RootSubscription,
-  type ParcelWatcherEventBatch,
-} from "./root-subscription.js";
+  acquireSharedRootSubscription,
+  type SharedRootSubscriptionHandle,
+} from "./shared-root-subscription.js";
+import { type ParcelWatcherEventBatch } from "./root-subscription.js";
 import { toWatchErrorMessage } from "./watch-error.js";
 import {
   canonicalizePath,
@@ -69,7 +70,10 @@ class WorkspaceStatusWatcher {
   private metadataRetryAttempt = 0;
   private metadataStartRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private gitWorkspacePromotion: Promise<void> | null = null;
-  private readonly subscriptions = new Map<string, RootSubscription>();
+  private readonly subscriptions = new Map<
+    string,
+    SharedRootSubscriptionHandle
+  >();
   private readonly changeScheduler;
 
   constructor(private readonly args: WorkspaceStatusWatcherArgs) {
@@ -186,7 +190,7 @@ class WorkspaceStatusWatcher {
       return;
     }
 
-    const subscription = new RootSubscription({
+    const subscription = acquireSharedRootSubscription({
       rootPath: spec.rootPath,
       subscribeOptions: spec.options,
       retryDelayMs: this.args.retryDelayMs,
@@ -204,7 +208,6 @@ class WorkspaceStatusWatcher {
     });
 
     this.subscriptions.set(spec.rootPath, subscription);
-    subscription.start();
   }
 
   private async handleWorkspaceEvents(
