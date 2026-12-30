@@ -12,6 +12,7 @@ const activeCallerHostScope = new AsyncLocalStorage<CallerHostScope>();
 
 const DIRECT_HOST_SCOPED_RPC_COMMANDS: ReadonlySet<string> = new Set([
   "host.attach_device_skill",
+  "host.stage_managed_file",
   "host.read_file",
   "host.read_file_chunk",
   "host.read_image_thumbnail",
