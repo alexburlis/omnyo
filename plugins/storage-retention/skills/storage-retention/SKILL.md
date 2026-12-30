@@ -138,6 +138,35 @@ preview. Check individual results if a machine drops out during approval.
    conditions in the plugin's managed-cleanup/output-receipts directory
    after scratch removal.
 
+### Repair a missing legacy receipt
+
+An administrator can recover one approved job while its owner stays archived.
+Use the exact allocation reference from `omnyo storage managed list`. Start
+with a read-only preview.
+
+```sh
+omnyo storage managed receipt-preview --machine HOST_ID --id ID --revision REVISION --snapshot-digest SNAPSHOT_DIGEST
+```
+
+Check every path, source and SHA-256 in `preview.receiptOutputs`. Each retained
+output needs one nonempty, independent match in the unchanged scratch tree.
+A missing copy, ambiguous match, unsafe entry, invalid grant or active consumer
+blocks the entire job. Leave it in place if any evidence is uncertain.
+
+After explicit approval, repeat the same reference with the preview digest.
+
+```sh
+omnyo storage managed receipt-repair --machine HOST_ID --id ID --revision REVISION --snapshot-digest SNAPSHOT_DIGEST --preview-digest DIGEST --yes
+```
+
+The host repeats verification, records the copies and returns the job to
+`proposed`. Files stay in place. Inspect the new revision and any remaining
+scratch before a separate recovery review. Normal quarantine capacity and the
+seven-day restore window apply after review. If the response is interrupted,
+check the saved allocation before retrying.
+
+### Storage roles
+
 Use `vm-install` for VM setup, including guests on another disk. Use `build`
 for disposable build outputs. Other roles are `verification`, `render`,
 `source-snapshot`, and `temporary`. Each restore input records an immutable `reference` and `sha256`.

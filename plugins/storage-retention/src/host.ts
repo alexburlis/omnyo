@@ -190,6 +190,10 @@ export default experimental_defineHostEntry({
       managedHost(context).managedInspect(input, context.signal),
     managedInvestigate: (input, context) =>
       managedHost(context).managedInvestigate(input, context.signal),
+    managedReceiptPreview: (input, context) =>
+      managedHost(context).managedReceiptPreview(input, context.signal),
+    managedReceiptRepair: (input, context) =>
+      managedHost(context).managedReceiptRepair(input, context.signal),
     managedList: (input, context) =>
       managedHost(context).managedList(input, context.signal),
     managedListErrors: (_input, context) =>

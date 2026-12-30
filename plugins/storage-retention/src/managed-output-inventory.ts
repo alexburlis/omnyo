@@ -85,7 +85,7 @@ export function outputInventory(
       (member) => member.kind === "file" && member.size !== "0",
     );
 
-    if (!anchor) return false;
+    if (!anchor) return { kind: "missing" } as const;
 
     const suffix = keeper.directory ? path.sep + anchor.relative : "";
     let found: string | undefined;
@@ -96,14 +96,17 @@ export function outputInventory(
 
       if (!(await agrees(relative, keeper))) continue;
 
-      if (found !== undefined) return true;
+      if (found !== undefined) return { kind: "ambiguous" } as const;
       found = relative;
     }
 
-    if (found === undefined) return false;
+    if (found === undefined) return { kind: "missing" } as const;
     account(found, keeper);
 
-    return true;
+    return {
+      kind: "unique",
+      sourceRelativePath: found.split(path.sep).join("/"),
+    } as const;
   }
 
   return {

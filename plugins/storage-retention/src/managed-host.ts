@@ -18,6 +18,7 @@ import { experimental_assertStorageAdmission as assertStorageAdmission } from "@
 import {
   MANAGED_HOLDING_MS,
   managedGrantSchema,
+  managedReceiptPreviewSchema,
   continuitySchema,
   managedHoldSchema,
   managedHostAllocateSchema,
@@ -2372,14 +2373,50 @@ export function createManagedHost(options: ManagedHostOptions) {
       );
   }
 
-  async function investigateUnlocked(
-    input: Exact,
+  function copyInventory(
+    entries: Entry[],
+    payload: string,
+    sources: KeeperScan,
     signal?: AbortSignal,
-  ): Promise<ManagedEvidence> {
+  ) {
+    const ids = memberIds(entries);
+
+    return {
+      ...outputInventory(entries, sensitive, (relative) =>
+        fingerprint(path.join(payload, relative), sources, signal),
+      ),
+      assertIndependent: (members: Entry[]) => independent(ids, members),
+    };
+  }
+
+  async function readEvidence(input: Exact, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const identityBefore = await inventoryIdentity(input.id);
     const { manifest } = parseManifest(input.id, await readManifest(input.id));
     exact(manifest, input);
+
+    const file = path.join(stateRoot, "installation.json");
+    const stat = await fs.lstat(file, { bigint: true });
+
+    if (!stat.isFile() || stat.nlink !== 1n)
+      throw new Error("The installation record must be a physical file.");
+
+    const installation = installationSchema.parse(
+      JSON.parse(await fs.readFile(file, "utf8")),
+    );
+
+    return { identityBefore, manifest, installation };
+  }
+
+  async function investigateUnlocked(
+    input: Exact,
+    signal?: AbortSignal,
+  ): Promise<ManagedEvidence> {
+    const { identityBefore, manifest, installation } = await readEvidence(
+      input,
+      signal,
+    );
+
     const outputs = manifest.closeout?.retainedOutputs ?? [];
 
     const declared = new Set([
@@ -2400,16 +2437,6 @@ export function createManagedHost(options: ManagedHostOptions) {
       idle: false,
     };
 
-    const file = path.join(stateRoot, "installation.json");
-    const stat = await fs.lstat(file, { bigint: true });
-
-    if (!stat.isFile() || stat.nlink !== 1n)
-      throw new Error("The installation record must be a physical file.");
-
-    const installation = installationSchema.parse(
-      JSON.parse(await fs.readFile(file, "utf8")),
-    );
-
     const payload = currentPath(manifest, installation);
 
     try {
@@ -2429,16 +2456,15 @@ export function createManagedHost(options: ManagedHostOptions) {
       const destinations = scanBudget();
       const sources = { ...destinations };
 
-      const inventory = outputInventory(
+      const inventory = copyInventory(
         observed.entries,
-        sensitive,
-        (relative) =>
-          fingerprint(path.join(payload, relative), sources, signal),
+        payload,
+        sources,
+        signal,
       );
 
       result.unsafeEntries = inventory.unsafeEntries;
       result.unaccounted = inventory.unaccounted();
-      const scratchIds = memberIds(observed.entries);
       const identities: string[][] = [];
       const prior = manifest.outputVerification?.outputs;
       const byPath = new Map(prior?.map((record) => [record.path, record]));
@@ -2466,7 +2492,7 @@ export function createManagedHost(options: ManagedHostOptions) {
 
         try {
           const keeper = await fingerprint(target, destinations, signal);
-          independent(scratchIds, keeper.members);
+          inventory.assertIndependent(keeper.members);
           identities.push(keeper.fields);
 
           if (!previous) allRecorded = false;
@@ -2482,7 +2508,9 @@ export function createManagedHost(options: ManagedHostOptions) {
             if (await inventory.mapped(source, keeper)) result.matched++;
             else changed = true;
           } else if (
-            previous ? keeper.bytes > 0 : await inventory.historical(keeper)
+            previous
+              ? keeper.bytes > 0
+              : (await inventory.historical(keeper)).kind !== "missing"
           )
             result.matched++;
         } catch (error) {
@@ -2564,7 +2592,10 @@ export function createManagedHost(options: ManagedHostOptions) {
     installation: Installation,
     closeout: ManagedAllocation["closeout"],
     signal?: AbortSignal,
-    checks?: CopyChecks,
+    {
+      checks,
+      legacyEntries,
+    }: { checks?: CopyChecks; legacyEntries?: Entry[] } = {},
   ) {
     const outputs = closeout?.retainedOutputs ?? [];
 
@@ -2592,9 +2623,18 @@ export function createManagedHost(options: ManagedHostOptions) {
     const sources = { ...destinations };
     const payload = currentPath(manifest, installation);
 
+    const inventory =
+      legacyEntries && copyInventory(legacyEntries, payload, sources, signal);
+
+    if (inventory?.unsafeEntries)
+      throw new Held(
+        "keeper-unsafe",
+        "Unsafe scratch entries prevent receipt recovery.",
+      );
+
     for (const output of outputs) {
       const target = output.path;
-      const source = output.sourceRelativePath;
+      let source = output.sourceRelativePath;
 
       try {
         const marker = outputMarker(manifest, installation, target);
@@ -2608,7 +2648,17 @@ export function createManagedHost(options: ManagedHostOptions) {
         const keeper = await fingerprint(target, destinations, signal);
         identities.push(keeper.fields);
 
-        if (source !== undefined) {
+        if (inventory) {
+          inventory.assertIndependent(keeper.members);
+          const match = await inventory.historical(keeper);
+
+          if (match.kind !== "unique")
+            throw new Held(
+              "keeper-unproven",
+              "Each retained output requires one unique nonempty byte-identical scratch source.",
+            );
+          source = match.sourceRelativePath;
+        } else if (source !== undefined) {
           const original = await fingerprint(
             path.join(payload, source),
             sources,
@@ -2684,7 +2734,7 @@ export function createManagedHost(options: ManagedHostOptions) {
       installation,
       manifest.closeout,
       signal,
-      checks,
+      { checks },
     );
 
     if (
@@ -3039,6 +3089,141 @@ export function createManagedHost(options: ManagedHostOptions) {
           manifest.consumers.every((c) => c.releasedAt !== null))
       )
         await finishReservation(home, manifest.id);
+
+      return project(manifest, installation);
+    });
+  }
+
+  async function receiptEvidence(input: Exact, signal?: AbortSignal) {
+    const { identityBefore, manifest, installation } = await readEvidence(
+      input,
+      signal,
+    );
+
+    const { grant, reviewedAt } = phaseAuthority(manifest);
+    const { closeout } = manifest;
+
+    if (
+      manifest.phase.kind !== "approved" ||
+      !input.snapshotDigest ||
+      reviewedAt === null ||
+      !grant ||
+      grant.recovery ||
+      grant.kind === "admin-override" ||
+      (grant.kind === "native-release"
+        ? !grant.producer || grant.producer.revision >= manifest.revision
+        : manifest.disposition !== "disposable-when-owner-ends" ||
+          grant.producer ||
+          grant.continuity) ||
+      manifest.hold !== null ||
+      manifest.revocation ||
+      manifest.suspension ||
+      manifest.outputVerification ||
+      !manifest.keeperDigest ||
+      closeout?.outcome !== "success" ||
+      !closeout.retainedOutputs.length ||
+      closeout.retainedOutputs.some((output) => output.sourceRelativePath)
+    )
+      throw new Error(
+        "Receipt repair requires an approved legacy release with unverified outputs.",
+      );
+
+    assertConsumers(manifest, []);
+    const payload = currentPath(manifest, installation);
+    const observed = await fresh(manifest, installation, signal, payload, true);
+    assertDeclaration(manifest, observed);
+
+    if (!matchesStoredCapture(manifest, observed))
+      throw new Error("The approved allocation snapshot changed.");
+
+    await assertIdle(payload, signal);
+
+    const verified = await verifyOutputs(
+      manifest,
+      installation,
+      closeout,
+      signal,
+      {
+        legacyEntries: observed.entries,
+      },
+    );
+
+    if (verified.identity !== manifest.keeperDigest)
+      throw new Error(
+        "The retained output identities differ from the approved receipt.",
+      );
+
+    const current = await fresh(manifest, installation, signal, payload, true);
+
+    if (
+      current.snapshot.digest !== observed.snapshot.digest ||
+      identityBefore !== (await inventoryIdentity(input.id))
+    )
+      throw new Error("The allocation changed during receipt verification.");
+    signal?.throwIfAborted();
+
+    const preview = managedReceiptPreviewSchema.parse({
+      allocation: project(manifest, installation),
+      digest: digest([manifest, verified]),
+      outputs: verified.outputs,
+    });
+
+    return {
+      manifest,
+      installation,
+      preview,
+      grant,
+      capture: manifest.phase.capture,
+      identityBefore,
+      closeout,
+    };
+  }
+
+  async function repairReceipt(
+    input: Exact & { previewDigest: string },
+    signal?: AbortSignal,
+  ) {
+    return serialize(async () => {
+      const {
+        manifest,
+        installation,
+        preview,
+        grant,
+        capture,
+        identityBefore,
+        closeout,
+      } = await receiptEvidence(input, signal);
+
+      if (preview.digest !== input.previewDigest)
+        throw new Error(
+          "The receipt preview changed. Preview the allocation again.",
+        );
+
+      manifest.closeout = {
+        ...closeout,
+        retainedOutputs: closeout.retainedOutputs.map((output, index) => ({
+          ...output,
+          sourceRelativePath: preview.outputs[index]!.sourceRelativePath,
+        })),
+      };
+      manifest.outputVerification = {
+        version: 1,
+        verifiedAt: now(),
+        outputs: preview.outputs,
+      };
+      manifest.phase = {
+        kind: "proposed",
+        capture,
+        grant: { ...grant, recovery: true },
+      };
+      await assertIdle(currentPath(manifest, installation), signal);
+      await assertKeepers(manifest, installation, signal);
+
+      if (identityBefore !== (await inventoryIdentity(input.id)))
+        throw new Error("The allocation changed before receipt repair.");
+      manifest.revision++;
+      signal?.throwIfAborted();
+      await save(manifest);
 
       return project(manifest, installation);
     });
@@ -3934,6 +4119,9 @@ export function createManagedHost(options: ManagedHostOptions) {
     managedInspect: inspect,
     managedInvestigate: (input: Exact, signal?: AbortSignal) =>
       serialize(() => investigateUnlocked(input, signal)),
+    managedReceiptPreview: (input: Exact, signal?: AbortSignal) =>
+      serialize(async () => (await receiptEvidence(input, signal)).preview),
+    managedReceiptRepair: repairReceipt,
     managedList: (
       input: { id: string } | "recovery-preview" | null = null,
       signal?: AbortSignal,
