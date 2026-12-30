@@ -228,12 +228,15 @@ export function ComposerEditorSlot({
       }
     };
 
-    measure();
-
     if (heightMode !== "fits") onResizeEditor();
 
-    if (typeof ResizeObserver === "undefined") return;
-    let frame = 0;
+    if (typeof ResizeObserver === "undefined") {
+      const fallbackFrame = requestAnimationFrame(measure);
+
+      return () => cancelAnimationFrame(fallbackFrame);
+    }
+
+    let frame = requestAnimationFrame(measure);
 
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);

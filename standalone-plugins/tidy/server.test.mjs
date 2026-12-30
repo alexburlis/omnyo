@@ -332,9 +332,9 @@ test("dismissal publishes an Open work status for every sidebar client", async (
           waits: [],
           failures: [],
           postponement: {
-            reason: "Marked Not done. Waiting for the conversation objective to be verified.",
+            reason: "Marked Not done. Archive suggestions are paused until you resume them.",
             until: null,
-            resumeActor: { kind: "user", id: null, label: "Continue the chat" },
+            resumeActor: { kind: "user", id: null, label: "Resume archive suggestions" },
           },
         },
       },

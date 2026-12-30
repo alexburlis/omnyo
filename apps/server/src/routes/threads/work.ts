@@ -75,21 +75,14 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
           const hold = contribution.signals.postponement;
 
           if (hold && hold.until === null) {
-            const previous = current.archive.dismissal;
-
-            if (previous && !current.archive.recommended) return false;
+            if (current.archive.dismissal) return false;
 
             const inputSeq =
               getThreadConversationSequences(deps.db, [threadId])[threadId]
                 ?.lastInput ?? 0;
 
-            hold.archiveDismissal = { count: previous ? 2 : 1, inputSeq };
-
-            if (!previous) nextGoal ??= current.archive.verifiedObjective;
-
-            if (previous)
-              hold.reason =
-                "Archive suggestions paused. Use omnyo tidy resume to re-enable them.";
+            hold.archiveDismissal = { count: 1, inputSeq };
+            nextGoal ??= current.archive.verifiedObjective;
           }
         }
 

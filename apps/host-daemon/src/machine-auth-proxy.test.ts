@@ -1813,6 +1813,55 @@ describe("startMachineAuthProxy", () => {
     expect(upstreamRequests).toBe(3);
   });
 
+  it.each([
+    ["/v1/messages", 16],
+    ["/v1/responses", 128],
+    ["/v1/responses/history", 32],
+    ["/v1/responses/compact", 256],
+  ] as const)(
+    "refuses a known oversized Connect fallback for %s before writing",
+    async (path, mib) => {
+      const upstream = vi.fn(
+        (_req: http.IncomingMessage, res: http.ServerResponse) =>
+          res.end("unexpected"),
+      );
+
+      const port = await listen(http.createServer(upstream));
+
+      const proxy = await startMachineAuthProxy({
+        serverHeaders: { "x-omnyo-connect-machine": "synthetic" },
+        routes: new MachineRoutes(),
+        serverUrl: "http://127.0.0.1:" + port,
+      });
+
+      proxies.push(proxy);
+
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          proxy.serverUrl + SHARED_PROVIDER_BASE_PATH + path,
+          {
+            method: "POST",
+            headers: {
+              connection: "close",
+              "content-length": mib * 1024 * 1024 + 1,
+              "x-omnyo-account-pool-token": "fixture",
+            },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          },
+        );
+
+        req.on("error", reject);
+        req.end();
+      });
+
+      expect(status).toBe(413);
+      expect(upstream).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps Connect credentials off direct pool requests and only falls back before writing", async () => {
     trustTlsPskUpstream();
     const routes = new MachineRoutes();

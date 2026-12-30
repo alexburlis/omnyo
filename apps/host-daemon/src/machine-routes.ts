@@ -4,12 +4,22 @@ import {
   MACHINE_ROUTE_PROBE,
   MACHINE_ROUTE_RECEIPT,
 } from "@omnyo/host-daemon-contract";
+import {
+  connectLan,
+  lanInterfaces,
+  requestLanFile,
+  LAN_SESSION_HEADER,
+  type LanEndpoint,
+  type LanConnection,
+  type LanFileOptions,
+} from "@omnyo/process-utils/lan-route";
 import type { HostDaemonLogger } from "./logger.js";
 import type { FetchFn } from "./server-client.js";
 
 interface DirectRoute {
   kind: "direct";
   target: URL;
+  agent?: LanConnection["agent"];
   serverHeaders: Record<string, string>;
   failed(): void;
 }
@@ -20,7 +30,123 @@ type Route =
   | { kind: "probing" }
   | DirectRoute;
 
+type LanRoute = DirectRoute & LanConnection & { expires: number };
+
+type LanSession = {
+  hostKey: string;
+  sessionId: string;
+  offer: () => Promise<LanEndpoint | null>;
+  route?: LanRoute;
+  retryAfter?: number;
+  pending?: Promise<LanRoute | undefined>;
+};
+
 export class MachineRoutes {
+  private lan?: LanSession;
+  private generation = 0;
+
+  get sessionGeneration() {
+    return this.generation;
+  }
+
+  enableLan(
+    generation: number,
+    session: Pick<LanSession, "hostKey" | "sessionId" | "offer">,
+  ) {
+    if (generation === this.generation) this.lan = { ...session };
+  }
+
+  private clearLan() {
+    this.generation++;
+    this.lan?.route?.agent.destroy();
+    this.lan = undefined;
+  }
+
+  get lanReady() {
+    const route = this.lan?.route;
+
+    return (
+      !!route &&
+      route.expires > Date.now() &&
+      route.localNetwork === JSON.stringify(lanInterfaces())
+    );
+  }
+
+  private async resolveLan(explicit = false): Promise<LanRoute | undefined> {
+    const session = this.lan;
+
+    if (!session) return;
+
+    if (this.lanReady) return session.route;
+
+    if (session.pending) return session.pending;
+
+    if (!explicit && (session.retryAfter ?? 0) > Date.now()) return;
+    session.pending = (async () => {
+      try {
+        const offer = await session.offer();
+
+        if (!offer || this.lan !== session) return;
+        const connection = await connectLan(offer);
+
+        if (this.lan !== session) {
+          connection.agent.destroy();
+
+          return;
+        }
+
+        const route: LanRoute = {
+          kind: "direct",
+          ...connection,
+          expires: offer.expiresAt,
+          serverHeaders: {
+            authorization: "Bearer " + session.hostKey,
+            [LAN_SESSION_HEADER]: session.sessionId,
+          },
+          failed: () => {
+            if (session.route === route) {
+              session.route = undefined;
+              session.retryAfter = Date.now() + 5000;
+            }
+          },
+        };
+
+        session.route = route;
+
+        return route;
+      } catch {
+        return undefined;
+      } finally {
+        session.pending = undefined;
+
+        if (!this.lanReady) session.retryAfter = Date.now() + 5000;
+      }
+    })();
+
+    return session.pending;
+  }
+
+  async providerRoute(): Promise<DirectRoute | undefined> {
+    return this.direct ?? (await this.resolveLan());
+  }
+
+  async lanFetch(path: string, init: LanFileOptions = {}): Promise<Response> {
+    const route = await this.resolveLan(true);
+
+    if (!route || route !== this.lan?.route) throw new Error("Waiting for LAN");
+    const headers = new Headers(init.headers);
+
+    for (const [name, value] of Object.entries(route.serverHeaders))
+      headers.set(name, value);
+
+    try {
+      return await requestLanFile(route, path, { ...init, headers });
+    } catch (error) {
+      route.failed();
+      throw error;
+    }
+  }
+
   private route: Route = { kind: "relay" };
 
   get direct(): DirectRoute | undefined {
@@ -28,6 +154,7 @@ export class MachineRoutes {
   }
 
   disconnect(): void {
+    this.clearLan();
     // INVARIANT: A failed WebSocket upgrade must not reselect the same direct route forever.
     this.route =
       this.route.kind === "direct" || this.route.kind === "fallback"
@@ -44,6 +171,7 @@ export class MachineRoutes {
     },
     fetchFn: FetchFn,
   ) {
+    this.clearLan();
     const previous = this.route;
     this.route = { kind: "relay" };
 

@@ -120,7 +120,7 @@ import {
   proseAskDecisionKey,
   useThreadDecisionSummary,
 } from "@/components/thread/decision-view/useThreadDecisionRequest";
-import { useThreadAttention } from "@/hooks/queries/thread-attention";
+import { useThreadAttentionFlags } from "@/hooks/queries/thread-attention";
 import {
   type PluginComposerHost,
   useComposerHostDraftNotifier,
@@ -274,6 +274,10 @@ export interface ThreadDetailSentMessageEdit {
 const THREAD_DETAIL_COMPOSER_TEXTAREA_ID = "thread-detail-follow-up-composer";
 
 const NO_SESSION_OPTION_SELECTIONS: SessionOptionChoices = {};
+
+const UNPROFILED_CLAUDE_SELECTION: ClaudeProfileSelection = {
+  kind: "unprofiled",
+};
 
 const EMPTY_QUEUED_MESSAGES: readonly ThreadQueuedMessage[] = [];
 
@@ -439,25 +443,13 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     thread.deletedAt !== null,
   );
 
-  const nativeAttention = useThreadAttention();
+  const {
+    hasNativeAttention,
+    hasRequiredNativeQuestion,
+    threadQuestions: mobileNativeQuestions,
+  } = useThreadAttentionFlags(thread.id);
+
   const isCompactViewport = useIsCompactViewport();
-
-  const hasNativeAttention =
-    nativeAttention.error !== null ||
-    nativeAttention.data?.questions.some(
-      (question) => question.threadId === thread.id,
-    ) === true ||
-    nativeAttention.data?.callbacks.some(
-      (wait) =>
-        wait.threadId === thread.id || wait.sourceThreadId === thread.id,
-    ) === true;
-
-  const hasRequiredNativeQuestion =
-    nativeAttention.data?.questions.some(
-      (question) =>
-        question.threadId === thread.id &&
-        question.question.mode === "required",
-    ) === true;
 
   const navigate = useImmediateRouteNavigate();
 
@@ -680,12 +672,17 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
 
   const isHandoffSelection = handoffSourceSelection?.threadId === thread.id;
 
-  const threadClaudeProfile: ClaudeProfileSelection | undefined =
-    isHandoffSelection
-      ? undefined
-      : thread.claudeProfileBinding
-        ? { kind: "profile", profileId: thread.claudeProfileBinding.profileId }
-        : { kind: "unprofiled" };
+  const threadClaudeProfileId = thread.claudeProfileBinding?.profileId;
+
+  const threadClaudeProfile = useMemo<ClaudeProfileSelection | undefined>(
+    () =>
+      isHandoffSelection
+        ? undefined
+        : threadClaudeProfileId !== undefined
+          ? { kind: "profile", profileId: threadClaudeProfileId }
+          : UNPROFILED_CLAUDE_SELECTION,
+    [isHandoffSelection, threadClaudeProfileId],
+  );
 
   const sessionOptionChoices = useThreadSessionOptionChoices({
     threadId: thread.id,
@@ -3016,11 +3013,6 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     canActOnNeedsYou &&
     (inboxReasonData.needsYou.action.kind === "approve" ||
       inboxReasonData.needsYou.action.kind === "manual");
-
-  const mobileNativeQuestions =
-    nativeAttention.data?.questions.filter(
-      (question) => question.threadId === thread.id,
-    ) ?? [];
 
   const firstMobileInteraction = orderedPendingInteractions[0];
 

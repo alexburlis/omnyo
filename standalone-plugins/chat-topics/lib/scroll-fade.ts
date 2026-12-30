@@ -24,19 +24,23 @@ export function scrollFadeEdges(metrics: ScrollFadeMetrics): ScrollFadeEdges {
   };
 }
 
-export function useScrollFade(ref: RefObject<HTMLElement | null>) {
+export function useScrollFade(
+  ref: RefObject<HTMLElement | null>,
+  hostRef?: RefObject<HTMLElement | null>,
+) {
   useEffect(() => {
     const element = ref.current;
 
     if (element === null) return;
+    const host = hostRef?.current ?? element;
     let frame = 0;
 
     const apply = () => {
       frame = 0;
       const edges = scrollFadeEdges(element);
 
-      element.toggleAttribute("data-fade-top", edges.top);
-      element.toggleAttribute("data-fade-bottom", edges.bottom);
+      host.toggleAttribute("data-fade-top", edges.top);
+      host.toggleAttribute("data-fade-bottom", edges.bottom);
     };
 
     const schedule = () => {
@@ -73,8 +77,8 @@ export function useScrollFade(ref: RefObject<HTMLElement | null>) {
       resize.disconnect();
       mutation.disconnect();
       element.removeEventListener("scroll", schedule);
-      element.removeAttribute("data-fade-top");
-      element.removeAttribute("data-fade-bottom");
+      host.removeAttribute("data-fade-top");
+      host.removeAttribute("data-fade-bottom");
     };
-  }, [ref]);
+  }, [ref, hostRef]);
 }

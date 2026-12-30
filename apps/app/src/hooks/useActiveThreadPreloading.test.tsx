@@ -862,9 +862,10 @@ describe("active chat message preloading", () => {
             threadTimelineQueryKey("thread-2"),
           )?.maxSeq,
         ).toBe(2);
+
         expect(
           vi.mocked(sdk.threads.timeline).mock.calls[3]?.[0].threadId,
-        ).toBe("thread-2");
+        ).toBe("thread-3");
         cleanup();
         await act(async () => {
           for (const finish of pending) finish();

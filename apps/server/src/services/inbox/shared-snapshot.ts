@@ -20,7 +20,14 @@ export function createSharedInboxSnapshot(args: {
   >();
 
   args.hub.onThreadChanged((_threadId, changes, metadata) => {
-    if (isThreadListRelevantChange({ changes, metadata })) {
+    const nonReadChanges = changes.filter(
+      (change) => change !== "read-state-changed",
+    );
+
+    if (
+      nonReadChanges.length > 0 &&
+      isThreadListRelevantChange({ changes: nonReadChanges, metadata })
+    ) {
       sharedByUser.clear();
     }
   });

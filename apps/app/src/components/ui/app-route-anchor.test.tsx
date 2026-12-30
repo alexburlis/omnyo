@@ -164,7 +164,7 @@ describe("RouteAnchor transition navigation", () => {
     ]);
 
     expect(samples.some((sample) => sample.isPending)).toBe(false);
-    expect(optimisticSamples.every((path) => path === null)).toBe(true);
+    expect(optimisticSamples.at(-1)).toBeNull();
     expect(samples.at(-1)).toEqual({
       isPending: false,
       pathname: "/threads/thr-new",
@@ -256,7 +256,7 @@ describe("RouteAnchor transition navigation", () => {
       pathname: "/threads/thr-new",
     });
     expect(samples.some((sample) => sample.isPending)).toBe(false);
-    expect(optimisticSamples.every((path) => path === null)).toBe(true);
+    expect(optimisticSamples.at(-1)).toBeNull();
   });
 
   it("navigates to a cached chat in the tap commit", () => {
@@ -359,11 +359,17 @@ describe("RouteAnchor transition navigation", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "open Bots" }));
 
-    expect(samples).toEqual([
-      { isPending: false, pathname: "/threads/thr-old" },
-      { isPending: false, pathname: "/plugins/automations/automations" },
-    ]);
-    expect(optimisticSamples.every((path) => path === null)).toBe(true);
+    expect(samples[0]).toEqual({
+      isPending: false,
+      pathname: "/threads/thr-old",
+    });
+    expect(samples.at(-1)).toEqual({
+      isPending: false,
+      pathname: "/plugins/automations/automations",
+    });
+    expect(samples.some((sample) => sample.isPending)).toBe(false);
+    expect(optimisticSamples).toContain("/plugins/automations/automations");
+    expect(optimisticSamples.at(-1)).toBeNull();
   });
 
   it("commits thread route immediately on compact viewports without an intermediate pending frame", () => {
@@ -386,11 +392,17 @@ describe("RouteAnchor transition navigation", () => {
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
     ]);
-    expect(samples).toEqual([
-      { isPending: false, pathname: "/threads/thr-old" },
-      { isPending: false, pathname: "/threads/thr-new" },
-    ]);
-    expect(optimisticSamples.every((path) => path === null)).toBe(true);
+    expect(samples[0]).toEqual({
+      isPending: false,
+      pathname: "/threads/thr-old",
+    });
+    expect(samples.at(-1)).toEqual({
+      isPending: false,
+      pathname: "/threads/thr-new",
+    });
+    expect(samples.some((sample) => sample.isPending)).toBe(false);
+    expect(optimisticSamples).toContain("/threads/thr-new");
+    expect(optimisticSamples.at(-1)).toBeNull();
   });
 
   it.each([

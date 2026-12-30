@@ -41,13 +41,23 @@ export class ServerCommandMetadata {
     this.roots.clear();
   }
 
-  async resolve(args: {
-    projectSources: SkillMetadataSource[];
-    sharedSources: SkillMetadataSource[];
-  }) {
+  async resolve(
+    args: {
+      projectSources: SkillMetadataSource[];
+      sharedSources: SkillMetadataSource[];
+    },
+    serverSources?: Awaited<ReturnType<ServerCommandMetadata["serverSources"]>>,
+  ) {
+    return mergeSkillCatalogEntries(this.deps.logger, {
+      ...args,
+      ...(serverSources ?? (await this.serverSources())),
+    });
+  }
+
+  async serverSources(unavailable?: () => void) {
     const config = this.deps.config;
 
-    const read = (
+    const readRoot = (
       root: string,
       options: { includeInstalledAt: boolean },
     ): Promise<SkillMetadataSource[]> => {
@@ -205,6 +215,20 @@ export class ServerCommandMetadata {
       return work.finally(() => this.pending.delete(cacheKey));
     };
 
+    const read = async (
+      root: string,
+      options: { includeInstalledAt: boolean },
+    ) => {
+      try {
+        return await readRoot(root, options);
+      } catch (error) {
+        if (!unavailable) throw error;
+        unavailable();
+
+        return [];
+      }
+    };
+
     const generatedRoot = generatedSkillsRootPath(config.dataDir);
 
     const [
@@ -237,12 +261,7 @@ export class ServerCommandMetadata {
       generatedRootSources,
     ];
 
-    return mergeSkillCatalogEntries(this.deps.logger, {
-      ...args,
-      dataDirSources,
-      inheritedSourceGroups,
-      pluginSourceGroups,
-    });
+    return { dataDirSources, inheritedSourceGroups, pluginSourceGroups };
   }
 
   private async validTree(root: string): Promise<boolean> {

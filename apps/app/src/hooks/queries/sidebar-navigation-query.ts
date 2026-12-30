@@ -85,6 +85,12 @@ export function withDelegatedActivity(
   return display;
 }
 
+function readSidebarNavigationPlaceholder():
+  | SidebarBootstrapResponse
+  | undefined {
+  return readCachedSidebarBootstrap() ?? undefined;
+}
+
 export function useSidebarNavigation(options?: QueryOptions) {
   const queryClient = useQueryClient();
   const enabled = options?.enabled ?? true;
@@ -105,7 +111,7 @@ export function useSidebarNavigation(options?: QueryOptions) {
     },
     enabled,
     ...REALTIME_OWNED_STATIC_CACHE_QUERY_POLICY,
-    placeholderData: () => readCachedSidebarBootstrap() ?? undefined,
+    placeholderData: readSidebarNavigationPlaceholder,
   });
 
   return query;

@@ -242,7 +242,8 @@ html[data-native-platform="ios"]
   --default-transition-duration: var(--motion-duration-fast);
   --default-transition-timing-function: var(--motion-ease-standard);
   --animate-ping: ping 1s var(--motion-ease-out) infinite;
-  --animate-pulse: pulse 2s var(--motion-ease-in-out) infinite;
+  --animate-pulse: pulse 2s steps(16) infinite;
+  --animate-spin: spin 2s steps(24) infinite;
   --animate-in: omnyo-motion-enter
     var(
       --tw-animation-duration,
@@ -2256,13 +2257,45 @@ html[data-system-accent] {
   --system-selection-foreground: #ffffff;
   --ring: var(--system-accent-user);
 }
-html[data-window-focused="false"] {
-  --system-accent: color-mix(in oklch, var(--ink) 60%, var(--canvas));
-  --system-accent-foreground: var(--canvas);
+html[data-window-focused="false"]
+  :is(
+    [data-sidebar="panel"],
+    [data-slot="nav-strip"],
+    [data-slot="nav-action"],
+    [data-slot="nav-badge"]
+  ) {
+  --chrome-foreground: var(--subtle-foreground);
+}
+html[data-window-focused="false"]
+  :is([data-sidebar="content"], .omnyo-sidebar-selected-row) {
   --system-selection: var(--sidebar-selected);
   --system-selection-foreground: var(--sidebar-foreground);
+}
+html[data-window-focused="false"]
+  :is(
+    [role="checkbox"],
+    [role="radio"],
+    [role="switch"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="listbox"],
+    [role="menu"],
+    [cmdk-item],
+    [data-highlighted],
+    [data-last-hovered],
+    [data-omnyo-portaled-overlay],
+    [data-promptbox-typeahead-menu],
+    [data-slot="switch"],
+    .sd-curated-row[data-highlighted="true"]
+  ) {
+  --system-accent: color-mix(in oklch, var(--ink) 60%, var(--canvas));
+  --system-accent-foreground: var(--canvas);
+}
+html[data-window-focused="false"]
+  :is(:focus-visible, [data-panel-toggle], [data-sonner-toast], [data-drop]) {
   --ring: var(--primary);
-  --chrome-foreground: var(--subtle-foreground);
 }
 @media (prefers-contrast: more) {
   :root,
@@ -2573,7 +2606,7 @@ body.sidebar-resizing [data-sidebar="panel"] {
    */
   .animate-shine,
   .animate-shine-icon {
-    animation: omnyo-shine-pulse 1.8s ease-in-out infinite;
+    animation: omnyo-shine-pulse 1.8s steps(12) infinite;
   }
 
   .animate-shine {

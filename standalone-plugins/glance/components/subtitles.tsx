@@ -6,7 +6,7 @@ import { useIndex } from "./data";
 import { useInboxStates, type ServerView } from "./inbox-views";
 import { serverStatus } from "./presentation";
 import { hasOpenWork } from "./readiness";
-import { readyLabel, statusLabels } from "./shared";
+import { chatSubtitle } from "@omnyo/shared-ui/lib/chat-subtitle";
 import { cleanOverviewText } from "./overview";
 
 interface ThreadSubtitle {
@@ -83,7 +83,7 @@ export function finishedSubtitles(
   for (const card of cards) {
     const view = views.get(card.threadId);
 
-    if (view?.state !== "finished" && view?.state !== "member") continue;
+    if ((view?.state !== "finished" && view?.state !== "member") || view.stale) continue;
     const thread = threadsById.get(card.threadId);
 
     if (hasOpenWork(thread) || thread?.isArchived) continue;
@@ -91,17 +91,17 @@ export function finishedSubtitles(
     const work = thread?.experimental_work;
     const status = serverStatus(view, work);
 
-    if (status !== "finished" && status !== "open" && status !== "unassessed") continue;
+    if (status !== "open" && status !== "unassessed") continue;
 
-    if (status === "finished" && work && work.primary.label !== "ready-to-archive") continue;
-    const label = status === "finished" ? readyLabel : statusLabels[status];
+    if (work?.primary.label === "ready-to-archive") continue;
 
-    const reason = view.stale
-      ? "Status stale"
-      : cleanOverviewText(view.state === "member" ? work?.primary.reason.text : view.reason.text);
+    const reason = cleanOverviewText(
+      view.state === "member" ? work?.primary.reason.text : view.reason.text,
+    );
 
-    const text = reason ? `${label} · ${reason}` : label;
-    subtitles.set(card.threadId, text.length > 140 ? `${text.slice(0, 139)}…` : text);
+    const text = chatSubtitle(reason, thread?.displayTitle);
+
+    if (text) subtitles.set(card.threadId, text);
   }
 
   return subtitles;

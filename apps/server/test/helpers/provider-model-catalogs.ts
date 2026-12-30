@@ -40,7 +40,7 @@ export function errorAnswer(errorCode: string): HostRpcHandlerResult {
 }
 
 export function healthAnswer(
-  status: "ready" | "not_installed",
+  status: "ready" | "not_installed" | "unauthenticated",
 ): HostRpcHandlerResult {
   return {
     ok: true,
