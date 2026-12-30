@@ -65,6 +65,34 @@ export type OutboxEntry = z.infer<typeof outboxEntrySchema>;
 
 export type NewOutboxEntry = Omit<OutboxEntry, "schema" | "sequence" | "state">;
 
+export function resetOutboxEntry(
+  entry: OutboxEntry,
+  expectedEnvironmentId?: string,
+): OutboxEntry {
+  if (entry.state.kind !== "paused") return entry;
+  const { action } = entry;
+
+  if (
+    expectedEnvironmentId !== undefined &&
+    (action.kind !== "thread-message" ||
+      entry.state.code !== "placement_refused")
+  )
+    return entry;
+
+  return {
+    ...entry,
+    action:
+      expectedEnvironmentId !== undefined && action.kind === "thread-message"
+        ? { ...action, message: { ...action.message, expectedEnvironmentId } }
+        : action,
+    attachments: entry.attachments.map((attachment) => ({
+      ...attachment,
+      uploadedPath: null,
+    })),
+    state: { kind: "waiting" },
+  };
+}
+
 export function createSubmissionId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
 

@@ -830,11 +830,19 @@ export function useThread(id: string, options?: QueryOptions) {
     queryFn: async ({ signal }) => {
       const requiredThreadId = requireThreadId(id, "useThread");
       const bootstrapKey = threadDetailBootstrapQueryKey(requiredThreadId);
-      const bootstrapState = queryClient.getQueryState(bootstrapKey);
+
+      const bootstrapState =
+        queryClient.getQueryState<ThreadWithIncludesResponse>(bootstrapKey);
+
+      const detail = queryClient.getQueryState<ThreadResponse>(
+        threadQueryKey(id),
+      );
 
       const bootstrapFresh =
-        bootstrapState !== undefined &&
-        bootstrapState.data !== undefined &&
+        !detail?.isInvalidated &&
+        bootstrapState?.data !== undefined &&
+        (!detail?.data ||
+          detail.data.environmentId === bootstrapState.data.environmentId) &&
         bootstrapState.dataUpdatedAt > 0 &&
         Date.now() - bootstrapState.dataUpdatedAt <=
           THREAD_DETAIL_STALE_TIME_MS;

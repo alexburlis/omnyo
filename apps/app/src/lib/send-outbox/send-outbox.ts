@@ -5,7 +5,7 @@ import {
   beginOutboxThreadMessageTransaction,
 } from "@/hooks/cache-owners/outbox-thread-state-cache-owner";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
-import type { PromptInput } from "@omnyo/domain";
+import { pathLooksRuntimeReadable, type PromptInput } from "@omnyo/domain";
 import type {
   CreateQueuedMessageRequest,
   CreateThreadRequest,
@@ -586,27 +586,67 @@ export function subscribeOutboxChatAliases(listener: () => void): () => void {
   };
 }
 
+function hasMachineLocalInput(
+  input: PromptInput[],
+  attachments: OutboxAttachment[],
+) {
+  return input.some((item) => {
+    if (item.type === "localFile" || item.type === "localImage")
+      return (
+        pathLooksRuntimeReadable(item.path) &&
+        !attachments.some(({ token }) => token === item.path)
+      );
+
+    return (
+      item.type === "text" &&
+      item.mentions.some(
+        ({ resource }) =>
+          (resource.kind === "path" || resource.kind === "attachment") &&
+          pathLooksRuntimeReadable(resource.path),
+      )
+    );
+  });
+}
+
 export async function retryOutboxEntry(submissionId: string): Promise<void> {
   const { drainer, store } = ensureRuntime();
-  let changed = false;
+  const entry = snapshot.find((item) => item.submissionId === submissionId);
 
-  const nextSnapshot = snapshot.map((entry) => {
-    if (entry.submissionId === submissionId && entry.state.kind === "paused") {
-      changed = true;
+  if (entry?.state.kind !== "paused") return;
 
-      return { ...entry, state: { kind: "waiting" as const } };
-    }
+  const { action } = entry;
+  let expectedEnvironmentId: string | undefined;
 
-    return entry;
-  });
+  if (
+    entry.state.code === "placement_refused" &&
+    action.kind === "thread-message" &&
+    "threadId" in action.target
+  ) {
+    const { sdk } = await import("../sdk");
+    const { threadId } = action.target;
+    const thread = await sdk.threads.get({ threadId });
 
-  if (changed) {
-    snapshot = nextSnapshot;
+    if (
+      thread.id !== threadId ||
+      thread.projectId !== action.projectId ||
+      !thread.environmentId
+    )
+      throw new Error(
+        "Could not verify this chat’s machine. Refresh the chat and try again.",
+      );
 
-    for (const listener of snapshotListeners) listener();
+    if (
+      thread.environmentId !== action.message.expectedEnvironmentId &&
+      hasMachineLocalInput(action.message.input, entry.attachments)
+    )
+      throw new Error(
+        "This message uses local files. Reattach them on the new machine before sending.",
+      );
+
+    expectedEnvironmentId = thread.environmentId;
   }
 
-  await store.reset(submissionId);
+  await store.reset(submissionId, expectedEnvironmentId);
   drainer.wake();
 }
 

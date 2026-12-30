@@ -6,6 +6,7 @@ import {
 } from "./send-outbox-database";
 import {
   outboxEntrySchema,
+  resetOutboxEntry,
   type NewOutboxEntry,
   type OutboxEntry,
   type OutboxEntryState,
@@ -50,7 +51,7 @@ export interface SendOutboxStore {
     token: string;
   }): Promise<void>;
   setState(submissionId: string, state: OutboxEntryState): Promise<void>;
-  reset(submissionId: string): Promise<void>;
+  reset(submissionId: string, expectedEnvironmentId?: string): Promise<void>;
   discard(submissionId: string): Promise<void>;
   settle(args: {
     alias: OutboxChatAlias | null;
@@ -264,15 +265,10 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
     async setState(submissionId, state) {
       await updateEntry(submissionId, (entry) => ({ ...entry, state }));
     },
-    async reset(submissionId) {
-      await updateEntry(submissionId, (entry) => ({
-        ...entry,
-        attachments: entry.attachments.map((attachment) => ({
-          ...attachment,
-          uploadedPath: null,
-        })),
-        state: { kind: "waiting" },
-      }));
+    async reset(submissionId, expectedEnvironmentId) {
+      await updateEntry(submissionId, (entry) =>
+        resetOutboxEntry(entry, expectedEnvironmentId),
+      );
     },
     async discard(submissionId) {
       const transaction = (await open()).transaction(

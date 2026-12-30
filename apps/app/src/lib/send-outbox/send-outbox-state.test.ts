@@ -55,8 +55,14 @@ const state = vi.hoisted(() => {
       if (entry) entry.state = next;
       announce();
     },
-    async reset(id) {
-      await store.setState(id, { kind: "waiting" });
+    async reset(id, expectedEnvironmentId) {
+      const { resetOutboxEntry } = await import("./send-outbox-entry");
+      const index = entries.findIndex((entry) => entry.submissionId === id);
+      const entry = entries[index];
+
+      if (entry)
+        entries[index] = resetOutboxEntry(entry, expectedEnvironmentId);
+      announce();
     },
     async discard(id) {
       const index = entries.findIndex((entry) => entry.submissionId === id);
@@ -97,6 +103,10 @@ const state = vi.hoisted(() => {
     },
   };
 });
+
+vi.mock("../sdk", () => ({
+  sdk: { threads: { get: vi.fn() } },
+}));
 
 vi.mock("../ws", () => ({
   wsManager: {
@@ -186,6 +196,104 @@ function fixture() {
 
   return { queryClient, sidebar, args };
 }
+
+async function pausedFollowUp(
+  withLocalFile = false,
+  code = "placement_refused",
+) {
+  const outbox = await import("./send-outbox");
+  const { sdk } = await import("../sdk");
+  const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
+  const { queryClient, args } = fixture();
+
+  const thread = makeThreadResponse({
+    id: args.threadId,
+    projectId: args.projectId,
+    environmentId: "before",
+  });
+
+  queryClient.setQueryData(threadQueryKey(thread.id), thread);
+  await outbox.startSendOutbox(queryClient);
+  await stageTimelineFollowUp({
+    ...args,
+    submission: {
+      ...args.submission,
+      input: withLocalFile
+        ? [{ type: "localFile", name: "notes.txt", path: "/tmp/notes.txt" }]
+        : args.submission.input,
+    },
+  });
+  const entry = state.entries[0]!;
+  await state.store.setState(entry.submissionId, {
+    kind: "paused",
+    code,
+    message: "The chat changed machines. Refresh before sending.",
+  });
+  await vi.waitFor(() =>
+    expect(outbox.readSendOutboxSnapshot()[0]?.state.kind).toBe("paused"),
+  );
+
+  return { entry, outbox, thread, get: vi.mocked(sdk.threads.get) };
+}
+
+it("refreshes placement only on explicit retry and keeps the original submission", async () => {
+  const { entry, outbox, thread, get } = await pausedFollowUp();
+  expect(get).not.toHaveBeenCalled();
+  get.mockResolvedValue({ ...thread, environmentId: "after" });
+  const original = structuredClone(entry);
+
+  if (original.action.kind !== "thread-message")
+    throw new Error("Expected follow-up");
+  await outbox.retryOutboxEntry(entry.submissionId);
+  expect(get).toHaveBeenCalledWith({ threadId: thread.id });
+  expect(state.entries).toEqual([
+    {
+      ...original,
+      state: { kind: "waiting" },
+      action: {
+        ...original.action,
+        message: { ...original.action.message, expectedEnvironmentId: "after" },
+      },
+    },
+  ]);
+});
+
+it("keeps a refused message paused when the destination cannot be refreshed", async () => {
+  const { entry, outbox, get } = await pausedFollowUp();
+  get.mockRejectedValue(new Error("Offline"));
+  await expect(outbox.retryOutboxEntry(entry.submissionId)).rejects.toThrow(
+    "Offline",
+  );
+  expect(state.entries[0]?.state.kind).toBe("paused");
+  expect(outbox.readSendOutboxSnapshot()[0]?.state.kind).toBe("paused");
+});
+
+it("does not retarget a machine-local file on retry", async () => {
+  const { entry, outbox, thread, get } = await pausedFollowUp(true);
+  get.mockResolvedValue({ ...thread, environmentId: "after" });
+  await expect(outbox.retryOutboxEntry(entry.submissionId)).rejects.toThrow(
+    "Reattach",
+  );
+  expect(state.entries[0]).toMatchObject({
+    state: { kind: "paused" },
+    action: { message: { expectedEnvironmentId: "before" } },
+  });
+});
+
+it("retains the original placement when retrying unrelated refusals", async () => {
+  const { entry, outbox, get } = await pausedFollowUp(
+    false,
+    "thread_not_found",
+  );
+
+  get.mockClear();
+  await outbox.retryOutboxEntry(entry.submissionId);
+  expect(get).not.toHaveBeenCalled();
+  expect(state.entries[0]).toMatchObject({
+    state: { kind: "waiting" },
+    action: { message: { expectedEnvironmentId: "before" } },
+  });
+});
 
 it("keeps staged input pending while connected until a real delivery receipt", async () => {
   const outbox = await import("./send-outbox");
