@@ -11,7 +11,11 @@ import type {
   InboxWaitView,
   ThreadListEntry,
 } from "@omnyo/domain";
-import { predictInboxAct, type InboxPredict } from "@/lib/inbox-predictions";
+import {
+  predictInboxAct,
+  stoppingInboxEntry,
+  type InboxPredict,
+} from "@/lib/inbox-predictions";
 import { patchCachedQueryData } from "./cache-effect-utils";
 
 export const INBOX_SNAPSHOT_QUERY_KEY = ["inbox", "snapshot"] as const;
@@ -33,55 +37,26 @@ function patchInboxEntryFromListEntry(
   entry: InboxEntry,
   listEntry: ThreadListEntry,
 ): InboxEntry {
-  const isRunning =
-    listEntry.status === "active" ||
-    listEntry.status === "starting" ||
-    listEntry.runtime.displayStatus === "active" ||
-    listEntry.runtime.displayStatus === "provisioning";
+  const sortAt = Math.max(
+    entry.sortAt,
+    listEntry.createdAt,
+    listEntry.lastMessageAt ?? 0,
+    listEntry.latestAttentionAt,
+  );
 
-  const isStopping = listEntry.status === "stopping";
-  const nextSortAt = Math.max(entry.sortAt, listEntry.updatedAt);
+  const shelved = listEntry.shelvedAt !== null;
 
-  const nextReasonText =
-    listEntry.work?.primary.label ??
-    (isStopping ? "Stopping" : isRunning ? "Working" : entry.reason.text);
+  const next =
+    listEntry.status === "stopping" ? stoppingInboxEntry(entry) : entry;
 
-  const nextRunning =
-    entry.running !== null && (isRunning || isStopping)
-      ? {
-          ...entry.running,
-          label: isStopping
-            ? "Stopping"
-            : (listEntry.work?.primary.label ?? entry.running.label),
-        }
-      : entry.running;
-
-  if (
-    nextSortAt === entry.sortAt &&
-    nextReasonText === entry.reason.text &&
-    (nextRunning === entry.running ||
-      nextRunning?.label === entry.running?.label) &&
-    entry.shelved === (listEntry.shelvedAt !== null)
-  ) {
-    return entry;
-  }
-
-  return {
-    ...entry,
-    sortAt: nextSortAt,
-    shelved: listEntry.shelvedAt !== null,
-    reason:
-      nextReasonText === entry.reason.text
-        ? entry.reason
-        : { ...entry.reason, text: nextReasonText },
-    running: nextRunning,
-  };
+  return sortAt === next.sortAt && shelved === next.shelved
+    ? next
+    : { ...next, sortAt, shelved };
 }
 
 /**
- * Applies status/work/shelved updates from realtime ThreadListEntry payloads
- * into INBOX_SNAPSHOT_QUERY_KEY inside the caller's notifyManager.batch()
- * so Inbox and sidebarNavigation stay synchronized on the same frame.
+ * Thread list updates include read receipts. Only activity advances the sort
+ * time, and only the Inbox snapshot carries the full reason and running note.
  */
 export function patchInboxSnapshotFromThreadListEntries(
   queryClient: QueryClient,
