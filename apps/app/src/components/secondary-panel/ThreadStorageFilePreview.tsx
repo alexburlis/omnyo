@@ -162,6 +162,10 @@ function resolveSecondaryPanelFilePreviewState({
     return { kind: "image", url: filePreview.url };
   }
 
+  if (filePreview.kind === "pdf") {
+    return filePreview;
+  }
+
   if (filePreview.kind === "video") {
     return { kind: "video", url: filePreview.url };
   }

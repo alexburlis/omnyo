@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
 import { FILE_PREVIEW_TEXT_MAX_BYTES } from "@omnyo/client-core";
 import { loadFilePreview } from "./api";
 
@@ -38,7 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.clearAllMocks();
+  fetchMock.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -62,6 +63,73 @@ describe("loadFilePreview", () => {
       sizeBytes: 90_000_000,
       url: target.url,
     });
+  });
+
+  it("loads the full PDF for a binary range and preserves the attachment URL", async () => {
+    const bytes = new Uint8Array(583 * 1024);
+    bytes.set(new TextEncoder().encode("%PDF-1.7\n"));
+
+    const attachment = {
+      name: "script.pdf",
+      path: "script.pdf",
+      url: "/api/v1/projects/p1/attachments/content?path=opaque-id",
+    };
+
+    fetchMock
+      .mockResolvedValueOnce(
+        partialResponse(bytes.slice(0, 65536), "application/pdf", bytes.length),
+      )
+      .mockResolvedValueOnce(
+        new Response(bytes, {
+          headers: { "content-type": "Application/PDF; version=1.7" },
+        }),
+      );
+
+    const preview = await loadFilePreview(attachment);
+
+    expect(preview).toMatchObject({
+      kind: "pdf",
+      url: attachment.url,
+      blob: { type: "application/pdf", size: bytes.length },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(requestedRange(1)).toBeNull();
+  });
+
+  it("checks the full response type even after a PDF sample", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        partialResponse("%PDF-1.7\n\0", "application/pdf", 100000),
+      )
+      .mockResolvedValueOnce(
+        new Response("<h1>Sign in</h1>", {
+          headers: { "content-type": "text/html" },
+        }),
+      );
+
+    expect(
+      await loadFilePreview({ ...target, path: "report.pdf" }),
+    ).toMatchObject({
+      kind: "text",
+      mimeType: "text/html",
+    });
+  });
+
+  it("keeps oversized PDFs downloadable without buffering the rest", async () => {
+    fetchMock.mockResolvedValueOnce(
+      partialResponse(
+        "%PDF-1.7\n\0",
+        "application/pdf",
+        PROMPT_ATTACHMENT_MAX_BYTES + 1,
+      ),
+    );
+
+    expect(await loadFilePreview(target)).toMatchObject({
+      kind: "unsupported",
+      reason: "too-large",
+      url: target.url,
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("fetches the whole file only after the sample shows text", async () => {

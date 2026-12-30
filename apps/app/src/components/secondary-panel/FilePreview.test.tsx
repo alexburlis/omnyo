@@ -16,6 +16,7 @@ import {
   buildCsvPreviewData,
   getCsvTruncationNote,
 } from "./FilePreview";
+import { buildFilePreview } from "@omnyo/client-core";
 import { SOURCE_CODE_MAX_LINES } from "@/components/code/source-code-budget";
 import { SecondaryPanelFilePreview } from "./ThreadStorageFilePreview";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -1194,6 +1195,72 @@ describe("FilePreview", () => {
     );
 
     expect(view.container.querySelector("iframe")).toBeNull();
+  });
+
+  it("displays complete PDFs in a local viewer and releases the URL on close", () => {
+    const createObjectURL = vi.fn(() => "blob:local-pdf");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = createObjectURL;
+        static revokeObjectURL = revokeObjectURL;
+      },
+    );
+
+    const path = "report.pdf";
+
+    const filePreview = buildFilePreview({
+      path,
+      url: "/files/opaque-id",
+      mimeType: "application/pdf",
+      contentBytes: new TextEncoder().encode("%PDF-1.7\n%%EOF"),
+    });
+
+    const view = render(
+      <SecondaryPanelFilePreview
+        activePath={path}
+        filePreview={filePreview}
+        isLoading={false}
+      />,
+    );
+
+    const frame = view.container.querySelector("iframe");
+    expect(frame?.getAttribute("src")).toBe("blob:local-pdf");
+    expect(frame?.title).toBe(path);
+    expect(frame?.hasAttribute("sandbox")).toBe(false);
+    expect(createObjectURL).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "application/pdf" }),
+    );
+    expect(fetch).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:local-pdf");
+  });
+
+  it("preserves Download when the browser has no PDF viewer", () => {
+    vi.stubGlobal("navigator", { ...navigator, pdfViewerEnabled: false });
+    const path = "docs/report.pdf";
+
+    const filePreview = buildFilePreview({
+      path,
+      url: "/files/opaque-id",
+      mimeType: "application/pdf",
+      contentBytes: new TextEncoder().encode("%PDF-1.7\n%%EOF"),
+    });
+
+    const view = render(
+      <SecondaryPanelFilePreview
+        activePath={path}
+        filePreview={filePreview}
+        isLoading={false}
+      />,
+    );
+
+    expect(view.container.querySelector("iframe")).toBeNull();
+    const download = screen.getByRole("link", { name: "Download" });
+    expect(download.getAttribute("href")).toBe(filePreview.url);
+    expect(download.getAttribute("download")).toBe("report.pdf");
   });
 
   it("offers Download instead of rendering HTML too large to preview", () => {
