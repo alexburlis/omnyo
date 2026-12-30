@@ -1290,7 +1290,7 @@ function waitingRow(
   return {
     group: report ? "on-you" : "comes-back",
     kind,
-    reason,
+    reason: waits.length > 1 ? `${waits.length} waits · ${reason}` : reason,
     waitId: primaryWait?.id ?? null,
     ...(primaryWait === null ? {} : { waitThreadId: primaryWait.threadId }),
     returnAt,

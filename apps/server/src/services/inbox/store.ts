@@ -359,17 +359,21 @@ export function findWaitsByMarker(
     .all();
 }
 
-export function findWaitByDispatchRequest(
+export function findWaitsByDispatchRequest(
   db: DbQueryConnection,
+  threadId: string,
   requestId: string,
-): WaitRow | null {
-  return (
-    db
-      .select()
-      .from(threadWaits)
-      .where(eq(threadWaits.dispatchRequestId, requestId))
-      .get() ?? null
-  );
+): WaitRow[] {
+  return db
+    .select()
+    .from(threadWaits)
+    .where(
+      and(
+        eq(threadWaits.dispatchRequestId, requestId),
+        eq(threadWaits.threadId, threadId),
+      ),
+    )
+    .all();
 }
 
 export function findWaitsByDispatchQueuedMessage(
