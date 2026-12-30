@@ -4,7 +4,11 @@ import {
   type DbConnection,
   type EnvironmentRow,
 } from "@omnyo/db";
-import { pathLooksRuntimeReadable, type JsonValue } from "@omnyo/domain";
+import {
+  MANAGED_FILE_PREFIX,
+  pathLooksRuntimeReadable,
+  type JsonValue,
+} from "@omnyo/domain";
 import { z } from "zod";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
@@ -120,7 +124,8 @@ export function referencesMachineFile(item: unknown): boolean {
   return (
     (reference.type === "localFile" || reference.type === "localImage") &&
     typeof reference.path === "string" &&
-    pathLooksRuntimeReadable(reference.path)
+    (pathLooksRuntimeReadable(reference.path) ||
+      reference.path.startsWith(MANAGED_FILE_PREFIX))
   );
 }
 

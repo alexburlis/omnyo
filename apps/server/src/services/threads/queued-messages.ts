@@ -323,6 +323,7 @@ export async function prepareQueuedMessageAcceptance(
   });
 
   const input = await resolvePromptAttachmentReferences({
+    threadId: thread.id,
     db: deps.db,
     dataDir: deps.config.dataDir,
     input: payload.input,

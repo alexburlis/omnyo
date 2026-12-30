@@ -64,6 +64,7 @@ export type HostPlatform = z.infer<typeof hostPlatformSchema>;
 
 export const hostSchema = z.object({
   platform: hostPlatformSchema.optional(),
+  managedFiles: z.literal(true).optional(),
   id: z.string(),
   name: z.string(),
   type: hostTypeSchema,

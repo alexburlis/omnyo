@@ -11,6 +11,8 @@ import {
 } from "@omnyo/db";
 import {
   canonicalProjectAttachmentPath,
+  parseManagedFileKey,
+  MANAGED_FILE_PREFIX,
   pathLooksRuntimeReadable,
   PERSONAL_PROJECT_ID,
   PROMPT_ATTACHMENT_MAX_BYTES,
@@ -53,6 +55,7 @@ interface ResolvePromptAttachmentReferencesArgs {
   input: PromptInput[];
   projectId: string;
   hostId: string | null;
+  threadId?: string;
   ownerUserId?: string;
 }
 
@@ -149,6 +152,27 @@ export async function ensureAttachmentReferenceExists(
     ownerUserId !== LOCAL_OWNER_USER_ID
   ) {
     throw attachmentUnavailable(storedPath);
+  }
+
+  if (storedPath.startsWith(MANAGED_FILE_PREFIX)) {
+    const ref = parseManagedFileKey(storedPath);
+
+    if (
+      !existing ||
+      !ref ||
+      existing.ownerUserId !== ownerUserId ||
+      ref.sizeBytes !== existing.sizeBytes
+    )
+      throw attachmentUnavailable(storedPath);
+
+    const original = await stat(
+      join(dataDir, "attachments", ".managed-v1", ref.id, "original"),
+    ).catch(() => null);
+
+    if (!original?.isFile() || original.size !== ref.sizeBytes)
+      throw attachmentUnavailable(storedPath);
+
+    return;
   }
 
   if (!existing) {
@@ -306,6 +330,26 @@ export async function resolvePromptAttachmentReferences(
 
     const { sourceProjectId = args.projectId, ...attachment } = input;
 
+    const key = canonicalProjectAttachmentPath(input.path);
+
+    if (key.startsWith(MANAGED_FILE_PREFIX)) {
+      const ref = parseManagedFileKey(key);
+
+      if (
+        !ref ||
+        input.path !== key ||
+        input.type !== "localFile" ||
+        ref.threadId !== args.threadId ||
+        ref.hostId !== args.hostId ||
+        sourceProjectId !== args.projectId
+      )
+        throw new ApiError(
+          409,
+          "placement_refused",
+          "The attachment belongs to another chat or machine. Attach the file again.",
+        );
+    }
+
     requirePublicProject(args.db, sourceProjectId, args.ownerUserId);
     await ensureAttachmentReferenceExists(
       args.db,
@@ -321,7 +365,19 @@ export async function resolvePromptAttachmentReferences(
       copies.set(sourceProjectId, paths);
     }
 
-    resolved.push(attachment);
+    if (
+      key.startsWith(MANAGED_FILE_PREFIX) &&
+      attachment.type === "localFile"
+    ) {
+      const file = getProjectAttachment(args.db, sourceProjectId, key);
+
+      if (!file) throw attachmentUnavailable(key);
+      resolved.push({
+        ...attachment,
+        name: file.originalName,
+        sizeBytes: file.sizeBytes,
+      });
+    } else resolved.push(attachment);
   }
 
   for (const [sourceProjectId, paths] of copies) {
@@ -513,6 +569,17 @@ export async function copyProjectAttachments(
     return;
   }
 
+  if (
+    attachmentPaths.some((path) =>
+      canonicalProjectAttachmentPath(path).startsWith(MANAGED_FILE_PREFIX),
+    )
+  )
+    throw new ApiError(
+      400,
+      "invalid_request",
+      "Reattach the file to the destination chat.",
+    );
+
   const uniquePaths = [
     ...new Set(attachmentPaths.map(canonicalProjectAttachmentPath)),
   ];
@@ -690,6 +757,17 @@ export async function deleteInventoriedAttachmentFiles(
   dataDir: string,
   attachment: ProjectAttachmentRow,
 ): Promise<void> {
+  const managed = parseManagedFileKey(attachment.storedPath);
+
+  if (managed) {
+    await rm(join(dataDir, "attachments", ".managed-v1", managed.id), {
+      recursive: true,
+      force: true,
+    });
+
+    return;
+  }
+
   await rm(
     resolveAttachmentPath(
       projectAttachmentDir(dataDir, attachment.projectId),
