@@ -211,6 +211,16 @@ async function fixture(
           );
         case "managedListErrors":
           return call.hostId === "host_peer" ? [] : native.managedListErrors();
+        case "managedReceiptPreview":
+          return native.managedReceiptPreview(
+            managedHostContract.managedReceiptPreview.input.parse(call.input),
+            call.signal,
+          );
+        case "managedReceiptRepair":
+          return native.managedReceiptRepair(
+            managedHostContract.managedReceiptRepair.input.parse(call.input),
+            call.signal,
+          );
         case "managedInvestigate":
           return native.managedInvestigate(
             managedHostContract.managedInvestigate.input.parse(call.input),
@@ -532,6 +542,169 @@ async function fixture(
     subscriptions,
   };
 }
+
+async function legacyReceiptFixture(ownerEnded = false) {
+  const f = await fixture();
+
+  const work = settledWork({
+    producerEpoch: "c".repeat(64),
+    unarchiveRevision: 7,
+  });
+
+  const owner = { ...f.threads.get(OWNER)!, work };
+  f.threads.set(OWNER, owner);
+  const item = await f.allocate("disposable-when-owner-ends");
+  const target = path.join(f.directory, "retained");
+  await fs.writeFile(path.join(item.path, "stage"), "final");
+  await fs.writeFile(target, "final");
+
+  const released = await f.release(item, [
+    { path: target, reason: "Final proof", removalCondition: "Retired" },
+  ]);
+
+  const approved = await f.native.managedReview(exact(released));
+  f.threads.set(OWNER, { ...owner, archivedAt: 2000 });
+  f.setClock(2000);
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 1,
+  });
+  await f.service.reconcile();
+
+  const file = path.join(
+    f.directory,
+    "data",
+    "managed-cleanup",
+    "allocations",
+    item.id + ".json",
+  );
+
+  const record = JSON.parse(await fs.readFile(file, "utf8"));
+  delete record.outputVerification;
+  delete record.phase.authority.grant.continuity;
+
+  if (ownerEnded)
+    record.phase.authority.grant = { kind: "owner-ended", at: 2000 };
+  await fs.writeFile(file, JSON.stringify(record));
+  f.restart();
+  f.calls.length = 0;
+
+  return {
+    f,
+    file,
+    target,
+    request: { action: "receipt-preview", ...adminExact(approved) },
+  };
+}
+
+it.each([false, true])(
+  "repairs one archived legacy receipt with a separate review and normal quarantine (owner end %s)",
+  async (ownerEnded) => {
+    const { f, file, target, request } = await legacyReceiptFixture(ownerEnded);
+    const before = await fs.readFile(file);
+    const preview = await f.service.request(request);
+    expect(f.calls).toEqual(["managedReceiptPreview"]);
+    expect(await fs.readFile(file)).toEqual(before);
+    expect(preview.allocations[0]?.outputVerification).toBeUndefined();
+    expect(preview.preview?.receiptOutputs).toEqual([
+      {
+        path: target,
+        sourceRelativePath: "stage",
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
+    ]);
+
+    const apply = {
+      ...request,
+      action: "receipt-repair",
+      previewDigest: preview.preview!.digest,
+    };
+
+    await expect(
+      f.service.request({ ...apply, previewDigest: "0".repeat(64) }),
+    ).rejects.toThrow("preview");
+    expect(f.calls).not.toContain("managedReceiptRepair");
+    const [updated] = (await f.service.request(apply)).allocations;
+    expect(updated).toMatchObject({
+      phase: "proposed",
+      reviewedAt: null,
+      grant: {
+        kind: ownerEnded ? "owner-ended" : "native-release",
+        recovery: true,
+      },
+      outputVerification: { outputs: preview.preview!.receiptOutputs },
+    });
+    await expect(f.service.request(apply)).rejects.toThrow();
+    await f.configure({
+      mode: "owner-approved",
+      automaticExpiry: true,
+      quarantineBudgetBytes: 100000,
+    });
+    f.restart();
+    const [waiting] = (await f.service.reconcile()).allocations;
+    expect(waiting?.phase).toBe("proposed");
+    expect(f.calls).not.toContain("managedTransition");
+    expect(f.calls).not.toContain("managedReview");
+    const items = [adminExact(updated!)];
+
+    const check = await f.service.request({
+      action: "recovery-review-preview",
+      items,
+    });
+
+    expect(check.preview?.eligibleCount).toBe(1);
+    await f.service.request({
+      action: "recovery-review-batch",
+      items,
+      previewDigest: check.preview!.digest,
+    });
+    const [quarantined] = (await f.service.reconcile()).allocations;
+    expect(quarantined).toMatchObject({
+      phase: "quarantined",
+      purgeEligibleAt: 2000 + MANAGED_HOLDING_MS,
+    });
+    expect(await fs.readFile(target, "utf8")).toBe("final");
+  },
+);
+
+it("blocks a receipt write after work, lifecycle, intent or monitor changes", async () => {
+  const { f, file, request } = await legacyReceiptFixture();
+  const before = await fs.readFile(file);
+  const preview = await f.service.request(request);
+
+  const apply = {
+    ...request,
+    action: "receipt-repair",
+    previewDigest: preview.preview!.digest,
+  };
+
+  const owner = f.threads.get(OWNER)!;
+
+  for (const change of [
+    { archivedAt: null },
+    { archivedAt: 3000 },
+    { pinnedAt: 2000 },
+    { work: { ...owner.work!, producerEpoch: "d".repeat(64) } },
+    { work: { ...owner.work!, unarchiveRevision: 8 } },
+  ]) {
+    f.threads.set(OWNER, { ...owner, ...change });
+    await expect(f.service.request(apply)).rejects.toThrow();
+  }
+
+  f.threads.set(OWNER, owner);
+  const key = "managed-cleanup.producer-intent.v1:" + request.id;
+  await f.host.api.storage.kv.set(key, { pending: true });
+  await expect(f.service.request(apply)).rejects.toThrow();
+  await f.host.api.storage.kv.delete(key);
+  f.stopRecovery();
+  await expect(f.service.request(apply)).rejects.toThrow();
+  f.restart();
+  await f.host.api.storage.kv.set("managed-cleanup.unarchive-acks.v1", {});
+  await expect(f.service.request(apply)).rejects.toThrow();
+  expect(f.calls).not.toContain("managedReceiptRepair");
+  expect(await fs.readFile(file)).toEqual(before);
+});
 
 async function recoveryFixture(count = 1, extra = false) {
   const f = await fixture();

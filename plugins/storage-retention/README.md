@@ -288,6 +288,12 @@ preserves an existing owner-end grant while review or quarantine is pending
 and during quarantine. It cannot reinstate a revoked grant or shorten recovery.
 The usual review policy still applies.
 
+For a previously approved job that lacks output hashes, use the
+[legacy receipt procedure](skills/storage-retention/SKILL.md#repair-a-missing-legacy-receipt).
+The preview checks for a unique matching source for each retained output.
+Repair requires confirmation and leaves the files in place. The job then
+requires a new review, even with automatic owner approvals enabled.
+
 ## Worktrees & Branches
 
 Use the Worktrees & Branches section of the Storage & retention dashboard to

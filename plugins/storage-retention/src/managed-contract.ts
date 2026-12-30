@@ -526,6 +526,8 @@ export const managedOwnerRequestSchema = z
 
 export type ManagedOwnerRequest = z.infer<typeof managedOwnerRequestSchema>;
 
+const previewDigest = z.string().regex(/^[0-9a-f]{64}$/);
+
 export const managedAdminRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }).strict(),
   z
@@ -544,7 +546,7 @@ export const managedAdminRequestSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("recovery-review-batch"),
       items: z.array(z.object(clientExactFields).strict()).min(1).max(50),
-      previewDigest: z.string().regex(/^[0-9a-f]{64}$/),
+      previewDigest,
     })
     .strict(),
   z
@@ -563,7 +565,17 @@ export const managedAdminRequestSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("namespace-reanchor"),
       hostId: managedHostIdSchema,
-      previewDigest: z.string().regex(/^[0-9a-f]{64}$/),
+      previewDigest,
+    })
+    .strict(),
+  z
+    .object({ action: z.literal("receipt-preview"), ...clientExactFields })
+    .strict(),
+  z
+    .object({
+      action: z.literal("receipt-repair"),
+      ...clientExactFields,
+      previewDigest,
     })
     .strict(),
   z
@@ -591,7 +603,7 @@ export const managedAdminRequestSchema = z.discriminatedUnion("action", [
       action: z.literal("configure"),
       policy: managedPolicyDraftSchema,
       expectedRevision: z.number().int().nonnegative(),
-      previewDigest: z.string().regex(/^[0-9a-f]{64}$/),
+      previewDigest,
     })
     .strict(),
   z
@@ -604,12 +616,23 @@ export const managedAdminRequestSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("purge-batch"),
       items: z.array(z.object(clientExactFields).strict()).min(1).max(100),
-      previewDigest: z.string().regex(/^[0-9a-f]{64}$/),
+      previewDigest,
     })
     .strict(),
 ]);
 
 export type ManagedAdminRequest = z.infer<typeof managedAdminRequestSchema>;
+
+export const managedReceiptPreviewSchema = z
+  .object({
+    allocation: managedAllocationSchema,
+    digest: previewDigest,
+    outputs: z
+      .array(outputVerificationSchema.shape.outputs.element.required())
+      .min(1)
+      .max(100),
+  })
+  .strict();
 
 export const managedPreviewSchema = z
   .object({
@@ -617,6 +640,7 @@ export const managedPreviewSchema = z
     affectedCount: z.number().int().nonnegative(),
     eligibleCount: z.number().int().nonnegative(),
     quarantinedCount: z.number().int().nonnegative(),
+    receiptOutputs: managedReceiptPreviewSchema.shape.outputs.optional(),
   })
   .strict();
 
@@ -737,6 +761,14 @@ export const managedInventoryErrorSchema = z
 export type ManagedInventoryError = z.infer<typeof managedInventoryErrorSchema>;
 
 export const managedHostContract = defineRpcContract({
+  managedReceiptPreview: {
+    input: z.object(exactFields).strict(),
+    output: managedReceiptPreviewSchema,
+  },
+  managedReceiptRepair: {
+    input: z.object({ ...exactFields, previewDigest }).strict(),
+    output: managedAllocationSchema,
+  },
   managedInvestigate: {
     input: z.object(exactFields).strict(),
     output: managedEvidenceSchema,
@@ -748,10 +780,7 @@ export const managedHostContract = defineRpcContract({
   managedReanchor: {
     input: z
       .object({
-        previewDigest: z
-          .string()
-          .regex(/^[0-9a-f]{64}$/)
-          .nullable(),
+        previewDigest: previewDigest.nullable(),
       })
       .strict(),
     output: z

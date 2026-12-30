@@ -6,8 +6,17 @@ import {
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { expect, it } from "vitest";
 import { managedCliCommands } from "./managed-cli.js";
-import { revokedQuarantine, TEST_STORAGE } from "./managed-test-fixture.js";
-import { defaultManagedPolicy, type ManagedState } from "./managed-contract.js";
+import {
+  managedExact,
+  revokedQuarantine,
+  TEST_STORAGE,
+} from "./managed-test-fixture.js";
+import {
+  defaultManagedPolicy,
+  managedAdminRequestSchema,
+  managedHostContract,
+  type ManagedState,
+} from "./managed-contract.js";
 import type { ManagedService } from "./managed-service.js";
 
 function fixture() {
@@ -153,6 +162,159 @@ it("requires explicit confirmation and an exact digest for namespace reanchoring
     ]);
   } finally {
     await f.host.harness.dispose();
+  }
+});
+
+const receiptOutput = {
+  path: "/retained/report.txt",
+  sourceRelativePath: "reports/report.txt",
+  sha256: "b".repeat(64),
+};
+
+it("accepts only host-derived receipt mappings with a source and hash", () => {
+  const allocation = revokedQuarantine();
+  const exact = managedExact(allocation);
+  const digest = "f".repeat(64);
+  const preview = managedHostContract.managedReceiptPreview;
+  const repair = managedHostContract.managedReceiptRepair;
+  const result = { allocation, digest, outputs: [receiptOutput] };
+
+  expect(preview.output.parse(result)).toEqual(result);
+
+  for (const invalid of [
+    { digest: "wrong" },
+    { outputs: [] },
+    { outputs: [{ ...receiptOutput, sha256: undefined }] },
+    { outputs: [{ ...receiptOutput, sourceRelativePath: undefined }] },
+    { outputs: [{ ...receiptOutput, sourceRelativePath: "../outside" }] },
+    { outputs: [{ ...receiptOutput, path: "relative" }] },
+  ])
+    expect(preview.output.safeParse({ ...result, ...invalid }).success).toBe(
+      false,
+    );
+
+  const client = { hostId: allocation.hostId, ...exact };
+
+  for (const [schema, input] of [
+    [preview.input, exact],
+    [repair.input, { ...exact, previewDigest: digest }],
+    [managedAdminRequestSchema, { action: "receipt-preview", ...client }],
+    [
+      managedAdminRequestSchema,
+      { action: "receipt-repair", ...client, previewDigest: digest },
+    ],
+  ] as const) {
+    expect(schema.parse(input)).toEqual(input);
+
+    for (const extra of [{ override: true }, { outputs: [receiptOutput] }])
+      expect(schema.safeParse({ ...input, ...extra }).success).toBe(false);
+  }
+
+  expect(repair.input.safeParse(exact).success).toBe(false);
+});
+
+it("previews receipt copies separately and confirms only an exact repair", async () => {
+  const { host, requests, state } = fixture();
+  const base = revokedQuarantine();
+
+  const allocation = {
+    ...base,
+    path: base.originalPath,
+    phase: "approved",
+    grant: {
+      kind: "native-release",
+      at: 2,
+      producer: { revision: 1, binding: "c".repeat(64) },
+    },
+    reviewedAt: 3,
+    quarantinedAt: null,
+    purgeEligibleAt: null,
+    closeout: {
+      outcome: "success",
+      retainedOutputs: [
+        {
+          path: receiptOutput.path,
+          reason: "Test report",
+          removalCondition: "After review",
+        },
+      ],
+    },
+  } satisfies ManagedState["allocations"][number];
+
+  const exact = { hostId: allocation.hostId, ...managedExact(allocation) };
+  const digest = "f".repeat(64);
+
+  const reference = [
+    "--machine",
+    exact.hostId,
+    "--id",
+    exact.id,
+    "--revision",
+    String(exact.revision),
+    "--snapshot-digest",
+    exact.snapshotDigest!,
+  ];
+
+  const preview = ["managed", "receipt-preview", ...reference];
+  const repair = ["managed", "receipt-repair", ...reference];
+  const confirmed = [...repair, "--preview-digest", digest, "--yes"];
+  const outputs = [receiptOutput];
+
+  try {
+    for (const invalid of [
+      preview.slice(0, -2),
+      [...preview, "--override"],
+      [...preview, "--yes"],
+      [...preview, "--preview-digest", digest],
+      [...repair, "--yes"],
+      [...repair, "--preview-digest", digest],
+      [...repair, "--preview-digest", "invalid", "--yes"],
+      [...confirmed, "--override"],
+      [...confirmed, "--items", JSON.stringify(outputs)],
+    ])
+      expect((await host.harness.runCli(invalid)).exitCode).toBe(1);
+    expect(requests).toEqual([]);
+
+    state.allocations = [allocation];
+    state.preview = {
+      digest,
+      affectedCount: 1,
+      eligibleCount: 0,
+      quarantinedCount: 0,
+      receiptOutputs: outputs,
+    };
+    const proposed = await host.harness.runCli(preview);
+    expect(proposed.exitCode).toBe(0);
+    expect(JSON.parse(proposed.stdout!)).toEqual({
+      ...state,
+      guidance: expect.stringContaining("--preview-digest"),
+    });
+
+    state.preview = null;
+    state.allocations = [
+      {
+        ...allocation,
+        revision: allocation.revision + 1,
+        phase: "proposed",
+        grant: { ...allocation.grant, recovery: true },
+        reviewedAt: null,
+        outputVerification: { version: 1, verifiedAt: 123, outputs },
+      },
+    ];
+    const applied = await host.harness.runCli(confirmed);
+    expect(applied.exitCode).toBe(0);
+    expect(JSON.parse(applied.stdout!)).toEqual({
+      ...state,
+      guidance: expect.stringMatching(
+        /separate review.*seven days in quarantine/,
+      ),
+    });
+    expect(requests).toEqual([
+      { action: "receipt-preview", ...exact },
+      { action: "receipt-repair", ...exact, previewDigest: digest },
+    ]);
+  } finally {
+    await host.harness.dispose();
   }
 });
 

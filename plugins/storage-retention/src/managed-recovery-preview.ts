@@ -23,7 +23,9 @@ const legacyReasons = new Set([
 
 export function pendingRecovery(item: ManagedAllocation) {
   return (
-    item.grant?.kind === "native-release" &&
+    (item.grant?.kind === "native-release" ||
+      (item.grant?.kind === "owner-ended" &&
+        item.disposition === "disposable-when-owner-ends")) &&
     item.grant.recovery === true &&
     item.reviewedAt === null &&
     (item.phase === "proposed" || item.phase === "quarantined")
