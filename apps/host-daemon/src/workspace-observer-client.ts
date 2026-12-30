@@ -492,6 +492,7 @@ export function createIsolatedWatchManager(
             kind: "path",
             rootPath: watch.args.rootPath,
             ignoredPaths: [...watch.args.ignoredPaths],
+            ...(watch.args.shallow ? { shallow: true } : {}),
           },
         };
       case "thread-storage":

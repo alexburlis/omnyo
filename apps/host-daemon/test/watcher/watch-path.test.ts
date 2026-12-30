@@ -426,7 +426,7 @@ describe.sequential("watchPathChanges", () => {
     const onChange = vi.fn();
     const onWatchError = vi.fn();
 
-    const { callbacks, subscribeCallCount, watchPathChanges } =
+    const { callbacks, subscribeCallCount, unsubscribe, watchPathChanges } =
       await importWatchPathWithMockedWatcher();
 
     const stopWatching = watchPathChanges(threadStorageRoot, {
@@ -451,14 +451,29 @@ describe.sequential("watchPathChanges", () => {
         () => onChange.mock.calls.length,
         (callCount) => callCount >= 1,
       );
-      await waitFor(subscribeCallCount, (count) => count === 2);
+      await sleep(350);
 
       expect(onWatchError).not.toHaveBeenCalled();
+      expect(subscribeCallCount()).toBe(1);
+      expect(unsubscribe).not.toHaveBeenCalled();
       expect(onChange).toHaveBeenCalledWith({
         changedPaths: [
           path.join(threadStorageRoot, "thread-1"),
           path.join(threadStorageRoot, "thread-2"),
         ],
+      });
+
+      onChange.mockClear();
+      callback(
+        null,
+        createEventBatch([path.join(threadStorageRoot, "thread-1", "next.md")]),
+      );
+      await waitFor(
+        () => onChange.mock.calls.length,
+        (callCount) => callCount === 1,
+      );
+      expect(onChange).toHaveBeenCalledWith({
+        changedPaths: [path.join(threadStorageRoot, "thread-1", "next.md")],
       });
     } finally {
       stopWatching();
