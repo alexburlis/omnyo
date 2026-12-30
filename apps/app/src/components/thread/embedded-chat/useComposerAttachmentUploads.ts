@@ -16,6 +16,7 @@ import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
 import type { InlineComposerDraftSession } from "./useInlineQueuedMessageEditing";
 
 export interface ManagedUploadTarget {
+  hostName?: string;
   threadId: string;
   hostId: string;
 }
@@ -50,8 +51,19 @@ export async function uploadChatFile(
   try {
     const attachment = await desktop.uploadManagedFile(
       selected,
-      { ...destination, id, projectId, displayName: file.name },
-      progress,
+      {
+        threadId: destination.threadId,
+        hostId: destination.hostId,
+        id,
+        projectId,
+        displayName: file.name,
+      },
+      (message) =>
+        progress(
+          destination.hostName
+            ? destination.hostName + " · " + message
+            : message,
+        ),
     );
 
     signal.throwIfAborted();

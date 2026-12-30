@@ -56,16 +56,16 @@ describe("managed desktop uploads", () => {
         new AbortController().signal,
         progress,
         "project",
-        destination,
+        { ...destination, hostName: "Studio" },
         legacy,
       ),
     ).resolves.toEqual(result);
     expect(upload).toHaveBeenCalledWith(
       file,
       expect.objectContaining({ ...destination, projectId: "project" }),
-      progress,
+      expect.any(Function),
     );
-    expect(progress).toHaveBeenCalledWith("LAN · 70%");
+    expect(progress).toHaveBeenCalledWith("Studio · LAN · 70%");
     expect(legacy).not.toHaveBeenCalled();
   });
   it("preserves ordinary images and never sends an interrupted movie to the old upload route", async () => {

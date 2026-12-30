@@ -68,6 +68,19 @@ it("keeps local paths private and waits for verified staging even on a resumed u
       "changed",
     );
     expect(request).toHaveBeenCalledTimes(2);
+    request
+      .mockResolvedValueOnce(Response.json({ ready: true, path: result.path }))
+      .mockRejectedValueOnce(new Error("lost acknowledgement"))
+      .mockResolvedValueOnce(Response.json({ ready: true, path: result.path }));
+    await expect(uploadDesktopSelection(input, args)).rejects.toThrow(
+      "lost acknowledgement",
+    );
+    await expect(
+      uploadDesktopSelection({ ...input, id: randomUUID() }, args),
+    ).resolves.toEqual(result);
+    expect(String(request.mock.calls[4]?.[1].body)).toContain(
+      '"resume":".managed-v1/test"',
+    );
   } finally {
     await rm(root, { force: true, recursive: true });
   }

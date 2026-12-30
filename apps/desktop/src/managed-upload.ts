@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import {
   describeManagedFile,
@@ -47,6 +48,8 @@ interface UploadControl {
   progress: (message: string) => void;
 }
 
+const unfinished = new Map<string, string>();
+
 export async function uploadDesktopSelection(
   input: z.infer<typeof selection>,
   args: UploadControl,
@@ -90,14 +93,42 @@ export async function uploadDesktopSelection(
   const description = await describeManagedFile(path, signal);
   const { sizeBytes, sha256 } = description;
 
+  const name = input.displayName ?? basename(path);
+
+  const scope = createHash("sha256")
+    .update(
+      JSON.stringify([
+        url.href,
+        threadId,
+        hostId,
+        path,
+        name,
+        sizeBytes,
+        sha256,
+      ]),
+    )
+    .digest("hex");
+
+  const resume = unfinished.get(scope);
+  unfinished.delete(scope);
+
   const upload = beginResult.parse(
     await control({
       action: "begin",
-      name: input.displayName ?? basename(path),
+      name,
+      ...(resume ? { resume } : {}),
       sizeBytes,
       sha256,
     }),
   );
+
+  if (unfinished.size >= 128) {
+    const first = unfinished.keys().next();
+
+    if (!first.done) unfinished.delete(first.value);
+  }
+
+  unfinished.set(scope, upload.path);
 
   if (!upload.ready) {
     progress("Connecting over LAN…");
@@ -147,7 +178,7 @@ export async function uploadDesktopSelection(
   progress("Preparing on destination…");
   const result = await control({ action: "stage", path: upload.path });
 
-  return z
+  const staged = z
     .object({
       type: z.literal("localFile"),
       path: z.literal(upload.path),
@@ -156,4 +187,8 @@ export async function uploadDesktopSelection(
       name: z.string(),
     })
     .parse(result);
+
+  if (unfinished.get(scope) === upload.path) unfinished.delete(scope);
+
+  return staged;
 }
