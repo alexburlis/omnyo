@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type ReactNode,
@@ -1551,6 +1552,13 @@ function AccountPoolSettings() {
 
     return () => window.clearInterval(interval);
   }, [codexStep, loginDone]);
+
+  const pollLogin = useEffectEvent((sessionId: string) =>
+    rpc.call("codexLogin.poll", { sessionId }),
+  );
+
+  const refreshAfterLogin = useEffectEvent(refresh);
+
   useEffect(() => {
     if (codexStep === null || loginDone !== null) return;
     let cancelled = false;
@@ -1558,22 +1566,22 @@ function AccountPoolSettings() {
 
     const poll = async () => {
       try {
-        const result = await rpc.call("codexLogin.poll", {
-          sessionId: codexStep.sessionId,
-        });
+        const result = await pollLogin(codexStep.sessionId);
 
         if (cancelled) return;
 
         if (result.status === "complete") {
           setLoginDone(result.account.label);
           setCodexStep(null);
-          await refresh();
+          await refreshAfterLogin();
         } else if (result.status === "error") {
           setCodexStep(null);
           setError(result.message);
         } else timer = setTimeout(poll, codexStep.intervalMs);
       } catch (pollError) {
-        if (!cancelled) setError(errorText(pollError));
+        if (cancelled) return;
+        setCodexStep(null);
+        setError(errorText(pollError));
       }
     };
 
@@ -1584,7 +1592,7 @@ function AccountPoolSettings() {
 
       if (timer !== null) clearTimeout(timer);
     };
-  }, [codexStep, loginDone, refresh, rpc]);
+  }, [codexStep, loginDone]);
 
   const accounts = (status?.accounts ?? []).map((account) => {
     const override = accessOverrides.get(account.id);
