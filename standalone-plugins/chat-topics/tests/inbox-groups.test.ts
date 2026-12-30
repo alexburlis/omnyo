@@ -13,6 +13,16 @@ import { INBOX_SECTION_KEYS, normalizeOrder } from "../lib/inbox-order.ts";
 
 const keys = (groups: ReturnType<typeof inboxGroups>) => groups.map((group) => group.key);
 
+function* permutations<T>(items: readonly T[]): Generator<T[]> {
+  if (items.length === 0) yield [];
+
+  for (const [index, item] of items.entries()) {
+    const rest = items.filter((_, position) => position !== index);
+
+    for (const tail of permutations(rest)) yield [item, ...tail];
+  }
+}
+
 describe("inbox groups", () => {
   it("reads the default order as what needs you, what failed, what is moving, what is open, what is waiting, what is put away", () => {
     assert.deepEqual(inboxGroups(normalizeOrder([])), [
@@ -75,24 +85,45 @@ describe("inbox groups", () => {
     assert.deepEqual(readyOnly?.sections, [{ section: "ready", heading: "toggle", open: false }]);
   });
 
-  it("keeps every group on the indicated side of the target after restoring the order", () => {
-    const order = normalizeOrder([]);
-    const groups = keys(inboxGroups(order));
+  it("restores every drop and Settings move across all group and Results orders", () => {
+    const defaults = inboxGroups(normalizeOrder([]));
 
-    for (const moved of groups) {
-      for (const target of groups) {
-        if (moved === target) continue;
+    for (const groups of permutations(defaults)) {
+      for (const reverse of [false, true]) {
+        const members = (group: (typeof groups)[number]) =>
+          reverse ? [...group.members].reverse() : group.members;
 
-        for (const place of ["before", "after"] as const) {
-          const expected = groups.filter((key) => key !== moved);
-          expected.splice(expected.indexOf(target) + (place === "after" ? 1 : 0), 0, moved);
-          const saved = moveInboxGroupOrder(order, moved, target, place);
+        const order = groups.flatMap(members);
 
-          assert.deepEqual(
-            keys(inboxGroups(normalizeOrder(saved))),
-            expected,
-            `${moved} ${place} ${target}`,
-          );
+        for (const [index, moved] of groups.entries()) {
+          for (const step of [-1, 1] as const) {
+            const expected = [...groups];
+            const target = expected[index + step];
+
+            if (target) {
+              expected[index] = target;
+              expected[index + step] = moved;
+            }
+
+            assert.deepEqual(
+              stepInboxGroupOrder(order, moved.key, step),
+              expected.flatMap(members),
+            );
+          }
+
+          for (const target of groups) {
+            for (const place of ["before", "after"] as const) {
+              const expected = groups.filter((group) => group !== moved);
+
+              const at =
+                moved === target ? index : expected.indexOf(target) + (place === "after" ? 1 : 0);
+
+              expected.splice(at, 0, moved);
+              const saved = moveInboxGroupOrder(order, moved.key, target.key, place);
+
+              assert.deepEqual(normalizeOrder(saved), expected.flatMap(members));
+            }
+          }
         }
       }
     }
