@@ -415,6 +415,7 @@ async function publishArchiveReady(
   seedStoredEvent(harness.deps, {
     threadId,
     sequence: getLatestThreadSequence(harness.db, { threadId }) + 1,
+    createdAt: Date.now() - 60 * MINUTE,
     type: "turn/completed",
     scope: turnScope("turn-1"),
     data: { status: "completed" },

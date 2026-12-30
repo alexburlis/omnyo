@@ -79,6 +79,109 @@ afterEach(() => {
 });
 
 describe("useCommandSuggestions prepared catalog", () => {
+  it("shows a recent offline match without promoting it to a command or a load error", async () => {
+    vi.mocked(sdk.projects.commandCatalog).mockResolvedValue({
+      state: "failed",
+      commands: [],
+      error: {
+        code: "command_catalog_failed",
+        message: "Failed to refresh commands",
+      },
+      skillStatus: {
+        pending: false,
+        globalUnavailable: false,
+        devicesIncomplete: false,
+        offline: [
+          {
+            name: "autorespond",
+            label: "MacBook Air",
+            expiresAt: Date.now() + 10000,
+          },
+          { name: "autores", label: "Expired", expiresAt: 0 },
+        ],
+      },
+    });
+    const { wrapper } = createHarness();
+
+    const { result } = renderHook(
+      () =>
+        useCommandSuggestions({
+          ...BASE_ARGS,
+          activeTrigger: "/",
+          query: "autores",
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(result.current.resolver?.notice).toBe(
+        "MacBook Air is offline · 1 saved match",
+      ),
+    );
+    expect(result.current.isError).toBe(false);
+    expect(result.current.suggestions).toEqual([]);
+  });
+
+  it("checks packages only on intent and distinguishes equal copies from divergent ones", async () => {
+    const choices = ["Global", "Mac Pro"].map((label, i) => ({
+      label,
+      id: String(i).repeat(64),
+      kind: i ? ("device" as const) : ("global" as const),
+      description: i ? "Different child description" : "Default",
+    }));
+
+    const command: ProviderCommand = {
+      source: "skill",
+      origin: "user",
+      name: "release",
+      description: "Default",
+      argumentHint: null,
+      skillChoices: choices,
+    };
+
+    vi.mocked(sdk.projects.commandCatalog).mockResolvedValue({
+      state: "ready",
+      commands: [command],
+    });
+    const { wrapper } = createHarness();
+
+    const { result } = renderHook(
+      () =>
+        useCommandSuggestions({
+          ...BASE_ARGS,
+          activeTrigger: "/",
+          query: "different child",
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(result.current.suggestions[0]?.name).toBe("release"),
+    );
+    expect(
+      vi
+        .mocked(sdk.projects.commandCatalog)
+        .mock.calls.some(([query]) => query.verifySkill),
+    ).toBe(false);
+
+    for (const same of [true, false]) {
+      vi.mocked(sdk.projects.commandCatalog).mockResolvedValueOnce({
+        state: "ready",
+        commands: [
+          {
+            ...command,
+            skillChoices: choices.map((c) => ({
+              ...c,
+              revision: same ? "a".repeat(64) : c.id,
+            })),
+          },
+        ],
+      });
+      const rows = await result.current.resolver!.verify("release");
+      expect(rows.map((row) => row.equivalent)).toEqual([false, same]);
+    }
+  });
+
   it("prepares commands when the workspace is known before editor focus", async () => {
     const { wrapper } = createHarness();
 

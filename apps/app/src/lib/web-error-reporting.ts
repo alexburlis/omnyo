@@ -28,7 +28,6 @@ import {
 } from "./split-load";
 import {
   BrowserClient,
-  browserApiErrorsIntegration,
   dedupeIntegration,
   defaultStackParser,
   eventFiltersIntegration,
@@ -411,7 +410,6 @@ export function createWebErrorReportingOptions(
       boundary.integration,
       eventFiltersIntegration(),
       functionToStringIntegration(),
-      browserApiErrorsIntegration(),
       globalHandlersIntegration({ onerror: true, onunhandledrejection: true }),
       linkedErrorsIntegration(),
       dedupeIntegration(),
@@ -711,6 +709,15 @@ export function installWebErrorReporting(queryClient: QueryClient): void {
   };
 
   queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "observerAdded" ||
+      event.type === "observerRemoved" ||
+      event.type === "observerOptionsUpdated" ||
+      event.type === "observerResultsUpdated"
+    ) {
+      return;
+    }
+
     if (event.query.queryHash === queryHash) sync();
   });
   sync();

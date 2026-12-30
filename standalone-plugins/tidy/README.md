@@ -2,7 +2,10 @@
 
 Tidy offers chats that Omnyo's shared work summary recommends **Ready to archive**.
 The recommendation combines a current completion assessment with the chat's
-current obligations. A stopped or idle turn alone does not establish completion.
+current obligations. After a verified result, Omnyo waits at least **one hour**
+for an action or **24 hours** for an informational reply before suggesting
+archive. A new request invalidates the previous result. The next verified
+completion starts a new wait. Time alone never makes a chat ready.
 
 ## What you can do
 
@@ -20,11 +23,10 @@ re-pinned after a restart or a stopped turn, withdrawn once none of its chats is
 still ready, and expires after seven days. Older transcripts that contain an
 `::archive-chats` directive show a static one-line note with no buttons.
 
-**Not done** holds a suggestion until a later request produces verified
-completion of the conversation goal. New messages, restarts and automatic
-compaction do not clear it. Dismissing a later suggestion a second time pauses
-suggestions for the chat. Choose **Resume archive suggestions** from the chat
-menu or run `omnyo tidy resume <chat-id>` to reset the dismissal history.
+**Not done** pauses archive suggestions for this chat, even after new messages,
+verified results, restarts or automatic compaction. Choose **Resume archive
+suggestions** from the chat menu or run `omnyo tidy resume <chat-id>` to
+allow suggestions again. The same timing and completion checks still apply.
 Manual archive remains available. A failed core update leaves the action available
 for retry.
 Reading the chat does not clear this override. Unreadness and Shelf placement

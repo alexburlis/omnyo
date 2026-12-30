@@ -56,6 +56,9 @@ interface MentionMenuProps {
   optionIdPrefix?: string;
   commandQuery?: string;
   commandErrorMessage?: string | null;
+  skillNotice?: string | null | undefined;
+  onSkillBack?: (() => void) | undefined;
+  onSkillRetry?: (() => void) | undefined;
   mentionErrorMessage?: string | null;
   pickingProject?: boolean;
   selectedIndex: number;
@@ -287,6 +290,9 @@ function getCommandKey(item: ProviderCommandSuggestion): string {
     item.origin,
     item.pluginId ?? null,
     item.name,
+    item.skillSelection?.id,
+    item.skillSelection?.revision,
+    item.skillChoices?.map((choice) => choice.id),
   ]);
 }
 
@@ -772,11 +778,20 @@ function CommandResults({
                           : "text-foreground",
                       )}
                     >
-                      {item.name}
+                      {item.skillSelection?.label ?? item.name}
                     </span>
                   }
                   trailing={
                     <>
+                      {item.skillSelection ? (
+                        <span className="shrink-0 font-mono text-xs">
+                          {item.skillSelection.revision.slice(0, 8)}
+                        </span>
+                      ) : item.skillChoices && item.skillChoices.length > 1 ? (
+                        <span className="shrink-0 font-medium">
+                          {item.skillChoices.length} sources ›
+                        </span>
+                      ) : null}
                       {item.description !== null ? (
                         <MutedTrailing>{item.description}</MutedTrailing>
                       ) : null}
@@ -845,6 +860,9 @@ export function MentionMenu({
   optionIdPrefix,
   commandQuery = "",
   commandErrorMessage,
+  skillNotice,
+  onSkillBack,
+  onSkillRetry,
   mentionErrorMessage,
   pickingProject = false,
   selectedIndex,
@@ -908,6 +926,47 @@ export function MentionMenu({
   return (
     <div className="@container/mention-menu flex max-h-(--promptbox-typeahead-max-height) flex-col overflow-hidden rounded-xl text-popover-foreground">
       <div className="max-h-48 min-h-0 overflow-y-auto" onScroll={handleScroll}>
+        {state.trigger === "command" && skillNotice ? (
+          <div
+            className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"
+            role="status"
+            aria-live="polite"
+          >
+            {onSkillBack ? (
+              <button
+                type="button"
+                className="shrink-0 text-foreground hover:underline"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={onSkillBack}
+              >
+                ← Back
+              </button>
+            ) : null}
+            <span className="min-w-0 break-words">
+              {!onSkillBack &&
+              visibleCommands.length === 0 &&
+              state.state.kind === "results" &&
+              !state.state.isUpdating ? (
+                <span className="block font-medium text-foreground">
+                  {onSkillRetry
+                    ? "No matches in available sources"
+                    : "No available matches"}
+                </span>
+              ) : null}
+              {skillNotice}
+            </span>
+            {onSkillRetry ? (
+              <button
+                type="button"
+                className="ml-auto shrink-0 text-foreground hover:underline"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={onSkillRetry}
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {state.trigger === "command" &&
         innerState.kind === "results" &&
         commandErrorMessage ? (
@@ -997,7 +1056,8 @@ export function MentionMenu({
           findSkills &&
           state.state.kind === "results" &&
           !state.state.isUpdating &&
-          !commandErrorMessage ? (
+          !commandErrorMessage &&
+          !skillNotice ? (
             <MenuStatusRow className="text-muted-foreground">
               {commandQuery.trim().length > 0
                 ? `No installed skills matching “${commandQuery.trim()}”`

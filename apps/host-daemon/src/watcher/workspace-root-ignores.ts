@@ -1,6 +1,7 @@
 import {
   execPortableFile,
   sanitizeInheritedChildProcessEnv,
+  spawnPortableOutputProcess,
   type VcsProcessPriority,
 } from "@omnyo/process-utils";
 import fs from "node:fs/promises";
@@ -30,6 +31,13 @@ const NESTED_REPOSITORY_SEARCH_SKIPPED_NAMES = new Set([
   "DerivedData",
   ".build",
   "target",
+  "SourcePackages",
+  ".week-verify",
+  "Pods",
+  "Carthage",
+  "vendor",
+  "dist",
+  "build",
 ]);
 
 const NESTED_REPOSITORY_SEARCH_MAX_DIRECTORIES = 5_000;
@@ -39,6 +47,77 @@ const REPOSITORY_STATUS_CONCURRENCY = 4;
 const REPOSITORY_STATUS_TIMEOUT_MS = 5_000;
 
 const REPOSITORY_STATUS_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+
+const REPOSITORY_LS_FILES_MAX_BYTES = 2 * 1024 * 1024;
+
+const REPOSITORY_LS_FILES_MAX_DIRECTORIES = 4_096;
+
+const IGNORE_DISCOVERY_FAILURE_BASE_BACKOFF_MS = 30_000;
+
+const IGNORE_DISCOVERY_FAILURE_MAX_BACKOFF_MS = 5 * 60_000;
+
+const MAX_IGNORE_DISCOVERY_FAILURE_CACHE_ENTRIES = 512;
+
+interface IgnoreDiscoveryFailureEntry {
+  error: string;
+  attempts: number;
+  retryAfterMs: number;
+}
+
+const ignoreDiscoveryFailureCache = new Map<
+  string,
+  IgnoreDiscoveryFailureEntry
+>();
+
+export function clearIgnoreDiscoveryFailureCache(): void {
+  ignoreDiscoveryFailureCache.clear();
+}
+
+function recordIgnoreDiscoveryFailure(
+  repositoryPath: string,
+  error: string,
+  now = Date.now(),
+): void {
+  const existing = ignoreDiscoveryFailureCache.get(repositoryPath);
+  const attempts = (existing?.attempts ?? 0) + 1;
+
+  const backoffMs = Math.min(
+    IGNORE_DISCOVERY_FAILURE_MAX_BACKOFF_MS,
+    IGNORE_DISCOVERY_FAILURE_BASE_BACKOFF_MS * 2 ** Math.min(attempts - 1, 4),
+  );
+
+  if (ignoreDiscoveryFailureCache.has(repositoryPath)) {
+    ignoreDiscoveryFailureCache.delete(repositoryPath);
+  } else if (
+    ignoreDiscoveryFailureCache.size >=
+    MAX_IGNORE_DISCOVERY_FAILURE_CACHE_ENTRIES
+  ) {
+    const oldest = ignoreDiscoveryFailureCache.keys().next().value;
+
+    if (oldest !== undefined) ignoreDiscoveryFailureCache.delete(oldest);
+  }
+
+  ignoreDiscoveryFailureCache.set(repositoryPath, {
+    error,
+    attempts,
+    retryAfterMs: now + backoffMs,
+  });
+}
+
+function isIgnoreDiscoveryBackedOff(
+  repositoryPath: string,
+  now = Date.now(),
+): boolean {
+  const entry = ignoreDiscoveryFailureCache.get(repositoryPath);
+
+  if (entry === undefined) return false;
+
+  if (now >= entry.retryAfterMs) {
+    return false;
+  }
+
+  return true;
+}
 
 interface RepositoryStatusDirectories {
   ignored: string[];
@@ -78,19 +157,197 @@ async function runGit(args: {
   return result.stdout;
 }
 
-function runGitIgnoredMatchingStatus(cwd: string): Promise<string> {
-  return runGit({
-    cwd,
-    gitArgs: [
-      "--no-optional-locks",
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--ignored=matching",
-      "--untracked-files=normal",
-    ],
-    priority: "background",
+function runBoundedGitLsFilesDirectories(
+  cwd: string,
+  ignored: boolean,
+): Promise<string[]> {
+  const gitArgs = [
+    "--no-optional-locks",
+    "ls-files",
+    "--others",
+    ...(ignored ? ["--ignored"] : []),
+    "--exclude-standard",
+    "--directory",
+    "-z",
+  ];
+
+  return new Promise((resolve, reject) => {
+    const child = spawnPortableOutputProcess({
+      command: "git",
+      args: gitArgs,
+      cwd,
+      env: sanitizeInheritedChildProcessEnv({ env: process.env }),
+      qosClamp: "utility",
+    });
+
+    const directories = new Set<string>();
+    const stderrChunks: Buffer[] = [];
+    let pending = Buffer.alloc(0);
+    let totalBytes = 0;
+    let stderrBytes = 0;
+    let limitReached = false;
+    let timedOut = false;
+    let settled = false;
+
+    const finish = (outcome: { ok: true } | { ok: false; error: Error }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+
+      if (outcome.ok) resolve(Array.from(directories).sort());
+      else reject(outcome.error);
+    };
+
+    const stopForLimit = () => {
+      if (limitReached) return;
+      limitReached = true;
+      child.stdout.destroy();
+      child.stderr.destroy();
+
+      try {
+        child.kill();
+      } catch {}
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.stdout.destroy();
+      child.stderr.destroy();
+
+      try {
+        child.kill();
+      } catch {}
+    }, REPOSITORY_STATUS_TIMEOUT_MS);
+
+    timer.unref?.();
+
+    const recordDirectory = (raw: Buffer): void => {
+      if (raw.length === 0 || raw[raw.length - 1] !== 0x2f) return;
+      const directory = raw.toString("utf8").replace(/\/+$/u, "");
+
+      if (directory.length === 0) return;
+
+      if (directories.size >= REPOSITORY_LS_FILES_MAX_DIRECTORIES) {
+        stopForLimit();
+
+        return;
+      }
+
+      directories.add(directory);
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (limitReached || timedOut) return;
+      totalBytes += chunk.length;
+
+      if (totalBytes > REPOSITORY_LS_FILES_MAX_BYTES) {
+        const remainingBudget =
+          REPOSITORY_LS_FILES_MAX_BYTES - (totalBytes - chunk.length);
+
+        if (remainingBudget > 0) {
+          const combined = Buffer.concat([
+            pending,
+            chunk.subarray(0, remainingBudget),
+          ]);
+
+          let offset = 0;
+
+          while (offset < combined.length) {
+            const nullIndex = combined.indexOf(0x00, offset);
+
+            if (nullIndex === -1) break;
+            recordDirectory(combined.subarray(offset, nullIndex));
+            offset = nullIndex + 1;
+
+            if (limitReached) break;
+          }
+        }
+
+        stopForLimit();
+
+        return;
+      }
+
+      let combined =
+        pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+
+      let offset = 0;
+
+      while (offset < combined.length) {
+        const nullIndex = combined.indexOf(0x00, offset);
+
+        if (nullIndex === -1) break;
+        recordDirectory(combined.subarray(offset, nullIndex));
+        offset = nullIndex + 1;
+
+        if (limitReached) return;
+      }
+
+      pending =
+        offset < combined.length
+          ? Buffer.from(combined.subarray(offset))
+          : Buffer.alloc(0);
+    });
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderrBytes >= 16 * 1024) return;
+      const slice = chunk.subarray(0, 16 * 1024 - stderrBytes);
+      stderrBytes += slice.length;
+      stderrChunks.push(slice);
+    });
+
+    child.on("error", (error) => {
+      finish({ ok: false, error });
+    });
+
+    child.on("close", (code, signal) => {
+      if (timedOut) {
+        finish({
+          ok: false,
+          error: new Error(
+            `git ls-files timed out after ${REPOSITORY_STATUS_TIMEOUT_MS}ms`,
+          ),
+        });
+
+        return;
+      }
+
+      if (limitReached) {
+        finish({ ok: true });
+
+        return;
+      }
+
+      if (code !== 0) {
+        const stderr = Buffer.concat(stderrChunks).toString("utf8").trim();
+
+        finish({
+          ok: false,
+          error: new Error(
+            stderr.length > 0
+              ? stderr
+              : `git ls-files exited with ${signal ?? code}`,
+          ),
+        });
+
+        return;
+      }
+
+      if (pending.length > 0) recordDirectory(pending);
+      finish({ ok: true });
+    });
   });
+}
+
+async function discoverRepositoryDirectories(
+  cwd: string,
+): Promise<RepositoryStatusDirectories> {
+  const [ignored, untracked] = await Promise.all([
+    runBoundedGitLsFilesDirectories(cwd, true),
+    runBoundedGitLsFilesDirectories(cwd, false),
+  ]);
+
+  return { ignored, untracked };
 }
 
 async function runGitCheckIgnore(
@@ -126,34 +383,20 @@ function isExecExitCode(error: unknown, code: number): boolean {
   );
 }
 
-function collectStatusDirectories(
-  statusOutput: string,
-): RepositoryStatusDirectories {
-  const ignored = new Set<string>();
-  const untracked = new Set<string>();
-
-  for (const record of statusOutput.split("\0")) {
-    if (!record.endsWith("/")) {
-      continue;
-    }
-
-    const directory = record.slice(3).replace(/\/+$/u, "");
-
-    if (record.startsWith("!! ")) {
-      ignored.add(directory);
-    } else if (record.startsWith("?? ")) {
-      untracked.add(directory);
-    }
-  }
-
-  return {
-    ignored: Array.from(ignored).sort(),
-    untracked: Array.from(untracked).sort(),
-  };
-}
-
 function joinRelativePath(parent: string, child: string): string {
   return parent.length === 0 ? child : `${parent}/${child}`;
+}
+
+function hasSkippedSearchSegment(relativeDirectory: string): boolean {
+  if (relativeDirectory.length === 0) return false;
+
+  return relativeDirectory
+    .split("/")
+    .some(
+      (segment) =>
+        segment.startsWith(".") ||
+        NESTED_REPOSITORY_SEARCH_SKIPPED_NAMES.has(segment),
+    );
 }
 
 async function findRepositories(args: {
@@ -166,6 +409,11 @@ async function findRepositories(args: {
 
   while (queue.length > 0 && args.budget.remaining > 0) {
     const relativeDirectory = queue.shift() ?? "";
+
+    if (hasSkippedSearchSegment(relativeDirectory)) {
+      continue;
+    }
+
     args.budget.remaining -= 1;
     let entries;
 
@@ -190,6 +438,7 @@ async function findRepositories(args: {
     for (const entry of entries) {
       if (
         entry.isDirectory() &&
+        !entry.name.startsWith(".") &&
         !NESTED_REPOSITORY_SEARCH_SKIPPED_NAMES.has(entry.name)
       ) {
         queue.push(joinRelativePath(relativeDirectory, entry.name));
@@ -440,17 +689,22 @@ export async function resolveWorkspaceRootIgnores(args: {
       repositories,
       REPOSITORY_STATUS_CONCURRENCY,
       async (repository) => {
+        const repositoryPath = path.join(args.cwd, repository);
+
+        if (isIgnoreDiscoveryBackedOff(repositoryPath)) {
+          return [];
+        }
+
         let directories: RepositoryStatusDirectories;
 
         try {
-          directories = collectStatusDirectories(
-            await runGitIgnoredMatchingStatus(path.join(args.cwd, repository)),
-          );
+          directories = await discoverRepositoryDirectories(repositoryPath);
+          ignoreDiscoveryFailureCache.delete(repositoryPath);
         } catch (error) {
+          const message = toWatchErrorMessage(error);
+          recordIgnoreDiscoveryFailure(repositoryPath, message);
           failures.push(
-            repository.length === 0
-              ? toWatchErrorMessage(error)
-              : `${repository}: ${toWatchErrorMessage(error)}`,
+            repository.length === 0 ? message : `${repository}: ${message}`,
           );
 
           return [];

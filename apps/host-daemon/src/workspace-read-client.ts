@@ -478,7 +478,7 @@ class WorkspaceReadProcess {
 
 const MAX_METADATA_READERS = 2;
 
-const MAX_READONLY_WORKSPACE_CHILDREN = 4;
+const MAX_READONLY_WORKSPACE_CHILDREN = 2;
 
 interface ReadonlyPoolParticipant {
   evictIdle(): Promise<void> | undefined;
@@ -1426,6 +1426,25 @@ export function drainIsolatedFilesystemReaders(): Promise<void> {
   return filesystemReaders.drain();
 }
 
+const inFlightWorkspaceStatus = new Map<
+  string,
+  Promise<HostDaemonOnlineRpcResultForCommand<CommandOf<"workspace.status">>>
+>();
+
+function workspaceStatusDedupeKey(
+  command: CommandOf<"workspace.status">,
+  shellPath: string | undefined,
+): string {
+  return [
+    path.resolve(command.workspaceContext.workspacePath),
+    command.mergeBaseBranch ?? "",
+    String(command.maxFiles),
+    String(command.maxUntrackedLineStatFiles),
+    String(command.maxUntrackedLineStatBytes),
+    shellPath ?? "",
+  ].join("\0");
+}
+
 export function readIsolatedFilesystemCommand<
   TCommand extends ReadonlyFilesystemCommand,
 >(
@@ -1449,6 +1468,48 @@ export function readIsolatedFilesystemCommand<
 
     return parseHostDaemonOnlineRpcResultForCommand(command, response.result);
   };
+
+  if (command.type === "workspace.status" && options.signal === undefined) {
+    const dedupeKey = workspaceStatusDedupeKey(command, options.shellPath);
+    const existing = inFlightWorkspaceStatus.get(dedupeKey);
+
+    if (existing !== undefined) {
+      return existing as Promise<HostDaemonOnlineRpcResultForCommand<TCommand>>;
+    }
+
+    const request: Promise<
+      HostDaemonOnlineRpcResultForCommand<CommandOf<"workspace.status">>
+    > = filesystemReaders
+      .run(async (reader) => {
+        const response = await reader.request(
+          {
+            kind: "rpc",
+            command,
+            ...(options.shellPath === undefined
+              ? {}
+              : { shellPath: options.shellPath }),
+          },
+          options.signal,
+        );
+
+        if (response.kind !== "rpc")
+          throw new Error("Workspace reader returned the wrong result");
+
+        return parseHostDaemonOnlineRpcResultForCommand(
+          command,
+          response.result,
+        );
+      })
+      .finally(() => {
+        if (inFlightWorkspaceStatus.get(dedupeKey) === request) {
+          inFlightWorkspaceStatus.delete(dedupeKey);
+        }
+      });
+
+    inFlightWorkspaceStatus.set(dedupeKey, request);
+
+    return request as Promise<HostDaemonOnlineRpcResultForCommand<TCommand>>;
+  }
 
   if (
     (command.type !== "host.read_file_chunk" &&

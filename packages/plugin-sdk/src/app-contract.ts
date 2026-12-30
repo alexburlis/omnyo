@@ -92,12 +92,17 @@ export interface PluginHomepageSectionProps {
   projectId: string | null;
 }
 
-/**
- * Props passed to a `settingsSection` component.
- *
- * Deliberately empty in V1; versioned additive like the other slot props.
- */
-export interface PluginSettingsSectionProps {}
+/** Props passed to a settings section. */
+export interface PluginSettingsSectionProps {
+  /** Account Pooler can embed the app's sign-in flow without handling codes. */
+  experimental_AntigravitySignIn?: ComponentType<{
+    hostId: string;
+    hostName: string;
+    autoStart: boolean;
+    onSuccess: () => void;
+    onCancel: () => void;
+  }>;
+}
 
 /**
  * Props passed to an `experimental_appOverlay` component.
@@ -3443,6 +3448,13 @@ export type ComposerMention = {
   | {
       kind: "command";
       trigger: "/" | "$";
+      skillSelection?: {
+        version: 1;
+        id: string;
+        revision: string;
+        label: string;
+        environmentId?: string;
+      };
       name: string;
       source: "skill" | "command";
       origin: "builtin" | "project" | "user";

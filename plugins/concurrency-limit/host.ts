@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { arch, availableParallelism, totalmem } from "node:os";
+import { arch, availableParallelism, loadavg, totalmem } from "node:os";
 import { promisify } from "node:util";
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
 import {
@@ -101,6 +101,12 @@ export default experimental_defineHostEntry({
   handlers: {
     getCapacity() {
       return { availableParallelism: availableParallelism() };
+    },
+    getLoadAverage() {
+      return {
+        loadavg1m: loadavg()[0] ?? 0,
+        availableParallelism: availableParallelism(),
+      };
     },
     getMachineFacts() {
       return readMachineFacts();

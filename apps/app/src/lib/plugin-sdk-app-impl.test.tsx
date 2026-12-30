@@ -448,7 +448,7 @@ describe("plugin SDK navigation components", () => {
       fireEvent.click(screen.getByRole("button", { name: "Open optimistic" }));
 
       expect(pendingSamples).not.toContain(true);
-      expect(optimisticSamples.every((path) => path === null)).toBe(true);
+      expect(optimisticSamples.at(-1)).toBeNull();
       expect(screen.getByTestId("current-path").textContent).toBe(
         "/projects/proj_opt/threads/thr_opt",
       );

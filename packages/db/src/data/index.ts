@@ -56,6 +56,7 @@ export {
 
 export {
   createPromptHistoryEntry,
+  getAcceptedGoalInput,
   listPromptHistoryPage,
   listStoredProjectPromptHistoryRows,
   listStoredThreadPromptHistoryRows,

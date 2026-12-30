@@ -298,7 +298,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       return await run();
     } finally {
       invalidateFileListHost(hostId);
-      deps.workspaceReadCaches.invalidateHost(hostId);
+      deps.workspaceReadCaches.markStaleHost(hostId);
     }
   };
 

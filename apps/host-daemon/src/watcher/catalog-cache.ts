@@ -14,6 +14,7 @@ type Observe = (filePath: string, shallow?: boolean) => Promise<void>;
 export interface CatalogWatch {
   rootPath: string;
   ignoredPaths: string[];
+  shallow?: boolean;
   targets: { path: string; shallow: boolean }[];
 }
 
@@ -430,17 +431,10 @@ export class CatalogCache<T> {
     let root = roots.get(rootKey);
 
     if (!root) {
-      const ignoredChildren = watchShallow
-        ? (await fs.readdir(rootPath, { withFileTypes: true }))
-            .filter((child) => child.isDirectory())
-            .map((child) => path.join(rootPath, child.name))
-            .sort()
-        : [];
-
       root = {
         path: rootPath,
         shallow: watchShallow,
-        ignoredPaths: ["**/node_modules/**", "**/.git/**", ...ignoredChildren],
+        ignoredPaths: ["**/node_modules/**", "**/.git/**"],
         targets: new Map(),
       };
       roots.set(rootKey, root);
@@ -478,6 +472,7 @@ export class CatalogCache<T> {
               {
                 rootPath: root.path,
                 ignoredPaths: [...root.ignoredPaths],
+                ...(root.shallow ? { shallow: true } : {}),
                 targets: [...root.targets]
                   .map(([targetPath, shallow]) => ({
                     path: targetPath,

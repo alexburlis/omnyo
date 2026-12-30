@@ -1,5 +1,6 @@
 import { useThreadInitialLoadRevealed } from "@/components/thread/ThreadInitialLoad";
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import type { Thread } from "@omnyo/domain";
 import { isThreadRead, type ThreadReadState } from "@omnyo/client-core";
 import {
@@ -7,6 +8,7 @@ import {
   useDocumentVisible,
 } from "@/lib/document-visibility";
 import { useUserActive } from "@/lib/user-activity";
+import { hasOptimisticReadFloorForAttention } from "@/hooks/cache-owners/thread-read-queue";
 
 type ThreadReadTrackingState = ThreadReadState & Pick<Thread, "id">;
 
@@ -34,12 +36,9 @@ export function useThreadReadTracking({
   markThreadRead,
   thread,
 }: UseThreadReadTrackingParams) {
+  const queryClient = useContext(QueryClientContext);
   const failedReadKeysRef = useRef<Set<string>>(new Set());
-
-  const pendingReadControllersRef = useRef<Map<string, AbortController>>(
-    new Map(),
-  );
-
+  const inFlightMarkersRef = useRef<Set<string>>(new Set());
   const suppressedManualUnreadKeysRef = useRef<Set<string>>(new Set());
   const previousSnapshotRef = useRef<ReadTrackingSnapshot | null>(null);
   const visibilityRevision = useDocumentVisibilityRevision();
@@ -48,14 +47,6 @@ export function useThreadReadTracking({
   const isVisible = isDocumentVisible && isInitialLoadRevealed;
   const threadIsRead = thread ? isThreadRead(thread) : null;
   const isActive = useUserActive(threadIsRead === false);
-
-  useEffect(() => {
-    const controllers = pendingReadControllersRef.current;
-
-    return () => {
-      for (const controller of controllers.values()) controller.abort();
-    };
-  }, []);
 
   useEffect(() => {
     const previousSnapshot = previousSnapshotRef.current;
@@ -69,12 +60,6 @@ export function useThreadReadTracking({
     };
 
     previousSnapshotRef.current = currentSnapshot;
-
-    if (previousSnapshot?.threadId !== currentSnapshot.threadId) {
-      for (const controller of pendingReadControllersRef.current.values()) {
-        controller.abort();
-      }
-    }
 
     if (!isVisible) {
       return;
@@ -147,27 +132,37 @@ export function useThreadReadTracking({
       return;
     }
 
-    if (pendingReadControllersRef.current.has(marker)) {
+    if (
+      !isRetry &&
+      queryClient !== undefined &&
+      hasOptimisticReadFloorForAttention(
+        queryClient,
+        thread.id,
+        thread.latestAttentionAt,
+      )
+    ) {
+      return;
+    }
+
+    if (inFlightMarkersRef.current.has(marker)) {
       return;
     }
 
     failedReadKeysRef.current.delete(marker);
-    const controller = new AbortController();
-    pendingReadControllersRef.current.set(marker, controller);
+    inFlightMarkersRef.current.add(marker);
     void markThreadRead
-      .mutateAsync({ signal: controller.signal, threadId: thread.id })
+      .mutateAsync({ threadId: thread.id })
       .catch(() => {
         failedReadKeysRef.current.add(marker);
       })
       .finally(() => {
-        if (pendingReadControllersRef.current.get(marker) === controller) {
-          pendingReadControllersRef.current.delete(marker);
-        }
+        inFlightMarkersRef.current.delete(marker);
       });
   }, [
     isActive,
     isVisible,
     markThreadRead,
+    queryClient,
     thread,
     threadIsRead,
     visibilityRevision,

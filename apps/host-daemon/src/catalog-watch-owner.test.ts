@@ -195,3 +195,95 @@ it("does not emit dirty notifications when onWatchError fires before onReady and
     await owner.dispose();
   }
 });
+
+it.each([
+  "Watched path does not exist yet: /work/.agents",
+  "inotify_add_watch on '/work/.codex' failed: No such file or directory",
+])(
+  "re-resolves an optional root after a registration race (%s)",
+  async (message) => {
+    const { owner, opened, closed, invalidate } = fixture();
+
+    const scan = vi
+      .fn()
+      .mockResolvedValueOnce({
+        result: "old",
+        watches: watches("/work/.agents"),
+      })
+      .mockResolvedValue({ result: "fresh", watches: watches("/work") });
+
+    try {
+      const work = owner.read({ cwd: "/work", providerId: "test" }, scan);
+      void work.catch(() => undefined);
+      await vi.waitFor(() => expect(opened.has("/work/.agents")).toBe(true));
+      opened
+        .get("/work/.agents")!
+        .onWatchError({ rootPath: "/work/.agents", message });
+      await vi.waitFor(() => expect(opened.has("/work")).toBe(true));
+      opened.get("/work")!.onReady();
+      await expect(work).resolves.toBe("fresh");
+      expect(invalidate).toHaveBeenCalled();
+      expect(closed).toHaveBeenCalledWith("/work/.agents");
+    } finally {
+      await owner.dispose();
+    }
+  },
+);
+
+it("preserves shallow flag and separates shallow from recursive subscriptions on the same root", async () => {
+  const { owner, opened } = fixture();
+
+  const openedCalls: WatchPathRootArgs[] = [];
+
+  const separateOwner = new CatalogWatchOwner(
+    {
+      ...createHostWatcher(),
+      watchPathRoot(args) {
+        openedCalls.push(args);
+
+        return () => undefined;
+      },
+    },
+    vi.fn(),
+    vi.fn(),
+  );
+
+  try {
+    const shallowRead = separateOwner.read(
+      { cwd: "/a", providerId: "test" },
+      async () => ({
+        result: "shallow",
+        watches: [
+          {
+            rootPath: "/shared",
+            ignoredPaths: [],
+            shallow: true,
+            targets: [{ path: "/shared/missing", shallow: false }],
+          },
+        ],
+      }),
+    );
+
+    await vi.waitFor(() => expect(openedCalls).toHaveLength(1));
+    expect(openedCalls[0]?.shallow).toBe(true);
+    openedCalls[0]?.onReady();
+    await expect(shallowRead).resolves.toBe("shallow");
+
+    const recursiveRead = separateOwner.read(
+      { cwd: "/b", providerId: "test" },
+      async () => ({
+        result: "recursive",
+        watches: watches("/shared"),
+      }),
+    );
+
+    await vi.waitFor(() => expect(openedCalls).toHaveLength(2));
+    expect(openedCalls[1]?.shallow).toBeUndefined();
+    openedCalls[1]?.onReady();
+    await expect(recursiveRead).resolves.toBe("recursive");
+    expect(opened.size).toBe(0);
+  } finally {
+    await separateOwner.dispose();
+    await owner.dispose();
+  }
+});

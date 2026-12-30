@@ -7,6 +7,7 @@ import {
 } from "electron";
 import type { OmnyoDesktopZoomCommand } from "@omnyo/desktop-contract";
 import {
+  APP_MENU_COMMAND_IDS,
   APP_MENU_LAYOUT,
   type AppMenuNode,
   type AppCommandId,
@@ -402,4 +403,64 @@ export function installApplicationMenu(args: InstallApplicationMenuArgs): void {
 
   observe(menu);
   Menu.setApplicationMenu(menu);
+}
+
+const ALWAYS_ENABLED_MENU_COMMANDS = new Set<AppCommandId>([
+  "window.new",
+  "settings.open",
+  "logs.openServerDaemon",
+]);
+
+/**
+ * Updates enabled/label/checked state on the installed application menu in
+ * place so focus and menu-state changes do not rebuild the entire NSMenu.
+ * Returns false if the menu is missing or its item shape must be rebuilt.
+ */
+export function updateApplicationMenuState(
+  menuState: OmnyoDesktopMenuState | undefined,
+): boolean {
+  const menu = Menu.getApplicationMenu();
+
+  if (!menu) return false;
+
+  for (const id of APP_MENU_COMMAND_IDS) {
+    const item = menu.getMenuItemById(id);
+
+    if (!item) continue;
+
+    const state = menuState?.commands[id];
+
+    const edit =
+      id === "edit.undo"
+        ? menuState?.undo
+        : id === "edit.redo"
+          ? menuState?.redo
+          : undefined;
+
+    const wantsCheckbox = state?.checked !== undefined;
+
+    if (wantsCheckbox !== (item.type === "checkbox")) {
+      return false;
+    }
+
+    const enabled =
+      ALWAYS_ENABLED_MENU_COMMANDS.has(id) ||
+      (edit?.enabled ?? state?.enabled ?? false);
+
+    if (item.enabled !== enabled) {
+      item.enabled = enabled;
+    }
+
+    if (state?.checked !== undefined && item.checked !== state.checked) {
+      item.checked = state.checked;
+    }
+
+    const nextLabel = edit?.title ?? state?.title;
+
+    if (nextLabel !== undefined && item.label !== nextLabel) {
+      item.label = nextLabel;
+    }
+  }
+
+  return true;
 }

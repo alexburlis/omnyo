@@ -69,10 +69,10 @@ function agentNote(agent: RegistryAgent): string | null {
         : "Available automatically in the thread composer.",
     ];
 
-    if (builtIn.providerId === "acp-antigravity" && builtIn.signInCommand) {
+    if (builtIn.providerId === "acp-antigravity") {
       parts.push(
         "Chats use the Google account signed in to Antigravity on the machine running the chat.",
-        `To switch accounts on that machine, enter /logout in agy, then run ${builtIn.signInCommand} in your terminal.`,
+        "Manage sign-ins and check remaining quota in Account Pooler.",
       );
     } else if (builtIn.signInCommand !== null) {
       parts.push(`Sign in with ${builtIn.signInCommand}.`);

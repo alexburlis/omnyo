@@ -446,7 +446,7 @@ export function NotReadyButton({
         aria-label="Not ready to archive"
         title={
           compact || quiet
-            ? "Not ready: pause until verified completion. A second dismissal pauses suggestions until manually resumed."
+            ? "Pause archive suggestions until you resume them from the chat menu."
             : undefined
         }
         onClick={() => {

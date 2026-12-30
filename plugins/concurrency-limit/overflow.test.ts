@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { MachineFacts } from "./contract.js";
-import { resolveEffectiveHostLimit } from "./limits.js";
+import {
+  isCheckoutSlotAvailable,
+  normalizeCheckoutKey,
+  resolveCheckoutConcurrencyLimit,
+  resolveEffectiveHostLimit,
+} from "./limits.js";
 import {
   chooseOverflowTarget,
   executionIntent,
@@ -67,6 +72,125 @@ describe("needs", () => {
     expect(resolveEffectiveHostLimit(1, "warning")).toBe(1);
     expect(resolveEffectiveHostLimit(0, "warning")).toBe(0);
     expect(resolveEffectiveHostLimit(8, "critical")).toBe(0);
+  });
+
+  it("scales host limits down on loadavg1m / availableParallelism", () => {
+    expect(
+      resolveEffectiveHostLimit(8, "normal", {
+        loadavg1m: 4,
+        availableParallelism: 8,
+      }),
+    ).toBe(8);
+    expect(
+      resolveEffectiveHostLimit(8, "normal", {
+        loadavg1m: 8,
+        availableParallelism: 8,
+      }),
+    ).toBe(4);
+    expect(
+      resolveEffectiveHostLimit(8, "warning", {
+        loadavg1m: 8,
+        availableParallelism: 8,
+      }),
+    ).toBe(2);
+    expect(
+      resolveEffectiveHostLimit(1, "normal", {
+        loadavg1m: 8,
+        availableParallelism: 8,
+      }),
+    ).toBe(1);
+    expect(
+      resolveEffectiveHostLimit(0, "normal", {
+        loadavg1m: 8,
+        availableParallelism: 8,
+      }),
+    ).toBe(0);
+    expect(
+      resolveEffectiveHostLimit(8, "normal", {
+        loadavg1m: 12,
+        availableParallelism: 8,
+      }),
+    ).toBe(0);
+    expect(
+      resolveEffectiveHostLimit(8, "normal", {
+        loadavg1m: null,
+        availableParallelism: 8,
+      }),
+    ).toBe(8);
+    expect(
+      resolveEffectiveHostLimit(8, "normal", {
+        loadavg1m: 12,
+        availableParallelism: 0,
+      }),
+    ).toBe(8);
+  });
+
+  it("caps concurrent turns sharing the same project-checkout path", () => {
+    expect(resolveCheckoutConcurrencyLimit(null)).toBe(2);
+    expect(
+      resolveCheckoutConcurrencyLimit({
+        loadavg1m: 6,
+        availableParallelism: 8,
+      }),
+    ).toBe(2);
+    expect(
+      resolveCheckoutConcurrencyLimit({
+        loadavg1m: 6.4,
+        availableParallelism: 8,
+      }),
+    ).toBe(1);
+
+    const checkoutA = normalizeCheckoutKey("host-a", "/Users/alex/repo/");
+    const checkoutB = normalizeCheckoutKey("host-b", "/Users/alex/repo");
+
+    expect(checkoutA).toBe(normalizeCheckoutKey("host-a", "/Users/alex/repo"));
+    expect(checkoutA).not.toBe(checkoutB);
+
+    const oneRunning = [{ hostId: "host-a", checkoutKey: checkoutA }];
+
+    const twoRunning = [
+      { hostId: "host-a", checkoutKey: checkoutA },
+      { hostId: "host-a", checkoutKey: checkoutA },
+    ];
+
+    expect(
+      isCheckoutSlotAvailable({
+        occupied: oneRunning,
+        checkoutKey: checkoutA,
+        load: { loadavg1m: 2, availableParallelism: 8 },
+      }),
+    ).toEqual({ allowed: true });
+
+    expect(
+      isCheckoutSlotAvailable({
+        occupied: twoRunning,
+        checkoutKey: checkoutA,
+        load: { loadavg1m: 2, availableParallelism: 8 },
+      }),
+    ).toEqual({ allowed: false, limit: 2 });
+
+    expect(
+      isCheckoutSlotAvailable({
+        occupied: oneRunning,
+        checkoutKey: checkoutA,
+        load: { loadavg1m: 7, availableParallelism: 8 },
+      }),
+    ).toEqual({ allowed: false, limit: 1 });
+
+    expect(
+      isCheckoutSlotAvailable({
+        occupied: twoRunning,
+        checkoutKey: null,
+        load: { loadavg1m: 7, availableParallelism: 8 },
+      }),
+    ).toEqual({ allowed: true });
+    expect(
+      isCheckoutSlotAvailable({
+        occupied: twoRunning,
+        checkoutKey: checkoutB,
+        load: { loadavg1m: 2, availableParallelism: 8 },
+      }),
+    ).toEqual({ allowed: true });
   });
 
   it("matches expanded macOS/Apple home-machine words and resolves effective project needs", () => {

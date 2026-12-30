@@ -1225,7 +1225,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       }),
     );
   });
-  get(routes.commandCatalog, (context, query) => {
+  get(routes.commandCatalog, async (context, query) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const projectId = context.req.param("id");
     requirePublicProject(deps.db, projectId, ownerUserId);
@@ -1233,6 +1233,14 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     if (query.hostId !== undefined) {
       assertUsableHostId(deps, { hostId: query.hostId, ownerUserId });
     }
+
+    if (query.verifySkill)
+      return context.json(
+        await deps.commandCatalogs.verify(
+          { ...query, ownerUserId, projectId },
+          query.verifySkill,
+        ),
+      );
 
     return context.json(
       deps.commandCatalogs.snapshot({

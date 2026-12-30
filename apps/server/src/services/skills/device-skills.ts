@@ -33,12 +33,30 @@ const DEVICE_SKILL_FAILURE_COOLDOWN_MS = 60_000;
 export interface DeviceSkill {
   id: string;
   sourceId: string;
+  sessionId?: string;
   hostId: string;
   name: string;
   description: string;
 }
 
-function available(
+function personal(
+  deps: WorkSessionDeps,
+  host: HostRow | null,
+  owner: string,
+): host is HostRow {
+  return (
+    !!host &&
+    host.ownerUserId === owner &&
+    host.type === "persistent" &&
+    host.phase === "active" &&
+    host.destroyedAt === null &&
+    host.executionEnabled === 1 &&
+    host.availability === "available" &&
+    activeUseGrants(deps.db, [host.id]).length === 0
+  );
+}
+
+export function available(
   deps: WorkSessionDeps,
   host: HostRow | null,
   owner: string,
@@ -48,15 +66,21 @@ function available(
   const session = deps.hub.getDaemonSessionIdForHost(host.id);
 
   return (
-    host.ownerUserId === owner &&
-    host.type === "persistent" &&
-    host.phase === "active" &&
-    host.destroyedAt === null &&
-    host.executionEnabled === 1 &&
-    host.availability === "available" &&
+    personal(deps, host, owner) &&
     session !== null &&
-    deps.hub.getVerifiedDaemonIsolation(session) === null &&
-    activeUseGrants(deps.db, [host.id]).length === 0
+    deps.hub.getVerifiedDaemonIsolation(session) === null
+  );
+}
+
+export function isCurrentDevice(
+  deps: WorkSessionDeps,
+  skill: DeviceSkill,
+  owner: string | undefined,
+) {
+  return (
+    !!owner &&
+    skill.sessionId === deps.hub.getDaemonSessionIdForHost(skill.hostId) &&
+    available(deps, getHost(deps.db, skill.hostId), owner)
   );
 }
 
@@ -102,10 +126,67 @@ const failureCooldowns = new WeakMap<
   Map<string, number>
 >();
 
+interface LastInventory {
+  owner: string;
+  expiresAt: number;
+  names: string[];
+}
+
+const summaries = new WeakMap<
+  WorkSessionDeps["db"],
+  Map<string, LastInventory>
+>();
+
+export function sourceLabel(host: HostRow) {
+  return (
+    host.name
+      .replace(/[\p{C}]/gu, "")
+      .trim()
+      .slice(0, 80) || "Personal machine"
+  );
+}
+
+export function offlineSkills(
+  deps: WorkSessionDeps,
+  target: string,
+  owner: string,
+) {
+  const hints: { name: string; label: string; expiresAt: number }[] = [];
+
+  if (!available(deps, getHost(deps.db, target), owner)) return hints;
+  const last = summaries.get(deps.db);
+
+  if (!last) return hints;
+
+  for (const [id, summary] of last) {
+    if (summary.owner !== owner) continue;
+    const host = getHost(deps.db, id);
+
+    if (summary.expiresAt <= Date.now() || !personal(deps, host, owner)) {
+      last.delete(id);
+      continue;
+    }
+
+    if (deps.hub.getDaemonSessionIdForHost(id) !== null) continue;
+    const label = sourceLabel(host);
+
+    for (const name of summary.names)
+      hints.push({ name, label, expiresAt: summary.expiresAt });
+  }
+
+  return hints;
+}
+
 const subscribedInventoryDbs = new WeakSet<WorkSessionDeps["db"]>();
 
 function getInventoryState(deps: WorkSessionDeps) {
   let cache = inventories.get(deps.db);
+  let last = summaries.get(deps.db);
+
+  if (!last) {
+    last = new Map();
+    summaries.set(deps.db, last);
+  }
 
   if (!cache) {
     cache = newInventoryCache();
@@ -125,6 +206,14 @@ function getInventoryState(deps: WorkSessionDeps) {
   ) {
     subscribedInventoryDbs.add(deps.db);
     deps.hub.onChangedMessage((message) => {
+      if (
+        message.entity === "host" &&
+        !message.changes.includes("host-disconnected")
+      ) {
+        if (message.id === undefined) last.clear();
+        else last.delete(message.id);
+      }
+
       if (
         message.entity !== "host" ||
         (!message.changes.includes("host-connected") &&
@@ -149,7 +238,7 @@ function getInventoryState(deps: WorkSessionDeps) {
     });
   }
 
-  return { cache, cooldowns };
+  return { cache, cooldowns, last };
 }
 
 function recordFailureCooldown(
@@ -196,6 +285,24 @@ export async function resolveDeviceSkills(
   occupied: Iterable<string>,
   refresh = true,
 ): Promise<DeviceSkill[]> {
+  const skills = await resolveDeviceCandidates(deps, target, owner, refresh);
+  const names = new Set(occupied);
+
+  return skills.filter((skill) => {
+    if (names.has(skill.name)) return false;
+    names.add(skill.name);
+
+    return true;
+  });
+}
+
+export async function resolveDeviceCandidates(
+  deps: WorkSessionDeps,
+  target: string,
+  owner: string,
+  refresh = true,
+  progress?: (batch: DeviceSkill[], incomplete: boolean) => void,
+): Promise<DeviceSkill[]> {
   if (!available(deps, getHost(deps.db, target), owner)) return [];
 
   const hosts = listPublicHosts(deps.db, {
@@ -206,124 +313,163 @@ export async function resolveDeviceSkills(
     .sort(
       (a, b) =>
         Number(b.id === target) - Number(a.id === target) ||
-        a.createdAt - b.createdAt ||
         a.id.localeCompare(b.id),
     );
 
-  const { cache, cooldowns } = getInventoryState(deps);
+  const { cache, cooldowns, last } = getInventoryState(deps);
 
-  const batches = await Promise.all(
-    hosts.map(async (host) => {
-      const startedAt = Date.now();
-      const session = deps.hub.getDaemonSessionIdForHost(host.id);
+  const readHost = async (host: HostRow): Promise<DeviceSkill[]> => {
+    const startedAt = Date.now();
+    const session = deps.hub.getDaemonSessionIdForHost(host.id);
 
-      if (!session) return [];
-      const cacheKey = JSON.stringify([owner, host.id, session]);
-      const cooldownUntil = cooldowns.get(cacheKey);
+    if (!session) return [];
+    const cacheKey = JSON.stringify([owner, host.id, session]);
+    const cooldownUntil = cooldowns.get(cacheKey);
 
-      if (cooldownUntil !== undefined) {
-        if (cooldownUntil > startedAt) return [];
-        cooldowns.delete(cacheKey);
+    if (cooldownUntil !== undefined) {
+      if (cooldownUntil > startedAt) {
+        progress?.([], true);
+
+        return [];
       }
 
-      const fetchInventory = cache
-        .run(
-          cacheKey,
-          async () => {
-            try {
-              const result = await callHostOnlineRpc(deps, {
-                hostId: host.id,
-                expectedSessionId: session,
-                timeoutMs: DEVICE_SKILL_SOURCE_TIMEOUT_MS,
-                command: { type: "host.device_skills" },
+      cooldowns.delete(cacheKey);
+    }
+
+    const fetchInventory = cache
+      .run(
+        cacheKey,
+        async () => {
+          try {
+            const result = await callHostOnlineRpc(deps, {
+              hostId: host.id,
+              expectedSessionId: session,
+              timeoutMs: DEVICE_SKILL_SOURCE_TIMEOUT_MS,
+              command: { type: "host.device_skills" },
+            });
+
+            if (
+              session === deps.hub.getDaemonSessionIdForHost(host.id) &&
+              available(deps, getHost(deps.db, host.id), owner)
+            ) {
+              last.delete(host.id);
+              last.set(host.id, {
+                owner,
+                expiresAt: Date.now() + DEVICE_SKILL_INVENTORY_TTL_MS,
+                names: [
+                  ...new Set(
+                    result.skills
+                      .map((s) => s.name)
+                      .filter((name) =>
+                        /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u.test(
+                          name,
+                        ),
+                      ),
+                  ),
+                ].slice(0, 1000),
               });
 
-              cooldowns.delete(cacheKey);
-
-              return result;
-            } catch (error) {
-              recordFailureCooldown(cooldowns, cacheKey);
-              throw error;
+              while (last.size > 64) last.delete(last.keys().next().value!);
             }
-          },
-          refresh,
-        )
-        .then(
-          (value) => ({ ok: true as const, value }),
-          (error: unknown) => ({ ok: false as const, error }),
-        );
 
-      const settled = refresh
-        ? { timedOut: false as const, value: await fetchInventory }
-        : await waitWithinHotPathBudget(
-            fetchInventory,
-            DEVICE_SKILL_HOT_PATH_TIMEOUT_MS,
-          );
+            cooldowns.delete(cacheKey);
 
-      if (settled.timedOut) {
-        deps.logger.debug(
-          {
-            hostId: host.id,
-            elapsedMs: Date.now() - startedAt,
-            reason: "hot_path_budget",
-          },
-          "Device skill inventory deferred to background",
-        );
-
-        return [];
-      }
-
-      if (!settled.value.ok) {
-        const error = settled.value.error;
-        deps.logger.debug(
-          {
-            hostId: host.id,
-            elapsedMs: Date.now() - startedAt,
-            reason:
-              error instanceof ApiError && error.body.code === "command_timeout"
-                ? "timeout"
-                : "unavailable",
-          },
-          "Device skill inventory unavailable",
-        );
-
-        return [];
-      }
-
-      const { skills } = settled.value.value;
-
-      if (
-        session !== deps.hub.getDaemonSessionIdForHost(host.id) ||
-        !available(deps, getHost(deps.db, host.id), owner)
+            return result;
+          } catch (error) {
+            recordFailureCooldown(cooldowns, cacheKey);
+            throw error;
+          }
+        },
+        refresh,
       )
-        return [];
-
-      return skills.flatMap(({ id, name, description }) =>
-        /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u.test(name)
-          ? [
-              {
-                id: stableId(host.id, id),
-                sourceId: id,
-                name,
-                description: description ?? name,
-                hostId: host.id,
-              },
-            ]
-          : [],
+      .then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
       );
-    }),
-  );
+
+    const settled = refresh
+      ? { timedOut: false as const, value: await fetchInventory }
+      : await waitWithinHotPathBudget(
+          fetchInventory,
+          DEVICE_SKILL_HOT_PATH_TIMEOUT_MS,
+        );
+
+    if (settled.timedOut) {
+      progress?.([], true);
+      deps.logger.debug(
+        {
+          hostId: host.id,
+          elapsedMs: Date.now() - startedAt,
+          reason: "hot_path_budget",
+        },
+        "Device skill inventory deferred to background",
+      );
+
+      return [];
+    }
+
+    if (!settled.value.ok) {
+      const error = settled.value.error;
+      progress?.([], true);
+      deps.logger.debug(
+        {
+          hostId: host.id,
+          elapsedMs: Date.now() - startedAt,
+          reason:
+            error instanceof ApiError && error.body.code === "command_timeout"
+              ? "timeout"
+              : "unavailable",
+        },
+        "Device skill inventory unavailable",
+      );
+
+      return [];
+    }
+
+    const { skills } = settled.value.value;
+
+    if (
+      session !== deps.hub.getDaemonSessionIdForHost(host.id) ||
+      !available(deps, getHost(deps.db, host.id), owner)
+    )
+      return [];
+
+    const batch = skills.flatMap(({ id, name, description }) =>
+      /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u.test(name)
+        ? [
+            {
+              id: stableId(host.id, id),
+              sourceId: id,
+              sessionId: session,
+              name,
+              description: description ?? name,
+              hostId: host.id,
+            },
+          ]
+        : [],
+    );
+
+    if (available(deps, getHost(deps.db, target), owner))
+      progress?.(batch, skills.length >= 1000);
+
+    return batch;
+  };
+
+  const batches: DeviceSkill[][] = [];
+  let index = 0;
+
+  const worker = async () => {
+    while (index < hosts.length) {
+      const position = index++;
+      batches[position] = await readHost(hosts[position]!);
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(8, hosts.length) }, worker));
 
   if (!available(deps, getHost(deps.db, target), owner)) return [];
 
-  const names = new Set(occupied);
-
-  return batches.flat().filter((skill) => {
-    if (names.has(skill.name)) return false;
-    names.add(skill.name);
-
-    return true;
-  });
+  return batches.flat();
 }
 
 export function deviceSkillSummary(skill: DeviceSkill): SkillSummary {
@@ -356,7 +502,11 @@ export async function readDeviceSkill(
 ): Promise<HostDaemonSkillTree> {
   assertHostAllowedForActiveCaller(target, "load a skill");
 
+  const session = deps.hub.getDaemonSessionIdForHost(skill.hostId);
+
   const authorized = () =>
+    (!skill.sessionId || session === skill.sessionId) &&
+    session === deps.hub.getDaemonSessionIdForHost(skill.hostId) &&
     available(deps, getHost(deps.db, target), owner) &&
     available(deps, getHost(deps.db, skill.hostId), owner);
 
@@ -365,6 +515,7 @@ export async function readDeviceSkill(
 
   const tree = await callHostOnlineRpc(deps, {
     hostId: skill.hostId,
+    expectedSessionId: session!,
     timeoutMs: DEVICE_SKILL_SOURCE_TIMEOUT_MS,
     command: {
       type: "host.export_device_skill",
@@ -403,12 +554,13 @@ export async function readDeviceSkill(
   return tree;
 }
 
-export async function attachDeviceSkill(
+export async function prepareDeviceSkillAttachment(
   deps: WorkSessionDeps,
   threadId: string,
   target: string,
   owner: string,
   skill: DeviceSkill,
+  expectedRevision?: string,
 ) {
   const checkThread = () => {
     const thread = getThread(deps.db, threadId);
@@ -418,29 +570,36 @@ export async function attachDeviceSkill(
       thread.ownerUserId !== owner ||
       getEnvironment(deps.db, thread.environmentId)?.hostId !== target ||
       !available(deps, getHost(deps.db, target), owner) ||
-      !available(deps, getHost(deps.db, skill.hostId), owner)
+      !isCurrentDevice(deps, skill, owner)
     )
       throw unavailable();
   };
 
   checkThread();
   const tree = await readDeviceSkill(deps, target, owner, skill);
+
+  if (expectedRevision && tree.treeHash !== expectedRevision)
+    throw unavailable();
   const entry = tree.entries.find((item) => item.path === "SKILL.md");
 
   if (!entry) throw unavailable();
   checkThread();
 
-  const { basePath } = await callHostRetryableOnlineRpc(deps, {
-    hostId: target,
-    timeoutMs: 10000,
-    command: { type: "host.attach_device_skill", threadId, tree },
-  });
+  return async () => {
+    checkThread();
 
-  checkThread();
+    const { basePath } = await callHostRetryableOnlineRpc(deps, {
+      hostId: target,
+      timeoutMs: 10000,
+      command: { type: "host.attach_device_skill", threadId, tree },
+    });
 
-  return {
-    basePath,
-    content: Buffer.from(entry.contentBase64, "base64").toString("utf8"),
-    revision: tree.treeHash,
+    checkThread();
+
+    return {
+      basePath,
+      content: Buffer.from(entry.contentBase64, "base64").toString("utf8"),
+      revision: tree.treeHash,
+    };
   };
 }

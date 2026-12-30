@@ -862,13 +862,21 @@ describe("ModelReasoningPicker", () => {
     queryClient.setQueryData(hostsQueryKey(false), [host]);
     openFavorites();
 
-    const reasons = await screen.findAllByTitle(
-      "Sign in to Antigravity on Worker.",
+    const pick = await screen.findByRole("button", {
+      name: /Gemini 4 Neon, High/i,
+    });
+
+    expect(pick.getAttribute("aria-disabled")).toBe("true");
+    act(() => pick.focus());
+    fireEvent.click(pick);
+    expect(screen.queryByText("Sign in to Antigravity on Worker.")).toBeNull();
+    expect(pick.querySelector("[title]")).toBeNull();
+
+    const description = document.getElementById(
+      pick.getAttribute("aria-describedby")!,
     );
 
-    const pick = reasons[0]!.closest("button")!;
-    expect(pick.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(pick);
+    expect(description?.textContent).toBe("Sign in to Antigravity on Worker");
     expect(onSelectionChange).not.toHaveBeenCalled();
     expect(screen.queryByText("Install Antigravity")).toBeNull();
 

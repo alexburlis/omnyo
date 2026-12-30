@@ -105,6 +105,8 @@ export async function readAntigravityUsage(
   if (version === null || compareVersions(version, "1.5.22") < 0)
     return { supported: false };
 
+  let usage: ProviderUsage;
+
   try {
     const { stdout } = await exec(command, ["usage", "--json"], {
       env,
@@ -112,16 +114,19 @@ export async function readAntigravityUsage(
       maxBuffer: 1024 * 1024,
     });
 
-    return { supported: true, usage: parseAntigravityUsage(stdout) };
+    usage = parseAntigravityUsage(stdout);
   } catch {
+    usage = failure("Antigravity could not read quota for this sign-in.");
+  }
+
+  if (usage.status === "error") {
     const status = await antigravityLoginStatus(command, env, version);
 
-    return {
-      supported: true,
-      usage:
-        status === "unauthenticated"
-          ? { status }
-          : failure("Antigravity could not read quota for this sign-in."),
-    };
+    if (status === "unauthenticated")
+      return { supported: true, usage: { status } };
+
+    if (status === "ready") usage = { ...usage, signedIn: true };
   }
+
+  return { supported: true, usage };
 }

@@ -920,7 +920,7 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
 
     expect(css).toMatch(/ {2}\.animate-shine,\n {2}\.animate-shine-icon \{/);
     expect(shared).toMatch(
-      /animation:\s*omnyo-shine-pulse 1\.8s ease-in-out infinite;/,
+      /animation:\s*omnyo-shine-pulse 1\.8s steps\(12\) infinite;/,
     );
     expect(shared).not.toMatch(/mask-image|shine-sweep\.png/);
     expect(ruleBody("  .animate-shine")).not.toMatch(/animation|background/);
@@ -969,6 +969,9 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     expect(rule).toBeDefined();
     expect(rule).toMatch(/animation-play-state:\s*paused;/);
     expect(rule).toMatch(/will-change:\s*auto;/);
+    expect(css).not.toMatch(/html\[data-window-focused="false"\]\s*\{/);
+    expect(css).toMatch(/--animate-pulse:\s*pulse 2s steps\(16\) infinite;/);
+    expect(css).toMatch(/--animate-spin:\s*spin 2s steps\(24\) infinite;/);
     expect(css).not.toMatch(
       /html\[data-window-focused="false"\][^{]*\.(?:omnyo-spinner|ctf-orbit|ct-dot-ring|ctf-wait-watch)/,
     );
