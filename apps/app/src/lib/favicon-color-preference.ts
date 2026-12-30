@@ -152,13 +152,20 @@ function getAppleTouchIconHref(
 
 function applyInstallIconState(colorPreference: FaviconColorPreference): void {
   const manifestLink = getDocumentLink(WEB_MANIFEST_LINK_ID);
+  const nextManifestHref = getPwaManifestHref(colorPreference);
 
-  if (manifestLink) manifestLink.href = getPwaManifestHref(colorPreference);
+  if (manifestLink && manifestLink.getAttribute("href") !== nextManifestHref) {
+    manifestLink.href = nextManifestHref;
+  }
 
   const appleTouchIconLink = getDocumentLink(APPLE_TOUCH_ICON_LINK_ID);
+  const nextAppleTouchIconHref = getAppleTouchIconHref(colorPreference);
 
-  if (appleTouchIconLink) {
-    appleTouchIconLink.href = getAppleTouchIconHref(colorPreference);
+  if (
+    appleTouchIconLink &&
+    appleTouchIconLink.getAttribute("href") !== nextAppleTouchIconHref
+  ) {
+    appleTouchIconLink.href = nextAppleTouchIconHref;
   }
 }
 
@@ -248,11 +255,15 @@ function drawUnreadBadge(
 
 let applyToken = 0;
 
-async function applyFaviconState(state: FaviconRenderState): Promise<void> {
-  const token = ++applyToken;
+let lastAppliedFaviconKey: string | null = null;
 
+async function applyFaviconState(state: FaviconRenderState): Promise<void> {
   if (getMediaQuerySnapshot(STANDALONE_DISPLAY_MODE_QUERY)) return;
   const suffix = getFaviconVariantSuffix();
+  const nextKey = `${state.badge}|${state.colorPreference}|${suffix}`;
+
+  if (nextKey === lastAppliedFaviconKey) return;
+  const token = ++applyToken;
 
   const links = await Promise.all(
     FAVICON_SIZES.map(async (size): Promise<RenderedFaviconLink> => {
@@ -269,11 +280,12 @@ async function applyFaviconState(state: FaviconRenderState): Promise<void> {
   );
 
   if (token !== applyToken) return;
+  lastAppliedFaviconKey = nextKey;
 
   for (const { href, size } of links) {
     const link = getFaviconLink(size);
 
-    if (link) link.href = href;
+    if (link && link.getAttribute("href") !== href) link.href = href;
   }
 }
 

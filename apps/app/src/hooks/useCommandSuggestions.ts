@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { whenForegroundThreadIdle } from "@/lib/foreground-thread-priority";
 import type { PromptMentionCommandTrigger } from "@omnyo/domain";
 import type { ProviderCommand } from "@omnyo/server-contract";
 import {
@@ -182,20 +183,41 @@ export function useCommandSuggestions(
   useEffect(() => {
     if (!catalogEnabled || isActive || idleReady) return;
 
-    if (
-      typeof window !== "undefined" &&
-      typeof window.requestIdleCallback === "function"
-    ) {
-      const id = window.requestIdleCallback(() => setIdleReady(true), {
-        timeout: 500,
-      });
+    let cancelled = false;
+    let idleId: number | null = null;
+    let timerId: number | null = null;
 
-      return () => window.cancelIdleCallback(id);
-    }
+    void whenForegroundThreadIdle().then(() => {
+      if (cancelled) return;
 
-    const timer = window.setTimeout(() => setIdleReady(true), 150);
+      if (
+        typeof window !== "undefined" &&
+        typeof window.requestIdleCallback === "function"
+      ) {
+        idleId = window.requestIdleCallback(
+          () => {
+            if (!cancelled) setIdleReady(true);
+          },
+          { timeout: 1_500 },
+        );
 
-    return () => window.clearTimeout(timer);
+        return;
+      }
+
+      timerId = window.setTimeout(() => {
+        if (!cancelled) setIdleReady(true);
+      }, 500);
+    });
+
+    return () => {
+      cancelled = true;
+
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [catalogEnabled, isActive, idleReady]);
 
   const systemConfigQuery = useSystemConfig({ enabled: catalogEnabled });

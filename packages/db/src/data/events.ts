@@ -4677,40 +4677,36 @@ export function getFirstParentedTimelineBoundarySequence(
   args: { threadId: string; sequenceStart: number; maxSeq: number },
 ): number | null {
   const result = db.get<{ sequence: number | null }>(sql`
-    WITH nested_history AS MATERIALIZED (
-      SELECT 1
+    WITH child_spans AS MATERIALIZED (
+      SELECT parent_tool_call_id AS item_id, max(sequence) AS end
       FROM events INDEXED BY events_parent_tool_call_thread_parent_sequence_idx
-      WHERE thread_id = ${args.threadId} AND parent_tool_call_id IS NOT NULL
-      LIMIT 1
-    ), parents AS MATERIALIZED (
-      SELECT item_id, turn_id, min(sequence) AS start
-      FROM nested_history CROSS JOIN events INDEXED BY events_delegating_item_lookup_idx
       WHERE thread_id = ${args.threadId}
-        AND item_kind IN ('toolCall', 'delegation')
-        AND parent_tool_call_id IS NULL
-        AND sequence >= ${args.sequenceStart} AND sequence <= ${args.maxSeq}
-        AND EXISTS (
-          SELECT 1 FROM events AS root_start INDEXED BY events_thread_turn_type_item_sequence_idx
-          WHERE root_start.thread_id = events.thread_id
-            AND root_start.turn_id = events.turn_id
-            AND root_start.type = 'turn/started'
-            AND root_start.parent_tool_call_id IS NULL
-            AND root_start.sequence <= ${args.maxSeq}
-        )
-      GROUP BY item_id, turn_id
-    ), spans AS MATERIALIZED (
-      SELECT start, (
-        SELECT max(child.sequence)
-        FROM events AS child INDEXED BY events_parent_tool_call_thread_parent_sequence_idx
-        WHERE child.thread_id = ${args.threadId}
-          AND child.parent_tool_call_id IS NOT NULL
-          AND child.parent_tool_call_id = parents.item_id
-          AND child.sequence <= ${args.maxSeq}
-      ) AS end FROM parents
+        AND parent_tool_call_id IS NOT NULL
+        AND sequence <= ${args.maxSeq}
+      GROUP BY parent_tool_call_id
+    ), parents AS MATERIALIZED (
+      SELECT events.item_id, events.turn_id, min(events.sequence) AS start, max(child_spans.end) AS end
+      FROM child_spans
+      CROSS JOIN events INDEXED BY events_delegating_item_lookup_idx
+        ON events.thread_id = ${args.threadId}
+        AND events.item_kind IN ('toolCall', 'delegation')
+        AND events.item_id = child_spans.item_id
+        AND events.parent_tool_call_id IS NULL
+        AND events.sequence >= ${args.sequenceStart}
+        AND events.sequence <= ${args.maxSeq}
+      WHERE EXISTS (
+        SELECT 1 FROM events AS root_start INDEXED BY events_thread_turn_type_item_sequence_idx
+        WHERE root_start.thread_id = events.thread_id
+          AND root_start.turn_id = events.turn_id
+          AND root_start.type = 'turn/started'
+          AND root_start.parent_tool_call_id IS NULL
+          AND root_start.sequence <= ${args.maxSeq}
+      )
+      GROUP BY events.item_id, events.turn_id
     )
     SELECT min(${events.sequence}) AS sequence
-    FROM events INNER JOIN spans
-      ON ${events.sequence} > spans.start AND ${events.sequence} < spans.end
+    FROM events INNER JOIN parents
+      ON ${events.sequence} > parents.start AND ${events.sequence} < parents.end
     WHERE ${events.type} = 'client/turn/requested'
       AND ${events.threadId} = ${args.threadId}
       AND ${visibleTimelineRequestInputSql}

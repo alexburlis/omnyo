@@ -146,16 +146,23 @@ function hostStylesheets(): CSSStyleSheet[] {
   );
 }
 
+const optimizedSheets = new WeakSet<CSSStyleSheet>();
+
 function optimizePluginCssAfterPaint(
   pluginId: string,
   record: PluginCssRecord,
   link: HTMLLinkElement,
   sheet: CSSStyleSheet,
 ): void {
-  if (sheet.cssRules.length === 0) return;
+  if (sheet.cssRules.length === 0 || optimizedSheets.has(sheet)) return;
 
   const optimize = () => {
-    if (record.stylesheet !== link || !link.isConnected) return;
+    if (
+      record.stylesheet !== link ||
+      !link.isConnected ||
+      optimizedSheets.has(sheet)
+    )
+      return;
 
     if (isForegroundThreadOpenBusy()) {
       void whenForegroundThreadIdle().then(afterPaint);
@@ -164,7 +171,15 @@ function optimizePluginCssAfterPaint(
     }
 
     normalizePluginStylesheet(sheet, pluginId);
+
+    if (isForegroundThreadOpenBusy()) {
+      void whenForegroundThreadIdle().then(afterPaint);
+
+      return;
+    }
+
     dropHostDuplicatePluginRules(sheet, pluginId, hostStylesheets());
+    optimizedSheets.add(sheet);
   };
 
   const afterPaint = () => {

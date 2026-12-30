@@ -1,6 +1,11 @@
 const FOREGROUND_OPEN_CAP_MS = 10_000;
 
-const activeTokens = new Map<symbol, ReturnType<typeof setTimeout>>();
+interface ActiveForegroundOpen {
+  threadId: string;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const activeTokens = new Map<symbol, ActiveForegroundOpen>();
 
 const listeners = new Set<() => void>();
 
@@ -14,6 +19,19 @@ export function isForegroundThreadOpenBusy(): boolean {
   return activeTokens.size > 0;
 }
 
+export function isForegroundThreadOpenTarget(threadId: string): boolean {
+  for (const entry of activeTokens.values()) {
+    if (
+      entry.threadId === threadId ||
+      entry.threadId.endsWith(`/${threadId}`)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function subscribeForegroundThreadPriority(
   listener: () => void,
 ): () => void {
@@ -24,7 +42,7 @@ export function subscribeForegroundThreadPriority(
   };
 }
 
-export function beginForegroundThreadOpen(_threadId: string): () => void {
+export function beginForegroundThreadOpen(threadId: string): () => void {
   const token = Symbol();
   const wasIdle = activeTokens.size === 0;
   let finished = false;
@@ -32,10 +50,10 @@ export function beginForegroundThreadOpen(_threadId: string): () => void {
   const finish = (): void => {
     if (finished) return;
     finished = true;
-    const timer = activeTokens.get(token);
+    const entry = activeTokens.get(token);
 
-    if (timer !== undefined) {
-      clearTimeout(timer);
+    if (entry !== undefined) {
+      clearTimeout(entry.timer);
     }
 
     activeTokens.delete(token);
@@ -51,7 +69,7 @@ export function beginForegroundThreadOpen(_threadId: string): () => void {
     timer.unref();
   }
 
-  activeTokens.set(token, timer);
+  activeTokens.set(token, { threadId, timer });
 
   if (wasIdle) {
     notifyListeners();

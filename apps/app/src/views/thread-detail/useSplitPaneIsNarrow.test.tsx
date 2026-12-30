@@ -56,9 +56,23 @@ describe("useSplitPaneIsNarrow", () => {
     );
 
     const header = screen.getByTestId("probe-header");
-    expect(header.textContent).toBe("narrow");
     expect(Array.from(observer.observed)).toEqual([header]);
-    expect(rectSpy).toHaveBeenCalledTimes(1);
+    expect(rectSpy).toHaveBeenCalledTimes(0);
+
+    act(() => {
+      observer.trigger([
+        {
+          target: header,
+          contentRect: new DOMRect(0, 0, 360, 40),
+          borderBoxSize: [{ inlineSize: 360, blockSize: 40 }],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ]);
+    });
+
+    expect(header.textContent).toBe("narrow");
+    expect(rectSpy).toHaveBeenCalledTimes(0);
 
     const commitsAfterMount = onCommit.mock.calls.length;
 
@@ -74,7 +88,7 @@ describe("useSplitPaneIsNarrow", () => {
       ]);
     });
 
-    expect(rectSpy).toHaveBeenCalledTimes(1);
+    expect(rectSpy).toHaveBeenCalledTimes(0);
     expect(onCommit).toHaveBeenCalledTimes(commitsAfterMount);
 
     act(() => {
@@ -89,26 +103,44 @@ describe("useSplitPaneIsNarrow", () => {
       ]);
     });
 
-    expect(rectSpy).toHaveBeenCalledTimes(1);
+    expect(rectSpy).toHaveBeenCalledTimes(0);
     expect(header.textContent).toBe("wide");
   });
 
   it("resets narrow state when disabled so re-enabling does not stick true", () => {
-    installControlledResizeObserver();
-
-    const rectSpy = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockReturnValue(new DOMRect(0, 0, 360, 40));
+    const observer = installControlledResizeObserver();
 
     const view = render(<Probe enabled />);
-    expect(screen.getByTestId("probe-header").textContent).toBe("narrow");
+    const header = screen.getByTestId("probe-header");
+    act(() => {
+      observer.trigger([
+        {
+          target: header,
+          contentRect: new DOMRect(0, 0, 360, 40),
+          borderBoxSize: [{ inlineSize: 360, blockSize: 40 }],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ]);
+    });
+    expect(header.textContent).toBe("narrow");
 
     view.rerender(<Probe enabled={false} />);
-    expect(screen.getByTestId("probe-header").textContent).toBe("wide");
+    expect(header.textContent).toBe("wide");
 
-    rectSpy.mockReturnValue(new DOMRect(0, 0, 0, 40));
     view.rerender(<Probe enabled />);
-    expect(screen.getByTestId("probe-header").textContent).toBe("wide");
+    act(() => {
+      observer.trigger([
+        {
+          target: header,
+          contentRect: new DOMRect(0, 0, 0, 40),
+          borderBoxSize: [{ inlineSize: 0, blockSize: 40 }],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ]);
+    });
+    expect(header.textContent).toBe("wide");
   });
 
   it("guards missing header element and missing ResizeObserver", () => {
