@@ -443,6 +443,44 @@ describe("thread runtime display", () => {
     expect(providerIdByThreadId.get(checkout.thread.id)).toBeNull();
   });
 
+  it("marks the launcher independently of plugin origin and parentage", () => {
+    const { db, hostId, hub } = setup();
+    const { project, thread } = createThreadWithEnvironment({ db, hostId });
+
+    const base = {
+      projectId: project.id,
+      environmentId: thread.environmentId,
+      providerId: "codex",
+      status: "idle" as const,
+    };
+
+    const agent = createThread(db, noopNotifier, {
+      ...base,
+      launchedByThreadId: thread.id,
+    });
+
+    const plugin = createThread(db, noopNotifier, {
+      ...base,
+      parentThreadId: thread.id,
+      originPluginId: "automations",
+    });
+
+    const entries = toThreadListEntryResponses(
+      { db, hub, providerRegistry },
+      {
+        threads: listThreadsWithPendingInteractionState(db, {
+          projectId: project.id,
+        }),
+      },
+    );
+
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    expect(byId.get(agent.id)?.agentLaunched).toBe(true);
+    expect(byId.get(agent.id)).not.toHaveProperty("launchedByThreadId");
+    expect(byId.get(plugin.id)?.agentLaunched).toBe(false);
+    expect(byId.get(thread.id)?.agentLaunched).toBe(false);
+  });
+
   it("reports the selected machine before a new thread has an environment", () => {
     const { db, hostId, hub } = setup();
     const { project } = createThreadWithEnvironment({ db, hostId });

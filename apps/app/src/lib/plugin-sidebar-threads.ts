@@ -222,6 +222,7 @@ export function toPluginSidebarThread(
     experimental_groupId: entry.groupId,
     originKind: entry.originKind,
     originPluginId: entry.originPluginId,
+    experimental_agentLaunched: entry.agentLaunched,
     providerId: entry.providerId,
     experimental_serviceTier: entry.serviceTier,
     status: entry.status,

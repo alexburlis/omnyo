@@ -53,6 +53,17 @@ describe("toPluginSidebarThread", () => {
     ).toBe("Review Slop Cop in Omnyo");
   });
 
+  it("passes through agent launches without inferring them from plugin origin", () => {
+    expect(
+      toPluginSidebarThread(makeThread({ agentLaunched: true }))
+        .experimental_agentLaunched,
+    ).toBe(true);
+    expect(
+      toPluginSidebarThread(makeThread({ originPluginId: "automations" }))
+        .experimental_agentLaunched,
+    ).toBeUndefined();
+  });
+
   it("exposes the running turn's speed to sidebar plugins", () => {
     const thread = makeThread({ status: "active", serviceTier: "ultrafast" });
     expect(toPluginSidebarThread(thread).experimental_serviceTier).toBe(

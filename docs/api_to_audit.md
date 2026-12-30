@@ -5825,6 +5825,13 @@ race coverage, all-or-nothing claims, repeated requests, fork inheritance and
 pruning after the final owner is deleted. SDK cancellation, CLI discovery and
 public route validation must stay aligned with the same service path.
 
+## `PluginSidebarThread.experimental_agentLaunched`
+
+Chat Topics marks a chat only when another chat launched it. The list exposes
+a boolean derived from the recorded launcher without sharing its ID. Plugin
+origin, grouping and fork ancestry alone do not establish who started a chat.
+Older hosts omit the field and the sidebar leaves those rows unmarked.
+
 ## `PluginSidebarThread.experimental_serviceTier`
 
 The active Codex turn exposes its service tier in the owner's sidebar.

@@ -172,6 +172,7 @@ import { ProjectOrbit } from "./chat-spinner.tsx";
 import {
   DOT_LABEL,
   StateDot,
+  AgentBadge,
   ChatRowMarker,
   chatRowLabel,
   nodeDot,
@@ -490,13 +491,14 @@ function useJustFinished(entries: readonly InboxEntry[]) {
 }
 
 interface RowProjectProps {
+  agentLaunched?: boolean;
   marker: ChatMarker;
   entry: InboxEntry;
   mark: RowMark | null;
   context: FeedContext;
 }
 
-function RowProject({ entry, mark, marker, context }: RowProjectProps) {
+function RowProject({ agentLaunched, entry, mark, marker, context }: RowProjectProps) {
   return (
     <span className="ctf-row-project" aria-hidden>
       <ProjectIcon projectId={entry.projectId} className="ctf-row-project-icon" />
@@ -512,6 +514,7 @@ function RowProject({ entry, mark, marker, context }: RowProjectProps) {
         </svg>
       ) : null}
       {marker !== "unread" && <ChatRowMarker marker={marker} />}
+      {agentLaunched && <AgentBadge />}
     </span>
   );
 }
@@ -773,11 +776,18 @@ function KidRow({ node, thread, pinKey, context }: KidRowProps) {
             data-chat-selected={selected || undefined}
             data-unread={unread}
             aria-label={
-              marker !== null || selected
-                ? chatRowLabel(thread.displayTitle, marker, selected)
+              marker !== null || selected || thread.experimental_agentLaunched
+                ? chatRowLabel(
+                    thread.displayTitle,
+                    marker,
+                    selected,
+                    thread.experimental_agentLaunched,
+                  )
                 : undefined
             }
-            aria-description={marker !== null ? why : undefined}
+            aria-description={
+              marker !== null || thread.experimental_agentLaunched ? why : undefined
+            }
             data-active={active}
             aria-current={active ? "page" : undefined}
             onPointerEnter={prefetchHandlers.onPointerEnter}
@@ -803,17 +813,8 @@ function KidRow({ node, thread, pinKey, context }: KidRowProps) {
               />
             ) : null}
             <ChatRowMarker marker={marker} />
+            {thread.experimental_agentLaunched && <AgentBadge />}
             <span className="ctf-kid-text">
-              {thread.originPluginId !== null ? (
-                <span
-                  className="ct-bot-mark"
-                  data-bot-origin=""
-                  title="Started by a bot"
-                  aria-label="Started by a bot"
-                >
-                  <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
-                </span>
-              ) : null}
               {titleEdit.editor ?? <span className="ctf-kid-title">{thread.displayTitle}</span>}
               <ThreadUsage usage={context.usage} threadId={thread.id} status={thread.status} />
             </span>
@@ -1012,7 +1013,12 @@ function ItemLink({
       data-chat-selected={selected || undefined}
       data-sidebar-thread-shortcut-target=""
       data-unread={marker === "unread"}
-      aria-label={chatRowLabel(label, marker, selected)}
+      aria-label={chatRowLabel(
+        label,
+        marker,
+        selected,
+        context.byId.get(threadId)?.experimental_agentLaunched,
+      )}
       aria-description={summary ?? undefined}
       title={
         summary !== null && (item.section === "shelf" || inboxSection(item.entry) === "need")
@@ -1588,17 +1594,13 @@ function FeedRow({
               summary={assessment?.text ?? summary}
               context={context}
             >
-              <RowProject entry={entry} mark={mark} marker={marker} context={context} />
-              {thread?.originPluginId !== null && thread?.originPluginId !== undefined ? (
-                <span
-                  className="ct-bot-mark"
-                  data-bot-origin=""
-                  title="Started by a bot"
-                  aria-label="Started by a bot"
-                >
-                  <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
-                </span>
-              ) : null}
+              <RowProject
+                agentLaunched={thread?.experimental_agentLaunched}
+                entry={entry}
+                mark={mark}
+                marker={marker}
+                context={context}
+              />
               {titleEdit.editor ?? <span className="ctf-title">{displayTitle}</span>}
               {showRunContext && !titleEdit.isEditing ? (
                 <RemoteMachineIcon thread={thread} />
