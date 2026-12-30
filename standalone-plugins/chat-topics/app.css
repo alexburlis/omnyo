@@ -2720,26 +2720,6 @@ html[data-reduced-transparency="true"] .ct-list::after {
   background: color-mix(in oklab, currentColor 14%, transparent);
   color: inherit;
 }
-.ct-need-foot {
-  display: flex;
-  align-items: center;
-  min-height: 24px;
-  margin-top: calc(var(--spacing) * 0.25);
-  padding-inline-start: calc(var(--spacing) * 0.5);
-}
-.ctf-root .ct-need-foot {
-  padding-inline-start: calc(var(--spacing) * 7.5);
-}
-.ct-need-foot > button {
-  color: var(--muted-foreground);
-  font-weight: 500;
-}
-.ct-need-foot > button:hover {
-  color: var(--foreground);
-}
-.ct-need-foot > .ct-need-retry-all {
-  margin-inline-start: auto;
-}
 .ctf-cluster:is([data-feed-group="need"], [data-feed-group="failed"])
   > .ctf-heading
   > .ctf-heading-action:not(:hover) {
