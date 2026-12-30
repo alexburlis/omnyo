@@ -2543,6 +2543,12 @@ html[data-window-vibrancy]
   contain: layout style paint;
 }
 
+@media (pointer: coarse) {
+  .omnyo-spinner {
+    animation-timing-function: linear;
+  }
+}
+
 /* These surfaces stay mounted for measurement or fast reopening. Pause
    looping indicators only, so the surfaces can finish their own transitions. */
 :is(

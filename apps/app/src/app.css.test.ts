@@ -15,6 +15,12 @@ describe("app.css chrome geometry", () => {
 });
 
 describe("chat style invalidation", () => {
+  it("rotates the mobile chat spinner continuously", () => {
+    expect(css).toMatch(
+      /@media \(pointer: coarse\)\s*\{\s*\.omnyo-spinner\s*\{[^}]*animation-timing-function:\s*linear;/,
+    );
+  });
+
   it("pauses looping indicators inside hidden surfaces without stopping their transitions", () => {
     const rule = css.match(
       /:is\([^{}]*\.omnyo-spinner[^{}]*\{\s*animation-play-state: paused;\s*\}/,
