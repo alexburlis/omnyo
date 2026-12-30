@@ -76,7 +76,10 @@ function handleVisibilityChange(): void {
 }
 
 function subscribe(listener: () => void): () => void {
-  if (listeners.size === 0) {
+  const first = listeners.size === 0;
+  listeners.add(listener);
+
+  if (first) {
     const now = Date.now();
     lastTickMs = now;
     activeSinceMs = now;
@@ -99,8 +102,6 @@ function subscribe(listener: () => void): () => void {
 
     scheduleNextTick();
   }
-
-  listeners.add(listener);
 
   return () => {
     listeners.delete(listener);
