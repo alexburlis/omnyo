@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { formatQuotaLeft } from "./AccountListRow.js";
 import {
   NativeClaudeProfiles,
   resetNativeClaudeProfileCacheForTests,
@@ -85,6 +86,20 @@ async function submitSetup(name: string) {
   await waitFor(() => expect(button().hasAttribute("disabled")).toBe(false));
   fireEvent.click(button());
 }
+
+it.each([
+  [0, "100% left"],
+  [0.02, ">99.9% left"],
+  [73, "27% left"],
+  [81.32, "18.7% left"],
+  [99.9, "0.1% left"],
+  [99.98, "<0.1% left"],
+  [100, "0% left"],
+  [120, "0% left"],
+  [Number.NaN, "—"],
+] as const)("formats remaining quota at %s percent used", (used, expected) => {
+  expect(formatQuotaLeft(used)).toBe(expected);
+});
 
 describe("Native Claude accounts", () => {
   it("lists saved accounts from the server machine without a machine picker", async () => {
@@ -213,7 +228,7 @@ describe("Native Claude accounts", () => {
     expect(await screen.findByText("claude@example.com")).toBeTruthy();
     expect(screen.getByText("Personal Claude")).toBeTruthy();
     expect(screen.getByText("Max")).toBeTruthy();
-    expect(screen.getByText("30%")).toBeTruthy();
+    expect(screen.getByText("70% left")).toBeTruthy();
     expect(screen.queryByText("5H")).toBeNull();
     expect(
       client.providers.claudeProfiles.usage,
@@ -383,7 +398,7 @@ describe("Native Claude accounts", () => {
       await screen.findByText("new@example.com", {}, { timeout: 4_000 }),
     ).toBeTruthy();
     expect(screen.getByText("Max")).toBeTruthy();
-    expect(screen.getByText("30%")).toBeTruthy();
+    expect(screen.getByText("70% left")).toBeTruthy();
     expect(screen.queryByText(unsignedProfile.label)).toBeNull();
     expect(
       screen.queryByText("Finish sign-in in the browser on Mac."),

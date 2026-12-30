@@ -64,7 +64,11 @@ vi.mock("@/lib/sdk", () => ({
       update: vi.fn(),
     },
     providers: { list: vi.fn() },
-    system: { config: vi.fn(), updateGeneralSettings: vi.fn() },
+    system: {
+      config: vi.fn(),
+      updateGeneralSettings: vi.fn(),
+      usageLimits: vi.fn(),
+    },
     threads: {
       count: vi.fn(async () => ({ total: 0 })),
       list: vi.fn(async () => []),
@@ -333,6 +337,10 @@ afterEach(() => {
 
 describe("MachinesSettingsSection", () => {
   function setupOverflow(role = "owner") {
+    vi.mocked(sdk.system.usageLimits).mockResolvedValue({
+      "acp-antigravity": { status: "unauthenticated" },
+    });
+
     const worker = (id: string, extra: Partial<Host> = {}) =>
       host({
         id,
@@ -394,7 +402,38 @@ describe("MachinesSettingsSection", () => {
     const login = setupOverflow("member");
     await screen.findByRole("link", { name: "Open ready" });
     expect(sdk.plugins.callRpc).not.toHaveBeenCalled();
+    expect(sdk.system.usageLimits).not.toHaveBeenCalled();
     expect(login).not.toHaveBeenCalled();
+  });
+
+  it("shows overflow readiness and skips known sign-ins", async () => {
+    const login = setupOverflow();
+    vi.mocked(sdk.system.usageLimits).mockImplementation(async (args) =>
+      args?.hostId === "needs-login"
+        ? { "acp-antigravity": { status: "unauthenticated" } }
+        : {
+            "acp-antigravity": {
+              status: "ok",
+              accountEmail: null,
+              planLabel: null,
+              windows: [],
+            },
+          },
+    );
+    login.mockResolvedValue({ status: "ready" });
+    expect(
+      (
+        await screen.findByRole("link", { name: "Manage accounts" })
+      ).getAttribute("href"),
+    ).toBe("/settings/plugins/account-pool");
+    expect(await screen.findByText("2 of 5 signed in")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in to Antigravity" }),
+    );
+    expect(await screen.findByText("1 signed in")).toBeTruthy();
+    expect(login.mock.calls.map(([input]) => input.hostId)).toEqual([
+      "needs-login",
+    ]);
   });
 
   it("cancels the entire batch without starting another worker", async () => {
@@ -405,13 +444,14 @@ describe("MachinesSettingsSection", () => {
         url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture",
       })
       .mockResolvedValueOnce({ status: "cancelled" });
+    expect(await screen.findByText("0 of 5 signed in")).toBeTruthy();
     fireEvent.click(
-      await screen.findByRole("button", { name: "Set up Antigravity" }),
+      screen.getByRole("button", { name: "Sign in to Antigravity" }),
     );
     await screen.findByLabelText("Antigravity sign-in code");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(
-      await screen.findByRole("button", { name: "Set up Antigravity" }),
+      await screen.findByRole("button", { name: "Sign in to Antigravity" }),
     ).toBeTruthy();
     expect(
       login.mock.calls.map(([input]) => [input.hostId, input.request.action]),
@@ -432,8 +472,10 @@ describe("MachinesSettingsSection", () => {
       })
       .mockResolvedValueOnce({ status: "ready" });
 
-    const setup = await screen.findByRole("button", {
-      name: "Set up Antigravity",
+    expect(await screen.findByText("0 of 5 signed in")).toBeTruthy();
+
+    const setup = screen.getByRole("button", {
+      name: "Sign in to Antigravity",
     });
 
     expect(login).not.toHaveBeenCalled();

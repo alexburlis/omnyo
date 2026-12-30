@@ -1456,12 +1456,17 @@ or later it can also verify sign-in when quota is unavailable. Machines using
 the same Google account can share quota. Omnyo keeps limits separate by machine
 and leaves Google credentials with each machine's official CLI.
 
-For overflow, enable **Concurrency Limit**, select trusted destinations and turn
-on overflow. In **Settings → Machines**, choose **Set up Antigravity**. Omnyo
-checks each connected personal destination once and skips existing sign-ins.
-For each signed-out machine, choose **Continue with Google** and paste the
-one-time code into Omnyo. Credentials stay on that machine. Use **Check again**
-after installing the CLI or reconnecting a skipped machine.
+For overflow, choose trusted destinations in **Concurrency Limit** and enable
+overflow. Open **Account Pooler → Antigravity → Add account**. Pick a machine
+or choose **All overflow machines** to handle the remaining destinations together.
+With one eligible machine, sign-in starts directly. For each Google prompt,
+choose **Continue with Google**, paste the one-time code into the sign-in field
+and choose **Sign in**. Omnyo skips existing sign-ins and rechecks overflow
+eligibility before starting each machine.
+
+The model picker opens the same dialog for the selected machine.
+**Settings → Machines** shows overflow sign-in status and opens the dialog for
+overflow machines. **Manage accounts** takes you to Account Pooler.
 
 Omnyo discovers `acp-opencode` when `opencode` is on PATH and can be launched as `opencode acp`,
 `acp-omp` when `omp` (oh-my-pi) is on PATH, `acp-grok` when Grok Build's `grok` CLI is on PATH
@@ -1957,7 +1962,12 @@ persistently restores undimmed splits.
 
 ## Account Pooler
 
-Account Pooler is enabled on fresh installations. Claude Code uses its own
+Account Pooler is enabled on fresh installations. Select **Add account** under
+Claude, Codex or Antigravity to start sign-in. The arrow beside **Add account**
+offers other options, including API keys for Claude and Codex and existing
+Claude sign-ins. Quota labels show the percentage left.
+
+Claude Code uses its own
 sign-in on the session machine for subscription chats. Account Pooler accepts
 explicitly added Anthropic API keys for Claude routing. Older pooled Claude
 subscription entries remain listed for reference and removal, with routing disabled.
@@ -1972,7 +1982,7 @@ omnyo pool account refresh <id>
 
 The Codex login command prints a ChatGPT device verification URL, one-time
 code, session ID, and an `account login-poll` command. The same login is
-available from **Sign in to Codex** in Account Pooler settings. The Codex
+available from **Codex → Add account** in Account Pooler settings. The Codex
 import path uses the Omnyo server host's native Codex login.
 
 Use `--api-key-stdin` to pass an Anthropic API key securely. It reads one

@@ -60,6 +60,7 @@ import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machine
 import { FolderPicker } from "../../../standalone-plugins/self-improvement/folder-picker";
 import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
 import { PreviewMenu } from "../../../plugins/inline-vis/preview-menu";
+import { AntigravityAccountDialog } from "../src/components/settings/AntigravityAccountDialog";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
   AutomationsStep,
@@ -881,6 +882,21 @@ export function MenubarSubmenu() {
           </MenubarContent>
         </MenubarMenu>
       </Menubar>
+    </div>
+  );
+}
+
+export function AntigravitySetup() {
+  return (
+    <div style={strip}>
+      <AntigravityAccountDialog
+        trigger={<button type="button">Add account</button>}
+        machines={[
+          { id: "one", name: "Workstation" },
+          { id: "two", name: "Laptop" },
+        ]}
+        loadOverflow={async () => ["one", "two"]}
+      />
     </div>
   );
 }

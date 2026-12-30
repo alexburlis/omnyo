@@ -1014,11 +1014,10 @@ describe("PluginSettingsPage", () => {
             component: ({ experimental_AntigravitySignIn: SignIn }) =>
               SignIn ? (
                 <SignIn
-                  hostId="worker"
-                  hostName="Worker"
-                  autoStart={false}
-                  onSuccess={() => {}}
-                  onCancel={() => {}}
+                  machines={[{ id: "worker", name: "Worker" }]}
+                  trigger={<button>Sign in to Antigravity on Worker</button>}
+                  onSignedIn={() => {}}
+                  onOpenChange={() => {}}
                 />
               ) : null,
           },

@@ -48,7 +48,8 @@ import {
   ModelPickerCliInstall,
   matchesCliSearch,
 } from "./ModelPickerCliInstall";
-import { AntigravitySignIn } from "./AntigravitySignIn";
+import { Button } from "@omnyo/shared-ui/button";
+import { AntigravityAccountDialog } from "@/components/settings/AntigravityAccountDialog";
 import type { PickerCliInstall } from "./useModelPickerCatalogs";
 import type { ModelFavorites } from "./useModelFavorites";
 import type { ModelFavoriteChipItem } from "./model-favorites";
@@ -73,6 +74,33 @@ import {
   type ModelPickerMatrixMore,
   type ModelPickerMatrixRow,
 } from "./model-picker-menu";
+
+function PickerSignIn({
+  hostId,
+  hostName,
+}: NonNullable<ModelFavorites["antigravityLogin"]>) {
+  const [ready, setReady] = useState(false);
+
+  return ready ? (
+    <span role="status" className="text-xs">
+      Signed in to Antigravity.
+    </span>
+  ) : (
+    <AntigravityAccountDialog
+      machines={[{ id: hostId, name: hostName }]}
+      onSignedIn={() => setReady(true)}
+      trigger={
+        <Button
+          size="xs"
+          variant="secondary"
+          className="max-w-full max-md:pointer-coarse:h-9"
+        >
+          <span className="truncate">Sign in to Antigravity on {hostName}</span>
+        </Button>
+      }
+    />
+  );
+}
 
 export interface ModelPickerMatrixStar {
   rowKey: string;
@@ -290,7 +318,7 @@ export function ModelPickerMatrix({
       return (
         <div role="row" className="col-span-full">
           <div role="gridcell" id={loginId} className="px-2 py-1">
-            <AntigravitySignIn key={login.hostId} {...login} />
+            <PickerSignIn key={login.hostId} {...login} />
           </div>
         </div>
       );

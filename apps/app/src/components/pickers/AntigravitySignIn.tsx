@@ -183,14 +183,16 @@ export function AntigravitySignIn({
   const retry = state.status === "unavailable" || state.status === "busy";
 
   return (
-    <div className="ph-no-capture ph-mask flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+    <div className="ph-no-capture ph-mask flex min-w-0 flex-wrap items-center gap-2 text-sm">
       {challenge ? (
         <>
-          <span className="w-full break-words font-medium">{title}</span>
+          {!autoStart ? (
+            <span className="w-full break-words font-medium">{title}</span>
+          ) : null}
           <Button
             type="button"
-            size="xs"
-            variant="secondary"
+            size="sm"
+            className="w-full"
             onClick={() => {
               input.current?.focus();
               openUrlInExternalBrowser(state.url);
@@ -199,7 +201,7 @@ export function AntigravitySignIn({
             Continue with Google
           </Button>
           <span className="w-full text-muted-foreground">
-            Paste the code from Google here.
+            Paste the code from Google to finish signing in.
           </span>
           <Input
             ref={input}
@@ -221,7 +223,7 @@ export function AntigravitySignIn({
               submit();
             }}
           />
-          <Button type="button" size="xs" onClick={submit}>
+          <Button type="button" size="sm" onClick={submit}>
             Sign in
           </Button>
           {invalid ? (

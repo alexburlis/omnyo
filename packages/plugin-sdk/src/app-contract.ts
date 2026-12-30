@@ -15,6 +15,7 @@ import type {
   ComponentType,
   CSSProperties,
   PointerEvent as ReactPointerEvent,
+  ReactElement,
   ReactNode,
 } from "react";
 import type {
@@ -96,11 +97,10 @@ export interface PluginHomepageSectionProps {
 export interface PluginSettingsSectionProps {
   /** Account Pooler can embed the app's sign-in flow without handling codes. */
   experimental_AntigravitySignIn?: ComponentType<{
-    hostId: string;
-    hostName: string;
-    autoStart: boolean;
-    onSuccess: () => void;
-    onCancel: () => void;
+    machines: readonly { id: string; name: string }[];
+    trigger: ReactElement;
+    onOpenChange: (open: boolean) => void;
+    onSignedIn: (hostId: string) => void;
   }>;
 }
 
