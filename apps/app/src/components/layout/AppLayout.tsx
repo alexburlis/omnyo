@@ -963,7 +963,6 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   const nonArchivedThreads = useNonArchivedThreads(sidebarThreads);
   useActiveThreadPreloading(nonArchivedThreads, location.key);
-  useThreadAttentionCache();
 
   useDesktopOpenThread({
     threads: nonArchivedThreads,
@@ -1281,6 +1280,7 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   return (
     <SidebarThreadEntriesProvider navigation={sidebarNavigationQuery.data}>
+      <ThreadAttentionCacheHost />
       <AppWindowTitle
         isThreadView={isThreadView}
         threadId={threadId}
@@ -1417,6 +1417,12 @@ export function AppLayout({ children }: AppLayoutProps) {
       </ProjectActionsProvider>
     </SidebarThreadEntriesProvider>
   );
+}
+
+function ThreadAttentionCacheHost() {
+  useThreadAttentionCache();
+
+  return null;
 }
 
 function AppWindowTitle({

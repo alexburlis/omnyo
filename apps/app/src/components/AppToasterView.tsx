@@ -42,6 +42,7 @@ export function AppToasterView() {
   return (
     <>
       <Toaster
+        dir="ltr"
         theme={theme}
         style={TOASTER_STYLE}
         position={isCompactViewport ? "top-center" : "top-right"}

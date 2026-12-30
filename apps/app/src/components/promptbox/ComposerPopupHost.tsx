@@ -115,25 +115,19 @@ export function ComposerPopupHost(props: ComposerPopupHostProps) {
 }
 
 function composerCollisionBoundaries(composer: HTMLElement | null) {
+  if (!composer) return [];
+
   const edges: Element[] = [];
+  let current: Element | null = composer.parentElement;
 
-  for (
-    let element = composer?.parentElement;
-    element && element !== document.body;
-    element = element.parentElement
-  ) {
-    const { overflowX, overflowY, overflow } = getComputedStyle(element);
+  while (current && current !== document.body) {
+    const boundary = current.closest(
+      "[data-page-scroll-viewport], [data-app-content-shell], [data-split-pane-id], [data-thread-window]",
+    );
 
-    if (
-      [overflowX, overflowY, overflow].some((value) =>
-        /^(auto|clip|hidden|scroll)$/u.test(value),
-      ) ||
-      element.matches(
-        "[data-app-content-shell], [data-split-pane-id], [data-thread-window]",
-      )
-    ) {
-      edges.push(element);
-    }
+    if (!boundary || boundary === document.body) break;
+    edges.push(boundary);
+    current = boundary.parentElement;
   }
 
   return edges;
@@ -213,7 +207,7 @@ function AnchoredComposerPopup(
           collisionBoundary={placementTarget.collisionBoundary}
           collisionPadding={FLOATING_PLACEMENT.edge.standard}
           sticky="always"
-          updatePositionStrategy="always"
+          updatePositionStrategy="optimized"
           className={cn(
             "w-(--radix-popper-anchor-width) max-w-[max(0px,var(--radix-popper-available-width))] origin-(--radix-popper-transform-origin)",
             FLOATING_POPOVER_MOTION,

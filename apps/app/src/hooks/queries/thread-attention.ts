@@ -74,3 +74,71 @@ export function useThreadAttention(options?: QueryOptions) {
 
   return { ...query, data, submittedQuestions };
 }
+
+const EMPTY_THREAD_QUESTIONS: readonly NonNullable<
+  ReturnType<typeof projectSubmittedNativeQuestions>
+>["questions"][number][] = [];
+
+export function useThreadAttentionFlags(
+  threadId: string,
+  options?: QueryOptions,
+) {
+  const submittedQuestions = useNativeQuestionSubmissions();
+
+  const query = useQuery({
+    queryKey: threadAttentionQueryKey,
+    queryFn: ({ signal }) => sdk.experimental_attention.snapshot({ signal }),
+    ...REALTIME_OWNED_STATIC_CACHE_QUERY_POLICY,
+    enabled: options?.enabled ?? true,
+    select: (raw) => {
+      const projected = projectSubmittedNativeQuestions(
+        raw,
+        submittedQuestions,
+      );
+
+      if (projected === undefined) {
+        return {
+          hasThreadQuestion: false,
+          hasThreadCallback: false,
+          hasRequiredQuestion: false,
+          threadQuestions: EMPTY_THREAD_QUESTIONS,
+        };
+      }
+
+      const threadQuestions = projected.questions.filter(
+        (question) => question.threadId === threadId,
+      );
+
+      const hasThreadQuestion = threadQuestions.length > 0;
+
+      const hasRequiredQuestion = threadQuestions.some(
+        (question) => question.question.mode === "required",
+      );
+
+      const hasThreadCallback = projected.callbacks.some(
+        (wait) =>
+          wait.threadId === threadId || wait.sourceThreadId === threadId,
+      );
+
+      return {
+        hasThreadQuestion,
+        hasThreadCallback,
+        hasRequiredQuestion,
+        threadQuestions: hasThreadQuestion
+          ? threadQuestions
+          : EMPTY_THREAD_QUESTIONS,
+      };
+    },
+  });
+
+  const hasNativeAttention =
+    query.error !== null ||
+    query.data?.hasThreadQuestion === true ||
+    query.data?.hasThreadCallback === true;
+
+  const hasRequiredNativeQuestion = query.data?.hasRequiredQuestion === true;
+
+  const threadQuestions = query.data?.threadQuestions ?? EMPTY_THREAD_QUESTIONS;
+
+  return { hasNativeAttention, hasRequiredNativeQuestion, threadQuestions };
+}
