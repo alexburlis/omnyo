@@ -131,6 +131,9 @@ export function rowLine(node: ChatNode): RowLine {
 export function rowSummary(node: ChatNode, subtitle: string | null): string | null {
   const asking = rootAttention(node).asking;
 
+  if (node.thread.work?.primary.reason.code.startsWith("delegated-"))
+    return node.thread.work.primary.reason.text;
+
   if (node.state === "run" && !asking) return null;
 
   if (node.state === "idle" || node.state === "done") {

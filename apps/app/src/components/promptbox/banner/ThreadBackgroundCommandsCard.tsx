@@ -100,6 +100,8 @@ function backgroundActivityAriaLabel(
 function childStatus(child: ComposerChildThread) {
   if (child.hasPendingInteraction) return "Needs input";
 
+  if (child.paused) return child.paused;
+
   if (child.displayStatus === "waiting-for-host") return "Waiting for host";
 
   if (
@@ -143,6 +145,8 @@ function summarizeBackgroundActivity(
   const counts = {
     "Needs input": 0,
     "Waiting for host": 0,
+    Waiting: 0,
+    Blocked: 0,
     Starting: 0,
     Running: 0,
   };
@@ -156,6 +160,12 @@ function summarizeBackgroundActivity(
     parts.push(
       `${countLabel(pending, "child thread")} ${pending === 1 ? "needs" : "need"} input`,
     );
+
+  if (counts.Blocked)
+    parts.push(countLabel(counts.Blocked, "agent") + " blocked");
+
+  if (counts.Waiting)
+    parts.push(countLabel(counts.Waiting, "agent") + " waiting");
 
   if (counts.Running)
     parts.push(
@@ -177,7 +187,9 @@ function summarizeBackgroundActivity(
     label: parts.join(" · "),
     icon: pending ? "CircleQuestion" : "UserRound",
     state:
-      pending || (waiting === children.length && !rows.length)
+      pending ||
+      counts.Blocked ||
+      (waiting + counts.Waiting === children.length && !rows.length)
         ? "pending"
         : "active",
   } as const;
@@ -185,6 +197,8 @@ function summarizeBackgroundActivity(
 
 function ChildThreadLink({ child }: { child: ComposerChildThread }) {
   const status = childStatus(child);
+
+  const progress = child.progress;
 
   return (
     <NavLink
@@ -196,11 +210,17 @@ function ChildThreadLink({ child }: { child: ComposerChildThread }) {
         className="size-3.5 shrink-0 text-subtle-foreground"
         aria-hidden="true"
       />
-      <ThreadTitle
-        title={child.title}
-        tooltip
-        className="min-w-0 flex-1 truncate"
-      />
+      <span className="min-w-0 flex-1">
+        <ThreadTitle title={child.title} tooltip className="block truncate" />
+        {progress && (
+          <span
+            className="block truncate text-muted-foreground"
+            title={progress}
+          >
+            {progress}
+          </span>
+        )}
+      </span>
       {status === "Running" ? null : (
         <span className="shrink-0 text-muted-foreground">{status}</span>
       )}
@@ -319,6 +339,14 @@ function BackgroundCommandsCard({
       ? childThreads[0]
       : null;
 
+  const resume = childThreads.some(
+    (child) => child.resumes && childStatus(child) === "Running",
+  ) ? (
+    <span className="block px-3 text-xs text-muted-foreground">
+      This chat will resume automatically.
+    </span>
+  ) : null;
+
   const drawerRows = (
     <div
       className={cn(
@@ -342,6 +370,7 @@ function BackgroundCommandsCard({
       {childThreads.map((child) => (
         <ChildThreadLink key={child.id} child={child} />
       ))}
+      {resume}
       {commands.map((row, index) => {
         const display = backgroundActivityDisplay(row);
         const model = backgroundActivityModel(row);
@@ -402,7 +431,7 @@ function BackgroundCommandsCard({
     drawerGroup: "live",
     tone: state === "pending" ? "warning" : "active",
     badgeCount: commands.length + childThreads.length,
-    version: `${state}:${label}:${commands.length}:${childThreads.length}:${foregroundActivity?.label ?? ""}`,
+    version: `${childThreads.map((c) => [c.id, c.title, c.progress, c.resumes].join(":")).join("|")}:${state}:${label}:${commands.length}:${childThreads.length}:${foregroundActivity?.label ?? ""}`,
     renderStrip: ({ drawerOpen, toggleDrawer }) => (
       <ComposerStripButton
         drawerOpen={drawerOpen}
@@ -419,6 +448,7 @@ function BackgroundCommandsCard({
             <span className="font-normal text-muted-foreground">
               {" · "}
               <ThreadTitle title={onlyChild.title} inline tooltip />
+              {onlyChild.progress ? " · " + onlyChild.progress : null}
             </span>
           ) : null}
         </span>
@@ -487,7 +517,7 @@ function BackgroundCommandsCard({
                 title={label}
               >
                 {label}
-                {onlyChild ? (
+                {onlyChild && isExpanded ? (
                   <span className="font-normal text-muted-foreground">
                     {" · "}
                     <ThreadTitle title={onlyChild.title} inline tooltip />
@@ -543,6 +573,12 @@ function BackgroundCommandsCard({
           </ContextMenuContent>
         </ContextMenu>
       )}
+      {!isExpanded && onlyChild && (
+        <>
+          <ChildThreadLink child={onlyChild} />
+          {resume}
+        </>
+      )}
       {canExpand ? (
         <AnimatedDisclosureBody
           id={BODY_ID}
@@ -579,6 +615,7 @@ function BackgroundCommandsCard({
             {childThreads.map((child) => (
               <ChildThreadLink key={child.id} child={child} />
             ))}
+            {resume}
             {expandedRows.map((row, index) => {
               const display = backgroundActivityDisplay(row);
               const model = backgroundActivityModel(row);

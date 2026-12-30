@@ -5,7 +5,11 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { PERSONAL_PROJECT_ID, type ThreadListEntry } from "@omnyo/domain";
+import {
+  delegatedActivity,
+  PERSONAL_PROJECT_ID,
+  type ThreadListEntry,
+} from "@omnyo/domain";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import {
   listSidebarNavigationThreads,
@@ -46,6 +50,41 @@ function fetchSidebarNavigation(
   );
 }
 
+const displayCache = new WeakMap<
+  SidebarBootstrapResponse,
+  SidebarBootstrapResponse
+>();
+
+export function withDelegatedActivity(
+  data: SidebarBootstrapResponse,
+): SidebarBootstrapResponse {
+  const cached = displayCache.get(data);
+
+  if (cached) return cached;
+  const updates = delegatedActivity(listSidebarNavigationThreads(data));
+
+  function project<T extends { threads: ThreadListEntry[] }>(item: T): T {
+    if (!item.threads.some((t) => updates.has(t.id))) return item;
+
+    return {
+      ...item,
+      threads: item.threads.map((t) => updates.get(t.id) ?? t),
+    };
+  }
+
+  const display = updates.size
+    ? {
+        ...data,
+        projects: data.projects.map(project),
+        personalProject: project(data.personalProject),
+      }
+    : data;
+
+  displayCache.set(data, display);
+
+  return display;
+}
+
 export function useSidebarNavigation(options?: QueryOptions) {
   const queryClient = useQueryClient();
   const enabled = options?.enabled ?? true;
@@ -56,6 +95,7 @@ export function useSidebarNavigation(options?: QueryOptions) {
 
   const query = useQuery<SidebarBootstrapResponse>({
     queryKey: sidebarNavigationQueryKey(),
+    select: withDelegatedActivity,
     queryFn: async ({ signal }) => {
       const response = await fetchSidebarNavigation(queryClient, signal);
 

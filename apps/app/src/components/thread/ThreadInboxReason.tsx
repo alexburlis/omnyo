@@ -786,6 +786,7 @@ export function ThreadInboxReason({
 
   const showLip = section !== "waiting" && needsYou !== null && !isDismissed;
 
+  const delegated = Boolean(entry?.running?.agents?.length);
   const waitCount = actionableWaits.length + (explicitWait ? 1 : 0);
 
   const hasLinkedPrimary =
@@ -892,7 +893,7 @@ export function ThreadInboxReason({
       {waitCount > 0 ? (
         <div>
           <SectionHeader
-            title="Waiting on"
+            title={delegated ? "Dependencies" : "Waiting on"}
             count={waitCount}
             countLabel={
               waitCount === 1 ? "1 open wait" : `${waitCount} open waits`
@@ -938,7 +939,7 @@ export function ThreadInboxReason({
               if (sources.length > 0 && !singleSourceTitle) {
                 detailParts.push(
                   <span key="sources">
-                    Waiting on{" "}
+                    {delegated ? "Linked chat" : "Waiting on"}{" "}
                     <WaitSources sources={sources} resources={resources} />
                   </span>,
                 );
@@ -1062,7 +1063,7 @@ export function ThreadInboxReason({
           drawerGroup: "waits",
           tone: "neutral",
           badgeCount: Math.max(1, waitCount),
-          version: `${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${explicitWait?.waitId ?? ""}:${waitAction.isError}:${waitAction.variables?.waitId ?? ""}:${waitAction.variables?.action ?? ""}`,
+          version: `${delegated}:${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${explicitWait?.waitId ?? ""}:${waitAction.isError}:${waitAction.variables?.waitId ?? ""}:${waitAction.variables?.action ?? ""}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
             <ComposerStripButton
               drawerOpen={drawerOpen}
@@ -1076,9 +1077,11 @@ export function ThreadInboxReason({
               />
               <span className="min-w-0 truncate">
                 <span className="font-medium text-foreground">
-                  {waitCount > 0
-                    ? `Waiting on ${waitCount} ${waitCount === 1 ? "item" : "items"}`
-                    : "Waiting"}
+                  {delegated
+                    ? "Dependencies"
+                    : waitCount > 0
+                      ? `Waiting on ${waitCount} ${waitCount === 1 ? "item" : "items"}`
+                      : "Waiting"}
                 </span>
                 {waitingReason !== null
                   ? ` · ${waitingReason.text}`
@@ -1140,7 +1143,7 @@ export function ThreadInboxReason({
       {waitCount > 0 ? (
         <PromptStackCard className="overflow-hidden">
           <SectionHeader
-            title="Waiting on"
+            title={delegated ? "Dependencies" : "Waiting on"}
             count={waitCount}
             countLabel={
               waitCount === 1 ? "1 open wait" : `${waitCount} open waits`
@@ -1186,7 +1189,7 @@ export function ThreadInboxReason({
               if (sources.length > 0 && !singleSourceTitle) {
                 detailParts.push(
                   <span key="sources">
-                    Waiting on{" "}
+                    {delegated ? "Linked chat" : "Waiting on"}{" "}
                     <WaitSources sources={sources} resources={resources} />
                   </span>,
                 );

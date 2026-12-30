@@ -141,6 +141,7 @@ export function currentWorkPresentation(
   work: WorkSummary,
   view: ServerView | null,
 ): CardPresentation {
+  if (work.primary.reason.code.startsWith("delegated-")) view = null;
   const status = view === null ? workStatus(work) : serverStatus(view, work);
 
   return {
@@ -161,6 +162,9 @@ export function cardPresentation(
   work: WorkSummary | null = thread?.experimental_work ?? null,
   view: ServerView | null = null,
 ): CardPresentation {
+  if (work?.primary.reason.code.startsWith("delegated-"))
+    return { ...workPresentation(source, work), headline: work.primary.reason.text, next: null };
+
   if (view !== null) {
     const cleanedViewReason = cleanOverviewText(
       view.state === "member"

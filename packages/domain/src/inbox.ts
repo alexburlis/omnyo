@@ -465,6 +465,9 @@ export const inboxEntrySchema = z.object({
     .object({
       label: z.string(),
       progress: inboxRunningProgressSchema.nullable(),
+      agents: z
+        .array(z.object({ threadId: z.string(), note: z.string().nullable() }))
+        .optional(),
     })
     .nullable(),
   runs: z.array(inboxGroupMemberSchema).nullable(),
@@ -540,6 +543,7 @@ export interface InboxFailureFacts {
 }
 
 export interface InboxChatFacts {
+  delegated?: { label: string; text: string; threadId: string };
   threadId: string;
   title: string;
   isRoot: boolean;
@@ -1231,7 +1235,10 @@ function waitingRow(
   const report = waits.find((wait) => wait.kind === "report");
   const held = heldFailure(facts);
   const snoozed = snoozedQuestion(facts);
-  const hostReason = hostWaitReason(facts);
+  const child = rootChatOf(facts)?.delegated;
+
+  const hostReason =
+    hostWaitReason(facts) ?? (child?.label === "waiting" ? child.text : null);
 
   const checking =
     checkingWaitId === null
@@ -1462,9 +1469,19 @@ export function decideInboxState(
     );
   }
 
+  const child = root?.delegated;
+
+  if (child && child.label !== "working") {
+    if (child.label === "needs-you")
+      return result("needs-you", "question", child.text, child.threadId);
+
+    if (child.label === "blocked")
+      return result("blocked", "failure", child.text, child.threadId);
+  }
+
   const ask = ownerAsk(facts);
 
-  if (ask)
+  if (ask && child?.label !== "working")
     return result(inboxStateFromWorkLabel("open", "assessed-ask"), "ask", ask);
 
   const { checkingWaitId, checking } = deriveCheckingState(facts);
@@ -1495,7 +1512,7 @@ export function decideInboxState(
       row.reason,
     );
 
-  if (working && !checking) {
+  if (working && (!checking || child?.label === "working")) {
     const row = snoozed?.mode === "required" ? waitingRow(facts, null) : null;
 
     return row ? waiting(row) : activity(running ?? working, true);
@@ -1662,7 +1679,23 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
   if (!proposal && open.length > 0)
     return questionEntry(facts, open, receipts, latestAt);
 
-  if (proposal || ownerAsk(facts) !== null) {
+  const child = root?.delegated;
+
+  if (
+    !proposal &&
+    child &&
+    (child.label === "needs-you" || child.label === "blocked")
+  ) {
+    return entry(facts, {
+      view: "inbox",
+      card: {
+        ...baseCard(facts, "result", { kind: "your-call" }, receipts, latestAt),
+        questionFrom: child.text,
+      },
+    });
+  }
+
+  if (proposal || (ownerAsk(facts) !== null && child?.label !== "working")) {
     const card = baseCard(
       facts,
       cardKind(receipts),
@@ -1684,7 +1717,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
     isWorkReport(facts, receipt),
   );
 
-  if (working && !checking && onlyWorkReports) {
+  if (working && (!checking || child?.label === "working") && onlyWorkReports) {
     const row = snoozed?.mode === "required" ? waitingRow(facts, null) : null;
 
     return row
