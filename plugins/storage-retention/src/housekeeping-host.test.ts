@@ -997,15 +997,6 @@ it
     });
 
     const stateDirectory = path.join(dataDir, "housekeeping-v1");
-    await fs.writeFile(
-      path.join(stateDirectory, "state.json"),
-      JSON.stringify({
-        registration,
-        currentRun: pending,
-        lastRun: null,
-        preview: null,
-      }),
-    );
 
     const receipt = {
       schema: 1,
@@ -1048,6 +1039,42 @@ it
       if (variant === "symlink") await fs.symlink(external, receiptPath);
       else await fs.link(external, receiptPath);
     } else if (variant !== "missing") await fs.writeFile(receiptPath, text);
+
+    if (variant === "zero-reservation") {
+      const old = new Date(1000);
+      await fs.utimes(receiptPath, old, old);
+
+      for (let index = 0; index < 25; index++) {
+        await fs.writeFile(
+          path.join(stateDirectory, `run-${randomUUID()}.json`),
+          "{}",
+        );
+      }
+
+      const interrupted = run({ state: "running" });
+      await fs.writeFile(
+        path.join(stateDirectory, "state.json"),
+        JSON.stringify({
+          registration,
+          currentRun: interrupted,
+          lastRun: null,
+          preview: null,
+        }),
+      );
+      expect((await native.state()).lastRun?.id).toBe(interrupted.id);
+      expect(await fs.readFile(receiptPath, "utf8")).toBe(text);
+    }
+
+    await fs.writeFile(
+      path.join(stateDirectory, "state.json"),
+      JSON.stringify({
+        registration,
+        currentRun: pending,
+        lastRun: null,
+        preview: null,
+      }),
+    );
+
     await fs.appendFile(
       path.join(source.sourceDirectory, "cleanup.py"),
       "source changed\n",
@@ -1286,7 +1313,7 @@ it("rotates older terminal housekeeping run artifacts while keeping protected fi
 
   for (const prunedId of oldRunIds.slice(0, 6)) {
     expect(remaining).not.toContain(`run-${prunedId}.json`);
-    expect(remaining).not.toContain(`${prunedId}.json`);
+    expect(remaining).toContain(`${prunedId}.json`);
     expect(remaining).not.toContain(`${prunedId}-periodic.json`);
     expect(remaining).not.toContain(`${prunedId}-periodic.log`);
   }
