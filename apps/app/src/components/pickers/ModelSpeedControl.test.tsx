@@ -101,29 +101,28 @@ it("offers Fast first and otherwise the first tier the model has", () => {
   expect(onChange).toHaveBeenLastCalledWith("ultrafast");
 });
 
-it.each(["default", "ultrafast"])(
-  "shows two bolts for the Ultrafast-only toggle when the saved tier is %s",
-  (value) => {
-    renderSpeed({ options: [ultrafast], value });
+it.each([
+  { tier: fast, count: 1, active: false },
+  { tier: fast, count: 1, active: true },
+  { tier: ultrafast, count: 2, active: false },
+  { tier: ultrafast, count: 2, active: true },
+])(
+  "shows $count bolts for $tier.label with active=$active",
+  ({ tier, count, active }) => {
+    renderSpeed({ options: [tier], value: active ? tier.id : "default" });
 
     const button = screen.getByRole("button", {
-      name: "Ultrafast mode, faster responses",
-      pressed: value === "ultrafast",
+      name: `${tier.label} mode, faster responses`,
+      pressed: active,
     });
 
-    const bolts = button.querySelectorAll<SVGElement>('[data-icon="Zap"]');
-    expect(bolts).toHaveLength(2);
+    const bolts = button.querySelectorAll('[data-icon="Zap"]');
+    expect(bolts).toHaveLength(count);
     expect(button.classList.contains("hover:bg-state-hover")).toBe(true);
     expect(button.className).not.toMatch(/(?:^|\s)bg-/);
 
     for (const bolt of bolts) {
-      if (value === "default") {
-        expect(bolt.style.fill).toBe("");
-      } else {
-        const id = bolt.style.fill.match(/url\(#(.+?)\)/u)?.[1];
-        expect(id).toBeTruthy();
-        expect(button.contains(document.getElementById(id ?? ""))).toBe(true);
-      }
+      expect(bolt.classList.contains("fill-current")).toBe(active);
     }
   },
 );
