@@ -15,7 +15,14 @@ import {
   getSettingsRoutePath,
 } from "@/lib/route-paths";
 
+export interface ServiceRestart {
+  hostName: string;
+  queued: boolean;
+  targetPath: string;
+}
+
 export interface MachineAttentionIssue {
+  serviceRestart?: ServiceRestart;
   key: string;
   label: string;
   offline: boolean;
@@ -121,10 +128,26 @@ export function macosPermissionsAttentionIssue(
     caughtIssues.map((issue) => [issue.permission, issue.occurrenceCount]),
   ]);
 
+  const targetPath = getMacosPermissionsRoutePath(host.id);
+
+  // INVARIANT: A pending switch from standalone Node is setup, not an app update.
+  const serviceRestart =
+    attribution.status === "appBundle" && attribution.plistUpdatedPendingRestart
+      ? {
+          hostName: host.name,
+          queued: permissions.launchAgentRepair.pendingWhenIdle,
+          targetPath,
+        }
+      : null;
+
   let label: string;
 
   if (topCaughtIssue !== null) {
     label = `${host.name} blocked ${macosPermissionDisplayLabel(topCaughtIssue.permission)}`;
+  } else if (serviceRestart) {
+    label = serviceRestart.queued
+      ? `Background service restart queued on ${host.name}`
+      : `Restart the background service on ${host.name} to finish updating Omnyo`;
   } else if (
     attribution.status === "standaloneNode" ||
     attribution.plistUpdatedPendingRestart
@@ -144,7 +167,8 @@ export function macosPermissionsAttentionIssue(
     key,
     label,
     offline: false,
-    targetPath: getMacosPermissionsRoutePath(host.id),
+    targetPath,
+    ...(serviceRestart && { serviceRestart }),
   };
 }
 
@@ -154,6 +178,7 @@ export function useMachineAttention(
 ): {
   label: string | null;
   issueLabel: string | null;
+  serviceRestarts: ServiceRestart[];
   acknowledge: () => void;
   targetPath?: string;
 } {
@@ -221,6 +246,8 @@ export function useMachineAttention(
 
   return {
     issueLabel,
+    // INVARIANT: Acknowledging a machine warning does not finish an update.
+    serviceRestarts: issues.flatMap((issue) => issue.serviceRestart ?? []),
     label: unacknowledged.length === 0 ? null : issueLabel,
     acknowledge: () => setAcknowledged(issues.map((issue) => issue.key)),
     targetPath,

@@ -61,6 +61,36 @@ describe("macosPermissionsAttentionIssue", () => {
     ).toBeNull();
   });
 
+  it("reports a replaced app before any command fails and until the service reloads", () => {
+    const permissions = makePermissions({
+      overall: "needsAttention",
+      launchAgentAttribution: {
+        ...makePermissions().launchAgentAttribution,
+        plistUpdatedPendingRestart: true,
+        canRepairInApp: true,
+      },
+    });
+
+    expect(macosPermissionsAttentionIssue(macHost, permissions)).toMatchObject({
+      serviceRestart: { hostName: "Mac Pro", queued: false },
+      label:
+        "Restart the background service on Mac Pro to finish updating Omnyo",
+      targetPath: "/settings/machines/host_mac#macos-permissions",
+    });
+    expect(
+      macosPermissionsAttentionIssue(macHost, {
+        ...permissions,
+        launchAgentRepair: { pendingWhenIdle: true, activeThreadCount: 2 },
+      }),
+    ).toMatchObject({
+      serviceRestart: { hostName: "Mac Pro", queued: true },
+      label: "Background service restart queued on Mac Pro",
+    });
+    expect(
+      macosPermissionsAttentionIssue(macHost, makePermissions()),
+    ).toBeNull();
+  });
+
   it("routes denied Full Disk Access issues to the machine settings page", () => {
     const issue = macosPermissionsAttentionIssue(
       macHost,
@@ -117,6 +147,7 @@ describe("macosPermissionsAttentionIssue", () => {
 
     expect(dynamicCaught?.label).toBe("Mac Pro blocked Automation");
     expect(dynamicCaught?.key).not.toBe(baseline?.key);
+    expect(dynamicCaught).not.toHaveProperty("serviceRestart");
   });
 
   it("removes a dismissed warning while preserving independent permission problems", () => {
@@ -149,6 +180,36 @@ describe("macosPermissionsAttentionIssue", () => {
         () => true,
       )?.label,
     ).toBe("Check Full Disk Access on Mac Pro");
+  });
+
+  it("keeps a pending update visible alongside a blocked or dismissed command", () => {
+    const permissions = makePermissions({
+      overall: "needsAttention",
+      launchAgentAttribution: {
+        ...makePermissions().launchAgentAttribution,
+        plistUpdatedPendingRestart: true,
+      },
+      caughtIssues: [
+        {
+          permission: "automation",
+          source: "command",
+          summary: "Automation blocked",
+          detail: "Permission denied.",
+          targetPath: null,
+          threadId: "thr_1",
+          detectedAt: "2026-12-09T19:00:00.000Z",
+          occurrenceCount: 1,
+        },
+      ],
+    });
+
+    for (const dismissed of [false, true]) {
+      expect(
+        macosPermissionsAttentionIssue(macHost, permissions, () => dismissed),
+      ).toMatchObject({
+        serviceRestart: { hostName: "Mac Pro", queued: false },
+      });
+    }
   });
 
   it("identifies the next service action and distinguishes grants in the attention key", () => {
@@ -215,6 +276,7 @@ describe("macosPermissionsAttentionIssue", () => {
     expect(switchOnly?.label).toBe(
       "Switch the background service on Mac Pro to Omnyo.app",
     );
+    expect(pendingRestart).not.toHaveProperty("serviceRestart");
     expect(pendingRestart?.label).toBe(
       "Restart the background service on Mac Pro to apply macOS permissions",
     );

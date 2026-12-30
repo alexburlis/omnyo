@@ -104,6 +104,7 @@ import {
   PrimaryPluginNavUnreadDot,
   type AppBrowser,
 } from "./AppNavRail";
+import type { ServiceRestart } from "@/hooks/useMachineAttention";
 import { SidebarFooterBar } from "./SidebarFooterBar";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
@@ -126,6 +127,7 @@ const mocks = vi.hoisted(() => ({
   navigate: (() => {}) as NavigateFunction,
   connectionProblem: null as { label: string } | null,
   machineAttentionLabel: null as string | null,
+  serviceRestarts: [] as ServiceRestart[],
   desktopInfo: null as {
     pendingVersion: string | null;
     latestVersion: string | null;
@@ -208,6 +210,7 @@ vi.mock("@/hooks/useMachineAttention", () => ({
       ? null
       : mocks.machineAttentionLabel,
     issueLabel: mocks.machineAttentionLabel,
+    serviceRestarts: mocks.serviceRestarts,
     acknowledge: mocks.acknowledgeMachines,
   }),
 }));
@@ -532,6 +535,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   mocks.connectionProblem = null;
   mocks.machineAttentionLabel = null;
+  mocks.serviceRestarts = [];
   mocks.desktopInfo = null;
   mocks.pendingApprovals = 0;
   setPluginSlotRegistrations(
@@ -2428,6 +2432,53 @@ describe("Rail account card and hover outline", () => {
     expect(reportBugSpy).toHaveBeenCalledTimes(1);
   });
 
+  const restart: ServiceRestart = {
+    hostName: "Mac Pro",
+    queued: false,
+    targetPath: "/settings/machines/host_mac#macos-permissions",
+  };
+
+  it("keeps the footer restart link alongside updates after machine warnings are acknowledged", () => {
+    mocks.machineAttentionLabel = "Mac Pro blocked Automation";
+    mocks.acknowledgeMachines();
+    mocks.serviceRestarts = [restart];
+    renderRail("/", { teamRole: "owner" });
+    const footer = within(screen.getByTestId("sidebar-footer-bar"));
+    const link = footer.getByRole("link", { name: /Update requires restart/ });
+    expect(link.textContent).toContain("Mac Pro · Omnyo service");
+    expect(link.getAttribute("href")).toBe(
+      "/settings/machines/host_mac#macos-permissions",
+    );
+    expect(footer.getByRole("button", { name: "View updates" })).toBeDefined();
+    fireEvent.click(link);
+    expect(pathname()).toBe("/settings/machines/host_mac");
+    expect(mocks.acknowledgeMachines).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a queued restart without asking for another restart", () => {
+    mocks.serviceRestarts = [{ ...restart, queued: true }];
+    renderRail("/", { teamRole: "owner" });
+    expect(
+      screen.getByRole("link", { name: /Restart queued/ }).textContent,
+    ).toContain("Mac Pro");
+    expect(screen.queryByText("Update requires restart")).toBeNull();
+  });
+
+  it("summarizes multiple Macs without hiding a restart that still needs action", () => {
+    mocks.serviceRestarts = [
+      { ...restart, queued: true },
+      {
+        hostName: "MacBook",
+        queued: false,
+        targetPath: "/settings/machines/host_laptop#macos-permissions",
+      },
+    ];
+    renderRail("/", { teamRole: "owner" });
+    const link = screen.getByRole("link", { name: /Update requires restart/ });
+    expect(link.textContent).toContain("2 Macs");
+    expect(link.getAttribute("href")).toBe("/settings/machines");
+  });
+
   it("puts the Machines button after the avatar and opens Settings → Machines from it", async () => {
     mocks.machineAttentionLabel = "Machines offline";
     renderRail("/");
@@ -2461,7 +2512,9 @@ describe("Rail account card and hover outline", () => {
   it.each(["member", "admin"] as const)(
     "keeps update notices without restricted actions for a %s",
     async (teamRole) => {
+      mocks.serviceRestarts = [restart];
       renderRail("/", { teamRole });
+      expect(screen.queryByText("Update requires restart")).toBeNull();
       expect(screen.queryByRole("button", { name: "View updates" })).toBeNull();
       expect(
         screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
