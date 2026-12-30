@@ -225,7 +225,11 @@ import {
 } from "@/components/promptbox/chrome";
 import type { HostConnectionNotice } from "@/components/thread/timeline/ThreadTimelineSurface";
 import { Icon } from "@omnyo/shared-ui/icon";
-import type { ComposerChildThread } from "@/components/promptbox/child-thread-activity";
+import {
+  ChildThreadBannerContext,
+  useComposerChildThreads,
+  type ComposerChildThread,
+} from "@/components/promptbox/child-thread-activity";
 import type { ComposerWorkingState } from "@/components/promptbox/composer-activity";
 import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
 import {
@@ -421,7 +425,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   activeBackgroundCommands,
   parentThreadSection,
   childPendingInteractions,
-  childThreads,
+  childThreads: allChildThreads,
   sendMessage,
   sentMessageEdit,
   steerActiveThreadOnEnter,
@@ -2534,6 +2538,9 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
       composerWorking.pendingTodos.items.length > 0,
     );
 
+  const { childThreads, setBannerRows } =
+    useComposerChildThreads(allChildThreads);
+
   const hasChildActivity = !shouldHideComposer && childThreads.length > 0;
 
   const foregroundActivity =
@@ -3369,7 +3376,9 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
         thread.deletedAt === null && (
           <ThreadMachineAccess key={thread.id} threadId={thread.id} />
         )}
-      {bottomContent}
+      <ChildThreadBannerContext.Provider value={setBannerRows}>
+        {bottomContent}
+      </ChildThreadBannerContext.Provider>
     </>
   );
 });
