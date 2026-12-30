@@ -1294,6 +1294,8 @@ export interface PluginSidebarThread {
   /** The agent provider this thread runs on; resolve it through
    * {@link PluginSdkApp.experimental_useProviders} for a name and icon. */
   providerId: string;
+  /** True when another chat launched this chat, independent of plugin origin or grouping. */
+  experimental_agentLaunched?: boolean;
   /** The active turn's service tier, when available. Omitted for idle chats. */
   experimental_serviceTier?: ServiceTier;
 

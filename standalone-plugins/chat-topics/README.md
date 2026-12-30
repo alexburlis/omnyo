@@ -100,6 +100,11 @@ on the Shelf and in expanded sub-chats. The marker stays hidden while the chat
 works. A Working chat shows one small bolt in the same spot for Fast mode or two
 for Ultrafast. When work stops, the dot appears if the reply is still unread.
 
+A small robot marks chats started by another agent. It sits on the upper-right
+corner of the Inbox project icon or in the left margin on rows without an icon.
+Hover over it to see “Started by an agent.” Chats with no recorded launcher
+stay unmarked, including chats started through a plugin by the user.
+
 The combined project list also shows each chat's status before the title.
 
 - Failed has a red ring with a cross. Needs you has an amber dot. Blocked has an amber ring.

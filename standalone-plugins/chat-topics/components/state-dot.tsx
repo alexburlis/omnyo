@@ -69,8 +69,29 @@ export function ChatRowMarker({ marker }: { marker: ChatMarker }) {
   );
 }
 
-export function chatRowLabel(title: string, marker: ChatMarker, selected: boolean): string {
-  const label = marker === null ? title : `${title}. ${MARKER_LABEL[marker]}`;
+const AGENT_LABEL = "Started by an agent";
+
+export function AgentBadge() {
+  return (
+    <span className="ct-agent-badge" title={AGENT_LABEL} aria-hidden>
+      <svg viewBox="0 0 12 12" fill="currentColor">
+        <path
+          fillRule="evenodd"
+          d="M5.25 3V2.5a1.3 1.3 0 1 1 1.5 0V3H8.5A2.5 2.5 0 0 1 11 5.5v3A2.5 2.5 0 0 1 8.5 11h-5A2.5 2.5 0 0 1 1 8.5v-3A2.5 2.5 0 0 1 3.5 3ZM3.5 6v1.5a.75.75 0 0 0 1.5 0V6a.75.75 0 0 0-1.5 0ZM7 6v1.5a.75.75 0 0 0 1.5 0V6a.75.75 0 0 0-1.5 0Z"
+        />
+      </svg>
+    </span>
+  );
+}
+
+export function chatRowLabel(
+  title: string,
+  marker: ChatMarker,
+  selected: boolean,
+  agentLaunched?: boolean,
+): string {
+  const origin = agentLaunched ? `${title}. ${AGENT_LABEL}` : title;
+  const label = marker === null ? origin : `${origin}. ${MARKER_LABEL[marker]}`;
 
   return selected ? `${label}, selected` : label;
 }

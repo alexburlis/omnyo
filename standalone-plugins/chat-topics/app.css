@@ -223,7 +223,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ctf-row[data-working]
   > .ctf-row-surface
   > .ctf-row-main
-  :is(.ctf-row-project-icon, .ctf-title, .ct-bot-mark, .ct-remote-machine) {
+  :is(.ctf-row-project-icon, .ctf-title, .ct-agent-badge, .ct-remote-machine) {
   opacity: 0.6;
 }
 :is(.ct-row, .ctf-kid-row):has(> a > .ct-dot[data-dot="run"]) {
@@ -664,12 +664,30 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ctf-row[data-open-in-pane] > .ctf-row-surface {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink, var(--foreground)) 15%, transparent);
 }
-.ct-bot-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: var(--muted-foreground);
+.ct-agent-badge {
+  position: absolute;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  color: var(--foreground);
+}
+.ct-agent-badge svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ctf-row-project > .ct-agent-badge {
+  inset: -2px -4px auto auto;
+  width: 11px;
+  height: 11px;
+  border-radius: 45%;
+  background: var(--background);
+}
+:is(.ct-row-link, .ctf-kid) > :is(.ct-speed, .ct-unread-dot) + .ct-agent-badge {
+  translate: 0 -6px;
+}
+:is(.ct-row-link, .ctf-kid):has(> .ct-agent-badge) > :is(.ct-speed, .ct-unread-dot) {
+  top: calc(50% + 5px);
 }
 .ct-row[data-depth]:not([data-depth="0"])::before {
   content: "";
@@ -737,7 +755,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ct-project-items[data-pinned]
   .ct-row[data-depth="0"]
   > .ct-row-link
-  > :first-child:not(.ct-speed, .ct-unread-dot) {
+  > :first-child:not(.ct-speed, .ct-unread-dot, .ct-agent-badge) {
   width: 16px;
   height: 16px;
 }

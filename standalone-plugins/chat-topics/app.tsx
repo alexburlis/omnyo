@@ -67,6 +67,7 @@ import { OnYouChip } from "./components/on-you-chip.tsx";
 import {
   DOT_LABEL,
   StateDot,
+  AgentBadge,
   ChatRowMarker,
   chatRowLabel,
   nodeDot,
@@ -520,7 +521,12 @@ const ChatRow = memo(function ChatRow({
           data-parent-thread-id={thread.parentThreadId ?? undefined}
           data-chat-depth={depth}
           aria-current={active ? "page" : undefined}
-          aria-label={chatRowLabel(displayTitle, marker, selected)}
+          aria-label={chatRowLabel(
+            displayTitle,
+            marker,
+            selected,
+            thread.experimental_agentLaunched,
+          )}
           aria-description={waitCopy !== null ? waitCopy.peekDetail : label}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           onPointerEnter={(event) => {
@@ -563,16 +569,7 @@ const ChatRow = memo(function ChatRow({
             <StateDot thread={thread} kind="run" label="Working" agents={childCount} />
           ) : null}
           <ChatRowMarker marker={marker} />
-          {thread.originPluginId !== null ? (
-            <span
-              className="ct-bot-mark"
-              data-bot-origin=""
-              title="Started by a bot"
-              aria-label="Started by a bot"
-            >
-              <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
-            </span>
-          ) : null}
+          {thread.experimental_agentLaunched && <AgentBadge />}
           <span className="ct-row-text">
             {titleEdit.editor ?? (
               <span className="omnyo-thread-title ct-row-title">{displayTitle}</span>

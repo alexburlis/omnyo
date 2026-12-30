@@ -1791,6 +1791,64 @@ try {
     );
 
   if (process.argv.includes("--unread-only")) {
+    const checkAgentBadge = async (id) => {
+      const row = page.locator(`[data-sidebar-thread-id="${id}"]`);
+      const badge = row.locator(".ct-agent-badge");
+      const title = row.locator(".ct-row-title, .ctf-title, .ctf-kid-title");
+
+      const geometry = () =>
+        title.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+
+          return [box.left, box.width, el.closest("a").getBoundingClientRect().height];
+        });
+
+      await frame();
+      const before = await geometry();
+      await patchThread(id, { experimental_agentLaunched: true });
+      await badge.waitFor();
+      await frame();
+      assert.deepEqual(await geometry(), before, id);
+      assert.equal(await badge.getAttribute("title"), "Started by an agent");
+      assert.match(await row.getAttribute("aria-label"), /Started by an agent/u);
+
+      await badge.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const link = el.closest("a");
+        const bounds = link.getBoundingClientRect();
+        const icon = link.querySelector(".ctf-row-project-icon")?.getBoundingClientRect();
+        const mark = link.querySelector(".ct-speed, .ct-unread-dot")?.getBoundingClientRect();
+
+        const text = link
+          .querySelector(".ct-row-title, .ctf-title, .ctf-kid-title")
+          .getBoundingClientRect();
+
+        if (
+          box.left < bounds.left ||
+          box.right > text.left ||
+          box.top < bounds.top ||
+          box.bottom > bounds.bottom
+        )
+          throw new Error("Agent badge must fit before the title and inside the row");
+
+        if (
+          icon &&
+          !(
+            box.left < icon.right &&
+            box.right > icon.right &&
+            box.top < icon.top &&
+            box.bottom > icon.top
+          )
+        )
+          throw new Error("Agent badge must overlap the upper-right of the icon");
+
+        if (mark && box.left < mark.right && box.right > mark.left && box.bottom > mark.top)
+          throw new Error("Agent badge overlaps speed or unread marker");
+      });
+      await patchThread(id, { experimental_agentLaunched: false });
+      await badge.waitFor({ state: "detached" });
+    };
+
     const checkSpeed = async (id, tier) => {
       const row = page.locator(`[data-sidebar-thread-id="${id}"]`);
       const speed = row.locator(":scope > .ct-speed, :scope > .ctf-row-project > .ct-speed");
@@ -1906,6 +1964,11 @@ try {
       await checkSpeed("active", tier === "default" ? null : tier);
     }
 
+    await patchThread("human", { originPluginId: "automations" });
+    await frame();
+    assert.equal(await page.locator('[data-sidebar-thread-id="human"] .ct-agent-badge').count(), 0);
+    await checkAgentBadge("active");
+    await checkAgentBadge("human");
     await patchThread("human", { experimental_serviceTier: "fast" });
     await check("human", true);
     await checkSpeed("human", null);
@@ -1947,9 +2010,21 @@ try {
     await patchThread("active", { experimental_serviceTier: "fast" });
     await checkSpeed("active", "fast");
 
+    for (const width of [240, 300, 360]) {
+      await page.locator("main[data-omnyo-plugin] > div").evaluate((root, w) => {
+        root.style.width = w + "px";
+      }, width);
+      await checkAgentBadge("active");
+      await checkAgentBadge("human");
+    }
+
     for (const id of ["human", "callback", "pinned"]) await check(id, true);
     await toggleFeedChildren(page.locator('[data-feed-row="active"]'));
     await check("extra-0", true);
+    await checkAgentBadge("extra-0");
+    checks.push(
+      "Agent badges preserve title space and row height alongside speed and unread marks",
+    );
     await patchThread("extra-0", { isUnread: false });
     await check("extra-0", false);
     await patchThread("extra-0", { status: "active", experimental_serviceTier: "ultrafast" });
@@ -3054,6 +3129,7 @@ try {
   if (!headerOnly) await row("active").waitFor({ state: "visible" });
 
   if (descriptionAlignmentOnly) {
+    await patchThread("human", { experimental_agentLaunched: true });
     await setScope({ kind: "inbox" });
     await supplyInbox(fixtureInbox());
 
@@ -3412,6 +3488,8 @@ try {
 
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
     await patchThread("human", { originPluginId: "automations" });
+    await frame();
+    assert.equal(await page.locator('[data-feed-row="human"] .ct-agent-badge').count(), 0);
     await title.dblclick();
     await input.waitFor();
     assert.equal(await input.inputValue(), "Needs input");
@@ -3423,7 +3501,6 @@ try {
     assert.equal(await input.inputValue(), "Question pending");
     await input.press("Escape");
     await patchThread("human", { originPluginId: null });
-    await page.locator('[data-feed-row="human"] [data-bot-origin]').waitFor({ state: "detached" });
     const surface = page.locator('[data-feed-row="human"] > .ctf-row-surface').first();
     await surface.dispatchEvent("dblclick", { bubbles: true });
     assert.equal(await page.locator("[data-sidebar-rename-editor]").count(), 0);
