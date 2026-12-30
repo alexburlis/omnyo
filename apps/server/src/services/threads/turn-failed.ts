@@ -290,6 +290,22 @@ export const CODEX_RELAY_IMAGE_OVERFLOW = "codex_relay_image_overflow";
 const relayBodyLimit =
   /omnyo relay: tunnel client aborted: request body (?:size|buffer) limit exceeded\b/iu;
 
+export const COMPACTION_RETRY_FAILURE =
+  "Codex compaction did not finish. Retry to compact again.";
+
+export function compactionRetryFailure(reason: string | null): string {
+  if (
+    reason &&
+    (relayBodyLimit.test(reason) ||
+      reason.includes(
+        "Request exceeds Connect limit. Restore a direct connection or reduce the request.",
+      ))
+  )
+    return "The compaction request exceeded the relay’s size limit. Choose Handoff to new chat in the model picker or retry over a direct connection.";
+
+  return COMPACTION_RETRY_FAILURE;
+}
+
 function relayOverflowInfo(
   db: DbQueryConnection,
   threadId: string,

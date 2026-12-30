@@ -1815,7 +1815,7 @@ describe("startMachineAuthProxy", () => {
 
   it.each([
     ["/v1/messages", 16],
-    ["/v1/responses", 128],
+    ["/v1/responses", 256],
     ["/v1/responses/history", 32],
     ["/v1/responses/compact", 256],
   ] as const)(
