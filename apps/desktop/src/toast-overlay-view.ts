@@ -37,6 +37,11 @@ function renderToastOverlayView(palette?: OmnyoDesktopWindowPalette): string {
       width: 100%;
     }
 
+    body {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
     #omnyo-toast-overlay-root {
       height: 100%;
       position: relative;
@@ -59,7 +64,8 @@ function renderToastOverlayView(palette?: OmnyoDesktopWindowPalette): string {
       isolation: isolate;
       overflow: hidden;
       position: absolute;
-      touch-action: none;
+      padding: 10px 6px 10px 10px;
+      touch-action: pan-y;
     }
 
     @supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
@@ -81,18 +87,6 @@ function renderToastOverlayView(palette?: OmnyoDesktopWindowPalette): string {
         -webkit-mask-composite: xor;
         z-index: 1;
       }
-    }
-
-    .toast-card[data-variant="app"] {
-      padding: 10px 6px 10px 10px;
-    }
-
-    .toast-card[data-variant="sonner"] {
-      align-items: center;
-      display: flex;
-      font-size: 13px;
-      gap: 10px;
-      padding: 10px 12px;
     }
 
     .app-row {
@@ -180,6 +174,40 @@ function renderToastOverlayView(palette?: OmnyoDesktopWindowPalette): string {
       margin-top: 2px;
     }
 
+    .app-description:has(.description-link) {
+      align-items: baseline;
+      display: flex;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .description-link {
+      background: none;
+      border: 0;
+      color: inherit;
+      cursor: pointer;
+      font: inherit;
+      min-width: 0;
+      overflow: hidden;
+      padding: 0;
+      text-overflow: ellipsis;
+    }
+
+    .description-link:hover {
+      text-decoration: underline;
+    }
+
+    .description-link:focus-visible {
+      outline-offset: -2px;
+    }
+
+    .toast-card[data-variant="sonner"] .app-description {
+      white-space: pre-line;
+      max-height: 3lh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
     .actions {
       display: flex;
       flex-wrap: wrap;
@@ -203,7 +231,7 @@ function renderToastOverlayView(palette?: OmnyoDesktopWindowPalette): string {
       justify-content: center;
       line-height: 1.2;
       max-width: 100%;
-      min-height: 26px;
+      min-height: 28px;
       overflow-wrap: anywhere;
       padding: 4px 12px;
       white-space: normal;
@@ -256,75 +284,6 @@ function renderToastOverlayView(palette?: OmnyoDesktopWindowPalette): string {
     .close-btn svg {
       height: 14px;
       width: 14px;
-    }
-
-    .sonner-icon {
-      align-items: center;
-      display: inline-flex;
-      flex: 0 0 auto;
-      justify-content: center;
-    }
-
-    .sonner-icon svg {
-      height: 16px;
-      width: 16px;
-    }
-
-    .sonner-icon.tone-message,
-    .sonner-icon.tone-loading {
-      background: transparent;
-      color: var(--timeline-accent);
-    }
-
-    .sonner-icon.tone-success {
-      background: transparent;
-      color: var(--success);
-    }
-
-    .sonner-icon.tone-warning {
-      background: transparent;
-      color: var(--warning-text);
-    }
-
-    .sonner-icon.tone-error {
-      background: transparent;
-      color: var(--destructive-text);
-    }
-
-    .sonner-content {
-      display: flex;
-      flex: 1 1 auto;
-      flex-direction: column;
-      gap: 2px;
-      max-height: 10rem;
-      min-width: 0;
-      overflow-wrap: anywhere;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-
-    .sonner-title {
-      font-size: 13px;
-      font-weight: 500;
-      line-height: 1.5;
-    }
-
-    .sonner-description {
-      color: var(--muted-foreground);
-      font-size: 12px;
-      line-height: 1.4;
-    }
-
-    .sonner-actions {
-      display: flex;
-      flex: 0 0 auto;
-      gap: 6px;
-    }
-
-    .sonner-actions .action-btn {
-      height: 28px;
-      padding: 0 8px;
-      white-space: nowrap;
     }
 
     svg.icon {

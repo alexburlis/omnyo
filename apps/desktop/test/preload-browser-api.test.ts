@@ -942,6 +942,8 @@ describe("desktop preload browser API", () => {
     const api = await loadPreload();
     electronMock.setZoomFactor(1.25);
 
+    expect(api.supportsMeasuredToasts).toBe(true);
+
     const state = {
       bounds: { x: 800, y: 40, width: 320, height: 100 },
       items: [],

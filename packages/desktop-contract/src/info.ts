@@ -298,6 +298,7 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
     listener: (bounds: OmnyoDesktopBrowserViewBounds | null) => void,
   ): OmnyoDesktopInfoUnsubscribe;
   setWindowFindOccluded?(occluded: boolean): void;
+  supportsMeasuredToasts?: boolean;
   setToastOverlay?(state: OmnyoDesktopToastOverlayState | null): void;
   onToastOverlayEvent?(
     listener: (event: OmnyoDesktopToastOverlayEvent) => void,
