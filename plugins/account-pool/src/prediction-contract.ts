@@ -77,6 +77,20 @@ const archiveReadinessSchema = z
     ready: z.boolean(),
     objective: z
       .object({
+        commitments: z
+          .array(
+            z
+              .object({
+                requestSeq: z.number().int().nonnegative(),
+                task: z.string().trim().min(1).max(120),
+                status: z.enum(["verified", "open", "cancelled"]),
+                evidence: z.string().trim().max(180),
+                referenceSeq: z.number().int().nonnegative().nullable(),
+              })
+              .strict(),
+          )
+          .max(64)
+          .optional(),
         goal: z.string().trim().min(1).max(160),
         status: z.enum(["fulfilled", "ongoing", "uncertain"]),
       })
@@ -249,6 +263,7 @@ const omissionReasonRule =
   "When suggestion is null or blank, set noSuggestionReason to one short sentence naming the loop, callback, job, chat or event that owns the next step. An empty suggestion does not establish a wait; never invent a dependency. When suggestion contains a reply, set noSuggestionReason to null.";
 
 const archiveReadinessInstruction = [
+  "In objective.commitments include every user message and split compound requests into separate tasks. Reuse each saved requestSeq and task verbatim. Use requestSeq 0 for the latest user request if its number is unavailable. Use verified with specific evidence per task, open for gaps, or cancelled only with an exact quote in evidence and referenceSeq of the later user message dropping it. For command proof cite its completed event in referenceSeq when available. Otherwise use null. Never treat a side answer as finishing other tasks.",
   "Name the conversation objective in objective.goal. Reuse an outstanding goal verbatim until it is resolved. Set objective.status to fulfilled only when reason gives evidence for the entire goal, including any explicit user-approved scope change. Use ongoing for intermediate answers, status checks, and ongoing strategy discussions, uncertain for insufficient context. A standalone answer can fulfill its own goal.",
   "Assess archiveReadiness separately from the suggestion. Reconstruct the owner's whole request across the conversation, including earlier commitments, later corrections and agreed scope changes. A side question or status update does not replace prior work. Respect explicit cancellations and limits. Automation, other agents and notifications can supply evidence but cannot expand the owner's request.",
   "Check each requested result against its own evidence, including required verification and delivery on the requested surface. A completed kind means the whole outcome was delivered with proportionate evidence. Use action when a requested change or operation actually happened. Use informational for delivered answers, read-only investigations, reviews, recommendations, reports, plans and drafts. The answer itself can establish delivery. Do not invent unrequested implementation, speculative follow-up or later stages.",
@@ -304,13 +319,38 @@ export function composerPredictionSchema(
           objective: {
             type: "object",
             properties: {
+              commitments: {
+                type: "array",
+                maxItems: 64,
+                items: {
+                  type: "object",
+                  properties: {
+                    requestSeq: { type: "integer", minimum: 0 },
+                    task: { type: "string", minLength: 1, maxLength: 120 },
+                    status: {
+                      type: "string",
+                      enum: ["verified", "open", "cancelled"],
+                    },
+                    evidence: { type: "string", maxLength: 180 },
+                    referenceSeq: { type: ["integer", "null"], minimum: 0 },
+                  },
+                  required: [
+                    "requestSeq",
+                    "task",
+                    "status",
+                    "evidence",
+                    "referenceSeq",
+                  ],
+                  additionalProperties: false,
+                },
+              },
               goal: { type: "string", minLength: 1, maxLength: 160 },
               status: {
                 type: "string",
                 enum: ["fulfilled", "ongoing", "uncertain"],
               },
             },
-            required: ["goal", "status"],
+            required: ["goal", "status", "commitments"],
             additionalProperties: false,
           },
           owner: {

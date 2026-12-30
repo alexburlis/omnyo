@@ -1,3 +1,4 @@
+import { checkArchiveScope } from "../../services/threads/archive-scope.js";
 import { composerPredictionsId } from "../../services/threads/thread-completion.js";
 import {
   getThreadConversationSequences,
@@ -86,6 +87,51 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
           }
         }
 
+        let scopeChanged = false;
+
+        if (
+          contribution.kind === "assessment" &&
+          contribution.assessment.availability === "available" &&
+          (pluginId === composerPredictionsId ||
+            contribution.assessment.archiveReady)
+        ) {
+          const assessment = contribution.assessment;
+          const previous = current.archive.commitments;
+
+          const { tasks, covered } = checkArchiveScope(
+            deps.db,
+            threadId,
+            assessment,
+            previous,
+          );
+
+          if (assessment.archiveReady && !covered) {
+            assessment.archiveReady = false;
+            assessment.reason =
+              "Each request needs verified evidence or an explicit cancellation.";
+          }
+
+          if (
+            tasks.length &&
+            JSON.stringify(previous) !== JSON.stringify(tasks)
+          ) {
+            const saved = patchThreadPluginMetadata(deps.db, {
+              threadId,
+              pluginId: composerPredictionsId,
+              set: { archiveCommitments: tasks },
+              remove: [],
+            });
+
+            if (!saved.ok)
+              throw new ApiError(
+                409,
+                "invalid_request",
+                "Could not retain the requested tasks",
+              );
+            scopeChanged = true;
+          }
+        }
+
         const published = publishThreadWork(deps.db, threadId, input);
 
         if (
@@ -130,7 +176,7 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
           return true;
         }
 
-        return published;
+        return published || scopeChanged;
       },
       { behavior: "immediate" },
     );

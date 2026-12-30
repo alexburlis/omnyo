@@ -17,7 +17,7 @@ installation unless installation was explicitly requested.
 Complete and open reports include `objective` with a short `goal` and a
 `status` of `ongoing`, `uncertain` or `fulfilled`. Reuse an outstanding goal
 verbatim. Only claim fulfillment with evidence covering all commitments and
-any scope changes the user approved. A progress update or a side question can
+any scope changes the user approved. In objective.commitments include every user message and split compound requests into separate tasks. Reuse each saved requestSeq and task verbatim. Use requestSeq 0 for the latest user request if its number is unavailable. Use verified with specific evidence per task, open for gaps, or cancelled only with an exact quote in evidence and referenceSeq of the later user message dropping it. For command proof cite its completed event in referenceSeq when available. Otherwise use null. Never treat a side answer as finishing other tasks. A progress update or a side question can
 be answered while the conversation goal remains ongoing. Missing goal evidence
 leaves suggestions off. Fixed Codex supplies the same fields in its existing call.
 

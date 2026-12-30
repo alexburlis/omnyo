@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import {
   advanceThreadHistoryRewriteRevision,
   advanceThreadWorkObligationRevision,
+  invalidateArchiveAssessment,
   installedPlugins,
   listRetryingFailures,
   pendingInteractions,
@@ -248,6 +249,16 @@ export function registerThreadWorkRevisions(
   registeredHubs.add(hub);
 
   hub.onThreadChanged((threadId, changes) => {
+    if (
+      changes.some(
+        (change) =>
+          change === "terminals-changed" ||
+          change === "interactions-changed" ||
+          change === "queue-changed",
+      )
+    )
+      invalidateArchiveAssessment(db, threadId);
+
     if (advancesObligation(db, threadId, changes)) {
       if (changes.includes("history-rewritten"))
         advanceThreadHistoryRewriteRevision(db, threadId);
@@ -1019,6 +1030,8 @@ export function buildThreadWorkSummaries(
         official ? completion.mode : "same-chat",
         continuations.has(source.id),
         saved?.pendingArchiveObjective,
+        saved?.archiveCommitments,
+        (assessment.sourceSeq ?? 0) <= (saved?.archiveInvalidThrough ?? 0),
       );
 
       if (evidence.assessment.archiveReady && bound) {
@@ -1168,6 +1181,8 @@ export function buildThreadWorkSummaries(
         available.get(candidate.pluginId) ?? true,
       ]),
       evidence.assessment?.availability,
+      saved?.archiveInvalidThrough,
+      saved?.archiveCommitments,
       evidence.assessment?.archiveReady,
       evidence.archiveDelayReason,
       evidence.assessment?.outcome,
@@ -1176,6 +1191,9 @@ export function buildThreadWorkSummaries(
       ...(evidence.interactiveOnly ? [true] : []),
     ]);
     const work = projectThreadWork(evidence);
+
+    if (saved?.archiveCommitments)
+      work.archive.commitments = saved.archiveCommitments;
 
     if (verifiedObjective) work.archive.verifiedObjective = verifiedObjective;
 
