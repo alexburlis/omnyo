@@ -1,3 +1,4 @@
+import { createPromptHistoryEntry } from "@omnyo/db";
 import { callHostOnlineRpcForWork } from "../../src/services/hosts/online-rpc.js";
 import { eq } from "drizzle-orm";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -2686,6 +2687,43 @@ describe("thread runtime config", () => {
           );
           expect((await resolveGoal("/goal resume")).instructions).toContain(
             skill,
+          );
+
+          createPromptHistoryEntry(harness.deps.db, {
+            projectId: thread.projectId,
+            threadId: thread.id,
+            scope: "thread",
+            requestSequence: 0,
+            input: [
+              {
+                type: "text",
+                text: "/goal Use /asset-skill",
+                mentions: [
+                  {
+                    start: 10,
+                    end: 22,
+                    resource: {
+                      kind: "command",
+                      trigger: "/",
+                      name: "asset-skill",
+                      label: "asset-skill",
+                      source: "skill",
+                      origin: "user",
+                      argumentHint: null,
+                      skillSelection: {
+                        version: 1,
+                        id: "1".repeat(64),
+                        revision: "2".repeat(64),
+                        label: "Disconnected Mac",
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          });
+          await expect(resolveGoal("/goal resume")).rejects.toThrow(
+            "changed or is unavailable",
           );
           recordGoal(null);
           expect((await resolveGoal("Continue")).instructions).not.toContain(
