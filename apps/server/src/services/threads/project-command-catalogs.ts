@@ -473,17 +473,29 @@ export class ProjectCommandCatalogs {
     );
 
     for (const binding of bindings) {
+      const bindingKey = this.bindingKey(binding.request);
+      const hadBinding = this.bindings.get(bindingKey) === binding;
+      const hadEntry = this.entries.get(entry.scope.key) === entry;
+
       try {
         this.track(binding.request);
       } catch {
-        this.deps.logger.warn(
+        const stateChanged =
+          (hadBinding && this.bindings.get(bindingKey) !== binding) ||
+          (hadEntry && this.entries.get(entry.scope.key) !== entry) ||
+          entry.bindingVersion !== before;
+
+        this.deps.logger.debug(
           {
             projectId: binding.request.projectId,
             providerId: binding.request.provider,
           },
           "Command catalog binding is unavailable",
         );
-        this.changed();
+
+        if (stateChanged) {
+          this.changed();
+        }
       }
     }
 
