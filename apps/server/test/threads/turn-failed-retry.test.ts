@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { hostDaemonOnlineRpcResponseMessageSchema } from "@omnyo/host-daemon-contract";
+import { healthAnswer } from "../helpers/provider-model-catalogs.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -136,7 +138,28 @@ function recordFailureAnnouncements(): FailureAnnouncement[] {
   return announced;
 }
 
+function answerRetryHealthChecks(harness: TestAppHarness): void {
+  if (vi.isMockFunction(harness.hub.requestHostOnlineRpc)) return;
+  const send = harness.hub.requestHostOnlineRpc.bind(harness.hub);
+
+  vi.spyOn(harness.hub, "requestHostOnlineRpc").mockImplementation(
+    async (args) => {
+      const { command, requestId } = args.message;
+
+      if (command.type !== "provider.health") return send(args);
+
+      return hostDaemonOnlineRpcResponseMessageSchema.parse({
+        type: "host-rpc.response",
+        requestId,
+        commandType: command.type,
+        ...healthAnswer("ready"),
+      });
+    },
+  );
+}
+
 function seedFailableThread(harness: TestAppHarness, hostId: string) {
+  answerRetryHealthChecks(harness);
   const { host } = seedHostSession(harness.deps, { id: hostId });
 
   const { project } = seedProjectWithSource(harness.deps, {
@@ -670,6 +693,8 @@ describe("Codex image history retry", () => {
     "stopped",
     "scheduled",
     "early",
+    "relay-limit",
+    "connect-limit",
     "no-image",
     "stale-image",
     "unrelated",
@@ -677,6 +702,7 @@ describe("Codex image history retry", () => {
     "releases the original retry only after compaction (%s)",
     async (outcome) => {
       await withTestHarness(async (harness) => {
+        answerRetryHealthChecks(harness);
         const world = seedInboxWorld(harness, "host-image-retry");
         const { id: threadId } = seedChat(world);
         await ownerSend(world, threadId, "Compare screenshots");
@@ -822,6 +848,57 @@ describe("Codex image history retry", () => {
               requireThread(harness, threadId),
             ),
           ).toMatchObject({ pending: true, canRetryNow: false });
+
+        if (outcome === "relay-limit" || outcome === "connect-limit") {
+          const reason =
+            outcome === "relay-limit"
+              ? "omnyo relay: tunnel client aborted: request body size limit exceeded"
+              : "Request exceeds Connect limit. Restore a direct connection or reduce the request.";
+
+          await postDaemonEvents(world, [
+            {
+              threadId,
+              event: {
+                ...base,
+                scope: turnScope(compact.turnId),
+                type: "turn/completed",
+                status: "failed",
+                error: {
+                  message: `Error running remote compact task: unexpected status 413 Payload Too Large: ${reason}, url: http://127.0.0.1:1234/api/v1/plugins/account-pool/http/v1/responses`,
+                },
+              },
+            },
+          ]);
+
+          expect(listQueuedThreadMessages(harness.db, threadId)).toMatchObject([
+            {
+              id: pending.id,
+              failureReason: expect.stringContaining("Handoff to new chat"),
+              nextAttemptAt: null,
+            },
+          ]);
+
+          // INVARIANT: A paused retry can predate the server update.
+          setQueuedThreadMessageFailureReason(harness.db, harness.deps.hub, {
+            id: pending.id,
+            threadId,
+            failureReason:
+              "Codex compaction did not finish. Retry to compact again.",
+            now: Date.now(),
+            retryDelaysMs: [],
+          });
+          expect(
+            getThreadContinueState(
+              harness.deps,
+              requireThread(harness, threadId),
+            ),
+          ).toMatchObject({
+            pending: false,
+            message: expect.stringContaining("Handoff to new chat"),
+          });
+
+          return;
+        }
 
         if (outcome !== "unconfirmed")
           await postDaemonEvents(world, [
@@ -1058,6 +1135,8 @@ describe("retrying a failed turn", () => {
     "Retry continues an accepted 404 once (scheduled=%s)",
     async (scheduled) => {
       await withTestHarness(async (harness) => {
+        answerRetryHealthChecks(harness);
+
         const { thread, environment } = seedThreadFixture(harness, {
           session: { id: "host-404" },
           environment: { path: WORKSPACE_PATH },
@@ -1496,6 +1575,8 @@ describe("retrying a failed turn", () => {
 
   it("counts and re-sends a retry once when it has to reprovision the workspace", async () => {
     await withTestHarness(async (harness) => {
+      answerRetryHealthChecks(harness);
+
       const { host } = seedHostSession(harness.deps, {
         id: "host-reprovision",
       });

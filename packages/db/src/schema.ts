@@ -816,6 +816,31 @@ export const pluginThreadWorkspaceReleases = sqliteTable(
   ],
 );
 
+/** Outcomes survive retry. The committed sequence marks the provider-session boundary. */
+export const threadIdleMoves = sqliteTable(
+  "thread_idle_moves",
+  {
+    moveId: text("move_id").primaryKey(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    targetHostId: text("target_host_id").notNull(),
+    request: text("request").notNull(),
+    status: text("status", {
+      enum: ["preparing", "moved", "cancelled", "failed"],
+    }).notNull(),
+    detail: text("detail"),
+    sequence: integer("sequence"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("thread_idle_moves_active_idx")
+      .on(table.threadId)
+      .where(sql`${table.status} = 'preparing'`),
+    index("thread_idle_moves_sequence_idx").on(table.threadId, table.sequence),
+  ],
+);
+
 export const threadPluginMetadata = sqliteTable(
   "thread_plugin_metadata",
   {

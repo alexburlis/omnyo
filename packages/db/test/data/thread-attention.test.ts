@@ -672,7 +672,10 @@ describe("callback source parity", () => {
 
     type Case = {
       label: string;
-      expected: ThreadCallback["sourceState"];
+      expected: ThreadCallback["sourceState"] | null;
+      foreignOwner?: boolean;
+      protectedSource?: boolean;
+      protectedReceiver?: boolean;
       status?: ThreadStatus;
       taskType?: string;
       question?: "required" | "optional";
@@ -690,7 +693,16 @@ describe("callback source parity", () => {
       { label: "starting", status: "starting", expected: "working" },
       { label: "stopping", status: "stopping", expected: "working" },
       { label: "active", status: "active", expected: "working" },
-      { label: "missing", missing: true, expected: "unavailable" },
+      { label: "missing", missing: true, expected: null },
+      { label: "different owner", foreignOwner: true, expected: null },
+      { label: "private source", protectedSource: true, expected: null },
+      { label: "private receiver", protectedReceiver: true, expected: null },
+      {
+        label: "same private scope",
+        protectedSource: true,
+        protectedReceiver: true,
+        expected: "idle",
+      },
       { label: "agent", taskType: LOCAL_AGENT_TASK_TYPE, expected: "working" },
       { label: "command", taskType: LOCAL_BASH_TASK_TYPE, expected: "working" },
       {
@@ -758,6 +770,29 @@ describe("callback source parity", () => {
       for (const [index, entry] of cases.entries()) {
         const waiter = create();
         const source = create(entry.status);
+
+        const protection = {
+          protectionScopeJson: '{"scope":"fixture"}',
+          protectionDigest: "fixture",
+        };
+
+        if (entry.protectedReceiver)
+          db.update(threads)
+            .set(protection)
+            .where(eq(threads.id, waiter.id))
+            .run();
+
+        if (entry.protectedSource)
+          db.update(threads)
+            .set(protection)
+            .where(eq(threads.id, source.id))
+            .run();
+
+        if (entry.foreignOwner)
+          db.update(threads)
+            .set({ ownerUserId: "other-owner" })
+            .where(eq(threads.id, source.id))
+            .run();
         const now = Date.now();
         db.update(threads)
           .set({
@@ -881,12 +916,12 @@ describe("callback source parity", () => {
         }
 
         const listed = listThreadCallbacks(db, waiter.id);
-        expect(listed, entry.label).toMatchObject([
-          {
-            sourceState: entry.expected,
-            sourceTitle: entry.missing ? "Source label" : entry.label,
-          },
-        ]);
+
+        if (entry.expected === null) expect(listed, entry.label).toEqual([]);
+        else
+          expect(listed, entry.label).toMatchObject([
+            { sourceState: entry.expected, sourceTitle: entry.label },
+          ]);
         expect(
           readThreadAttentionFacts(db, [waiter.id]).get(waiter.id)?.callbacks,
           entry.label,
@@ -936,7 +971,11 @@ describe("callback source parity", () => {
         count: queries.length,
         bindings: queries.map((query) => query.bindingArgumentCount),
         sourceBindings: queries
-          .filter((query) => query.sql.startsWith('select "id", "project_id"'))
+          .filter(
+            (query) =>
+              query.sql.startsWith('select "id",') &&
+              query.sql.includes(' from "threads" where "threads"."id" in ('),
+          )
           .map((query) => query.bindingArgumentCount),
       };
     };

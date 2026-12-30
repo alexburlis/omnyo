@@ -341,7 +341,13 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         "resource_grants",
         "coordinator_store",
         "dispatched_queued_thread_messages",
+        "machine_access_decisions",
+        "machine_command_sessions",
+        "native_cleanup_holds",
         "native_thread_imports",
+        "retained_event_output_stats",
+        "thread_handoffs",
+        "thread_idle_moves",
         "plugin_thread_workspace_releases",
         "protected_native_sessions",
         "environment_repo_members",
@@ -362,7 +368,7 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
     const indexes = additions.filter((entry) => entry.type === "index");
     expect(
       indexes.filter((entry) => inboxTables.includes(entry.tableName)),
-    ).toHaveLength(21);
+    ).toHaveLength(28);
     expect(
       indexes.filter((entry) => !inboxTables.includes(entry.tableName)),
     ).toEqual([
@@ -423,6 +429,16 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
       },
       { name: "hosts_owner_idx", type: "index", tableName: "hosts" },
       {
+        name: "machine_access_grant_idx",
+        type: "index",
+        tableName: "machine_access_decisions",
+      },
+      {
+        name: "machine_access_owner_idx",
+        type: "index",
+        tableName: "machine_access_decisions",
+      },
+      {
         name: "native_thread_imports_source_idx",
         type: "index",
         tableName: "native_thread_imports",
@@ -448,6 +464,11 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         tableName: "resource_grants",
       },
       {
+        name: "retained_event_outputs_thread_event_idx",
+        type: "index",
+        tableName: "retained_event_outputs",
+      },
+      {
         name: "team_members_relay_user_idx",
         type: "index",
         tableName: "team_members",
@@ -471,6 +492,21 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "thread_groups_project_idx",
         type: "index",
         tableName: "thread_groups",
+      },
+      {
+        name: "thread_handoffs_source_idx",
+        type: "index",
+        tableName: "thread_handoffs",
+      },
+      {
+        name: "thread_idle_moves_active_idx",
+        type: "index",
+        tableName: "thread_idle_moves",
+      },
+      {
+        name: "thread_idle_moves_sequence_idx",
+        type: "index",
+        tableName: "thread_idle_moves",
       },
       {
         name: "thread_sections_owner_name_idx",

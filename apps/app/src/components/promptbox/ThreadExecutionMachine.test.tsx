@@ -6,8 +6,15 @@ import { ThreadExecutionMachine, machineTag } from "./ThreadExecutionMachine";
 
 const move = vi.hoisted(() => vi.fn());
 
+const idle = vi.hoisted(() => ({
+  data: null as null | Record<string, unknown>,
+  move: vi.fn(),
+}));
+
 vi.mock("@/hooks/queries/thread-start-machine-queries", () => ({
   useMoveThreadStart: () => ({ mutate: move }),
+  useIdleMachines: () => ({ data: idle.data }),
+  useIdleMove: () => ({ mutate: idle.move }),
   useThreadStartMachines: () => ({
     data: {
       originHostId: "mac",
@@ -43,7 +50,39 @@ vi.mock("@/hooks/queries/host-queries", () => ({
   }),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  idle.data = null;
+  cleanup();
+});
+
+it("binds the owner move to the idle placement and preserves an explicit edits choice", () => {
+  idle.data = {
+    originHostId: "mac",
+    environmentId: "env1",
+    sequence: 7,
+    activeMoveId: null,
+    supportsLocalEdits: true,
+    notice: "Temporary copy",
+    machines: [{ hostId: "linux", name: "3090 Fedora", eligible: true }],
+  };
+  render(<ThreadExecutionMachine hostId="mac" threadId="chat" />);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Execution machine: Mac Studio M4" }),
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Include local edits" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Move to 3090 Fedora" }));
+  expect(idle.move).toHaveBeenCalledExactlyOnceWith({
+    kind: "move",
+    moveId: expect.any(String),
+    hostId: "linux",
+    expectedHostId: "mac",
+    expectedEnvironmentId: "env1",
+    expectedSequence: 7,
+    includeLocalEdits: true,
+  });
+});
 
 it("hides only the connected default machine in the idle composer", () => {
   const view = render(

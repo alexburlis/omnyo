@@ -28,6 +28,8 @@ import {
 import {
   buildTurnFailedEvent,
   CODEX_RELAY_IMAGE_OVERFLOW,
+  COMPACTION_RETRY_FAILURE,
+  compactionRetryFailure,
   loadFailedTurn,
   loadFailedTurnErrorMessage,
   retryChain,
@@ -299,16 +301,24 @@ export function getThreadContinueState(
     message: nextAction,
   };
 
-  if (queued !== null)
+  if (queued !== null) {
+    // INVARIANT: Only replace the legacy hint for the same failed compaction.
+    const failureReason =
+      compactingRetry &&
+      queued.failureReason === COMPACTION_RETRY_FAILURE &&
+      compaction?.lastOutcome?.state === "failed" &&
+      compaction.lastOutcome.requestSequence === basis.requestSequence
+        ? compactionRetryFailure(compaction.lastOutcome.reason)
+        : queued.failureReason;
+
     return {
       ...available,
       action: "retry-queued",
-      ...(queued.failureReason === null
+      ...(failureReason === null
         ? {}
-        : {
-            message: `Recovery could not start: ${queued.failureReason}`,
-          }),
+        : { message: `Recovery could not start: ${failureReason}` }),
     };
+  }
 
   if (
     startup !== null &&
