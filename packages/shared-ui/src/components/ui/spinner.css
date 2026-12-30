@@ -24,6 +24,12 @@ svg.omnyo-spinner {
   }
 }
 
+@media (pointer: coarse) {
+  .omnyo-spinner {
+    animation-timing-function: linear;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .omnyo-spinner {
     animation-name: none;

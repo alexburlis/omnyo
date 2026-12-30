@@ -39,10 +39,12 @@ function Body({ id }: { id: number }) {
 function Timeline({
   count = 40,
   targeted = false,
+  restoreInTail = false,
   onCommit,
 }: {
   count?: number;
   targeted?: boolean;
+  restoreInTail?: boolean;
   onCommit?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -51,6 +53,7 @@ function Timeline({
     listRef: ref,
     count,
     enabled: !targeted,
+    restoreInTail,
   });
 
   useLayoutEffect(() => {
@@ -455,4 +458,12 @@ it("appends new rows without a render-phase setState double-render", () => {
 
   expect(onCommit).toHaveBeenCalledTimes(1);
   view.unmount();
+});
+
+it("keeps the initial mount bounded when the unread response is already in the tail", () => {
+  anchor.initialRestoreRowId = "39";
+  anchor.scrollToBottom = vi.fn();
+  draw({ restoreInTail: true });
+  expect(mounted).toEqual([34, 35, 36, 37, 38, 39]);
+  expect(anchor.scrollToBottom).not.toHaveBeenCalled();
 });

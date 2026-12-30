@@ -25,6 +25,7 @@ type HandleDomEvents = NonNullable<
 
 const FIXED_DOM_EVENTS: readonly (keyof HandleDomEvents)[] = [
   "auxclick",
+  "beforeinput",
   "focus",
   "blur",
   "cut",

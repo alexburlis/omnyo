@@ -19,15 +19,22 @@ interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
   stoppingAnchorAt: number;
   takeover?: ReactNode;
   unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null;
+  unreadSince?: number | null;
 }
 
 export function ThreadTimelinePane({
   footer,
   topOverlay,
   takeover,
+  unreadSince = null,
   ...surface
 }: ThreadTimelinePaneProps) {
-  const viewState = useTimelineScrollViewState(surface.threadId);
+  const viewState = useTimelineScrollViewState(surface.threadId, {
+    unreadSince,
+    rows: surface.timelineRows,
+    pending:
+      surface.isThreadTimelinePending || Boolean(surface.isCatchingUpTimeline),
+  });
 
   return (
     <EmbeddedThreadChat

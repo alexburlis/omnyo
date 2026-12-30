@@ -41,6 +41,10 @@ import {
   withPointerCoarse,
   withStubbedMatchMedia,
 } from "@/test/mocks/browser-apis";
+import {
+  installNativeShellForTest,
+  removeNativeShellForTest,
+} from "@/test/native-shell-test-utils";
 import { focusPaneComposer } from "@/lib/pane-composer-focus";
 import {
   AttachmentOpenerContext,
@@ -2003,6 +2007,49 @@ describe("PromptBoxInternal controlled value sync", () => {
     withPointerCoarse(false, async () => {
       render(<PromptBoxFocusOnMountHarness />);
       await waitForPromptFocus();
+    }));
+
+  it("keeps iOS feedback to one pulse per software keyboard edit", () =>
+    withPointerCoarse(true, () => {
+      const shell = installNativeShellForTest();
+
+      try {
+        renderBox();
+        const editor = getPromptEditorElement();
+        act(() => editor.focus());
+
+        const edit = (inputType: string, data = "", isComposing = false) => {
+          const options = { bubbles: true, inputType, data, isComposing };
+
+          const before = new InputEvent("beforeinput", {
+            ...options,
+            cancelable: true,
+          });
+
+          expect(fireEvent(editor, before)).toBe(true);
+          fireEvent(editor, new InputEvent("input", options));
+        };
+
+        edit("insertText", "a");
+        document.body.dataset.softwareKeyboard = "composer";
+        edit("insertFromPaste", "b");
+        edit("insertReplacementText", "c");
+        edit("insertText", "dictated words");
+        edit("insertText", "d", true);
+        expect(shell.messages()).toEqual([]);
+
+        const text = "typing quickly";
+
+        for (const key of text) edit("insertText", key);
+        edit("deleteContentBackward");
+        edit("insertParagraph");
+        expect(shell.messages()).toEqual(
+          Array(text.length + 2).fill({ type: "haptic", kind: "selection" }),
+        );
+      } finally {
+        document.body.removeAttribute("data-software-keyboard");
+        removeNativeShellForTest();
+      }
     }));
 
   it("skips passive autofocus on coarse pointers", () =>

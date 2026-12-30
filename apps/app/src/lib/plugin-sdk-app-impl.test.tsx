@@ -44,9 +44,10 @@ import {
 } from "@/test/fixtures/thread-responses";
 import { pluginSdkAppImplementation } from "./plugin-sdk-app-impl";
 import {
-  clearCompactSidebarClosePaintPending,
-  markCompactSidebarClosePaintPending,
-} from "@/components/ui/sidebar-mobile-drawer-visibility";
+  SidebarProvider,
+  useCloseMobileSidebar,
+  useIsMobileSidebarOpen,
+} from "@/components/ui/sidebar";
 import * as ladlePluginSdkApp from "../../.ladle/plugin-sdk-app";
 import { AppNavigationHostProvider } from "./app-navigation-host";
 import { ThreadInspectorProvider } from "@/views/thread-detail/thread-inspector-context";
@@ -488,45 +489,80 @@ describe("plugin SDK navigation components", () => {
     function Probe() {
       const navigate = pluginSdkAppImplementation.experimental_useAppNavigate();
 
+      const pending = useIsRouteNavigationPending();
+      const { pathname } = useLocation();
+
       return (
-        <button
-          type="button"
-          onFocus={() =>
-            void navigate.experimental_prefetchThreadOpen("thr_sidebar")
-          }
-          onClick={() =>
-            navigate.toThread("thr_sidebar", {
-              split: false,
-              experimental_userInitiated: true,
-            })
-          }
-        >
-          Sidebar chat
-        </button>
+        <>
+          <output data-testid="visible-route">
+            {pending ? "loading" : pathname}
+          </output>
+          <button type="button" onClick={() => navigate.toThread("thr_new")}>
+            Cached chat
+          </button>
+          <button
+            type="button"
+            onFocus={() =>
+              void navigate.experimental_prefetchThreadOpen("thr_sidebar")
+            }
+            onClick={() =>
+              navigate.toThread("thr_sidebar", {
+                split: false,
+                experimental_userInitiated: true,
+              })
+            }
+          >
+            Sidebar chat
+          </button>
+        </>
       );
     }
 
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <PluginSlotMount pluginId="demo" slotKind="test" slotId="probe">
-            <Probe />
-          </PluginSlotMount>
-        </MemoryRouter>
+        <CompactViewportOverrideProvider isCompactViewport>
+          <MemoryRouter
+            useTransitions={false}
+            initialEntries={["/threads/thr_old"]}
+          >
+            <RouteNavigationProvider>
+              <PluginSlotMount pluginId="demo" slotKind="test" slotId="probe">
+                <Probe />
+              </PluginSlotMount>
+            </RouteNavigationProvider>
+          </MemoryRouter>
+        </CompactViewportOverrideProvider>
       </QueryClientProvider>,
     );
     const link = screen.getByRole("button", { name: "Sidebar chat" });
     fireEvent.focus(link);
     expect(preload).not.toHaveBeenCalled();
+    expect(screen.getByTestId("visible-route").textContent).toBe(
+      "/threads/thr_old",
+    );
     fireEvent.click(link);
     expect(preload).toHaveBeenCalledOnce();
-    expect(getThread).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        threadId: "thr_sidebar",
-        include: "environment,host",
+    expect(getThread).toHaveBeenCalledTimes(2);
+
+    for (const include of ["environment,host", "experimental_pluginData"]) {
+      expect(getThread).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "thr_sidebar", include }),
+      );
+    }
+
+    expect(timeline).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("visible-route").textContent).toBe("loading");
+    client.setQueryData(
+      threadQueryKey("thr_new"),
+      makeThreadResponse({
+        id: "thr_new",
+        projectId: "proj_new",
       }),
     );
-    expect(timeline).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Cached chat" }));
+    expect(screen.getByTestId("visible-route").textContent).toBe(
+      "/projects/proj_new/threads/thr_new",
+    );
   });
 
   it("plays chat tap feedback before loading the chat and leaves programmatic opens quiet", () => {
@@ -576,12 +612,9 @@ describe("plugin SDK navigation components", () => {
     ]);
   });
 
-  it("defers navigate.toThread by one frame when compact drawer close paint is pending while firing haptic immediately", async () => {
+  it("closes the compact drawer and replaces the old chat in the same commit before any frame", () => {
     const shell = installNativeShellForTest();
-    onTestFinished(() => {
-      clearCompactSidebarClosePaintPending();
-      removeNativeShellForTest();
-    });
+    onTestFinished(removeNativeShellForTest);
 
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -590,16 +623,16 @@ describe("plugin SDK navigation components", () => {
     const runtimeStatus = vi
       .spyOn(sdk.server, "runtimeIdentity")
       .mockResolvedValue({
-        runtimeId: "runtime-defer",
+        runtimeId: "runtime-selected",
       } satisfies ServerRuntimeIdentity);
 
     const thread = {
       ...makeThreadResponse({
-        id: "thr_defer",
-        projectId: "proj_defer",
+        id: "thr_selected",
+        projectId: "proj_selected",
         environmentId: null,
-        title: "Deferred thread",
-        titleFallback: "Deferred thread",
+        title: "Selected thread",
+        titleFallback: "Selected thread",
         latestAttentionAt: 1,
         createdAt: 1,
         updatedAt: 1,
@@ -608,14 +641,14 @@ describe("plugin SDK navigation components", () => {
       host: null,
     };
 
-    queryClient.setQueryData(threadQueryKey("thr_defer"), thread);
+    queryClient.setQueryData(threadQueryKey("thr_selected"), thread);
     queryClient.setQueryData(
-      threadDetailBootstrapQueryKey("thr_defer"),
+      threadDetailBootstrapQueryKey("thr_selected"),
       thread,
     );
     queryClient.setQueryData(
-      threadTimelineQueryKey("thr_defer"),
-      makeThreadTimelineResponse({ runtimeId: "runtime-defer" }),
+      threadTimelineQueryKey("thr_selected"),
+      makeThreadTimelineResponse({ runtimeId: "runtime-selected" }),
     );
 
     const getThread = vi.spyOn(sdk.threads, "get").mockResolvedValue(thread);
@@ -623,7 +656,7 @@ describe("plugin SDK navigation components", () => {
     const getTimeline = vi
       .spyOn(sdk.threads, "timeline")
       .mockResolvedValue(
-        makeThreadTimelineResponse({ runtimeId: "runtime-defer" }),
+        makeThreadTimelineResponse({ runtimeId: "runtime-selected" }),
       );
 
     const frameQueue: FrameRequestCallback[] = [];
@@ -651,21 +684,25 @@ describe("plugin SDK navigation components", () => {
     function Probe() {
       const navigate = pluginSdkAppImplementation.experimental_useAppNavigate();
       const { pathname } = useLocation();
+      const close = useCloseMobileSidebar();
+      const drawerOpen = useIsMobileSidebarOpen();
 
       return (
         <div>
-          <output data-testid="defer-path">{pathname}</output>
+          <output data-testid="selected-path">
+            {drawerOpen ? "drawer" : pathname}
+          </output>
           <button
             type="button"
             onClick={() => {
-              markCompactSidebarClosePaintPending();
-              navigate.toThread("thr_defer", {
+              close();
+              navigate.toThread("thr_selected", {
                 split: false,
                 experimental_userInitiated: true,
               });
             }}
           >
-            Tap deferred thread
+            Tap selected thread
           </button>
         </div>
       );
@@ -674,36 +711,46 @@ describe("plugin SDK navigation components", () => {
     render(
       <QueryClientProvider client={queryClient}>
         <CompactViewportOverrideProvider isCompactViewport>
-          <MemoryRouter>
+          <MemoryRouter
+            useTransitions={false}
+            initialEntries={["/threads/thr_old"]}
+          >
             <RouteNavigationProvider>
-              <PluginSlotMount pluginId="demo" slotKind="test" slotId="defer">
-                <Probe />
-              </PluginSlotMount>
+              <SidebarProvider defaultOpenMobile>
+                <PluginSlotMount
+                  pluginId="demo"
+                  slotKind="test"
+                  slotId="selected"
+                >
+                  <Probe />
+                </PluginSlotMount>
+              </SidebarProvider>
             </RouteNavigationProvider>
           </MemoryRouter>
         </CompactViewportOverrideProvider>
       </QueryClientProvider>,
     );
 
+    expect(screen.getByTestId("selected-path").textContent).toBe("drawer");
     fireEvent.click(
-      screen.getByRole("button", { name: "Tap deferred thread" }),
+      screen.getByRole("button", { name: "Tap selected thread" }),
     );
 
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
     ]);
-    expect(screen.getByTestId("defer-path").textContent).toBe("/");
+    expect(screen.getByTestId("selected-path").textContent).toBe(
+      "/projects/proj_selected/threads/thr_selected",
+    );
 
     while (frameQueue.length > 0) {
       const nextFrame = frameQueue.shift();
       nextFrame?.(performance.now());
     }
 
-    await waitFor(() => {
-      expect(screen.getByTestId("defer-path").textContent).toBe(
-        "/projects/proj_defer/threads/thr_defer",
-      );
-    });
+    expect(screen.getByTestId("selected-path").textContent).toBe(
+      "/projects/proj_selected/threads/thr_selected",
+    );
     queryClient.clear();
   });
 

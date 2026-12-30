@@ -687,6 +687,28 @@ describe("composer suggestion card on compact viewports", () => {
   const LONG =
     "Looks good.\n\nBefore pushing:\n- check the iPad layout\n- run the composer tests again";
 
+  it("updates the painted paragraph when a phone suggestion appears and disappears", async () => {
+    const { setSuppressSuggestion } = renderComposer("", {
+      compactViewport: true,
+    });
+
+    const placeholder = () =>
+      editorElement()
+        .querySelector("p.is-editor-empty")
+        ?.getAttribute("data-placeholder");
+
+    await waitFor(() => expect(placeholder()).toBe("Reply"));
+    publish(ready());
+    await screen.findByText("Update the README, then push.");
+    expect(placeholder()).toBe("");
+    setSuppressSuggestion(true);
+    expect(placeholder()).toBe("Reply");
+    setSuppressSuggestion(false);
+    expect(placeholder()).toBe("");
+    publish(null);
+    expect(placeholder()).toBe("Reply");
+  });
+
   it("wraps the full phone suggestion in the editor and sends all lines", async () => {
     const { submitDraft } = renderComposer("", { compactViewport: true });
     publish(ready(LONG));

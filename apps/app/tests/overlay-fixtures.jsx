@@ -14,6 +14,10 @@ import {
   ComposerLane,
   ComposerControl,
 } from "../src/components/promptbox/ComposerToolbar";
+import { ComposerSuggestionCard } from "../src/components/promptbox/ComposerSuggestionCard";
+import { ComposerChromeProvider } from "../src/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerUnifiedStrip } from "../src/components/promptbox/chrome/ComposerUnifiedStrip";
+import { MobileTwoTapArchiveButton } from "../src/components/promptbox/chrome/MobileTwoTapArchiveButton";
 import { ComposerBannerBand } from "../src/components/promptbox/ComposerBannerStack";
 import { ComposerRailExtras } from "../src/components/promptbox/ComposerRailExtras";
 import { createRoot } from "react-dom/client";
@@ -45,7 +49,10 @@ import {
   RealComposerAnnotated,
   SurfaceMapContext,
 } from "../../../plugins/plugin-api-docs/src/wireframes";
-import { ToolbarCardView } from "../../../standalone-plugins/glance/components/companion";
+import {
+  CompanionIcon,
+  ToolbarCardView,
+} from "../../../standalone-plugins/glance/components/companion";
 import { ProjectActionsBarView } from "../../../standalone-plugins/project-actions/bar-view";
 import "../../../standalone-plugins/project-actions/app.css";
 import { QueryProvider } from "../../../standalone-plugins/state-machines/src/ui/data/query";
@@ -430,6 +437,86 @@ export async function ContextMenus() {
   }
 }
 
+async function checkComposerStrip(root, node) {
+  root.render(
+    <div style={{ position: "fixed", right: 12, bottom: 12, overflow: "clip" }}>
+      <TooltipProvider>
+        <ComposerPanelsProvider>
+          <ComposerChromeProvider>
+            <ComposerPanel
+              title="Glance"
+              icon={<CompanionIcon className="size-3.5 shrink-0" />}
+              status={<span className="size-1.5 rounded-full bg-current" />}
+            >
+              Progress
+            </ComposerPanel>
+            <ComposerSuggestionCard
+              animate={false}
+              suggestion={{
+                status: "none",
+                reason: "Waiting for checks",
+                onRequest() {},
+                onDismiss() {},
+              }}
+            />
+            <ComposerUnifiedStrip
+              showPanelsSlot
+              trailingAction={
+                <MobileTwoTapArchiveButton onArchive={() => {}} />
+              }
+            />
+          </ComposerChromeProvider>
+        </ComposerPanelsProvider>
+      </TooltipProvider>
+    </div>,
+  );
+  await settle();
+  const strip = node.querySelector("[data-composer-strip]");
+  const main = strip.querySelector("[data-composer-strip-main]");
+  const archive = strip.querySelector("[data-mobile-archive-button]");
+  const heading = main.querySelector("[aria-expanded]");
+  const action = main.querySelector("[data-composer-suggestion-action]");
+  const label = action.querySelector("[data-suggestion-action-label]");
+
+  for (const width of [416, 296, 260]) {
+    strip.parentElement.style.width = `min(${width}px, 100vw - 24px)`;
+
+    if (width === 260) archive.click();
+    await settle();
+    assertReachable(strip.querySelector("[data-panel-toggle]"));
+    assertReachable(heading);
+    assertReachable(archive);
+
+    if (
+      strip.scrollWidth > strip.clientWidth ||
+      main.scrollWidth > main.clientWidth
+    )
+      throw new Error(`Composer strip overflow at ${width}px`);
+
+    if (width !== 260) {
+      assertReachable(action);
+      assertReachable(main.querySelector('[aria-label="Dismiss suggestion"]'));
+
+      if (getComputedStyle(label).display !== "none")
+        throw new Error("Narrow suggestion action failed to switch to an icon");
+    } else if (action.getClientRects().length) {
+      throw new Error("Suggestion actions did not fold when Archive expanded");
+    }
+  }
+
+  heading.click();
+  await settle();
+
+  const request = strip.querySelector(
+    '[data-composer-strip-drawer] [aria-label="Suggest a reply anyway"]',
+  );
+
+  assertReachable(request);
+  assertReachable(archive);
+  request.focus();
+  await escapeAndRestore(request, heading);
+}
+
 export async function ComposerControls() {
   const node = document.body.appendChild(document.createElement("div"));
   const root = createRoot(node);
@@ -545,6 +632,8 @@ export async function ComposerControls() {
     machine.focus();
     await escapeAndRestore(machine, more);
     assertReachable(more);
+
+    await checkComposerStrip(root, node);
 
     return [sample];
   } finally {

@@ -12,7 +12,11 @@ import {
   type ReactNode,
 } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
-import { useNavigate, type NavigateOptions } from "react-router-dom";
+import {
+  useLocation,
+  useNavigate,
+  type NavigateOptions,
+} from "react-router-dom";
 import { hasThreadOpenDisplay } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useStore } from "jotai";
@@ -66,6 +70,7 @@ interface RouteNavigation {
   activate: RouteNavigate;
   navigateImmediately: RouteNavigate;
   openInSplit: (path: string) => boolean;
+  trackCompactThreadOpen: (cancel: (() => void) | undefined) => void;
 }
 
 const RouteNavigationContext = createContext<RouteNavigation | null>(null);
@@ -161,7 +166,24 @@ export function RouteNavigationProvider({
   useLayoutEffect(() => {
     navigateRef.current = navigate;
   }, [navigate]);
-  const [isNavigationPending] = useState(false);
+  const { key: locationKey } = useLocation();
+  const [isNavigationPending, setNavigationPending] = useState(false);
+  const pendingCompactOpen = useRef<(() => void) | undefined>(undefined);
+
+  /** The latest tap supersedes any pending project lookup, even across plugins. */
+  const trackCompactThreadOpen = useCallback(
+    (cancel: (() => void) | undefined) => {
+      if (pendingCompactOpen.current === cancel) return;
+      pendingCompactOpen.current?.();
+      pendingCompactOpen.current = cancel;
+      setNavigationPending(cancel !== undefined);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    trackCompactThreadOpen(undefined);
+  }, [locationKey, trackCompactThreadOpen]);
 
   const [optimisticPathname, setOptimisticPathname] = useState<string | null>(
     null,
@@ -178,21 +200,27 @@ export function RouteNavigationProvider({
 
   useEffect(
     () => () => {
+      pendingCompactOpen.current?.();
       foregroundNavigationReleaseRef.current?.();
       foregroundNavigationReleaseRef.current = null;
     },
     [],
   );
 
-  const navigateImmediately = useCallback<RouteNavigate>((path, options) => {
-    if (options === undefined) {
-      navigateRef.current(path);
+  const navigateImmediately = useCallback<RouteNavigate>(
+    (path, options) => {
+      trackCompactThreadOpen(undefined);
 
-      return;
-    }
+      if (options === undefined) {
+        navigateRef.current(path);
 
-    navigateRef.current(path, options);
-  }, []);
+        return;
+      }
+
+      navigateRef.current(path, options);
+    },
+    [trackCompactThreadOpen],
+  );
 
   const navigateRoute = useCallback<RouteNavigate>(
     (path, options) => {
@@ -303,8 +331,15 @@ export function RouteNavigationProvider({
       activate: activateRoute,
       navigateImmediately,
       openInSplit,
+      trackCompactThreadOpen,
     }),
-    [activateRoute, navigateImmediately, navigateRoute, openInSplit],
+    [
+      activateRoute,
+      navigateImmediately,
+      navigateRoute,
+      openInSplit,
+      trackCompactThreadOpen,
+    ],
   );
 
   return (

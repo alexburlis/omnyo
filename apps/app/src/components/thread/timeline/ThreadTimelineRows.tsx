@@ -1,4 +1,7 @@
-import { useInitialTimelineWindow } from "./useInitialTimelineWindow";
+import {
+  INITIAL_TIMELINE_ROWS,
+  useInitialTimelineWindow,
+} from "./useInitialTimelineWindow";
 import type { ThreadWorkSummary } from "@omnyo/domain";
 import { removeCompletionReportFromDisplay } from "../completion-report";
 import { selectCompletionMessageId } from "./completion-message";
@@ -3664,6 +3667,15 @@ function TimelineRowsList({
   const initialWindow = useInitialTimelineWindow({
     listRef,
     count: items.length,
+    restoreInTail:
+      Boolean(bottomAnchor?.initialRestoreRowId) &&
+      items
+        .slice(-INITIAL_TIMELINE_ROWS)
+        .some(
+          (item) =>
+            item.kind === "row" &&
+            item.row.id === bottomAnchor?.initialRestoreRowId,
+        ),
     enabled:
       isTopLevelList &&
       searchLocation.target === null &&

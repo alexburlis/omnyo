@@ -275,6 +275,7 @@ export function ComposerEditorSlot({
       {heightMode !== "fits" && (
         <button
           type="button"
+          data-promptbox-resize=""
           aria-label={expanded ? "Collapse editor" : "Expand editor"}
           aria-expanded={expanded}
           className="mx-auto flex h-6 w-1/2 cursor-pointer items-center justify-center gap-1 rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"

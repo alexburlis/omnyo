@@ -2212,6 +2212,10 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   background: color-mix(in oklab, var(--foreground) 86%, var(--background));
 }
 @media (pointer: coarse) {
+  .ctf-orbit,
+  .ctf-wait-watch[data-checking] {
+    animation-timing-function: linear;
+  }
   .ctf-wait-details {
     width: 32px;
     height: 32px;
@@ -2356,6 +2360,7 @@ html[data-reduced-transparency="true"] .ct-list::after {
   transform: translateY(-100%);
 }
 @media (prefers-reduced-motion: reduce) {
+  .ctf-wait-watch[data-checking],
   .ct-thread-usage {
     animation: none;
   }

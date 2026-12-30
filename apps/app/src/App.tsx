@@ -46,7 +46,10 @@ import { NEEDS_YOU_ROUTE_PATH } from "./lib/needs-you-model";
 import { AuthCallbackView } from "./views/AuthCallbackView";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { QuickCreateProjectProvider } from "./hooks/useQuickCreateProject";
-import { RouteNavigationProvider } from "./components/ui/app-route-anchor";
+import {
+  RouteNavigationProvider,
+  useIsRouteNavigationPending,
+} from "./components/ui/app-route-anchor";
 import { RouteNavigationIndicator } from "./components/ui/route-navigation-indicator";
 import { AppNavigationUrlHost } from "./lib/url-open-routing";
 import { DesktopWindowReporter } from "@/lib/desktop-window/DesktopWindowReporter";
@@ -434,6 +437,7 @@ export function HashNavigationScroll() {
 
 function WorkspaceRoutes({ children }: { children: ReactNode }) {
   const router = useContext(RouterLocationContext);
+  const pendingChat = useIsRouteNavigationPending();
   const { location } = router;
   const splitLayout = useAtomValue(splitLayoutAtom);
 
@@ -462,13 +466,18 @@ function WorkspaceRoutes({ children }: { children: ReactNode }) {
   return (
     <>
       {workspaceLocation && (
-        <Activity mode={workspace ? "visible" : "hidden"}>
+        <Activity mode={workspace && !pendingChat ? "visible" : "hidden"}>
           <RouterLocationContext.Provider value={workspaceLocation}>
             <PluginPortalRetentionBoundary retention={retention}>
               <Routes>{children}</Routes>
             </PluginPortalRetentionBoundary>
           </RouterLocationContext.Provider>
         </Activity>
+      )}
+      {workspace && pendingChat && (
+        <RouteLoadingSkeleton isBoundedPane={false} chat>
+          <ThreadTimelineLoadingSkeleton />
+        </RouteLoadingSkeleton>
       )}
       {!workspace && <Routes>{children}</Routes>}
     </>

@@ -93,7 +93,7 @@ import {
   usePluginDetailPanelState,
 } from "@/components/plugin/plugin-detail-navigation";
 import { useForkThreadFromMessage } from "@/hooks/useForkThreadFromMessage";
-import { isThreadForkable } from "@omnyo/client-core";
+import { isThreadForkable, isThreadRead } from "@omnyo/client-core";
 import { useRequestEnvironmentAction } from "../../hooks/mutations/environment-mutations";
 import {
   useMarkThreadRead,
@@ -4008,6 +4008,11 @@ function ThreadDetailViewContent(
                 threadId: thread.id,
                 threadRuntimeDisplayStatus: thread.runtime.displayStatus,
                 unreadDividerPlacement: unreadDividerState.placement,
+                /** Kept views can retain an old divider after the thread is read. */
+                unreadSince:
+                  renderSecondaryPanelAsDrawer && !isThreadRead(thread)
+                    ? (thread.lastReadAt ?? 0)
+                    : null,
                 workspaceRootPath: environment?.path ?? undefined,
               }}
             />
