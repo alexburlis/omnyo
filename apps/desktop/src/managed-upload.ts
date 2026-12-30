@@ -32,6 +32,7 @@ export const selection = z
   .object({
     id: z.string().uuid(),
     projectId: dest,
+    displayName: z.string().min(1).max(255).optional(),
     threadId: dest,
     hostId: dest,
     path: z.string().min(1).max(8192),
@@ -90,7 +91,12 @@ export async function uploadDesktopSelection(
   const { sizeBytes, sha256 } = description;
 
   const upload = beginResult.parse(
-    await control({ action: "begin", name: basename(path), sizeBytes, sha256 }),
+    await control({
+      action: "begin",
+      name: input.displayName ?? basename(path),
+      sizeBytes,
+      sha256,
+    }),
   );
 
   if (!upload.ready) {

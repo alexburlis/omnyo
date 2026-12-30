@@ -1,3 +1,4 @@
+import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
 import { useEffect, useState, type ReactNode } from "react";
 import type { PendingAttachmentUpload } from "./usePendingAttachmentUploads";
 import { useAttachmentOpener } from "@/components/secondary-panel/AttachmentOpenerContext";
@@ -124,7 +125,10 @@ interface AttachmentPreviewProps {
 }
 
 function isImageUpload(upload: PendingAttachmentUpload): boolean {
-  return upload.file.type.startsWith("image/");
+  return (
+    upload.file.type.startsWith("image/") &&
+    upload.file.size <= PROMPT_ATTACHMENT_MAX_BYTES
+  );
 }
 
 function ImageUploadPreview({

@@ -317,7 +317,13 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   writeClipboard?(content: OmnyoDesktopClipboardContent): Promise<void>;
   uploadManagedFile?(
     file: File,
-    target: { id: string; threadId: string; hostId: string; projectId: string },
+    target: {
+      id: string;
+      threadId: string;
+      hostId: string;
+      projectId: string;
+      displayName: string;
+    },
     onProgress: (message: string) => void,
   ): Promise<{
     type: "localFile";

@@ -8,6 +8,7 @@ import {
 } from "@/components/promptbox/usePendingAttachmentUploads";
 import { useUploadPromptAttachment } from "@/hooks/mutations/project-mutations";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
+import { desktopSelection } from "@/lib/native-files";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { OmnyoHttpError } from "@/lib/sdk";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
@@ -28,11 +29,12 @@ export async function uploadChatFile(
   legacy: () => Promise<PromptDraftAttachment>,
 ) {
   const desktop = getOmnyoDesktopInfo();
+  const selected = desktopSelection(file);
 
   if (
     !destination ||
     !desktop?.uploadManagedFile ||
-    !desktop.hasNativePaths?.([file]) ||
+    !desktop.hasNativePaths?.([selected]) ||
     (file.type.startsWith("image/") && file.size <= PROMPT_ATTACHMENT_MAX_BYTES)
   )
     return legacy();
@@ -47,8 +49,8 @@ export async function uploadChatFile(
 
   try {
     const attachment = await desktop.uploadManagedFile(
-      file,
-      { ...destination, id, projectId },
+      selected,
+      { ...destination, id, projectId, displayName: file.name },
       progress,
     );
 
