@@ -1,4 +1,5 @@
 import { init, type WrappedPdfiumModule } from "@embedpdf/pdfium";
+import pdfiumUrl from "@embedpdf/pdfium/pdfium.wasm?url";
 import type {
   PdfResponse,
   PdfRequest,
@@ -6,7 +7,7 @@ import type {
   Match,
   Tile,
 } from "./pdf-protocol";
-import { isImageStream, pdfReader } from "./pdf-source";
+import { isImageStream, pdfReader, releaseBuffer } from "./pdf-source";
 
 function send(message: PdfResponse, transfer: Transferable[] = []) {
   self.postMessage(message, { transfer });
@@ -313,12 +314,28 @@ function open(
   };
 }
 
+/** Load only the bundled engine here. PDF bytes still go through the bounded range reader. */
+async function loadPdfium() {
+  if (!("transfer" in ArrayBuffer.prototype)) return init({});
+
+  const response = await fetch(pdfiumUrl);
+
+  if (!response.ok) throw new Error("Couldn’t load the PDF viewer.");
+  const wasmBinary = await response.arrayBuffer();
+
+  try {
+    return await init({ wasmBinary });
+  } finally {
+    releaseBuffer(wasmBinary);
+  }
+}
+
 let dispatch: ReturnType<typeof open> | undefined;
 
 addEventListener("message", async ({ data }: MessageEvent<PdfRequest>) => {
   try {
     if (data.type === "open") {
-      const pdf = await init({});
+      const pdf = await loadPdfium();
       dispatch = open(pdf, data);
     } else dispatch?.(data);
   } catch (error) {

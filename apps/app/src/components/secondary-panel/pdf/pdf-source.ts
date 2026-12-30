@@ -51,6 +51,13 @@ function readRange(file: Source, start: number, end: number) {
   return new Uint8Array(new FileReaderSync().readAsArrayBuffer(body));
 }
 
+/** Only call on owned, single-use buffers. Older engines reclaim them during GC. */
+export function releaseBuffer(buffer: ArrayBufferLike) {
+  if ("transfer" in buffer && typeof buffer.transfer === "function")
+    buffer.transfer(0);
+}
+
+/** Each range read returns a fresh buffer owned by this reader. */
 export function pdfReader(file: Source, read = readRange) {
   const cache = new Map<number, Uint8Array>();
 
@@ -65,10 +72,12 @@ export function pdfReader(file: Source, read = readRange) {
       let block: Uint8Array = file.bytes;
       let local = cursor;
 
-      if (
+      // INVARIANT: Keep small cross-reference tables in the LRU across PDFium reopens.
+      const bulk =
         cursor >= file.bytes.length &&
-        destination.length - written >= BLOCK * 2
-      ) {
+        destination.length - written >= BLOCK * 4;
+
+      if (bulk) {
         const length = Math.min(BULK, destination.length - written);
         block = read(file, cursor, cursor + length - 1);
         local = 0;
@@ -89,6 +98,8 @@ export function pdfReader(file: Source, read = readRange) {
       if (!chunk.length) throw new Error("Truncated PDF");
       destination.set(chunk, written);
       written += chunk.length;
+
+      if (bulk) releaseBuffer(block.buffer);
     }
   };
 }

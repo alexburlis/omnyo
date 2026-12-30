@@ -35,6 +35,43 @@ describe("PDF byte access", () => {
     expect(range).toHaveBeenCalledTimes(1026);
     expect(() => read(file.sizeBytes - 1, dest)).toThrow(/offset/);
   });
+  it("reuses a multi-block index across document reopens", () => {
+    const range = vi.fn((_: Source, start: number, end: number) =>
+      Uint8Array.from({ length: end - start + 1 }, (_, i) => (start + i) % 251),
+    );
+
+    const read = pdfReader(file, range);
+    const start = file.sizeBytes - 12250;
+    const index = new Uint8Array(12080);
+    read(start, index);
+    const requests = range.mock.calls.length;
+    expect(requests).toBeGreaterThan(0);
+    const next = new Uint8Array(index.length);
+    read(start, next);
+    expect(range).toHaveBeenCalledTimes(requests);
+    expect(next).toEqual(index);
+    expect(next.at(-1)).toBe((start + index.length - 1) % 251);
+  });
+
+  it("releases each bulk buffer after copying and keeps the sample intact", () => {
+    const parts: ArrayBuffer[] = [];
+
+    const range = (_: Source, start: number, end: number) => {
+      const part = new Uint8Array(end - start + 1).fill(parts.length + 3);
+      parts.push(part.buffer);
+
+      return part;
+    };
+
+    const read = pdfReader(file, range);
+    const dest = new Uint8Array(3 + 512 * 1024 + 64000);
+    read(0, dest);
+    expect([...dest.slice(0, 4)]).toEqual([0, 1, 2, 3]);
+    expect(dest.at(-1)).toBe(4);
+    expect(parts.map((part) => part.byteLength)).toEqual([0, 0]);
+    expect([...file.bytes]).toEqual([0, 1, 2]);
+  });
+
   it("splits large PDFium reads and clips the final block to EOF", () => {
     const range = vi.fn(
       (_: Source, start: number, end: number) =>

@@ -6,6 +6,7 @@ import type {
   Tile,
   PdfRequest,
 } from "./pdf-protocol";
+import { releaseBuffer } from "./pdf-source";
 import { visibleTile, boxes, hit } from "./pdf-geometry";
 
 let nextRenderId = 0;
@@ -99,10 +100,7 @@ export function PdfPage({
         surface.dataset.turn = String(info.rotation);
       } finally {
         // INVARIANT: putImageData has synchronously copied the worker's single-use buffer.
-        const { pixels } = data;
-
-        if ("transfer" in pixels && typeof pixels.transfer === "function")
-          pixels.transfer(0);
+        releaseBuffer(data.pixels);
       }
     };
 
