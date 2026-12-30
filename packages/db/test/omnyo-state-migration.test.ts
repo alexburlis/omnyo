@@ -347,6 +347,7 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         "native_thread_imports",
         "retained_event_output_stats",
         "thread_handoffs",
+        "thread_idle_moves",
         "plugin_thread_workspace_releases",
         "protected_native_sessions",
         "environment_repo_members",
@@ -496,6 +497,16 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "thread_handoffs_source_idx",
         type: "index",
         tableName: "thread_handoffs",
+      },
+      {
+        name: "thread_idle_moves_active_idx",
+        type: "index",
+        tableName: "thread_idle_moves",
+      },
+      {
+        name: "thread_idle_moves_sequence_idx",
+        type: "index",
+        tableName: "thread_idle_moves",
       },
       {
         name: "thread_sections_owner_name_idx",
