@@ -73,7 +73,7 @@ export async function matchesManagedFile(
     return undefined;
   });
 
-  if (!file) return false;
+  if (!file) return undefined;
 
   try {
     const meta = await assertRevision(file, filePath);

@@ -115,6 +115,7 @@ export async function pruneManagedPartials(dataDir: string) {
       const stat = await fs.lstat(dir);
 
       if (!stat.isDirectory() || stat.mtimeMs >= staleBefore) continue;
+
       const partial = await fs
         .lstat(path.join(dir, "partial"))
         .catch(() => null);

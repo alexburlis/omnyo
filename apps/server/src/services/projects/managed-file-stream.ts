@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import {
   assertManagedFile,
@@ -142,18 +141,11 @@ export async function createManagedFileResponse(
     if (request.method !== "HEAD" && request.method !== "PUT")
       return reply(405);
 
-    const existing = await fs.lstat(original).catch((err: unknown) => {
-      if (err instanceof Error && "code" in err && err.code === "ENOENT")
-        return undefined;
-      throw err;
-    });
+    const existing = await matchesManagedFile(original, args, check);
+
+    if (existing === false) throw new TransferProblem(409);
 
     if (existing) {
-      if (
-        !existing.isFile() ||
-        !(await matchesManagedFile(original, args, check))
-      )
-        throw new TransferProblem(409);
       check();
 
       return reply(200, {
