@@ -15,6 +15,7 @@ import {
 import {
   INBOX_CALLER_PLUGIN_HEADER,
   INBOX_CALLER_THREAD_HEADER,
+  inboxEntrySection,
   inboxWaitRegisterResponseSchema,
   threadWorkSummarySchema,
   type InboxEntry,
@@ -465,6 +466,57 @@ describe("inbox scenarios on the real server", () => {
     });
   });
 
+  it("moves a parent ahead in Results only after its child reports back to it", async () => {
+    await withWorld("child-result-order", async (world) => {
+      const parent = seedChat(world);
+      const original = await entry(world, parent);
+
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      const other = seedChat(world);
+
+      const finished = async () =>
+        (await snapshot(world)).inbox
+          .filter((row) => inboxEntrySection(row) === "finished")
+          .map((row) => row.threadId);
+
+      expect(await finished()).toEqual([other.id, parent.id]);
+
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      const child = seedChat(world, { parentThreadId: parent.id });
+      const nested = seedChat(world, { parentThreadId: child.id });
+      const read = await ownerRequest(world, `/threads/${nested.id}/read`, {});
+
+      expect(read.status).toBe(200);
+      expect(await finished()).toEqual([other.id, parent.id]);
+      expect((await entry(world, parent)).sortAt).toBe(original.sortAt);
+
+      const report = await tellFrom(
+        world,
+        child,
+        parent,
+        "Schema audit passed",
+      );
+
+      expect(report.status).toBe(200);
+      const turn = await startSubmittedTurn(world, parent.id);
+
+      expect(inboxEntrySection(await entry(world, parent))).toBe("run");
+
+      vi.setSystemTime(Date.now() + 60_000);
+      await endTurn(world, turn, "completed");
+      const result = await entry(world, parent);
+
+      expect(result.card?.causes).toContainEqual(
+        expect.objectContaining({
+          threadId: parent.id,
+          cause: "result",
+          at: result.sortAt,
+        }),
+      );
+      expect(await finished()).toEqual([parent.id, other.id]);
+    });
+  });
+
   it("stores a late result, never runs it as a prompt, and shows one Late result card", async () => {
     await withWorld("late-result", async (world) => {
       const root = seedChat(world);
@@ -516,6 +568,10 @@ describe("inbox scenarios on the real server", () => {
       });
       await endTurn(world, sourceTurn, "completed");
       expect(pendingSubmitCount(world, root.id)).toBe(before);
+      const late = await entry(world, root);
+
+      expect(late.card?.primary.kind).toBe("continue-with-result");
+      expect(inboxEntrySection(late)).toBe("need");
       expect(
         receiptsOf(world, root).filter(
           (receipt) => receipt.cause === "late-result",
