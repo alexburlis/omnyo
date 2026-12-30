@@ -89,6 +89,8 @@ describe("pending chat creation", () => {
       prepare: async () => {},
     });
 
+    window.dispatchEvent(new Event("pagehide"));
+
     const descriptors: unknown = JSON.parse(
       window.sessionStorage.getItem("omnyo.pending-chats.v1")!,
     );
@@ -100,6 +102,8 @@ describe("pending chat creation", () => {
     );
     await pending.completion;
     expect(create).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new Event("pagehide"));
 
     const after: unknown = JSON.parse(
       window.sessionStorage.getItem("omnyo.pending-chats.v1")!,
@@ -280,6 +284,7 @@ describe("pending chat creation", () => {
     expect(getPendingChatSnapshot(pending.id)?.realThreadId).toBe(
       "real-created-chat",
     );
+    window.dispatchEvent(new Event("pagehide"));
     expect(
       window.sessionStorage.getItem("omnyo.pending-chats.v1"),
     ).not.toContain("initial prompt");
@@ -937,6 +942,31 @@ describe("pending chats in the Inbox", () => {
       makeThreadResponse({ id: "real-fourth", projectId: REQUEST.projectId }),
     );
     await fourth.completion;
+  });
+
+  it("reclaims retired pending chat entries after the handoff window expires", async () => {
+    vi.useFakeTimers();
+
+    const pending = createPendingChat({
+      queueOwner: {},
+      request: REQUEST,
+      create: async () =>
+        makeThreadResponse({
+          id: "real-retired-cleanup",
+          projectId: REQUEST.projectId,
+        }),
+      send: vi.fn(),
+      renderer,
+      prepare: async () => {},
+    });
+
+    await pending.completion;
+    retirePendingChatSurface(pending.id);
+    expect(takePendingChatHandoff("real-retired-cleanup")).toBe(true);
+
+    vi.advanceTimersByTime(1_200);
+    expect(getPendingChatSnapshot(pending.id)).toBeNull();
+    vi.useRealTimers();
   });
 });
 

@@ -378,35 +378,33 @@ export function SecondaryPanelLayout({
   );
 
   useLayoutEffect(() => {
-    if (renderAsDrawer || !open || isMainCollapsed) {
-      return;
-    }
-
-    if (!hasMeasuredWidthRef.current && sizingElementRef.current !== null) {
-      hasMeasuredWidthRef.current = true;
-      minimumSizeRef.current = computeSecondaryPanelLimits(
-        sizingElementRef.current.getBoundingClientRect().width,
-      );
-    }
-
-    const latestLimits = minimumSizeRef.current;
-
-    if (
-      !sameSecondaryPanelLimits(committedMinimumSizeRef.current, latestLimits)
-    ) {
-      committedMinimumSizeRef.current = latestLimits;
-      setMinimumSize(latestLimits);
-    }
-  }, [isMainCollapsed, open, renderAsDrawer]);
-
-  useLayoutEffect(() => {
     const group = horizontalPanelGroupRef.current;
 
-    if (group === null || renderAsDrawer) {
+    if (renderAsDrawer) {
       return;
     }
 
-    if (group.getLayout().length !== 2) {
+    let latestLimits = minimumSizeRef.current;
+
+    if (open && !isMainCollapsed) {
+      if (!hasMeasuredWidthRef.current && sizingElementRef.current !== null) {
+        hasMeasuredWidthRef.current = true;
+        minimumSizeRef.current = computeSecondaryPanelLimits(
+          sizingElementRef.current.getBoundingClientRect().width,
+        );
+      }
+
+      latestLimits = minimumSizeRef.current;
+
+      if (
+        !sameSecondaryPanelLimits(committedMinimumSizeRef.current, latestLimits)
+      ) {
+        committedMinimumSizeRef.current = latestLimits;
+        setMinimumSize(latestLimits);
+      }
+    }
+
+    if (group === null || group.getLayout().length !== 2) {
       return;
     }
 
@@ -424,29 +422,14 @@ export function SecondaryPanelLayout({
 
     const secondaryWidth = clampSecondaryPanelWidthPercent(
       persistedSecondaryWidthRef.current,
-      minimumSizeRef.current,
+      latestLimits,
     );
 
     group.setLayout([FULL_PANEL_SIZE_PERCENT - secondaryWidth, secondaryWidth]);
-  }, [
-    isMainCollapsed,
-    minimumSizeRef,
-    open,
-    persistedSecondaryWidthRef,
-    renderAsDrawer,
-    widthAtom,
-  ]);
-
-  useLayoutEffect(() => {
-    const group = horizontalPanelGroupRef.current;
-
-    if (group === null || renderAsDrawer || !open || isMainCollapsed) {
-      return;
-    }
 
     const violatedTarget = getViolatedSecondaryWidth(
       group,
-      minimumSize,
+      latestLimits,
       persistedSecondaryWidthRef.current,
     );
 
@@ -458,10 +441,11 @@ export function SecondaryPanelLayout({
     }
   }, [
     isMainCollapsed,
-    minimumSize,
+    minimumSizeRef,
     open,
     persistedSecondaryWidthRef,
     renderAsDrawer,
+    widthAtom,
   ]);
 
   const [drawerMounted, setDrawerMounted] = useState(false);

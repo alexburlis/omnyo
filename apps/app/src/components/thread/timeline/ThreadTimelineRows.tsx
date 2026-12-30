@@ -3313,7 +3313,7 @@ function useArrivedRowIds(
   return arrived;
 }
 
-function TimelineRowItemWrapper({
+const TimelineRowItemWrapper = memo(function TimelineRowItemWrapper({
   children,
   entering,
   isFirst,
@@ -3365,7 +3365,7 @@ function TimelineRowItemWrapper({
       </TimelineStepRailContext.Provider>
     </div>
   );
-}
+});
 
 function stepRailSpacingSteps(
   step: TimelineStepRail | null,

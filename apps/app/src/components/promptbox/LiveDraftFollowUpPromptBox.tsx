@@ -1,4 +1,4 @@
-import { useMemo, type ComponentType } from "react";
+import { memo, useMemo, type ComponentType } from "react";
 import { emptyPromptDraftState } from "@omnyo/client-core";
 import type { PromptTextMention } from "@omnyo/domain";
 import {
@@ -27,46 +27,79 @@ type LiveDraftFollowUpPromptBoxProps = Omit<
 > & {
   attachments: Omit<FollowUpPromptBoxProps["attachments"], "items">;
   composer: LiveDraftFollowUpComposerProps | null;
+  computeCanModifierSubmit?: (hasPromptDraftInput: boolean) => boolean;
+  sendWouldQueueWhenHasInput?: boolean;
   promptDraft: PromptDraftController;
   promptBox: ComponentType<FollowUpPromptBoxProps>;
 };
 
-export function LiveDraftFollowUpPromptBox({
-  attachments,
-  composer,
-  promptDraft,
-  promptBox: PromptBox,
-  ...props
-}: LiveDraftFollowUpPromptBoxProps) {
-  const draftStructure = usePromptDraftStructuralSnapshot(promptDraft);
+export const LiveDraftFollowUpPromptBox = memo(
+  function LiveDraftFollowUpPromptBox({
+    attachments,
+    composer,
+    computeCanModifierSubmit,
+    sendWouldQueueWhenHasInput,
+    promptDraft,
+    promptBox: PromptBox,
+    ...props
+  }: LiveDraftFollowUpPromptBoxProps) {
+    const draftStructure = usePromptDraftStructuralSnapshot(promptDraft);
 
-  const draftAttachments = useMemo(
-    () => ({ ...attachments, items: draftStructure.attachments }),
-    [attachments, draftStructure.attachments],
-  );
+    const hasPromptDraftInput =
+      draftStructure.hasNonWhitespaceText ||
+      draftStructure.attachments.length > 0 ||
+      (attachments.pendingUploads?.length ?? 0) > 0;
 
-  const draftComposer = useMemo(
-    () =>
-      composer === null
-        ? null
-        : {
-            ...composer,
-            history: { ...composer.history, currentDraft: EMPTY_PROMPT_DRAFT },
-            message: "",
-            mentionRanges: EMPTY_MENTIONS,
-            onChangeMessage: promptDraft.setTextAndMentions,
-            draftController: promptDraft,
-            draftStructure,
-          },
-    [composer, draftStructure, promptDraft],
-  );
+    const draftAttachments = useMemo(
+      () => ({ ...attachments, items: draftStructure.attachments }),
+      [attachments, draftStructure.attachments],
+    );
 
-  return (
-    <PromptBox
-      {...props}
-      attachments={draftAttachments}
-      composer={draftComposer}
-      voiceDraft={promptDraft}
-    />
-  );
-}
+    const draftComposer = useMemo(
+      () =>
+        composer === null
+          ? null
+          : {
+              ...composer,
+              ...(computeCanModifierSubmit === undefined
+                ? {}
+                : {
+                    canModifierSubmit:
+                      computeCanModifierSubmit(hasPromptDraftInput),
+                  }),
+              ...(sendWouldQueueWhenHasInput === undefined
+                ? {}
+                : {
+                    sendWouldQueue:
+                      sendWouldQueueWhenHasInput && hasPromptDraftInput,
+                  }),
+              history: {
+                ...composer.history,
+                currentDraft: EMPTY_PROMPT_DRAFT,
+              },
+              message: "",
+              mentionRanges: EMPTY_MENTIONS,
+              onChangeMessage: promptDraft.setTextAndMentions,
+              draftController: promptDraft,
+              draftStructure,
+            },
+      [
+        composer,
+        computeCanModifierSubmit,
+        draftStructure,
+        hasPromptDraftInput,
+        promptDraft,
+        sendWouldQueueWhenHasInput,
+      ],
+    );
+
+    return (
+      <PromptBox
+        {...props}
+        attachments={draftAttachments}
+        composer={draftComposer}
+        voiceDraft={promptDraft}
+      />
+    );
+  },
+);

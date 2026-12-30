@@ -20,6 +20,7 @@ import { setPortalScopeVisibility } from "./plugin-portal-retention";
 
 export interface KeptThreadLifecycle {
   registerCleanup: (cleanup: () => void) => () => void;
+  registerOnHide?: (onHide: () => void) => () => void;
 }
 
 const KeptThreadLifecycleContext = createContext<KeptThreadLifecycle | null>(
@@ -42,6 +43,7 @@ export function KeptThreadLifecycleScope({
   const scopes = useMemo(() => [...parents, id], [parents, id]);
   const [dismissals] = useState(() => new Set<() => void>());
   const cleanupsRef = useRef(new Set<() => void>());
+  const hideHandlersRef = useRef(new Set<() => void>());
 
   const scope = useMemo<KeptThreadLifecycle>(
     () => ({
@@ -50,6 +52,13 @@ export function KeptThreadLifecycleScope({
 
         return () => {
           cleanupsRef.current.delete(cleanup);
+        };
+      },
+      registerOnHide: (onHide) => {
+        hideHandlersRef.current.add(onHide);
+
+        return () => {
+          hideHandlersRef.current.delete(onHide);
         };
       },
     }),
@@ -63,6 +72,8 @@ export function KeptThreadLifecycleScope({
     if (visible) return;
 
     for (const dismiss of dismissals) dismiss();
+
+    for (const onHide of hideHandlersRef.current) onHide();
   }, [dismissals, id, visible]);
 
   useEffect(() => () => pluginPortalVisibility.forget(id), [id]);

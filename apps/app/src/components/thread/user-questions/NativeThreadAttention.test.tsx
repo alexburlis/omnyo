@@ -947,6 +947,10 @@ it.each(["answer", "skip"] as const)(
     await waitFor(() =>
       expect(sidebarThread()?.work?.primary.label).toBe("working"),
     );
+    expect(
+      client.getQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey)
+        ?.questions,
+    ).toEqual([]);
     expect(readPredictedInboxSnapshot(client)?.running).toMatchObject([
       { threadId: "thr_one", view: "running" },
     ]);
@@ -954,6 +958,10 @@ it.each(["answer", "skip"] as const)(
 
     await act(async () => rejectCommand(new Error("Answer delivery failed")));
 
+    expect(
+      client.getQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey)
+        ?.questions,
+    ).toHaveLength(1);
     expect(sidebarThread()).toEqual(waiting);
     expect(readPredictedInboxSnapshot(client)).toBe(inbox);
     expect(screen.getByTestId("native-question-banner")).toBeTruthy();

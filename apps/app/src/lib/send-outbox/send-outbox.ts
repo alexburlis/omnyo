@@ -508,6 +508,23 @@ export function subscribeOutboxChatAliases(listener: () => void): () => void {
 
 export async function retryOutboxEntry(submissionId: string): Promise<void> {
   const { drainer, store } = ensureRuntime();
+  let changed = false;
+
+  const nextSnapshot = snapshot.map((entry) => {
+    if (entry.submissionId === submissionId && entry.state.kind === "paused") {
+      changed = true;
+
+      return { ...entry, state: { kind: "waiting" as const } };
+    }
+
+    return entry;
+  });
+
+  if (changed) {
+    snapshot = nextSnapshot;
+
+    for (const listener of snapshotListeners) listener();
+  }
 
   await store.reset(submissionId);
   drainer.wake();

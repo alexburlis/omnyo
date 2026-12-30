@@ -1784,6 +1784,7 @@ export function NewThreadComposer({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isCopyingAttachmentsRef = useRef(false);
   const isSubmittingRef = useRef(false);
+  const clearEditorRef = useRef<(() => void) | null>(null);
 
   const addUploadedAttachment = useCallback(
     (attachment: PromptDraftAttachment) => {
@@ -2119,6 +2120,9 @@ export function NewThreadComposer({
             ? {
                 kind: "match",
                 clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
+                clearEditor: () => {
+                  clearEditorRef.current?.();
+                },
                 requireCleared: false,
               }
             : { kind: "none" },
@@ -2141,7 +2145,6 @@ export function NewThreadComposer({
         onPrepare: () => {
           if (explicitDraft === undefined) {
             isSubmittingRef.current = true;
-            setIsSubmitting(true);
           }
 
           return "continue";
@@ -2732,6 +2735,7 @@ export function NewThreadComposer({
           promptDraft={promptDraft}
           id={options.id}
           promptBoxRef={options.promptBoxRef}
+          clearEditorRef={clearEditorRef}
           focusRequest={promptBoxFocusRequest}
           onChange={promptDraft.setTextAndMentions}
           onSubmit={() => void handleSubmit(options.blockedReason ?? null)}

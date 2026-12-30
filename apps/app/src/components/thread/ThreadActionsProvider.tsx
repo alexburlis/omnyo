@@ -1,5 +1,5 @@
-import { flushSync } from "react-dom";
 import {
+  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -394,19 +394,19 @@ export function ThreadActionsProvider({
         destination,
         previousRoute,
         leave: () => {
-          flushSync(() => {
-            closePanesForThreads(familyIds);
-            optimisticLayout = store.get(splitLayoutAtom);
+          closePanesForThreads(familyIds);
+          optimisticLayout = store.get(splitLayoutAtom);
 
-            if (
-              destination !== null &&
-              viewedRouteRef.current === previousRoute
-            ) {
-              if (nextRoute === null) setRootComposeProjectId(thread.projectId);
-              viewedRouteRef.current = destination;
+          if (
+            destination !== null &&
+            viewedRouteRef.current === previousRoute
+          ) {
+            if (nextRoute === null) setRootComposeProjectId(thread.projectId);
+            viewedRouteRef.current = destination;
+            startTransition(() => {
               navigateImmediately(destination);
-            }
-          });
+            });
+          }
         },
         restore: () => {
           restoreLayout(optimisticLayout);
@@ -489,11 +489,7 @@ export function ThreadActionsProvider({
 
   const confirmDelete = useCallback(
     (target: ThreadDeleteDialogTarget) => {
-      if (
-        target.childSummaryState !== "ready" ||
-        (target.handoffDeletion && !target.handoffDeletion.token)
-      )
-        return;
+      if (target.handoffDeletion && !target.handoffDeletion.token) return;
       performDelete({
         childThreadsConfirmed: (target.childThreadCount ?? 0) > 0,
         closeDialog: closeDeleteDialog,

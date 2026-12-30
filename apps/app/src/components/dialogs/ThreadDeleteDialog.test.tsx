@@ -7,7 +7,7 @@ import { ThreadDeleteDialog } from "./ThreadDeleteDialog";
 
 afterEach(cleanup);
 
-it("waits for the server review and allows single chat deletion when ready", () => {
+it("allows confirming while loading and blocks only when failed or handoff token is missing", () => {
   const thread = makeThread();
   const onDelete = vi.fn();
   const props = { onDelete, onOpenChange: vi.fn() };
@@ -21,6 +21,7 @@ it("waits for the server review and allows single chat deletion when ready", () 
   );
 
   fireEvent.click(button());
+  expect(onDelete).toHaveBeenCalledTimes(1);
   view.rerender(
     <ThreadDeleteDialog
       {...props}
@@ -29,7 +30,7 @@ it("waits for the server review and allows single chat deletion when ready", () 
   );
   expect(screen.getByText(/Cancel and try again/)).toBeTruthy();
   fireEvent.click(button());
-  expect(onDelete).not.toHaveBeenCalled();
+  expect(onDelete).toHaveBeenCalledTimes(1);
   view.rerender(
     <ThreadDeleteDialog
       {...props}
@@ -37,7 +38,7 @@ it("waits for the server review and allows single chat deletion when ready", () 
     />,
   );
   fireEvent.click(button());
-  expect(onDelete).toHaveBeenCalledOnce();
+  expect(onDelete).toHaveBeenCalledTimes(2);
 });
 
 it("distinguishes every affected chat and only confirms a reviewed group", () => {

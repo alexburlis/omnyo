@@ -56,6 +56,7 @@ import { launchPendingChat } from "@/views/launch-pending-chat";
 import type { MachineRemovalStatus } from "@/lib/machine-removal-display";
 import { ThreadMachineStatus } from "@/components/promptbox/banner/ThreadMachineStatus";
 import {
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -400,7 +401,7 @@ async function runWhileFollowUpShortcutSending(
   }
 }
 
-export function ThreadDetailPromptArea({
+export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   ownerRecovery,
   activeBackgroundAgentCount,
   canRestoreEnvironment,
@@ -563,7 +564,6 @@ export function ThreadDetailPromptArea({
     beginEditQueuedMessage,
     beginQueuedMessageEditSave,
     promptDraft,
-    promptDraftInputEmpty,
     setBottomAttachmentError,
     bottomPendingUploads,
     captureBottomUploads,
@@ -1191,9 +1191,6 @@ export function ThreadDetailPromptArea({
 
   const setSelection = useQueuedComposerSelection(applySelection);
 
-  const hasPromptDraftInput =
-    !promptDraftInputEmpty || bottomPendingUploads.length > 0;
-
   const predictedSendWait = usePredictedSendWait({
     enabled:
       (submitMode.kind === "ready" ||
@@ -1211,20 +1208,28 @@ export function ThreadDetailPromptArea({
     if (sendWouldQueue) void LazyQueuedMessagesList.preload();
   }, [sendWouldQueue]);
 
-  const queueOnSend = sendWouldQueue && hasPromptDraftInput;
-
-  const canSubmitModifierShortcut =
-    !shouldHideComposer &&
-    canSubmitFollowUpShortcut({
-      hasPromptDraftInput,
-      isFollowUpSubmitting: false,
-      isQueueMutationPending: hasPromptDraftInput
-        ? false
-        : isQueueMutationPending,
-      queuedMessageCount: isHandoffSelection ? 0 : queuedMessages.length,
+  const computeCanModifierSubmit = useCallback(
+    (hasDraftInput: boolean) =>
+      !shouldHideComposer &&
+      canSubmitFollowUpShortcut({
+        hasPromptDraftInput: hasDraftInput,
+        isFollowUpSubmitting: false,
+        isQueueMutationPending: hasDraftInput ? false : isQueueMutationPending,
+        queuedMessageCount: isHandoffSelection ? 0 : queuedMessages.length,
+        runtimeDisplayStatus,
+        submitModeKind: submitMode.kind,
+      }),
+    [
+      isHandoffSelection,
+      isQueueMutationPending,
+      queuedMessages.length,
       runtimeDisplayStatus,
-      submitModeKind: submitMode.kind,
-    });
+      shouldHideComposer,
+      submitMode.kind,
+    ],
+  );
+
+  const canSubmitModifierShortcut = computeCanModifierSubmit(true);
 
   const followUpExecutionSelection = useMemo<FollowUpExecutionSelection>(() => {
     if (effectiveSelectedModel.length === 0) {
@@ -1408,12 +1413,12 @@ export function ThreadDetailPromptArea({
         clearDraft: {
           kind: "match",
           clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
+          clearEditor: () => {
+            clearEditorRef.current?.();
+          },
         },
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft: promptDraft.restoreFailedDraft,
-        onBeforeDispatch: () => {
-          clearEditorRef.current?.();
-        },
         onDispatch: async (submission, { markStaged }) => {
           if (
             capturedVoice === null &&
@@ -1753,7 +1758,13 @@ export function ThreadDetailPromptArea({
 
   const handleModifierSubmit = useCallback(
     async (options?: { sendNow?: true }) => {
-      if (!canSubmitModifierShortcut) {
+      const currentDraft = promptDraft.getCurrent();
+
+      const hasDraftInput =
+        !isPromptDraftInputEmpty(currentDraft) ||
+        bottomPendingUploads.length > 0;
+
+      if (!computeCanModifierSubmit(hasDraftInput)) {
         return;
       }
 
@@ -1761,7 +1772,6 @@ export function ThreadDetailPromptArea({
         promptDraft.storageKey,
       );
 
-      const currentDraft = promptDraft.getCurrent();
       const capturedUploads = captureBottomUploads();
 
       if (isHandoffSelection) {
@@ -1824,6 +1834,9 @@ export function ThreadDetailPromptArea({
         clearDraft: {
           kind: "match",
           clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
+          clearEditor: () => {
+            clearEditorRef.current?.();
+          },
         },
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft: promptDraft.restoreFailedDraft,
@@ -1837,9 +1850,6 @@ export function ThreadDetailPromptArea({
           });
 
           return shortcutRef.current?.kind === "draft" ? "continue" : "abort";
-        },
-        onBeforeDispatch: () => {
-          clearEditorRef.current?.();
         },
         onDispatch: async (submission) => {
           if (shortcutRef.current?.kind !== "draft") return;
@@ -1895,8 +1905,9 @@ export function ThreadDetailPromptArea({
     },
     [
       projectId,
+      bottomPendingUploads.length,
       captureBottomUploads,
-      canSubmitModifierShortcut,
+      computeCanModifierSubmit,
       createHandoffThread,
       followUpExecutionSelection,
       isHandoffSelection,
@@ -1991,11 +2002,11 @@ export function ThreadDetailPromptArea({
       canModifierSubmit: canSubmitModifierShortcut,
       steerActiveThreadOnEnter,
       submitMode,
-      sendWouldQueue: queueOnSend,
+      sendWouldQueue,
       threadRuntimeDisplayStatus: runtimeDisplayStatus,
     }),
     [
-      queueOnSend,
+      sendWouldQueue,
       canSubmitModifierShortcut,
       compactPromptPlaceholder,
       handleBottomComposerModifierSubmit,
@@ -3059,8 +3070,7 @@ export function ThreadDetailPromptArea({
       !hasMobileNeedsYou &&
       !shouldHideComposer &&
       readOnlyViewerPermission === null &&
-      !isHandoffSelection &&
-      !hasPromptDraftInput,
+      !isHandoffSelection,
   );
 
   const mobileNeedsYouRow =
@@ -3325,6 +3335,8 @@ export function ThreadDetailPromptArea({
         working={composerWorking}
         activePromptMode={isHandoffSelection ? null : activePromptMode}
         composer={shouldHideComposer ? null : bottomComposerConfig}
+        computeCanModifierSubmit={computeCanModifierSubmit}
+        sendWouldQueueWhenHasInput={sendWouldQueue}
         clearEditorRef={clearEditorRef}
         pluginComposerHost={normalPluginComposerHost}
         pluginComposerScope={normalPluginComposerHost.scope}
@@ -3360,4 +3372,4 @@ export function ThreadDetailPromptArea({
       {bottomContent}
     </>
   );
-}
+});

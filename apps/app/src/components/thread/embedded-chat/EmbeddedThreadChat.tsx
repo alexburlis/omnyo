@@ -1,3 +1,4 @@
+import { isPromptDraftInputEmpty } from "@/hooks/usePromptDraftStorage";
 import { useLiveThreadSpeed } from "@/hooks/useLiveThreadSpeed";
 import {
   capturePendingVoiceTranscriptions,
@@ -407,7 +408,6 @@ function EmbeddedThreadChatWithComposer({
     beginEditQueuedMessage,
     beginQueuedMessageEditSave,
     promptDraft,
-    promptDraftInputEmpty,
     setBottomAttachmentError,
     bottomPendingUploads,
     captureBottomUploads,
@@ -458,6 +458,7 @@ function EmbeddedThreadChatWithComposer({
     dismissInlineQueuedMessageEditor,
   });
 
+  const clearEditorRef = useRef<(() => void) | null>(null);
   const clearSubmittedDraft = promptDraft.clearIfCurrentMatches;
   const restoreFailedDraft = promptDraft.restoreFailedDraft;
 
@@ -633,6 +634,9 @@ function EmbeddedThreadChatWithComposer({
         clearDraft: {
           kind: "match",
           clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
+          clearEditor: () => {
+            clearEditorRef.current?.();
+          },
         },
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft: promptDraft.restoreFailedDraft,
@@ -686,23 +690,35 @@ function EmbeddedThreadChatWithComposer({
     [isProvisioning, sendQueuedMessageById],
   );
 
-  const hasPromptDraftInput =
-    !promptDraftInputEmpty || bottomPendingUploads.length > 0;
+  const computeCanModifierSubmit = useCallback(
+    (hasDraftInput: boolean) =>
+      canSubmitFollowUpShortcut({
+        hasPromptDraftInput: hasDraftInput,
+        isFollowUpSubmitting: false,
+        isQueueMutationPending: hasDraftInput ? false : isQueueMutationPending,
+        queuedMessageCount: queuedMessages.length,
+        runtimeDisplayStatus: displayStatus,
+        submitModeKind: submitMode.kind,
+      }),
+    [
+      displayStatus,
+      isQueueMutationPending,
+      queuedMessages.length,
+      submitMode.kind,
+    ],
+  );
 
-  const canSubmitModifierShortcut = canSubmitFollowUpShortcut({
-    hasPromptDraftInput,
-    isFollowUpSubmitting: false,
-    isQueueMutationPending: hasPromptDraftInput
-      ? false
-      : isQueueMutationPending,
-    queuedMessageCount: queuedMessages.length,
-    runtimeDisplayStatus: displayStatus,
-    submitModeKind: submitMode.kind,
-  });
+  const canSubmitModifierShortcut = computeCanModifierSubmit(true);
 
   const handleModifierSubmit = useCallback(
     (options?: { sendNow?: true }) => {
-      if (!canSubmitModifierShortcut) {
+      const currentDraft = promptDraft.getCurrent();
+
+      const hasDraftInput =
+        !isPromptDraftInputEmpty(currentDraft) ||
+        bottomPendingUploads.length > 0;
+
+      if (!computeCanModifierSubmit(hasDraftInput)) {
         return;
       }
 
@@ -713,12 +729,15 @@ function EmbeddedThreadChatWithComposer({
       void runComposerDraftSubmission({
         scope: composer.draftScope,
         conversation,
-        draft: promptDraft.getCurrent(),
+        draft: currentDraft,
         uploads: captureBottomUploads(),
         pendingVoice: capturedVoice,
         clearDraft: {
           kind: "match",
           clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
+          clearEditor: () => {
+            clearEditorRef.current?.();
+          },
         },
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft: promptDraft.restoreFailedDraft,
@@ -781,8 +800,9 @@ function EmbeddedThreadChatWithComposer({
     [
       composer.draftScope,
       conversation,
+      bottomPendingUploads.length,
       captureBottomUploads,
-      canSubmitModifierShortcut,
+      computeCanModifierSubmit,
       executionRequestFields,
       promptDraft,
       queuedMessages,
@@ -1158,6 +1178,8 @@ function EmbeddedThreadChatWithComposer({
         <LiveDraftFollowUpPromptBox
           promptBox={LazyFollowUpPromptBox}
           promptDraft={promptDraft}
+          clearEditorRef={clearEditorRef}
+          computeCanModifierSubmit={computeCanModifierSubmit}
           attachments={bottomAttachmentsConfig}
           attention={null}
           stack={null}

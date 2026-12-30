@@ -146,6 +146,35 @@ export function useScriptDecision(request: Approval) {
           input: { id: request.id, review: request.review, action },
           outputSchema: z.strictObject({ ok: z.literal(true) }),
         }),
+      onMutate: () => {
+        void client.cancelQueries({ queryKey: approvalsKey });
+
+        const previous = client.getQueriesData<z.infer<typeof requests>>({
+          queryKey: approvalsKey,
+        });
+
+        client.setQueriesData<z.infer<typeof requests>>(
+          { queryKey: approvalsKey },
+          (current) =>
+            current
+              ? {
+                  ...current,
+                  requests: current.requests.filter(
+                    (item) => item.id !== request.id,
+                  ),
+                }
+              : current,
+        );
+
+        return { previous };
+      },
+      onError: (_error, _action, context) => {
+        if (!context) return;
+
+        for (const [key, data] of context.previous) {
+          client.setQueryData(key, data);
+        }
+      },
       retry: false,
       gcTime: 0,
       networkMode: "always",

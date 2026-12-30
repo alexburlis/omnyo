@@ -56,7 +56,7 @@ export function ThreadDeleteDialogContent({
   const { handoffDeletion } = target;
 
   const blocked =
-    target.childSummaryState !== "ready" ||
+    target.childSummaryState === "failed" ||
     Boolean(handoffDeletion && !handoffDeletion.token);
 
   const label = handoffDeletion

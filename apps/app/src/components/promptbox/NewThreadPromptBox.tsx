@@ -162,6 +162,7 @@ interface NewThreadPromptBoxUIProps {
   dock?: NewChatDockConfig;
   dockPlacement?: NewChatDockPlacement;
   promptBoxRef?: RefObject<PromptBoxHandle | null>;
+  clearEditorRef?: { current: (() => void) | null };
 }
 
 function getNewThreadPromptPlaceholder(isProjectless: boolean): string {
@@ -195,9 +196,22 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   dock,
   dockPlacement,
   promptBoxRef: externalPromptBoxRef,
+  clearEditorRef,
 }: NewThreadPromptBoxUIProps) {
   const localPromptBoxRef = useRef<PromptBoxHandle>(null);
   const promptBoxRef = externalPromptBoxRef ?? localPromptBoxRef;
+
+  useEffect(() => {
+    if (!clearEditorRef) return;
+
+    clearEditorRef.current = () => {
+      promptBoxRef.current?.clearEditor();
+    };
+
+    return () => {
+      clearEditorRef.current = null;
+    };
+  }, [clearEditorRef, promptBoxRef]);
 
   useEffect(() => {
     if (focusRequest === undefined) return;

@@ -23,14 +23,6 @@ function element(): HTMLElement {
   return node;
 }
 
-function onlyTransition(): FakeTransition {
-  const transition = transitions[0];
-
-  if (transition === undefined) throw new Error("No view transition started");
-
-  return transition;
-}
-
 beforeEach(() => {
   transitions = [];
   reducedMotion = false;
@@ -63,7 +55,7 @@ afterEach(() => {
 });
 
 describe("runHomeSendTransition", () => {
-  it("carries the Home composer to the new chat's composer under one pane name", async () => {
+  it("navigates immediately without starting a blocking view transition", () => {
     const source = element();
     const target = element();
     const navigate = vi.fn();
@@ -77,69 +69,17 @@ describe("runHomeSendTransition", () => {
     });
 
     expect(name).toBe("omnyo-home-send-pane-left");
-    expect(source.style.viewTransitionName).toBe(name);
-    expect(document.documentElement.dataset.homeSend).toBe("travel");
-    expect(navigate).not.toHaveBeenCalled();
-
-    const updated = onlyTransition().update();
-
     expect(navigate).toHaveBeenCalledOnce();
+    expect(transitions).toHaveLength(0);
     expect(source.style.viewTransitionName).toBe("");
+    expect(document.documentElement.dataset.homeSend).toBeUndefined();
 
     arriveFromHomeSend("pending_1", target);
-    await updated;
-
-    expect(target.style.viewTransitionName).toBe(name);
-
-    onlyTransition().finish();
-    await Promise.resolve();
-    await Promise.resolve();
-
     expect(target.style.viewTransitionName).toBe("");
-    expect(document.documentElement.dataset.homeSend).toBeUndefined();
   });
 
-  it("crossfades without naming either composer under reduced motion", async () => {
+  it("navigates immediately regardless of reduced motion or view transition support", () => {
     reducedMotion = true;
-    const source = element();
-    const target = element();
-
-    runHomeSendTransition({
-      paneId: "pane",
-      source,
-      threadId: "pending_2",
-      navigate: vi.fn(),
-    });
-
-    expect(source.style.viewTransitionName).toBe("");
-    expect(document.documentElement.dataset.homeSend).toBe("reduced");
-
-    const updated = onlyTransition().update();
-    arriveFromHomeSend("pending_2", target);
-    await updated;
-
-    expect(target.style.viewTransitionName).toBe("");
-  });
-
-  it("stops holding the frame when the new chat does not arrive in time", async () => {
-    vi.useFakeTimers();
-    const navigate = vi.fn();
-
-    runHomeSendTransition({
-      paneId: "pane",
-      source: element(),
-      threadId: "pending_3",
-      navigate,
-    });
-
-    const updated = onlyTransition().update();
-    vi.advanceTimersByTime(150);
-
-    await expect(updated).resolves.toBeUndefined();
-    expect(navigate).toHaveBeenCalledOnce();
-  });
-
-  it("navigates at once without a Home composer or view transitions", () => {
     const navigate = vi.fn();
 
     runHomeSendTransition({
@@ -150,7 +90,6 @@ describe("runHomeSendTransition", () => {
     });
 
     expect(navigate).toHaveBeenCalledOnce();
-    expect(transitions).toHaveLength(0);
 
     Reflect.deleteProperty(document, "startViewTransition");
 

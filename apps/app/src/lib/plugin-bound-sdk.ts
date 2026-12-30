@@ -64,6 +64,10 @@ import {
   type ArchiveThreadsTransaction,
   type ThreadListMutationTransaction,
 } from "@/hooks/cache-owners/thread-state-cache-owner";
+import {
+  applyToCachedThreadListsAndSidebarNavigation,
+  getCachedSidebarNavigationThreads,
+} from "@/hooks/cache-owners/query-cache";
 
 import {
   runThreadMessageSend,
@@ -641,13 +645,94 @@ async function withSidebarGroupTransaction<T>(
   }
 }
 
+function optimisticSortKeyBetween(
+  previousKey: string | null | undefined,
+  nextKey: string | null | undefined,
+): string {
+  if (previousKey && nextKey) {
+    return previousKey < nextKey ? `${previousKey}m` : `${nextKey}m`;
+  }
+
+  if (previousKey) return `${previousKey}~`;
+
+  if (nextKey) return `0${nextKey}`;
+
+  return "a";
+}
+
+function beginOptimisticThreadOrder(
+  queryClient: QueryClient,
+  field: "pinSortKey" | "shelfSortKey",
+  args: {
+    threadId: string;
+    previousThreadId: string | null;
+    nextThreadId: string | null;
+  },
+): (() => void) | null {
+  const sidebarThreads = getCachedSidebarNavigationThreads(queryClient);
+  const byId = new Map(sidebarThreads.map((entry) => [entry.id, entry]));
+  const target = byId.get(args.threadId);
+
+  if (!target) return null;
+
+  const previousEntry = args.previousThreadId
+    ? byId.get(args.previousThreadId)
+    : undefined;
+
+  const nextEntry = args.nextThreadId ? byId.get(args.nextThreadId) : undefined;
+  const previousKey = target[field];
+
+  const optimisticKey = optimisticSortKeyBetween(
+    previousEntry?.[field],
+    nextEntry?.[field],
+  );
+
+  applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) =>
+    list.map((thread) =>
+      thread.id === args.threadId
+        ? { ...thread, [field]: optimisticKey }
+        : thread,
+    ),
+  );
+
+  return () => {
+    applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) =>
+      list.map((thread) =>
+        thread.id === args.threadId && thread[field] === optimisticKey
+          ? { ...thread, [field]: previousKey }
+          : thread,
+      ),
+    );
+  };
+}
+
 async function withThreadOrderResult<
   T extends Parameters<typeof applyThreadOrderResult>[0]["orderedRoots"],
->(queryClient: QueryClient, run: () => Promise<T>): Promise<T> {
-  const orderedRoots = await run();
-  applyThreadOrderResult({ queryClient, orderedRoots });
+>(
+  queryClient: QueryClient,
+  run: () => Promise<T>,
+  optimistic?: {
+    field: "pinSortKey" | "shelfSortKey";
+    args: {
+      threadId: string;
+      previousThreadId: string | null;
+      nextThreadId: string | null;
+    };
+  },
+): Promise<T> {
+  const rollback = optimistic
+    ? beginOptimisticThreadOrder(queryClient, optimistic.field, optimistic.args)
+    : null;
 
-  return orderedRoots;
+  try {
+    const orderedRoots = await run();
+    applyThreadOrderResult({ queryClient, orderedRoots });
+
+    return orderedRoots;
+  } catch (error) {
+    rollback?.();
+    throw error;
+  }
 }
 
 export function bindSdkToPlugin(
@@ -850,13 +935,17 @@ export function bindSdkToPlugin(
         );
       },
       reorderPinned(args) {
-        return withThreadOrderResult(queryClient, () =>
-          sdk.threads.reorderPinned(args),
+        return withThreadOrderResult(
+          queryClient,
+          () => sdk.threads.reorderPinned(args),
+          { field: "pinSortKey", args },
         );
       },
       experimental_reorderShelved(args) {
-        return withThreadOrderResult(queryClient, () =>
-          sdk.threads.experimental_reorderShelved(args),
+        return withThreadOrderResult(
+          queryClient,
+          () => sdk.threads.experimental_reorderShelved(args),
+          { field: "shelfSortKey", args },
         );
       },
       shelve(args) {

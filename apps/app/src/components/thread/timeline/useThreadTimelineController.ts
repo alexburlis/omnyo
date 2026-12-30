@@ -35,6 +35,7 @@ import {
 } from "@/hooks/queries/thread-queries";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import { useDocumentVisible } from "@/lib/document-visibility";
+import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
 import { recordTimelineGapTrace } from "@/lib/timeline-gap-trace";
 import {
   clearThreadOpenCachesForRuntimeChange,
@@ -726,16 +727,67 @@ export function useThreadTimelineController({
   );
 
   const hasLatestTimeline = latestTimeline !== undefined;
+  const keptLifecycle = useKeptThreadLifecycle();
+
+  useEffect(() => {
+    const registerOnHide = keptLifecycle?.registerOnHide;
+
+    if (!registerOnHide) return;
+
+    return registerOnHide(() => {
+      updateLoadedTimeline((current) => {
+        if (current.pages.length <= 1 || !current.latestTimeline) {
+          return current;
+        }
+
+        const reconciled = reconcileLoadedTimelinePages(
+          buildEmptyLoadedTimelineState(surfaceKey),
+          current.latestTimeline,
+          [],
+          surfaceKey,
+        );
+
+        return {
+          ...current,
+          loaded: reconciled.loaded,
+          pages: reconciled.pages,
+          ranges: reconciled.ranges,
+        };
+      });
+    });
+  }, [keptLifecycle, surfaceKey, updateLoadedTimeline]);
 
   useEffect(() => {
     if (!hasLatestTimeline || currentTracker.pages.length === 0) return;
-    rememberThreadTimelineVisitedPages(queryClient, threadId, {
-      historyGeneration,
-      historySnapshot: currentTracker.loaded.historySnapshot,
-      latestWindowEndSequence: currentTracker.loaded.latestWindowEndSequence,
-      pages: currentTracker.pages,
-      surfaceKey,
-    });
+
+    const persistVisitedPages = () => {
+      rememberThreadTimelineVisitedPages(queryClient, threadId, {
+        historyGeneration,
+        historySnapshot: currentTracker.loaded.historySnapshot,
+        latestWindowEndSequence: currentTracker.loaded.latestWindowEndSequence,
+        pages: currentTracker.pages,
+        surfaceKey,
+      });
+    };
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.requestIdleCallback === "function"
+    ) {
+      const idleId = window.requestIdleCallback(persistVisitedPages, {
+        timeout: 250,
+      });
+
+      return () => {
+        if (typeof window.cancelIdleCallback === "function") {
+          window.cancelIdleCallback(idleId);
+        }
+      };
+    }
+
+    const timerId = setTimeout(persistVisitedPages, 100);
+
+    return () => clearTimeout(timerId);
   }, [
     currentTracker.loaded.historySnapshot,
     currentTracker.loaded.latestWindowEndSequence,

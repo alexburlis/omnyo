@@ -137,6 +137,53 @@ function submissionIdOf(message: ThreadQueuedMessage): string | undefined {
   return message.content.find((part) => part.submissionId)?.submissionId;
 }
 
+const cachedPendingSubmissionRows = new Map<string, PendingSentMessage>();
+
+const MAX_CACHED_PENDING_SUBMISSION_ROWS = 256;
+
+function getOrBuildPendingSubmissionRow(args: {
+  threadId: string;
+  submissionId: string;
+  createdAt: number;
+  input: ThreadQueuedMessage["content"];
+}): PendingSentMessage {
+  const key = `${args.threadId}\0${args.submissionId}`;
+  const existing = cachedPendingSubmissionRows.get(key);
+
+  if (existing !== undefined) {
+    cachedPendingSubmissionRows.delete(key);
+    cachedPendingSubmissionRows.set(key, existing);
+
+    return existing;
+  }
+
+  const row = buildOptimisticUserMessageRow({
+    submissionId: args.submissionId,
+    createdAt: args.createdAt,
+    input: args.input,
+    clientRequestId: null,
+    mode: "auto",
+    threadId: args.threadId,
+    threadStatus: null,
+  });
+
+  const entry: PendingSentMessage = {
+    row,
+    accepted: false,
+    supersededAtSeq: null,
+  };
+
+  cachedPendingSubmissionRows.set(key, entry);
+
+  if (cachedPendingSubmissionRows.size > MAX_CACHED_PENDING_SUBMISSION_ROWS) {
+    const oldestKey = cachedPendingSubmissionRows.keys().next().value;
+
+    if (oldestKey !== undefined) cachedPendingSubmissionRows.delete(oldestKey);
+  }
+
+  return entry;
+}
+
 export function pendingTimelineSubmissions(
   threadId: string,
   status: ThreadRuntimeDisplayStatus | undefined,
@@ -154,17 +201,14 @@ export function pendingTimelineSubmissions(
     createdAt: number,
     input: ThreadQueuedMessage["content"],
   ) {
-    const row = buildOptimisticUserMessageRow({
+    const entry = getOrBuildPendingSubmissionRow({
+      threadId,
       submissionId,
       createdAt,
       input,
-      clientRequestId: null,
-      mode: "auto",
-      threadId,
-      threadStatus: null,
     });
 
-    rows.set(row.id, { row, accepted: false, supersededAtSeq: null });
+    rows.set(entry.row.id, entry);
   }
 
   for (const followUp of pendingFollowUps(threadId, staging, entries))

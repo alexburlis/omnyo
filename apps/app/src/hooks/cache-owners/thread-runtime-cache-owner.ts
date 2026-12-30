@@ -1,3 +1,4 @@
+import { startTransition } from "react";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { nanoid } from "nanoid";
 import type {
@@ -1910,7 +1911,8 @@ function isPlainUserQueuedMessage(message: ThreadQueuedMessage): boolean {
     message.payload.kind === "inline" &&
     message.initiator === "user" &&
     message.senderThreadId === null &&
-    message.messageSource === undefined
+    (message.messageSource === undefined ||
+      message.messageSource.kind === "user")
   );
 }
 
@@ -2479,14 +2481,20 @@ export function beginStopThreadTransaction({
     threadQueryKey(threadId),
   );
 
-  const listRollback = applyOptimisticStopRequest(queryClient, threadId);
+  let listRollback!: ReturnType<typeof applyOptimisticStopRequest>;
+  let inboxPrediction!: ReturnType<typeof predictInboxSnapshot>;
+
+  startTransition(() => {
+    listRollback = applyOptimisticStopRequest(queryClient, threadId);
+    inboxPrediction = predictInboxSnapshot(queryClient, (snapshot) =>
+      stopInboxTurn(snapshot, threadId),
+    );
+  });
 
   return {
     previousThread,
     listRollback,
-    inboxPrediction: predictInboxSnapshot(queryClient, (snapshot) =>
-      stopInboxTurn(snapshot, threadId),
-    ),
+    inboxPrediction,
     optimisticThreadDataUpdateCount: getQueryDataUpdateCount(
       queryClient,
       threadQueryKey(threadId),
