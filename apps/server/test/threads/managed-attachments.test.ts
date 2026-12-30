@@ -28,7 +28,7 @@ it.runIf(process.platform === "darwin")(
   "binds a private LAN upload to one session and verifies the staging pull through the coordinator",
   async () => {
     await withTestHarness(async (h) => {
-      const { host } = seedHostSession(h.deps, { id: "host-test" });
+      const { host, session } = seedHostSession(h.deps, { id: "host-test" });
       seedPrimaryHost(h.deps, host.id);
       const projectId = PERSONAL_PROJECT_ID;
 
@@ -83,6 +83,8 @@ it.runIf(process.platform === "darwin")(
 
       try {
         expect((await send(begin, false)).status).toBe(403);
+        expect((await send(begin)).status).toBe(409);
+        h.deps.hub.recordManagedFileSupport(session.id);
         const started = await send(begin);
         expect(started.status).toBe(200);
 
@@ -129,6 +131,12 @@ it.runIf(process.platform === "darwin")(
           lan.agent.destroy();
         }
 
+        const resumed = await send({ ...begin, resume: data.path });
+        expect(await resumed.json()).toEqual({ ready: true, path: data.path });
+        expect(
+          (await send({ ...begin, name: "changed.txt", resume: data.path }))
+            .status,
+        ).toBe(409);
         const stage = send({ action: "stage", path: data.path });
 
         const queued = await waitForQueuedCommand(
