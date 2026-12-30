@@ -4,6 +4,8 @@ import {
   getEnvironment,
   getHost,
   getLatestThreadSequence,
+  getProjectExecutionDefaults,
+  getLastStoredTurnRequestEvent,
   getThreadHistoryEpoch,
   listPendingInteractionsByThread,
   getNativeThreadImport,
@@ -66,6 +68,7 @@ import {
 import { sourceReady } from "./existing-overflow.js";
 import { idleHistory } from "./idle-move-history.js";
 import { idleConflict, idleMoveAttempt } from "./idle-move-state.js";
+import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
 import { buildExecutionOptionsNow } from "./thread-commands.js";
 import { isThreadContinuationInFlight } from "./thread-continuation-admission.js";
 import { withThreadContextClearGuard } from "./thread-context-mutation-guard.js";
@@ -259,7 +262,26 @@ function target(
     (provider !== providers.projectCheckout || !environment.isGitRepo)
   )
     idleConflict("Local edits are only available for Git checkouts.");
-  const execution = buildExecutionOptionsNow(deps, {}, { threadId: thread.id });
+
+  const defaults = getProjectExecutionDefaults(deps.db, {
+    projectId: thread.projectId,
+  });
+
+  const hasModel =
+    thread.modelOverride != null ||
+    getLastStoredTurnRequestEvent(deps.db, thread.id) !== null ||
+    defaults?.providerId === thread.providerId;
+
+  const execution = hasModel
+    ? buildExecutionOptionsNow(
+        deps,
+        {},
+        { threadId: thread.id, projectDefaults: defaults },
+      )
+    : {
+        model: null,
+        permissionMode: resolveExistingThreadPermissionMode(deps, thread.id),
+      };
 
   if (
     clampPermissionModeToCeiling({
@@ -292,6 +314,9 @@ function target(
 
   if (!record) idleConflict("Required workspace provider unavailable.");
   const selections = resolvePendingThreadSessionOptions(deps.db, thread.id);
+
+  if (execution.model === null && Object.keys(selections).length)
+    idleConflict("Choose a model to verify its options before moving.");
 
   return {
     execution,
@@ -446,6 +471,7 @@ async function prepareAndCommit(
       idleConflict("The agent is unavailable on the destination.");
 
     if (
+      execution.model !== null &&
       !(await probe.modelOffered({
         ...provider,
         model: execution.model,

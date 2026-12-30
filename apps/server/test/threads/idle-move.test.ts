@@ -124,6 +124,7 @@ function send(h: TestAppHarness, id: string, expectedEnvironmentId: string) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       input: textInput("What next?"),
+      model: "gpt-5",
       expectedEnvironmentId,
       mode: "auto",
     }),
@@ -425,6 +426,7 @@ async function finishWorkspace(h: TestAppHarness) {
 it("does not reserve a slot and keeps a subsequent wait on the chosen host", async () => {
   await withTestHarness(async (h) => {
     const { args, thread } = await setup(h, false);
+
     const hooks: { [K in PluginHookName]: PluginHookRegistration<K>[] } = {
       "message.dispatch": [
         {
@@ -436,6 +438,7 @@ it("does not reserve a slot and keeps a subsequent wait on the chosen host", asy
         },
       ],
     };
+
     setPluginHookProvider({
       listHooks: (hook) => hooks[hook],
       invokeHook: (_id, _label, run) => invokePluginInline(run),
@@ -522,6 +525,7 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
     seedHostSession(h.deps, { id: from, name: "Origin" });
     seedHostSession(h.deps, { id: to, name: "Target" });
     const { project, source } = seedProjectWithSource(h.deps, { hostId: from });
+
     const environment = seedEnvironment(h.deps, {
       hostId: from,
       projectId: project.id,
@@ -530,12 +534,15 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
       environmentProviderId: "project-checkout",
       environmentProviderPluginId: "environment-project-checkout",
     });
+
     const thread = seedThread(h.deps, {
       projectId: project.id,
       environmentId: environment.id,
       status: "idle",
     });
+
     const owner = { threadId: thread.id, ownerUserId: LOCAL_OWNER_USER_ID };
+
     const provider = installFakeEnvironmentProvider({
       id: "temporary-copy",
       pluginId: "environment-temporary-copy",
@@ -557,9 +564,11 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
         },
       }),
     });
+
     const listing = await listIdleMachines(h.deps, owner);
     expect(listing?.notice).toContain("Project files stay here");
     expect(provider.contexts).toHaveLength(0);
+
     const move = moveIdleThread(
       h.deps,
       {
@@ -574,6 +583,7 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
       },
       ready,
     );
+
     expect(await provider.waitForProvision()).toMatchObject({
       host: { id: to },
       inputs: { sourceHostId: from, folderSourceId: source.id },
