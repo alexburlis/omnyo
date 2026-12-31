@@ -610,6 +610,16 @@ function waitError(error: unknown, happened = false) {
   );
 }
 
+function explicitWaitLabel(wait: ExplicitWait) {
+  if (wait.cancelled) return "Cancelled · delivery unconfirmed";
+
+  if (wait.phase === "uncertain") return "Resume unconfirmed";
+
+  if (wait.phase === "claimed") return "Resuming";
+
+  return "Resumes automatically";
+}
+
 function ExplicitWaitRow({
   wait,
   now,
@@ -643,13 +653,7 @@ function ExplicitWaitRow({
       status={`${wait.met} of ${wait.total} received`}
       detail={
         <>
-          {wait.cancelled
-            ? "Cancelled · delivery unconfirmed"
-            : phase === "uncertain"
-              ? "Resume unconfirmed"
-              : phase === "claimed"
-                ? "Resuming"
-                : "Waiting"}
+          {explicitWaitLabel(wait)}
           {" · "}Deadline <WaitTime at={wait.deadline} now={now} />
         </>
       }
@@ -1054,6 +1058,38 @@ export function ThreadInboxReason({
       : null,
   );
 
+  function waitStripLabel() {
+    if (delegated) return "Dependencies";
+
+    if (waitCount === 0) return "Waiting";
+
+    if (waitCount > 1) return `Waiting on ${waitCount} items`;
+
+    if (waitingReason !== null) return "Waiting on 1 item";
+
+    if (explicitWait) return explicitWaitLabel(explicitWait);
+
+    const [wait] = actionableWaits;
+
+    if (wait?.kind === "report") return "Waiting on you";
+
+    if (hasLinkedReason && wait?.status === "live") {
+      if (
+        wait.kind === "check" &&
+        wait.nextCheckAt !== null &&
+        (wait.deadline === null || wait.nextCheckAt < wait.deadline)
+      )
+        return "Checks automatically";
+
+      if (wait.kind === "chat" || wait.kind === "event" || wait.kind === "join")
+        return "Resumes automatically";
+    }
+
+    return "Waiting on 1 item";
+  }
+
+  const waitLabel = waitStripLabel();
+
   const waitingRegistered = useRegisterComposerStripItem(
     section === "waiting" && hasWaitingContent
       ? {
@@ -1063,7 +1099,7 @@ export function ThreadInboxReason({
           drawerGroup: "waits",
           tone: "neutral",
           badgeCount: Math.max(1, waitCount),
-          version: `${delegated}:${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${explicitWait?.waitId ?? ""}:${waitAction.isError}:${waitAction.variables?.waitId ?? ""}:${waitAction.variables?.action ?? ""}`,
+          version: `${waitLabel}:${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${JSON.stringify(explicitWait)}:${waitAction.isError}:${waitAction.variables?.waitId ?? ""}:${waitAction.variables?.action ?? ""}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
             <ComposerStripButton
               drawerOpen={drawerOpen}
@@ -1076,13 +1112,7 @@ export function ThreadInboxReason({
                 aria-hidden="true"
               />
               <span className="min-w-0 truncate">
-                <span className="font-medium text-foreground">
-                  {delegated
-                    ? "Dependencies"
-                    : waitCount > 0
-                      ? `Waiting on ${waitCount} ${waitCount === 1 ? "item" : "items"}`
-                      : "Waiting"}
-                </span>
+                <span className="font-medium text-foreground">{waitLabel}</span>
                 {waitingReason !== null
                   ? ` · ${waitingReason.text}`
                   : explicitWait !== null

@@ -15,6 +15,8 @@ import type {
   InboxSnapshot,
   InboxWaitView,
 } from "@omnyo/domain";
+import { ComposerChromeProvider } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerUnifiedStrip } from "@/components/promptbox/chrome/ComposerUnifiedStrip";
 import { ThreadInboxReason } from "./ThreadInboxReason";
 import type { ComponentProps } from "react";
 
@@ -74,6 +76,8 @@ function show(
   entry: InboxEntry | null,
   threadId = "root",
   parentThreadId: string | null = null,
+  section: "all" | "waiting" = "all",
+  client = new QueryClient(),
 ) {
   mocks.snapshot = {
     revision: "one",
@@ -95,8 +99,17 @@ function show(
   };
 
   return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ThreadInboxReason threadId={threadId} parentThreadId={parentThreadId} />
+    <QueryClientProvider client={client}>
+      <ComposerChromeProvider enabled={section === "waiting"}>
+        <ThreadInboxReason
+          threadId={threadId}
+          parentThreadId={parentThreadId}
+          section={section}
+        />
+        {section === "waiting" ? (
+          <ComposerUnifiedStrip showPanelsSlot={false} />
+        ) : null}
+      </ComposerChromeProvider>
     </QueryClientProvider>,
   );
 }
@@ -175,6 +188,126 @@ afterEach(() => {
 });
 
 describe("ThreadInboxReason compact waits", () => {
+  it.each([
+    ["report", "Waiting on you"],
+    ["chat", "Resumes automatically"],
+    ["event", "Resumes automatically"],
+    ["join", "Resumes automatically"],
+    ["check", "Checks automatically", -60000],
+    ["check", "Waiting on 1 item", 0],
+    ["check", "Waiting on 1 item", 60000],
+    ["date", "Waiting on 1 item"],
+  ] as const)(
+    "labels the %s wait before opening the drawer",
+    async (kind, label, offset = 0) => {
+      const wait = {
+        ...chatWait("build", "Build result", []),
+        kind,
+        deadline: confirmed.deadline,
+        nextCheckAt: kind === "check" ? confirmed.deadline + offset : null,
+      };
+
+      mocks.waits.mockResolvedValue({ waits: [wait] });
+      show(
+        entry({
+          state: "waiting",
+          reason: { kind: "wait", threadId: "root", text: wait.forText },
+        }),
+        "root",
+        null,
+        "waiting",
+      );
+
+      const toggle = await screen.findByRole("button", {
+        name: `${label} · Build result`,
+      });
+
+      fireEvent.click(toggle);
+
+      const cancel = screen.getByRole("button", {
+        name: "Cancel wait: Build result",
+      });
+
+      expect(
+        Boolean(
+          screen.queryByRole("button", { name: "It happened: Build result" }),
+        ),
+      ).toBe(kind === "report");
+      fireEvent.keyDown(cancel, { key: "Escape" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    },
+  );
+
+  it.each([
+    ["waiting", "Resumes automatically"],
+    ["claimed", "Resuming"],
+    ["uncertain", "Resume unconfirmed"],
+  ] as const)(
+    "shows the %s delivery phase in the collapsed strip",
+    async (phase, label) => {
+      mocks.waits.mockResolvedValue(explicit({ ...confirmed, phase }));
+      show(null, "root", null, "waiting");
+
+      expect(
+        await screen.findByRole("button", {
+          name: `${label} · ${confirmed.nextStep}`,
+        }),
+      ).toBeTruthy();
+    },
+  );
+
+  it("does not promise a resume when the chat needs an answer", async () => {
+    mocks.waits.mockResolvedValue({
+      waits: [chatWait("build", "Build result", [])],
+    });
+    show(entry(), "root", null, "waiting");
+
+    expect(
+      await screen.findByRole("button", {
+        name: "Waiting on 1 item · Build result",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("removes the cancel action when a mixed wait is cancelled during delivery", async () => {
+    const client = new QueryClient();
+    const waits = [chatWait("build", "Build result", [])];
+    mocks.waits.mockResolvedValue({ ...explicit(confirmed), waits });
+    show(null, "root", null, "waiting", client);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Waiting on 2 items/u }),
+    );
+    const name = `Cancel wait: ${confirmed.nextStep}`;
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+    client.setQueriesData(
+      {},
+      {
+        ...explicit({ ...confirmed, phase: "uncertain", cancelled: true }),
+        waits,
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    });
+    expect(screen.getByText(/Cancelled · delivery unconfirmed/u)).toBeTruthy();
+  });
+
+  it("keeps the count for a mix of automatic and manual waits", async () => {
+    mocks.waits.mockResolvedValue({
+      waits: [
+        chatWait("build", "Build result", []),
+        { ...chatWait("owner", "Review", []), kind: "report" },
+      ],
+    });
+    show(null, "root", null, "waiting");
+
+    expect(
+      await screen.findByRole("button", { name: /Waiting on 2 items/u }),
+    ).toBeTruthy();
+  });
+
   it("shows a confirmed wait without an Inbox entry and cancels only its generation", async () => {
     mocks.waits
       .mockResolvedValueOnce(explicit(confirmed))
