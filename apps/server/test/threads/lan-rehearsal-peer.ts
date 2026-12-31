@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -171,19 +171,63 @@ export async function nativeParticipants(
     throw new Error("Select an eligible private interface");
   const roles = ["sender", "target"] as const;
   const pins = new Map<string, Participant>();
+  const peerCerts: string[] = [];
 
   for (const role of roles) {
-    const value = physical
-      ? process.env["OMNYO_LAN_" + role.toUpperCase() + "_PIN"]
-      : execFileSync(process.execPath, [bundle, root, role, "pair"], {
+    let value: string | undefined;
+    let certPem: string;
+
+    if (physical) {
+      value = process.env["OMNYO_LAN_" + role.toUpperCase() + "_PIN"];
+      const rawCert = process.env["OMNYO_LAN_" + role.toUpperCase() + "_CERT"];
+
+      if (!rawCert) {
+        throw new Error(`Missing certificate for ${role}`);
+      }
+
+      certPem = rawCert.includes("BEGIN CERTIFICATE")
+        ? rawCert
+        : Buffer.from(rawCert, "base64").toString("utf8");
+    } else {
+      const output = execFileSync(
+        process.execPath,
+        [bundle, root, role, "pair"],
+        {
           encoding: "utf8",
           timeout: 10000,
-        })
-          .trim()
-          .split(" ")
-          .at(-1);
+        },
+      ).trim();
 
-    pins.set(pin.parse(value), role);
+      const pinLine = output
+        .split(/\r?\n/u)
+        .find((line) => line.startsWith(`LAN_PUBLIC_PIN ${role} `));
+
+      const certLine = output
+        .split(/\r?\n/u)
+        .find((line) => line.startsWith(`LAN_PUBLIC_CERT ${role} `));
+
+      value = pinLine?.split(" ").at(-1);
+      const certB64 = certLine?.split(" ").at(-1);
+
+      if (!certB64) {
+        throw new Error(`Missing public certificate for ${role}`);
+      }
+
+      certPem = Buffer.from(certB64, "base64").toString("utf8");
+    }
+
+    const parsedPin = pin.parse(value);
+
+    const actualPin = new X509Certificate(certPem).fingerprint256
+      .replaceAll(":", "")
+      .toLowerCase();
+
+    if (actualPin !== parsedPin) {
+      throw new Error(`Certificate pin mismatch for ${role}`);
+    }
+
+    pins.set(parsedPin, role);
+    peerCerts.push(certPem);
   }
 
   if (pins.size !== 2) throw new Error("Use different identities for each Mac");
@@ -192,25 +236,52 @@ export async function nativeParticipants(
     namedCurve: "prime256v1",
   }).privateKey.export({ format: "pem", type: "pkcs8" });
 
-  const cert = execFileSync(
-    "/usr/bin/openssl",
+  const opensslConfigPath = join(root, "coordinator-openssl.cnf");
+  await writeFile(
+    opensslConfigPath,
     [
-      "req",
-      "-new",
-      "-x509",
-      "-key",
-      "/dev/stdin",
-      "-subj",
-      "/CN=coordinator.rehearsal.invalid",
-      "-days",
-      "1",
-    ],
-    { input: key, encoding: "utf8", timeout: 5000 },
+      "[req]",
+      "distinguished_name = req_distinguished_name",
+      "x509_extensions = v3_req",
+      "prompt = no",
+      "[req_distinguished_name]",
+      "CN = coordinator.rehearsal.invalid",
+      "[v3_req]",
+      `subjectAltName = DNS:coordinator.rehearsal.invalid,IP:${host}`,
+      "",
+    ].join("\n"),
+    { mode: 0o600, flag: "wx" },
   );
+
+  let cert: string;
+
+  try {
+    cert = execFileSync(
+      "/usr/bin/openssl",
+      [
+        "req",
+        "-new",
+        "-x509",
+        "-key",
+        "/dev/stdin",
+        "-days",
+        "1",
+        "-extensions",
+        "v3_req",
+        "-config",
+        opensslConfigPath,
+      ],
+      { input: key, encoding: "utf8", timeout: 5000 },
+    );
+  } finally {
+    await unlink(opensslConfigPath).catch(() => undefined);
+  }
 
   const publicPin = new X509Certificate(cert).fingerprint256
     .replaceAll(":", "")
     .toLowerCase();
+
+  const publicCertB64 = Buffer.from(cert, "utf8").toString("base64");
 
   const peers = new Map<Participant, Peer>();
   const addresses = new Set<string>();
@@ -220,9 +291,10 @@ export async function nativeParticipants(
   const server = createServer({
     key,
     cert,
+    ca: peerCerts,
     minVersion: "TLSv1.3",
     requestCert: true,
-    rejectUnauthorized: false,
+    rejectUnauthorized: true,
     handshakeTimeout: 5000,
   });
 
@@ -289,15 +361,24 @@ export async function nativeParticipants(
     if (physical) {
       await writeFile(
         join(root, "pairing.json"),
-        JSON.stringify({ host, port, publicPin }),
+        JSON.stringify({ host, port, publicPin, cert: publicCertB64 }),
         { mode: 0o600, flag: "wx" },
       );
-      console.log("LAN_WAITING", host, port, publicPin);
+      console.log("LAN_WAITING", host, port, publicPin, publicCertB64);
     } else
       for (const role of roles) {
         const child = spawn(
           process.execPath,
-          [bundle, root, role, "native-smoke", host, String(port), publicPin],
+          [
+            bundle,
+            root,
+            role,
+            "native-smoke",
+            host,
+            String(port),
+            publicPin,
+            publicCertB64,
+          ],
           {
             env: { PATH: process.env.PATH },
             stdio: ["ignore", "ignore", "inherit"],

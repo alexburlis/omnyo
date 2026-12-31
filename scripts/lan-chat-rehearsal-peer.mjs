@@ -63,6 +63,11 @@ if (scale === "pair") {
     role,
     new X509Certificate(cert).fingerprint256.replaceAll(":", "").toLowerCase(),
   );
+  console.log(
+    "LAN_PUBLIC_CERT",
+    role,
+    Buffer.from(cert, "utf8").toString("base64"),
+  );
   process.exit(0);
 }
 
@@ -74,18 +79,35 @@ async function pair() {
   assert(host !== "127.0.0.1" && onLocalNetwork(host));
   assert(/^[a-f0-9]{64}$/u.test(coordinatorPin));
   assert(Number.isInteger(Number(port)) && +port >= 1024 && +port <= 65535);
+  const coordinatorCertB64 = process.argv[8];
+  assert(
+    typeof coordinatorCertB64 === "string" && coordinatorCertB64.length > 0,
+  );
+
+  const coordinatorCert = Buffer.from(coordinatorCertB64, "base64").toString(
+    "utf8",
+  );
+
+  const expectedCoordinatorPin = new X509Certificate(
+    coordinatorCert,
+  ).fingerprint256
+    .replaceAll(":", "")
+    .toLowerCase();
+
+  assert(expectedCoordinatorPin === coordinatorPin);
   const info = await fs.lstat(identityPath);
   assert(info.isFile() && info.nlink === 1 && !(info.mode & 0o077));
   const pem = await fs.readFile(identityPath);
 
-  // SAFETY: The self-signed coordinator is trusted only by the exact certificate pin shared before launch.
+  // SAFETY: The self-signed coordinator is trusted strictly via its pinned certificate PEM.
   const socket = connect({
     host,
     port: Number(port),
     minVersion: "TLSv1.3",
     key: pem,
     cert: pem,
-    rejectUnauthorized: false,
+    ca: coordinatorCert,
+    rejectUnauthorized: true,
   });
 
   socket.setTimeout(15000, () => socket.destroy());

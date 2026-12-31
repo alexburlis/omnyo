@@ -98,6 +98,27 @@ describe("command-phase and benign exit-1 probes", () => {
     expect(isBenignNonZeroCommandExit(command, exitCode, output)).toBe(false);
     expect(isSearchNoMatchCommand(command, exitCode, output)).toBe(false);
   });
+
+  it("handles redirect stripping edge cases and pathological whitespace linearly", () => {
+    expect(isBenignNonZeroCommandExit("rg foo src/ 2>&1", 1, "")).toBe(true);
+    expect(isBenignNonZeroCommandExit("rg foo src/ 2> /dev/null", 1, "")).toBe(
+      true,
+    );
+    expect(isBenignNonZeroCommandExit("rg foo src/ &> /dev/null", 1, "")).toBe(
+      true,
+    );
+    expect(isBenignNonZeroCommandExit("rg foo src/ 2>/dev/null2", 1, "")).toBe(
+      false,
+    );
+
+    const tabs = "\t".repeat(50_000);
+    const start = performance.now();
+    expect(classifyShellCommandPhase(`rg foo${tabs}&& pnpm test`)).toBe("test");
+    expect(
+      isBenignNonZeroCommandExit(`rg foo${tabs}2>${tabs}/dev/null`, 1, ""),
+    ).toBe(true);
+    expect(performance.now() - start).toBeLessThan(250);
+  });
 });
 
 describe("analyzeWorkFailureRecovery", () => {

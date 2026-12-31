@@ -51,7 +51,7 @@
     "@omnyo/domain": "workspace:*",
     "@omnyo/host-daemon-contract": "workspace:*",
     "@omnyo/provider-bridge-protocol": "workspace:*",
-    "hono": "^4.13.18",
+    "hono": "^4.13.28",
     "zod": "^4.3.6"
   },
   "devDependencies": {
