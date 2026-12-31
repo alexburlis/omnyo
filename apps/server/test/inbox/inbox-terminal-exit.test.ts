@@ -18,9 +18,7 @@ import {
   type Thread,
 } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { hostDaemonOnlineRpcResponseMessageSchema } from "@omnyo/host-daemon-contract";
-import { healthAnswer } from "../helpers/provider-model-catalogs.js";
+import { describe, expect, it, vi } from "vitest";
 import {
   getWait,
   getOpenTurnMark,
@@ -53,6 +51,7 @@ import { withTestHarness } from "../helpers/test-app.js";
 import {
   acceptSteer,
   agentRequest,
+  answerRetryHealthChecks,
   entryOf,
   ownerRequest,
   snapshot,
@@ -155,27 +154,8 @@ function storedResult(world: InboxWorld, waitId: string): string | null {
 }
 
 async function submitExits(world: InboxWorld, thread: Thread, count: number) {
-  const { db, deps, hub } = world.harness;
-  const send = hub.requestHostOnlineRpc.bind(hub);
-
-  const rpc = vi
-    .spyOn(hub, "requestHostOnlineRpc")
-    .mockImplementation(async (args) => {
-      const { command, requestId } = args.message;
-
-      if (command.type !== "provider.health") return send(args);
-
-      return hostDaemonOnlineRpcResponseMessageSchema.parse({
-        type: "host-rpc.response",
-        requestId,
-        commandType: command.type,
-        ...healthAnswer("ready"),
-      });
-    });
-
-  onTestFinished(() => {
-    rpc.mockRestore();
-  });
+  const { db, deps } = world.harness;
+  answerRetryHealthChecks(world);
 
   await ownerSend(world, thread.id, "Run the jobs");
   const turn = await startSubmittedTurn(world, thread.id);
