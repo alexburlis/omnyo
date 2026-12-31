@@ -2068,80 +2068,90 @@ describe("Codex goal explicit waits", () => {
     });
   });
 
-  it("supersedes a claimed automatic resume after competing_turn from a provider continuation", async () => {
-    await withTestHarness(async (harness) => {
-      const world = seedInboxWorld(harness, HOST_ID);
-      enableWaits(world);
-      const root = seedChat(world);
-      const providerThreadId = world.providerThreadIds.get(root.id)!;
+  it.each(["before", "after"] as const)(
+    "supersedes an automatic resume when competing_turn arrives %s the provider turn",
+    async (order) => {
+      await withTestHarness(async (harness) => {
+        const world = seedInboxWorld(harness, HOST_ID);
+        enableWaits(world);
+        const root = seedChat(world);
+        const providerThreadId = world.providerThreadIds.get(root.id)!;
 
-      await ownerSend(world, root.id, "Start goal work");
-      const first = await startSubmittedTurn(world, root.id);
-      const job1 = seedTerminal(world, root);
+        await ownerSend(world, root.id, "Start goal work");
+        const first = await startSubmittedTurn(world, root.id);
+        const job1 = seedTerminal(world, root);
 
-      const proposal1 = await yieldFor(world, first, [
-        { kind: "terminal", id: job1.id },
-      ]);
+        const proposal1 = await yieldFor(world, first, [
+          { kind: "terminal", id: job1.id },
+        ]);
 
-      if (proposal1.kind !== "yielding") throw new Error("Expected yielding");
+        if (proposal1.kind !== "yielding") throw new Error("Expected yielding");
 
-      deliverExit(world, job1, { exitCode: 0 });
-      await settleDispatch(world);
+        deliverExit(world, job1, { exitCode: 0 });
+        await settleDispatch(world);
 
-      const queued = await waitForQueuedCommand(
-        harness,
-        ({ command }) =>
-          command.type === "turn.submit" && command.threadId === root.id,
-      );
+        const queued = await waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "turn.submit" && command.threadId === root.id,
+        );
 
-      expect(getWait(harness.db, proposal1.waitId)?.explicitPhase).toBe(
-        "claimed",
-      );
+        expect(getWait(harness.db, proposal1.waitId)?.explicitPhase).toBe(
+          "claimed",
+        );
 
-      const goalTurnId = "turn-goal-race";
-      await postDaemonEvents(world, [
-        {
-          threadId: root.id,
-          event: {
-            type: "turn/started",
+        const reject = () =>
+          reportQueuedCommandError(harness, queued, {
+            errorCode: "competing_turn",
+            errorMessage: `Refusing to start a competing turn for thread "${root.id}" while another turn is active or starting`,
+          });
+
+        if (order === "before") await reject();
+
+        const goalTurnId = "turn-goal-race";
+        await postDaemonEvents(world, [
+          {
             threadId: root.id,
-            providerThreadId,
-            scope: turnScope(goalTurnId),
+            event: {
+              type: "turn/started",
+              threadId: root.id,
+              providerThreadId,
+              scope: turnScope(goalTurnId),
+            },
           },
-        },
-      ]);
-      expect(getWait(harness.db, proposal1.waitId)?.explicitPhase).toBe(
-        "claimed",
-      );
+        ]);
 
-      await reportQueuedCommandError(harness, queued, {
-        errorCode: "competing_turn",
-        errorMessage: `Refusing to start a competing turn for thread "${root.id}" while another turn is active or starting`,
+        if (order === "after") {
+          expect(getWait(harness.db, proposal1.waitId)?.explicitPhase).toBe(
+            "claimed",
+          );
+          await reject();
+        }
+
+        expect(getWait(harness.db, proposal1.waitId)).toMatchObject({
+          explicitPhase: "closed",
+          status: "closed",
+          closedReason: "superseded",
+          explicitDelivery: null,
+        });
+        expect(getExplicitClaim(harness.db, root.id)).toBeNull();
+        expect(getThread(harness.db, root.id)?.status).toBe("active");
+
+        const job2 = seedTerminal(world, root);
+
+        const proposal2 = await yieldFor(
+          world,
+          { threadId: root.id, turnId: goalTurnId },
+          [{ kind: "terminal", id: job2.id }],
+        );
+
+        expect(proposal2.kind).toBe("yielding");
+
+        if (proposal2.kind !== "yielding") throw new Error("Expected yielding");
+        expect(getWait(harness.db, proposal2.waitId)?.explicitPhase).toBe(
+          "waiting",
+        );
       });
-
-      expect(getWait(harness.db, proposal1.waitId)).toMatchObject({
-        explicitPhase: "closed",
-        status: "closed",
-        closedReason: "superseded",
-        explicitDelivery: null,
-      });
-      expect(getExplicitClaim(harness.db, root.id)).toBeNull();
-      expect(getThread(harness.db, root.id)?.status).toBe("active");
-
-      const job2 = seedTerminal(world, root);
-
-      const proposal2 = await yieldFor(
-        world,
-        { threadId: root.id, turnId: goalTurnId },
-        [{ kind: "terminal", id: job2.id }],
-      );
-
-      expect(proposal2.kind).toBe("yielding");
-
-      if (proposal2.kind !== "yielding") throw new Error("Expected yielding");
-      expect(getWait(harness.db, proposal2.waitId)?.explicitPhase).toBe(
-        "waiting",
-      );
-    });
-  });
+    },
+  );
 });

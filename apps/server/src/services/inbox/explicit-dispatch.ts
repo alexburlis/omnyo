@@ -61,7 +61,7 @@ import {
   validateEventKey,
   eventSourceHealth,
 } from "./event-sources.js";
-import { mayReadChatResult } from "./chat-requests.js";
+import { bindChatRequests, mayReadChatResult } from "./chat-requests.js";
 
 type Access = Pick<AppDeps, "db" | "config" | "hub">;
 
@@ -208,7 +208,7 @@ export function inspectExplicitResults(
   return { results, pending };
 }
 
-function current(db: DbQueryConnection, threadId: string) {
+export function getOpenExplicitWait(db: DbQueryConnection, threadId: string) {
   return db
     .select()
     .from(threadWaits)
@@ -233,7 +233,10 @@ export function readExplicitWait(
   };
 
   const claim = getExplicitClaim(db, threadId);
-  const wait = claim ? getWait(db, claim.waitId) : current(db, threadId);
+
+  const wait = claim
+    ? getWait(db, claim.waitId)
+    : getOpenExplicitWait(db, threadId);
 
   if (!wait?.deadline) return result;
   const conditions = listConditions(db, [wait.id]);
@@ -383,7 +386,7 @@ export function registerExplicitYield(
       ? JSON.parse(prior.yieldResponse)
       : reject("Conflicting request key.");
 
-  if (current(db, threadId) || getExplicitClaim(db, threadId))
+  if (getOpenExplicitWait(db, threadId) || getExplicitClaim(db, threadId))
     return reject("A wait is already active.");
 
   if (
@@ -536,7 +539,7 @@ export function finishYield(
   args: { threadId: string; turnId?: string; outcome: string; now: number },
   runningIds: string[],
 ): boolean {
-  const wait = current(db, args.threadId);
+  const wait = getOpenExplicitWait(db, args.threadId);
 
   if (wait?.explicitPhase !== "yielding") return false;
 
@@ -574,7 +577,7 @@ export function cancelExplicitWaitForStop(
   db: DbQueryConnection,
   args: Target,
 ): void {
-  const wait = current(db, args.threadId);
+  const wait = getOpenExplicitWait(db, args.threadId);
 
   if (!wait) return;
   release(db, wait, args.now, "stop");
@@ -590,7 +593,7 @@ export function supersedeExplicitWaitForProviderTurnStart(
     allowAutomaticClaim?: boolean;
   },
 ): boolean {
-  const wait = current(db, args.threadId);
+  const wait = getOpenExplicitWait(db, args.threadId);
 
   if (!wait || wait.ownerTurnId === args.turnId) return false;
 
@@ -598,7 +601,8 @@ export function supersedeExplicitWaitForProviderTurnStart(
     wait.explicitPhase === "waiting" ||
     (args.allowAutomaticClaim === true &&
       wait.explicitPhase === "claimed" &&
-      wait.explicitDelivery?.kind === "automatic");
+      wait.explicitDelivery?.kind === "automatic" &&
+      wait.explicitDelivery.delivery === "unsent");
 
   if (!canSupersede) return false;
 
@@ -616,6 +620,14 @@ export function supersedeExplicitWaitForProviderTurnStart(
   );
   release(db, wait, args.now, { turnId: args.turnId });
 
+  if (wait.ownerTurnId) {
+    bindChatRequests(db, {
+      threadId: args.threadId,
+      turnId: args.turnId,
+      predecessorTurnId: wait.ownerTurnId,
+    });
+  }
+
   return true;
 }
 
@@ -623,7 +635,7 @@ export function cancelExplicitGeneration(
   db: DbQueryConnection,
   args: Target & { waitId: string; generation: number },
 ): boolean {
-  const wait = current(db, args.threadId);
+  const wait = getOpenExplicitWait(db, args.threadId);
 
   if (!wait || wait.id !== args.waitId || wait.generation !== args.generation)
     return false;
@@ -686,7 +698,7 @@ export function prepareExplicitDispatch(
   args: Dispatch,
 ): Prepared {
   const { threadId, kind, now, deps } = args;
-  const wait = current(db, threadId);
+  const wait = getOpenExplicitWait(db, threadId);
   const claim = getExplicitClaim(db, threadId);
 
   if (claim?.delivery === "sent") return { kind: "blocked" };
@@ -773,7 +785,7 @@ export function fenceExplicitSend(
   db: DbQueryConnection,
   args: Target & { requestId: string; deps: Access },
 ): boolean {
-  const wait = current(db, args.threadId);
+  const wait = getOpenExplicitWait(db, args.threadId);
 
   if (
     wait?.explicitPhase !== "claimed" ||
@@ -883,7 +895,7 @@ export function reconcileExplicitWait(
 
   return db.transaction(
     (tx) => {
-      const wait = current(tx, threadId);
+      const wait = getOpenExplicitWait(tx, threadId);
 
       if (!wait) return false;
 

@@ -1,12 +1,13 @@
 import { performance } from "node:perf_hooks";
 import { Buffer } from "node:buffer";
-import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import {
   appendDaemonEventsInTransaction,
   appendRetainedDaemonEventsInTransaction,
   deriveStoredEventItemFields,
   getThread,
   findLastRootStoredTurnStarted,
+  findLatestUnresolvedClientTurnRequestIdAfterSequence,
   getLastStoredTurnRequestEvent,
   listActiveBackgroundTaskCountsByThreadIds,
   listStoredTurnCompletedKeys,
@@ -66,9 +67,13 @@ import { getOpenTurnMark } from "../services/inbox/store.js";
 import {
   getExplicitClaim,
   rejectExplicitDispatch,
+  getOpenExplicitWait,
   supersedeExplicitWaitForProviderTurnStart,
 } from "../services/inbox/explicit-dispatch.js";
-import { getOpenMaintenanceRequest } from "../services/threads/maintenance-run.js";
+import {
+  hasConfirmedYield,
+  isUnmarkedProviderContinuationTurn,
+} from "../services/inbox/yield-boundary.js";
 import {
   queueChildThreadTurnNotificationBestEffort,
   shouldNotifyChildTurn,
@@ -93,7 +98,10 @@ import {
   getTurnInterruption,
   readTurnCompletion,
 } from "./turn-completed-events.js";
-import { onTurnInputAccepted } from "../services/inbox/engine.js";
+import {
+  applyInboxRunEnd,
+  onTurnInputAccepted,
+} from "../services/inbox/engine.js";
 import { refreshMaintenanceCacheReadShare } from "../services/threads/maintenance-silence.js";
 import { emitPluginThreadCompacted } from "../services/plugins/plugin-thread-events.js";
 import {
@@ -456,77 +464,78 @@ function isRootTurnStartedEvent(
   return !event.parentToolCallId;
 }
 
-function hasUnmatchedTurnRequestSinceLastCompletion(
+function continueExplicitWait(
   tx: DbTransaction,
   threadId: string,
+  turnId: string,
 ): boolean {
-  const latestRequest = tx
-    .select({
-      sequence: storedEvents.sequence,
-      data: storedEvents.data,
-    })
+  const wait = getOpenExplicitWait(tx, threadId);
+
+  if (!wait?.ownerTurnId || wait.ownerTurnId === turnId) return false;
+
+  const start = findLastRootStoredTurnStarted(tx, { threadId });
+
+  if (start?.turnId !== turnId) return false;
+
+  const previous = tx
+    .select({ sequence: storedEvents.sequence })
     .from(storedEvents)
     .where(
       and(
         eq(storedEvents.threadId, threadId),
-        eq(storedEvents.type, "client/turn/requested"),
-      ),
-    )
-    .orderBy(desc(storedEvents.sequence))
-    .limit(1)
-    .get();
-
-  if (!latestRequest) return false;
-
-  const completedAfter = tx
-    .select({ id: storedEvents.id })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, threadId),
+        eq(storedEvents.turnId, wait.ownerTurnId),
         eq(storedEvents.type, "turn/completed"),
-        gt(storedEvents.sequence, latestRequest.sequence),
+        lt(storedEvents.sequence, start.sequence),
       ),
     )
-    .limit(1)
     .get();
 
-  if (completedAfter) return false;
+  if (!previous) return false;
 
-  const parsed: unknown = JSON.parse(latestRequest.data);
+  const requestId = findLatestUnresolvedClientTurnRequestIdAfterSequence(tx, {
+    threadId,
+    afterSequence: previous.sequence,
+  });
 
-  const requestId =
-    typeof parsed === "object" &&
-    parsed !== null &&
-    "requestId" in parsed &&
-    typeof parsed.requestId === "string"
-      ? parsed.requestId
-      : null;
+  // INVARIANT: An automatic retry may be refused before the competing start event arrives.
+  const refused =
+    wait.explicitPhase === "claimed" &&
+    wait.explicitDelivery?.kind === "automatic" &&
+    wait.explicitDelivery.delivery === "unsent" &&
+    requestId !== null &&
+    requestId === wait.dispatchRequestId;
 
-  if (!requestId) return false;
+  if (requestId !== null && !refused) return false;
+  const now = Date.now();
 
-  const resolved = tx
-    .select({ id: storedEvents.id })
-    .from(storedEvents)
-    .where(
-      and(
-        eq(storedEvents.threadId, threadId),
-        or(
-          and(
-            eq(storedEvents.type, "turn/input/accepted"),
-            sql`json_extract(${storedEvents.data}, '$.clientRequestId') = ${requestId}`,
-          ),
-          and(
-            eq(storedEvents.type, "client/turn/rejected"),
-            sql`json_extract(${storedEvents.data}, '$.requestId') = ${requestId}`,
-          ),
-        ),
-      ),
+  // INVARIANT: A deferred completion will be skipped once the new turn is active.
+  if (wait.explicitPhase === "yielding") {
+    if (
+      getOpenTurnMark(tx, threadId)?.turnId !== wait.ownerTurnId ||
+      !wait.yieldEvidence ||
+      !hasConfirmedYield(tx, JSON.parse(wait.yieldEvidence))
     )
-    .limit(1)
-    .get();
+      return false;
 
-  return resolved === undefined;
+    applyInboxRunEnd(tx, {
+      threadId,
+      turnId: wait.ownerTurnId,
+      outcome: "completed",
+      retryDecider: false,
+      reason: null,
+      summary: null,
+      now,
+    });
+  }
+
+  if (!isUnmarkedProviderContinuationTurn(tx, threadId, turnId)) return false;
+
+  return supersedeExplicitWaitForProviderTurnStart(tx, {
+    threadId,
+    turnId,
+    now,
+    allowAutomaticClaim: refused,
+  });
 }
 
 function resolveProviderIdentifiers(event: HostDaemonEventEnvelope["event"]): {
@@ -798,23 +807,9 @@ function applyEventEffects(
         continue;
       }
 
-      const hasAcceptedInBatch = events.some(
-        (candidate) =>
-          candidate.threadId === entry.threadId &&
-          candidate.event.type === "turn/input/accepted" &&
-          getThreadEventScopeTurnId(candidate.event.scope) === turnId,
-      );
-
-      if (!hasAcceptedInBatch) {
+      if (getOpenExplicitWait(deps.db, entry.threadId)) {
         const superseded = deps.db.transaction(
-          (tx) =>
-            getOpenMaintenanceRequest(tx, entry.threadId) === null &&
-            !hasUnmatchedTurnRequestSinceLastCompletion(tx, entry.threadId) &&
-            supersedeExplicitWaitForProviderTurnStart(tx, {
-              threadId: entry.threadId,
-              turnId,
-              now: Date.now(),
-            }),
+          (tx) => continueExplicitWait(tx, entry.threadId, turnId),
           { behavior: "immediate" },
         );
 
