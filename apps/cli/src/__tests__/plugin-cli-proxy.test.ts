@@ -2,7 +2,12 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Agent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import {
+  Agent,
+  fetch as undiciFetch,
+  getGlobalDispatcher,
+  setGlobalDispatcher,
+} from "undici";
 import {
   INBOX_CALLER_THREAD_HEADER,
   MACHINE_ACCESS_REQUEST_HEADER,
@@ -927,7 +932,9 @@ describe("runPluginCliCommand", () => {
 
     try {
       await expect(
-        fetch(`${baseUrl}/api/v1/plugins/secrets/cli`, { method: "POST" }),
+        undiciFetch(`${baseUrl}/api/v1/plugins/secrets/cli`, {
+          method: "POST",
+        }),
       ).rejects.toMatchObject({
         message: "fetch failed",
         cause: { code: "UND_ERR_HEADERS_TIMEOUT" },

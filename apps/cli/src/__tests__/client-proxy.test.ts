@@ -1,4 +1,9 @@
-import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingHttpHeaders,
+  type Server,
+} from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { PassThrough, Readable } from "node:stream";
 import {
@@ -17,9 +22,11 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   vi.resetModules();
   await Promise.all(
-    servers
-      .splice(0)
-      .map((server) => new Promise((resolve) => server.close(resolve))),
+    servers.splice(0).map((server) => {
+      server.closeAllConnections();
+
+      return new Promise((resolve) => server.close(resolve));
+    }),
   );
 });
 
@@ -38,7 +45,26 @@ function stubProxyEnv(proxy: string) {
 }
 
 async function listenTunnelProxy(tunnels: string[]): Promise<string> {
-  const proxyServer = createServer();
+  const proxyServer = createServer((req, res) => {
+    const targetUrl = new URL(req.url ?? "/");
+    tunnels.push(targetUrl.host);
+
+    const upstream = httpRequest(
+      targetUrl,
+      { method: req.method, headers: req.headers },
+      (upstreamRes) => {
+        res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.pipe(res);
+      },
+    );
+
+    upstream.on("error", () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+
+    req.pipe(upstream);
+  });
 
   proxyServer.on("connect", (req, clientSocket, head) => {
     tunnels.push(req.url ?? "");
@@ -340,4 +366,29 @@ it.each([
     expect(headers[INBOX_CALLER_THREAD_HEADER]).toBe("thr_parent");
     expect(headers.authorization).toBe("Bearer fixture");
   }
+});
+
+it("accepts a native Request with an undici v8 dispatcher and returns a native Response", async () => {
+  const target = await listen(
+    createServer((req, res) => {
+      req.resume();
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true, method: req.method }));
+    }),
+  );
+
+  stubProxyEnv("");
+  vi.resetModules();
+  const { cliFetch, getHumanWaitDispatcher } = await import("../client.js");
+
+  const response = await cliFetch(
+    new Request(`http://${target}/api/v1/health`, {
+      method: "POST",
+      body: JSON.stringify({ ping: true }),
+    }),
+    { dispatcher: getHumanWaitDispatcher() },
+  );
+
+  expect(response).toBeInstanceOf(Response);
+  expect(await response.json()).toEqual({ ok: true, method: "POST" });
 });
