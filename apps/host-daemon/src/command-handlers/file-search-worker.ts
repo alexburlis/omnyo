@@ -51,8 +51,10 @@ async function discoverProjectIconsCached(request: {
     },
   );
 
+  // INVARIANT: Git can start or stop tracking an existing root icon without changing the file.
+  if (hasRootIcon) return discoverProjectIcons(request);
+
   const key = JSON.stringify([
-    hasRootIcon,
     request.root,
     request.limit,
     request.excludeNames,

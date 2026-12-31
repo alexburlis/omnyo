@@ -116,6 +116,8 @@ export async function discoverProjectIcons(args: {
       if (result.stdout.length > 0) continue;
     }
 
+    if (!isRepository && current.depth === 0) await add("icon.png");
+
     const dir = await fs.opendir(current.directory);
     let entries = 0;
 
@@ -128,6 +130,7 @@ export async function discoverProjectIcons(args: {
       }
 
       if (
+        (current.depth === 0 && entry.name === "icon.png" && entry.isFile()) ||
         entry.name.startsWith(".") ||
         excluded.has(entry.name) ||
         entry.isSymbolicLink()
