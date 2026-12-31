@@ -242,6 +242,10 @@ describe("BrowsePluginsTab", () => {
   });
 
   it("shows collection shelves before category shelves", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
     renderBrowse({
       entries: [
         {
@@ -263,7 +267,13 @@ describe("BrowsePluginsTab", () => {
       ],
     });
 
-    await screen.findByRole("heading", { name: "Tasks & Workflows" });
+    await screen.findByTestId("plugin-browse-shelves");
+    await act(async () => {
+      for (const callback of frames.splice(0)) callback(performance.now());
+    });
+    expect(
+      screen.getByRole("heading", { name: "Tasks & Workflows" }),
+    ).toBeTruthy();
 
     const labels = [
       ...document.querySelectorAll("[data-testid='plugin-browse-shelves'] h2"),
