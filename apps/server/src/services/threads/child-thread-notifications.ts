@@ -42,6 +42,8 @@ import {
 import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import { recordQuietParentChildActivity } from "./quiet-parent.js";
 import { resolveChildOutcomeOwner } from "./thread-parent.js";
+import { continuesIncident } from "../inbox/failure-incidents.js";
+import { getLatestThreadFailure } from "../inbox/store.js";
 import { dispatchWake, storeChildCompletion } from "../inbox/waits.js";
 import {
   getTurnMark,
@@ -62,6 +64,13 @@ const childThreadTurnNotificationBatchItemSchema = z.object({
   turnStatus: threadEventTurnStatusSchema,
   failureContext: z.string().optional(),
   failureReason: z.string().optional(),
+  incident: z
+    .object({
+      key: z.string(),
+      label: z.string(),
+      continued: z.boolean().optional(),
+    })
+    .optional(),
   interruption: childThreadOutcomeSchema.shape.interruption,
 });
 
@@ -372,21 +381,75 @@ function getChildThreadActiveWorkflowCount(
   return activity?.activeWorkflowCount ?? 0;
 }
 
+function incidentContinuation(
+  line: ChildThreadTurnStatusBatchLine,
+): ParentSystemInputSegment[] {
+  const incident = line.item.incident;
+
+  return incident?.continued
+    ? [
+        {
+          kind: "text",
+          text: `Possibly related to an earlier subchat failure · ${incident.label}\n`,
+        },
+      ]
+    : [];
+}
+
 function buildChildThreadTurnStatusBatchSegments(
   args: RenderChildThreadTurnStatusBatchTextArgs,
 ): ParentSystemInputSegment[] {
   if (args.lines.length === 1 && args.lines[0]) {
-    return buildSingleChildThreadTurnStatusSegments({
-      line: args.lines[0],
-    });
+    const line = args.lines[0];
+
+    return [
+      ...incidentContinuation(line),
+      ...buildSingleChildThreadTurnStatusSegments({ line }),
+    ];
   }
 
   const segments: ParentSystemInputSegment[] = [];
   segments.push({ kind: "text", text: "Child thread updates:" });
-  args.lines.forEach((line, index) => {
-    segments.push({ kind: "text", text: index === 0 ? "\n\n- " : "\n- " });
-    segments.push(...buildChildThreadBatchStatusLineSegments({ line }));
-  });
+  const groups = new Map<string, ChildThreadTurnStatusBatchLine[]>();
+
+  for (const line of args.lines) {
+    const key = line.item.incident?.key;
+
+    if (!key) continue;
+
+    const members = groups.get(key) ?? [];
+    members.push(line);
+    groups.set(key, members);
+  }
+
+  for (const line of args.lines) {
+    const incident = line.item.incident;
+    const members = incident && groups.get(incident.key);
+
+    if (members && members.length > 1 && incident) {
+      if (members[0] !== line) continue;
+      segments.push({
+        kind: "text",
+        text: `\n\n- Possible shared incident · ${incident.label} · ${members.length} subchats`,
+      });
+
+      for (const member of members) {
+        segments.push({ kind: "text", text: "\n  - " });
+        segments.push(
+          ...buildChildThreadBatchStatusLineSegments({ line: member }),
+        );
+      }
+    } else {
+      segments.push({
+        kind: "text",
+        text: segments.length === 1 ? "\n\n- " : "\n- ",
+      });
+      segments.push(
+        ...incidentContinuation(line),
+        ...buildChildThreadBatchStatusLineSegments({ line }),
+      );
+    }
+  }
 
   if (args.lines.some((line) => line.item.activeWorkflowCount > 0)) {
     segments.push({
@@ -425,6 +488,7 @@ function childThreadTurnStatusBatchTaxonomy(
   const outcomes: ChildThreadOutcome[] = items.map((item) => ({
     threadId: item.childThread.id,
     status: item.turnStatus,
+    ...(item.incident ? { incidentKey: item.incident.key } : {}),
     ...(item.interruption ? { interruption: item.interruption } : {}),
   }));
 
@@ -637,6 +701,34 @@ function mergeChildThreadTurnNotificationItem(
   );
 }
 
+function childFailureIncident(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  args: QueueChildThreadTurnNotificationArgs,
+) {
+  if (
+    args.turnStatus === "completed" ||
+    args.failureContext ||
+    (!args.turnId && !args.requestId)
+  )
+    return null;
+
+  const failure = getLatestThreadFailure(deps.db, args.childThread.id);
+
+  if (
+    !failure?.incidentKey ||
+    !failure.incidentLabel ||
+    (args.turnId && args.turnId !== failure.turnId) ||
+    (args.requestId && args.requestId !== failure.requestId)
+  )
+    return null;
+
+  return {
+    key: failure.incidentKey,
+    label: failure.incidentLabel,
+    continued: continuesIncident(failure.incidentKey, failure.createdAt),
+  };
+}
+
 async function queueChildThreadTurnNotificationBatchItem(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: QueueChildThreadTurnNotificationArgs,
@@ -652,6 +744,7 @@ async function queueChildThreadTurnNotificationBatchItem(
   }
 
   const failureReason = getChildThreadFailureReason(deps, args);
+  const incident = childFailureIncident(deps, args);
 
   const item: ChildThreadTurnNotificationBatchItem = {
     activeWorkflowCount: getChildThreadActiveWorkflowCount(deps, args),
@@ -660,6 +753,7 @@ async function queueChildThreadTurnNotificationBatchItem(
     turnStatus: args.turnStatus,
     ...(args.failureContext ? { failureContext: args.failureContext } : {}),
     ...(failureReason === null ? {} : { failureReason }),
+    ...(incident ? { incident } : {}),
     ...(args.interruption ? { interruption: args.interruption } : {}),
   };
 

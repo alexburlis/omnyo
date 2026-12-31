@@ -162,6 +162,10 @@ function resolveSecondaryPanelFilePreviewState({
     return { kind: "image", url: filePreview.url };
   }
 
+  if (filePreview.kind === "pdf") {
+    return filePreview;
+  }
+
   if (filePreview.kind === "video") {
     return { kind: "video", url: filePreview.url };
   }
@@ -194,10 +198,12 @@ export function SecondaryPanelFilePreview({
   statusLabel = null,
 }: SecondaryPanelFilePreviewProps) {
   const requestCodeWorkers = useRequestPierreWorkerPool();
+  const needsCode = filePreview?.kind === "text";
   useEffect(() => {
+    if (!needsCode) return;
     void OmnyoSourceCodeSplit.preload();
     requestCodeWorkers();
-  }, [requestCodeWorkers]);
+  }, [needsCode, requestCodeWorkers]);
 
   const state = resolveSecondaryPanelFilePreviewState({
     activePath,

@@ -13,9 +13,19 @@ import { INBOX_SECTION_KEYS, normalizeOrder } from "../lib/inbox-order.ts";
 
 const keys = (groups: ReturnType<typeof inboxGroups>) => groups.map((group) => group.key);
 
+function* permutations<T>(items: readonly T[]): Generator<T[]> {
+  if (items.length === 0) yield [];
+
+  for (const [index, item] of items.entries()) {
+    const rest = items.filter((_, position) => position !== index);
+
+    for (const tail of permutations(rest)) yield [item, ...tail];
+  }
+}
+
 describe("inbox groups", () => {
   it("reads the default order as what needs you, what failed, what is moving, what is open, what is waiting, what is put away", () => {
-    assert.deepEqual(inboxGroups(INBOX_SECTION_KEYS), [
+    assert.deepEqual(inboxGroups(normalizeOrder([])), [
       { key: "need", members: ["need"] },
       { key: "failed", members: ["failed"] },
       { key: "run", members: ["run"] },
@@ -35,7 +45,7 @@ describe("inbox groups", () => {
   it("drops a group only when every section in it is hidden", () => {
     assert.deepEqual(
       keys(
-        inboxGroups(INBOX_SECTION_KEYS, new Set(["failed", "shelf", "waiting", "ready"] as const)),
+        inboxGroups(normalizeOrder([]), new Set(["failed", "shelf", "waiting", "ready"] as const)),
       ),
       ["need", "run", "open"],
     );
@@ -46,7 +56,7 @@ describe("inbox groups", () => {
     const counts = { need: 0, failed: 0, run: 0, finished: 1, waiting: 2, ready: 1, shelf: 0 };
 
     const layout = (hiddenFinished: boolean, folded: string) => {
-      const groups = inboxGroups(INBOX_SECTION_KEYS, new Set(hiddenFinished ? ["finished"] : []));
+      const groups = inboxGroups(normalizeOrder([]), new Set(hiddenFinished ? ["finished"] : []));
 
       return inboxGroupLayout(groups, counts, (key) => key === folded, false);
     };
@@ -75,8 +85,52 @@ describe("inbox groups", () => {
     assert.deepEqual(readyOnly?.sections, [{ section: "ready", heading: "toggle", open: false }]);
   });
 
+  it("restores every drop and Settings move across all group and Results orders", () => {
+    const defaults = inboxGroups(normalizeOrder([]));
+
+    for (const groups of permutations(defaults)) {
+      for (const reverse of [false, true]) {
+        const members = (group: (typeof groups)[number]) =>
+          reverse ? [...group.members].reverse() : group.members;
+
+        const order = groups.flatMap(members);
+
+        for (const [index, moved] of groups.entries()) {
+          for (const step of [-1, 1] as const) {
+            const expected = [...groups];
+            const target = expected[index + step];
+
+            if (target) {
+              expected[index] = target;
+              expected[index + step] = moved;
+            }
+
+            assert.deepEqual(
+              stepInboxGroupOrder(order, moved.key, step),
+              expected.flatMap(members),
+            );
+          }
+
+          for (const target of groups) {
+            for (const place of ["before", "after"] as const) {
+              const expected = groups.filter((group) => group !== moved);
+
+              const at =
+                moved === target ? index : expected.indexOf(target) + (place === "after" ? 1 : 0);
+
+              expected.splice(at, 0, moved);
+              const saved = moveInboxGroupOrder(order, moved.key, target.key, place);
+
+              assert.deepEqual(normalizeOrder(saved), expected.flatMap(members));
+            }
+          }
+        }
+      }
+    }
+  });
+
   it("moves a whole group without losing a section", () => {
-    const moved = moveInboxGroupOrder(INBOX_SECTION_KEYS, "open", "need", "before");
+    const moved = moveInboxGroupOrder(normalizeOrder([]), "open", "need", "before");
 
     assert.deepEqual(keys(inboxGroups(moved)), [
       "open",
@@ -90,7 +144,7 @@ describe("inbox groups", () => {
   });
 
   it("steps groups and members, stopping at either end", () => {
-    const order = groupedOrder(INBOX_SECTION_KEYS);
+    const order = groupedOrder(normalizeOrder([]));
 
     assert.deepEqual(keys(inboxGroups(stepInboxGroupOrder(order, "shelf", -1))), [
       "need",

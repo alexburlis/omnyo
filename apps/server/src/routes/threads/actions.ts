@@ -38,6 +38,7 @@ import {
   listIdleMachines,
   moveIdleThread,
 } from "../../services/threads/idle-move.js";
+import { listMachineMoves } from "../../services/threads/machine-moves.js";
 import { assertIdlePlacement } from "../../services/threads/idle-move-state.js";
 import { audienceForThread, audienceForUser } from "../../ws/audience.js";
 import { acknowledgeOwnerMessageNow, requestInboxActor } from "../inbox.js";
@@ -1110,6 +1111,16 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
 
     return { threadId, ownerUserId };
   };
+
+  get(routes.machineMoves, async (context) => {
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
+    return context.json(listMachineMoves(deps.db, thread.id));
+  });
 
   get(routes.idleMachines, async (context) =>
     context.json(

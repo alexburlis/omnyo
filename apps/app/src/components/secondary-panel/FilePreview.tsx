@@ -1,3 +1,4 @@
+import { PdfViewer } from "./pdf/PdfViewer";
 import { SourceLoadingSkeleton } from "@/components/code/code-loading-skeletons";
 import {
   SegmentedControl,
@@ -60,6 +61,7 @@ import { prefetchImageUrl } from "@/lib/image-prefetch";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import type {
   FilePreviewLineRange,
+  PdfFilePreview,
   UnsupportedFilePreviewReason,
   WorkspaceFilePreviewStatusLabel,
 } from "@omnyo/client-core";
@@ -106,6 +108,7 @@ export type FilePreviewState =
   | { kind: "error"; message?: string }
   | { kind: "unsupported"; file: UnsupportedFilePreviewFile }
   | { kind: "image"; url: string }
+  | PdfFilePreview
   | { kind: "video"; url: string }
   | {
       kind: "html";
@@ -134,6 +137,7 @@ interface FilePreviewProps {
 }
 
 interface FilePreviewBodyProps {
+  onRefresh?: () => void;
   iframePreview: ReactNode;
   state: FilePreviewState;
   path: string;
@@ -616,6 +620,7 @@ export function FilePreview({
     bodyViewMode === "preview";
 
   const usesFullHeightLayout =
+    state.kind === "pdf" ||
     usesIframeLayout ||
     usesCsvPreviewLayout ||
     usesCodeLayout ||
@@ -665,6 +670,7 @@ export function FilePreview({
         />
       ) : null}
       <FilePreviewBody
+        onRefresh={onRefresh}
         iframePreview={iframePreview}
         state={state}
         path={path}
@@ -678,6 +684,7 @@ export function FilePreview({
 }
 
 function FilePreviewBody({
+  onRefresh,
   iframePreview,
   state,
   path,
@@ -735,6 +742,10 @@ function FilePreviewBody({
 
   if (state.kind === "image") {
     return <FilePreviewImage url={state.url} alt={path} />;
+  }
+
+  if (state.kind === "pdf") {
+    return <PdfViewer key={state.url} file={state} onRefresh={onRefresh} />;
   }
 
   if (state.kind === "video") {

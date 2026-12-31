@@ -922,6 +922,8 @@ describe("chat tags", () => {
 
     assert.deepEqual(initial, { sections: null, statusOrder: null });
 
+    const order = ["need", "failed", "finished", "ready", "run", "waiting", "shelf"];
+
     const savedSections = z
       .object({
         sections: z.object({
@@ -932,12 +934,13 @@ describe("chat tags", () => {
       })
       .parse(
         await test.host.harness.callRpc("inbox.sections.set", {
-          order: ["run", "need", "failed", "finished", "ready", "waiting", "shelf"],
+          order,
           hidden: ["need", "shelf"],
           showEmpty: true,
         }),
       );
 
+    assert.deepEqual(savedSections.sections.order, order);
     assert.deepEqual(savedSections.sections.hidden, ["shelf"]);
     assert.equal(savedSections.sections.showEmpty, true);
 

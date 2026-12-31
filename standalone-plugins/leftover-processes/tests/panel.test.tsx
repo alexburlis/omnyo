@@ -962,14 +962,47 @@ describe("the chat companion", () => {
     expect(slot.container.textContent).toBe("");
   });
 
-  it("shows the total and opens the same list filtered to this chat", async () => {
+  const manual = row({
+    disposition: { kind: "waiting", reason: "timer", stopAt: null },
+    nextStep: "Auto-stop is off",
+  });
+
+  const held = row({
+    pid: 3,
+    memoryBytes: 37 * 1024 ** 2,
+    disposition: { kind: "waiting", reason: "open-work", stopAt: null },
+    nextStep: "Waiting on open work",
+  });
+
+  it("keeps automatic cleanup and open work in Task Manager without a chat card", async () => {
+    const list = () => listOf([host([thread([held, row()])])]);
+    const slot = mountCompanion({ list });
+
+    await waitFor(() => expect(slot.inspection.rpcCalls.length).toBe(1));
+    await act(async () => {});
+    expect(slot.container.textContent).toBe("");
+
+    mountPanel({ list }, "thr_one");
+    expect(await screen.findByText("Waiting on open work")).toBeTruthy();
+    expect(screen.getByText("Stops in 23 h")).toBeTruthy();
+  });
+
+  it("counts only manual cleanup and opens the same list filtered to this chat", async () => {
+    const processes = [
+      held,
+      manual,
+      { ...manual, pid: 2, memoryBytes: GIB },
+      row({ pid: 4, disposition: { kind: "kept", reason: "user" } }),
+      row({ pid: 5, disposition: { kind: "waiting", reason: "busy", stopAt: null } }),
+    ];
+
     const slot = mountCompanion({
-      list: () => listOf([host([thread([row(), row({ pid: 2, memoryBytes: GIB })])])]),
+      list: () => listOf([host([thread(processes)])], { autoStop: false }),
     });
 
     fireEvent.click(await screen.findByRole("button", { name: /2 processes left running/ }));
 
-    expect(screen.getByText("9.7 GB · Stops in 23 h")).toBeTruthy();
+    expect(screen.getByText("9.7 GB · Auto-stop is off")).toBeTruthy();
     expect(slot.inspection.navigateCalls[0]).toMatchObject({
       method: "toPluginPanel",
       path: PANEL_PATH,
@@ -978,7 +1011,10 @@ describe("the chat companion", () => {
   });
 
   it("stays out of the title bar even when something is left running", async () => {
-    const slot = mountCompanion({ list: () => listOf([host([thread([row()])])]) }, "toolbar");
+    const slot = mountCompanion(
+      { list: () => listOf([host([thread([manual])])], { autoStop: false }) },
+      "toolbar",
+    );
 
     await waitFor(() => expect(slot.inspection.rpcCalls.length).toBe(1));
 
@@ -986,20 +1022,24 @@ describe("the chat companion", () => {
   });
 
   it("reads the saved list without scanning, and follows realtime changes", async () => {
-    let rows: WorkloadRow[] = [];
+    let process = held;
 
     const slot = mountCompanion({
-      list: () => listOf(rows.length === 0 ? [] : [host([thread(rows)])]),
+      list: () => listOf([host([thread([process])])], { autoStop: false }),
     });
 
     await waitFor(() => expect(slot.inspection.rpcCalls.length).toBe(1));
 
     expect(slot.inspection.rpcCalls[0]?.input).toEqual({ threadId: "thr_one", refresh: false });
 
-    rows = [row()];
+    expect(screen.queryByRole("button")).toBeNull();
+    process = manual;
     await slot.behavior.emitRealtime(CHANGED_CHANNEL, {});
 
     expect(await screen.findByRole("button", { name: /1 process left running/ })).toBeTruthy();
+    process = held;
+    await slot.behavior.emitRealtime(CHANGED_CHANNEL, {});
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
     expect(slot.inspection.rpcCalls.every((call) => call.method === "list")).toBe(true);
   });
 });
