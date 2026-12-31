@@ -2283,16 +2283,17 @@ try {
             const box = el.getBoundingClientRect();
 
             const lead = el.parentElement
-              .querySelector(":scope > :not(.ct-unread-dot)")
+              .querySelector(".ctf-row-project-icon, .ct-row-title, .ctf-title, .ctf-kid-title")
               .getBoundingClientRect();
 
             return (
               box.width >= 6 &&
               box.right <= lead.left &&
+              lead.left - box.right <= 8 &&
               box.left >= el.parentElement.getBoundingClientRect().left
             );
           }),
-          `${id}: unread dot fits in the leading gutter`,
+          `${id}: unread dot sits beside the project icon or title`,
         );
       }
     };
