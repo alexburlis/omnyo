@@ -132,6 +132,10 @@ export function writeReceipt(
   });
 }
 
+function needsCheckTurn(wait: WaitRow): boolean {
+  return wait.kind === "check" || wait.status === "evaluating";
+}
+
 export function onTurnInputAccepted(
   db: DbQueryConnection,
   args: { threadId: string; requestId: string; turnId: string; now: number },
@@ -148,16 +152,18 @@ export function onTurnInputAccepted(
     args.requestId,
   ).filter((wait) => wait.explicitPhase !== null || isCurrentWake(wait));
 
-  const wait = deliveries[0];
+  const wait = deliveries.find(needsCheckTurn) ?? deliveries[0];
+
   const primaryId = existing ? existing.waitId : wait?.id;
 
   for (const delivery of deliveries) {
-    if (
-      delivery.id !== primaryId &&
-      delivery.status === "dispatched" &&
-      delivery.explicitPhase === null &&
-      delivery.kind === "event" &&
-      delivery.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
+    if (delivery.id === primaryId || delivery.explicitPhase !== null) continue;
+
+    if (needsCheckTurn(delivery)) releaseWake(db, delivery, args.now);
+    else if (
+      deliveries.length > 1 ||
+      (delivery.kind === "event" &&
+        delivery.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX))
     )
       closeWait(db, delivery, "resumed", args.now);
   }
@@ -293,7 +299,7 @@ function rejectedWakes(
   requestId: string,
 ): WaitRow[] {
   return findWaitsByDispatchRequest(db, threadId, requestId).filter(
-    (wait) => wait.status === "dispatched" && isCurrentWake(wait),
+    isCurrentWake,
   );
 }
 
@@ -357,26 +363,13 @@ export function applyInboxRunEnd(
       closeWait(db, wait, "stopped", args.now);
 
     if (wait !== null && wait.status === "evaluating")
-      updateWait(
-        db,
-        wait.id,
-        { status: "live", generation: nextKeyGeneration(db, wait) },
-        args.now,
-      );
+      releaseWake(db, wait, args.now);
 
     return { changedThreadIds: changed };
   }
 
   if (args.outcome === "failed") {
     updateOwnerInputs(db, runningIds, { state: "owed" }, args.now);
-
-    if (wait !== null && wait.status === "evaluating" && wait.kind === "join")
-      updateWait(
-        db,
-        wait.id,
-        { status: "live", generation: nextKeyGeneration(db, wait) },
-        args.now,
-      );
 
     const explicitReason = args.reason?.trim() || null;
     const explicitCode = args.errorCode ?? null;
@@ -775,9 +768,25 @@ function failedDeliveries(
     getTurnMark(db, failure.threadId, failure.turnId),
   );
 
-  return wait?.id === failure.waitId && wait.status === "dispatched"
+  return wait?.id === failure.waitId &&
+    (wait.status === "dispatched" || wait.status === "evaluating")
     ? [wait]
     : [];
+}
+
+function releaseWake(db: DbQueryConnection, wait: WaitRow, now: number): void {
+  updateWait(
+    db,
+    wait.id,
+    {
+      status: "live",
+      generation: nextKeyGeneration(db, wait),
+      dispatchKey: null,
+      dispatchRequestId: null,
+      dispatchQueuedMessageId: null,
+    },
+    now,
+  );
 }
 
 export function makeFailureActionable(
@@ -785,8 +794,10 @@ export function makeFailureActionable(
   failure: FailureRow,
   now: number,
 ): FailureRow {
-  for (const wait of failedDeliveries(db, failure))
-    closeWait(db, wait, "wake-failed", now);
+  for (const wait of failedDeliveries(db, failure)) {
+    if (wait.status === "evaluating") releaseWake(db, wait, now);
+    else closeWait(db, wait, "wake-failed", now);
+  }
 
   const receipt = writeReceipt(db, {
     threadId: failure.threadId,
@@ -1017,7 +1028,11 @@ export function resolveFailuresForOverride(
 ): boolean {
   const open = listOpenFailures(db, [args.threadId]);
 
-  for (const failure of open)
+  for (const failure of open) {
+    if (args.by === "owner")
+      for (const wait of failedDeliveries(db, failure))
+        closeWait(db, wait, "superseded", args.now);
+
     updateFailure(
       db,
       failure.id,
@@ -1028,6 +1043,7 @@ export function resolveFailuresForOverride(
       },
       args.now,
     );
+  }
 
   return open.length > 0;
 }
