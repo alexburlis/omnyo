@@ -930,12 +930,120 @@ describe("provider retry plugin", () => {
         turnRequestId: REQUEST_ID,
         reason: "beyond-maximum-wait",
         incident: {
-          key: "codex:rate-limit:host:host_mac",
+          key: expect.stringMatching(/^rate-limit:[a-f0-9]{64}$/u),
           label: "codex usage limit",
           resetAt: farReset,
         },
       },
     ]);
+  });
+
+  it("only shares a rate-limit incident for the same account, window and reset", async () => {
+    const host = createHost();
+    const keys: (string | null)[] = [];
+    host.harness.sdk.stub("threads.get", async () => ({
+      id: THREAD_ID,
+      providerId: "codex",
+      environmentId: null,
+    }));
+    host.harness.sdk.stub(
+      "experimental_inbox.declineRetry",
+      async (args: unknown) => {
+        const { incident } = args as { incident: { key: string } | null };
+        keys.push(incident?.key ?? null);
+
+        return { state: "actionable" };
+      },
+    );
+    await plugin(host.api);
+    await host.harness.setSettings({ maximumWait: "6 hours" });
+    const far = NOW_MS + 9 * 3_600_000;
+
+    async function report(
+      accountId: string,
+      providerKey: string,
+      resetsAtMs: number | null,
+      attemptNumber = 1,
+    ) {
+      const { errors } = await host.harness.behavior.emitThreadEvent(
+        "turn.failed",
+        failure({
+          attemptNumber,
+          errorInfo: { ...failure().errorInfo!, accountId },
+          rateLimits: rateLimits({
+            windows: [
+              { providerKey, label: null, status: "blocked", resetsAtMs },
+            ],
+          }),
+        }),
+      );
+
+      expect(errors).toEqual([]);
+    }
+
+    await report("one", "primary", far);
+    await report("one", "primary", far);
+    await report("two", "primary", far);
+    await report("one", "secondary", far);
+    await report("one", "primary", far + 1);
+    await report("one", "primary", null);
+    expect(keys).toHaveLength(5);
+    expect(host.retries).toMatchObject([
+      { reason: "The account reset time is unknown" },
+    ]);
+    await report("one", "primary", null, MAX_RETRY_ATTEMPTS);
+    expect(keys).toHaveLength(6);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).toBe(keys[1]);
+    expect(new Set(keys.slice(1, 5)).size).toBe(4);
+    expect(keys[5]).toBeNull();
+    expect(host.retries).toHaveLength(1);
+  });
+
+  it("keeps declines with the same reset from different account pools separate", async () => {
+    const keys: string[] = [];
+
+    for (const pool of ["pool-a", "pool-a", "pool-b"]) {
+      const host = createHost([], {
+        ...poolAvailabilityPlugins(async () => ({
+          kind: "blocked",
+          retryAt: NOW_MS + 9 * 3_600_000,
+        })),
+        experimental_discoverRpc: async () => [
+          {
+            pluginId: pool,
+            displayName: "Pool",
+            method: retryAvailabilityMethod,
+          },
+        ],
+      });
+
+      host.harness.sdk.stub("threads.get", async () =>
+        makeThreadResponse({ id: THREAD_ID, providerId: "codex" }),
+      );
+      host.harness.sdk.stub(
+        "experimental_inbox.declineRetry",
+        async (args: unknown) => {
+          const { incident } = args as { incident: { key: string } };
+          keys.push(incident.key);
+
+          return { state: "actionable" };
+        },
+      );
+      await plugin(host.api);
+      await host.harness.setSettings({ maximumWait: "6 hours" });
+
+      const { errors } = await host.harness.behavior.emitThreadEvent(
+        "turn.failed",
+        failure(),
+      );
+
+      expect(errors).toEqual([]);
+    }
+
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[1]).not.toBe(keys[2]);
   });
 
   it("retries a pooled HTTP 429 wrapped by Codex native retry exhaustion", async () => {
