@@ -750,7 +750,7 @@ describe("FollowUpPromptBox", () => {
     },
   );
 
-  it("keeps the two-tap archive control in the phone action row in Minimalist", () => {
+  it("keeps the two-tap archive control above the phone prompt in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     mocks.isCompactViewport = true;
 
@@ -763,14 +763,10 @@ describe("FollowUpPromptBox", () => {
           />
         </Provider>,
       );
-      expect(
-        screen
-          .getByRole("button", { name: "Phone archive" })
-          .closest("[data-promptbox-action-row]"),
-      ).toBeTruthy();
-      expect(
-        document.querySelector("[data-composer-strip-action-only]"),
-      ).toBeNull();
+      const archive = screen.getByRole("button", { name: "Phone archive" });
+      expect(archive.closest("[data-composer-strip-trailing]")).toBeTruthy();
+      expect(archive.closest("[data-composer-strip-action-only]")).toBeTruthy();
+      expect(archive.closest("[data-promptbox-action-row]")).toBeNull();
     } finally {
       localStorage.removeItem("omnyo.interfaceDetail");
     }
