@@ -2829,3 +2829,23 @@ html[data-reduced-transparency="true"] .ct-list-frame::after {
   border: 0;
   pointer-events: none;
 }
+
+.ct-highlight,
+.ct-departure {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 10px;
+  transform-origin: top left;
+}
+.ct-departure {
+  z-index: 1;
+  display: block;
+  padding-inline: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  align-content: center;
+  background: var(--sidebar, var(--background));
+  color: var(--foreground);
+  transform-origin: right center;
+}

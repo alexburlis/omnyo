@@ -3138,6 +3138,125 @@ try {
 
   if (!headerOnly) await row("active").waitFor({ state: "visible" });
 
+  const checkArchiveMotion = async () => {
+    await page.mouse.move(1000, 600);
+    await setScope({ kind: "project", projectId: "row-fixture-project" }, null);
+    await row("human").waitFor();
+    await setActive("active");
+    await page.waitForTimeout(300);
+    await setActive("human");
+    await page.locator(".ct-highlight").waitFor();
+
+    const travel = await page.evaluate(() => {
+      const layer = document.querySelector(".ct-highlight");
+      const animation = layer.getAnimations()[0];
+      animation.currentTime = 0;
+      const y = layer.getBoundingClientRect().top;
+      animation.currentTime = 90;
+
+      return Math.abs(y - layer.getBoundingClientRect().top);
+    });
+
+    assert.ok(travel > 1, "The selection travels between chat positions");
+    checks.push("selection moves between chats");
+
+    await page.waitForTimeout(300);
+
+    const archived = await page.evaluate(async () => {
+      const fixture = globalThis.__rowInteractions;
+      const layers = () => document.querySelectorAll(".ct-highlight, .ct-departure").length;
+
+      const order = Array.from(document.querySelectorAll("[data-sidebar-thread-id]")).map(
+        (row) => row.dataset.sidebarThreadId,
+      );
+
+      const next = order[order.indexOf("human") + 1];
+
+      const top = () =>
+        document.querySelector(`[data-sidebar-thread-id="${next}"]`).getBoundingClientRect().top;
+
+      const before = top();
+      fixture.patch("human", { isArchived: true, archivedAt: 9 });
+      fixture.active = next;
+      fixture.render();
+      await new Promise(requestAnimationFrame);
+
+      const early = top();
+      const started = layers();
+      const highlight = document.querySelector(".ct-highlight");
+      const exit = document.querySelector(".ct-departure");
+      const animation = highlight?.getAnimations()[0];
+      const timing = animation?.effect.getTiming();
+
+      const inert = [highlight, exit].every(
+        (layer) => layer?.ariaHidden === "true" && getComputedStyle(layer).pointerEvents === "none",
+      );
+
+      const frames = animation?.effect.getKeyframes().map((frame) => frame.transform);
+      const gone = document.querySelector('[data-sidebar-thread-id="human"]') === null;
+      await new Promise((done) => setTimeout(done, 300));
+
+      return {
+        before,
+        early,
+        final: top(),
+        started,
+        gone,
+        inert,
+        frames,
+        duration: timing?.duration,
+        remaining: layers(),
+      };
+    });
+
+    assert.equal(archived.gone, true, "An archived row leaves the list on the next frame");
+    assert.deepEqual(
+      [archived.started, archived.remaining],
+      [2, 0],
+      "Both decorative layers clear after the archive",
+    );
+    assert.ok(
+      Math.abs(archived.early - archived.final) < 1 &&
+        Math.abs(archived.final - archived.before) > 8,
+      "The next row takes the archived row's place on the next frame",
+    );
+    assert.ok(archived.inert);
+    assert.ok(archived.duration >= 150 && archived.duration <= 200);
+    assert.ok(new Set(archived.frames).size >= 2);
+    checks.push("archive hands off immediately while selection and title animate");
+
+    const restored = await page.evaluate(async () => {
+      globalThis.__rowInteractions.patch("human", { isArchived: false, archivedAt: null });
+      await new Promise(requestAnimationFrame);
+      const item = document.querySelector('[data-sidebar-thread-id="human"]').closest(".ct-item");
+
+      return {
+        opacity: Number(getComputedStyle(item).opacity),
+        animations: item
+          .getAnimations({ subtree: true })
+          .filter(
+            (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
+          ).length,
+      };
+    });
+
+    assert.equal(restored.opacity, 1, "A restored row is fully visible on the next frame");
+    assert.equal(restored.animations, 0, "A restored row appears without an entrance animation");
+    checks.push("restored rows appear at once");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await setActive("human");
+    await frame();
+    assert.equal(await page.locator(".ct-highlight, .ct-departure").count(), 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await setActive("active");
+    await page.waitForTimeout(300);
+  };
+
+  if (process.argv.includes("--archive-motion-only")) {
+    await checkArchiveMotion();
+    await finishRun({ digest: true });
+  }
+
   if (descriptionAlignmentOnly) {
     await patchThread("human", { experimental_agentLaunched: true });
     await setScope({ kind: "inbox" });
@@ -5283,6 +5402,8 @@ try {
       "Canceled native drag never dispatches dragend",
     );
     await page.mouse.move(1000, 600);
+    // Let the intentional pointer-exit order freeze settle before measuring regrouping.
+    await page.waitForTimeout(300);
     await sampleMove("active", needs, "Motion after trusted host-canceled drag");
     checks.push("a trusted host-canceled drag leaves automatic placement instant after pointerup");
     await sampleMove("active", running, "Return after native drag");
@@ -5504,14 +5625,27 @@ try {
     const hoveredY = (await row("active").boundingBox()).y;
     await patchThread("active", idle);
     await frame();
-    const movedY = (await row("active").boundingBox()).y;
-    assert.ok(Math.abs(movedY - hoveredY) > 1, "A hovered row moves to its new place at once");
-    await page.waitForTimeout(240);
     assert.ok(
-      Math.abs((await row("active").boundingBox()).y - movedY) < 1,
-      "A hovered row lands in one frame, without easing",
+      Math.abs((await row("active").boundingBox()).y - hoveredY) < 1,
+      "A status update keeps the hovered chat under the pointer",
     );
-    checks.push("a hovered row moves to its new place at once");
+    await page.mouse.move(1000, 600);
+
+    const released = await page.evaluate(() =>
+      globalThis.__rowInteractions.sampleFrames(
+        500,
+        () =>
+          document.querySelector('[data-sidebar-thread-id="active"]').getBoundingClientRect().top,
+      ),
+    );
+
+    const settled = released.at(-1);
+    assert.ok(Math.abs(settled - hoveredY) > 1, "The row regroups after pointer exit");
+    assert.ok(
+      released.every((y) => Math.abs(y - hoveredY) < 1 || Math.abs(y - settled) < 1),
+      "Regrouping lands directly without intermediate positions",
+    );
+    checks.push("hover holds the chat in place until pointer exit, then regroups directly");
 
     await patchThread("active", running);
     await page.waitForTimeout(280);
@@ -5573,70 +5707,8 @@ try {
       final: streaming.final,
     });
     checks.push("streaming rerenders keep an instantly placed row still");
+    await checkArchiveMotion();
 
-    await setActive("human");
-    await page.waitForTimeout(300);
-
-    const archived = await page.evaluate(async () => {
-      const fixture = globalThis.__rowInteractions;
-      const ghosts = () => document.querySelectorAll("[data-chat-motion-ghost]").length;
-
-      const order = Array.from(document.querySelectorAll("[data-sidebar-thread-id]")).map(
-        (row) => row.dataset.sidebarThreadId,
-      );
-
-      const next = order[order.indexOf("human") + 1];
-
-      const top = () =>
-        document.querySelector(`[data-sidebar-thread-id="${next}"]`).getBoundingClientRect().top;
-
-      const before = top();
-      fixture.patch("human", { isArchived: true, archivedAt: 9 });
-      fixture.active = next;
-      fixture.render();
-      await new Promise(requestAnimationFrame);
-
-      const early = top();
-      const started = ghosts();
-      const gone = document.querySelector('[data-sidebar-thread-id="human"]') === null;
-      await new Promise((done) => setTimeout(done, 300));
-
-      return { before, early, final: top(), started, gone, remaining: ghosts() };
-    });
-
-    assert.equal(archived.gone, true, "An archived row leaves the list on the next frame");
-    assert.deepEqual(
-      [archived.started, archived.remaining],
-      [0, 0],
-      "Archiving leaves no fading exit copy behind",
-    );
-    assert.ok(
-      Math.abs(archived.early - archived.final) < 1 &&
-        Math.abs(archived.final - archived.before) > 8,
-      "The next row takes the archived row's place on the next frame",
-    );
-    checks.push("archiving removes the row at once and the next row takes its place");
-
-    const restored = await page.evaluate(async () => {
-      globalThis.__rowInteractions.patch("human", { isArchived: false, archivedAt: null });
-      await new Promise(requestAnimationFrame);
-      const item = document.querySelector('[data-sidebar-thread-id="human"]').closest(".ct-item");
-
-      return {
-        opacity: Number(getComputedStyle(item).opacity),
-        animations: item
-          .getAnimations({ subtree: true })
-          .filter(
-            (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
-          ).length,
-      };
-    });
-
-    assert.equal(restored.opacity, 1, "A restored row is fully visible on the next frame");
-    assert.equal(restored.animations, 0, "A restored row appears without an entrance animation");
-    checks.push("restored rows appear at once");
-    await setActive("active");
-    await page.waitForTimeout(300);
     await patchThread("active", running);
     await page.waitForTimeout(280);
 
