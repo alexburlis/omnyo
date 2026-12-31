@@ -514,6 +514,12 @@ export async function DecisionBrowser({
           child.webContents?.getURL?.().includes("Notifications"),
       );
 
+    await until(
+      () => findToastView() !== undefined,
+      "attached notification view",
+      15000,
+    );
+
     await until(() => {
       const toastView = findToastView();
       const children = host.contentView.children;
@@ -584,6 +590,12 @@ export async function DecisionBrowser({
         pluginRect.bottom * zoom > original.y &&
         pluginRect.top * zoom < original.y + original.height,
       "Plugin toast must overlap the original native page",
+    );
+
+    await until(
+      () => findToastView() !== undefined,
+      "attached plugin notification view",
+      15000,
     );
 
     await until(() => {
