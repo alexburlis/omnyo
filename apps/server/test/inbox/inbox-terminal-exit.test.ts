@@ -3,7 +3,9 @@ import {
   listQueuedThreadMessages,
   setQueuedThreadMessageGroupBoundary,
   createTerminalSession,
+  getLatestThreadSequence,
   getTerminalSession,
+  getThread,
   queuedThreadMessages,
   threadWaitConditions,
   updateTerminalSession,
@@ -12,7 +14,9 @@ import {
 import {
   INBOX_RETRY_DECISION_MS,
   inboxWaitRegisterResponseSchema,
+  threadScope,
   threadWorkSummarySchema,
+  turnScope,
   defaultFeatureFlags,
   type InboxWaitRegisterRequest,
   type Thread,
@@ -26,6 +30,8 @@ import {
   listOpenFailures,
   listOpenWaits,
 } from "../../src/services/inbox/store.js";
+import { getTurnMark } from "../../src/services/inbox/chat-requests.js";
+import { getExplicitClaim } from "../../src/services/inbox/explicit-dispatch.js";
 import { onTurnInputAccepted } from "../../src/services/inbox/engine.js";
 import { createClientTurnRequestId } from "../../src/services/threads/thread-events.js";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
@@ -46,7 +52,7 @@ import {
 import { TerminalSessionLifecycle } from "../../src/services/terminals/terminal-session-lifecycle.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { onDaemonSocketMessage } from "../../src/ws/daemon-protocol.js";
-import { seedSession } from "../helpers/seed.js";
+import { seedEvent, seedSession } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
   acceptSteer,
@@ -54,6 +60,7 @@ import {
   answerRetryHealthChecks,
   entryOf,
   ownerRequest,
+  postDaemonEvents,
   snapshot,
   endTurn,
   ownerSend,
@@ -1869,6 +1876,281 @@ it("gates old command starts and legacy wake requests on upgraded chats", async 
       expect(await state.json()).toMatchObject({
         explicit: { enabled: true, current: null },
         waits: [],
+      });
+    },
+  );
+});
+
+describe("Codex goal explicit waits", () => {
+  it("allows yieldUntil on an unmarked goal continuation turn, confirms across goal state updates, and still rejects maintenance turns", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      enableWaits(world);
+      const root = seedChat(world);
+      const providerThreadId = world.providerThreadIds.get(root.id)!;
+
+      await ownerSend(world, root.id, "Start goal work");
+      const first = await startSubmittedTurn(world, root.id);
+      await endTurn(world, first, "completed");
+
+      const job = seedTerminal(world, root);
+      const goalTurnId = "turn-goal-continuation";
+
+      await postDaemonEvents(world, [
+        {
+          threadId: root.id,
+          event: {
+            type: "turn/started",
+            threadId: root.id,
+            providerThreadId,
+            scope: turnScope(goalTurnId),
+          },
+        },
+      ]);
+
+      expect(getOpenTurnMark(harness.db, root.id)).toBeNull();
+
+      const proposal = await yieldFor(
+        world,
+        { threadId: root.id, turnId: goalTurnId },
+        [{ kind: "terminal", id: job.id }],
+        {},
+        async () => {
+          seedEvent(harness.deps, {
+            threadId: root.id,
+            scope: threadScope(),
+            type: "thread/extensionState/updated",
+            sequence:
+              getLatestThreadSequence(harness.db, { threadId: root.id }) + 1,
+            data: {
+              providerThreadId,
+              kind: "provider-codex/goal",
+              payload: {
+                objective: "Finish goal",
+                status: "active",
+                tokenBudget: null,
+                tokensUsed: 0,
+                timeUsedSeconds: 0,
+              },
+            },
+          });
+        },
+      );
+
+      expect(proposal.kind).toBe("yielding");
+
+      if (proposal.kind !== "yielding") throw new Error("Expected yielding");
+      expect(getWait(harness.db, proposal.waitId)).toMatchObject({
+        explicitPhase: "waiting",
+        ownerTurnId: goalTurnId,
+      });
+      expect(getTurnMark(harness.db, root.id, goalTurnId)?.endedOutcome).toBe(
+        "yielded",
+      );
+
+      deliverExit(world, job, { exitCode: 0 });
+      await settleDispatch(world);
+      expect(pendingSubmitCount(world, root.id)).toBe(1);
+      const resumed = await startSubmittedTurn(world, root.id);
+      expect(getWait(harness.db, proposal.waitId)?.explicitPhase).toBe(
+        "accepted",
+      );
+      await endTurn(world, resumed, "completed");
+
+      const maintChat = seedChat(world);
+      const maintProviderThreadId = world.providerThreadIds.get(maintChat.id)!;
+      const maintTurnId = "turn-maint";
+      seedEvent(harness.deps, {
+        threadId: maintChat.id,
+        scope: threadScope(),
+        type: "client/turn/requested",
+        sequence:
+          getLatestThreadSequence(harness.db, { threadId: maintChat.id }) + 1,
+        data: {
+          direction: "outbound",
+          source: "tell",
+          initiator: "system",
+          senderThreadId: null,
+          requestId: createClientTurnRequestId(),
+          maintenance: "auto-compaction",
+          input: [],
+          target: { kind: "new-turn" },
+          request: { method: "turn/start", params: {} },
+          execution: {
+            model: "gpt-5.4",
+            serviceTier: "default",
+            reasoningLevel: "medium",
+            permissionMode: "readonly",
+            source: "client/turn/requested",
+          },
+        },
+      });
+      await postDaemonEvents(world, [
+        {
+          threadId: maintChat.id,
+          event: {
+            type: "turn/started",
+            threadId: maintChat.id,
+            providerThreadId: maintProviderThreadId,
+            scope: turnScope(maintTurnId),
+          },
+        },
+      ]);
+      const maintJob = seedTerminal(world, maintChat);
+
+      const rejected = await yieldFor(
+        world,
+        { threadId: maintChat.id, turnId: maintTurnId },
+        [{ kind: "terminal", id: maintJob.id }],
+      );
+
+      expect(rejected.kind).toBe("rejected");
+    });
+  });
+
+  it("supersedes a waiting explicit wait when a provider continuation starts without a request", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      enableWaits(world);
+      const root = seedChat(world);
+      const providerThreadId = world.providerThreadIds.get(root.id)!;
+
+      await ownerSend(world, root.id, "Start goal work");
+      const first = await startSubmittedTurn(world, root.id);
+      const job1 = seedTerminal(world, root);
+
+      const proposal1 = await yieldFor(world, first, [
+        { kind: "terminal", id: job1.id },
+      ]);
+
+      if (proposal1.kind !== "yielding") throw new Error("Expected yielding");
+      expect(getWait(harness.db, proposal1.waitId)?.explicitPhase).toBe(
+        "waiting",
+      );
+
+      const goalTurnId = "turn-goal-auto";
+      await postDaemonEvents(world, [
+        {
+          threadId: root.id,
+          event: {
+            type: "turn/started",
+            threadId: root.id,
+            providerThreadId,
+            scope: turnScope(goalTurnId),
+          },
+        },
+      ]);
+
+      expect(getWait(harness.db, proposal1.waitId)).toMatchObject({
+        explicitPhase: "closed",
+        status: "closed",
+        closedReason: "superseded",
+      });
+
+      deliverExit(world, job1, { exitCode: 0 });
+      await settleDispatch(world);
+      expect(pendingSubmitCount(world, root.id)).toBe(0);
+
+      const job2 = seedTerminal(world, root);
+
+      const proposal2 = await yieldFor(
+        world,
+        { threadId: root.id, turnId: goalTurnId },
+        [{ kind: "terminal", id: job2.id }],
+      );
+
+      expect(proposal2.kind).toBe("yielding");
+
+      if (proposal2.kind !== "yielding") throw new Error("Expected yielding");
+      expect(getWait(harness.db, proposal2.waitId)?.explicitPhase).toBe(
+        "waiting",
+      );
+    });
+  });
+
+  it.each(["before", "after"] as const)(
+    "supersedes an automatic resume when competing_turn arrives %s the provider turn",
+    async (order) => {
+      await withTestHarness(async (harness) => {
+        const world = seedInboxWorld(harness, HOST_ID);
+        enableWaits(world);
+        const root = seedChat(world);
+        const providerThreadId = world.providerThreadIds.get(root.id)!;
+
+        await ownerSend(world, root.id, "Start goal work");
+        const first = await startSubmittedTurn(world, root.id);
+        const job1 = seedTerminal(world, root);
+
+        const proposal1 = await yieldFor(world, first, [
+          { kind: "terminal", id: job1.id },
+        ]);
+
+        if (proposal1.kind !== "yielding") throw new Error("Expected yielding");
+
+        deliverExit(world, job1, { exitCode: 0 });
+        await settleDispatch(world);
+
+        const queued = await waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "turn.submit" && command.threadId === root.id,
+        );
+
+        expect(getWait(harness.db, proposal1.waitId)?.explicitPhase).toBe(
+          "claimed",
+        );
+
+        const reject = () =>
+          reportQueuedCommandError(harness, queued, {
+            errorCode: "competing_turn",
+            errorMessage: `Refusing to start a competing turn for thread "${root.id}" while another turn is active or starting`,
+          });
+
+        if (order === "before") await reject();
+
+        const goalTurnId = "turn-goal-race";
+        await postDaemonEvents(world, [
+          {
+            threadId: root.id,
+            event: {
+              type: "turn/started",
+              threadId: root.id,
+              providerThreadId,
+              scope: turnScope(goalTurnId),
+            },
+          },
+        ]);
+
+        if (order === "after") {
+          expect(getWait(harness.db, proposal1.waitId)?.explicitPhase).toBe(
+            "claimed",
+          );
+          await reject();
+        }
+
+        expect(getWait(harness.db, proposal1.waitId)).toMatchObject({
+          explicitPhase: "closed",
+          status: "closed",
+          closedReason: "superseded",
+          explicitDelivery: null,
+        });
+        expect(getExplicitClaim(harness.db, root.id)).toBeNull();
+        expect(getThread(harness.db, root.id)?.status).toBe("active");
+
+        const job2 = seedTerminal(world, root);
+
+        const proposal2 = await yieldFor(
+          world,
+          { threadId: root.id, turnId: goalTurnId },
+          [{ kind: "terminal", id: job2.id }],
+        );
+
+        expect(proposal2.kind).toBe("yielding");
+
+        if (proposal2.kind !== "yielding") throw new Error("Expected yielding");
+        expect(getWait(harness.db, proposal2.waitId)?.explicitPhase).toBe(
+          "waiting",
+        );
       });
     },
   );
