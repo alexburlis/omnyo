@@ -43,8 +43,8 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
   const selection = useDecisionSelection();
   const [archiving, setArchiving] = useState(false);
   const archiveBusy = useRef(false);
-  const navRef = useRef<HTMLElement>(null);
-  const orderFreeze = useOrderFreeze(navRef);
+  const [navEl, setNavEl] = useState<HTMLElement | null>(null);
+  const orderFreeze = useOrderFreeze(navEl);
 
   const snapshot = load.status === "ready" ? load.snapshot : null;
   const stale = load.status === "ready" && load.failed;
@@ -168,7 +168,7 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
   const archivableReadyCount = bulkArchive(groupedEntries.ready, new Set()).length;
 
   return (
-    <nav ref={navRef} className="ct-inbox-sidebar" aria-label="Inbox queue">
+    <nav ref={setNavEl} className="ct-inbox-sidebar" aria-label="Inbox queue">
       {pinnedQueueRows.length === 0 ? (
         <div className="ct-inbox-sidebar-empty">
           <span className="ct-decision-empty-icon" aria-hidden>

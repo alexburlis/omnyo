@@ -24,7 +24,8 @@ export type OrderFreezeEvent =
   | { type: "CLICK" }
   | { type: "GRACE_EXPIRED"; pointerInside: boolean }
   | { type: "SETTLE_EXPIRED"; pointerInside: boolean }
-  | { type: "FLUSH"; pointerInside: boolean };
+  | { type: "FLUSH"; pointerInside: boolean }
+  | { type: "RESET" };
 
 export interface PinnedSlot<S extends string> {
   readonly id: string;
@@ -88,6 +89,8 @@ export function transitionOrderFreeze(
       return event.pointerInside ? { kind: "frozen", reason: "pointer-inside" } : { kind: "live" };
     case "FLUSH":
       return event.pointerInside ? { kind: "frozen", reason: "pointer-inside" } : { kind: "live" };
+    case "RESET":
+      return { kind: "live" };
     default:
       return assertNever(event);
   }
@@ -137,12 +140,12 @@ export function pinSectionedEntries<S extends string, T>(
     return { slots, entries };
   }
 
-  const liveById = new Map<string, T>();
+  const liveById = new Map<string, { item: T; section: S }>();
 
   for (const item of live) {
     const id = idOf(item);
 
-    if (!liveById.has(id)) liveById.set(id, item);
+    if (!liveById.has(id)) liveById.set(id, { item, section: sectionOf(item) });
   }
 
   const seen = new Set<string>();
@@ -150,12 +153,15 @@ export function pinSectionedEntries<S extends string, T>(
   const entries: PinnedEntry<S, T>[] = [];
 
   for (const slot of pinned) {
-    const item = liveById.get(slot.id);
+    const current = liveById.get(slot.id);
 
-    if (item === undefined || seen.has(slot.id)) continue;
+    if (current === undefined || seen.has(slot.id)) continue;
+
+    if (current.section !== slot.section) continue;
+
     seen.add(slot.id);
     slots.push(slot);
-    entries.push({ item, section: slot.section });
+    entries.push({ item: current.item, section: slot.section });
   }
 
   for (const item of live) {
@@ -206,7 +212,9 @@ function isRowClickTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function useOrderFreeze(containerRef: RefObject<HTMLElement | null>): OrderFreeze {
+export function useOrderFreeze(
+  container: RefObject<HTMLElement | null> | HTMLElement | null,
+): OrderFreeze {
   const [state, setState] = useState<OrderFreezeState>({ kind: "live" });
   const [flushEpoch, setFlushEpoch] = useState(0);
 
@@ -276,6 +284,14 @@ export function useOrderFreeze(containerRef: RefObject<HTMLElement | null>): Ord
     setFlushEpoch((epoch) => epoch + 1);
   }, [applyEvent, clearGrace, clearSettle]);
 
+  const resetFreeze = useCallback(() => {
+    pointerInsideRef.current = false;
+    clearGrace();
+    clearSettle();
+    lastClickRef.current = { threadId: null, at: Number.NEGATIVE_INFINITY };
+    applyEvent({ type: "RESET" });
+  }, [applyEvent, clearGrace, clearSettle]);
+
   const wasRecentlyClicked = useCallback((threadId: string | null = null): boolean => {
     const last = lastClickRef.current;
 
@@ -285,9 +301,22 @@ export function useOrderFreeze(containerRef: RefObject<HTMLElement | null>): Ord
   }, []);
 
   useEffect(() => {
-    const element = containerRef.current;
+    const element = container !== null && "current" in container ? container.current : container;
 
     if (element === null) return;
+
+    const doc = element.ownerDocument;
+    const win = doc.defaultView ?? window;
+
+    const leavePointer = () => {
+      pointerInsideRef.current = false;
+      const graceActive = graceTimerRef.current !== null;
+      applyEvent({ type: "POINTER_LEAVE", graceActive });
+
+      if (!graceActive && stateRef.current.kind === "draining") {
+        scheduleSettle();
+      }
+    };
 
     const onPointerEnter = (event: PointerEvent) => {
       if (!isFreezePointerType(event.pointerType)) return;
@@ -307,12 +336,37 @@ export function useOrderFreeze(containerRef: RefObject<HTMLElement | null>): Ord
 
     const onPointerLeave = (event: PointerEvent) => {
       if (!isFreezePointerType(event.pointerType)) return;
-      pointerInsideRef.current = false;
-      const graceActive = graceTimerRef.current !== null;
-      applyEvent({ type: "POINTER_LEAVE", graceActive });
+      leavePointer();
+    };
 
-      if (!graceActive && stateRef.current.kind === "draining") {
-        scheduleSettle();
+    const onWindowPointerDown = (event: PointerEvent) => {
+      if (
+        isFreezePointerType(event.pointerType) &&
+        event.target instanceof Node &&
+        !element.contains(event.target)
+      ) {
+        resetFreeze();
+      }
+    };
+
+    const onWindowPointerMove = (event: PointerEvent) => {
+      if (
+        pointerInsideRef.current &&
+        isFreezePointerType(event.pointerType) &&
+        event.target instanceof Node &&
+        !element.contains(event.target)
+      ) {
+        leavePointer();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (doc.hidden) resetFreeze();
+    };
+
+    const onDocumentMouseLeave = () => {
+      if (pointerInsideRef.current || stateRef.current.kind !== "live") {
+        leavePointer();
       }
     };
 
@@ -324,18 +378,30 @@ export function useOrderFreeze(containerRef: RefObject<HTMLElement | null>): Ord
     element.addEventListener("pointerenter", onPointerEnter);
     element.addEventListener("pointermove", onPointerMove, { passive: true });
     element.addEventListener("pointerleave", onPointerLeave);
+    element.addEventListener("pointercancel", leavePointer);
     element.addEventListener("click", onClick, true);
+    win.addEventListener("blur", resetFreeze);
+    win.addEventListener("pointerdown", onWindowPointerDown, true);
+    win.addEventListener("pointermove", onWindowPointerMove, { capture: true, passive: true });
+    doc.addEventListener("visibilitychange", onVisibilityChange);
+    doc.documentElement.addEventListener("mouseleave", onDocumentMouseLeave);
 
     return () => {
       element.removeEventListener("pointerenter", onPointerEnter);
       element.removeEventListener("pointermove", onPointerMove);
       element.removeEventListener("pointerleave", onPointerLeave);
+      element.removeEventListener("pointercancel", leavePointer);
       element.removeEventListener("click", onClick, true);
+      win.removeEventListener("blur", resetFreeze);
+      win.removeEventListener("pointerdown", onWindowPointerDown, true);
+      win.removeEventListener("pointermove", onWindowPointerMove, true);
+      doc.removeEventListener("visibilitychange", onVisibilityChange);
+      doc.documentElement.removeEventListener("mouseleave", onDocumentMouseLeave);
       pointerInsideRef.current = false;
       clearGrace();
       clearSettle();
     };
-  }, [containerRef, applyEvent, clearGrace, clearSettle, noteClick, scheduleSettle]);
+  }, [container, applyEvent, clearGrace, clearSettle, noteClick, scheduleSettle, resetFreeze]);
 
   const frozen = state.kind !== "live";
 
