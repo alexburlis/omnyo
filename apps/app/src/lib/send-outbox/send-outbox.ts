@@ -5,7 +5,7 @@ import {
   beginOutboxThreadMessageTransaction,
 } from "@/hooks/cache-owners/outbox-thread-state-cache-owner";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
-import type { PromptInput } from "@omnyo/domain";
+import { pathLooksRuntimeReadable, type PromptInput } from "@omnyo/domain";
 import type {
   CreateQueuedMessageRequest,
   CreateThreadRequest,
@@ -25,6 +25,7 @@ import {
   createOutboxAttachment,
   createSubmissionId,
   outboxConversationKey,
+  resolveOutboxAlias,
   type OutboxAttachment,
   type OutboxEntry,
 } from "./send-outbox-entry";
@@ -236,7 +237,10 @@ async function settleNewChatWaiters(
 
     if (entry.state.kind === "paused") {
       newChatWaiters.delete(submissionId);
-      await store.discard(submissionId);
+      await store.resolvePause(submissionId, {
+        kind: "discard",
+        pauseId: entry.state.pauseId,
+      });
       waiter.reject(new Error(entry.state.message));
     }
   }
@@ -252,6 +256,15 @@ async function refreshSnapshot(store: SendOutboxStore): Promise<void> {
   const entries = await store.list();
 
   await settleNewChatWaiters(store, entries);
+
+  for (const [index, entry] of entries.entries()) {
+    if (
+      entry.storeId === storeId &&
+      entry.action.kind === "thread-message" &&
+      "pendingChatId" in entry.action.target
+    )
+      entries[index] = await resolveOutboxAlias(entry, store.readAlias);
+  }
 
   if (revision !== snapshotRevision) return;
 
@@ -586,41 +599,85 @@ export function subscribeOutboxChatAliases(listener: () => void): () => void {
   };
 }
 
-export async function retryOutboxEntry(submissionId: string): Promise<void> {
-  const { drainer, store } = ensureRuntime();
-  let changed = false;
+function hasMachineLocalInput(
+  input: PromptInput[],
+  attachments: OutboxAttachment[],
+) {
+  return input.some((item) => {
+    if (item.type === "localFile" || item.type === "localImage")
+      return (
+        pathLooksRuntimeReadable(item.path) &&
+        !attachments.some(({ token }) => token === item.path)
+      );
 
-  const nextSnapshot = snapshot.map((entry) => {
-    if (entry.submissionId === submissionId && entry.state.kind === "paused") {
-      changed = true;
-
-      return { ...entry, state: { kind: "waiting" as const } };
-    }
-
-    return entry;
+    return (
+      item.type === "text" &&
+      item.mentions.some(
+        ({ resource }) =>
+          (resource.kind === "path" || resource.kind === "attachment") &&
+          pathLooksRuntimeReadable(resource.path),
+      )
+    );
   });
+}
 
-  if (changed) {
-    snapshot = nextSnapshot;
+export async function retryOutboxEntry(
+  submissionId: string,
+  pauseId?: string,
+): Promise<void> {
+  const { drainer, store } = ensureRuntime();
+  const entry = snapshot.find((item) => item.submissionId === submissionId);
 
-    for (const listener of snapshotListeners) listener();
+  if (entry?.state.kind !== "paused" || entry.state.pauseId !== pauseId) return;
+
+  const { action } = entry;
+  let expectedEnvironmentId: string | undefined;
+
+  if (
+    entry.state.code === "placement_refused" &&
+    action.kind === "thread-message" &&
+    "threadId" in action.target
+  ) {
+    const { sdk } = await import("../sdk");
+    const { threadId } = action.target;
+    const thread = await sdk.threads.get({ threadId });
+
+    if (
+      thread.id !== threadId ||
+      thread.projectId !== action.projectId ||
+      !thread.environmentId
+    )
+      throw new Error(
+        "Could not verify this chat’s machine. Refresh the chat and try again.",
+      );
+
+    if (
+      thread.environmentId !== action.message.expectedEnvironmentId &&
+      hasMachineLocalInput(action.message.input, entry.attachments)
+    )
+      throw new Error(
+        "This message uses local files. Reattach them on the new machine before sending.",
+      );
+
+    expectedEnvironmentId = thread.environmentId;
   }
 
-  await store.reset(submissionId);
+  await store.resolvePause(submissionId, {
+    kind: "retry",
+    pauseId,
+    expectedEnvironmentId,
+  });
   drainer.wake();
 }
 
-export async function discardOutboxEntry(submissionId: string): Promise<void> {
-  const prediction = threadMessagePredictions.get(submissionId);
-  threadMessagePredictions.delete(submissionId);
-
-  try {
-    await ensureRuntime().store.discard(submissionId);
-    prediction?.discard();
-  } catch (error) {
-    if (prediction) threadMessagePredictions.set(submissionId, prediction);
-    throw error;
-  }
+export async function discardOutboxEntry(
+  submissionId: string,
+  pauseId?: string,
+): Promise<void> {
+  await ensureRuntime().store.resolvePause(submissionId, {
+    kind: "discard",
+    pauseId,
+  });
 }
 
 export function subscribeSendOutbox(listener: () => void): () => void {

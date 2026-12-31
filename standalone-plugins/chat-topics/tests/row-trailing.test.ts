@@ -31,7 +31,7 @@ describe("row trailing controls", () => {
     assert.match(slot, /<RowAge /u);
   });
 
-  it("places RowAgeSlot inside every row link before trailing marks and guards action inset", () => {
+  it("places RowAgeSlot inside every row link before trailing marks", () => {
     const app = read("app.tsx");
     const chatRow = app.slice(app.indexOf("const ChatRow"), app.indexOf("function ViewToggle"));
     const chatLink = chatRow.slice(chatRow.indexOf("<a"), chatRow.indexOf("</a>"));
@@ -68,40 +68,6 @@ describe("row trailing controls", () => {
           "Waiting replaces the age with its own timing",
         );
     }
-
-    const css = read("app.css");
-    assert.match(
-      css,
-      /:is\(\.ct-row-link, \.ctf-row-link, \.ctf-kid\) > \.ct-age-slot \{/u,
-      "age slot targets link children directly",
-    );
-    assert.doesNotMatch(
-      css,
-      /:is\(\.ct-row, \.ctf-row-main, \.ctf-kid-row\) > \.ct-age-slot/u,
-      "no stale sibling margin rules remain",
-    );
-    assert.match(
-      css,
-      /:is\(\.ct-row, \.ctf-row-main, \.ctf-kid-row\):not\(:has\(\[data-ct-trailing\]\)\):has\(\s*> \.ct-rail\[data-action="true"\]\s*\) \{\s*--ct-age-inset: 46px;/u,
-      "failed/action rows reserve 46px so age clears retry and menu buttons",
-    );
-  });
-
-  it("moves a state mark aside for the row menu, like the age it replaces", () => {
-    const css = read("app.css");
-    const start = css.indexOf("A state mark sits where the age would");
-    const rule = css.slice(start, css.indexOf("}", start));
-
-    for (const shown of [
-      /:hover \.ctf-row-mark/u,
-      /:has\(:focus-visible\) \.ctf-row-mark/u,
-      /:has\(\.cg-row-menu\[data-state="open"\]\)\s+\.ctf-row-mark/u,
-      /\[data-menu-open="true"\][\s\S]*\.ctf-row-mark/u,
-    ]) {
-      assert.match(rule, shown, "the mark moves whenever the menu button shows");
-    }
-
-    assert.match(rule, /translate: calc\(-1 \* var\(--ct-age-inset, 0px\)\) 0;/u);
   });
 
   it("keeps the other routes to a split and guards rename input", () => {

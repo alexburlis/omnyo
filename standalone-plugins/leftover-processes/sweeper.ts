@@ -231,7 +231,7 @@ export function createSweeper(
       try {
         const work = await api.sdk.threads.experimental_work({ threadId, signal: lifetime });
 
-        return { facts: { ...facts, openWork: hasOpenWork(work) }, failure: null };
+        return { facts: { ...facts, openWork: hasOpenWork(work, "process") }, failure: null };
       } catch (error) {
         lifetime.throwIfAborted();
 

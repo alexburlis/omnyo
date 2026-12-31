@@ -28,6 +28,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { Readable } from "node:stream";
 import { basename, dirname, join, resolve } from "node:path";
 import { resolveContainedPath } from "@omnyo/process-utils";
 import { portableFilename } from "@omnyo/process-utils/file-transfer";
@@ -503,6 +504,18 @@ export async function readAttachmentMetadata(
     etag: `"${fileStat.size.toString(16)}-${Math.floor(fileStat.mtimeMs).toString(16)}"`,
     mimeType: mimeTypes.lookup(resolved) || undefined,
   };
+}
+
+export async function streamAttachmentBytes(
+  metadata: AttachmentMetadata,
+  range: { start: number; end: number } | undefined,
+  signal: AbortSignal,
+) {
+  const file = await open(metadata.absolutePath, "r");
+
+  return Readable.toWeb(file.createReadStream({ ...range, signal }), {
+    strategy: { highWaterMark: 1 },
+  }) as ReadableStream<Uint8Array>;
 }
 
 export async function readAttachmentBytes(

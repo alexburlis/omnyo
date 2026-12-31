@@ -234,7 +234,10 @@ export function TasksTopbar({
                 style={{ backgroundColor: project.color }}
               />
             ) : null}
-            <span className="truncate font-semibold">
+            <span
+              data-task-project-id={project?.id}
+              className="truncate font-semibold"
+            >
               {project?.name ?? "Project"}
             </span>
           </span>

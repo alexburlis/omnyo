@@ -12,6 +12,7 @@ function fixture({
   dirty = false,
   whileWaiting = {},
   timers,
+  diff,
   changedFiles = ["apps/app/src/Dialog.tsx"],
   blobs = {},
 } = {}) {
@@ -55,7 +56,7 @@ function fixture({
     if (args[0] === "diff") {
       assert.ok(args.includes("--name-status"));
 
-      return changedFiles.map((file) => "M\0" + file + "\0").join("");
+      return diff ?? changedFiles.map((file) => "M\0" + file + "\0").join("");
     }
 
     if (args[0] === "show") {
@@ -82,7 +83,9 @@ function fixture({
           return { code: 0, stdout: await run(tool, args, true) };
 
         commands.push([tool, ...args]);
-        checks.push({ script: args[1], start: Date.now(), timeoutMs });
+        const script = args[0] === "run" ? args[1] : args[0];
+
+        checks.push({ script, start: Date.now(), timeoutMs });
         await Promise.resolve();
         timers?.tick(299_999);
 
@@ -90,7 +93,7 @@ function fixture({
 
         if (fail === "signal") return { code: null, signal: "SIGTERM" };
 
-        return { code: args[1] === fail ? 1 : 0 };
+        return { code: script === fail ? 1 : 0 };
       },
     });
   }
@@ -108,6 +111,8 @@ test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:
   for (const changedFiles of [
     ["apps/app/src/Dialog.tsx"],
     ["apps/desktop/src/main.ts"],
+    ["plugins/tasks/shell/data.ts"],
+    ["packages/plugin-sdk/src/testing/stable-transition.ts"],
     ["pnpm-lock.yaml"],
     ["DESIGN.md"],
   ]) {
@@ -117,6 +122,8 @@ test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:
       head,
       base,
       nativeOverlayChecked: true,
+      inboxOrderChecked: false,
+      tasksBoardChecked: false,
     });
 
     const read = [
@@ -200,6 +207,8 @@ test("backend, relay, docs, or plain release version-bump PRs skip check:overlay
       head,
       base,
       nativeOverlayChecked: false,
+      inboxOrderChecked: false,
+      tasksBoardChecked: false,
     });
     assert.deepEqual(
       f.commands
@@ -207,6 +216,231 @@ test("backend, relay, docs, or plain release version-bump PRs skip check:overlay
         .map(([, , script]) => script),
       ["check:overlays"],
     );
+  }
+});
+
+const topics = "standalone-plugins/chat-topics";
+
+test("Inbox inputs select the ordering check even without a native overlay change", async () => {
+  for (const file of [
+    `${topics}/app.tsx`,
+    `${topics}/app.css`,
+    `${topics}/components/section-drag.ts`,
+    `${topics}/components/feed.tsx`,
+    `${topics}/components/inbox-settings.tsx`,
+    `${topics}/lib/inbox-order.ts`,
+    `${topics}/lib/inbox-groups.ts`,
+    `${topics}/lib/use-inbox-sync.ts`,
+    `${topics}/lib/storage.ts`,
+    `${topics}/server.ts`,
+    `${topics}/package.json`,
+    `${topics}/tests/inbox-groups.test.ts`,
+    `${topics}/tests/ui-sm.test.ts`,
+    `${topics}/tests/row-interactions.e2e.mjs`,
+    "standalone-plugins/test-harness/playwright-plugin-app.mjs",
+    "packages/domain/src/inbox.ts",
+    "packages/plugin-sdk/src/index.ts",
+    "apps/app/src/hooks/cache-owners/inbox-snapshot-cache-owner.ts",
+    "apps/server/src/services/inbox/store.ts",
+  ]) {
+    const f = fixture({
+      changedFiles: [file],
+      blobs: {
+        [base + ":" + file]: "export {};",
+        [head + ":" + file]: "export {};",
+      },
+    });
+
+    const result = await f.verify();
+
+    assert.equal(result.inboxOrderChecked, true, file);
+    assert.deepEqual(
+      f.checks.map(({ script }) => script),
+      [
+        "check:overlays",
+        "check:inbox-order",
+        ...(result.nativeOverlayChecked ? ["check:overlays:native"] : []),
+      ],
+      file,
+    );
+
+    if (file === "packages/domain/src/inbox.ts")
+      assert.equal(result.nativeOverlayChecked, false);
+  }
+});
+
+test("a move out of the Inbox still checks the deleted input", async () => {
+  const f = fixture({
+    diff: [
+      "D",
+      `${topics}/components/section-drag.ts`,
+      "A",
+      "other.ts",
+      "",
+    ].join("\0"),
+  });
+
+  assert.equal((await f.verify()).inboxOrderChecked, true);
+});
+
+test("one diff and one queue slot cover mixed changes", async () => {
+  const f = fixture({
+    diff: [
+      "M",
+      "apps/app/src/Dialog.tsx",
+      "M",
+      `${topics}/lib/inbox-order.ts`,
+      "A",
+      `${topics}/tests/inbox-new.test.ts`,
+      "D",
+      "plugins/tasks/views/work/board.tsx",
+      "M",
+      "plugins/tasks/views/board/index.tsx",
+      "",
+    ].join("\0"),
+  });
+
+  const result = await f.verify();
+  assert.equal(result.inboxOrderChecked, true);
+  assert.equal(result.tasksBoardChecked, true);
+  assert.equal(result.nativeOverlayChecked, true);
+  assert.equal(f.admissions.length, 1);
+  assert.equal(f.admissions[0].build, true);
+  assert.deepEqual(
+    f.commands.filter(([, op]) => op === "diff"),
+    [
+      [
+        "git",
+        "diff",
+        "--no-ext-diff",
+        "--no-renames",
+        "--name-status",
+        "-z",
+        base,
+        head,
+        "--",
+      ],
+    ],
+  );
+  assert.deepEqual(
+    f.checks.map(({ script }) => script),
+    ["check:overlays", "check:inbox-order", "test", "check:overlays:native"],
+  );
+  assert.deepEqual(f.githubInQueue, [false, true, false]);
+});
+
+test("unrelated changes skip Inbox ordering and Tasks board tests", async () => {
+  const f = fixture({
+    changedFiles: [
+      `${topics}/README.md`,
+      `${topics}/lib/tags.ts`,
+      "apps/web/src/features/pages/inbox.ts",
+      "docs/inbox.md",
+      "plugins/tasks/views/work/detail.tsx",
+      "plugins/tasks/tests/dashboard.test.tsx",
+      "apps/app/src/Page.tsx",
+    ],
+  });
+
+  const result = await f.verify();
+  assert.equal(result.inboxOrderChecked, false);
+  assert.equal(result.tasksBoardChecked, false);
+  assert.equal(f.admissions[0].build, false);
+  assert.deepEqual(
+    f.checks.map(({ script }) => script),
+    ["check:overlays", "check:overlays:native"],
+  );
+});
+
+test("an ordering failure rejects the merge check before native smoke runs", async () => {
+  const f = fixture({
+    changedFiles: [`${topics}/app.css`],
+    fail: "check:inbox-order",
+  });
+
+  await assert.rejects(f.verify(), /check:inbox-order failed/u);
+  assert.deepEqual(
+    f.checks.map(({ script }) => script),
+    ["check:overlays", "check:inbox-order"],
+  );
+});
+
+const boardCommand = [
+  "pnpm",
+  "test",
+  "--",
+  "plugins/tasks/views/board/drop-position.test.ts",
+  "plugins/tasks/views/board/board-drag.test.tsx",
+];
+
+const pnpmCommands = (f) => f.commands.filter(([tool]) => tool === "pnpm");
+
+test("Tasks board edits require both suites before native overlays", async () => {
+  for (const file of [
+    "plugins/tasks/views/board/drop-position.ts",
+    "plugins/tasks/views/board/drop-position.test.ts",
+    "plugins/tasks/views/board/board-drag.test.tsx",
+    "plugins/tasks/views/work/board.tsx",
+    "plugins/tasks/tests/board-stability.ts",
+    "plugins/tasks/tests/board-stability.test.tsx",
+    "plugins/tasks/tests/project-board.tsx",
+    "plugins/tasks/tests/work-board.tsx",
+  ]) {
+    const f = fixture({
+      changedFiles: [file],
+      blobs: {
+        [base + ":" + file]: "export const offset = 1;",
+        [head + ":" + file]: "export const offset = 2;",
+      },
+    });
+
+    const result = await f.verify();
+    assert.equal(result.tasksBoardChecked, true, file);
+    assert.equal(result.nativeOverlayChecked, true, file);
+    assert.equal(f.admissions[0].build, true, file);
+    assert.deepEqual(
+      pnpmCommands(f),
+      [
+        ["pnpm", "run", "check:overlays"],
+        boardCommand,
+        ["pnpm", "run", "check:overlays:native"],
+      ],
+      file,
+    );
+  }
+});
+
+test("a failed board check stops merge verification before native smoke", async () => {
+  const changedFiles = ["plugins/tasks/views/board/index.tsx"];
+  const expected = [["pnpm", "run", "check:overlays"], boardCommand];
+
+  const ok = fixture({ changedFiles });
+  await ok.verify();
+  assert.deepEqual(pnpmCommands(ok), [
+    ...expected,
+    ["pnpm", "run", "check:overlays:native"],
+  ]);
+
+  const failed = fixture({ changedFiles, fail: "test" });
+  await assert.rejects(failed.verify(), {
+    message: `${boardCommand.join(" ")} failed (exit 1).`,
+  });
+  assert.deepEqual(pnpmCommands(failed), expected);
+});
+
+test("ambiguous git changes keep all conditional checks enabled", async () => {
+  for (const diff of ["M\0truncated.ts", "U\0unknown.ts\0"]) {
+    const f = fixture({ diff });
+    const result = await f.verify();
+    assert.equal(result.tasksBoardChecked, true);
+    assert.deepEqual(pnpmCommands(f), [
+      ["pnpm", "run", "check:overlays"],
+      ["pnpm", "run", "check:inbox-order"],
+      boardCommand,
+      ["pnpm", "run", "check:overlays:native"],
+    ]);
+    assert.equal(result.inboxOrderChecked, true);
+    assert.equal(result.nativeOverlayChecked, true);
   }
 });
 
@@ -279,7 +513,7 @@ test("fails fast with pr_already_closed before checking git or queueing when PR 
   }
 });
 
-test("changes while waiting invalidate the snapshot before either overlay starts", async () => {
+test("changes while waiting invalidate the snapshot before any check starts", async () => {
   const moved = "c".repeat(40);
 
   for (const whileWaiting of [
@@ -290,7 +524,7 @@ test("changes while waiting invalidate the snapshot before either overlay starts
     { pr: { baseRefOid: moved } },
     { pr: { isDraft: true } },
   ]) {
-    const f = fixture({ whileWaiting });
+    const f = fixture({ whileWaiting, changedFiles: [`${topics}/app.tsx`] });
     await assert.rejects(f.verify(), /clean checkout|changed|open, ready/u);
     assert.deepEqual(f.checks, []);
   }

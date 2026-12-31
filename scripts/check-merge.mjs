@@ -3,11 +3,76 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { RELEASES_REPOSITORY } from "../packages/config/src/public-mac-release.mjs";
 import { withBuildQueue } from "./build-queue.mjs";
-import { needsNativeOverlayForMerge } from "./lib/overlay-inputs.mjs";
+import {
+  needsNativeOverlayForMerge,
+  readMergeChanges,
+} from "./lib/overlay-inputs.mjs";
 
 const execute = promisify(execFile);
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+
+const chatTopics = "standalone-plugins/chat-topics/";
+
+const chatTopicsOrderInputs = new Set([
+  "app.tsx",
+  "app.css",
+  "server.ts",
+  "package.json",
+  "components/feed.tsx",
+  "components/feed-window.ts",
+  "components/section-drag.ts",
+  "lib/contract.ts",
+  "lib/feed-store.ts",
+  "lib/feed.ts",
+  "lib/grouping.ts",
+  "lib/records.ts",
+  "lib/storage.ts",
+  "lib/use-order-freeze.ts",
+  "tests/row-interactions.e2e.mjs",
+  "tests/server.test.ts",
+  "tests/ui-sm.test.ts",
+  "tests/work-fixtures.ts",
+]);
+
+const inboxSourceRoots = [
+  chatTopics,
+  "apps/app/",
+  "apps/desktop/",
+  "apps/mobile/",
+  "apps/server/",
+  "packages/domain/",
+  "packages/plugin-sdk/",
+  "packages/sdk/",
+  "packages/server-contract/",
+];
+
+function affectsInboxOrder({ file }) {
+  if (
+    file === "packages/plugin-sdk/src/index.ts" ||
+    file === "standalone-plugins/test-harness/playwright-plugin-app.mjs"
+  )
+    return true;
+
+  if (
+    file.startsWith(chatTopics) &&
+    chatTopicsOrderInputs.has(file.slice(chatTopics.length))
+  )
+    return true;
+
+  return (
+    /inbox.*\.(?:[cm]?[jt]sx?|s?css)$/iu.test(file) &&
+    inboxSourceRoots.some((root) => file.startsWith(root))
+  );
+}
+
+function affectsTasksBoard({ file }) {
+  return (
+    file.startsWith("plugins/tasks/views/board/") ||
+    file.startsWith("plugins/tasks/views/work/board.") ||
+    /^plugins\/tasks\/tests\/(?:\w+-)?board\b/u.test(file)
+  );
+}
 
 async function run(command, args) {
   const { stdout, stderr } = await execute(command, args, {
@@ -22,15 +87,15 @@ async function run(command, args) {
 }
 
 async function runQueued(context, command, args) {
-  const overlay = command === "pnpm";
+  const check = command === "pnpm";
 
   const { code, signal, stdout, stderr } = await context.runCommand(
     command,
     args,
     {
       cwd: repoRoot,
-      timeoutMs: overlay ? 300_000 : 60_000,
-      stdio: overlay ? "inherit" : "pipe",
+      timeoutMs: check ? 300_000 : 60_000,
+      stdio: check ? "inherit" : "pipe",
     },
   );
 
@@ -79,7 +144,7 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
 
           if (parsed.state === "CLOSED" || parsed.state === "MERGED")
             throw new Error(
-              `pr_already_closed: PR #${number} is ${parsed.state}; refusing to queue or verify overlays.`,
+              `pr_already_closed: PR #${number} is ${parsed.state}; refusing to run merge checks.`,
             );
 
           const [local, statusText] = await Promise.all([
@@ -94,7 +159,7 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
 
     if (pr.state === "CLOSED" || pr.state === "MERGED")
       throw new Error(
-        `pr_already_closed: PR #${number} is ${pr.state}; refusing to queue or verify overlays.`,
+        `pr_already_closed: PR #${number} is ${pr.state}; refusing to run merge checks.`,
       );
 
     if (changes || !/^[a-f0-9]{40}$/u.test(head) || head !== pr.headRefOid)
@@ -114,17 +179,24 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
 
   const before = await snapshot();
 
+  const git = (args) => invoke("git", args);
+  const changes = await readMergeChanges(git, before.base, before.head);
+  const inboxOrderChecked = changes === null || changes.some(affectsInboxOrder);
+
+  const tasksBoardChecked = changes === null || changes.some(affectsTasksBoard);
+
   const nativeOverlayChecked = await needsNativeOverlayForMerge(
-    (args) => invoke("git", args),
+    git,
     before.base,
     before.head,
+    changes,
   );
 
   async function revalidate(context) {
     const current = await snapshot(context);
 
     if (before.head !== current.head || before.base !== current.base)
-      throw new Error("The pull request changed during overlay verification.");
+      throw new Error("The pull request changed during merge verification.");
   }
 
   await queue(
@@ -132,6 +204,7 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
       label: "check:merge",
       cwd: repoRoot,
       taskClass: "merge",
+      build: inboxOrderChecked || tasksBoardChecked,
       pr: Number(number),
       prRepo: RELEASES_REPOSITORY,
       prProbe: async (prNum) => {
@@ -166,6 +239,17 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
       await revalidate(context);
       await runQueued(context, "pnpm", ["run", "check:overlays"]);
 
+      if (inboxOrderChecked)
+        await runQueued(context, "pnpm", ["run", "check:inbox-order"]);
+
+      if (tasksBoardChecked)
+        await runQueued(context, "pnpm", [
+          "test",
+          "--",
+          "plugins/tasks/views/board/drop-position.test.ts",
+          "plugins/tasks/views/board/board-drag.test.tsx",
+        ]);
+
       if (nativeOverlayChecked)
         await runQueued(context, "pnpm", ["run", "check:overlays:native"]);
     },
@@ -178,13 +262,19 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
 
   await revalidate();
 
-  return { pr: number, ...before, nativeOverlayChecked };
+  return {
+    pr: number,
+    ...before,
+    nativeOverlayChecked,
+    inboxOrderChecked,
+    tasksBoardChecked,
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     console.log(
-      "Overlay verification passed",
+      "Merge verification passed",
       await checkMerge(process.argv.slice(2)),
     );
   } catch (error) {

@@ -20,6 +20,7 @@
     "format:check": "oxfmt --check .",
     "test": "node scripts/check-node.mjs && node --test tests/*.test.ts",
     "test:e2e": "node tests/list.e2e.mjs",
+    "test:inbox-order": "turbo run prepare:bundled --filter=omnyo-plugin-chat-topics --output-logs=errors-only && node --test --test-reporter=spec tests/inbox-groups.test.ts tests/inbox-order.test.ts tests/ui-sm.test.ts && node tests/row-interactions.e2e.mjs --section-drag-only .bundled-runtime/dist/app.js .bundled-runtime/dist/app.css",
     "package:runtime": "node ../package-runtime.mjs --plugin chat-topics --create-evidence-directory",
     "install:runtime": "node ../install-runtime.mjs --plugin chat-topics",
     "verify": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build",

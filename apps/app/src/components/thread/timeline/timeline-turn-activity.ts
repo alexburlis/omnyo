@@ -150,6 +150,14 @@ export function buildTurnActivityLine(
           ).unrecoveredCount
         : (member.activity?.failures ?? 0);
 
+    for (const child of member.children ?? []) {
+      if (child.kind !== "turn") continue;
+      warningCount += child.activity?.warnings ?? 0;
+
+      if (!child.children?.length)
+        failureCount += child.activity?.failures ?? 0;
+    }
+
     if (member !== last && member.status === "error") failureCount += 1;
   }
 

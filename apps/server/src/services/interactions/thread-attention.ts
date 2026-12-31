@@ -306,6 +306,12 @@ export async function executeAttentionCommand(
         routedToThreadId: ownerThread.id,
       };
     }
+
+    if (!worker && !protectedThread && thread.launchedByThreadId !== null) {
+      conflict(
+        "The parent chat is unavailable. Report the blocker in your final response and end the turn without asking the owner.",
+      );
+    }
   }
 
   if (thread.visibility === "hidden")

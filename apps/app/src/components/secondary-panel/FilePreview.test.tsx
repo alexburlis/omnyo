@@ -16,6 +16,7 @@ import {
   buildCsvPreviewData,
   getCsvTruncationNote,
 } from "./FilePreview";
+import { buildFilePreview } from "@omnyo/client-core";
 import { SOURCE_CODE_MAX_LINES } from "@/components/code/source-code-budget";
 import { SecondaryPanelFilePreview } from "./ThreadStorageFilePreview";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -1194,6 +1195,104 @@ describe("FilePreview", () => {
     );
 
     expect(view.container.querySelector("iframe")).toBeNull();
+  });
+
+  it("starts the PDF worker without browser plugin support and stops it on close", () => {
+    const postMessage = vi.fn();
+    const terminate = vi.fn();
+    vi.stubGlobal("navigator", { pdfViewerEnabled: false });
+    vi.stubGlobal(
+      "Worker",
+      class {
+        postMessage = postMessage;
+        terminate = terminate;
+      },
+    );
+    const path = "report.pdf";
+    const bytes = new TextEncoder().encode("%PDF-1.7\n%%EOF");
+
+    const filePreview = buildFilePreview({
+      path,
+      url: "/files/opaque-id",
+      mimeType: "application/pdf",
+      contentBytes: bytes,
+    });
+
+    const view = render(
+      <SecondaryPanelFilePreview
+        activePath={path}
+        filePreview={filePreview}
+        isLoading={false}
+      />,
+    );
+
+    expect(view.container.querySelector("iframe")).toBeNull();
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "open",
+        source: expect.objectContaining({ bytes, sizeBytes: bytes.length }),
+      }),
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    view.unmount();
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
+  it("terminates a PDF worker exactly once if the opening message fails", () => {
+    const terminate = vi.fn();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = terminate;
+        postMessage() {
+          throw new DOMException("Test failure", "DataCloneError");
+        }
+      },
+    );
+    const path = "report.pdf";
+
+    const view = render(
+      <SecondaryPanelFilePreview
+        activePath={path}
+        filePreview={buildFilePreview({
+          path,
+          url: "/files/report",
+          mimeType: "application/pdf",
+          contentBytes: new TextEncoder().encode("%PDF-1.7\n%%EOF"),
+        })}
+        isLoading={false}
+      />,
+    );
+
+    expect(screen.getByRole("alert").textContent).toContain("Couldn’t start");
+    expect(terminate).toHaveBeenCalledOnce();
+    view.unmount();
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
+  it("preserves Download when workers are unavailable", () => {
+    vi.stubGlobal("Worker", undefined);
+    const path = "docs/report.pdf";
+
+    const filePreview = buildFilePreview({
+      path,
+      url: "/files/opaque-id",
+      mimeType: "application/pdf",
+      contentBytes: new TextEncoder().encode("%PDF-1.7\n%%EOF"),
+    });
+
+    const view = render(
+      <SecondaryPanelFilePreview
+        activePath={path}
+        filePreview={filePreview}
+        isLoading={false}
+      />,
+    );
+
+    expect(view.container.querySelector("iframe")).toBeNull();
+    const download = screen.getByRole("link", { name: "Download" });
+    expect(download.getAttribute("href")).toBe(filePreview.url);
+    expect(download.getAttribute("download")).toBe("report.pdf");
   });
 
   it("offers Download instead of rendering HTML too large to preview", () => {

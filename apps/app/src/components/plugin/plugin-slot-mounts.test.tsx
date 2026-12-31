@@ -183,7 +183,11 @@ describe("PluginHomepageSections", () => {
       }),
     );
 
-    const view = renderRoute("/", <PluginHomepageSections projectId="proj_alpha" />);
+    const view = renderRoute(
+      "/",
+      <PluginHomepageSections projectId="proj_alpha" />,
+    );
+
     expect(screen.getByTestId("homepage-project-probe").textContent).toBe(
       "proj_alpha",
     );
@@ -332,6 +336,7 @@ function makeEditorBridge(host: PluginComposerHost): ComposerEditorBridge {
 describe("useComposer", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    getPromptDraftAccessor({ kind: "new-thread" }).clear();
   });
 
   function registerComposerProbe(

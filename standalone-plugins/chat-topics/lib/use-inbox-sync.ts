@@ -32,6 +32,8 @@ let activeRpc: RpcClient | null = null;
 
 let mountCount = 0;
 
+let sectionsRequest = 0;
+
 let statusOrderState: ReadonlyMap<string, readonly string[]> = readInboxStatusOrder();
 
 let lastServerStatusOrder: ReadonlyMap<string, readonly string[]> | null = null;
@@ -126,6 +128,12 @@ function pushStatusOrderToServer(next: ReadonlyMap<string, readonly string[]>) {
 }
 
 function syncPreferences(rpc: RpcClient) {
+  const request = ++sectionsRequest;
+  const localSections = readCurrentInboxSections();
+
+  const canApplySections = () =>
+    request === sectionsRequest && readCurrentInboxSections() === localSections;
+
   void rpc.call("inbox.preferences.get", {}).then(
     (raw) => {
       const parsed = preferencesOutputSchema.safeParse(raw);
@@ -133,12 +141,10 @@ function syncPreferences(rpc: RpcClient) {
       if (!parsed.success) return;
       const { sections, statusOrder } = parsed.data;
 
-      if (sections !== null) {
-        applySyncedInboxSections(sections);
-      } else {
-        const localSections = readCurrentInboxSections();
-
-        if (!isDefaultSections(localSections)) {
+      if (canApplySections()) {
+        if (sections !== null) {
+          applySyncedInboxSections(sections);
+        } else if (!isDefaultSections(localSections)) {
           const payload = serializeInboxSections(localSections);
 
           void rpc.call("inbox.sections.set", payload).then(
@@ -148,6 +154,7 @@ function syncPreferences(rpc: RpcClient) {
                 .safeParse(saved);
 
               if (
+                canApplySections() &&
                 savedParsed.success &&
                 !sameInboxSectionsPayload(savedParsed.data.sections, payload)
               ) {
@@ -194,6 +201,7 @@ export function useInboxPreferencesSync(): void {
       if (mountCount <= 0) {
         mountCount = 0;
         activeRpc = null;
+        sectionsRequest += 1;
         setInboxSectionsPersister(null);
       }
     };
@@ -216,6 +224,7 @@ export function useInboxPreferencesSync(): void {
     if (!parsed.success) return;
 
     if (parsed.data.kind === "inbox-sections") {
+      sectionsRequest += 1;
       applySyncedInboxSections(parsed.data.sections);
     } else if (parsed.data.kind === "inbox-status-order") {
       applyRemoteStatusOrder(parsed.data.statusOrder);

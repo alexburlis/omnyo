@@ -5,6 +5,7 @@ import {
   normalizeCheckoutKey,
   resolveCheckoutConcurrencyLimit,
   resolveEffectiveHostLimit,
+  resolveHostCapacity,
 } from "./limits.js";
 import {
   chooseOverflowTarget,
@@ -125,6 +126,23 @@ describe("needs", () => {
     ).toBe(8);
   });
 
+  it("separates configured pauses from temporary load and memory limits", () => {
+    const load = { loadavg1m: 8, availableParallelism: 8 };
+
+    expect(resolveHostCapacity(0, "critical", load)).toEqual({
+      limit: 0,
+      cause: null,
+    });
+    expect(resolveHostCapacity(8, "warning", load)).toEqual({
+      limit: 2,
+      cause: "both",
+    });
+    expect(resolveHostCapacity(1, "warning", load)).toEqual({
+      limit: 1,
+      cause: null,
+    });
+  });
+
   it("caps concurrent turns sharing the same project-checkout path", () => {
     expect(resolveCheckoutConcurrencyLimit(null)).toBe(2);
     expect(
@@ -167,7 +185,7 @@ describe("needs", () => {
         checkoutKey: checkoutA,
         load: { loadavg1m: 2, availableParallelism: 8 },
       }),
-    ).toEqual({ allowed: false, limit: 2 });
+    ).toEqual({ allowed: false, limit: 2, used: 2 });
 
     expect(
       isCheckoutSlotAvailable({
@@ -175,7 +193,7 @@ describe("needs", () => {
         checkoutKey: checkoutA,
         load: { loadavg1m: 7, availableParallelism: 8 },
       }),
-    ).toEqual({ allowed: false, limit: 1 });
+    ).toEqual({ allowed: false, limit: 1, used: 1 });
 
     expect(
       isCheckoutSlotAvailable({

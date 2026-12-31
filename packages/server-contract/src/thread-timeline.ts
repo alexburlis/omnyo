@@ -155,6 +155,7 @@ export type TimelineUserConversationRow = z.infer<
 export const timelineAssistantConversationRowSchema =
   timelineConversationRowBaseSchema.extend({
     role: z.literal("assistant"),
+    phase: z.enum(["commentary", "final_answer"]).optional(),
     status: z.enum(["streaming", "completed"]).optional(),
     turnRequest: z.null(),
     turnGit: gitActivitySchema.nullable().default(null),
