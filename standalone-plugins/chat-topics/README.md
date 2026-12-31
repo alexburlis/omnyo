@@ -360,11 +360,11 @@ The plugin uses the workspace `@omnyo/plugin-sdk` package. Use the Node version
 in the repository’s `.nvmrc` and the pnpm version in the root `package.json`.
 Build the SDK runtime and bundled declarations before checking the plugin.
 
-For Inbox ordering changes, run `pnpm check:inbox-order` from the repository root
-before `pnpm check:merge <PR>`. This separate local check uses the build queue,
-builds the SDK and plugin, and tests group ordering, drag cancellation, delayed
-preferences, reloads and Settings controls. It runs the workspace bundle in
-an isolated headless Chrome fixture.
+For Inbox changes, `pnpm check:merge <PR>` automatically runs
+`pnpm check:inbox-order` in the same queue slot. To run just the ordering check
+during development, use `pnpm check:inbox-order` from the repository root. It
+builds the SDK and plugin, checks group ordering, and exercises drag cancellation,
+delayed preferences, reloads and Settings controls in isolated headless Chrome.
 
 The SDK test host and naming lock tests load native SQLite builds for Node 22.
 If those tests report `Could not locate the bindings file`, run the existing
