@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import {
   calculateExponentialBackoffDelay,
@@ -139,6 +140,20 @@ class WorkspaceStatusWatcher {
     }
 
     const metadataSpecs = await resolveMetadataWatchSpecs(this.args.cwd);
+
+    const skipRootWatch =
+      metadataSpecs === null &&
+      (rootPath === path.parse(rootPath).root ||
+        rootPath === (await canonicalizePath(os.homedir())));
+
+    if (this.disposed) return;
+
+    if (skipRootWatch) {
+      this.args.onReady?.();
+
+      return;
+    }
+
     this.gitWorkspace = metadataSpecs !== null;
     this.startWorkspaceRootWatchSubscription(rootPath);
 
