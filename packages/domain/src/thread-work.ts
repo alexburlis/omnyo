@@ -283,6 +283,7 @@ export interface ThreadWorkEvidence {
   assessment: ThreadWorkAssessment | null;
   archiveDelayReason?: string;
   postponement: z.infer<typeof threadWorkPostponementSchema> | null;
+  archiveHold?: z.infer<typeof threadWorkPostponementSchema>;
   closed: boolean;
   snoozedRequiredQuestion?: {
     id: string;
@@ -555,6 +556,7 @@ export function projectThreadWork(
           };
 
   const blockers = evidence.blockers ?? [];
+  const postponement = evidence.postponement ?? evidence.archiveHold ?? null;
 
   const ownerAsk =
     fresh && assessment.availability === "available"
@@ -589,7 +591,7 @@ export function projectThreadWork(
     evidence.failures.length === 0 &&
     blockers.length === 0 &&
     evidence.waits.length === 0 &&
-    evidence.postponement === null &&
+    postponement === null &&
     proposal === null &&
     decisionReceipt === null &&
     snoozedRequiredQuestion === null &&
@@ -665,9 +667,12 @@ export function projectThreadWork(
     label = "waiting";
     code = "owes-delivery";
     reason = owesDelivery.reason;
-  } else if (evidence.postponement !== null) {
-    code = "postponed";
-    reason = evidence.postponement.reason;
+  } else if (postponement !== null) {
+    code =
+      evidence.coverageComplete && evidence.postponement === null
+        ? "archive-suggestions-paused"
+        : "postponed";
+    reason = postponement.reason;
   } else if (ownerAsk !== null && !evidence.closed && !evidence.shelved) {
     label = "open";
     code = "assessed-ask";
@@ -728,9 +733,7 @@ export function projectThreadWork(
     ...blockers.map((blocker) => blocker.actor),
     ...(checkingWait === null ? [] : [checkingWait.actor]),
     ...evidence.waits.map((wait) => wait.actor),
-    ...(evidence.postponement === null
-      ? []
-      : [evidence.postponement.resumeActor]),
+    ...(postponement === null ? [] : [postponement.resumeActor]),
     ...(label === "external" && externalEvent !== null
       ? [
           {
@@ -777,7 +780,7 @@ export function projectThreadWork(
     waits: evidence.waits,
     nextActors,
     assessment,
-    postponement: evidence.postponement,
+    postponement,
     archive: {
       eligible,
       recommended,

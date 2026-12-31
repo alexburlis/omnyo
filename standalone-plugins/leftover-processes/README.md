@@ -21,9 +21,9 @@ process that rewrites its title, such as `next-server`, so those would be missed
 - A process owns its own tag, or the tag of its nearest tagged ancestor.
 - The plugin worker, its ancestors, and anything running from `<data dir>/app-versions/`
   are excluded.
-- Daemons that any chat can start and every chat shares are excluded: `adb`,
-  `gpg-agent`, `keyboxd`, `dirmngr`, `scdaemon` and 1Password's `op`. They use little
-  memory, and stopping one can break another chat's work.
+- Omnyo excludes shared daemons such as `adb`, `gpg-agent`, `keyboxd`, `dirmngr`,
+  `scdaemon` and 1Password's `op`. It also excludes the shared RunShelf monitor.
+  Individual commands and test runs still follow the normal cleanup rules.
 
 | Role       | Meaning                                                                    | Stoppable |
 | ---------- | -------------------------------------------------------------------------- | --------- |
@@ -114,18 +114,19 @@ ends 60 seconds after `archivedAt`, which covers the 30-second undo window. A ch
 server answers with `thread_not_found` has no timer. Any other failure reading a chat
 holds its processes and shows the failure.
 
-Open work means a wait, background activity, a required answer, a postponement, or
-unverified ownership in the thread work summary. A failed run alone is not open work,
-so a crashed chat's leftovers still stop.
+A wait, background activity, a required answer, postponed work or unverified
+ownership protects the chat's processes. If Omnyo can verify that only archive
+suggestions are paused, the normal cleanup timer still applies. A failed run
+alone also leaves the timer in place.
 
 Stop verifies each pid and start time immediately before signalling, sends SIGTERM,
 waits up to 10 seconds, then sends SIGKILL to survivors.
 
 ## Using it
 
-The Task Manager panel lists processes by machine and chat. A chat shows a companion
-card beside or under the chat only while it has leftovers. It never shows in the chat's
-title bar.
+Task Manager lists processes by machine and chat. Omnyo checks every five
+minutes and handles routine cleanup in the background. A chat shows a card
+only when auto-stop is off and an idle process needs manual cleanup.
 
 See [the skill](skills/leftover-processes/SKILL.md) for the commands. The panel and CLI
 call these RPCs, which other plugins can reach through `plugins.callRpc`: `list`, `stop`,
@@ -134,7 +135,7 @@ call these RPCs, which other plugins can reach through `plugins.callRpc`: `list`
 | Setting     | Default | Effect                                            |
 | ----------- | ------- | ------------------------------------------------- |
 | `autoStop`  | `true`  | When off, sweeps report and never stop anything   |
-| `idleHours` | `24`    | Hours a chat stays idle before its leftovers stop |
+| `idleHours` | `1`     | Hours a chat stays idle before its leftovers stop |
 
 ## Development
 
@@ -186,9 +187,9 @@ omnyo leftover-processes device reconcile <lease-id>
 ```
 
 - Start returns the lease `id` and first claim `consumers[0].id`. Each additional job must acquire before using the device. Acquire returns its own claim `id`. Release only your claim in a finally block on success, error or cancellation. Use keep for handoff. Verify the device list after release. Report any hold explicitly.
-- The regular five-minute sweep requires a verified boot, no remaining consumers, settled chats and 30 continuous minutes of confirmed idle observations. A viewer, guest work, paired device, keep, lost coverage, replacement boot or interrupted dispatch holds the device. An uncertain stop requires a read-only reconciliation. Never retry by PID.
+- The regular five-minute sweep requires a verified boot, no remaining consumers, settled chats and 10 continuous minutes of confirmed idle observations by default. A viewer, guest work, paired device, keep, lost coverage, replacement boot or interrupted dispatch holds the device. An uncertain stop requires a read-only reconciliation. Never retry by PID.
 - Inspect unregistered boots with `omnyo leftover-processes list --all --json`. They stay visible and protected even if an old chat is archived. Never use global shutdown, erase, delete, process signals or a shared ADB server restart to clear a hold.
 
-The device settings default off. After verifying each backend, turn on `deviceAndroid` or `deviceApple`, then `deviceAutoStop`. The process setting `autoStop` must also be on. Set `deviceIdleMinutes` to an integer from 30 to 1440. Switch off `deviceAutoStop` to return to observation without affecting ordinary cleanup. A shutdown already sent must be verified before reuse.
+Device auto-stop defaults on for both Android and Apple. It requires `autoStop`, `deviceAutoStop` and the matching backend setting (`deviceAndroid` or `deviceApple`). Set `deviceIdleMinutes` to an integer from 5 to 1440. Memory pressure caps the interval at 10 minutes for `warning` and 3 minutes for `critical`. Switch off `deviceAutoStop` to return to observation without affecting ordinary cleanup. A shutdown already sent must be verified before reuse.
 
 Device memory appears separately from process memory. The inventory labels footprint, RSS fallback, mixed or unknown readings. Each host reports its device inspection failures and last successful times. Supported host backends can be observed independently from the per-boot authority to stop.

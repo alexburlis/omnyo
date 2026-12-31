@@ -721,6 +721,7 @@ describe("shared thread work API", () => {
         (await publish(harness, id, "tidy", archiveDismissal)).status,
       ).toBe(200);
       const dismissed = await read(harness, id);
+      expect(dismissed.primary.reason.code).toBe("archive-suggestions-paused");
       expect(dismissed.postponement).toMatchObject({
         archiveDismissal: { count: 1, inputSeq: 1 },
       });
@@ -762,9 +763,9 @@ describe("shared thread work API", () => {
       });
 
       expect(incomplete.status).toBe(200);
-      expect((await read(harness, id)).postponement).toEqual(
-        dismissed.postponement,
-      );
+      const unverified = await read(harness, id);
+      expect(unverified.primary.reason.code).toBe("postponed");
+      expect(unverified.postponement).toEqual(dismissed.postponement);
     });
   });
 
