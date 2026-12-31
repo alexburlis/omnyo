@@ -478,6 +478,7 @@ export class OmnyoRealtimeClient implements OmnyoRealtime {
     };
 
     socket.onmessage = (event) => {
+      if (this.activeSocket() !== socket) return;
       this.handleSocketMessage(event);
     };
 

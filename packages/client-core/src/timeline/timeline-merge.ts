@@ -157,23 +157,34 @@ function timelineRowIdentitySignature(row: TimelineRow): string {
   ].join("\u001f");
 }
 
+// INVARIANT: Timeline deltas replace changed objects. Reuse only a previously verified pair.
+const equivalentRowCopies = new WeakMap<TimelineRow, WeakSet<TimelineRow>>();
+
 function preserveTimelineRowIdentity({
   nextRows,
   previousRows,
 }: PreserveTimelineRowIdentityArgs): TimelineRow[] {
-  const previousRowsById = new Map(previousRows.map((row) => [row.id, row]));
+  const previousRowsById = new Map<string, TimelineRow>();
+
+  for (const row of previousRows) previousRowsById.set(row.id, row);
 
   return nextRows.map((row) => {
     const previous = previousRowsById.get(row.id);
 
-    if (previous === row) return row;
+    if (previous === undefined || previous === row) return row;
+
+    const copies = equivalentRowCopies.get(previous);
+
+    if (copies?.has(row)) return previous;
 
     if (
-      previous &&
       timelineRowIdentitySignature(previous) ===
         timelineRowIdentitySignature(row) &&
       JSON.stringify(previous) === JSON.stringify(row)
     ) {
+      if (copies) copies.add(row);
+      else equivalentRowCopies.set(previous, new WeakSet([row]));
+
       return previous;
     }
 
