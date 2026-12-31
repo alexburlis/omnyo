@@ -29,6 +29,7 @@ import {
 } from "./lib/project-sidebar.ts";
 import { ChatSelection, useChatSelected } from "./components/chat-selection.tsx";
 import { ChatActionsMenu, ChatRowMenu } from "./components/chat-actions.tsx";
+import { SectionToggle } from "./components/section-toggle.tsx";
 import { ChatGroupRow } from "./components/chat-group-row.tsx";
 import { useInlineTitleEdit } from "./components/title-edit.tsx";
 import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
@@ -39,6 +40,8 @@ import {
   WaitPeekPanel,
   WaitDetailsButton,
   WaitingIndicator,
+  WaitTiming,
+  RowTitle,
   openFromClick,
 } from "./components/feed.tsx";
 import {
@@ -472,7 +475,6 @@ const ChatRow = memo(function ChatRow({
         data-active={active}
         data-open-in-pane={openInPane ? "" : undefined}
         data-state={shelved ? "shelf" : asking ? "need" : node.state}
-        data-wait-quiet={isPeekWait ? "" : undefined}
         data-wait-peek-open={peekOpen ? "" : undefined}
         data-working={dot === "run" || undefined}
         data-asking={asking}
@@ -502,12 +504,7 @@ const ChatRow = memo(function ChatRow({
           data-parent-thread-id={thread.parentThreadId ?? undefined}
           data-chat-depth={depth}
           aria-current={active ? "page" : undefined}
-          aria-label={chatRowLabel(
-            displayTitle,
-            marker,
-            selected,
-            thread.experimental_agentLaunched,
-          )}
+          aria-label={chatRowLabel(title, marker, selected, thread.experimental_agentLaunched)}
           aria-description={waitCopy !== null ? waitCopy.peekDetail : label}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           onPointerEnter={(event) => {
@@ -553,7 +550,9 @@ const ChatRow = memo(function ChatRow({
           {thread.experimental_agentLaunched && <AgentBadge />}
           <span className="ct-row-text">
             {titleEdit.editor ?? (
-              <span className="omnyo-thread-title ct-row-title">{displayTitle}</span>
+              <span className="omnyo-thread-title ct-row-title">
+                <RowTitle title={title} displayTitle={displayTitle} />
+              </span>
             )}
             {!isRenaming && displaySummary !== null ? (
               <span className="ct-row-summary text-xs">{displaySummary}</span>
@@ -562,7 +561,13 @@ const ChatRow = memo(function ChatRow({
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
           {showRunContext ? <RemoteMachineIcon thread={thread} /> : null}
-          {scoped && dot === "run" ? (
+          {isPeekWait && waitEntry !== null && !isRenaming ? (
+            <WaitTiming
+              row={waitEntry.waiting}
+              now={waitNow}
+              label={waitCopy?.peekDetail ?? label}
+            />
+          ) : scoped && dot === "run" ? (
             <StateDot thread={thread} kind="run" label={label} agents={childCount} />
           ) : isRenaming || dot === "run" || alsoWorking ? null : (
             <RowTrailing
@@ -1457,7 +1462,7 @@ function ChatList(props: PluginThreadListProps) {
 
       if (item.kind === "project") return 34;
 
-      if (item.kind === "section") return index === 0 ? 30 : 36;
+      if (item.kind === "section") return index === 0 ? 28 : 40;
 
       if (item.kind === "group") return 30;
 
@@ -1472,7 +1477,7 @@ function ChatList(props: PluginThreadListProps) {
           : 0;
 
       const base =
-        item.kind === "chat" && secondLine(item, scopeProjectId !== null) !== null ? 46 : 32;
+        item.kind === "chat" && secondLine(item, scopeProjectId !== null) !== null ? 44 : 34;
 
       return base + peekExtra;
     },
@@ -1826,71 +1831,25 @@ function ChatList(props: PluginThreadListProps) {
                         </div>
                       ) : item.kind === "section" ? (
                         <div className="ct-section-row" data-section={item.section}>
-                          <button
-                            type="button"
-                            className={
-                              item.section === "waiting"
-                                ? "ct-section ct-section-waiting"
-                                : "ct-section"
+                          <SectionToggle
+                            project
+                            label={item.label}
+                            section={item.section}
+                            open={!item.collapsed}
+                            count={item.count}
+                            more={item.more}
+                            hideCount={item.section === "failed"}
+                            attention={
+                              item.section === "need" && scopeProjectId !== null && item.count > 0
                             }
-                            data-section={item.section}
-                            aria-expanded={!item.collapsed}
-                            aria-label={[
-                              item.label,
-                              chatCount(item.count, item.more),
-                              item.whisper ?? undefined,
-                            ]
-                              .filter(Boolean)
-                              .join(", ")}
-                            onClick={() => {
+                            hint={item.whisper}
+                            indicator={<WaitingIndicator checking={item.checking} />}
+                            onToggle={() => {
                               if (item.section === "waiting" && !item.collapsed)
                                 setPeekedWaitId(null);
                               toggleFold(item.key, item.folded);
                             }}
-                          >
-                            {item.section === "waiting" ? (
-                              <>
-                                <WaitingIndicator checking={item.checking} />
-                                <span className="ct-section-name">{item.label}</span>
-                                <span className="ctf-wait-count">
-                                  {item.count}
-                                  {item.more ? "+" : ""}
-                                </span>
-                                <Icon
-                                  name="ChevronRight"
-                                  aria-hidden
-                                  className="ct-section-fold size-3"
-                                />
-                                {item.whisper === null ? null : (
-                                  <span className="ctf-wait-whisper">{item.whisper}</span>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                <span className="ct-section-name">{item.label}</span>
-                                <Icon
-                                  name="ChevronRight"
-                                  aria-hidden
-                                  className="ct-section-fold size-3"
-                                />
-                                {item.section === "failed" ? null : (
-                                  <span
-                                    className="ct-count"
-                                    data-tone={
-                                      item.section === "need" &&
-                                      scopeProjectId !== null &&
-                                      item.count > 0
-                                        ? "attention"
-                                        : undefined
-                                    }
-                                  >
-                                    {item.count}
-                                    {item.more ? "+" : ""}
-                                  </span>
-                                )}
-                              </>
-                            )}
-                          </button>
+                          />
                           {item.failedThreadIds.length > 0 ? (
                             <RetryAllButton
                               className="ct-section-action"
