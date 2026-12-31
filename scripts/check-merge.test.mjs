@@ -111,6 +111,8 @@ test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:
   for (const changedFiles of [
     ["apps/app/src/Dialog.tsx"],
     ["apps/desktop/src/main.ts"],
+    ["plugins/tasks/shell/data.ts"],
+    ["packages/plugin-sdk/src/testing/stable-transition.ts"],
     ["pnpm-lock.yaml"],
     ["DESIGN.md"],
   ]) {
@@ -373,7 +375,7 @@ const boardCommand = [
 
 const pnpmCommands = (f) => f.commands.filter(([tool]) => tool === "pnpm");
 
-test("Tasks board edits require both suites even without native overlays", async () => {
+test("Tasks board edits require both suites before native overlays", async () => {
   for (const file of [
     "plugins/tasks/views/board/drop-position.ts",
     "plugins/tasks/views/board/drop-position.test.ts",
@@ -394,16 +396,14 @@ test("Tasks board edits require both suites even without native overlays", async
 
     const result = await f.verify();
     assert.equal(result.tasksBoardChecked, true, file);
-    assert.equal(result.nativeOverlayChecked, file.endsWith(".tsx"), file);
+    assert.equal(result.nativeOverlayChecked, true, file);
     assert.equal(f.admissions[0].build, true, file);
     assert.deepEqual(
       pnpmCommands(f),
       [
         ["pnpm", "run", "check:overlays"],
         boardCommand,
-        ...(result.nativeOverlayChecked
-          ? [["pnpm", "run", "check:overlays:native"]]
-          : []),
+        ["pnpm", "run", "check:overlays:native"],
       ],
       file,
     );
