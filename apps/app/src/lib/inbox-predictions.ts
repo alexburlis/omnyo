@@ -485,19 +485,30 @@ export function queueInboxSend(
   return recountInbox(placed(snapshot, waitingEntry(source, null, reason)));
 }
 
+export function stoppingInboxEntry(entry: InboxEntry): InboxEntry {
+  if (entry.running === null || entry.running.label === "Stopping")
+    return entry;
+
+  return {
+    ...entry,
+    reason:
+      entry.reason.kind === "activity"
+        ? { ...entry.reason, text: "Stopping" }
+        : entry.reason,
+    running: { ...entry.running, label: "Stopping" },
+  };
+}
+
 export function stopInboxTurn(
   snapshot: InboxSnapshot,
   threadId: string,
 ): InboxSnapshot {
   const source = snapshot.running.find((entry) => entry.threadId === threadId);
 
-  if (source === undefined || source.running === null) return snapshot;
+  if (source === undefined) return snapshot;
+  const next = stoppingInboxEntry(source);
 
-  return placed(snapshot, {
-    ...source,
-    reason: { ...source.reason, text: "Stopping" },
-    running: { ...source.running, label: "Stopping" },
-  });
+  return next === source ? snapshot : placed(snapshot, next);
 }
 
 export function scheduleInboxSend(

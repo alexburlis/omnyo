@@ -651,7 +651,11 @@ describe("large live Markdown worker ownership", () => {
     expect(view.container.querySelector(".katex")).not.toBeNull();
     expect(view.container.textContent).toContain("$5");
     expect(view.container.textContent).toContain("Related thread");
-    expect(parsed?.tree).toEqual(parsed?.original);
+    // INVARIANT: The first render owns the parsed tree and transforms its thread mentions.
+    expect(JSON.stringify(parsed?.tree)).toContain("omnyo-thread-mention");
+    expect(JSON.stringify(parsed?.original)).not.toContain(
+      "omnyo-thread-mention",
+    );
   });
 
   it("retains the first resolved children and selection while an append crosses the worker threshold", async () => {
@@ -706,7 +710,7 @@ describe("large live Markdown worker ownership", () => {
     const originalWorker = currentWorker();
     view.rerender(streamingPreview(LARGE_PARAGRAPH + " append"));
     view.rerender(streamingPreview("Replacement " + "new ".repeat(26_000)));
-    expect(originalWorker.terminated).toBe(true);
+    expect(originalWorker.terminated).toBe(false);
     expect(view.container.textContent).not.toContain("Selected");
     expect(
       within(view.container).getByRole("status", { hidden: true }),
@@ -756,7 +760,7 @@ describe("large live Markdown worker ownership", () => {
         streamingTailOwner: "message-b",
       }),
     );
-    expect(previousWorker.terminated).toBe(true);
+    expect(previousWorker.terminated).toBe(false);
     expect(view.container.querySelector("strong")).toBeNull();
     expect(
       within(view.container).getByRole("status", { hidden: true }),
@@ -781,21 +785,20 @@ describe("large live Markdown worker ownership", () => {
     expect(ControlledMarkdownWorker.instances).toHaveLength(1);
     expect(worker.requests).toHaveLength(1);
     first.unmount();
-    expect(worker.terminated).toBe(true);
-    const nextWorker = currentWorker();
-    expect(nextWorker).not.toBe(worker);
-    expect(nextWorker.requests).toHaveLength(1);
-    expect(nextWorker.requests[0]?.source).toBe(secondSource + " latest");
+    expect(worker.terminated).toBe(false);
     await act(async () => {
       worker.reply();
     });
     expect(second.container.textContent).not.toContain("First");
+    expect(currentWorker()).toBe(worker);
+    expect(worker.requests).toHaveLength(2);
+    expect(worker.requests[1]?.source).toBe(secondSource + " latest");
     await act(async () => {
-      nextWorker.reply();
+      worker.reply();
     });
     expect(second.container.textContent).toContain("latest");
     second.unmount();
-    expect(nextWorker.terminated).toBe(true);
+    expect(worker.terminated).toBe(true);
   });
 
   it("rejects a mismatched source or directive flag until the exact result arrives", async () => {

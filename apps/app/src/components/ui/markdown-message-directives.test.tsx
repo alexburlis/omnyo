@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
+import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { useEffect } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   afterEach,
@@ -26,6 +27,7 @@ import {
   resetCrashedPluginSlots,
 } from "@/components/plugin/PluginSlotMount";
 import type { PluginMessageDirectiveSlot } from "@/lib/plugin-slots";
+import { loadCodexApp } from "@/test/fixtures/codex-app";
 import { ConversationMessageContent } from "@/components/thread/timeline/ConversationMessageContent";
 import { MemoryRouter } from "react-router-dom";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
@@ -126,9 +128,7 @@ beforeEach(() => {
 
 describe("MarkdownPreview message directives", () => {
   it("renders Codex completion, review, and template markers as chat content", async () => {
-    const app = await loadPluginApp(
-      () => import("../../../../../plugins/provider-codex/app.js"),
-    );
+    const app = await loadPluginApp(loadCodexApp);
 
     const registry = buildMessageDirectiveRegistry(
       app.messageDirectives.map((entry) =>
