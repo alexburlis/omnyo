@@ -1333,7 +1333,9 @@ describe("overflow", () => {
       });
       const before = harness.recheckCount;
       load = 3;
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(2_500);
+      await harness.behavior.callRpc("getConfiguration", null);
+      await vi.advanceTimersByTimeAsync(2_500);
       expect(harness.recheckCount).toBeGreaterThan(before);
       await expect(check("two")).resolves.toEqual({ action: "proceed" });
     } finally {

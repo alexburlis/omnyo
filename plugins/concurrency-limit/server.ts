@@ -1387,18 +1387,18 @@ export default async function concurrencyLimitPlugin(
   }
 
   let healthCycle = 0;
+  // INVARIANT: Settings reads share the health cache, but only the poll consumes dispatch rechecks.
+  let healthRecheckPending = false;
   let lastHealthPollAt: number | null = null;
-  let healthRefreshInFlight: Promise<{ changed: boolean }> | null = null;
+  let healthRefreshInFlight: Promise<void> | null = null;
 
-  async function fetchHostHealth(
-    signal?: AbortSignal,
-  ): Promise<{ changed: boolean }> {
-    if (typeof api.sdk.hosts.health !== "function") return { changed: false };
+  async function fetchHostHealth(signal?: AbortSignal): Promise<void> {
+    if (typeof api.sdk.hosts.health !== "function") return;
 
     if (healthRefreshInFlight !== null) return healthRefreshInFlight;
     const cycle = ++healthCycle;
 
-    const run = (async (): Promise<{ changed: boolean }> => {
+    const run = (async (): Promise<void> => {
       let entries: Health[] = [];
       let ok = false;
 
@@ -1411,7 +1411,7 @@ export default async function concurrencyLimitPlugin(
           api.log.warn(`Machine health unavailable: ${errorMessage(error)}`);
       }
 
-      if (signal?.aborted || cycle !== healthCycle) return { changed: false };
+      if (signal?.aborted || cycle !== healthCycle) return;
       const now = Date.now();
       lastHealthPollAt = ok ? now : null;
       const previous = new Map(healthByHostId);
@@ -1479,7 +1479,7 @@ export default async function concurrencyLimitPlugin(
           }),
         );
 
-        if (signal?.aborted || cycle !== healthCycle) return { changed: false };
+        if (signal?.aborted || cycle !== healthCycle) return;
 
         for (const { hostId } of loadTargets) {
           const prior = previousLimits.get(hostId);
@@ -1495,11 +1495,10 @@ export default async function concurrencyLimitPlugin(
       }
 
       if (changed) {
+        healthRecheckPending = true;
         api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
         api.realtime.publish(DISPATCH_READINESS_CHANGED_CHANNEL, {});
       }
-
-      return { changed };
     })();
 
     healthRefreshInFlight = run;
@@ -1536,9 +1535,12 @@ export default async function concurrencyLimitPlugin(
     signal: AbortSignal,
     wake = false,
   ): Promise<void> {
-    const { changed } = await fetchHostHealth(signal);
+    await fetchHostHealth(signal);
 
     if (signal.aborted) return;
+
+    const changed = healthRecheckPending;
+    healthRecheckPending = false;
 
     if (changed) {
       cooldownUntil.clear();
