@@ -37,12 +37,13 @@ Original }`. `experimental_fullFileContents` is either
 
   Experimental: see `docs/api_to_audit.md`.
 
-- `messageDirective` → `{ attributes, source, message,
+- `messageDirective` → `{ standalone?, attributes, source, message,
 openWorkspaceFile }` — register a leaf
   assistant-message directive. Registration:
   `{ id, component }` where `id` is lowercase kebab-case beginning with a
   letter (e.g. `inline-vis` matches `::inline-vis{file="demo.html"}`).
-  Props: `attributes` is a `Readonly<Record<string, string>>` of untrusted
+  `standalone` is true only when the text directive occupies a settled
+  top-level paragraph by itself. `attributes` is a `Readonly<Record<string, string>>` of untrusted
   parsed key/values (validate your own fields); `source` is the original
   directive text (useful for diagnostics); `message` is
   `{ id, threadId, turnId, projectId }` for the enclosing assistant (or
