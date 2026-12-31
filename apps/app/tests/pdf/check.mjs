@@ -263,7 +263,21 @@ async function check(page, url) {
     ),
   );
 
+  await find.fill("ORBIT L1");
+  await page.getByText("1/1", { exact: true }).waitFor();
+  await click("Next page");
+  await page.locator("canvas[data-page='2']").waitFor();
+  await click("Next match");
+  await page.locator("canvas[data-page='1']").waitFor();
+
   await click("Fit page");
+  await page.setViewportSize({ width: 370, height: 140 });
+  await page.waitForFunction(
+    (limit) => document.querySelector("[data-pdf-sheet]")?.clientWidth < limit,
+    data.width * 0.25,
+  );
+  await click("Zoom out");
+  assert.equal(await page.getByLabel("Fit page").textContent(), "Fit");
   await page.setViewportSize({ width: 370, height: 640 });
   await find.fill("AXIS");
   await page.getByText("1/4", { exact: true }).waitFor();

@@ -201,19 +201,23 @@ export function PdfViewer({
       : "";
 
   function step(delta: number) {
-    if (matches.length)
-      setIndex((i) => (i + matches.length + delta) % matches.length);
+    if (!matches.length) return;
+    const next = (index + matches.length + delta) % matches.length;
+    setIndex(next);
+    setPage(matches[next]!.page);
   }
 
   function changeZoom(direction: number) {
     if (!visible) return;
     const paper = root.current?.querySelector("[data-pdf-sheet]");
     const ratio = zoom || (paper?.clientWidth ?? visible.width) / visible.width;
-    setZoom(
+
+    const next =
       direction > 0
-        ? (steps.find((z) => z > ratio + 0.001) ?? 8)
-        : ([...steps].reverse().find((z) => z < ratio - 0.001) ?? 0.25),
-    );
+        ? steps.find((z) => z > ratio + 0.001)
+        : steps.findLast((z) => z < ratio - 0.001);
+
+    if (next !== undefined) setZoom(next);
   }
 
   return (
