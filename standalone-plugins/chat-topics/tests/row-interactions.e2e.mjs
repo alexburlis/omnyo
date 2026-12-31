@@ -2490,6 +2490,27 @@ try {
   }
 
   if (childFailureOnly) {
+    const failures = [
+      { threadId: "callback", title: "API audit", reason: "Service unavailable (HTTP 503)" },
+      { threadId: "extra-0", title: "UI audit", reason: "UI request failed" },
+      { threadId: "extra-1", title: "Docs audit", reason: "Docs request failed" },
+    ];
+
+    const parentSnapshot = (count) =>
+      inboxSnapshot({
+        revision: `failures-${count}`,
+        inbox: [],
+        waiting: [],
+        running: [
+          inboxEntry("active", {
+            title: "Working parent",
+            view: "running",
+            card: null,
+            affectedSubchats: count ? failures.slice(0, count) : undefined,
+          }),
+        ],
+      });
+
     await page.evaluate(
       (failedWork) => {
         const fixture = globalThis.__rowInteractions;
@@ -2502,19 +2523,7 @@ try {
         failures: [{ code: "run-failed", text: "Child execution failed", sourceId: "callback" }],
       }),
     );
-    await supplyInbox(
-      inboxSnapshot({
-        inbox: [
-          inboxEntry("callback", {
-            title: "Failed child",
-            state: "failed",
-            card: { ...inboxEntry("callback").card, kind: "problem" },
-          }),
-        ],
-        running: [inboxEntry("active", { title: "Working parent", view: "running", card: null })],
-        waiting: [],
-      }),
-    );
+    await supplyInbox(parentSnapshot(1));
     await expandRunning();
 
     const finishedToggle = page.locator(
@@ -2532,32 +2541,17 @@ try {
     await parent.waitFor();
     assert.equal(await parent.getAttribute("data-state"), "run");
     assert.equal(await parent.getAttribute("data-inbox-row"), "running");
-    assert.equal(await parent.locator('[data-feed-row="callback"]').count(), 0);
+    const child = parent.locator('.ctf-kid-row:has([data-sidebar-thread-id="callback"])');
+    assert.equal(await child.count(), 0);
+    await parent.getByRole("button", { name: "1 subchat affected" }).waitFor();
     await toggleFeedChildren(parent);
-    const child = parent.locator('[data-feed-row="callback"]');
     await child.waitFor();
     assert.equal(await child.getAttribute("data-state"), "failed");
     assert.equal(await parent.locator(":scope > .ctf-row-surface > .ctf-row-detail").count(), 0);
     assert.equal(await page.locator('[data-feed-section="failed"]').count(), 0);
 
-    const failures = [
-      { threadId: "callback", title: "API audit", reason: "Service unavailable (HTTP 503)" },
-      { threadId: "extra-0", title: "UI audit", reason: "UI request failed" },
-      { threadId: "extra-1", title: "Docs audit", reason: "Docs request failed" },
-    ];
-
     const updateFailures = async (count) => {
-      const next = inboxSnapshot({
-        revision: `failures-${count}`,
-        running: [
-          inboxEntry("active", {
-            title: "Working parent",
-            view: "running",
-            card: null,
-            affectedSubchats: count ? failures.slice(0, count) : undefined,
-          }),
-        ],
-      });
+      const next = parentSnapshot(count);
 
       await page.evaluate((snapshot) => {
         const fixture = globalThis.__rowInteractions;
@@ -2576,7 +2570,7 @@ try {
 
     await updateFailures(2);
     const toggle = parent.getByRole("button", { name: /subchats? affected/ });
-    await toggle.waitFor();
+    await parent.getByRole("button", { name: "2 subchats affected" }).waitFor();
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
     assert.equal(await parent.getByText("UI request failed").count(), 0);
     await toggle.press("Enter");

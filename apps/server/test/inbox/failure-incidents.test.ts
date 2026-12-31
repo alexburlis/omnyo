@@ -2,14 +2,12 @@ import { listQueuedThreadMessages } from "@omnyo/db";
 import { turnScope, type ProviderErrorInfo } from "@omnyo/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyFailureScope } from "../../src/services/inbox/failure-incidents.js";
-import {
-  declineRetry,
-  resolveFailuresForOverride,
-} from "../../src/services/inbox/engine.js";
+import { declineRetry } from "../../src/services/inbox/engine.js";
 import { getLatestThreadFailure } from "../../src/services/inbox/store.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
+  agentRequest,
   entryOf,
   ownerSend,
   postDaemonEvents,
@@ -154,6 +152,24 @@ describe("shared failure evidence", () => {
   });
 });
 
+function makeActionable(world: InboxWorld, threadId: string) {
+  const failure = getLatestThreadFailure(world.harness.db, threadId);
+
+  if (!failure) throw new Error("Missing failed turn");
+
+  expect(
+    declineRetry(world.harness.db, {
+      threadId,
+      turnRequestId: failure.requestId,
+      reason: "attempts-exhausted",
+      incident: null,
+      now: Date.now(),
+    }),
+  ).toBe("actionable");
+
+  return failure;
+}
+
 async function failChat(
   world: InboxWorld,
   message: string,
@@ -201,17 +217,7 @@ async function failChat(
       );
     });
   } else {
-    const failure = getLatestThreadFailure(world.harness.db, child.id);
-    expect(failure).not.toBeNull();
-    expect(
-      declineRetry(world.harness.db, {
-        threadId: child.id,
-        turnRequestId: failure!.requestId,
-        reason: "attempts-exhausted",
-        incident: null,
-        now: Date.now(),
-      }),
-    ).toBe("actionable");
+    makeActionable(world, child.id);
   }
 
   return child;
@@ -370,14 +376,24 @@ describe("incident projection on the server", () => {
 
       expect(entryOf(after, other.id)?.affectedSubchats).toHaveLength(1);
 
-      const resolve = (threadId: string) =>
-        resolveFailuresForOverride(harness.db, {
-          threadId,
-          now: Date.now(),
-          by: "owner",
-        });
+      const acknowledge = async (threadId: string) => {
+        const failure = makeActionable(world, threadId);
 
-      resolve(second.id);
+        const response = await agentRequest(
+          world,
+          parent.id,
+          `/threads/${threadId}/failures/${failure.id}/acknowledge`,
+          {
+            turnId: failure.turnId,
+            reason: "The parent handled this failure.",
+          },
+        );
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ acknowledged: true });
+      };
+
+      await acknowledge(second.id);
       const partial = await snapshot(world);
       expect(partial.revision).not.toBe(after.revision);
       const remaining = entryOf(partial, parent.id)!;
@@ -387,11 +403,11 @@ describe("incident projection on the server", () => {
       expect(remaining.latch).toBe(updated.latch);
       expect(remaining.sortAt).toBe(updated.sortAt);
       expect(partial.counts).toEqual(after.counts);
-      resolve(first.id);
-      resolve(third.id);
-      expect(
-        entryOf(await snapshot(world), parent.id)?.affectedSubchats,
-      ).toBeUndefined();
+      await acknowledge(first.id);
+      await acknowledge(third.id);
+      const cleared = entryOf(await snapshot(world), parent.id)!;
+      expect(cleared.affectedSubchats).toBeUndefined();
+      expect(cleared.state).toBe(updated.state);
     });
   });
 
