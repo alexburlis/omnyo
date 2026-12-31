@@ -621,10 +621,13 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   border-radius: 45%;
   background: var(--background);
 }
-:is(.ct-row-link, .ctf-kid) > :is(.ct-speed, .ct-unread-dot) + .ct-agent-badge {
+:is(.ct-row-link, .ctf-kid, .ctf-kid-branch .ctf-row-link)
+  > :is(.ct-speed, .ct-unread-dot)
+  + .ct-agent-badge {
   translate: 0 -7px;
 }
-:is(.ct-row-link, .ctf-kid):has(> .ct-agent-badge) > :is(.ct-speed, .ct-unread-dot) {
+:is(.ct-row-link, .ctf-kid, .ctf-kid-branch .ctf-row-link):has(> .ct-agent-badge)
+  > :is(.ct-speed, .ct-unread-dot) {
   top: calc(50% + 5px);
 }
 .ct-row[data-depth]:not([data-depth="0"])::before {
@@ -828,7 +831,11 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   background: var(--success);
 }
 .ctf-row-link .ct-unread-dot {
-  left: 2px;
+  left: calc(var(--ct-leading) - 10px);
+}
+.ctf-row-main:has(> .ct-kids) > .ctf-row-link:has(.ctf-row-project-icon) > .ct-unread-dot {
+  left: calc(var(--ct-leading) - 6px);
+  top: 6px;
 }
 .ctf-row-project:empty {
   display: none;
@@ -1006,19 +1013,21 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   inset-inline-start: var(--ct-indent, 0px);
 }
 .ct-row[data-depth] > .ct-row-link > :is(.ct-speed, .ct-agent-badge),
-.ctf-kid > :is(.ct-speed, .ct-agent-badge) {
+:is(.ctf-kid, .ctf-kid-branch .ctf-row-link) > :is(.ct-speed, .ct-agent-badge) {
   inset-inline-start: calc(var(--ct-indent, 0px) + var(--ct-leading) - 9px);
   pointer-events: none;
 }
-:is(.ctf-kid-row, .ct-row[data-depth]):has(> .ct-kids)
-  > :is(.ctf-kid, .ct-row-link)
+:is(.ctf-kid-row, .ct-row[data-depth], .ctf-kid-branch .ctf-row-main):has(> .ct-kids)
+  > :is(.ctf-kid, .ct-row-link, .ctf-row-link)
   > :is(.ct-speed, .ct-agent-badge) {
   inset-inline-start: calc(var(--ct-indent, 0px) + var(--ct-leading) + 12px);
   top: 3px;
   translate: none;
 }
 .ct-row[data-depth]:has(> .ct-kids) > .ct-row-link > .ct-speed:has(+ .ct-agent-badge),
-.ctf-kid-row:has(> .ct-kids) > .ctf-kid > .ct-speed:has(+ .ct-agent-badge) {
+:is(.ctf-kid-row, .ctf-kid-branch .ctf-row-main):has(> .ct-kids)
+  > :is(.ctf-kid, .ctf-row-link)
+  > .ct-speed:has(+ .ct-agent-badge) {
   top: auto;
   bottom: 3px;
 }

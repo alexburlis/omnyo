@@ -714,6 +714,50 @@ function SubChats({
   );
 }
 
+function SubchatMark({
+  thread,
+  node,
+  coordination,
+  dot,
+  label,
+  marker,
+  alsoWorking = false,
+}: {
+  thread: PluginSidebarThread | undefined;
+  node: ChatNode | undefined;
+  coordination: ReturnType<typeof subchatStatus>;
+  dot: DotKind;
+  label: string;
+  marker: ChatMarker;
+  alsoWorking?: boolean;
+}) {
+  const agents = node ? familyChildCount(node) : 0;
+
+  return (
+    <>
+      {coordination?.kind === "parent" ? (
+        <Icon name="Clock" aria-hidden className="ctf-parent-clock" />
+      ) : (
+        <StateDot
+          thread={thread}
+          kind={
+            coordination?.kind === "helping"
+              ? "run"
+              : coordination?.kind === "children"
+                ? "idle"
+                : dot
+          }
+          label={coordination?.text ?? label}
+          agents={agents}
+        />
+      )}
+      {alsoWorking ? <StateDot thread={thread} kind="run" label="Working" agents={agents} /> : null}
+      <ChatRowMarker marker={marker} />
+      {thread?.experimental_agentLaunched && <AgentBadge />}
+    </>
+  );
+}
+
 interface KidRowProps {
   node: ChatNode;
   thread: PluginSidebarThread;
@@ -813,26 +857,15 @@ function KidRow({ node, thread, pinKey, context }: KidRowProps) {
               )
             }
           >
-            {coordination?.kind === "parent" ? (
-              <Icon name="Clock" aria-hidden className="ctf-parent-clock" />
-            ) : (
-              <StateDot
-                thread={thread}
-                kind={coordination?.kind === "children" ? "idle" : dot}
-                label={coordination?.text ?? why}
-                agents={familyChildCount(node)}
-              />
-            )}
-            {alsoWorking ? (
-              <StateDot
-                thread={thread}
-                kind="run"
-                label="Working"
-                agents={familyChildCount(node)}
-              />
-            ) : null}
-            <ChatRowMarker marker={marker} />
-            {thread.experimental_agentLaunched && <AgentBadge />}
+            <SubchatMark
+              thread={thread}
+              node={node}
+              coordination={coordination}
+              dot={dot}
+              label={why}
+              marker={marker}
+              alsoWorking={alsoWorking}
+            />
             <span className="ctf-kid-text">
               {titleEdit.editor ?? (
                 <RowTitle className="ctf-kid-title" title={thread.displayTitle} />
@@ -1064,7 +1097,7 @@ function ItemLink({
         openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
       }
     >
-      {marker === "unread" && <ChatRowMarker marker={marker} />}
+      {!item.nested && marker === "unread" && <ChatRowMarker marker={marker} />}
       {children}
     </a>
   );
@@ -1651,15 +1684,14 @@ function FeedRow({
               context={context}
             >
               {item.nested ? (
-                coordination?.kind === "parent" ? (
-                  <Icon name="Clock" aria-hidden className="ctf-parent-clock" />
-                ) : (
-                  <StateDot
-                    thread={thread}
-                    kind={coordination?.kind === "children" ? "idle" : dot}
-                    label={description ?? dotLabel}
-                  />
-                )
+                <SubchatMark
+                  thread={thread}
+                  node={node}
+                  coordination={coordination}
+                  dot={dot}
+                  label={description ?? dotLabel}
+                  marker={marker}
+                />
               ) : (
                 <RowProject
                   agentLaunched={thread?.experimental_agentLaunched}
