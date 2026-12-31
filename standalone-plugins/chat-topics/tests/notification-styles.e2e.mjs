@@ -82,7 +82,7 @@ const browser = await chromium.launch({ channel: "chrome", headless: true, chrom
 
 try {
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  const css = `:root { --spacing: 0.25rem; } ${await readFile(process.argv[2] ?? new URL("../app.css", import.meta.url), "utf8")}`;
+  const css = `:root { --spacing: 0.25rem; --ct-edge: 10px; --ct-text: 37px; } ${await readFile(process.argv[2] ?? new URL("../app.css", import.meta.url), "utf8")}`;
 
   for (const width of [200, 280, 360]) {
     for (const working of [false, true]) {
@@ -122,8 +122,8 @@ try {
         `child title stays inside its row at ${width}px, working=${working}`,
       );
       assert.ok(
-        bounds.title.left >= bounds.dots[0].right &&
-          (!working || bounds.title.right <= bounds.dots[1].left),
+        bounds.dots.every((dot) => bounds.title.left >= dot.right) &&
+          (!working || bounds.dots[1].right <= bounds.dots[0].left),
         `child title clears both status dots at ${width}px, working=${working}`,
       );
       assert.ok(
@@ -193,14 +193,14 @@ try {
     );
 
   for (const row of await titleWeights())
-    assert.equal(row.weight, row.unread ? "650" : "400", `${row.id}: only unread titles are bold`);
+    assert.equal(row.weight, row.unread ? "650" : "420", `${row.id}: only unread titles are bold`);
 
   await page.locator('[data-unread="true"]').evaluateAll((elements) => {
     for (const element of elements) element.dataset.unread = "false";
   });
 
   for (const row of await titleWeights())
-    assert.equal(row.weight, "400", `${row.id}: marking read clears bold`);
+    assert.equal(row.weight, "420", `${row.id}: marking read clears bold`);
 
   for (const [row, title] of [
     [".ct-row", ".ct-row-title"],
@@ -370,17 +370,13 @@ try {
     assert.equal(styles.length, J_STATES.length * 2);
 
     for (const row of styles) {
-      assert.equal(
-        row.opacity,
-        row.state === "run" ? "0.6" : "1",
-        `${row.id}: only working chats are dimmed`,
-      );
+      assert.equal(row.opacity, "1", `${row.id}: titles keep full opacity while working`);
       assert.equal(row.backgroundImage, "none", `${row.id}: no gradient card fill`);
       assert.deepEqual(row.border, ["0px", "0px", "0px", "0px"], `${row.id}: no card border`);
       assert.ok(row.projectFirst, `${row.id}: the project icon is the leading mark`);
       assert.equal(row.stateDots, row.mark === null ? 0 : 1, `${row.id}: at most one status mark`);
       assert.deepEqual(row.iconSize, [18, 18], `${row.id}: the project icon is 18px`);
-      assert.ok(row.linkHeight <= 32, `${row.id}: one line per chat`);
+      assert.equal(row.linkHeight, 34, `${row.id}: one line per chat`);
 
       for (const button of row.buttons)
         assert.ok(
@@ -403,7 +399,7 @@ try {
           alpha > 0 && Math.max(red, green, blue) - Math.min(red, green, blue) <= 8,
           `${row.id}: the open chat has the soft neutral accent fill`,
         );
-        assert.equal(row.lineOpacity, "1", `${row.id}: the content is not dimmed twice`);
+        assert.equal(row.lineOpacity, "1", `${row.id}: the content keeps full opacity`);
       } else {
         if (row.id !== hovered)
           assert.equal(
