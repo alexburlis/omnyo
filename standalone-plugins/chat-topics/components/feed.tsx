@@ -598,7 +598,7 @@ function failedTarget(item: Item): string {
 }
 
 function needsYouRowButton(item: Item, title: string, context: FeedContext): ReactNode {
-  if (feedItemSection(item) === "failed") {
+  if (feedItemSection(item) === "failed" && !item.entry.incident) {
     const targetThreadId = failedTarget(item);
 
     return (
@@ -3333,10 +3333,22 @@ export function InboxFeed({
     else if (outcome?.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
   };
 
+  const retryTargets = useMemo(() => {
+    const ids = rootItems.filter(isFailedFeedItem).flatMap((item) => {
+      const members = item.entry.incident?.members;
+
+      return members?.length
+        ? members.map((member) => member.failure?.threadId ?? member.threadId)
+        : [failedTarget(item)];
+    });
+
+    return [...new Set(ids)];
+  }, [rootItems]);
+
   const retryAll = async () => {
     setNotice(null);
     setOverlay(null);
-    const outcome = await inbox.retryAll(rootItems.filter(isFailedFeedItem).map(failedTarget));
+    const outcome = await inbox.retryAll(retryTargets);
 
     if (outcome.kind === "refused") setNotice(outcome.message);
     else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
@@ -4389,7 +4401,7 @@ export function InboxFeed({
             key === "failed" && count > 0 ? (
               <RetryAllButton
                 className="ctf-row-act ctf-heading-action"
-                count={count}
+                count={retryTargets.length}
                 onRetry={retryAll}
               />
             ) : null
