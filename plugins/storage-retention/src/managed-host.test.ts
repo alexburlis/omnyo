@@ -1776,9 +1776,12 @@ describe("WP-8B compact manifests, auto-pruning, isolation, and admin override",
 
       const untouched = await makeLegacy("legacy-untouched", "v1");
 
-      const strictHold = await f.host.managedReview(
-        managedExact(untouched.item),
-      );
+      const strictHold = await f.host.managedTransition({
+        ...managedExact(untouched.item),
+        action: "quarantine",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+      });
 
       expect(strictHold.hold?.code).toBe("keeper-changed");
 
