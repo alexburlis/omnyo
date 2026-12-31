@@ -20,7 +20,7 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "hono": "^4.13.28",
+    "hono": "^5.0.7",
     "ws": "^8.18.0"
   },
   "devDependencies": {

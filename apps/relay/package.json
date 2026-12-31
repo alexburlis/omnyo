@@ -27,7 +27,7 @@
     "better-auth": "^1.7.14",
     "better-sqlite3": "12.10.0",
     "drizzle-orm": "0.45.2",
-    "hono": "^4.13.28",
+    "hono": "^5.0.7",
     "omnyo-plugin-automations": "workspace:*",
     "ws": "^8.19.0",
     "zod": "^4.3.6"

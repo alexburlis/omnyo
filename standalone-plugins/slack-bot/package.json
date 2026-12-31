@@ -41,7 +41,7 @@
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
     "better-sqlite3": "12.10.0",
-    "hono": "4.13.28",
+    "hono": "5.0.7",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "4.1.11"
   }
