@@ -4,6 +4,10 @@ Omnyo is a fork of [bb](https://github.com/get-bb/bb), the open-source project b
 
 For new backports, preserve the verified original Git author where practical and record `Original-PR`, `Original-Commit` and `Original-Author` trailers. Retain genuine upstream coauthor trailers. PR openers can be automation accounts, so credit follows commit authors and recorded coauthors rather than the opener alone. Profile links below identify human contributors; upstream commit links retain the complete contributor record, including automated assistance.
 
+## 31 December 2026 selective review
+
+See the [adaptations, source revisions and original contributors](bb-review.md#source-changes-and-design-references) for the send, worktree, watcher, timeline, WebSocket and plugin changes.
+
 ## Previously integrated backports
 
 | Upstream PR                                                                           | Original contributors                                                                | Upstream revision                                                                          | Private integration |
