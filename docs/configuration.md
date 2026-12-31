@@ -1018,7 +1018,7 @@ above for a connected Magic Keyboard.
 ## Interface detail
 
 Choose **Minimalist** or **Detailed** during setup or in **Settings →
-Appearance → Interface**. The desktop **View** menu names the mode you can
+Appearance → Interface preset**. The desktop **View** menu names the mode you can
 switch to. The choice applies to windows sharing the same browser profile
 and server origin.
 
@@ -1026,8 +1026,17 @@ Both presets keep the message box expanded in new and existing chats.
 The box shows the machine name when a chat runs on another machine.
 Context usage appears at 75% even if you hide the meter in Settings.
 
-In Minimalist, open a work summary to inspect the steps. Click your account
-for usage.
+Minimalist shows the latest progress update above **Working**. Open it for
+the full history, including commands and agent handoffs. When the answer
+arrives, the history stays available under **Activity**. Messages without
+a known progress role stay visible. Questions, approvals, unresolved failures
+and low capacity remain visible. Click your account for routine usage.
+
+Choose **Running** or **Finished** to preview both presets. **Customize
+interface** marks each changed switch. Live expansion and step grouping
+are independent. Reapplying a preset resets these switches after confirmation.
+The composer keeps your saved toolbar layout.
+
 Detailed keeps steps, times, workspace information and token counts in view
 when available. First-time setup starts with Minimalist. Existing installations
 start with Detailed. Replaying setup keeps your choice.

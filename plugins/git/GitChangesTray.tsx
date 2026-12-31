@@ -235,14 +235,16 @@ function ReadyGitChip({ git }: { git: ReadyThreadGit }) {
               <span className="truncate">
                 {pluralize(workingTree.fileCount, "file", "files")}
               </span>
-              <DiffTally
-                className="shrink truncate"
-                tally={{
-                  insertions: workingTree.insertions,
-                  deletions: workingTree.deletions,
-                  complete: workingTree.lineStatsComplete,
-                }}
-              />
+              <span data-git-line-totals="" className="contents">
+                <DiffTally
+                  className="shrink truncate"
+                  tally={{
+                    insertions: workingTree.insertions,
+                    deletions: workingTree.deletions,
+                    complete: workingTree.lineStatsComplete,
+                  }}
+                />
+              </span>
             </>
           ) : null}
           {pullRequest ? (

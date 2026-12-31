@@ -75,6 +75,27 @@ export async function idleMoveFilePreview(
   );
 }
 
+/** Drain both preparations on failure before releasing the move reservation. */
+export async function prepareInParallel<A, B>(
+  parent: AbortSignal,
+  first: (signal: AbortSignal) => Promise<A>,
+  second: (signal: AbortSignal, ready: Promise<A>) => Promise<B>,
+): Promise<[A, B]> {
+  parent.throwIfAborted();
+  const stop = new AbortController();
+  const signal = AbortSignal.any([parent, stop.signal]);
+  const a = first(signal);
+  const b = second(signal, a);
+
+  try {
+    return await Promise.all([a, b]);
+  } catch (error) {
+    stop.abort();
+    await Promise.allSettled([a, b]);
+    throw error;
+  }
+}
+
 export async function prepareIdleMoveFiles(
   deps: AppDeps,
   args: Destination & { moveId: string; signal: AbortSignal },
@@ -103,28 +124,35 @@ export async function prepareIdleMoveFiles(
     signal.throwIfAborted();
     const ref = parseManagedFileKey(file.storedPath);
 
-    if (
-      !ref ||
-      !(await matchesManagedFile(
-        join(
-          deps.config.dataDir,
-          "attachments",
-          ".managed-v1",
-          ref.id,
-          "original",
-        ),
-        ref,
-        () => signal.throwIfAborted(),
-      ))
-    )
-      throw new ApiError(
-        409,
-        "placement_refused",
-        "The original for " +
-          file.originalName +
-          " is missing or changed. Reattach it before moving.",
-      );
-    await stageOnMachine(deps, file, hostId, signal);
+    if (!ref) throw unavailable();
+
+    await prepareInParallel(
+      signal,
+      async (check) => {
+        const matches = await matchesManagedFile(
+          join(
+            deps.config.dataDir,
+            "attachments",
+            ".managed-v1",
+            ref.id,
+            "original",
+          ),
+          ref,
+          () => check.throwIfAborted(),
+        );
+
+        if (!matches)
+          throw new ApiError(
+            409,
+            "placement_refused",
+            "The original for " +
+              file.originalName +
+              " is missing or changed. Reattach it before moving.",
+          );
+      },
+      (staging, verified) =>
+        stageOnMachine(deps, file, hostId, staging, verified),
+    );
   }
 
   return (tx) => {

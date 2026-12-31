@@ -25,6 +25,8 @@ import {
   toolRow,
   turnRow,
 } from "@/test/fixtures/thread-timeline-rows";
+import { collectSearchedMessageAncestorRowIds } from "./useScrollToSearchedMessage";
+import { minimalistActivityRows } from "./minimalist-activity";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
 function rowsView(
@@ -113,7 +115,7 @@ describe("timeline ledger summaries", () => {
   });
 
   it.each([true, false])(
-    "keeps Minimalist failures behind counts (closed step %s)",
+    "keeps unresolved Minimalist failures visible (closed step %s)",
     (closed) => {
       localStorage.setItem("omnyo.interfaceDetail", "minimalist");
 
@@ -141,8 +143,8 @@ describe("timeline ledger summaries", () => {
 
       const { container } = render(<Provider>{rowsView(rows)}</Provider>);
 
-      const summary = screen.getByRole("button", { name: /2 commands/ });
-      expect(summary.textContent).toContain("1 failed");
+      const summary = screen.getByRole("button", { name: /Activity/ });
+      expect(screen.getByText("exit 2")).toBeTruthy();
       expect(summary.textContent).not.toContain("pnpm build");
       expect(summary.getAttribute("aria-expanded")).toBe("false");
       fireEvent.click(summary);
@@ -151,10 +153,10 @@ describe("timeline ledger summaries", () => {
         '[data-timeline-row-id="bad"] button[aria-expanded]',
       );
 
-      expect(command?.getAttribute("aria-expanded")).toBe("false");
       expect(command?.textContent).toContain("exit 2");
-      fireEvent.click(command!);
       expect(command?.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(command!);
+      expect(command?.getAttribute("aria-expanded")).toBe("false");
     },
   );
 
@@ -175,6 +177,194 @@ describe("timeline ledger summaries", () => {
 });
 
 describe("timeline ledger rows", () => {
+  it("folds progress, handoffs and tools by human request while keeping answers", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    const rows: TimelineRow[] = [
+      conversationRow({
+        id: "human",
+        role: "user",
+        text: "Compare the files",
+        seq: 1,
+      }),
+      conversationRow({
+        id: "start",
+        role: "assistant",
+        text: "Starting the comparison.",
+        seq: 2,
+        phase: "commentary",
+      }),
+      commandRow({ id: "before", command: "echo first", seq: 3 }),
+      conversationRow({
+        id: "handoff",
+        role: "user",
+        initiator: "agent",
+        text: "The copy finished",
+        seq: 4,
+      }),
+      conversationRow({
+        id: "next",
+        role: "assistant",
+        text: "Checking the copies. More detail.",
+        seq: 5,
+        phase: "commentary",
+      }),
+      commandRow({ id: "after", command: "echo second", seq: 6 }),
+    ];
+
+    const view = render(activeRows(rows));
+    expect(screen.getByText("Checking the copies.")).toBeTruthy();
+    expect(screen.queryByText("Starting the comparison.")).toBeNull();
+    expect(screen.queryByText("The copy finished")).toBeNull();
+    const header = screen.getByRole("button", { name: "Working" });
+    expect(header.textContent).toBe("Working");
+    fireEvent.click(header);
+    expect(await screen.findByText("Starting the comparison.")).toBeTruthy();
+    expect(
+      view.container.querySelector('[data-timeline-row-id="handoff"]'),
+    ).toBeTruthy();
+    expect(
+      view.container.querySelector('[data-timeline-row-id="after"]'),
+    ).toBeTruthy();
+    fireEvent.click(header);
+    view.rerender(
+      <Provider>
+        {rowsView([
+          ...rows,
+          conversationRow({
+            role: "assistant",
+            text: "Match.",
+            id: "answer",
+            seq: 7,
+            phase: "final_answer",
+          }),
+        ])}
+      </Provider>,
+    );
+    expect(screen.getByText("Match.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Activity" })).toBeTruthy();
+    expect(screen.queryByText("Checking the copies.")).toBeNull();
+    expect(screen.queryByText("Working")).toBeNull();
+  });
+
+  it("separates unread activity, human requests and explicit questions in completed turns", () => {
+    const rows = buildTimelineViewRows([
+      commandRow({ id: "first", command: "echo first", startedAt: 1, seq: 1 }),
+      commandRow({
+        id: "second",
+        command: "echo second",
+        startedAt: 3,
+        seq: 2,
+      }),
+      conversationRow({
+        id: "human",
+        role: "user",
+        text: "Also compare sizes",
+        startedAt: 4,
+        seq: 3,
+      }),
+      turnRow({
+        startedAt: 5,
+        children: [
+          commandRow({
+            id: "third",
+            command: "echo third",
+            startedAt: 6,
+            seq: 4,
+          }),
+          conversationRow({
+            id: "ask",
+            role: "assistant",
+            text: "Keep both?",
+            startedAt: 7,
+            seq: 5,
+            phase: "commentary",
+          }),
+          commandRow({
+            id: "last",
+            command: "echo last",
+            startedAt: 8,
+            seq: 6,
+          }),
+        ],
+      }),
+    ]);
+
+    const result = minimalistActivityRows(rows, false, 2);
+    expect(
+      result.map((row) =>
+        row.kind === "turn" ? row.children?.map((child) => child.id) : row.id,
+      ),
+    ).toEqual([["first"], ["second"], "human", ["third"], "ask", ["last"]]);
+  });
+
+  it("honors live expansion separately from grouping and the clock", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ liveSteps: true, workingTime: true }),
+    );
+    render(
+      activeRows([
+        commandRow({
+          id: "tool",
+          startedAt: Date.now() - 4000,
+          command: "echo checking",
+          status: "pending",
+        }),
+      ]),
+    );
+    const header = screen.getByRole("button", { name: /Working/ });
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(header.textContent).toMatch(/Working.*\d/u);
+    fireEvent.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("reveals hidden progress for search and leaves only the last failed attempt outside", () => {
+    const rows = minimalistActivityRows(
+      buildTimelineViewRows([
+        conversationRow({
+          id: "progress",
+          seq: 1,
+          phase: "commentary",
+          text: "Building.",
+        }),
+        commandRow({
+          id: "first",
+          command: "pnpm build",
+          seq: 2,
+          status: "error",
+          exitCode: 1,
+        }),
+        commandRow({
+          id: "success",
+          command: "pnpm build",
+          seq: 3,
+          status: "completed",
+          exitCode: 0,
+        }),
+        commandRow({
+          id: "failed",
+          command: "pnpm build",
+          seq: 4,
+          status: "error",
+          exitCode: 1,
+        }),
+      ]),
+      false,
+      null,
+    );
+
+    expect(rows.map((row) => row.id)).toEqual(["activity:progress", "failed"]);
+    expect(collectSearchedMessageAncestorRowIds(rows, 1, "message")).toEqual(
+      new Set(["activity:progress", "progress"]),
+    );
+    expect(collectSearchedMessageAncestorRowIds(rows, 2, "sequence")).toEqual(
+      new Set(["activity:progress", "first"]),
+    );
+  });
+
   it("keeps the active turn open for replies in Minimalist", async () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
 
@@ -196,7 +386,7 @@ describe("timeline ledger rows", () => {
     expect(screen.queryByText("Running suite")).toBeNull();
   });
 
-  it("shows only the latest running action across failures and other pending work in Minimalist", async () => {
+  it("keeps one live disclosure across retries and concurrent work", async () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
 
     const broken = commandRow({
@@ -239,25 +429,12 @@ describe("timeline ledger rows", () => {
 
     const { container, rerender } = render(activeRows(rows));
 
-    const header = screen.getByRole("button", { name: /Running pnpm test/ });
+    const header = screen.getByRole("button", { name: /Working/ });
     expect(header.getAttribute("aria-expanded")).toBe("false");
-    expect(header.textContent).not.toContain("2 failed");
-    expect(header.textContent).toContain("+1 more");
-    expect(container.querySelectorAll("[data-timeline-row-id]")).toHaveLength(
-      2,
-    );
-    expect(
-      container.querySelector('[data-timeline-row-glyph="failed"]'),
-    ).toBeNull();
     expect(screen.queryByText("Running suite")).toBeNull();
     expect(screen.queryByText("build failed")).toBeNull();
-
-    const settledHeader = screen.getByRole("button", {
-      name: /Ran 2 commands/i,
-    });
-
-    expect(settledHeader.textContent).not.toContain("failed");
-
+    expect(screen.getAllByText("exit 2")).toHaveLength(2);
+    fireEvent.click(header);
     rerender(
       activeRows(
         rows.map((row) =>
@@ -267,11 +444,11 @@ describe("timeline ledger rows", () => {
         ),
       ),
     );
+    expect(header.isConnected).toBe(true);
+    expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(
-      screen.getByRole("button", { name: /Running pnpm lint/ }),
+      container.querySelector('[data-timeline-row-id="earlier"]'),
     ).toBeTruthy();
-    expect(settledHeader.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(settledHeader);
 
     const failed = container.querySelector<HTMLButtonElement>(
       '[data-timeline-row-id="broken"] button[aria-expanded]',
@@ -322,16 +499,12 @@ describe("timeline ledger rows", () => {
     );
 
     expect(
-      container.querySelector('[data-timeline-row-glyph="failed"]'),
-    ).toBeNull();
+      container.querySelector('[data-timeline-row-id="broken"]'),
+    ).toBeTruthy();
     expect(
-      container.querySelector("[data-timeline-work-summary-note]"),
+      container.querySelector('[data-timeline-row-id="rg-miss"]'),
     ).toBeNull();
-    expect(
-      container
-        .querySelector("[data-agy-dot] [data-tone]")
-        ?.getAttribute("data-tone"),
-    ).toBe("success");
+    expect(screen.getByRole("button", { name: /Working/ })).toBeTruthy();
 
     localStorage.setItem("omnyo.interfaceDetail", "detailed");
     cleanup();
@@ -367,12 +540,15 @@ describe("timeline ledger rows", () => {
     const steps = [
       commandRow({ id: "one", command: "echo one", seq: 1 }),
       fileChangeRow({ id: "two", path: "changed.ts", seq: 2 }),
-      conversationRow({
-        id: "note",
-        role: "assistant",
-        text: "Checking the build",
-        seq: 3,
-      }),
+      {
+        ...conversationRow({
+          id: "note",
+          role: "assistant",
+          text: "Checking the build",
+          seq: 3,
+        }),
+        phase: "commentary" as const,
+      },
       commandRow({
         id: "tests",
         command: "pnpm test",
@@ -401,22 +577,12 @@ describe("timeline ledger rows", () => {
         turnRow({ status: "pending", durationMs: null, children: steps }),
       ]),
     );
-    expect(await screen.findByText("· Checking the build")).toBeTruthy();
-    expect(screen.queryByText("Working")).toBeNull();
-    expect(screen.getByText("needs approval")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Show raw" }));
     expect(await screen.findByText("Checking the build")).toBeTruthy();
-    const header = screen.getByRole("button", { name: /Running echo running/ });
+    expect(screen.getByText("needs approval")).toBeTruthy();
+    const header = screen.getByRole("button", { name: /Working/ });
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("echo one")).toBeNull();
-    expect(screen.queryByText("6 passed")).toBeNull();
-
-    const milestone = screen.getByRole("button", {
-      name: /Ran 2 commands, edited 1 file/i,
-    });
-
-    expect(milestone.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(milestone);
+    fireEvent.click(header);
     expect(await screen.findByText("6 passed")).toBeTruthy();
     expect(screen.getByText("echo one")).toBeTruthy();
   });
@@ -460,7 +626,7 @@ describe("timeline ledger rows", () => {
     expect(steps()).toHaveLength(0);
     expect(
       screen
-        .getByRole("button", { name: /Running pnpm test/ })
+        .getByRole("button", { name: /Working/ })
         .getAttribute("aria-expanded"),
     ).toBe("false");
     switchMode("detailed");

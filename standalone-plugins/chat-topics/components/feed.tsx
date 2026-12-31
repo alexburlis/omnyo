@@ -82,6 +82,8 @@ import {
   keyCommand,
   leavesInbox,
   moveLabel,
+  affectedChatChoices,
+  failureSubtitle,
   needsYouSubtitle,
   offersUndo,
   predictAct,
@@ -359,9 +361,7 @@ function isFailedFeedItem(item: Item): boolean {
 function needsYouLine(item: Item): string | null {
   const { entry } = item;
 
-  return feedItemSection(item) === "failed"
-    ? (entry.card?.failure?.reason ?? entry.reason.text)
-    : needsYouSubtitle(entry);
+  return feedItemSection(item) === "failed" ? failureSubtitle(entry) : needsYouSubtitle(entry);
 }
 
 function trailingMark(item: Item, dot: DotKind): RowMark | null {
@@ -1417,15 +1417,32 @@ function inboxMenuItems(
     });
   }
 
+  if (entry.incident && members?.length) {
+    items.push({
+      key: "chat-topics/inbox-incident",
+      group: INBOX_MENU_GROUP,
+      action: {
+        label: "Affected chats",
+        icon: "MessageSquare",
+        choices: affectedChatChoices(entry.incident),
+        run: ({ value }) => {
+          const member = members.find((candidate) => candidate.threadId === value);
+
+          if (member) context.openThread(member.threadId);
+        },
+      },
+    });
+  }
+
   if (members !== null && members.length > 0)
     items.push({
       key: "chat-topics/inbox-runs",
       group: INBOX_MENU_GROUP,
       action: {
-        label: "Runs",
+        label: entry.incident ? "Individual actions" : "Runs",
         icon: "Play",
         choices: {
-          heading: "Runs",
+          heading: entry.incident ? "Individual actions" : "Runs",
           items: members.map((run) => ({
             id: run.threadId,
             label: `${primaryLabel(run.primary, context.now, true)} · ${run.title}`,

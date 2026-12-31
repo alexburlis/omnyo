@@ -559,6 +559,7 @@ function convertMessage(
           ...buildTimelineRowBase(message, options.rowIdPrefix),
           kind: "conversation",
           role: "assistant",
+          ...(message.phase ? { phase: message.phase } : {}),
           status: message.status,
           messageSeq: message.sourceSeqEnd,
           text: message.text,

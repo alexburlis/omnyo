@@ -320,6 +320,9 @@ export function primaryIntent(
   const primary = card.primary;
   const shown = shownOf(entry, card, focused);
 
+  if (entry.incident && primary.kind !== "resume-all-at-reset")
+    return { kind: "command", command: "open" };
+
   switch (primary.kind) {
     case "answer":
     case "accept-proposal":
@@ -934,6 +937,24 @@ export function rowMark(
 
 export function asksWhileWorking(entry: InboxEntry): boolean {
   return experimental_inboxClassification.asksWhileWorking(entry);
+}
+
+export function affectedChatChoices(incident: NonNullable<InboxEntry["incident"]>) {
+  return {
+    heading: incident.label,
+    items: incident.members.map((member) => ({
+      id: member.threadId,
+      label: member.failure ? `${member.title} · ${member.failure.reason}` : member.title,
+    })),
+  };
+}
+
+export function failureSubtitle(entry: InboxEntry): string {
+  const count = entry.incident?.members.length ?? 0;
+
+  if (entry.incident && count > 1) return `${entry.incident.label} · ${count} chats`;
+
+  return entry.card?.failure?.reason ?? entry.reason.text;
 }
 
 export function needsYouSubtitle(entry: InboxEntry): string | null {

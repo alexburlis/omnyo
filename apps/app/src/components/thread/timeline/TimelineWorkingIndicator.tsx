@@ -1,5 +1,8 @@
 import { useAtomValue } from "jotai";
-import { minimalistLiveActivityAtom } from "@/lib/interface-detail";
+import {
+  minimalistLiveActivityAtom,
+  useInterfaceOption,
+} from "@/lib/interface-detail";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import type { ThreadTimelinePendingTodos } from "@omnyo/domain";
@@ -108,7 +111,7 @@ function formatElapsedFromStart(now: number, startedAt: number): string {
   return formatElapsedCompact(elapsed);
 }
 
-function LiveElapsedText({ startedAt }: { startedAt: number }) {
+export function LiveElapsedText({ startedAt }: { startedAt: number }) {
   const now = useSecondTick();
 
   return <>{formatElapsedFromStart(now, startedAt)}</>;
@@ -164,7 +167,7 @@ export function TimelineWorkingIndicator({
   isThinking = false,
   details,
   reasoningId,
-  startedAt,
+  startedAt: start,
   pendingTodos = null,
 }: TimelineWorkingIndicatorProps) {
   const cardClassName = cn(
@@ -172,6 +175,7 @@ export function TimelineWorkingIndicator({
     className,
   );
 
+  const startedAt = useInterfaceOption("workingTime") ? start : undefined;
   const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
   const resolvedLabel = label ?? (isThinking ? "Thinking…" : "Working...");
 

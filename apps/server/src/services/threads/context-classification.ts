@@ -89,7 +89,6 @@ const BUNDLED_PLUGIN_CLASSIFICATIONS = new Map<
   ["omnyo--linear-bot", "no-agent-context"],
   ["omnyo--provider-usage", "no-agent-context"],
   ["omnyo--slack-bot", "no-agent-context"],
-  ["pdf-preview", "no-agent-context"],
   ["plugin-api-docs", "no-agent-context"],
   ["push-notifications", "no-agent-context"],
   ["scheduled-send", "no-agent-context"],

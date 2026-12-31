@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   readRetryDiagnostic,
   retryDiagnosticContract,
@@ -56,27 +57,71 @@ export default async function plugin(api: PluginApi) {
   async function incidentOf(
     event: PluginTurnFailedEvent,
     availability: RetryAvailabilityLookup,
+    poolId: string | null,
     reason: string,
   ) {
     const thread = await api.sdk.threads.get({ threadId: event.threadId });
     const providerId = event.rateLimits?.providerId ?? thread.providerId;
 
-    const account =
-      availability.kind === "not-routed"
-        ? thread.environmentId === null
-          ? null
-          : `host:${(await api.sdk.environments.get({ environmentId: thread.environmentId })).hostId}`
-        : "account-pool";
+    if (availability.kind === "lookup-failed") return null;
+    const reset = verifiedResetAtMs(event, availability);
 
-    if (account === null) return null;
+    if (reset === null) return null;
+
+    const account = event.errorInfo?.accountId;
+    const profile = thread.claudeProfileBinding;
+
+    const scope = poolId
+      ? ["account-pool", poolId]
+      : account
+        ? ["account", account]
+        : profile
+          ? ["profile", profile.hostId, profile.profileId]
+          : thread.environmentId
+            ? [
+                "host",
+                (
+                  await api.sdk.environments.get({
+                    environmentId: thread.environmentId,
+                  })
+                ).hostId,
+              ]
+            : null;
+
+    if (!scope) return null;
+
+    const blocked =
+      event.rateLimits?.windows.filter(
+        (window) => window.status === "blocked",
+      ) ?? [];
+
+    if (
+      !poolId &&
+      (blocked.length === 0 ||
+        blocked.some((window) => window.resetsAtMs === null))
+    )
+      return null;
+
+    const windows = blocked
+      .map((window) => JSON.stringify([window.providerKey, window.resetsAtMs]))
+      .sort();
+
+    const digest = createHash("sha256")
+      .update(
+        JSON.stringify([
+          providerId,
+          scope,
+          event.rateLimits?.kind ?? "pool",
+          windows,
+          reset,
+        ]),
+      )
+      .digest("hex");
 
     return {
-      key: `${providerId}:${event.errorInfo?.category ?? "rate-limit"}:${account}`,
+      key: `rate-limit:${digest}`,
       label: `${providerId} usage limit`.slice(0, 60),
-      resetAt:
-        reason === "beyond-maximum-wait"
-          ? verifiedResetAtMs(event, availability)
-          : null,
+      resetAt: reason === "beyond-maximum-wait" ? reset : null,
     };
   }
 
@@ -102,6 +147,7 @@ export default async function plugin(api: PluginApi) {
   });
   api.events.on("turn.failed", async (event) => {
     let availability: RetryAvailabilityLookup = { kind: "not-routed" };
+    let poolId: string | null = null;
 
     const provider = await failureProvider(api, event);
 
@@ -155,6 +201,7 @@ export default async function plugin(api: PluginApi) {
 
           if (result.kind !== "not-routed") {
             availability = result;
+            poolId = source.pluginId;
             break;
           }
         } catch (error) {
@@ -195,7 +242,7 @@ export default async function plugin(api: PluginApi) {
           turnRequestId: event.requestId,
           reason: decision.reason,
           incident: isRateLimitFailure(event)
-            ? await incidentOf(event, availability, decision.reason)
+            ? await incidentOf(event, availability, poolId, decision.reason)
             : null,
         });
       } catch (error) {

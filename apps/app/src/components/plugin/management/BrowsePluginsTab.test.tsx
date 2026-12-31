@@ -183,6 +183,28 @@ afterEach(() => {
 });
 
 describe("BrowsePluginsTab", () => {
+  it("shows search first and mounts examples on demand in Minimalist", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    try {
+      renderBrowse({ entries: [MEMORY_ENTRY], collections: [] });
+      const toggle = await screen.findByRole("button", { name: "Examples" });
+      expect(document.querySelector("[data-resource-toolbar]")).toBeTruthy();
+      expect(
+        screen.queryByRole("tablist", { name: "Plugin examples" }),
+      ).toBeNull();
+      fireEvent.click(toggle);
+      expect(
+        await screen.findByRole("tablist", { name: "Plugin examples" }),
+      ).toBeTruthy();
+      fireEvent.click(toggle);
+      expect(
+        screen.queryByRole("tablist", { name: "Plugin examples" }),
+      ).toBeNull();
+    } finally {
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
   it("puts the shared create action in the compact toolbar and keeps the page description", async () => {
     stubCatalog({ entries: [MEMORY_ENTRY], collections: [] });
     const { wrapper } = createQueryClientTestHarness();
@@ -220,6 +242,10 @@ describe("BrowsePluginsTab", () => {
   });
 
   it("shows collection shelves before category shelves", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
     renderBrowse({
       entries: [
         {
@@ -241,7 +267,13 @@ describe("BrowsePluginsTab", () => {
       ],
     });
 
-    await screen.findByRole("heading", { name: "Tasks & Workflows" });
+    await screen.findByTestId("plugin-browse-shelves");
+    await act(async () => {
+      for (const callback of frames.splice(0)) callback(performance.now());
+    });
+    expect(
+      screen.getByRole("heading", { name: "Tasks & Workflows" }),
+    ).toBeTruthy();
 
     const labels = [
       ...document.querySelectorAll("[data-testid='plugin-browse-shelves'] h2"),

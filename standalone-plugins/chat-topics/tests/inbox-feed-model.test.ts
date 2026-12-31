@@ -10,10 +10,66 @@ import {
   isHiddenByCoworker,
 } from "../lib/inbox-feed-model.ts";
 import { orderInboxStatusRows } from "../lib/inbox-layout.ts";
-import { card, entry, question, snapshot, waiting } from "./inbox-fixtures.ts";
+import { OK, card, cause, entry, question, snapshot, waiting } from "./inbox-fixtures.ts";
 import { chat } from "./work-fixtures.ts";
 
 describe("inbox-feed-model", () => {
+  for (const section of ["finished", "ready"] as const) {
+    it(`orders ${section} rows by parent activity even with newer children and grandchildren`, () => {
+      const parent = chat("parent", "open", { createdAt: 1_000 });
+      const other = chat("other", "open", { createdAt: 2_000 });
+
+      const child = chat("child", "open", {
+        parentThreadId: parent.id,
+        createdAt: 3_000,
+        lastMessageAt: 4_000,
+      });
+
+      const nested = chat("nested", "open", {
+        parentThreadId: child.id,
+        createdAt: 5_000,
+        latestAttentionAt: 6_000,
+      });
+
+      const threads = [parent, other, child, nested];
+      const tree = buildTree(threads);
+      const byId = new Map(threads.map((thread) => [thread.id, thread]));
+      const archiveReady = section === "ready";
+      const otherEntry = entry(other.id, { archiveReady, sortAt: other.createdAt });
+
+      const order = (result = entry(parent.id, { archiveReady })) => {
+        const inbox = [result, otherEntry];
+
+        const { roots } = buildInboxFeedItems({
+          snapshot: snapshot({ inbox }),
+          cards: inbox.map((entry) => ({ entry })),
+          tree,
+        });
+
+        return orderInboxStatusRows(
+          null,
+          roots.map((item) => feedStatusRow(item, byId, tree)),
+        ).get(section);
+      };
+
+      const unchanged = ["inbox:other", "inbox:parent"];
+      const promoted = ["inbox:parent", "inbox:other"];
+
+      assert.deepEqual(order(), unchanged);
+      byId.set(parent.id, { ...parent, lastMessageAt: other.createdAt });
+      assert.deepEqual(order(), unchanged);
+      byId.set(parent.id, { ...parent, lastMessageAt: 2_001 });
+      assert.deepEqual(order(), promoted);
+      byId.set(parent.id, { ...parent, latestAttentionAt: 2_001 });
+      assert.deepEqual(order(), promoted);
+      byId.set(parent.id, parent);
+      assert.deepEqual(order(entry(parent.id, { archiveReady, sortAt: 2_001 })), promoted);
+      const result = card(OK, { causes: [cause("report", { threadId: parent.id, at: 2_001 })] });
+
+      assert.deepEqual(order(entry(parent.id, { archiveReady, card: result })), promoted);
+    });
+  }
+
   it("keeps Working in creation order across activity updates and breaks ties by chat id", () => {
     const threads = [
       chat("old", "working", { createdAt: 1, lastMessageAt: 900 }),

@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useMinimalist } from "@/lib/interface-detail";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -86,6 +87,7 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
   trailingAction?: ReactNode;
   resetKey?: string | number;
 }) {
+  const minimalist = useMinimalist();
   const items = useComposerStripItems();
   const { panelCount, isReserved } = useComposerPanelsState();
   const { activeDrawer, closeDrawer, toggleDrawer } = useComposerDrawer();
@@ -125,8 +127,17 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
     return null;
   }
 
-  const primary = hasItems ? items[0]! : null;
-  const secondary = hasItems ? items.slice(1) : [];
+  const primary = minimalist
+    ? (items.find(
+        (entry) =>
+          entry.category !== "live" ||
+          entry.tone === "warning" ||
+          entry.tone === "error" ||
+          !entry.renderDrawerSection,
+      ) ?? null)
+    : (items[0] ?? null);
+
+  const secondary = items.filter((item) => item !== primary);
   const primaryGroup = primary?.drawerGroup;
 
   const secondaryCountByGroup = new Map<ComposerDrawerGroup, number>();
@@ -157,8 +168,9 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
 
   const gridColumns = buildStripGridColumns({
     panelCount: hasPanels ? panelCount : 0,
-    hasItems,
-    hasOverflow: hasItems && overflowTotal > 0,
+    hasItems: primary !== null || !hasPanels,
+    hasOverflow:
+      hasItems && overflowTotal > 0 && (primary !== null || hasPanels),
     hasTrailing: showTrailing,
   });
 
@@ -261,7 +273,9 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
         </section>
       ) : null}
 
-      {showPanelsSlot ? <ComposerPanelSlot compact={hasItems} /> : null}
+      {showPanelsSlot ? (
+        <ComposerPanelSlot compact={hasItems || minimalist} />
+      ) : null}
 
       {primary ? (
         <div
@@ -300,7 +314,11 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
                 activeDrawer !== null && overflowGroups.includes(activeDrawer)
               }
               aria-controls={activeDrawer !== null ? drawerId : undefined}
-              aria-label={`Show ${overflowTotal} more active ${overflowTotal === 1 ? "item" : "items"}`}
+              aria-label={
+                minimalist
+                  ? "Show activity details"
+                  : `Show ${overflowTotal} more active ${overflowTotal === 1 ? "item" : "items"}`
+              }
               onClick={() => toggleDrawer(defaultOverflowGroup)}
               className={cn(
                 "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-2xs font-medium tabular-nums text-muted-foreground hover:bg-state-hover hover:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
@@ -308,7 +326,7 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
                 CONTROL_HOVER_TRANSITION,
               )}
             >
-              <span>+{overflowTotal}</span>
+              <span>{minimalist ? "Details" : "+" + overflowTotal}</span>
               <Icon
                 name="ChevronUp"
                 className={cn(

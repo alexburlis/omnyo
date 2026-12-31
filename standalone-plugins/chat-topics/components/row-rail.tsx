@@ -98,6 +98,7 @@ export function RemoteMachineIcon({ thread }: { thread: PluginSidebarThread }) {
       ) : (
         <Icon name="Laptop" className="size-3.5" aria-hidden />
       )}
+      <span className="ct-remote-name text-2xs">{name}</span>
     </span>
   );
 }
