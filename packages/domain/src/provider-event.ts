@@ -290,6 +290,7 @@ export const threadEventItemSchema = z.discriminatedUnion("type", [
     .strict(),
   z.object({
     type: z.literal("agentMessage"),
+    phase: z.enum(["commentary", "final_answer"]).optional(),
     id: z.string(),
     text: z.string(),
     ...itemPresentationField,

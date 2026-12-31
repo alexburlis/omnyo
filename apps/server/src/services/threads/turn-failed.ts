@@ -714,6 +714,7 @@ function hostInterruptionErrorInfo(
 export function buildTurnFailedEvent(
   db: DbQueryConnection,
   threadId: string,
+  record?: FailedTurnRecord,
 ): PluginTurnFailedEvent | null {
   const thread = getThread(db, threadId);
 
@@ -721,7 +722,7 @@ export function buildTurnFailedEvent(
     return null;
   }
 
-  const failed = loadFailedTurn(db, threadId);
+  const failed = record ?? loadFailedTurn(db, threadId);
 
   if (failed === null) return null;
 

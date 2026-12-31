@@ -43,6 +43,7 @@ export const outboxEntryStateSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("waiting") }),
   z.object({
     kind: z.literal("paused"),
+    pauseId: z.string().min(1).optional(),
     code: z.string().min(1),
     message: z.string().min(1),
   }),
@@ -64,6 +65,49 @@ export const outboxEntrySchema = z.object({
 export type OutboxEntry = z.infer<typeof outboxEntrySchema>;
 
 export type NewOutboxEntry = Omit<OutboxEntry, "schema" | "sequence" | "state">;
+
+export type OutboxPauseResolution =
+  | { kind: "discard"; pauseId: string | undefined }
+  | {
+      kind: "retry";
+      pauseId: string | undefined;
+      expectedEnvironmentId: string | undefined;
+    };
+
+export function resolveOutboxPause(
+  entry: OutboxEntry,
+  resolution: OutboxPauseResolution,
+): OutboxEntry | null {
+  if (
+    entry.state.kind !== "paused" ||
+    entry.state.pauseId !== resolution.pauseId
+  )
+    return entry;
+
+  if (resolution.kind === "discard") return null;
+  const { expectedEnvironmentId } = resolution;
+  const { action } = entry;
+
+  if (
+    expectedEnvironmentId !== undefined &&
+    (action.kind !== "thread-message" ||
+      entry.state.code !== "placement_refused")
+  )
+    return entry;
+
+  return {
+    ...entry,
+    action:
+      expectedEnvironmentId !== undefined && action.kind === "thread-message"
+        ? { ...action, message: { ...action.message, expectedEnvironmentId } }
+        : action,
+    attachments: entry.attachments.map((attachment) => ({
+      ...attachment,
+      uploadedPath: null,
+    })),
+    state: { kind: "waiting" },
+  };
+}
 
 export function createSubmissionId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -97,6 +141,22 @@ export async function createOutboxAttachment(args: {
     sizeBytes: args.blob.size,
     uploadedPath: args.uploadedPath,
   };
+}
+
+export async function resolveOutboxAlias(
+  entry: OutboxEntry,
+  readAlias: (pendingChatId: string) => Promise<string | null>,
+): Promise<OutboxEntry> {
+  const { action } = entry;
+
+  if (action.kind !== "thread-message" || !("pendingChatId" in action.target))
+    return entry;
+
+  const threadId = await readAlias(action.target.pendingChatId);
+
+  return threadId === null
+    ? entry
+    : { ...entry, action: { ...action, target: { threadId } } };
 }
 
 export function outboxConversationKey(action: OutboxAction): string {

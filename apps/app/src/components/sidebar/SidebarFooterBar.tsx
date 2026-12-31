@@ -1,4 +1,4 @@
-import { useInterfaceOption } from "@/lib/interface-detail";
+import { useMinimalist, useInterfaceOption } from "@/lib/interface-detail";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
@@ -28,6 +28,7 @@ export function SidebarFooterBar({
 }) {
   const isChatOnlyMember = useIsChatOnlyMember();
   const presence = useInterfaceOption("presence");
+  const minimalist = useMinimalist();
   const usage = useInterfaceOption("usage");
   const feedback = useInterfaceOption("feedback");
 
@@ -52,8 +53,12 @@ export function SidebarFooterBar({
         ) : null}
       </div>
       <FooterStatusLine fadePx={12}>
-        {isChatOnlyMember || !usage ? null : (
+        {isChatOnlyMember || (!usage && !minimalist) ? null : usage ? (
           <PluginSidebarFooterCards placement="usage" />
+        ) : (
+          <div className="hidden has-[[data-usage-attention]]:flex">
+            <PluginSidebarFooterCards placement="usage" />
+          </div>
         )}
       </FooterStatusLine>
       {isChatOnlyMember ? null : (

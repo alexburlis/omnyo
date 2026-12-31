@@ -176,7 +176,7 @@ describe("one quiet activity line per turn", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     render(<Provider>{timeline([finishedTurn(), answer(2_000)])}</Provider>);
     localStorage.removeItem("omnyo.interfaceDetail");
-    const summary = screen.getByRole("button", { name: /^2 files/u });
+    const summary = screen.getByRole("button", { name: /^Activity/u });
     expect(summary.textContent).not.toContain("21m");
     expect(summary.querySelector("time")).toBeNull();
     fireEvent.click(summary);
@@ -184,7 +184,27 @@ describe("one quiet activity line per turn", () => {
     expect(await screen.findByText(/echo inner/u)).toBeTruthy();
   });
 
-  it("summarizes the final test result in Minimalist when its output is available", () => {
+  it("keeps failure and warning counts before deferred details arrive", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    render(
+      <Provider>
+        {timeline([
+          finishedTurn(
+            { children: null },
+            { ...ACTIVITY, failures: 1, warnings: 2 },
+          ),
+          answer(2_000),
+        ])}
+      </Provider>,
+    );
+    localStorage.removeItem("omnyo.interfaceDetail");
+    const line = screen.getByRole("button", { name: /^Activity/u });
+    expect(line.textContent).toContain("1 step failed");
+    expect(line.textContent).toContain("2 warnings");
+    expect(line.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps successful test output in Activity in Minimalist", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     render(
       <Provider>
@@ -205,7 +225,9 @@ describe("one quiet activity line per turn", () => {
       </Provider>,
     );
     localStorage.removeItem("omnyo.interfaceDetail");
-    expect(screen.getByRole("button", { name: /^6 passed/u })).toBeTruthy();
+    expect(screen.queryByText("6 passed")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Activity/u }));
+    expect(screen.getByText("6 passed")).toBeTruthy();
   });
 
   it("folds a finished turn into one line above its answer", () => {

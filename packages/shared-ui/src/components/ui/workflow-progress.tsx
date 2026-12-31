@@ -1161,7 +1161,10 @@ export function WorkflowRunSummary({
           </span>
         )}
         {elapsed === undefined || elapsed === null ? null : (
-          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+          <span
+            data-workflow-elapsed=""
+            className="inline-flex items-center gap-1 whitespace-nowrap"
+          >
             <Icon name="Clock" aria-hidden="true" className="size-3 shrink-0" />
             {elapsed}
           </span>

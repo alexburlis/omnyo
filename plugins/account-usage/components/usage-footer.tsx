@@ -1386,6 +1386,21 @@ export function FooterUsage({
       <PopoverTrigger asChild>
         <button
           type="button"
+          data-usage-attention={
+            lastReading ||
+            hasError ||
+            status === "Disabled" ||
+            status === "Unavailable" ||
+            issues.length > 0 ||
+            providers.some(({ total }) =>
+              total.entries.some(
+                ({ reading }) =>
+                  reading.tone === "low" || reading.tone === "critical",
+              ),
+            )
+              ? ""
+              : undefined
+          }
           aria-label={
             rail
               ? `Account usage. ${summary}. Show usage details`

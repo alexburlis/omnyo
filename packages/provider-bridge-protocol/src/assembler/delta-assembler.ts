@@ -865,7 +865,7 @@ export function createDeltaAssembler(
         );
       case "agentMessage":
         return withParentToolCallId(
-          { type: "agentMessage", id: appItemId, text: shape.text },
+          { ...shape, id: appItemId },
           parentToolCallId,
         );
       case "reasoning":
@@ -1134,7 +1134,7 @@ export function createDeltaAssembler(
       case "agentMessage":
         return withPresentation(
           withParentToolCallId(
-            { type: "agentMessage", id: open.appItemId, text },
+            { ...open.item, id: open.appItemId, text },
             open.item.parentToolCallId,
           ),
           open.item.presentation,

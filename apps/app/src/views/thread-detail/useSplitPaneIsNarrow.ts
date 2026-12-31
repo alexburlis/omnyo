@@ -25,7 +25,7 @@ export function useSplitPaneIsNarrow(
 
     const header = headerRef.current;
 
-    if (!header || typeof ResizeObserver === "undefined") {
+    if (!header) {
       return;
     }
 
@@ -39,6 +39,10 @@ export function useSplitPaneIsNarrow(
         }
       }
     };
+
+    updateWidth(header.getBoundingClientRect().width);
+
+    if (typeof ResizeObserver === "undefined") return;
 
     const observer = new ResizeObserver(([entry]) => {
       if (entry === undefined) return;
