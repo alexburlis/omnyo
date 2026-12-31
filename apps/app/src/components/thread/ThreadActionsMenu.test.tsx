@@ -1306,6 +1306,7 @@ describe("chat selection in the context menu", () => {
   function renderSpeeds(
     threads: ThreadListEntry[],
     nativeBridge?: NativeBridge,
+    context: Surface = surface!,
   ) {
     const [thread, ...others] = threads;
 
@@ -1325,7 +1326,7 @@ describe("chat selection in the context menu", () => {
       serviceTier,
     }));
 
-    return renderSurface(surface!, { thread }, { others, nativeBridge });
+    return renderSurface(context, { thread }, { others, nativeBridge });
   }
 
   afterEach(() => {
@@ -1354,38 +1355,46 @@ describe("chat selection in the context menu", () => {
     },
   );
 
-  it("resets mixed speeds across projects, including idle chats without a visible speed", async () => {
-    const threads = [
-      { ...baseThread, status: "active" as const, serviceTier: "ultrafast" },
-      makeThreadListEntry({
-        id: "fast",
-        projectId: "other",
-        providerId: claude.id,
-        serviceTier: "fast",
-      }),
-      makeThreadListEntry({ id: "idle", parentThreadId: "fast" }),
-      makeThreadListEntry({ id: "off", serviceTier: "default" }),
-      makeThreadListEntry({ id: "archived", archivedAt: 123 }),
-      makeThreadListEntry({ id: "unsupported", providerId: "other" }),
-    ];
+  it.each(
+    SURFACES.filter(
+      ({ name }) =>
+        name === "desktop context menu" || name === "compact long press",
+    ),
+  )(
+    "resets mixed speeds across projects, including idle chats without a visible speed, on the $name",
+    async (context) => {
+      const threads = [
+        { ...baseThread, status: "active" as const, serviceTier: "ultrafast" },
+        makeThreadListEntry({
+          id: "fast",
+          projectId: "other",
+          providerId: claude.id,
+          serviceTier: "fast",
+        }),
+        makeThreadListEntry({ id: "idle", parentThreadId: "fast" }),
+        makeThreadListEntry({ id: "off", serviceTier: "default" }),
+        makeThreadListEntry({ id: "archived", archivedAt: 123 }),
+        makeThreadListEntry({ id: "unsupported", providerId: "other" }),
+      ];
 
-    const ids = threads.map(({ id }) => id);
-    setChatSelection([...ids, "idle"]);
-    renderSpeeds(threads);
-    await surface.open();
-    await choose(surface, "Speed Mixed", "Default (4 of 6)");
-    await waitFor(() => expect(sdkThreads.update).toHaveBeenCalledTimes(3));
-    expect(sdkThreads.update.mock.calls.map(([args]) => args)).toEqual(
-      expect.arrayContaining(
-        [baseThread.id, "fast", "idle"].map((threadId) => ({
-          threadId,
-          serviceTier: "default",
-        })),
-      ),
-    );
-    expect(executionOptions).not.toHaveBeenCalled();
-    expect(getChatSelection()).toEqual([...ids, "idle"]);
-  });
+      const ids = threads.map(({ id }) => id);
+      setChatSelection([...ids, "idle"]);
+      renderSpeeds(threads, undefined, context);
+      await context.open();
+      await choose(context, "Speed Mixed", "Default (4 of 6)");
+      await waitFor(() => expect(sdkThreads.update).toHaveBeenCalledTimes(3));
+      expect(sdkThreads.update.mock.calls.map(([args]) => args)).toEqual(
+        expect.arrayContaining(
+          [baseThread.id, "fast", "idle"].map((threadId) => ({
+            threadId,
+            serviceTier: "default",
+          })),
+        ),
+      );
+      expect(executionOptions).not.toHaveBeenCalled();
+      expect(getChatSelection()).toEqual([...ids, "idle"]);
+    },
+  );
 
   it("checks each selected model before enabling a tier and reports partial failures", async () => {
     const threads = ["first", "restricted", "failed"].map((id) =>

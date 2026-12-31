@@ -165,7 +165,7 @@ function ThreadActionLabel({ action }: { action: PluginBoundThreadAction }) {
   );
 }
 
-export function ThreadActionMenuRow({
+function ThreadActionMenuRow({
   entry,
   shortcut,
   surface,

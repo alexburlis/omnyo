@@ -16,8 +16,6 @@ import type {
   PluginThreadActionsTriggerProps,
   PluginThreadActionTarget,
 } from "@omnyo/plugin-sdk";
-import { ContextMenuShortcut } from "@omnyo/shared-ui/context-menu";
-import { ActionMenuItem } from "@omnyo/shared-ui/action-menu-items";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,7 +30,7 @@ import {
 import { useThreadGroupActions } from "@/hooks/useThreadGroupActions";
 import { setChatSelection, useChatSelection } from "@/lib/chat-selection";
 import {
-  ThreadActionMenuRow,
+  type ThreadActionMenuEntry,
   ThreadActionMenuRows,
   useThreadActionMenuGroups,
   type ThreadActionMenuSurface,
@@ -77,80 +75,72 @@ function useThreadActionShortcuts(
   }, [isDrawer, presentations]);
 }
 
-function ThreadActionsMenuItems({
-  thread,
-  inline,
-  requestRename,
-  surface,
-  isDrawer,
-  drawerStep,
-  onDrawerStepChange,
-}: {
-  thread: PluginThreadActionTarget;
-  inline?: readonly PluginThreadActionsInlineItem[];
-  requestRename?: (threadId: string) => void;
+interface MenuPresentation {
   surface: ThreadActionMenuSurface;
   isDrawer: boolean;
   drawerStep: string | null;
   onDrawerStepChange: (key: string | null) => void;
-}) {
+}
+
+interface ThreadMenuItemsProps extends MenuPresentation {
+  thread: PluginThreadActionTarget;
+  inline?: readonly PluginThreadActionsInlineItem[];
+  requestRename?: (threadId: string) => void;
+}
+
+function ThreadActionsMenuItems({
+  thread,
+  inline,
+  requestRename,
+  ...menu
+}: ThreadMenuItemsProps) {
   const groups = useThreadActionMenuGroups({ thread, inline, requestRename });
-  const shortcuts = useThreadActionShortcuts(isDrawer);
+  const shortcuts = useThreadActionShortcuts(menu.isDrawer);
 
   return (
-    <ThreadActionMenuRows
-      groups={groups}
-      shortcuts={shortcuts}
-      surface={surface}
-      isDrawer={isDrawer}
-      drawerStep={drawerStep}
-      onDrawerStepChange={onDrawerStepChange}
-    />
+    <ThreadActionMenuRows groups={groups} shortcuts={shortcuts} {...menu} />
   );
 }
 
 function ChatSelectionMenuItems({
   threadIds,
-}: {
-  threadIds: readonly string[];
-}) {
+  ...menu
+}: MenuPresentation & { threadIds: readonly string[] }) {
   const { group } = useThreadGroupActions();
   const speed = useThreadSpeedMenuEntry(threadIds);
   const shortcut = useAppCommandShortcut("thread.group");
 
+  const entries: ThreadActionMenuEntry[] = [
+    {
+      key: "omnyo--core/group",
+      group: "selection",
+      action: {
+        label: `Group ${threadIds.length} chats`,
+        icon: "FolderPlus",
+        run: async () => {
+          await group(threadIds).catch(() => undefined);
+        },
+      },
+    },
+    ...(speed ? [speed] : []),
+    {
+      key: "omnyo--core/clearSelection",
+      group: "selection",
+      action: {
+        label: "Clear selection",
+        icon: "X",
+        run: async () => setChatSelection([]),
+      },
+    },
+  ];
+
+  const shortcuts =
+    menu.isDrawer || shortcut === null
+      ? NO_SHORTCUTS
+      : new Map([["omnyo--core/group", shortcut.label]]);
+
   return (
-    <>
-      <ActionMenuItem
-        surface="context"
-        icon="FolderPlus"
-        onSelect={() => {
-          void group(threadIds).catch(() => undefined);
-        }}
-      >
-        {`Group ${threadIds.length} chats`}
-        {shortcut === null ? null : (
-          <ContextMenuShortcut aria-hidden="true">
-            {shortcut.label}
-          </ContextMenuShortcut>
-        )}
-      </ActionMenuItem>
-      {speed && (
-        <ThreadActionMenuRow
-          entry={speed}
-          surface="context"
-          shortcut={undefined}
-          isDrawer={false}
-          onOpenDrawerStep={() => {}}
-        />
-      )}
-      <ActionMenuItem
-        surface="context"
-        icon="X"
-        onSelect={() => setChatSelection([])}
-      >
-        Clear selection
-      </ActionMenuItem>
-    </>
+    <ThreadActionMenuRows groups={[entries]} shortcuts={shortcuts} {...menu} />
   );
 }
 
@@ -158,15 +148,12 @@ function ThreadContextMenuItems({
   thread,
   inline,
   requestRename,
-}: {
-  thread: PluginThreadActionTarget;
-  inline?: readonly PluginThreadActionsInlineItem[];
-  requestRename?: (threadId: string) => void;
-}) {
+  ...menu
+}: ThreadMenuItemsProps) {
   const selection = useChatSelection();
 
   if (selection.length > 1 && selection.includes(thread.id)) {
-    return <ChatSelectionMenuItems threadIds={selection} />;
+    return <ChatSelectionMenuItems threadIds={selection} {...menu} />;
   }
 
   return (
@@ -174,10 +161,7 @@ function ThreadContextMenuItems({
       thread={thread}
       inline={inline}
       requestRename={requestRename}
-      surface="context"
-      isDrawer={false}
-      drawerStep={null}
-      onDrawerStepChange={() => {}}
+      {...menu}
     />
   );
 }
@@ -305,25 +289,17 @@ export function ThreadActionsContextMenu({
       dragging={dragging}
       onOpenChange={handleOpenChange}
       onCloseAutoFocus={onCloseAutoFocus}
-      renderItems={({ surface, isDrawer }) =>
-        isDrawer ? (
-          <ThreadActionsMenuItems
-            thread={thread}
-            inline={inline}
-            requestRename={requestRename}
-            surface={surface}
-            isDrawer
-            drawerStep={drawerStep}
-            onDrawerStepChange={setDrawerStep}
-          />
-        ) : (
-          <ThreadContextMenuItems
-            thread={thread}
-            inline={inline}
-            requestRename={requestRename}
-          />
-        )
-      }
+      renderItems={({ surface, isDrawer }) => (
+        <ThreadContextMenuItems
+          thread={thread}
+          inline={inline}
+          requestRename={requestRename}
+          surface={surface}
+          isDrawer={isDrawer}
+          drawerStep={drawerStep}
+          onDrawerStepChange={setDrawerStep}
+        />
+      )}
     >
       {children}
     </ResponsiveContextMenu>
