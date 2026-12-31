@@ -9,11 +9,14 @@ const move = vi.hoisted(() => vi.fn());
 const idle = vi.hoisted(() => ({
   data: null as null | Record<string, unknown>,
   move: vi.fn(),
+  history: [] as { sequence: number; createdAt: number; message: string }[],
+  error: null as null | { status: number; message: string },
 }));
 
 vi.mock("@/hooks/queries/thread-start-machine-queries", () => ({
   useMoveThreadStart: () => ({ mutate: move }),
-  useIdleMachines: () => ({ data: idle.data }),
+  useIdleMachines: () => ({ data: idle.data, error: idle.error }),
+  useMachineMoves: () => ({ data: idle.history }),
   useIdleMove: () => ({ mutate: idle.move }),
   useThreadStartMachines: () => ({
     data: {
@@ -52,7 +55,41 @@ vi.mock("@/hooks/queries/host-queries", () => ({
 
 afterEach(() => {
   idle.data = null;
+  idle.history = [];
+  idle.error = null;
   cleanup();
+});
+
+it("shows completed moves when the current temporary copy cannot move again", () => {
+  idle.error = { status: 409, message: "Temporary copies cannot move again." };
+  idle.history = [
+    {
+      sequence: 98,
+      createdAt: 1798704451198,
+      message: "Started on Mac Studio M4 because Mac Pro was full.",
+    },
+    { sequence: 3, createdAt: 1798704351198, message: "Idle on Mac Pro." },
+  ];
+  render(<ThreadExecutionMachine hostId="mac" threadId="chat" />);
+  fireEvent.click(screen.getByRole("button", { name: /Execution machine/ }));
+  expect(screen.getByText(/Temporary copies cannot move/)).toBeTruthy();
+  const history = screen.getByRole("region", { name: "Move history" });
+  expect(history.querySelector("time")?.dateTime).toBe(
+    new Date(1798704451198).toISOString(),
+  );
+  expect(history.textContent).toContain("because Mac Pro was full");
+
+  const earlier = screen.getByRole("button", {
+    name: "1 earlier move",
+    expanded: false,
+  });
+
+  expect(screen.queryByText("Idle on Mac Pro.")).toBeNull();
+  fireEvent.click(earlier);
+  expect(earlier.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("Idle on Mac Pro.")).toBeTruthy();
+  fireEvent.click(earlier);
+  expect(screen.queryByText("Idle on Mac Pro.")).toBeNull();
 });
 
 it("binds the owner move to the idle placement and preserves an explicit edits choice", () => {
@@ -131,6 +168,7 @@ it("shows OS marks and submits the bound origin and selected destination in one 
   expect(button.textContent).toContain("Studio M4");
   fireEvent.click(button);
   expect(screen.getByText("Mac Studio M4")).toBeTruthy();
+  expect(screen.queryByText("Move history")).toBeNull();
   const unavailable = screen.getByRole("button", { name: "Move to 5080" });
   expect(unavailable.querySelector('[data-platform="win32"]')).toBeTruthy();
   expect(unavailable.hasAttribute("disabled")).toBe(true);
