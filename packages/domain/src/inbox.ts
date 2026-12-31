@@ -471,6 +471,11 @@ export const inboxEntrySchema = z.object({
         .optional(),
     })
     .nullable(),
+  affectedSubchats: z
+    .array(
+      z.object({ threadId: z.string(), title: z.string(), reason: z.string() }),
+    )
+    .optional(),
   runs: z.array(inboxGroupMemberSchema).nullable(),
   incident: z
     .object({

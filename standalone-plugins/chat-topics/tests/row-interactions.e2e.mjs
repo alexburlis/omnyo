@@ -2539,9 +2539,75 @@ try {
     assert.equal(await child.getAttribute("data-state"), "failed");
     assert.equal(await parent.locator(":scope > .ctf-row-surface > .ctf-row-detail").count(), 0);
     assert.equal(await page.locator('[data-feed-section="failed"]').count(), 0);
+
+    const failures = [
+      { threadId: "callback", title: "API audit", reason: "Service unavailable (HTTP 503)" },
+      { threadId: "extra-0", title: "UI audit", reason: "UI request failed" },
+      { threadId: "extra-1", title: "Docs audit", reason: "Docs request failed" },
+    ];
+
+    const updateFailures = async (count) => {
+      const next = inboxSnapshot({
+        revision: `failures-${count}`,
+        running: [
+          inboxEntry("active", {
+            title: "Working parent",
+            view: "running",
+            card: null,
+            affectedSubchats: count ? failures.slice(0, count) : undefined,
+          }),
+        ],
+      });
+
+      await page.evaluate((snapshot) => {
+        const fixture = globalThis.__rowInteractions;
+        fixture.deliverInbox(snapshot);
+        fixture.patch("active", {});
+      }, next);
+    };
+
+    await toggleFeedChildren(parent);
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.append(2);
+      fixture.patch("extra-0", { parentThreadId: "active" });
+      fixture.patch("extra-1", { parentThreadId: "active" });
+    });
+
+    await updateFailures(2);
+    const toggle = parent.getByRole("button", { name: /subchats? affected/ });
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await parent.getByText("UI request failed").count(), 0);
+    await toggle.press("Enter");
+    await parent.getByText("UI request failed").waitFor();
+    assert.equal(await activeId(), "pinned");
+
+    await updateFailures(3);
+    await parent.getByRole("button", { name: "3 subchats affected" }).waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+
+    for (const { title, reason } of failures) {
+      await parent.getByRole("button", { name: `${title} ${reason}` }).waitFor();
+    }
+
+    assert.equal(await parent.getAttribute("data-state"), "run");
+    assert.equal(await page.locator('[data-feed-section="failed"]').count(), 0);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    await updateFailures(1);
+    await parent.getByRole("button", { name: "1 subchat affected" }).waitFor();
+    await toggle.click();
+    await parent.getByRole("button", { name: /API audit.*HTTP 503/ }).click();
+    assert.equal(await activeId(), "callback");
+    await updateFailures(0);
+    await toggle.waitFor({ state: "detached" });
+    await parent.waitFor();
     await finishRun({
       reportedChecks: [
-        "The working parent owns the failed child; its failure is visible only inside the expanded branch",
+        "The working parent keeps its state when children fail",
+        "Affected subchats expand with the keyboard, update after dispatch and open the selected child",
+        "The subchat count shrinks and disappears as failures resolve",
       ],
       digest: true,
     });
