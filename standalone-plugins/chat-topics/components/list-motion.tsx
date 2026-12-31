@@ -1,6 +1,7 @@
 import { Component, createRef, type ComponentPropsWithoutRef } from "react";
 
 interface ListMotionProps extends ComponentPropsWithoutRef<"div"> {
+  activeId: string | null;
   scopeKey: string | null;
   motionOrder?: string;
   orderFrozen?: boolean;
@@ -10,6 +11,15 @@ interface Captured {
   top: number;
   height: number;
 }
+
+interface SelectionSnapshot {
+  id: string;
+  rect: DOMRect;
+  row: HTMLElement;
+  destination?: DOMRect;
+}
+
+const duration = 180;
 
 export class ListMotion extends Component<ListMotionProps> {
   private root = createRef<HTMLDivElement>();
@@ -23,6 +33,10 @@ export class ListMotion extends Component<ListMotionProps> {
   private lastScrollTop = 0;
   private measuredScrollTop = 0;
   private lastObservedWidth = -1;
+
+  private stopSelection: (() => void) | null = null;
+  private exiting: SelectionSnapshot | null = null;
+  private departing: SelectionSnapshot | null = null;
 
   componentDidMount() {
     this.scroll = this.root.current?.closest<HTMLElement>(".ct-list") ?? null;
@@ -55,6 +69,7 @@ export class ListMotion extends Component<ListMotionProps> {
   }
 
   componentWillUnmount() {
+    this.stopSelection?.();
     this.resize?.disconnect();
 
     if (this.frame !== null) cancelAnimationFrame(this.frame);
@@ -115,7 +130,11 @@ export class ListMotion extends Component<ListMotionProps> {
     const nextScrollTop = this.scroll?.scrollTop ?? 0;
     this.lastScrollTop = nextScrollTop;
 
-    if (previousScrollTop === 0 && nextScrollTop > 0) this.paint();
+    if (
+      Math.abs(nextScrollTop - this.measuredScrollTop) > 32 ||
+      (previousScrollTop === 0 && nextScrollTop > 0)
+    )
+      this.paint();
   };
 
   private paint = () => {
@@ -157,7 +176,165 @@ export class ListMotion extends Component<ListMotionProps> {
     return captured;
   }
 
-  componentDidUpdate(previousProps: ListMotionProps) {
+  private surface(id: string | null) {
+    return id === null
+      ? null
+      : (this.root.current
+          ?.querySelector(`[data-sidebar-thread-id="${CSS.escape(id)}"]`)
+          ?.closest<HTMLElement>(".ct-row, .ctf-row-surface, .ctf-kid-row") ?? null);
+  }
+
+  getSnapshotBeforeUpdate(previous: ListMotionProps): SelectionSnapshot | null {
+    if (
+      (previous.activeId === this.props.activeId &&
+        previous.motionOrder === this.props.motionOrder) ||
+      previous.scopeKey !== this.props.scopeKey ||
+      this.direct() ||
+      this.isHiddenOrClosing() ||
+      window.matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)").matches
+    )
+      return null;
+
+    // Navigation and optimistic removal can commit in either order.
+    if (previous.activeId === this.props.activeId && this.departing) return this.departing;
+    const id = previous.activeId;
+    const row = this.surface(id);
+
+    if (!row || !id) return this.exiting?.id === id ? this.exiting : null;
+    const rect = row.getBoundingClientRect();
+    const viewport = this.scroll?.getBoundingClientRect();
+
+    if (!rect.height || (viewport && (rect.bottom <= viewport.top || rect.top >= viewport.bottom)))
+      return null;
+
+    return {
+      id,
+      row,
+      rect,
+      destination: this.surface(this.props.activeId)?.getBoundingClientRect(),
+    };
+  }
+
+  private moveSelection(previous: ListMotionProps, snapshot: SelectionSnapshot | null) {
+    const root = this.root.current;
+
+    if (!root || !snapshot) {
+      if (previous.scopeKey !== this.props.scopeKey || previous.activeId !== this.props.activeId) {
+        this.stopSelection?.();
+        this.departing = null;
+        this.exiting = null;
+      }
+
+      return;
+    }
+
+    const removed = !this.surface(snapshot.id);
+
+    if (!removed && previous.activeId === this.props.activeId) return;
+
+    const target = this.surface(this.props.activeId);
+    const end = target?.getBoundingClientRect();
+    const origin = root.getBoundingClientRect();
+    const start = root.querySelector(".ct-highlight")?.getBoundingClientRect() ?? snapshot.rect;
+    this.stopSelection?.();
+    this.departing = null;
+
+    const decorate = (className: string, rect: DOMRect) => {
+      const layer = document.createElement("span");
+      layer.className = className;
+      layer.setAttribute("aria-hidden", "true");
+      Object.assign(layer.style, {
+        left: `${rect.left - origin.left}px`,
+        top: `${rect.top - origin.top}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+      });
+      root.prepend(layer);
+
+      return layer;
+    };
+
+    if (removed && snapshot !== this.exiting) {
+      const title = snapshot.row.querySelector(
+        ".ct-row-title, .ctf-title, .ctf-kid-title",
+      )?.textContent;
+
+      if (title) {
+        const exit = decorate("ct-departure", snapshot.rect);
+        exit.textContent = title;
+
+        const fold = exit.animate(
+          [
+            { opacity: 1, transform: "none" },
+            { opacity: 0, transform: "translate(12%, 5px) scale(.72, .5)" },
+          ],
+          { duration: 150, easing: "ease-in" },
+        );
+
+        this.exiting = snapshot;
+        fold.onfinish = fold.oncancel = () => {
+          exit.remove();
+
+          if (this.exiting === snapshot) this.exiting = null;
+        };
+      }
+    }
+
+    if (!target || !end?.height || !end.width || !start.width) return;
+    const style = getComputedStyle(target);
+    const layer = decorate("ct-highlight", end);
+    layer.style.backgroundColor = style.backgroundColor;
+    layer.style.backgroundImage = style.backgroundImage;
+
+    const hidden = target.animate(
+      [
+        { backgroundColor: "transparent", backgroundImage: "none" },
+        { backgroundColor: "transparent", backgroundImage: "none" },
+      ],
+      duration,
+    );
+
+    const from = `translate(${start.left - end.left}px,${start.top - end.top}px) scale(${start.width / end.width},${start.height / end.height})`;
+    const frames: Keyframe[] = [{ transform: from }];
+
+    // The following chat often takes exactly the same slot. Follow its direction
+    // briefly before settling, without moving the real hit target.
+    if (removed && Math.abs(start.top - end.top) < 2) {
+      const direction = Math.sign((snapshot.destination?.top ?? end.top + 1) - start.top) || 1;
+      frames.push({ transform: `translateY(${direction * 8}px) scale(.98, .93)`, offset: 0.4 });
+    }
+
+    frames.push({ transform: "none" });
+    const glide = layer.animate(frames, { duration, easing: "cubic-bezier(.22,.7,.25,1)" });
+
+    if (!removed) this.departing = snapshot;
+
+    const clear = () => {
+      hidden.cancel();
+      layer.remove();
+
+      if (this.stopSelection === stop) {
+        this.stopSelection = null;
+        this.departing = null;
+        this.exiting = null;
+      }
+    };
+
+    const stop = () => {
+      glide.cancel();
+      clear();
+    };
+
+    this.stopSelection = stop;
+    glide.onfinish = clear;
+  }
+
+  componentDidUpdate(
+    previousProps: ListMotionProps,
+    _state: Readonly<object>,
+    snapshot: SelectionSnapshot | null,
+  ) {
+    this.moveSelection(previousProps, snapshot);
     const before = this.painted;
     const rescoped = previousProps.scopeKey !== this.props.scopeKey;
     const frozen = this.props.orderFrozen === true;
@@ -239,51 +416,39 @@ export class ListMotion extends Component<ListMotionProps> {
 
     if (scroll === null || scroll.scrollTop <= 0) return;
 
-    const topVisible = this.findTopVisibleRow(rows, originTop, viewTop, viewBottom);
-
-    if (topVisible === null) return;
-    const { key, top, rect } = topVisible;
-    const previous = captured.get(key)?.top;
-
-    if (previous === undefined || rect.height === 0) return;
-    const delta = top - previous;
-
-    if (Math.abs(delta) <= 0.5) return;
-    const limit = scroll.scrollHeight - scroll.clientHeight;
-    const target = Math.min(limit, Math.max(0, scroll.scrollTop + delta));
-
-    if (Math.abs(target - scroll.scrollTop) <= 0.5) return;
-    scroll.scrollTop = target;
-    this.lastScrollTop = target;
-  }
-
-  private findTopVisibleRow(
-    rows: readonly HTMLElement[],
-    originTop: number,
-    viewTop: number,
-    viewBottom: number,
-  ): { key: string; top: number; rect: DOMRect } | null {
+    // A section inserted above the viewport can move an unmeasured row
+    // into the first slot. Anchor to a surviving, previously visible row.
     for (const element of rows) {
       const key = element.dataset.chatMotionKey;
+      const previous = key === undefined ? undefined : captured.get(key);
 
-      if (key === undefined) continue;
+      if (
+        !previous ||
+        previous.top + previous.height <= viewTop + 0.5 ||
+        previous.top >= viewBottom
+      )
+        continue;
+
       const rect = element.getBoundingClientRect();
 
-      if (rect.height === 0) continue;
-      const top = rect.top - originTop;
+      if (!rect.height) continue;
+      const delta = rect.top - originTop - previous.top;
 
-      if (top + rect.height <= viewTop + 0.5) continue;
+      if (Math.abs(delta) <= 0.5) return;
+      const limit = scroll.scrollHeight - scroll.clientHeight;
+      const target = Math.min(limit, Math.max(0, scroll.scrollTop + delta));
 
-      if (top >= viewBottom) return null;
+      if (Math.abs(target - scroll.scrollTop) <= 0.5) return;
+      scroll.scrollTop = target;
+      this.lastScrollTop = target;
 
-      return { key, top, rect };
+      return;
     }
-
-    return null;
   }
 
   render() {
     const {
+      activeId: _activeId,
       scopeKey: _scopeKey,
       motionOrder: _motionOrder,
       orderFrozen: _orderFrozen,

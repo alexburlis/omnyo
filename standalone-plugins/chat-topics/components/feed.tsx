@@ -4470,6 +4470,7 @@ export function InboxFeed({
       )}
       <ListMotion
         scopeKey="inbox"
+        activeId={effectiveActiveThreadId}
         motionOrder={motionOrder}
         orderFrozen={orderFreeze.frozen}
         className="ctf"
