@@ -485,7 +485,13 @@ const FRONTEND_SLOT_PROP_FIELDS = {
     "experimental_fullFileContents",
     "Original",
   ],
-  messageDirective: ["attributes", "source", "message", "openWorkspaceFile"],
+  messageDirective: [
+    "standalone",
+    "attributes",
+    "source",
+    "message",
+    "openWorkspaceFile",
+  ],
   experimental_codeFenceRenderer: [
     "code",
     "language",
