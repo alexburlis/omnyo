@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import type { OmnyoRealtimeSubscribeArgsUnion } from "@omnyo/sdk/browser";
 import { MemoryRouter } from "react-router-dom";
 import { RouteNavigationProvider } from "./app-route-anchor";
 import {
@@ -66,7 +67,7 @@ function display(text: string, streaming = false) {
     { text, streaming },
     {
       sdk: {
-        subscribe: (options) => {
+        subscribe: (options: OmnyoRealtimeSubscribeArgsUnion) => {
           if (options.event !== "thread:changed") return () => {};
 
           const notify = () => {
