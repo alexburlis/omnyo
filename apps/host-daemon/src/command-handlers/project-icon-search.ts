@@ -95,7 +95,15 @@ export async function discoverProjectIcons(args: {
         },
       );
 
-      for (const name of result.stdout.split("\0")) {
+      const names = result.stdout.split("\0");
+
+      if (current.depth === 0 && names.includes("icon.png")) {
+        await add("icon.png");
+      }
+
+      for (const name of names) {
+        if (current.depth === 0 && name === "icon.png") continue;
+
         if (name !== "")
           await add(
             path

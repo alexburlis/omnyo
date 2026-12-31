@@ -66,6 +66,14 @@ function affectsInboxOrder({ file }) {
   );
 }
 
+function affectsTasksBoard({ file }) {
+  return (
+    file.startsWith("plugins/tasks/views/board/") ||
+    file.startsWith("plugins/tasks/views/work/board.") ||
+    /^plugins\/tasks\/tests\/(?:\w+-)?board\b/u.test(file)
+  );
+}
+
 async function run(command, args) {
   const { stdout, stderr } = await execute(command, args, {
     cwd: repoRoot,
@@ -175,6 +183,8 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
   const changes = await readMergeChanges(git, before.base, before.head);
   const inboxOrderChecked = changes === null || changes.some(affectsInboxOrder);
 
+  const tasksBoardChecked = changes === null || changes.some(affectsTasksBoard);
+
   const nativeOverlayChecked = await needsNativeOverlayForMerge(
     git,
     before.base,
@@ -194,7 +204,7 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
       label: "check:merge",
       cwd: repoRoot,
       taskClass: "merge",
-      build: inboxOrderChecked,
+      build: inboxOrderChecked || tasksBoardChecked,
       pr: Number(number),
       prRepo: RELEASES_REPOSITORY,
       prProbe: async (prNum) => {
@@ -232,6 +242,14 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
       if (inboxOrderChecked)
         await runQueued(context, "pnpm", ["run", "check:inbox-order"]);
 
+      if (tasksBoardChecked)
+        await runQueued(context, "pnpm", [
+          "test",
+          "--",
+          "plugins/tasks/views/board/drop-position.test.ts",
+          "plugins/tasks/views/board/board-drag.test.tsx",
+        ]);
+
       if (nativeOverlayChecked)
         await runQueued(context, "pnpm", ["run", "check:overlays:native"]);
     },
@@ -244,7 +262,13 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
 
   await revalidate();
 
-  return { pr: number, ...before, nativeOverlayChecked, inboxOrderChecked };
+  return {
+    pr: number,
+    ...before,
+    nativeOverlayChecked,
+    inboxOrderChecked,
+    tasksBoardChecked,
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
