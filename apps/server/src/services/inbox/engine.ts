@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import {
   queuedThreadMessages,
   getStoredTurnRequestEventForTurn,
+  listStoredClientTurnRequestRowsByKeys,
   threadFailures,
   type DbQueryConnection,
 } from "@omnyo/db";
@@ -20,11 +21,16 @@ import {
   type InboxReceiptCause,
   type TurnRequestEventData,
 } from "@omnyo/domain";
-import { resolveFailedTurnDetails } from "../threads/turn-failed.js";
+import {
+  resolveFailedTurnDetails,
+  retryChain,
+} from "../threads/turn-failed.js";
+import { parseStoredTurnRequestEvent } from "../threads/thread-events.js";
 import { ApiError } from "../../errors.js";
 import { z } from "zod";
 import {
   findWaitsByDispatchRequest,
+  isCurrentWake,
   getOpenTurnMark,
   getOwnerInputByRequest,
   getProducer,
@@ -50,6 +56,7 @@ import {
   type FailureRow,
   type ProducerRow,
   type ReceiptRow,
+  type TurnMarkRow,
   type WaitRow,
 } from "./store.js";
 import { getInboxThread, isInboxDomainRoot } from "./family.js";
@@ -139,7 +146,7 @@ export function onTurnInputAccepted(
     db,
     args.threadId,
     args.requestId,
-  );
+  ).filter((wait) => wait.explicitPhase !== null || isCurrentWake(wait));
 
   const wait = deliveries[0];
   const primaryId = existing ? existing.waitId : wait?.id;
@@ -204,13 +211,20 @@ export function onTurnInputAccepted(
     now: args.now,
   });
 
-  for (const failure of listOpenFailures(db, [args.threadId]))
+  for (const failure of listOpenFailures(db, [args.threadId])) {
+    if (
+      failure.requestId !== args.requestId &&
+      failedDeliveries(db, failure).length > 0
+    )
+      continue;
+
     updateFailure(
       db,
       failure.id,
       { state: "resolved", resolvedBy: "turn", resolvedAt: args.now },
       args.now,
     );
+  }
 }
 
 function closeWait(
@@ -260,6 +274,29 @@ export interface InboxRunEndArgs {
   now: number;
 }
 
+function markedWait(
+  db: DbQueryConnection,
+  mark: TurnMarkRow | null,
+): WaitRow | null {
+  if (!mark?.waitId) return null;
+  const wait = getWait(db, mark.waitId);
+
+  return wait?.threadId === mark.threadId &&
+    wait.generation === mark.waitGeneration
+    ? wait
+    : null;
+}
+
+function rejectedWakes(
+  db: DbQueryConnection,
+  threadId: string,
+  requestId: string,
+): WaitRow[] {
+  return findWaitsByDispatchRequest(db, threadId, requestId).filter(
+    (wait) => wait.status === "dispatched" && isCurrentWake(wait),
+  );
+}
+
 export function applyInboxRunEnd(
   db: DbQueryConnection,
   args: InboxRunEndArgs,
@@ -283,7 +320,7 @@ export function applyInboxRunEnd(
   );
 
   const runningIds = running.map((input) => input.id);
-  const wait = mark?.waitId ? getWait(db, mark.waitId) : null;
+  const wait = markedWait(db, mark);
   const changed = [thread.id];
   const yielded = finishYield(db, args, runningIds);
 
@@ -363,6 +400,11 @@ export function applyInboxRunEnd(
     const errorCode =
       explicitCode ?? resolved?.code ?? FAILURE_ERROR_CODES.turnFailedUnknown;
 
+    const rejected =
+      mark === null && args.requestId !== undefined
+        ? rejectedWakes(db, thread.id, args.requestId)[0]
+        : undefined;
+
     recordFailure(db, {
       threadId: thread.id,
       turnId: mark?.turnId ?? null,
@@ -374,19 +416,20 @@ export function applyInboxRunEnd(
         wait !== null &&
         (wait.status === "dispatched" || wait.status === "evaluating")
           ? wait.id
-          : null,
+          : (rejected?.id ?? null),
       now: args.now,
     });
 
     return { changedThreadIds: changed };
   }
 
-  let silent = false;
+  let silent =
+    mark?.rearmed === true ||
+    (mark?.evaluation === true && mark.metCondition !== null);
 
-  if (wait !== null && mark !== null) {
+  if (wait !== null && mark !== null && !silent) {
     if (mark.evaluation && wait.kind === "join") {
-      if (mark.metCondition !== null || mark.rearmed) silent = true;
-      else if (wait.status !== "closed") {
+      if (wait.status !== "closed") {
         const delivered = listConditions(db, [wait.id]).some(
           (condition) => condition.state === "met",
         );
@@ -404,13 +447,10 @@ export function applyInboxRunEnd(
             now: args.now,
           });
       }
-    } else if (mark.rearmed || mark.afterWaitId !== null) {
+    } else if (mark.afterWaitId !== null) {
       silent = true;
 
-      if (
-        !mark.rearmed &&
-        (wait.status === "dispatched" || wait.status === "evaluating")
-      )
+      if (wait.status === "dispatched" || wait.status === "evaluating")
         closeWait(db, wait, "continued", args.now);
     } else if (wait.status === "dispatched" || wait.status === "evaluating") {
       closeWait(db, wait, "resumed", args.now);
@@ -719,17 +759,34 @@ function recordFailure(
   return failure;
 }
 
+function failedDeliveries(
+  db: DbQueryConnection,
+  failure: FailureRow,
+): WaitRow[] {
+  if (failure.waitId === null) return [];
+
+  if (failure.turnId === null)
+    return failure.requestId === null
+      ? []
+      : rejectedWakes(db, failure.threadId, failure.requestId);
+
+  const wait = markedWait(
+    db,
+    getTurnMark(db, failure.threadId, failure.turnId),
+  );
+
+  return wait?.id === failure.waitId && wait.status === "dispatched"
+    ? [wait]
+    : [];
+}
+
 export function makeFailureActionable(
   db: DbQueryConnection,
   failure: FailureRow,
   now: number,
 ): FailureRow {
-  if (failure.waitId !== null) {
-    const wait = getWait(db, failure.waitId);
-
-    if (wait !== null && wait.status === "dispatched")
-      closeWait(db, wait, "wake-failed", now);
-  }
+  for (const wait of failedDeliveries(db, failure))
+    closeWait(db, wait, "wake-failed", now);
 
   const receipt = writeReceipt(db, {
     threadId: failure.threadId,
@@ -975,22 +1032,59 @@ export function resolveFailuresForOverride(
   return open.length > 0;
 }
 
+function matchesRetry(
+  db: DbQueryConnection,
+  failure: FailureRow,
+  originalRequestId: string,
+  attempt: number,
+): boolean {
+  if (attempt === 2) return failure.requestId === originalRequestId;
+  const requestId = clientTurnRequestIdSchema.safeParse(failure.requestId);
+
+  if (!requestId.success) return false;
+
+  const [row] = listStoredClientTurnRequestRowsByKeys(db, {
+    keys: [
+      {
+        threadId: failure.threadId,
+        requestId: requestId.data,
+        beforeSequence: null,
+      },
+    ],
+  });
+
+  if (!row) return false;
+  const chain = retryChain(parseStoredTurnRequestEvent(row));
+
+  return (
+    chain.originalRequestId === originalRequestId &&
+    chain.attemptNumber + 1 === attempt
+  );
+}
+
 export function claimRetryForRequest(
   db: DbQueryConnection,
-  args: { threadId: string; requestId: string; now: number },
+  args: {
+    threadId: string;
+    requestId: string;
+    retryOfRequestId: string;
+    attempt: number;
+    queuedMessageId: string | null;
+    now: number;
+  },
 ): void {
   for (const failure of listOpenFailures(db, [args.threadId])) {
-    if (failure.waitId !== null) {
-      const wait = getWait(db, failure.waitId);
+    if (
+      failure.retryQueuedMessageId !== null &&
+      failure.retryQueuedMessageId !== args.queuedMessageId
+    )
+      continue;
 
-      if (wait !== null && wait.status !== "closed")
-        updateWait(
-          db,
-          wait.id,
-          { dispatchRequestId: args.requestId },
-          args.now,
-        );
-    }
+    if (!matchesRetry(db, failure, args.retryOfRequestId, args.attempt))
+      continue;
+
+    for (const wait of failedDeliveries(db, failure))
+      updateWait(db, wait.id, { dispatchRequestId: args.requestId }, args.now);
 
     updateFailure(
       db,

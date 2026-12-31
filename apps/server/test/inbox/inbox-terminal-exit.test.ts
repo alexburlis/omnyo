@@ -1,5 +1,7 @@
 import {
   archiveThread,
+  listQueuedThreadMessages,
+  setQueuedThreadMessageGroupBoundary,
   createTerminalSession,
   getTerminalSession,
   queuedThreadMessages,
@@ -8,16 +10,34 @@ import {
   type TerminalSessionRow,
 } from "@omnyo/db";
 import {
+  INBOX_RETRY_DECISION_MS,
   inboxWaitRegisterResponseSchema,
+  threadWorkSummarySchema,
   defaultFeatureFlags,
   type InboxWaitRegisterRequest,
   type Thread,
 } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
-import { describe, expect, it, vi } from "vitest";
-import { getWait } from "../../src/services/inbox/store.js";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { hostDaemonOnlineRpcResponseMessageSchema } from "@omnyo/host-daemon-contract";
+import { healthAnswer } from "../helpers/provider-model-catalogs.js";
+import {
+  getWait,
+  getOpenTurnMark,
+  updateWait,
+  listOpenFailures,
+  listOpenWaits,
+} from "../../src/services/inbox/store.js";
+import { onTurnInputAccepted } from "../../src/services/inbox/engine.js";
+import { createClientTurnRequestId } from "../../src/services/threads/thread-events.js";
+import { runInboxSweep } from "../../src/services/inbox/sweep.js";
+import {
+  reportQueuedCommandError,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
 import {
   listPendingEventKeys,
+  linkDispatchedQueueRows,
   reportEvent,
   runInboxDueSweep,
 } from "../../src/services/inbox/waits.js";
@@ -134,7 +154,298 @@ function storedResult(world: InboxWorld, waitId: string): string | null {
   );
 }
 
+async function submitExits(world: InboxWorld, thread: Thread, count: number) {
+  const { db, deps, hub } = world.harness;
+  const send = hub.requestHostOnlineRpc.bind(hub);
+
+  const rpc = vi
+    .spyOn(hub, "requestHostOnlineRpc")
+    .mockImplementation(async (args) => {
+      const { command, requestId } = args.message;
+
+      if (command.type !== "provider.health") return send(args);
+
+      return hostDaemonOnlineRpcResponseMessageSchema.parse({
+        type: "host-rpc.response",
+        requestId,
+        commandType: command.type,
+        ...healthAnswer("ready"),
+      });
+    });
+
+  onTestFinished(() => {
+    rpc.mockRestore();
+  });
+
+  await ownerSend(world, thread.id, "Run the jobs");
+  const turn = await startSubmittedTurn(world, thread.id);
+  const ids: string[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const terminal = seedTerminal(world, thread);
+    const response = await registerTerminalWait(world, thread, terminal);
+
+    const { wait } = inboxWaitRegisterResponseSchema.parse(
+      await response.json(),
+    );
+
+    ids.push(wait.id);
+    deliverExit(world, terminal);
+    await settleDispatch(world);
+  }
+
+  if (count > 1) {
+    const rows = listQueuedThreadMessages(db, thread.id);
+    expect(rows).toHaveLength(count);
+    expect(
+      setQueuedThreadMessageGroupBoundary({
+        db,
+        notifier: deps.hub,
+        threadId: thread.id,
+        expectedGroupedPrefixQueuedMessageIds: rows.map((row) => row.id),
+        groupBoundaryQueuedMessageId: rows[count - 1]!.id,
+      }).kind,
+    ).toBe("updated");
+  }
+
+  await endTurn(world, turn, "completed");
+  await settleDispatch(world);
+  expect(pendingSubmitCount(world, thread.id)).toBe(1);
+
+  return ids;
+}
+
+async function rejectSubmit(world: InboxWorld, threadId: string) {
+  const queued = await waitForQueuedCommand(
+    world.harness,
+    ({ command }) =>
+      command.type === "turn.submit" && command.threadId === threadId,
+  );
+
+  if (queued.command.type !== "turn.submit") throw new Error("Missing wake");
+  await reportQueuedCommandError(world.harness, queued, {
+    errorCode: "unknown",
+    errorMessage: "Synthetic preflight error",
+  });
+
+  return queued.command.requestId;
+}
+
+async function retrySubmit(
+  world: InboxWorld,
+  threadId: string,
+  queued: boolean,
+) {
+  const retry = await ownerRequest(world, `/threads/${threadId}/retry`, {
+    turnRequestId: null,
+    sendAt: queued ? Date.now() + 60_000 : null,
+    reason: "Retry failed wake",
+  });
+
+  expect(await retry.json()).toMatchObject({
+    delivery: queued ? "queued" : "sent",
+  });
+
+  if (queued) {
+    const [row] = listQueuedThreadMessages(world.harness.db, threadId);
+    expect(row?.payloadKind).toBe("retry");
+
+    const sent = await ownerRequest(
+      world,
+      `/threads/${threadId}/queued-messages/${row!.id}/send`,
+      { mode: "auto" },
+    );
+
+    expect(sent.status).toBe(200);
+  }
+
+  expect(pendingSubmitCount(world, threadId)).toBe(1);
+}
+
+async function expectFinished(world: InboxWorld, threadId: string) {
+  const { db, app } = world.harness;
+  expect(listOpenWaits(db, [threadId])).toEqual([]);
+  expect(listOpenFailures(db, [threadId])).toEqual([]);
+  expect(listQueuedThreadMessages(db, threadId)).toEqual([]);
+  expect(pendingSubmitCount(world, threadId)).toBe(0);
+  expect(entryOf(await snapshot(world), threadId)?.state).toBe("finished");
+
+  const work = threadWorkSummarySchema.parse(
+    await (await app.request(`/api/v1/threads/${threadId}/work`)).json(),
+  );
+
+  expect(work.waits).toEqual([]);
+  expect(work.archive.eligible).toBe(true);
+}
+
 describe("thread command terminal completion waits", () => {
+  it.each([
+    { delivery: "normal", count: 1 },
+    { delivery: "immediate", count: 1 },
+    { delivery: "queued", count: 1 },
+    { delivery: "after acceptance", count: 1 },
+    { delivery: "grouped", count: 2 },
+    { delivery: "queued group", count: 2 },
+  ])(
+    "settles terminal wakes on $delivery delivery",
+    async ({ delivery, count }) => {
+      await withTestHarness(async (harness) => {
+        const world = seedInboxWorld(harness, HOST_ID);
+        const thread = seedChat(world);
+        const ids = await submitExits(world, thread, count);
+
+        if (delivery !== "normal") {
+          if (delivery === "after acceptance") {
+            await endTurn(
+              world,
+              await startSubmittedTurn(world, thread.id),
+              "failed",
+            );
+          } else {
+            await rejectSubmit(world, thread.id);
+          }
+
+          const [failure] = listOpenFailures(harness.db, [thread.id]);
+          expect(ids).toContain(failure?.waitId);
+          expect(failure?.state).toBe("deciding");
+          await retrySubmit(world, thread.id, delivery.startsWith("queued"));
+          expect(listOpenFailures(harness.db, [thread.id])).toEqual([]);
+        }
+
+        const turn = await startSubmittedTurn(world, thread.id);
+        await endTurn(world, turn, "completed");
+        await settleDispatch(world);
+
+        for (const id of ids)
+          expect(getWait(harness.db, id)?.closedReason).toBe("resumed");
+        await expectFinished(world, thread.id);
+      });
+    },
+  );
+
+  it("settles all rejected terminal wakes through the permanent failure path", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      const ids = await submitExits(world, thread, 2);
+      const requestId = await rejectSubmit(world, thread.id);
+      await runInboxSweep(
+        harness.deps,
+        Date.now() + INBOX_RETRY_DECISION_MS + 1,
+      );
+      const [failure] = listOpenFailures(harness.db, [thread.id]);
+      expect(failure).toMatchObject({
+        requestId,
+        turnId: null,
+        state: "actionable",
+      });
+      expect(ids).toContain(failure?.waitId);
+
+      for (const id of ids)
+        expect(getWait(harness.db, id)?.closedReason).toBe("wake-failed");
+      expect(entryOf(await snapshot(world), thread.id)?.state).toBe("failed");
+      expect(pendingSubmitCount(world, thread.id)).toBe(0);
+    });
+  });
+
+  it("keeps a grouped retry on its own request and generation across repeated rejection", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      const [cancelled, stale, current] = await submitExits(world, thread, 3);
+
+      if (!cancelled || !stale || !current)
+        throw new Error("Missing grouped wake");
+      const original = await rejectSubmit(world, thread.id);
+
+      const cancelledResponse = await agentRequest(
+        world,
+        thread.id,
+        `/threads/${thread.id}/waits/${cancelled}/cancel`,
+        {},
+      );
+
+      expect(cancelledResponse.status).toBe(200);
+      updateWait(harness.db, stale, { generation: 2 }, Date.now());
+
+      const preserved = [
+        getWait(harness.db, cancelled),
+        getWait(harness.db, stale),
+      ];
+
+      await retrySubmit(world, thread.id, false);
+      const second = await rejectSubmit(world, thread.id);
+      expect(second).not.toBe(original);
+      expect(getWait(harness.db, current)?.dispatchRequestId).toBe(second);
+      await retrySubmit(world, thread.id, true);
+      const turn = await startSubmittedTurn(world, thread.id);
+      expect(getOpenTurnMark(harness.db, thread.id)?.waitId).toBe(current);
+      await endTurn(world, turn, "completed");
+      expect(getWait(harness.db, current)?.closedReason).toBe("resumed");
+      expect([
+        getWait(harness.db, cancelled),
+        getWait(harness.db, stale),
+      ]).toEqual(preserved);
+      expect(pendingSubmitCount(world, thread.id)).toBe(0);
+    });
+  });
+
+  it("ignores an unrelated retry and duplicate queue delivery", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      const [id] = await submitExits(world, thread, 1);
+      const requestId = await rejectSubmit(world, thread.id);
+      const wait = getWait(harness.db, id!);
+      const failure = listOpenFailures(harness.db, [thread.id]);
+
+      if (!wait?.dispatchQueuedMessageId)
+        throw new Error("Missing queued wake");
+      const unrelated = createClientTurnRequestId();
+      linkDispatchedQueueRows(harness.db, {
+        threadId: thread.id,
+        requestId: unrelated,
+        rows: [
+          {
+            id: wait.dispatchQueuedMessageId,
+            payloadKind: "inline",
+            retryOfTurnRequestId: null,
+            retryAttempt: null,
+          },
+          {
+            id: "unrelated",
+            payloadKind: "retry",
+            retryOfTurnRequestId: createClientTurnRequestId(),
+            retryAttempt: 2,
+          },
+        ],
+        now: Date.now(),
+      });
+      expect(getWait(harness.db, id!)).toEqual(wait);
+      expect(listOpenFailures(harness.db, [thread.id])).toEqual(failure);
+      expect(wait.dispatchRequestId).toBe(requestId);
+      onTurnInputAccepted(harness.db, {
+        threadId: thread.id,
+        requestId: unrelated,
+        turnId: "unrelated",
+        now: Date.now(),
+      });
+      expect(getOpenTurnMark(harness.db, thread.id)?.waitId).toBeNull();
+      expect(listOpenFailures(harness.db, [thread.id])).toEqual(failure);
+      await retrySubmit(world, thread.id, false);
+      const turn = await startSubmittedTurn(world, thread.id);
+      const retryId = getWait(harness.db, wait.id)?.dispatchRequestId;
+
+      if (!retryId) throw new Error("Missing retry request");
+      const accepted = { ...turn, requestId: retryId, now: Date.now() };
+      onTurnInputAccepted(harness.db, accepted);
+      await endTurn(world, turn, "completed");
+      onTurnInputAccepted(harness.db, accepted);
+      expect(getOpenTurnMark(harness.db, thread.id)).toBeNull();
+      await expectFinished(world, thread.id);
+    });
+  });
+
   it("resumes once after a matching daemon exit following reconnect", async () => {
     await withTestHarness(async (harness) => {
       const world = seedInboxWorld(harness, HOST_ID);

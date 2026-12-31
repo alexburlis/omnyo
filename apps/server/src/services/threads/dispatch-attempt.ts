@@ -1545,18 +1545,7 @@ async function runDispatchAttempt(
           }
         }
 
-        if (
-          acceptance.kind === "turn" &&
-          claimed === null &&
-          args.retryOf !== undefined
-        )
-          claimRetryForRequest(tx, {
-            threadId: thread.id,
-            requestId: acceptance.requestId,
-            now: Date.now(),
-          });
-
-        if (claimed !== null) {
+        if (claimed !== null)
           consumeClaimedRows({
             ...acceptance,
             claimed,
@@ -1564,14 +1553,13 @@ async function runDispatchAttempt(
             respectManualStopPause,
           });
 
-          if (acceptance.kind === "turn")
-            linkDispatchedQueueRows(tx, {
-              threadId: thread.id,
-              rows: claimed,
-              requestId: acceptance.requestId,
-              now: Date.now(),
-            });
-        }
+        if (acceptance.kind === "turn")
+          linkInboxDispatch(tx, {
+            threadId: thread.id,
+            requestId: acceptance.requestId,
+            claimed,
+            retryOf: args.retryOf,
+          });
       },
     });
 
@@ -1641,6 +1629,35 @@ async function reattemptDispatchForThreadChange(
     { ...args, thread },
     { ...run, reattempted: true },
   );
+}
+
+function linkInboxDispatch(
+  db: DbQueryConnection,
+  args: {
+    threadId: string;
+    requestId: string;
+    claimed: readonly ClaimedQueuedThreadMessageRow[] | null;
+    retryOf: TurnRequestRetryMarker | undefined;
+  },
+): void {
+  const { threadId, requestId, claimed, retryOf } = args;
+
+  if (claimed !== null)
+    linkDispatchedQueueRows(db, {
+      threadId,
+      requestId,
+      rows: claimed,
+      now: Date.now(),
+    });
+  else if (retryOf)
+    claimRetryForRequest(db, {
+      threadId,
+      requestId,
+      retryOfRequestId: retryOf.requestId,
+      attempt: retryOf.attempt,
+      queuedMessageId: null,
+      now: Date.now(),
+    });
 }
 
 function consumeClaimedRows({
@@ -1841,13 +1858,12 @@ async function admitPendingThread(
           titleProvided: admittedContext.titleProvided,
         });
 
-        if (args.move && args.claimed)
-          linkDispatchedQueueRows(tx, {
-            threadId: args.thread.id,
-            rows: args.claimed,
-            requestId: provision.request.clientRequestId,
-            now: Date.now(),
-          });
+        linkInboxDispatch(tx, {
+          threadId: args.thread.id,
+          requestId: provision.request.clientRequestId,
+          claimed: args.claimed,
+          retryOf: args.retryOf,
+        });
 
         return starting;
       },
