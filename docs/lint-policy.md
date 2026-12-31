@@ -13,10 +13,18 @@ the registered sites. Both checks run in `pnpm test:scripts` as well.
 
 Before an authorized merge, run `pnpm check:merge <PR number>` with GitHub CLI
 read access and a clean checkout of the published PR head. The command checks
-that the PR is open, ready and includes the current `main`, runs both overlay
-checks, then reads both revisions and the checkout again. A failure or a change
-to either revision invalidates the result. The command does not merge or
-restrict the GitHub merge button.
+that the PR is open, ready and includes the current `main`. It always runs the
+static overlay check. UI, desktop, overlay and dependency changes also trigger
+the native overlay check.
+
+Inbox source changes and the Chat Topics files that control ordering, persistence
+and drag tests trigger `pnpm check:inbox-order` in the same queue slot. This
+requires Chrome for the headless tests. The result includes `inboxOrderChecked`
+and `nativeOverlayChecked` so reviewers can see which checks ran.
+
+The command reads both revisions and the checkout again after verification.
+A failure or a change to either revision invalidates the result. The command
+does not merge or restrict the GitHub merge button.
 
 Required lint checks enforce Oxlint `correctness` rules, the comment policy,
 React hook ordering and dependencies, unsafe production assertion chains,

@@ -267,8 +267,8 @@ try {
   await page.addInitScript(
     `globalThis.__createPluginModuleLoader = ${createBrowserPluginModuleLoader.toString()};`,
   );
-  await page.goto(origin);
-  await page.evaluate(
+
+  const runtimeSetup = [
     async ([sources, groupsOnly]) => {
       const load = globalThis.__createPluginModuleLoader()(sources);
       const zod = await import("/__zod/index.js");
@@ -552,18 +552,18 @@ try {
       };
     },
     [moduleSources, groupsOnly],
-  );
-  await page.addStyleTag({
-    content: `
+  ];
+
+  const fixtureStyles = `
     *, ::before, ::after { box-sizing: border-box; }
     button, input { font: inherit; color: inherit; }
     button { border: 0; padding: 0; background: none; }
     a { color: inherit; text-decoration: none; }
     h3, p { margin: 0; }
     ${css}
-  `,
-  });
-  await page.evaluate(async () => {
+  `;
+
+  const mountFixture = async (sectionDragOnly) => {
     const runtime = globalThis.__omnyoPluginRuntime;
     const react = runtime.react;
 
@@ -1009,6 +1009,18 @@ try {
       call: async (method, input) => {
         if (method === "tags.list") return { tags: fixture.tags };
 
+        if (method === "inbox.preferences.get" && sectionDragOnly) {
+          return new Promise((resolve) => {
+            fixture.releasePreferences = resolve;
+          });
+        }
+
+        if (method === "inbox.sections.set") {
+          fixture.savedSections = input;
+
+          return { sections: input };
+        }
+
         if (method === "diagnostics.record") {
           fixture.diagnostics.push(structuredClone(input.trace));
 
@@ -1195,6 +1207,7 @@ try {
     let TaskFooter;
     let Deck;
     let InboxNavSidebar;
+    let InboxSettings;
     plugin.default({
       composer: { customize: () => {} },
       slots: {
@@ -1204,7 +1217,9 @@ try {
             InboxNavSidebar = experimental_sidebar;
           }
         },
-        settingsSection: () => {},
+        settingsSection: ({ id, component }) => {
+          if (id === "inbox-sections") InboxSettings = component;
+        },
         experimental_threadList: ({ component }) => {
           List = component;
         },
@@ -1245,6 +1260,7 @@ try {
       fixture.render();
     };
 
+    fixture.openSettings = () => root.render(react.createElement(InboxSettings));
     fixture.unmount = () => root.render(null);
     fixture.render = () =>
       root.render(
@@ -1295,7 +1311,145 @@ try {
 
     fixture.render();
     globalThis.__rowInteractions = fixture;
-  });
+  };
+
+  const setupPage = async () => {
+    await page.evaluate(...runtimeSetup);
+    await page.addStyleTag({ content: fixtureStyles });
+    await page.evaluate(mountFixture, process.argv.includes("--section-drag-only"));
+  };
+
+  await page.goto(origin);
+  await setupPage();
+
+  if (process.argv.includes("--section-drag-only")) {
+    await setScope({ kind: "inbox" }, "active");
+    await supplyInbox(fixtureInbox());
+    const groups = page.locator("[data-feed-group]");
+    const order = () => groups.evaluateAll((items) => items.map((item) => item.dataset.feedGroup));
+    const working = page.locator('[data-group-heading="run"]');
+
+    await working.waitFor();
+    assert.deepEqual(await order(), ["need", "run", "open", "waiting"]);
+
+    const dragWorking = async (target, place, outside = false) => {
+      const group = page.locator(`[data-feed-group="${target}"]`);
+      const from = await working.boundingBox();
+      const to = await group.boundingBox();
+      assert.ok(from && to);
+      const y = to.y + (place === "before" ? 4 : to.height - 4);
+
+      await page.mouse.move(from.x + 20, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(to.x + 20, y, { steps: 12 });
+      await page.mouse.move(to.x + 21, y);
+      await page.locator(`[data-feed-group="${target}"][data-drop="${place}"]`).waitFor();
+
+      if (outside) {
+        await page.mouse.move(600, y, { steps: 4 });
+        await page.mouse.move(601, y);
+        await page.locator("[data-drop]").waitFor({ state: "detached" });
+      } else {
+        const bar = place === "before" ? to.y : to.y + to.height;
+        await page.mouse.move(to.x + 21, bar);
+        await page.mouse.move(to.x + 22, bar);
+        assert.equal(await group.getAttribute("data-drop"), place);
+      }
+
+      await page.mouse.up();
+      assert.equal(await page.locator("[data-drop]").count(), 0);
+    };
+
+    await dragWorking("open", "after", true);
+    assert.deepEqual(await order(), ["need", "run", "open", "waiting"]);
+    checks.push("Leaving the Inbox clears the bar and cancels the drop");
+    await dragWorking("open", "after");
+    assert.deepEqual(await order(), ["need", "open", "run", "waiting"]);
+
+    const loadDefaults = () =>
+      page.evaluate(async () => {
+        globalThis.__rowInteractions.releasePreferences({
+          sections: {
+            order: ["need", "failed", "run", "finished", "ready", "waiting", "shelf"],
+            hidden: [],
+            showEmpty: false,
+          },
+          statusOrder: null,
+        });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+
+    await loadDefaults();
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.savedSections.order), [
+      "need",
+      "failed",
+      "finished",
+      "ready",
+      "run",
+      "waiting",
+      "shelf",
+    ]);
+    assert.deepEqual(await order(), ["need", "open", "run", "waiting"]);
+    checks.push("A late preference load cannot undo a saved drop");
+    await page.reload();
+    await setupPage();
+    await setScope({ kind: "inbox" }, "active");
+    await supplyInbox(fixtureInbox());
+    await working.waitFor();
+    assert.deepEqual(await order(), ["need", "open", "run", "waiting"]);
+    checks.push("Working stays below Results after reloading the Inbox");
+    await loadDefaults();
+    assert.deepEqual(await order(), ["need", "run", "open", "waiting"]);
+    checks.push("A fresh server order still applies when the user has not moved anything");
+    await dragWorking("need", "before");
+    assert.deepEqual(await order(), ["run", "need", "open", "waiting"]);
+    await dragWorking("waiting", "after");
+    assert.deepEqual(await order(), ["need", "open", "waiting", "run"]);
+    checks.push("Working lands at the indicated position between groups and at either end");
+
+    await page.evaluate(() => globalThis.__rowInteractions.openSettings());
+    const button = (name) => page.getByRole("button", { name, exact: true });
+
+    const settingsOrder = () =>
+      page
+        .locator("[data-inbox-group]")
+        .evaluateAll((items) => items.map((item) => item.dataset.inboxGroup));
+
+    const defaults = ["need", "failed", "run", "open", "waiting", "shelf"];
+    const moved = ["need", "failed", "open", "run", "waiting", "shelf"];
+
+    await button("Reset to default").click();
+    assert.deepEqual(await settingsOrder(), defaults);
+    assert.ok(await button("Move Needs you up").isDisabled());
+    assert.ok(await button("Move Shelf down").isDisabled());
+    await page.locator('[data-inbox-section="waiting"] input').uncheck();
+    await page.getByLabel("Show empty groups").check();
+    await button("Move Working down").click();
+    assert.deepEqual(await settingsOrder(), moved);
+    await button("Move Working up").click();
+    assert.deepEqual(await settingsOrder(), defaults);
+    await button("Move Results up").click();
+    assert.deepEqual(await settingsOrder(), moved);
+    await button("Move Ready to archive in Results up").click();
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.savedSections.order), [
+      "need",
+      "failed",
+      "ready",
+      "finished",
+      "run",
+      "waiting",
+      "shelf",
+    ]);
+    const saved = await page.evaluate(() => globalThis.__rowInteractions.savedSections);
+
+    assert.deepEqual(saved.hidden, ["waiting"]);
+    assert.equal(saved.showEmpty, true);
+    await button("Reset to default").click();
+    assert.deepEqual(await settingsOrder(), defaults);
+    assert.ok(await button("Reset to default").isDisabled());
+    checks.push("Settings moves Working, Results and its members, respects boundaries and resets");
+    await finishRun({ digest: true });
+  }
 
   if (process.argv.includes("--decision-inbox-only")) {
     const deck = page.locator(".ct-decisions");
