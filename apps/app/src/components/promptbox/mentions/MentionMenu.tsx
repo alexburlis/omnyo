@@ -294,7 +294,9 @@ function getCommandKey(item: ProviderCommandSuggestion): string {
     item.pluginId ?? null,
     item.name,
     item.skillSelection?.id,
-    item.skillChoices?.map((choice) => choice.id),
+    item.skillSelection
+      ? undefined
+      : item.skillChoices?.map((choice) => choice.id),
   ]);
 }
 

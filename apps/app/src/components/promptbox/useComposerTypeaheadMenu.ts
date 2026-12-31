@@ -430,7 +430,7 @@ export function useComposerTypeaheadMenu({
     commandSuggestions,
     typeahead.command.resolver,
     editorRef,
-    selectedSuggestionKey !== null,
+    selectedSuggestionKey,
     setSelectedSuggestionKey,
   );
 
