@@ -77,6 +77,7 @@ function show(
   threadId = "root",
   parentThreadId: string | null = null,
   section: "all" | "waiting" = "all",
+  client = new QueryClient(),
 ) {
   mocks.snapshot = {
     revision: "one",
@@ -98,7 +99,7 @@ function show(
   };
 
   return render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <ComposerChromeProvider enabled={section === "waiting"}>
         <ThreadInboxReason
           threadId={threadId}
@@ -192,16 +193,18 @@ describe("ThreadInboxReason compact waits", () => {
     ["chat", "Resumes automatically"],
     ["event", "Resumes automatically"],
     ["join", "Resumes automatically"],
-    ["check", "Checks automatically"],
+    ["check", "Checks automatically", -60000],
+    ["check", "Waiting on 1 item", 0],
+    ["check", "Waiting on 1 item", 60000],
     ["date", "Waiting on 1 item"],
   ] as const)(
     "labels the %s wait before opening the drawer",
-    async (kind, label) => {
+    async (kind, label, offset = 0) => {
       const wait = {
         ...chatWait("build", "Build result", []),
         kind,
         deadline: confirmed.deadline,
-        nextCheckAt: kind === "check" ? confirmed.deadline - 60000 : null,
+        nextCheckAt: kind === "check" ? confirmed.deadline + offset : null,
       };
 
       mocks.waits.mockResolvedValue({ waits: [wait] });
@@ -264,6 +267,31 @@ describe("ThreadInboxReason compact waits", () => {
         name: "Waiting on 1 item · Build result",
       }),
     ).toBeTruthy();
+  });
+
+  it("removes the cancel action when a mixed wait is cancelled during delivery", async () => {
+    const client = new QueryClient();
+    const waits = [chatWait("build", "Build result", [])];
+    mocks.waits.mockResolvedValue({ ...explicit(confirmed), waits });
+    show(null, "root", null, "waiting", client);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Waiting on 2 items/u }),
+    );
+    const name = `Cancel wait: ${confirmed.nextStep}`;
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+    client.setQueriesData(
+      {},
+      {
+        ...explicit({ ...confirmed, phase: "uncertain", cancelled: true }),
+        waits,
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    });
+    expect(screen.getByText(/Cancelled · delivery unconfirmed/u)).toBeTruthy();
   });
 
   it("keeps the count for a mix of automatic and manual waits", async () => {

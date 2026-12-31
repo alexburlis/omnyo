@@ -1074,7 +1074,11 @@ export function ThreadInboxReason({
     if (wait?.kind === "report") return "Waiting on you";
 
     if (hasLinkedReason && wait?.status === "live") {
-      if (wait.kind === "check" && wait.nextCheckAt !== null)
+      if (
+        wait.kind === "check" &&
+        wait.nextCheckAt !== null &&
+        (wait.deadline === null || wait.nextCheckAt < wait.deadline)
+      )
         return "Checks automatically";
 
       if (wait.kind === "chat" || wait.kind === "event" || wait.kind === "join")
@@ -1095,7 +1099,7 @@ export function ThreadInboxReason({
           drawerGroup: "waits",
           tone: "neutral",
           badgeCount: Math.max(1, waitCount),
-          version: `${waitLabel}:${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${explicitWait?.waitId ?? ""}:${waitAction.isError}:${waitAction.variables?.waitId ?? ""}:${waitAction.variables?.action ?? ""}`,
+          version: `${waitLabel}:${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${JSON.stringify(explicitWait)}:${waitAction.isError}:${waitAction.variables?.waitId ?? ""}:${waitAction.variables?.action ?? ""}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
             <ComposerStripButton
               drawerOpen={drawerOpen}
