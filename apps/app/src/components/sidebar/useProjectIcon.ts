@@ -1,3 +1,4 @@
+import { projectIconQueryKey } from "@/hooks/queries/query-keys";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
@@ -93,6 +94,8 @@ function iconCandidateRank(path: string): [number, number] | null {
   const stem = match?.groups?.stem?.toLowerCase();
 
   if (stem === undefined) return null;
+
+  if (path === "icon.png") return [-1, 1];
 
   return [stem === "favicon" ? 1 : 0, segments.length];
 }
@@ -339,6 +342,12 @@ export function useProjectIcon(
 ) {
   const source = selectProjectIconSource(project);
 
+  const iconKey = projectIconQueryKey(
+    project.id,
+    source?.hostId ?? null,
+    source?.path ?? null,
+  );
+
   const cached = useMemo(
     () =>
       source === null ? undefined : readCachedProjectIcon(project.id, source),
@@ -346,13 +355,7 @@ export function useProjectIcon(
   );
 
   const resolved = useQuery({
-    queryKey: [
-      "sidebar-project-icon-v2",
-      project.id,
-      source?.id ?? null,
-      source?.hostId ?? null,
-      source?.path ?? null,
-    ],
+    queryKey: [...iconKey, source?.id ?? null, "path"],
     queryFn: async ({ signal }) => {
       if (source === null) return { path: null };
 
@@ -387,18 +390,11 @@ export function useProjectIcon(
   );
 
   const image = useQuery({
-    queryKey: [
-      "sidebar-project-icon-image",
-      project.id,
-      source?.id ?? null,
-      source?.hostId ?? null,
-      source?.path ?? null,
-      path,
-    ],
+    queryKey: [...iconKey, source?.id ?? null, "image", path],
     queryFn: async ({ signal }) => {
       if (source === null || path === null || url === null) return null;
 
-      const response = await fetch(url, { signal });
+      const response = await fetch(url, { signal, cache: "no-cache" });
 
       if (response.status === 404) {
         writeCachedProjectIconImage(project.id, source, path, null);
