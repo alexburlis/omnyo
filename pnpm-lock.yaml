@@ -135,7 +135,7 @@ patchedDependencies:
     hash: 6b2aec641f1a24994a3c34b99838767543925d9907b6f3c151a91f1a6c9e5af4
     path: patches/rimraf@2.6.3.patch
   sonner@1.7.4:
-    hash: b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2
+    hash: 7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2
     path: patches/sonner@1.7.4.patch
   tiptap-markdown@0.9.0:
     hash: 71c05d98eb91f9e6b836e395d69169e178224b8f2809e75f5023c1383b7740f0
@@ -423,7 +423,7 @@ importers:
         version: 7.8.6
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       sugar-high:
         specifier: ^2.0.1
         version: 2.0.1
@@ -3153,7 +3153,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -3278,7 +3278,7 @@ importers:
         version: link:../../packages/shared-ui
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -3604,7 +3604,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -3661,7 +3661,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -4151,7 +4151,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -4815,7 +4815,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -4861,7 +4861,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -4974,7 +4974,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -5032,7 +5032,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -5144,7 +5144,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -5260,7 +5260,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -5477,7 +5477,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -5681,7 +5681,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: 1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -5806,7 +5806,7 @@ importers:
         version: 1.79.0
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -6105,7 +6105,7 @@ importers:
         version: link:../../packages/shared-ui
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -6300,7 +6300,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -6407,7 +6407,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       tsx:
         specifier: ^4.23.1
         version: 4.23.1
@@ -6604,7 +6604,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       tailwind-merge:
         specifier: ^3.4.0
         version: 3.7.1
@@ -6836,7 +6836,7 @@ importers:
         version: 1.79.0
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       tsx:
         specifier: ^4.23.1
         version: 4.23.1
@@ -6906,7 +6906,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -6973,7 +6973,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       tsx:
         specifier: ^4.23.1
         version: 4.23.1
@@ -7055,7 +7055,7 @@ importers:
         version: 19.2.4(react@19.2.4)
       sonner:
         specifier: ^1.7.4
-        version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        version: 1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -32069,7 +32069,7 @@ snapshots:
       react-native-svg: 15.15.4(react-native@0.86.2(@babel/core@7.29.6)(@react-native/metro-config@0.86.2(@babel/core@7.29.6))(@types/react@19.2.13)(react@19.2.4))(react@19.2.4)
       react-native-worklets: 0.10.1(@babel/core@7.29.6)(@react-native/metro-config@0.86.2(@babel/core@7.29.6))(react-native@0.86.2(@babel/core@7.29.6)(@react-native/metro-config@0.86.2(@babel/core@7.29.6))(@types/react@19.2.13)(react@19.2.4))(react@19.2.4)
 
-  sonner@1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4):
+  sonner@1.7.4(patch_hash=7e71f1bd29b64080ce67438f4803aad31e6b1dcc0d213e1bdb21be1aebac84d2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4):
     dependencies:
       react: 19.2.4
       react-dom: 19.2.4(react@19.2.4)
