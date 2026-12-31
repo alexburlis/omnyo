@@ -168,7 +168,7 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
 
   const gridColumns = buildStripGridColumns({
     panelCount: hasPanels ? panelCount : 0,
-    hasItems: primary !== null || !hasPanels,
+    hasItems: hasItems && (primary !== null || !hasPanels),
     hasOverflow:
       hasItems && overflowTotal > 0 && (primary !== null || hasPanels),
     hasTrailing: showTrailing,

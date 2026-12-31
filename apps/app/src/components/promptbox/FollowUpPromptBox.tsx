@@ -2,7 +2,6 @@ import { useAtomValue } from "jotai";
 import { ComposerControl } from "./ComposerToolbar";
 import {
   useInterfaceOption,
-  useMinimalist,
   minimalistLiveActivityAtom,
 } from "@/lib/interface-detail";
 import {
@@ -553,7 +552,6 @@ function FollowUpPromptBoxWithComposer({
   const isPointerCoarse = usePointerCoarse();
   const composerInteractionRef = useRef<HTMLDivElement>(null);
 
-  const minimalist = useMinimalist();
   const showWorkingTime = useInterfaceOption("workingTime");
   const focusOnOpen = useInterfaceOption("autoFocus");
   const showContextUsage = useInterfaceOption("contextUsage");
@@ -1121,11 +1119,7 @@ function FollowUpPromptBoxWithComposer({
           }
           machineAccessory={showsPrompt ? machineStatus : null}
           submitAccessory={
-            isCompactViewport ? (
-              minimalist && showsPrompt ? (
-                mobileArchiveAction
-              ) : null
-            ) : (
+            isCompactViewport ? null : (
               <>
                 <ComposerControl name="Compaction" fold>
                   {compactBeforeSend ? (
@@ -1204,7 +1198,7 @@ function FollowUpPromptBoxWithComposer({
             isPrimaryComposer={isPrimaryComposer}
             pendingInteraction={visiblePendingInteraction}
             mobileActionRow={showsMobileActionRow ? mobileActionRow : null}
-            mobileArchiveAction={minimalist ? null : mobileArchiveAction}
+            mobileArchiveAction={mobileArchiveAction}
             working={working}
             showWorkingTime={showWorkingTime}
             isShellMode={isShellMode}
