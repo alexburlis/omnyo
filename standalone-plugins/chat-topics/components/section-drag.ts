@@ -14,6 +14,7 @@ export type SectionDragState<Key extends string> =
 export type SectionDragEvent<Key extends string> =
   | { type: "START"; key: Key }
   | { type: "OVER"; key: Key; place: DropPlace }
+  | { type: "LEAVE"; key: Key }
   | { type: "END" };
 
 function assertNever(value: never): never {
@@ -33,6 +34,10 @@ export function transitionSectionDrag<Key extends string>(
       if (state.drop?.key === event.key && state.drop.place === event.place) return state;
 
       return { kind: "dragging", key: state.key, drop: { key: event.key, place: event.place } };
+    case "LEAVE":
+      return state.kind === "dragging" && state.drop?.key === event.key
+        ? { ...state, drop: null }
+        : state;
     case "END":
       return state.kind === "idle" ? state : { kind: "idle" };
     default:
@@ -89,9 +94,17 @@ export function useSectionDrag<Key extends string>(
             const place = placeOf(event);
             setState((current) => transitionSectionDrag(current, { type: "OVER", key, place }));
           },
+          onDragLeave: (event: DragEvent<HTMLElement>) => {
+            if (
+              event.relatedTarget instanceof Node &&
+              event.currentTarget.contains(event.relatedTarget)
+            )
+              return;
+            setState((current) => transitionSectionDrag(current, { type: "LEAVE", key }));
+          },
           onDrop: (event: DragEvent<HTMLElement>) => {
             event.preventDefault();
-            move(active.key, key, placeOf(event));
+            move(active.key, key, active.drop?.key === key ? active.drop.place : placeOf(event));
             end();
           },
         };

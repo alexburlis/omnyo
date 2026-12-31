@@ -8,6 +8,7 @@ import {
 } from "./send-outbox-drain";
 import {
   createOutboxAttachment,
+  resolveOutboxPause,
   createSubmissionId,
   type NewOutboxEntry,
   type OutboxEntry,
@@ -24,6 +25,18 @@ function classify(error: unknown): OutboxDeliveryFailure {
   return error instanceof TerminalFailure
     ? { kind: "terminal", code: "refused", message: error.message }
     : { kind: "retry" };
+}
+
+async function discardPaused(store: SendOutboxStore, submissionId: string) {
+  const entry = (await store.list()).find(
+    (item) => item.submissionId === submissionId,
+  );
+
+  if (entry?.state.kind !== "paused") throw new Error("Expected paused entry");
+  await store.resolvePause(submissionId, {
+    kind: "discard",
+    pauseId: entry.state.pauseId,
+  });
 }
 
 function createMemoryStore(): SendOutboxStore & { entries: OutboxEntry[] } {
@@ -85,21 +98,21 @@ function createMemoryStore(): SendOutboxStore & { entries: OutboxEntry[] } {
     async setState(submissionId, state) {
       update(submissionId, (entry) => ({ ...entry, state }));
     },
-    async reset(submissionId) {
-      update(submissionId, (entry) => ({
-        ...entry,
-        attachments: entry.attachments.map((attachment) => ({
-          ...attachment,
-          uploadedPath: null,
-        })),
-        state: { kind: "waiting" },
-      }));
-    },
-    async discard(submissionId) {
-      entries.splice(
-        entries.findIndex((entry) => entry.submissionId === submissionId),
-        1,
+    async resolvePause(submissionId, resolution) {
+      const index = entries.findIndex(
+        (entry) => entry.submissionId === submissionId,
       );
+
+      const current = entries[index];
+
+      if (current) {
+        const next = resolveOutboxPause(current, resolution);
+
+        if (next === null) entries.splice(index, 1);
+        else entries[index] = next;
+      }
+
+      for (const listener of listeners) listener();
     },
     async settle(args) {
       entries.splice(
@@ -544,6 +557,7 @@ describe("send outbox drain", () => {
         {
           state: {
             kind: "paused",
+            pauseId: expect.any(String),
             code: "refused",
             message: "Thread not found",
           },
@@ -553,6 +567,110 @@ describe("send outbox drain", () => {
       ],
       sent: ["other chat"],
     });
+  });
+
+  it("resumes in order after discard and stops at the next refusal", async () => {
+    const store = createMemoryStore();
+    const transport = createFakeServer();
+    const first = await store.stage(message("thr-a", "one"));
+    await store.stage(message("thr-a", "two"));
+    const third = await store.stage(message("thr-a", "three"));
+    await store.stage(message("thr-a", "four"));
+    const submit = transport.submit;
+
+    transport.submit = async (request) => {
+      if (
+        request.submissionId === first.submissionId ||
+        request.submissionId === third.submissionId
+      )
+        throw new TerminalFailure("Refused");
+
+      return submit(request);
+    };
+
+    await drainSendOutbox({ classify, store, transport });
+    expect(sentTexts(transport)).toEqual([]);
+    await discardPaused(store, first.submissionId);
+    await drainSendOutbox({ classify, store, transport });
+    expect(sentTexts(transport)).toEqual(["two"]);
+    expect(store.entries.map(({ state }) => state.kind)).toEqual([
+      "paused",
+      "waiting",
+    ]);
+    await discardPaused(store, third.submissionId);
+    await drainSendOutbox({ classify, store, transport });
+    expect(sentTexts(transport)).toEqual(["two", "four"]);
+    expect(store.entries).toEqual([]);
+  });
+
+  it("rechecks the queue if another tab held the lock when discard released a message", async () => {
+    vi.useFakeTimers();
+    const store = createMemoryStore();
+    const transport = createFakeServer();
+    await store.stage(message("thr-a", "released"));
+    let available = false;
+
+    const drainer = createSendOutboxDrainer({
+      classify,
+      store,
+      transport,
+      onDelivered: vi.fn(),
+      withDrainLock: async (work) => (available ? work() : null),
+    });
+
+    try {
+      drainer.wake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sentTexts(transport)).toEqual([]);
+      available = true;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sentTexts(transport)).toEqual(["released"]);
+    } finally {
+      drainer.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps follow-ups paused when the original chat was discarded before creation", async () => {
+    const store = createMemoryStore();
+    const transport = createFakeServer();
+
+    for (const text of ["first", "second"]) {
+      const followUp = message("unused", text);
+
+      if (followUp.action.kind !== "thread-message")
+        throw new Error("Missing message");
+      followUp.action.target = { pendingChatId: "missing-chat" };
+      await store.stage(followUp);
+    }
+
+    await drainSendOutbox({ classify, store, transport });
+    expect(sentTexts(transport)).toEqual([]);
+    expect(store.entries.map((entry) => entry.state)).toMatchObject([
+      { kind: "paused", code: "chat_not_created", pauseId: expect.any(String) },
+      { kind: "waiting" },
+    ]);
+  });
+
+  it("holds the real chat behind a paused follow-up addressed to its earlier alias", async () => {
+    const store = createMemoryStore();
+    const transport = createFakeServer();
+    vi.spyOn(store, "readAlias").mockResolvedValue("thr-a");
+    const earlier = message("thr-a", "earlier");
+
+    if (earlier.action.kind !== "thread-message")
+      throw new Error("Missing message");
+    earlier.action.target = { pendingChatId: "pending-a" };
+    await store.stage(earlier);
+    await store.stage(message("thr-a", "later"));
+    await store.stage(message("thr-b", "unrelated"));
+    transport.failNextSubmit = new TerminalFailure("Refused");
+    await drainSendOutbox({ classify, store, transport });
+    await drainSendOutbox({ classify, store, transport });
+    expect(sentTexts(transport)).toEqual(["unrelated"]);
+    await discardPaused(store, earlier.submissionId);
+    await drainSendOutbox({ classify, store, transport });
+    expect(sentTexts(transport)).toEqual(["unrelated", "later"]);
   });
 
   it("leaves messages for another store and for a server without the route untouched", async () => {

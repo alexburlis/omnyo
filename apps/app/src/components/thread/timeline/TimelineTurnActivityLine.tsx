@@ -1,4 +1,4 @@
-import { useInterfaceOption } from "@/lib/interface-detail";
+import { useInterfaceOption, useMinimalist } from "@/lib/interface-detail";
 import { Fragment } from "react";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { formatLocalTimestamp } from "@/lib/local-time";
@@ -122,6 +122,7 @@ export function TimelineTurnActivityLine({
 }: {
   row: TimelineViewTurnRow;
 }) {
+  const minimalist = useMinimalist();
   const changes = useInterfaceOption("changes");
   const completedAt = useInterfaceOption("completedAt");
   const summarizeTurn = !useInterfaceOption("turnTime");
@@ -133,7 +134,7 @@ export function TimelineTurnActivityLine({
   const note = outcomeNote(outcome, failureCount);
 
   const summary =
-    summarizeTurn && outcome === "clean" && warningCount === 0
+    !minimalist && summarizeTurn && outcome === "clean" && warningCount === 0
       ? activitySummary(row)
       : "Activity";
 

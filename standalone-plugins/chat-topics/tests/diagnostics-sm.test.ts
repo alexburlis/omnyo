@@ -34,7 +34,8 @@ describe("SamplerState + UploaderState (SM-104)", () => {
     assert.deepEqual(controller.inspect(), { sampler: "closed", uploader: "closed" });
   });
 
-  it("flushes unmount sample after an in-flight upload finishes", async () => {
+  it("flushes unmount sample after an in-flight upload finishes", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const entered = gate();
     const release = gate();
     const captured: SampleReason[] = [];
@@ -70,7 +71,8 @@ describe("SamplerState + UploaderState (SM-104)", () => {
     });
 
     controller.queue("hover", "row-1");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    t.mock.timers.tick(0);
+    t.mock.timers.tick(5);
     assert.ok(firstUpload !== null);
     await paused(entered.promise, firstUpload);
 
@@ -84,7 +86,8 @@ describe("SamplerState + UploaderState (SM-104)", () => {
     assert.deepEqual(controller.inspect(), { sampler: "closed", uploader: "closed" });
   });
 
-  it("schedules a retry when an upload fails while mounted", async () => {
+  it("schedules a retry when an upload fails while mounted", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     let uploads = 0;
     let warnings = 0;
 
@@ -103,9 +106,14 @@ describe("SamplerState + UploaderState (SM-104)", () => {
     });
 
     controller.queue("mutation", null);
-    await new Promise((resolve) => setTimeout(resolve, 45));
+    t.mock.timers.tick(1);
+    t.mock.timers.tick(10);
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(warnings, 1);
-    assert.equal(uploads >= 2, true);
+    assert.equal(uploads, 1);
+    t.mock.timers.tick(10);
+    assert.equal(uploads, 2);
+    await new Promise((resolve) => setImmediate(resolve));
     controller.unmount(null);
     await new Promise((resolve) => setImmediate(resolve));
   });

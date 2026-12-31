@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { Provider } from "jotai";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThreadExecutionMachine, machineTag } from "./ThreadExecutionMachine";
@@ -54,6 +55,7 @@ vi.mock("@/hooks/queries/host-queries", () => ({
 }));
 
 afterEach(() => {
+  localStorage.removeItem("omnyo.interfaceDetail");
   idle.data = null;
   idle.history = [];
   idle.error = null;
@@ -119,6 +121,16 @@ it("binds the owner move to the idle placement and preserves an explicit edits c
     expectedSequence: 7,
     includeLocalEdits: true,
   });
+});
+
+it("names a remote Mac instead of abbreviating it in Minimalist", () => {
+  localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+  render(
+    <Provider>
+      <ThreadExecutionMachine hostId="mac" />
+    </Provider>,
+  );
+  expect(screen.getByRole("button").textContent).toContain("Mac Studio M4");
 });
 
 it("hides only the connected default machine in the idle composer", () => {

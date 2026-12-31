@@ -130,6 +130,7 @@ export const EXTENDED_ICON_NAMES = [
   "SortingNineOne",
   "Sparkles",
   "Square",
+  "SquareLock02",
   "SquareUnlock02",
   "Star",
   "TextWrap",

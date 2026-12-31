@@ -36,6 +36,7 @@ import {
   environmentDiffFilesQueryKey,
   environmentDiffPatchQueryKey,
   environmentPullRequestQueryKey,
+  projectIconQueryKey,
   environmentQueryKey,
   environmentWorkStatusQueryKey,
   hostPathExistenceQueryKey,
@@ -1437,6 +1438,46 @@ describe("createRealtimeCacheEffects", () => {
     expect(diffFilesQueryFn).toHaveBeenCalledTimes(1);
     expect(workStatusQueryFn).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryData(diffPatchKey)).toEqual(patch);
+  });
+
+  it("refreshes only automatic icons from the changed workspace", async () => {
+    vi.useFakeTimers();
+
+    const { emitEnv, queryClient, watch } = createRealtimeEffectsTestContext();
+
+    const env = makeEnvironment({
+      id: "env-1",
+      projectId: "proj-1",
+      hostId: "host-1",
+      path: "/app",
+    });
+
+    queryClient.setQueryData(environmentQueryKey(env.id), env);
+
+    const source = projectIconQueryKey(env.projectId, env.hostId, env.path);
+
+    const keys = [
+      [...source, "src", "path"],
+      [...source, "src", "image", "icon.png"],
+      [
+        ...projectIconQueryKey(env.projectId, env.hostId, "/other"),
+        "src",
+        "path",
+      ],
+    ];
+
+    const calls = keys.map((key) => {
+      queryClient.setQueryData(key, {});
+      const load = vi.fn(async () => ({}));
+      watch(key, load);
+      load.mockClear();
+
+      return load;
+    });
+
+    emitEnv("env-1", ["work-status-changed"]);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(calls.map((load) => load.mock.calls.length)).toEqual([1, 1, 0]);
   });
 
   it("does not refetch the environment pull request for work-status changes", async () => {

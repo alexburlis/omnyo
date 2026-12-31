@@ -95,6 +95,12 @@ afterEach(() => {
 });
 
 describe("pickProjectIconPath", () => {
+  it("prefers the generated project PNG over other root icons", () => {
+    expect(
+      pickProjectIconPath(["app-icon.svg", "appicon.png", "icon.png"]),
+    ).toBe("icon.png");
+  });
+
   it("prefers app icons over favicons, then the shallowest path", () => {
     expect(
       pickProjectIconPath([
@@ -149,7 +155,9 @@ describe("useProjectIcon", () => {
   });
 
   it("uses customIconUrl without searching the project and prefers inline customIcon when both exist", () => {
-    const customIconUrl = "/api/v1/projects/proj_app/custom-icon?v=abcdef123456";
+    const customIconUrl =
+      "/api/v1/projects/proj_app/custom-icon?v=abcdef123456";
+
     const urlOnly = renderIcon(project({ customIconUrl }), CONNECTED);
     expect(urlOnly.result.current.image).toBe(customIconUrl);
     expect(urlOnly.result.current.url).toBeNull();

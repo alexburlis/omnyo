@@ -112,6 +112,7 @@ import SortingOneNineIcon from "@hugeicons/core-free-icons/SortingOneNineIcon";
 import SortingZA01Icon from "@hugeicons/core-free-icons/SortingZA01Icon";
 import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
 import SquareIcon from "@hugeicons/core-free-icons/SquareIcon";
+import SquareLock02Icon from "@hugeicons/core-free-icons/SquareLock02Icon";
 import SquareUnlock02Icon from "@hugeicons/core-free-icons/SquareUnlock02Icon";
 import StarIcon from "@hugeicons/core-free-icons/StarIcon";
 import TestTube01Icon from "@hugeicons/core-free-icons/TestTube01Icon";
@@ -379,6 +380,7 @@ export const EXTENDED_ICON_MAP: ExtendedIconMap = {
   SortingNineOne: SortingNineOneIcon,
   Sparkles: SparklesIcon,
   Square: SquareIcon,
+  SquareLock02: SquareLock02Icon,
   SquareUnlock02: SquareUnlock02Icon,
   Star: StarIcon,
   TextWrap: TextWrapIcon,

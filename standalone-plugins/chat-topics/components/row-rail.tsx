@@ -202,7 +202,8 @@ export function SubChatToggle({
     <ChipHint text={subchatHint(count, expanded, earlier)}>
       <button
         type="button"
-        className="ct-kids ct-meta"
+        className="ct-kids"
+        onPointerDown={(event) => event.stopPropagation()}
         aria-label={subchatAriaLabel(count, expanded, title, earlier)}
         aria-expanded={expanded}
         onClick={(event) => {
@@ -211,18 +212,7 @@ export function SubChatToggle({
           onToggle();
         }}
       >
-        {count === earlier ? (
-          <Icon
-            name={expanded ? "ChevronDown" : "ChevronRight"}
-            className="size-3.5 shrink-0"
-            aria-hidden
-          />
-        ) : (
-          <>
-            <Icon name="Layers" className="size-3 shrink-0" aria-hidden />
-            <span className="ct-kids-count">{count - earlier}</span>
-          </>
-        )}
+        <Icon name="ChevronRight" aria-hidden className="size-3.5 shrink-0" />
       </button>
     </ChipHint>
   );
@@ -272,22 +262,20 @@ interface RowRailProps {
 
 export function RowRail({ lead = null, meta = null, kids, action = null, menu }: RowRailProps) {
   return (
-    <div
-      className="ct-rail"
-      data-kids={kids !== null}
-      data-action={action !== null ? "true" : undefined}
-    >
-      {lead === null ? null : <span className="ct-rail-lead">{lead}</span>}
-      {kids === null && meta === null ? null : (
-        <span className="ct-rail-kids" data-ct-trailing="">
-          {meta}
-          {kids}
+    <>
+      {kids}
+      <div className="ct-rail" data-action={action !== null ? "true" : undefined}>
+        {lead === null ? null : <span className="ct-rail-lead">{lead}</span>}
+        {meta === null ? null : (
+          <span className="ct-rail-kids" data-ct-trailing="">
+            {meta}
+          </span>
+        )}
+        <span className="ct-rail-end">
+          {action}
+          {menu}
         </span>
-      )}
-      <span className="ct-rail-end">
-        {action}
-        {menu}
-      </span>
-    </div>
+      </div>
+    </>
   );
 }

@@ -1,3 +1,7 @@
+import {
+  PARENT_QUESTION_NAMESPACE,
+  parentQuestionWait,
+} from "./parent-question.js";
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import {
@@ -204,11 +208,10 @@ function advancesObligation(
   return getLatestMaintenanceRequest(db, threadId) === null;
 }
 
-function readMaintenanceBases(
-  db: DbConnection,
-  ids: readonly string[],
-): Map<string, { requestSequence: number } & ThreadConversationSequences> {
-  const result = new Map<
+function readWorkMetadata(db: DbConnection, ids: readonly string[]) {
+  const parentQuestions = new Map<string, ThreadWorkWait>();
+
+  const maintenanceBases = new Map<
     string,
     { requestSequence: number } & ThreadConversationSequences
   >();
@@ -217,6 +220,7 @@ function readMaintenanceBases(
     for (const row of db
       .select({
         threadId: threadPluginMetadata.threadId,
+        pluginId: threadPluginMetadata.pluginId,
         metadataJson: threadPluginMetadata.metadataJson,
       })
       .from(threadPluginMetadata)
@@ -226,19 +230,29 @@ function readMaintenanceBases(
             threadPluginMetadata.threadId,
             ids.slice(offset, offset + 400),
           ),
-          eq(threadPluginMetadata.pluginId, AUTO_COMPACTION_METADATA_NAMESPACE),
+          inArray(threadPluginMetadata.pluginId, [
+            AUTO_COMPACTION_METADATA_NAMESPACE,
+            PARENT_QUESTION_NAMESPACE,
+          ]),
         ),
       )
       .all()) {
+      if (row.pluginId === PARENT_QUESTION_NAMESPACE) {
+        const wait = parentQuestionWait(db, row.threadId, row.metadataJson);
+
+        if (wait !== null) parentQuestions.set(row.threadId, wait);
+        continue;
+      }
+
       const snapshot = parseAutoCompactionMetadataJson(
         row.metadataJson,
       ).basisSnapshot;
 
-      if (snapshot !== null) result.set(row.threadId, snapshot);
+      if (snapshot !== null) maintenanceBases.set(row.threadId, snapshot);
     }
   }
 
-  return result;
+  return { maintenanceBases, parentQuestions };
 }
 
 export function registerThreadWorkRevisions(
@@ -475,7 +489,7 @@ export function buildThreadWorkSummaries(
 
   const facts = attentionFacts ?? readThreadAttentionFacts(db, ids);
   const stored = readStoredThreadWork(db, ids);
-  const maintenanceBases = readMaintenanceBases(db, ids);
+  const { maintenanceBases, parentQuestions } = readWorkMetadata(db, ids);
 
   const {
     waitsByThread: inboxWaits,
@@ -736,6 +750,10 @@ export function buildThreadWorkSummaries(
         label: "A pending permission or question needs your answer.",
         kind: "permission",
       });
+
+    const questionWait = parentQuestions.get(source.id);
+
+    if (questionWait !== undefined) evidence.waits.push(questionWait);
 
     for (const wait of inboxWaits.get(source.id) ?? []) {
       evidence.waits.push(
@@ -1052,7 +1070,7 @@ export function buildThreadWorkSummaries(
         source.deletedAt !== null ||
         !evidence.coverageComplete)
     )
-      evidence.postponement ??= archiveHold;
+      evidence.archiveHold = archiveHold;
 
     const openMark = openMarksByThread.get(source.id);
 
@@ -1166,7 +1184,7 @@ export function buildThreadWorkSummaries(
       evidence.checkingWait,
       evidence.owesDelivery,
       evidence.continuation,
-      evidence.postponement,
+      evidence.postponement ?? evidence.archiveHold ?? null,
       saved?.pendingArchiveObjective,
       evidence.unknownReason,
       contributions.map((contribution) => [

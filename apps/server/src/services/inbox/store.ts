@@ -36,6 +36,7 @@ import {
   INBOX_REMINDER_MS,
   type InboxConditionKind,
   type InboxFailureState,
+  type InboxIncident,
   type InboxOwnerInputKind,
   type InboxOwnerInputState,
   type InboxProducerKind,
@@ -934,6 +935,7 @@ export function insertFailure(
     requestId: string | null;
     waitId: string | null;
     state: InboxFailureState;
+    incident?: InboxIncident | null;
     reason: string;
     errorCode?: string | null;
     decisionDeadline: number | null;
@@ -951,6 +953,8 @@ export function insertFailure(
       state: args.state,
       reason: args.reason,
       errorCode: args.errorCode ?? null,
+      incidentKey: args.incident?.key ?? null,
+      incidentLabel: args.incident?.label ?? null,
       decisionDeadline: args.decisionDeadline,
       retryQueuedMessageId: null,
       receiptId: null,

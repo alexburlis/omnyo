@@ -1,3 +1,7 @@
+import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
+
+const PDF_MIME_TYPE = "application/pdf";
+
 const DEFAULT_FILE_PREVIEW_MIME_TYPE = "application/octet-stream";
 
 const textDecoder = new TextDecoder();
@@ -45,12 +49,19 @@ export interface FilePreviewTarget {
 }
 
 interface FilePreviewBase extends FilePreviewTarget {
-  kind: "image" | "text" | "unsupported" | "video";
+  kind: "image" | "pdf" | "text" | "unsupported" | "video";
   mimeType: string;
 }
 
 interface ImageFilePreview extends FilePreviewBase {
   kind: "image";
+}
+
+export interface PdfFilePreview extends FilePreviewBase {
+  kind: "pdf";
+  bytes: Uint8Array<ArrayBuffer>;
+  sizeBytes: number;
+  etag: string | null;
 }
 
 interface VideoFilePreview extends FilePreviewBase {
@@ -72,6 +83,7 @@ interface UnsupportedFilePreview extends FilePreviewBase {
 
 export type FilePreview =
   | ImageFilePreview
+  | PdfFilePreview
   | VideoFilePreview
   | TextFilePreview
   | UnsupportedFilePreview;
@@ -186,11 +198,12 @@ export function areEnvironmentFilePreviewSourcesEqual(
 }
 
 interface BuildFilePreviewArgs extends FilePreviewTarget {
-  contentBytes: Uint8Array;
+  contentBytes: Uint8Array<ArrayBuffer>;
   mimeType: string;
 }
 
 interface BuildFilePreviewFromSampleArgs extends FilePreviewTarget {
+  etag?: string | null;
   mimeType: string;
   sampleBytes: Uint8Array;
   sizeBytes: number;
@@ -296,6 +309,22 @@ export function buildFilePreview(args: BuildFilePreviewArgs): FilePreview {
     };
   }
 
+  if (args.mimeType === PDF_MIME_TYPE && args.contentBytes.byteLength > 0) {
+    const sizeBytes = args.contentBytes.byteLength;
+
+    if (sizeBytes > PROMPT_ATTACHMENT_MAX_BYTES) {
+      return { kind: "unsupported", ...base, reason: "too-large", sizeBytes };
+    }
+
+    return {
+      kind: "pdf",
+      ...base,
+      bytes: args.contentBytes,
+      sizeBytes,
+      etag: null,
+    };
+  }
+
   if (isKnownTextMimeType(args.mimeType)) {
     const textContent = decodeDeclaredTextContent(args.contentBytes);
 
@@ -359,6 +388,23 @@ export function buildFilePreviewFromSample(
 
   if (args.mimeType.startsWith("image/")) {
     return { kind: "image", ...base };
+  }
+
+  if (args.mimeType === PDF_MIME_TYPE) {
+    // INVARIANT: Only combine reads from the same revision.
+    if (!args.etag || args.sizeBytes > 0xffffffff) {
+      return args.sizeBytes > PROMPT_ATTACHMENT_MAX_BYTES
+        ? unsupported("too-large")
+        : null;
+    }
+
+    return {
+      ...base,
+      kind: "pdf",
+      bytes: args.sampleBytes.slice(),
+      sizeBytes: args.sizeBytes,
+      etag: args.etag,
+    };
   }
 
   const isText = isKnownTextMimeType(args.mimeType)

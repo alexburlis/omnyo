@@ -10,9 +10,12 @@ import {
   createScriptedEchoLaunch,
   createScriptedEchoRequestRecord,
   fullRuntimeOptions,
+  runPromptTurn,
+  steerPromptTurn,
   waitForRuntimeState,
   waitForThreadAgentMessageText,
   waitForThreadTurnCompleted,
+  waitForThreadTurnStarted,
   withBridgeLaunch,
   type LaunchBoundAgentRuntime,
 } from "./test/runtime-test-harness.js";
@@ -71,6 +74,7 @@ describe("codex process topology", () => {
     args: {
       env?: Record<string, string>;
       fakeScript?: Record<string, unknown>;
+      onToolCall?: AgentRuntimeOptions["onToolCall"];
       onToolImageReady?: AgentRuntimeOptions["onToolImageReady"];
       threadCreationTimeoutMs?: number;
     } = {},
@@ -111,7 +115,9 @@ describe("codex process topology", () => {
         },
         onEvent: (event) => events.push(event),
         onProcessExit: (info) => bridgeExits.push({ expected: info.expected }),
-        onToolCall: async () => ({ contentItems: [], success: true }),
+        onToolCall:
+          args.onToolCall ??
+          (async () => ({ contentItems: [], success: true })),
         onToolImageReady: args.onToolImageReady,
         ...(args.threadCreationTimeoutMs === undefined
           ? {}
@@ -178,6 +184,72 @@ describe("codex process topology", () => {
 
     return providerThreadId;
   }
+
+  it("uses the new turn's catalog for outcome reports after a steer", async () => {
+    const turn = (turnId: string, tools: string[]) => {
+      const threadId = "native-id-placeholder";
+
+      return [
+        {
+          method: "turn/started",
+          params: { threadId, turn: { id: turnId, status: "inProgress" } },
+        },
+        ...tools.map((tool) => ({
+          kind: "request",
+          method: "item/tool/call",
+          params: {
+            threadId,
+            turnId,
+            callId: turnId + tool,
+            tool,
+            arguments: {},
+          },
+        })),
+        {
+          method: "turn/completed",
+          params: { threadId, turn: { id: turnId, status: "completed" } },
+        },
+      ];
+    };
+
+    const calls: [string, string | undefined][] = [];
+
+    const { events, runtime } = createCodexTopologyRuntime({
+      fakeScript: {
+        turns: [
+          turn("first", ["omnyo_lookup", "report_chat_outcome"]),
+          turn("second", ["report_chat_outcome"]),
+        ],
+      },
+      onToolCall: async ({ tool, catalogRevision }) => {
+        calls.push([tool, catalogRevision]);
+
+        if (tool === "omnyo_lookup") {
+          const { turnId } = await waitForThreadTurnStarted({
+            events,
+            runtime,
+            threadId: "t1",
+          });
+
+          await steerPromptTurn(runtime, turnId, "adjust the task", {
+            catalogRevision: "cat_steer",
+          });
+        }
+
+        return { success: true, contentItems: [] };
+      },
+    });
+
+    await startCodexThread(runtime, "t1");
+    await runPromptTurn(runtime, "first", { catalogRevision: "cat_first" });
+    await runPromptTurn(runtime, "next", { catalogRevision: "cat_next" });
+
+    expect(calls).toEqual([
+      ["omnyo_lookup", "cat_first"],
+      ["report_chat_outcome", "cat_steer"],
+      ["report_chat_outcome", "cat_next"],
+    ]);
+  });
 
   it("attributes a delayed native thread/start to the provider request", async () => {
     const { runtime } = createCodexTopologyRuntime({
