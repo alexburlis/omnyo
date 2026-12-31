@@ -32,10 +32,12 @@ import {
 import { useThreadGroupActions } from "@/hooks/useThreadGroupActions";
 import { setChatSelection, useChatSelection } from "@/lib/chat-selection";
 import {
+  ThreadActionMenuRow,
   ThreadActionMenuRows,
   useThreadActionMenuGroups,
   type ThreadActionMenuSurface,
 } from "./ThreadActionMenuItems";
+import { useThreadSpeedMenuEntry } from "./useThreadSpeedMenuEntry";
 
 const MENU_LABEL = "Thread actions";
 
@@ -113,6 +115,7 @@ function ChatSelectionMenuItems({
   threadIds: readonly string[];
 }) {
   const { group } = useThreadGroupActions();
+  const speed = useThreadSpeedMenuEntry(threadIds);
   const shortcut = useAppCommandShortcut("thread.group");
 
   return (
@@ -131,6 +134,15 @@ function ChatSelectionMenuItems({
           </ContextMenuShortcut>
         )}
       </ActionMenuItem>
+      {speed && (
+        <ThreadActionMenuRow
+          entry={speed}
+          surface="context"
+          shortcut={undefined}
+          isDrawer={false}
+          onOpenDrawerStep={() => {}}
+        />
+      )}
       <ActionMenuItem
         surface="context"
         icon="X"

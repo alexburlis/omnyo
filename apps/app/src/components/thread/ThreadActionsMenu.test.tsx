@@ -32,7 +32,10 @@ import {
   applyAppKeybindingOverrides,
   type ThreadListEntry,
 } from "@omnyo/domain";
-import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeProviderInfo,
+  makeThreadListEntry,
+} from "@omnyo/test-helpers/domain-fixtures";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
@@ -78,6 +81,7 @@ const sdkThreads = vi.hoisted(() => ({
   shelve: vi.fn(),
   unshelve: vi.fn(),
   update: vi.fn(),
+  defaultExecutionOptions: vi.fn(),
   get: vi.fn(),
 }));
 
@@ -87,7 +91,14 @@ const shortcutState = vi.hoisted(() => ({
 
 const copyToClipboardWithToast = vi.hoisted(() => vi.fn(async () => true));
 
-vi.mock("@/lib/sdk", () => ({ sdk: { threads: sdkThreads } }));
+const executionOptions = vi.hoisted(() => vi.fn());
+
+const speedProviders = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/sdk", () => ({
+  OmnyoHttpError: class extends Error {},
+  sdk: { threads: sdkThreads, system: { executionOptions } },
+}));
 
 vi.mock("@/lib/clipboard", () => ({ copyToClipboardWithToast }));
 
@@ -95,7 +106,9 @@ vi.mock("@/lib/thread-actions/thread-actions-context", () => ({
   useThreadActions: () => hostActions,
 }));
 
-vi.mock("@/hooks/queries/system-queries", () => ({
+vi.mock("@/hooks/queries/system-queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/queries/system-queries")>()),
+  useSystemProviders: () => speedProviders() ?? { data: [] },
   useSystemConfig: () => ({
     data: {
       generalSettings: defaultAppSettings,
@@ -309,6 +322,7 @@ interface HostState {
   route?: string;
   layout?: SplitLayout | null;
   cached?: boolean;
+  others?: readonly ThreadListEntry[];
   threadActions?: readonly PluginThreadActionRegistration[];
   commands?: boolean;
 }
@@ -334,6 +348,7 @@ function renderSurface(
     route = "/",
     layout = null,
     cached = true,
+    others = [],
     threadActions = [],
     commands = false,
     nativeBridge = null,
@@ -343,6 +358,9 @@ function renderSurface(
   const store = createStore();
 
   if (layout !== null) store.set(splitLayoutAtom, layout);
+
+  for (const entry of others)
+    queryClient.setQueryData(threadQueryKey(entry.id), entry);
 
   if (cached) {
     queryClient.setQueryData(threadQueryKey(options.thread.id), options.thread);
@@ -1269,6 +1287,215 @@ describe("chat selection in the context menu", () => {
   if (surface === undefined) throw new Error("no desktop context menu");
 
   afterEach(() => setChatSelection([]));
+
+  const codex = makeProviderInfo({
+    id: "codex",
+    capabilities: { supportsServiceTier: true },
+    serviceTiers: [
+      { id: "default", label: "Default" },
+      { id: "fast", label: "Fast" },
+      { id: "ultrafast", label: "Ultrafast" },
+    ],
+  });
+
+  const claude = makeProviderInfo({
+    id: "claude-code",
+    capabilities: { supportsServiceTier: true },
+  });
+
+  function renderSpeeds(
+    threads: ThreadListEntry[],
+    nativeBridge?: NativeBridge,
+  ) {
+    const [thread, ...others] = threads;
+
+    if (!thread) throw new Error("Missing clicked thread");
+    speedProviders.mockReturnValue({ data: [codex, claude] });
+    sdkThreads.defaultExecutionOptions.mockResolvedValue({
+      model: "test-model",
+    });
+    executionOptions.mockResolvedValue({
+      providers: [codex, claude],
+      models: [{ model: "test-model" }],
+      selectedOnlyModels: [],
+      modelLoadError: null,
+    });
+    sdkThreads.update.mockImplementation(async ({ threadId, serviceTier }) => ({
+      ...threads.find((entry) => entry.id === threadId),
+      serviceTier,
+    }));
+
+    return renderSurface(surface!, { thread }, { others, nativeBridge });
+  }
+
+  afterEach(() => {
+    speedProviders.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["fast", "ultrafast"])(
+    "sets %s only on the clicked chat outside a selection",
+    async (tier) => {
+      setChatSelection(["a", "b"]);
+      renderSpeeds([{ ...baseThread, serviceTier: "default" }]);
+      await surface.open();
+      await choose(
+        surface,
+        "Speed Default",
+        tier === "fast" ? "Fast" : "Ultrafast",
+      );
+      await waitFor(() =>
+        expect(sdkThreads.update).toHaveBeenCalledExactlyOnceWith({
+          threadId: baseThread.id,
+          serviceTier: tier,
+        }),
+      );
+      expect(getChatSelection()).toEqual(["a", "b"]);
+    },
+  );
+
+  it("resets mixed speeds across projects, including idle chats without a visible speed", async () => {
+    const threads = [
+      { ...baseThread, status: "active" as const, serviceTier: "ultrafast" },
+      makeThreadListEntry({
+        id: "fast",
+        projectId: "other",
+        providerId: claude.id,
+        serviceTier: "fast",
+      }),
+      makeThreadListEntry({ id: "idle", parentThreadId: "fast" }),
+      makeThreadListEntry({ id: "off", serviceTier: "default" }),
+      makeThreadListEntry({ id: "archived", archivedAt: 123 }),
+      makeThreadListEntry({ id: "unsupported", providerId: "other" }),
+    ];
+
+    const ids = threads.map(({ id }) => id);
+    setChatSelection([...ids, "idle"]);
+    renderSpeeds(threads);
+    await surface.open();
+    await choose(surface, "Speed Mixed", "Default (4 of 6)");
+    await waitFor(() => expect(sdkThreads.update).toHaveBeenCalledTimes(3));
+    expect(sdkThreads.update.mock.calls.map(([args]) => args)).toEqual(
+      expect.arrayContaining(
+        [baseThread.id, "fast", "idle"].map((threadId) => ({
+          threadId,
+          serviceTier: "default",
+        })),
+      ),
+    );
+    expect(executionOptions).not.toHaveBeenCalled();
+    expect(getChatSelection()).toEqual([...ids, "idle"]);
+  });
+
+  it("checks each selected model before enabling a tier and reports partial failures", async () => {
+    const threads = ["first", "restricted", "failed"].map((id) =>
+      makeThreadListEntry({ id, environmentId: id, serviceTier: "default" }),
+    );
+
+    setChatSelection(threads.map(({ id }) => id));
+    renderSpeeds(threads);
+    executionOptions.mockImplementation(async ({ environmentId }) => ({
+      providers: [codex],
+      models: [
+        {
+          model: "test-model",
+          supportedServiceTiers: [
+            { id: environmentId === "restricted" ? "fast" : "ultrafast" },
+          ],
+        },
+      ],
+      selectedOnlyModels: [],
+      modelLoadError: null,
+    }));
+    const notify = vi.spyOn(appToast, "error").mockReturnValue("failed");
+    sdkThreads.update.mockImplementation(async ({ threadId }) => {
+      if (threadId === "failed") throw new Error("Host disconnected");
+
+      return makeThreadListEntry({ id: threadId, serviceTier: "ultrafast" });
+    });
+    await surface.open();
+    await choose(surface, "Speed Default", "Ultrafast");
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(expect.any(String), {
+        description: "1 updated · 1 unchanged · 1 failed",
+      }),
+    );
+    expect(
+      sdkThreads.update.mock.calls.map(([args]) => args.threadId).sort(),
+    ).toEqual(["failed", "first"]);
+  });
+
+  it("dispatches only the eligible subset through the native speed menu", async () => {
+    const show = vi.fn<NativeBridge["show"]>(async ({ items }) => {
+      const item = items.find(
+        (entry) => entry.type === "item" && entry.label === "Speed Mixed",
+      );
+
+      if (item?.type !== "item") throw new Error("Missing speed menu");
+
+      return (
+        item.submenu?.find(
+          (entry) =>
+            entry.type === "item" && entry.label === "Ultrafast (1 of 2)",
+        )?.id ?? null
+      );
+    });
+
+    setChatSelection([baseThread.id, "claude"]);
+    const reportError = vi.fn();
+    renderSpeeds(
+      [
+        { ...baseThread, serviceTier: "fast" },
+        makeThreadListEntry({
+          id: "claude",
+          providerId: claude.id,
+          serviceTier: "default",
+        }),
+      ],
+      { show, navigate: vi.fn(), reportError },
+    );
+    await surface.open();
+    await waitFor(() =>
+      expect(sdkThreads.update).toHaveBeenCalledExactlyOnceWith({
+        threadId: baseThread.id,
+        serviceTier: "ultrafast",
+      }),
+    );
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it("never enables faster service on a model missing from the catalog", async () => {
+    const warn = vi.spyOn(appToast, "warning").mockReturnValue("unavailable");
+    renderSpeeds([baseThread]);
+    executionOptions.mockResolvedValueOnce({
+      providers: [codex],
+      models: [{ model: "another-model" }],
+      selectedOnlyModels: [],
+      modelLoadError: null,
+    });
+    await surface.open();
+    await choose(surface, "Speed", "Fast");
+    await waitFor(() => expect(warn).toHaveBeenCalledOnce());
+    expect(sdkThreads.update).not.toHaveBeenCalled();
+  });
+
+  it("leaves a uniform current tier checked and disables redundant requests", async () => {
+    const chats = ["one", "two"].map((id) =>
+      makeThreadListEntry({ id, serviceTier: "fast" }),
+    );
+
+    setChatSelection(chats.map(({ id }) => id));
+    renderSpeeds(chats);
+    await surface.open();
+    fireEvent.keyDown(
+      await screen.findByRole("menuitem", { name: "Speed Fast" }),
+      { key: "ArrowRight" },
+    );
+    const fast = await screen.findByRole("menuitem", { name: "Fast" });
+    expect(fast.getAttribute("aria-current")).toBe("true");
+    expect(fast.getAttribute("aria-disabled")).toBe("true");
+    expect(sdkThreads.update).not.toHaveBeenCalled();
+  });
 
   it("offers grouping when the chat is part of a multi-selection", async () => {
     setChatSelection([baseThread.id, "thr_other"]);

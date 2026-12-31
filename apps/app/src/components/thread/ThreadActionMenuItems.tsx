@@ -25,6 +25,7 @@ import {
   useDefaultRequestRename,
   useThreadActionEntries,
 } from "@/lib/thread-actions/thread-action-registry";
+import { useThreadSpeedMenuEntry } from "./useThreadSpeedMenuEntry";
 import { PANE_MENU_GROUP } from "@/views/thread-detail/thread-header-menu-items";
 
 export type ThreadActionMenuSurface = "context" | "dropdown";
@@ -74,8 +75,10 @@ export function useThreadActionMenuGroups({
   const rename = requestRename ?? defaultRequestRename;
   const entries = useThreadActionEntries(thread, { requestRename: rename });
 
+  const speed = useThreadSpeedMenuEntry([thread.id]);
+
   return groupThreadActionMenuEntries(
-    entries,
+    speed && thread.archivedAt === null ? [...entries, speed] : entries,
     inline.map((item) => ({
       key: item.key,
       group: item.group,
@@ -153,7 +156,7 @@ function ThreadActionLabel({ action }: { action: PluginBoundThreadAction }) {
         {action.label}
       </span>{" "}
       <span
-        className="truncate text-2xs text-muted-foreground"
+        className="truncate text-2xs text-muted-foreground group-focus/menu-item:text-current group-data-[last-hovered]/menu-item:text-current group-data-[highlighted]/menu-item:text-current group-data-[state=open]/menu-item:text-current"
         title={action.detail}
       >
         {action.detail}
@@ -162,7 +165,7 @@ function ThreadActionLabel({ action }: { action: PluginBoundThreadAction }) {
   );
 }
 
-function ThreadActionMenuRow({
+export function ThreadActionMenuRow({
   entry,
   shortcut,
   surface,
