@@ -4,7 +4,7 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
     environment: "node",
-    experimental: { fsModuleCache: true },
+    fsModuleCache: true,
     unstubGlobals: true,
     unstubEnvs: true,
   },

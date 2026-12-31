@@ -122,7 +122,7 @@ async function call(method: string, pathname: string): Promise<number> {
   return response.status;
 }
 
-describe("the relay's better-auth allowlist against every 1.7.17 endpoint", () => {
+describe("the relay's better-auth allowlist against every 1.7.32 endpoint", () => {
   it("answers 404 for every library endpoint except the exact routes the relay uses", async () => {
     const reachable: string[] = [];
 

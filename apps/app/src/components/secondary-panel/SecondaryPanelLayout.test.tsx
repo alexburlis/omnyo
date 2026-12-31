@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { GroupProps, Layout, PanelProps } from "react-resizable-panels";
 import type { ReactNode } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,9 +22,16 @@ const jotaiState = vi.hoisted(() => ({
   persistedWidthPercent: 40,
 }));
 
+function layout(main: number, secondary: number): Layout {
+  return {
+    "test-main-panel": main,
+    "thread-detail-secondary-panel": secondary,
+  };
+}
+
 const panelGroupState = vi.hoisted(() => ({
-  getLayout: vi.fn(() => [60, 40]),
-  setLayout: vi.fn(),
+  getLayout: vi.fn(() => layout(60, 40)),
+  setLayout: vi.fn((layout: Layout) => layout),
 }));
 
 vi.mock("@/lib/browser-view-bounds-sync", () => ({
@@ -38,54 +46,35 @@ vi.mock("jotai", async (importOriginal) => ({
 vi.mock("react-resizable-panels", async () => {
   const React = await import("react");
 
-  const PanelGroup = React.forwardRef<
-    {
-      getLayout: () => number[];
-      setLayout: (layout: number[]) => void;
-    },
-    { children?: ReactNode }
-  >(({ children, ...props }, ref) => {
-    React.useImperativeHandle(
-      ref,
-      () => ({
-        getLayout: panelGroupState.getLayout,
-        setLayout: panelGroupState.setLayout,
-      }),
-      [],
-    );
-
-    return React.createElement(
-      "div",
-      { ...props, "data-testid": "panel-group" },
-      children,
-    );
-  });
-
-  PanelGroup.displayName = "MockPanelGroup";
-
-  const Panel = ({
+  function Group({
     children,
-    defaultSize,
-    id,
-    minSize,
-  }: {
-    children?: ReactNode;
-    defaultSize?: number;
-    id?: string;
-    minSize?: number;
-  }) =>
-    React.createElement(
-      "div",
-      {
-        "data-testid": "main-panel",
-        "data-panel-id": id,
-        "data-default-size": defaultSize,
-        "data-min-size": minSize,
-      },
-      children,
-    );
+    groupRef,
+    ...props
+  }: GroupProps & { "data-split-resize-grid-root"?: string }) {
+    React.useImperativeHandle(groupRef, () => panelGroupState, []);
 
-  return { Panel, PanelGroup };
+    return (
+      <div
+        data-testid="panel-group"
+        data-split-resize-grid-root={props["data-split-resize-grid-root"]}
+      >
+        {children}
+      </div>
+    );
+  }
+
+  const Panel = ({ children, defaultSize, id, minSize }: PanelProps) => (
+    <div
+      data-testid="main-panel"
+      id={String(id)}
+      data-default-size={defaultSize}
+      data-min-size={minSize}
+    >
+      {children}
+    </div>
+  );
+
+  return { Panel, Group };
 });
 
 const shelfMockState = vi.hoisted(() => ({
@@ -314,7 +303,7 @@ afterEach(() => {
 
 beforeEach(() => {
   jotaiState.persistedWidthPercent = 40;
-  panelGroupState.getLayout.mockReset().mockReturnValue([60, 40]);
+  panelGroupState.getLayout.mockReset().mockReturnValue(layout(60, 40));
   panelGroupState.setLayout.mockReset();
   vi.mocked(dispatchBrowserViewBoundsSync).mockReset();
 });
@@ -420,22 +409,22 @@ describe("SecondaryPanelLayout", () => {
     });
 
     const main = screen.getByTestId("main-content");
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(60, 40));
 
     jotaiState.persistedWidthPercent = 65;
     view.rerenderWith({ resetKey: "thr_b" });
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([35, 65]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(35, 65));
     view.rerenderWith({ open: false });
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([100, 0]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(100, 0));
 
     jotaiState.persistedWidthPercent = 40;
     view.rerenderWith({ resetKey: "thr_a", open: true });
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(60, 40));
     expect(screen.getByTestId("main-content")).toBe(main);
   });
 
   it("waits for a secondary panel before applying a two-panel layout", () => {
-    panelGroupState.getLayout.mockReturnValue([100]);
+    panelGroupState.getLayout.mockReturnValue({ "test-main-panel": 100 });
 
     const view = renderLayout({
       isCompactViewport: false,
@@ -446,12 +435,12 @@ describe("SecondaryPanelLayout", () => {
 
     expect(panelGroupState.setLayout).not.toHaveBeenCalled();
 
-    panelGroupState.getLayout.mockReturnValue([60, 40]);
+    panelGroupState.getLayout.mockReturnValue(layout(60, 40));
     const renderPanel = createPanelRenderer();
     view.rerenderWith({ open: true, renderPanel });
 
     expect(panelGroupState.setLayout).toHaveBeenCalledTimes(1);
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(60, 40));
   });
 
   it("owns the desktop open, closed, and conversation-collapse layouts", () => {
@@ -466,7 +455,7 @@ describe("SecondaryPanelLayout", () => {
     });
 
     expect(panelGroupState.setLayout).toHaveBeenCalledTimes(1);
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([100, 0]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(100, 0));
     expect(renderPanel).toHaveBeenLastCalledWith(
       expect.objectContaining({ canShowNativeBrowserView: false }),
     );
@@ -475,7 +464,7 @@ describe("SecondaryPanelLayout", () => {
     panelGroupState.setLayout.mockClear();
     view.rerenderWith({ open: true });
     expect(panelGroupState.setLayout).toHaveBeenCalledTimes(1);
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(60, 40));
     expect(renderPanel).toHaveBeenLastCalledWith(
       expect.objectContaining({ canShowNativeBrowserView: true }),
     );
@@ -483,7 +472,7 @@ describe("SecondaryPanelLayout", () => {
     panelGroupState.setLayout.mockClear();
     view.rerenderWith({ collapseActive: true });
     expect(panelGroupState.setLayout).toHaveBeenCalledTimes(1);
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([0, 100]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(0, 100));
     expect(
       screen.getByTestId("main-content").closest("[inert]"),
     ).not.toBeNull();
@@ -497,11 +486,16 @@ describe("SecondaryPanelLayout", () => {
     panelGroupState.setLayout.mockClear();
     view.rerenderWith({ collapseActive: false });
     expect(panelGroupState.setLayout).toHaveBeenCalledTimes(1);
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(layout(60, 40));
   });
 
   it("hosts a split pane's panel inline and gates native content on pane focus", () => {
     const renderPanel = createPanelRenderer();
+
+    panelGroupState.getLayout.mockReturnValue({
+      "thread-detail-secondary-panel-pane-test": 40,
+      "test-main-panel-pane-test": 60,
+    });
 
     const view = renderLayout({
       collapseActive: true,
@@ -512,9 +506,13 @@ describe("SecondaryPanelLayout", () => {
       resetKey: "thread-1",
     });
 
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith({
+      "test-main-panel-pane-test": 0,
+      "thread-detail-secondary-panel-pane-test": 100,
+    });
     expect(screen.getByTestId("panel-group")).not.toBeNull();
     expect(screen.getByTestId("inline-secondary-panel")).not.toBeNull();
-    expect(screen.getByTestId("main-panel").dataset.panelId).toBe(
+    expect(screen.getByTestId("main-panel").id).toBe(
       "test-main-panel-pane-test",
     );
     expect(
@@ -581,12 +579,10 @@ describe("SecondaryPanelLayout", () => {
       resetKey: "thread-1",
     });
 
-    expect(Number(screen.getByTestId("main-panel").dataset.minSize)).toBe(
-      (CHAT_WITH_PANEL_MIN_WIDTH_PX / 800) * 100,
+    expect(screen.getByTestId("main-panel").dataset.minSize).toBe(
+      `${(CHAT_WITH_PANEL_MIN_WIDTH_PX / 800) * 100}%`,
     );
-    expect(screen.getByTestId("main-panel").dataset.panelId).toBe(
-      "test-main-panel",
-    );
+    expect(screen.getByTestId("main-panel").id).toBe("test-main-panel");
   });
 
   it("realizes compact content before enabling the native browser view", () => {
@@ -866,7 +862,7 @@ describe("compact sidebar and right panel", () => {
 
   it("clamps a 15% stored width in a 500px pane safely above minSize instead of snapping to 0", () => {
     jotaiState.persistedWidthPercent = 15;
-    panelGroupState.getLayout.mockReturnValue([85, 15]);
+    panelGroupState.getLayout.mockReturnValue(layout(85, 15));
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
       width: 500,
     } as DOMRect);
@@ -879,13 +875,13 @@ describe("compact sidebar and right panel", () => {
         resetKey: "thread-1",
       });
 
-      expect(Number(screen.getByTestId("main-panel").dataset.defaultSize)).toBe(
-        52,
+      expect(screen.getByTestId("main-panel").dataset.defaultSize).toBe("52%");
+      expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(
+        layout(52, 48),
       );
-      expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([52, 48]);
     } finally {
       jotaiState.persistedWidthPercent = 40;
-      panelGroupState.getLayout.mockReturnValue([60, 40]);
+      panelGroupState.getLayout.mockReturnValue(layout(60, 40));
     }
   });
 
@@ -929,7 +925,7 @@ describe("compact sidebar and right panel", () => {
     } as DOMRect);
 
     jotaiState.persistedWidthPercent = 40;
-    panelGroupState.getLayout.mockReturnValue([60, 40]);
+    panelGroupState.getLayout.mockReturnValue(layout(60, 40));
 
     const renderPanel = createPanelRenderer();
 
@@ -965,10 +961,12 @@ describe("compact sidebar and right panel", () => {
       expect(panelGroupState.setLayout).not.toHaveBeenCalled();
 
       notifyWidth(500);
-      expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([52, 48]);
-      expect(Number(screen.getByTestId("main-panel").dataset.minSize)).toBe(52);
+      expect(panelGroupState.setLayout).toHaveBeenLastCalledWith(
+        layout(52, 48),
+      );
+      expect(screen.getByTestId("main-panel").dataset.minSize).toBe("52%");
 
-      panelGroupState.getLayout.mockReturnValue([52, 48]);
+      panelGroupState.getLayout.mockReturnValue(layout(52, 48));
       const rendersAfterClamp = renderPanel.mock.calls.length;
       notifyWidth(1000);
       expect(renderPanel).toHaveBeenCalledTimes(rendersAfterClamp);
@@ -976,7 +974,7 @@ describe("compact sidebar and right panel", () => {
       act(() => {
         vi.advanceTimersByTime(120);
       });
-      expect(Number(screen.getByTestId("main-panel").dataset.minSize)).toBe(36);
+      expect(screen.getByTestId("main-panel").dataset.minSize).toBe("36%");
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

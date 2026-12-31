@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import { useEffect, useState, type ReactNode } from "react";
+import { mockPanelMeasurements } from "@/test/mocks/resizable-panels";
+import { useEffect, useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Panel, PanelGroup } from "react-resizable-panels";
+import { Panel, Group } from "react-resizable-panels";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import {
@@ -16,61 +17,9 @@ import {
   type SecondaryPanelRenderableTab,
 } from "./ThreadSecondaryPanel";
 
-vi.mock("react-resizable-panels", async () => {
-  const React = await import("react");
-
-  const PanelGroup = React.forwardRef<
-    { getLayout: () => number[]; setLayout: () => void },
-    {
-      children?: ReactNode;
-      direction?: string;
-      "data-split-resize-grid-root"?: string;
-    }
-  >(({ children, direction: _direction, ...rest }, ref) => {
-    React.useImperativeHandle(
-      ref,
-      () => ({ getLayout: () => [60, 40], setLayout: () => {} }),
-      [],
-    );
-
-    return React.createElement(
-      "div",
-      { ...rest, "data-panel-group": "" },
-      children,
-    );
-  });
-
-  PanelGroup.displayName = "MockPanelGroup";
-
-  const Panel = ({
-    children,
-    id,
-  }: {
-    children?: ReactNode;
-    id?: string;
-    order?: number;
-    collapsible?: boolean;
-    collapsedSize?: number;
-    defaultSize?: number;
-    minSize?: number;
-    maxSize?: number;
-    onCollapse?: () => void;
-    onResize?: (size: number) => void;
-    className?: string;
-  }) => React.createElement("div", { "data-panel": id ?? "" }, children);
-
-  const PanelResizeHandle = ({
-    children,
-  }: {
-    children?: ReactNode;
-    [key: string]: unknown;
-  }) => React.createElement("div", null, children);
-
-  return { Panel, PanelGroup, PanelResizeHandle };
-});
-
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.localStorage.clear();
 });
@@ -149,8 +98,8 @@ function PanelFocusHarness({
   return (
     <SidebarProvider>
       <TooltipProvider>
-        <PanelGroup direction="horizontal" data-split-resize-grid-root="">
-          <Panel id="main" order={1}>
+        <Group orientation="horizontal" data-split-resize-grid-root="">
+          <Panel id="main">
             <div>
               {includeMainButton ? (
                 <button type="button">Outside action</button>
@@ -197,13 +146,14 @@ function PanelFocusHarness({
             onToggleConversationCollapse={noop}
             renderAsDrawer={false}
           />
-        </PanelGroup>
+        </Group>
       </TooltipProvider>
     </SidebarProvider>
   );
 }
 
 function renderHarness(props: Parameters<typeof PanelFocusHarness>[0] = {}) {
+  mockPanelMeasurements();
   const { queryClient, wrapper: Wrapper } = createQueryClientTestHarness();
   void queryClient;
 

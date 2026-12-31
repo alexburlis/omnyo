@@ -109,7 +109,7 @@ function OmnyoDiff({
     onSelectionAddToChat,
   });
 
-  const baseOptions = useMemo<FileDiffOptions<undefined>>(
+  const baseOptions = useMemo<FileDiffOptions<undefined, undefined>>(
     () => ({
       diffStyle: view,
       overflow,

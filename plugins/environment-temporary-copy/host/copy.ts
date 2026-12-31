@@ -293,6 +293,26 @@ async function validatedRefStates(
   return refs;
 }
 
+/** Hash only bytes actually present. A partial target is reusable only
+ * when its entire contents match the same prefix on the source. */
+export async function relayDigest(
+  file: string,
+  length?: number,
+): Promise<FileDigest | null> {
+  try {
+    const size = (await stat(file)).size;
+
+    if (length === undefined || size <= length) return await digestFile(file);
+    const hash = createHash("sha256");
+    await pipeline(createReadStream(file, { end: length - 1 }), hash);
+
+    return { size: length, sha256: hash.digest("hex") };
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
 export async function digestFile(file: string): Promise<FileDigest> {
   const hash = createHash("sha256");
   await pipeline(createReadStream(file), hash);

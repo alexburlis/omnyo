@@ -26,7 +26,7 @@ const include =
 
 export default defineWorkspaceTestConfig({
   test: {
-    experimental: { fsModuleCache: true },
+    fsModuleCache: true,
     silent: "passed-only",
     testTimeout: 15_000,
     setupFiles: ["test/setup/warm-test-harness.ts"],

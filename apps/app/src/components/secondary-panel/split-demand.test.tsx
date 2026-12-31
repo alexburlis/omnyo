@@ -8,7 +8,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PanelGroup } from "react-resizable-panels";
+import { Group } from "react-resizable-panels";
 import {
   LazyBrowserTabDeck,
   LazyThreadSecondaryPanel,
@@ -71,7 +71,7 @@ const noop = () => {};
 
 function Surface({ open, browser }: { open: boolean; browser: boolean }) {
   return (
-    <PanelGroup direction="horizontal">
+    <Group orientation="horizontal">
       <LazyThreadSecondaryPanel
         activeTab={null}
         canUseGitUi={false}
@@ -105,7 +105,7 @@ function Surface({ open, browser }: { open: boolean; browser: boolean }) {
         onUpdate={noop}
         threadId="thread"
       />
-    </PanelGroup>
+    </Group>
   );
 }
 

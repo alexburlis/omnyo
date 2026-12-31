@@ -1835,9 +1835,7 @@ describe("SplitThreadArea", () => {
     expect(within(paneA).getByTestId("inline-panel-thr-a")).toBeTruthy();
     expect(screen.queryByTestId("inline-panel-thr-b")).toBeNull();
     expect(
-      document.querySelector(
-        '[data-split-resize-grid-root=""] [data-panel-group]',
-      ),
+      document.querySelector('[data-split-resize-grid-root=""] [data-group]'),
     ).toBeNull();
     await waitFor(() => expect(store.get(windowRightPanelOpenAtom)).toBe(true));
 
@@ -2980,7 +2978,7 @@ describe("SplitThreadArea", () => {
     renderSplitArea({
       path: "/plugins/docs/docs",
       layout: pluginSplitLayout(),
-      routeContent: docsContent,
+      routeAwareContent: true,
     });
 
     const toggle = await screen.findByRole("button", {
@@ -2988,15 +2986,21 @@ describe("SplitThreadArea", () => {
     });
 
     const close = screen.getByRole("button", { name: "Close pane" });
-    const closeIcon = close.querySelector('[data-icon="ClosePluginPane"]');
-    expect(closeIcon).not.toBeNull();
-    expect(closeIcon?.querySelectorAll("path")).toHaveLength(1);
-    expect(closeIcon?.querySelector("path")?.getAttribute("d")).toContain(
-      "M18 6L6.00081 17.9992",
-    );
+    expect(
+      close.querySelector('svg[data-icon="ClosePluginPane"] path[d]'),
+    ).not.toBeNull();
     expect(
       toggle.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).not.toBe(0);
+
+    fireEvent.click(close);
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe(
+        threadPath("thr-a"),
+      ),
+    );
+    expect(screen.getByTestId("pane-thr-a")).toBeTruthy();
+    expect(toggle.isConnected).toBe(false);
   });
 
   describe("under the window title bar", () => {

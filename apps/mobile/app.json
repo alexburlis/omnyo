@@ -106,15 +106,7 @@
         }
       ],
       "expo-quick-actions",
-      "expo-camera",
-      [
-        "expo-build-properties",
-        {
-          "ios": {
-            "enableSceneSupport": true
-          }
-        }
-      ]
+      "expo-camera"
     ],
     "experiments": {
       "typedRoutes": true

@@ -54,9 +54,9 @@ function ThreadSecondaryPanelInlinePlaceholder({
       isConversationCollapsed={isConversationCollapsed}
       isOpen={isOpen}
       openSize={persistedWidthPercent}
-      order={2}
+      style={{ overflow: "clip" }}
       className={cn(
-        "relative min-w-0 overflow-clip",
+        "relative min-w-0",
         isOpen &&
           !isConversationCollapsed &&
           appearance !== "inspector" &&

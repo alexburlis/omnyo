@@ -30,14 +30,14 @@
     "@omnyo/config": "workspace:*",
     "@omnyo/domain": "workspace:*",
     "tar": "8.2.2",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@omnyo/db": "workspace:*",
     "@omnyo/tsconfig": "workspace:*",
-    "@types/node": "^22.0.0",
+    "@types/node": "^22.20.8",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2",
-    "vitest": "4.1.11"
+    "typescript-7": "npm:typescript@^7.1.2",
+    "vitest": "5.1.2"
   }
 }

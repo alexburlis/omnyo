@@ -23,10 +23,10 @@ export const NODE_ESM_REQUIRE_BANNER = [
 const TOOLCHAIN_MARKER = ".omnyo-toolchain.json";
 
 export const PLUGIN_TOOLCHAIN_PINS = {
-  esbuild: "0.28.1",
-  "@tailwindcss/node": "4.3.0",
-  "@tailwindcss/oxide": "4.3.0",
-  tailwindcss: "4.3.0",
+  esbuild: "0.28.2",
+  "@tailwindcss/node": "4.3.5",
+  "@tailwindcss/oxide": "4.3.5",
+  tailwindcss: "4.3.5",
 } as const;
 
 export interface PluginBuildToolchain {

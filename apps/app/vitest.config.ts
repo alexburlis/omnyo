@@ -74,7 +74,7 @@ export default defineWorkspaceTestConfig({
   },
   test: {
     css: false,
-    experimental: { fsModuleCache: true },
+    fsModuleCache: true,
     silent: "passed-only",
     environment: "node",
     setupFiles: ["src/test/setup.ts"],

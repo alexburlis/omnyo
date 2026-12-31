@@ -41,6 +41,8 @@ export function useSecondaryPanelSizing(
 
 export const CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT = 100;
 
+export const SECONDARY_PANEL_ID = "thread-detail-secondary-panel";
+
 /**
  * The narrowest the chat (or page) beside an open panel may get while the
  * pane is wide enough to also give the panel its own minimum.

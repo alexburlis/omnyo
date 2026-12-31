@@ -120,11 +120,12 @@ export class CodexYieldExchange {
     if (threadId !== this.root || !turnId || !item.id) return this.withdraw();
 
     if (
-      item.type === "agentMessage" &&
       current.phase === "completed" &&
       turnId === current.origin.providerTurnId &&
-      item.phase !== "commentary" &&
-      item.delivery !== "async"
+      (item.type === "reasoning" ||
+        (item.type === "agentMessage" &&
+          item.phase !== "commentary" &&
+          item.delivery !== "async"))
     )
       return undefined;
 

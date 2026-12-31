@@ -27,6 +27,8 @@ export type EdgeRequest = IncomingMessage | Http2ServerRequest;
 
 export type EdgeResponse = ServerResponse | Http2ServerResponse;
 
+type Http2ResponseHeaders = OutgoingHttpHeaders | readonly string[];
+
 export interface PlainResponse {
   writeHead(statusCode: number, headers: OutgoingHttpHeaders): unknown;
   end(): unknown;
@@ -58,6 +60,10 @@ function isStrictTransportSecurity(name: string): boolean {
 
 function isForbiddenOverHttp2(name: string): boolean {
   return HTTP2_FORBIDDEN_RESPONSE_HEADERS.has(fieldName(name));
+}
+
+function canWriteHttp2Header(name: string): boolean {
+  return !isForbiddenOverHttp2(name) && !isStrictTransportSecurity(name);
 }
 
 export class RelayServerResponse extends ServerResponse {
@@ -134,22 +140,35 @@ export class RelayHttp2ServerResponse extends Http2ServerResponse {
 
   override writeHead(
     statusCode: number,
-    statusMessageOrHeaders?: string | OutgoingHttpHeaders,
-    headers?: OutgoingHttpHeaders,
+    statusMessageOrHeaders?: string | Http2ResponseHeaders,
+    headers?: Http2ResponseHeaders,
   ): this {
     const fields =
       typeof statusMessageOrHeaders === "string"
         ? headers
         : statusMessageOrHeaders;
 
+    if (Array.isArray(fields)) {
+      const allowed: string[] = [];
+
+      for (let index = 0; index < fields.length; index += 2) {
+        const name = fields[index];
+        const value = fields[index + 1];
+
+        if (typeof name !== "string" || typeof value !== "string") {
+          throw new TypeError("Expected HTTP/2 header name and value pairs");
+        }
+
+        if (canWriteHttp2Header(name)) allowed.push(name, value);
+      }
+
+      return super.writeHead(statusCode, allowed);
+    }
+
     const allowed: OutgoingHttpHeaders = {};
 
     for (const [name, value] of Object.entries(fields ?? {})) {
-      if (isForbiddenOverHttp2(name) || isStrictTransportSecurity(name)) {
-        continue;
-      }
-
-      allowed[name] = value;
+      if (canWriteHttp2Header(name)) allowed[name] = value;
     }
 
     return super.writeHead(statusCode, allowed);

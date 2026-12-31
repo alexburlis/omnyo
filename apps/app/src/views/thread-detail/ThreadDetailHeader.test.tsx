@@ -563,6 +563,8 @@ describe("ThreadDetailHeader", () => {
         beginPaneDrag: withDrag ? vi.fn() : undefined,
       };
 
+      const onClosePane = vi.fn();
+
       render(
         <PaneContext.Provider value={paneContext}>
           <ThreadDetailHeader
@@ -575,7 +577,7 @@ describe("ThreadDetailHeader", () => {
               </>
             )}
             isSecondaryPanelOpen={false}
-            onClosePane={isSplitPane ? vi.fn() : undefined}
+            onClosePane={isSplitPane ? onClosePane : undefined}
             onToggleSecondaryPanel={vi.fn()}
             threadId={THREAD_ID}
             threadTitle="Narrow header"
@@ -594,15 +596,11 @@ describe("ThreadDetailHeader", () => {
         expect(closePane.classList).toContain("header-icon-button");
         expect(closePane.classList).not.toContain("header-pane-action-button");
 
-        const closeIcon = closePane.querySelector(
-          '[data-icon="CloseThreadPane"]',
-        );
-
-        expect(closeIcon).not.toBeNull();
-        expect(closeIcon?.querySelectorAll("path")).toHaveLength(1);
-        expect(closeIcon?.querySelector("path")?.getAttribute("d")).toContain(
-          "M18 6L6.00081 17.9992",
-        );
+        expect(
+          closePane.querySelector('svg[data-icon="CloseThreadPane"] path[d]'),
+        ).not.toBeNull();
+        fireEvent.click(closePane);
+        expect(onClosePane).toHaveBeenCalledOnce();
       }
     },
   );

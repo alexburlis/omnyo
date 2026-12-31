@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { MANAGED_HOLDING_MS } from "./managed-contract.js";
+import { createManagedHost } from "./managed-host.js";
 import {
   managedExact,
   managedFixture,
@@ -1713,6 +1714,238 @@ describe("WP-8B compact manifests, auto-pruning, isolation, and admin override",
       await expect(
         fs.stat(path.join(dir, `${replaced.id}.json`)),
       ).resolves.toBeDefined();
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("allows override purge of legacy allocations when retained outputs still exist while preserving missing-keeper holds and mid-transition rechecks", async () => {
+    const f = await managedFixture();
+
+    try {
+      const dir = path.join(
+        f.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+      );
+
+      const receiptsDir = path.join(
+        f.options.dataDir,
+        "managed-cleanup",
+        "output-receipts",
+      );
+
+      const makeLegacy = async (label: string, keeperContent: string) => {
+        const allocated = await f.allocate(label);
+        await fs.writeFile(path.join(allocated.path, "scratch.tmp"), label);
+        const keeper = path.join(f.root, `${label}-output.txt`);
+        await fs.writeFile(keeper, keeperContent);
+
+        const released = await f.host.managedOwnerDecision({
+          ...managedExact(await f.host.managedInspect({ id: allocated.id })),
+          actorThreadId: TEST_OWNER,
+          decision: {
+            action: "release",
+            reason: "done",
+            closeout: {
+              outcome: "success",
+              retainedOutputs: [
+                {
+                  path: keeper,
+                  reason: "Final output",
+                  removalCondition: "Retired",
+                },
+              ],
+            },
+          },
+        });
+
+        const approved = await f.host.managedReview(managedExact(released));
+        const manifestPath = path.join(dir, `${approved.id}.json`);
+        const raw = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+        delete raw.outputVerification;
+        await fs.writeFile(manifestPath, JSON.stringify(raw));
+
+        return {
+          allocated,
+          keeper,
+          manifestPath,
+          item: await f.host.managedInspect({ id: approved.id }),
+        };
+      };
+
+      const untouched = await makeLegacy("legacy-untouched", "v1");
+
+      const strictHold = await f.host.managedTransition({
+        ...managedExact(untouched.item),
+        action: "quarantine",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+      });
+
+      expect(strictHold.hold?.code).toBe("keeper-changed");
+
+      const reviewed = await f.host.managedReview({
+        ...managedExact(strictHold),
+        override: true,
+      });
+
+      expect(reviewed.phase).toBe("approved");
+      expect(reviewed.outputVerification?.outputs[0]?.path).toBe(
+        untouched.keeper,
+      );
+      expect(
+        JSON.parse(await fs.readFile(untouched.manifestPath, "utf8"))
+          .outputVerification.outputs[0].sha256,
+      ).toBe(createHash("sha256").update("v1").digest("hex"));
+
+      const quarantined = await f.host.managedTransition({
+        ...managedExact(reviewed),
+        action: "quarantine",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+        override: true,
+      });
+
+      expect(quarantined.phase).toBe("quarantined");
+
+      const purgedUntouched = await f.host.managedTransition({
+        ...managedExact(quarantined),
+        action: "purge",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+        override: true,
+      });
+
+      expect(purgedUntouched.phase).toBe("removed");
+      expect(await fs.readFile(untouched.keeper, "utf8")).toBe("v1");
+      expect(
+        JSON.parse(
+          await fs.readFile(
+            path.join(receiptsDir, `${untouched.allocated.id}.json`),
+            "utf8",
+          ),
+        ).verification.outputs[0].sha256,
+      ).toBe(createHash("sha256").update("v1").digest("hex"));
+
+      const edited = await makeLegacy("legacy-edited", "original");
+
+      const editedQuarantined = await f.host.managedTransition({
+        ...managedExact(edited.item),
+        action: "quarantine",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+        override: true,
+      });
+
+      expect(editedQuarantined.phase).toBe("quarantined");
+
+      const editedRaw = JSON.parse(
+        await fs.readFile(edited.manifestPath, "utf8"),
+      );
+
+      delete editedRaw.outputVerification;
+      editedRaw.hold = {
+        code: "keeper-changed",
+        message: "legacy hold",
+        at: Date.now(),
+      };
+      await fs.writeFile(edited.manifestPath, JSON.stringify(editedRaw));
+      await fs.writeFile(edited.keeper, "updated-after-closeout");
+
+      const editedStrict = await f.host.managedTransition({
+        ...managedExact(
+          await f.host.managedInspect({ id: edited.allocated.id }),
+        ),
+        action: "purge",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+      });
+
+      expect(editedStrict.phase).toBe("quarantined");
+      expect(editedStrict.hold?.code).toBe("keeper-changed");
+
+      const editedPurged = await f.host.managedTransition({
+        ...managedExact(editedStrict),
+        action: "purge",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+        override: true,
+      });
+
+      expect(editedPurged.phase).toBe("removed");
+      expect(await fs.readFile(edited.keeper, "utf8")).toBe(
+        "updated-after-closeout",
+      );
+      expect(
+        JSON.parse(
+          await fs.readFile(
+            path.join(receiptsDir, `${edited.allocated.id}.json`),
+            "utf8",
+          ),
+        ).verification.outputs[0].sha256,
+      ).toBe(
+        createHash("sha256").update("updated-after-closeout").digest("hex"),
+      );
+
+      const missing = await makeLegacy("legacy-missing", "gone");
+      await fs.unlink(missing.keeper);
+
+      const missingHeld = await f.host.managedReview({
+        ...managedExact(missing.item),
+        override: true,
+      });
+
+      expect(missingHeld.phase).toBe("approved");
+      expect(missingHeld.hold?.code).toBe("keeper-missing");
+      expect(
+        await fs.readFile(
+          path.join(missing.allocated.path, "scratch.tmp"),
+          "utf8",
+        ),
+      ).toBe("legacy-missing");
+
+      const raced = await makeLegacy("legacy-raced", "before-race");
+
+      const racedQuarantined = await f.host.managedTransition({
+        ...managedExact(raced.item),
+        action: "quarantine",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+        override: true,
+      });
+
+      const racedRaw = JSON.parse(
+        await fs.readFile(raced.manifestPath, "utf8"),
+      );
+
+      delete racedRaw.outputVerification;
+      await fs.writeFile(raced.manifestPath, JSON.stringify(racedRaw));
+
+      const racingHost = createManagedHost({
+        ...f.options,
+        fault: async (stage, id) => {
+          if (stage === "before-unlink" && id === raced.allocated.id)
+            await fs.writeFile(raced.keeper, "tampered-mid-purge");
+        },
+      });
+
+      const racedResult = await racingHost.managedTransition({
+        ...managedExact(
+          await racingHost.managedInspect({ id: raced.allocated.id }),
+        ),
+        action: "purge",
+        settledConsumerThreadIds: [],
+        expiryEnabledAt: null,
+        override: true,
+      });
+
+      expect(racedResult.phase).toBe(racedQuarantined.phase);
+      expect(racedResult.hold?.code).toBe("keeper-changed");
+      expect(
+        JSON.parse(await fs.readFile(raced.manifestPath, "utf8"))
+          .outputVerification,
+      ).toBeUndefined();
     } finally {
       await f.cleanup();
     }

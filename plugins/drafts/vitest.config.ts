@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    experimental: { fsModuleCache: true },
+    fsModuleCache: true,
     unstubGlobals: true,
     unstubEnvs: true,
     silent: "passed-only",

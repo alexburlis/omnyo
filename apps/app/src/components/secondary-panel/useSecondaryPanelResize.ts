@@ -1,12 +1,6 @@
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-} from "react";
+import { useCallback, useContext, useEffect, useRef } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import type { ImperativePanelHandle } from "react-resizable-panels";
+import type { PanelImperativeHandle, PanelSize } from "react-resizable-panels";
 import { useResizeObserver } from "usehooks-ts";
 import {
   clampSecondaryPanelWidthPercent,
@@ -24,8 +18,6 @@ import { usePanelResizeSnap } from "./usePanelResizeSnap";
 export type SecondaryPanelWidthChangeHandler = (
   width: number | undefined,
 ) => void;
-
-type SecondaryPanelResizeHandler = (size: number) => void;
 
 interface UseSecondaryPanelResizeArgs {
   isConversationCollapsed: boolean;
@@ -56,20 +48,19 @@ export function useSecondaryPanelResize({
   );
 
   const secondaryPanelRef = useRef<HTMLElement>(null!);
-  const secondaryResizablePanelRef = useRef<ImperativePanelHandle | null>(null);
-  const lastSecondaryPanelSizeRef = useRef(persistedWidthPercent);
+  const secondaryResizablePanelRef = useRef<PanelImperativeHandle>(null);
   const lastSwipeWidthRef = useRef<number | null>(null);
   const lastReportedWidthRef = useRef<number | undefined>(undefined);
   const appliedDragSequenceRef = useRef(dragCommit?.sequence ?? 0);
 
-  const handleSecondaryPanelPointerResize = useCallback(
-    (leadingFraction: number) => {
-      secondaryResizablePanelRef.current?.resize(
-        clampSecondaryPanelWidthPercent(
-          (1 - leadingFraction) * 100,
-          getMinimumSize(),
-        ),
+  const resizeToPercent = useCallback(
+    (percent: number) => {
+      const clamped = clampSecondaryPanelWidthPercent(
+        percent,
+        getMinimumSize(),
       );
+
+      secondaryResizablePanelRef.current?.resize(`${clamped}%`);
     },
     [getMinimumSize],
   );
@@ -77,30 +68,27 @@ export function useSecondaryPanelResize({
   const handleSecondaryPanelDragging = useCallback(
     (isDragging: boolean) => {
       setResizingPanelId(isDragging ? panelId : null);
-
-      if (!isDragging && lastSecondaryPanelSizeRef.current > 0) {
-        commitDraggedWidth({
-          widthAtom,
-          panelId,
-          widthPercent: clampSecondaryPanelWidthPercent(
-            lastSecondaryPanelSizeRef.current,
-            getMinimumSize(),
-          ),
-        });
-      }
     },
-    [
-      commitDraggedWidth,
-      getMinimumSize,
-      panelId,
-      setResizingPanelId,
-      widthAtom,
-    ],
+    [panelId, setResizingPanelId],
   );
 
+  const commitResize = useCallback(() => {
+    // INVARIANT: Pointer release can precede the final ResizeObserver notification.
+    const size = secondaryResizablePanelRef.current?.getSize().asPercentage;
+
+    if (size !== undefined && size > 0) {
+      commitDraggedWidth({
+        widthAtom,
+        panelId,
+        widthPercent: clampSecondaryPanelWidthPercent(size, getMinimumSize()),
+      });
+    }
+  }, [commitDraggedWidth, getMinimumSize, panelId, widthAtom]);
+
   const resizeHitTargetRef = usePanelResizeSnap({
-    onResize: handleSecondaryPanelPointerResize,
+    onResize: (leadingFraction) => resizeToPercent((1 - leadingFraction) * 100),
     onDragging: handleSecondaryPanelDragging,
+    onCommit: commitResize,
   });
 
   useEffect(() => {
@@ -124,12 +112,7 @@ export function useSecondaryPanelResize({
     }
 
     if (isSecondaryPanelOpen) {
-      panel.expand(
-        clampSecondaryPanelWidthPercent(
-          persistedWidthPercent,
-          getMinimumSize(),
-        ),
-      );
+      resizeToPercent(persistedWidthPercent);
 
       const nextWidth =
         secondaryPanelRef.current?.getBoundingClientRect().width;
@@ -140,7 +123,7 @@ export function useSecondaryPanelResize({
       panel.collapse();
     }
   }, [
-    getMinimumSize,
+    resizeToPercent,
     isSecondaryPanelOpen,
     onPanelWidthChange,
     persistedWidthPercent,
@@ -163,27 +146,14 @@ export function useSecondaryPanelResize({
       appliedDragSequenceRef.current = dragCommit.sequence;
     }
 
-    if (isDragCommit) {
-      if (!isSecondaryPanelOpen) {
-        lastSecondaryPanelSizeRef.current = persistedWidthPercent;
-      }
-
-      return;
-    }
-
-    lastSecondaryPanelSizeRef.current = persistedWidthPercent;
+    if (isDragCommit) return;
 
     if (isSecondaryPanelOpen && !renderAsDrawer && !isConversationCollapsed) {
-      secondaryResizablePanelRef.current?.resize(
-        clampSecondaryPanelWidthPercent(
-          persistedWidthPercent,
-          getMinimumSize(),
-        ),
-      );
+      resizeToPercent(persistedWidthPercent);
     }
   }, [
     dragCommit,
-    getMinimumSize,
+    resizeToPercent,
     isConversationCollapsed,
     isSecondaryPanelOpen,
     persistedWidthPercent,
@@ -205,15 +175,13 @@ export function useSecondaryPanelResize({
     },
   });
 
-  const handleSecondaryPanelResize = useCallback<SecondaryPanelResizeHandler>(
-    (size) => {
-      if (size <= 0) {
-        return;
-      }
-
-      lastSecondaryPanelSizeRef.current = size;
-
-      if (lastSwipeWidthRef.current === size) {
+  const handleSecondaryPanelResize = useCallback(
+    ({ asPercentage: size }: PanelSize) => {
+      if (
+        !Number.isFinite(size) ||
+        size <= 0 ||
+        lastSwipeWidthRef.current === size
+      ) {
         return;
       }
 
@@ -225,20 +193,6 @@ export function useSecondaryPanelResize({
     },
     [],
   );
-
-  useLayoutEffect(() => {
-    const panel =
-      secondaryPanelRef.current?.closest<HTMLElement>("[data-panel]");
-
-    const size = Number.parseFloat(panel?.style.flexGrow ?? "");
-
-    if (Number.isFinite(size)) handleSecondaryPanelResize(size);
-  }, [
-    handleSecondaryPanelResize,
-    isSecondaryPanelOpen,
-    panelId,
-    renderAsDrawer,
-  ]);
 
   return {
     handleSecondaryPanelResize,

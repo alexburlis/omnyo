@@ -324,7 +324,7 @@ export default () => [z.string().parse("full"), mini.string().parse("mini")];
       `const literal = "import.meta.url";
 const pattern = /import\\.meta\\.url/;
 const target = "./helper.mjs";
-export default async function plugin() {
+export default async function plugin(base = ".") {
   return {
     literal,
     pattern: pattern.test(literal),
@@ -332,6 +332,7 @@ export default async function plugin() {
     dirname: import.meta.dirname,
     filename: import.meta.filename,
     dynamic: (await import(target)).value,
+    template: (await import(\`\${base}/helper.mjs\`)).value,
   };
 }
 `,
@@ -369,6 +370,7 @@ export default async function plugin() {
       dirname: dirname(canonicalServerEntry),
       filename: canonicalServerEntry,
       dynamic: "helper",
+      template: "helper",
     });
   });
 

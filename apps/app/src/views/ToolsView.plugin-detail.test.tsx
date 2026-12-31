@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 
+import {
+  mockPanelMeasurements,
+  panelWidthPercent,
+} from "@/test/mocks/resizable-panels";
 import { createStore } from "jotai";
 import { splitLayoutAtom, maximizedPaneIdAtom } from "@/lib/split-layout/atoms";
 import type { ComponentProps, ReactNode } from "react";
@@ -58,12 +62,6 @@ import {
 vi.mock("@/components/layout/AppLayout", () => ({
   AppLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
-
-vi.mock("react-resizable-panels", async () =>
-  (await import("@/test/mocks/resizable-panels")).loadBrowserResizablePanels(
-    import.meta.url,
-  ),
-);
 
 const GITHUB_PLUGIN = makePluginListItem({
   id: "github",
@@ -1257,6 +1255,7 @@ describe("Omnyo Official plugin detail routing", () => {
         catalog: [catalogEntry],
       });
 
+      mockPanelMeasurements();
       renderWithProviders(
         <>
           <AppRoutes />
@@ -1279,10 +1278,13 @@ describe("Omnyo Official plugin detail routing", () => {
           : "Open GitHub details",
       });
 
-      const panels = Array.from(document.querySelectorAll("[data-panel]"));
+      const panels = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-panel]"),
+      );
+
       expect(panels).toHaveLength(2);
-      expect(panels[0]?.getAttribute("data-panel-size")).toBe("100.0");
-      expect(panels[1]?.getAttribute("data-panel-size")).toBe("0.0");
+      expect(panelWidthPercent(panels[0]!)).toBe(100);
+      expect(panelWidthPercent(panels[1]!)).toBe(0);
       const search = screen.getByRole("textbox", { name: searchLabel });
 
       if (installed) {
@@ -1318,8 +1320,8 @@ describe("Omnyo Official plugin detail routing", () => {
       expect(Array.from(document.querySelectorAll("[data-panel]"))).toEqual(
         panels,
       );
-      expect(panels[0]?.getAttribute("data-panel-size")).toBe("100.0");
-      expect(panels[1]?.getAttribute("data-panel-size")).toBe("0.0");
+      expect(panelWidthPercent(panels[0]!)).toBe(100);
+      expect(panelWidthPercent(panels[1]!)).toBe(0);
       expect(screen.getByRole("textbox", { name: searchLabel })).toBe(search);
 
       fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
@@ -1669,8 +1671,10 @@ describe("plugin removal confirmation", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "GitHub" })).toBeTruthy();
+    // INVARIANT: JSDOM places the panel separator at the default pointer coordinates (0, 0).
     fireEvent.pointerDown(
       screen.getByRole("button", { name: "GitHub actions" }),
+      { button: 0, pointerType: "mouse", clientX: 900, clientY: 40 },
     );
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Remove from Omnyo" }),

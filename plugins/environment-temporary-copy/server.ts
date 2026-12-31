@@ -14,6 +14,12 @@ import {
   type CopyRefPayload,
 } from "./contract.js";
 import { TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID } from "./provider-id.js";
+import {
+  retryCache,
+  refreshMessage,
+  RETENTION_MS,
+  type Retry,
+} from "./retries.js";
 
 const SNAPSHOT_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -465,21 +471,80 @@ export default async function temporaryCopyPlugin(
     return next;
   }
 
+  const retries = await retryCache(api, deleteRelays);
+
+  async function resumeOffset(
+    saved: Retry,
+    threadId: string,
+    signal: AbortSignal,
+  ) {
+    const { snapshotId, source, target, snapshot } = saved;
+
+    const digest = (hostId: string, length?: number) =>
+      host.call(
+        "relayDigest",
+        { snapshotId, ...(length ? { length } : {}) },
+        { hostId, signal, timeoutMs: SNAPSHOT_TIMEOUT_MS },
+      );
+
+    const original = await digest(source);
+
+    if (
+      !original ||
+      original.size !== snapshot.size ||
+      original.sha256 !== snapshot.sha256
+    )
+      throw new Error(
+        "The frozen source snapshot is missing or damaged. " +
+          refreshMessage(threadId),
+      );
+    const partial = await digest(target);
+
+    if (!partial || partial.size === 0 || partial.size > snapshot.size)
+      return 0;
+
+    const prefix =
+      partial.size === snapshot.size
+        ? original
+        : await digest(source, partial.size);
+
+    return prefix?.size === partial.size && prefix.sha256 === partial.sha256
+      ? partial.size
+      : 0;
+  }
+
+  async function relievePressure(error: unknown, hostId: string) {
+    return (
+      /ENOSPC|no space left on device|disk full/iu.test(errorMessage(error)) &&
+      (await retries.evictOldest(hostId))
+    );
+  }
+
   async function relay(args: {
     fromHostId: string;
     toHostId: string;
     snapshotId: string;
     size: number;
+    resumeAt?: number;
     signal?: AbortSignal;
     assertCopyAllowed?: () => void;
   }): Promise<void> {
     const signal = args.signal === undefined ? {} : { signal: args.signal };
 
-    for (let offset = 0; offset < args.size; offset += MAX_CHUNK_BYTES) {
-      const length = Math.min(MAX_CHUNK_BYTES, args.size - offset);
+    // INVARIANT: Leave room for RPC envelopes and concurrent events on the shared connection.
+    const chunkSize = Math.min(MAX_CHUNK_BYTES, 1024 * 1024);
+
+    for (
+      let offset = args.resumeAt ?? 0;
+      offset < args.size;
+      offset += chunkSize
+    ) {
+      const length = Math.min(chunkSize, args.size - offset);
 
       for (let attempt = 1; ; attempt += 1) {
         args.assertCopyAllowed?.();
+
+        let writing = false;
 
         try {
           const chunk = await host.call(
@@ -489,6 +554,7 @@ export default async function temporaryCopyPlugin(
           );
 
           args.assertCopyAllowed?.();
+          writing = true;
           await host.call(
             "appendRelay",
             { snapshotId: args.snapshotId, offset, ...chunk },
@@ -498,6 +564,29 @@ export default async function temporaryCopyPlugin(
           break;
         } catch (error) {
           if (attempt >= 2 || args.signal?.aborted === true) throw error;
+
+          if (writing) await relievePressure(error, args.toHostId);
+
+          if (
+            /host is not connected|host disconnected/iu.test(
+              errorMessage(error),
+            )
+          ) {
+            await new Promise<void>((resolve) => {
+              const signal = args.signal;
+
+              const done = () => {
+                clearTimeout(timer);
+                signal?.removeEventListener("abort", done);
+                resolve();
+              };
+
+              const timer = setTimeout(done, 2500);
+              signal?.addEventListener("abort", done, { once: true });
+            });
+            args.signal?.throwIfAborted();
+          }
+
           api.log.warn(
             `Retrying chunk ${offset} of ${args.snapshotId}: ${errorMessage(error)}`,
           );
@@ -516,7 +605,7 @@ export default async function temporaryCopyPlugin(
           await host.call("deleteRelay", { snapshotId }, { hostId });
         } catch (error) {
           api.log.warn(
-            `Could not delete relay file ${snapshotId} on ${hostId}; the host sweep removes it within a day: ${errorMessage(error)}`,
+            `Could not delete relay file ${snapshotId} on ${hostId}; the host will sweep stale files on later transfers: ${errorMessage(error)}`,
           );
         }
       }),
@@ -1140,10 +1229,18 @@ export default async function temporaryCopyPlugin(
         }
       }
 
-      const snapshotId = `${context.pathKey}-${context.attempt}`;
+      const threadId = context.thread.id;
+      let snapshotId = `${context.pathKey}-${context.attempt}`;
+      let claimed = false;
+      let pinned = false;
+      let created = false;
       const baseRef = `omnyo-base/${context.thread.id}`;
       let builtPath: string | null = null;
       let relayStarted = false;
+
+      let seed:
+        | { hostId: string; sourcePath: string; commit: string }
+        | undefined;
 
       try {
         context.report.step(
@@ -1168,88 +1265,175 @@ export default async function temporaryCopyPlugin(
               ]);
 
         assertCopyAllowed?.();
-        relayStarted = true;
+        const target = context.host.id;
 
-        const local = context.inputs.localSource;
-        let seedCommit: string | undefined;
+        const scope = JSON.stringify([
+          context.project.id,
+          sourceHostId,
+          sourcePath,
+          target,
+          worktree.branch.kind,
+          worktree.branch.kind === "named" ? worktree.branch.name : null,
+          includeLocalEdits,
+        ]);
 
-        if (local && includeLocalEdits === false) {
-          const base = await host.call(
-            "checkPrerequisites",
-            {
-              sourcePath,
-              branch: worktree.branch,
-              includeLocalEdits: false,
-              reportCommit: true,
-            },
-            { hostId: sourceHostId, signal: context.signal, timeoutMs: 15000 },
+        const saved = await retries.begin(threadId, scope);
+        claimed = true;
+        let snapshot: Retry["snapshot"];
+        let resumeAt = 0;
+
+        if (saved) {
+          pinned = true;
+          snapshotId = saved.snapshotId;
+          snapshot = saved.snapshot;
+          context.report.step(
+            "Resuming the original snapshot at " +
+              snapshot.commit.slice(0, 12) +
+              ". Later edits stay on the source.",
           );
+          resumeAt = await resumeOffset(saved, threadId, context.signal);
+        } else {
+          const local = context.inputs.localSource;
+          let seedCommit: string | undefined;
 
-          if (!base.ok)
-            throw new Error(
-              "The source no longer meets the copy requirements.",
-            );
-
-          if (base.commit) {
-            assertCopyAllowed?.();
-
-            const match = await host.call(
+          if (local && includeLocalEdits === false) {
+            const base = await host.call(
               "checkPrerequisites",
               {
-                sourcePath: local.path,
-                branch: { kind: "named", name: base.commit },
+                sourcePath,
+                branch: worktree.branch,
                 includeLocalEdits: false,
                 reportCommit: true,
               },
               {
-                hostId: context.host.id,
+                hostId: sourceHostId,
                 signal: context.signal,
                 timeoutMs: 15000,
               },
             );
 
-            if (match.ok && match.commit === base.commit)
-              seedCommit = base.commit;
+            if (!base.ok)
+              throw new Error(
+                "The source no longer meets the copy requirements.",
+              );
+
+            if (base.commit) {
+              assertCopyAllowed?.();
+
+              const match = await host.call(
+                "checkPrerequisites",
+                {
+                  sourcePath: local.path,
+                  branch: { kind: "named", name: base.commit },
+                  includeLocalEdits: false,
+                  reportCommit: true,
+                },
+                {
+                  hostId: context.host.id,
+                  signal: context.signal,
+                  timeoutMs: 15000,
+                },
+              );
+
+              if (match.ok && match.commit === base.commit)
+                seedCommit = base.commit;
+            }
+
+            assertCopyAllowed?.();
           }
 
+          seed =
+            local && seedCommit
+              ? {
+                  hostId: context.host.id,
+                  sourcePath: local.path,
+                  commit: seedCommit,
+                }
+              : undefined;
+
+          if (seed)
+            context.report.step(
+              "Building an isolated copy from the verified commit on this machine.",
+            );
+
+          relayStarted = true;
+          const expiresAt = Date.now() + RETENTION_MS;
+
+          const capture = () =>
+            host.call(
+              "createSnapshot",
+              {
+                snapshotId,
+                sourcePath: seed?.sourcePath ?? sourcePath,
+                branch: seed
+                  ? { kind: "named", name: seed.commit }
+                  : worktree.branch,
+                ...(includeLocalEdits === undefined
+                  ? {}
+                  : { includeLocalEdits }),
+              },
+              {
+                hostId: seed?.hostId ?? sourceHostId,
+                signal: context.signal,
+                timeoutMs: SNAPSHOT_TIMEOUT_MS,
+              },
+            );
+
+          snapshot = await capture().catch(async (error) => {
+            if (
+              context.signal.aborted ||
+              !(await relievePressure(error, seed?.hostId ?? sourceHostId))
+            )
+              throw error;
+            assertCopyAllowed?.();
+
+            return capture();
+          });
+
+          if (includeLocalEdits !== undefined && !snapshot.workspace)
+            throw new Error(
+              "The origin did not confirm the requested workspace snapshot. Update Omnyo there.",
+            );
+
+          if (seed && snapshot.commit !== seed.commit)
+            throw new Error("The worker returned the wrong commit.");
+
+          // INVARIANT: Check live edits before sealing the snapshot, never against a moving branch after relay.
           assertCopyAllowed?.();
-        }
 
-        const seed =
-          local && seedCommit
-            ? {
-                hostId: context.host.id,
-                sourcePath: local.path,
-                commit: seedCommit,
-              }
-            : undefined;
+          if (
+            (includeLocalEdits || seed) &&
+            snapshot.workspace &&
+            includeLocalEdits !== undefined
+          )
+            await host.call(
+              "verifySnapshot",
+              {
+                sourcePath,
+                branch: worktree.branch,
+                commit: snapshot.commit,
+                includeLocalEdits,
+                workspace: snapshot.workspace,
+              },
+              {
+                hostId: sourceHostId,
+                signal: context.signal,
+                timeoutMs: SNAPSHOT_TIMEOUT_MS,
+              },
+            );
+          assertCopyAllowed?.();
 
-        if (seed)
-          context.report.step(
-            "Building an isolated copy from the verified commit on this machine.",
-          );
-
-        const snapshot = await host.call(
-          "createSnapshot",
-          {
-            snapshotId,
-            sourcePath: seed?.sourcePath ?? sourcePath,
-            branch: seed
-              ? { kind: "named", name: seed.commit }
-              : worktree.branch,
-            ...(includeLocalEdits === undefined ? {} : { includeLocalEdits }),
-          },
-          {
-            hostId: seed?.hostId ?? sourceHostId,
-            signal: context.signal,
-            timeoutMs: SNAPSHOT_TIMEOUT_MS,
-          },
-        );
-
-        if (includeLocalEdits !== undefined && !snapshot.workspace) {
-          throw new Error(
-            "The origin did not confirm the requested workspace snapshot. Update Omnyo there.",
-          );
+          if (!seed) {
+            await retries.save(threadId, {
+              snapshotId,
+              scope,
+              source: sourceHostId,
+              target,
+              snapshot,
+              expiresAt,
+            });
+            pinned = true;
+          }
         }
 
         if (snapshot.workspace?.setup && !destination?.setupShell) {
@@ -1260,15 +1444,13 @@ export default async function temporaryCopyPlugin(
           );
         }
 
-        if (seed && snapshot.commit !== seed.commit)
-          throw new Error("The worker returned the wrong commit.");
-
         if (!seed)
           await relay({
             fromHostId: sourceHostId,
             toHostId: context.host.id,
             snapshotId,
             size: snapshot.size,
+            resumeAt,
             signal: context.signal,
             ...(assertCopyAllowed ? { assertCopyAllowed } : {}),
           });
@@ -1295,27 +1477,11 @@ export default async function temporaryCopyPlugin(
 
         builtPath = path;
 
-        if (includeLocalEdits !== undefined && snapshot.workspace) {
-          if (!verified)
-            throw new Error(
-              "The destination did not verify both Git trees. Update Omnyo there.",
-            );
-          await host.call(
-            "verifySnapshot",
-            {
-              sourcePath,
-              branch: worktree.branch,
-              commit: snapshot.commit,
-              includeLocalEdits,
-              workspace: snapshot.workspace,
-            },
-            {
-              hostId: sourceHostId,
-              signal: context.signal,
-              timeoutMs: SNAPSHOT_TIMEOUT_MS,
-            },
+        if (includeLocalEdits !== undefined && !verified)
+          throw new Error(
+            "The destination did not verify both Git trees. Update Omnyo there.",
           );
-        }
+        assertCopyAllowed?.();
 
         const record: CopyRecord = {
           threadId: context.thread.id,
@@ -1330,6 +1496,7 @@ export default async function temporaryCopyPlugin(
 
         await refreshHostNames();
         await saveRecord(record);
+        created = true;
 
         return {
           status: "created",
@@ -1354,8 +1521,17 @@ export default async function temporaryCopyPlugin(
           message: `Could not copy the project: ${errorMessage(error)}`,
         };
       } finally {
-        if (relayStarted)
-          await deleteRelays([sourceHostId, context.host.id], snapshotId);
+        if (claimed)
+          await retries.finish(
+            threadId,
+            pinned && !created && !context.signal.aborted,
+          );
+
+        if (relayStarted && !pinned)
+          await deleteRelays(
+            seed ? [context.host.id] : [sourceHostId, context.host.id],
+            snapshotId,
+          );
       }
     },
     async remove(context) {
@@ -1572,6 +1748,42 @@ export default async function temporaryCopyPlugin(
       description:
         "A chat moved to a free machine without the project runs in a temporary copy. Its commits return to the original checkout after every turn and before the copy is deleted; sync does it now. run runs a command on the original machine, such as an Xcode build, git push or a release, and brings back the commits it made; pull brings back commits from a detached run.",
       commands: {
+        refresh: cliCommand({
+          summary:
+            "Discard a failed startup snapshot so Continue captures the latest files",
+          positionals: [
+            {
+              name: "thread-id",
+              description: "The failed chat",
+              required: true,
+            },
+          ],
+          options: {},
+          async run(input, ctx) {
+            const threadId = input.positionals["thread-id"];
+
+            if (
+              ctx.experimental_copyHandoff ||
+              ctx.experimental_callerUser?.role !== "owner"
+            )
+              throw new PluginCliError(
+                "Only the owner can refresh a failed snapshot.",
+                { code: "owner_only" },
+              );
+            const thread = await api.sdk.threads.get({ threadId });
+
+            if (thread.status !== "error" || !(await retries.discard(threadId)))
+              throw new PluginCliError(
+                "Only a paused, failed chat can refresh its snapshot.",
+                { code: "busy" },
+              );
+
+            return {
+              exitCode: 0,
+              stdout: "Continue the chat to capture the latest workspace.",
+            };
+          },
+        }),
         sync: cliCommand({
           summary: "Copy this chat's commits back to its original checkout now",
           positionals: [

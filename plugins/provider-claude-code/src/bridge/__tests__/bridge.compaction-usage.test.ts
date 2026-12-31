@@ -23,8 +23,10 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 
 import { handleLine } from "../bridge.js";
-
-type SdkResultUsage = Extract<SDKMessage, { type: "result" }>["usage"];
+import {
+  createResultUsage,
+  type SdkResultUsage,
+} from "./bridge-test-harness.js";
 
 type BridgeHarness = ReturnType<typeof createBridgeJsonRpcTestHarness>;
 
@@ -69,8 +71,6 @@ const CANONICAL_OPTIONS: Record<string, JsonValue> = {
   instructions: "test",
   providerOptions: { workflowsEnabled: false },
 };
-
-const ZERO_USAGE = { input: 0, output: 0, read: 0, write: 0 };
 
 const NEXT_TURN_USAGE = { input: 4, output: 6, read: 3_000, write: 50 };
 
@@ -123,24 +123,6 @@ function createControlledQuery(prompts: AsyncIterable<SDKUserMessage>): {
       finish: () => push({ value: undefined, done: true }),
       prompts,
     },
-  };
-}
-
-function resultUsage(counts: typeof ZERO_USAGE): SdkResultUsage {
-  return {
-    cache_creation: {
-      ephemeral_1h_input_tokens: counts.write,
-      ephemeral_5m_input_tokens: 0,
-    },
-    cache_creation_input_tokens: counts.write,
-    cache_read_input_tokens: counts.read,
-    inference_geo: "",
-    input_tokens: counts.input,
-    iterations: [],
-    output_tokens: counts.output,
-    server_tool_use: { web_fetch_requests: 0, web_search_requests: 0 },
-    service_tier: "standard",
-    speed: "standard",
   };
 }
 
@@ -217,11 +199,12 @@ function assistantText(sessionId: string): SDKMessage {
       container: null,
       content: [{ type: "text", text: "Continuing.", citations: null }],
       context_management: null,
+      diagnostics: null,
       model: "claude-opus-5-5",
       stop_details: null,
       stop_reason: "end_turn",
       stop_sequence: null,
-      usage: resultUsage(NEXT_TURN_USAGE),
+      usage: createResultUsage(NEXT_TURN_USAGE),
     },
     parent_tool_use_id: null,
     uuid: "00000000-0000-4000-8000-000000000013",
@@ -349,7 +332,7 @@ describe("standalone /compact usage from Claude Code telemetry", () => {
     query.emit(statusMessage(threadId, true));
     query.emit(compactBoundary(threadId));
     query.emit(statusMessage(threadId, false));
-    query.emit(successResult(threadId, resultUsage(ZERO_USAGE)));
+    query.emit(successResult(threadId, createResultUsage()));
   }
 
   async function startNextTurn(
@@ -367,7 +350,7 @@ describe("standalone /compact usage from Claude Code telemetry", () => {
     await query.prompts[Symbol.asyncIterator]().next();
     await bridge.waitForResponse(3);
     query.emit(assistantText(threadId));
-    query.emit(successResult(threadId, resultUsage(NEXT_TURN_USAGE)));
+    query.emit(successResult(threadId, createResultUsage(NEXT_TURN_USAGE)));
     await bridge.flushWork();
   }
 

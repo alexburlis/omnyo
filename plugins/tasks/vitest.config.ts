@@ -24,7 +24,7 @@ export default defineConfig({
   test: {
     silent: "passed-only",
     testTimeout: 20_000,
-    experimental: { fsModuleCache: true },
+    fsModuleCache: true,
     unstubGlobals: true,
     unstubEnvs: true,
     setupFiles: ["./vitest.setup.ts"],

@@ -108,10 +108,14 @@ function countInotifyWatches(): number {
 }
 
 async function measureWorkspaceRootWatch(root: string): Promise<{
-  ignore: string[] | undefined;
+  ignore: parcelWatcher.Options["ignore"];
   watches: number;
 }> {
-  const seenOptions: Array<{ dir: string; ignore: string[] | undefined }> = [];
+  const seenOptions: Array<{
+    dir: string;
+    ignore: parcelWatcher.Options["ignore"];
+  }> = [];
+
   vi.spyOn(parcelWatcher, "subscribe").mockImplementation(
     async (dir, cb, opts) => {
       seenOptions.push({ dir, ignore: opts?.ignore });

@@ -2753,6 +2753,8 @@ body.sidebar-resizing [data-sidebar="panel"] {
  * through intermediate layouts per frame. Opacity/visibility
  * transitions are preserved for open/close animations.
  */
-[data-panel-group]:has([data-resize-handle-active]) [data-panel] {
+[data-group][data-resizing] > [data-panel],
+[data-group]:has(> [data-panel-resize-snap-handle][data-dragging])
+  > [data-panel] {
   transition-property: opacity;
 }

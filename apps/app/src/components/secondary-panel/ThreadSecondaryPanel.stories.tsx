@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { PanelGroup } from "react-resizable-panels";
+import { Group } from "react-resizable-panels";
 import {
   ThreadSecondaryPanel,
   type SecondaryPanelFixedTab,
@@ -123,7 +123,9 @@ function PanelStage({
         width === "shelf" ? "w-[299px]" : "w-full max-w-[640px]"
       } ${height === "info" ? "h-[520px]" : "h-[160px]"}`}
     >
-      <PanelGroup direction="horizontal">{children}</PanelGroup>
+      <Group orientation="horizontal" disableCursor>
+        {children}
+      </Group>
     </div>
   );
 }
