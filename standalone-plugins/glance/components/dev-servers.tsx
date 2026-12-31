@@ -1056,23 +1056,7 @@ function DevServerChips({
         trigger={
           <span title={label} className="inline-flex items-center gap-1">
             <Icon name="Server" className="size-4" aria-hidden="true" />
-            <StatusDot
-              tone={
-                error
-                  ? "warning"
-                  : views.some(({ view }) => statusTones[view.state] === "error")
-                    ? "error"
-                    : unavailable
-                      ? "neutral"
-                      : single
-                        ? statusTones[single.view.state]
-                        : running === views.length
-                          ? "active"
-                          : "warning"
-              }
-              className="size-2"
-            />
-            {views.length > 1 && <span className="tabular-nums">{views.length}</span>}
+            <span className="tabular-nums">{views.length}</span>
           </span>
         }
       >
