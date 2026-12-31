@@ -26,13 +26,18 @@ import {
   createBooleanPreferenceAtom,
   createJsonLocalStorage,
 } from "@/lib/browser-storage";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   arrangement,
+  DEFAULT_OVERFLOW_TOOL_WIDTH_PX,
   defaultSide,
+  OVERFLOW_UNFOLD_HYSTERESIS_PX,
   place,
   placements,
+  selectOverflowedTools,
   validLayout,
   type Layout,
+  type OverflowToolInput,
   type Placement,
   type Side,
   type Tool,
@@ -64,17 +69,345 @@ interface Slot extends Tool {
   mount: (node: HTMLDivElement | null) => void;
 }
 
-function useToolbarState(narrow: boolean, arranged: boolean) {
+const EMPTY_OVERFLOWED: ReadonlySet<string> = new Set();
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+
+  return true;
+}
+
+function isHiddenByAria(element: Element, stopAt: Element): boolean {
+  let current: Element | null = element;
+
+  while (current && current !== stopAt) {
+    if (current.getAttribute("aria-hidden") === "true") return true;
+    current = current.parentElement;
+  }
+
+  return false;
+}
+
+function measureToolWidth(
+  node: HTMLElement,
+  id: string,
+): { width: number; iconCollapsed: boolean } {
+  if (node.getBoundingClientRect().width <= 0 && node.offsetWidth <= 0) {
+    return { width: 0, iconCollapsed: false };
+  }
+
+  if (id === "Model") {
+    let iconCollapsed = false;
+
+    const trigger = node.querySelector<HTMLElement>(
+      "[data-model-trigger-collapsible]",
+    );
+
+    if (trigger) {
+      const labelNodes = Array.from(
+        trigger.querySelectorAll<HTMLElement>(
+          "[data-promptbox-full-label], [data-promptbox-compact-label], [data-model-trigger-single-label], [data-promptbox-compact-chip], [data-model-picker-reasoning-same]",
+        ),
+      ).filter((el) => !isHiddenByAria(el, trigger));
+
+      if (
+        labelNodes.length > 0 &&
+        labelNodes.every((el) => getComputedStyle(el).display === "none")
+      ) {
+        iconCollapsed = true;
+      }
+    }
+
+    const favoritesBar = node.querySelector<HTMLElement>(
+      "[data-model-favorites-bar]",
+    );
+
+    const target = favoritesBar
+      ? (node.querySelector<HTMLElement>(
+          "[data-favorite-track-root] > :not([aria-hidden]) > *",
+        ) ?? node)
+      : node;
+
+    const rectWidth = target.getBoundingClientRect().width;
+
+    let width = Math.ceil(
+      Math.max(rectWidth, target.offsetWidth, target.scrollWidth),
+    );
+
+    if (!iconCollapsed) {
+      const textSpans = Array.from(
+        target.querySelectorAll<HTMLElement>(
+          "[data-promptbox-full-label], [data-promptbox-compact-label], [data-model-trigger-single-label]",
+        ),
+      ).filter((el) => !isHiddenByAria(el, target));
+
+      for (const span of textSpans) {
+        if (getComputedStyle(span).display === "none") continue;
+        const deficit = span.scrollWidth - span.clientWidth;
+
+        if (deficit > 1) width += Math.ceil(deficit);
+      }
+    }
+
+    return { width, iconCollapsed };
+  }
+
+  const rectWidth = node.getBoundingClientRect().width;
+
+  let width = Math.ceil(
+    Math.max(rectWidth, node.offsetWidth, node.scrollWidth),
+  );
+
+  if (id === "Send") {
+    const chevron = node.querySelector<HTMLElement>(
+      '[data-promptbox-send-menu] [aria-label="Send options"]',
+    );
+
+    if (chevron) {
+      const chevronWidth = chevron.getBoundingClientRect().width;
+
+      if (chevronWidth < 24) width += Math.ceil(24 - chevronWidth);
+    }
+  }
+
+  return { width, iconCollapsed: false };
+}
+
+function measureFixedExtraItems(container: Element): {
+  width: number;
+  count: number;
+} {
+  let width = 0;
+  let count = 0;
+
+  for (const child of container.children) {
+    if (!(child instanceof HTMLElement)) continue;
+
+    if (child.hasAttribute("data-tool-id")) continue;
+
+    if (
+      child.classList.contains("contents") ||
+      getComputedStyle(child).display === "contents"
+    ) {
+      const nested = measureFixedExtraItems(child);
+      width += nested.width;
+      count += nested.count;
+      continue;
+    }
+
+    const itemWidth = Math.ceil(
+      Math.max(
+        child.getBoundingClientRect().width,
+        child.offsetWidth,
+        child.scrollWidth,
+      ),
+    );
+
+    if (itemWidth > 0) {
+      width += itemWidth;
+      count += 1;
+    }
+  }
+
+  return { width, count };
+}
+
+function measureFixedExtraWidth(lanes: HTMLElement[], gap: number): number {
+  let totalWidth = 0;
+  let totalCount = 0;
+
+  for (const lane of lanes) {
+    const { width, count } = measureFixedExtraItems(lane);
+    totalWidth += width;
+    totalCount += count;
+  }
+
+  return totalWidth + totalCount * gap;
+}
+
+function useToolbarOverflow({
+  enabled,
+  arranged,
+  narrow,
+  rowRef,
+  layout,
+  tools,
+  slotVersion,
+}: {
+  enabled: boolean;
+  arranged: boolean;
+  narrow: boolean;
+  rowRef?: React.RefObject<HTMLDivElement | null>;
+  layout: Layout;
+  tools: readonly Slot[];
+  slotVersion: number;
+}): ReadonlySet<string> {
+  const widthCacheRef = useRef(new Map<string, number>());
+
+  const [overflowed, setOverflowed] = useState<ReadonlySet<string>>(
+    () => EMPTY_OVERFLOWED,
+  );
+
+  const active = enabled && arranged && rowRef !== undefined;
+
+  useLayoutEffect(() => {
+    const registeredIds = new Set(tools.map((tool) => tool.id));
+
+    for (const key of widthCacheRef.current.keys()) {
+      if (!registeredIds.has(key)) widthCacheRef.current.delete(key);
+    }
+
+    const row = rowRef?.current;
+
+    if (!active || !row) {
+      setOverflowed((current) =>
+        current.size === 0 ? current : EMPTY_OVERFLOWED,
+      );
+
+      return;
+    }
+
+    const toolsById = new Map(tools.map((tool) => [tool.id, tool]));
+
+    const leftLane = row.querySelector<HTMLElement>(
+      ':scope > [data-composer-side="left"]',
+    );
+
+    const rightLane = row.querySelector<HTMLElement>(
+      ':scope > [data-composer-side="right"]',
+    );
+
+    const lanes = [leftLane, rightLane].filter(
+      (lane): lane is HTMLElement => lane !== null,
+    );
+
+    const measure = () => {
+      const style = getComputedStyle(row);
+      const padLeft = parseFloat(style.paddingLeft) || 0;
+      const padRight = parseFloat(style.paddingRight) || 0;
+      const availableWidth = row.clientWidth - padLeft - padRight;
+
+      if (availableWidth <= 0) {
+        setOverflowed((current) =>
+          current.size === 0 ? current : EMPTY_OVERFLOWED,
+        );
+
+        return;
+      }
+
+      const gap = parseFloat(style.columnGap || style.gap) || 4;
+      const measuredWidths = new Map<string, number>();
+      let modelIconCollapsed = false;
+
+      const inlineNodes = row.querySelectorAll<HTMLElement>("[data-tool-id]");
+
+      for (const node of inlineNodes) {
+        const id = node.dataset.toolId;
+
+        if (!id) continue;
+        const measured = measureToolWidth(node, id);
+        measuredWidths.set(id, measured.width);
+
+        if (measured.width > 0) widthCacheRef.current.set(id, measured.width);
+
+        if (id === "Model" && measured.iconCollapsed) modelIconCollapsed = true;
+      }
+
+      const fixedExtraWidth = measureFixedExtraWidth(lanes, gap);
+      const candidates: OverflowToolInput[] = [];
+
+      for (const side of ["left", "right"] as const) {
+        for (const id of layout[side]) {
+          const tool = toolsById.get(id);
+
+          if (!tool) continue;
+
+          if (!tool.required && tool.fold && narrow) continue;
+          const freshWidth = measuredWidths.get(id);
+
+          const width =
+            freshWidth !== undefined
+              ? freshWidth
+              : overflowed.has(id)
+                ? (widthCacheRef.current.get(id) ??
+                  DEFAULT_OVERFLOW_TOOL_WIDTH_PX)
+                : 0;
+
+          candidates.push({
+            id: tool.id,
+            fold: tool.fold,
+            required: tool.required,
+            width,
+            side,
+          });
+        }
+      }
+
+      const next = selectOverflowedTools({
+        availableWidth,
+        fixedExtraWidth,
+        gap,
+        tools: candidates,
+        previousOverflowed: overflowed,
+        unfoldHysteresisPx: OVERFLOW_UNFOLD_HYSTERESIS_PX,
+        forceFoldAll: modelIconCollapsed,
+      });
+
+      if (!sameSet(overflowed, next)) setOverflowed(next);
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+
+    for (const lane of lanes) observer.observe(lane);
+
+    for (const node of row.querySelectorAll<HTMLElement>("[data-tool-id]")) {
+      observer.observe(node);
+    }
+
+    return () => observer.disconnect();
+  }, [active, narrow, rowRef, layout, tools, slotVersion, overflowed]);
+
+  return active ? overflowed : EMPTY_OVERFLOWED;
+}
+
+function useToolbarState(
+  narrow: boolean,
+  arranged: boolean,
+  enabled: boolean,
+  rowRef?: React.RefObject<HTMLDivElement | null>,
+) {
   const minimalist = useMinimalist();
   const legacy = useAtomValue(legacyControls);
   const [saved, save] = useAtom(preference);
   const [tools, setTools] = useState<Slot[]>([]);
+  const [slotVersion, setSlotVersion] = useState(0);
+  const slotNodesRef = useRef(new Map<string, HTMLDivElement>());
 
   const register = useCallback((tool: Slot) => {
-    setTools((current) => [...current, tool]);
+    const wrappedMount = (node: HTMLDivElement | null) => {
+      const prev = slotNodesRef.current.get(tool.id) ?? null;
 
-    return () =>
-      setTools((current) => current.filter((entry) => entry !== tool));
+      if (node !== null) slotNodesRef.current.set(tool.id, node);
+      else slotNodesRef.current.delete(tool.id);
+      tool.mount(node);
+
+      if (node !== null && node !== prev) setSlotVersion((v) => v + 1);
+    };
+
+    setTools((current) => [...current, { ...tool, mount: wrappedMount }]);
+
+    return () => {
+      slotNodesRef.current.delete(tool.id);
+      setTools((current) => current.filter((entry) => entry.id !== tool.id));
+    };
   }, []);
 
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
@@ -90,6 +423,16 @@ function useToolbarState(narrow: boolean, arranged: boolean) {
     [tools, saved, legacy, minimalist],
   );
 
+  const overflowed = useToolbarOverflow({
+    enabled,
+    arranged,
+    narrow,
+    rowRef,
+    layout,
+    tools,
+    slotVersion,
+  });
+
   const move = useCallback(
     (id: string, dest: Placement, before?: string) => {
       save(place(layout, id, dest, before));
@@ -100,6 +443,7 @@ function useToolbarState(narrow: boolean, arranged: boolean) {
   return useMemo(
     () => ({
       layout,
+      overflowed,
       tools,
       register,
       target,
@@ -115,6 +459,7 @@ function useToolbarState(narrow: boolean, arranged: boolean) {
     }),
     [
       layout,
+      overflowed,
       tools,
       register,
       target,
@@ -146,7 +491,7 @@ export function ComposerToolbar({
   arranged?: boolean;
   rowRef?: React.RefObject<HTMLDivElement | null>;
 }) {
-  const toolbar = useToolbarState(narrow, arranged);
+  const toolbar = useToolbarState(narrow, arranged, enabled, rowRef);
   const { setPanel } = toolbar;
   useLayoutEffect(() => {
     const row = rowRef?.current;
@@ -378,7 +723,10 @@ function useReorder(id: string, enabled: boolean) {
 
       const ids = toolbar.layout[side].filter((key) =>
         toolbar.tools.some(
-          (tool) => tool.id === key && !(tool.fold && toolbar.narrow),
+          (tool) =>
+            tool.id === key &&
+            !(tool.fold && toolbar.narrow) &&
+            !toolbar.overflowed.has(key),
         ),
       );
 
@@ -416,6 +764,7 @@ export function ComposerControl({
   fold = false,
   overflow = false,
   required = false,
+  shrinkable = false,
 }: {
   name: string;
   id?: string;
@@ -423,6 +772,7 @@ export function ComposerControl({
   fold?: boolean;
   overflow?: boolean;
   required?: boolean;
+  shrinkable?: boolean;
 }) {
   const toolbar = useComposerToolbar();
   const [slot, mount] = useState<HTMLDivElement | null>(null);
@@ -430,13 +780,15 @@ export function ComposerControl({
   const present = children != null && children !== false;
   useLayoutEffect(() => {
     if (register && present)
-      return register({ id, name, fold, overflow, mount });
-  }, [register, id, name, fold, overflow, present]);
+      return register({ id, name, fold, overflow, required, mount });
+  }, [register, id, name, fold, overflow, required, present]);
   const side = toolbar?.layout.left.includes(id) ? "left" : "right";
 
   const inMenu =
     !required &&
-    (toolbar?.layout.more.includes(id) || (fold && toolbar?.narrow));
+    (toolbar?.layout.more.includes(id) ||
+      (fold && toolbar?.narrow) ||
+      Boolean(toolbar?.overflowed.has(id)));
 
   const gestures = useReorder(id, Boolean(toolbar?.arranged && !inMenu));
 
@@ -455,8 +807,14 @@ export function ComposerControl({
         shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
       >
         <div
-          className="flex min-w-0 shrink-0 touch-none items-center empty:hidden has-[>[data-plugin-composer-action]>[data-omnyo-plugin-root]:empty]:hidden has-[>[data-plugin-composer-status]>[data-omnyo-plugin-root]:empty]:hidden has-[>[data-composer-machine]:empty]:hidden data-dragging:opacity-40 data-[drop=left]:shadow-[-2px_0_var(--ring)] data-[drop=right]:shadow-[2px_0_var(--ring)]"
+          className={cn(
+            "flex min-w-0 touch-none items-center empty:hidden has-[>[data-plugin-composer-action]>[data-omnyo-plugin-root]:empty]:hidden has-[>[data-plugin-composer-status]>[data-omnyo-plugin-root]:empty]:hidden has-[>[data-composer-machine]:empty]:hidden data-dragging:opacity-40 data-[drop=left]:shadow-[-2px_0_var(--ring)] data-[drop=right]:shadow-[2px_0_var(--ring)]",
+            shrinkable
+              ? "max-w-full shrink has-[>[data-model-favorites-bar]]:flex-1"
+              : "shrink-0",
+          )}
           data-composer-control={name}
+          data-composer-shrinkable={shrinkable ? "" : undefined}
           data-tool-id={id}
           data-side={side}
           {...gestures}
