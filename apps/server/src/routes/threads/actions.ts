@@ -172,6 +172,12 @@ function toQueuedMessageOrderResponse(
         "invalid_request",
         "Queued messages with different execution options cannot be grouped",
       );
+    case "independent_wait":
+      throw new ApiError(
+        409,
+        "invalid_request",
+        "This wait needs its own turn and cannot be grouped.",
+      );
   }
 }
 
@@ -207,6 +213,12 @@ function toQueuedMessageGroupBoundaryResponse(
         409,
         "invalid_request",
         "Queued messages with different execution options cannot be grouped",
+      );
+    case "independent_wait":
+      throw new ApiError(
+        409,
+        "invalid_request",
+        "This wait needs its own turn and cannot be grouped.",
       );
   }
 }

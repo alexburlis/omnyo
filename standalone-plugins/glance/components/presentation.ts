@@ -1,7 +1,7 @@
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import type { CardStatus } from "../contract";
 import type { ServerView } from "./inbox-views";
-import { cleanOverviewText } from "./overview";
+import { cleanOverviewText, distinctOverviewText } from "./overview";
 
 export type PresentationStatus =
   | CardStatus
@@ -98,10 +98,29 @@ export function formatNextActors(status: PresentationStatus, work: WorkSummary):
   return null;
 }
 
+function openPresentation(
+  source: PresentationSource,
+  reason: string | null,
+  work: WorkSummary | null,
+): CardPresentation {
+  const detail = distinctOverviewText(reason, "Open");
+  const showResult = !detail && source.status === "done" && !source.stale;
+
+  return {
+    status: "open",
+    headline: detail ?? (showResult ? source.headline : currentHeadlines.open),
+    blocker: null,
+    next: work && workStatus(work, source) === "open" ? formatNextActors("open", work) : null,
+    lastReported: showResult ? null : { headline: source.headline, next: source.next ?? null },
+  };
+}
+
 function workPresentation(source: PresentationSource, work: WorkSummary): CardPresentation {
   const status = workStatus(work, source);
 
   if (status === source.status) return updatedStatus(source, status);
+
+  if (status === "open") return openPresentation(source, work.primary.reason.text, work);
 
   return {
     ...updatedStatus(source, status),
@@ -175,6 +194,8 @@ export function cardPresentation(
     const cleanedSourceHeadline = cleanOverviewText(source.headline);
 
     const status = serverStatus(view, work);
+
+    if (status === "open") return openPresentation(source, cleanedViewReason, work);
 
     const previous =
       status !== source.status && !(status === "finished" && source.status === "done");

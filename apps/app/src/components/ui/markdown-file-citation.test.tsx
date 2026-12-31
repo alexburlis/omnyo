@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import type { OmnyoRealtimeSubscribeArgsUnion } from "@omnyo/sdk/browser";
 import { MemoryRouter } from "react-router-dom";
 import { RouteNavigationProvider } from "./app-route-anchor";
 import {
@@ -58,14 +59,35 @@ function Reply({
 }
 
 function display(text: string, streaming = false) {
-  return renderSlot(
+  let hostId = "host_a";
+  const moves = new Set<() => void>();
+
+  const view = renderSlot(
     { component: Reply },
     { text, streaming },
     {
       sdk: {
+        subscribe: (options: OmnyoRealtimeSubscribeArgsUnion) => {
+          if (options.event !== "thread:changed") return () => {};
+
+          const notify = () => {
+            options.callback({
+              type: "changed",
+              entity: "thread",
+              id: "thr_example",
+              changes: ["environment-changed"],
+            });
+          };
+
+          moves.add(notify);
+
+          return () => {
+            moves.delete(notify);
+          };
+        },
         threads: {
           storageLocation: async ({ threadId }) => ({
-            hostId: "host_a",
+            hostId,
             storageRootPath: "/host/thread-storage/" + threadId,
           }),
         },
@@ -79,6 +101,14 @@ function display(text: string, streaming = false) {
       },
     },
   );
+
+  return Object.assign(view, {
+    moveTo(nextHostId: string) {
+      hostId = nextHostId;
+
+      for (const notify of moves) notify();
+    },
+  });
 }
 
 afterEach(cleanup);
@@ -100,6 +130,27 @@ describe("Codex file citations", () => {
         method: "experimental_openFilePreview",
         options: expect.objectContaining({
           target: { kind: "host", hostId: "host_a", path },
+        }),
+      }),
+    );
+  });
+
+  it("opens a mounted citation on the new host after a chat move", async () => {
+    const view = display(output);
+    await view.findByRole("link");
+    act(() => view.moveTo("host_b"));
+    await waitFor(() => {
+      expect(view.sdkCalls).toContainEqual({
+        method: "hosts.pathsExist",
+        args: [expect.objectContaining({ hostId: "host_b", paths: [path] })],
+      });
+    });
+    fireEvent.click(await view.findByRole("link"));
+    expect(view.navigateCalls).toContainEqual(
+      expect.objectContaining({
+        method: "experimental_openFilePreview",
+        options: expect.objectContaining({
+          target: { kind: "host", hostId: "host_b", path },
         }),
       }),
     );

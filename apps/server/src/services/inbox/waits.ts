@@ -22,6 +22,7 @@ import {
   type DbConnection,
   type DbQueryConnection,
   type TerminalSessionRow,
+  type QueuedThreadMessageRow,
 } from "@omnyo/db";
 import {
   INBOX_AGENT_WAIT_CAP_MS,
@@ -49,6 +50,7 @@ import {
   consumeResults,
   deleteWakeRows,
   findWaitsByDispatchQueuedMessage,
+  isCurrentWake,
   findWaitsByKey,
   findWaitsByMarker,
   getOpenTurnMark,
@@ -1390,6 +1392,7 @@ export async function dispatchWake(
         patch: {
           status: args.phase === "evaluate" ? "evaluating" : "dispatched",
           dispatchKey: `${initial.id}:${initial.generation}:${args.phase}`,
+          dispatchRequestId: null,
         },
         now: args.now,
       });
@@ -1449,7 +1452,10 @@ export function linkDispatchedQueueRows(
   db: DbQueryConnection,
   args: {
     threadId: string;
-    rows: readonly { id: string; payloadKind: string }[];
+    rows: readonly Pick<
+      QueuedThreadMessageRow,
+      "id" | "payloadKind" | "retryOfTurnRequestId" | "retryAttempt"
+    >[];
     requestId: string;
     now: number;
   },
@@ -1458,14 +1464,27 @@ export function linkDispatchedQueueRows(
     db,
     args.rows.map((row) => row.id),
   ))
-    updateWait(db, wait.id, { dispatchRequestId: args.requestId }, args.now);
+    if (
+      wait.threadId === args.threadId &&
+      wait.dispatchRequestId === null &&
+      isCurrentWake(wait)
+    )
+      updateWait(db, wait.id, { dispatchRequestId: args.requestId }, args.now);
 
-  if (args.rows.some((row) => row.payloadKind === "retry"))
-    claimRetryForRequest(db, {
-      threadId: args.threadId,
-      requestId: args.requestId,
-      now: args.now,
-    });
+  for (const row of args.rows)
+    if (
+      row.payloadKind === "retry" &&
+      row.retryOfTurnRequestId !== null &&
+      row.retryAttempt !== null
+    )
+      claimRetryForRequest(db, {
+        threadId: args.threadId,
+        requestId: args.requestId,
+        retryOfRequestId: row.retryOfTurnRequestId,
+        attempt: row.retryAttempt,
+        queuedMessageId: row.id,
+        now: args.now,
+      });
 }
 
 export function settleDeletedWakeWaits(

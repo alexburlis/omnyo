@@ -87,6 +87,14 @@ function fixture(t, enabled = true) {
   };
 }
 
+test("forwards the queued stability command", async (t) => {
+  const context = fixture(t);
+  const command = ["pnpm", "run", "check:stability"];
+  const result = await queueYield(["stable", "600", "--", ...command], context);
+  assert.equal(result.action, "yieldUntil");
+  assert.deepEqual(context.launches[0].slice(-3), command);
+});
+
 test("explicit waits return a terminal handle for the provider without registering a second wake", async (t) => {
   const context = fixture(t);
   const result = await queueYield(args, context);

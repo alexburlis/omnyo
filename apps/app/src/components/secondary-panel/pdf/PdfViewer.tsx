@@ -215,7 +215,7 @@ export function PdfViewer({
     const next =
       direction > 0
         ? steps.find((z) => z > ratio + 0.001)
-        : steps.findLast((z) => z < ratio - 0.001);
+        : [...steps].reverse().find((z) => z < ratio - 0.001);
 
     if (next !== undefined) setZoom(next);
   }

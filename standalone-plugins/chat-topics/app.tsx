@@ -1748,6 +1748,7 @@ function ChatList(props: PluginThreadListProps) {
             ) : (
               <ListMotion
                 scopeKey={scopeKey}
+                activeId={effectiveActiveThreadId}
                 motionOrder={motionOrder}
                 orderFrozen={orderFreeze.frozen}
                 className="ct-space"
