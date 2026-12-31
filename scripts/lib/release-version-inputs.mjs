@@ -204,6 +204,7 @@ const unpackagedInputs = new Set([
   "scripts/queue-overlap.mjs",
   "scripts/queue-yield.mjs",
   "scripts/remove-typescript-comments.mjs",
+  "scripts/review-bb.mjs",
   "scripts/run-parallel.mjs",
   "scripts/start-omnyo-launcher.mjs",
   "scripts/start-omnyo.mjs",
