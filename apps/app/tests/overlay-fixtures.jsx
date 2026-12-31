@@ -79,6 +79,56 @@ import {
 } from "./overlay-interactions.mjs";
 
 import { measureServerOverlay } from "./overlay-dev-servers.jsx";
+import { OverlayChart } from "../../../packages/shared-ui/tests/overlay-chart.jsx";
+
+export async function ChartHint() {
+  const node = document.body.appendChild(document.createElement("div"));
+  node.style.cssText = "position:fixed;right:12px;bottom:8px";
+  const root = createRoot(node);
+  const samples = [];
+
+  try {
+    root.render(<OverlayChart />);
+    await settle();
+    const chart = node.querySelector(".recharts-wrapper");
+    const { x, y, width, height } = chart.getBoundingClientRect();
+    const content = () => node.querySelector(".recharts-tooltip-wrapper > div");
+
+    for (const [fraction, value] of [
+      [0.25, 42],
+      [0.75, 0],
+    ]) {
+      chart.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          clientX: x + width * fraction,
+          clientY: y + height / 2,
+        }),
+      );
+      await settle();
+      const tip = content();
+
+      if (
+        tip?.textContent !== "Requests" + value ||
+        getComputedStyle(tip).pointerEvents !== "none"
+      )
+        throw new Error("Missing passive chart tooltip for " + value);
+      // INVARIANT: The Recharts portal must fit inside the chart's clip and the viewport.
+      samples.push(window.inspectGeometry(node, (element) => element === tip));
+    }
+
+    chart.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    await settle();
+
+    if (content()?.checkVisibility({ visibilityProperty: true }))
+      throw new Error("Chart tooltip stayed visible after leaving the chart");
+
+    return samples;
+  } finally {
+    root.unmount();
+    node.remove();
+  }
+}
 
 export async function Playground() {
   const { Preview } = await import("../.ladle/playground/preview");
