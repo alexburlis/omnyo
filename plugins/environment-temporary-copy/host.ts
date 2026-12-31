@@ -23,6 +23,7 @@ import {
   readChunk,
   readOriginCheckout,
   recordUnsavedWork,
+  relayDigest,
   relayRoot,
   removeCopy,
   removeOriginCheckout,
@@ -127,11 +128,13 @@ export default experimental_defineHostEntry({
       try {
         const commit = await resolveBaseCommit(input.sourcePath, input.branch);
 
-        return await checkWorkspacePrerequisites({
+        const result = await checkWorkspacePrerequisites({
           sourcePath: input.sourcePath,
           commit,
           includeLocalEdits: input.includeLocalEdits,
         });
+
+        return result.ok && input.reportCommit ? { ...result, commit } : result;
       } catch (error) {
         return {
           ok: false,
@@ -165,6 +168,12 @@ export default experimental_defineHostEntry({
       });
 
       return { ok: true as const };
+    },
+    relayDigest(input, context) {
+      return relayDigest(
+        relayFile(context.experimental_paths.dataDir, input.snapshotId),
+        input.length,
+      );
     },
     readRelay(input, context) {
       return readChunk(

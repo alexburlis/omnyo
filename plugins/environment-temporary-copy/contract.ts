@@ -51,6 +51,12 @@ const workspaceSchema = z
 
 export type WorkspaceSnapshot = z.infer<typeof workspaceSchema>;
 
+export const snapshotSchema = z.strictObject({
+  commit: shaSchema,
+  workspace: workspaceSchema.optional(),
+  ...digestShape,
+});
+
 export const temporaryCopyHostContract = defineRpcContract({
   capabilities: {
     input: z.strictObject({
@@ -90,10 +96,12 @@ export const temporaryCopyHostContract = defineRpcContract({
         sourcePath: z.string().min(1),
         branch: branchSelectionSchema,
         includeLocalEdits: z.boolean(),
+        reportCommit: z.literal(true).optional(),
       })
       .strict(),
     output: z
       .object({
+        commit: shaSchema.optional(),
         ok: z.boolean(),
         hasSetupHook: z.boolean(),
         issues: z.array(z.string()),
@@ -109,13 +117,7 @@ export const temporaryCopyHostContract = defineRpcContract({
         includeLocalEdits: z.boolean().optional(),
       })
       .strict(),
-    output: z
-      .object({
-        commit: shaSchema,
-        workspace: workspaceSchema.optional(),
-        ...digestShape,
-      })
-      .strict(),
+    output: snapshotSchema,
   },
   verifySnapshot: {
     input: z
@@ -128,6 +130,13 @@ export const temporaryCopyHostContract = defineRpcContract({
       })
       .strict(),
     output: ok,
+  },
+  relayDigest: {
+    input: z.strictObject({
+      snapshotId: fileKeySchema,
+      length: z.number().int().positive().optional(),
+    }),
+    output: z.strictObject(digestShape).nullable(),
   },
   readRelay: {
     input: z

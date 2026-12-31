@@ -101,6 +101,8 @@ export interface MoveRouteContext {
   temporaryCopyAvailable: boolean;
   includeLocalEdits?: boolean;
   folderSourceId?: string;
+  localSource?: { id: string; path: string };
+  workerSourceId?: string;
 }
 
 export interface MoveRoute {
@@ -148,6 +150,10 @@ function temporaryCopy(
     inputs: {
       sourceHostId: context.originHostId,
       sourcePath: context.originSourcePath,
+      ...(context.localSource ? { localSource: context.localSource } : {}),
+      ...(context.workerSourceId
+        ? { workerSourceId: context.workerSourceId }
+        : {}),
       ...(context.folderSourceId
         ? { folderSourceId: context.folderSourceId }
         : {}),
@@ -714,6 +720,19 @@ async function prepareMove(
   )
     return refuse("no_checkout", "The original project folder changed.");
 
+  const destinationSource = getProjectSourceByHost(
+    deps.db,
+    projectId,
+    args.hostId,
+  );
+
+  const preferred =
+    target.route.kind === "explicit" &&
+    target.route.preferProjectSources?.includes(projectId) &&
+    destinationSource?.path
+      ? destinationSource
+      : null;
+
   const route = routeWaitingStartMove(movable.intent.environmentProviderId, {
     inputs: movable.intent.inputs,
     ...(target.route.kind === "explicit"
@@ -722,9 +741,14 @@ async function prepareMove(
     originHostId: args.expectedHostId,
     originSourcePath: source?.path ?? null,
     ...(folder ? { folderSourceId: folder } : {}),
-    targetHasCheckout:
-      getProjectSourceByHost(deps.db, movable.thread.projectId, args.hostId) !==
-      null,
+    targetHasCheckout: destinationSource !== null,
+    ...(folder && preferred ? { workerSourceId: preferred.id } : {}),
+    ...(!folder &&
+    preferred?.path &&
+    target.route.kind === "explicit" &&
+    !target.route.includeLocalEdits
+      ? { localSource: { id: preferred.id, path: preferred.path } }
+      : {}),
     temporaryCopyAvailable:
       getEnvironmentProvider(TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID) !==
       undefined,

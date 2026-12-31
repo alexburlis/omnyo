@@ -667,7 +667,39 @@ omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tag
 omnyo concurrency-limit overflow [on|off] [--json]
 omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--json]
 omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
+omnyo concurrency-limit locality <project-id> [on|off] [--json]
 ```
+
+### Prefer workers that already have a project
+
+Locality is off by default. With per-machine overflow configured, run
+`omnyo concurrency-limit locality <project-id> on` for one project. Omit
+`on` to inspect it. Use `off` to restore the previous ranking for future
+placements. This setting grants no access and never moves a running turn.
+
+The coordinator considers registered sources only among eligible workers.
+A project source ranks ahead of the usual OS and capacity preferences.
+Use project needs for mandatory tools. A registration can be stale, so
+agents still need to check required inputs and tools on the chosen worker.
+
+For committed-only Git copies, a worker with the exact base commit can
+build a fresh isolated copy from its Git objects. Its current branch, index
+and working files are left untouched. If the commit is missing, the usual
+verified transfer remains available. Sharing local edits always uses the
+existing transfer. The origin remains responsible for confirming the base
+and receiving commits.
+
+For a parent folder containing several repositories, register the intended
+Git root as a separate project and start repository-specific work there.
+Keep the parent for cross-repository work. Parent-folder chats keep their
+empty workspace. The agent gets a hint to verify a local project source
+and batch necessary reads from the original machine. A folder registration
+does not authorize copying arbitrary child directories.
+
+For a controlled trial, use one trusted worker. Compare the same commit
+and read-only workload with the preference off and on. Check content,
+first and repeat timings, transfer bytes, origin load and send latency.
+Keep it off for workloads with missing inputs or worse latency.
 
 The "Show diagnostic events" toggle in Settings → General → Privacy & diagnostics shows provider
 environment resolution and raw provider events that Omnyo does not yet understand.

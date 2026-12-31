@@ -2342,6 +2342,22 @@ describe("codex error and warning translation", () => {
       ).toEqual([]);
     }
   });
+
+  it("ignores thread/readState/changed notifications", () => {
+    const h = createHarness();
+
+    expect(
+      h.translate(
+        rpc("thread/readState/changed", {
+          threadId: "thr_1",
+          readState: {
+            firstUnread: { type: "turn", turnId: "turn_1" },
+            revision: "rev_1",
+          },
+        }),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("codex account rate-limit translation", () => {

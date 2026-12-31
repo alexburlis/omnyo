@@ -30,6 +30,7 @@ import {
   readOriginCheckout,
   readChunk,
   recordUnsavedWork,
+  relayDigest,
   relayRoot,
   removeCopy,
   removeOriginCheckout,
@@ -90,6 +91,50 @@ afterEach(async () => {
   }
 
   await rm(root, { recursive: true, force: true });
+});
+
+it("checks actual prefix bytes and handles a missing or damaged receiver", async () => {
+  const source = join(root, "source.pack");
+  const target = join(root, "target.pack");
+  await writeFile(source, "abcdefgh");
+  expect(await relayDigest(target)).toBeNull();
+  await writeFile(target, "abcd");
+  expect(await relayDigest(source, 4)).toEqual(await relayDigest(target));
+  await writeFile(target, "bad!");
+  expect(await relayDigest(source, 4)).not.toEqual(await relayDigest(target));
+});
+
+it("materializes the original commit and edits after the source branch advances", async () => {
+  const sourcePath = await origin();
+  const commit = run(sourcePath, "rev-parse", "HEAD");
+  await writeFile(join(sourcePath, "a.txt"), "staged");
+  run(sourcePath, "add", "a.txt");
+  await writeFile(join(sourcePath, "a.txt"), "working");
+  const file = join(root, "snapshot.pack");
+
+  const digest = await writeSnapshotPack({
+    sourcePath,
+    commit,
+    packFile: file,
+    includeLocalEdits: true,
+  });
+
+  run(sourcePath, "commit", "-qm", "advance during transfer");
+  await writeFile(join(sourcePath, "a.txt"), "later");
+  const copyPath = join(root, "resumed");
+  await materializeCopy({
+    copyPath,
+    packFile: file,
+    digest,
+    branch: BRANCH,
+    baseRef: BASE_REF,
+    baseCommit: commit,
+    workspace: digest.workspace,
+  });
+  expect(run(copyPath, "rev-parse", "HEAD")).toBe(commit);
+  expect(run(copyPath, "show", ":a.txt")).toBe("staged");
+  expect(await readFile(join(copyPath, "a.txt"), "utf8")).toBe("working");
+  expect(await readFile(join(sourcePath, "a.txt"), "utf8")).toBe("later");
 });
 
 async function origin(): Promise<string> {
@@ -393,6 +438,68 @@ describe("temporary copy", () => {
     expect(run(copyPath, "show", ":a.txt")).toBe("late");
   });
 
+  it("rebuilds the authorized commit on a worker with divergent HEAD and dirty files, without reading edits", async () => {
+    const sourcePath = await origin();
+    const commit = run(sourcePath, "rev-parse", "HEAD");
+    const worker = join(root, "worker");
+    run(root, "clone", "-q", "--no-local", sourcePath, worker);
+    await writeFile(join(worker, "a.txt"), "unrelated\n");
+    run(worker, "commit", "-qam", "worker");
+    await writeFile(join(worker, "a.txt"), "staged\n");
+    run(worker, "add", "a.txt");
+    await writeFile(join(worker, "a.txt"), "private\n");
+    await writeFile(join(worker, "local-only.txt"), "extra\n");
+    const before = run(worker, "status", "--porcelain");
+    const packFile = join(root, "relay-target", "local.pack");
+
+    const digest = await writeSnapshotPack({
+      sourcePath: worker,
+      commit,
+      packFile,
+      includeLocalEdits: false,
+    });
+
+    const { workspace } = digest;
+
+    if (!workspace) throw new Error("Missing workspace");
+    const copyPath = join(copiesRoot(join(root, "target")), "worker-copy");
+    await materializeCopy({
+      copyPath,
+      packFile,
+      digest,
+      branch: BRANCH,
+      baseRef: BASE_REF,
+      baseCommit: commit,
+      workspace,
+    });
+
+    const verify = {
+      sourcePath,
+      commit,
+      branch: { kind: "named" as const, name: "HEAD" },
+      workspace,
+      includeLocalEdits: false,
+      isolateIn: join(root, "verify"),
+    };
+
+    await verifySnapshot(verify);
+    expect(run(copyPath, "rev-parse", "HEAD")).toBe(commit);
+    expect(await readFile(join(copyPath, "a.txt"), "utf8")).toBe("one\n");
+    await expect(stat(join(copyPath, "local-only.txt"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(run(worker, "status", "--porcelain")).toBe(before);
+    expect(run(worker, "show", ":a.txt")).toBe("staged");
+    expect(await readFile(join(worker, "a.txt"), "utf8")).toBe("private\n");
+    run(
+      sourcePath,
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "change during provisioning",
+    );
+    await expect(verifySnapshot(verify)).rejects.toThrow("commit changed");
+  });
   it("recreates the exact base commit on the target as a shallow copy", async () => {
     const source = await origin();
     const { baseCommit, copyPath } = await copyOf(source);

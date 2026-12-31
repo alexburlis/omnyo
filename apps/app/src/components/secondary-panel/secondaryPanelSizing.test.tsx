@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { mockPanelMeasurements } from "@/test/mocks/resizable-panels";
+import { act, cleanup, render } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import {
   Panel,
-  PanelGroup,
-  type ImperativePanelGroupHandle,
+  Group,
+  type GroupImperativeHandle,
 } from "react-resizable-panels";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -13,19 +14,6 @@ import {
   useSecondaryPanelSizing,
   useSecondaryPanelMinimum,
 } from "./secondaryPanelSizing";
-
-vi.mock("react-resizable-panels", async () => {
-  const { createRequire } = await import("node:module");
-  const { dirname, join } = await import("node:path");
-  const require = createRequire(import.meta.url);
-
-  return require(
-    join(
-      dirname(require.resolve("react-resizable-panels/package.json")),
-      "dist/react-resizable-panels.browser.development.cjs.js",
-    ),
-  );
-});
 
 function SecondaryPanelSizingProvider({ children }: { children: ReactNode }) {
   const { ref, minimum } = useSecondaryPanelSizing();
@@ -56,7 +44,8 @@ it("clamps an opened panel so the split workspace keeps its minimum width", () =
       disconnect() {}
     },
   );
-  const group = createRef<ImperativePanelGroupHandle>();
+  mockPanelMeasurements();
+  const group = createRef<GroupImperativeHandle>();
   const workspaceMinimum = 661;
 
   function Workspace() {
@@ -64,33 +53,32 @@ it("clamps an opened panel so the split workspace keeps its minimum width", () =
 
     return (
       <div ref={ref}>
-        <PanelGroup direction="horizontal" ref={group}>
+        <Group orientation="horizontal" groupRef={group}>
           <Panel
             id="main"
-            data-testid="main"
             collapsible
-            minSize={minimum.min * 100}
-            defaultSize={100}
+            minSize={`${minimum.min * 100}%`}
+            defaultSize="100%"
           />
           <Panel
             id="secondary"
-            data-testid="secondary"
             collapsible
-            minSize={(1 - minimum.max) * 100}
-            maxSize={(1 - minimum.min) * 100}
-            defaultSize={0}
+            minSize={`${(1 - minimum.max) * 100}%`}
+            maxSize={`${(1 - minimum.min) * 100}%`}
+            defaultSize="0%"
           />
-        </PanelGroup>
+        </Group>
       </div>
     );
   }
 
   render(<Workspace />);
 
-  const size = (id: string) =>
-    Number(screen.getByTestId(id).getAttribute("data-panel-size"));
+  const size = (id: string) => group.current?.getLayout()[id] ?? Number.NaN;
 
-  act(() => group.current?.setLayout([100 - 50.5, 50.5]));
+  act(() => {
+    group.current?.setLayout({ main: 100 - 50.5, secondary: 50.5 });
+  });
   expect((size("main") / 100) * 1100).toBeCloseTo(workspaceMinimum, 0);
   expect((size("secondary") / 100) * 1100).toBeCloseTo(
     1100 - workspaceMinimum,
@@ -108,15 +96,17 @@ it("revalidates pixel minimums on container resize while preserving explicit col
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      target: Element | null = null;
-
+      callback: (entries: ResizeObserverEntry[]) => void;
       constructor(callback: (entries: ResizeObserverEntry[]) => void) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        if (target.matches("[data-panel], [data-group]")) return;
         notify = () => {
-          if (this.target === null) throw new Error("Resize target missing");
-          callback([
+          this.callback([
             {
-              target: this.target,
-              contentRect: this.target.getBoundingClientRect(),
+              target,
+              contentRect: target.getBoundingClientRect(),
               borderBoxSize: [{ inlineSize: width, blockSize: 600 }],
               contentBoxSize: [],
               devicePixelContentBoxSize: [],
@@ -124,35 +114,31 @@ it("revalidates pixel minimums on container resize while preserving explicit col
           ]);
         };
       }
-      observe(target: Element) {
-        this.target = target;
-      }
       disconnect() {}
     },
   );
-  const group = createRef<ImperativePanelGroupHandle>();
+  mockPanelMeasurements();
+  const group = createRef<GroupImperativeHandle>();
 
   function Panels({ collapsed = false }: { collapsed?: boolean }) {
     const limits = useSecondaryPanelMinimum();
 
     return (
-      <PanelGroup direction="horizontal" ref={group}>
+      <Group orientation="horizontal" groupRef={group}>
         <Panel
           id="main"
-          data-testid="main"
           collapsible
-          minSize={limits.min * 100}
-          defaultSize={10}
+          minSize={`${limits.min * 100}%`}
+          defaultSize="10%"
         />
         <Panel
           id="secondary"
-          maxSize={collapsed ? 100 : (1 - limits.min) * 100}
-          data-testid="secondary"
+          maxSize={`${collapsed ? 100 : (1 - limits.min) * 100}%`}
           collapsible
-          minSize={(1 - limits.max) * 100}
-          defaultSize={90}
+          minSize={`${(1 - limits.max) * 100}%`}
+          defaultSize="90%"
         />
-      </PanelGroup>
+      </Group>
     );
   }
 
@@ -162,8 +148,7 @@ it("revalidates pixel minimums on container resize while preserving explicit col
     </SecondaryPanelSizingProvider>,
   );
 
-  const size = (id: string) =>
-    Number(screen.getByTestId(id).getAttribute("data-panel-size"));
+  const size = (id: string) => group.current?.getLayout()[id] ?? Number.NaN;
 
   expect(size("main")).toBeCloseTo(10);
   act(() => {
@@ -172,10 +157,14 @@ it("revalidates pixel minimums on container resize while preserving explicit col
   });
   expect(size("main")).toBeCloseTo(30);
   expect(size("secondary")).toBeCloseTo(70);
-  act(() => group.current?.setLayout([10, 90]));
+  act(() => {
+    group.current?.setLayout({ main: 10, secondary: 90 });
+  });
   expect(size("main")).toBeCloseTo(30);
   expect(size("secondary")).toBeCloseTo(70);
-  act(() => group.current?.setLayout([100, 0]));
+  act(() => {
+    group.current?.setLayout({ main: 100, secondary: 0 });
+  });
   act(() => {
     width = 600;
     notify();
@@ -187,14 +176,18 @@ it("revalidates pixel minimums on container resize while preserving explicit col
       <Panels collapsed />
     </SecondaryPanelSizingProvider>,
   );
-  act(() => group.current?.setLayout([0, 100]));
+  act(() => {
+    group.current?.setLayout({ main: 0, secondary: 100 });
+  });
   act(() => {
     width = 400;
     notify();
   });
   expect(size("main")).toBe(0);
   expect(size("secondary")).toBe(100);
-  act(() => group.current?.setLayout([50, 50]));
+  act(() => {
+    group.current?.setLayout({ main: 50, secondary: 50 });
+  });
   expect(size("main")).toBe(50);
   expect(size("secondary")).toBe(50);
 });

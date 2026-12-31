@@ -3,7 +3,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import type { BrowserFixedPanelTab } from "@/lib/fixed-panel-tabs-state";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PanelGroup } from "react-resizable-panels";
+import { Group } from "react-resizable-panels";
 import {
   LazyBrowserTabDeck,
   LazyThreadSecondaryPanel,
@@ -29,7 +29,7 @@ function renderLoadingPanel({
   isOpen?: boolean;
 } = {}) {
   return render(
-    <PanelGroup direction="horizontal">
+    <Group orientation="horizontal">
       <LazyThreadSecondaryPanel
         appearance={appearance}
         activeTab={null}
@@ -48,14 +48,19 @@ function renderLoadingPanel({
         renderAsDrawer={false}
         tabs={[]}
       />
-    </PanelGroup>,
+    </Group>,
   );
+}
+
+function placeholderContent() {
+  return screen.getByTestId("thread-secondary-panel-placeholder")
+    .firstElementChild!;
 }
 
 describe("LazyThreadSecondaryPanel", () => {
   it("shows only the faded seam while the inspector loads", () => {
     renderLoadingPanel({ appearance: "inspector" });
-    const panel = screen.getByTestId("thread-secondary-panel-placeholder");
+    const panel = placeholderContent();
     expect(panel.className).not.toContain("border-l");
     expect(panel.firstElementChild?.className).toContain(
       "mask-image:linear-gradient",
@@ -65,9 +70,7 @@ describe("LazyThreadSecondaryPanel", () => {
   it("keeps the panel seam visible while inline content loads", () => {
     renderLoadingPanel();
 
-    const placeholder = screen.getByTestId(
-      "thread-secondary-panel-placeholder",
-    );
+    const placeholder = placeholderContent();
 
     expect(placeholder.firstElementChild?.className).not.toContain("starting:");
     expect(placeholder.firstElementChild?.className).not.toContain(
@@ -80,16 +83,12 @@ describe("LazyThreadSecondaryPanel", () => {
   it("does not show the loading seam when the panel is closed or full screen", () => {
     const view = renderLoadingPanel({ isOpen: false });
 
-    expect(
-      screen.getByTestId("thread-secondary-panel-placeholder").className,
-    ).not.toContain("border-l");
+    expect(placeholderContent().className).not.toContain("border-l");
 
     view.unmount();
     renderLoadingPanel({ isConversationCollapsed: true });
 
-    expect(
-      screen.getByTestId("thread-secondary-panel-placeholder").className,
-    ).not.toContain("border-l");
+    expect(placeholderContent().className).not.toContain("border-l");
   });
 });
 

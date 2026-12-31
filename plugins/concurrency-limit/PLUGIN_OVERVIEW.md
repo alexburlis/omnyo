@@ -22,9 +22,9 @@ Running turns finish in place. A single queued text follow-up or retry can move 
 
 ## Where a chat starts
 
-Overflow needs a healthy, connected machine. If setup fails, the message queues on the original machine.
+Overflow requires a healthy, connected worker. Failed setup returns the message to its original queue.
 
-A new chat can move once before its first turn when the origin is full, overloaded or incompatible. Omnyo checks overall limits, resources, requirements, model and permissions, preferring matching OS/arch, then OS, then spare capacity.
+A new chat can move once when its origin is busy or incompatible. Eligible workers rank by OS, architecture and capacity. Enable locality per project to prefer registered sources first.
 
 Under **Project needs**, leave blank for automatic matching or enter comma-separated tags (`macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`, `nvidia-gpu`, `tag:<name>`). Per-machine rules allow cross-OS by default; iOS simulator requests still require a Mac runtime.
 
@@ -41,6 +41,7 @@ omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tag
 omnyo concurrency-limit overflow [on|off] [--json]
 omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--existing-chats off|automatic|include-older] [--json]
 omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
+omnyo concurrency-limit locality <project-id> [on|off] [--json]
 ```
 
 Changing an origin replaces legacy routing. `--destinations ""` clears destinations; `--overflow off` blocks incoming chats. Limits range from 0–10000. Use `omnyo thread start-on <thread-id> [--machine <machine>]` to inspect or move a waiting chat.
