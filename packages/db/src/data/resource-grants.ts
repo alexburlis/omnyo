@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
-import type { DbConnection, DbTransaction } from "../connection.js";
+import { and, asc, eq, isNull, placeholder } from "drizzle-orm";
+import {
+  prepareCachedQuery,
+  type DbConnection,
+  type DbQueryConnection,
+  type DbTransaction,
+} from "../connection.js";
 import { resourceGrants } from "../schema.js";
 
 type GrantConnection = DbConnection | DbTransaction;
@@ -41,6 +46,30 @@ export function createResourceGrant(
     })
     .returning()
     .get();
+}
+
+const prepareHostUseGrant = (db: DbQueryConnection) =>
+  db
+    .select({ id: resourceGrants.id })
+    .from(resourceGrants)
+    .where(
+      and(
+        eq(resourceGrants.resourceKind, "host"),
+        eq(resourceGrants.resourceId, placeholder("hostId")),
+        eq(resourceGrants.permission, "use"),
+        isNull(resourceGrants.revokedAt),
+      ),
+    )
+    .limit(1)
+    .prepare();
+
+export function hasActiveHostUseGrant(
+  db: GrantConnection,
+  hostId: string,
+): boolean {
+  return (
+    prepareCachedQuery(db, prepareHostUseGrant).get({ hostId }) !== undefined
+  );
 }
 
 export function listActiveResourceGrants(

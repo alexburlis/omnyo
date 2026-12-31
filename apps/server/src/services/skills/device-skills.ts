@@ -3,6 +3,7 @@ import {
   getEnvironment,
   getHost,
   getThread,
+  hasActiveHostUseGrant,
   listPublicHosts,
   type HostRow,
 } from "@omnyo/db";
@@ -14,7 +15,6 @@ import type {
 import type { SkillSummary } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
 import type { WorkSessionDeps } from "../../types.js";
-import { activeUseGrants } from "../hosts/host-sharing.js";
 import {
   callHostOnlineRpc,
   callHostRetryableOnlineRpc,
@@ -52,7 +52,7 @@ function personal(
     host.destroyedAt === null &&
     host.executionEnabled === 1 &&
     host.availability === "available" &&
-    activeUseGrants(deps.db, [host.id]).length === 0
+    !hasActiveHostUseGrant(deps.db, host.id)
   );
 }
 
@@ -449,8 +449,8 @@ export async function resolveDeviceCandidates(
         : [],
     );
 
-    if (available(deps, getHost(deps.db, target), owner))
-      progress?.(batch, skills.length >= 1000);
+    if (progress && available(deps, getHost(deps.db, target), owner))
+      progress(batch, skills.length >= 1000);
 
     return batch;
   };

@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { hasTurnBoundActivePendingInteractionForThread } from "../src/data/pending-interactions.js";
 import { getLastStoredTurnRequestEvent } from "../src/data/events.js";
+import { hasActiveHostUseGrant } from "../src/data/resource-grants.js";
 import { getHost, getNonDestroyedHost } from "../src/data/hosts.js";
 import {
   deletePluginKvValue,
@@ -164,6 +165,7 @@ describe("connection prepared queries", () => {
       () => listPluginKvRows(db, "plugin"),
       () => deletePluginKvValue(db, "plugin", "missing"),
       () => getNonDestroyedHost(db, "missing"),
+      () => hasActiveHostUseGrant(db, "missing"),
       () => getThreadStartupContext(db, "missing"),
       () => listActiveHostThreads(db, { hostId: "missing" }),
       () => listRunningThreads(db),

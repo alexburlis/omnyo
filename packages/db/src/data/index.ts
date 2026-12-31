@@ -748,6 +748,7 @@ export * from "./usage-telemetry.js";
 
 export {
   createResourceGrant,
+  hasActiveHostUseGrant,
   getResourceGrant,
   updateResourceGrantPermission,
   listActiveResourceGrants,
