@@ -1961,7 +1961,7 @@ function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
         ...latest.card,
         actions: [],
         primary:
-          resetAt === null
+          resetAt === null || group.length > 100
             ? { kind: "your-call" }
             : {
                 kind: "resume-all-at-reset",

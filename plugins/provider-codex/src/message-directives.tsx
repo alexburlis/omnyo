@@ -1,3 +1,4 @@
+import { useEffect, useEffectEvent } from "react";
 import { z } from "zod";
 import {
   experimental_FileLink as FileLink,
@@ -185,10 +186,27 @@ function CitedFile({
   const location = usePluginResource({
     key: ["citation-host", threadId],
     load: () => sdk.threads.storageLocation({ threadId }),
-    staleTime: 60_000,
+    staleTime: 0,
   });
 
-  const hostId = location.data?.hostId;
+  const invalidateHost = useEffectEvent(location.invalidate);
+
+  useEffect(
+    () =>
+      sdk.subscribe({
+        event: "thread:changed",
+        threadId,
+        callback: (event) => {
+          if (event.changes.includes("environment-changed")) invalidateHost();
+        },
+      }),
+    [sdk, threadId],
+  );
+
+  const hostId =
+    location.status === "success" && !location.isRefreshing
+      ? location.data?.hostId
+      : undefined;
 
   const file = usePluginResource({
     key: ["citation-file", hostId ?? null, path],
@@ -210,7 +228,10 @@ function CitedFile({
   const label = card ? <AttachmentChip name={name} /> : name;
 
   if (!hostId || file.data !== true) {
-    const pending = location.status === "loading" || file.status === "loading";
+    const pending =
+      location.status === "loading" ||
+      location.isRefreshing ||
+      file.status === "loading";
 
     return (
       <span aria-disabled="true" title={path}>
