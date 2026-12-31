@@ -7,6 +7,10 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { systemConfigQueryKey } from "@/hooks/queries/query-keys";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
+import { pluginCrashScope } from "@/lib/plugin-crash-log";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -213,6 +217,50 @@ describe("PluginSlotMount", () => {
       expect(screen.getByText("healthy slot")).toBeDefined();
     },
   );
+
+  it("touches no crash storage for healthy renders and saves only the panel error ID and safe metadata", () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const host = "host-panel";
+    const scope = pluginCrashScope(DEFAULT_SOLO_TEAM_ME, host)!;
+    queryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
+    queryClient.setQueryData(systemConfigQueryKey(), { primaryHostId: host });
+    const get = vi.spyOn(Storage.prototype, "getItem");
+    const set = vi.spyOn(Storage.prototype, "setItem");
+
+    const slot = (broken: boolean) => (
+      <PluginSlotMount
+        pluginId="demo"
+        slotKind="navPanel"
+        slotId="private-slot"
+        instanceId="private-thread"
+        crashResetKey="private-content"
+      >
+        {broken ? <Bomb /> : <Healthy />}
+      </PluginSlotMount>
+    );
+
+    const { rerender } = render(slot(false), { wrapper });
+    rerender(slot(false));
+    expect(get).not.toHaveBeenCalledWith(scope);
+    expect(set).not.toHaveBeenCalledWith(scope, expect.anything());
+    rerender(slot(true));
+
+    const errorId = screen
+      .getByRole("alert")
+      .textContent?.match(/[0-9a-f]{32}/u)?.[0];
+
+    expect(errorId).toBeDefined();
+    expect(JSON.parse(localStorage.getItem(scope) ?? "null")).toEqual([
+      {
+        pluginId: "demo",
+        area: "Panel",
+        kind: "Error",
+        at: expect.any(Number),
+        errorId,
+      },
+    ]);
+    localStorage.removeItem(scope);
+  });
 
   it("explains a panel render crash with an ID and remounts on retry", () => {
     let broken = true;

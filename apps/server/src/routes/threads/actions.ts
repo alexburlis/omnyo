@@ -18,12 +18,15 @@ import {
   type ShelveThreadFamilyResult,
 } from "@omnyo/db";
 import {
+  IDEMPOTENCY_KEY_HEADER,
   publicApiRoutes,
   typedRoutes,
+  type SendMessageResponse,
   type ThreadListResponse,
   type PublicApiSchema,
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
+import { SendReplay } from "./send-replay.js";
 import { type ThreadQueuedMessage } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
@@ -370,14 +373,20 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
     ),
   );
 
+  const replay = new SendReplay();
+
   post(routes.send, async (context, payload) => {
+    const key = context.req.header(IDEMPOTENCY_KEY_HEADER);
+    // INVARIANT: Hono cached the request text during JSON validation.
+    const body = key === undefined ? undefined : await context.req.text();
+    const userId = getRequestPrincipal(context).userId;
+
     const thread = requirePublicThread(
       deps.db,
       context.req.param("id"),
-      getRequestPrincipal(context).userId,
+      userId,
     );
 
-    assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
     const actor = requestInboxActor(context);
 
     assertInteractiveOnlyProviderAllowed(deps, {
@@ -387,40 +396,61 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
       senderThreadId: payload.senderThreadId,
     });
 
-    const fromSelf =
-      payload.senderThreadId === undefined ||
-      payload.senderThreadId === null ||
-      payload.senderThreadId === thread.id;
+    const send = async (): Promise<SendMessageResponse> => {
+      assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
 
-    if (actor.kind === "owner" && fromSelf)
-      acknowledgeOwnerMessageNow(deps, thread.id);
+      const fromSelf =
+        payload.senderThreadId === undefined ||
+        payload.senderThreadId === null ||
+        payload.senderThreadId === thread.id;
 
-    if (
-      actor.kind === "thread" &&
-      actor.threadId === thread.id &&
-      payload.sendAt !== undefined &&
-      payload.sendAt > Date.now()
-    )
-      return context.json(scheduleSelfCheck(deps, thread.id, payload));
+      if (actor.kind === "owner" && fromSelf)
+        acknowledgeOwnerMessageNow(deps, thread.id);
 
-    const attributed =
-      fromSelf && payload.messageSource === undefined && actor.kind !== "owner"
-        ? {
-            ...payload,
-            messageSource: {
-              kind: "script" as const,
-              label: actor.kind === "automation" ? "Automation" : "This chat",
-            },
-          }
-        : payload;
+      if (
+        actor.kind === "thread" &&
+        actor.threadId === thread.id &&
+        payload.sendAt !== undefined &&
+        payload.sendAt > Date.now()
+      )
+        return scheduleSelfCheck(deps, thread.id, payload);
 
-    return context.json(
-      await acceptThreadSendRequest(deps, {
+      const attributed =
+        fromSelf &&
+        payload.messageSource === undefined &&
+        actor.kind !== "owner"
+          ? {
+              ...payload,
+              messageSource: {
+                kind: "script" as const,
+                label: actor.kind === "automation" ? "Automation" : "This chat",
+              },
+            }
+          : payload;
+
+      return acceptThreadSendRequest(deps, {
         payload: attributed,
         thread,
         actor,
-      }),
+      });
+    };
+
+    if (key === undefined || body === undefined)
+      return context.json(await send());
+
+    const json = await replay.run(
+      {
+        userId,
+        ownerUserId: thread.ownerUserId,
+        threadId: thread.id,
+        actor,
+        key,
+      },
+      body,
+      send,
     );
+
+    return context.body(json, 200, { "Content-Type": "application/json" });
   });
 
   post(routes.editMessage, async (context, payload) => {

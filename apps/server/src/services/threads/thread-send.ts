@@ -657,7 +657,12 @@ async function sendThreadMessageWithoutContextClear(
   assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
   ensureThreadIsWritable(thread);
 
-  if (args.trigger === "user") {
+  // INVARIANT: Prepared non-start dispatches guard interactions on entry and in the append transaction.
+  const checkInteraction =
+    args.trigger === "user" &&
+    (args.preparation === undefined || payload.mode === "start");
+
+  if (checkInteraction) {
     ensureThreadIsNotAwaitingUserInteraction(deps, thread.id);
   }
 
@@ -735,6 +740,10 @@ async function sendThreadMessageWithoutContextClear(
     )
       idleConflict("History changed before the first turn.");
     const preflight = args.beforeAppendInTransaction?.(acceptance);
+
+    if (checkInteraction) {
+      ensureThreadIsNotAwaitingUserInteraction(deps, thread.id);
+    }
 
     if (deferredFirstTurnContext) {
       requireDeferredFirstTurnContextCurrent(tx, {

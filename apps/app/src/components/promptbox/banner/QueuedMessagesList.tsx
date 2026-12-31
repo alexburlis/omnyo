@@ -578,6 +578,12 @@ function queuedMessageSenderLabel(
   queuedMessage: ThreadQueuedMessage,
   senderThreadMetadataById: ReadonlyMap<string, SenderThreadMetadata>,
 ): string | null {
+  if (queuedMessage.payload.kind === "inline") {
+    if (isQueuedWaitWakeUp(queuedMessage)) return null;
+
+    if (isQueuedInboxNotice(queuedMessage)) return "Inbox";
+  }
+
   if (queuedMessage.senderThreadId !== null) {
     return (
       senderThreadMetadataById.get(queuedMessage.senderThreadId)?.title ??
@@ -586,10 +592,6 @@ function queuedMessageSenderLabel(
   }
 
   if (queuedMessage.payload.kind !== "inline") return null;
-
-  if (isQueuedWaitWakeUp(queuedMessage)) return null;
-
-  if (isQueuedInboxNotice(queuedMessage)) return "Inbox";
 
   if (queuedMessage.messageSource?.kind === "script")
     return `Script ${queuedMessage.messageSource.label}`;
@@ -1127,7 +1129,8 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                       title={`From ${senderLabel}`}
                     >
                       <span className="shrink-0">From</span>
-                      {queuedMessage.senderThreadId !== null ? (
+                      {queuedMessage.senderThreadId !== null &&
+                      !isQueuedInboxNotice(queuedMessage) ? (
                         <span
                           className="flex min-w-0 [&>.prompt-mention-pill]:text-2xs"
                           onClick={(event) => event.stopPropagation()}

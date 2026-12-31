@@ -74,6 +74,82 @@ async function makeWorktree(): Promise<{
 }
 
 describe("chat importer host entry", () => {
+  it("previews one old rollout without listing sessions, reading the title index or changing the store", async () => {
+    const { repository, worktree } = await makeWorktree();
+    const old = NOW_MS - 400 * 24 * HOUR_MS;
+
+    const codexFile = await writeSimpleCodexChat(home.codexHome, {
+      id: "old",
+      cwd: worktree,
+      startAt: old,
+      lastAt: old + 3000,
+      prompt: "Recovered",
+    });
+
+    const index = path.join(home.codexHome, "session_index.jsonl");
+    await writeJsonl(index, [{ id: "old", thread_name: "Indexed" }], RECENT);
+    const before = await fingerprintTree(home.homeDir);
+    const readdir = vi.spyOn(fs, "readdir");
+    const lstat = vi.spyOn(fs, "lstat");
+
+    try {
+      const result = await harness().experimental_call("scan", {
+        codexFile,
+        exclusions: [],
+        resolvePaths: [home.workDir],
+      });
+
+      expect(result.chats).toMatchObject([
+        { sourceProviderThreadId: "old", sourcePath: codexFile },
+      ]);
+      expect(result.resolvedPaths).toEqual([
+        { path: home.workDir, realPath: home.workDir },
+        { path: repository, realPath: repository },
+      ]);
+      expect(readdir).not.toHaveBeenCalled();
+      expect(lstat).not.toHaveBeenCalledWith(index);
+    } finally {
+      readdir.mockRestore();
+      lstat.mockRestore();
+    }
+
+    expect(await fingerprintTree(home.homeDir)).toEqual(before);
+  });
+
+  it("rejects paths outside the native store, links, excluded IDs and mismatched files", async () => {
+    const host = harness();
+
+    const file = await writeSimpleCodexChat(home.codexHome, {
+      id: "one",
+      cwd: home.workDir,
+      startAt: RECENT,
+      lastAt: RECENT + 3000,
+      prompt: "Private",
+    });
+
+    const outside = path.join(home.homeDir, path.basename(file));
+    const alias = path.join(home.codexHome, "sessions", path.basename(file));
+    const wrong = codexRolloutPath(home.codexHome, RECENT, "wrong");
+    await fs.copyFile(file, outside);
+    await fs.copyFile(file, wrong);
+    await fs.symlink(file, alias);
+
+    const scan = (codexFile: string, exclusions: string[] = []) =>
+      host.experimental_call("scan", {
+        codexFile,
+        exclusions,
+        resolvePaths: [],
+      });
+
+    for (const candidate of [outside, alias, wrong, path.basename(file)]) {
+      await expect(scan(candidate)).rejects.toThrow();
+    }
+
+    await expect(scan(file, [sessionHash("codex", "one")])).rejects.toThrow();
+    await fs.link(file, path.join(home.homeDir, "copy"));
+    await expect(scan(file)).rejects.toThrow();
+  });
+
   it("hides case variants of a protected UUID on a newly enrolled host", async () => {
     const id = "74fc589c-4043-4f82-ac53-dd879e984da7";
 
