@@ -121,13 +121,44 @@ export function pinOrderedIds(
   return result;
 }
 
+export function isShelfSectionKey(section: string): boolean {
+  return section === "shelf" || section.endsWith(":shelf");
+}
+
+export function hasShelfSectionTransition<S extends string, T>(
+  pinned: readonly PinnedSlot<S>[] | null,
+  live: readonly T[],
+  idOf: (item: T) => string,
+  sectionOf: (item: T) => S,
+): boolean {
+  if (pinned === null) return false;
+
+  const liveSections = new Map<string, S>();
+
+  for (const item of live) {
+    const id = idOf(item);
+
+    if (!liveSections.has(id)) liveSections.set(id, sectionOf(item));
+  }
+
+  for (const slot of pinned) {
+    const nextSection = liveSections.get(slot.id);
+
+    if (nextSection === undefined || nextSection === slot.section) continue;
+
+    if (isShelfSectionKey(slot.section) || isShelfSectionKey(nextSection)) return true;
+  }
+
+  return false;
+}
+
 export function pinSectionedEntries<S extends string, T>(
   pinned: readonly PinnedSlot<S>[] | null,
   live: readonly T[],
   idOf: (item: T) => string,
   sectionOf: (item: T) => S,
 ): PinnedSectionedResult<S, T> {
-  if (pinned === null) {
+  if (pinned === null || hasShelfSectionTransition(pinned, live, idOf, sectionOf)) {
     const slots: PinnedSlot<S>[] = [];
     const entries: PinnedEntry<S, T>[] = [];
 
@@ -427,29 +458,44 @@ export function usePinnedSectionedOrder<S extends string, T>(
   idOf: (item: T) => string,
   sectionOf: (item: T) => S,
 ): readonly PinnedEntry<S, T>[] {
+  const { frozen, flushEpoch, flushForUserAction } = freeze;
+
   const prevRef = useRef<{
     frozen: boolean;
     epoch: number;
     slots: readonly PinnedSlot<S>[] | null;
-  }>({ frozen: false, epoch: freeze.flushEpoch, slots: null });
+  }>({ frozen: false, epoch: flushEpoch, slots: null });
 
-  const result = useMemo<PinnedSectionedResult<S, T>>(() => {
+  const { result, flushedForShelf } = useMemo<{
+    result: PinnedSectionedResult<S, T>;
+    flushedForShelf: boolean;
+  }>(() => {
     const prev = prevRef.current;
 
-    if (!freeze.frozen || prev.epoch !== freeze.flushEpoch) {
-      return pinSectionedEntries(null, live, idOf, sectionOf);
+    if (!frozen || prev.epoch !== flushEpoch) {
+      return {
+        result: pinSectionedEntries(null, live, idOf, sectionOf),
+        flushedForShelf: false,
+      };
     }
 
-    return pinSectionedEntries(prev.slots, live, idOf, sectionOf);
-  }, [freeze.frozen, freeze.flushEpoch, live, idOf, sectionOf]);
+    const shelfTransition = hasShelfSectionTransition(prev.slots, live, idOf, sectionOf);
+
+    return {
+      result: pinSectionedEntries(shelfTransition ? null : prev.slots, live, idOf, sectionOf),
+      flushedForShelf: shelfTransition,
+    };
+  }, [frozen, flushEpoch, live, idOf, sectionOf]);
 
   useLayoutEffect(() => {
     prevRef.current = {
-      frozen: freeze.frozen,
-      epoch: freeze.flushEpoch,
+      frozen,
+      epoch: flushEpoch,
       slots: result.slots,
     };
-  }, [freeze.frozen, freeze.flushEpoch, result.slots]);
+
+    if (flushedForShelf) flushForUserAction();
+  }, [frozen, flushEpoch, result.slots, flushedForShelf, flushForUserAction]);
 
   return result.entries;
 }

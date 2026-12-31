@@ -1044,13 +1044,44 @@ function withoutThreads(
 
 const RESTS_WHEN_SHELVED: ReadonlySet<string> = new Set(["archive", "your-call"]);
 
+function restsResultCardWhenShelved(card: InboxCard): boolean {
+  return (
+    RESTS_WHEN_SHELVED.has(card.primary.kind) ||
+    (card.primary.kind === "reply" &&
+      card.primary.waiterTitles.length === 0 &&
+      !card.causes.some((cause) => cause.cause === "dead-wake"))
+  );
+}
+
+function isWorkBlockerCard(entry: InboxEntry): boolean {
+  return (
+    entry.state === "blocked" &&
+    entry.reason.kind === "ask" &&
+    entry.card?.kind === "problem" &&
+    entry.card.failure === null &&
+    entry.card.primary.kind === "reply" &&
+    entry.card.primary.waiterTitles.length === 0
+  );
+}
+
 function shelvedEntry(entry: InboxEntry): InboxEntry {
+  if (isWorkBlockerCard(entry)) {
+    return { ...entry, view: "resting", shelved: true, archiveReady: false };
+  }
+
   const card = resultCard(entry);
   const shelved = { ...entry, shelved: true, archiveReady: false };
 
-  return card === null || !RESTS_WHEN_SHELVED.has(card.primary.kind)
-    ? shelved
-    : { ...shelved, card: { ...card, primary: { kind: "ok", thenWaits: null } } };
+  if (card === null || !restsResultCardWhenShelved(card)) return shelved;
+
+  const state =
+    entry.state === "needs-you" && entry.reason.kind === "ask" ? "finished" : entry.state;
+
+  return {
+    ...shelved,
+    state,
+    card: { ...card, primary: { kind: "ok", thenWaits: null } },
+  };
 }
 
 function restingOnShelf(entry: InboxEntry): boolean {
@@ -1067,7 +1098,7 @@ function withShelf(snapshot: InboxSnapshot, threadId: string, shelved: boolean):
   const moved = (entry: InboxEntry): InboxEntry[] => {
     if (entry.threadId !== threadId) return [entry];
 
-    if (shelved) return [shelvedEntry(entry)];
+    if (shelved) return isWorkBlockerCard(entry) ? [] : [shelvedEntry(entry)];
 
     return restingOnShelf(entry) ? [] : [{ ...entry, shelved: false }];
   };
