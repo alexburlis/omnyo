@@ -379,15 +379,22 @@ describe("acpProviderDeclaration", () => {
       "full",
     ]);
     expect(cursor.composerActions).toEqual([]);
-    expect(cursor.experimental_visibility).toBeUndefined();
+    expect(cursor.experimental_visibility).toBe("installed");
     expect(cursor.maintenance?.usage).toBe(true);
     expect(cursor.maintenance?.installation).toBe(true);
+    expect(cursor.capabilities.supportsServiceTier).toBe(true);
+    expect(cursor.serviceTiers?.map((tier) => tier.id)).toEqual([
+      "default",
+      "fast",
+    ]);
 
     const antigravity = acpProviderDeclaration(
       KNOWN_ACP_AGENTS.find((agent) => agent.id === "acp-antigravity")!,
     );
 
     expect(antigravity.displayName).toBe("Antigravity");
+    expect(antigravity.capabilities.supportsServiceTier).toBe(false);
+    expect(antigravity.serviceTiers).toBeUndefined();
     expect(antigravity.icon).toBe(`${PLUGIN_ID}/antigravity`);
     expect(antigravity.strings?.signInHint).toContain("agy acp --login");
     expect(antigravity.strings?.installUrl).toBe(
@@ -400,7 +407,7 @@ describe("acpProviderDeclaration", () => {
       light: "#111827",
       dark: "#F5F5F5",
     });
-    expect(antigravity.experimental_visibility).toBeUndefined();
+    expect(antigravity.experimental_visibility).toBe("installed");
     expect(antigravity.maintenance?.usage).toBe(true);
     expect(antigravity.maintenance?.installation).toBe(true);
     expect(antigravity.capabilities.supportsManualCompaction).toBe(true);

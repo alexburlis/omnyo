@@ -92,9 +92,16 @@ function ThreadActionsMenuItems({
   thread,
   inline,
   requestRename,
+  speedThreadIds,
   ...menu
-}: ThreadMenuItemsProps) {
-  const groups = useThreadActionMenuGroups({ thread, inline, requestRename });
+}: ThreadMenuItemsProps & { speedThreadIds?: readonly string[] }) {
+  const groups = useThreadActionMenuGroups({
+    thread,
+    inline,
+    requestRename,
+    speedThreadIds,
+  });
+
   const shortcuts = useThreadActionShortcuts(menu.isDrawer);
 
   return (
@@ -144,15 +151,17 @@ function ChatSelectionMenuItems({
   );
 }
 
-function ThreadContextMenuItems({
+function ThreadRowMenuItems({
   thread,
   inline,
   requestRename,
+  selectionMode,
   ...menu
-}: ThreadMenuItemsProps) {
+}: ThreadMenuItemsProps & { selectionMode: "all" | "speed" | "none" }) {
   const selection = useChatSelection();
+  const selected = selection.length > 1 && selection.includes(thread.id);
 
-  if (selection.length > 1 && selection.includes(thread.id)) {
+  if (selected && selectionMode === "all") {
     return <ChatSelectionMenuItems threadIds={selection} {...menu} />;
   }
 
@@ -161,6 +170,9 @@ function ThreadContextMenuItems({
       thread={thread}
       inline={inline}
       requestRename={requestRename}
+      speedThreadIds={
+        selected && selectionMode === "speed" ? selection : undefined
+      }
       {...menu}
     />
   );
@@ -230,6 +242,7 @@ function useDrawerStep(onOpenChange?: (open: boolean) => void) {
 export function ThreadActionsMenu({
   thread,
   trigger,
+  speedScope = "selection",
   inline,
   requestRename,
   onOpenChange,
@@ -237,7 +250,7 @@ export function ThreadActionsMenu({
   side,
   align = "end",
   sideOffset,
-}: PluginThreadActionsMenuProps) {
+}: PluginThreadActionsMenuProps & { speedScope?: "selection" | "thread" }) {
   const isCompactViewport = useIsCompactViewport();
 
   const { drawerStep, setDrawerStep, handleOpenChange } =
@@ -255,8 +268,9 @@ export function ThreadActionsMenu({
         mobileTitle={MENU_LABEL}
         onCloseAutoFocus={onCloseAutoFocus}
       >
-        <ThreadActionsMenuItems
+        <ThreadRowMenuItems
           thread={thread}
+          selectionMode={speedScope === "selection" ? "speed" : "none"}
           inline={inline}
           requestRename={requestRename}
           surface="dropdown"
@@ -290,8 +304,9 @@ export function ThreadActionsContextMenu({
       onOpenChange={handleOpenChange}
       onCloseAutoFocus={onCloseAutoFocus}
       renderItems={({ surface, isDrawer }) => (
-        <ThreadContextMenuItems
+        <ThreadRowMenuItems
           thread={thread}
+          selectionMode="all"
           inline={inline}
           requestRename={requestRename}
           surface={surface}

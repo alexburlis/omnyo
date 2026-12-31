@@ -2103,7 +2103,7 @@ export default async function concurrencyLimitPlugin(
           declaredNeeds(overflow, thread.projectId) === null
             ? detectProjectAnyOs(thread.projectId, origin)
             : false,
-          ensureFreshHealth({ staleWhileRevalidate: true }),
+          ensureFreshHealth(),
         ]);
 
         if (!current() || running.some((entry) => entry.id === threadId))
@@ -2135,18 +2135,10 @@ export default async function concurrencyLimitPlugin(
               !host ||
               host.status !== "connected" ||
               host.availability !== "available" ||
-              host.executionEnabled === false
+              host.executionEnabled !== true ||
+              receiverProblem(hostId, now) !== null
             )
               return 0;
-
-            if (
-              intent &&
-              (host.executionEnabled !== true || receiverProblem(hostId, now))
-            )
-              return 0;
-            const pressure = hostPressureByHostId.get(hostId);
-
-            if (pressure === "warning" || pressure === "critical") return 0;
 
             return admission(threadId, host, occupied, false).action ===
               "proceed"
@@ -2694,9 +2686,11 @@ export default async function concurrencyLimitPlugin(
         context.experimental_startPlacement === "pinned" ||
         (configuration.overflow.origins !== undefined &&
           context.experimental_startPlacement !== "movable")
-      )
+      ) {
+        reservations.delete(id);
+        releaseStart(id);
         waiting.set(id, { kind: "pinned" });
-      else if (configuration.overflow.enabled) {
+      } else if (configuration.overflow.enabled) {
         const returnedToOrigin =
           context.experimental_startPlacement === "movable" &&
           context.thread.status !== "pending" &&

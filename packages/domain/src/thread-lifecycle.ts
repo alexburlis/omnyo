@@ -1,6 +1,8 @@
 import type { ThreadStatus } from "./thread-status.js";
 
 export type ThreadLifecycleEvent =
+  | { type: "start.requeued" }
+  | { type: "follow-up.requeued" }
   | { type: "run.preparing" }
   | { type: "run.started" }
   | { type: "run.succeeded" }
@@ -20,6 +22,8 @@ export const THREAD_LIFECYCLE_EVENT_PREDICATES: Record<
   ThreadLifecycleEventType,
   ThreadLifecycleSupersessionPredicates
 > = {
+  "start.requeued": { notArchived: true, notDeleted: true },
+  "follow-up.requeued": { notArchived: true, notDeleted: true },
   "run.preparing": { notArchived: true, notDeleted: true },
   "run.started": { notArchived: true, notDeleted: true },
   "run.succeeded": {},
@@ -41,6 +45,8 @@ export const THREAD_LIFECYCLE: Record<
     "run.started": "active",
   },
   starting: {
+    "start.requeued": "pending",
+    "follow-up.requeued": "idle",
     "run.started": "active",
     "run.succeeded": "idle",
     "run.failed": "error",

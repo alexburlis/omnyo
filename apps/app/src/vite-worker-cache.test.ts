@@ -81,7 +81,7 @@ it("caches worker builds including sourcemaps and invalidates when worker deps c
     );
     await writeFile(
       resolve(root, "src/sample.worker.ts"),
-      'import { WORKER_VALUE } from "./dep"; postMessage(WORKER_VALUE);',
+      'import { WORKER_VALUE } from "./dep"; postMessage(WORKER_VALUE); void import("node:module").then(mod => postMessage(mod.createRequire));',
     );
     await writeFile(
       resolve(root, "src/main.ts"),
@@ -102,6 +102,12 @@ it("caches worker builds including sourcemaps and invalidates when worker deps c
     expect(workerJs).toBeDefined();
     expect(workerMap).toBeDefined();
     expect(cold.contents.get(workerJs!)).toContain("alpha");
+    const chunk = cold.files.find((file) => /^worker-[\w-]+\.js$/.test(file));
+    expect(chunk).toBeDefined();
+    expect(cold.contents.get(workerJs!)).toContain(`./${chunk}`);
+    expect(
+      cold.files.every((file) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(file)),
+    ).toBe(true);
 
     const mainJs = cold.files.find((file) => /^index-[\w-]+\.js$/.test(file));
     expect(cold.contents.get(mainJs!)).toContain(`/assets/${workerJs}`);

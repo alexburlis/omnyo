@@ -3269,6 +3269,7 @@ function ThreadDetailViewContent(
   }) => (
     <ThreadActionsMenu
       thread={threadActionTarget}
+      speedScope="thread"
       trigger={(triggerProps) => (
         <Button
           {...triggerProps}

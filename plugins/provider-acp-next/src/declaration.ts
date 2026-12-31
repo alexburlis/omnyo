@@ -5,8 +5,10 @@ import type {
 } from "@omnyo/plugin-sdk";
 import { ACP_FAMILY, type AcpAgentDefinition } from "./agents.js";
 
-const ACP_BASE_CAPABILITIES: PluginProviderCapabilities = {
-  supportsServiceTier: true,
+const ACP_BASE_CAPABILITIES: Omit<
+  PluginProviderCapabilities,
+  "supportsServiceTier"
+> = {
   supportsNativeUserQuestion: false,
   supportsManualCompaction: false,
   supportsThreadArchive: false,
@@ -46,13 +48,15 @@ function acpStrings(agent: AcpAgentDefinition): PluginProviderStrings {
 export function acpProviderDeclaration(
   agent: AcpAgentDefinition,
 ): PluginProviderDeclaration {
+  const supportsServiceTier = agent.dialect !== "antigravity";
+
   return {
     id: agent.id,
     displayName: agent.displayName,
     family: ACP_FAMILY,
     ...(agent.icon === undefined ? {} : { icon: agent.icon }),
     strings: acpStrings(agent),
-    serviceTiers: [...ACP_SERVICE_TIERS],
+    ...(supportsServiceTier ? { serviceTiers: [...ACP_SERVICE_TIERS] } : {}),
     ...(agent.visibility === undefined
       ? {}
       : { experimental_visibility: agent.visibility }),
@@ -85,6 +89,7 @@ export function acpProviderDeclaration(
     },
     capabilities: {
       ...ACP_BASE_CAPABILITIES,
+      supportsServiceTier,
       fork: agent.fork ?? DEFAULT_FORK,
       permissionModes:
         agent.permissionModes === undefined

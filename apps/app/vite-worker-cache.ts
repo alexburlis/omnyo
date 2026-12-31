@@ -377,6 +377,8 @@ export function cachedWorkerBundles(cacheDirectory?: string): Plugin {
               output: {
                 format: "es",
                 entryFileNames: workerEntryFileNames,
+
+                chunkFileNames: "assets/worker-[hash].js",
               },
             },
           },

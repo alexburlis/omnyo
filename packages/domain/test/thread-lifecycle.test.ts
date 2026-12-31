@@ -9,6 +9,8 @@ import {
 import { threadStatusValues, type ThreadStatus } from "../src/thread-status.js";
 
 const allEventTypes: readonly ThreadLifecycleEventType[] = [
+  "start.requeued",
+  "follow-up.requeued",
   "run.preparing",
   "run.started",
   "run.succeeded",
@@ -65,6 +67,8 @@ describe("THREAD_LIFECYCLE table", () => {
         "run.started": "active",
       },
       starting: {
+        "start.requeued": "pending",
+        "follow-up.requeued": "idle",
         "run.started": "active",
         "run.succeeded": "idle",
         "run.failed": "error",
@@ -91,6 +95,8 @@ describe("THREAD_LIFECYCLE table", () => {
 
   it("matches the designed predicates exactly", () => {
     expect(THREAD_LIFECYCLE_EVENT_PREDICATES).toEqual({
+      "start.requeued": { notArchived: true, notDeleted: true },
+      "follow-up.requeued": { notArchived: true, notDeleted: true },
       "run.preparing": { notArchived: true, notDeleted: true },
       "run.started": { notArchived: true, notDeleted: true },
       "run.succeeded": {},

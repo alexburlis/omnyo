@@ -1,3 +1,4 @@
+import { overflowDestinationReady } from "./automatic-overflow.js";
 import {
   assertCheckoutEnvironment,
   checkoutDispatchBlocker,
@@ -615,6 +616,7 @@ function threadCommandFailureDetailForInterruption(
 }
 
 interface DispatchThreadStartFromRequestArgs {
+  hostId: string;
   command: ThreadStartCommand;
   sourceThreadStatus: ThreadStatus;
   threadId: string;
@@ -2385,6 +2387,15 @@ function dispatchThreadStartFromRequest(
       }
 
       if (activeProvisionContext !== null) {
+        if (
+          activeProvisionContext.request.overflowReturn &&
+          !overflowDestinationReady(deps, args.hostId)
+        )
+          throw new ApiError(
+            409,
+            "placement_refused",
+            "The overflow machine is unavailable.",
+          );
         const transfer = activeProvisionContext.request.historyTransfer;
 
         if (transfer) {
@@ -2536,6 +2547,7 @@ async function requestThreadStartOnce(
   }
 
   const result = dispatchThreadStartFromRequest(deps, {
+    hostId: args.environment.hostId,
     command,
     sourceThreadStatus: args.thread.status,
     threadId: args.thread.id,
