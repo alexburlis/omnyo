@@ -56,6 +56,8 @@ export const PromptMentionExtension = Mention.extend({
   },
   addNodeView() {
     return ReactNodeViewRenderer(PromptMentionPillNodeView, {
+      // INVARIANT: The caret sits at the node edge. Inset the pill and its ring even on a full line.
+      className: "inline-flex max-w-full px-1",
       update: ({
         oldNode,
         newNode,

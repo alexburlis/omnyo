@@ -271,6 +271,7 @@ export function readAppOverlayCrashContext(boundary: unknown) {
 }
 
 interface PluginSlotMountProps {
+  inline?: boolean;
   pluginId: string;
   slotKind: string;
   slotId: string;
@@ -284,6 +285,7 @@ interface PluginSlotMountProps {
 }
 
 export function PluginSlotMount({
+  inline = false,
   pluginId,
   slotKind,
   slotId,
@@ -295,6 +297,7 @@ export function PluginSlotMount({
   onCrash,
   pendingFallback = null,
 }: PluginSlotMountProps) {
+  const Root = inline ? "span" : "div";
   const rootRef = useRef<HTMLDivElement | null>(null);
   const onRouteAnchorClick = useRouteAnchorDelegate();
   usePluginCss(pluginId, {
@@ -328,7 +331,11 @@ export function PluginSlotMount({
       />
     ) : null;
 
-  if (cssStatus === "failed" && !isPage) return stylesError;
+  if (cssStatus === "failed" && !isPage) {
+    if (!inline) return stylesError;
+
+    return typeof crashFallback === "string" ? crashFallback : null;
+  }
 
   return (
     <PluginContext.Provider value={pluginId}>
@@ -349,8 +356,8 @@ export function PluginSlotMount({
         {...(crashResetKey === undefined ? {} : { resetKey: crashResetKey })}
         {...(onCrash ? { onCrash } : {})}
       >
-        <div
-          ref={rootRef}
+        <Root
+          ref={inline ? undefined : rootRef}
           data-omnyo-plugin-root=""
           data-omnyo-plugin={pluginId}
           data-omnyo-plugin-slot-id={slotId}
@@ -367,7 +374,7 @@ export function PluginSlotMount({
           {isPage || cssStatus === "ready" || loadBehindShell
             ? children
             : pendingFallback}
-        </div>
+        </Root>
       </PluginSlotBoundary>
     </PluginContext.Provider>
   );
