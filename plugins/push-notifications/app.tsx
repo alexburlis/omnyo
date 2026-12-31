@@ -99,6 +99,7 @@ function NotificationDelivery() {
                 : undefined;
 
           toast(message.title, {
+            className: threadId !== null ? "omnyo-chat-toast" : undefined,
             id: "omnyo-notice-" + (threadId ?? message.id),
             description:
               message.body !== message.title ? message.body : undefined,

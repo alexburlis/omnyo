@@ -1470,7 +1470,9 @@ describe("chat notice cards", () => {
     });
     expect(await screen.findByText("Finished chat")).toBeTruthy();
     expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+    const open = screen.getByRole("button", { name: "Open chat" });
+    expect(open.closest(".omnyo-chat-toast")).toBeTruthy();
+    fireEvent.click(open);
     expect(view.inspection.navigateCalls).toMatchObject([
       { method: "toThread", threadId: "thr_done" },
     ]);

@@ -194,6 +194,23 @@ function populateCard(
 
   body.appendChild(text);
 
+  const primary = item.actions[0];
+
+  if (
+    primary?.emphasis === "card" &&
+    item.actions.length === 1 &&
+    !item.hasCloseButton &&
+    !item.descriptionLink
+  ) {
+    row.appendChild(body);
+    const button = createActionButton(item.key, primary);
+    button.setAttribute("aria-label", primary.label);
+    button.replaceChildren(row);
+    element.appendChild(button);
+
+    return;
+  }
+
   if (item.actions.length > 0) {
     const actions = document.createElement("div");
     actions.className = "actions";
@@ -237,12 +254,24 @@ function attachSwipeHandlers(record: CardRecord): void {
     element.style.transform = "";
   };
 
+  let dragged = false;
+  element.addEventListener(
+    "click",
+    (event) => {
+      if (dragged && event.detail > 0) event.stopPropagation();
+    },
+    true,
+  );
+
   element.addEventListener("pointerdown", (event) => {
+    dragged = false;
+
     if (!record.item.dismissible || event.button !== 0) return;
 
-    if (event.target instanceof Element && event.target.closest("button")) {
-      return;
-    }
+    const button =
+      event.target instanceof Element ? event.target.closest("button") : null;
+
+    if (button && button.dataset.toastAction !== "card") return;
 
     drag = {
       pointerId: event.pointerId,
@@ -252,7 +281,7 @@ function attachSwipeHandlers(record: CardRecord): void {
       dy: 0,
       moved: false,
     };
-    element.setPointerCapture?.(event.pointerId);
+    (button ?? element).setPointerCapture?.(event.pointerId);
   });
 
   element.addEventListener("pointermove", (event) => {
@@ -261,6 +290,7 @@ function attachSwipeHandlers(record: CardRecord): void {
     drag.dy = Math.min(0, event.clientY - drag.startY);
 
     if (Math.abs(drag.dx) > 4 || Math.abs(drag.dy) > 4) {
+      dragged = true;
       drag.moved = true;
     }
 
