@@ -61,19 +61,7 @@ export function expandedThreads(
   for (const [id, node] of tree.nodes) {
     if (node.children.length === 0) continue;
 
-    if (
-      stored[id] ??
-      (revealed.has(id) ||
-        node.children.some(
-          (child) =>
-            !child.continuation &&
-            (child.state === "run" ||
-              child.state === "need" ||
-              child.state === "failed" ||
-              child.state === "blk"),
-        ))
-    )
-      expanded.add(id);
+    if (stored[id] ?? revealed.has(id)) expanded.add(id);
   }
 
   return expanded;
@@ -137,7 +125,13 @@ export function useSubchatExpansion(tree: ChatTree, activeThreadId: string | nul
   const revealedFor = useRef<string | null>(null);
 
   useEffect(() => {
-    if (activeThreadId === revealedFor.current || revealed.size === 0) return;
+    if (revealed.size === 0) {
+      revealedFor.current = null;
+
+      return;
+    }
+
+    if (activeThreadId === revealedFor.current) return;
     revealedFor.current = activeThreadId;
     const next = withoutCollapsed(current(), revealed);
 

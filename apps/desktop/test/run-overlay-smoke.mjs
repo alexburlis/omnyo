@@ -16,6 +16,8 @@ const renderer = resolve(desktop, "../app");
 
 const { createServer } = createRequire(join(renderer, "package.json"))("vite");
 
+const stabilityOnly = process.argv.includes("--stability-only");
+
 const cache = join(desktop, "node_modules/.cache");
 
 await mkdir(cache, { recursive: true });
@@ -68,6 +70,16 @@ try {
     root: renderer,
     configFile: join(renderer, "vite.config.ts"),
     configLoader: "runner",
+    // INVARIANT: Scan Electron’s late imports before rendering so optimization cannot reload React mid-test.
+    cacheDir: "node_modules/.vite/overlay-smoke",
+    optimizeDeps: {
+      entries: [
+        "index.html",
+        "src/app-entry.tsx",
+        "tests/overlay-smoke.jsx",
+        "tests/stability.js",
+      ],
+    },
     server: {
       host: "127.0.0.1",
       port,
@@ -106,10 +118,16 @@ try {
   const client = server.environments.client;
   await Promise.all(
     [
-      "/src/main.tsx",
-      "/src/app-entry.tsx",
-      "/src/app-entry.css?direct",
-      "/tests/overlay-smoke.jsx",
+      "/tests/stability.css?direct",
+      "/tests/stability.js",
+      ...(stabilityOnly
+        ? []
+        : [
+            "/src/main.tsx",
+            "/src/app-entry.tsx",
+            "/src/app-entry.css?direct",
+            "/tests/overlay-smoke.jsx",
+          ]),
     ].map((url) => client.transformRequest(url)),
   );
   await client.waitForRequestsIdle();
@@ -142,6 +160,7 @@ try {
       "--disable-background-networking",
       "--no-first-run",
       join(out, "smoke.cjs"),
+      ...(stabilityOnly ? ["--stability-only"] : []),
       "http://127.0.0.1:" + address.port,
     ],
 

@@ -313,6 +313,14 @@ describe("internal interactive request lifecycle", () => {
       reason: "The question went to that chat, not the owner",
     },
     {
+      kind: "archived-launcher",
+      link: "launcher",
+      originKind: null,
+      outcome: "rejected",
+      parentRuns: false,
+      reason: null,
+    },
+    {
       kind: "undeliverable-child",
       link: "parent",
       originKind: null,
@@ -369,6 +377,13 @@ describe("internal interactive request lifecycle", () => {
           projectId: project.id,
           providerId: "claude-code",
         });
+
+        if (kind === "archived-launcher")
+          harness.db
+            .update(threads)
+            .set({ archivedAt: Date.now() })
+            .where(eq(threads.id, parentThread.id))
+            .run();
 
         const response = await registerInteractiveRequest({
           harness,
@@ -1458,7 +1473,9 @@ describe("retained interruption delivery", () => {
       );
 
       if (firstNotice.command.type !== "turn.submit") {
-        throw new Error(`Expected turn.submit, got ${firstNotice.command.type}`);
+        throw new Error(
+          `Expected turn.submit, got ${firstNotice.command.type}`,
+        );
       }
 
       expect(

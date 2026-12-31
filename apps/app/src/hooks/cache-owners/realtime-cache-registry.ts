@@ -11,6 +11,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import type {
+  Environment,
   EnvironmentChangeKind,
   HostChangeKind,
   ProjectChangeKind,
@@ -73,6 +74,8 @@ import {
   allTerminalsQueryKeyPrefix,
   environmentDiffFilesQueryKeyPrefix,
   environmentFilePreviewQueryKeyPrefix,
+  projectIconQueryKey,
+  environmentQueryKey,
   environmentPullRequestQueryKey,
   environmentWorkStatusQueryKeyPrefix,
   hostsQueryKey,
@@ -1705,6 +1708,23 @@ function dirtyEnvironmentLiveWorkspaceStateQueries({
   environmentId,
   queryClient,
 }: EnvironmentRealtimeDirtyContext): void {
+  const environment = queryClient.getQueryData<Environment>(
+    environmentQueryKey(environmentId),
+  );
+
+  if (environment?.path) {
+    invalidateQueryKeyWithThrottledActiveRefetch(
+      queryClient,
+      projectIconQueryKey(
+        environment.projectId,
+        environment.hostId,
+        environment.path,
+      ),
+      false,
+      5000,
+    );
+  }
+
   bumpDiffPatchFreshnessGeneration(environmentId);
   invalidateQueryKeyWithThrottledActiveRefetch(
     queryClient,

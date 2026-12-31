@@ -577,13 +577,7 @@ export function createAutoReleaseRunner({
 
   const checkCi =
     effects.checkCi ??
-    ((sha, observedAtMs) =>
-      evaluateMainCi({
-        root: config.repoRoot,
-        commit: sha,
-        observedAtMs,
-        now,
-      }));
+    ((sha) => evaluateMainCi({ root: config.repoRoot, commit: sha }));
 
   const now = effects.now ?? Date.now;
   const runCommand = effects.runCommand ?? spawnInterruptible;
@@ -758,6 +752,7 @@ export function createAutoReleaseRunner({
           args: [
             join(config.laneDir, "scripts", "public-hot.mjs"),
             "--prepare",
+            "--use-codeql-baseline",
             "--base",
             channel.compiledBaseline,
             "--commit",
@@ -1090,11 +1085,8 @@ export function createAutoReleaseRunner({
     if (ciCheckInFlight) return;
     ciCheckInFlight = true;
 
-    const observedAtMs =
-      model.phase.kind === "waiting_ci" ? model.phase.startedAtMs : now();
-
     void Promise.resolve()
-      .then(() => checkCi(sha, observedAtMs))
+      .then(() => checkCi(sha))
       .then((verdict) =>
         dispatch({
           type: "ci_checked",
@@ -1326,7 +1318,6 @@ async function runDryRun(config, explicitCommit) {
     evaluateMainCi({
       root: config.repoRoot,
       commit,
-      observedAtMs: Date.now() - 600_000,
     }),
     execFileAsync(
       config.nodePath,

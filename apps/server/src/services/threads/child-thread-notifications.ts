@@ -642,6 +642,9 @@ export async function queueChildThreadQuestion(
   args: QueueChildThreadQuestionArgs,
 ): Promise<boolean> {
   return queueParentSystemMessage(deps, {
+    ...(args.questions.some((question) => question.mode === "required")
+      ? { waitingChildId: args.childThread.id }
+      : {}),
     input: buildChildThreadQuestionInput({
       childThread: args.childThread,
       questions: args.questions,

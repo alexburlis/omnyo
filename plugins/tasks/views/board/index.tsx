@@ -523,7 +523,10 @@ function EmptyColumn({ dropTarget }: { dropTarget: boolean }) {
 function BoardSkeleton() {
   return (
     <DelayedLoading>
-      <div className="flex h-full items-start gap-3 overflow-x-auto p-4">
+      <div
+        data-board-loading=""
+        className="flex h-full items-start gap-3 overflow-x-auto p-4"
+      >
         {BOARD_STATUSES.map((status) => (
           <div
             key={status}
@@ -733,8 +736,11 @@ export function BoardView({ projectId }: BoardViewProps) {
       dropIndex,
     );
 
-    const previous = current;
-    setColumns(applyBoardMove(current, taskId, toStatus, dropIndex));
+    const optimistic = applyBoardMove(current, taskId, toStatus, dropIndex);
+
+    // INVARIANT: A reconnect can read the old column until this write settles.
+    board.beginMutation();
+    setColumns(optimistic);
     void rpc
       .call("boardMove", {
         taskId,
@@ -743,20 +749,16 @@ export function BoardView({ projectId }: BoardViewProps) {
         afterTaskId: neighbors.afterTaskId,
         authorName: "You",
       })
-      .then(
-        (result) => {
-          if (!result.ok) {
-            setColumns((active) => (active === current ? active : previous));
-            toast.error(result.error.message);
-            board.refresh();
-          }
-        },
-        (error: unknown) => {
-          setColumns((active) => (active === current ? active : previous));
-          toast.error(errorMessage(error));
-          board.refresh();
-        },
-      );
+      .then((result) => {
+        if (!result.ok) throw new Error(result.error.message);
+      })
+      .catch((error: unknown) => {
+        // INVARIANT: A newer drop owns the visible columns until reconciliation.
+        setColumns((active) => (active === optimistic ? current : active));
+        toast.error(errorMessage(error));
+        void board.refresh();
+      })
+      .finally(board.endMutation);
   };
 
   const handleCardPointerDown = (

@@ -20,6 +20,7 @@ const queued = new Set([
   "build",
   "check:overlays",
   "check:overlays:native",
+  "check:stability",
   "queue:run",
 ]);
 

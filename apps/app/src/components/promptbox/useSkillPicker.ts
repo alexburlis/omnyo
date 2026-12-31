@@ -11,13 +11,59 @@ import type {
   ProviderCommandSuggestion,
 } from "@omnyo/client-core";
 import type { SkillResolver } from "@/hooks/useCommandSuggestions";
+import { appToast } from "@/components/ui/app-toast";
+import { useLatestRef } from "@/hooks/useLatestRef";
+import { parsePromptEditorMentionAttrs } from "./editor/prompt-editor-serialization";
+import { PENDING_SKILL_REVISION } from "./mentions/prompt-mention-display";
+
+type SkillSelection = ProviderCommandSuggestion["skillSelection"];
+
+function bindSkill(
+  editor: Editor,
+  name: string,
+  id: string,
+  verified: SkillSelection,
+): SkillSelection {
+  const tr = editor.state.tr;
+  let found = false;
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name !== "mention") return;
+
+    const resource = parsePromptEditorMentionAttrs(node.attrs)?.resource;
+
+    if (
+      resource?.kind !== "command" ||
+      resource.name !== name ||
+      resource.skillSelection?.id !== id ||
+      resource.skillSelection.revision !== PENDING_SKILL_REVISION
+    )
+      return;
+    found = true;
+
+    if (verified)
+      tr.setNodeAttribute(pos, "resource", {
+        ...resource,
+        skillSelection: verified,
+      });
+  });
+
+  if (!found) return undefined;
+
+  if (tr.docChanged) editor.view.dispatch(tr.setMeta("addToHistory", false));
+  else
+    appToast.error(
+      "Skill unavailable or changed. Reconnect its source or choose it again.",
+    );
+
+  return verified;
+}
 
 type Group = {
   key: string;
   name: string;
   items: ProviderCommandSuggestion[];
   message: string;
-  pending: boolean;
+  pending?: ReturnType<SkillResolver["verify"]>;
 };
 
 export function useSkillPicker(
@@ -25,10 +71,14 @@ export function useSkillPicker(
   commands: readonly ProviderCommandSuggestion[],
   resolver: SkillResolver | undefined,
   editorRef: RefObject<Editor | null>,
+  hasExplicitSelection: boolean,
   select: (key: string | null) => void,
 ) {
   const [group, setGroup] = useState<Group | null>(null);
   const sequence = useRef(0);
+  const route = useLatestRef(resolver?.key);
+  const navigating = useLatestRef(hasExplicitSelection);
+  const pendingSkills = useRef(new Map<string, Promise<SkillSelection>>());
 
   const key = JSON.stringify([
     resolver?.key,
@@ -63,37 +113,95 @@ export function useSkillPicker(
       item: ProviderCommandSuggestion,
       insert: (choice: ProviderCommandSuggestion) => void,
     ) => {
-      if (!item.skillChoices?.length || item.skillSelection) {
+      if (
+        !item.skillChoices?.length ||
+        (item.skillSelection &&
+          item.skillSelection.revision !== PENDING_SKILL_REVISION)
+      ) {
         insert(item);
 
         return;
       }
 
-      if (active?.pending || !resolver) return;
       const editor = editorRef.current;
-      const state = editor?.state;
+
+      if (!resolver || !editor || editor.isDestroyed) return;
+
+      const name = item.name;
+
+      const items = item.skillSelection
+        ? [item]
+        : item.skillChoices.map((choice): ProviderCommandSuggestion => ({
+            ...item,
+            description: choice.description,
+            skillSelection: {
+              version: 1,
+              id: choice.id,
+              label: choice.label,
+              revision: PENDING_SKILL_REVISION,
+            },
+          }));
+
+      if (items.length === 1) {
+        const selected = items[0]!;
+        const choice = selected.skillSelection!;
+        back();
+        insert(selected);
+
+        const checks = pendingSkills.current;
+
+        if (checks.has(choice.id)) return;
+
+        const check = active?.pending ?? resolver.verify(name, choice.id);
+
+        const binding = check
+          .catch(() => [])
+          .then((rows) => {
+            checks.delete(choice.id);
+
+            if (
+              editor !== editorRef.current ||
+              editor.isDestroyed ||
+              route.current !== resolver.key
+            )
+              return undefined;
+
+            const verified = rows.find(
+              (row) =>
+                row.name === name &&
+                row.skillSelection?.id === choice.id &&
+                row.skillSelection.revision !== PENDING_SKILL_REVISION,
+            )?.skillSelection;
+
+            return bindSkill(editor, name, choice.id, verified);
+          });
+
+        checks.set(choice.id, binding);
+
+        return;
+      }
+
+      const state = editor.state;
       const request = ++sequence.current;
 
       const valid = () =>
         request === sequence.current &&
         current.current === key &&
-        !!editor &&
         editor === editorRef.current &&
         !editor.isDestroyed &&
-        state?.doc === editor.state.doc &&
+        state.doc === editor.state.doc &&
         state.selection.eq(editor.state.selection);
 
-      const name = item.name;
+      const pending = resolver.verify(name);
       setGroup({
         key,
         name,
-        items: [],
-        pending: true,
-        message: "Checking " + name + "…",
+        items,
+        pending,
+        message: name + " · " + items.length + " sources",
       });
       select(null);
-      void resolver
-        .verify(name)
+      void pending
         .then((rows) => {
           if (!valid()) {
             if (sequence.current === request) back();
@@ -101,7 +209,10 @@ export function useSkillPicker(
             return;
           }
 
-          const items = rows.filter((choice) => !choice.equivalent);
+          // INVARIANT: Once the user highlights a source, collapsing equivalent copies would change the target of Enter.
+          const items = navigating.current
+            ? rows
+            : rows.filter((choice) => !choice.equivalent);
 
           const lost =
             rows.length !== item.skillChoices?.length ||
@@ -123,7 +234,6 @@ export function useSkillPicker(
             key,
             name,
             items,
-            pending: false,
             message: !items.length
               ? "Skill unavailable · Refresh and choose again"
               : lost
@@ -137,14 +247,22 @@ export function useSkillPicker(
               key,
               name,
               items: [],
-              pending: false,
               message: "Skill unavailable · Refresh and choose again",
             });
           else if (sequence.current === request) back();
         });
     },
-    [active?.pending, back, editorRef, key, resolver, select],
+    [
+      active?.pending,
+      back,
+      editorRef,
+      key,
+      navigating,
+      resolver,
+      route,
+      select,
+    ],
   );
 
-  return { active, apply, back };
+  return { active, apply, back, pendingSkills };
 }

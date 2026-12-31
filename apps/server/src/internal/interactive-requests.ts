@@ -230,7 +230,12 @@ async function routeChildProviderQuestion(
     return null;
   const ownerThread = resolveQuestionOwnerThread(deps, childThread);
 
-  if (ownerThread === null) return null;
+  const unavailable =
+    childThread.launchedByThreadId === null
+      ? null
+      : "The parent chat is unavailable. Report the blocker in your final response and end the turn without asking the owner.";
+
+  if (ownerThread === null) return unavailable;
 
   try {
     const delivered = await queueChildThreadQuestion(deps, {
@@ -252,7 +257,9 @@ async function routeChildProviderQuestion(
       })),
     });
 
-    return delivered ? routedQuestionDeliveredReason(ownerThread.id) : null;
+    return delivered
+      ? routedQuestionDeliveredReason(ownerThread.id)
+      : unavailable;
   } catch (error) {
     deps.logger.warn(
       {

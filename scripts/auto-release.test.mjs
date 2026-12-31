@@ -13,7 +13,7 @@ import {
   isBuildQueuePreemptionError,
   spawnInterruptible,
 } from "./auto-release.mjs";
-import { commitExpectsMainCi, evaluateMainCi } from "./lib/auto-release-ci.mjs";
+import { evaluateMainCi } from "./lib/auto-release-ci.mjs";
 import {
   DEFAULT_DEBOUNCE_MS,
   createInitialModel,
@@ -83,177 +83,61 @@ test("60s debounce coalesces rapid main pushes and triggers only the latest SHA"
   assert.deepEqual(res.effects, [{ type: "check_ci", sha: SHA_C }]);
 });
 
-test("CI gate checks CI (Node 22), ignores docs-only and Release Omnyo commits, and avoids tripping circuit breaker", async () => {
-  assert.equal(
-    commitExpectsMainCi({
-      subject: "Release Omnyo 1.0.392",
-      changedFiles: ["apps/desktop/package.json"],
-    }),
-    false,
-  );
-  assert.equal(
-    commitExpectsMainCi({
-      subject: "docs: update readme",
-      changedFiles: ["README.md", "docs/foo.md", "LICENSE"],
-    }),
-    false,
-  );
-  assert.equal(
-    commitExpectsMainCi({
-      subject: "feat: web fix",
-      changedFiles: ["apps/web/src/index.ts", "README.md"],
-    }),
-    true,
-  );
+test("main accepts a fresh CodeQL baseline without a PR job and honors reported checks", async () => {
+  const evaluate = (checkRuns, state = "none") =>
+    evaluateMainCi({
+      root: "/tmp",
+      commit: SHA_A,
+      invokeGithub: async (_, args) => {
+        const endpoint = args.at(-1);
 
-  const mockGithub =
-    (checkRuns, legacyState = "success", ciState = "active") =>
-    async (_, args) => {
-      const endpoint = args.at(-1);
+        if (endpoint.endsWith("/status"))
+          return { sha: SHA_A, total_count: state === "none" ? 0 : 1, state };
 
-      if (endpoint.endsWith("/actions/workflows/ci.yml")) {
-        return { state: ciState };
-      }
+        assert.ok(endpoint.includes("/check-runs?"));
 
-      if (endpoint.endsWith("/status")) {
-        return {
-          sha: SHA_A,
-          total_count: legacyState === "none" ? 0 : 1,
-          state: legacyState,
-        };
-      }
-
-      return [{ check_runs: checkRuns }];
-    };
-
-  const waiting = await evaluateMainCi({
-    root: "/tmp",
-    commit: SHA_A,
-    observedAtMs: 0,
-    now: () => 30_000,
-    readCommitInfo: async () => ({
-      subject: "feat: app change",
-      changedFiles: ["apps/app/src/main.tsx"],
-    }),
-    invokeGithub: mockGithub([], "none"),
-    checkCodeql: async () => ({ mode: "daily-baseline" }),
-  });
-
-  assert.equal(waiting.status, "pending");
-
-  const running = await evaluateMainCi({
-    root: "/tmp",
-    commit: SHA_A,
-    observedAtMs: 0,
-    now: () => 60_000,
-    readCommitInfo: async () => ({
-      subject: "feat: app change",
-      changedFiles: ["apps/app/src/main.tsx"],
-    }),
-    invokeGithub: mockGithub(
-      [
-        {
-          head_sha: SHA_A,
-          app: { slug: "github-actions" },
-          name: "CI (Node 22)",
-          status: "in_progress",
-          conclusion: null,
-        },
-      ],
-      "none",
-    ),
-    checkCodeql: async () => ({ mode: "daily-baseline" }),
-  });
-
-  assert.equal(running.status, "pending");
-
-  const green = await evaluateMainCi({
-    root: "/tmp",
-    commit: SHA_A,
-    observedAtMs: 0,
-    now: () => 60_000,
-    readCommitInfo: async () => ({
-      subject: "feat: app change",
-      changedFiles: ["apps/app/src/main.tsx"],
-    }),
-    invokeGithub: mockGithub([
-      {
-        head_sha: SHA_A,
-        app: { slug: "github-actions" },
-        name: "CI (Node 22)",
-        status: "completed",
-        conclusion: "success",
+        return [{ check_runs: checkRuns }];
       },
-    ]),
-    checkCodeql: async () => ({ mode: "daily-baseline" }),
+      checkCodeql: async () => ({ mode: "daily-baseline" }),
+    });
+
+  assert.deepEqual(await evaluate([]), {
+    status: "green",
+    codeqlMode: "daily-baseline",
   });
+  assert.equal((await evaluate([], "pending")).status, "pending");
+  assert.equal((await evaluate([], "failure")).status, "failed");
 
-  assert.equal(green.status, "green");
-  assert.equal(green.codeqlMode, "daily-baseline");
+  const run = {
+    head_sha: SHA_A,
+    app: { slug: "github-actions" },
+    name: "Windows enrollment",
+    status: "in_progress",
+    conclusion: null,
+  };
 
-  const docsGreen = await evaluateMainCi({
-    root: "/tmp",
-    commit: SHA_A,
-    observedAtMs: 0,
-    now: () => 300_000,
-    readCommitInfo: async () => ({
-      subject: "docs: clarify setup",
-      changedFiles: ["docs/setup.md"],
-    }),
-    invokeGithub: mockGithub([], "none"),
-    checkCodeql: async () => ({ mode: "daily-baseline" }),
-  });
+  assert.equal((await evaluate([run])).status, "pending");
+  assert.equal(
+    (
+      await evaluate(
+        [{ ...run, status: "completed", conclusion: "success" }],
+        "success",
+      )
+    ).status,
+    "green",
+  );
 
-  assert.equal(docsGreen.status, "green");
-  assert.equal(docsGreen.ciExpected, false);
-  assert.equal(docsGreen.ciWorkflowState, "active");
+  for (const name of [run.name, "Analyze (javascript-typescript)"]) {
+    const verdict = await evaluate([
+      { ...run, name, status: "completed", conclusion: "failure" },
+    ]);
 
-  const disabledGreen = await evaluateMainCi({
-    root: "/tmp",
-    commit: SHA_A,
-    observedAtMs: 0,
-    now: () => 300_000,
-    readCommitInfo: async () => ({
-      subject: "feat: app change",
-      changedFiles: ["apps/app/src/main.tsx"],
-    }),
-    invokeGithub: mockGithub([], "none", "disabled_manually"),
-    checkCodeql: async () => ({ mode: "exact" }),
-  });
+    assert.equal(verdict.status, "failed");
+    assert.ok(verdict.reason.includes(name));
+  }
+});
 
-  assert.equal(disabledGreen.status, "green");
-  assert.equal(disabledGreen.ciExpected, false);
-  assert.equal(disabledGreen.ciWorkflowState, "disabled_manually");
-  assert.equal(disabledGreen.codeqlMode, "exact");
-
-  const disabledFail = await evaluateMainCi({
-    root: "/tmp",
-    commit: SHA_A,
-    observedAtMs: 0,
-    now: () => 300_000,
-    readCommitInfo: async () => ({
-      subject: "feat: app change",
-      changedFiles: ["apps/app/src/main.tsx"],
-    }),
-    invokeGithub: mockGithub(
-      [
-        {
-          head_sha: SHA_A,
-          app: { slug: "github-actions" },
-          name: "Analyze (javascript-typescript)",
-          status: "completed",
-          conclusion: "failure",
-        },
-      ],
-      "none",
-      "disabled_manually",
-    ),
-    checkCodeql: async () => ({ mode: "exact" }),
-  });
-
-  assert.equal(disabledFail.status, "failed");
-  assert.match(disabledFail.reason, /Analyze \(javascript-typescript\)/u);
-
+test("a failed check does not trip the release circuit breaker", () => {
   let model = {
     ...createInitialModel(),
     phase: {
@@ -502,6 +386,61 @@ test("circuit breaker trips after 3 consecutive failures and pause/resume contro
   assert.equal(paused.effects[1].type, "cleanup_run");
 });
 
+test("automatic hot preparation asks for a verified baseline without dispatching CodeQL", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "omnyo-auto-release-hot-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let prepareArgs;
+  let now = 0;
+
+  const runner = createAutoReleaseRunner({
+    config: {
+      ...defaultAutoReleaseConfig(),
+      stateDir: dir,
+      laneDir: dir,
+      debounceMs: 100,
+    },
+    log: () => {},
+    effects: {
+      now: () => now,
+      fetchRemoteMainSha: async () => SHA_B,
+      checkCi: async () => ({ status: "green", codeqlMode: "daily-baseline" }),
+      loadModel: async () => createInitialModel(),
+      saveModel: async () => {},
+      syncLane: async () => {},
+      releaseLaneLease: async () => {},
+      runCommand: async ({ args }) => {
+        if (args[0].endsWith("release-channel-plan.mjs"))
+          return {
+            stdout: JSON.stringify({
+              channels: [
+                {
+                  id: "public-hot",
+                  status: "required",
+                  compiledBaseline: SHA_A,
+                },
+              ],
+            }),
+          };
+
+        assert.equal(args[0], join(dir, "scripts", "public-hot.mjs"));
+        prepareArgs = args;
+
+        return { stdout: JSON.stringify({ approval: "test" }) };
+      },
+      publishChannel: async () => ({ relayAssetsUploaded: false }),
+    },
+  });
+
+  await runner.init();
+  await runner.tick();
+  now = 150;
+  await runner.tick();
+  await runner.waitForIdleWork();
+  assert.equal(runner.getModel().lastHandledSha, SHA_B);
+  assert.ok(prepareArgs.includes("--prepare"));
+  assert.ok(prepareArgs.includes("--use-codeql-baseline"));
+});
+
 test("relay upload-public-assets tracks lastRelayAssetsSha and skips non-overlapping commits", async () => {
   const dir = await mkdtemp(join(tmpdir(), "omnyo-auto-release-relay-"));
   const commands = [];
@@ -627,10 +566,10 @@ test("LaunchAgent plist passes plutil -lint and contains Connect env without sec
     const xml = buildLaunchAgentPlist(config);
     assert.match(xml, /<key>OP_SHIM_FORCE_AGENT<\/key>\s*<string>1<\/string>/u);
     assert.match(xml, /OP_SHIM_STATE_DIR/u);
-    assert.match(xml, /\/Users\/alex\/bin:/u);
-    assert.match(
-      xml,
-      new RegExp(`${join(config.home, ".local", "bin")}:`, "u"),
+    assert.ok(
+      xml.includes(
+        `<string>${join(config.home, "bin")}:${join(config.home, ".local", "bin")}:`,
+      ),
     );
 
     const mergedPath = buildAutoReleasePath(

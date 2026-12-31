@@ -1,3 +1,5 @@
+/// <reference types="vitest/jsdom" />
+
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
 import type { RenderOptions } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
@@ -36,6 +38,15 @@ vi.mock("@testing-library/react", async (importOriginal) => {
 });
 
 if (typeof window !== "undefined") {
+  if (typeof jsdom !== "undefined") {
+    for (const key of ["localStorage", "sessionStorage"] as const) {
+      Object.defineProperty(window, key, {
+        configurable: true,
+        get: () => jsdom.window[key],
+      });
+    }
+  }
+
   installTestPluginRuntime();
   const { configure } = await import("@testing-library/react");
   configure({ asyncUtilTimeout: 8_000 });

@@ -1,3 +1,5 @@
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import { ContentIndex } from "./content-search.js";
 import type { ContentWorkerRequest } from "./content-search-client.js";
 import { discoverProjectIcons } from "./project-icon-search.js";
@@ -40,7 +42,17 @@ async function discoverProjectIconsCached(request: {
   excludeNames: string[];
   limit: number;
 }): Promise<IconDiscoveryResult> {
+  const hasRootIcon = await lstat(join(request.root, "icon.png")).then(
+    (stat) => stat.isFile(),
+    (error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT")
+        return false;
+      throw error;
+    },
+  );
+
   const key = JSON.stringify([
+    hasRootIcon,
     request.root,
     request.limit,
     request.excludeNames,

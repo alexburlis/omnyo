@@ -22,11 +22,15 @@ Existing thread-metadata eligibility markers are no longer read or backfilled.
 Double-click a chat title to edit it inline. Enter or clicking outside saves;
 Escape discards the edit. The normal Rename menu action remains available.
 
-Sub-chats appear only under their parent, including when they need an answer.
-Opening a chat reveals its sub-chats in Projects and Inbox. Switching to another
-family collapses the branch you left; moving between a parent and its sub-chats
-keeps their shared ancestors open. Working chats show a silver spinner around
-the project icon or a small spinner before the title when there is no icon.
+The chevron to the left of a chat shows or hides its sub-chats. Branches
+start folded. Projects and Inbox remember your choice when you switch chats
+or when work starts or stops. Navigating directly to a child reveals its ancestors.
+
+Required questions from agent-launched sub-chats go to their parent. Each
+child shows “Waiting for parent” until the parent replies. The parent shows
+how many children it is helping, even when folded. An idle parent with active
+children shows “Waiting on 2 sub-chats” for two children and has no spinner.
+Working chats show a spinner around their project icon or beside their title.
 The small spinner counts nested chats and live subagents, including on Shelf.
 A rise in background commands, agents or
 workflows speeds up the round spinner from 90% to 105%. Another advance
