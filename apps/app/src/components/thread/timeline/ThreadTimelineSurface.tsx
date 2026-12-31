@@ -259,14 +259,12 @@ export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
 
   const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
 
+  const useActivity = minimalistLiveActivity && visibleTimelineRows.length > 0;
+
   const showWorkingIndicator =
     showOngoingIndicator &&
     messagesAwaitingCompaction.length === 0 &&
-    !(
-      minimalistLiveActivity &&
-      liveActivity.hasPendingWork &&
-      ongoingIndicatorLabel === undefined
-    );
+    !useActivity;
 
   const timelineRowsWithPendingStop = useTimelineRowsWithPendingStop(
     visibleTimelineRows,
@@ -291,6 +289,7 @@ export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
     (timelineRowsWithPendingStop.length > 0 || isOngoingIndicatorSustained);
 
   const showInlineLiveProgressRow =
+    !useActivity &&
     ongoingIndicatorPlacement === "composer" &&
     showOngoingIndicator &&
     messagesAwaitingCompaction.length === 0 &&
@@ -397,6 +396,22 @@ export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
                   isLoadingOlderTimelineRows={isLoadingOlderTimelineRows}
                   onLoadOlderRows={onLoadOlderRows}
                   displayedPendingInteractions={displayedPendingInteractions}
+                  liveActivity={
+                    useActivity &&
+                    showOngoingIndicator &&
+                    messagesAwaitingCompaction.length === 0 &&
+                    !timelineError
+                      ? {
+                          label: ongoingIndicatorLabel,
+                          details: activeThinkingDetails,
+                          pendingTodos,
+                          startedAt:
+                            activeTurnStartedAt(visibleTimelineRows) ??
+                            liveActivity.startedAt ??
+                            undefined,
+                        }
+                      : undefined
+                  }
                   timelineRows={timelineRowsWithPendingStop}
                   threadId={threadId}
                   threadRuntimeDisplayStatus={threadRuntimeDisplayStatus}

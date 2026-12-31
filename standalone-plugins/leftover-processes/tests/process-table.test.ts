@@ -447,6 +447,20 @@ describe("exclusions", () => {
     expect(started.map((process) => process.pid)).toEqual([21]);
   });
 
+  it("excludes the shared RunShelf app but keeps individual tools and test jobs visible", () => {
+    const app = "/Applications/RunShelf.app/Contents/MacOS/RunShelf";
+
+    const processes = classify([
+      { pid: 10, ppid: 1, comm: app, environment: TAG },
+      { pid: 11, ppid: 10, comm: "/usr/bin/node", environment: TAG },
+      { pid: 12, ppid: 1, comm: "/usr/bin/runshelf", environment: TAG },
+      { pid: 13, ppid: 1, comm: app, command: app + " --smoke-check", environment: TAG },
+      { pid: 14, ppid: 1, comm: "/opt/tools/RunShelf", environment: TAG },
+    ]);
+
+    expect(processes.map(({ pid }) => pid)).toEqual([11, 12, 13, 14]);
+  });
+
   it("excludes an executable under app-versions", () => {
     const comm = `${DATA_DIR}/app-versions/0.46.208+private.1/node_modules/omnyo-app/host-daemon/dist/omnyo`;
 

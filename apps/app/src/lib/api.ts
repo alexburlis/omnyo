@@ -1,4 +1,5 @@
 import { extractErrorMessage, toRecord } from "@omnyo/domain/core-ui";
+import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import type { SystemVoiceTranscriptionResponse } from "@omnyo/server-contract";
 import type { VoiceTranscriptionContext } from "@omnyo/server-contract";
@@ -143,6 +144,78 @@ function responseMimeType(response: Response): string {
   return normalizeFilePreviewMimeType(response.headers.get("content-type"));
 }
 
+/** Enforce the fallback budget even when an older coordinator ignores Range and omits Content-Length. */
+async function previewBytes(response: Response, target: FilePreviewTarget) {
+  const mimeType = responseMimeType(response);
+
+  if (mimeType !== "application/pdf")
+    return new Uint8Array(await response.arrayBuffer());
+  const partial = response.status === PARTIAL_CONTENT_STATUS;
+
+  const limit = partial
+    ? FILE_PREVIEW_SAMPLE_BYTES
+    : PROMPT_ATTACHMENT_MAX_BYTES;
+
+  const length = Number(response.headers.get("content-length"));
+
+  const tooLarge = (sizeBytes: number) =>
+    ({
+      ...target,
+      mimeType,
+      sizeBytes,
+      kind: "unsupported",
+      reason: "too-large",
+    }) as const;
+
+  if (length > limit) {
+    await response.body?.cancel();
+
+    return tooLarge(length);
+  }
+
+  const reader = response.body?.getReader();
+
+  if (!reader) throw new Error("Missing PDF data");
+  const parts: Uint8Array[] = [];
+  let size = 0;
+
+  while (true) {
+    const chunk = await reader.read();
+
+    if (chunk.done) break;
+    size += chunk.value.length;
+
+    if (size > limit) {
+      await reader.cancel();
+
+      return tooLarge(size);
+    }
+
+    parts.push(chunk.value);
+  }
+
+  if (
+    !size ||
+    (partial &&
+      size > parseContentRangeSize(response.headers.get("content-range"))) ||
+    (partial &&
+      response.headers.get("content-range") !==
+        `bytes 0-${size - 1}/${parseContentRangeSize(response.headers.get("content-range"))}`)
+  ) {
+    throw new Error("Invalid PDF response");
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+
+  return bytes;
+}
+
 export async function loadFilePreview(
   target: FilePreviewTarget,
   signal?: AbortSignal,
@@ -169,7 +242,9 @@ export async function loadFilePreview(
     await throwHttpError(sample);
   }
 
-  const sampleBytes = new Uint8Array(await sample.arrayBuffer());
+  const sampleBytes = await previewBytes(sample, target);
+
+  if (!(sampleBytes instanceof Uint8Array)) return sampleBytes;
 
   const sizeBytes =
     sample.status === PARTIAL_CONTENT_STATUS
@@ -184,6 +259,7 @@ export async function loadFilePreview(
 
   const samplePreview = buildFilePreviewFromSample({
     ...target,
+    etag: sample.headers.get("etag"),
     mimeType,
     sampleBytes,
     sizeBytes,
@@ -200,9 +276,13 @@ export async function loadFilePreview(
     ),
   );
 
+  const contentBytes = await previewBytes(response, target);
+
+  if (!(contentBytes instanceof Uint8Array)) return contentBytes;
+
   return buildFilePreview({
     ...target,
-    contentBytes: new Uint8Array(await response.arrayBuffer()),
+    contentBytes,
     mimeType: responseMimeType(response),
   });
 }

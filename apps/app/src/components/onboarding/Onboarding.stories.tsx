@@ -514,13 +514,6 @@ const PLUGINS: readonly OnboardingInstalledPlugin[] = [
     icon: "Limitation",
     enabled: true,
   },
-  {
-    id: "pdf-preview",
-    name: "PDF Preview",
-    description: "Preview PDF files with the browser's built-in viewer.",
-    icon: "FileText",
-    enabled: true,
-  },
 ];
 
 function StoryWindow({

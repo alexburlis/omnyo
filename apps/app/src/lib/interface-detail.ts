@@ -104,16 +104,10 @@ export const interfaceDetailAtom = atom(
 
 export const pendingPresetAtom = atom<InterfaceDetail | null>(null);
 
-function presetValue(key: InterfaceOption, detail: InterfaceDetail) {
+export function presetValue(key: InterfaceOption, detail: InterfaceDetail) {
   if (key === "machineName") return false;
 
-  return (
-    key === "apps" ||
-    key === "usage" ||
-    key === "presence" ||
-    key === "contextUsage" ||
-    detail === "detailed"
-  );
+  return key === "apps" || key === "presence" || detail === "detailed";
 }
 
 export const customizedAtom = atom((get) => {
@@ -152,9 +146,12 @@ export function useInterfaceOption(key: InterfaceOption) {
   return useAtomValue(interfaceOptionAtom(key));
 }
 
+export function useMinimalist() {
+  return useAtomValue(interfaceDetailAtom) === "minimalist";
+}
+
 export const minimalistLiveActivityAtom = atom(
   (get) =>
     get(interfaceDetailAtom) === "minimalist" &&
-    !get(interfaceOptionAtom("liveSteps")) &&
     !get(interfaceOptionAtom("stepGroups")),
 );

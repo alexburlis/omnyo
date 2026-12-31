@@ -659,6 +659,12 @@ export const idleMoveRequestSchema = z.discriminatedUnion("kind", [
 
 export type IdleMoveRequest = z.infer<typeof idleMoveRequestSchema>;
 
+export interface ThreadMachineMove {
+  sequence: number;
+  createdAt: number;
+  message: string;
+}
+
 export interface IdleMoveResult {
   kind: "preparing" | "moved" | "cancelled" | "failed";
   moveId: string;

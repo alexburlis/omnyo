@@ -117,7 +117,13 @@ export function WaitingToSendCard({
         const paused = entry.state.kind === "paused";
         const files = attachmentLabel(entry);
 
-        const isConfirmingDiscard = confirmingDiscardId === entry.submissionId;
+        const pauseId =
+          entry.state.kind === "paused" ? entry.state.pauseId : undefined;
+
+        const confirmationId = pauseId ?? entry.submissionId;
+
+        const isConfirmingDiscard =
+          paused && confirmingDiscardId === confirmationId;
 
         return (
           <div
@@ -190,7 +196,7 @@ export function WaitingToSendCard({
                   variant="soft"
                   onClick={() => {
                     setConfirmingDiscardId(null);
-                    void retryOutboxEntry(entry.submissionId).catch(
+                    void retryOutboxEntry(entry.submissionId, pauseId).catch(
                       reportOutboxActionFailure,
                     );
                   }}
@@ -206,9 +212,10 @@ export function WaitingToSendCard({
                       variant="destructive"
                       onClick={() => {
                         setConfirmingDiscardId(null);
-                        void discardOutboxEntry(entry.submissionId).catch(
-                          reportOutboxActionFailure,
-                        );
+                        void discardOutboxEntry(
+                          entry.submissionId,
+                          pauseId,
+                        ).catch(reportOutboxActionFailure);
                       }}
                     >
                       Confirm discard
@@ -228,12 +235,17 @@ export function WaitingToSendCard({
                     size="xs"
                     variant="ghost"
                     className="text-muted-foreground"
-                    onClick={() => setConfirmingDiscardId(entry.submissionId)}
+                    onClick={() => setConfirmingDiscardId(confirmationId)}
                   >
                     Discard
                   </Button>
                 )}
               </div>
+            ) : null}
+            {isConfirmingDiscard ? (
+              <span className="basis-full text-subtle-foreground">
+                Later messages in this chat may send immediately.
+              </span>
             ) : null}
           </div>
         );

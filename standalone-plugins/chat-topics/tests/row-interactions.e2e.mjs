@@ -267,8 +267,8 @@ try {
   await page.addInitScript(
     `globalThis.__createPluginModuleLoader = ${createBrowserPluginModuleLoader.toString()};`,
   );
-  await page.goto(origin);
-  await page.evaluate(
+
+  const runtimeSetup = [
     async ([sources, groupsOnly]) => {
       const load = globalThis.__createPluginModuleLoader()(sources);
       const zod = await import("/__zod/index.js");
@@ -552,18 +552,18 @@ try {
       };
     },
     [moduleSources, groupsOnly],
-  );
-  await page.addStyleTag({
-    content: `
+  ];
+
+  const fixtureStyles = `
     *, ::before, ::after { box-sizing: border-box; }
     button, input { font: inherit; color: inherit; }
     button { border: 0; padding: 0; background: none; }
     a { color: inherit; text-decoration: none; }
     h3, p { margin: 0; }
     ${css}
-  `,
-  });
-  await page.evaluate(async () => {
+  `;
+
+  const mountFixture = async (sectionDragOnly) => {
     const runtime = globalThis.__omnyoPluginRuntime;
     const react = runtime.react;
 
@@ -1009,6 +1009,18 @@ try {
       call: async (method, input) => {
         if (method === "tags.list") return { tags: fixture.tags };
 
+        if (method === "inbox.preferences.get" && sectionDragOnly) {
+          return new Promise((resolve) => {
+            fixture.releasePreferences = resolve;
+          });
+        }
+
+        if (method === "inbox.sections.set") {
+          fixture.savedSections = input;
+
+          return { sections: input };
+        }
+
         if (method === "diagnostics.record") {
           fixture.diagnostics.push(structuredClone(input.trace));
 
@@ -1195,6 +1207,7 @@ try {
     let TaskFooter;
     let Deck;
     let InboxNavSidebar;
+    let InboxSettings;
     plugin.default({
       composer: { customize: () => {} },
       slots: {
@@ -1204,7 +1217,9 @@ try {
             InboxNavSidebar = experimental_sidebar;
           }
         },
-        settingsSection: () => {},
+        settingsSection: ({ id, component }) => {
+          if (id === "inbox-sections") InboxSettings = component;
+        },
         experimental_threadList: ({ component }) => {
           List = component;
         },
@@ -1245,6 +1260,7 @@ try {
       fixture.render();
     };
 
+    fixture.openSettings = () => root.render(react.createElement(InboxSettings));
     fixture.unmount = () => root.render(null);
     fixture.render = () =>
       root.render(
@@ -1295,7 +1311,341 @@ try {
 
     fixture.render();
     globalThis.__rowInteractions = fixture;
-  });
+  };
+
+  const setupPage = async () => {
+    await page.evaluate(...runtimeSetup);
+    await page.addStyleTag({ content: fixtureStyles });
+    await page.evaluate(mountFixture, process.argv.includes("--section-drag-only"));
+  };
+
+  await page.goto(origin);
+  await setupPage();
+
+  if (process.argv.includes("--section-drag-only")) {
+    await setScope({ kind: "inbox" }, "active");
+    await supplyInbox(fixtureInbox());
+    const groups = page.locator("[data-feed-group]");
+    const order = () => groups.evaluateAll((items) => items.map((item) => item.dataset.feedGroup));
+    const working = page.locator('[data-group-heading="run"]');
+
+    await working.waitFor();
+    assert.deepEqual(await order(), ["need", "run", "open", "waiting"]);
+
+    const dragWorking = async (target, place, outside = false) => {
+      const group = page.locator(`[data-feed-group="${target}"]`);
+      const from = await working.boundingBox();
+      const to = await group.boundingBox();
+      assert.ok(from && to);
+      const y = to.y + (place === "before" ? 4 : to.height - 4);
+
+      await page.mouse.move(from.x + 20, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(to.x + 20, y, { steps: 12 });
+      await page.mouse.move(to.x + 21, y);
+      await page.locator(`[data-feed-group="${target}"][data-drop="${place}"]`).waitFor();
+
+      if (outside) {
+        await page.mouse.move(600, y, { steps: 4 });
+        await page.mouse.move(601, y);
+        await page.locator("[data-drop]").waitFor({ state: "detached" });
+      } else {
+        const bar = place === "before" ? to.y : to.y + to.height;
+        await page.mouse.move(to.x + 21, bar);
+        await page.mouse.move(to.x + 22, bar);
+        assert.equal(await group.getAttribute("data-drop"), place);
+      }
+
+      await page.mouse.up();
+      assert.equal(await page.locator("[data-drop]").count(), 0);
+    };
+
+    await dragWorking("open", "after", true);
+    assert.deepEqual(await order(), ["need", "run", "open", "waiting"]);
+    checks.push("Leaving the Inbox clears the bar and cancels the drop");
+    await dragWorking("open", "after");
+    assert.deepEqual(await order(), ["need", "open", "run", "waiting"]);
+
+    const loadDefaults = () =>
+      page.evaluate(async () => {
+        globalThis.__rowInteractions.releasePreferences({
+          sections: {
+            order: ["need", "failed", "run", "finished", "ready", "waiting", "shelf"],
+            hidden: [],
+            showEmpty: false,
+          },
+          statusOrder: null,
+        });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+
+    await loadDefaults();
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.savedSections.order), [
+      "need",
+      "failed",
+      "finished",
+      "ready",
+      "run",
+      "waiting",
+      "shelf",
+    ]);
+    assert.deepEqual(await order(), ["need", "open", "run", "waiting"]);
+    checks.push("A late preference load cannot undo a saved drop");
+    await page.reload();
+    await setupPage();
+    await setScope({ kind: "inbox" }, "active");
+    await supplyInbox(fixtureInbox());
+    await working.waitFor();
+    assert.deepEqual(await order(), ["need", "open", "run", "waiting"]);
+    checks.push("Working stays below Results after reloading the Inbox");
+    await loadDefaults();
+    assert.deepEqual(await order(), ["need", "run", "open", "waiting"]);
+    checks.push("A fresh server order still applies when the user has not moved anything");
+    await dragWorking("need", "before");
+    assert.deepEqual(await order(), ["run", "need", "open", "waiting"]);
+    await dragWorking("waiting", "after");
+    assert.deepEqual(await order(), ["need", "open", "waiting", "run"]);
+    checks.push("Working lands at the indicated position between groups and at either end");
+
+    await page.evaluate(() => globalThis.__rowInteractions.openSettings());
+    const button = (name) => page.getByRole("button", { name, exact: true });
+
+    const settingsOrder = () =>
+      page
+        .locator("[data-inbox-group]")
+        .evaluateAll((items) => items.map((item) => item.dataset.inboxGroup));
+
+    const defaults = ["need", "failed", "run", "open", "waiting", "shelf"];
+    const moved = ["need", "failed", "open", "run", "waiting", "shelf"];
+
+    await button("Reset to default").click();
+    assert.deepEqual(await settingsOrder(), defaults);
+    assert.ok(await button("Move Needs you up").isDisabled());
+    assert.ok(await button("Move Shelf down").isDisabled());
+    await page.locator('[data-inbox-section="waiting"] input').uncheck();
+    await page.getByLabel("Show empty groups").check();
+    await button("Move Working down").click();
+    assert.deepEqual(await settingsOrder(), moved);
+    await button("Move Working up").click();
+    assert.deepEqual(await settingsOrder(), defaults);
+    await button("Move Results up").click();
+    assert.deepEqual(await settingsOrder(), moved);
+    await button("Move Ready to archive in Results up").click();
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.savedSections.order), [
+      "need",
+      "failed",
+      "ready",
+      "finished",
+      "run",
+      "waiting",
+      "shelf",
+    ]);
+    const saved = await page.evaluate(() => globalThis.__rowInteractions.savedSections);
+
+    assert.deepEqual(saved.hidden, ["waiting"]);
+    assert.equal(saved.showEmpty, true);
+    await button("Reset to default").click();
+    assert.deepEqual(await settingsOrder(), defaults);
+    assert.ok(await button("Reset to default").isDisabled());
+    checks.push("Settings moves Working, Results and its members, respects boundaries and resets");
+    await finishRun({ digest: true });
+  }
+
+  if (process.argv.includes("--sidebar-layout-only") && process.argv.includes("--touch")) {
+    const link = page.locator('.ct-item[data-kind="chat"] .ct-row-link').first();
+    await link.waitFor();
+    assert.ok((await link.boundingBox()).height >= 40);
+    assert.equal(await link.evaluate((node) => getComputedStyle(node).minHeight), "40px");
+    checks.push("Touch chat links retain a 40px target");
+    await finishRun();
+  }
+
+  if (process.argv.includes("--sidebar-layout-only")) {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+
+      Object.assign(document.documentElement.dataset, {
+        interfaceDetail: "minimalist",
+        chatStep: "false",
+        chatAge: "true",
+      });
+      fixture.localHostId = "local";
+      fixture.scope = { kind: "inbox" };
+      fixture.append(4);
+      fixture.patch("extra-2", { parentThreadId: "active" });
+      fixture.patch("extra-3", {
+        parentThreadId: "active",
+        status: "active",
+        host: { id: "worker", name: "Worker", platform: "linux" },
+      });
+      fixture.patch("pinned", { experimental_shelvedAt: 10 });
+
+      for (const [id, platform] of [
+        ["active", "darwin"],
+        ["extra-0", "linux"],
+        ["extra-1", "win32"],
+      ])
+        fixture.patch(id, {
+          status: "active",
+          host: { id: platform, name: platform + " build machine", platform },
+        });
+      fixture.render();
+    });
+    await supplyInbox(
+      inboxSnapshot({
+        running: ["active", "extra-0", "extra-1"].map((id) =>
+          inboxEntry(id, {
+            title: "Verify sidebar alignment across platforms with a long title",
+            view: "running",
+            card: null,
+          }),
+        ),
+        inbox: [inboxEntry("human", { title: "Release notes" })],
+        waiting: [inboxWaiting("callback", { kind: "check", checkAt: Date.now() + 22 * 60000 })],
+        shelf: [
+          inboxEntry("pinned", {
+            title: "Saved places",
+            shelved: true,
+            view: "resting",
+            card: null,
+          }),
+        ],
+      }),
+    );
+    const feed = page.locator("[data-feed]");
+    const headers = feed.locator(".ct-section");
+    const waiting = headers.filter({ hasText: "Waiting" });
+    const hint = waiting.locator(".ctf-wait-whisper");
+
+    assert.deepEqual(await headers.locator(".ct-section-name").allTextContents(), [
+      "Working",
+      "Results",
+      "Waiting",
+      "Shelf",
+    ]);
+    assert.equal(await hint.innerText(), "next in 22m");
+
+    for (const toggle of await headers.all())
+      if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+    assert.equal(await hint.isVisible(), false);
+    assert.equal(
+      await feed.locator('[data-feed-row="callback"] .ctf-title').innerText(),
+      "callback",
+    );
+    await page.mouse.move(900, 760);
+    const active = feed.locator('[data-feed-row="active"] .ctf-row-main').first();
+    const machine = active.locator(".ct-remote-machine");
+    const menu = active.locator(".cg-row-menu");
+
+    for (const width of [240, 320, 420]) {
+      await page
+        .locator("main > div")
+        .first()
+        .evaluate((panel, size) => {
+          panel.parentElement.style.width = "520px";
+          panel.style.width = size + "px";
+        }, width);
+
+      const titleBox = await active.locator(".ctf-title").boundingBox();
+      const hostBox = await machine.boundingBox();
+      assert.ok(
+        titleBox.x + titleBox.width <= hostBox.x,
+        JSON.stringify({ width, titleBox, hostBox }),
+      );
+
+      const layout = await feed.evaluate((list) => {
+        const panel = document.querySelector("main > div").getBoundingClientRect();
+
+        const measure = (selector, property) =>
+          Array.from(list.querySelectorAll(selector), (el) => {
+            const box = el.getBoundingClientRect();
+
+            if (property === "left") return box.left - panel.left;
+
+            if (property === "right") return panel.right - box.right;
+
+            return box.height;
+          });
+
+        return {
+          counts: measure(".ct-section .ct-count", "right"),
+          machines: measure(".ct-remote-machine", "right"),
+          times: measure(".ct-age, .ctf-wait-time", "right"),
+          labels: measure(".ct-section-name", "left"),
+          titles: measure(".ctf-title", "left"),
+          childTitles: measure(".ctf-kid-title", "left"),
+          headings: measure(".ct-section"),
+          rows: measure(".ctf-row-surface"),
+        };
+      });
+
+      assert.deepEqual(
+        layout,
+        {
+          counts: [16, 16, 16, 16],
+          machines: [16, 16, 16, 16],
+          times: [16, 16, 16, 16],
+          labels: [43, 43, 43, 43],
+          titles: [43, 43, 43, 43, 43, 43],
+          childTitles: [72, 72],
+          headings: [28, 28, 28, 28],
+          rows: [34, 34, 34, 34, 34, 34],
+        },
+        JSON.stringify({ width, layout }),
+      );
+    }
+
+    const before = await active.locator(".ctf-title").boundingBox();
+
+    await active.hover();
+
+    const menuInset = () =>
+      menu
+        .locator("svg")
+        .evaluate(
+          (el) =>
+            el.closest("main > div").getBoundingClientRect().right -
+            el.getBoundingClientRect().right,
+        );
+
+    assert.equal(await menuInset(), 16);
+    assert.equal(await machine.isVisible(), false);
+    assert.deepEqual(await active.locator(".ctf-title").boundingBox(), before);
+    await menu.click();
+    await page.mouse.move(900, 760);
+    assert.equal(await menu.getAttribute("data-state"), "open");
+    assert.equal(await machine.isVisible(), false);
+    assert.equal(await menuInset(), 16);
+    await menu.click();
+    await page.mouse.move(900, 760);
+    await machine.waitFor();
+    await page.keyboard.press("Tab");
+    await menu.focus();
+    assert.equal(await machine.isVisible(), false);
+    assert.equal(await menu.evaluate((el) => getComputedStyle(el).opacity), "1");
+    assert.deepEqual(await active.locator(".ctf-title").boundingBox(), before);
+    await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
+    const project = page.locator('[data-sidebar-thread-id="active"]');
+
+    await project.locator(".ct-remote-machine").waitFor();
+
+    const inset = (item) =>
+      item.evaluate(
+        (el) =>
+          el.closest(".ct-list").getBoundingClientRect().right - el.getBoundingClientRect().right,
+      );
+
+    assert.equal(await inset(project.locator(".ct-remote-machine")), 16);
+
+    for (const count of await page.locator(".ct-section .ct-count").all())
+      assert.equal(await inset(count), 16);
+
+    checks.push(
+      "Across three widths, section counts, platform marks, timers and ages share the same inset and actions leave titles still",
+    );
+    await finishRun();
+  }
 
   if (process.argv.includes("--decision-inbox-only")) {
     const deck = page.locator(".ct-decisions");
@@ -2126,6 +2476,7 @@ try {
     await retry.waitFor({ timeout: 3000 });
     assert.equal(await requests(), 1);
     await retry.click();
+    await page.mouse.move(1100, 720);
     await rows.nth(2).waitFor({ timeout: 3000 });
     assert.deepEqual(await order(), ["pinned", "callback", "human"]);
     assert.equal(await requests(), 2);
@@ -2619,9 +2970,10 @@ try {
             running: ring.getAnimations({ subtree: true }).some((a) => a.playState === "running"),
             reduce,
             opacity: getComputedStyle(surface).opacity,
-            right: line.getBoundingClientRect().right - rect.left - rect.width / 2,
+            left: rect.left,
+            title: line.querySelector(".ct-row-title, .ctf-kid-title").getBoundingClientRect().left,
             clearsMenu:
-              line.querySelector(".cg-row-menu").getBoundingClientRect().right <= rect.left,
+              rect.right <= line.querySelector(".cg-row-menu").getBoundingClientRect().left,
           };
         });
 
@@ -2629,15 +2981,15 @@ try {
 
       assert.equal(rest.moving, !rest.reduce, label + " respects motion preference");
       assert.equal(rest.running, !rest.reduce, label + " only runs with motion");
-      assert.equal(rest.opacity, "0.6", label + " working opacity");
+      assert.equal(rest.opacity, "1", label + " working opacity");
       assert.equal(await current.locator(".ct-age").count(), 0, label + " spinner replaces age");
-      assert.equal(rest.right, 12, label + " spinner sits at the right edge");
+      assert.ok(rest.left < rest.title, label + " spinner leads the title");
       await current.hover({ position: { x: 30, y: 10 } });
       await frame();
       const hot = await measure();
 
-      assert.equal(hot.clearsMenu, true, label + " menu fits before the spinner");
-      assert.equal(hot.right, rest.right, label + " hover keeps the spinner still");
+      assert.equal(hot.clearsMenu, true, label + " spinner clears the menu");
+      assert.equal(hot.left, rest.left, label + " hover keeps the spinner still");
       assert.equal(hot.opacity, rest.opacity);
       assert.equal(hot.moving, !rest.reduce);
       assert.equal(hot.running, !rest.reduce);
@@ -2646,7 +2998,7 @@ try {
       await menu.click();
       await page.mouse.move(800, 700);
       assert.equal(await menu.getAttribute("data-state"), "open");
-      assert.equal((await measure()).right, rest.right, label + " open menu keeps spinner still");
+      assert.equal((await measure()).left, rest.left, label + " open menu keeps spinner still");
       await menu.click();
       checks.push(label);
     };
@@ -2726,7 +3078,7 @@ try {
     );
     checks.push("Clipped chat rings pause without boosting and resume on return");
 
-    assert.equal(await ring.evaluate((node) => node.tagName.toLowerCase()), "svg");
+    assert.equal(await ring.locator("svg path").count(), 1);
     await commands(1);
     await expectPace(round, 105, 1);
     await commands(1);
@@ -2805,9 +3157,10 @@ try {
         const project = rim.parentElement;
         const icon = project.querySelector(".ctf-row-project-icon");
         const title = project.parentElement.querySelector(".ctf-title");
-        const { x, y, width, height } = rim.getBoundingClientRect();
+        const { offsetWidth: width, offsetHeight: height } = rim;
+        const { x, y, width: rotatedWidth, height: rotatedHeight } = rim.getBoundingClientRect();
         const bounds = icon.getBoundingClientRect();
-        const angle = () => getComputedStyle(rim, "::before").transform;
+        const angle = () => getComputedStyle(rim).transform;
         const before = angle();
         const until = performance.now() + 600;
 
@@ -2816,14 +3169,15 @@ try {
 
         return {
           centered:
-            x + width / 2 === bounds.x + bounds.width / 2 &&
-            y + height / 2 === bounds.y + bounds.height / 2,
-          clearsTitle: x + width < title.getBoundingClientRect().left,
+            Math.abs(x + rotatedWidth / 2 - bounds.x - bounds.width / 2) < 0.01 &&
+            Math.abs(y + rotatedHeight / 2 - bounds.y - bounds.height / 2) < 0.01,
+          clearsTitle:
+            bounds.right + (width - bounds.width) / 2 < title.getBoundingClientRect().left,
           width,
           height,
-          gradient: getComputedStyle(rim, "::before").backgroundImage.startsWith("conic-gradient("),
-          timing: getComputedStyle(rim, "::before").animationTimingFunction,
-          thickness: getComputedStyle(rim).paddingTop,
+          arc: Boolean(rim.querySelector(".ctf-orbit-svg path")),
+          timing: getComputedStyle(rim).animationTimingFunction,
+          thickness: rim.querySelector(".ctf-orbit-svg path").getAttribute("stroke-width"),
           opacity: getComputedStyle(rim).opacity,
           icon: getComputedStyle(icon).opacity,
           title: getComputedStyle(title).opacity,
@@ -2836,14 +3190,14 @@ try {
     const expected = {
       centered: true,
       clearsTitle: true,
-      width: 23,
-      height: 23,
-      gradient: true,
+      width: 25,
+      height: 25,
+      arc: true,
       timing: "linear",
-      thickness: "1.02px",
-      opacity: "0.68",
-      icon: "0.6",
-      title: "0.6",
+      thickness: "1.25",
+      opacity: "0.85",
+      icon: "1",
+      title: "1",
       moving: true,
       endCap: "none",
       stationary: true,
@@ -3428,7 +3782,7 @@ try {
 
     const draftRail = row("pinned").locator(".ct-rail");
     assert.ok(
-      await draftRail.evaluate((rail) => parseFloat(getComputedStyle(rail).paddingInlineEnd) >= 24),
+      await draftRail.evaluate((rail) => rail.getBoundingClientRect().width >= 56),
       "a draft reserves menu space at rest",
     );
     await patchThread("callback", { status: "idle", indicator: null, runtimeStatus: "idle" });
@@ -3455,10 +3809,10 @@ try {
     assert.equal(hoverSummary.maskImage, "none", "hovered summary avoids GPU mask layers");
     assert.equal(hoverSummary.textOverflow, "ellipsis");
     assert.ok(
-      hoverSummary.paddingInlineEnd > restingSummary.paddingInlineEnd,
-      "hover reserves room for the time and menu",
+      hoverSummary.paddingInlineEnd === restingSummary.paddingInlineEnd,
+      "hover keeps the summary inset still",
     );
-    await page.mouse.move(0, 0);
+    await page.mouse.move(1100, 720);
 
     await patchThread("pinned", {
       status: "idle",
@@ -3585,11 +3939,16 @@ try {
       assert.equal(await page.locator('[data-feed-row="active"] .ctf-orbit').count(), 1);
       assert.equal(await page.locator('[data-feed-row="active"] .ctf-progress').count(), 1);
       assert.equal(await page.locator('[data-feed-row="active"] .cg-row-menu').count(), 1);
-      assert.equal(await page.locator('[data-feed-row="callback"] .cg-row-menu').count(), 1);
       const compactWait = waiting.locator('[data-feed-row="callback"]');
-      await compactWait.locator(".ctf-title").tap();
+      const parent = compactWait.locator(":scope > .ctf-row-surface > .ctf-row-main");
+
+      assert.equal(await parent.locator(".cg-row-menu").count(), 1);
+
+      for (const child of await compactWait.locator(".ctf-kid-row").all())
+        assert.equal(await child.locator(":scope > .ct-rail .cg-row-menu").count(), 1);
+      await parent.locator(".ctf-title").tap();
       assert.equal(await activeId(), "callback");
-      await compactWait.getByRole("button", { name: "Wait details for callback" }).tap();
+      await parent.getByRole("button", { name: "Wait details for callback" }).tap();
       await compactWait.locator("[data-wait-peek]").waitFor();
       await finishRun({
         reportedChecks: ["Compact waiting rows open on tap and show details separately"],
@@ -3637,7 +3996,7 @@ try {
       "When something happens",
     ]);
     assert.equal(await waiting.locator(".ctf-timeline").count(), 0);
-    assert.deepEqual(await waiting.locator(".ctf-title").allTextContents(), [
+    assert.deepEqual(await waiting.locator(".ctf-title").allInnerTexts(), [
       "Deploy result",
       capacity,
     ]);
@@ -3654,8 +4013,8 @@ try {
 
     assert.equal(
       Math.round(await left("callback")),
-      Math.round((await left("human")) + 9),
-      "Waiting rows align inside the recessed tray",
+      Math.round(await left("human")),
+      "Waiting rows share the Inbox title column",
     );
 
     for (const section of ["finished", "waiting"]) {
@@ -3673,6 +4032,15 @@ try {
     await setActive("human");
     const callbackRow = waiting.locator('[data-feed-row="callback"]');
     const details = (id) => waiting.getByRole("button", { name: `Wait details for ${id}` });
+
+    const openDetails = async (id) => {
+      await waiting
+        .locator('[data-feed-row="' + id + '"] .ctf-title')
+        .first()
+        .hover();
+      await details(id).click();
+    };
+
     await callbackRow.locator(".ctf-title").click();
     assert.equal(await activeId(), "callback", "click opens the waiting chat directly");
     assert.equal(await waiting.locator("[data-wait-peek]").count(), 0);
@@ -3683,7 +4051,7 @@ try {
     await callbackRow.locator(".ctf-row-link").press("Enter");
     assert.equal(await activeId(), "callback", "Enter opens the waiting chat directly");
     await setActive("human");
-    await details("callback").click();
+    await openDetails("callback");
     assert.equal(await details("callback").getAttribute("aria-expanded"), "true");
     assert.equal(await activeId(), "human", "showing details leaves the chat alone");
     assert.equal(await callbackRow.locator(".ctf-wait-peek-detail").textContent(), capacity);
@@ -3699,14 +4067,14 @@ try {
     await page.waitForFunction(() => globalThis.__rowInteractions.active === "callback");
 
     await setActive("human");
-    await details("pinned").click();
+    await openDetails("pinned");
     const pinnedPeek = waiting.locator('[data-wait-peek="pinned"]');
     await pinnedPeek.waitFor();
     assert.equal(await activeId(), "human");
     await page.keyboard.press("Escape");
     await pinnedPeek.waitFor({ state: "detached" });
 
-    await details("pinned").click();
+    await openDetails("pinned");
     await pinnedPeek.getByRole("button", { name: "It happened", exact: true }).click();
     await page.waitForFunction(() => globalThis.__rowInteractions.inboxActions.length > 0);
     assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.inboxActions.at(-1)), {
@@ -3716,7 +4084,7 @@ try {
       note: null,
     });
 
-    await details("callback").click();
+    await openDetails("callback");
     await waiting
       .locator('[data-wait-peek="callback"]')
       .getByRole("button", { name: "Stop waiting", exact: true })
@@ -3730,8 +4098,19 @@ try {
 
     const parent = waiting.locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main');
     const kids = parent.locator(".ct-kids");
+
+    await page.mouse.move(1100, 720);
     await page.locator("#row-fixture-outside").focus();
+
+    if ((await kids.getAttribute("aria-expanded")) === "true") {
+      await parent.hover();
+      await kids.click();
+      await page.mouse.move(1100, 720);
+      await page.locator("#row-fixture-outside").focus();
+    }
+
     assert.equal(await kids.evaluate((node) => getComputedStyle(node).opacity), "0");
+    await page.keyboard.press("Tab");
     await kids.focus();
     assert.equal(await kids.evaluate((node) => getComputedStyle(node).opacity), "1");
     await parent.hover();
@@ -3781,7 +4160,7 @@ try {
     await toggle.click();
     await waiting.locator('[data-feed-row="callback"]').waitFor();
     assert.equal(await waiting.locator(".ctf-group").count(), 0);
-    assert.equal(await waiting.locator(".ctf-title").first().textContent(), "Deploy result");
+    assert.equal(await waiting.locator(".ctf-title").first().innerText(), "Deploy result");
     assert.equal(await waiting.locator(".ctf-wait-time").textContent(), "in 22h");
 
     const widthCheck = await waiting.evaluate((section) => {
@@ -3807,13 +4186,17 @@ try {
     await supplyInbox(
       inboxSnapshot({ waiting: [checking("callback", 22), checking("pinned", 2)] }),
     );
+    await page.mouse.move(1100, 720);
+    await page.waitForFunction(
+      () => document.querySelector(".ctf-wait-time")?.textContent === "in 2h",
+    );
     assert.equal(await waiting.locator(".ctf-wait-whisper").textContent(), "next in 2h");
     assert.equal(await waiting.locator(".ctf-group").count(), 0);
     assert.deepEqual(await waiting.locator(".ctf-wait-time").allTextContents(), [
       "in 2h",
       "in 22h",
     ]);
-    assert.deepEqual(await waiting.locator(".ctf-title").allTextContents(), [
+    assert.deepEqual(await waiting.locator(".ctf-title").allInnerTexts(), [
       "Deploy result",
       "Deploy result",
     ]);
@@ -3851,6 +4234,7 @@ try {
     await projectWait.locator(".ct-row-title").click();
     assert.equal(await activeId(), "callback");
     await setActive("active");
+    await projectWait.hover();
     await projectWait.getByRole("button", { name: /Wait details for/ }).click();
     await projectWait.locator("[data-wait-peek]").waitFor();
     assert.equal(await activeId(), "active");
@@ -3882,6 +4266,9 @@ try {
 
     const checkMinimalist = async (row, machine, platform) => {
       await setDetail("minimalist");
+      await page.evaluate(() => (document.documentElement.dataset.chatContext = "true"));
+      assert.equal(await row.locator(".ct-run-context").isVisible(), true);
+      await page.evaluate(() => (document.documentElement.dataset.chatContext = "false"));
       assert.equal(await row.locator(".ct-run-context").isVisible(), false);
       const icon = row.locator(".ct-remote-machine:visible");
       assert.equal(await icon.count(), machine ? 1 : 0);
@@ -3895,9 +4282,10 @@ try {
           : '[data-icon="Laptop"]';
 
         assert.equal(await icon.locator(selector).count(), 1);
-        assert.equal(await label.innerText(), "");
+        assert.equal(await label.innerText(), "Build Mac");
       }
 
+      await page.evaluate(() => (document.documentElement.dataset.chatContext = "true"));
       await setDetail("detailed");
       assert.equal(await icon.count(), 0);
     };
@@ -3994,7 +4382,7 @@ try {
             step: box("[data-run-step]"),
             context: box(".ct-run-context"),
             progress: box(".ctf-progress"),
-            width: row.clientWidth,
+            right: row.getBoundingClientRect().right,
             overflow: row.scrollWidth > row.clientWidth,
           };
         });
@@ -4015,7 +4403,8 @@ try {
           assert.ok(bounds.progress.top >= bounds.step.bottom - 3, "progress stays below both");
         }
 
-        assert.ok(bounds.progress.width >= bounds.width - 47, "progress spans the content width");
+        assert.equal(bounds.progress.left, bounds.title.left, JSON.stringify(bounds));
+        assert.equal(bounds.right - bounds.progress.right, 10, JSON.stringify(bounds));
         await checkMinimalist(surface, "Build Mac · macOS", "darwin");
       }
     }
@@ -4027,7 +4416,7 @@ try {
     await page.evaluate(() => (document.documentElement.dataset.chatContext = "false"));
     assert.equal(await inbox.isVisible(), false);
     checks.push(
-      "Minimalist hides the provider and branch and shows one icon only for known remote chats.",
+      "Minimalist respects context visibility and names known remote machines.",
       "Working chats share one line for step and context, with independent visibility settings.",
     );
     await finishRun();
@@ -4077,7 +4466,7 @@ try {
       "a running chat shows its current step, without its optional question or pending results",
     );
     const waiting = page.locator('[data-feed-row="callback"]');
-    assert.equal(await waiting.locator(".ctf-title").textContent(), "Deploy result");
+    assert.equal(await waiting.locator(".ctf-title").innerText(), "Deploy result");
     assert.match(
       (await waiting.locator(":scope > .ctf-row-surface > .ctf-row-detail").allTextContents()).join(
         " | ",
@@ -4193,8 +4582,8 @@ try {
 
         if (rest.mark !== null && rest.mark.spinner) {
           assert.equal(
-            hot.mark.left,
-            rest.mark.left,
+            Math.round(hot.mark.left + hot.mark.right),
+            Math.round(rest.mark.left + rest.mark.right),
             `${view} ${id}: spinner stays fixed on hover`,
           );
         }
@@ -4211,22 +4600,20 @@ try {
         }
 
         if (hot.age !== null)
-          assert.equal(
-            hot.age.shown,
-            hot.action === null,
-            `${view} ${id}: the age stays on hover unless Reply takes its place`,
-          );
+          assert.equal(hot.age.shown, false, `${view} ${id}: the menu replaces the age on hover`);
         assert.equal(hot.menu.shown, true, `${view} ${id}: actions appear on hover`);
         assert.equal(hot.menu.onTop, true, `${view} ${id}: actions sit above the row link`);
 
         if (hot.kids !== null)
           assert.equal(hot.kids.onTop, true, `${view} ${id}: sub-chat toggle stays clickable`);
 
-        for (const part of ["continuation", "kids", "menu"])
-          assert.ok(
-            apart(hot.age, hot[part]),
-            `${view} ${id}: age clears the ${part}: ${JSON.stringify(hot)}`,
-          );
+        if (rest.age !== null) {
+          assert.equal(rest.rail.right - rest.age.right, 10);
+          assert.ok(apart(rest.age, rest.continuation));
+
+          if (rest.kids?.shown) assert.ok(apart(rest.age, rest.kids));
+        }
+
         assert.ok(
           apart(hot.continuation, hot.menu),
           `${view} ${id}: actions clear the continuation mark`,
@@ -4264,7 +4651,7 @@ try {
       const end = age ?? mark;
       assert.ok(end.shown, label + " shows the age or state");
       const inset = rail.right - end.right;
-      assert.ok(inset >= 4 && inset <= 10, label + " leaves only the row inset, got " + inset);
+      assert.ok(inset === 10, label + " leaves only the row inset, got " + inset);
     };
 
     await checkCollapsed("Project age", row("human"));
@@ -4341,9 +4728,9 @@ try {
       const bounds = await waiting.boundingBox();
       const chip = await reply.boundingBox();
       const clock = await waiting.locator(".ctf-wait-time").boundingBox();
-      const gap = bounds.x + bounds.width - chip.x - chip.width;
-      assert.ok(gap >= 4 && gap <= 10, "Reply count aligns with the row end");
-      assert.ok(clock.x + clock.width <= chip.x, "Countdown clears the reply count");
+      const gap = bounds.x + bounds.width - clock.x - clock.width;
+      assert.ok(gap === 10, "Countdown aligns with the row end");
+      assert.ok(chip.x + chip.width <= clock.x, "Countdown clears the reply count");
     }
 
     checks.push("Collapsed controls leave ages, failures and reply counts at the row edge");
@@ -4641,7 +5028,7 @@ try {
             bottom: rect.bottom,
             width: rect.width,
             height: rect.height,
-            shown: rect.width > 0 && Number(style.opacity) === 1,
+            shown: rect.width > 0 && Number(style.opacity) === 1 && style.visibility === "visible",
             onTop: hit !== null && node.contains(hit),
           };
         };
@@ -4660,12 +5047,7 @@ try {
           hovered: element.matches(":hover"),
           timing: box(".ctf-wait-time"),
           link: box(".ct-row-link, .ctf-row-link, .ctf-kid"),
-          titleStyle:
-            title === null
-              ? null
-              : {
-                  ageWidth: getComputedStyle(title).getPropertyValue("--ct-age-width").trim(),
-                },
+          title: title?.getBoundingClientRect().width,
           ageInsideLink: ageSlot !== null,
           ageBeforeTrailing:
             ageSlot !== null &&
@@ -4683,7 +5065,7 @@ try {
           continuation: box(".ct-continuation"),
           pin: box(".ct-pin"),
           kbd: box("kbd"),
-          waitChip: box(".ctf-wait-chip"),
+          retryTime: box(".ctf-wait-time[data-warning]"),
           trailing: trailingNodes.map((node) => {
             const rect = node.getBoundingClientRect();
 
@@ -4714,20 +5096,19 @@ try {
     const assertAgeRowHoverGeometry = async (label, locator, options = {}) => {
       await page.mouse.move(1000, 700);
       await frame();
+      const rest = await measureRowGeometry(locator);
+      assert.ok(rest.age?.shown, label + ": age shown at rest");
       await locator.hover({ position: { x: 40, y: 12 } });
       await frame();
       const sample = await measureRowGeometry(locator);
+      assert.equal(sample.title, rest.title, label + ": title width stays fixed");
       assert.equal(sample.ageInsideLink, true, `${label}: RowAgeSlot stays inside row link`);
       assert.equal(sample.ageBeforeTrailing, true, `${label}: RowAgeSlot precedes trailing marks`);
-      assert.ok(sample.age !== null && sample.age.shown, `${label}: age shown on hover`);
+      assert.ok(!sample.age.shown, `${label}: age yields to actions on hover`);
       assert.ok(sample.menu !== null && sample.menu.shown, `${label}: menu shown on hover`);
       assert.ok(
         sample.age.left >= sample.link.left - 0.5,
         `${label}: age stays inside row link bounds`,
-      );
-      assert.ok(
-        apart(sample.age, sample.menu) && sample.age.right <= sample.menu.left + 0.5,
-        `${label}: age clears row menu: ${JSON.stringify(sample)}`,
       );
 
       if (options.plain)
@@ -4735,10 +5116,6 @@ try {
 
       if (options.retry) {
         assert.ok(sample.retry !== null && sample.retry.shown, `${label}: retry shown on hover`);
-        assert.ok(
-          apart(sample.age, sample.retry) && sample.age.right <= sample.retry.left + 0.5,
-          `${label}: age clears retry button: ${JSON.stringify(sample)}`,
-        );
         assert.ok(
           apart(sample.retry, sample.menu) && sample.retry.right <= sample.menu.left + 0.5,
           `${label}: retry clears row menu: ${JSON.stringify(sample)}`,
@@ -4758,10 +5135,12 @@ try {
           height: mark.height,
         };
 
-        assert.ok(
-          apart(sample.age, markBox) && sample.age.right <= markBox.left + 0.5,
-          `${label}: age clears trailing mark ${options.trailingSelector}: ${JSON.stringify(sample)}`,
-        );
+        if (
+          await locator
+            .locator(options.trailingSelector)
+            .evaluate((el) => el.getAttribute("aria-expanded") !== "false")
+        )
+          assert.ok(apart(rest.age, markBox), label + ": visible mark clears the age at rest");
         assert.ok(
           apart(markBox, sample.menu) && markBox.right <= sample.menu.left + 0.5,
           `${label}: trailing mark ${options.trailingSelector} clears menu: ${JSON.stringify(sample)}`,
@@ -5103,31 +5482,31 @@ try {
 
     for (const id of ["callback", "extra-4", "extra-3", "extra-2"]) {
       const main = waitMain(id);
-      await main.hover({ position: { x: 40, y: 12 } });
+      await page.mouse.move(1000, 700);
       await frame();
-      const geometry = await measureRowGeometry(main);
-      assert.equal(geometry.ageSlot, null, "Waiting never repeats the last activity age");
+      const rest = await measureRowGeometry(main);
+      assert.equal(rest.ageSlot, null, "Waiting never repeats the last activity age");
       assert.equal(
-        geometry.waitChip?.shown ?? false,
-        id === "callback",
-        "Only the retry shows a chip",
-      );
-      assert.equal(
-        geometry.timing?.shown ?? false,
+        rest.timing?.shown ?? false,
         id !== "extra-3",
         "Only dated waits show a countdown",
       );
-      assert.ok(apart(geometry.timing, geometry.menu), "Timing clears the menu");
-      assert.ok(apart(geometry.timing, geometry.retry), "Timing clears retry");
+      assert.equal(
+        rest.retryTime?.shown ?? false,
+        id === "callback",
+        "Only the retry shows warning timing",
+      );
+      await main.hover({ position: { x: 40, y: 12 } });
+      await frame();
+      const geometry = await measureRowGeometry(main);
+      assert.equal(geometry.timing?.shown ?? false, false, "Timing yields to the menu");
+      assert.ok(geometry.menu.shown);
+      assert.equal(geometry.title, rest.title);
 
       for (const mark of geometry.trailing) assert.ok(apart(mark, geometry.menu));
 
       if (id === "extra-3")
         assert.ok(geometry.trailing.length > 0, "Undated waits keep the reply count");
-
-      if (id === "callback")
-        assert.equal(await main.locator(".ctf-wait-chip").textContent(), "2/3");
-      assert.equal(geometry.titleStyle.ageWidth, "0px", "No phantom age cover");
     }
 
     const waitingNoChipMain = waitMain("extra-2");

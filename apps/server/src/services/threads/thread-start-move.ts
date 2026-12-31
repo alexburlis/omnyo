@@ -54,6 +54,7 @@ import {
   pendingThreadStartContextSchema,
   type PendingThreadStartContext,
 } from "./dispatch-attempt.js";
+import { machineMoveMessage } from "./machine-moves.js";
 import { withEvaluationLock } from "./dispatch-hooks.js";
 import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
 import { validateProviderSelection } from "./thread-environment-placement.js";
@@ -800,6 +801,9 @@ function commitMove(
     return refuse("machine_changed", "The chat settings changed while moving.");
   }
 
+  const moveNote =
+    args.note ?? machineMoveMessage(deps.db, args.expectedHostId, args.hostId);
+
   if (prepared.existing || current.existing) {
     if (
       !current.existing ||
@@ -814,9 +818,7 @@ function commitMove(
     offerExistingMove(deps.db, current.existing, {
       ...prepared.context,
       environmentIntent: prepared.targetIntent,
-      moveNote:
-        args.note ??
-        "Continuing on a trusted machine in a fresh agent session.",
+      moveNote,
     });
 
     return null;
@@ -858,7 +860,7 @@ function commitMove(
           args.initiator.kind === "person"
             ? true
             : prepared.context.machinePinned,
-        moveNote: args.note ?? null,
+        moveNote,
       };
 
       const changes = tx

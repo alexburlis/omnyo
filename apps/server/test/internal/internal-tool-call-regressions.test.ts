@@ -565,7 +565,7 @@ it("handles omnyo_lookup and rejects stale catalog revisions or schema drift wit
       },
     });
 
-    const catalog = deriveThreadContextCatalog({
+    const catalogInput = {
       sessionId: session.id,
       threadId: thread.id,
       environmentId: "env-lookup",
@@ -597,8 +597,9 @@ it("handles omnyo_lookup and rejects stale catalog revisions or schema drift wit
       skillTreeRegistry: new SkillTreeRegistry(),
       dataDirAgentInstructions: null,
       workspaceAgentInstructions: null,
-    });
+    } satisfies Parameters<typeof deriveThreadContextCatalog>[0];
 
+    const catalog = deriveThreadContextCatalog(catalogInput);
     setThreadContextCatalog(catalog);
 
     try {
@@ -627,9 +628,31 @@ it("handles omnyo_lookup and rejects stale catalog revisions or schema drift wit
       });
       expect(executions).toBe(0);
 
+      const removed = deriveThreadContextCatalog({
+        ...catalogInput,
+        selectedTools: [],
+      });
+
+      expect(removed.revision).not.toBe(catalog.revision);
+      setThreadContextCatalog(removed);
+
+      const removedRes = await callInternal({
+        tool: "scoped_tool",
+        catalogRevision: removed.revision,
+        arguments: { target: "a" },
+      });
+
+      await expect(readJson(removedRes)).resolves.toMatchObject({
+        success: false,
+        contentItems: [{ text: expect.stringContaining("not eligible") }],
+      });
+      expect(executions).toBe(0);
+
+      setThreadContextCatalog(catalog);
+
       const staleRes = await callInternal({
         tool: "scoped_tool",
-        catalogRevision: "cat_wrong",
+        catalogRevision: removed.revision,
         arguments: { target: "a" },
       });
 

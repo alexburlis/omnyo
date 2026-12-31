@@ -48,7 +48,13 @@ function identity(process: ObservedProcess): ProcessIdentity {
   return { pid: process.pid, startedAt: process.startedAt };
 }
 
-function settledWork(overrides: { waits?: readonly { id: string }[] } = {}) {
+function settledWork(
+  overrides: {
+    waits?: readonly { id: string }[];
+    postponement?: { reason: string };
+    primary?: { label: string; reason: { code: string; text: string } };
+  } = {},
+) {
   return {
     revision: "r",
     basis: "b",
@@ -516,6 +522,30 @@ describe("what defers a stop", () => {
 
     expect(world.stops).toEqual([]);
     expect(rows(await list(owner))[0]?.nextStep).toBe("Waiting on open work");
+  });
+
+  it("rechecks an idle process when only archive suggestions stay paused", async () => {
+    const process = workload({ pid: 73 });
+
+    const pause = {
+      primary: {
+        label: "open",
+        reason: { code: "archive-suggestions-paused", text: "Suggestions paused." },
+      },
+      postponement: { reason: "Suggestions paused." },
+    };
+
+    const { world, owner } = await sweepAfterNotice({
+      processes: [process],
+      thread: {},
+      work: settledWork({ ...pause, waits: [{ id: "w" }] }),
+    });
+
+    expect(world.stops).toEqual([]);
+    world.work.set("thr_one", settledWork(pause));
+    vi.setSystemTime(Date.now() + SWEEP_GAP);
+    await scheduled(owner);
+    expect(world.stops.map((stop) => stop.identities)).toEqual([[identity(process)]]);
   });
 
   it("treats an unreadable work summary as open work and reports it", async () => {

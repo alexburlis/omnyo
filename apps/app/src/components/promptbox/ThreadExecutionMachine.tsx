@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ThreadMachineMove } from "@omnyo/server-contract";
 import type { Host } from "@omnyo/domain";
 import {
   MachinePlatformIcon,
@@ -8,6 +9,7 @@ import {
   useThreadStartMachines,
   useMoveThreadStart,
   useIdleMachines,
+  useMachineMoves,
   useIdleMove,
 } from "@/hooks/queries/thread-start-machine-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
@@ -18,7 +20,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
-import { useInterfaceOption } from "@/lib/interface-detail";
+import { useInterfaceOption, useMinimalist } from "@/lib/interface-detail";
 import { useHosts, usePrimaryHost } from "@/hooks/queries/host-queries";
 
 export function useDefaultMachineId() {
@@ -53,6 +55,7 @@ export function MachineBadge({
   host: BadgeHost;
   showName: boolean;
 }) {
+  const minimalist = useMinimalist();
   const platform = host.platform;
   const known = platform && platform !== "unknown";
 
@@ -70,7 +73,7 @@ export function MachineBadge({
       </span>
       {showName ? (
         <span className="truncate">{host.name}</span>
-      ) : known ? (
+      ) : known && !minimalist ? (
         <span className="max-w-16 truncate text-[11px] font-medium tabular-nums">
           {machineTag(host)}
         </span>
@@ -79,7 +82,86 @@ export function MachineBadge({
   );
 }
 
+function MachineMoveHistory({ threadId }: { threadId: string }) {
+  const { data, isError, refetch } = useMachineMoves(threadId);
+  const [expanded, setExpanded] = useState(false);
+  const [latest, ...earlier] = data ?? [];
+
+  if (!latest && !isError) return null;
+
+  function entry(move: ThreadMachineMove) {
+    const time = new Date(move.createdAt);
+
+    return (
+      <div key={move.sequence} className="mt-1 break-words">
+        <p>{move.message}</p>
+        <time
+          dateTime={time.toISOString()}
+          className="text-muted-foreground tabular-nums"
+        >
+          {time.toLocaleString(undefined, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          })}
+        </time>
+      </div>
+    );
+  }
+
+  return (
+    <section
+      aria-label="Move history"
+      className="mt-2 border-t border-border px-1.5 pt-2 text-xs"
+    >
+      <p className="font-medium">Move history</p>
+      {latest && entry(latest)}
+      {earlier.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+            className="mt-1 flex items-center gap-1 py-1 text-muted-foreground hover:text-foreground"
+          >
+            <Icon
+              name={expanded ? "ChevronDown" : "ChevronRight"}
+              className="size-3"
+              aria-hidden
+            />
+            {earlier.length} earlier {earlier.length === 1 ? "move" : "moves"}
+          </button>
+          {expanded && earlier.map(entry)}
+        </>
+      )}
+      {isError && (
+        <button
+          type="button"
+          className="mt-1 underline"
+          onClick={() => void refetch()}
+        >
+          Retry loading move history
+        </button>
+      )}
+    </section>
+  );
+}
+
 export function MachineDestinations({
+  threadId,
+  hostId,
+}: {
+  threadId: string;
+  hostId: string;
+}) {
+  return (
+    <>
+      <MachineMoveHistory key={threadId} threadId={threadId} />
+      <MoveControls threadId={threadId} hostId={hostId} />
+    </>
+  );
+}
+
+function MoveControls({
   threadId,
   hostId,
 }: {
@@ -273,6 +355,7 @@ export function ThreadExecutionMachine({
   nonDefaultOnly?: boolean;
 }) {
   const defaultMachineId = useDefaultMachineId();
+  const minimalist = useMinimalist();
   const alwaysName = useInterfaceOption("machineName");
   const hosts = useHosts();
   const host = hosts.data?.find((candidate) => candidate.id === hostId);
@@ -283,7 +366,9 @@ export function ThreadExecutionMachine({
 
   if (nonDefaultOnly && !otherMachine) return null;
   const platform = host?.platform && PLATFORM_LABELS[host.platform];
-  const showName = alwaysName || (!platform && otherMachine) || nonDefaultOnly;
+
+  const showName =
+    alwaysName || ((!platform || minimalist) && otherMachine) || nonDefaultOnly;
 
   return (
     <Popover>

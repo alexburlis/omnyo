@@ -23,16 +23,16 @@ describe("inbox section order", () => {
     assert.deepEqual(normalizeOrder([]), [
       "need",
       "failed",
+      "run",
       "finished",
       "ready",
-      "run",
       "waiting",
       "shelf",
     ]);
   });
 
   it("preserves a saved order matching the previous default", () => {
-    const saved = ["need", "failed", "run", "finished", "ready", "waiting", "shelf"];
+    const saved = ["need", "failed", "finished", "ready", "run", "waiting", "shelf"];
 
     assert.deepEqual(normalizeOrder(saved), saved);
   });
@@ -100,9 +100,10 @@ describe("inbox section visibility", () => {
   });
 
   it("treats only the original layout as the default", () => {
-    const defaults = { order: [...INBOX_SECTION_KEYS], hidden: new Set<never>(), showEmpty: false };
+    const defaults = { order: normalizeOrder([]), hidden: new Set<never>(), showEmpty: false };
 
     assert.equal(isDefaultSections(defaults), true);
+    assert.equal(isDefaultSections({ ...defaults, order: INBOX_SECTION_KEYS }), false);
     assert.equal(isDefaultSections({ ...defaults, showEmpty: true }), false);
     assert.equal(isDefaultSections({ ...defaults, hidden: new Set(["shelf"] as const) }), false);
   });
@@ -123,7 +124,10 @@ describe("inbox section storage", () => {
     });
 
     try {
-      moveInboxGroup("shelf", "need", "before");
+      moveInboxGroup("run", "open", "after");
+      assert.deepEqual(readCurrentInboxSections().order, INBOX_SECTION_KEYS);
+      applySyncedInboxSections({ order: INBOX_SECTION_KEYS, hidden: [], showEmpty: false });
+      assert.equal(stored.get("chat-topics:inbox-order"), JSON.stringify(INBOX_SECTION_KEYS));
       assert.deepEqual([...stored.keys()], ["chat-topics:inbox-order"]);
 
       setInboxShowEmpty(true);

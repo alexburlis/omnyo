@@ -1,3 +1,4 @@
+import { useMinimalist } from "@/lib/interface-detail";
 import type { PluginCatalogSearchEntry } from "@/hooks/queries/plugin-catalog-queries";
 import { usePluginCollectionParams } from "./usePluginCollectionParams";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -61,6 +62,8 @@ export function BrowsePluginsTab({
     onInstallFromSource: () => void;
   }) {
   const isCompact = useIsCompactViewport();
+  const minimalist = useMinimalist();
+  const [examples, setExamples] = useState(false);
 
   const {
     searchParams,
@@ -238,6 +241,25 @@ export function BrowsePluginsTab({
     });
   }, [heroRequest]);
 
+  const toolbar = (
+    <PluginCollectionToolbar
+      query={query}
+      selectedCategories={selectedCategories}
+      categoryOptions={categoryOptions}
+      showCategoryFilter={!isCategoryShelf}
+      sort={sort}
+      sortDirection={sortDirection}
+      changeSearchParams={changeSearchParams}
+      action={isCompact && shelfKey === null ? createAction : undefined}
+    />
+  );
+
+  const showHero =
+    !minimalist ||
+    examples ||
+    composing ||
+    (heroRequest !== null && !heroRequest.close);
+
   return (
     <ResourceCollectionViewport
       key={shelfKey ?? "browse"}
@@ -274,7 +296,30 @@ export function BrowsePluginsTab({
           </div>
         ) : (
           <>
-            {isCompact ? (
+            {minimalist && !composing ? toolbar : null}
+            {minimalist ? (
+              <div className="flex flex-wrap items-center gap-3">
+                {!composing ? (
+                  <button
+                    type="button"
+                    aria-expanded={examples}
+                    onClick={() => setExamples((value) => !value)}
+                    className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Icon
+                      name={examples ? "ChevronDown" : "ChevronRight"}
+                      className="size-3.5"
+                      aria-hidden
+                    />{" "}
+                    Examples
+                  </button>
+                ) : null}
+                <OpenPluginGuideButton />
+                {!isCompact ? (
+                  <div className="ml-auto">{createAction}</div>
+                ) : null}
+              </div>
+            ) : isCompact ? (
               <ResourceTabDescription>
                 {PLUGINS_BROWSE_DESCRIPTION}
               </ResourceTabDescription>
@@ -285,12 +330,23 @@ export function BrowsePluginsTab({
               </div>
             )}
 
-            <div className={cn(!composing && isCompact && "hidden")}>
-              <BrowseHeroCarousel
-                openRequest={heroRequest}
-                onComposingChange={setComposing}
-              />
-            </div>
+            {showHero ? (
+              <div
+                className={cn(
+                  !minimalist && !composing && isCompact && "hidden",
+                )}
+              >
+                <BrowseHeroCarousel
+                  autoplay={!minimalist}
+                  openRequest={heroRequest}
+                  onComposingChange={(value) => {
+                    setComposing(value);
+
+                    if (!value && minimalist) setHeroRequest(null);
+                  }}
+                />
+              </div>
+            ) : null}
           </>
         )}
 
@@ -298,16 +354,7 @@ export function BrowsePluginsTab({
           <BrowseArchetypeCards onCreate={openComposer} />
         ) : (
           <section className="space-y-6 [--resource-source-shelf-header-inset:calc(var(--spacing)*3)] [--resource-source-shelf-inset:0px]">
-            <PluginCollectionToolbar
-              query={query}
-              selectedCategories={selectedCategories}
-              categoryOptions={categoryOptions}
-              showCategoryFilter={!isCategoryShelf}
-              sort={sort}
-              sortDirection={sortDirection}
-              changeSearchParams={changeSearchParams}
-              action={isCompact && shelfKey === null ? createAction : undefined}
-            />
+            {!minimalist || shelfKey !== null ? toolbar : null}
 
             {activeQuery.isPending ||
             (shelfKey !== null &&

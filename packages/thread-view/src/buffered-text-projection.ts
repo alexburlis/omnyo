@@ -25,6 +25,7 @@ interface ProjectAssistantTextEventArgs {
   identity: BufferedTextInstanceIdentity | null;
   meta: EventMeta;
   mode: "delta" | "final";
+  phase?: EventProjectionAssistantTextMessage["phase"];
   state: ProjectionState;
   text: string | null;
 }
@@ -120,6 +121,7 @@ export function projectAssistantTextEvent(
     return true;
   }
 
+  if (args.phase) stream.message.phase = args.phase;
   setVisibleTextBuffer(stream.buffer, args.text, true);
   syncAssistantStreamMessage({
     messageKey,

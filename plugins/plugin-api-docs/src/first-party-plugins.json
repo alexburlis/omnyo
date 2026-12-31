@@ -180,11 +180,6 @@
     "icon": "Explore"
   },
   {
-    "id": "pdf-preview",
-    "name": "PDF Preview",
-    "icon": "FileText"
-  },
-  {
     "id": "theme-preview",
     "name": "Theme Preview",
     "icon": "Palette"

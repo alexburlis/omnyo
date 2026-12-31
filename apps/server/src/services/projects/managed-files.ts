@@ -27,6 +27,7 @@ interface Grant {
   hostId: string;
   session: string;
   direction: Direction;
+  originalReady?: Promise<void>;
   expiresAt: number;
 }
 
@@ -97,6 +98,7 @@ export function issueManagedGrant(
   file: ProjectAttachmentRow,
   hostId: string,
   direction: Direction,
+  originalReady?: Promise<void>,
 ) {
   const ref = parseManagedFileKey(file.storedPath);
 
@@ -146,6 +148,7 @@ export function issueManagedGrant(
     hostId,
     session,
     direction,
+    ...(originalReady ? { originalReady } : {}),
     expiresAt: now + lifetimeMs,
   });
 
@@ -206,6 +209,17 @@ export async function managedStreamResponse(
 
   if (!authorized()) return denied();
 
+  // SAFETY: The worker may verify its copy now, but no download until the original passes.
+  if (grant.originalReady) {
+    try {
+      await grant.originalReady;
+    } catch {
+      return denied();
+    }
+
+    if (request.signal.aborted || !authorized()) return denied();
+  }
+
   const response = await createManagedFileResponse(request, {
     id,
     sizeBytes: ref.sizeBytes,
@@ -246,11 +260,16 @@ export async function stageOnMachine(
   file: ProjectAttachmentRow,
   hostId: string,
   signal?: AbortSignal,
+  originalReady?: Promise<void>,
 ) {
+  signal?.throwIfAborted();
+
   const endpoint = await offerLanEndpoint(
     deps,
     isServerMachineHost(deps, hostId),
   );
+
+  signal?.throwIfAborted();
 
   if (!endpoint)
     throw new ApiError(
@@ -264,6 +283,7 @@ export async function stageOnMachine(
     file,
     hostId,
     "download",
+    originalReady,
   );
 
   try {
