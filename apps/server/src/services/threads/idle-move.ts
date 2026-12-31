@@ -64,8 +64,10 @@ import { assertOrdinaryThread } from "./bot-guard.js";
 import {
   idleMoveFilePreview,
   prepareIdleMoveFiles,
+  prepareInParallel,
 } from "./idle-move-files.js";
 import { sourceReady } from "./existing-overflow.js";
+import { machineMoveMessage } from "./machine-moves.js";
 import { idleHistory } from "./idle-move-history.js";
 import { idleConflict, idleMoveAttempt } from "./idle-move-state.js";
 import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
@@ -506,15 +508,6 @@ async function prepareAndCommit(
     idleConflict("Unable to prepare the selected workspace.");
   verify();
 
-  const files = await prepareIdleMoveFiles(deps, {
-    thread,
-    hostId,
-    moveId,
-    signal,
-  });
-
-  verify();
-
   const previous = getPreparingEnvironment(deps.db, threadId);
 
   if (previous && previous.teardownStatus !== "removed")
@@ -530,13 +523,21 @@ async function prepareAndCommit(
   if (!reserved || reserved.status !== "creating" || reserved.hostId !== hostId)
     idleConflict("Unable to reserve the workspace.");
 
-  const ready = await prepareDetachedWorkspace(
-    deps,
-    record,
-    reserved,
-    operation,
+  // INVARIANT: Only an admitted move overlaps staging with creation. Setup hooks wait for verified files.
+  const [files, ready] = await prepareInParallel(
     signal,
-    verify,
+    (staging) =>
+      prepareIdleMoveFiles(deps, { thread, hostId, moveId, signal: staging }),
+    (creation, staged) =>
+      prepareDetachedWorkspace(
+        deps,
+        record,
+        reserved,
+        operation,
+        creation,
+        verify,
+        staged,
+      ),
   );
 
   verify();
@@ -581,7 +582,7 @@ async function prepareAndCommit(
           operation: "idle_machine_move",
           operationId: moveId,
           status: "completed",
-          message: `Idle on ${operation.host.name}.`,
+          message: machineMoveMessage(deps.db, args.expectedHostId, hostId),
         },
       });
 

@@ -48,6 +48,7 @@ import { DiffFilesPanel } from "./git-diff/DiffFilesPanel";
 import { clearDiffFileCardStates } from "./git-diff/diffFilesStore";
 import { buildGitDiffIdentity } from "./git-diff/gitDiffPanelHelpers";
 import { useDiffFileContentsRequester } from "./git-diff/useDiffFileContentsRequester";
+import { PdfViewerActiveContext } from "./pdf/PdfViewer";
 import { SecondaryPanelFilePreview } from "./ThreadStorageFilePreview";
 import { getAbsoluteDirname } from "@/lib/absolute-file-path";
 
@@ -702,6 +703,14 @@ function AttachmentFilePreviewTabContent({
 }
 
 export function FilePreviewTabContent(props: FilePreviewTabContentProps) {
+  return (
+    <PdfViewerActiveContext.Provider value={props.isPanelOpen}>
+      {renderFilePreviewTab(props)}
+    </PdfViewerActiveContext.Provider>
+  );
+}
+
+function renderFilePreviewTab(props: FilePreviewTabContentProps) {
   switch (props.variant) {
     case "workspace":
       return <WorkspaceFilePreviewTabContent {...props} />;

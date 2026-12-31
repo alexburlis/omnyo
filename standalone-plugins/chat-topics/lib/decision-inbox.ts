@@ -1,6 +1,7 @@
 import type { GlanceCard, GlanceFact } from "./feed.ts";
 import {
   archiveRequest,
+  failureSubtitle,
   inboxAssessment,
   inboxSection,
   primaryIntent,
@@ -241,7 +242,7 @@ export function decisionCardContent(
   }
 
   if (section === "failed") {
-    const rawReason = card?.failure?.reason ?? entry.reason.text;
+    const rawReason = failureSubtitle(entry);
     const stripped = rawReason.replace(/^Failed:\s*/iu, "").trim();
 
     const cleanedFailure =

@@ -188,7 +188,6 @@ export const ONBOARDING_PLUGIN_GROUPS: readonly {
       "sentry",
       "keep-awake",
       "concurrency-limit",
-      "pdf-preview",
     ],
   },
 ];

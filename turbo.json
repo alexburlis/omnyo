@@ -1898,21 +1898,6 @@
         ".vitest-report/**"
       ]
     },
-    "omnyo-plugin-pdf-preview#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-pdf-preview#test": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
-    },
     "omnyo-plugin-plugin-api-docs#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",

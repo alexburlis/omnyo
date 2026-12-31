@@ -1265,6 +1265,16 @@ describe("moveWaitingThreadStart", () => {
         ),
       ).toContain("Started on Target because Origin was full.");
 
+      const moves = await harness.app.request(
+        "/api/v1/threads/" + thread.id + "/machine-moves",
+      );
+
+      expect(await moves.json()).toEqual([
+        expect.objectContaining({
+          message: "Started on Target because Origin was full.",
+        }),
+      ]);
+
       const operations = listEvents(harness.db, { threadId: thread.id })
         .filter(
           (event) =>
@@ -1326,6 +1336,7 @@ describe("moveWaitingThreadStart", () => {
 
       const pending = readPendingThreadStartContext(harness.deps, thread.id);
       expect(pending?.machinePinned).toBe(true);
+      expect(pending?.moveNote).toBe("Moved from Origin to Target.");
       expect(pending?.environmentIntent).toMatchObject({
         machine: { type: "existing", hostId: TARGET },
       });
