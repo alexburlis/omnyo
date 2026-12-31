@@ -268,31 +268,33 @@ export function bindChatRequests(
   db: DbQueryConnection,
   args: {
     threadId: string;
-    requestId: string;
     turnId: string;
-    predecessorTurnId?: string;
-  },
+  } & (
+    | { requestId: string; predecessorTurnId?: string }
+    | { requestId?: never; predecessorTurnId: string }
+  ),
 ): void {
   if (!hasRootStoredTurnStarted(db, args)) return;
   const previous = args.predecessorTurnId;
 
+  const binding = or(
+    args.requestId !== undefined
+      ? and(
+          eq(results.producerRequestId, args.requestId),
+          isNull(results.producerTurnId),
+        )
+      : undefined,
+    previous &&
+      getTurnMark(db, args.threadId, previous)?.endedOutcome === "yielded"
+      ? eq(results.producerTurnId, previous)
+      : undefined,
+  );
+
+  if (!binding) return;
+
   db.update(results)
     .set({ producerTurnId: args.turnId })
-    .where(
-      and(
-        fromChat(args.threadId),
-        or(
-          and(
-            eq(results.producerRequestId, args.requestId),
-            isNull(results.producerTurnId),
-          ),
-          previous &&
-            getTurnMark(db, args.threadId, previous)?.endedOutcome === "yielded"
-            ? eq(results.producerTurnId, previous)
-            : undefined,
-        ),
-      ),
-    )
+    .where(and(fromChat(args.threadId), binding))
     .run();
 }
 

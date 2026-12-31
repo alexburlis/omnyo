@@ -1305,19 +1305,14 @@ function ChatList(props: PluginThreadListProps) {
 
     const appendSections = (group: ProjectGroup) => {
       const placed = placeProject(group, chatGroups);
-      const sectionOrderKeys: ProjectSectionKey[] = placed.sections.map((section) => section.key);
 
-      for (const meta of PROJECT_SECTIONS) {
-        const key = `${group.projectId}:${meta.key}`;
-
-        if (
-          meta.key !== "shelf" &&
-          !sectionOrderKeys.includes(meta.key) &&
-          (pinnedByProjectSection.get(key)?.length ?? 0) > 0
-        ) {
-          sectionOrderKeys.push(meta.key);
-        }
-      }
+      const sectionOrderKeys: ProjectSectionKey[] = PROJECT_SECTIONS.map(
+        (section) => section.key,
+      ).filter(
+        (sectionKey) =>
+          sectionKey !== "shelf" &&
+          (pinnedByProjectSection.get(`${group.projectId}:${sectionKey}`)?.length ?? 0) > 0,
+      );
 
       for (const sectionKey of sectionOrderKeys) {
         const liveSection = placed.sections.find((section) => section.key === sectionKey);

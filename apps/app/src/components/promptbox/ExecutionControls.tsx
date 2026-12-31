@@ -45,6 +45,8 @@ const NARROW_MODEL_TRIGGER_CLASS_NAME = [
   "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-trigger-single-label]]:hidden",
   "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-promptbox-compact-chip]]:hidden",
   "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-picker-reasoning-same]]:hidden",
+  "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-picker-orchestrator]]:hidden",
+  "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-loading-placeholder]]:hidden",
 ].join(" ");
 
 interface ExecutionProviderConfig {
