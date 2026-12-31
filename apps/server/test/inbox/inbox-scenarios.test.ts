@@ -746,6 +746,7 @@ describe("inbox scenarios on the real server", () => {
         card: null,
       });
       expect(failuresOf(world, side).at(-1)?.state).toBe("actionable");
+      expect(projected.affectedSubchats).toBeUndefined();
 
       await endTurn(world, parentTurn, "failed");
       await advance(world, 31_000);
@@ -1919,6 +1920,13 @@ describe("inbox scenarios on the real server", () => {
         .run();
 
       const current = await snapshot(world);
+      expect(entryOf(current, parent.id)?.affectedSubchats).toEqual([
+        {
+          threadId: child.id,
+          title: "Failing child",
+          reason: expect.any(String),
+        },
+      ]);
       expect(entryOf(current, parent.id)?.state).not.toBe("failed");
       expect(entryOf(current, parent.id)?.card?.kind).not.toBe("problem");
       expect(entryOf(current, parent.id)?.card?.causes ?? []).toEqual([]);

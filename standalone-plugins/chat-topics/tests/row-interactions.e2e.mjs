@@ -1722,6 +1722,16 @@ try {
     assert.deepEqual(await parent.boundingBox(), statusBox);
     assert.equal(await disclosure.getAttribute("aria-expanded"), "false");
     checks.push("Simultaneous questions resolve individually with stable parent geometry");
+    const selectedChild = feed.locator('[data-sidebar-thread-id="extra-2"][aria-current="page"]');
+    await setActive("extra-2");
+    await selectedChild.waitFor();
+    await disclosure.click();
+    await selectedChild.waitFor({ state: "detached" });
+    await setActive("extra-0");
+    await feed.locator('[data-sidebar-thread-id="extra-0"][aria-current="page"]').waitFor();
+    await setActive("extra-2");
+    await selectedChild.waitFor();
+    checks.push("Returning to a folded subchat reveals its row");
     await patchThread("active", { status: "active", runtimeStatus: "running" });
     await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
     const project = page.locator('[data-sidebar-thread-id="active"]');
@@ -2589,6 +2599,27 @@ try {
   }
 
   if (childFailureOnly) {
+    const failures = [
+      { threadId: "callback", title: "API audit", reason: "Service unavailable (HTTP 503)" },
+      { threadId: "extra-0", title: "UI audit", reason: "UI request failed" },
+      { threadId: "extra-1", title: "Docs audit", reason: "Docs request failed" },
+    ];
+
+    const parentSnapshot = (count) =>
+      inboxSnapshot({
+        revision: `failures-${count}`,
+        inbox: [],
+        waiting: [],
+        running: [
+          inboxEntry("active", {
+            title: "Working parent",
+            view: "running",
+            card: null,
+            affectedSubchats: count ? failures.slice(0, count) : undefined,
+          }),
+        ],
+      });
+
     await page.evaluate(
       (failedWork) => {
         const fixture = globalThis.__rowInteractions;
@@ -2601,19 +2632,7 @@ try {
         failures: [{ code: "run-failed", text: "Child execution failed", sourceId: "callback" }],
       }),
     );
-    await supplyInbox(
-      inboxSnapshot({
-        inbox: [
-          inboxEntry("callback", {
-            title: "Failed child",
-            state: "failed",
-            card: { ...inboxEntry("callback").card, kind: "problem" },
-          }),
-        ],
-        running: [inboxEntry("active", { title: "Working parent", view: "running", card: null })],
-        waiting: [],
-      }),
-    );
+    await supplyInbox(parentSnapshot(1));
     await expandRunning();
 
     const finishedToggle = page.locator(
@@ -2631,16 +2650,71 @@ try {
     await parent.waitFor();
     assert.equal(await parent.getAttribute("data-state"), "run");
     assert.equal(await parent.getAttribute("data-inbox-row"), "running");
-    assert.equal(await parent.locator('[data-feed-row="callback"]').count(), 0);
+    const child = parent.locator('.ctf-kid-row:has([data-sidebar-thread-id="callback"])');
+    assert.equal(await child.count(), 0);
     await toggleFeedChildren(parent);
-    const child = parent.locator('[data-feed-row="callback"]');
     await child.waitFor();
+    const single = parent.getByRole("button", { name: "1 subchat affected" });
+    await single.waitFor();
+    assert.equal(await single.getAttribute("aria-expanded"), "false");
     assert.equal(await child.getAttribute("data-state"), "failed");
     assert.equal(await parent.locator(":scope > .ctf-row-surface > .ctf-row-detail").count(), 0);
     assert.equal(await page.locator('[data-feed-section="failed"]').count(), 0);
+
+    const updateFailures = async (count) => {
+      const next = parentSnapshot(count);
+
+      await page.evaluate((snapshot) => {
+        const fixture = globalThis.__rowInteractions;
+        fixture.deliverInbox(snapshot);
+        fixture.patch("active", {});
+      }, next);
+    };
+
+    await toggleFeedChildren(parent);
+    await child.waitFor({ state: "detached" });
+    await single.waitFor();
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.append(2);
+      fixture.patch("extra-0", { parentThreadId: "active" });
+      fixture.patch("extra-1", { parentThreadId: "active" });
+    });
+
+    await updateFailures(2);
+    const toggle = parent.getByRole("button", { name: /subchats? affected/ });
+    await parent.getByRole("button", { name: "2 subchats affected" }).waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await parent.getByText("UI request failed").count(), 0);
+    await toggle.press("Enter");
+    await parent.getByText("UI request failed").waitFor();
+    assert.equal(await activeId(), "pinned");
+
+    await updateFailures(3);
+    await parent.getByRole("button", { name: "3 subchats affected" }).waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+
+    for (const { title, reason } of failures) {
+      await parent.getByRole("button", { name: `${title} ${reason}` }).waitFor();
+    }
+
+    assert.equal(await parent.getAttribute("data-state"), "run");
+    assert.equal(await page.locator('[data-feed-section="failed"]').count(), 0);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    await updateFailures(1);
+    await parent.getByRole("button", { name: "1 subchat affected" }).waitFor();
+    await toggle.click();
+    await parent.getByRole("button", { name: /API audit.*HTTP 503/ }).click();
+    assert.equal(await activeId(), "callback");
+    await updateFailures(0);
+    await toggle.waitFor({ state: "detached" });
+    await parent.waitFor();
     await finishRun({
       reportedChecks: [
-        "The working parent owns the failed child; its failure is visible only inside the expanded branch",
+        "The working parent keeps its state when children fail",
+        "Affected subchats expand with the keyboard, update after dispatch and open the selected child",
+        "The subchat count shrinks and disappears as failures resolve",
       ],
       digest: true,
     });
@@ -3590,6 +3664,125 @@ try {
   }
 
   if (!headerOnly) await row("active").waitFor({ state: "visible" });
+
+  const checkArchiveMotion = async () => {
+    await page.mouse.move(1000, 600);
+    await setScope({ kind: "project", projectId: "row-fixture-project" }, null);
+    await row("human").waitFor();
+    await setActive("active");
+    await page.waitForTimeout(300);
+    await setActive("human");
+    await page.locator(".ct-highlight").waitFor();
+
+    const travel = await page.evaluate(() => {
+      const layer = document.querySelector(".ct-highlight");
+      const animation = layer.getAnimations()[0];
+      animation.currentTime = 0;
+      const y = layer.getBoundingClientRect().top;
+      animation.currentTime = 90;
+
+      return Math.abs(y - layer.getBoundingClientRect().top);
+    });
+
+    assert.ok(travel > 1, "The selection travels between chat positions");
+    checks.push("selection moves between chats");
+
+    await page.waitForTimeout(300);
+
+    const archived = await page.evaluate(async () => {
+      const fixture = globalThis.__rowInteractions;
+      const layers = () => document.querySelectorAll(".ct-highlight, .ct-departure").length;
+
+      const order = Array.from(document.querySelectorAll("[data-sidebar-thread-id]")).map(
+        (row) => row.dataset.sidebarThreadId,
+      );
+
+      const next = order[order.indexOf("human") + 1];
+
+      const top = () =>
+        document.querySelector(`[data-sidebar-thread-id="${next}"]`).getBoundingClientRect().top;
+
+      const before = top();
+      fixture.patch("human", { isArchived: true, archivedAt: 9 });
+      fixture.active = next;
+      fixture.render();
+      await new Promise(requestAnimationFrame);
+
+      const early = top();
+      const started = layers();
+      const highlight = document.querySelector(".ct-highlight");
+      const exit = document.querySelector(".ct-departure");
+      const animation = highlight?.getAnimations()[0];
+      const timing = animation?.effect.getTiming();
+
+      const inert = [highlight, exit].every(
+        (layer) => layer?.ariaHidden === "true" && getComputedStyle(layer).pointerEvents === "none",
+      );
+
+      const frames = animation?.effect.getKeyframes().map((frame) => frame.transform);
+      const gone = document.querySelector('[data-sidebar-thread-id="human"]') === null;
+      await new Promise((done) => setTimeout(done, 300));
+
+      return {
+        before,
+        early,
+        final: top(),
+        started,
+        gone,
+        inert,
+        frames,
+        duration: timing?.duration,
+        remaining: layers(),
+      };
+    });
+
+    assert.equal(archived.gone, true, "An archived row leaves the list on the next frame");
+    assert.deepEqual(
+      [archived.started, archived.remaining],
+      [2, 0],
+      "Both decorative layers clear after the archive",
+    );
+    assert.ok(
+      Math.abs(archived.early - archived.final) < 1 &&
+        Math.abs(archived.final - archived.before) > 8,
+      "The next row takes the archived row's place on the next frame",
+    );
+    assert.ok(archived.inert);
+    assert.ok(archived.duration >= 150 && archived.duration <= 200);
+    assert.ok(new Set(archived.frames).size >= 2);
+    checks.push("archive hands off immediately while selection and title animate");
+
+    const restored = await page.evaluate(async () => {
+      globalThis.__rowInteractions.patch("human", { isArchived: false, archivedAt: null });
+      await new Promise(requestAnimationFrame);
+      const item = document.querySelector('[data-sidebar-thread-id="human"]').closest(".ct-item");
+
+      return {
+        opacity: Number(getComputedStyle(item).opacity),
+        animations: item
+          .getAnimations({ subtree: true })
+          .filter(
+            (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
+          ).length,
+      };
+    });
+
+    assert.equal(restored.opacity, 1, "A restored row is fully visible on the next frame");
+    assert.equal(restored.animations, 0, "A restored row appears without an entrance animation");
+    checks.push("restored rows appear at once");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await setActive("human");
+    await frame();
+    assert.equal(await page.locator(".ct-highlight, .ct-departure").count(), 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await setActive("active");
+    await page.waitForTimeout(300);
+  };
+
+  if (process.argv.includes("--archive-motion-only")) {
+    await checkArchiveMotion();
+    await finishRun({ digest: true });
+  }
 
   if (descriptionAlignmentOnly) {
     await patchThread("human", { experimental_agentLaunched: true });
@@ -5805,6 +5998,8 @@ try {
       "Canceled native drag never dispatches dragend",
     );
     await page.mouse.move(1000, 600);
+    // Let the intentional pointer-exit order freeze settle before measuring regrouping.
+    await page.waitForTimeout(300);
     await sampleMove("active", needs, "Motion after trusted host-canceled drag");
     checks.push("a trusted host-canceled drag leaves automatic placement instant after pointerup");
     await sampleMove("active", running, "Return after native drag");
@@ -6026,14 +6221,27 @@ try {
     const hoveredY = (await row("active").boundingBox()).y;
     await patchThread("active", idle);
     await frame();
-    const movedY = (await row("active").boundingBox()).y;
-    assert.ok(Math.abs(movedY - hoveredY) > 1, "A hovered row moves to its new place at once");
-    await page.waitForTimeout(240);
     assert.ok(
-      Math.abs((await row("active").boundingBox()).y - movedY) < 1,
-      "A hovered row lands in one frame, without easing",
+      Math.abs((await row("active").boundingBox()).y - hoveredY) < 1,
+      "A status update keeps the hovered chat under the pointer",
     );
-    checks.push("a hovered row moves to its new place at once");
+    await page.mouse.move(1000, 600);
+
+    const released = await page.evaluate(() =>
+      globalThis.__rowInteractions.sampleFrames(
+        500,
+        () =>
+          document.querySelector('[data-sidebar-thread-id="active"]').getBoundingClientRect().top,
+      ),
+    );
+
+    const settled = released.at(-1);
+    assert.ok(Math.abs(settled - hoveredY) > 1, "The row regroups after pointer exit");
+    assert.ok(
+      released.every((y) => Math.abs(y - hoveredY) < 1 || Math.abs(y - settled) < 1),
+      "Regrouping lands directly without intermediate positions",
+    );
+    checks.push("hover holds the chat in place until pointer exit, then regroups directly");
 
     await patchThread("active", running);
     await page.waitForTimeout(280);
@@ -6095,70 +6303,8 @@ try {
       final: streaming.final,
     });
     checks.push("streaming rerenders keep an instantly placed row still");
+    await checkArchiveMotion();
 
-    await setActive("human");
-    await page.waitForTimeout(300);
-
-    const archived = await page.evaluate(async () => {
-      const fixture = globalThis.__rowInteractions;
-      const ghosts = () => document.querySelectorAll("[data-chat-motion-ghost]").length;
-
-      const order = Array.from(document.querySelectorAll("[data-sidebar-thread-id]")).map(
-        (row) => row.dataset.sidebarThreadId,
-      );
-
-      const next = order[order.indexOf("human") + 1];
-
-      const top = () =>
-        document.querySelector(`[data-sidebar-thread-id="${next}"]`).getBoundingClientRect().top;
-
-      const before = top();
-      fixture.patch("human", { isArchived: true, archivedAt: 9 });
-      fixture.active = next;
-      fixture.render();
-      await new Promise(requestAnimationFrame);
-
-      const early = top();
-      const started = ghosts();
-      const gone = document.querySelector('[data-sidebar-thread-id="human"]') === null;
-      await new Promise((done) => setTimeout(done, 300));
-
-      return { before, early, final: top(), started, gone, remaining: ghosts() };
-    });
-
-    assert.equal(archived.gone, true, "An archived row leaves the list on the next frame");
-    assert.deepEqual(
-      [archived.started, archived.remaining],
-      [0, 0],
-      "Archiving leaves no fading exit copy behind",
-    );
-    assert.ok(
-      Math.abs(archived.early - archived.final) < 1 &&
-        Math.abs(archived.final - archived.before) > 8,
-      "The next row takes the archived row's place on the next frame",
-    );
-    checks.push("archiving removes the row at once and the next row takes its place");
-
-    const restored = await page.evaluate(async () => {
-      globalThis.__rowInteractions.patch("human", { isArchived: false, archivedAt: null });
-      await new Promise(requestAnimationFrame);
-      const item = document.querySelector('[data-sidebar-thread-id="human"]').closest(".ct-item");
-
-      return {
-        opacity: Number(getComputedStyle(item).opacity),
-        animations: item
-          .getAnimations({ subtree: true })
-          .filter(
-            (animation) => animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
-          ).length,
-      };
-    });
-
-    assert.equal(restored.opacity, 1, "A restored row is fully visible on the next frame");
-    assert.equal(restored.animations, 0, "A restored row appears without an entrance animation");
-    checks.push("restored rows appear at once");
-    await setActive("active");
-    await page.waitForTimeout(300);
     await patchThread("active", running);
     await page.waitForTimeout(280);
 

@@ -9,8 +9,6 @@ export const DEFAULT_DEBOUNCE_MS = 60_000;
 
 export const DEFAULT_POLL_MS = 15_000;
 
-export const DEFAULT_CI_APPEAR_GRACE_MS = 180_000;
-
 export const DEFAULT_MAX_CONSECUTIVE_FAILURES = 3;
 
 export const DEFAULT_PREEMPT_RETRY_DELAY_MS = 60_000;

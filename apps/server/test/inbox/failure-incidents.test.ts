@@ -7,6 +7,8 @@ import { getLatestThreadFailure } from "../../src/services/inbox/store.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
+  agentRequest,
+  entryOf,
   ownerSend,
   postDaemonEvents,
   seedChat,
@@ -150,6 +152,24 @@ describe("shared failure evidence", () => {
   });
 });
 
+function makeActionable(world: InboxWorld, threadId: string) {
+  const failure = getLatestThreadFailure(world.harness.db, threadId);
+
+  if (!failure) throw new Error("Missing failed turn");
+
+  expect(
+    declineRetry(world.harness.db, {
+      threadId,
+      turnRequestId: failure.requestId,
+      reason: "attempts-exhausted",
+      incident: null,
+      now: Date.now(),
+    }),
+  ).toBe("actionable");
+
+  return failure;
+}
+
 async function failChat(
   world: InboxWorld,
   message: string,
@@ -197,17 +217,7 @@ async function failChat(
       );
     });
   } else {
-    const failure = getLatestThreadFailure(world.harness.db, child.id);
-    expect(failure).not.toBeNull();
-    expect(
-      declineRetry(world.harness.db, {
-        threadId: child.id,
-        turnRequestId: failure!.requestId,
-        reason: "attempts-exhausted",
-        incident: null,
-        now: Date.now(),
-      }),
-    ).toBe("actionable");
+    makeActionable(world, child.id);
   }
 
   return child;
@@ -318,6 +328,86 @@ describe("incident projection on the server", () => {
       expect(
         listQueuedThreadMessages(harness.db, other.id)[0]!.content,
       ).not.toContain("earlier subchat failure");
+    });
+  });
+
+  it("updates the parent's affected subchats across dispatch without promoting child failures", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-child-count");
+      const parent = seedChat(world);
+      const other = seedChat(world);
+      const first = await failChat(world, "First failed", outage, parent.id);
+      const second = await failChat(world, "Second failed", outage, parent.id);
+      const before = await snapshot(world);
+      const row = entryOf(before, parent.id)!;
+      expect(row.affectedSubchats).toHaveLength(2);
+      expect(row.card?.kind).not.toBe("problem");
+      expect(row.incident).toBeNull();
+
+      const [notice] = listQueuedThreadMessages(harness.db, parent.id);
+      vi.setSystemTime(notice!.sendAt! + 1);
+      await runQueuedMessageDispatch(harness.deps, {
+        kind: "time-reached",
+        now: Date.now(),
+      });
+      expect(listQueuedThreadMessages(harness.db, parent.id)).toHaveLength(0);
+
+      vi.setSystemTime(Date.now() + 8_000);
+      const third = await failChat(world, "Third failed", outage, parent.id);
+      await failChat(world, "Other failed", outage, other.id);
+      const after = await snapshot(world);
+      const updated = entryOf(after, parent.id)!;
+      expect(updated.state).not.toBe("failed");
+      expect(updated.card?.kind).not.toBe("problem");
+      expect(updated.affectedSubchats).toHaveLength(3);
+
+      for (const [thread, reason] of [
+        [first, "First failed"],
+        [second, "Second failed"],
+        [third, "Third failed"],
+      ] as const) {
+        expect(updated.affectedSubchats).toContainEqual({
+          threadId: thread.id,
+          title: expect.any(String),
+          reason: expect.stringContaining(reason),
+        });
+        expect(entryOf(after, thread.id)).toBeNull();
+      }
+
+      expect(entryOf(after, other.id)?.affectedSubchats).toHaveLength(1);
+
+      const acknowledge = async (threadId: string) => {
+        const failure = makeActionable(world, threadId);
+
+        const response = await agentRequest(
+          world,
+          parent.id,
+          `/threads/${threadId}/failures/${failure.id}/acknowledge`,
+          {
+            turnId: failure.turnId,
+            reason: "The parent handled this failure.",
+          },
+        );
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ acknowledged: true });
+      };
+
+      await acknowledge(second.id);
+      const partial = await snapshot(world);
+      expect(partial.revision).not.toBe(after.revision);
+      const remaining = entryOf(partial, parent.id)!;
+      expect(remaining.affectedSubchats).toEqual(
+        updated.affectedSubchats!.filter((item) => item.threadId !== second.id),
+      );
+      expect(remaining.latch).toBe(updated.latch);
+      expect(remaining.sortAt).toBe(updated.sortAt);
+      expect(partial.counts).toEqual(after.counts);
+      await acknowledge(first.id);
+      await acknowledge(third.id);
+      const cleared = entryOf(await snapshot(world), parent.id)!;
+      expect(cleared.affectedSubchats).toBeUndefined();
+      expect(cleared.state).toBe(updated.state);
     });
   });
 
