@@ -572,6 +572,15 @@ export async function publishHotAssets(
   };
 }
 
+export function checkHotCodeql(commit, values, invoke) {
+  if (values.prepare && !values["use-codeql-baseline"])
+    return ensureReleaseScan(root, commit, invoke);
+
+  return checkGithub(root, commit, invoke, {
+    requireExact: Boolean(values["require-exact-codeql"]),
+  });
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -582,6 +591,7 @@ async function main() {
       out: { type: "string" },
       approve: { type: "string" },
       "host-signing-overlay": { type: "string" },
+      "use-codeql-baseline": { type: "boolean" },
       "require-exact-codeql": { type: "boolean" },
     },
   });
@@ -621,11 +631,7 @@ async function main() {
 
       if (plan.kind !== "hot") throw new Error(plan.reason);
 
-      if (values.prepare) await ensureReleaseScan(root, commit);
-      else
-        await checkGithub(root, commit, undefined, {
-          requireExact: Boolean(values["require-exact-codeql"]),
-        });
+      await checkHotCodeql(commit, values);
 
       const result = values.prepare
         ? await prepare(plan, out)

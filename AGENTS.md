@@ -23,14 +23,17 @@
 
 ## GitHub checks
 
-Keep automatic GitHub workflows off pull requests and feature branches. Run
-local checks before merging. Workflows target pushes to `main` after merge.
-Release preparation reuses CodeQL for the same commit or dispatches a missing
-scan asynchronously. Inspect required and reported PR checks. An empty list
-is expected. Never wait for a PR CodeQL run or dispatch one to merge.
-By default, release readiness and publication accept a fresh green `main` CodeQL
-baseline (`<=36h`) while an exact-SHA scan is queued or running; pass
-`--require-exact-codeql` when exact-SHA completion is explicitly required.
+Run local checks before merging. Inspect required and reported PR checks.
+Only ready, non-owner fork PRs into `main` run Node CI when enabled. Owner
+and same-repository PRs may show a skipped job or no checks. Keep automatic
+checks off feature branch pushes. Never wait for PR CodeQL or dispatch it to merge.
+
+CodeQL runs daily on `main` at 04:17 Europe/Berlin. Automatic releases check
+the latest green `main` baseline (`<=36h`) without dispatching scans. Manual
+release preparation reuses a scan for the same commit or starts a missing
+one asynchronously. Readiness and publication accept a fresh green baseline
+while an exact scan is missing or in progress. Pass `--require-exact-codeql`
+when exact-SHA completion is explicitly required.
 Keep the local `pnpm check:merge` and head/base verification above.
 
 For a reviewed multi-PR release, follow [batch intake and candidate reuse](apps/desktop/README.md#batch-prs-and-reuse-a-candidate). Check `pnpm release:candidate status` first. Use `pnpm release:batch preview` to review the combined tree. Opening the integration PR, merging, preparing and publishing have separate approval boundaries unless Alex explicitly requests an end-to-end merge and release/ship, in which case that single request authorizes running the full sequence (batch open, merge with `check:merge`, prepare, ready, publish) in one pass without stopping for a second version/SHA/digest sign-off. Preserve source PRs and coverage records.
@@ -61,5 +64,5 @@ For a reviewed multi-PR release, follow [batch intake and candidate reuse](apps/
   - Build the website and demo on the release Mac. Use the hosted publisher to sign and verify each approved bundle before advancing its release branch.
   - Route Windows, Linux and Android release builds through `scripts/daily-native.mjs` on the designated release Mac. Batch pending changes at most once per platform per Europe/Berlin day. Keep both desktop architectures in one batch. Never wait for these batches on the normal release path.
   - Keep all existing per-channel technical checks mandatory for native and manual releases. Never infer `release:publish` from dev work, tests or PR merges alone — but when Alex explicitly asks to cut, ship or publish a release end-to-end, proceed directly from `release:prepare` → `release:ready` → `release:publish` in one pass without stopping for a second version, commit SHA or digest sign-off (report the shipped version/SHA/digests/channels at closeout, and stop only if a gate fails or scope/targets change).
-  - Standing Mac Pro auto-release scope (`pnpm release:auto`): once enabled via `pnpm release:auto install-launchd` on a clean checkout of `main`, the LaunchAgent (`app.omnyo.auto-release`) watches `origin/main` with a 60s debounce, waits for green `CI (Node 22)` and fresh `main` CodeQL (`<=36h`), prepares changed non-native channels (`public-hot`, `omnyo-landing`, `omnyo-demo`, `omnyo-relay`) in dedicated `auto-release-lane` (aborting in-flight prepares immediately if a newer `main` commit lands), and publishes/verifies them headlessly through `/Users/alex/bin/op` Connect overlays without interrupting an active publish. All native Mac/Windows/Linux/Android and TestFlight/App Store builds remain excluded and require explicit approval. Inspect with `pnpm release:auto status` or `dry-run`; halt with `pnpm release:auto pause` / `resume`.
+  - Standing Mac Pro auto-release scope (`pnpm release:auto`): once enabled via `pnpm release:auto install-launchd` on a clean checkout of `main`, the LaunchAgent (`app.omnyo.auto-release`) watches `origin/main` with a 60s debounce, checks reported commit statuses and requires fresh `main` CodeQL (`<=36h`), prepares changed non-native channels (`public-hot`, `omnyo-landing`, `omnyo-demo`, `omnyo-relay`) in dedicated `auto-release-lane` (aborting in-flight prepares immediately if a newer `main` commit lands), and publishes/verifies them headlessly through `/Users/alex/bin/op` Connect overlays without interrupting an active publish. All native Mac/Windows/Linux/Android and TestFlight/App Store builds remain excluded and require explicit approval. Inspect with `pnpm release:auto status` or `dry-run`; halt with `pnpm release:auto pause` / `resume`.
   - For strictly read-only release visibility use `pnpm release:coordinator status --json` (`tick` records local observation state in coordinator SQLite without mutating Git/GitHub/release services). Feature agents open PRs and execute Alex-authorized merges via `pnpm check:merge <PR>` normally; do not run release preparation, publication, hosted deploys, or version bumps unless explicitly requested. Optional `pnpm release:coordinator hint --pr <N> --note "<1 line>"` records untrusted display context only.

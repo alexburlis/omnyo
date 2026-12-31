@@ -159,7 +159,7 @@ test("non-blocking default accepts a fresh green main baseline while exact scan 
     head_sha: baselineCommit,
     head_branch: "main",
     path: ".github/workflows/codeql.yml",
-    event: "push",
+    event: "schedule",
     check_suite_id: 99,
     status: "completed",
     conclusion: "success",

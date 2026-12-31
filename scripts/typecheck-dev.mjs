@@ -283,14 +283,50 @@ function referencesWorkspace(source, path, owner, references) {
     : null;
 }
 
+const boardFiles = new Set([
+  "plugins/tasks/views/board/index.tsx",
+  "plugins/tasks/views/board/board-drag.test.tsx",
+  "plugins/tasks/views/board/drop-position.ts",
+  "plugins/tasks/views/board/drop-position.test.ts",
+  "plugins/tasks/views/work/board.tsx",
+  "plugins/tasks/tests/board-stability.test.tsx",
+  "plugins/tasks/tests/board-stability.ts",
+  "plugins/tasks/tests/project-board.tsx",
+  "plugins/tasks/tests/work-board.tsx",
+]);
+
+const ladleConfig = "apps/app/.ladle/config.mjs";
+
+const reviewedLadleHash =
+  "0923cd7f516992026081604d3833b1e98fa27d747a910a72a3424b3c7cc9b56f";
+
+function hasReviewedLadleConfig(root) {
+  const path = join(root, ladleConfig);
+
+  try {
+    return (
+      realpathSync(path) === path &&
+      sha256Hex(readFileSync(path)) === reviewedLadleHash
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function selectedPackages(files, root, run = makeRunner(root)) {
   if (!files.length) return null;
+
+  // INVARIANT: A computed story glob can disappear from git grep entirely.
+  const boardOnly = files.every((file) => boardFiles.has(file));
+
+  if (boardOnly && !hasReviewedLadleConfig(root)) return null;
 
   const packages = new Set();
 
   for (const file of files) {
-    const owner =
-      workspaceSource.exec(file)?.[1] ?? pluginEntry.exec(file)?.[1];
+    const owner = boardOnly
+      ? "plugins/tasks"
+      : (workspaceSource.exec(file)?.[1] ?? pluginEntry.exec(file)?.[1]);
 
     if (!owner || sharedInputs.test(file)) return null;
 
@@ -317,17 +353,20 @@ export function selectedPackages(files, root, run = makeRunner(root)) {
   while (pending.length) {
     for (const dir of pending) visited.add(dir);
 
-    const next = sourceConsumers(pending, root, run, selected);
+    const next = sourceConsumers(pending, root, run, selected, boardOnly);
 
     if (next === null) return null;
 
     pending = [...next].filter((dir) => !visited.has(dir));
   }
 
+  // INVARIANT: Ladle consumes Tasks stories even if source discovery misses the glob.
+  if (boardOnly) selected.add("apps/app");
+
   return [...selected];
 }
 
-function sourceConsumers(packages, root, run, selected) {
+function sourceConsumers(packages, root, run, selected, boardOnly) {
   const ts = require("typescript");
   const propagate = new Set();
 
@@ -390,7 +429,14 @@ function sourceConsumers(packages, root, run, selected) {
     if (!edges.length) continue;
 
     const consumer = workspaceDirectory.exec(file)?.[1];
-    const fixture = /(?:\/tests?\/|\.(?:spec|test)\.)/u.test(file);
+
+    const fixture =
+      /(?:\/tests?\/|\.(?:spec|test)\.)/u.test(file) ||
+      (boardOnly &&
+        file === ladleConfig &&
+        externalOwners.length === 1 &&
+        externalOwners[0] === "plugins/tasks" &&
+        sha256Hex(source) === reviewedLadleHash);
 
     if (
       !consumer ||

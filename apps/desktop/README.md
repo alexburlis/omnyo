@@ -584,10 +584,11 @@ pnpm release:auto install-launchd  # install/start app.omnyo.auto-release (run f
 pnpm release:auto uninstall-launchd
 ```
 
-The daemon applies a **60 s debounce**, waits for green `CI (Node 22)` whenever
-`.github/workflows/ci.yml` is enabled on GitHub (skipping it for `Release Omnyo ...`,
-docs-only commits matching `ci.yml`'s `paths-ignore`, or while the workflow is
-disabled) plus a fresh `main` CodeQL baseline (`<=36h`), prepares and runs each
+The daemon applies a **60 s debounce**, checks reported GitHub statuses and
+requires a successful exact scan or a fresh green `main` CodeQL baseline
+(`<=36h`). Node CI only runs on qualifying external PRs. Automatic public hot
+preparation uses `--use-codeql-baseline` to recheck the same conditions without
+dispatching another scan. The daemon prepares and runs each
 channel's own build/test checks (including `@omnyo/relay` tests for relay deploys)
 in the dedicated `~/worktrees/omnyo/auto-release-lane` worktree, and **immediately
 interrupts an in-flight prepare** (process-group `SIGTERM`/`SIGKILL`) when a
@@ -862,13 +863,13 @@ command before retrying. Never treat missing output as a pass.
 
 ### CodeQL for release candidates
 
-The advanced workflow in `.github/workflows/codeql.yml` runs when a commit
-lands on `main` or when dispatched for `main`. Opening or updating a pull
-request starts no scan.
+The advanced workflow in `.github/workflows/codeql.yml` scans `main` daily at
+04:17 Europe/Berlin and accepts manual dispatches on `main`. Pull requests and
+pushes do not start CodeQL scans.
 Keep GitHub default setup off while this workflow is active. Preparation needs
 GitHub Actions write access to dispatch a missing run.
 
-`pnpm release:prepare` and `pnpm release:hot --prepare` reuse an active or
+Manual `pnpm release:prepare` and `pnpm release:hot --prepare` reuse an active or
 successful scan of the same commit, or start one asynchronously while building.
 For a release without either preparation step, dispatch once on the final main
 commit with `gh workflow run codeql.yml --ref main --repo alexburlis/omnyo` if no

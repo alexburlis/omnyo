@@ -13,6 +13,7 @@ import {
   verifyHotManifest,
 } from "../packages/host-daemon-contract/src/public-hot-update.ts";
 import {
+  checkHotCodeql,
   composeHotManifest,
   publishHotAssets,
   packageWeb,
@@ -35,6 +36,38 @@ const web = { sourceCommit: plan.commit, digest: "2".repeat(64), size: 5 };
 const manifest = composeHotManifest(plan, web, []);
 
 const approval = hotDigest(hotMessage(manifest));
+
+test("automatic hot preparation and publication never dispatch a missing scan", async () => {
+  const calls = [];
+
+  const github = async (_, args) => {
+    calls.push(args);
+
+    if (args.at(-1).endsWith("/status"))
+      return { sha: plan.commit, total_count: 0 };
+
+    if (args.at(-1).includes("/check-runs?")) return [{ check_runs: [] }];
+
+    return { workflow_runs: [] };
+  };
+
+  for (const options of [
+    { prepare: true, "use-codeql-baseline": true },
+    { publish: true },
+  ]) {
+    await assert.rejects(
+      checkHotCodeql(plan.commit, options, github),
+      /baseline missing/u,
+    );
+  }
+
+  assert.ok(calls.every((args) => !args.includes("-f")));
+  await assert.rejects(
+    checkHotCodeql(plan.commit, { prepare: true }, github),
+    /Missing CodeQL dispatch ID/u,
+  );
+  assert.ok(calls.at(-1).includes("ref=main"));
+});
 
 test("approval and pinned signature bind the web payload, runtime, plugins and sequence", () => {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
