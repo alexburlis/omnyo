@@ -55,6 +55,7 @@ import {
   pendingInteractions,
   projects,
   terminalSessions,
+  threadIdleMoves,
   threadSearchSegments,
   threadWaits,
   threads,
@@ -551,6 +552,27 @@ export function createThread(
   notifier.notifyProject(input.projectId, ["threads-changed"], threadAudience);
 
   return thread;
+}
+
+const prepareGetPreparingThreadIdleMove = (db: DbQueryConnection) =>
+  db
+    .select()
+    .from(threadIdleMoves)
+    .where(
+      and(
+        eq(threadIdleMoves.threadId, placeholder("threadId")),
+        eq(threadIdleMoves.status, "preparing"),
+      ),
+    )
+    .prepare();
+
+export function getPreparingThreadIdleMove(
+  db: DbQueryConnection,
+  threadId: string,
+) {
+  return prepareCachedQuery(db, prepareGetPreparingThreadIdleMove).get({
+    threadId,
+  });
 }
 
 const prepareGetThread = (db: DbQueryConnection) =>

@@ -1877,6 +1877,45 @@ describe("worktree host entry", () => {
     await harness.experimental_dispose();
   });
 
+  it.each([false, true])(
+    "preserves another checkout and marker on branch reuse (dirty=%s)",
+    async (dirty) => {
+      const { sourcePath, dataDir } = await createSourceRepository();
+      const harness = createHarness(dataDir);
+      const branchName = "omnyo/shared";
+      await git(sourcePath, "branch", branchName);
+
+      const restore = (pathKey: string) =>
+        harness.experimental_call("create", {
+          ...createInput({
+            operationId: pathKey,
+            sourcePath,
+            pathKey,
+            branchName,
+          }),
+          branchMode: "reuse-existing",
+        });
+
+      const first = await restore("thr_first-2");
+
+      if (first.status !== "created") throw new Error(first.message);
+      const marker = first.path + ".completed";
+      const original = await readFile(marker, "utf8");
+      const notes = join(first.path, "notes.txt");
+
+      if (dirty) await writeFile(notes, "draft");
+
+      expect((await restore("thr_second-2")).status).toBe("failed");
+      expect(await readFile(marker, "utf8")).toBe(original);
+      expect((await git(first.path, "branch", "--show-current")).trim()).toBe(
+        branchName,
+      );
+
+      if (dirty) expect(await readFile(notes, "utf8")).toBe("draft");
+      await harness.experimental_dispose();
+    },
+  );
+
   it("leaves a dirty earlier attempt alone when it holds the branch", async () => {
     const { sourcePath, dataDir } = await createSourceRepository();
     const harness = createHarness(dataDir);

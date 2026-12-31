@@ -5618,6 +5618,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
                 rowRef={actionRowRef}
                 arranged
                 enabled={toolbarEnabled}
+                voiceActive={showVoiceActionGroup}
                 narrow={footerStart != null && isCompactViewport}
               >
                 <div

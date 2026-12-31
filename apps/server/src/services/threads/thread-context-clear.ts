@@ -43,16 +43,19 @@ export async function clearThreadContext(
       );
     }
 
-    if (
-      deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(thread.id)
-    ) {
-      throw new ApiError(
-        409,
-        "awaiting_user_interaction",
-        "Resolve the pending interaction before clearing context",
-      );
-    }
+    const checkPendingInteraction = () => {
+      if (
+        deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(thread.id)
+      ) {
+        throw new ApiError(
+          409,
+          "awaiting_user_interaction",
+          "Resolve the pending interaction before clearing context",
+        );
+      }
+    };
 
+    checkPendingInteraction();
     await stopThreadForCurrentState(deps, thread, args.environment, {
       intent: "context-clear",
     });
@@ -83,7 +86,10 @@ export async function clearThreadContext(
           message: THREAD_CONTEXT_CLEARED_DETAIL,
         },
       },
-      args.beforeCommitInTransaction,
+      (transaction) => {
+        checkPendingInteraction();
+        args.beforeCommitInTransaction?.(transaction);
+      },
     );
     deps.hub.notifyThread(
       releasedThread.id,

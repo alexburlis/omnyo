@@ -29,6 +29,7 @@ import {
 } from "../../src/services/threads/queued-messages.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
+import { sendThreadMessage } from "../../src/services/threads/thread-send.js";
 import { toThreadQueuedMessage } from "../../src/services/threads/thread-queued-messages.js";
 import { onDaemonSocketOpen } from "../../src/ws/daemon-protocol.js";
 import {
@@ -773,4 +774,97 @@ describe("notices to a parent mid-turn", () => {
       expect(queuedRows(harness, parent.id)).toEqual([]);
     });
   });
+
+  it.each(["notice", "direct steer", "start"])(
+    "stops a %s when a question arrives after preparation begins",
+    async (source) => {
+      await withTestHarness(async (harness) => {
+        const { environment, thread: parent } = seedRunnableThread(harness, {
+          hostId: "host-steer-question-toctou",
+          status: source === "start" ? "idle" : "active",
+        });
+
+        seedTurnStarted(harness.deps, {
+          threadId: parent.id,
+          turnId: "turn-host-steer-question-toctou",
+          providerThreadId: "provider-host-steer-question-toctou",
+        });
+
+        const originalHasPending =
+          harness.deps.pendingInteractions.hasTurnBoundPendingThreadInteraction.bind(
+            harness.deps.pendingInteractions,
+          );
+
+        let injected = false;
+        vi.spyOn(
+          harness.deps.pendingInteractions,
+          "hasTurnBoundPendingThreadInteraction",
+        ).mockImplementation((threadId) => {
+          const result = originalHasPending(threadId);
+
+          if (!result && !injected && threadId === parent.id) {
+            injected = true;
+            queueMicrotask(() => {
+              const registered =
+                harness.deps.pendingInteractions.registerPendingInteraction({
+                  interaction: {
+                    threadId: parent.id,
+                    turnId: "turn-host-steer-question-toctou",
+                    providerId: "codex",
+                    providerThreadId: "provider-host-steer-question-toctou",
+                    providerRequestId: "request-steer-question-toctou",
+                    payload: createUserQuestionPayload(),
+                  },
+                });
+
+              if (registered.outcome === "rejected") {
+                throw new Error(`Expected registration: ${registered.reason}`);
+              }
+            });
+          }
+
+          return result;
+        });
+
+        if (source === "start") {
+          const result = await harness.app.request(
+            `/api/v1/threads/${parent.id}/send`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                mode: "start",
+                input: textInput("Try to start"),
+              }),
+            },
+          );
+
+          expect(result.status).toBe(409);
+          expect(await result.json()).toMatchObject({
+            code: "awaiting_user_interaction",
+          });
+        } else if (source === "direct steer") {
+          await expect(
+            sendThreadMessage(harness.deps, {
+              environment,
+              thread: parent,
+              payload: { input: textInput("Try to steer"), mode: "steer" },
+              trigger: "user",
+            }),
+          ).rejects.toMatchObject({
+            status: 409,
+            body: { code: "awaiting_user_interaction" },
+          });
+        } else {
+          await queueChildCompletedNotice(harness, parent.id);
+          expect(queuedRows(harness, parent.id)).toEqual([
+            expect.objectContaining({ waitingOn: { kind: "interaction" } }),
+          ]);
+        }
+
+        expect(injected).toBe(true);
+        expect(turnSubmitTargets(harness, parent.id)).toEqual([]);
+      });
+    },
+  );
 });

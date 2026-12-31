@@ -501,7 +501,7 @@ function installMockResizeObserver() {
   };
 }
 
-function OverflowToolbarHarness() {
+function OverflowToolbarHarness({ required = false }: { required?: boolean }) {
   const rowRef = useRef<HTMLDivElement>(null);
 
   return (
@@ -530,14 +530,65 @@ function OverflowToolbarHarness() {
             <button type="button">Voice</button>
           </ComposerControl>
           <ComposerRailExtras>{null}</ComposerRailExtras>
-          <ComposerControl name="Send">
-            <button type="button">Send</button>
+          <ComposerControl name="Send" required={required}>
+            <button type="button">{required ? "Stop" : "Send"}</button>
           </ComposerControl>
         </div>
       </ComposerToolbar>
     </Provider>
   );
 }
+
+it("reserves the inline Stop width even when Send was hidden", () => {
+  localStorage.setItem(
+    "omnyo.composer.layout",
+    JSON.stringify({
+      left: ["Add", "Model"],
+      right: ["Voice", "More"],
+      hidden: ["Send"],
+      more: ["Dev servers", "Machine"],
+    }),
+  );
+  const resize = installMockResizeObserver();
+
+  const widths: Record<string, number> = {
+    Add: 28,
+    Model: 80,
+    Voice: 28,
+    More: 28,
+    Send: 32,
+  };
+
+  const width = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-promptbox-action-row")
+        ? 190
+        : (widths[this.dataset.toolId ?? ""] ?? 0);
+    });
+
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.clientWidth, 28);
+    });
+
+  try {
+    const view = render(<OverflowToolbarHarness />);
+    resize.trigger();
+    expect(button("Voice")).toBeTruthy();
+    view.rerender(<OverflowToolbarHarness required />);
+    resize.trigger();
+    expect(button("Stop")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voice" })).toBeNull();
+    fireEvent.click(button("More composer controls"));
+    expect(button("Voice").closest('[role="dialog"]')).toBeTruthy();
+  } finally {
+    resize.restore();
+    width.mockRestore();
+    rect.mockRestore();
+  }
+});
 
 it("folds tools progressively into More, skips overflowed items on keyboard reorder, keeps More open for portaled overlays, and restores with hysteresis", () => {
   let rowWidth = 400;
@@ -601,8 +652,10 @@ it("folds tools progressively into More, skips overflowed items on keyboard reor
     expect(button("Dev servers")).toBeTruthy();
     expect(button("Voice")).toBeTruthy();
 
+    button("Machine").focus();
     rowWidth = 230;
     resize.trigger();
+    expect(document.activeElement).toBe(button("More composer controls"));
     expect(screen.queryByRole("button", { name: "Machine" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Dev servers" })).toBeNull();
     expect(button("Add")).toBeTruthy();

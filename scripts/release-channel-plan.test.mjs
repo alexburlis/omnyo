@@ -1376,8 +1376,10 @@ test("a private planner gap for release tooling still compares actual mobile inp
       "skip",
     ],
     [toolOnly, [preparation], "skip"],
+    [toolOnly, ["scripts/review-bb.mjs"], "skip"],
     [withMobile, [preparation], "required"],
     [withMobile, [tool], "required"],
+    [withMobile, ["scripts/review-bb.mjs"], "required"],
     [withMobile, [tool, "native-baseline:ios"], "baseline-unknown"],
     [withMobile, ["scripts/unknown.mjs"], "baseline-unknown"],
   ]) {

@@ -1,3 +1,5 @@
+import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
+import { recordPluginCrash } from "@/lib/plugin-crash-log";
 import { Component, useRef, type ErrorInfo, type ReactNode } from "react";
 import { identifyPluginError } from "@/lib/plugin-request-error";
 import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
@@ -106,6 +108,7 @@ function CrashedPluginChip({ pluginId }: { pluginId: string }) {
 
 interface PluginSlotBoundaryProps {
   pluginId: string;
+  slotKind: string;
   page: boolean;
   appOverlay?: { slotId: string; bundleHash: string | undefined };
   instanceKey: string;
@@ -125,6 +128,9 @@ class PluginSlotBoundary extends Component<
   PluginSlotBoundaryProps,
   PluginSlotBoundaryState
 > {
+  static override contextType = QueryClientContext;
+  declare context: QueryClient | undefined;
+
   private readonly ownedStateReleases = new Map<symbol, () => void>();
 
   private readonly ownershipRegistry: PluginSlotOwnershipRegistry = {
@@ -181,6 +187,14 @@ class PluginSlotBoundary extends Component<
       thrown: error,
       ...(failure && { error: failure }),
     });
+
+    recordPluginCrash(
+      this.context,
+      this.props.pluginId,
+      this.props.slotKind,
+      error,
+      failure?.errorId,
+    );
 
     if (failure) this.forceUpdate();
     console.warn(
@@ -342,6 +356,7 @@ export function PluginSlotMount({
       {stylesError}
       <PluginSlotBoundary
         page={isPage}
+        slotKind={slotKind}
         pluginId={pluginId}
         {...(slotKind === "appOverlay"
           ? { appOverlay: { slotId, bundleHash: appOverlayBundleHash } }

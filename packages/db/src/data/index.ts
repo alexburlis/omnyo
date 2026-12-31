@@ -101,6 +101,7 @@ export {
   countLiveThreadsInEnvironment,
   countThreads,
   countNonDeletedAssignedChildThreads,
+  getPreparingThreadIdleMove,
   getThread,
   getThreadExecutionOverride,
   hasActiveThreadAttention,

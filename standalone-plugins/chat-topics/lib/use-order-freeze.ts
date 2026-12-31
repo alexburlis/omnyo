@@ -303,6 +303,9 @@ export function useOrderFreeze(
   useEffect(() => {
     const element = container !== null && "current" in container ? container.current : container;
 
+    // A replacement navigation element cannot finish the previous element's pointer gesture.
+    resetFreeze();
+
     if (element === null) return;
 
     const doc = element.ownerDocument;
