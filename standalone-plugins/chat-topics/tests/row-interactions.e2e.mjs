@@ -4860,6 +4860,14 @@ try {
         .evaluate((surface) => getComputedStyle(surface).backgroundColor);
 
     await page.mouse.move(1200, 700);
+    await mother.locator(":scope > .ctf-row-surface").evaluate((surface) =>
+      Promise.all(
+        surface
+          .getAnimations()
+          .filter((animation) => animation.transitionProperty === "background-color")
+          .map((animation) => animation.finished),
+      ),
+    );
     assert.equal(await rowFill(), "rgba(0, 0, 0, 0)", "a waiting row has no fill at rest");
     await kid.hover();
     assert.equal(await rowFill(), "rgba(0, 0, 0, 0)", "hovering a child leaves its parent plain");
@@ -6878,21 +6886,26 @@ try {
       );
     }
 
+    await patchThread("active", {
+      status: "idle",
+      runtimeStatus: "idle",
+      experimental_work: work("working"),
+    });
     await toggleFeedChildren(page.locator('[data-feed-row="active"]'));
     await page.locator('.ctf-kid[data-sidebar-thread-id="extra-0"]').waitFor();
-    assert.ok(
-      Number(
-        await page.locator('[data-feed-row="active"] .ct-dot').first().getAttribute("data-agents"),
-      ) >= 1,
+    const family = page.locator('[data-feed-row="active"]');
+    assert.match(
+      await family.locator(":scope > .ctf-row-surface .ct-kids").getAttribute("aria-label"),
+      /^Hide 2 subchats of /,
     );
+    await family.getByText("Waiting on 2 sub-chats", { exact: true }).waitFor();
+    assert.equal(await family.locator('.ctf-kid .ct-dot[data-dot="run"]').count(), 2);
     assert.equal(
       await page.locator("[data-feed-row] > .ctf-kids-list ~ .ctf-row-detail").count(),
       0,
       "the working line stays directly under its parent, above the subchats",
     );
-    checks.push(
-      "Working children stay counted in the parent's spinner beside the subchat toggle, under the working line",
-    );
+    checks.push("The idle parent counts working children above their individual spinners");
   }
 
   if (process.env.OMNYO_TEST_SCREENSHOT && !childToggleOnly)

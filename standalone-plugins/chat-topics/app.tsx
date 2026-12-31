@@ -416,6 +416,11 @@ const ChatRow = memo(function ChatRow({
     prefetch: prefetchThread,
   });
 
+  const indentStyle =
+    indent > 0
+      ? { paddingInlineStart: "var(--ct-indent)", "--ct-indent": `${indent * 14}px` }
+      : undefined;
+
   const childCount = familyChildCount(node);
   const shelved = section === "shelf";
   const asking = !shelved && rootAttention(node).asking;
@@ -501,7 +506,7 @@ const ChatRow = memo(function ChatRow({
         data-shelf-list={shelfList ?? undefined}
         data-shelf-row={shelfList === null ? undefined : thread.id}
         data-shelf-drag={shelfDrag ?? undefined}
-        style={indent > 0 ? { paddingInlineStart: indent * 14 } : undefined}
+        style={indentStyle}
         onPointerDown={shelfList === null ? undefined : onShelfPointerDown}
       >
         <a
