@@ -60,6 +60,7 @@ import type { PromptTextMention } from "@omnyo/domain";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+import { ComposerControl } from "./ComposerToolbar";
 import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
@@ -6335,78 +6336,21 @@ describe("PromptBoxInternal prompt actions", () => {
     expect(getPromptEditorElement().closest(".select-none")).toBeNull();
   });
 
-  it.each([
-    ["the leading group overflows", 120, 0, true],
-    ["a leading control spills past its own box", 60, 40, true],
-    ["everything fits", 60, 0, false],
-  ])(
-    "stacks the toolbar groups on their own lines only when %s",
-    (_case, leadingContentWidth, buttonSpill, narrow) => {
-      const resize = installControlledResizeObserver();
-
-      const widthOf = (element: Element, scroll: boolean) => {
-        if (element.hasAttribute("data-promptbox-action-row")) return 200;
-
-        if (element.hasAttribute("data-promptbox-expanded-only")) {
-          return scroll ? leadingContentWidth : 60;
-        }
-
-        if (
-          element.tagName === "BUTTON" &&
-          element.closest("[data-promptbox-expanded-only]") !== null
-        ) {
-          return scroll ? 28 + buttonSpill : 28;
-        }
-
-        return 0;
-      };
-
-      const clientWidth = vi
-        .spyOn(HTMLElement.prototype, "clientWidth", "get")
-        .mockImplementation(function (this: HTMLElement) {
-          return widthOf(this, false);
-        });
-
-      const scrollWidth = vi
-        .spyOn(HTMLElement.prototype, "scrollWidth", "get")
-        .mockImplementation(function (this: HTMLElement) {
-          return widthOf(this, true);
-        });
-
-      try {
-        renderPromptBox("", {
-          props: { footerStart: <button type="button">Model</button> },
-        });
-        act(() => resize.triggerObserved());
-        const actionRow = document.querySelector("[data-promptbox-action-row]");
-
-        const [start, end] = document.querySelectorAll(
-          "[data-promptbox-action-row] > [data-promptbox-standard-actions]",
-        );
-
-        expect(actionRow?.classList.contains("flex-wrap")).toBe(narrow);
-        expect(start?.classList.contains("basis-full")).toBe(narrow);
-        expect(start?.classList.contains("flex-1")).toBe(!narrow);
-        expect(end?.classList.contains("basis-full")).toBe(narrow);
-        expect(end?.classList.contains("shrink-0")).toBe(!narrow);
-      } finally {
-        resize.restore();
-        clientWidth.mockRestore();
-        scrollWidth.mockRestore();
-      }
-    },
-  );
-
-  it("rechecks toolbar wrapping on pane resize and holds it steady as controls change", () => {
-    let rowWidth = 200;
-    let leadingOverflows = true;
+  it("never wraps the action row or gives either lane basis-full at narrow widths", () => {
     const resize = installControlledResizeObserver();
 
     const widthOf = (element: Element, scroll: boolean) => {
-      if (element.hasAttribute("data-promptbox-action-row")) return rowWidth;
+      if (element.hasAttribute("data-promptbox-action-row")) return 200;
 
       if (element.hasAttribute("data-promptbox-expanded-only")) {
-        return scroll && leadingOverflows ? 120 : 60;
+        return scroll ? 240 : 60;
+      }
+
+      if (
+        element.tagName === "BUTTON" &&
+        element.closest("[data-promptbox-expanded-only]") !== null
+      ) {
+        return scroll ? 68 : 28;
       }
 
       return 0;
@@ -6424,40 +6368,306 @@ describe("PromptBoxInternal prompt actions", () => {
         return widthOf(this, true);
       });
 
-    const reportResize = () => act(() => resize.triggerObserved());
-
     try {
       renderPromptBox("", {
         props: { footerStart: <button type="button">Model</button> },
       });
-      reportResize();
+      act(() => resize.triggerObserved());
       const actionRow = document.querySelector("[data-promptbox-action-row]");
-      expect(actionRow?.classList.contains("flex-wrap")).toBe(true);
 
-      rowWidth = 240;
-      reportResize();
+      const [start, end] = document.querySelectorAll(
+        "[data-promptbox-action-row] > [data-promptbox-standard-actions]",
+      );
+
       expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
-
-      leadingOverflows = false;
-      reportResize();
-      expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
-
-      leadingOverflows = true;
-      reportResize();
-      expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
-      expect(
-        actionRow
-          ?.querySelector("[data-promptbox-expanded-only]")
-          ?.classList.contains("overflow-x-auto"),
-      ).toBe(true);
-
-      rowWidth = 210;
-      reportResize();
-      expect(actionRow?.classList.contains("flex-wrap")).toBe(true);
+      expect(actionRow?.classList.contains("flex-nowrap")).toBe(true);
+      expect(start?.classList.contains("basis-full")).toBe(false);
+      expect(start?.classList.contains("flex-1")).toBe(true);
+      expect(start?.classList.contains("overflow-x-auto")).toBe(true);
+      expect(end?.classList.contains("basis-full")).toBe(false);
     } finally {
       resize.restore();
       clientWidth.mockRestore();
       scrollWidth.mockRestore();
+    }
+  });
+
+  function installToolbarWidthMocks(
+    getRowWidth: () => number,
+    widths: Readonly<Record<string, number>>,
+    getChevronWidth: () => number,
+  ) {
+    const widthOf = (element: Element): number => {
+      if (element.hasAttribute("data-promptbox-action-row")) {
+        return getRowWidth();
+      }
+
+      if (
+        element.getAttribute("aria-label") === "Send options" &&
+        element.closest("[data-promptbox-send-menu]") !== null
+      ) {
+        return getChevronWidth();
+      }
+
+      const id = element.getAttribute("data-tool-id");
+
+      if (id === "Send") return (widths.Send ?? 32) + getChevronWidth();
+
+      return id ? (widths[id] ?? 0) : 0;
+    };
+
+    const clientWidth = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return widthOf(this);
+      });
+
+    const offsetWidth = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return widthOf(this);
+      });
+
+    const scrollWidth = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return widthOf(this);
+      });
+
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return new DOMRect(0, 0, widthOf(this), 28);
+      });
+
+    return () => {
+      clientWidth.mockRestore();
+      offsetWidth.mockRestore();
+      scrollWidth.mockRestore();
+      rect.mockRestore();
+    };
+  }
+
+  it("progressively folds secondary controls into More on narrow rows while keeping essentials inline and restores them on widen", () => {
+    let rowWidth = 500;
+    const resize = installControlledResizeObserver();
+
+    const restoreWidths = installToolbarWidthMocks(
+      () => rowWidth,
+      {
+        Add: 28,
+        "Fast mode": 28,
+        Model: 80,
+        Machine: 60,
+        "Dev servers": 60,
+        Permissions: 28,
+        Voice: 28,
+        More: 28,
+        Send: 32,
+      },
+      () => 0,
+    );
+
+    const toolbarProps = {
+      attachments: {
+        items: [],
+        pendingUploads: [],
+        isAttaching: false,
+        onAttachFiles: vi.fn(),
+      },
+      voice: createVoiceConfigMock(),
+      machineAccessory: <button type="button">Machine</button>,
+      footerStart: (
+        <>
+          <ComposerControl name="Fast mode">
+            <button type="button">Fast mode</button>
+          </ComposerControl>
+          <ComposerControl name="Model" shrinkable>
+            <button type="button">Model</button>
+          </ComposerControl>
+        </>
+      ),
+      submitAccessory: (
+        <>
+          <ComposerControl name="Dev servers">
+            <button type="button">Dev servers</button>
+          </ComposerControl>
+          <ComposerControl name="Permissions">
+            <button type="button">Permissions</button>
+          </ComposerControl>
+        </>
+      ),
+    };
+
+    try {
+      const store = createStore();
+      store.set(interfaceDetailPreferenceAtom, "detailed");
+      renderWithProviders(
+        <PromptBoxInternal {...createPromptBoxProps(toolbarProps)} />,
+        { router: true, store },
+      );
+      act(() => resize.triggerObserved());
+
+      const actionRow = document.querySelector("[data-promptbox-action-row]");
+      expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
+      expect(
+        screen.getByRole("button", { name: "Prompt actions" }),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Fast mode" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Model" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Machine" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Dev servers" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Permissions" })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Start voice input" }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "More composer controls" }),
+      ).toBeTruthy();
+      expect(
+        actionRow?.querySelector("[data-promptbox-submit-action]"),
+      ).toBeTruthy();
+
+      rowWidth = 210;
+      act(() => resize.triggerObserved());
+
+      expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
+      expect(
+        screen.getByRole("button", { name: "Prompt actions" }),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Model" })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "More composer controls" }),
+      ).toBeTruthy();
+      expect(
+        actionRow?.querySelector("[data-promptbox-submit-action]"),
+      ).toBeTruthy();
+
+      for (const name of [
+        "Fast mode",
+        "Machine",
+        "Dev servers",
+        "Permissions",
+        "Start voice input",
+      ]) {
+        expect(screen.queryByRole("button", { name })).toBeNull();
+      }
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "More composer controls" }),
+      );
+
+      for (const name of [
+        "Fast mode",
+        "Machine",
+        "Dev servers",
+        "Permissions",
+        "Start voice input",
+      ]) {
+        expect(
+          screen.getByRole("button", { name }).closest('[role="dialog"]'),
+        ).toBeTruthy();
+      }
+
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      rowWidth = 500;
+      act(() => resize.triggerObserved());
+
+      for (const name of [
+        "Fast mode",
+        "Machine",
+        "Dev servers",
+        "Permissions",
+        "Start voice input",
+      ]) {
+        expect(screen.getByRole("button", { name })).toBeTruthy();
+      }
+    } finally {
+      resize.restore();
+      restoreWidths();
+      localStorage.removeItem("omnyo.composer.layout");
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
+
+  it("reserves split-send chevron width so typing the first character does not jump the toolbar", () => {
+    let hasInput = false;
+    const resize = installControlledResizeObserver();
+
+    const restoreWidths = installToolbarWidthMocks(
+      () => 256,
+      {
+        Add: 28,
+        Model: 80,
+        Permissions: 28,
+        Voice: 28,
+        More: 28,
+        Send: 32,
+      },
+      () => (hasInput ? 24 : 0),
+    );
+
+    const toolbarProps = {
+      attachments: {
+        items: [],
+        pendingUploads: [],
+        isAttaching: false,
+        onAttachFiles: vi.fn(),
+      },
+      voice: createVoiceConfigMock(),
+      submission: {
+        onModifierSubmit: vi.fn(),
+        showModifierSubmitAction: true,
+      },
+      footerStart: (
+        <ComposerControl name="Model" shrinkable>
+          <button type="button">Model</button>
+        </ComposerControl>
+      ),
+      submitAccessory: (
+        <ComposerControl name="Permissions">
+          <button type="button">Permissions</button>
+        </ComposerControl>
+      ),
+    };
+
+    try {
+      const store = createStore();
+      store.set(interfaceDetailPreferenceAtom, "detailed");
+
+      const rendered = renderWithProviders(
+        <PromptBoxInternal {...createPromptBoxProps(toolbarProps)} />,
+        { router: true, store },
+      );
+
+      act(() => resize.triggerObserved());
+
+      expect(screen.queryByRole("button", { name: "Permissions" })).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Start voice input" }),
+      ).toBeTruthy();
+
+      hasInput = true;
+      rendered.rerender(
+        <PromptBoxInternal
+          {...createPromptBoxProps({
+            ...toolbarProps,
+            value: "Hello",
+          })}
+        />,
+      );
+      act(() => resize.triggerObserved());
+
+      expect(screen.queryByRole("button", { name: "Permissions" })).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Start voice input" }),
+      ).toBeTruthy();
+    } finally {
+      resize.restore();
+      restoreWidths();
+      localStorage.removeItem("omnyo.composer.layout");
+      localStorage.removeItem("omnyo.interfaceDetail");
     }
   });
 
