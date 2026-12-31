@@ -590,6 +590,7 @@ describe("runtime recovery hints", () => {
 
     await runPromptTurn(runtime, "recover:restartRecommended", {
       threadId: "t-restart",
+      catalogRevision: "cat_latest",
     });
     await waitForThreadTurnCompleted({ events, threadId: "t-restart" });
     await waitForRuntimeState({
@@ -612,6 +613,7 @@ describe("runtime recovery hints", () => {
     );
     expect(record.last("thread/resume")?.params).toMatchObject({
       threadId: "t-restart",
+      catalogRevision: "cat_latest",
       providerThreadId,
     });
     expect(runtime.getProviderSession("t-restart")).toEqual({
@@ -655,7 +657,10 @@ describe("runtime recovery hints", () => {
     expect(record.last("thread/resume")).toBeUndefined();
 
     events.splice(0, events.length);
-    await runPromptTurn(runtime, "next turn", { threadId: "t-restart-later" });
+    await runPromptTurn(runtime, "next turn", {
+      threadId: "t-restart-later",
+      catalogRevision: "cat_new_turn",
+    });
     await waitForThreadAgentMessageText({
       events,
       providerId: PROVIDER_ID,
@@ -666,6 +671,7 @@ describe("runtime recovery hints", () => {
     expect(countSpawns(processLog)).toBe(2);
     expect(record.last("thread/resume")?.params).toMatchObject({
       threadId: "t-restart-later",
+      catalogRevision: "cat_new_turn",
     });
   });
 

@@ -423,6 +423,7 @@ export const inboxWaitingRowSchema = z.object({
 export type InboxWaitingRow = z.infer<typeof inboxWaitingRowSchema>;
 
 export const inboxGroupMemberSchema = z.object({
+  failure: inboxCardSchema.shape.failure.unwrap().optional(),
   threadId: z.string(),
   title: z.string(),
   primary: inboxPrimarySchema,
@@ -1828,6 +1829,7 @@ function compareWaiting(a: InboxEntry, b: InboxEntry): number {
 
 function memberOf(item: InboxEntry): InboxGroupMember {
   return {
+    ...(item.card?.failure ? { failure: item.card.failure } : {}),
     threadId: item.threadId,
     title: item.title,
     primary: item.card?.primary ?? { kind: "your-call" },
@@ -1915,7 +1917,7 @@ function sortByNewestAndThread(members: readonly InboxEntry[]): InboxEntry[] {
 function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
   const { grouped, ungrouped: rest } = groupEntriesBy(entries, (item) =>
     item.card?.kind === "problem" && item.incident !== null
-      ? item.incident.key
+      ? JSON.stringify([item.incident.key, item.incident.resetAt])
       : null,
   );
 
@@ -1933,11 +1935,7 @@ function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
       continue;
     }
 
-    const resetAt = ordered.every(
-      (item) => item.incident?.resetAt === latest.incident?.resetAt,
-    )
-      ? latest.incident.resetAt
-      : null;
+    const resetAt = latest.incident.resetAt;
 
     const group = ordered.map(memberOf);
 
@@ -1949,7 +1947,7 @@ function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
         actions: [],
         primary:
           resetAt === null
-            ? latest.card.primary
+            ? { kind: "your-call" }
             : {
                 kind: "resume-all-at-reset",
                 resetAt,
