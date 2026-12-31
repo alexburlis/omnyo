@@ -54,17 +54,17 @@
   },
   "dependencies": {
     "@omnyo/domain": "workspace:*",
-    "@sentry/core": "11.10.0",
-    "cross-spawn": "^7.1.1",
-    "execa": "9.6.1",
+    "@sentry/core": "11.29.0",
+    "cross-spawn": "^8.0.0",
+    "execa": "10.2.1",
     "which-command": "0.1.0"
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
     "@types/cross-spawn": "^6.0.6",
-    "@types/node": "^22.0.0",
+    "@types/node": "^22.20.8",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2",
-    "vitest": "4.1.11"
+    "typescript-7": "npm:typescript@^7.1.2",
+    "vitest": "5.1.2"
   }
 }

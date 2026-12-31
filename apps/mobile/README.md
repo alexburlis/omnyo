@@ -1,6 +1,6 @@
 # @omnyo/mobile
 
-Native iOS/Android client for Omnyo (Expo SDK 57, React Native 0.86, Expo
+Native iOS/Android client for Omnyo (Expo SDK 58, React Native 0.88, Expo
 Router, NativeWind v5).
 
 Status: a native shell around the web interface (#2515). `app/webview/`
@@ -226,19 +226,10 @@ expiry recovery. Chromium rejects the fixture's default `.localhost` cookie
 domain; the host-specific override tests one server, not account-wide cookie
 sharing across servers. Do not change release TLS validation to run this fixture.
 
-The Hugeicons React Native patch restores missing SVG ellipse/polygon support
-(the globe otherwise renders as a circle with a minus sign).
-
 The cookie-library pnpm patch replaces its obsolete JCenter repository and
 declares its Android namespace for current Gradle. If adding/changing a native
 dependency leaves stale pnpm paths in Android autolinking, regenerate the
 ignored native project before rebuilding.
-
-The `react-native-screens` patch skips header updates for detached Android
-screens, matching the fix proposed in upstream
-[PR #4498](https://github.com/software-mansion/react-native-screens/pull/4498).
-It addresses a release-build crash reproduced immediately after pairing on
-Android 16. Recheck and remove it when upgrading to a version with the fix.
 
 ### Android production setup
 
@@ -276,7 +267,7 @@ coverage. Test those separately once Firebase/signing are configured.
 ## Develop
 
 ```bash
-pnpm install                                   # applies patches/expo-modules-jsi@57.0.4.patch
+pnpm install
 cd apps/mobile
 pnpm ios                                       # prebuild + build the dev-client, opens the simulator
 pnpm dev                                       # Metro (dev-client)

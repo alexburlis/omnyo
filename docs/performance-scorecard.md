@@ -9,7 +9,7 @@ pnpm run queue:status
 node scripts/build-queue.mjs --label actions-prepare -- timeout 600 node --import tsx scripts/performance.mjs prepare
 pnpm run queue:status
 node scripts/build-queue.mjs --label actions-check -- timeout 1800 env CI=1 node --import tsx scripts/performance.mjs run \
-  --playwright "$PWD/node_modules/.pnpm/playwright@1.64.0/node_modules/playwright/index.mjs" \
+  --playwright "$PWD/node_modules/.pnpm/playwright@1.66.1/node_modules/playwright/index.mjs" \
   --diagnostic user-actions --samples 5 --output "$PWD/.turbo/actions-01.json"
 ```
 

@@ -2595,8 +2595,12 @@ test("Expo plugin config isolates iOS build properties and Android splash overri
   );
 
   const options = (name) => expo.plugins.find((entry) => entry[0] === name)[1];
+  expo.plugins.push([
+    "expo-build-properties",
+    { ios: { deploymentTarget: "16.0" } },
+  ]);
   const base = save(expo);
-  options("expo-build-properties").ios.enableSceneSupport = false;
+  options("expo-build-properties").ios.deploymentTarget = "17.0";
   const apple = save(expo);
   assert.deepEqual(statuses(apple, base, base), ["required", "skip"]);
   options("expo-splash-screen").android.dark.backgroundColor = "#203040";

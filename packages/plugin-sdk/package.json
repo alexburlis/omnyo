@@ -156,8 +156,8 @@
     "pack:private": "node scripts/pack-private.mjs"
   },
   "dependencies": {
-    "cross-spawn": "^7.1.1",
-    "zod": "^4.6.5"
+    "cross-spawn": "^8.0.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@omnyo/domain": "workspace:*",
@@ -167,23 +167,23 @@
     "@omnyo/sdk": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
     "@omnyo/tsconfig": "workspace:*",
-    "@testing-library/react": "^16.3.2",
-    "@types/better-sqlite3": "^7.6.12",
-    "@types/node": "^22.0.0",
-    "@types/react": "^19.0.0",
-    "better-sqlite3": "12.10.0",
-    "cron-parser": "^5.10.1",
-    "esbuild": "^0.28.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "better-sqlite3": "13.2.0",
+    "cron-parser": "^5.12.0",
+    "esbuild": "^0.28.2",
     "hono": "4.13.28",
-    "jsdom": "^29.0.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "rollup": "^4.62.2",
-    "rollup-plugin-dts": "^6.4.1",
+    "jsdom": "^31.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "rollup": "^4.71.1",
+    "rollup-plugin-dts": "^6.5.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2",
-    "vitest": "4.1.11",
-    "@tanstack/react-query": "^5.62.0"
+    "typescript-7": "npm:typescript@^7.1.2",
+    "vitest": "5.1.2",
+    "@tanstack/react-query": "^5.108.9"
   },
   "peerDependencies": {
     "@testing-library/react": "^16.3.2",

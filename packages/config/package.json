@@ -208,7 +208,7 @@
   "dependencies": {
     "@omnyo/domain": "workspace:*",
     "@omnyo/process-utils": "workspace:*",
-    "fs-native-extensions": "1.5.0",
+    "fs-native-extensions": "1.6.0",
     "zod": "4.6.7"
   },
   "peerDependencies": {
@@ -229,11 +229,11 @@
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
-    "@types/node": "^22.0.0",
-    "pino": "^9.6.0",
-    "pino-pretty": "^13.0.0",
+    "@types/node": "^22.20.8",
+    "pino": "^10.4.0",
+    "pino-pretty": "^13.2.0",
     "pino-roll": "^4.0.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2"
+    "typescript-7": "npm:typescript@^7.1.2"
   }
 }

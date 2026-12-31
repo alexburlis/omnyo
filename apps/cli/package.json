@@ -26,21 +26,21 @@
     "@omnyo/templates": "workspace:*",
     "@omnyo/thread-view": "workspace:*",
     "cli-table3": "^0.6.5",
-    "commander": "^13.0.0",
-    "fs-native-extensions": "1.5.0",
+    "commander": "^15.1.0",
+    "fs-native-extensions": "1.6.0",
     "mime-types": "^3.0.2",
-    "undici": "^7.30.2",
-    "zod": "^4.3.6"
+    "undici": "^8.14.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
-    "@tailwindcss/node": "^4.3.0",
-    "@tailwindcss/oxide": "^4.3.0",
+    "@tailwindcss/node": "^4.3.5",
+    "@tailwindcss/oxide": "^4.3.5",
     "@types/mime-types": "^3.0.1",
-    "@types/node": "^22.0.0",
-    "esbuild": "^0.28.0",
-    "tailwindcss": "^4.3.0",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2"
+    "typescript-7": "npm:typescript@^7.1.2"
   }
 }

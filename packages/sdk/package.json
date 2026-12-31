@@ -62,15 +62,15 @@
     "@omnyo/host-daemon-contract": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
     "@omnyo/templates": "workspace:*",
-    "ws": "^8.19.0",
-    "zod": "^4.3.6"
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
-    "@types/node": "^22.0.0",
-    "@types/ws": "^8.18.1",
+    "@types/node": "^22.20.8",
+    "@types/ws": "^8.18.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2",
-    "vitest": "4.1.11"
+    "typescript-7": "npm:typescript@^7.1.2",
+    "vitest": "5.1.2"
   }
 }

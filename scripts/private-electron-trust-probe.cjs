@@ -23,7 +23,7 @@ if (
   throw new Error("Requires absolute owned profile and result paths");
 }
 
-if (process.versions.electron !== "44.9.3")
+if (process.versions.electron !== "45.8.2")
   throw new Error("Unexpected Electron version");
 
 for (const name of [
