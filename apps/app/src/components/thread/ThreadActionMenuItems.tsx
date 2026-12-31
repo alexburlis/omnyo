@@ -66,16 +66,20 @@ export function useThreadActionMenuGroups({
   thread,
   inline = [],
   requestRename,
+  speedThreadIds,
 }: {
   thread: PluginThreadActionTarget;
   inline?: readonly PluginThreadActionsInlineItem[];
   requestRename?: (threadId: string) => void;
+  speedThreadIds?: readonly string[];
 }): ThreadActionMenuEntry[][] {
   const defaultRequestRename = useDefaultRequestRename();
   const rename = requestRename ?? defaultRequestRename;
   const entries = useThreadActionEntries(thread, { requestRename: rename });
 
-  const speed = useThreadSpeedMenuEntry([thread.id]);
+  const speed = useThreadSpeedMenuEntry(speedThreadIds ?? [thread.id], {
+    showSelectionSize: speedThreadIds !== undefined,
+  });
 
   return groupThreadActionMenuEntries(
     speed && thread.archivedAt === null ? [...entries, speed] : entries,

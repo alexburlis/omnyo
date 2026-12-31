@@ -221,6 +221,36 @@ async function speedNotices(harness: TestAppHarness, threadId: string) {
   );
 }
 
+it("allows only a reset on a Codex chat without a stored model", async () => {
+  await withTestHarness(async (harness) => {
+    const { thread } = seedProviderThread(harness, "codex");
+
+    const reset = await patchThread(harness, thread.id, {
+      serviceTier: "default",
+    });
+
+    expect(reset.status).toBe(200);
+    const fast = await patchThread(harness, thread.id, { serviceTier: "fast" });
+    expect(fast.status).toBe(400);
+    const fetched = await harness.app.request(`/api/v1/threads/${thread.id}`);
+    expect(await readJson(fetched)).toMatchObject({ serviceTier: "default" });
+  });
+});
+
+it("rejects a reset on a provider without speed controls", async () => {
+  await withTestHarness(async (harness) => {
+    const { thread } = seedProviderThread(harness, "pi");
+
+    const reset = await patchThread(harness, thread.id, {
+      serviceTier: "default",
+    });
+
+    expect(reset.status).toBe(400);
+    const fetched = await harness.app.request(`/api/v1/threads/${thread.id}`);
+    expect(await readJson(fetched)).not.toHaveProperty("serviceTier");
+  });
+});
+
 it("persists an idle session speed reset through the shared update API", async () => {
   await withTestHarness(async (harness) => {
     const { host, session, thread } = seedProviderThread(harness, "codex");

@@ -1,8 +1,15 @@
-import type { ServiceTier, Thread } from "@omnyo/domain";
+import {
+  DEFAULT_SERVICE_TIER,
+  type ServiceTier,
+  type Thread,
+} from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
 import { requireThreadCommandEnvironment } from "./thread-command-environment.js";
-import { buildExecutionOptions } from "./thread-commands.js";
+import {
+  buildExistingThreadExecutionInput,
+  tryResolveExistingThreadExecutionPlan,
+} from "./thread-execution-plan.js";
 import { runLiveHostCommand } from "../hosts/live-command.js";
 import { writeThreadServiceTier } from "./thread-session-options.js";
 
@@ -18,13 +25,25 @@ export async function setThreadServiceTier(
       "Unarchive this chat before changing speed",
     );
 
-  const execution = await buildExecutionOptions(
-    deps,
-    { serviceTier },
-    { threadId: thread.id },
-  );
+  const provider = deps.providerRegistry.get(thread.providerId);
 
-  if (execution.serviceTier !== serviceTier)
+  if (!provider?.info.capabilities.supportsServiceTier)
+    throw new ApiError(
+      400,
+      "invalid_request",
+      "This provider does not support chat speed",
+    );
+
+  const plan = await tryResolveExistingThreadExecutionPlan(deps, {
+    threadId: thread.id,
+    executionSource: "client/turn/requested",
+    input: buildExistingThreadExecutionInput({ serviceTier }),
+  });
+
+  if (
+    (plan?.resolvedExecution.serviceTier ?? DEFAULT_SERVICE_TIER) !==
+    serviceTier
+  )
     throw new ApiError(
       400,
       "invalid_request",
