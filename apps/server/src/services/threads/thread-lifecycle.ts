@@ -8,7 +8,9 @@ import {
   cancelExplicitWaitForStop,
   getExplicitClaim,
   rejectExplicitDispatch,
+  supersedeExplicitWaitForProviderTurnStart,
 } from "../inbox/explicit-dispatch.js";
+import { isUnmarkedProviderContinuationTurn } from "../inbox/yield-boundary.js";
 import { hasManagedContext } from "../projects/managed-context.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
@@ -1066,10 +1068,23 @@ function settleThreadCommandFailure(
       now: Date.now(),
     });
 
+    const activeTurnId = getActiveTurnId(args.deps, thread.id);
+
     if (
-      thread.status === "active" &&
-      getActiveTurnId(args.deps, thread.id) === null
+      reason === COMPETING_TURN_ERROR_CODE &&
+      claim.kind === "automatic" &&
+      activeTurnId !== null &&
+      isUnmarkedProviderContinuationTurn(args.deps.db, thread.id, activeTurnId)
     ) {
+      supersedeExplicitWaitForProviderTurnStart(args.deps.db, {
+        threadId: thread.id,
+        turnId: activeTurnId,
+        now: Date.now(),
+        allowAutomaticClaim: true,
+      });
+    }
+
+    if (thread.status === "active" && activeTurnId === null) {
       applyLoggedThreadLifecycleEventInTransaction(
         args.deps,
         { event: { type: "stop.settled" }, threadId: thread.id },
