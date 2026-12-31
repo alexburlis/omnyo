@@ -2210,7 +2210,11 @@ it("reserves shared capacity for an interrupted quarantine until the host reconc
       id: "00000000-0000-4000-8000-000000000001",
       hostId: "host_peer",
       phase: "quarantine-intent",
-      snapshot: { ...item.snapshot!, logicalBytes: 10 * 1024 ** 3 },
+      snapshot: {
+        ...item.snapshot!,
+        logicalBytes: 10 * 1024 ** 3,
+        allocatedBytes: 10 * 1024 ** 3,
+      },
     },
   ]);
 
@@ -2244,7 +2248,11 @@ it("keeps the same approval held when reconnect reveals a full shared budget", a
       id: "00000000-0000-4000-8000-000000000001",
       hostId: "host_peer",
       phase: "quarantined",
-      snapshot: { ...item.snapshot!, logicalBytes: 10 * 1024 ** 3 },
+      snapshot: {
+        ...item.snapshot!,
+        logicalBytes: 10 * 1024 ** 3,
+        allocatedBytes: 10 * 1024 ** 3,
+      },
     },
   ]);
 
@@ -4617,3 +4625,172 @@ it("WP-8B: admin override approve/purge clears stuck held allocations through ma
   expect(purged.allocations[0]?.phase).toBe("removed");
   expect(await f.native.managedList()).toEqual([]);
 });
+
+it("does not let revoked quarantined allocations deadlock the quarantine budget", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 5,
+    budgetScope: "machine",
+  });
+  const first = await f.allocate("keep-until-released", OWNER, "first");
+  await fs.writeFile(path.join(first.path, "proof.txt"), "12345");
+  const firstReleased = await f.release(first);
+
+  const firstQuarantined = (
+    await f.service.request({
+      action: "review",
+      ...adminExact(firstReleased),
+    })
+  ).allocations[0]!;
+
+  expect(firstQuarantined.phase).toBe("quarantined");
+  await fs.writeFile(path.join(firstQuarantined.path, "proof.txt"), "123456");
+  const revoked = await f.inspect(firstQuarantined);
+  expect(revoked.phase).toBe("quarantined");
+  expect(revoked.grant).toBeNull();
+
+  const second = await f.allocate("keep-until-released", OWNER, "second");
+  await fs.writeFile(path.join(second.path, "proof.txt"), "abcde");
+  const secondReleased = await f.release(second);
+
+  const secondResult = (
+    await f.service.request({
+      action: "review",
+      ...adminExact(secondReleased),
+    })
+  ).allocations[0]!;
+
+  expect(secondResult.phase).toBe("quarantined");
+  expect(secondResult.hold).toBeNull();
+});
+
+it("excludes keeper-changed held quarantine from budget while keeping quarantine-unverified reserved", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 5,
+    budgetScope: "machine",
+  });
+  const first = await f.allocate("keep-until-released", OWNER, "first");
+  const keeper = path.join(f.directory, "kept-output.txt");
+  await fs.writeFile(path.join(first.path, "proof.txt"), "12345");
+  await fs.writeFile(keeper, "12345");
+
+  const firstReleased = await f.release(first, [
+    { path: keeper, reason: "Final proof", removalCondition: "Retired" },
+  ]);
+
+  const firstQuarantined = (
+    await f.service.request({
+      action: "review",
+      ...adminExact(firstReleased),
+    })
+  ).allocations[0]!;
+
+  expect(firstQuarantined.phase).toBe("quarantined");
+  await fs.writeFile(keeper, "tampered");
+  f.setClock(1000 + MANAGED_HOLDING_MS);
+
+  const heldFirst = (await f.service.reconcile()).allocations.find(
+    (entry) => entry.id === first.id,
+  )!;
+
+  expect(heldFirst.hold?.code).toBe("keeper-changed");
+
+  const second = await f.allocate("keep-until-released", OWNER, "second");
+  await fs.writeFile(path.join(second.path, "proof.txt"), "abcde");
+  const secondReleased = await f.release(second);
+
+  const secondQuarantined = (
+    await f.service.request({
+      action: "review",
+      ...adminExact(secondReleased),
+    })
+  ).allocations[0]!;
+
+  expect(secondQuarantined.phase).toBe("quarantined");
+
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 5,
+    budgetScope: "shared",
+  });
+  await f.peer(true, [
+    {
+      ...secondQuarantined,
+      id: "00000000-0000-4000-8000-000000000099",
+      hostId: "host_peer",
+      phase: "quarantined",
+      hold: {
+        code: "quarantine-unverified",
+        message: "unverified",
+        at: 1000,
+      },
+      snapshot: {
+        ...secondQuarantined.snapshot!,
+        logicalBytes: 5,
+        allocatedBytes: 5,
+      },
+    },
+  ]);
+
+  const third = await f.allocate("keep-until-released", OWNER, "third");
+  await fs.writeFile(path.join(third.path, "proof.txt"), "vwxyz");
+  const thirdReleased = await f.release(third);
+
+  const thirdResult = (
+    await f.service.request({
+      action: "review",
+      ...adminExact(thirdReleased),
+    })
+  ).allocations.find((entry) => entry.id === third.id)!;
+
+  expect(thirdResult.phase).toBe("approved");
+  expect(thirdResult.hold?.message).toContain("budget is full");
+});
+
+it.runIf(process.platform !== "win32")(
+  "uses allocatedBytes for sparse files when enforcing the quarantine budget",
+  async () => {
+    const f = await fixture();
+    const budget = 64 * 1024;
+    const logical = 1024 * 1024;
+    await f.configure({
+      mode: "owner-approved",
+      automaticExpiry: true,
+      quarantineBudgetBytes: budget,
+      budgetScope: "machine",
+    });
+
+    const sparse = await f.allocate("keep-until-released", OWNER, "sparse");
+    const filePath = path.join(sparse.path, "disk.img");
+    const handle = await fs.open(filePath, "w");
+
+    try {
+      await handle.truncate(logical);
+    } finally {
+      await handle.close();
+    }
+
+    const stats = await fs.lstat(filePath, { bigint: true });
+
+    if (stats.blocks * 512n >= BigInt(budget)) return;
+
+    const released = await f.release(sparse);
+    expect(released.snapshot?.logicalBytes).toBe(logical);
+    expect(released.snapshot?.allocatedBytes).toBeDefined();
+    expect(released.snapshot!.allocatedBytes!).toBeLessThan(logical);
+    expect(released.snapshot!.allocatedBytes!).toBeLessThanOrEqual(budget);
+
+    const result = (
+      await f.service.request({ action: "review", ...adminExact(released) })
+    ).allocations[0]!;
+
+    expect(result.phase).toBe("quarantined");
+    expect(result.hold).toBeNull();
+  },
+);

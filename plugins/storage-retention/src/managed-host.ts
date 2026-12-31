@@ -360,6 +360,7 @@ function summarizeEntries(
   logicalBytes: number,
   capturedAt: number,
   expectedDigest?: string,
+  allocatedBytes?: number,
 ): CompactCapture {
   const actualDigest = digest(entries);
 
@@ -402,6 +403,7 @@ function summarizeEntries(
     snapshot: {
       digest: expectedDigest ?? actualDigest,
       logicalBytes,
+      ...(allocatedBytes !== undefined ? { allocatedBytes } : {}),
       entryCount: entries.length,
       capturedAt,
     },
@@ -432,6 +434,7 @@ function toCompactCapture(capture: Capture | CompactCapture): CompactCapture {
     capture.snapshot.logicalBytes,
     capture.snapshot.capturedAt,
     capture.snapshot.digest,
+    capture.snapshot.allocatedBytes,
   );
 }
 
@@ -447,6 +450,7 @@ function phaseCapture(manifest: Manifest): CompactCapture | null {
         current.snapshot.logicalBytes,
         current.snapshot.capturedAt,
         current.snapshot.digest,
+        current.snapshot.allocatedBytes,
       )
     : current;
 }
@@ -756,6 +760,7 @@ export function createManagedHost(options: ManagedHostOptions) {
           snapshot.logicalBytes,
           snapshot.capturedAt,
           snapshot.digest,
+          snapshot.allocatedBytes,
         );
 
         migrated = true;
@@ -822,7 +827,17 @@ export function createManagedHost(options: ManagedHostOptions) {
     try {
       if (ensureNamespace) await ensureNamespace();
       else await validateNamespace(installation);
-      await validateContainer(manifest, installation);
+
+      try {
+        await validateContainer(manifest, installation);
+      } catch (error) {
+        if (!hasCode(error, "ENOENT")) return false;
+
+        if (ensureNamespace) await ensureNamespace();
+        else await validateNamespace(installation);
+
+        return !(await statOrNull(paths(manifest, installation).container));
+      }
 
       return !(await statOrNull(currentPath(manifest, installation)));
     } catch {
@@ -1145,11 +1160,11 @@ export function createManagedHost(options: ManagedHostOptions) {
     };
   }
 
-  async function entry(
+  async function statEntry(
     target: string,
     relative: string,
     rootDev: string,
-  ): Promise<Entry> {
+  ): Promise<{ entry: Entry; allocatedBytes: number | null }> {
     const stats = await fs.lstat(target, { bigint: true });
 
     if (String(stats.dev) !== rootDev)
@@ -1172,17 +1187,100 @@ export function createManagedHost(options: ManagedHostOptions) {
         "The allocation contains a special filesystem object.",
       );
 
+    let allocatedBytes: number | null = 0;
+
+    if (kind === "file") {
+      if (typeof stats.blocks === "bigint" && stats.blocks >= 0n) {
+        const blockBytes = stats.blocks * 512n;
+        const diskBytes = blockBytes < stats.size ? blockBytes : stats.size;
+        allocatedBytes = Number(diskBytes);
+      } else {
+        allocatedBytes = null;
+      }
+    }
+
     return {
-      relative,
-      kind,
-      ...identity(stats),
-      mode: String(stats.mode),
-      nlink: String(stats.nlink),
-      size: String(stats.size),
-      mtimeNs: String(stats.mtimeNs),
-      ctimeNs: String(stats.ctimeNs),
-      link: kind === "symlink" ? await fs.readlink(target) : null,
+      entry: {
+        relative,
+        kind,
+        ...identity(stats),
+        mode: String(stats.mode),
+        nlink: String(stats.nlink),
+        size: String(stats.size),
+        mtimeNs: String(stats.mtimeNs),
+        ctimeNs: String(stats.ctimeNs),
+        link: kind === "symlink" ? await fs.readlink(target) : null,
+      },
+      allocatedBytes,
     };
+  }
+
+  async function entry(
+    target: string,
+    relative: string,
+    rootDev: string,
+  ): Promise<Entry> {
+    return (await statEntry(target, relative, rootDev)).entry;
+  }
+
+  async function measureAllocatedBytes(
+    rootPath: string,
+    signal?: AbortSignal,
+  ): Promise<number | undefined> {
+    const started = Date.now();
+    const maxEntries = options.maxEntries ?? 131_072;
+    let seen = 0;
+    let total = 0;
+
+    try {
+      const root = await fs.lstat(rootPath, { bigint: true });
+
+      if (!root.isDirectory() || root.isSymbolicLink()) return undefined;
+      const rootDev = root.dev;
+      const stack = [rootPath];
+
+      while (stack.length > 0) {
+        signal?.throwIfAborted();
+
+        if (Date.now() - started > 2_000) return undefined;
+        const currentDir = stack.pop()!;
+        const dir = await fs.opendir(currentDir);
+
+        try {
+          for await (const dirent of dir) {
+            signal?.throwIfAborted();
+
+            if (++seen > maxEntries || Date.now() - started > 2_000)
+              return undefined;
+            const childPath = path.join(currentDir, dirent.name);
+            const stats = await fs.lstat(childPath, { bigint: true });
+
+            if (stats.dev !== rootDev || stats.isSymbolicLink()) continue;
+
+            if (stats.isDirectory()) {
+              stack.push(childPath);
+            } else if (stats.isFile()) {
+              if (typeof stats.blocks !== "bigint" || stats.blocks < 0n)
+                return undefined;
+              const blockBytes = stats.blocks * 512n;
+
+              const diskBytes =
+                blockBytes < stats.size ? blockBytes : stats.size;
+
+              total += Number(diskBytes);
+
+              if (!Number.isSafeInteger(total)) return undefined;
+            }
+          }
+        } finally {
+          await dir.close().catch(() => {});
+        }
+      }
+
+      return total;
+    } catch {
+      return undefined;
+    }
   }
 
   async function assertNoMounts(target: string, signal?: AbortSignal) {
@@ -1318,11 +1416,16 @@ export function createManagedHost(options: ManagedHostOptions) {
       );
     const entries: Entry[] = [];
     let logicalBytes = 0;
+    let allocatedBytes = 0;
+    let hasAllocated = true;
 
     const batchSize = 32;
 
     const filePath = (relative: string) =>
       relative ? path.join(target, relative) : target;
+
+    const readStatEntry = (relative: string) =>
+      statEntry(filePath(relative), relative, String(root.dev));
 
     const readEntry = (relative: string) =>
       entry(filePath(relative), relative, String(root.dev));
@@ -1351,6 +1454,18 @@ export function createManagedHost(options: ManagedHostOptions) {
       });
     }
 
+    async function metadataWithAllocated(relatives: string[]) {
+      checkTime();
+      const results = await Promise.allSettled(relatives.map(readStatEntry));
+      checkTime();
+
+      return results.map((result) => {
+        if (result.status === "rejected") throw result.reason;
+
+        return result.value;
+      });
+    }
+
     function checkCount(count: number) {
       const remaining = keeper
         ? keeper.entriesLeft
@@ -1363,11 +1478,28 @@ export function createManagedHost(options: ManagedHostOptions) {
         );
     }
 
-    async function walk(relative: string, fetched?: Entry) {
+    function recordAllocated(amount: number | null) {
+      if (amount === null) {
+        hasAllocated = false;
+
+        return;
+      }
+
+      if (!hasAllocated) return;
+      allocatedBytes += amount;
+
+      if (!Number.isSafeInteger(allocatedBytes)) hasAllocated = false;
+    }
+
+    async function walk(
+      relative: string,
+      fetched?: { entry: Entry; allocatedBytes: number | null },
+    ) {
       checkTime();
       checkCount(1);
       const targetPath = filePath(relative);
-      const current = fetched ?? (await readEntry(relative));
+      const result = fetched ?? (await readStatEntry(relative));
+      const current = result.entry;
       entries.push(current);
 
       if (keeper) {
@@ -1383,7 +1515,10 @@ export function createManagedHost(options: ManagedHostOptions) {
           await hashKeeperFile(targetPath, current, keeper, signal);
       }
 
-      if (current.kind === "file") logicalBytes += Number(current.size);
+      if (current.kind === "file") {
+        logicalBytes += Number(current.size);
+        recordAllocated(result.allocatedBytes);
+      }
 
       if (!Number.isSafeInteger(logicalBytes))
         throw new Held(
@@ -1429,7 +1564,8 @@ export function createManagedHost(options: ManagedHostOptions) {
 
         checkCount(batch.length);
 
-        for (const child of await metadata(batch)) {
+        for (const fetchedChild of await metadataWithAllocated(batch)) {
+          const child = fetchedChild.entry;
           const name = path.basename(child.relative);
 
           if ([".git", ".hg", ".svn"].includes(name)) {
@@ -1451,7 +1587,7 @@ export function createManagedHost(options: ManagedHostOptions) {
 
           await walk(
             child.relative,
-            child.kind === "directory" ? undefined : child,
+            child.kind === "directory" ? undefined : fetchedChild,
           );
         }
       }
@@ -1482,7 +1618,13 @@ export function createManagedHost(options: ManagedHostOptions) {
         );
     }
 
-    const summary = summarizeEntries(entries, logicalBytes, now());
+    const summary = summarizeEntries(
+      entries,
+      logicalBytes,
+      now(),
+      undefined,
+      hasAllocated ? allocatedBytes : undefined,
+    );
 
     return {
       ...summary,
@@ -2042,11 +2184,32 @@ export function createManagedHost(options: ManagedHostOptions) {
           }
 
           const { ownerThreadId, ownerIdentity, containerIdentity } = manifest;
+          const allocation = project(manifest, installation);
+
+          if (
+            allocation.snapshot !== null &&
+            allocation.snapshot.allocatedBytes === undefined &&
+            (allocation.phase === "approved" ||
+              allocation.phase === "quarantined") &&
+            allocation.snapshot.logicalBytes > 100 * 1024 * 1024
+          ) {
+            const measured = await measureAllocatedBytes(
+              allocation.path,
+              signal,
+            );
+
+            if (measured !== undefined)
+              allocation.snapshot = {
+                ...allocation.snapshot,
+                allocatedBytes: measured,
+              };
+          }
+
           record = {
             identity: nextIdentity,
             digest: nextDigest,
             parents: { id, ownerThreadId, ownerIdentity, containerIdentity },
-            allocation: project(manifest, installation),
+            allocation,
           };
         } else if (identity !== null) record.identity = identity;
         inventoryCache.set(id, record);

@@ -1618,4 +1618,103 @@ describe("WP-8B compact manifests, auto-pruning, isolation, and admin override",
       await f.cleanup();
     }
   });
+
+  it("prunes missing-container approved manifests without outputs or consumers while preserving protected ones", async () => {
+    const f = await managedFixture();
+
+    try {
+      const dir = path.join(
+        f.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+      );
+
+      const gone = await f.allocate("gone-container");
+      const withOutputs = await f.allocate("with-outputs");
+      const replaced = await f.allocate("replaced-container");
+
+      const approvedGone = await f.approve(gone);
+      const goneContainer = path.dirname(approvedGone.path);
+
+      const goneManifest = JSON.parse(
+        await fs.readFile(path.join(dir, `${approvedGone.id}.json`), "utf8"),
+      );
+
+      await fs.rm(goneContainer, { recursive: true, force: true });
+      await fs.writeFile(
+        path.join(dir, `${approvedGone.id}.json`),
+        JSON.stringify({
+          ...goneManifest,
+          hold: { code: "path-missing", message: "gone", at: Date.now() },
+        }),
+      );
+
+      const approvedWithOutputs = await f.approve(withOutputs);
+
+      const outputsManifest = JSON.parse(
+        await fs.readFile(
+          path.join(dir, `${approvedWithOutputs.id}.json`),
+          "utf8",
+        ),
+      );
+
+      await fs.rm(path.dirname(approvedWithOutputs.path), {
+        recursive: true,
+        force: true,
+      });
+      await fs.writeFile(
+        path.join(dir, `${approvedWithOutputs.id}.json`),
+        JSON.stringify({
+          ...outputsManifest,
+          closeout: {
+            outcome: "success",
+            retainedOutputs: [
+              {
+                path: "/tmp/retained-proof.txt",
+                reason: "Proof",
+                removalCondition: "Retired",
+              },
+            ],
+          },
+          hold: { code: "path-missing", message: "gone", at: Date.now() },
+        }),
+      );
+
+      const approvedReplaced = await f.approve(replaced);
+      const replacedContainer = path.dirname(approvedReplaced.path);
+
+      const replacedManifest = JSON.parse(
+        await fs.readFile(
+          path.join(dir, `${approvedReplaced.id}.json`),
+          "utf8",
+        ),
+      );
+
+      await fs.rm(replacedContainer, { recursive: true, force: true });
+      await fs.mkdir(replacedContainer, { recursive: true });
+      await fs.writeFile(
+        path.join(dir, `${approvedReplaced.id}.json`),
+        JSON.stringify({
+          ...replacedManifest,
+          hold: { code: "path-missing", message: "gone", at: Date.now() },
+        }),
+      );
+
+      const listed = await f.host.managedList();
+      expect(listed.map((item) => item.id).sort()).toEqual(
+        [withOutputs.id, replaced.id].sort(),
+      );
+      await expect(
+        fs.stat(path.join(dir, `${gone.id}.json`)),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(
+        fs.stat(path.join(dir, `${withOutputs.id}.json`)),
+      ).resolves.toBeDefined();
+      await expect(
+        fs.stat(path.join(dir, `${replaced.id}.json`)),
+      ).resolves.toBeDefined();
+    } finally {
+      await f.cleanup();
+    }
+  });
 });
