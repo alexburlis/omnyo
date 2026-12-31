@@ -39,8 +39,8 @@ export function SectionToggle({
       aria-label={[label, chatCount(count, more), hint].filter(Boolean).join(", ")}
       onClick={onToggle}
     >
-      <Icon name="ChevronRight" aria-hidden className="ct-section-fold" />
       <span className="ct-section-name ctf-heading-label">{label}</span>
+      <Icon name="ChevronRight" aria-hidden className="ct-section-fold" />
       {hint && (
         <span className="ctf-wait-whisper">
           {indicator}

@@ -13,7 +13,10 @@ import {
 } from "@omnyo/server-contract";
 import { directoryFromPath } from "@omnyo/thread-view";
 import { promptMentionResourceFromSuggestion } from "@/components/promptbox/editor/prompt-editor-serialization";
-import { promptCommandIconName } from "@/components/promptbox/mentions/prompt-mention-display";
+import {
+  PENDING_SKILL_REVISION,
+  promptCommandIconName,
+} from "@/components/promptbox/mentions/prompt-mention-display";
 import { PromptMentionIcon } from "@/components/promptbox/mentions/PromptMentionIcon";
 import { shouldLoadMoreCommandResults } from "@/components/promptbox/mentions/mention-menu-scroll";
 import { PluginIcon } from "@/components/plugin/PluginIcon";
@@ -291,7 +294,6 @@ function getCommandKey(item: ProviderCommandSuggestion): string {
     item.pluginId ?? null,
     item.name,
     item.skillSelection?.id,
-    item.skillSelection?.revision,
     item.skillChoices?.map((choice) => choice.id),
   ]);
 }
@@ -784,9 +786,12 @@ function CommandResults({
                   trailing={
                     <>
                       {item.skillSelection ? (
-                        <span className="shrink-0 font-mono text-xs">
-                          {item.skillSelection.revision.slice(0, 8)}
-                        </span>
+                        item.skillSelection.revision !==
+                          PENDING_SKILL_REVISION && (
+                          <span className="shrink-0 font-mono text-xs">
+                            {item.skillSelection.revision.slice(0, 8)}
+                          </span>
+                        )
                       ) : item.skillChoices && item.skillChoices.length > 1 ? (
                         <span className="shrink-0 font-medium">
                           {item.skillChoices.length} sources ›

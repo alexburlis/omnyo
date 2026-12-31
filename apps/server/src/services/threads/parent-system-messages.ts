@@ -15,6 +15,7 @@ import { audienceForThread } from "../../ws/audience.js";
 import { buildExecutionOptions } from "./thread-commands.js";
 import { attemptQueuedMessageNow } from "./queued-message-dispatch.js";
 import { emitPluginMessageQueued } from "../plugins/plugin-thread-events.js";
+import { recordParentQuestion } from "./parent-question.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 
 export interface ParentSystemMessageTaxonomy {
@@ -23,6 +24,7 @@ export interface ParentSystemMessageTaxonomy {
 }
 
 interface QueueParentSystemMessageArgs extends ParentSystemMessageTaxonomy {
+  waitingChildId?: string;
   input: PromptInput[];
   parentThreadId: string;
 }
@@ -185,7 +187,7 @@ export async function queueParentSystemMessage(
         return null;
       }
 
-      return createUniqueQueuedThreadMessageInTransaction(tx, {
+      const message = createUniqueQueuedThreadMessageInTransaction(tx, {
         threadId: args.parentThreadId,
         content: args.input,
         senderThreadId: null,
@@ -204,6 +206,11 @@ export async function queueParentSystemMessage(
         },
         deliveryMode: "steer",
       });
+
+      if (args.waitingChildId !== undefined && message.created)
+        recordParentQuestion(tx, args.waitingChildId, args.parentThreadId);
+
+      return message;
     },
     { behavior: "immediate" },
   );
@@ -212,6 +219,12 @@ export async function queueParentSystemMessage(
   const { row, created } = queued;
 
   if (created) {
+    if (args.waitingChildId !== undefined)
+      deps.hub.notifyThread(
+        args.waitingChildId,
+        ["interactions-changed"],
+        audienceForThread(deps.db, args.waitingChildId),
+      );
     emitPluginMessageQueued(toThreadQueuedMessage(row));
     deps.hub.notifyThread(
       args.parentThreadId,

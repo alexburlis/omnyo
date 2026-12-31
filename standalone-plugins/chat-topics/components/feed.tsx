@@ -1,5 +1,4 @@
 import {
-  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -59,6 +58,7 @@ import {
   chatMarker,
   type ChatMarker,
   hasOwnActivity,
+  subchatStatus,
   isStopping,
   rootAttention,
   showsUnread,
@@ -700,17 +700,61 @@ function SubChats({
         if (row === null) return null;
 
         return (
-          <Fragment key={child.thread.id}>
+          <div key={child.thread.id} className="ctf-kid-branch">
             {child === earlier[0] ? (
               <p className="ctf-kids-divider" data-continuation-divider="">
                 <span>Earlier chats ({earlier.length})</span>
               </p>
             ) : null}
             {row}
-          </Fragment>
+          </div>
         );
       })}
     </div>
+  );
+}
+
+function SubchatMark({
+  thread,
+  node,
+  coordination,
+  dot,
+  label,
+  marker,
+  alsoWorking = false,
+}: {
+  thread: PluginSidebarThread | undefined;
+  node: ChatNode | undefined;
+  coordination: ReturnType<typeof subchatStatus>;
+  dot: DotKind;
+  label: string;
+  marker: ChatMarker;
+  alsoWorking?: boolean;
+}) {
+  const agents = node ? familyChildCount(node) : 0;
+
+  return (
+    <>
+      {coordination?.kind === "parent" ? (
+        <Icon name="Clock" aria-hidden className="ctf-parent-clock" />
+      ) : (
+        <StateDot
+          thread={thread}
+          kind={
+            coordination?.kind === "helping"
+              ? "run"
+              : coordination?.kind === "children"
+                ? "idle"
+                : dot
+          }
+          label={coordination?.text ?? label}
+          agents={agents}
+        />
+      )}
+      {alsoWorking ? <StateDot thread={thread} kind="run" label="Working" agents={agents} /> : null}
+      <ChatRowMarker marker={marker} />
+      {thread?.experimental_agentLaunched && <AgentBadge />}
+    </>
   );
 }
 
@@ -727,8 +771,9 @@ function KidRow({ node, thread, pinKey, context }: KidRowProps) {
   const active = context.activeThreadId === thread.id;
   const openInPane = !active && context.openThreadIds.has(thread.id);
   const selected = useChatSelected(thread.id);
+  const coordination = subchatStatus(node);
   const dot = nodeDot(node);
-  const alsoWorking = node.state !== "run" && hasOwnActivity(node.thread);
+  const alsoWorking = !coordination && node.state !== "run" && hasOwnActivity(node.thread);
   const unread = !alsoWorking && showsUnread(node);
   const marker = chatMarker(thread, dot === "run" && node.own === "run", unread);
   const line = rowLine(node);
@@ -767,6 +812,7 @@ function KidRow({ node, thread, pinKey, context }: KidRowProps) {
       <ChatRowMenu thread={thread} inline={tagItems} onOpenChange={setMenuOpen} onRename={rename}>
         <div
           className="ct-kid-row ctf-kid-row"
+          data-coordination={coordination?.kind}
           data-state={node.state}
           data-unread={unread}
           data-working={dot === "run" || undefined}
@@ -811,19 +857,20 @@ function KidRow({ node, thread, pinKey, context }: KidRowProps) {
               )
             }
           >
-            <StateDot thread={thread} kind={dot} label={why} agents={familyChildCount(node)} />
-            {alsoWorking ? (
-              <StateDot
-                thread={thread}
-                kind="run"
-                label="Working"
-                agents={familyChildCount(node)}
-              />
-            ) : null}
-            <ChatRowMarker marker={marker} />
-            {thread.experimental_agentLaunched && <AgentBadge />}
+            <SubchatMark
+              thread={thread}
+              node={node}
+              coordination={coordination}
+              dot={dot}
+              label={why}
+              marker={marker}
+              alsoWorking={alsoWorking}
+            />
             <span className="ctf-kid-text">
-              {titleEdit.editor ?? <span className="ctf-kid-title">{thread.displayTitle}</span>}
+              {titleEdit.editor ?? (
+                <RowTitle className="ctf-kid-title" title={thread.displayTitle} />
+              )}
+              {coordination && <span className="ctf-kid-status">{coordination.text}</span>}
               <ThreadUsage usage={context.usage} threadId={thread.id} status={thread.status} />
             </span>
             {!titleEdit.isEditing && node.state === "run" ? (
@@ -1050,7 +1097,7 @@ function ItemLink({
         openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
       }
     >
-      {marker === "unread" && <ChatRowMarker marker={marker} />}
+      {!item.nested && marker === "unread" && <ChatRowMarker marker={marker} />}
       {children}
     </a>
   );
@@ -1559,19 +1606,23 @@ function FeedRow({
   const assessment =
     item.section === "inbox" && entry.threadId === threadId ? inboxAssessment(entry) : null;
 
+  const coordination = needsYou(item) || isFailedFeedItem(item) ? null : subchatStatus(node);
+
   const detail =
-    waitCopy !== null
+    coordination?.text ??
+    (waitCopy !== null
       ? waitCopy.secondary
       : waiting
         ? waitingSubtitle(entry)
-        : sidebarSubtitle(rowDetail, displayTitle);
+        : sidebarSubtitle(rowDetail, displayTitle));
 
   const description =
-    waitCopy !== null
+    coordination?.text ??
+    (waitCopy !== null
       ? waitCopy.peekDetail
       : waiting
         ? (waitingLabel(entry, context.now) ?? detail)
-        : rowDetail;
+        : rowDetail);
 
   const titleEdit = useInlineTitleEdit(thread);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
@@ -1620,6 +1671,7 @@ function FeedRow({
       <div
         className={card === null ? "ctf-row" : "ctf-row ctf-card"}
         data-feed-row={threadId}
+        data-coordination={coordination?.kind}
         data-unread={unread}
         data-inbox-card={card === null ? undefined : threadId}
         data-kind={card?.kind}
@@ -1672,18 +1724,25 @@ function FeedRow({
               summary={assessment?.text ?? summary}
               context={context}
             >
-              <RowProject
-                agentLaunched={thread?.experimental_agentLaunched}
-                entry={entry}
-                mark={mark}
-                marker={marker}
-                context={context}
-              />
-              {titleEdit.editor ?? (
-                <span className="ctf-title">
-                  <RowTitle title={title} displayTitle={displayTitle} />
-                </span>
+              {item.nested ? (
+                <SubchatMark
+                  thread={thread}
+                  node={node}
+                  coordination={coordination}
+                  dot={dot}
+                  label={description ?? dotLabel}
+                  marker={marker}
+                />
+              ) : (
+                <RowProject
+                  agentLaunched={thread?.experimental_agentLaunched}
+                  entry={entry}
+                  mark={coordination?.kind === "helping" ? "run" : coordination ? null : mark}
+                  marker={marker}
+                  context={context}
+                />
               )}
+              {titleEdit.editor ?? <RowTitle title={title} displayTitle={displayTitle} />}
               {showRunContext && !titleEdit.isEditing ? (
                 <RemoteMachineIcon thread={thread} />
               ) : null}
@@ -1719,25 +1778,20 @@ function FeedRow({
             />
           </div>
           {children}
-          {detail === null && action === null && progress === null ? null : (
+          {detail === null && action === null ? null : (
             <p
               className="ctf-row-detail"
               data-run-step={item.section === "running" ? "" : undefined}
             >
-              {detail !== null ? (
-                <span className="ctf-row-detail-text">{detail}</span>
-              ) : progress !== null ? (
-                <span className="ctf-row-detail-text">
-                  {progress.done} of {progress.total} steps done
-                </span>
-              ) : null}
-              {progress === null || detail === null ? null : (
-                <span className="ctf-progress-count" aria-hidden>
-                  {progress.done}/{progress.total}
-                </span>
-              )}
+              {detail !== null && <span className="ctf-row-detail-text">{detail}</span>}
+              {coordination && progress && <RunProgress progress={progress} />}
               {action}
             </p>
+          )}
+          {!coordination && progress && progress.done > 0 && (
+            <div className="ctf-progress-row">
+              <RunProgress progress={progress} />
+            </div>
           )}
           {peekOpen && waitCopy !== null ? (
             <WaitPeekPanel
@@ -1762,7 +1816,6 @@ function FeedRow({
               onOpenChat={() => context.open(item, "here")}
             />
           ) : null}
-          {progress === null ? null : <RunProgress progress={progress} />}
           {showRunContext ? <RunContext thread={thread} /> : null}
           {assessment?.subtitle ? (
             <InboxReason entry={entry} context={context} text={assessment.subtitle} />
@@ -1849,30 +1902,64 @@ function RunProgress({ progress }: { progress: RunningProgress }) {
   if (progress.done === 0) return null;
 
   return (
-    <span
-      className="ctf-progress"
-      role="progressbar"
-      aria-label={`${progress.done} of ${progress.total} steps done`}
-      aria-valuemin={0}
-      aria-valuemax={progress.total}
-      aria-valuenow={progress.done}
-    >
+    <>
       <span
-        className="ctf-progress-fill"
-        style={{ transform: `scaleX(${progress.done / progress.total})` }}
-      />
-    </span>
+        className="ctf-progress"
+        role="progressbar"
+        aria-label={`${progress.done} of ${progress.total} steps done`}
+        aria-valuemin={0}
+        aria-valuemax={progress.total}
+        aria-valuenow={progress.done}
+      >
+        <span
+          className="ctf-progress-fill"
+          style={{ transform: `scaleX(${progress.done / progress.total})` }}
+        />
+      </span>
+      <span className="ctf-progress-count" aria-hidden>
+        {progress.done}/{progress.total}
+      </span>
+    </>
   );
 }
 
-export function RowTitle({ title, displayTitle }: { title: string; displayTitle: string }) {
-  if (title === displayTitle) return title;
+export function RowTitle({
+  title,
+  displayTitle = title,
+  className = "ctf-title",
+}: {
+  title: string;
+  displayTitle?: string;
+  className?: string;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+
+    if (!element) return;
+
+    const measure = () =>
+      element.toggleAttribute("data-overflow", element.scrollWidth > element.clientWidth);
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, [title, displayTitle]);
 
   return (
-    <>
-      <span className="ct-chat-name">{title}</span>
-      <span className="ct-wait-condition">{displayTitle}</span>
-    </>
+    <span ref={ref} className={className}>
+      {title === displayTitle ? (
+        title
+      ) : (
+        <>
+          <span className="ct-chat-name">{title}</span>
+          <span className="ct-wait-condition">{displayTitle}</span>
+        </>
+      )}
+    </span>
   );
 }
 

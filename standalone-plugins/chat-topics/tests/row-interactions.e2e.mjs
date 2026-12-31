@@ -1473,6 +1473,9 @@ try {
       fixture.localHostId = "local";
       fixture.scope = { kind: "inbox" };
       fixture.append(4);
+      fixture.patch("active", {
+        displayTitle: "Verify sidebar alignment across platforms with a long title",
+      });
       fixture.patch("extra-2", { parentThreadId: "active" });
       fixture.patch("extra-3", {
         parentThreadId: "active",
@@ -1537,6 +1540,12 @@ try {
     const active = feed.locator('[data-feed-row="active"] .ctf-row-main').first();
     const machine = active.locator(".ct-remote-machine");
     const menu = active.locator(".cg-row-menu");
+    const disclosure = active.locator(".ct-kids");
+    assert.equal(await disclosure.getAttribute("aria-expanded"), "false");
+    await disclosure.click();
+    await feed.locator('[data-sidebar-thread-id="extra-2"]').waitFor();
+    await page.mouse.move(900, 760);
+    await page.locator("#row-fixture-outside").focus();
 
     for (const width of [240, 320, 420]) {
       await page
@@ -1553,6 +1562,42 @@ try {
         titleBox.x + titleBox.width <= hostBox.x,
         JSON.stringify({ width, titleBox, hostBox }),
       );
+
+      assert.ok(hostBox.x - titleBox.x - titleBox.width <= 7, "Title reaches the machine icon");
+      const title = active.locator(".ctf-title");
+      await active.locator(".ctf-title[data-overflow]").waitFor();
+      assert.match(
+        await title.evaluate((node) => getComputedStyle(node).maskImage),
+        /linear-gradient/,
+      );
+      assert.equal(
+        await feed
+          .locator('[data-feed-row="callback"] .ctf-title')
+          .evaluate((node) => getComputedStyle(node).maskImage),
+        "none",
+      );
+
+      const geometry = () =>
+        feed.evaluate((list) =>
+          Array.from(
+            list.querySelectorAll(
+              ".ctf-title, .ctf-kid-title, .ct-section, .ct-remote-machine, .ct-kids",
+            ),
+            (element) => element.getBoundingClientRect().toJSON(),
+          ),
+        );
+
+      const beforeSelection = await geometry();
+      await setActive("extra-0");
+      await feed.locator('[data-sidebar-thread-id="extra-0"][aria-current="page"]').waitFor();
+      assert.deepEqual(
+        await geometry(),
+        beforeSelection,
+        "Changing chats leaves all rows and controls in place",
+      );
+      await setActive("active");
+      await active.locator('[aria-current="page"]').waitFor();
+      assert.deepEqual(await geometry(), beforeSelection);
 
       const layout = await feed.evaluate((list) => {
         const panel = document.querySelector("main > div").getBoundingClientRect();
@@ -1586,9 +1631,9 @@ try {
           counts: [16, 16, 16, 16],
           machines: [16, 16, 16, 16],
           times: [16, 16, 16, 16],
-          labels: [43, 43, 43, 43],
-          titles: [43, 43, 43, 43, 43, 43],
-          childTitles: [72, 72],
+          labels: [16, 16, 16, 16],
+          titles: [53, 53, 53, 53, 53, 53],
+          childTitles: [79, 79],
           headings: [28, 28, 28, 28],
           rows: [34, 34, 34, 34, 34, 34],
         },
@@ -1625,6 +1670,59 @@ try {
     assert.equal(await machine.isVisible(), false);
     assert.equal(await menu.evaluate((el) => getComputedStyle(el).opacity), "1");
     assert.deepEqual(await active.locator(".ctf-title").boundingBox(), before);
+    await page.locator("#row-fixture-outside").focus();
+    await page
+      .locator("main > div")
+      .first()
+      .evaluate((panel) => (panel.style.width = "320px"));
+
+    const help = async (id, waiting) => {
+      await patchThread(id, {
+        status: waiting ? "idle" : "active",
+        runtimeStatus: waiting ? "idle" : "active",
+        experimental_work: work(waiting ? "waiting" : "working", {
+          waits: waiting
+            ? [
+                {
+                  id: "parent-question:" + id,
+                  reason: "Waiting for parent",
+                  actor: { kind: "thread", id: "active", label: "Parent chat" },
+                },
+              ]
+            : [],
+        }),
+      });
+    };
+
+    const parent = feed.locator('[data-feed-row="active"] > .ctf-row-surface');
+    await help("extra-2", true);
+    await help("extra-3", true);
+    await parent.getByText("Helping 2 sub-chats", { exact: true }).waitFor();
+    assert.equal(await feed.getByText("Waiting for parent", { exact: true }).count(), 2);
+    assert.equal(await feed.locator(".ctf-parent-clock").count(), 2);
+    await disclosure.click();
+    assert.equal(await disclosure.getAttribute("aria-expanded"), "false");
+    assert.equal(await feed.locator(".ctf-parent-clock").count(), 0);
+    const statusBox = await parent.boundingBox();
+    await setActive("extra-0");
+    await feed.locator('[data-sidebar-thread-id="extra-0"][aria-current="page"]').waitFor();
+    assert.equal(await disclosure.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(await parent.boundingBox(), statusBox);
+    await help("extra-2", false);
+    await parent.getByText("Helping 1 sub-chat", { exact: true }).waitFor();
+    assert.equal(await parent.locator(".ctf-orbit").count(), 1);
+    await patchThread("active", {
+      status: "idle",
+      runtimeStatus: "idle",
+      experimental_work: work("working"),
+    });
+    await help("extra-3", false);
+    await parent.getByText("Waiting on 2 sub-chats", { exact: true }).waitFor();
+    assert.equal(await parent.locator(".ctf-orbit").count(), 0);
+    assert.deepEqual(await parent.boundingBox(), statusBox);
+    assert.equal(await disclosure.getAttribute("aria-expanded"), "false");
+    checks.push("Simultaneous questions resolve individually with stable parent geometry");
+    await patchThread("active", { status: "active", runtimeStatus: "running" });
     await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
     const project = page.locator('[data-sidebar-thread-id="active"]');
 
@@ -2283,16 +2381,17 @@ try {
             const box = el.getBoundingClientRect();
 
             const lead = el.parentElement
-              .querySelector(":scope > :not(.ct-unread-dot)")
+              .querySelector(".ctf-row-project-icon, .ct-row-title, .ctf-title, .ctf-kid-title")
               .getBoundingClientRect();
 
             return (
               box.width >= 6 &&
               box.right <= lead.left &&
+              lead.left - box.right <= 8 &&
               box.left >= el.parentElement.getBoundingClientRect().left
             );
           }),
-          `${id}: unread dot fits in the leading gutter`,
+          `${id}: unread dot sits beside the project icon or title`,
         );
       }
     };
@@ -2751,7 +2850,7 @@ try {
       .first();
 
     await nested.hover();
-    await nested.locator(":scope > .ct-rail .ct-kids").click();
+    await nested.locator(":scope > .ct-kids").click();
     await parent.locator('[data-sidebar-thread-id="extra-1"]').waitFor();
     const rowTitles = parent.locator(".ctf-title, .ctf-kid-title");
     assert.ok((await rowTitles.count()) > 2);
@@ -4172,7 +4271,11 @@ try {
       await page.locator("#row-fixture-outside").focus();
     }
 
-    assert.equal(await kids.evaluate((node) => getComputedStyle(node).opacity), "0");
+    assert.equal(
+      await kids.evaluate((node) => getComputedStyle(node).opacity),
+      "1",
+      "The leading disclosure stays visible at rest",
+    );
     await page.keyboard.press("Tab");
     await kids.focus();
     assert.equal(await kids.evaluate((node) => getComputedStyle(node).opacity), "1");
@@ -4345,7 +4448,11 @@ try {
           : '[data-icon="Laptop"]';
 
         assert.equal(await icon.locator(selector).count(), 1);
-        assert.equal(await label.innerText(), "Build Mac");
+        assert.equal(
+          await label.innerText(),
+          "",
+          "The accessible machine name does not consume title space",
+        );
       }
 
       await page.evaluate(() => (document.documentElement.dataset.chatContext = "true"));
@@ -4445,6 +4552,7 @@ try {
             step: box("[data-run-step]"),
             context: box(".ct-run-context"),
             progress: box(".ctf-progress"),
+            count: box(".ctf-progress-count"),
             right: row.getBoundingClientRect().right,
             overflow: row.scrollWidth > row.clientWidth,
           };
@@ -4467,7 +4575,8 @@ try {
         }
 
         assert.equal(bounds.progress.left, bounds.title.left, JSON.stringify(bounds));
-        assert.equal(bounds.right - bounds.progress.right, 10, JSON.stringify(bounds));
+        assert.ok(bounds.progress.right < bounds.count.left, JSON.stringify(bounds));
+        assert.equal(bounds.right - bounds.count.right, 10, JSON.stringify(bounds));
         await checkMinimalist(surface, "Build Mac · macOS", "darwin");
       }
     }
@@ -4709,8 +4818,10 @@ try {
       await page.mouse.move(700, 760);
       await page.locator("#row-fixture-outside").focus();
       await frame();
-      const { kids, rail, age, mark } = await geometry(locator);
-      assert.equal(kids.shown, false, label + " hides the collapsed toggle");
+      const { kids, rail, age, mark, title } = await geometry(locator);
+      assert.equal(kids.shown, true, label + " shows the collapsed toggle");
+      assert.ok(kids.right <= title.left, label + " leaves the title clear");
+      assert.ok(kids.onTop, label + " disclosure can be clicked");
       const end = age ?? mark;
       assert.ok(end.shown, label + " shows the age or state");
       const inset = rail.right - end.right;
@@ -4812,6 +4923,14 @@ try {
         .evaluate((surface) => getComputedStyle(surface).backgroundColor);
 
     await page.mouse.move(1200, 700);
+    await mother.locator(":scope > .ctf-row-surface").evaluate((surface) =>
+      Promise.all(
+        surface
+          .getAnimations()
+          .filter((animation) => animation.transitionProperty === "background-color")
+          .map((animation) => animation.finished),
+      ),
+    );
     assert.equal(await rowFill(), "rgba(0, 0, 0, 0)", "a waiting row has no fill at rest");
     await kid.hover();
     assert.equal(await rowFill(), "rgba(0, 0, 0, 0)", "hovering a child leaves its parent plain");
@@ -5311,9 +5430,7 @@ try {
 
     await assertAgeRowHoverGeometry("projects-plain", row("extra-1"), { plain: true });
     await assertAgeRowHoverGeometry("projects-failed", row("error"), { retry: true });
-    await assertAgeRowHoverGeometry("projects-history", row("active"), {
-      trailingSelector: ".ct-kids",
-    });
+    await assertAgeRowHoverGeometry("projects-history", row("active"), { plain: true });
     await assertAgeRowHoverGeometry("projects-pin", row("extra-0"), {
       trailingSelector: ".ct-pin",
     });
@@ -6832,21 +6949,26 @@ try {
       );
     }
 
+    await patchThread("active", {
+      status: "idle",
+      runtimeStatus: "idle",
+      experimental_work: work("working"),
+    });
     await toggleFeedChildren(page.locator('[data-feed-row="active"]'));
     await page.locator('.ctf-kid[data-sidebar-thread-id="extra-0"]').waitFor();
-    assert.ok(
-      Number(
-        await page.locator('[data-feed-row="active"] .ct-dot').first().getAttribute("data-agents"),
-      ) >= 1,
+    const family = page.locator('[data-feed-row="active"]');
+    assert.match(
+      await family.locator(":scope > .ctf-row-surface .ct-kids").getAttribute("aria-label"),
+      /^Hide 2 subchats of /,
     );
+    await family.getByText("Waiting on 2 sub-chats", { exact: true }).waitFor();
+    assert.equal(await family.locator('.ctf-kid .ct-dot[data-dot="run"]').count(), 2);
     assert.equal(
       await page.locator("[data-feed-row] > .ctf-kids-list ~ .ctf-row-detail").count(),
       0,
       "the working line stays directly under its parent, above the subchats",
     );
-    checks.push(
-      "Working children stay counted in the parent's spinner beside the subchat toggle, under the working line",
-    );
+    checks.push("The idle parent counts working children above their individual spinners");
   }
 
   if (process.env.OMNYO_TEST_SCREENSHOT && !childToggleOnly)
