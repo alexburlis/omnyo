@@ -25,6 +25,16 @@ export function useThreadStartMachines(threadId: string, enabled: boolean) {
   });
 }
 
+export function useMachineMoves(threadId: string) {
+  return useQuery({
+    queryKey: [...threadStartMachinesQueryKey(threadId), "history"] as const,
+    queryFn: ({ signal }) =>
+      sdk.threads.experimental_listMachineMoves({ threadId, signal }),
+    retry: false,
+    staleTime: 0,
+  });
+}
+
 export function useIdleMachines(threadId: string) {
   return useQuery({
     queryKey: [...threadStartMachinesQueryKey(threadId), "idle"] as const,

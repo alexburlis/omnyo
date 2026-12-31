@@ -95,6 +95,7 @@ describe("DesktopToastOverlayBridge", () => {
     toaster.dataset.xPosition = "right";
 
     const pluginToast = toaster.appendChild(document.createElement("li"));
+    pluginToast.className = "omnyo-chat-toast";
     pluginToast.dataset.sonnerToast = "";
     pluginToast.dataset.yPosition = "top";
     pluginToast.dataset.mounted = "true";
@@ -138,7 +139,7 @@ describe("DesktopToastOverlayBridge", () => {
       tone: "default",
       title: "Check overflow",
       description: "Merged in 1.0.400",
-      actions: [{ index: 0, label: "Open chat", emphasis: "soft" }],
+      actions: [{ index: 0, label: "Open chat", emphasis: "card" }],
       x: 12,
       y: 12,
       width: 320,
@@ -180,6 +181,20 @@ describe("DesktopToastOverlayBridge", () => {
 
     blocker.remove();
     await flushFrame();
+    expect(setToastOverlay.mock.calls.at(-1)?.[0]?.items).toHaveLength(1);
+
+    // INVARIANT: The card ends at 152. Keep its shadow above the browser until it clears the pane.
+    const moveBrowser = async (top: number) => {
+      placeAt(browser, { left: 700, top, width: 560, height: 800 - top });
+      window.dispatchEvent(new Event("resize"));
+      await flushFrame();
+    };
+
+    await moveBrowser(158);
+    expect(setToastOverlay.mock.calls.at(-1)?.[0]?.items).toHaveLength(1);
+    await moveBrowser(164);
+    expect(setToastOverlay.mock.calls.at(-1)?.[0]).toBeNull();
+    await moveBrowser(60);
     expect(setToastOverlay.mock.calls.at(-1)?.[0]?.items).toHaveLength(1);
 
     unregister();

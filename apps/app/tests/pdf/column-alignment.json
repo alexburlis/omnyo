@@ -1,0 +1,494 @@
+{
+  "unit": "pt",
+  "frame": "Visible crop after stored rotation, before viewer rotation. Origin at top left. Rectangles are [left, top, right, bottom].",
+  "width": 560,
+  "height": 432,
+  "query": "ORBIT",
+  "totalMatches": 8,
+  "notes": "All rectangles use visible points except cropBoxPdfSpace, which uses PDF user space. wordBox is a padded sampling area. inkBox is the measured glyph extent, at 4 pixels per point, before highlight padding. Compare each line separately and normalize whitespace in copied text.",
+  "pages": [
+    {
+      "page": 1,
+      "storedClockwise": 0,
+      "cropBoxPdfSpace": [
+        0,
+        0,
+        560,
+        432
+      ],
+      "gutter": [
+        253,
+        151,
+        277,
+        289
+      ],
+      "targets": [
+        {
+          "column": "L",
+          "copy": "ORBIT L1",
+          "wrapLines": [
+            "The tide turns at dawn.",
+            "Boats leave the inlet."
+          ],
+          "wordBox": [
+            40,
+            192,
+            115.553,
+            215
+          ],
+          "inkBox": [
+            43.0,
+            195.25,
+            113.0,
+            212.25
+          ],
+          "lineBoxes": [
+            [
+              35.5,
+              238.5,
+              171.75,
+              249.25
+            ],
+            [
+              35.25,
+              259.5,
+              159.75,
+              270.25
+            ]
+          ],
+          "firstAndLastLetterCenters": [
+            [
+              51.0,
+              203.75
+            ],
+            [
+              107.0,
+              203.75
+            ]
+          ]
+        },
+        {
+          "column": "R",
+          "copy": "ORBIT R1",
+          "wrapLines": [
+            "The wind drops at dusk.",
+            "Lights mark the pier."
+          ],
+          "wordBox": [
+            283,
+            192,
+            358.553,
+            215
+          ],
+          "inkBox": [
+            286.0,
+            195.25,
+            356.0,
+            212.25
+          ],
+          "lineBoxes": [
+            [
+              278.5,
+              238.5,
+              421.5,
+              252.25
+            ],
+            [
+              278.25,
+              259.5,
+              402.75,
+              273.25
+            ]
+          ],
+          "firstAndLastLetterCenters": [
+            [
+              294.0,
+              203.75
+            ],
+            [
+              350.0,
+              203.75
+            ]
+          ]
+        }
+      ],
+      "verticalLabel": "AXIS",
+      "verticalInkBox": [
+        520.25,
+        241.5,
+        529.25,
+        269.0
+      ]
+    },
+    {
+      "page": 2,
+      "storedClockwise": 90,
+      "cropBoxPdfSpace": [
+        17,
+        29,
+        449,
+        589
+      ],
+      "gutter": [
+        220,
+        151,
+        244,
+        289
+      ],
+      "targets": [
+        {
+          "column": "L",
+          "copy": "ORBIT L2",
+          "wrapLines": [
+            "The tide turns at dawn.",
+            "Boats leave the inlet."
+          ],
+          "wordBox": [
+            40,
+            192,
+            115.553,
+            215
+          ],
+          "inkBox": [
+            43.0,
+            195.25,
+            113.0,
+            212.25
+          ],
+          "lineBoxes": [
+            [
+              35.5,
+              238.5,
+              171.75,
+              249.25
+            ],
+            [
+              35.25,
+              259.5,
+              159.75,
+              270.25
+            ]
+          ],
+          "firstAndLastLetterCenters": [
+            [
+              51.0,
+              203.75
+            ],
+            [
+              107.0,
+              203.75
+            ]
+          ]
+        },
+        {
+          "column": "R",
+          "copy": "ORBIT R2",
+          "wrapLines": [
+            "The wind drops at dusk.",
+            "Lights mark the pier."
+          ],
+          "wordBox": [
+            250,
+            192,
+            325.553,
+            215
+          ],
+          "inkBox": [
+            253.0,
+            195.25,
+            323.0,
+            212.25
+          ],
+          "lineBoxes": [
+            [
+              245.5,
+              238.5,
+              388.5,
+              252.25
+            ],
+            [
+              245.25,
+              259.5,
+              369.75,
+              273.25
+            ]
+          ],
+          "firstAndLastLetterCenters": [
+            [
+              261.0,
+              203.75
+            ],
+            [
+              317.0,
+              203.75
+            ]
+          ]
+        }
+      ],
+      "verticalLabel": "AXIS",
+      "verticalInkBox": [
+        520.25,
+        241.5,
+        529.25,
+        269.0
+      ]
+    },
+    {
+      "page": 3,
+      "storedClockwise": 180,
+      "cropBoxPdfSpace": [
+        0,
+        0,
+        560,
+        432
+      ],
+      "gutter": [
+        284,
+        151,
+        308,
+        289
+      ],
+      "targets": [
+        {
+          "column": "L",
+          "copy": "ORBIT L3",
+          "wrapLines": [
+            "The tide turns at dawn.",
+            "Boats leave the inlet."
+          ],
+          "wordBox": [
+            40,
+            192,
+            115.553,
+            215
+          ],
+          "inkBox": [
+            43.0,
+            195.25,
+            113.0,
+            212.25
+          ],
+          "lineBoxes": [
+            [
+              35.5,
+              238.5,
+              171.75,
+              249.25
+            ],
+            [
+              35.25,
+              259.5,
+              159.75,
+              270.25
+            ]
+          ],
+          "firstAndLastLetterCenters": [
+            [
+              51.0,
+              203.75
+            ],
+            [
+              107.0,
+              203.75
+            ]
+          ]
+        },
+        {
+          "column": "R",
+          "copy": "ORBIT R3",
+          "wrapLines": [
+            "The wind drops at dusk.",
+            "Lights mark the pier."
+          ],
+          "wordBox": [
+            314,
+            192,
+            389.553,
+            215
+          ],
+          "inkBox": [
+            317.0,
+            195.25,
+            387.0,
+            212.25
+          ],
+          "lineBoxes": [
+            [
+              309.5,
+              238.5,
+              452.5,
+              252.25
+            ],
+            [
+              309.25,
+              259.5,
+              433.75,
+              273.25
+            ]
+          ],
+          "firstAndLastLetterCenters": [
+            [
+              325.0,
+              203.75
+            ],
+            [
+              381.0,
+              203.75
+            ]
+          ]
+        }
+      ],
+      "verticalLabel": "AXIS",
+      "verticalInkBox": [
+        520.25,
+        241.5,
+        529.25,
+        269.0
+      ]
+    },
+    {
+      "page": 4,
+      "storedClockwise": 270,
+      "cropBoxPdfSpace": [
+        37,
+        11,
+        469,
+        571
+      ],
+      "gutter": [
+        240,
+        151,
+        264,
+        289
+      ],
+      "targets": [
+        {
+          "column": "L",
+          "copy": "ORBIT L4",
+          "wrapLines": [
+            "The tide turns at dawn.",
+            "Boats leave the inlet."
+          ],
+          "wordBox": [
+            40,
+            192,
+            115.553,
+            215
+          ],
+          "inkBox": [
+            43.0,
+            195.25,
+            113.0,
+            212.25
+          ],
+          "lineBoxes": [
+            [
+              35.5,
+              238.5,
+              171.75,
+              249.25
+            ],
+            [
+              35.25,
+              259.5,
+              159.75,
+              270.25
+            ]
+          ],
+          "firstAndLastLetterCenters": [
+            [
+              51.0,
+              203.75
+            ],
+            [
+              107.0,
+              203.75
+            ]
+          ]
+        },
+        {
+          "column": "R",
+          "copy": "ORBIT R4",
+          "wrapLines": [
+            "The wind drops at dusk.",
+            "Lights mark the pier."
+          ],
+          "wordBox": [
+            270,
+            192,
+            345.553,
+            215
+          ],
+          "inkBox": [
+            273.0,
+            195.25,
+            343.0,
+            212.25
+          ],
+          "lineBoxes": [
+            [
+              265.5,
+              238.5,
+              408.5,
+              252.25
+            ],
+            [
+              265.25,
+              259.5,
+              389.75,
+              273.25
+            ]
+          ],
+          "firstAndLastLetterCenters": [
+            [
+              281.0,
+              203.75
+            ],
+            [
+              337.0,
+              203.75
+            ]
+          ]
+        }
+      ],
+      "verticalLabel": "AXIS",
+      "verticalInkBox": [
+        520.25,
+        241.5,
+        529.25,
+        269.0
+      ]
+    }
+  ],
+  "sha256": "58fb0760dba3792ede8066a6c613622668287438d33b6aa0a400a085bc6caeb4",
+  "verification": {
+    "engine": "PDFium 161.0.8216.0@sourcebuild-toolchained",
+    "scope": "Rendered PDF and PDFium search, text geometry and point mapping only. UI selection and highlights require a viewer test.",
+    "extraViewerClockwise": [
+      0,
+      90,
+      180,
+      270
+    ],
+    "cssPixelsPerPoint": [
+      0.5,
+      1,
+      1.25,
+      2,
+      4
+    ],
+    "deviceScales": [
+      1,
+      2
+    ],
+    "pageViews": 160,
+    "queryBoxesChecked": 320,
+    "verticalLabelsChecked": 160,
+    "letterHitTests": 640,
+    "maxQueryBoxErrorVsReferenceInkCssPx": 0.5,
+    "referencePixelsPerPoint": 4,
+    "toleranceCssPx": 1,
+    "injectedHorizontalShiftCssPx": 3,
+    "injectedShiftsDetected": 320
+  }
+}

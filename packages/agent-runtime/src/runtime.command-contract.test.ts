@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { promptTextInput } from "./test/prompt-input.js";
 import { UNSOLICITED_TURN_THREAD_ID_ENV } from "./test/bridges/unsolicited-turn-bridge.js";
 import {
   createRuntimeHarnessContext,
@@ -75,6 +76,70 @@ describe("createAgentRuntime command contracts", () => {
       },
       launch,
     });
+
+  it.each(["thread/start", "thread/fork"] as const)(
+    "passes the same catalog to %s and its initial turn",
+    async (method) => {
+      const { record, runtime } = setup();
+      await startDefaultThread(runtime, {
+        clientRequestId: "creq_222222223n",
+        input: [promptTextInput({ text: "hello" })],
+        catalogRevision: "cat_initial",
+        ...(method === "thread/fork"
+          ? { fork: { sourceProviderThreadId: "prov-source" } }
+          : {}),
+      });
+
+      for (const request of [method, "turn/start"] as const) {
+        expect(record.last(request)?.params).toMatchObject({
+          catalogRevision: "cat_initial",
+        });
+      }
+    },
+  );
+
+  it("refreshes a resumed provider's catalog on a later callback without replaying the turn", async () => {
+    const { events, record, runtime } = setup({
+      onInteractiveRequest: async () => ({
+        decision: "deny",
+        grantedPermissions: null,
+      }),
+    });
+
+    const thread = { events, runtime, threadId: "t1", providerId: "fake" };
+
+    await resumeDefaultThread(runtime, "provider-resume", {
+      catalogRevision: "cat_before",
+    });
+    await runPromptTurn(runtime, "approve_after_steer:command", {
+      catalogRevision: "cat_before",
+    });
+
+    const { turnId } = await waitForThreadTurnStarted(thread);
+    await steerPromptTurn(runtime, turnId, "continue", {
+      catalogRevision: "cat_steer",
+    });
+    await waitForThreadTurnCompleted({ ...thread, turnId });
+    await runPromptTurn(runtime, "terminal exited", {
+      catalogRevision: "cat_after",
+    });
+
+    expect(record.last("thread/resume")?.params).toMatchObject({
+      catalogRevision: "cat_before",
+    });
+    expect(record.last("turn/steer")?.params).toMatchObject({
+      catalogRevision: "cat_steer",
+    });
+    expect(
+      record
+        .read()
+        .filter((entry) => entry.method === "turn/start")
+        .map((entry) => entry.params),
+    ).toMatchObject([
+      { catalogRevision: "cat_before" },
+      { catalogRevision: "cat_after" },
+    ]);
+  });
 
   it("passes runtime workspace-write roots to the provider as provider options", async () => {
     const additionalWorkspaceWriteRoots = [

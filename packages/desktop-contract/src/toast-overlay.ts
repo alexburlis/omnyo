@@ -34,7 +34,7 @@ export const omnyoDesktopToastOverlayActionSchema = z
       .min(0)
       .max(OMNYO_DESKTOP_TOAST_OVERLAY_MAX_ACTIONS - 1),
     label: z.string().min(1).max(OMNYO_DESKTOP_TOAST_OVERLAY_MAX_LABEL_LENGTH),
-    emphasis: z.enum(["soft", "ghost"]),
+    emphasis: z.enum(["soft", "ghost", "card"]),
   })
   .strict();
 

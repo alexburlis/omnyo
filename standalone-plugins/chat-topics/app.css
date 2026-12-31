@@ -1352,7 +1352,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   height: 2px;
   border-radius: 1px;
   background: var(--ctf-select);
-  pointer-events: none;
   z-index: 2;
 }
 .ctf-cluster[data-drop="before"]::before {

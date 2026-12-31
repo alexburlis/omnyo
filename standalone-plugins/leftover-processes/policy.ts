@@ -109,13 +109,16 @@ export type WorkEvidence = {
   primary: { reason: { code: string } };
 };
 
-export function hasOpenWork(work: WorkEvidence): boolean {
+export function hasOpenWork(work: WorkEvidence, scope: "process" | "runtime" = "runtime"): boolean {
+  const code = work.primary.reason.code;
+  const archivePauseOnly = scope === "process" && code === "archive-suggestions-paused";
+
   return (
     work.activity.length > 0 ||
     work.waits.length > 0 ||
     work.requiredInput.length > 0 ||
-    work.postponement !== null ||
-    work.primary.reason.code === "unverified-work"
+    (work.postponement !== null && !archivePauseOnly) ||
+    code === "unverified-work"
   );
 }
 

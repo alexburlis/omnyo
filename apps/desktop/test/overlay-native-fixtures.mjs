@@ -611,7 +611,7 @@ export async function DecisionBrowser({
         () =>
           Math.abs(pluginView.webContents.getZoomFactor() - scale) < 0.001 &&
           native(
-            'document.querySelectorAll(".toast-card").length === 2 && document.body.innerText.includes("Open chat") && document.body.innerText.includes("Undo")',
+            'document.querySelectorAll(".toast-card").length === 2 && document.querySelector("[data-toast-action=card]") && !document.body.innerText.includes("Open chat") && document.body.innerText.includes("Undo")',
           ),
         "both notifications in the zoomed native overlay",
       );
@@ -660,8 +660,26 @@ export async function DecisionBrowser({
     await setViewport([...host.getContentSize(), zoom]);
     await native('document.querySelector(".app-description button").click()');
     assert.equal(await step(), "archive-opened");
+    assert.equal(
+      await native(`(() => {
+        const card = document.querySelector("[data-toast-action=card]");
+        let activated = false;
+        const observe = () => { activated = true; };
+        card.addEventListener("click", observe, true);
+        for (const [type, y] of [["pointerdown", 10], ["pointermove", 32], ["pointerup", 32]]) {
+          card.dispatchEvent(new PointerEvent(type, {
+            pointerId: 1, pointerType: "mouse", clientY: y, bubbles: true,
+          }));
+        }
+        card.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+        card.removeEventListener("click", observe, true);
+        return activated;
+      })()`),
+      false,
+      "A downward drag must not open the chat",
+    );
     await native(
-      "document.querySelector('[data-variant=sonner] [data-toast-action]').click()",
+      "document.querySelector('[data-variant=sonner] .app-description').click()",
     );
     assert.equal(await step(), "plugin-dismissed");
     await until(
