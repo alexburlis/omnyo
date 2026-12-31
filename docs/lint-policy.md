@@ -19,8 +19,14 @@ the native overlay check.
 
 Inbox source changes and the Chat Topics files that control ordering, persistence
 and drag tests trigger `pnpm check:inbox-order` in the same queue slot. This
-requires Chrome for the headless tests. The result includes `inboxOrderChecked`
-and `nativeOverlayChecked` so reviewers can see which checks ran.
+requires Chrome for the headless tests.
+
+Changes to the Tasks board, its Work view or board fixtures run both
+`drop-position.test.ts` and `board-drag.test.tsx` before the native overlay
+check. A logic-only edit such as `drop-position.ts` still requires both suites.
+Each file must report a passing test. The result includes `tasksBoardChecked`,
+`inboxOrderChecked` and `nativeOverlayChecked` so reviewers can see which
+checks ran.
 
 The command reads both revisions and the checkout again after verification.
 A failure or a change to either revision invalidates the result. The command
