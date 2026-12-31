@@ -28,6 +28,8 @@ commands work independently of live discovery.
 ## CLI commands
 
 ```sh
+omnyo chat-import file "$ROLLOUT_PATH"
+omnyo chat-import file "$ROLLOUT_PATH" --apply --json
 omnyo chat-import scan
 omnyo chat-import scan --days 7
 omnyo chat-import scan --days 30 --host HOST_ID --json
@@ -37,6 +39,12 @@ omnyo chat-import run --days 7 --json
 omnyo chat-import run --chat claude-code:SESSION_ID --chat codex:THREAD_ID
 ```
 
+- `file PATH` previews one Codex CLI session of any age without listing other
+  sessions. Supply the absolute path of an original `rollout-*.jsonl` in the
+  selected machine’s Codex sessions folder. Preview shows the session key,
+  status and project or reason without printing the conversation. Add
+  `--apply` to import an idle snapshot once. This leaves the source untouched
+  and never starts a provider turn or enables live discovery.
 - `--days N` (1–365, default 2) keeps chats whose last message is in the last
   N days.
 - `--host ID` scans another machine. The default is the server machine. List
