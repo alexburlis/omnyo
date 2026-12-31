@@ -271,6 +271,16 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   :is(.ct-row, .ctf-row-main, .ctf-kid-row) {
     --ct-reserve: calc(46px + var(--ct-edge));
   }
+  [data-interface-detail="minimalist"]
+    :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.ct-remote-machine) {
+    --ct-reserve: calc(10ch + 20px + var(--ct-edge));
+  }
+  [data-chat-context="true"] :is(.ct-row, .ctf-row-surface):has(.ct-run-context) {
+    &.ct-row,
+    & > .ctf-row-main {
+      --ct-reserve: calc(46px + var(--ct-edge));
+    }
+  }
   .ct-rail {
     min-width: var(--ct-reserve);
   }
@@ -332,7 +342,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   }
 }
 @media (pointer: coarse) {
-  .ct-item[data-kind="chat"] .ct-row-link,
   .ctf-row-main > .ctf-row-link {
     min-height: 40px;
   }
@@ -386,6 +395,9 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 .ct-item[data-kind="chat"] .ct-row-link {
   min-height: 34px;
+  @media (pointer: coarse) {
+    min-height: 40px;
+  }
   padding-inline-start: var(--ct-text);
   gap: 9px;
 }

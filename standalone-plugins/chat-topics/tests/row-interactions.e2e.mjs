@@ -1451,6 +1451,15 @@ try {
     await finishRun({ digest: true });
   }
 
+  if (process.argv.includes("--sidebar-layout-only") && process.argv.includes("--touch")) {
+    const link = page.locator('.ct-item[data-kind="chat"] .ct-row-link').first();
+    await link.waitFor();
+    assert.ok((await link.boundingBox()).height >= 40);
+    assert.equal(await link.evaluate((node) => getComputedStyle(node).minHeight), "40px");
+    checks.push("Touch chat links retain a 40px target");
+    await finishRun();
+  }
+
   if (process.argv.includes("--sidebar-layout-only")) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.evaluate(() => {
@@ -1477,7 +1486,10 @@ try {
         ["extra-0", "linux"],
         ["extra-1", "win32"],
       ])
-        fixture.patch(id, { status: "active", host: { id: platform, name: platform, platform } });
+        fixture.patch(id, {
+          status: "active",
+          host: { id: platform, name: platform + " build machine", platform },
+        });
       fixture.render();
     });
     await supplyInbox(
@@ -1534,6 +1546,13 @@ try {
           panel.parentElement.style.width = "520px";
           panel.style.width = size + "px";
         }, width);
+
+      const titleBox = await active.locator(".ctf-title").boundingBox();
+      const hostBox = await machine.boundingBox();
+      assert.ok(
+        titleBox.x + titleBox.width <= hostBox.x,
+        JSON.stringify({ width, titleBox, hostBox }),
+      );
 
       const layout = await feed.evaluate((list) => {
         const panel = document.querySelector("main > div").getBoundingClientRect();
