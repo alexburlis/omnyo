@@ -2,6 +2,19 @@ import assert from "node:assert/strict";
 
 const DOT_KINDS = ["need", "failed", "blk", "run", "stop", "que", "done", "idle", "ext"];
 
+export async function waitForRowFills(list) {
+  await list.locator(".ct-row, .ctf-row-surface").evaluateAll((rows) =>
+    Promise.all(
+      rows.flatMap((row) =>
+        row
+          .getAnimations()
+          .filter((animation) => animation.transitionProperty === "background-color")
+          .map((animation) => animation.finished),
+      ),
+    ),
+  );
+}
+
 export async function assertNotificationMarkers(page, list) {
   const snapshot = () =>
     list.locator(".ct-row").evaluateAll(async (rows) => {
@@ -39,6 +52,7 @@ export async function assertNotificationMarkers(page, list) {
           return {
             id: link.dataset.sidebarThreadId,
             state: row.dataset.state,
+            working: row.hasAttribute("data-working"),
             scoped: row.closest("[data-chat-scope]") !== null,
             opacity: style.opacity,
             active: row.dataset.active === "true",
@@ -116,11 +130,11 @@ export async function assertNotificationMarkers(page, list) {
           assert.equal(row.title, row.foreground, `${row.id}: an unread title uses the foreground`);
       }
 
-      if (row.state === "run")
-        assert.equal(
+      if (row.working)
+        assert.notEqual(
           row.title,
           row.foreground,
-          `${row.id}: working titles keep the foreground color`,
+          `${row.id}: working titles are softer than the foreground`,
         );
     }
   };
@@ -134,6 +148,7 @@ export async function assertNotificationMarkers(page, list) {
 
     if (sample === undefined) continue;
     await list.locator(`[data-sidebar-thread-id="${sample.id}"]`).hover();
+    await waitForRowFills(list);
     assertRows(await snapshot());
   }
 

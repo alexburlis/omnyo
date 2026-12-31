@@ -714,6 +714,11 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ct-row[data-active="true"] .ct-row-title {
   color: var(--foreground);
 }
+.ct-row[data-working] .ct-row-title,
+.ctf-row[data-working] .ctf-title,
+.ctf-kid-row[data-working] .ctf-kid-title {
+  color: color-mix(in oklab, var(--foreground) 50%, var(--muted-foreground));
+}
 .ct-group {
   display: flex;
   align-items: center;
