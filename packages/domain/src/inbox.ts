@@ -1848,7 +1848,12 @@ function strongestMember(
   members: readonly InboxEntry[],
 ): Pick<
   InboxEntry,
-  "state" | "reason" | "recap" | "archiveReady" | "pendingResults"
+  | "state"
+  | "reason"
+  | "recap"
+  | "archiveReady"
+  | "pendingResults"
+  | "affectedSubchats"
 > {
   const rank: Record<InboxState, number> = {
     "needs-you": 0,
@@ -1876,7 +1881,12 @@ function strongestMember(
 
   if (strongest === null) throw new Error("Inbox group has no members");
 
+  const affectedSubchats = members.flatMap(
+    (member) => member.affectedSubchats ?? [],
+  );
+
   return {
+    ...(affectedSubchats.length ? { affectedSubchats } : {}),
     state: strongest.state,
     reason: strongest.reason,
     recap: strongest.recap,

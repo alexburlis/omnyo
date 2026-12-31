@@ -125,7 +125,13 @@ export function useSubchatExpansion(tree: ChatTree, activeThreadId: string | nul
   const revealedFor = useRef<string | null>(null);
 
   useEffect(() => {
-    if (activeThreadId === revealedFor.current || revealed.size === 0) return;
+    if (revealed.size === 0) {
+      revealedFor.current = null;
+
+      return;
+    }
+
+    if (activeThreadId === revealedFor.current) return;
     revealedFor.current = activeThreadId;
     const next = withoutCollapsed(current(), revealed);
 

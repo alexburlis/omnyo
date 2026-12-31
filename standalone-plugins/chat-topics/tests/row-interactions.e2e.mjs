@@ -1722,6 +1722,16 @@ try {
     assert.deepEqual(await parent.boundingBox(), statusBox);
     assert.equal(await disclosure.getAttribute("aria-expanded"), "false");
     checks.push("Simultaneous questions resolve individually with stable parent geometry");
+    const selectedChild = feed.locator('[data-sidebar-thread-id="extra-2"][aria-current="page"]');
+    await setActive("extra-2");
+    await selectedChild.waitFor();
+    await disclosure.click();
+    await selectedChild.waitFor({ state: "detached" });
+    await setActive("extra-0");
+    await feed.locator('[data-sidebar-thread-id="extra-0"][aria-current="page"]').waitFor();
+    await setActive("extra-2");
+    await selectedChild.waitFor();
+    checks.push("Returning to a folded subchat reveals its row");
     await patchThread("active", { status: "active", runtimeStatus: "running" });
     await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
     const project = page.locator('[data-sidebar-thread-id="active"]');
@@ -2641,7 +2651,8 @@ try {
     assert.equal(await parent.getAttribute("data-state"), "run");
     assert.equal(await parent.getAttribute("data-inbox-row"), "running");
     const child = parent.locator('.ctf-kid-row:has([data-sidebar-thread-id="callback"])');
-    // A failed child opens the regular subchat tree, independently of the failure list.
+    assert.equal(await child.count(), 0);
+    await toggleFeedChildren(parent);
     await child.waitFor();
     const single = parent.getByRole("button", { name: "1 subchat affected" });
     await single.waitFor();
