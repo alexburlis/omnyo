@@ -70,6 +70,16 @@ try {
     root: renderer,
     configFile: join(renderer, "vite.config.ts"),
     configLoader: "runner",
+    // INVARIANT: Scan Electron’s late imports before rendering so optimization cannot reload React mid-test.
+    cacheDir: "node_modules/.vite/overlay-smoke",
+    optimizeDeps: {
+      entries: [
+        "index.html",
+        "src/app-entry.tsx",
+        "tests/overlay-smoke.jsx",
+        "tests/stability.js",
+      ],
+    },
     server: {
       host: "127.0.0.1",
       port,
