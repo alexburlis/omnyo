@@ -390,7 +390,15 @@ function isAgent(row: ProcessRow, byPid: ReadonlyMap<number, ProcessRow>): boole
   return [...lineage(row, byPid)].some((ancestor) => ancestor !== row && isBridgeWorker(ancestor));
 }
 
-function isSharedDaemon(row: ProcessRow): boolean {
+function isSharedProcess(row: ProcessRow): boolean {
+  if (row.details === null) return false;
+
+  const { comm, command } = row.details;
+
+  // The shared monitor can inherit a chat tag. Viewer and test launches have their own arguments.
+  if (comm.endsWith("/RunShelf.app/Contents/MacOS/RunShelf"))
+    return command === comm || command === comm + " --open-settings";
+
   return executableNames(row).some((name) => SHARED_DAEMON_EXECUTABLES.has(name));
 }
 
@@ -555,7 +563,7 @@ export function classifyProcesses(
 
     if (runsFromAppVersions(row, appVersionsRoot)) return [];
 
-    if (isSharedDaemon(row)) return [];
+    if (isSharedProcess(row)) return [];
 
     const threadId = ownerThreadId(row, byPid, storageRoot);
 

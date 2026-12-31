@@ -92,12 +92,8 @@ import {
   providerProcessKey,
 } from "./bridge-launch-process-key.js";
 
-interface RecordThreadExecutionOptionsArgs {
-  options: AgentRuntimeExecutionOptions;
-  threadId: string;
-}
-
-interface RestartThreadBridgeArgs {
+interface TurnSettings {
+  catalogRevision?: string;
   instructions: string | undefined;
   options: AgentRuntimeExecutionOptions;
   threadId: string;
@@ -286,6 +282,7 @@ interface ThreadRuntimeConfig {
   skillRoots: readonly AgentRuntimeSkillRoot[];
   contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
   dynamicTools?: DynamicTool[];
+  catalogRevision?: string;
   environmentId: string;
   instructionMode: InstructionMode;
   instructions?: string;
@@ -1196,7 +1193,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
   async function restartThreadBridgeIfRecommended(
-    args: RestartThreadBridgeArgs,
+    args: TurnSettings,
   ): Promise<void> {
     const hint = threadsAwaitingBridgeRestart.get(args.threadId);
 
@@ -1275,6 +1272,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     });
     await resumeThreadFromConfig({
       currentConfig,
+      catalogRevision: args.catalogRevision,
       instructions: args.instructions,
       options: args.options,
       providerThreadId,
@@ -1309,6 +1307,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
   async function resumeThreadFromConfig(args: {
+    catalogRevision?: string;
     currentConfig: ThreadRuntimeConfig;
     instructions: string | undefined;
     options: AgentRuntimeExecutionOptions;
@@ -1336,6 +1335,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         ? { dynamicTools: currentConfig.dynamicTools }
         : {}),
       instructionMode: currentConfig.instructionMode,
+      catalogRevision: args.catalogRevision ?? currentConfig.catalogRevision,
     });
   }
 
@@ -1399,9 +1399,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     await releaseIdleProviderProcess(proc);
   }
 
-  function recordThreadExecutionOptions(
-    args: RecordThreadExecutionOptionsArgs,
-  ): void {
+  function recordTurnSettings(args: TurnSettings): void {
     const currentConfig = threadRuntimeConfigs.get(args.threadId);
 
     if (!currentConfig) {
@@ -1411,7 +1409,20 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     setThreadRuntimeConfig(args.threadId, {
       ...currentConfig,
       options: args.options,
+      instructions: args.instructions ?? currentConfig.instructions,
+      catalogRevision: args.catalogRevision ?? currentConfig.catalogRevision,
     });
+  }
+
+  function recordTurnEnvironment(
+    threadId: string,
+    contributedEnv: ThreadRuntimeConfig["contributedEnv"],
+    envVars: ThreadRuntimeConfig["envVars"],
+  ): void {
+    const current = threadRuntimeConfigs.get(threadId);
+
+    if (current)
+      setThreadRuntimeConfig(threadId, { ...current, contributedEnv, envVars });
   }
 
   function environmentRecordsEqual(
@@ -1748,6 +1759,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     bridgeLaunch: AgentRuntimeBridgeLaunch;
     contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
     dynamicTools?: DynamicTool[];
+    catalogRevision?: string;
     environmentId: string;
     instructionMode: InstructionMode;
     instructions?: string;
@@ -1781,6 +1793,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       skillRoots: args.skillRoots,
       contributedEnv: args.contributedEnv,
       dynamicTools: args.dynamicTools,
+      catalogRevision: args.catalogRevision,
       environmentId: args.environmentId,
       envVars: resolvedEnvironment.envVars,
       instructionMode: args.instructionMode,
@@ -1891,6 +1904,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       input,
       options: execOpts,
       instructions,
+      catalogRevision,
       dynamicTools,
       instructionMode = "append",
       fork,
@@ -1914,6 +1928,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               bridgeLaunch,
               contributedEnv,
               dynamicTools,
+              catalogRevision,
               environmentId,
               instructionMode,
               instructions,
@@ -1948,6 +1963,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                   options: executionContext,
                   dynamicTools,
                   instructionMode,
+                  ...(catalogRevision !== undefined ? { catalogRevision } : {}),
                 })
               : proc.adapter.requests.threadStart({
                   threadId,
@@ -1955,6 +1971,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                   options: executionContext,
                   dynamicTools,
                   instructionMode,
+                  ...(catalogRevision !== undefined ? { catalogRevision } : {}),
                 });
 
             const requestAt = performance.now();
@@ -2029,6 +2046,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               options: execOpts,
               contributedEnv,
               instructions,
+              ...(catalogRevision !== undefined ? { catalogRevision } : {}),
             });
           }
 
@@ -2064,6 +2082,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       contributedEnv = [],
       options: execOpts,
       instructions,
+      catalogRevision,
       dynamicTools,
       instructionMode = "append",
     }) {
@@ -2096,6 +2115,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               bridgeLaunch,
               contributedEnv,
               dynamicTools,
+              catalogRevision,
               environmentId,
               instructionMode,
               instructions,
@@ -2122,6 +2142,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             options: executionContext,
             dynamicTools,
             instructionMode,
+            ...(catalogRevision !== undefined ? { catalogRevision } : {}),
           });
 
           let resolved: string;
@@ -2172,6 +2193,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       options: execOpts,
       contributedEnv,
       instructions,
+      catalogRevision,
     }) {
       return runThreadOperation({
         threadId,
@@ -2179,11 +2201,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           const pid = threadIdentityRegistry.resolveProviderForThread(threadId);
           requireProviderProcessForThread(threadId);
           assertThreadCanStartTurn(threadId);
-          await restartThreadBridgeIfRecommended({
+
+          const settings = {
             threadId,
+            catalogRevision,
             options: execOpts,
             instructions,
-          });
+          };
+
+          await restartThreadBridgeIfRecommended(settings);
+
           const proc = requireProviderProcessForThread(threadId);
           assertProviderSupportsExecutionOptions({
             adapter: proc.adapter,
@@ -2211,10 +2238,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             resolvedEnvironment.envVars,
           );
 
-          recordThreadExecutionOptions({
-            threadId,
-            options: execOpts,
-          });
+          recordTurnSettings(settings);
 
           const providerThreadId = requireProviderThreadId(threadId);
 
@@ -2223,6 +2247,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             providerThreadId,
             input,
             clientRequestId,
+            ...(catalogRevision !== undefined ? { catalogRevision } : {}),
             options: toProviderExecutionContext({
               additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
@@ -2294,12 +2319,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             status = "unconfirmed";
           }
 
-          setThreadRuntimeConfig(threadId, {
-            ...currentConfig,
-            contributedEnv: resolvedContributedEnv,
-            envVars: resolvedEnvironment.envVars,
-            options: execOpts,
-          });
+          recordTurnEnvironment(
+            threadId,
+            resolvedContributedEnv,
+            resolvedEnvironment.envVars,
+          );
 
           if (environmentChanged) {
             emitResolvedProviderEnvironment({
@@ -2362,11 +2386,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             options: execOpts,
             providerId: pid,
           });
-          await restartThreadBridgeIfRecommended({
+
+          const settings = {
             threadId,
+            catalogRevision,
             options: execOpts,
             instructions,
-          });
+          };
+
+          await restartThreadBridgeIfRecommended(settings);
+
           const proc = requireProviderProcessForThread(threadId);
 
           const resolvedContributedEnv =
@@ -2384,10 +2413,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             resolvedEnvironment.envVars,
           );
 
-          recordThreadExecutionOptions({
-            threadId,
-            options: execOpts,
-          });
+          recordTurnSettings(settings);
 
           const providerThreadId = requireProviderThreadId(threadId);
 
@@ -2418,12 +2444,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 threadId,
               },
             });
-            setThreadRuntimeConfig(threadId, {
-              ...currentConfig,
-              contributedEnv: resolvedContributedEnv,
-              envVars: resolvedEnvironment.envVars,
-              options: execOpts,
-            });
+            recordTurnEnvironment(
+              threadId,
+              resolvedContributedEnv,
+              resolvedEnvironment.envVars,
+            );
 
             if (environmentChanged) {
               emitResolvedProviderEnvironment({

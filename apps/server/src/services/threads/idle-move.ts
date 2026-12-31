@@ -67,6 +67,7 @@ import {
   prepareInParallel,
 } from "./idle-move-files.js";
 import { sourceReady } from "./existing-overflow.js";
+import { machineMoveMessage } from "./machine-moves.js";
 import { idleHistory } from "./idle-move-history.js";
 import { idleConflict, idleMoveAttempt } from "./idle-move-state.js";
 import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
@@ -581,7 +582,7 @@ async function prepareAndCommit(
           operation: "idle_machine_move",
           operationId: moveId,
           status: "completed",
-          message: `Idle on ${operation.host.name}.`,
+          message: machineMoveMessage(deps.db, args.expectedHostId, hostId),
         },
       });
 

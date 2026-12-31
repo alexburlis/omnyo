@@ -15,6 +15,8 @@ import {
   keyCommand,
   moveLabel,
   inboxAssessment,
+  affectedChatChoices,
+  failureSubtitle,
   needsYouSubtitle,
   openTarget,
   pickedDate,
@@ -707,6 +709,53 @@ describe("Runs cards", () => {
 });
 
 describe("Provider incidents", () => {
+  it("opens a shared failure for inspection and keeps individual actions separate", () => {
+    const group = card({ kind: "your-call" }, { kind: "problem", actions: [] });
+
+    const incident = {
+      key: "shared",
+      label: "Provider unavailable",
+      resetAt: null,
+      members: ["First", "Second"].map((threadId, index) => ({
+        threadId,
+        title: threadId,
+        primary: { kind: "resume", targetThreadId: threadId, targetTitle: null } as const,
+        causes: [cause(`f${index}`)],
+        since: 1_000 + index,
+        latch: `${threadId}-latch`,
+        failure: { threadId, reason: `Error ${index}`, queuedCount: 0, scheduledCount: 0 },
+      })),
+    };
+
+    const shown = entry("Second", { card: group, incident });
+
+    assert.equal(failureSubtitle(shown), "Provider unavailable · 2 chats");
+    assert.deepEqual(affectedChatChoices(incident), {
+      heading: "Provider unavailable",
+      items: [
+        { id: "First", label: "First · Error 0" },
+        { id: "Second", label: "Second · Error 1" },
+      ],
+    });
+    assert.deepEqual(primaryIntent(shown, group, true, false), {
+      kind: "command",
+      command: "open",
+    });
+
+    const first = runEntry(shown, incident.members[0]);
+
+    assert.deepEqual(primaryIntent(first, first.card!, true, true), {
+      kind: "act",
+      request: {
+        action: "resume",
+        threadId: "First",
+        targetThreadId: "First",
+        displayedReceiptIds: ["f0"],
+        latch: "First-latch",
+      },
+    });
+  });
+
   it("resumes every chat of a shared usage limit at its verified reset in one request", () => {
     const resetAt = NOW + 9 * 60 * 60 * 1000;
 
@@ -738,6 +787,8 @@ describe("Provider incidents", () => {
       latch: "incident-latch",
     });
 
+    assert.equal(failureSubtitle(shown), "codex usage limit · 2 chats");
+    assert.equal(failureSubtitle({ ...shown, incident: null }), shown.reason.text);
     assert.match(primaryLabel(primary, NOW, false), /^Resume all at reset · /);
     assert.deepEqual(primaryIntent(shown, group, true, false), {
       kind: "act",

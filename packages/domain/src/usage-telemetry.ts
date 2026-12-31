@@ -93,7 +93,6 @@ export const OFFICIAL_USAGE_PLUGIN_IDS = [
   "agent-annotations",
   "concurrency-limit",
   "keep-awake",
-  "pdf-preview",
   "provider-retry",
   "push-notifications",
   "secrets",

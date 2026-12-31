@@ -167,6 +167,7 @@ export async function* decisionBrowser() {
     });
 
     const pluginId = sonnerToast("Build verification finished", {
+      className: "omnyo-chat-toast",
       description:
         "The app passed all checks. You can review the latest build results and the remaining changes in the original conversation before publishing.",
       action: {
@@ -190,7 +191,29 @@ export async function* decisionBrowser() {
 
       if (!pluginToast) throw new Error("Missing plugin notification toast");
 
-      yield pluginToast.getBoundingClientRect().toJSON();
+      const card = pluginToast.getBoundingClientRect();
+      const action = pluginToast.querySelector("[data-action]");
+      const hit = action.getBoundingClientRect();
+
+      if (
+        getComputedStyle(action).fontSize !== "0px" ||
+        getComputedStyle(action).cursor !== "pointer" ||
+        ["top", "left", "bottom", "right"].some(
+          (edge) => Math.abs(card[edge] - hit[edge]) > 1,
+        )
+      )
+        throw new Error(
+          "Chat action must cover the entire toast without a visible label " +
+            JSON.stringify({
+              card,
+              hit,
+              font: getComputedStyle(action).fontSize,
+              cursor: getComputedStyle(action).cursor,
+              classes: pluginToast.className,
+            }),
+        );
+
+      yield card.toJSON();
 
       for (let i = 0; i < 80 && !followed; i++) await nextFrame();
 

@@ -245,7 +245,14 @@ function extractToastEntry(
         toastText(button) || "Action",
         OMNYO_DESKTOP_TOAST_OVERLAY_MAX_LABEL_LENGTH,
       ),
-      emphasis: button.hasAttribute("data-cancel") ? "ghost" : "soft",
+      emphasis:
+        toastEl.classList.contains("omnyo-chat-toast") &&
+        actionButtons.length === 1 &&
+        button.hasAttribute("data-action")
+          ? "card"
+          : button.hasAttribute("data-cancel")
+            ? "ghost"
+            : "soft",
     }),
   );
 
