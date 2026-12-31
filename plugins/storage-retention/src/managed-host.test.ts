@@ -1791,9 +1791,13 @@ describe("WP-8B compact manifests, auto-pruning, isolation, and admin override",
       });
 
       expect(reviewed.phase).toBe("approved");
-      expect(reviewed.outputVerification?.outputs[0]?.sha256).toBe(
-        createHash("sha256").update("v1").digest("hex"),
+      expect(reviewed.outputVerification?.outputs[0]?.path).toBe(
+        untouched.keeper,
       );
+      expect(
+        JSON.parse(await fs.readFile(untouched.manifestPath, "utf8"))
+          .outputVerification.outputs[0].sha256,
+      ).toBe(createHash("sha256").update("v1").digest("hex"));
 
       const quarantined = await f.host.managedTransition({
         ...managedExact(reviewed),
