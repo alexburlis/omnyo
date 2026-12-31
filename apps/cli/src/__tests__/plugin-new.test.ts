@@ -44,7 +44,7 @@ describe("resolveNewPluginTarget", () => {
   });
 });
 
-describe.sequential("omnyo plugin new dependency install", () => {
+describe("omnyo plugin new dependency install", () => {
   const originalCwd = process.cwd();
   let workDir: string;
   let logged: string[];

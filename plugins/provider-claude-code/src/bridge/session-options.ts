@@ -184,7 +184,7 @@ function omnyoServerDomains(env: NodeJS.ProcessEnv): string[] {
 export function buildWorkspaceWriteSandbox(
   params: WorkspaceWriteSandboxArgs,
   env: NodeJS.ProcessEnv,
-): Options["sandbox"] | undefined {
+): SdkSessionOptions["sandbox"] {
   const sharedHost = requiresSharedHostSandbox(env);
 
   if (

@@ -122,12 +122,12 @@ export function prepareFSEventsSubscribeOptions(
     return opts;
   }
 
-  const globs: string[] = [];
+  const ignore: (string | RegExp)[] = [];
   const literals: string[] = [];
 
   for (const entry of opts.ignore) {
-    if (isGlobPattern(entry)) {
-      globs.push(entry);
+    if (typeof entry !== "string" || isGlobPattern(entry)) {
+      ignore.push(entry);
     } else {
       literals.push(entry);
     }
@@ -156,8 +156,6 @@ export function prepareFSEventsSubscribeOptions(
       .slice(0, DARWIN_FSEVENTS_MAX_EXCLUSION_PATHS)
       .map((item) => item.index),
   );
-
-  const ignore: string[] = [...globs];
 
   for (let index = 0; index < literals.length; index += 1) {
     const entry = literals[index];

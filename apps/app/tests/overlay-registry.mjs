@@ -97,6 +97,11 @@ export const overlayRegistry = [
     hover: ".pa-running",
   },
   {
+    id: "ChartHint",
+    kind: "flow",
+    sites: [shared + "/chart.tsx#ChartTooltip Tooltip"],
+  },
+  {
     id: "ComposerStop",
     kind: "surface",
     sites: [

@@ -145,7 +145,7 @@ afterEach(async () => {
   );
 });
 
-describe.sequential("watchPathChanges", () => {
+describe("watchPathChanges", () => {
   it("watches the target path and reports changed paths within that subtree", async () => {
     const dataDir = await makeTempDir("omnyo-watch-path-");
     const threadStorageRoot = path.join(dataDir, "thread-storage");

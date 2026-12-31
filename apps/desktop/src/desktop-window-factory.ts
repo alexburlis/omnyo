@@ -498,7 +498,14 @@ export function createDesktopWindowFactory(
       const webContents = browserWindow.webContents;
 
       const onDidFinishLoad = (): void => {
-        void webContents.setVisualZoomLevelLimits?.(1, 1);
+        void webContents
+          .setVisualZoomLevelLimits?.(1, 1)
+          .catch((error: unknown) => {
+            if (!webContents.isDestroyed())
+              args.logWarning(
+                `Could not set window zoom limits: ${String(error)}`,
+              );
+          });
       };
 
       onDidFinishLoad();

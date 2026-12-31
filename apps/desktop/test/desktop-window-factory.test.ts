@@ -467,6 +467,28 @@ describe("desktop window factory", () => {
     expect(window.backgroundColor).toBe("#00000000");
   });
 
+  it("reapplies zoom limits after navigation disposes the previous frame", async () => {
+    const logWarning = vi.fn();
+
+    const { createdWindows, factory } = await createFactoryHarness({
+      logWarning,
+    });
+
+    await factory.createWindow({ initialUrl: null, stateKey: null });
+    const contents = createdWindows[0]!.webContents;
+    const limits = vi.spyOn(contents, "setVisualZoomLevelLimits");
+    limits.mockRejectedValueOnce(new Error("Render frame was disposed"));
+    contents.emit("did-finish-load");
+    await vi.waitFor(() =>
+      expect(logWarning).toHaveBeenCalledWith(
+        expect.stringContaining("Render frame was disposed"),
+      ),
+    );
+    contents.emit("did-finish-load");
+    expect(limits).toHaveBeenCalledTimes(2);
+    expect(limits).toHaveBeenLastCalledWith(1, 1);
+  });
+
   it("creates distinct windows that load the same URL", async () => {
     const generatedStateKeys: WindowStateKey[] = ["window-second"];
 

@@ -289,7 +289,7 @@ async function runElicitation(args: {
   }
 }
 
-it.sequential.each(validCases)(
+it.each(validCases)(
   "round-trips a Computer Use answer that $name",
   async (testCase) => {
     const { interaction, nativeResponse } = await runElicitation({
@@ -326,7 +326,7 @@ it.sequential.each(validCases)(
   30_000,
 );
 
-it.sequential("rejects an invalid Computer Use answer without granting access", async () => {
+it("rejects an invalid Computer Use answer without granting access", async () => {
   const { nativeResponse: response } = await runElicitation({
     request: computerUseElicitation,
     answer: { action: "accept" },
@@ -344,7 +344,7 @@ it.sequential("rejects an invalid Computer Use answer without granting access", 
   });
 }, 30_000);
 
-it.sequential("round-trips a validated generic form response", async () => {
+it("round-trips a validated generic form response", async () => {
   const { interaction, nativeResponse } = await runElicitation({
     request: formElicitation,
     answer: {
@@ -404,7 +404,7 @@ it.sequential("round-trips a validated generic form response", async () => {
   });
 }, 30_000);
 
-it.sequential("rejects generic form values outside the native constraints", async () => {
+it("rejects generic form values outside the native constraints", async () => {
   const { nativeResponse } = await runElicitation({
     request: formElicitation,
     answer: {
@@ -424,7 +424,7 @@ it.sequential("rejects generic form values outside the native constraints", asyn
   });
 }, 30_000);
 
-it.sequential("round-trips URL acceptance without form content", async () => {
+it("round-trips URL acceptance without form content", async () => {
   const { interaction, nativeResponse } = await runElicitation({
     request: urlElicitation,
     answer: { action: "accept" },
@@ -448,7 +448,7 @@ it.sequential("round-trips URL acceptance without form content", async () => {
   });
 }, 30_000);
 
-it.sequential("lets the user decline an unsupported elicitation", async () => {
+it("lets the user decline an unsupported elicitation", async () => {
   const { interaction, nativeResponse } = await runElicitation({
     request: unsupportedElicitation,
     answer: { action: "decline" },
@@ -472,7 +472,7 @@ it.sequential("lets the user decline an unsupported elicitation", async () => {
   });
 }, 30_000);
 
-it.sequential.each([
+it.each([
   ["a stopped turn", "Thread interrupted"],
   ["a disconnected runtime", "Runtime connection closed"],
 ])(
@@ -493,7 +493,7 @@ it.sequential.each([
   30_000,
 );
 
-it.sequential.each([
+it.each([
   [{ action: "accept" }, { action: "accept", content: {}, _meta: null }],
   [
     { action: "accept", persist: "session" },
@@ -686,7 +686,7 @@ async function waitForInteractionRequestCount(
   );
 }
 
-it.sequential("coalesces 7 parallel identical URL auth prompts into one prompt and fans out the answer", async () => {
+it("coalesces 7 parallel identical URL auth prompts into one prompt and fans out the answer", async () => {
   await runScriptedElicitationTurns({
     turns: [
       [
@@ -747,7 +747,7 @@ it.sequential("coalesces 7 parallel identical URL auth prompts into one prompt a
   });
 }, 30_000);
 
-it.sequential("auto-declines retries after decline within the same turn and resets on the next turn", async () => {
+it("auto-declines retries after decline within the same turn and resets on the next turn", async () => {
   await runScriptedElicitationTurns({
     turns: [
       [
@@ -848,7 +848,7 @@ it.sequential("auto-declines retries after decline within the same turn and rese
   });
 }, 30_000);
 
-it.sequential("caps repeated post-accept URL re-elicitations within the same turn", async () => {
+it("caps repeated post-accept URL re-elicitations within the same turn", async () => {
   await runScriptedElicitationTurns({
     turns: [
       [

@@ -119,7 +119,7 @@ async function statusServer(): Promise<{
   };
 }
 
-describe.sequential("wait sources on the real server and host daemon", () => {
+describe("wait sources on the real server and host daemon", () => {
   it("checks http, file and command keys through the bundled plugin", () =>
     withHarness({ builtinPlugins: ["wait-sources"] }, async (harness) => {
       const host = await waitForHostConnected(harness.api, DEFAULT_TIMEOUT_MS);

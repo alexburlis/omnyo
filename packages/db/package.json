@@ -34,17 +34,17 @@
   "dependencies": {
     "@omnyo/config": "workspace:*",
     "@omnyo/domain": "workspace:*",
-    "better-sqlite3": "12.10.0",
-    "drizzle-orm": "0.45.2",
-    "nanoid": "^5.1.11"
+    "better-sqlite3": "13.2.0",
+    "drizzle-orm": "0.45.4",
+    "nanoid": "^6.0.2"
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
-    "@types/better-sqlite3": "^7.6.12",
-    "@types/node": "^22.0.0",
-    "drizzle-kit": "^0.30.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "drizzle-kit": "^0.31.11",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2",
-    "vitest": "4.1.11"
+    "typescript-7": "npm:typescript@^7.1.2",
+    "vitest": "5.1.2"
   }
 }

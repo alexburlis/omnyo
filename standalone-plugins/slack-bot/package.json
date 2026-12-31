@@ -33,16 +33,16 @@
     "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
-    "@types/better-sqlite3": "^7.6.12",
-    "@types/node": "^22.0.0",
-    "better-sqlite3": "12.10.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "better-sqlite3": "13.2.0",
     "hono": "4.13.28",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vitest": "4.1.11"
+    "vitest": "5.1.2"
   }
 }
