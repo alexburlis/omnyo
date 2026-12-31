@@ -6591,6 +6591,59 @@ describe("PromptBoxInternal prompt actions", () => {
     }
   });
 
+  it("dismisses More when a folded Voice control starts recording", async () => {
+    const resize = installControlledResizeObserver();
+
+    const restore = installToolbarWidthMocks(
+      () => 150,
+      { Add: 28, Model: 80, Voice: 28, More: 28, Send: 32 },
+      () => 0,
+    );
+
+    const start = vi.fn();
+    const voice = createVoiceConfigMock({ start });
+
+    const props = createPromptBoxProps({
+      value: "A draft",
+      footerStart: (
+        <ComposerControl name="Model">
+          <button type="button">Model</button>
+        </ComposerControl>
+      ),
+      voice,
+    });
+
+    try {
+      const view = renderWithProviders(<PromptBoxInternal {...props} />, {
+        router: true,
+      });
+
+      act(() => resize.triggerObserved());
+      fireEvent.click(
+        screen.getByRole("button", { name: "More composer controls" }),
+      );
+      const mic = screen.getByRole("button", { name: "Start voice input" });
+      expect(mic.closest('[role="dialog"]')).toBeTruthy();
+      fireEvent.click(mic);
+      expect(start).toHaveBeenCalledOnce();
+      view.rerender(
+        <PromptBoxInternal
+          {...props}
+          voice={{ ...voice, state: "recording" }}
+        />,
+      );
+      expect(
+        screen.queryByRole("dialog", { name: "Composer controls" }),
+      ).toBeNull();
+      expect(
+        await screen.findByRole("button", { name: "Cancel recording" }),
+      ).toBeTruthy();
+    } finally {
+      resize.restore();
+      restore();
+    }
+  });
+
   it("reserves split-send chevron width so typing the first character does not jump the toolbar", () => {
     let hasInput = false;
     const resize = installControlledResizeObserver();
