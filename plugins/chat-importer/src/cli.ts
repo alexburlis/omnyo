@@ -14,6 +14,7 @@ import {
   type ImportChatOutput,
   type PreviewChat,
   type PreviewOutput,
+  type TargetProject,
 } from "./contract.js";
 import { nativeProviderIdSchema } from "./host-contract.js";
 import {
@@ -24,6 +25,7 @@ import {
   projectLabel,
   PROVIDER_LABELS,
   selectionPlan,
+  type ChatStatusPlan,
 } from "./service.js";
 
 const OUTPUT_BUDGET_BYTES = PLUGIN_CLI_OUTPUT_MAX_BYTES - 16 * 1024;
@@ -362,7 +364,35 @@ export function runJson(results: readonly ChatImportRunResult[]): string {
   })}\n`;
 }
 
-export function registerCli(api: PluginApi, importer: ChatImporter): void {
+type FileResult = { key: string; project: TargetProject | null } & (
+  | ChatStatusPlan
+  | ImportChatOutput
+);
+
+function fileRow(result: FileResult) {
+  const { status, key, project, threadId } = result;
+  const message = "message" in result ? result.message : result.reason;
+
+  const target =
+    project?.kind === "new"
+      ? `${projectLabel(project)} (${project.path})`
+      : project?.name;
+
+  return (
+    [status, key, target, threadId, message].filter(Boolean).join("\t") + "\n"
+  );
+}
+
+export function registerCli(
+  api: PluginApi,
+  importer: ChatImporter & {
+    codexFile(
+      sourcePath: string,
+      hostId: string | undefined,
+      apply: boolean,
+    ): Promise<FileResult>;
+  },
+): void {
   api.cli.register(
     defineCli({
       name: "chat-import",
@@ -374,6 +404,45 @@ export function registerCli(api: PluginApi, importer: ChatImporter): void {
         run: (input) => ({ exitCode: 0, stdout: input.help }),
       }),
       commands: {
+        file: cliCommand({
+          summary:
+            "Preview a single Codex CLI rollout of any age, or import it with --apply",
+          positionals: [
+            {
+              name: "path",
+              description:
+                "Absolute rollout JSONL path inside this machine's Codex sessions folder",
+              required: true,
+            },
+          ],
+          options: {
+            apply: {
+              type: "boolean",
+              description: "Import this chat as an idle snapshot",
+            },
+            host: HOST_OPTION,
+            json: JSON_OPTION,
+          },
+          async run(input): Promise<PluginCliResult> {
+            const result = await importer.codexFile(
+              input.positionals.path,
+              input.options.host,
+              input.options.apply === true,
+            );
+
+            return {
+              exitCode:
+                input.options.apply &&
+                result.status !== "imported" &&
+                result.status !== "already-imported"
+                  ? 1
+                  : 0,
+              stdout: input.options.json
+                ? JSON.stringify(result) + "\n"
+                : fileRow(result),
+            };
+          },
+        }),
         scan: cliCommand({
           summary: "Count and list chats with messages in the last N days",
           options: {

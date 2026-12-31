@@ -150,6 +150,12 @@ export const scanInputSchema = z
 
 export type ScanInput = z.infer<typeof scanInputSchema>;
 
+const fileScanInputSchema = scanInputSchema
+  .pick({ exclusions: true, resolvePaths: true })
+  .extend({ codexFile: z.string().min(1).max(4096) });
+
+export type FileScanInput = z.infer<typeof fileScanInputSchema>;
+
 export const scanOutputSchema = z
   .object({
     roots: z
@@ -215,6 +221,9 @@ export const chatImporterHostContract = defineRpcContract({
     output: scanOutputSchema,
   },
   stopLive: { input: z.object({}).strict(), output: z.null() },
-  scan: { input: scanInputSchema, output: scanOutputSchema },
+  scan: {
+    input: z.union([scanInputSchema, fileScanInputSchema]),
+    output: scanOutputSchema,
+  },
   readChat: { input: readChatInputSchema, output: readChatOutputSchema },
 });
