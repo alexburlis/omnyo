@@ -242,7 +242,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 :is(.ct-row-link, .ctf-kid) > .ct-dot[data-dot="run"] {
   order: -1;
 }
-.ct-row-link > .ct-dot[data-dot="run"],
+.ct-row-link > .ct-dot,
 .ctf-kid > .ct-dot {
   width: 16px;
   height: 16px;
@@ -399,9 +399,10 @@ html[data-window-focused="false"] .ctf-wait-pulse {
     min-height: 40px;
   }
   padding-inline-start: var(--ct-text);
-  gap: 9px;
+  --ct-title-gap: 9px;
+  gap: var(--ct-title-gap);
 }
-.ct-item[data-kind="chat"] .ct-row-link:has(> .ct-dot, > .ct-agent-badge) {
+.ct-item[data-kind="chat"] .ct-row-link:has(> .ct-dot) {
   padding-inline-start: var(--ct-edge);
 }
 .ct-item[data-kind="chat"] .ct-row-link > :is(.ct-dot, .ct-agent-badge) {
@@ -662,7 +663,8 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   position: relative;
   display: flex;
   align-items: center;
-  gap: calc(var(--spacing) * 1.5);
+  --ct-title-gap: calc(var(--spacing) * 2);
+  gap: var(--ct-title-gap);
   flex: 1;
   min-width: 0;
   min-height: 30px;
@@ -696,7 +698,8 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   margin-inline: calc(var(--spacing) * 0.5);
 }
 .ct-project-items[data-pinned] .ct-row[data-depth="0"] > .ct-row-link {
-  gap: calc(var(--spacing) * 2);
+  --ct-title-gap: calc(var(--spacing) * 2);
+  gap: var(--ct-title-gap);
   padding-block: 0;
   padding-inline-start: calc(var(--spacing) * 2);
 }
@@ -837,6 +840,19 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 .ctf-row-link .ct-unread-dot {
   left: 2px;
+}
+.ctf-row-project:empty {
+  display: none;
+}
+.ctf-row-project:not(:has(> .ctf-row-project-icon)) {
+  order: -1;
+}
+.ctf-row-link:not(:has(.ctf-row-project-icon)) > .ct-unread-dot,
+:is(.ct-row-link, .ctf-kid) > .ct-unread-dot {
+  position: static;
+  flex: none;
+  translate: none;
+  margin-inline: calc(-3px - var(--ct-title-gap) / 2);
 }
 .ct-item-dot {
   flex-shrink: 0;
@@ -1328,7 +1344,8 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   flex: 1;
   min-width: 0;
   min-height: 34px;
-  column-gap: 9px;
+  --ct-title-gap: 9px;
+  column-gap: var(--ct-title-gap);
   align-items: center;
   padding: 6px 9px 6px var(--ct-edge);
   border-radius: inherit;
@@ -1557,7 +1574,8 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ctf-kid {
   display: flex;
   flex: 1;
-  column-gap: calc(var(--spacing) * 2);
+  --ct-title-gap: calc(var(--spacing) * 2);
+  column-gap: var(--ct-title-gap);
   align-items: center;
   min-width: 0;
   height: 26px;
