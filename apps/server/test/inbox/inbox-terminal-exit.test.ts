@@ -2154,4 +2154,162 @@ describe("Codex goal explicit waits", () => {
       });
     },
   );
+
+  it("confirms yieldUntil across post-yield reasoning, final answer, and codex thread/readState/changed and wakes on terminal exit", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      enableWaits(world);
+      const root = seedChat(world);
+      const providerThreadId = world.providerThreadIds.get(root.id)!;
+
+      await ownerSend(world, root.id, "Run merge check");
+      const first = await startSubmittedTurn(world, root.id);
+      const job = seedTerminal(world, root);
+
+      const proposal = await yieldFor(
+        world,
+        first,
+        [{ kind: "terminal", id: job.id }],
+        {},
+        async () => {
+          const scope = turnScope(first.turnId);
+
+          await postDaemonEvents(world, [
+            {
+              threadId: root.id,
+              event: {
+                type: "item/started",
+                threadId: root.id,
+                providerThreadId,
+                scope,
+                item: {
+                  type: "reasoning",
+                  id: "thinking",
+                  summary: [],
+                  content: [],
+                },
+              },
+            },
+            {
+              threadId: root.id,
+              event: {
+                type: "item/reasoning/summaryTextDelta",
+                threadId: root.id,
+                providerThreadId,
+                scope,
+                itemId: "thinking",
+                delta: "Done.",
+              },
+            },
+            {
+              threadId: root.id,
+              event: {
+                type: "item/reasoning/textDelta",
+                threadId: root.id,
+                providerThreadId,
+                scope,
+                itemId: "thinking",
+                delta: "Waiting.",
+              },
+            },
+            {
+              threadId: root.id,
+              event: {
+                type: "item/completed",
+                threadId: root.id,
+                providerThreadId,
+                scope,
+                item: {
+                  type: "reasoning",
+                  id: "thinking",
+                  summary: [],
+                  content: [],
+                },
+              },
+            },
+            {
+              threadId: root.id,
+              event: {
+                type: "item/started",
+                threadId: root.id,
+                providerThreadId,
+                scope,
+                item: {
+                  type: "agentMessage",
+                  id: "closing",
+                  text: "",
+                  phase: "final_answer",
+                },
+              },
+            },
+            {
+              threadId: root.id,
+              event: {
+                type: "item/agentMessage/delta",
+                threadId: root.id,
+                providerThreadId,
+                scope,
+                itemId: "closing",
+                delta: "Waiting for checks.",
+              },
+            },
+            {
+              threadId: root.id,
+              event: {
+                type: "item/completed",
+                threadId: root.id,
+                providerThreadId,
+                scope,
+                item: {
+                  type: "agentMessage",
+                  id: "closing",
+                  text: "Waiting for checks.",
+                  phase: "final_answer",
+                },
+              },
+            },
+          ]);
+
+          seedEvent(harness.deps, {
+            threadId: root.id,
+            scope: threadScope(),
+            type: "provider/unhandled",
+            sequence:
+              getLatestThreadSequence(harness.db, { threadId: root.id }) + 1,
+            data: {
+              providerThreadId,
+              providerId: "codex",
+              rawType: "thread/readState/changed",
+              rawEvent: {
+                jsonrpc: "2.0",
+                method: "thread/readState/changed",
+                params: { threadId: providerThreadId },
+              },
+            },
+          });
+        },
+      );
+
+      expect(proposal.kind).toBe("yielding");
+
+      if (proposal.kind !== "yielding") throw new Error("Expected yielding");
+      expect(getWait(harness.db, proposal.waitId)).toMatchObject({
+        explicitPhase: "waiting",
+        status: "live",
+        ownerTurnId: first.turnId,
+      });
+      expect(getTurnMark(harness.db, root.id, first.turnId)?.endedOutcome).toBe(
+        "yielded",
+      );
+
+      deliverExit(world, job, { exitCode: 0 });
+      await settleDispatch(world);
+      expect(pendingSubmitCount(world, root.id)).toBe(1);
+      const resumed = await startSubmittedTurn(world, root.id);
+      expect(getWait(harness.db, proposal.waitId)?.explicitPhase).toBe(
+        "accepted",
+      );
+      await endTurn(world, resumed, "completed");
+    });
+  });
 });
