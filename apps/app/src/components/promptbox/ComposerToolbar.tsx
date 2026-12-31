@@ -392,21 +392,34 @@ function useToolbarState(
   const slotNodesRef = useRef(new Map<string, HTMLDivElement>());
 
   const register = useCallback((tool: Slot) => {
+    let attached: HTMLDivElement | null = null;
+
     const wrappedMount = (node: HTMLDivElement | null) => {
       const prev = slotNodesRef.current.get(tool.id) ?? null;
+      const prevAttached = attached;
+      attached = node;
 
       if (node !== null) slotNodesRef.current.set(tool.id, node);
-      else slotNodesRef.current.delete(tool.id);
+      else if (
+        prevAttached !== null &&
+        slotNodesRef.current.get(tool.id) === prevAttached
+      )
+        slotNodesRef.current.delete(tool.id);
       tool.mount(node);
 
       if (node !== null && node !== prev) setSlotVersion((v) => v + 1);
     };
 
-    setTools((current) => [...current, { ...tool, mount: wrappedMount }]);
+    const entry: Slot = { ...tool, mount: wrappedMount };
+
+    setTools((current) => [...current, entry]);
 
     return () => {
-      slotNodesRef.current.delete(tool.id);
-      setTools((current) => current.filter((entry) => entry.id !== tool.id));
+      if (attached !== null && slotNodesRef.current.get(tool.id) === attached) {
+        slotNodesRef.current.delete(tool.id);
+      }
+
+      setTools((current) => current.filter((item) => item !== entry));
     };
   }, []);
 
