@@ -220,14 +220,15 @@ rebuild the native dependency, for example `npm rebuild better-sqlite3`.
 
 ## CI And Validation
 
-- Pull requests use local verification. Automatic GitHub workflows target
-  pushes to `main` after merge.
-- [CodeQL](../.github/workflows/codeql.yml) checks the merged code. The
-  [Windows enrollment tests](../.github/workflows/windows-enrollment.yml)
+- Run local verification before merging every pull request.
+- [CodeQL](../.github/workflows/codeql.yml) scans `main` daily at 04:17
+  Europe/Berlin. Manual release preparation can request an exact commit scan.
+  The [Windows enrollment tests](../.github/workflows/windows-enrollment.yml)
   run for changes to enrollment scripts, tests and their workflow.
-- When enabled, [CI](../.github/workflows/ci.yml) runs on qualifying pushes
-  to `main` or by manual dispatch. The Ubuntu job uses Node.js 22 for lint,
-  workspace typechecks, core builds, native overlay checks, root script tests
-  and database regressions.
+- When enabled, [CI](../.github/workflows/ci.yml) runs only for non-draft
+  pull requests from forks into `main` authored by someone other than the
+  repository owner. Documentation-only changes are excluded. The Ubuntu job
+  uses Node.js 22 for lint, workspace typechecks, core builds, native overlay
+  checks, root script tests and database regressions.
 - Run the full sharded workspace suites (`pnpm test:full`) and forkable plugin
   checks (`pnpm check:plugin-forks`) locally or on demand.

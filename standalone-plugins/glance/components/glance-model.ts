@@ -1,5 +1,5 @@
 import type { CardDiff } from "../contract";
-import { cleanOverviewText } from "./overview";
+import { cleanOverviewText, distinctOverviewText } from "./overview";
 import type { LoadedCard, WorkCard } from "./chat-card";
 import { isStatusOnly, type PresentationStatus } from "./presentation";
 import { phaseLabels, readyLabel, statusLabels } from "./shared";
@@ -67,10 +67,8 @@ export function resolveGlanceDisplay(
       : null;
 
   const heading = phase && phase !== "done" ? phaseLabels[phase] : statusLabels[status];
-  const text = cleanOverviewText(raw);
-
-  const headline =
-    text && text !== heading && text !== statusWord && !isStatusOnly(status, text) ? text : null;
+  const text = distinctOverviewText(raw, heading, statusWord);
+  const headline = isStatusOnly(status, text) ? null : text;
 
   const next = action === raw || (kind === "working" && action === "Agent") ? null : action;
 

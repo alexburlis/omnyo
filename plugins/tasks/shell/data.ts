@@ -429,7 +429,7 @@ export function useTasksQuery<T>(
 
     if (
       inFlightMutationsRef.current === 0 &&
-      refetchAfterMutationRef.current &&
+      (refetchAfterMutationRef.current || inFlightRef.current > 0) &&
       mountedRef.current
     ) {
       refetchAfterMutationRef.current = false;

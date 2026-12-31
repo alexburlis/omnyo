@@ -3441,3 +3441,9 @@ export function renderSlot<
     lifecycle: { rerender: rerenderSlot, unmount: unmountSlot },
   };
 }
+
+export {
+  assertStableTransition,
+  type StableTransitionOptions,
+  type StableTransitionTarget,
+} from "./stable-transition.js";
