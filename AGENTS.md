@@ -9,6 +9,11 @@
 - **Retire your worktree at closeout** once clean (`git worktree remove <path>`, never `--force`); keep commits on a named branch.
 - **Checkpoint multi-batch worktrees with a draft PR before ending.** Never leave large refactors uncommitted in a local worktree across days while `main` moves; commit each verified batch and open/update a draft PR, or retire the worktree.
 
+# UI continuity
+
+- Follow [UI continuity](DESIGN.md#ui-continuity) for changes to asynchronous views. Exercise the transition with a held response and a distinct final value. Check intermediate commits and add frame coverage for critical views.
+- Run `pnpm run check:stability` for the focused hidden Chromium check. The native overlay run includes the same fixture, so one full run covers both.
+
 # Window and overlay changes
 
 - Follow [Windows, popovers and clipping](DESIGN.md#windows-popovers-and-clipping) across the app, shared UI, plugins and native hosts. Preserve layout clips, portal escaping content, and verify stacking, reachable controls and topmost dismissal together.

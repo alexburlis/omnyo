@@ -279,6 +279,20 @@ keeps its own timeline and expo curve with its keyframes.
   `@/components/ui/motion` and the host keyframes. They never redefine the
   keyframes or hardcode timings.
 
+### UI continuity
+
+A background refresh preserves the visible item, its position and keyboard focus.
+Show cached content until the new result can replace it. A pending request alone
+never justifies an empty list, loading placeholder, duplicate row or rollback.
+Explicit navigation, deletion and a confirmed empty result can change the
+surface. Test those outcomes separately.
+
+For async views, hold the response, identify an item by its stable ID and return
+a changed label. Check each React commit and each sampled browser frame from the
+cached state through settling. Keep the first failure even if the UI recovers.
+See [Tasks project refresh](plugins/tasks/tests/project-refresh.tsx) for a shared
+fixture using `assertStableTransition` from `@omnyo/plugin-sdk/testing/app`.
+
 ### Guards
 
 - `apps/app/src/components/ui/theme.test.ts` compares the generated durations

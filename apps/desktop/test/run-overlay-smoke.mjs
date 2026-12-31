@@ -16,6 +16,8 @@ const renderer = resolve(desktop, "../app");
 
 const { createServer } = createRequire(join(renderer, "package.json"))("vite");
 
+const stabilityOnly = process.argv.includes("--stability-only");
+
 const cache = join(desktop, "node_modules/.cache");
 
 await mkdir(cache, { recursive: true });
@@ -106,10 +108,16 @@ try {
   const client = server.environments.client;
   await Promise.all(
     [
-      "/src/main.tsx",
-      "/src/app-entry.tsx",
-      "/src/app-entry.css?direct",
-      "/tests/overlay-smoke.jsx",
+      "/tests/stability.css?direct",
+      "/tests/stability.js",
+      ...(stabilityOnly
+        ? []
+        : [
+            "/src/main.tsx",
+            "/src/app-entry.tsx",
+            "/src/app-entry.css?direct",
+            "/tests/overlay-smoke.jsx",
+          ]),
     ].map((url) => client.transformRequest(url)),
   );
   await client.waitForRequestsIdle();
@@ -142,6 +150,7 @@ try {
       "--disable-background-networking",
       "--no-first-run",
       join(out, "smoke.cjs"),
+      ...(stabilityOnly ? ["--stability-only"] : []),
       "http://127.0.0.1:" + address.port,
     ],
 

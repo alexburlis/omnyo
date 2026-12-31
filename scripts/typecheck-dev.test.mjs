@@ -292,6 +292,8 @@ test("global inputs and unknown files broaden the check", async (t) => {
     ["pnpm-lock.yaml", false],
     ["packages/library/src/generated/schema.ts", false],
     ["apps/app/src/Dialog.tsx", true],
+    ["plugins/tasks/shell/data.ts", true],
+    ["packages/plugin-sdk/src/testing/stable-transition.ts", true],
     ["plugins/agent-annotations/page-script.ts", true],
     ["unowned.mjs", false],
   ];

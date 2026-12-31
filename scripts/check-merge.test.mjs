@@ -108,6 +108,8 @@ test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:
   for (const changedFiles of [
     ["apps/app/src/Dialog.tsx"],
     ["apps/desktop/src/main.ts"],
+    ["plugins/tasks/shell/data.ts"],
+    ["packages/plugin-sdk/src/testing/stable-transition.ts"],
     ["pnpm-lock.yaml"],
     ["DESIGN.md"],
   ]) {

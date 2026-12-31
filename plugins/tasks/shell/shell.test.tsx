@@ -10,10 +10,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import {
   makeTask,
-  makeWorkSession,
   rpcInput,
   withTasksTooltipProvider,
 } from "../test-fixtures.js";
+import {
+  checkProjectRefresh,
+  folder,
+  project,
+  PROJECT_ID,
+  seededRpc,
+} from "../tests/project-refresh.js";
 import type { Task } from "../shared/contract.js";
 import type { WorkRoute } from "./routes.js";
 
@@ -70,44 +76,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const PROJECT_ID = "01HZZZZZZZZZZZZZZZZZZZZZP1";
-
 const OTHER_PROJECT_ID = "01HZZZZZZZZZZZZZZZZZZZZZP2";
-
-const FOLDER_ID = "01HZZZZZZZZZZZZZZZZZZZZZF1";
-
-const project = {
-  id: PROJECT_ID,
-  name: "Tasks Plugin",
-  prefix: "TSK",
-  nextTaskNumber: 5,
-  color: "blue",
-  folderId: FOLDER_ID,
-  linkedAppProjectId: null,
-  createdAt: "2026-07-15T00:00:00.000Z",
-};
-
-const folder = {
-  id: FOLDER_ID,
-  name: "omnyo",
-  parentFolderId: null,
-  createdAt: "2026-07-15T00:00:00.000Z",
-};
-
-function seededRpc(overrides: Record<string, unknown> = {}) {
-  return {
-    workSession: () => makeWorkSession(),
-    listProjects: () => ({ projects: [project] }),
-    listFolders: () => ({ folders: [folder] }),
-    listPresets: () => ({ presets: [] }),
-    sidebarSummary: () => ({
-      projects: [{ projectId: PROJECT_ID, taskCount: 3, activeAgentCount: 1 }],
-    }),
-    listTasks: () => ({ tasks: [] }),
-    getTaskByKey: () => ({ task: null }),
-    ...overrides,
-  };
-}
 
 const emptyRpc = seededRpc({
   listProjects: () => ({ projects: [] }),
@@ -841,7 +810,11 @@ describe("tasks app shell", () => {
       expect(slot.getByText("No projects yet")).toBeTruthy();
     });
 
-    it("paints last-known projects before listProjects resolves and never flashes empty", async () => {
+    it("keeps the active sidebar row and heading through every refresh commit", async () => {
+      await checkProjectRefresh();
+    });
+
+    it("restores cached projects on All tasks before applying a rename", async () => {
       window.localStorage.setItem(projectsKey, JSON.stringify([project]));
       window.localStorage.setItem(foldersKey, JSON.stringify([folder]));
       window.localStorage.setItem(summaryKey, JSON.stringify([summary]));
@@ -857,8 +830,9 @@ describe("tasks app shell", () => {
       const page = renderSlot(app.navPanels[0]!, { subPath: "all" }, { rpc });
       expect(panel.getByText(project.name)).toBeTruthy();
       expect(page.queryByText("No projects yet")).toBeNull();
-      projects.resolve({ projects: [project] });
-      await waitFor(() => expect(panel.getByText(project.name)).toBeTruthy());
+      const fresh = { ...project, name: "Renamed Project" };
+      projects.resolve({ projects: [fresh] });
+      await panel.findByText(fresh.name);
       expect(page.queryByText("No projects yet")).toBeNull();
     });
 

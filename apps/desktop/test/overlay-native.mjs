@@ -389,7 +389,36 @@ async function run() {
     }
   }
 
+  async function checkStability() {
+    // INVARIANT: Use a separate document. The plugin test SDK installs its own runtime.
+    await host.loadURL(origin + "/tests/stability.html");
+    await setViewport([1024, 600, 1]);
+
+    const defects = await evaluate(
+      'import(location.origin + "/tests/stability.js").then(m => m.checkStability())',
+    );
+
+    assert.deepEqual(defects, [
+      "lost focus",
+      "opacity dropped",
+      "y moved",
+      "label overflow",
+      "clipped or covered",
+    ]);
+    assert.equal(host.isVisible(), false);
+    console.log(
+      "Tasks project refresh stable. Detected deliberate defects:",
+      defects,
+    );
+  }
+
   try {
+    if (process.argv.includes("--stability-only")) {
+      await checkStability();
+
+      return;
+    }
+
     await loadApp();
 
     const nativeRuns = nativeOverlayRuns();
@@ -448,6 +477,7 @@ async function run() {
       assert.ok(negative.includes(kind));
 
     assert.equal(host.isVisible(), false);
+    await checkStability();
   } finally {
     toastOverlay.destroyAll();
     find.destroyAll();
