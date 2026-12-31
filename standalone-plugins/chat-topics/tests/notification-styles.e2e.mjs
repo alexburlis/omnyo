@@ -50,7 +50,10 @@ async function assertUnreadGutter(page, rowSelector, partSelectors) {
     assert.deepEqual(row.parts, first.parts, `${row.id}: unread rows keep the read row columns`);
 
     if (row.unreadRight !== null)
-      assert.ok(row.unreadRight <= row.lead, `${row.id}: the unread dot leads the row's mark`);
+      assert.ok(
+        row.unreadRight < row.lead && row.lead - row.unreadRight <= 8,
+        `${row.id}: the unread dot sits beside its target`,
+      );
   }
 }
 
@@ -65,7 +68,7 @@ function jRow(state, active) {
   const indicator =
     mark === null || mark === "run"
       ? ""
-      : `<span class="ctf-row-mark" data-dot="${mark}">${mark === "need" ? '<svg data-tone="warning"></svg>' : ""}</span>`;
+      : `<span class="ctf-row-mark" data-dot="${mark}">${mark === "need" ? '<svg width="16" height="16" data-tone="warning"></svg>' : ""}</span>`;
 
   const reply =
     state === "need"
@@ -84,9 +87,11 @@ try {
   for (const width of [200, 280, 360]) {
     for (const working of [false, true]) {
       await page.setContent(
-        `<style>* { box-sizing: border-box; } body { width: ${width}px; margin: 0; } ${css}</style><main data-omnyo-plugin="chat-topics"><div class="ctf-kids-list"><div class="ctf-kid-row" data-active="true"><a class="ctf-kid" href="#child"><span class="ct-dot" data-dot="need"></span>${working ? '<span class="ct-dot" data-dot="run" data-agents="2"></span>' : ""}<span class="ctf-kid-title">Ordinary child title with enough text to truncate</span></a><div class="ct-rail"><time class="ct-age">2d</time></div></div></div></main>`,
+        `<style>* { box-sizing: border-box; } body { width: ${width}px; margin: 0; } ${css}</style><main data-omnyo-plugin="chat-topics"><div class="ctf-kids-list"><div class="ctf-kid-row" data-active="true"><a class="ctf-kid" href="#child"><span class="ct-dot" data-dot="need"></span>${working ? '<span class="ct-dot" data-dot="run" data-agents="2"></span>' : UNREAD_DOT}<span class="ctf-kid-title">Ordinary child title with enough text to truncate</span></a><div class="ct-rail"><time class="ct-age">2d</time></div></div></div></main>`,
       );
       await page.locator(".ctf-kid").focus();
+
+      if (!working) await assertUnreadGutter(page, ".ctf-kid-row", [".ctf-kid-title"]);
 
       const bounds = await page.locator(".ctf-kid").evaluate((link) => {
         const row = link.getBoundingClientRect();
@@ -166,6 +171,17 @@ try {
   );
 
   await assertUnreadGutter(page, ".ctf-row", [".ctf-row-project", ".ctf-title"]);
+
+  const projects = page.locator(".ctf-row-project");
+  await projects.evaluateAll((nodes) =>
+    nodes.forEach((node) => node.querySelector(".ctf-row-project-icon").remove()),
+  );
+  await assertUnreadGutter(page, ".ctf-row:not([data-working])", [".ctf-title"]);
+  await projects.evaluateAll((nodes) =>
+    nodes.forEach((node) => {
+      node.insertAdjacentHTML("afterbegin", '<span class="ctf-row-project-icon"></span>');
+    }),
+  );
 
   const titleWeights = () =>
     page.locator(".ct-row, .ctf-row").evaluateAll((rows) =>

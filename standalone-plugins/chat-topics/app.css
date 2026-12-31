@@ -724,7 +724,8 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   position: relative;
   display: flex;
   align-items: center;
-  gap: calc(var(--spacing) * 1.5);
+  --ct-title-gap: calc(var(--spacing) * 1.5);
+  gap: var(--ct-title-gap);
   flex: 1;
   min-width: 0;
   min-height: 30px;
@@ -899,6 +900,26 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 .ctf-row-link .ct-unread-dot {
   left: 2px;
+}
+.ctf-row-project:empty {
+  display: none;
+}
+.ctf-row-project:not(:has(> .ctf-row-project-icon)) {
+  order: -1;
+}
+.ctf-row-link:has(> .ctf-row-project:not(:empty)):not(:has(.ctf-row-project-icon)) > .ct-unread-dot,
+:is(.ct-row-link, .ctf-kid) > .ct-dot ~ .ct-unread-dot {
+  position: static;
+  flex: none;
+  translate: none;
+}
+:is(.ct-row-link, .ctf-kid) > .ct-dot:first-child:not([data-dot="run"]),
+:is(.ct-row-link, .ctf-kid):has(> .ct-dot[data-dot="run"]:first-child)::before {
+  margin-inline-end: 6px;
+}
+:is(.ct-row-link, .ctf-kid) > .ct-dot ~ .ct-unread-dot {
+  margin-inline-start: calc(-6px - var(--ct-title-gap) / 2);
+  margin-inline-end: calc(var(--ct-title-gap) / -2);
 }
 .ct-item-dot {
   flex-shrink: 0;
@@ -1672,7 +1693,8 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ctf-kid {
   display: flex;
   flex: 1;
-  column-gap: calc(var(--spacing) * 2);
+  --ct-title-gap: calc(var(--spacing) * 2);
+  column-gap: var(--ct-title-gap);
   align-items: center;
   min-width: 0;
   height: 26px;
