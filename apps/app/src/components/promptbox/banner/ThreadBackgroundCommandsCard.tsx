@@ -324,7 +324,13 @@ function BackgroundCommandsCard({
 
   const primary = commands[0];
   const useCompactSummary = isCompactCard ?? isCompactViewport;
-  const summarize = !primary || childThreads.length > 0 || useCompactSummary;
+
+  const summarize =
+    !showWorkingTime ||
+    !primary ||
+    childThreads.length > 0 ||
+    useCompactSummary;
+
   const canExpand = summarize || commands.length > 1;
   const expandedRows = summarize ? commands : commands.slice(1);
 
@@ -415,9 +421,11 @@ function BackgroundCommandsCard({
                 {model}
               </span>
             ) : null}
-            <span className="shrink-0 whitespace-nowrap tabular-nums text-subtle-foreground">
-              <LiveDurationText startedAt={row.startedAt} />
-            </span>
+            {showWorkingTime ? (
+              <span className="shrink-0 whitespace-nowrap tabular-nums text-subtle-foreground">
+                <LiveDurationText startedAt={row.startedAt} />
+              </span>
+            ) : null}
           </div>
         );
       })}
@@ -431,7 +439,7 @@ function BackgroundCommandsCard({
     drawerGroup: "live",
     tone: state === "pending" ? "warning" : "active",
     badgeCount: commands.length + childThreads.length,
-    version: `${childThreads.map((c) => [c.id, c.title, c.progress, c.resumes].join(":")).join("|")}:${state}:${label}:${commands.length}:${childThreads.length}:${foregroundActivity?.label ?? ""}`,
+    version: `${showWorkingTime}:${childThreads.map((c) => [c.id, c.title, c.progress, c.resumes].join(":")).join("|")}:${state}:${label}:${commands.length}:${childThreads.length}:${foregroundActivity?.label ?? ""}`,
     renderStrip: ({ drawerOpen, toggleDrawer }) => (
       <ComposerStripButton
         drawerOpen={drawerOpen}
@@ -669,7 +677,7 @@ function BackgroundCommandsCard({
                         </span>
                       ) : null}
                       <span className="shrink-0 whitespace-nowrap tabular-nums text-subtle-foreground">
-                        {isExpanded ? (
+                        {isExpanded && showWorkingTime ? (
                           <LiveDurationText startedAt={row.startedAt} />
                         ) : null}
                       </span>

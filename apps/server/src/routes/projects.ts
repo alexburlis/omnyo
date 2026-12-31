@@ -11,6 +11,7 @@ import {
   deleteMachineEnvironmentVariable,
 } from "../services/machines/environment-storage.js";
 import { createHash } from "node:crypto";
+import { parseSingleByteRange } from "../services/hosts/file-byte-range.js";
 import { listSharedThreadAttachments } from "../services/threads/shared-thread-attachments.js";
 import { createRawFileHeaders } from "../services/hosts/raw-file-headers.js";
 import {
@@ -79,6 +80,7 @@ import {
   copyProjectAttachments,
   readAttachmentMetadata,
   readAttachmentBytes,
+  streamAttachmentBytes,
   retainProjectAttachments,
   storeAttachment,
 } from "../services/projects/attachments.js";
@@ -1669,6 +1671,47 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       createRawFileHeaders({ mimeType: responseMimeType }).forEach(
         (value, key) => headers.set(key, value),
       );
+    }
+
+    if (thumbnail === null && responseMimeType === "application/pdf") {
+      const size = metadata.sizeBytes;
+      headers.set("accept-ranges", "bytes");
+      const ifRange = context.req.header("if-range");
+
+      const range =
+        context.req.method === "GET" && (!ifRange || ifRange === metadata.etag)
+          ? parseSingleByteRange(context.req.header("range") ?? "", size)
+          : undefined;
+
+      if (range === "unsatisfiable") {
+        headers.set("content-range", `bytes */${size}`);
+        headers.set("content-length", "0");
+
+        return new Response(null, { status: 416, headers });
+      }
+
+      if (range) {
+        headers.set(
+          "content-range",
+          `bytes ${range.start}-${range.end}/${size}`,
+        );
+      }
+
+      headers.set(
+        "content-length",
+        String(range ? range.end - range.start + 1 : size),
+      );
+
+      const body =
+        context.req.method === "HEAD" || !size
+          ? null
+          : await streamAttachmentBytes(
+              metadata,
+              range,
+              context.req.raw.signal,
+            );
+
+      return new Response(body, { status: range ? 206 : 200, headers });
     }
 
     const content = thumbnail?.content ?? (await readAttachmentBytes(metadata));

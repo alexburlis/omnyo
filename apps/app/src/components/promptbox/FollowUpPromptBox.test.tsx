@@ -672,7 +672,7 @@ describe("FollowUpPromptBox", () => {
         expect(screen.getByText("2 queued messages")).toBeTruthy();
         expect(prompt.contains(machine)).toBe(true);
         expect(machine.closest("[data-promptbox-action-row]")).toBeTruthy();
-        expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
+        expect(screen.queryByText("Context window")).toBeNull();
         expect(
           screen.getAllByRole("button", { name: "Permission mode" }),
         ).toHaveLength(1);
@@ -749,6 +749,32 @@ describe("FollowUpPromptBox", () => {
       }
     },
   );
+
+  it("keeps the two-tap archive control in the phone action row in Minimalist", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    mocks.isCompactViewport = true;
+
+    try {
+      render(
+        <Provider>
+          <FollowUpPromptBox
+            {...createFollowUpPromptBoxProps({ kind: "ready" })}
+            mobileArchiveAction={<button type="button">Phone archive</button>}
+          />
+        </Provider>,
+      );
+      expect(
+        screen
+          .getByRole("button", { name: "Phone archive" })
+          .closest("[data-promptbox-action-row]"),
+      ).toBeTruthy();
+      expect(
+        document.querySelector("[data-composer-strip-action-only]"),
+      ).toBeNull();
+    } finally {
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
 
   it("keeps the phone machine inside the prompt even without plugin status", async () => {
     mocks.isCompactViewport = true;

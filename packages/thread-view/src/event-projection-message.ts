@@ -136,6 +136,7 @@ export interface EventProjectionUserMessage extends EventProjectionMessageBase {
 
 export interface EventProjectionAssistantTextMessage extends EventProjectionMessageBase {
   kind: "assistant-text";
+  phase?: "commentary" | "final_answer";
   text: string;
   status: Extract<EventProjectionMessageStatus, "streaming" | "completed">;
   isLegacyUserMessage?: boolean;

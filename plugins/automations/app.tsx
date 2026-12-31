@@ -1436,31 +1436,37 @@ export default definePluginApp((app) => {
     icon: "Bot",
     run: messageBot,
   });
-  app.slots.threadPanelAction({
+
+  const privateAskAction = {
     id: privateAskPanel,
     title: "Ask a bot privately",
-    icon: "Bot",
+    icon: "SquareLock02",
+  };
+
+  app.slots.threadPanelAction({
+    ...privateAskAction,
     component: PrivateAskPanel,
   });
   app.slots.messageAction({
-    id: privateAskPanel,
-    title: "Ask a bot privately",
-    icon: "Bot",
+    ...privateAskAction,
     async run(context) {
       if (!(await openPrivateAsk(context)))
         toast.error("Select a unique excerpt or open Private Ask without it.");
     },
   });
-  app.slots.threadPanelAction({
+
+  const bugReportAction = {
     id: reportPanel,
     title: "Draft a bug report",
-    icon: "Bot",
+    icon: "Bug",
+  };
+
+  app.slots.threadPanelAction({
+    ...bugReportAction,
     component: ReportPanel,
   });
   app.slots.messageAction({
-    id: reportPanel,
-    title: "Draft a bug report",
-    icon: "Bot",
+    ...bugReportAction,
     async run(context) {
       if (!(await openReport(context)))
         toast.error(

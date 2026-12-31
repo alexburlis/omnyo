@@ -1372,6 +1372,70 @@ describe("useThreadDetailBootstrap", () => {
     expect(sdk.threads.get).not.toHaveBeenCalled();
   });
 
+  it("refreshes a moved chat after invalidation even with a recent bootstrap", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const previous = { ...THREAD_WITH_INCLUDES, environmentId: "before" };
+    const key = threadQueryKey(previous.id);
+    queryClient.setQueryData(
+      threadDetailBootstrapQueryKey(previous.id),
+      previous,
+    );
+    queryClient.setQueryData(key, previous);
+    vi.mocked(sdk.threads.get).mockResolvedValue({
+      ...previous,
+      environmentId: "after",
+      updatedAt: previous.updatedAt + 1,
+    });
+    const { result } = renderHook(() => useThread(previous.id), { wrapper });
+    expect(result.current.data?.environmentId).toBe("before");
+    expect(sdk.threads.get).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: key });
+    });
+    await waitFor(() =>
+      expect(result.current.data?.environmentId).toBe("after"),
+    );
+    await act(async () => {
+      await result.current.refetch();
+    });
+    expect(queryClient.getQueryData(key)).toMatchObject({
+      environmentId: "after",
+    });
+  });
+
+  it("does not reuse a pending bootstrap after a move invalidates the thread", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const previous = { ...THREAD_WITH_INCLUDES, environmentId: "before" };
+    const key = threadQueryKey(previous.id);
+    queryClient.setQueryData(key, previous);
+    const pending = createDeferredPromise<ThreadWithIncludesResponse>();
+
+    const bootstrap = queryClient.prefetchQuery({
+      queryKey: threadDetailBootstrapQueryKey(previous.id),
+      queryFn: () => pending.promise,
+    });
+
+    vi.mocked(sdk.threads.get).mockResolvedValue({
+      ...previous,
+      environmentId: "after",
+      updatedAt: previous.updatedAt + 1,
+    });
+    const { result } = renderHook(() => useThread(previous.id), { wrapper });
+    await act(async () => {
+      const refresh = queryClient.invalidateQueries({
+        queryKey: key,
+        exact: true,
+      });
+
+      pending.resolve(previous);
+      await Promise.all([bootstrap, refresh]);
+    });
+    await waitFor(() =>
+      expect(result.current.data?.environmentId).toBe("after"),
+    );
+  });
+
   it("refreshes the thread read for an old cached bootstrap", async () => {
     const { queryClient, wrapper } = createQueryClientTestHarness();
     queryClient.setQueryData(

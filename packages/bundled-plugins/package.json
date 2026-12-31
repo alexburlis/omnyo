@@ -27,7 +27,6 @@
     "omnyo-plugin-keep-awake": "workspace:*",
     "omnyo-plugin-memory": "workspace:*",
     "omnyo-plugin-monaco-editor": "workspace:*",
-    "omnyo-plugin-pdf-preview": "workspace:*",
     "omnyo-plugin-plugin-api-docs": "workspace:*",
     "omnyo-plugin-omnyo--provider-acp-next": "workspace:*",
     "omnyo-plugin-provider-claude-code": "workspace:*",

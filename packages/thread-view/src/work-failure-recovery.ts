@@ -29,28 +29,35 @@ export interface WorkFailureRecoverySummary {
   interruptedCount: number;
 }
 
-function recordFailure(counts: Map<string, number>, key: string): void {
-  counts.set(key, (counts.get(key) ?? 0) + 1);
+function recordFailure(
+  groups: Map<string, WorkFailureStep[]>,
+  key: string,
+  step: WorkFailureStep,
+): void {
+  const group = groups.get(key);
+
+  if (group) group.push(step);
+  else groups.set(key, [step]);
 }
 
 class PendingFailures {
-  exploration = 0;
-  investigation = 0;
-  fileChange = 0;
-  build = 0;
-  ship = 0;
-  testOnly = 0;
-  errors = 0;
-  readonly tools = new Map<string, number>();
-  readonly executables = new Map<string, number>();
+  readonly exploration: WorkFailureStep[] = [];
+  readonly investigation: WorkFailureStep[] = [];
+  readonly fileChange: WorkFailureStep[] = [];
+  readonly build: WorkFailureStep[] = [];
+  readonly ship: WorkFailureStep[] = [];
+  readonly testOnly: WorkFailureStep[] = [];
+  readonly errors: WorkFailureStep[] = [];
+  readonly tools = new Map<string, WorkFailureStep[]>();
+  readonly executables = new Map<string, WorkFailureStep[]>();
 
   get needsPhase(): boolean {
     return (
-      this.investigation > 0 ||
-      this.fileChange > 0 ||
-      this.build > 0 ||
-      this.ship > 0 ||
-      this.testOnly > 0 ||
+      this.investigation.length > 0 ||
+      this.fileChange.length > 0 ||
+      this.build.length > 0 ||
+      this.ship.length > 0 ||
+      this.testOnly.length > 0 ||
       this.tools.size > 0 ||
       this.executables.size > 0
     );
@@ -58,11 +65,15 @@ class PendingFailures {
 
   get unrecoveredWork(): number {
     let count =
-      this.fileChange + this.build + this.ship + this.testOnly + this.errors;
+      this.fileChange.length +
+      this.build.length +
+      this.ship.length +
+      this.testOnly.length +
+      this.errors.length;
 
-    for (const n of this.tools.values()) count += n;
+    for (const n of this.tools.values()) count += n.length;
 
-    for (const n of this.executables.values()) count += n;
+    for (const n of this.executables.values()) count += n.length;
 
     return count;
   }
@@ -74,34 +85,34 @@ class PendingFailures {
 
         return;
       case "file-change":
-        this.fileChange = 0;
-        this.investigation = 0;
-        this.exploration = 0;
+        this.fileChange.length = 0;
+        this.investigation.length = 0;
+        this.exploration.length = 0;
 
         return;
       case "exploration":
-        this.investigation = 0;
-        this.exploration = 0;
+        this.investigation.length = 0;
+        this.exploration.length = 0;
 
         return;
       case "command":
-        this.exploration = 0;
+        this.exploration.length = 0;
 
         if (phase === "test") {
-          this.testOnly = 0;
+          this.testOnly.length = 0;
           this.tools.clear();
           this.executables.clear();
         }
 
         if (phase === "test" || phase === "build") {
-          this.fileChange = 0;
-          this.build = 0;
-          this.investigation = 0;
+          this.fileChange.length = 0;
+          this.build.length = 0;
+          this.investigation.length = 0;
         }
 
-        if (phase === "investigate") this.investigation = 0;
+        if (phase === "investigate") this.investigation.length = 0;
 
-        if (phase === "ship") this.ship = 0;
+        if (phase === "ship") this.ship.length = 0;
 
         if (this.executables.size > 0) {
           const executable = extractPrimaryShellExecutable(step.command ?? "");
@@ -119,39 +130,39 @@ class PendingFailures {
   add(step: WorkFailureStep, phase: CommandPhase | null): void {
     switch (step.category) {
       case "command": {
-        if (phase === "investigate") this.investigation += 1;
-        else if (phase === "build") this.build += 1;
-        else if (phase === "ship") this.ship += 1;
-        else if (phase === "test") this.testOnly += 1;
+        if (phase === "investigate") this.investigation.push(step);
+        else if (phase === "build") this.build.push(step);
+        else if (phase === "ship") this.ship.push(step);
+        else if (phase === "test") this.testOnly.push(step);
         else {
           const executable = extractPrimaryShellExecutable(step.command ?? "");
 
-          if (executable === null) this.testOnly += 1;
-          else recordFailure(this.executables, executable);
+          if (executable === null) this.testOnly.push(step);
+          else recordFailure(this.executables, executable, step);
         }
 
         return;
       }
 
       case "exploration":
-        this.exploration += 1;
+        this.exploration.push(step);
 
         return;
       case "file-change":
-        this.fileChange += 1;
+        this.fileChange.push(step);
 
         return;
       case "tool":
-        if (step.toolName === undefined) this.testOnly += 1;
-        else recordFailure(this.tools, step.toolName);
+        if (step.toolName === undefined) this.testOnly.push(step);
+        else recordFailure(this.tools, step.toolName, step);
 
         return;
       case "other":
-        this.testOnly += 1;
+        this.testOnly.push(step);
 
         return;
       case "error":
-        this.errors += 1;
+        this.errors.push(step);
 
         return;
     }
@@ -160,6 +171,7 @@ class PendingFailures {
 
 export function analyzeWorkFailureRecovery(
   steps: readonly WorkFailureStep[],
+  onUnrecovered?: (step: WorkFailureStep) => void,
 ): WorkFailureRecoverySummary {
   let totalFailed = 0;
   let interruptedCount = 0;
@@ -216,13 +228,35 @@ export function analyzeWorkFailureRecovery(
       pending.add(step, phase);
     }
 
-    if (i >= lastFailure && pending.exploration === 0 && !pending.needsPhase) {
+    if (
+      i >= lastFailure &&
+      pending.exploration.length === 0 &&
+      !pending.needsPhase
+    ) {
       break;
     }
   }
 
+  if (onUnrecovered) {
+    for (const group of [
+      pending.exploration,
+      pending.investigation,
+      pending.fileChange,
+      pending.build,
+      pending.ship,
+      pending.testOnly,
+      pending.errors,
+      ...pending.tools.values(),
+      ...pending.executables.values(),
+    ]) {
+      for (const step of group) onUnrecovered(step);
+    }
+  }
+
   const unrecoveredWork = pending.unrecoveredWork;
-  const unrecoveredExploration = pending.exploration + pending.investigation;
+
+  const unrecoveredExploration =
+    pending.exploration.length + pending.investigation.length;
 
   return {
     totalFailed,

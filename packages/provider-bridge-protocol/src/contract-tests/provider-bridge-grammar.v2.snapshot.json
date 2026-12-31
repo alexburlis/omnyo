@@ -185,7 +185,8 @@
   "itemShapes": {
     "agentMessage": {
       "type": "required",
-      "text": "required"
+      "text": "required",
+      "phase": "optional"
     },
     "backgroundTask": {
       "type": "required",

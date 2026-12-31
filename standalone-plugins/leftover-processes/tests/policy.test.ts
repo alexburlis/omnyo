@@ -247,6 +247,20 @@ describe("hasOpenWork", () => {
     expect(hasOpenWork({ ...closed, primary: { reason: { code: "run-failed" } } })).toBe(false);
   });
 
+  it("only lets verified archive pauses through for process cleanup", () => {
+    const paused = {
+      ...closed,
+      primary: { reason: { code: "archive-suggestions-paused" } },
+      postponement: { reason: "Archive suggestions paused." },
+    };
+
+    expect(hasOpenWork(paused, "process")).toBe(false);
+    expect(hasOpenWork(paused)).toBe(true);
+    expect(hasOpenWork({ ...paused, primary: { reason: { code: "postponed" } } }, "process")).toBe(
+      true,
+    );
+  });
+
   it.each<[string, Partial<WorkEvidence>]>([
     ["background activity", { activity: [{ id: "command:1" }] }],
     ["an open wait", { waits: [{ id: "wait:1" }] }],
@@ -255,6 +269,7 @@ describe("hasOpenWork", () => {
     ["unverified ownership", { primary: { reason: { code: "unverified-work" } } }],
   ])("reports open work for %s", (_name, evidence) => {
     expect(hasOpenWork({ ...closed, ...evidence })).toBe(true);
+    expect(hasOpenWork({ ...closed, ...evidence }, "process")).toBe(true);
   });
 });
 

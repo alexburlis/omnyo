@@ -1,4 +1,4 @@
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import {
   ActionMenuCheckboxItem,
   ActionMenuSub,
@@ -7,6 +7,8 @@ import {
   type ActionMenuSurface,
 } from "@omnyo/shared-ui/action-menu-items";
 import {
+  interfaceDetailAtom,
+  presetValue,
   interfaceGroups,
   interfaceOptionAtom,
   optionLabels,
@@ -21,6 +23,7 @@ function Option({
   id: InterfaceOption;
   surface?: ActionMenuSurface;
 }) {
+  const detail = useAtomValue(interfaceDetailAtom);
   const [enabled, setEnabled] = useAtom(interfaceOptionAtom(id));
 
   return surface ? (
@@ -35,11 +38,20 @@ function Option({
     <label className="flex cursor-pointer items-center gap-2 py-1 text-sm">
       <input
         type="checkbox"
+        aria-label={optionLabels[id]}
         className="accent-foreground"
         checked={enabled}
         onChange={(event) => setEnabled(event.target.checked)}
       />
       {optionLabels[id]}
+      {enabled !== presetValue(id, detail) ? (
+        <span
+          aria-hidden="true"
+          className="ml-auto text-xs text-muted-foreground"
+        >
+          Changed
+        </span>
+      ) : null}
     </label>
   );
 }

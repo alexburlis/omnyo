@@ -899,3 +899,11 @@ export function allThreadTabsQueryKeyPrefix() {
 export function threadContinuationQueryKey(threadId: string) {
   return ["threadContinuations", threadId] as const;
 }
+
+export function projectIconQueryKey(
+  projectId: string,
+  hostId: string | null,
+  path: string | null,
+) {
+  return ["sidebar-project-icon", projectId, hostId, path] as const;
+}

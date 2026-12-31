@@ -117,6 +117,11 @@ export function projectAssistantAndReasoningEvent(
       identity: assistantIdentity,
       meta: args.meta,
       mode: "final",
+      ...(args.decoded.type === "item/completed" &&
+      args.decoded.item.type === "agentMessage" &&
+      args.decoded.item.phase
+        ? { phase: args.decoded.item.phase }
+        : {}),
       state: args.state,
       text: parseAssistantFinalText(args.decoded),
     })

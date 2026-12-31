@@ -4,7 +4,12 @@ import {
   type SubmissionReceipt,
   type SubmitRequest,
 } from "@omnyo/server-contract";
-import { outboxConversationKey, type OutboxEntry } from "./send-outbox-entry";
+import { createRandomUuid } from "../random-uuid";
+import {
+  outboxConversationKey,
+  resolveOutboxAlias,
+  type OutboxEntry,
+} from "./send-outbox-entry";
 import type { SendOutboxStore } from "./send-outbox-store";
 
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
@@ -211,12 +216,11 @@ export async function drainSendOutbox(
   const blocked = new Set<string>();
   const delivered: DeliveredOutboxEntry[] = [];
 
-  for (const entry of entries) {
+  for (const pendingEntry of entries) {
+    const entry = await resolveOutboxAlias(pendingEntry, deps.store.readAlias);
     const conversation = outboxConversationKey(entry.action);
 
-    if (blocked.has(conversation)) {
-      continue;
-    }
+    if (blocked.has(conversation)) continue;
 
     if (entry.state.kind === "paused") {
       blocked.add(conversation);
@@ -226,27 +230,22 @@ export async function drainSendOutbox(
     let threadId: string | null = null;
 
     if (entry.action.kind === "thread-message") {
-      if ("threadId" in entry.action.target) {
-        threadId = entry.action.target.threadId;
-      } else {
-        threadId = await deps.store.readAlias(
-          entry.action.target.pendingChatId,
-        );
+      if ("pendingChatId" in entry.action.target) {
+        blocked.add(conversation);
 
-        if (threadId === null) {
-          blocked.add(conversation);
-
-          if (!pendingCreations.has(entry.action.target.pendingChatId)) {
-            await deps.store.setState(entry.submissionId, {
-              kind: "paused",
-              code: "chat_not_created",
-              message: "The chat this message was written for was not created.",
-            });
-          }
-
-          continue;
+        if (!pendingCreations.has(conversation)) {
+          await deps.store.setState(entry.submissionId, {
+            kind: "paused",
+            pauseId: createRandomUuid(),
+            code: "chat_not_created",
+            message: "The chat this message was written for was not created.",
+          });
         }
+
+        continue;
       }
+
+      threadId = entry.action.target.threadId;
     }
 
     try {
@@ -282,6 +281,7 @@ export async function drainSendOutbox(
 
       await deps.store.setState(entry.submissionId, {
         kind: "paused",
+        pauseId: createRandomUuid(),
         code: failure.code,
         message: failure.message,
       });
@@ -352,7 +352,7 @@ export function createSendOutboxDrainer(
 
     try {
       const result = await deps.withDrainLock(() => drainSendOutbox(deps));
-      outcome = result?.outcome;
+      outcome = result?.outcome ?? "retry";
     } catch {
       // INVARIANT: A rejected lock or storage operation must release the draining state.
       outcome = "retry";

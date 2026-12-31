@@ -139,6 +139,18 @@ export const overlayRegistry = [
     minActions: 2,
   },
   {
+    id: "MachineHistory",
+    kind: "surface",
+    sites: [
+      components +
+        "/promptbox/ThreadExecutionMachine.tsx#ThreadExecutionMachine PopoverContent",
+    ],
+    selector: '[aria-label="Move history"]',
+    text: "because Mac Studio was full.",
+    minActions: 2,
+    trigger: '[aria-label="Execution machine: MacBook Pro"]',
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [

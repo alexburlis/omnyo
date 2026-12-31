@@ -2359,6 +2359,17 @@ describe("newest-first inbox snapshot ordering", () => {
       }),
     );
 
+    oldRun.affectedSubchats = [
+      { threadId: "run-child", title: "Run child", reason: "Offline" },
+    ];
+    oldIncident.affectedSubchats = [
+      {
+        threadId: "incident-child",
+        title: "Incident child",
+        reason: "Stopped",
+      },
+    ];
+
     const snapshot = buildInboxSnapshot({
       entries: [oldRun, newRun, oldIncident, newIncident],
       now: 1000,
@@ -2370,6 +2381,12 @@ describe("newest-first inbox snapshot ordering", () => {
       "inc-new",
       "run-new",
     ]);
+    expect(snapshot.inbox[0]?.affectedSubchats).toEqual(
+      oldIncident.affectedSubchats,
+    );
+    expect(snapshot.inbox[1]?.affectedSubchats).toEqual(
+      oldRun.affectedSubchats,
+    );
     expect(snapshot.inbox[0]?.sortAt).toBe(700);
     expect(snapshot.inbox[0]?.incident?.members.map((m) => m.threadId)).toEqual(
       ["inc-new", "inc-old"],

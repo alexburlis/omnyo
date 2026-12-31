@@ -482,6 +482,7 @@ type ExpectedThreadsKey =
   | "experimental_recoverCheckout"
   | "experimental_continuationState"
   | "experimental_continuations"
+  | "experimental_listMachineMoves"
   | "experimental_listIdleMachines"
   | "experimental_moveIdle"
   | "experimental_listStartMachines"

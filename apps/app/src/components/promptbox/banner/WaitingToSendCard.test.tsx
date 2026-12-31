@@ -106,12 +106,39 @@ describe("WaitingToSendCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("requires a fresh confirmation if the same message fails again", () => {
+    const card = (pauseId: string) => (
+      <WaitingToSendCard
+        entries={[
+          entry("sub_00000000000000000000000000000003", "Next task", {
+            kind: "paused",
+            pauseId,
+            code: "denied",
+            message: "Denied",
+          }),
+        ]}
+      />
+    );
+
+    const { rerender } = render(card("first"));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(
+      screen.getByText("Later messages in this chat may send immediately."),
+    ).not.toBeNull();
+    rerender(card("next"));
+    expect(
+      screen.queryByRole("button", { name: "Confirm discard" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Discard" })).not.toBeNull();
+  });
+
   it("shows why a message was not sent and lets the person try again or discard it", () => {
     render(
       <WaitingToSendCard
         entries={[
           entry("sub_00000000000000000000000000000002", "Summarise changes", {
             kind: "paused",
+            pauseId: "pause-a",
             code: "thread_not_found",
             message: "Thread not found",
           }),
@@ -128,9 +155,11 @@ describe("WaitingToSendCard", () => {
 
     expect(outbox.retryOutboxEntry).toHaveBeenCalledWith(
       "sub_00000000000000000000000000000002",
+      "pause-a",
     );
     expect(outbox.discardOutboxEntry).toHaveBeenCalledWith(
       "sub_00000000000000000000000000000002",
+      "pause-a",
     );
   });
 });

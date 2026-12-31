@@ -27,6 +27,23 @@ async function file(root: string, name: string) {
 }
 
 describe("discoverProjectIcons", () => {
+  it("keeps the root icon when earlier paths fill the limit", async () => {
+    const root = await fixture();
+    await runGit(["init", "-q"], { cwd: root });
+    await file(root, "assets/icon.png");
+    await file(root, "icon.png");
+    await runGit(["add", "."], { cwd: root });
+
+    const result = await discoverProjectIcons({
+      root,
+      excludeNames: [],
+      limit: 1,
+    });
+
+    expect(result.files.map((file) => file.path)).toEqual(["icon.png"]);
+    expect(result.truncated).toBe(true);
+  });
+
   it("does not crawl untracked generated trees inside repositories without icons", async () => {
     const root = await fixture();
     await runGit(["init", "-q"], { cwd: root });

@@ -94,6 +94,54 @@ function isWorking(node: ChatNode): boolean {
   return node.state === "run" || hasOwnActivity(node.thread);
 }
 
+function awaitingParent(node: ChatNode): boolean {
+  return (
+    node.parentId !== null &&
+    !node.continuation &&
+    node.thread.originKind === null &&
+    node.thread.work?.waits.some(
+      ({ id, actor }) =>
+        id.startsWith("parent-question:") && actor.kind === "thread" && actor.id === node.parentId,
+    ) === true
+  );
+}
+
+export function subchatStatus(node: ChatNode | undefined) {
+  if (!node || node.own === "need" || node.own === "failed" || node.own === "blk") return null;
+
+  if (awaitingParent(node)) return { kind: "parent", text: "Waiting for parent" } as const;
+
+  let helping = 0;
+  let running = 0;
+
+  for (const child of node.children) {
+    if (child.continuation || child.thread.originKind !== null || child.thread.shelvedAt !== null)
+      continue;
+
+    if (awaitingParent(child)) helping++;
+    else if (child.state === "run" || hasOwnActivity(child.thread)) running++;
+  }
+
+  if (helping > 0) {
+    return {
+      kind: "helping",
+      text: `Helping ${helping} sub-chat${helping === 1 ? "" : "s"}`,
+    } as const;
+  }
+
+  if (
+    running === 0 ||
+    hasOwnActivity(node.thread) ||
+    ["active", "starting", "stopping"].includes(node.thread.status)
+  )
+    return null;
+
+  return {
+    kind: "children",
+    text: `Waiting on ${running} sub-chat${running === 1 ? "" : "s"}`,
+  } as const;
+}
+
 export function showsUnread(node: ChatNode): boolean {
   return node.thread.isUnread && !isWorking(node);
 }

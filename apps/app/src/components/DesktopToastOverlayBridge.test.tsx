@@ -95,6 +95,7 @@ describe("DesktopToastOverlayBridge", () => {
     toaster.dataset.xPosition = "right";
 
     const pluginToast = toaster.appendChild(document.createElement("li"));
+    pluginToast.className = "omnyo-chat-toast";
     pluginToast.dataset.sonnerToast = "";
     pluginToast.dataset.yPosition = "top";
     pluginToast.dataset.mounted = "true";
@@ -138,7 +139,7 @@ describe("DesktopToastOverlayBridge", () => {
       tone: "default",
       title: "Check overflow",
       description: "Merged in 1.0.400",
-      actions: [{ index: 0, label: "Open chat", emphasis: "soft" }],
+      actions: [{ index: 0, label: "Open chat", emphasis: "card" }],
       x: 12,
       y: 12,
       width: 320,

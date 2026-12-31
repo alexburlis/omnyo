@@ -1,3 +1,4 @@
+import { resolveParentQuestion } from "./parent-question.js";
 import {
   supersedeQueuedRetriesInTransaction,
   appendStoredThreadEventsInTransaction,
@@ -628,6 +629,12 @@ export function appendPreparedClientTurnRequestedEventWithNotificationInTransact
   const notificationChanges = buildAppendThreadEventNotificationChanges(
     result.readStateUpdate,
   );
+
+  if (
+    args.senderThreadId !== null &&
+    resolveParentQuestion(deps.db, args.threadId, args.senderThreadId)
+  )
+    notificationChanges.push("interactions-changed");
 
   return {
     requestId: args.requestId,
