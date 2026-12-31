@@ -314,6 +314,99 @@ async function importSelection(
   return results;
 }
 
+describe("chat-import file", () => {
+  const chat = summary({
+    providerId: "codex",
+    sourceProviderThreadId: "one",
+    sourcePath: HOME + "/.codex/sessions/rollout-one.jsonl",
+  });
+
+  const argv = ["file", chat.sourcePath, "--json"];
+
+  it("only imports on --apply, does not scan other files and skips an existing snapshot", async () => {
+    const claims: ClaimStub[] = [];
+
+    const { host, projects } = await start({
+      chats: [chat],
+      claims: { codex: claims },
+    });
+
+    const preview = await host.harness.runCli(argv);
+    expect(preview.exitCode).toBe(0);
+    expect(JSON.parse(preview.stdout)).toMatchObject({
+      key: "codex:one",
+      status: "ready",
+      project: { kind: "new", path: chat.cwd },
+    });
+    expect(preview.stdout).not.toContain(chat.firstPrompt);
+    expect(projects).toEqual([]);
+    expect(host.harness.experimental_hostRpcCalls).toMatchObject([
+      { method: "scan", input: { codexFile: chat.sourcePath } },
+    ]);
+
+    const imports = () =>
+      host.harness.inspection.sdk.callsTo("threads.experimental_importNative");
+
+    expect(imports()).toHaveLength(0);
+
+    const applied = await host.harness.runCli([...argv, "--apply"]);
+    expect(applied.exitCode).toBe(0);
+    expect(JSON.parse(applied.stdout)).toMatchObject({
+      status: "imported",
+      threadId: "thr-1",
+      createdProject: true,
+    });
+    expect(imports()).toMatchObject([
+      [{ sourcePath: chat.sourcePath, providerId: "codex", turns }],
+    ]);
+    claims.push({
+      sourceProviderThreadId: "one",
+      threadId: "thr-1",
+      via: "import",
+    });
+    const replay = await host.harness.runCli([...argv, "--apply"]);
+    expect(replay.exitCode).toBe(0);
+    expect(JSON.parse(replay.stdout)).toMatchObject({
+      status: "already-imported",
+      threadId: "thr-1",
+    });
+    expect(imports()).toHaveLength(1);
+    expect(projects).toHaveLength(1);
+    expect(host.harness.experimental_hostRpcCalls).toMatchObject([
+      { method: "scan", input: { codexFile: chat.sourcePath } },
+      { method: "scan", input: { codexFile: chat.sourcePath } },
+      { method: "readChat", input: { sourcePath: chat.sourcePath } },
+      { method: "scan", input: { codexFile: chat.sourcePath } },
+    ]);
+  });
+
+  it("refuses a protected, missing or substituted rollout without importing or reading a transcript", async () => {
+    const exclusions = [sessionHash("codex", "one")];
+    const { host, projects } = await start({ chats: [chat], exclusions });
+
+    for (const args of [
+      ["file", "--apply"],
+      ["file", chat.sourcePath, "--apply"],
+      ["file", chat.sourcePath.replace("one.jsonl", "other.jsonl"), "--apply"],
+    ]) {
+      expect((await host.harness.runCli(args)).exitCode).not.toBe(0);
+    }
+
+    expect(host.harness.experimental_hostRpcCalls).toMatchObject([
+      {
+        method: "scan",
+        input: {
+          codexFile: chat.sourcePath.replace("one.jsonl", "other.jsonl"),
+        },
+      },
+    ]);
+    expect(projects).toEqual([]);
+    expect(
+      host.harness.inspection.sdk.callsTo("threads.experimental_importNative"),
+    ).toEqual([]);
+  });
+});
+
 describe("chat importer server", () => {
   it("previews the primary host's chats with Omnyo's claims applied", async () => {
     const { host } = await start({

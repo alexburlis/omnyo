@@ -7,6 +7,7 @@ import {
   createPendingInteraction,
   getActivePendingInteractionForThread,
   getPendingInteractionByProviderRequest,
+  hasTurnBoundActivePendingInteractionForThread,
   interruptPendingInteractionsForThreadIds,
   interruptPendingInteractionsForThreads,
   listHostThreadIdsWithInterruptiblePendingInteractions,
@@ -85,7 +86,10 @@ function fileChangeApprovalPayload(itemId: string): string {
 
 describe("pending interactions", () => {
   it("creates and looks up provider-correlated pending interactions", () => {
-    const { db, thread } = setup();
+    const { db, thread, siblingThread } = setup();
+    expect(hasTurnBoundActivePendingInteractionForThread(db, thread.id)).toBe(
+      false,
+    );
 
     const created = createPendingInteraction(db, {
       threadId: thread.id,
@@ -97,6 +101,12 @@ describe("pending interactions", () => {
     });
 
     expect(created.status).toBe("pending");
+    expect(hasTurnBoundActivePendingInteractionForThread(db, thread.id)).toBe(
+      true,
+    );
+    expect(
+      hasTurnBoundActivePendingInteractionForThread(db, siblingThread.id),
+    ).toBe(false);
     expect(
       getPendingInteractionByProviderRequest(db, {
         providerId: "codex",
@@ -106,6 +116,13 @@ describe("pending interactions", () => {
     ).toBe(created.id);
     expect(getActivePendingInteractionForThread(db, thread.id)?.id).toBe(
       created.id,
+    );
+    setPendingInteractionResolved(db, {
+      id: created.id,
+      resolution: JSON.stringify({ decision: "deny" }),
+    });
+    expect(hasTurnBoundActivePendingInteractionForThread(db, thread.id)).toBe(
+      false,
     );
   });
 
@@ -354,7 +371,12 @@ describe("pending interactions", () => {
     });
 
     expect([...listed].sort()).toEqual(
-      [providerPending, pluginResolving, archivedPending, deletedPending].sort(),
+      [
+        providerPending,
+        pluginResolving,
+        archivedPending,
+        deletedPending,
+      ].sort(),
     );
     expect(new Set(interrupted.map((row) => row.threadId))).toEqual(
       new Set(listed),

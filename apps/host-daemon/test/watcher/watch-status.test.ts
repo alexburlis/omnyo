@@ -8,6 +8,7 @@ import parcelWatcher from "@parcel/watcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { watchWorkspaceStatus as watchWorkspaceStatusImpl } from "../../src/watcher/watch-status.js";
+import * as watchSpecs from "../../src/watcher/watch-specs.js";
 import { resolveWorkspaceRootIgnores } from "../../src/watcher/workspace-root-ignores.js";
 
 type WatchWorkspaceStatus = typeof watchWorkspaceStatusImpl;
@@ -444,6 +445,72 @@ afterEach(async () => {
 });
 
 describe.sequential("watchWorkspaceStatus", () => {
+  it.each(["home directory", "home alias", "filesystem root"])(
+    "skips discovery and subscription for a non-Git %s",
+    async (kind) => {
+      const folder = await fs.realpath(await makeTempDir("omnyo-root-watch-"));
+
+      if (kind === "home directory") {
+        vi.spyOn(os, "homedir").mockReturnValue(folder);
+      } else if (kind === "home alias") {
+        const alias = path.join(await makeTempDir("omnyo-home-"), "alias");
+        await fs.symlink(folder, alias, "junction");
+        vi.spyOn(os, "homedir").mockReturnValue(alias);
+      } else {
+        vi.spyOn(watchSpecs, "canonicalizePath").mockResolvedValueOnce(
+          path.parse(folder).root,
+        );
+      }
+
+      const read = vi.spyOn(fs, "readdir");
+
+      const subscribe = vi
+        .spyOn(parcelWatcher, "subscribe")
+        .mockResolvedValue(createMockWatcherSubscription());
+
+      const ready = createDeferredPromise<void>();
+      const onWatchError = vi.fn();
+
+      const stop = watchWorkspaceStatusImpl(folder, {
+        onChange: vi.fn(),
+        onReady: () => ready.resolve(undefined),
+        onWatchError,
+      });
+
+      try {
+        await ready.promise;
+        expect(onWatchError).not.toHaveBeenCalled();
+        expect(read).not.toHaveBeenCalled();
+        expect(subscribe).not.toHaveBeenCalled();
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  it("still watches a Git-managed home directory", async () => {
+    const home = await initRepo(
+      await fs.realpath(await makeTempDir("omnyo-root-watch-")),
+    );
+
+    vi.spyOn(os, "homedir").mockReturnValue(home);
+
+    const { ready, watchWorkspaceStatus, getWorkspaceRootSubscriptionCount } =
+      await importWatchWorkspaceStatusWithManualWorkspaceEvents(home);
+
+    const stop = watchWorkspaceStatus(home, {
+      onChange: vi.fn(),
+      onWatchError: ignoreWatchError,
+    });
+
+    try {
+      await ready;
+      expect(getWorkspaceRootSubscriptionCount()).toBe(1);
+    } finally {
+      await stop();
+    }
+  });
+
   it("watches an umbrella with leftover git metadata and discovers its child repositories", async () => {
     const workspacePath = await makeTempDir("omnyo-workspace-umbrella-");
     await fs.mkdir(path.join(workspacePath, ".git", "hooks"), {

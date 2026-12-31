@@ -2013,6 +2013,21 @@ try {
     );
     await deck.getByText("Archived.").waitFor();
     checks.push("context return, queue navigation, and direct archive actions");
+    const secondFailure = { ...resume, threadId: "other-error", title: "Failed sync" };
+    const failures = [resume, secondFailure];
+    const rows = sidebar.locator("[data-inbox-sidebar-thread]");
+    const rowIds = () => rows.evaluateAll((els) => els.map((el) => el.dataset.inboxSidebarThread));
+    await update(failures, []);
+    await rows.nth(1).waitFor();
+    await rows.first().dispatchEvent("pointerenter", { pointerType: "mouse" });
+    await update(failures, [], true);
+    await sidebar.getByRole("alert").waitFor();
+    await update(failures, []);
+    await rows.nth(1).waitFor();
+    assert.deepEqual(await rowIds(), ["error", "other-error"]);
+    await update([secondFailure, resume], []);
+    assert.deepEqual(await rowIds(), ["other-error", "error"], "reloaded Inbox follows live order");
+    checks.push("stale Inbox releases the old navigation element's order freeze");
     await finishRun({ digest: true });
   }
 

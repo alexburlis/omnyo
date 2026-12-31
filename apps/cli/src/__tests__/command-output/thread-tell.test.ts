@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { IDEMPOTENCY_KEY_HEADER } from "@omnyo/server-contract";
 import { describe, expect, it, vi } from "vitest";
 import * as fixtures from "../helpers/command-output-fixtures.js";
 import {
@@ -11,6 +12,12 @@ import {
 } from "../helpers/command-output-harness.js";
 import type { CommandRegistrar } from "../helpers/command-output-harness.js";
 import { registerThreadCommands } from "../../commands/thread/index.js";
+
+const sendOptions = {
+  headers: {
+    [IDEMPOTENCY_KEY_HEADER]: expect.stringMatching(/^[0-9a-f]{32}$/u),
+  },
+};
 
 describe("omnyo thread tell command output", () => {
   setupCommandOutputTestEnvironment();
@@ -44,6 +51,7 @@ describe("omnyo thread tell command output", () => {
             ...(sendNow ? { sendNow: true } : {}),
           }),
         }),
+        sendOptions,
       );
 
       if (!sendNow)
@@ -75,6 +83,7 @@ describe("omnyo thread tell command output", () => {
             messageSource: { kind: "script", label: source ?? "CLI" },
           }),
         }),
+        sendOptions,
       );
     },
   );
@@ -129,6 +138,7 @@ describe("omnyo thread tell command output", () => {
           input: [expect.objectContaining({ type: "text", text: message })],
         }),
       }),
+      sendOptions,
     );
   });
 
@@ -306,6 +316,7 @@ describe("omnyo thread tell command output", () => {
           mode: "queue-if-active",
         }),
       }),
+      sendOptions,
     );
   });
 
@@ -326,6 +337,7 @@ describe("omnyo thread tell command output", () => {
           mode: "auto",
         }),
       }),
+      sendOptions,
     );
   });
 
@@ -363,6 +375,7 @@ describe("omnyo thread tell command output", () => {
           permissionMode: "accept-edits",
         }),
       }),
+      sendOptions,
     );
   });
 
@@ -412,6 +425,7 @@ describe("omnyo thread tell command output", () => {
           mode: "steer-if-active",
         }),
       }),
+      sendOptions,
     );
   });
 
@@ -509,6 +523,7 @@ describe("omnyo thread tell command output", () => {
               mode: "steer-if-active",
             }),
           }),
+          sendOptions,
         );
       } finally {
         await rm(clientDir, { force: true, recursive: true });
@@ -535,6 +550,7 @@ describe("omnyo thread tell command output", () => {
           senderThreadId: "thread-sender",
         }),
       }),
+      sendOptions,
     );
   });
 
@@ -553,6 +569,7 @@ describe("omnyo thread tell command output", () => {
           mode: "steer-if-active",
         }),
       }),
+      sendOptions,
     );
   });
 
