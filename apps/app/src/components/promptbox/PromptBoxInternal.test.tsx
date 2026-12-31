@@ -7672,6 +7672,43 @@ describe("PromptBoxInternal command typeahead submit", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("does not switch to another skill when the highlighted source goes offline", async () => {
+    const { changes, onSubmit, promptBoxRef, verified, pending } = skillSources(
+      ["Global", "Mac Pro"],
+    );
+
+    await openCommandMenu(promptBoxRef, "/rev", "review");
+    pressCommandKey("Enter");
+    pressCommandKey("ArrowDown");
+    await act(async () => pending.resolve([verified[0]!]));
+    pressCommandKey("Enter");
+    expect(latestValue(changes)).toBe("/rev");
+    expect(latestChange(changes)?.mentions).toEqual([]);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the highlighted skill when another source disappears", async () => {
+    const { changes, onSubmit, promptBoxRef, verified, pending } = skillSources(
+      ["Global", "Mac Pro", "Linux"],
+    );
+
+    await openCommandMenu(promptBoxRef, "/rev", "review");
+    pressCommandKey("Enter");
+    pressCommandKey("ArrowDown");
+
+    const rows = verified.slice(0, 2).map((row) => ({
+      ...row,
+      skillChoices: row.skillChoices.slice(0, 2),
+    }));
+
+    await act(async () => pending.resolve(rows));
+    pressCommandKey("Enter");
+    expect(latestChange(changes)?.mentions).toMatchObject([
+      { resource: { skillSelection: verified[1]!.skillSelection } },
+    ]);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("does not restore a deleted mention when skill verification completes", async () => {
     const { changes, promptBoxRef, verified, pending } = skillSources([
       "Mac Pro",

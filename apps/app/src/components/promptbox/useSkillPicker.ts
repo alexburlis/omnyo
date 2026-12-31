@@ -14,6 +14,7 @@ import type { SkillResolver } from "@/hooks/useCommandSuggestions";
 import { appToast } from "@/components/ui/app-toast";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { parsePromptEditorMentionAttrs } from "./editor/prompt-editor-serialization";
+import { typeaheadSuggestionKey } from "./mentions/MentionMenu";
 import { PENDING_SKILL_REVISION } from "./mentions/prompt-mention-display";
 
 type SkillSelection = ProviderCommandSuggestion["skillSelection"];
@@ -71,13 +72,13 @@ export function useSkillPicker(
   commands: readonly ProviderCommandSuggestion[],
   resolver: SkillResolver | undefined,
   editorRef: RefObject<Editor | null>,
-  hasExplicitSelection: boolean,
+  selectedKey: string | null,
   select: (key: string | null) => void,
 ) {
   const [group, setGroup] = useState<Group | null>(null);
   const sequence = useRef(0);
   const route = useLatestRef(resolver?.key);
-  const navigating = useLatestRef(hasExplicitSelection);
+  const navigating = useLatestRef(selectedKey);
   const pendingSkills = useRef(new Map<string, Promise<SkillSelection>>());
 
   const key = JSON.stringify([
@@ -222,6 +223,22 @@ export function useSkillPicker(
                   (choice) => choice.id === row.skillSelection?.id,
                 ),
             );
+
+          const selected = navigating.current;
+
+          if (
+            selected &&
+            !items.some((row) => typeaheadSuggestionKey(row) === selected)
+          ) {
+            setGroup({
+              key,
+              name,
+              items: [],
+              message: "Selected source unavailable · Go back and choose again",
+            });
+
+            return;
+          }
 
           if (items.length === 1 && !lost) {
             back();

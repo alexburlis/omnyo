@@ -2294,6 +2294,45 @@ describe("newest-first inbox snapshot ordering", () => {
     ]);
   });
 
+  it.each([100, 101])(
+    "offers a shared reset only within the request limit (%i chats)",
+    (count) => {
+      const entries = Array.from({ length: count }, (_, index) => {
+        const threadId = "inc-" + index;
+
+        return projectInboxFamily(
+          family({
+            rootId: threadId,
+            chats: [
+              chat({
+                threadId,
+                failure: {
+                  ...failure,
+                  incident: { key: "k", label: "K", resetAt: 9000 },
+                },
+              }),
+            ],
+            receipts: [
+              receipt("r" + index, index + 1, { threadId, cause: "problem" }),
+            ],
+          }),
+        );
+      });
+
+      const snapshot = buildInboxSnapshot({
+        entries,
+        now: 1000,
+        revision: "r",
+        lastMove: null,
+      });
+
+      expect(snapshot.inbox[0]?.incident?.members).toHaveLength(count);
+      expect(snapshot.inbox[0]?.card?.primary.kind).toBe(
+        count === 100 ? "resume-all-at-reset" : "your-call",
+      );
+    },
+  );
+
   it("uses the latest member sortAt and orders runs and incident members newest-first", () => {
     const oldRun = projectInboxFamily(
       family({

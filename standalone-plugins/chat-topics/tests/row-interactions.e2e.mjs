@@ -3867,7 +3867,28 @@ try {
     await supplyInbox(
       fixtureInbox({
         inbox: [
-          failed("error", "child"),
+          {
+            ...failed("error", "child"),
+            incident: {
+              key: "shared",
+              label: "Provider unavailable",
+              resetAt: null,
+              members: ["error", "extra-0"].map((threadId, index) => ({
+                threadId,
+                title: threadId,
+                latch: threadId,
+                since: 100 + index,
+                primary: { kind: "resume", targetThreadId: threadId, targetTitle: null },
+                causes: [],
+                failure: {
+                  threadId: index ? threadId : "child",
+                  reason: "Upload failed",
+                  queuedCount: 0,
+                  scheduledCount: 0,
+                },
+              })),
+            },
+          },
           failed("pinned", "pinned"),
           needsYou("human", "Question"),
         ],
@@ -3875,16 +3896,21 @@ try {
     );
     const inbox = page.locator('[data-group-heading="failed"]');
     await page.locator('[data-feed-row="error"] [data-dot="failed"]').waitFor();
+    assert.equal(
+      await page.locator('[data-feed-row="error"] [data-need-action="retry"]').count(),
+      0,
+      "A grouped incident must not silently retry just its first member",
+    );
     await inbox.locator(".ctf-shelf-toggle").click();
-    await assertRetry(inbox, ["child", "pinned"]);
+    await assertRetry(inbox, ["child", "extra-0", "pinned"]);
     checks.push("Folded Inbox retries only failed targets, including the failing child");
     await page.setViewportSize({ width: 390, height: 800 });
     await inbox.locator(".ctf-shelf-toggle").click();
     await page.evaluate(() => {
       globalThis.__rowInteractions.blockRetry = "child";
     });
-    await assertRetry(inbox, ["child", "pinned"]);
-    await page.getByRole("alert").filter({ hasText: "Could not retry 1 of 2 chats" }).waitFor();
+    await assertRetry(inbox, ["child", "extra-0", "pinned"]);
+    await page.getByRole("alert").filter({ hasText: "Could not retry 1 of 3 chats" }).waitFor();
     checks.push(
       "Expanded Inbox keeps Retry (N) reachable at phone width and shows partial failures",
     );
@@ -6288,8 +6314,13 @@ try {
 
       for (const type of ["pointerdown", "pointercancel", "pointerup", "dragstart", "dragend"])
         document.addEventListener(type, record, true);
+      // A native HTML drag cancels the pointer before the state update.
+      const keepPointer = (event) => event.preventDefault();
+      document.addEventListener("dragstart", keepPointer, true);
       globalThis.__rowInteractions.pointerEvents = events;
       globalThis.__rowInteractions.stopPointerEvents = () => {
+        document.removeEventListener("dragstart", keepPointer, true);
+
         for (const type of ["pointerdown", "pointercancel", "pointerup", "dragstart", "dragend"])
           document.removeEventListener(type, record, true);
       };
@@ -6298,12 +6329,27 @@ try {
     await page.mouse.move(dragBox.x + 50, dragBox.y + dragBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(1000, 600);
-    await patchThread("active", needs);
-    await frame();
-    const pointerY = (await row("active").boundingBox()).y;
-    await page.waitForTimeout(100);
+
+    const held = await page.evaluate(async (update) => {
+      const fixture = globalThis.__rowInteractions;
+
+      const top = () =>
+        document.querySelector('[data-sidebar-thread-id="active"]').getBoundingClientRect().top;
+
+      const start = top();
+      fixture.patch("active", update);
+
+      // Cover the hover settle window, including the first frame after regrouping.
+      const frames = await fixture.sampleFrames(650, top);
+
+      return { start, frames, end: top(), events: [...fixture.pointerEvents] };
+    }, needs);
+
+    assert.equal(held.events.includes("pointercancel") || held.events.includes("pointerup"), false);
+    assert.ok(Math.abs(held.end - held.start) > 8, "The row regroups while held");
+    const moved = held.frames.findIndex((y) => Math.abs(y - held.start) >= 1);
     assert.ok(
-      Math.abs(pointerY - (await row("active").boundingBox()).y) < 1,
+      moved >= 0 && held.frames.slice(moved).every((y) => Math.abs(y - held.end) < 1),
       "A held pointer keeps placement direct",
     );
     await page.mouse.up();
