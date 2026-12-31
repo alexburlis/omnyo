@@ -12,6 +12,8 @@ import {
   recoverySummary,
 } from "./src/managed-recovery-preview.js";
 import {
+  allocationBudgetBytes,
+  budgetedQuarantine,
   budgetScopeFields,
   countedQuarantine,
   missingQuarantine,
@@ -306,8 +308,8 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   const reviewable = items.filter(canReviewRecovery);
 
   const quarantinedBytes = items
-    .filter(countedQuarantine)
-    .reduce((total, item) => total + (item.snapshot?.logicalBytes ?? 0), 0);
+    .filter(budgetedQuarantine)
+    .reduce((total, item) => total + allocationBudgetBytes(item), 0);
 
   const removedBytes = items.reduce(
     (total, item) => total + item.removedLogicalBytes,

@@ -36,6 +36,237 @@ const MAX_RETAINED_HOUSEKEEPING_RUN_ARTIFACTS = 24;
 const HOUSEKEEPING_RUN_ARTIFACT_PATTERN =
   /^(?:run-)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[^.]+)?\.(?:json|log)$/u;
 
+const activePointerSchema = z.object({
+  schema: z.literal(1),
+  runId: z.uuid(),
+  stateDirectory: z.string().min(1),
+});
+
+async function readBoundedPhysicalFile(
+  filePath: string,
+  maxBytes = 1024 * 1024,
+): Promise<Buffer | null> {
+  if (!path.isAbsolute(filePath)) return null;
+
+  let handle;
+
+  try {
+    handle = await fs.open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const before = await handle.stat({ bigint: true });
+
+    if (
+      !before.isFile() ||
+      before.size > BigInt(maxBytes) ||
+      (typeof process.getuid === "function" &&
+        before.uid !== BigInt(process.getuid()))
+    )
+      return null;
+
+    const buffer = Buffer.alloc(Number(before.size) + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.byteLength, 0);
+
+    if (bytesRead !== Number(before.size)) return null;
+    const after = await fs.lstat(filePath, { bigint: true });
+
+    if (
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.size !== after.size ||
+      before.mtimeNs !== after.mtimeNs ||
+      before.ctimeNs !== after.ctimeNs
+    )
+      return null;
+
+    return buffer.subarray(0, bytesRead);
+  } catch {
+    return null;
+  } finally {
+    await handle?.close();
+  }
+}
+
+async function readPolicyStateDirectory(
+  policyPath: string,
+): Promise<string | null> {
+  const raw = await readBoundedPhysicalFile(policyPath);
+
+  if (raw === null) return null;
+
+  const match = /^\s*state_directory\s*=\s*"([^"\r\n]+)"/mu.exec(
+    raw.toString("utf8"),
+  );
+
+  const candidate = match?.[1];
+
+  if (!candidate || !path.isAbsolute(candidate)) return null;
+
+  try {
+    const resolved = await fs.realpath(candidate);
+    const info = await fs.lstat(candidate);
+
+    if (
+      resolved !== candidate ||
+      !info.isDirectory() ||
+      (typeof process.getuid === "function" && info.uid !== process.getuid())
+    )
+      return null;
+
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+async function readActivePointer(stateDirectory: string): Promise<{
+  pointerPath: string;
+  runId: string;
+  stateDirectory: string;
+} | null> {
+  const pointerPath = path.join(stateDirectory, "housekeeping-active.json");
+  const raw = await readBoundedPhysicalFile(pointerPath);
+
+  if (raw === null) return null;
+
+  try {
+    const parsed = activePointerSchema.parse(JSON.parse(raw.toString("utf8")));
+
+    if (!path.isAbsolute(parsed.stateDirectory)) return null;
+
+    return {
+      pointerPath,
+      runId: parsed.runId,
+      stateDirectory: parsed.stateDirectory,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function collectAdapterProtectedRunIds(
+  directory: string,
+  registration: HousekeepingRegistration | null,
+): Promise<Set<string>> {
+  const protectedIds = new Set<string>();
+
+  if (registration === null) return protectedIds;
+
+  const stateDirectory = await readPolicyStateDirectory(
+    registration.bindings.policy.path,
+  );
+
+  if (stateDirectory === null) return protectedIds;
+  const pointer = await readActivePointer(stateDirectory);
+
+  if (pointer === null) return protectedIds;
+  protectedIds.add(pointer.runId);
+
+  try {
+    const [pointerReal, hostReal] = await Promise.all([
+      fs.realpath(pointer.stateDirectory),
+      fs.realpath(directory),
+    ]);
+
+    if (pointerReal !== hostReal) return protectedIds;
+  } catch {
+    return protectedIds;
+  }
+
+  const journalRaw = await readBoundedPhysicalFile(
+    path.join(pointer.stateDirectory, `${pointer.runId}.json`),
+    4 * 1024 * 1024,
+  );
+
+  if (journalRaw === null) return protectedIds;
+
+  try {
+    const journal = JSON.parse(journalRaw.toString("utf8")) as {
+      carried?: unknown;
+    };
+
+    if (Array.isArray(journal.carried)) {
+      for (const entry of journal.carried) {
+        const parsedId = z
+          .uuid()
+          .safeParse(
+            entry !== null && typeof entry === "object"
+              ? (entry as { runId?: unknown }).runId
+              : undefined,
+          );
+
+        if (parsedId.success) protectedIds.add(parsedId.data);
+      }
+    }
+  } catch {
+    return protectedIds;
+  }
+
+  return protectedIds;
+}
+
+async function recoverOrphanedActivePointer(
+  directory: string,
+  registration: HousekeepingRegistration,
+  previousLastRun: HousekeepingRun | null,
+  nowMs: number,
+): Promise<string | null> {
+  if (
+    previousLastRun === null ||
+    previousLastRun.reserved.items !== 0 ||
+    previousLastRun.reserved.bytes !== 0 ||
+    previousLastRun.stages.some((item) => item.state === "running")
+  )
+    return null;
+
+  const stateDirectory = await readPolicyStateDirectory(
+    registration.bindings.policy.path,
+  );
+
+  if (stateDirectory === null) return null;
+  const pointer = await readActivePointer(stateDirectory);
+
+  if (pointer === null || pointer.runId === previousLastRun.id) return null;
+
+  try {
+    const [pointerReal, hostReal] = await Promise.all([
+      fs.realpath(pointer.stateDirectory),
+      fs.realpath(directory),
+    ]);
+
+    if (pointerReal !== hostReal) return null;
+  } catch {
+    return null;
+  }
+
+  const journalPath = path.join(directory, `${pointer.runId}.json`);
+
+  try {
+    await fs.lstat(journalPath);
+
+    return null;
+  } catch (error) {
+    if (!missing(error)) return null;
+  }
+
+  const archivedPath = path.join(
+    stateDirectory,
+    `housekeeping-active.recovered-${pointer.runId}-${nowMs}.json`,
+  );
+
+  await fs.rename(pointer.pointerPath, archivedPath);
+
+  let dirHandle;
+
+  try {
+    dirHandle = await fs.open(stateDirectory, constants.O_RDONLY);
+    await dirHandle.sync();
+  } catch {
+  } finally {
+    await dirHandle?.close();
+  }
+
+  return pointer.runId;
+}
+
 async function pruneCompletedRunArtifacts(
   directory: string,
   protectedRunIds: ReadonlySet<string>,
@@ -742,6 +973,12 @@ export function createHousekeepingHost(options: {
           ),
         );
 
+        for (const id of await collectAdapterProtectedRunIds(
+          directory,
+          state.registration,
+        ))
+          protectedRunIds.add(id);
+
         await pruneCompletedRunArtifacts(directory, protectedRunIds);
       }
 
@@ -832,6 +1069,7 @@ export function createHousekeepingHost(options: {
   async function perform(
     initial: HousekeepingRun,
     registration: HousekeepingRegistration | null,
+    previousLastRun: HousekeepingRun | null,
   ) {
     let run: HousekeepingRun = {
       ...initial,
@@ -867,6 +1105,14 @@ export function createHousekeepingHost(options: {
             stages: [...run.stages, stage("local-policy", "running")],
           };
           await update(run);
+
+          if (run.mode === "apply")
+            await recoverOrphanedActivePointer(
+              directory,
+              registration,
+              previousLastRun,
+              now(),
+            ).catch(() => null);
 
           const result = await engine(registration, "run", {
             ...run,
@@ -1071,6 +1317,12 @@ export function createHousekeepingHost(options: {
         ),
       );
 
+      for (const id of await collectAdapterProtectedRunIds(
+        directory,
+        state.registration,
+      ))
+        protectedRunIds.add(id);
+
       await pruneCompletedRunArtifacts(directory, protectedRunIds);
     }
 
@@ -1263,6 +1515,7 @@ export function createHousekeepingHost(options: {
           }
         }
 
+        const previousLastRun = state.lastRun;
         const count = state.registration === null ? 2 : 3;
         const budgetTurn = state.nextBudgetTurn[input.run.mode] % count;
         const run = housekeepingRunSchema.parse({ ...input.run, budgetTurn });
@@ -1272,7 +1525,7 @@ export function createHousekeepingHost(options: {
         await write(state);
         const lease = retainWorker();
         running.add(run.id);
-        void perform(run, state.registration)
+        void perform(run, state.registration, previousLastRun)
           .catch(() => {
             options.changed?.(run.id);
           })
