@@ -56,10 +56,12 @@ it("retains shared targets across reconnect and closes only after the final idem
       callback() {},
     });
 
+    const onChanged = vi.fn();
+
     const second = sdk.subscribe({
       event: "thread:changed",
       threadId: "t1",
-      callback() {},
+      callback: onChanged,
     });
 
     const project = sdk.subscribe({ event: "project:changed", callback() {} });
@@ -94,6 +96,19 @@ it("retains shared targets across reconnect and closes only after the final idem
     replacement.readyState = 1;
     replacement.onopen?.();
     expect(frames[1]).toEqual([threadSubscribe]);
+
+    const message = {
+      type: "changed",
+      entity: "thread",
+      id: "t1",
+      changes: ["title-changed"],
+    };
+
+    const event = { data: JSON.stringify(message) };
+    socket.onmessage?.(event);
+    expect(onChanged).not.toHaveBeenCalled();
+    replacement.onmessage?.(event);
+    expect(onChanged).toHaveBeenCalledOnce();
     second();
     second();
     expect(frames[1]).toEqual([

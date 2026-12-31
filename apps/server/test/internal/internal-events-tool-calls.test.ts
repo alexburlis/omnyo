@@ -1850,4 +1850,71 @@ describe("yieldUntil authenticated root boundary", () => {
       });
     },
   );
+
+  it.each([
+    {
+      name: "goal extension state",
+      expected: true,
+      kind: "provider-codex/goal",
+      payload: {
+        objective: "Keep going",
+        status: "active",
+        tokenBudget: null,
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+      },
+    },
+    {
+      name: "unrelated extension state",
+      expected: false,
+      kind: "provider-codex/async-question",
+      payload: { itemId: "q1" },
+    },
+  ])(
+    "confirms yield across $name before turn completion ($expected)",
+    async ({ expected, kind, payload }) => {
+      await withTestHarness(async (harness) => {
+        const { call, base, item, request, append } = await begin(harness);
+        const proposals: YieldEvidence[] = [];
+
+        enableExplicitYield(harness.db, (_tx, evidence) => {
+          proposals.push(evidence);
+
+          return {
+            success: true,
+            contentItems: [{ type: "inputText", text: "yielding" }],
+          };
+        });
+
+        expect(await (await call()).json()).toMatchObject({ success: true });
+        await append({
+          ...base,
+          type: "item/completed",
+          item: { ...item, status: "completed", result: "yielding" },
+        });
+        seedEvent(harness.deps, {
+          threadId: base.threadId,
+          scope: threadScope(),
+          type: "thread/extensionState/updated",
+          sequence:
+            getLatestThreadSequence(harness.db, { threadId: base.threadId }) +
+            1,
+          data: {
+            providerThreadId: base.providerThreadId,
+            kind,
+            payload,
+          },
+        });
+        await append({
+          ...base,
+          type: "turn/completed",
+          yieldOrigin: request.yieldOrigin,
+          providerCheckpointId: request.yieldOrigin.providerTurnId,
+          status: "completed",
+        });
+
+        expect(hasConfirmedYield(harness.db, proposals[0]!)).toBe(expected);
+      });
+    },
+  );
 });

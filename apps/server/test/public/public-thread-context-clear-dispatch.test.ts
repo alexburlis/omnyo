@@ -14,6 +14,7 @@ import {
   registerHostRpcResponder,
   EMPTY_WORKSPACE_AGENT_CONTEXT,
 } from "../helpers/host-rpc.js";
+import { createUserQuestionPayload } from "../helpers/pending-interactions.js";
 import { textInput } from "../helpers/prompt-input.js";
 import {
   seedEnvironment,
@@ -22,6 +23,7 @@ import {
   seedQueuedMessage,
   seedThread,
   seedThreadRuntimeState,
+  seedTurnStarted,
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
@@ -55,7 +57,7 @@ function seedFixture(harness: TestAppHarness) {
 function registerResponder(
   harness: TestAppHarness,
   fixture: ReturnType<typeof seedFixture>,
-  stop: () => Promise<void>,
+  stop: () => Promise<void | HostRpcHandlerResult>,
 ) {
   return registerHostRpcResponder(harness, {
     hostId: fixture.host.id,
@@ -63,9 +65,12 @@ function registerResponder(
     handle: async ({ command }): Promise<HostRpcHandlerResult> => {
       switch (command.type) {
         case "thread.stop":
-          await stop();
-
-          return { ok: true, result: { providerCheckpointId: null } };
+          return (
+            (await stop()) ?? {
+              ok: true,
+              result: { providerCheckpointId: null },
+            }
+          );
         case "thread.start":
           return {
             ok: true,
@@ -88,6 +93,59 @@ function registerResponder(
 }
 
 describe("context clear dispatch races", () => {
+  it("preserves a late question if the host disconnects during context clear", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedFixture(harness);
+      const { thread } = fixture;
+
+      seedTurnStarted(harness.deps, {
+        threadId: thread.id,
+        turnId: "turn-clear-race",
+        providerThreadId: "provider-before-clear",
+      });
+
+      registerResponder(harness, fixture, async () => {
+        const registered =
+          harness.deps.pendingInteractions.registerPendingInteraction({
+            interaction: {
+              threadId: thread.id,
+              turnId: "turn-clear-race",
+              providerId: thread.providerId,
+              providerThreadId: "provider-before-clear",
+              providerRequestId: "req-clear-race",
+              payload: createUserQuestionPayload(),
+            },
+          });
+
+        expect(registered.outcome).not.toBe("rejected");
+
+        return {
+          ok: false,
+          errorCode: "host_unavailable",
+          errorMessage: "Host disconnected",
+        };
+      });
+
+      const response = await harness.app.request(
+        `/api/v1/threads/${thread.id}/context/clear`,
+        { method: "POST" },
+      );
+
+      expect(
+        harness.deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(
+          thread.id,
+        ),
+      ).toBe(true);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        code: "awaiting_user_interaction",
+      });
+      expect(getLastStoredProviderThreadId(harness.db, thread.id)).toBe(
+        "provider-before-clear",
+      );
+    });
+  });
+
   it.each(["queue", "parent notice"] as const)(
     "rejects clear while a %s is preparing a turn",
     async (source) => {

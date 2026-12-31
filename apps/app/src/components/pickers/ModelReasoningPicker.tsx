@@ -1978,9 +1978,8 @@ export const ModelReasoningPicker = memo(function ModelReasoningPicker({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-wrap items-center gap-1",
-        presentation === "footer" &&
-          "max-md:flex-nowrap @max-[22rem]/promptbox-shell:flex-nowrap",
+        "flex min-w-0 items-center gap-1 empty:hidden",
+        presentation === "footer" ? "flex-nowrap" : "flex-wrap",
       )}
     >
       {speed === null ? null : (
@@ -1991,7 +1990,7 @@ export const ModelReasoningPicker = memo(function ModelReasoningPicker({
           />
         </ComposerControl>
       )}
-      <ComposerControl name="Model">
+      <ComposerControl name="Model" shrinkable>
         {switcherFavorites === null ? (
           picker(labelTrigger)
         ) : (

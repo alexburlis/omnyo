@@ -1,6 +1,7 @@
 import {
   findStoredEventRow,
   getLatestCompletedThreadContextClearSequence,
+  getPreparingThreadIdleMove,
   threadIdleMoves,
   type DbQueryConnection,
   getThread,
@@ -57,18 +58,7 @@ export function idleConflict(message: string): never {
   throw new ApiError(409, "placement_refused", message);
 }
 
-export function idleMoveAttempt(db: DbQueryConnection, threadId: string) {
-  return db
-    .select()
-    .from(threadIdleMoves)
-    .where(
-      and(
-        eq(threadIdleMoves.threadId, threadId),
-        eq(threadIdleMoves.status, "preparing"),
-      ),
-    )
-    .get();
-}
+export const idleMoveAttempt = getPreparingThreadIdleMove;
 
 export function assertIdlePlacement(
   db: DbQueryConnection,
