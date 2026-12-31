@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
+import { renderWithProviders as render } from "@/test/renderWithProviders";
+
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,

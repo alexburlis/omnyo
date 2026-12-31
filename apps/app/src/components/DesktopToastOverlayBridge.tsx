@@ -29,8 +29,7 @@ const TOAST_SELECTOR = "[data-sonner-toast]";
 
 const MIRRORED_ATTR = "data-omnyo-native-toast-mirrored";
 
-const SHADOW_BLEED_PX = 4;
-
+// INVARIANT: Both toast shadows must fade inside this inset. Mirror even when only the shadow overlaps a native browser.
 const OVERLAY_PAD_PX = 12;
 
 const APP_TOAST_TONES = new Set<OmnyoDesktopToastOverlayTone>([
@@ -662,7 +661,7 @@ export function DesktopToastOverlayBridge() {
 
         if (extracted === null) continue;
 
-        const hitRect = expandRect(extracted.rect, SHADOW_BLEED_PX);
+        const hitRect = expandRect(extracted.rect, OVERLAY_PAD_PX);
 
         if (!browserRects.some((rect) => rectsIntersect(hitRect, rect))) {
           continue;

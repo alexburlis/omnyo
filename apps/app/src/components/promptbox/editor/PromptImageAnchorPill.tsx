@@ -283,7 +283,7 @@ export function PromptImageAnchorPill({
   const wrapper = (remove?: () => void) => (
     <NodeViewWrapper
       as="span"
-      className="relative mx-1 inline-flex max-w-full items-center"
+      className="relative inline-flex max-w-full items-center"
     >
       {state.status === "bound" ? (
         <HoverCardTrigger asChild>{chip}</HoverCardTrigger>
