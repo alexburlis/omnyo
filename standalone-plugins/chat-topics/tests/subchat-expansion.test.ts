@@ -59,8 +59,11 @@ describe("subchat expansion", () => {
   });
 });
 
-it("reveals working children unless explicitly collapsed", () => {
-  const active = buildTree([chat("p", "working"), chat("c", "working", { parentThreadId: "p" })]);
-  assert.ok(expandedThreads(active, new Set(), {}).has("p"));
-  assert.ok(!expandedThreads(active, new Set(), { p: false }).has("p"));
+it("keeps the branch stable when child activity changes", () => {
+  for (const label of ["working", "waiting", "open", "failed", "blocked"] as const) {
+    const active = buildTree([chat("p", "working"), chat("c", label, { parentThreadId: "p" })]);
+    assert.ok(!expandedThreads(active, new Set(), {}).has("p"));
+    assert.ok(expandedThreads(active, new Set(), { p: true }).has("p"));
+    assert.ok(!expandedThreads(active, new Set(), { p: false }).has("p"));
+  }
 });
