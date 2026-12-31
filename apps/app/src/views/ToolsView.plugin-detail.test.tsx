@@ -2440,6 +2440,22 @@ describe("plugin detail source and settings", () => {
         area: "App overlay",
       },
     ]);
+
+    for (const queryKey of [teamMeQueryKey(), systemConfigQueryKey()]) {
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey, refetchType: "none" });
+      });
+      expect(screen.queryByText("Recent UI crashes")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Copy crash details" }),
+      ).toBeNull();
+      act(() => {
+        queryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
+        setHost(host);
+      });
+      expect(await screen.findByText("App overlay · TypeError")).toBeTruthy();
+    }
+
     let switchUser: (() => void) | undefined;
 
     const pending = queryClient.fetchQuery({

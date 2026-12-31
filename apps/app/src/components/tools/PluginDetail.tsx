@@ -4,13 +4,18 @@ import {
   PluginCardAuthorAvatar,
 } from "@/components/plugin/management/PluginCard";
 import { PluginOfficialBadge } from "@/components/plugin/management/PluginOfficialBadge";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Button } from "@omnyo/shared-ui/button";
-import { useTeamMe } from "@/lib/team";
-import { useSystemConfig } from "@/hooks/queries/system-queries";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   clearPluginCrashes,
-  pluginCrashScope,
+  confirmedPluginCrashScope,
+  subscribePluginCrashScope,
   pluginCrashHistory,
 } from "@/lib/plugin-crash-log";
 import {
@@ -96,11 +101,20 @@ import { useClipboardCopy } from "@/lib/clipboard";
 
 function PluginCrashHistory({ pluginId }: { pluginId: string }) {
   // INVARIANT: Observe the existing identity without fetching anything for diagnostics.
-  const me = useTeamMe({ enabled: false });
-  const config = useSystemConfig({ enabled: false });
-  const scope = pluginCrashScope(me.data, config.data?.primaryHostId);
+  const client = useQueryClient();
 
-  if (!scope || !me.isSuccess || !config.isSuccess) return null;
+  const subscribe = useCallback(
+    (notify: () => void) => subscribePluginCrashScope(client, notify),
+    [client],
+  );
+
+  const scope = useSyncExternalStore(
+    subscribe,
+    () => confirmedPluginCrashScope(client),
+    () => null,
+  );
+
+  if (!scope) return null;
 
   return (
     <ScopedPluginCrashes

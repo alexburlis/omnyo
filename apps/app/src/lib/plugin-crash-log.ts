@@ -143,6 +143,39 @@ function save(scope: string, entries: PluginCrash[]) {
   for (const listener of listeners) listener();
 }
 
+export function confirmedPluginCrashScope(client: QueryClient | undefined) {
+  const me = client?.getQueryState<TeamMeResponse>(teamMeQueryKey());
+
+  const config = client?.getQueryState<SystemConfigResponse>(
+    systemConfigQueryKey(),
+  );
+
+  if (
+    me?.status !== "success" ||
+    config?.status !== "success" ||
+    me.isInvalidated ||
+    config.isInvalidated
+  )
+    return null;
+
+  return pluginCrashScope(me.data, config.data?.primaryHostId);
+}
+
+export function subscribePluginCrashScope(
+  client: QueryClient,
+  notify: () => void,
+) {
+  const account = teamMeQueryKey();
+  const host = systemConfigQueryKey();
+
+  return client.getQueryCache().subscribe(({ query }) => {
+    const key = query.queryKey;
+
+    if (key[0] === host[0] || (key[0] === account[0] && key[1] === account[1]))
+      notify();
+  });
+}
+
 export function recordPluginCrash(
   client: QueryClient | undefined,
   pluginId: string,
@@ -151,20 +184,7 @@ export function recordPluginCrash(
   errorId?: string,
 ) {
   try {
-    const me = client?.getQueryState<TeamMeResponse>(teamMeQueryKey());
-
-    const config = client?.getQueryState<SystemConfigResponse>(
-      systemConfigQueryKey(),
-    );
-
-    if (
-      me?.status !== "success" ||
-      config?.status !== "success" ||
-      me.isInvalidated ||
-      config.isInvalidated
-    )
-      return;
-    const scope = pluginCrashScope(me.data, config.data?.primaryHostId);
+    const scope = confirmedPluginCrashScope(client);
 
     if (!scope) return;
 
