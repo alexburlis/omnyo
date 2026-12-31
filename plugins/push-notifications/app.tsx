@@ -40,6 +40,7 @@ import {
 function NotificationDelivery() {
   const navigate = experimental_useAppNavigate();
   const { threadId } = experimental_useAppContext();
+  const completionToasts = useRef(new Map<string, string>());
   const currentThread = useRef(threadId);
   currentThread.current = threadId;
 
@@ -81,14 +82,35 @@ function NotificationDelivery() {
           return true;
 
         if (threadId === null || message.kind === "turn-finished") {
+          const id = "omnyo-notice-" + message.id;
+
+          const forget = () => {
+            if (
+              threadId !== null &&
+              completionToasts.current.get(threadId) === id
+            ) {
+              completionToasts.current.delete(threadId);
+            }
+          };
+
+          if (threadId !== null) {
+            const previous = completionToasts.current.get(threadId);
+
+            if (previous !== undefined && previous !== id)
+              toast.dismiss(previous);
+            completionToasts.current.set(threadId, id);
+          }
+
           const action =
             threadId !== null
               ? {
                   label: "Open chat",
-                  onClick: () =>
+                  onClick: () => {
+                    forget();
                     navigate.toThread(threadId, {
                       experimental_userInitiated: true,
-                    }),
+                    });
+                  },
                 }
               : routePath && navigate.experimental_navigateToPath
                 ? {
@@ -100,7 +122,9 @@ function NotificationDelivery() {
 
           toast(message.title, {
             className: threadId !== null ? "omnyo-chat-toast" : undefined,
-            id: "omnyo-notice-" + (threadId ?? message.id),
+            id,
+            onAutoClose: forget,
+            onDismiss: forget,
             description:
               message.body !== message.title ? message.body : undefined,
             action,
@@ -252,7 +276,12 @@ function NotificationDelivery() {
     withdrawThread.current(threadId, kinds);
 
     if (kinds === undefined || kinds.includes("turn-finished")) {
-      toast.dismiss("omnyo-notice-" + threadId);
+      const id = completionToasts.current.get(threadId);
+
+      if (id !== undefined) {
+        completionToasts.current.delete(threadId);
+        toast.dismiss(id);
+      }
     }
   });
 

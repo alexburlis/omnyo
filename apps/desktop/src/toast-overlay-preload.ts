@@ -287,9 +287,10 @@ function attachSwipeHandlers(record: CardRecord): void {
   element.addEventListener("pointermove", (event) => {
     if (drag === null || event.pointerId !== drag.pointerId) return;
     drag.dx = event.clientX - drag.startX;
-    drag.dy = Math.min(0, event.clientY - drag.startY);
+    const dy = event.clientY - drag.startY;
+    drag.dy = Math.min(0, dy);
 
-    if (Math.abs(drag.dx) > 4 || Math.abs(drag.dy) > 4) {
+    if (Math.abs(drag.dx) > 4 || Math.abs(dy) > 4) {
       dragged = true;
       drag.moved = true;
     }
