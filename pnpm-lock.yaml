@@ -202,6 +202,9 @@ importers:
       '@dnd-kit/utilities':
         specifier: ^3.2.2
         version: 3.2.2(react@19.2.4)
+      '@embedpdf/pdfium':
+        specifier: 2.15.1
+        version: 2.15.1
       '@omnyo/client-core':
         specifier: workspace:*
         version: link:../../packages/client-core
@@ -473,6 +476,9 @@ importers:
       '@testing-library/react':
         specifier: ^16.3.2
         version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.13))(@types/react@19.2.13)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@types/emscripten':
+        specifier: 1.41.5
+        version: 1.41.5
       '@types/mdast':
         specifier: ^4.0.4
         version: 4.0.4
@@ -530,6 +536,9 @@ importers:
       oniguruma-to-es:
         specifier: ^4.3.4
         version: 4.3.4(patch_hash=c894e70dbf504d1ae06fcd4e714310092460e78f6804ab489ed066c151ee2817)
+      playwright-core:
+        specifier: 1.64.0
+        version: 1.64.0
       rolldown:
         specifier: 1.1.7
         version: 1.1.7
@@ -1626,9 +1635,6 @@ importers:
       omnyo-plugin-omnyo-guide:
         specifier: workspace:*
         version: link:../../plugins/omnyo-guide
-      omnyo-plugin-pdf-preview:
-        specifier: workspace:*
-        version: link:../../plugins/pdf-preview
       omnyo-plugin-plugin-api-docs:
         specifier: workspace:*
         version: link:../../plugins/plugin-api-docs
@@ -4234,48 +4240,6 @@ importers:
       hono:
         specifier: 4.13.18
         version: 4.13.18
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-      vitest:
-        specifier: 4.1.11
-        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.10)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@22.19.10)(@typescript/typescript6@6.0.2))(vite@8.1.7(@types/node@22.19.10)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.1)(yaml@2.8.3))
-
-  plugins/pdf-preview:
-    devDependencies:
-      '@omnyo/plugin-build':
-        specifier: workspace:*
-        version: link:../../packages/plugin-build
-      '@omnyo/plugin-sdk':
-        specifier: workspace:*
-        version: link:../../packages/plugin-sdk
-      '@testing-library/dom':
-        specifier: ^10.4.1
-        version: 10.4.1
-      '@testing-library/react':
-        specifier: ^16.3.2
-        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.13))(@types/react@19.2.13)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.10
-      '@types/react':
-        specifier: ^19.0.0
-        version: 19.2.13
-      '@types/react-dom':
-        specifier: ^19.0.0
-        version: 19.2.3(@types/react@19.2.13)
-      jsdom:
-        specifier: ^29.0.1
-        version: 29.0.1(@noble/hashes@2.4.0)
-      react:
-        specifier: ^19.0.0
-        version: 19.2.4
-      react-dom:
-        specifier: ^19.0.0
-        version: 19.2.4(react@19.2.4)
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -8386,6 +8350,9 @@ packages:
     resolution: {integrity: sha512-dfZeox66AvdPtb2lD8OsIIQh12Tp0GNCRUDfBHIKGpbmopZto2/A8nSpYYLoedPIHpqkeblZ/k8OV0Gy7PYuyQ==}
     engines: {node: '>=14.14'}
     hasBin: true
+
+  '@embedpdf/pdfium@2.15.1':
+    resolution: {integrity: sha512-qDH4gEkGSQT0iM+07Hpm3LyvoB7PEFbW3Qyk6+LPkEYLJYfHagkHM1OzYlDq2EDOhJRguykTkzdMOT3/w27x5Q==}
 
   '@emnapi/core@1.11.1':
     resolution: {integrity: sha512-RSvbQmHzdKzNsLYa/wHrbc3KN4sYLKAdPZxqiM2HATqv/SBk2/ENSHpvXGaLOMcsAyz0poEGqkmmKYG3OWiJEQ==}
@@ -20899,6 +20866,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
     optional: true
+
+  '@embedpdf/pdfium@2.15.1': {}
 
   '@emnapi/core@1.11.1':
     dependencies:
