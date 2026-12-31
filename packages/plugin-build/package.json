@@ -22,20 +22,20 @@
     "@omnyo/domain": "workspace:*",
     "@omnyo/process-utils": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
-    "es-module-lexer": "^2.0.0",
-    "npm": "11.16.0",
+    "es-module-lexer": "^3.0.6",
+    "npm": "11.21.3",
     "saxes": "^6.0.0"
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
-    "@tailwindcss/node": "^4.3.0",
-    "@tailwindcss/oxide": "^4.3.0",
-    "@types/node": "^22.0.0",
-    "esbuild": "^0.28.0",
-    "tailwindcss": "^4.3.0",
+    "@tailwindcss/node": "^4.3.5",
+    "@tailwindcss/oxide": "^4.3.5",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2",
-    "vitest": "4.1.11"
+    "typescript-7": "npm:typescript@^7.1.2",
+    "vitest": "5.1.2"
   },
   "bin": {
     "omnyo-plugin-build": "./bin/omnyo-plugin-build.mjs"

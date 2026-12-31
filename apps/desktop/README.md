@@ -46,8 +46,8 @@ Node runtime:
 pnpm exec turbo run start --filter=@omnyo/desktop
 ```
 
-Electron is pinned to `44.3.0`. macOS builds require macOS 13 (Ventura) or
-newer. The bundled `omnyo-app` runtime uses `better-sqlite3@13.0.3`, whose N-API
+Electron is pinned to `45.8.2`. macOS builds require macOS 13 (Ventura) or
+newer. The bundled `omnyo-app` runtime uses `better-sqlite3@13.2.0`, whose N-API
 binaries work with Electron without an ABI-specific rebuild. The packaging
 hook opens an in-memory database with Electron before accepting the packaged
 SQLite module; older ABI-specific modules still use the prebuild fallback.

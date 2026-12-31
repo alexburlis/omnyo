@@ -33,7 +33,11 @@ function buildSharedKey(args: RootSubscriptionArgs): string {
     args.shallow === true,
     args.platform ?? process.platform,
     args.subscribeOptions?.backend ?? null,
-    [...(args.subscribeOptions?.ignore ?? [])].sort(),
+    (args.subscribeOptions?.ignore ?? [])
+      .map((entry) =>
+        typeof entry === "string" ? `path:${entry}` : `regexp:${entry}`,
+      )
+      .sort(),
   ]);
 }
 

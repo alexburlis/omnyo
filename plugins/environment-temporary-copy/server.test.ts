@@ -164,6 +164,9 @@ async function setup(
   const { api, harness } = createFakePluginHost({
     experimental_callHostRpc: responder,
     sdk: {
+      threads: {
+        get: async () => makeThreadResponse({ id: THREAD_ID, status: "error" }),
+      },
       terminals: {
         create: async () => {
           const id = `term_${created.length + 1}`;
@@ -464,7 +467,7 @@ describe("temporary copy provider", () => {
     expect(calls(harness)).not.toContain("appendRelay@" + TARGET);
   });
   it.each([true, false])(
-    "verifies both workspace trees and the source when includeLocalEdits is %s",
+    "verifies the destination and checks live edits only at capture (includeLocalEdits=%s)",
     async (includeLocalEdits) => {
       const { provider, createContext, harness } = await setup(
         hostResponder({
@@ -496,16 +499,17 @@ describe("temporary copy provider", () => {
             hostId: TARGET,
             input: expect.objectContaining({ workspace: WORKSPACE }),
           }),
-          expect.objectContaining({
-            method: "verifySnapshot",
-            hostId: ORIGIN,
-            input: expect.objectContaining({
-              workspace: WORKSPACE,
-              includeLocalEdits,
-            }),
-          }),
         ]),
       );
+      const order = calls(harness);
+      const verify = order.indexOf("verifySnapshot@" + ORIGIN);
+
+      if (includeLocalEdits) {
+        expect(verify).toBeGreaterThan(
+          order.indexOf("createSnapshot@" + ORIGIN),
+        );
+        expect(verify).toBeLessThan(order.indexOf("readRelay@" + ORIGIN));
+      } else expect(verify).toBe(-1);
     },
   );
 
@@ -543,7 +547,9 @@ describe("temporary copy provider", () => {
             ? { path: COPY_PATH }
             : { path: COPY_PATH, verified: true },
         verifySnapshot: () => {
-          throw new Error("source changed");
+          if (reason === "source race") throw new Error("source changed");
+
+          return { ok: true };
         },
       }),
     );
@@ -563,7 +569,7 @@ describe("temporary copy provider", () => {
     if (reason.startsWith("old "))
       expect(calls(harness)).not.toContain(`createSnapshot@${ORIGIN}`);
 
-    if (reason !== "unverified destination" && reason !== "source race")
+    if (reason !== "unverified destination")
       expect(calls(harness)).not.toContain(`appendRelay@${TARGET}`);
     await expect(
       api.storage.kv.get(`copy:${THREAD_ID}`),
@@ -591,6 +597,240 @@ describe("temporary copy provider", () => {
     await expect(api.storage.kv.get(`copy:${THREAD_ID}`)).resolves.toEqual(
       RECORD,
     );
+  });
+
+  it.each([true, false])(
+    "resumes a frozen pack only at a matching prefix (valid=%s)",
+    async (valid) => {
+      let disconnected = true;
+
+      const { api, provider, createContext, harness } = await setup(
+        hostResponder({
+          createSnapshot: () => ({
+            commit: COMMIT,
+            workspace: WORKSPACE,
+            sha256: SHA,
+            size: 1048586,
+          }),
+          appendRelay: ({ input }) => {
+            if (
+              disconnected &&
+              z.object({ offset: z.number() }).parse(input).offset > 0
+            )
+              throw new Error("offline");
+
+            return { ok: true };
+          },
+          relayDigest: ({ hostId, input }) => {
+            if (hostId === TARGET)
+              return { size: 1048576, sha256: valid ? SHA : "e".repeat(64) };
+
+            return {
+              size:
+                z.object({ length: z.number().optional() }).parse(input)
+                  .length ?? 1048586,
+              sha256: SHA,
+            };
+          },
+          materialize: () => ({ path: COPY_PATH, verified: true }),
+        }),
+      );
+
+      const context = {
+        ...createContext,
+        inputs: { ...createContext.inputs, includeLocalEdits: true },
+      };
+
+      expect(await provider.create(context)).toMatchObject({
+        status: "failed",
+      });
+      expect(calls(harness)).not.toContain("deleteRelay@" + ORIGIN);
+      const start = calls(harness).length;
+      disconnected = false;
+      expect(
+        await provider.create({
+          ...context,
+          pathKey: "other-attempt",
+          attempt: 2,
+        }),
+      ).toMatchObject({ status: "created", resource: { baseCommit: COMMIT } });
+      const resumed = harness.experimental_hostRpcCalls.slice(start);
+      expect(
+        resumed.find((call) => call.method === "readRelay")?.input,
+      ).toMatchObject({
+        offset: valid ? 1048576 : 0,
+        snapshotId: THREAD_ID + "-1",
+      });
+      expect(
+        calls(harness).filter((c) => c.startsWith("createSnapshot")),
+      ).toHaveLength(1);
+      expect(
+        calls(harness).filter((c) => c.startsWith("verifySnapshot")),
+      ).toHaveLength(1);
+      expect(calls(harness).slice(-2)).toEqual([
+        "deleteRelay@" + ORIGIN,
+        "deleteRelay@" + TARGET,
+      ]);
+      expect(await api.storage.kv.get("retry:" + THREAD_ID)).toBeUndefined();
+    },
+  );
+
+  it("does not slide expiry, change destination or recapture without explicit refresh", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const { api, provider, createContext, harness } = await setup(
+        hostResponder({
+          appendRelay: () => {
+            throw new Error("offline");
+          },
+          relayDigest: ({ hostId }) =>
+            hostId === ORIGIN ? { size: 10, sha256: SHA } : null,
+        }),
+      );
+
+      const key = "retry:" + THREAD_ID;
+      expect(await provider.create(createContext)).toMatchObject({
+        status: "failed",
+      });
+      await vi.advanceTimersByTimeAsync(23 * 3600000);
+      expect(
+        await provider.create({
+          ...createContext,
+          host: makeHostResponse({ id: "elsewhere" }),
+        }),
+      ).toMatchObject({ message: expect.stringContaining("inputs changed") });
+      expect(await provider.create(createContext)).toMatchObject({
+        message: expect.stringContaining("offline"),
+      });
+      await vi.advanceTimersByTimeAsync(3600000);
+      expect(await api.storage.kv.get(key)).toBe("expired");
+      expect(await provider.create(createContext)).toMatchObject({
+        message: expect.stringContaining("temporary-copy refresh"),
+      });
+      expect(
+        calls(harness).filter((c) => c.startsWith("createSnapshot")),
+      ).toHaveLength(1);
+      const command = ["refresh", THREAD_ID];
+      expect((await harness.behavior.runCli(command)).exitCode).toBe(1);
+      expect(
+        (
+          await harness.behavior.runCli(command, {
+            experimental_callerUser: { userId: "owner", role: "owner" },
+          })
+        ).exitCode,
+      ).toBe(0);
+      expect(await api.storage.kv.get(key)).toBeUndefined();
+      await provider.create(createContext);
+      expect(
+        calls(harness).filter((c) => c.startsWith("createSnapshot")),
+      ).toHaveLength(2);
+      await harness.behavior.emitThreadEvent("thread.deleted", {
+        thread: createContext.thread,
+      });
+      expect(await api.storage.kv.get(key)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("evicts the oldest inactive snapshot on the affected machine under disk pressure", async () => {
+    let full = false;
+
+    const { api, provider, createContext } = await setup(
+      hostResponder({
+        appendRelay: () => {
+          throw new Error(full ? "ENOSPC" : "offline");
+        },
+      }),
+    );
+
+    const fail = async (id: string) =>
+      provider.create({
+        ...createContext,
+        thread: makeThreadResponse({ id }),
+        pathKey: id,
+      });
+
+    await fail("first");
+    await fail("second");
+    full = true;
+    await fail("third");
+    expect(await api.storage.kv.get("retry:first")).toBe("expired");
+
+    for (const id of ["second", "third"])
+      expect(await api.storage.kv.get("retry:" + id)).toMatchObject({
+        target: TARGET,
+      });
+  });
+
+  it("cleans both ends on cancellation during transfer", async () => {
+    const controller = new AbortController();
+
+    const { api, harness, provider, createContext } = await setup(
+      hostResponder({
+        appendRelay: () => {
+          controller.abort();
+          throw new Error("cancelled");
+        },
+      }),
+    );
+
+    await expect(
+      provider.create({ ...createContext, signal: controller.signal }),
+    ).rejects.toThrow("cancelled");
+    expect(await api.storage.kv.get("retry:" + THREAD_ID)).toBeUndefined();
+    expect(calls(harness).slice(-2)).toEqual([
+      "deleteRelay@" + ORIGIN,
+      "deleteRelay@" + TARGET,
+    ]);
+  });
+
+  it("refuses a missing source pack without sending a fresh capture", async () => {
+    const { harness, provider, createContext } = await setup(
+      hostResponder({
+        appendRelay: () => {
+          throw new Error("offline");
+        },
+        relayDigest: () => null,
+      }),
+    );
+
+    await provider.create(createContext);
+    expect(await provider.create(createContext)).toMatchObject({
+      status: "failed",
+      message: expect.stringContaining("missing or damaged"),
+    });
+    expect(
+      calls(harness).filter((c) => c.startsWith("createSnapshot")),
+    ).toHaveLength(1);
+  });
+
+  it("allows a disconnected machine to reconnect before retrying the chunk", async () => {
+    vi.useFakeTimers();
+
+    try {
+      let appends = 0;
+
+      const { provider, createContext } = await setup(
+        hostResponder({
+          appendRelay: () => {
+            if (++appends === 1) throw new Error("Host is not connected");
+
+            return { ok: true };
+          },
+        }),
+      );
+
+      const result = provider.create(createContext);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(appends).toBe(1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await result).toMatchObject({ status: "created" });
+      expect(appends).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("retries a failed chunk once", async () => {
@@ -708,9 +948,12 @@ describe("temporary copy provider", () => {
 
   it("deletes a copy it built when saving its record fails", async () => {
     const { api, harness, provider, createContext } = await setup();
-    vi.spyOn(api.storage.kv, "set").mockRejectedValueOnce(
-      new Error("storage full"),
-    );
+    const save = api.storage.kv.set.bind(api.storage.kv);
+    vi.spyOn(api.storage.kv, "set").mockImplementation(async (key, value) => {
+      if (key.startsWith("copy:")) throw new Error("storage full");
+
+      return save(key, value);
+    });
 
     await expect(provider.create(createContext)).resolves.toMatchObject({
       status: "failed",

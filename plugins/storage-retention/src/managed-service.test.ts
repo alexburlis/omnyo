@@ -4794,3 +4794,61 @@ it.runIf(process.platform !== "win32")(
     expect(result.hold).toBeNull();
   },
 );
+
+it("allows admin override purge for quarantined legacy allocations with live edited outputs while holding missing keepers", async () => {
+  const f = await fixture();
+  const dir = path.join(f.directory, "data", "managed-cleanup", "allocations");
+
+  const makeQuarantinedLegacy = async (label: string, content: string) => {
+    const allocated = await f.allocate("keep-until-released", OWNER, label);
+    const keeper = path.join(f.directory, `${label}-output.txt`);
+    await fs.writeFile(path.join(allocated.path, "scratch.tmp"), label);
+    await fs.writeFile(keeper, content);
+
+    const released = await f.release(allocated, [
+      { path: keeper, reason: "Final output", removalCondition: "Retired" },
+    ]);
+
+    const quarantined = (
+      await f.service.request({ action: "review", ...adminExact(released) })
+    ).allocations[0]!;
+
+    expect(quarantined.phase).toBe("quarantined");
+    const manifestPath = path.join(dir, `${allocated.id}.json`);
+    const raw = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+    delete raw.outputVerification;
+    raw.hold = {
+      code: "keeper-changed",
+      message: "An output changed or lacks a content receipt.",
+      at: 1000,
+    };
+    await fs.writeFile(manifestPath, JSON.stringify(raw));
+    f.restart();
+
+    return { allocated, keeper, item: await f.inspect(quarantined) };
+  };
+
+  const live = await makeQuarantinedLegacy("svc-legacy-live", "before");
+  await fs.writeFile(live.keeper, "after-edit");
+
+  const purged = await f.service.request({
+    action: "purge",
+    ...adminExact(live.item),
+    override: true,
+  });
+
+  expect(purged.allocations[0]?.phase).toBe("removed");
+  expect(await fs.readFile(live.keeper, "utf8")).toBe("after-edit");
+
+  const missing = await makeQuarantinedLegacy("svc-legacy-missing", "gone");
+  await fs.unlink(missing.keeper);
+
+  const held = await f.service.request({
+    action: "purge",
+    ...adminExact(missing.item),
+    override: true,
+  });
+
+  expect(held.allocations[0]?.phase).toBe("quarantined");
+  expect(held.allocations[0]?.hold?.code).toBe("keeper-missing");
+});

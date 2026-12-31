@@ -703,7 +703,7 @@ function globRoot(glob: string): string {
 function forkablePluginPathsCacheInputs(): Plugin {
   return {
     name: "omnyo:forkable-plugin-paths-cache-inputs",
-    configureVitest({ project, experimental_defineCacheKeyGenerator }) {
+    configureVitest({ project, defineCacheKeyGenerator }) {
       if (
         !project.vite.config.plugins.some(
           ({ name }) => name === "omnyo:forkable-plugin-paths",
@@ -728,7 +728,7 @@ function forkablePluginPathsCacheInputs(): Plugin {
       }
 
       const key = hash.digest("hex");
-      experimental_defineCacheKeyGenerator(() => key);
+      defineCacheKeyGenerator(() => key);
     },
   };
 }
@@ -744,8 +744,8 @@ const TYPED_GLOB = /import\.meta\.glob\s*</u;
 function typedGlobModulesSkipFsCache(): Plugin {
   return {
     name: "omnyo:typed-glob-modules-skip-fs-cache",
-    configureVitest({ experimental_defineCacheKeyGenerator }) {
-      experimental_defineCacheKeyGenerator(({ sourceCode }) =>
+    configureVitest({ defineCacheKeyGenerator }) {
+      defineCacheKeyGenerator(({ sourceCode }) =>
         TYPED_GLOB.test(sourceCode) ? false : undefined,
       );
     },
@@ -765,7 +765,7 @@ export function defineWorkspaceTestConfig(
         conditions: ["source"],
       },
       test: {
-        experimental: { fsModuleCache: true },
+        fsModuleCache: true,
         unstubGlobals: true,
         unstubEnvs: true,
         env: {

@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
 import {
+  mockPanelMeasurements,
+  panelWidthPercent,
+} from "@/test/mocks/resizable-panels";
+import {
   act,
   cleanup,
   fireEvent,
@@ -10,26 +14,15 @@ import {
 import { createRef, useRef } from "react";
 import {
   Panel,
-  PanelGroup,
-  PanelResizeHandle,
-  type ImperativePanelGroupHandle,
-  type ImperativePanelHandle,
+  Group,
+  Separator,
+  type GroupImperativeHandle,
+  type PanelImperativeHandle,
 } from "react-resizable-panels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { secondaryPanelWidthLimits } from "@/lib/split-layout/sizing";
 import { CHAT_WITH_PANEL_MIN_WIDTH_PX } from "./secondaryPanelSizing";
 import { usePanelResizeSnap } from "./usePanelResizeSnap";
-
-vi.mock("react-resizable-panels", async () => {
-  const { createRequire } = await import("node:module");
-  const { dirname, join } = await import("node:path");
-  const require = createRequire(import.meta.url);
-  const root = dirname(require.resolve("react-resizable-panels/package.json"));
-
-  return require(
-    join(root, "dist/react-resizable-panels.browser.development.cjs.js"),
-  );
-});
 
 const frames = new Map<number, FrameRequestCallback>();
 
@@ -63,53 +56,60 @@ function rect(left: number, width: number): DOMRect {
   return new DOMRect(left, 0, width, 600);
 }
 
-function setup(secondarySize = 50, width = 960) {
+function setup(secondarySize = 50, width = 960, disabled = false) {
+  mockPanelMeasurements();
   const limits = secondaryPanelWidthLimits(width, CHAT_WITH_PANEL_MIN_WIDTH_PX);
-  const group = createRef<ImperativePanelGroupHandle>();
+  const group = createRef<GroupImperativeHandle>();
   const onResize = vi.fn();
   const onDragging = vi.fn();
+  const onCommit = vi.fn();
 
   function Harness({ drag = onDragging }: { drag?: typeof onDragging }) {
-    const panel = useRef<ImperativePanelHandle>(null);
+    const panel = useRef<PanelImperativeHandle>(null);
 
     const hitTargetRef = usePanelResizeSnap({
       onResize: (fraction) => {
         onResize(fraction);
-        panel.current?.resize((1 - fraction) * 100);
+        panel.current?.resize(`${(1 - fraction) * 100}%`);
       },
       onDragging: drag,
+      onCommit,
     });
 
     return (
-      <PanelGroup
-        ref={group}
-        direction="horizontal"
+      <Group
+        groupRef={group}
+        orientation="horizontal"
+        disableCursor
+        resizeTargetMinimumSize={{ coarse: 0, fine: 0 }}
         data-split-resize-grid-root=""
         data-testid="grid"
       >
         <Panel
           id="leading"
-          minSize={limits.min * 100}
-          defaultSize={100 - secondarySize}
+          minSize={`${limits.min * 100}%`}
+          defaultSize={`${100 - secondarySize}%`}
           data-testid="previous"
         />
-        <PanelResizeHandle
+        <Separator
           data-panel-resize-snap-handle=""
           data-testid="divider"
-          hitAreaMargins={{ coarse: 0, fine: 0 }}
-          tabIndex={-1}
+          disabled={disabled}
+          elementRef={(node) => {
+            if (node) node.tabIndex = -1;
+          }}
         >
           <span ref={hitTargetRef} />
-        </PanelResizeHandle>
+        </Separator>
         <Panel
-          ref={panel}
+          panelRef={panel}
           id="trailing"
-          minSize={(1 - limits.max) * 100}
-          maxSize={(1 - limits.min) * 100}
-          defaultSize={secondarySize}
+          minSize={`${(1 - limits.max) * 100}%`}
+          maxSize={`${(1 - limits.min) * 100}%`}
+          defaultSize={`${secondarySize}%`}
           data-testid="next"
         />
-      </PanelGroup>
+      </Group>
     );
   }
 
@@ -125,13 +125,13 @@ function setup(secondarySize = 50, width = 960) {
   const grid = screen.getByTestId("grid");
   grid.getBoundingClientRect = () => rect(100, width);
   previous.getBoundingClientRect = () =>
-    rect(100, ((group.current?.getLayout()[0] ?? 0) * width) / 100);
+    rect(100, ((group.current?.getLayout().leading ?? 0) * width) / 100);
   divider.getBoundingClientRect = () =>
     rect(previous.getBoundingClientRect().right, 0);
   next.getBoundingClientRect = () =>
     rect(
       divider.getBoundingClientRect().right,
-      ((group.current?.getLayout()[1] ?? 0) * width) / 100,
+      ((group.current?.getLayout().trailing ?? 0) * width) / 100,
     );
 
   const down = () =>
@@ -154,10 +154,10 @@ function setup(secondarySize = 50, width = 960) {
 
   const expectLayout = (leading: number, trailing: number) => {
     const layout = group.current?.getLayout();
-    expect(layout?.[0]).toBeCloseTo(leading);
-    expect(layout?.[1]).toBeCloseTo(trailing);
-    expect(Number(previous.style.flexGrow)).toBeCloseTo(leading, 0);
-    expect(Number(next.style.flexGrow)).toBeCloseTo(trailing, 0);
+    expect(layout?.leading).toBeCloseTo(leading);
+    expect(layout?.trailing).toBeCloseTo(trailing);
+    expect(panelWidthPercent(previous)).toBeCloseTo(leading, 0);
+    expect(panelWidthPercent(next)).toBeCloseTo(trailing, 0);
   };
 
   return {
@@ -168,6 +168,7 @@ function setup(secondarySize = 50, width = 960) {
     group,
     move,
     onDragging,
+    onCommit,
     onResize,
     release,
     changeOwner: (drag: typeof onDragging) => rerender(<Harness drag={drag} />),
@@ -232,7 +233,9 @@ describe("usePanelResizeSnap", () => {
         advanceFrame();
       }
 
-      act(() => h.group.current?.setLayout([60, 40]));
+      act(() => {
+        h.group.current?.setLayout({ leading: 60, trailing: 40 });
+      });
       h.release();
       advanceFrame();
       h.expectLayout(60, 40);
@@ -266,6 +269,8 @@ describe("usePanelResizeSnap", () => {
     h.expectLayout(42.5, 57.5);
     expect(h.onResize).toHaveBeenCalledExactlyOnceWith(0.425);
     expect(h.onDragging.mock.calls).toEqual([[true], [false]]);
+    expect(h.onCommit).toHaveBeenCalledOnce();
+    expect(h.onResize).toHaveBeenCalledBefore(h.onCommit);
     expect(h.onResize.mock.invocationCallOrder[0]).toBeLessThan(
       h.onDragging.mock.invocationCallOrder[1],
     );
@@ -286,9 +291,7 @@ describe("usePanelResizeSnap", () => {
       h.move(508);
       expect(rawMove).not.toHaveBeenCalled();
       expect(rawDown).not.toHaveBeenCalled();
-      expect(h.divider.getAttribute("data-resize-handle-state")).not.toBe(
-        "drag",
-      );
+      expect(h.divider.getAttribute("data-separator")).toBe("inactive");
       advanceFrame();
       h.expectLayout(42.5, 57.5);
       h.release();
@@ -298,6 +301,18 @@ describe("usePanelResizeSnap", () => {
       document.body.removeEventListener("pointermove", rawMove, true);
       document.body.removeEventListener("pointerdown", rawDown, true);
     }
+  });
+
+  it("leaves a disabled separator alone", () => {
+    const h = setup(50, 960, true);
+    expect(h.divider.getAttribute("aria-disabled")).toBe("true");
+    h.down();
+    h.move(508);
+    h.release();
+    advanceFrame();
+    expect(h.onDragging).not.toHaveBeenCalled();
+    expect(h.onResize).not.toHaveBeenCalled();
+    h.expectLayout(50, 50);
   });
 
   it("keeps the pointer-only divider out of focus", () => {
@@ -319,6 +334,7 @@ describe("usePanelResizeSnap", () => {
     expect(h.onResize).not.toHaveBeenCalled();
     expect(h.onDragging.mock.calls).toEqual([[true], [false]]);
     expect(nextDrag).not.toHaveBeenCalled();
+    expect(h.onCommit).not.toHaveBeenCalled();
     h.expectLayout(50, 50);
   });
 
@@ -330,6 +346,7 @@ describe("usePanelResizeSnap", () => {
     h.unmount();
     advanceFrame();
     expect(h.onResize).not.toHaveBeenCalled();
+    expect(h.onCommit).not.toHaveBeenCalled();
   });
 
   it("keeps the shared snap guide until the gesture ends", () => {

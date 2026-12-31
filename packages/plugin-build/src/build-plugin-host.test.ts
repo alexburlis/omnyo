@@ -327,6 +327,8 @@ describe("plugin host build", () => {
 
   it.each([
     'import type { JsonValue } from "@omnyo/domain";\nexport default function helper(value: JsonValue) { return value; }\n',
+    'const label = /[/"]/.test("/") ? "to" : "from";\nif (false) require("@omnyo/domain");\nexport default label;',
+    'if (false) console.log(1 / require("@omnyo/domain").value / 2);\nexport default 1;',
     String.raw`import type { JsonValue } from "@\u006fmnyo/domain"; export default function helper(value: JsonValue) { return value; }`,
     String.raw`export type { JsonValue } from "@\u006fmnyo/domain"; export default function helper() { return 1; }`,
     String.raw`if(false) require("@\u006fmnyo/domain"); export default function helper() { return 1; }`,

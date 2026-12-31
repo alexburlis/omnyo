@@ -1,5 +1,5 @@
 import { Slot } from "expo-router";
-import { NativeTabs } from "expo-router/unstable-native-tabs";
+import { NativeTabs } from "expo-router/native-tabs";
 import { useQuery } from "@tanstack/react-query";
 import { Platform, View } from "react-native";
 import { useProfiles } from "@/app-shell";

@@ -35,6 +35,7 @@ describe("prepareFSEventsSubscribeOptions", () => {
       ignore: [
         ".git",
         "**/node_modules/**",
+        /cache/,
         "dir-a",
         "dir-b",
         "dir-c",
@@ -57,9 +58,12 @@ describe("prepareFSEventsSubscribeOptions", () => {
   });
 
   it("caps literal exclusions at 8 on darwin, prioritizes heavy dirs, and converts overflow to globs", () => {
+    const pattern = /cache/;
+
     const opts: ParcelWatcherSubscribeOptions = {
       ignore: [
         "**/custom/**",
+        pattern,
         "alpha",
         "beta",
         "gamma",
@@ -78,7 +82,11 @@ describe("prepareFSEventsSubscribeOptions", () => {
     };
 
     const prepared = prepareFSEventsSubscribeOptions("/repo", opts, "darwin");
-    const ignore = prepared?.ignore ?? [];
+    expect(prepared?.ignore).toContain(pattern);
+
+    const ignore =
+      prepared?.ignore?.filter((entry) => typeof entry === "string") ?? [];
+
     const literals = ignore.filter((entry) => !/[*?[\]{}]/u.test(entry));
     const globs = ignore.filter((entry) => /[*?[\]{}]/u.test(entry));
 
@@ -223,6 +231,36 @@ describe("RootSubscription shallow watches and backoff stability", () => {
       expect(secondGap).toBeGreaterThanOrEqual(firstGap + 60);
     } finally {
       await sub.dispose();
+    }
+  });
+
+  it("distinguishes regular expressions from other patterns in shared subscriptions", async () => {
+    const root = await makeTempDir("omnyo-shared-patterns-");
+
+    const subscribe = vi
+      .spyOn(parcelWatcher, "subscribe")
+      .mockImplementation(async () => ({ unsubscribe: async () => undefined }));
+
+    const onReady = vi.fn();
+
+    const subscriptions = [/cache/, /cache/, /dist/, "/cache/"].map((entry) =>
+      acquireSharedRootSubscription({
+        rootPath: root,
+        subscribeOptions: { ignore: [entry] },
+        retryDelayMs: 50,
+        maxRetryDelayMs: 500,
+        onEvents: () => undefined,
+        onReady,
+        onDroppedEvents: () => undefined,
+        onWatchError: () => undefined,
+      }),
+    );
+
+    try {
+      await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(4));
+      expect(subscribe).toHaveBeenCalledTimes(3);
+    } finally {
+      await Promise.all(subscriptions.map((sub) => sub.dispose()));
     }
   });
 

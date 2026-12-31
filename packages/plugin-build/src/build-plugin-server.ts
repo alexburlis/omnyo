@@ -115,19 +115,21 @@ async function transformSourceModuleLocation(
     },
   });
 
-  await initModuleLexer;
+  await initModuleLexer();
   const [imports] = parseModule(transformed.code);
   const inserts: Array<{ index: number; text: string }> = [];
 
   for (const entry of imports) {
-    if (entry.d < 0 || entry.n !== undefined) continue;
+    if (entry.type !== "dynamic") continue;
+
+    if (entry.specifier !== undefined && !entry.glob) continue;
 
     inserts.push(
       {
-        index: entry.s,
+        index: entry.start,
         text: '((specifier) => typeof specifier === "string" && (specifier.startsWith("./") || specifier.startsWith("../")) ? new URL(specifier, import.meta.url).href : specifier)(',
       },
-      { index: entry.e, text: ")" },
+      { index: entry.end, text: ")" },
     );
   }
 

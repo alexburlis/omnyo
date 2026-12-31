@@ -29,10 +29,10 @@ export function describeUnresolvedZod(args: {
 export async function serverBundleExpectsHostZod(
   code: string,
 ): Promise<boolean> {
-  await initModuleLexer;
+  await initModuleLexer();
   const [imports] = parseModule(code);
 
-  return imports.some((entry) => entry.n === "zod");
+  return imports.some((entry) => entry.specifier === "zod");
 }
 
 export function zodResolutionPlugin(

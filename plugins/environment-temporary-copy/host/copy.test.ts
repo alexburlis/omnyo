@@ -30,6 +30,7 @@ import {
   readOriginCheckout,
   readChunk,
   recordUnsavedWork,
+  relayDigest,
   relayRoot,
   removeCopy,
   removeOriginCheckout,
@@ -90,6 +91,50 @@ afterEach(async () => {
   }
 
   await rm(root, { recursive: true, force: true });
+});
+
+it("checks actual prefix bytes and handles a missing or damaged receiver", async () => {
+  const source = join(root, "source.pack");
+  const target = join(root, "target.pack");
+  await writeFile(source, "abcdefgh");
+  expect(await relayDigest(target)).toBeNull();
+  await writeFile(target, "abcd");
+  expect(await relayDigest(source, 4)).toEqual(await relayDigest(target));
+  await writeFile(target, "bad!");
+  expect(await relayDigest(source, 4)).not.toEqual(await relayDigest(target));
+});
+
+it("materializes the original commit and edits after the source branch advances", async () => {
+  const sourcePath = await origin();
+  const commit = run(sourcePath, "rev-parse", "HEAD");
+  await writeFile(join(sourcePath, "a.txt"), "staged");
+  run(sourcePath, "add", "a.txt");
+  await writeFile(join(sourcePath, "a.txt"), "working");
+  const file = join(root, "snapshot.pack");
+
+  const digest = await writeSnapshotPack({
+    sourcePath,
+    commit,
+    packFile: file,
+    includeLocalEdits: true,
+  });
+
+  run(sourcePath, "commit", "-qm", "advance during transfer");
+  await writeFile(join(sourcePath, "a.txt"), "later");
+  const copyPath = join(root, "resumed");
+  await materializeCopy({
+    copyPath,
+    packFile: file,
+    digest,
+    branch: BRANCH,
+    baseRef: BASE_REF,
+    baseCommit: commit,
+    workspace: digest.workspace,
+  });
+  expect(run(copyPath, "rev-parse", "HEAD")).toBe(commit);
+  expect(run(copyPath, "show", ":a.txt")).toBe("staged");
+  expect(await readFile(join(copyPath, "a.txt"), "utf8")).toBe("working");
+  expect(await readFile(join(sourcePath, "a.txt"), "utf8")).toBe("later");
 });
 
 async function origin(): Promise<string> {

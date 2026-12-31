@@ -1,0 +1,332 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -493,7 +493,8 @@
+ const Toast = (props)=>{
+     var _toast_classNames, _toast_classNames1, _toast_classNames2, _toast_classNames3, _toast_classNames4, _toast_classNames5, _toast_classNames6, _toast_classNames7, _toast_classNames8;
+     const { invert: ToasterInvert, toast, unstyled, interacting, setHeights, visibleToasts, heights, index, toasts, expanded, removeToast, defaultRichColors, closeButton: closeButtonFromToaster, style, cancelButtonStyle, actionButtonStyle, className = '', descriptionClassName = '', duration: durationFromToaster, position, gap, expandByDefault, classNames, icons, closeButtonAriaLabel = 'Close toast' } = props;
+-    const [swipeDirection, setSwipeDirection] = React.useState(null);
++    const swipeAxis = React.useRef(null);
++    const suppressClick = React.useRef(null);
+     const [swipeOutDirection, setSwipeOutDirection] = React.useState(null);
+     const [mounted, setMounted] = React.useState(false);
+     const [removed, setRemoved] = React.useState(false);
+@@ -533,6 +534,16 @@
+     const offset = React.useRef(0);
+     const lastCloseTimerStartTimeRef = React.useRef(0);
+     const pointerStartRef = React.useRef(null);
++    const resetSwipe = (event)=>{
++        if (event?.pointerId != null && pointerStartRef.current?.pointerId !== event.pointerId) return;
++        pointerStartRef.current = swipeAxis.current = dragStartTime.current = null;
++        setSwiping(false);
++        setIsSwiped(false);
++        setSwipeOut(false);
++        setSwipeOutDirection(null);
++        toastRef.current?.style.setProperty('--swipe-amount-x', '0px');
++        toastRef.current?.style.setProperty('--swipe-amount-y', '0px');
++    };
+     const [y, x] = position.split('-');
+     const toastsHeightBefore = React.useMemo(()=>{
+         return heights.reduce((prev, curr, reducerIndex)=>{
+@@ -736,41 +747,53 @@
+             ...style,
+             ...toast.style
+         },
+-        onDragEnd: ()=>{
+-            setSwiping(false);
+-            setSwipeDirection(null);
+-            pointerStartRef.current = null;
++        onDragEnd: resetSwipe,
++        onLostPointerCapture: resetSwipe,
++        onPointerCancel: resetSwipe,
++        onClickCapture: (event)=>{
++            if (!suppressClick.current?.button.contains(event.target)) return;
++            suppressClick.current = null;
++            event.preventDefault();
++            event.stopPropagation();
+         },
+         onPointerDown: (event)=>{
+             if (event.button === 2) return; // Return early on right click
+             if (disabled || !dismissible) return;
++            const button = event.target.closest?.('button, a[href]');
++            if (button && event.pointerType !== 'touch' && !button.matches('.omnyo-chat-toast [data-action]')) return;
++            resetSwipe();
+             dragStartTime.current = new Date();
+             setOffsetBeforeRemove(offset.current);
+-            // Ensure we maintain correct pointer capture even when going outside of the toast (e.g. when swiping)
+-            event.target.setPointerCapture(event.pointerId);
+-            if (event.target.tagName === 'BUTTON') return;
++            (button || event.currentTarget).setPointerCapture(event.pointerId);
+             setSwiping(true);
+             pointerStartRef.current = {
++                button, pointerId: event.pointerId,
+                 x: event.clientX,
+                 y: event.clientY
+             };
+         },
+-        onPointerUp: ()=>{
++        onPointerUp: (event)=>{
+             var _toastRef_current, _toastRef_current1, _dragStartTime_current;
+             if (swipeOut || !dismissible) return;
++            const start = pointerStartRef.current;
++            if (!start || start.pointerId !== event.pointerId) return;
++            if (start.dragged && start.button) {
++                suppressClick.current = start;
++                window.setTimeout(()=>{ if (suppressClick.current === start) suppressClick.current = null; }, 0);
++            }
+             pointerStartRef.current = null;
+             const swipeAmountX = Number(((_toastRef_current = toastRef.current) == null ? void 0 : _toastRef_current.style.getPropertyValue('--swipe-amount-x').replace('px', '')) || 0);
+             const swipeAmountY = Number(((_toastRef_current1 = toastRef.current) == null ? void 0 : _toastRef_current1.style.getPropertyValue('--swipe-amount-y').replace('px', '')) || 0);
+             const timeTaken = new Date().getTime() - ((_dragStartTime_current = dragStartTime.current) == null ? void 0 : _dragStartTime_current.getTime());
+-            const swipeAmount = swipeDirection === 'x' ? swipeAmountX : swipeAmountY;
++            const swipeAmount = swipeAxis.current === 'x' ? swipeAmountX : swipeAmountY;
+             const velocity = Math.abs(swipeAmount) / timeTaken;
+             // Movement towards a direction that isn't allowed is dampened, not blocked, so a fast
+             // flick can still pass the velocity check. Only dismiss if the direction is allowed.
+-            const isAllowedDirection = swipeDirection === 'x' ? swipeDirections.includes(swipeAmountX > 0 ? 'right' : 'left') : swipeDirections.includes(swipeAmountY > 0 ? 'bottom' : 'top');
++            const isAllowedDirection = swipeAxis.current === 'x' ? swipeDirections.includes(swipeAmountX > 0 ? 'right' : 'left') : swipeDirections.includes(swipeAmountY > 0 ? 'bottom' : 'top');
+             if (isAllowedDirection && (Math.abs(swipeAmount) >= SWIPE_THRESHOLD || velocity > 0.11)) {
+                 setOffsetBeforeRemove(offset.current);
+                 toast.onDismiss == null ? void 0 : toast.onDismiss.call(toast, toast);
+-                if (swipeDirection === 'x') {
++                if (swipeAxis.current === 'x') {
+                     setSwipeOutDirection(swipeAmountX > 0 ? 'right' : 'left');
+                 } else {
+                     setSwipeOutDirection(swipeAmountY > 0 ? 'down' : 'up');
+@@ -778,26 +801,24 @@
+                 deleteToast();
+                 setSwipeOut(true);
+                 return;
+-            } else {
+-                var _toastRef_current2, _toastRef_current3;
+-                (_toastRef_current2 = toastRef.current) == null ? void 0 : _toastRef_current2.style.setProperty('--swipe-amount-x', `0px`);
+-                (_toastRef_current3 = toastRef.current) == null ? void 0 : _toastRef_current3.style.setProperty('--swipe-amount-y', `0px`);
+-            }
+-            setIsSwiped(false);
+-            setSwiping(false);
+-            setSwipeDirection(null);
++            }
++            resetSwipe();
+         },
+         onPointerMove: (event)=>{
+             var _window_getSelection, // Apply transform using both x and y values
+             _toastRef_current, _toastRef_current1;
+-            if (!pointerStartRef.current || !dismissible) return;
++            const start = pointerStartRef.current;
++            if (!start || start.pointerId !== event.pointerId || !dismissible) return;
+             const isHighlighted = ((_window_getSelection = window.getSelection()) == null ? void 0 : _window_getSelection.toString().length) > 0;
+             if (isHighlighted) return;
+             const yDelta = event.clientY - pointerStartRef.current.y;
+             const xDelta = event.clientX - pointerStartRef.current.x;
+-            // Determine swipe direction if not already locked
+-            if (!swipeDirection && (Math.abs(xDelta) > 1 || Math.abs(yDelta) > 1)) {
+-                setSwipeDirection(Math.abs(xDelta) > Math.abs(yDelta) ? 'x' : 'y');
++            if (start.button && Math.max(Math.abs(xDelta), Math.abs(yDelta)) > 4) {
++                start.dragged = true;
++                event.preventDefault();
++            }
++            if (!swipeAxis.current && (Math.abs(xDelta) > 1 || Math.abs(yDelta) > 1)) {
++                swipeAxis.current = Math.abs(xDelta) > Math.abs(yDelta) ? 'x' : 'y';
+             }
+             let swipeAmount = {
+                 x: 0,
+@@ -808,7 +829,7 @@
+                 return 1 / (1.5 + factor);
+             };
+             // Only apply swipe in the locked direction
+-            if (swipeDirection === 'y') {
++            if (swipeAxis.current === 'y') {
+                 // Handle vertical swipes
+                 if (swipeDirections.includes('top') || swipeDirections.includes('bottom')) {
+                     if (swipeDirections.includes('top') && yDelta < 0 || swipeDirections.includes('bottom') && yDelta > 0) {
+@@ -820,7 +841,7 @@
+                         swipeAmount.y = Math.abs(dampenedDelta) < Math.abs(yDelta) ? dampenedDelta : yDelta;
+                     }
+                 }
+-            } else if (swipeDirection === 'x') {
++            } else if (swipeAxis.current === 'x') {
+                 // Handle horizontal swipes
+                 if (swipeDirections.includes('left') || swipeDirections.includes('right')) {
+                     if (swipeDirections.includes('left') && xDelta < 0 || swipeDirections.includes('right') && xDelta > 0) {
+@@ -1195,12 +1216,14 @@
+                     setExpanded(false);
+                 }
+             },
+-            onDragEnd: ()=>setExpanded(false),
++            onDragEnd: ()=>{ setExpanded(false); setInteracting(false); },
+             onPointerDown: (event)=>{
+                 const isNotDismissible = event.target instanceof HTMLElement && event.target.dataset.dismissible === 'false';
+                 if (isNotDismissible) return;
+                 setInteracting(true);
+             },
++            onLostPointerCapture: ()=>setInteracting(false),
++            onPointerCancel: ()=>setInteracting(false),
+             onPointerUp: ()=>setInteracting(false)
+         }, filteredToasts.filter((toast)=>!toast.position && index === 0 || toast.position === position).map((toast, index)=>{
+             var _toastOptions_duration, _toastOptions_closeButton;
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -500,7 +500,8 @@
+ const Toast = (props)=>{
+     var _toast_classNames, _toast_classNames1, _toast_classNames2, _toast_classNames3, _toast_classNames4, _toast_classNames5, _toast_classNames6, _toast_classNames7, _toast_classNames8;
+     const { invert: ToasterInvert, toast, unstyled, interacting, setHeights, visibleToasts, heights, index, toasts, expanded, removeToast, defaultRichColors, closeButton: closeButtonFromToaster, style, cancelButtonStyle, actionButtonStyle, className = '', descriptionClassName = '', duration: durationFromToaster, position, gap, expandByDefault, classNames, icons, closeButtonAriaLabel = 'Close toast' } = props;
+-    const [swipeDirection, setSwipeDirection] = React__default.default.useState(null);
++    const swipeAxis = React__default.default.useRef(null);
++    const suppressClick = React__default.default.useRef(null);
+     const [swipeOutDirection, setSwipeOutDirection] = React__default.default.useState(null);
+     const [mounted, setMounted] = React__default.default.useState(false);
+     const [removed, setRemoved] = React__default.default.useState(false);
+@@ -540,6 +541,16 @@
+     const offset = React__default.default.useRef(0);
+     const lastCloseTimerStartTimeRef = React__default.default.useRef(0);
+     const pointerStartRef = React__default.default.useRef(null);
++    const resetSwipe = (event)=>{
++        if (event?.pointerId != null && pointerStartRef.current?.pointerId !== event.pointerId) return;
++        pointerStartRef.current = swipeAxis.current = dragStartTime.current = null;
++        setSwiping(false);
++        setIsSwiped(false);
++        setSwipeOut(false);
++        setSwipeOutDirection(null);
++        toastRef.current?.style.setProperty('--swipe-amount-x', '0px');
++        toastRef.current?.style.setProperty('--swipe-amount-y', '0px');
++    };
+     const [y, x] = position.split('-');
+     const toastsHeightBefore = React__default.default.useMemo(()=>{
+         return heights.reduce((prev, curr, reducerIndex)=>{
+@@ -743,41 +754,53 @@
+             ...style,
+             ...toast.style
+         },
+-        onDragEnd: ()=>{
+-            setSwiping(false);
+-            setSwipeDirection(null);
+-            pointerStartRef.current = null;
++        onDragEnd: resetSwipe,
++        onLostPointerCapture: resetSwipe,
++        onPointerCancel: resetSwipe,
++        onClickCapture: (event)=>{
++            if (!suppressClick.current?.button.contains(event.target)) return;
++            suppressClick.current = null;
++            event.preventDefault();
++            event.stopPropagation();
+         },
+         onPointerDown: (event)=>{
+             if (event.button === 2) return; // Return early on right click
+             if (disabled || !dismissible) return;
++            const button = event.target.closest?.('button, a[href]');
++            if (button && event.pointerType !== 'touch' && !button.matches('.omnyo-chat-toast [data-action]')) return;
++            resetSwipe();
+             dragStartTime.current = new Date();
+             setOffsetBeforeRemove(offset.current);
+-            // Ensure we maintain correct pointer capture even when going outside of the toast (e.g. when swiping)
+-            event.target.setPointerCapture(event.pointerId);
+-            if (event.target.tagName === 'BUTTON') return;
++            (button || event.currentTarget).setPointerCapture(event.pointerId);
+             setSwiping(true);
+             pointerStartRef.current = {
++                button, pointerId: event.pointerId,
+                 x: event.clientX,
+                 y: event.clientY
+             };
+         },
+-        onPointerUp: ()=>{
++        onPointerUp: (event)=>{
+             var _toastRef_current, _toastRef_current1, _dragStartTime_current;
+             if (swipeOut || !dismissible) return;
++            const start = pointerStartRef.current;
++            if (!start || start.pointerId !== event.pointerId) return;
++            if (start.dragged && start.button) {
++                suppressClick.current = start;
++                window.setTimeout(()=>{ if (suppressClick.current === start) suppressClick.current = null; }, 0);
++            }
+             pointerStartRef.current = null;
+             const swipeAmountX = Number(((_toastRef_current = toastRef.current) == null ? void 0 : _toastRef_current.style.getPropertyValue('--swipe-amount-x').replace('px', '')) || 0);
+             const swipeAmountY = Number(((_toastRef_current1 = toastRef.current) == null ? void 0 : _toastRef_current1.style.getPropertyValue('--swipe-amount-y').replace('px', '')) || 0);
+             const timeTaken = new Date().getTime() - ((_dragStartTime_current = dragStartTime.current) == null ? void 0 : _dragStartTime_current.getTime());
+-            const swipeAmount = swipeDirection === 'x' ? swipeAmountX : swipeAmountY;
++            const swipeAmount = swipeAxis.current === 'x' ? swipeAmountX : swipeAmountY;
+             const velocity = Math.abs(swipeAmount) / timeTaken;
+             // Movement towards a direction that isn't allowed is dampened, not blocked, so a fast
+             // flick can still pass the velocity check. Only dismiss if the direction is allowed.
+-            const isAllowedDirection = swipeDirection === 'x' ? swipeDirections.includes(swipeAmountX > 0 ? 'right' : 'left') : swipeDirections.includes(swipeAmountY > 0 ? 'bottom' : 'top');
++            const isAllowedDirection = swipeAxis.current === 'x' ? swipeDirections.includes(swipeAmountX > 0 ? 'right' : 'left') : swipeDirections.includes(swipeAmountY > 0 ? 'bottom' : 'top');
+             if (isAllowedDirection && (Math.abs(swipeAmount) >= SWIPE_THRESHOLD || velocity > 0.11)) {
+                 setOffsetBeforeRemove(offset.current);
+                 toast.onDismiss == null ? void 0 : toast.onDismiss.call(toast, toast);
+-                if (swipeDirection === 'x') {
++                if (swipeAxis.current === 'x') {
+                     setSwipeOutDirection(swipeAmountX > 0 ? 'right' : 'left');
+                 } else {
+                     setSwipeOutDirection(swipeAmountY > 0 ? 'down' : 'up');
+@@ -785,26 +808,24 @@
+                 deleteToast();
+                 setSwipeOut(true);
+                 return;
+-            } else {
+-                var _toastRef_current2, _toastRef_current3;
+-                (_toastRef_current2 = toastRef.current) == null ? void 0 : _toastRef_current2.style.setProperty('--swipe-amount-x', `0px`);
+-                (_toastRef_current3 = toastRef.current) == null ? void 0 : _toastRef_current3.style.setProperty('--swipe-amount-y', `0px`);
+-            }
+-            setIsSwiped(false);
+-            setSwiping(false);
+-            setSwipeDirection(null);
++            }
++            resetSwipe();
+         },
+         onPointerMove: (event)=>{
+             var _window_getSelection, // Apply transform using both x and y values
+             _toastRef_current, _toastRef_current1;
+-            if (!pointerStartRef.current || !dismissible) return;
++            const start = pointerStartRef.current;
++            if (!start || start.pointerId !== event.pointerId || !dismissible) return;
+             const isHighlighted = ((_window_getSelection = window.getSelection()) == null ? void 0 : _window_getSelection.toString().length) > 0;
+             if (isHighlighted) return;
+             const yDelta = event.clientY - pointerStartRef.current.y;
+             const xDelta = event.clientX - pointerStartRef.current.x;
+-            // Determine swipe direction if not already locked
+-            if (!swipeDirection && (Math.abs(xDelta) > 1 || Math.abs(yDelta) > 1)) {
+-                setSwipeDirection(Math.abs(xDelta) > Math.abs(yDelta) ? 'x' : 'y');
++            if (start.button && Math.max(Math.abs(xDelta), Math.abs(yDelta)) > 4) {
++                start.dragged = true;
++                event.preventDefault();
++            }
++            if (!swipeAxis.current && (Math.abs(xDelta) > 1 || Math.abs(yDelta) > 1)) {
++                swipeAxis.current = Math.abs(xDelta) > Math.abs(yDelta) ? 'x' : 'y';
+             }
+             let swipeAmount = {
+                 x: 0,
+@@ -815,7 +836,7 @@
+                 return 1 / (1.5 + factor);
+             };
+             // Only apply swipe in the locked direction
+-            if (swipeDirection === 'y') {
++            if (swipeAxis.current === 'y') {
+                 // Handle vertical swipes
+                 if (swipeDirections.includes('top') || swipeDirections.includes('bottom')) {
+                     if (swipeDirections.includes('top') && yDelta < 0 || swipeDirections.includes('bottom') && yDelta > 0) {
+@@ -827,7 +848,7 @@
+                         swipeAmount.y = Math.abs(dampenedDelta) < Math.abs(yDelta) ? dampenedDelta : yDelta;
+                     }
+                 }
+-            } else if (swipeDirection === 'x') {
++            } else if (swipeAxis.current === 'x') {
+                 // Handle horizontal swipes
+                 if (swipeDirections.includes('left') || swipeDirections.includes('right')) {
+                     if (swipeDirections.includes('left') && xDelta < 0 || swipeDirections.includes('right') && xDelta > 0) {
+@@ -1202,12 +1223,14 @@
+                     setExpanded(false);
+                 }
+             },
+-            onDragEnd: ()=>setExpanded(false),
++            onDragEnd: ()=>{ setExpanded(false); setInteracting(false); },
+             onPointerDown: (event)=>{
+                 const isNotDismissible = event.target instanceof HTMLElement && event.target.dataset.dismissible === 'false';
+                 if (isNotDismissible) return;
+                 setInteracting(true);
+             },
++            onLostPointerCapture: ()=>setInteracting(false),
++            onPointerCancel: ()=>setInteracting(false),
+             onPointerUp: ()=>setInteracting(false)
+         }, filteredToasts.filter((toast)=>!toast.position && index === 0 || toast.position === position).map((toast, index)=>{
+             var _toastOptions_duration, _toastOptions_closeButton;

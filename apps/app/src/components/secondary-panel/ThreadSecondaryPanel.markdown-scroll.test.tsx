@@ -9,7 +9,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PanelGroup } from "react-resizable-panels";
+import { Group } from "react-resizable-panels";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import {
   createBrowserFixedPanelTab,
@@ -172,7 +172,7 @@ function Harness({
       >
         Reopen document
       </button>
-      <PanelGroup direction="horizontal">
+      <Group orientation="horizontal">
         <ThreadSecondaryPanel
           splitPanelStateId={panelStateId}
           activeTab={tabs.find((tab) => tab.tab.id === activeId)?.tab ?? null}
@@ -193,7 +193,7 @@ function Harness({
             active ? <div>Browser content</div> : null
           }
         />
-      </PanelGroup>
+      </Group>
     </>
   );
 }

@@ -302,7 +302,7 @@ function OmnyoSourceCode({
     onSelectionAddToChat,
   });
 
-  const baseOptions = useMemo<FileOptions<undefined>>(
+  const baseOptions = useMemo<FileOptions<undefined, undefined>>(
     () => ({
       themeType: preferredTheme,
       theme: codeTheme,

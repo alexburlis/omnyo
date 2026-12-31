@@ -83,5 +83,7 @@ await stat(join(destination, "node_modules/sharp"));
 
 const codec = createRequire(join(destination, "loader.cjs"))("sharp");
 
-if (codec.versions.sharp !== "0.35.5")
+const { dependencies } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+
+if (codec.versions.sharp !== dependencies.sharp)
   throw new Error("Staged image codec version differs from the pin");
