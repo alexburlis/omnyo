@@ -230,6 +230,9 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 
 :is(.ct-row-link, .ctf-kid) > .ct-dot[data-dot="run"] {
   order: -1;
+}
+.ct-row-link > .ct-dot[data-dot="run"],
+.ctf-kid > .ct-dot {
   width: 16px;
   height: 16px;
 }

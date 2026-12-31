@@ -1309,8 +1309,13 @@ try {
       });
       fixture.localHostId = "local";
       fixture.scope = { kind: "inbox" };
-      fixture.append(3);
+      fixture.append(4);
       fixture.patch("extra-2", { parentThreadId: "active" });
+      fixture.patch("extra-3", {
+        parentThreadId: "active",
+        status: "active",
+        host: { id: "worker", name: "Worker", platform: "linux" },
+      });
       fixture.patch("pinned", { experimental_shelvedAt: 10 });
 
       for (const [id, platform] of [
@@ -1396,6 +1401,7 @@ try {
           times: measure(".ct-age, .ctf-wait-time", "right"),
           labels: measure(".ct-section-name", "left"),
           titles: measure(".ctf-title", "left"),
+          childTitles: measure(".ctf-kid-title", "left"),
           headings: measure(".ct-section"),
           rows: measure(".ctf-row-surface"),
         };
@@ -1405,10 +1411,11 @@ try {
         layout,
         {
           counts: [16, 16, 16, 16],
-          machines: [16, 16, 16],
-          times: [16, 16, 16],
+          machines: [16, 16, 16, 16],
+          times: [16, 16, 16, 16],
           labels: [43, 43, 43, 43],
           titles: [43, 43, 43, 43, 43, 43],
+          childTitles: [72, 72],
           headings: [28, 28, 28, 28],
           rows: [34, 34, 34, 34, 34, 34],
         },
