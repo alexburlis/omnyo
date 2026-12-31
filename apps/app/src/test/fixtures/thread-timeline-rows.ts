@@ -62,6 +62,7 @@ interface ConversationRowArgs extends RowBaseOverrideArgs {
   id?: string;
   initiator?: ThreadTurnInitiator;
   maintenance?: ThreadMaintenanceKind;
+  phase?: Extract<TimelineConversationRow, { role: "assistant" }>["phase"];
   role?: TimelineConversationRow["role"];
   senderThreadId?: string | null;
   seq?: number;
@@ -476,6 +477,7 @@ export function conversationRow({
   id = DEFAULT_CONVERSATION_ID,
   initiator,
   maintenance,
+  phase,
   role = "assistant",
   senderThreadId,
   seq,
@@ -539,6 +541,7 @@ export function conversationRow({
     text,
     attachments,
     turnRequest: null,
+    ...(phase ? { phase } : {}),
     turnGit,
   };
 }

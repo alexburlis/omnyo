@@ -1,5 +1,10 @@
+import { useAtomValue } from "jotai";
 import { ComposerControl } from "./ComposerToolbar";
-import { useInterfaceOption } from "@/lib/interface-detail";
+import {
+  useInterfaceOption,
+  useMinimalist,
+  minimalistLiveActivityAtom,
+} from "@/lib/interface-detail";
 import {
   calculateContextWindowUsagePercent,
   CONTEXT_WARNING_PERCENT,
@@ -548,6 +553,7 @@ function FollowUpPromptBoxWithComposer({
   const isPointerCoarse = usePointerCoarse();
   const composerInteractionRef = useRef<HTMLDivElement>(null);
 
+  const minimalist = useMinimalist();
   const showWorkingTime = useInterfaceOption("workingTime");
   const focusOnOpen = useInterfaceOption("autoFocus");
   const showContextUsage = useInterfaceOption("contextUsage");
@@ -1115,7 +1121,11 @@ function FollowUpPromptBoxWithComposer({
           }
           machineAccessory={showsPrompt ? machineStatus : null}
           submitAccessory={
-            isCompactViewport ? null : (
+            isCompactViewport ? (
+              minimalist && showsPrompt ? (
+                mobileArchiveAction
+              ) : null
+            ) : (
               <>
                 <ComposerControl name="Compaction" fold>
                   {compactBeforeSend ? (
@@ -1194,7 +1204,7 @@ function FollowUpPromptBoxWithComposer({
             isPrimaryComposer={isPrimaryComposer}
             pendingInteraction={visiblePendingInteraction}
             mobileActionRow={showsMobileActionRow ? mobileActionRow : null}
-            mobileArchiveAction={mobileArchiveAction}
+            mobileArchiveAction={minimalist ? null : mobileArchiveAction}
             working={working}
             showWorkingTime={showWorkingTime}
             isShellMode={isShellMode}
@@ -1406,7 +1416,10 @@ const DefaultFollowUpComposer = memo(function DefaultFollowUpComposer({
 }: DefaultFollowUpComposerProps) {
   const isCompactViewport = useIsCompactViewport();
 
-  const workingActivity = activity && activity !== "timeline" ? activity : null;
+  const timelineActivity = useAtomValue(minimalistLiveActivityAtom);
+
+  const workingActivity =
+    !timelineActivity && activity && activity !== "timeline" ? activity : null;
 
   const workStarted = useChangedSinceMount(Boolean(activity));
 

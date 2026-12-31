@@ -785,6 +785,28 @@ describe("HomeStatusCards", () => {
     expect(mocks.setOpen).toHaveBeenCalledWith(true);
   });
 
+  it("uses a single Inbox button for healthy Minimalist work", async () => {
+    mocks.snapshot.mockResolvedValue(snapshot([entry("Done", RESULT_READY)]));
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    try {
+      renderWithClient(
+        <Provider>
+          <HomeStatusCards />
+        </Provider>,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /1 ready to archive.*Inbox/,
+        }),
+      );
+      expect(screen.queryByText("Nothing needs you")).toBeNull();
+      expect(mocks.setScope).toHaveBeenCalledWith({ kind: "inbox" });
+    } finally {
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
+
   it("keeps running and ready counts in the header when nothing needs the owner", async () => {
     mocks.snapshot.mockResolvedValue(
       snapshot([

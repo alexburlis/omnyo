@@ -20,7 +20,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
-import { useInterfaceOption } from "@/lib/interface-detail";
+import { useInterfaceOption, useMinimalist } from "@/lib/interface-detail";
 import { useHosts, usePrimaryHost } from "@/hooks/queries/host-queries";
 
 export function useDefaultMachineId() {
@@ -55,6 +55,7 @@ export function MachineBadge({
   host: BadgeHost;
   showName: boolean;
 }) {
+  const minimalist = useMinimalist();
   const platform = host.platform;
   const known = platform && platform !== "unknown";
 
@@ -72,7 +73,7 @@ export function MachineBadge({
       </span>
       {showName ? (
         <span className="truncate">{host.name}</span>
-      ) : known ? (
+      ) : known && !minimalist ? (
         <span className="max-w-16 truncate text-[11px] font-medium tabular-nums">
           {machineTag(host)}
         </span>
@@ -354,6 +355,7 @@ export function ThreadExecutionMachine({
   nonDefaultOnly?: boolean;
 }) {
   const defaultMachineId = useDefaultMachineId();
+  const minimalist = useMinimalist();
   const alwaysName = useInterfaceOption("machineName");
   const hosts = useHosts();
   const host = hosts.data?.find((candidate) => candidate.id === hostId);
@@ -364,7 +366,9 @@ export function ThreadExecutionMachine({
 
   if (nonDefaultOnly && !otherMachine) return null;
   const platform = host?.platform && PLATFORM_LABELS[host.platform];
-  const showName = alwaysName || (!platform && otherMachine) || nonDefaultOnly;
+
+  const showName =
+    alwaysName || ((!platform || minimalist) && otherMachine) || nonDefaultOnly;
 
   return (
     <Popover>

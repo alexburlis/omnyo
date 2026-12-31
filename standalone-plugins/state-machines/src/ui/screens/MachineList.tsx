@@ -165,6 +165,7 @@ export function MachineList() {
                         <button
                           type="button"
                           className="stm-row-link"
+                          title={machine.description || undefined}
                           onClick={() => go({ screen: "machine", machineId: machine.machineId })}
                         >
                           <span className="stm-row-title">{machine.name}</span>

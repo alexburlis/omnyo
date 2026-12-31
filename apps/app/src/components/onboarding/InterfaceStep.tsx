@@ -1,70 +1,8 @@
+import { InterfacePreview } from "../InterfacePreview";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { InterfaceDetail } from "@/lib/interface-detail";
 import { OnboardingLayout, type OnboardingStepChrome } from "./OnboardingViews";
-
-function DetailMockup({ variant }: { variant: InterfaceDetail }) {
-  const detailed = variant === "detailed";
-
-  return (
-    <div
-      aria-hidden
-      className="flex h-28 w-full overflow-hidden rounded-lg border border-border-hairline bg-background text-[9px] text-muted-foreground"
-    >
-      <div
-        className={cn(
-          "flex flex-col gap-1.5 border-r border-border-hairline bg-surface-recessed p-2",
-          detailed ? "w-24" : "w-16",
-        )}
-      >
-        <div className="h-2 w-10 rounded-sm bg-foreground/20" />
-        <div className="h-1.5 w-full rounded-sm bg-border" />
-        <div className="h-1.5 w-4/5 rounded-sm bg-border" />
-        {detailed ? (
-          <>
-            <div className="mt-1 h-1.5 w-full rounded-sm bg-border/80" />
-            <div className="h-1.5 w-3/4 rounded-sm bg-border/80" />
-            <div className="h-1.5 w-5/6 rounded-sm bg-border/80" />
-          </>
-        ) : null}
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-2 p-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="h-2 w-20 rounded-sm bg-foreground/25" />
-          {detailed ? (
-            <div className="flex gap-1">
-              <div className="h-2 w-7 rounded-sm bg-border" />
-              <div className="h-2 w-7 rounded-sm bg-border" />
-            </div>
-          ) : null}
-        </div>
-        <div className="flex flex-col gap-1">
-          <div className="h-1.5 w-4/5 rounded-sm bg-border" />
-          <div className="h-1.5 w-2/3 rounded-sm bg-border/80" />
-          {detailed ? (
-            <div className="mt-1 rounded border border-border-hairline bg-surface-recessed/70 p-1.5">
-              <div className="flex items-center gap-1.5">
-                <span className="size-1.5 rounded-full bg-success-foreground/70" />
-                <div className="h-1.5 w-14 rounded-sm bg-foreground/15" />
-                <div className="ml-auto h-1.5 w-8 rounded-sm bg-border" />
-              </div>
-            </div>
-          ) : null}
-        </div>
-        <div className="mt-auto flex items-center gap-1.5 rounded-md border border-border-hairline bg-card px-2 py-1.5">
-          <div className="h-1.5 flex-1 rounded-sm bg-border/80" />
-          {detailed ? (
-            <>
-              <div className="h-2.5 w-6 rounded-sm bg-border" />
-              <div className="h-2.5 w-6 rounded-sm bg-border" />
-            </>
-          ) : null}
-          <div className="size-2.5 rounded-full bg-foreground/30" />
-        </div>
-      </div>
-    </div>
-  );
-}
 
 const OPTIONS: readonly {
   id: InterfaceDetail;
@@ -128,7 +66,10 @@ export function InterfaceStep({
                   : "border-border bg-surface-recessed/40 hover:border-foreground/30 hover:bg-card",
               )}
             >
-              <DetailMockup variant={option.id} />
+              <InterfacePreview
+                detailed={option.id === "detailed"}
+                finished={false}
+              />
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">

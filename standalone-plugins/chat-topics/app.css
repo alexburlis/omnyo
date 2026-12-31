@@ -169,7 +169,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   color: var(--muted-foreground);
   white-space: nowrap;
 }
-[data-chat-context="true"]:not([data-interface-detail="minimalist"]) .ct-run-context {
+[data-chat-context="true"] .ct-run-context {
   display: flex;
 }
 .ct-remote-machine {
@@ -180,6 +180,17 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 [data-interface-detail="minimalist"] .ct-remote-machine {
   display: inline-flex;
+  align-items: center;
+  gap: var(--spacing);
+}
+.ct-remote-name {
+  overflow: hidden;
+  max-width: 10ch;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+[data-chat-context="true"] :is(.ct-row, .ctf-row-surface):has(.ct-run-context) .ct-remote-name {
+  display: none;
 }
 .ct-run-agent,
 .ct-run-branch {
@@ -1931,7 +1942,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 /* Keep the title and progress bar full width. Only the two optional
    descriptions share a line, so either can still use the full row alone. */
-[data-chat-context="true"]:not([data-interface-detail="minimalist"], [data-chat-step="false"])
+[data-chat-context="true"]:not([data-chat-step="false"])
   .ctf-row[data-state="run"]:not([data-needs-you])
   > .ctf-row-surface:has(> .ctf-row-main + [data-run-step]):has(> .ct-run-context) {
   display: grid;
@@ -2827,4 +2838,11 @@ html[data-reduced-transparency="true"] .ct-list-frame::after {
   padding: 0;
   border: 0;
   pointer-events: none;
+}
+
+[data-interface-detail="minimalist"]:has([data-needs-you-page]) [data-inbox-empty] .ctf-empty-title,
+[data-interface-detail="minimalist"]:has([data-needs-you-page])
+  [data-inbox-empty]
+  .ctf-empty-glyph {
+  display: none;
 }

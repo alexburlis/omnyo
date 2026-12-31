@@ -4036,6 +4036,9 @@ try {
 
     const checkMinimalist = async (row, machine, platform) => {
       await setDetail("minimalist");
+      await page.evaluate(() => (document.documentElement.dataset.chatContext = "true"));
+      assert.equal(await row.locator(".ct-run-context").isVisible(), true);
+      await page.evaluate(() => (document.documentElement.dataset.chatContext = "false"));
       assert.equal(await row.locator(".ct-run-context").isVisible(), false);
       const icon = row.locator(".ct-remote-machine:visible");
       assert.equal(await icon.count(), machine ? 1 : 0);
@@ -4049,9 +4052,10 @@ try {
           : '[data-icon="Laptop"]';
 
         assert.equal(await icon.locator(selector).count(), 1);
-        assert.equal(await label.innerText(), "");
+        assert.equal(await label.innerText(), "Build Mac");
       }
 
+      await page.evaluate(() => (document.documentElement.dataset.chatContext = "true"));
       await setDetail("detailed");
       assert.equal(await icon.count(), 0);
     };
@@ -4181,7 +4185,7 @@ try {
     await page.evaluate(() => (document.documentElement.dataset.chatContext = "false"));
     assert.equal(await inbox.isVisible(), false);
     checks.push(
-      "Minimalist hides the provider and branch and shows one icon only for known remote chats.",
+      "Minimalist respects context visibility and names known remote machines.",
       "Working chats share one line for step and context, with independent visibility settings.",
     );
     await finishRun();

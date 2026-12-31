@@ -83,7 +83,7 @@ describe("ThreadTimelineSurface load-older control", () => {
     expect(
       document.querySelector("[aria-live=polite][role=status].text-xs"),
     ).not.toBeNull();
-    expect(onLoadOlderRows).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(onLoadOlderRows).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -197,13 +197,13 @@ it("shows one Minimalist activity while a command runs and folds the checklist b
   const view = render(surface([request, command]));
   expect(
     screen
-      .getByRole("button", { name: /Running pnpm test/ })
+      .getByRole("button", { name: /Working/ })
       .getAttribute("aria-expanded"),
   ).toBe("false");
   expect(screen.queryByText(/Check changes/)).toBeNull();
 
   view.rerender(surface([request]));
-  const steps = screen.getByRole("button", { name: /Check changes/ });
+  const steps = screen.getByRole("button", { name: /Working/ });
   expect(steps.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByText("Report results")).toBeNull();
   fireEvent.click(steps);

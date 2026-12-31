@@ -21,6 +21,8 @@ export function InterfaceDetailCommand() {
   const chatContext = useInterfaceOption("chatContext");
   const chatStep = useInterfaceOption("chatStep");
   const gitNumber = useInterfaceOption("gitNumber");
+  const workingTime = useInterfaceOption("workingTime");
+  const changes = useInterfaceOption("changes");
   const gitStatus = useInterfaceOption("gitStatus");
   const minimalist = detail === "minimalist";
   useDesktopMenuTitle(
@@ -40,6 +42,8 @@ export function InterfaceDetailCommand() {
     root.dataset.chatContext = String(chatContext);
     root.dataset.chatStep = String(chatStep);
     root.dataset.gitNumber = String(gitNumber);
+    root.dataset.workingTime = String(workingTime);
+    root.dataset.gitChanges = String(changes);
     root.dataset.gitStatus = String(gitStatus);
 
     return () => {
@@ -49,8 +53,19 @@ export function InterfaceDetailCommand() {
       delete root.dataset.chatStep;
       delete root.dataset.gitNumber;
       delete root.dataset.gitStatus;
+      delete root.dataset.gitChanges;
+      delete root.dataset.workingTime;
     };
-  }, [detail, chatAge, chatContext, chatStep, gitNumber, gitStatus]);
+  }, [
+    detail,
+    chatAge,
+    chatContext,
+    chatStep,
+    gitNumber,
+    gitStatus,
+    changes,
+    workingTime,
+  ]);
 
   if (!pending) return null;
   const title = pending === "minimalist" ? "Minimalist" : "Detailed";
