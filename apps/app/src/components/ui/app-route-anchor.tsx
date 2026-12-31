@@ -1,3 +1,4 @@
+import { useLatestRef } from "@/hooks/useLatestRef";
 import {
   createContext,
   useCallback,
@@ -169,6 +170,7 @@ export function RouteNavigationProvider({
     navigateRef.current = navigate;
   }, [navigate]);
   const { key: locationKey, pathname: currentPathname } = useLocation();
+  const pathnameRef = useLatestRef(currentPathname);
   const [isNavigationPending, setNavigationPending] = useState(false);
   const pendingCompactOpen = useRef<(() => void) | undefined>(undefined);
 
@@ -217,7 +219,7 @@ export function RouteNavigationProvider({
       trackCompactThreadOpen(undefined);
       const nextPathname = stripRoutePathSuffix(path);
       updateOptimisticPathname(
-        nextPathname !== currentPathname ? nextPathname : null,
+        nextPathname !== pathnameRef.current ? nextPathname : null,
       );
 
       if (options === undefined) {
@@ -228,7 +230,7 @@ export function RouteNavigationProvider({
 
       navigateRef.current(path, options);
     },
-    [currentPathname, trackCompactThreadOpen, updateOptimisticPathname],
+    [pathnameRef, trackCompactThreadOpen, updateOptimisticPathname],
   );
 
   const navigateRoute = useCallback<RouteNavigate>(
