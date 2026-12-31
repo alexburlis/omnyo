@@ -5788,10 +5788,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
                       </ComposerControl>
                     ) : null}
                     {!replyField && (
-                      <ComposerControl
-                        name="Send"
-                        required={Boolean(stopRun || showStop)}
-                      >
+                      <ComposerControl name="Send">
                         <div
                           data-promptbox-submit-group=""
                           className="flex shrink-0 flex-row items-center"

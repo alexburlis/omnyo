@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { useRef } from "react";
 import { Provider } from "jotai";
-import { arrangement, selectOverflowedTools } from "./composer-layout";
+import {
+  arrangement,
+  place,
+  placements,
+  selectOverflowedTools,
+} from "./composer-layout";
 import {
   cleanup,
   fireEvent,
@@ -161,6 +166,9 @@ function arranged() {
             <button type="button">Computer</button>
           </ComposerControl>
           <ComposerRailExtras>{null}</ComposerRailExtras>
+          <ComposerControl name="Send">
+            <button type="button">Send</button>
+          </ComposerControl>
         </div>
       </ComposerToolbar>
     </Provider>,
@@ -174,24 +182,119 @@ it("moves controls between sides, hides them from More and restores them", () =>
   expect(
     button("Computer").closest('[data-composer-side="left"]'),
   ).toBeTruthy();
-  fireEvent.contextMenu(button("Attach"));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Hide Add" }));
-  expect(screen.queryByText("Attach")).toBeNull();
+  fireEvent.contextMenu(button("Choose model"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Hide Model" }));
+  expect(screen.queryByText("Choose model")).toBeNull();
   view.unmount();
   arranged();
   expect(
     button("Computer").closest('[data-composer-side="left"]'),
   ).toBeTruthy();
   fireEvent.click(button("More composer controls"));
-  expect(screen.queryByText("Attach")).toBeNull();
+  expect(screen.queryByText("Choose model")).toBeNull();
   fireEvent.click(button("Customize toolbar…"));
-  fireEvent.change(screen.getByLabelText("Placement for Add"), {
+  fireEvent.change(screen.getByLabelText("Placement for Model"), {
     target: { value: "more" },
   });
   fireEvent.click(button("Done"));
   fireEvent.click(button("More composer controls"));
-  expect(button("Attach").closest('[role="dialog"]')).toBeTruthy();
+  expect(button("Choose model").closest('[role="dialog"]')).toBeTruthy();
 });
+
+it("restores fixed edges from old layouts and clamps other controls between them", () => {
+  const saved = {
+    left: ["Model"],
+    right: ["More"],
+    more: ["Send", "Machine"],
+    hidden: ["Add", "Voice"],
+  };
+
+  const expected = {
+    left: ["Add", "Model"],
+    right: ["More", "Send"],
+    more: ["Machine"],
+    hidden: ["Voice"],
+  };
+
+  const layout = arrangement([], saved, []);
+  expect(layout).toEqual(expected);
+  expect(
+    arrangement(
+      [],
+      {
+        ...saved,
+        left: ["Send", "Model"],
+        right: ["More", "Add"],
+        more: ["Machine"],
+        hidden: ["Voice"],
+      },
+      [],
+    ),
+  ).toEqual(expected);
+  expect(
+    arrangement(
+      ["Add", "Send"].map((id) => ({
+        id,
+        name: id,
+        fold: false,
+        overflow: false,
+      })),
+      null,
+      ["Add", "Send"],
+    ),
+  ).toEqual({ left: ["Add"], right: ["Send"], more: [], hidden: [] });
+
+  for (const id of ["Add", "Send"]) {
+    for (const dest of placements) expect(place(layout, id, dest)).toBe(layout);
+  }
+
+  expect(place(layout, "Machine", "left", "Add").left).toEqual([
+    "Add",
+    "Machine",
+    "Model",
+  ]);
+  expect(place(layout, "Machine", "right").right).toEqual([
+    "More",
+    "Machine",
+    "Send",
+  ]);
+});
+
+it.each(["Attach", "Send"])(
+  "keeps %s out of placement menus and ignores drag and keyboard moves",
+  (name) => {
+    arranged();
+    const control = button(name);
+    const wrapper = control.closest("[data-tool-id]")!;
+    fireEvent.pointerDown(control, { button: 0, clientX: 5 });
+    fireEvent.pointerMove(document, { clientX: 100 });
+    expect(wrapper.hasAttribute("data-dragging")).toBe(false);
+    fireEvent.pointerUp(document);
+    fireEvent.keyDown(control, {
+      key: name === "Attach" ? "ArrowRight" : "ArrowLeft",
+      altKey: true,
+      shiftKey: true,
+    });
+    expect(document.querySelector('[data-composer-side="left"] button')).toBe(
+      button("Attach"),
+    );
+    expect(
+      Array.from(
+        document.querySelectorAll('[data-composer-side="right"] button'),
+      ).at(-1),
+    ).toBe(button("Send"));
+    fireEvent.contextMenu(control);
+    expect(
+      screen.queryByRole("menuitem", { name: /^(Move|Hide|Unpin)/ }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Customize toolbar…" }),
+    );
+    expect(screen.queryByLabelText("Placement for Add")).toBeNull();
+    expect(screen.queryByLabelText("Placement for Send")).toBeNull();
+    expect(screen.getByLabelText("Placement for Machine")).toBeTruthy();
+  },
+);
 
 it("drags before the target in DOM order and cancels on Escape", () => {
   arranged();
@@ -254,17 +357,19 @@ it("opens the sidebar customization panel from a control and recovers after rese
 
 it("reorders in the same lane from the keyboard without losing focus", () => {
   arranged();
-  const attach = button("Attach");
-  attach.focus();
-  fireEvent.keyDown(attach, {
+  fireEvent.contextMenu(button("Computer"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Move left" }));
+  const model = button("Choose model");
+  model.focus();
+  fireEvent.keyDown(model, {
     key: "ArrowRight",
     altKey: true,
     shiftKey: true,
   });
-  expect(attach.closest('[data-composer-side="left"]')?.textContent).toBe(
-    "Choose modelAttach",
+  expect(model.closest('[data-composer-side="left"]')?.textContent).toBe(
+    "AttachComputerChoose model",
   );
-  expect(document.activeElement).toBe(attach);
+  expect(document.activeElement).toBe(model);
 });
 
 describe("selectOverflowedTools", () => {
@@ -539,7 +644,7 @@ function OverflowToolbarHarness({ required = false }: { required?: boolean }) {
   );
 }
 
-it("reserves the inline Stop width even when Send was hidden", () => {
+it("reserves inline width for Send and Stop even when Send was hidden", () => {
   localStorage.setItem(
     "omnyo.composer.layout",
     JSON.stringify({
@@ -576,7 +681,8 @@ it("reserves the inline Stop width even when Send was hidden", () => {
   try {
     const view = render(<OverflowToolbarHarness />);
     resize.trigger();
-    expect(button("Voice")).toBeTruthy();
+    expect(button("Send")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voice" })).toBeNull();
     view.rerender(<OverflowToolbarHarness required />);
     resize.trigger();
     expect(button("Stop")).toBeTruthy();
