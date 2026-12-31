@@ -3808,24 +3808,36 @@ try {
       await page.setViewportSize({ width, height: 800 });
       await frame();
 
-      const offsets = await page.locator(".ctf-row:has(.ctf-row-detail-text)").evaluateAll((rows) =>
-        rows.map((row) => {
-          const title = row.querySelector(".ctf-title").getBoundingClientRect();
-          const detail = row.querySelector(".ctf-row-detail-text").getBoundingClientRect();
+      const offsets = await page.locator(".ctf-row-main + .ctf-row-detail").evaluateAll((details) =>
+        details
+          .filter((detail) => detail.getClientRects().length)
+          .map((detail) => {
+            const title = detail.previousElementSibling
+              .querySelector(".ctf-title")
+              .getBoundingClientRect();
 
-          return Math.abs(title.left - detail.left);
-        }),
+            const text = detail.querySelector(".ctf-row-detail-text") ?? detail;
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const box = range.getBoundingClientRect();
+
+            return {
+              x: Math.abs(title.left - box.left),
+              gap: detail.getBoundingClientRect().top - title.bottom,
+              kind: detail.className,
+            };
+          }),
       );
 
       assert.ok(offsets.length > 0, "The fixture must render Inbox descriptions");
       assert.ok(
-        offsets.every((offset) => offset < 1),
-        `${width}px Inbox descriptions align with titles: ${offsets.join(", ")}`,
+        offsets.every((offset) => offset.x < 1 && offset.gap >= 0 && offset.gap <= 2),
+        `${width}px Inbox descriptions align with titles: ${JSON.stringify(offsets)}`,
       );
     }
 
     await finishRun({
-      reportedChecks: ["Inbox descriptions align with titles at desktop and 390px"],
+      reportedChecks: ["Inbox descriptions align within 2px below titles at desktop and 390px"],
     });
   }
 

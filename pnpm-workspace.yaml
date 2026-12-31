@@ -12,7 +12,7 @@ packages:
 
 # Exact version-pinned exceptions for recent Dependabot security patches (< 7d old on 2026-12-31).
 minimumReleaseAgeExclude:
-  - "tar@8.2.1"
+  - "tar@8.2.2"
   - "glob@15.0.14"
   - "minimatch@11.0.26"
   - "@isaacs/nonrecursive-glob-match@1.1.13"

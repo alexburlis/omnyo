@@ -169,6 +169,28 @@ const trailing = [
 
 const end = ["Context", "Voice", "More", "Send"];
 
+export function isFixedControl(id: string): boolean {
+  return id === "Add" || id === "Send";
+}
+
+function pinEdges(layout: Layout): Layout {
+  const ids = placements.flatMap((key) => layout[key]);
+  const movable = (id: string) => !isFixedControl(id);
+
+  return {
+    left: [
+      ...(ids.includes("Add") ? ["Add"] : []),
+      ...layout.left.filter(movable),
+    ],
+    right: [
+      ...layout.right.filter(movable),
+      ...(ids.includes("Send") ? ["Send"] : []),
+    ],
+    more: layout.more.filter(movable),
+    hidden: layout.hidden.filter(movable),
+  };
+}
+
 export function validLayout(value: unknown): value is Layout {
   if (!value || typeof value !== "object") return false;
   const seen = new Set<string>();
@@ -237,7 +259,7 @@ export function arrangement(
     known.add(tool.id);
   }
 
-  return layout;
+  return pinEdges(layout);
 }
 
 export function place(
@@ -247,6 +269,7 @@ export function place(
   before?: string,
 ): Layout {
   if (
+    isFixedControl(id) ||
     id === before ||
     (id === "More" && (dest === "more" || dest === "hidden"))
   )
@@ -259,5 +282,5 @@ export function place(
   const index = before ? list.indexOf(before) : -1;
   list.splice(index < 0 ? list.length : index, 0, id);
 
-  return next;
+  return pinEdges(next);
 }

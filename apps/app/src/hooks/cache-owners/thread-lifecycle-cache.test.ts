@@ -1,3 +1,4 @@
+import type { InboxSnapshot } from "@omnyo/domain";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,6 +10,10 @@ import {
   makeProjectWithThreadsResponse,
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
+import {
+  INBOX_SNAPSHOT_QUERY_KEY,
+  readPredictedInboxSnapshot,
+} from "./inbox-snapshot-cache-owner";
 import {
   archivedThreadsListQueryKey,
   environmentQueryKey,
@@ -457,5 +462,100 @@ describe("sidebar archive cache", () => {
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toEqual(
       navigation,
     );
+  });
+
+  it("predicts a resting shelf card immediately for a suggested-reply Results row and restores on rollback", () => {
+    const queryClient = new QueryClient();
+    const root = makeThreadListEntry({ id: "root", projectId: "project-1" });
+
+    const inbox: InboxSnapshot = {
+      revision: "rev-1",
+      generatedAt: 100,
+      inbox: [
+        {
+          threadId: "root",
+          projectId: "project-1",
+          title: "Root chat",
+          shelved: false,
+          automationId: null,
+          state: "finished",
+          reason: { kind: "recap", text: "Done", threadId: "root" },
+          recap: null,
+          archiveReady: false,
+          optionalQuestion: null,
+          pendingResults: 1,
+          view: "inbox",
+          card: {
+            kind: "result",
+            causes: [
+              {
+                receiptId: "rcp_1",
+                cause: "result",
+                threadId: "root",
+                fromTitle: null,
+                summary: "Done",
+                at: 100,
+              },
+            ],
+            primary: { kind: "reply", waiterTitles: [] },
+            actions: ["archive", "wait", "reply", "shelf"],
+            questionIds: [],
+            questionMode: null,
+            questionFrom: null,
+            snoozedQuestionUntil: null,
+            stillOnYou: null,
+            notAssessed: null,
+            failure: null,
+            since: 100,
+          },
+          waiting: null,
+          running: null,
+          runs: null,
+          incident: null,
+          sortAt: 100,
+          latch: "inbox",
+        },
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 0,
+        inbox: 1,
+        questions: 0,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      projectNavigation([root]),
+    );
+    queryClient.setQueryData(INBOX_SNAPSHOT_QUERY_KEY, inbox);
+
+    const transaction = beginThreadShelfTransaction({
+      queryClient,
+      shelvedAt: 200,
+      threadId: "root",
+    });
+
+    const predicted = readPredictedInboxSnapshot(queryClient);
+
+    expect(predicted?.inbox[0]).toMatchObject({
+      threadId: "root",
+      shelved: true,
+      archiveReady: false,
+      card: { primary: { kind: "ok", thenWaits: null } },
+    });
+    expect(predicted?.shelf.map((entry) => entry.threadId)).toEqual(["root"]);
+
+    rollbackThreadMetadataBatchTransaction({ queryClient, transaction });
+    transaction.releasePendingPatches();
+
+    expect(readPredictedInboxSnapshot(queryClient)).toEqual(inbox);
   });
 });

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  hasShelfSectionTransition,
   isFreezePointerType,
+  isShelfSectionKey,
   pinOrderedIds,
   pinSectionedEntries,
   transitionOrderFreeze,
@@ -269,5 +271,157 @@ describe("order pinning", () => {
         ["w1", "proj_1:open"],
       ],
     );
+  });
+
+  it("recognizes shelf section keys and transitions without flushing on pagination", () => {
+    assert.equal(isShelfSectionKey("shelf"), true);
+    assert.equal(isShelfSectionKey("proj_1:shelf"), true);
+    assert.equal(isShelfSectionKey("finished"), false);
+    assert.equal(isShelfSectionKey("proj_1:open"), false);
+    assert.equal(isShelfSectionKey("proj_1:shelf:extra"), false);
+
+    const idOf = (row: { id: string; section: string }) => row.id;
+    const sectionOf = (row: { id: string; section: string }) => row.section;
+
+    const initial = [
+      { id: "r1", section: "finished" },
+      { id: "s1", section: "shelf" },
+      { id: "s2", section: "shelf" },
+    ];
+
+    assert.equal(hasShelfSectionTransition(null, initial, idOf, sectionOf), false);
+
+    const pinned = pinSectionedEntries(null, initial, idOf, sectionOf);
+
+    assert.equal(
+      hasShelfSectionTransition(
+        pinned.slots,
+        [
+          { id: "r1", section: "finished" },
+          { id: "s2", section: "shelf" },
+          { id: "s1", section: "shelf" },
+          { id: "s3", section: "shelf" },
+        ],
+        idOf,
+        sectionOf,
+      ),
+      false,
+    );
+
+    const paginated = pinSectionedEntries(
+      pinned.slots,
+      [
+        { id: "r1", section: "finished" },
+        { id: "s2", section: "shelf" },
+        { id: "s1", section: "shelf" },
+        { id: "s3", section: "shelf" },
+      ],
+      idOf,
+      sectionOf,
+    );
+
+    assert.deepEqual(
+      paginated.entries.map((entry) => [entry.item.id, entry.section]),
+      [
+        ["r1", "finished"],
+        ["s1", "shelf"],
+        ["s2", "shelf"],
+        ["s3", "shelf"],
+      ],
+    );
+
+    assert.equal(
+      hasShelfSectionTransition(
+        pinned.slots,
+        [
+          { id: "r1", section: "shelf" },
+          { id: "s1", section: "shelf" },
+          { id: "s2", section: "shelf" },
+        ],
+        idOf,
+        sectionOf,
+      ),
+      true,
+    );
+
+    assert.equal(
+      hasShelfSectionTransition(
+        pinned.slots,
+        [
+          { id: "r1", section: "ready" },
+          { id: "s1", section: "shelf" },
+          { id: "s2", section: "shelf" },
+        ],
+        idOf,
+        sectionOf,
+      ),
+      false,
+    );
+  });
+
+  it("flushes pinned order to live order when shelving or unshelving in Inbox and Projects", () => {
+    const idOf = (row: { id: string; section: string }) => row.id;
+    const sectionOf = (row: { id: string; section: string }) => row.section;
+
+    for (const [activeSection, shelfSection] of [
+      ["finished", "shelf"],
+      ["proj_1:open", "proj_1:shelf"],
+    ] as const) {
+      const beforeShelve = pinSectionedEntries(
+        null,
+        [
+          { id: "a1", section: activeSection },
+          { id: "a2", section: activeSection },
+          { id: "s1", section: shelfSection },
+          { id: "s2", section: shelfSection },
+        ],
+        idOf,
+        sectionOf,
+      );
+
+      const afterShelve = pinSectionedEntries(
+        beforeShelve.slots,
+        [
+          { id: "a2", section: activeSection },
+          { id: "a1", section: shelfSection },
+          { id: "s1", section: shelfSection },
+          { id: "s2", section: shelfSection },
+        ],
+        idOf,
+        sectionOf,
+      );
+
+      assert.deepEqual(
+        afterShelve.entries.map((entry) => [entry.item.id, entry.section]),
+        [
+          ["a2", activeSection],
+          ["a1", shelfSection],
+          ["s1", shelfSection],
+          ["s2", shelfSection],
+        ],
+      );
+
+      const afterUnshelve = pinSectionedEntries(
+        afterShelve.slots,
+        [
+          { id: "a1", section: activeSection },
+          { id: "a2", section: activeSection },
+          { id: "s1", section: shelfSection },
+          { id: "s2", section: shelfSection },
+        ],
+        idOf,
+        sectionOf,
+      );
+
+      assert.deepEqual(
+        afterUnshelve.entries.map((entry) => [entry.item.id, entry.section]),
+        [
+          ["a1", activeSection],
+          ["a2", activeSection],
+          ["s1", shelfSection],
+          ["s2", shelfSection],
+        ],
+      );
+    }
   });
 });

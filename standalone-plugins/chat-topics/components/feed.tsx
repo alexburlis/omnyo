@@ -2075,9 +2075,7 @@ function resolveOpenIntent(open: boolean | ExperimentalAppOpenIntent): Experimen
 
 const WAIT_LANE_HEIGHT = 26;
 
-const CARD_ROW_ESTIMATE = 58;
-
-const DETAIL_ROW_ESTIMATE = 52;
+const DETAIL_ROW_ESTIMATE = 47;
 
 const PEEK_WAIT_EXTRA_HEIGHT = 74;
 
@@ -4079,9 +4077,8 @@ export function InboxFeed({
 
       if (feedItemSection(item) === "ready") return DEFAULT_ROW_HEIGHT;
 
-      if (item.shown !== null) return CARD_ROW_ESTIMATE + peekExtra;
-
-      if (needsYou(item) || isFailedFeedItem(item)) return DETAIL_ROW_ESTIMATE + peekExtra;
+      if (item.shown !== null || needsYou(item) || isFailedFeedItem(item))
+        return DETAIL_ROW_ESTIMATE + peekExtra;
 
       return DEFAULT_ROW_HEIGHT + peekExtra;
     },

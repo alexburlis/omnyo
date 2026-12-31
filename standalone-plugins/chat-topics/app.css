@@ -669,7 +669,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted-foreground);
-  line-height: 18px;
+  line-height: 16px;
 }
 .ct-row-title {
   flex: 1 1 auto;
@@ -1365,6 +1365,10 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   position: relative;
 }
 .ctf-row-surface {
+  --ctf-detail-offset: -7px;
+  @media (pointer: coarse) {
+    --ctf-detail-offset: -10px;
+  }
   position: relative;
   cursor: pointer;
   border-radius: 10px;
@@ -1633,7 +1637,9 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   .ctf-row-link {
     --ct-title-gap: 8px;
     font-size: 12px;
-    min-height: 32px;
+    @media (pointer: fine) {
+      min-height: 32px;
+    }
   }
   .ctf-title {
     font-size: 12px;
@@ -1985,6 +1991,9 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   line-height: 15px;
   color: var(--ctf-label3);
 }
+.ctf-row-main + :is(.ctf-row-detail, .ct-run-context, .ct-thread-usage) {
+  margin-top: var(--ctf-detail-offset);
+}
 .ctf-row-detail[data-run-step] {
   color: var(--ctf-label2);
 }
@@ -1999,16 +2008,13 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   > * {
     grid-column: 1 / -1;
   }
-  > .ctf-row-main > .ctf-row-link {
-    padding-block: var(--spacing) calc(var(--spacing) * 1.25);
-  }
   > [data-run-step] {
     grid-area: 2 / 1;
     min-width: 0;
   }
   > .ct-run-context {
     grid-area: 2 / 2;
-    margin-top: calc(var(--spacing) * -1);
+    margin-top: var(--ctf-detail-offset);
     padding-inline-start: 0;
     gap: calc(var(--spacing) * 1.5);
   }
@@ -2707,16 +2713,9 @@ html[data-reduced-transparency="true"] .ct-list-frame::after {
 }
 :is(.ctf-row[data-needs-you], .ctf-row[data-failed-row])
   > .ctf-row-surface
-  > .ctf-row-main:has(+ .ctf-row-detail)
-  > .ctf-row-link {
-  padding-block: calc(var(--spacing) * 0.5) 0;
-}
-:is(.ctf-row[data-needs-you], .ctf-row[data-failed-row])
-  > .ctf-row-surface
   > .ctf-row-main
   + .ctf-row-detail {
-  margin: 0;
-  padding: 0 calc(var(--spacing) * 2.5) calc(var(--spacing) * 0.5) var(--ct-text);
+  padding-bottom: var(--spacing);
   font-size: 12px;
   line-height: 16px;
   color: var(--ctf-label2);
