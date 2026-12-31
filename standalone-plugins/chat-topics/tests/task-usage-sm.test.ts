@@ -82,7 +82,8 @@ describe("UsageRunner state machine (SM-103)", () => {
     release2();
   });
 
-  it("uses remaining active consumer sdk when first consumer unmounts", async () => {
+  it("uses remaining active consumer sdk when first consumer unmounts", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const store = createTaskUsageStore(10);
     let sdk1Calls = 0;
     let sdk2Calls = 0;
@@ -116,8 +117,8 @@ describe("UsageRunner state machine (SM-103)", () => {
     assert.equal(sdk1Calls, 1);
 
     release1();
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.equal(sdk2Calls >= 1, true);
+    t.mock.timers.tick(10);
+    assert.equal(sdk2Calls, 1);
     assert.equal(sdk1Calls, 1);
 
     release2();

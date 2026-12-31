@@ -1932,6 +1932,44 @@ html[data-window-focused="false"] .ctf-wait-pulse {
     inset 0 0 0 1px color-mix(in oklab, var(--ring) 70%, transparent),
     0 0 0 3px color-mix(in oklab, var(--ring) 22%, transparent);
 }
+.ctf-affected {
+  padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 1.5) calc(var(--spacing) * 8);
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--ctf-label2);
+}
+.ctf-affected button {
+  display: flex;
+  gap: var(--spacing);
+  padding: var(--spacing);
+  border-radius: 6px;
+  text-align: start;
+  cursor: pointer;
+}
+.ctf-affected button:hover,
+.ctf-affected button:focus-visible {
+  background: var(--ctf-fill);
+  color: var(--foreground);
+}
+.ctf-affected-toggle {
+  align-items: center;
+}
+.ctf-affected ul {
+  margin: 0 0 0 calc(var(--spacing) * 2.5);
+  padding: 0 0 0 var(--spacing);
+  border-inline-start: 1px solid var(--border);
+  list-style: none;
+}
+.ctf-affected li button {
+  width: 100%;
+  flex-direction: column;
+  gap: 0;
+  overflow-wrap: anywhere;
+}
+.ctf-affected strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
 .ctf-row-detail {
   display: flex;
   align-items: center;

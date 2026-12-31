@@ -1519,6 +1519,47 @@ interface FeedRowProps extends FeedMemberProps {
   overlay?: ReactNode;
 }
 
+function AffectedSubchats({
+  failures,
+  openThread,
+}: {
+  failures: NonNullable<InboxEntry["affectedSubchats"]>;
+  openThread: FeedContext["openThread"];
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="ctf-affected">
+      <button
+        type="button"
+        className="ctf-affected-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} className="size-3.5" aria-hidden />
+        {plural(failures.length, "subchat")} affected
+      </button>
+      {expanded ? (
+        <ul>
+          {failures.map((failure) => (
+            <li key={failure.threadId}>
+              <button
+                type="button"
+                onClick={(event) =>
+                  openFromClick(event, (_split, intent) => openThread(failure.threadId, intent))
+                }
+              >
+                <strong>{failure.title}</strong>
+                <span>{failure.reason}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 function FeedRow({
   item,
   card = null,
@@ -1782,6 +1823,9 @@ function FeedRow({
           <ThreadUsage usage={context.usage} threadId={threadId} status={thread?.status} />
           {overlay}
         </div>
+        {entry.threadId === threadId && entry.affectedSubchats?.length ? (
+          <AffectedSubchats failures={entry.affectedSubchats} openThread={context.openThread} />
+        ) : null}
         <SubChats threadId={threadId} pinKey={ownerPinKey} context={context} />
       </div>
     </ThreadMenu>
