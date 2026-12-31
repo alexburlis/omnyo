@@ -2542,10 +2542,11 @@ try {
     assert.equal(await parent.getAttribute("data-state"), "run");
     assert.equal(await parent.getAttribute("data-inbox-row"), "running");
     const child = parent.locator('.ctf-kid-row:has([data-sidebar-thread-id="callback"])');
-    assert.equal(await child.count(), 0);
-    await parent.getByRole("button", { name: "1 subchat affected" }).waitFor();
-    await toggleFeedChildren(parent);
+    // A failed child opens the regular subchat tree, independently of the failure list.
     await child.waitFor();
+    const single = parent.getByRole("button", { name: "1 subchat affected" });
+    await single.waitFor();
+    assert.equal(await single.getAttribute("aria-expanded"), "false");
     assert.equal(await child.getAttribute("data-state"), "failed");
     assert.equal(await parent.locator(":scope > .ctf-row-surface > .ctf-row-detail").count(), 0);
     assert.equal(await page.locator('[data-feed-section="failed"]').count(), 0);
@@ -2561,6 +2562,8 @@ try {
     };
 
     await toggleFeedChildren(parent);
+    await child.waitFor({ state: "detached" });
+    await single.waitFor();
     await page.evaluate(() => {
       const fixture = globalThis.__rowInteractions;
       fixture.append(2);
