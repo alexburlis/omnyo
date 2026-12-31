@@ -229,6 +229,16 @@ function measureFixedExtraWidth(lanes: HTMLElement[], gap: number): number {
   return totalWidth + totalCount * gap;
 }
 
+function laneIds(layout: Layout, side: Side): string[] {
+  const ids = layout[side];
+
+  const reserveStop =
+    side === "right" &&
+    (layout.hidden.includes("Send") || layout.more.includes("Send"));
+
+  return reserveStop ? [...ids, "Send"] : ids;
+}
+
 function useToolbarOverflow({
   enabled,
   arranged,
@@ -321,7 +331,7 @@ function useToolbarOverflow({
       const candidates: OverflowToolInput[] = [];
 
       for (const side of ["left", "right"] as const) {
-        for (const id of layout[side]) {
+        for (const id of laneIds(layout, side)) {
           const tool = toolsById.get(id);
 
           if (!tool) continue;
@@ -357,7 +367,26 @@ function useToolbarOverflow({
         forceFoldAll: modelIconCollapsed,
       });
 
-      if (!sameSet(overflowed, next)) setOverflowed(next);
+      if (sameSet(overflowed, next)) return;
+
+      const focused =
+        row.ownerDocument.activeElement?.closest<HTMLElement>("[data-tool-id]");
+
+      const id = focused?.dataset.toolId;
+
+      if (
+        focused &&
+        id &&
+        row.contains(focused) &&
+        next.has(id) &&
+        !overflowed.has(id)
+      ) {
+        row
+          .querySelector<HTMLElement>('[data-tool-id="More"] button')
+          ?.focus({ preventScroll: true });
+      }
+
+      setOverflowed(next);
     };
 
     measure();
@@ -496,16 +525,23 @@ export function ComposerToolbar({
   enabled,
   narrow,
   arranged = false,
+  voiceActive = false,
   rowRef,
 }: {
   children: ReactNode;
   enabled: boolean;
   narrow: boolean;
   arranged?: boolean;
+  voiceActive?: boolean;
   rowRef?: React.RefObject<HTMLDivElement | null>;
 }) {
   const toolbar = useToolbarState(narrow, arranged, enabled, rowRef);
   const { setPanel } = toolbar;
+
+  useLayoutEffect(() => {
+    if (voiceActive) setPanel("closed");
+  }, [voiceActive, setPanel]);
+
   useLayoutEffect(() => {
     const row = rowRef?.current;
 
@@ -540,14 +576,7 @@ export function ComposerLane({ side }: { side: Side }) {
 
   if (!toolbar?.arranged) return null;
 
-  const ids = toolbar.layout[side];
-
-  const reserveStop =
-    side === "right" &&
-    (toolbar.layout.hidden.includes("Send") ||
-      toolbar.layout.more.includes("Send"));
-
-  return (reserveStop ? [...ids, "Send"] : ids).map((id) => {
+  return laneIds(toolbar.layout, side).map((id) => {
     const tool = toolbar.tools.find((tool) => tool.id === id);
 
     return tool ? <div key={id} ref={tool.mount} className="contents" /> : null;
