@@ -578,3 +578,190 @@ test("plugin app entrypoints are scoped but unrelated root scripts stay broad", 
     null,
   );
 });
+
+const projectBoard = "plugins/tasks/views/board/index.tsx";
+
+const ladleConfig = "apps/app/.ladle/config.mjs";
+
+function boardFixture(t) {
+  const f = fixture(t);
+
+  const config = readFileSync(
+    new URL("../" + ladleConfig, import.meta.url),
+    "utf8",
+  );
+
+  f.write(ladleConfig, config);
+  f.write(projectBoard, "export const column = 1;");
+
+  return { ...f, config };
+}
+
+test("a computed Tasks story path forces full scope before consumer discovery", (t) => {
+  const f = boardFixture(t);
+
+  const computed = f.config.replace(
+    '"../../plugins/tasks/*.stories.tsx"',
+    '["..", "..", "plugins", "tasks", "*.stories.tsx"].join("/")',
+  );
+
+  assert.notEqual(computed, f.config);
+  f.write(ladleConfig, computed);
+  f.commit("Compute the story path before the board edit");
+  f.write(projectBoard, "export const column = 2;");
+
+  assert.equal(selectedPackages([projectBoard], f.root, f.run), null);
+  assert.ok(!f.calls.some(([cmd, arg]) => cmd === "git" && arg === "grep"));
+});
+
+test("board edits retain Ladle and cross-workspace Tasks consumers", (t) => {
+  const f = boardFixture(t);
+
+  const files = [
+    projectBoard,
+    "plugins/tasks/views/board/board-drag.test.tsx",
+    "plugins/tasks/views/board/drop-position.ts",
+    "plugins/tasks/views/board/drop-position.test.ts",
+    "plugins/tasks/views/work/board.tsx",
+    "plugins/tasks/tests/board-stability.test.tsx",
+    "plugins/tasks/tests/board-stability.ts",
+    "plugins/tasks/tests/project-board.tsx",
+    "plugins/tasks/tests/work-board.tsx",
+  ];
+
+  for (const file of files) f.write(file, "export {};");
+  f.write(
+    "standalone-plugins/linear-bot/tests/adapter.test.ts",
+    'import("../../../plugins/tasks/views/work/linear-review.js");',
+  );
+  f.write(
+    "tests/qa/test/connector.test.ts",
+    'import "../../../plugins/tasks/shared/publication.js";',
+  );
+  f.commit("Board and Tasks consumers");
+
+  const expected = [
+    "apps/app",
+    "plugins/tasks",
+    "standalone-plugins/linear-bot",
+    "tests/qa",
+  ];
+
+  for (const change of [...files.map((file) => [file]), files]) {
+    assert.deepEqual(
+      selectedPackages(change, f.root, f.run)?.sort(),
+      expected,
+      change.join(", "),
+    );
+  }
+
+  for (const other of [
+    "packages/plugin-sdk/src/index.ts",
+    "plugins/tasks/views/board/new.tsx",
+    "plugins/tasks/app.tsx",
+  ]) {
+    f.write(other, "export {};");
+    assert.equal(
+      selectedPackages([projectBoard, other], f.root, f.run),
+      null,
+      other,
+    );
+  }
+
+  rmSync(join(f.root, projectBoard));
+  assert.equal(selectedPackages([projectBoard], f.root, f.run), null);
+});
+
+test("only the reviewed Ladle config qualifies and unrelated readers still broaden scope", (t) => {
+  const f = boardFixture(t);
+  f.commit("Reviewed story config");
+  const select = () => selectedPackages([projectBoard], f.root, f.run);
+  assert.deepEqual(select()?.sort(), ["apps/app", "plugins/tasks"]);
+
+  const withoutMentions = (cmd, args, options) =>
+    args[0] === "grep" ? "" : f.run(cmd, args, options);
+
+  assert.deepEqual(
+    selectedPackages([projectBoard], f.root, withoutMentions)?.sort(),
+    ["apps/app", "plugins/tasks"],
+  );
+  f.write(ladleConfig, f.config + "\n// changed\n");
+  assert.equal(select(), null);
+  rmSync(join(f.root, ladleConfig));
+  assert.equal(select(), null);
+
+  f.write(ladleConfig, f.config);
+  f.write(
+    "scripts/read-board.mjs",
+    'readFileSync("../plugins/tasks/views/board/index.tsx");',
+  );
+  f.commit("Unowned script reads the board");
+  assert.equal(select(), null);
+});
+
+test("scoped board checks keep overlays and catch the same downstream type error as full checks", async (t) => {
+  const f = boardFixture(t);
+  f.write(
+    "pnpm-workspace.yaml",
+    'packages: ["packages/*", "plugins/*", "apps/*"]\n',
+  );
+
+  for (const name of ["apps/app", "plugins/tasks"]) {
+    f.write(name + "/package.json", {
+      name: "@fixture/" + name.split("/")[1],
+      scripts: { typecheck: "node check.mjs" },
+    });
+    f.write(name + "/check.mjs", 'console.log("checked ' + name + '");');
+  }
+
+  // INVARIANT: The library imports the board by path. Its dependent is reached only via Turbo.
+  f.write(
+    "packages/library/src/index.ts",
+    'import { column } from "../../../plugins/tasks/views/board/index.js";\nconst position: number = column;\n',
+  );
+  f.write("packages/library/tsconfig.json", {
+    compilerOptions: {
+      noEmit: true,
+      pretty: false,
+      skipLibCheck: true,
+      rootDir: "../..",
+      types: [],
+      jsx: "preserve",
+    },
+    files: ["src/index.ts"],
+  });
+  const tsc = import.meta.resolve("typescript/lib/tsc.js");
+  f.write("packages/library/check.mjs", "import " + JSON.stringify(tsc) + ";");
+  f.commit("TypeScript board consumer");
+
+  f.write(projectBoard, "export const column = 2;");
+  await f.check();
+  assert.equal(f.samples[0].mode, "scoped");
+  assert.deepEqual(f.samples[0].packages, [
+    "@fixture/app",
+    "@fixture/consumer",
+    "@fixture/library",
+    "@fixture/tasks",
+  ]);
+  assert.deepEqual(
+    f.calls
+      .filter(([cmd, arg]) => cmd === "pnpm" && arg === "run")
+      .map((call) => call[2]),
+    ["check:overlays", "check:overlays:native"],
+  );
+
+  f.write(projectBoard, 'export const column = "wrong";');
+
+  for (const mode of ["scoped", "full"]) {
+    if (mode === "full") f.write("unowned.mjs", "export {};");
+    await assert.rejects(f.check, (error) => {
+      assert.match(
+        error.stdout + error.stderr,
+        /index\.ts\(2,\d+\): error TS2322/u,
+      );
+
+      return true;
+    });
+    assert.equal(f.samples.at(-1).mode, mode);
+  }
+});
