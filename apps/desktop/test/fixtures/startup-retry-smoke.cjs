@@ -83,7 +83,7 @@ async function run() {
               cookie: {
                 domain: "127.0.0.1",
                 expiresAt: Date.now() + 3600_000,
-                name: "omnyo_session",
+                name: "omnyo-connect.desktop_session",
                 value: "synthetic-retry-cookie",
               },
             },
@@ -278,7 +278,7 @@ async function run() {
 
     const cookies = await contents.session.cookies.get({
       url: serverUrl,
-      name: "omnyo_session",
+      name: "omnyo-connect.desktop_session",
     });
 
     assert.equal(cookies[0]?.value, "synthetic-retry-cookie");

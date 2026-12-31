@@ -51,13 +51,13 @@
     "@omnyo/domain": "workspace:*",
     "@omnyo/process-utils": "workspace:*",
     "semver": "^7.8.6",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
-    "@types/node": "^22.0.0",
-    "@types/semver": "^7.7.1",
+    "@types/node": "^22.20.8",
+    "@types/semver": "^7.8.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2"
+    "typescript-7": "npm:typescript@^7.1.2"
   }
 }

@@ -71,6 +71,38 @@ type SourceToken =
   | { kind: "string"; value: string; raw: string }
   | { kind: "identifier" | "punctuation"; value: string };
 
+function regularExpressionEnd(
+  source: string,
+  start: number,
+  previous: SourceToken | undefined,
+): number {
+  if (previous !== undefined) {
+    const startsExpression =
+      previous.kind === "punctuation"
+        ? "=(:,;[!?&|{>~*".includes(previous.value)
+        : previous.kind === "identifier" &&
+          /^(?:return|throw|case|yield|await|typeof|void|delete)$/u.test(
+            previous.value,
+          );
+
+    if (!startsExpression) return start;
+  }
+
+  let inClass = false;
+
+  for (let index = start + 1; index < source.length; index += 1) {
+    const character = source[index];
+
+    if (character === "\\") index += 1;
+    else if (character === "[") inClass = true;
+    else if (character === "]") inClass = false;
+    else if (character === "/" && !inClass) return index + 1;
+    else if (character === "\n" || character === "\r") break;
+  }
+
+  return start;
+}
+
 function sourceTokens(source: string): SourceToken[] {
   const tokens: SourceToken[] = [];
   let index = 0;
@@ -94,6 +126,16 @@ function sourceTokens(source: string): SourceToken[] {
       const end = source.indexOf("*/", index + 2);
       index = end === -1 ? source.length : end + 2;
       continue;
+    }
+
+    if (character === "/") {
+      const end = regularExpressionEnd(source, index, tokens.at(-1));
+
+      if (end > index) {
+        tokens.push({ kind: "punctuation", value: source.slice(index, end) });
+        index = end;
+        continue;
+      }
     }
 
     if (character === '"' || character === "'") {
@@ -168,7 +210,7 @@ function sourceTokens(source: string): SourceToken[] {
 function decodedImportSpecifier(
   item: Extract<SourceToken, { kind: "string" }>,
 ): string {
-  const name = parseModule(`import(${item.raw})`)[0][0]?.n;
+  const name = parseModule(`import(${item.raw})`)[0][0]?.specifier;
 
   if (typeof name !== "string")
     throw new Error("Host import specifier is invalid");
@@ -445,7 +487,7 @@ export async function buildPluginHost(
   toolchain: PluginBuildToolchain,
   options: PluginHostBuildOptions = {},
 ): Promise<PluginHostBuildResult> {
-  await initModuleLexer;
+  await initModuleLexer();
 
   const skipBuildInputs = options.skipBuildInputs === true;
 

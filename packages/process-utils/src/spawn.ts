@@ -4,7 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import crossSpawn from "cross-spawn";
+import { spawn as crossSpawn } from "cross-spawn";
 import {
   resolveWorkloadQosLaunch,
   type WorkloadQosClamp,

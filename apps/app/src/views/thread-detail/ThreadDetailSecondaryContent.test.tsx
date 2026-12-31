@@ -106,40 +106,6 @@ vi.mock("jotai", async (importOriginal) => {
   };
 });
 
-vi.mock("react-resizable-panels", async () => {
-  const React = await import("react");
-
-  const PanelGroup = React.forwardRef<
-    {
-      getLayout: () => number[];
-      setLayout: (layout: number[]) => void;
-    },
-    { children?: ReactNode }
-  >(({ children }, ref) => {
-    React.useImperativeHandle(
-      ref,
-      () => ({ getLayout: () => [50, 50], setLayout: () => {} }),
-      [],
-    );
-
-    return React.createElement(
-      "div",
-      { "data-testid": "panel-group" },
-      children,
-    );
-  });
-
-  PanelGroup.displayName = "MockPanelGroup";
-
-  const Panel = ({ children }: { children?: ReactNode }) =>
-    React.createElement("div", { "data-testid": "panel" }, children);
-
-  const PanelResizeHandle = ({ children }: { children?: ReactNode }) =>
-    React.createElement("div", null, children);
-
-  return { Panel, PanelGroup, PanelResizeHandle };
-});
-
 vi.mock(
   "@/components/secondary-panel/ThreadMetadataContent",
   async (importOriginal) => {
@@ -528,8 +494,8 @@ describe("ThreadDetailSecondaryContent", () => {
     );
 
     const header = screen.getByTestId("header");
-    const timelinePanel = screen.getByTestId("panel");
-    const panelGroup = screen.getByTestId("panel-group");
+    const timelinePanel = screen.getByTestId("thread-detail-timeline-panel");
+    const panelGroup = timelinePanel.closest("[data-group]")!;
     expect(panelGroup.contains(header)).toBe(false);
     expect(timelinePanel.contains(header)).toBe(false);
     expect(timelinePanel.contains(sidePanel)).toBe(false);
@@ -614,7 +580,9 @@ describe("ThreadDetailSecondaryContent", () => {
       { timeout: 5_000 },
     );
 
-    const panelGroup = screen.getByTestId("panel-group");
+    const panelGroup = screen
+      .getByTestId("thread-detail-timeline-panel")
+      .closest("[data-group]")!;
 
     const nextProps = createProps();
     nextProps.timeline = {
@@ -631,7 +599,11 @@ describe("ThreadDetailSecondaryContent", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("panel-group")).toBe(panelGroup);
+    expect(
+      screen
+        .getByTestId("thread-detail-timeline-panel")
+        .closest("[data-group]")!,
+    ).toBe(panelGroup);
     expect(screen.getByTestId("inline-secondary-panel")).toBe(sidePanel);
     expect(
       screen.getByTestId("thread-timeline-pane").getAttribute("data-thread-id"),
@@ -761,7 +733,10 @@ describe("ThreadDetailSecondaryContent thread view slot", () => {
     expect(within(pane).getByTestId("footer")).toBeTruthy();
     expect(screen.getAllByTestId("footer")).toHaveLength(1);
     expect(
-      screen.getByTestId("panel-group").contains(screen.getByTestId("header")),
+      screen
+        .getByTestId("thread-detail-timeline-panel")
+        .closest("[data-group]")!
+        .contains(screen.getByTestId("header")),
     ).toBe(false);
     expect(view.contains(screen.getByTestId("header"))).toBe(false);
   });

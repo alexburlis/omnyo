@@ -68,7 +68,8 @@ export async function execPortableFileInThread(
     reject: false,
   });
 
-  const stopProcess = createProcessStop(subprocess);
+  const child = subprocess.nodeChildProcess;
+  const stopProcess = createProcessStop(child);
   let stopPromise: Promise<ProcessStopResult> | undefined;
 
   let resolveStopped: (value: { stopped: ProcessStopResult }) => void = () =>
@@ -133,7 +134,7 @@ export async function execPortableFileInThread(
       if (
         !stream.readableEnded &&
         (process.platform !== "win32" ||
-          (subprocess.exitCode === null && subprocess.signalCode === null))
+          (child.exitCode === null && child.signalCode === null))
       ) {
         stop();
       }
@@ -189,9 +190,9 @@ export async function execPortableFileInThread(
 
   const syscall =
     result?.cause instanceof Error &&
-    "syscall" in result?.cause &&
-    typeof result?.cause.syscall === "string"
-      ? result?.cause.syscall
+    "syscall" in result.cause &&
+    typeof result.cause.syscall === "string"
+      ? result.cause.syscall
       : undefined;
 
   const overflowStream =

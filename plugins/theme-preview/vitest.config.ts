@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: { tsconfigPaths: true, conditions: ["source"] },
   test: {
-    experimental: { fsModuleCache: true },
+    fsModuleCache: true,
     unstubGlobals: true,
     unstubEnvs: true,
     name: "omnyo-plugin-theme-preview",

@@ -281,7 +281,8 @@ export async function NativeViews(context) {
     await until(
       () =>
         evaluate(`Array.from(document.querySelectorAll("[data-omnyo-native-overlap]")).some(
-        (el) => el.querySelector('[role="tooltip"]') && getComputedStyle(el).visibility === "hidden"
+        (el) => el.matches('[role="tooltip"]') && el.textContent.includes("Passive progress") &&
+          getComputedStyle(el).visibility === "hidden"
       )`),
       "suppressed tooltip",
     );

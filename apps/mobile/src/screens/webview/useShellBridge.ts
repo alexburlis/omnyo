@@ -81,7 +81,7 @@ export interface ShellBridge {
 }
 
 export function useShellBridge(
-  webViewRef: React.RefObject<WebView | null>,
+  webViewRef: React.RefObject<Pick<WebView, "injectJavaScript"> | null>,
   callbacks: ShellBridgeCallbacks,
 ): ShellBridge {
   const callbacksRef = useRef(callbacks);

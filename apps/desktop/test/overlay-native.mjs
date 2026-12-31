@@ -389,6 +389,35 @@ async function run() {
     }
   }
 
+  async function checkPanelResize() {
+    await setViewport([1000, 600, 1]);
+    // INVARIANT: Exercise Chromium hit testing and pointer capture without focusing the hidden window.
+    wc.debugger.attach("1.3");
+
+    try {
+      await evaluate("window.panelFlow = window.panelResize(); void 0");
+
+      for (;;) {
+        const { done, value } = await evaluate("window.panelFlow.next()");
+
+        if (done) break;
+        await wc.debugger.sendCommand("Input.dispatchMouseEvent", {
+          ...value,
+          button: "left",
+          buttons: value.type === "mouseReleased" ? 0 : 1,
+          clickCount: 1,
+        });
+      }
+
+      console.log("Thread panel snap, focus, saved width and collapse passed");
+    } finally {
+      wc.debugger.detach();
+      await evaluate(
+        "window.panelFlow.return().then(() => { delete window.panelFlow })",
+      );
+    }
+  }
+
   async function checkStability() {
     // INVARIANT: Use a separate document. The plugin test SDK installs its own runtime.
     await host.loadURL(origin + "/tests/stability.html");
@@ -422,6 +451,7 @@ async function run() {
     }
 
     await loadApp();
+    await checkPanelResize();
 
     const nativeRuns = nativeOverlayRuns();
 

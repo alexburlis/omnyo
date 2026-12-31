@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Remote access via the Omnyo relay at omnyo.link \u2014 this Omnyo becomes reachable at https://<handle>.omnyo.link. Disable to cut off all remote access.",
+  "description": "Remote access via the Omnyo relay at omnyo.link — this Omnyo becomes reachable at https://<handle>.omnyo.link. Disable to cut off all remote access.",
   "author": {
     "name": "Omnyo",
     "url": "https://omnyohq.com"
@@ -19,7 +19,7 @@
   },
   "omnyo": {
     "name": "Omnyo Connect",
-    "description": "Remote access via the Omnyo relay at omnyo.link \u2014 this Omnyo becomes reachable at https://<handle>.omnyo.link. Disable to cut off all remote access.",
+    "description": "Remote access via the Omnyo relay at omnyo.link — this Omnyo becomes reachable at https://<handle>.omnyo.link. Disable to cut off all remote access.",
     "branding": {
       "icon": "ComputerCloud"
     },
@@ -42,25 +42,25 @@
     "@omnyo/shared-ui": "workspace:*",
     "@omnyo/tunnel-client": "workspace:*",
     "qrcode": "^1.5.4",
-    "ws": "^8.18.0",
-    "zod": "^4.3.6"
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
-    "@testing-library/react": "^16.3.2",
-    "@types/better-sqlite3": "^7.6.12",
-    "@types/node": "^22.0.0",
-    "@types/qrcode": "^1.5.5",
-    "@types/react": "^19.0.0",
-    "@types/ws": "^8.18.1",
+    "@testing-library/react": "^16.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.4",
+    "@types/ws": "^8.18.2",
     "omnyo-plugin-omnyo-account": "workspace:*",
-    "better-sqlite3": "12.10.0",
-    "jsdom": "^29.0.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+    "better-sqlite3": "13.2.0",
+    "jsdom": "^31.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-7": "npm:typescript@^7.0.2",
-    "vitest": "4.1.11"
+    "typescript-7": "npm:typescript@^7.1.2",
+    "vitest": "5.1.2"
   }
 }

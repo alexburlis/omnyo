@@ -171,8 +171,9 @@ second. Both forms compile to the same curve.
 | `.omnyo-spotlight` states | `app.css` | Opens with a `fast` fade on `ease-out` and a `slow` rise from 8 px and 0.97 scale on `smooth`. Closes over `dismiss` on `standard`. Send lifts over `fast` on `ease-in`. | Fade over `fast` |
 | Sonner toasts | `app.css` | Stacking on `smooth`, fades on `standard`; `.omnyo-instant-toast` has no transition | |
 
-While a panel group is resizing (`[data-panel-group]:has([data-resize-handle-active])`),
-its panels transition only `opacity`. While `body.sidebar-resizing`, the
+While a panel group is resizing (`[data-group][data-resizing]` or a custom
+divider with `[data-dragging]`), its panels transition only `opacity`.
+While `body.sidebar-resizing`, the
 sidebar gap and panel transitions are `0ms !important`.
 
 Named loops keep their own literal timing beside their keyframes. The list is

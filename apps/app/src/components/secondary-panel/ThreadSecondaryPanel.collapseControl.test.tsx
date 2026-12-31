@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
 import {
+  mockPanelMeasurements,
+  panelWidthPercent,
+} from "@/test/mocks/resizable-panels";
+import {
   act,
   cleanup,
   fireEvent,
@@ -14,7 +18,7 @@ import {
   useAppCommandRunner,
 } from "@/components/commands/AppCommandProvider";
 import type { AppShortcutPresentation } from "@/lib/app-keybindings";
-import { Panel, PanelGroup } from "react-resizable-panels";
+import { Panel, Group } from "react-resizable-panels";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import {
@@ -45,13 +49,6 @@ import {
   ThreadSecondaryPanel,
   type SecondaryPanelRenderableTab,
 } from "./ThreadSecondaryPanel";
-
-vi.mock("react-resizable-panels", async () => {
-  const { loadBrowserResizablePanels } =
-    await import("@/test/mocks/resizable-panels");
-
-  return loadBrowserResizablePanels(import.meta.url);
-});
 
 const fullScreenShortcut = vi.hoisted(() => ({
   current: null as AppShortcutPresentation | null,
@@ -133,7 +130,7 @@ function renderPanel(args: {
   return render(
     <Wrapper>
       <TooltipProvider>
-        <PanelGroup direction="horizontal">
+        <Group orientation="horizontal">
           <ThreadSecondaryPanel
             activeTab={createThreadInfoFixedPanelTab()}
             canUseGitUi={false}
@@ -149,7 +146,7 @@ function renderPanel(args: {
             renderAsDrawer={false}
             {...args}
           />
-        </PanelGroup>
+        </Group>
       </TooltipProvider>
     </Wrapper>,
   );
@@ -181,7 +178,7 @@ function renderFixedTabSplit() {
     <Wrapper>
       <SidebarProvider>
         <TooltipProvider>
-          <PanelGroup direction="horizontal">
+          <Group orientation="horizontal">
             <ThreadSecondaryPanel
               activeTab={diffFixedTab}
               canUseGitUi
@@ -199,7 +196,7 @@ function renderFixedTabSplit() {
               renderAsDrawer={false}
               splitPanelStateId={panelStateId}
             />
-          </PanelGroup>
+          </Group>
         </TooltipProvider>
       </SidebarProvider>
     </Wrapper>,
@@ -215,10 +212,8 @@ describe("ThreadSecondaryPanel unavailable content", () => {
       const panel = (isOpen: boolean) => (
         <Wrapper>
           <TooltipProvider>
-            <PanelGroup direction="horizontal">
-              <Panel id="main" order={1}>
-                Working main content
-              </Panel>
+            <Group orientation="horizontal">
+              <Panel id="main">Working main content</Panel>
               <ThreadSecondaryPanel
                 activeTab={null}
                 canUseGitUi={false}
@@ -235,7 +230,7 @@ describe("ThreadSecondaryPanel unavailable content", () => {
                 onToggleConversationCollapse={noop}
                 renderAsDrawer={renderAsDrawer}
               />
-            </PanelGroup>
+            </Group>
           </TooltipProvider>
         </Wrapper>
       );
@@ -387,7 +382,7 @@ describe("ThreadSecondaryPanel compact file content", () => {
       <Wrapper>
         <SidebarProvider>
           <TooltipProvider>
-            <PanelGroup direction="horizontal">
+            <Group orientation="horizontal">
               <ThreadSecondaryPanel
                 activeTab={activityTab}
                 canUseGitUi={false}
@@ -424,7 +419,7 @@ describe("ThreadSecondaryPanel compact file content", () => {
                 splitPanelStateId={panelStateId}
                 tabs={[]}
               />
-            </PanelGroup>
+            </Group>
           </TooltipProvider>
         </SidebarProvider>
       </Wrapper>,
@@ -488,7 +483,7 @@ describe("ThreadSecondaryPanel compact file content", () => {
       <Wrapper>
         <SidebarProvider>
           <TooltipProvider>
-            <PanelGroup direction="horizontal">
+            <Group orientation="horizontal">
               <ThreadSecondaryPanel
                 activeTab={secondTab}
                 canUseGitUi={false}
@@ -523,7 +518,7 @@ describe("ThreadSecondaryPanel compact file content", () => {
                   },
                 ]}
               />
-            </PanelGroup>
+            </Group>
           </TooltipProvider>
         </SidebarProvider>
       </Wrapper>,
@@ -634,7 +629,7 @@ describe("ThreadSecondaryPanel compact file content", () => {
     const renderPanel = (renderAsDrawer: boolean) => (
       <Wrapper>
         <TooltipProvider>
-          <PanelGroup direction="horizontal">
+          <Group orientation="horizontal">
             <ThreadSecondaryPanel
               activeTab={activeTab}
               canUseGitUi={false}
@@ -652,7 +647,7 @@ describe("ThreadSecondaryPanel compact file content", () => {
               renderAsDrawer={renderAsDrawer}
               splitPanelStateId={panelStateId}
             />
-          </PanelGroup>
+          </Group>
         </TooltipProvider>
       </Wrapper>
     );
@@ -761,7 +756,7 @@ describe("ThreadSecondaryPanel Diff eligibility", () => {
     render(
       <Wrapper>
         <TooltipProvider>
-          <PanelGroup direction="horizontal">
+          <Group orientation="horizontal">
             <ThreadSecondaryPanel
               activeTab={createGitDiffFixedPanelTab()}
               canUseGitUi={false}
@@ -778,7 +773,7 @@ describe("ThreadSecondaryPanel Diff eligibility", () => {
               onToggleConversationCollapse={noop}
               renderAsDrawer={false}
             />
-          </PanelGroup>
+          </Group>
         </TooltipProvider>
       </Wrapper>,
     );
@@ -796,7 +791,7 @@ describe("ThreadSecondaryPanel Diff eligibility", () => {
     render(
       <Wrapper>
         <TooltipProvider>
-          <PanelGroup direction="horizontal">
+          <Group orientation="horizontal">
             <ThreadSecondaryPanel
               activeTab={createGitDiffFixedPanelTab()}
               canUseGitUi={false}
@@ -814,7 +809,7 @@ describe("ThreadSecondaryPanel Diff eligibility", () => {
               onToggleConversationCollapse={noop}
               renderAsDrawer={false}
             />
-          </PanelGroup>
+          </Group>
         </TooltipProvider>
       </Wrapper>,
     );
@@ -942,7 +937,7 @@ describe("ThreadSecondaryPanel full-screen control", () => {
       <Wrapper>
         <SidebarProvider>
           <TooltipProvider>
-            <PanelGroup direction="horizontal">
+            <Group orientation="horizontal">
               <ThreadSecondaryPanel
                 activeTab={fileTab}
                 canUseGitUi={false}
@@ -960,7 +955,7 @@ describe("ThreadSecondaryPanel full-screen control", () => {
                 renderAsDrawer={false}
                 splitPanelStateId="thread-position-menu"
               />
-            </PanelGroup>
+            </Group>
           </TooltipProvider>
         </SidebarProvider>
       </Wrapper>,
@@ -1105,7 +1100,7 @@ describe("ThreadSecondaryPanel full-screen control", () => {
       <Wrapper>
         <SidebarProvider>
           <TooltipProvider>
-            <PanelGroup direction="horizontal">
+            <Group orientation="horizontal">
               <ThreadSecondaryPanel
                 activeTab={fileTab}
                 canUseGitUi={false}
@@ -1123,7 +1118,7 @@ describe("ThreadSecondaryPanel full-screen control", () => {
                 renderAsDrawer={false}
                 splitPanelStateId={panelStateId}
               />
-            </PanelGroup>
+            </Group>
           </TooltipProvider>
         </SidebarProvider>
       </Wrapper>,
@@ -1245,7 +1240,7 @@ it("focuses New tab without opening it and resumes cycling from the button", asy
       <AppCommandProvider>
         <TooltipProvider>
           <NextPanelTabButton />
-          <PanelGroup direction="horizontal">
+          <Group orientation="horizontal">
             <ThreadSecondaryPanel
               activeTab={infoFixedTab}
               canUseGitUi={false}
@@ -1263,7 +1258,7 @@ it("focuses New tab without opening it and resumes cycling from the button", asy
               onToggleConversationCollapse={noop}
               renderAsDrawer={false}
             />
-          </PanelGroup>
+          </Group>
         </TooltipProvider>
       </AppCommandProvider>
     </Wrapper>,
@@ -1307,7 +1302,7 @@ it("ignores tab navigation while the panel is closed and resumes once it opens",
         <SidebarProvider>
           <TooltipProvider>
             <NextPanelTabButton />
-            <PanelGroup direction="horizontal">
+            <Group orientation="horizontal">
               <ThreadSecondaryPanel
                 activeTab={infoFixedTab}
                 canUseGitUi={false}
@@ -1325,7 +1320,7 @@ it("ignores tab navigation while the panel is closed and resumes once it opens",
                 onToggleConversationCollapse={noop}
                 renderAsDrawer={false}
               />
-            </PanelGroup>
+            </Group>
           </TooltipProvider>
         </SidebarProvider>
       </AppCommandProvider>
@@ -1430,14 +1425,15 @@ describe("ThreadSecondaryPanel card inspector", () => {
 
 describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () => {
   it("applies current size limits without re-rendering the active tab on pane resize", () => {
+    mockPanelMeasurements();
     const { queryClient } = createQueryClientTestHarness();
     const store = createStore();
     store.set(secondaryPanelWidthPercentAtom, 15);
     const renderContent = vi.fn(() => <div>Thread info content</div>);
 
     const group = (
-      <PanelGroup direction="horizontal">
-        <Panel defaultSize={52} minSize={52} order={1} />
+      <Group orientation="horizontal">
+        <Panel defaultSize="52%" minSize="52%" />
         <ThreadSecondaryPanel
           activeTab={infoFixedTab}
           appearance="inspector"
@@ -1456,7 +1452,7 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
           renderAsDrawer={false}
           resizablePanelId="panel-clamped"
         />
-      </PanelGroup>
+      </Group>
     );
 
     const layout = (width: number) => (
@@ -1474,16 +1470,12 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
     );
 
     const view = render(layout(500));
-    const { container } = view;
+    const secondaryPanel = view.getByTestId("panel-clamped");
 
-    const secondaryPanel = container.querySelector<HTMLElement>(
-      '[data-panel-id="panel-clamped"]',
-    );
-
-    expect(Number(secondaryPanel?.style.flexGrow)).toBe(48);
+    expect(panelWidthPercent(secondaryPanel)).toBeCloseTo(48);
     expect(
       secondaryPanel
-        ?.querySelector("[data-right-panel]")
+        .querySelector("[data-right-panel]")
         ?.getAttribute("aria-hidden"),
     ).toBe("false");
     expect(screen.getByText("Thread info content")).toBeTruthy();
@@ -1493,10 +1485,11 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
     expect(renderContent).not.toHaveBeenCalled();
 
     act(() => store.set(secondaryPanelWidthPercentAtom, 20));
-    expect(Number(secondaryPanel?.style.flexGrow)).toBeCloseTo(30);
+    expect(panelWidthPercent(secondaryPanel)).toBeCloseTo(30);
   });
 
   it.each([false, true])("isolates pane drags (per chat: %s)", (perChat) => {
+    mockPanelMeasurements();
     const { queryClient } = createQueryClientTestHarness();
     const store = createStore();
     const width1 = getSecondaryPanelWidthAtom(perChat ? "thr_left" : null);
@@ -1558,8 +1551,8 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
 
     const renderPane = (id: string, width: typeof width1) => (
       <SecondaryPanelWidthContext.Provider value={width}>
-        <PanelGroup direction="horizontal" data-split-resize-grid-root="">
-          <Panel defaultSize={50} minSize={10} order={1}>
+        <Group orientation="horizontal" data-split-resize-grid-root="">
+          <Panel defaultSize="50%" minSize="10%">
             <div />
           </Panel>
           <ThreadSecondaryPanel
@@ -1580,12 +1573,12 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
             renderAsDrawer={false}
             resizablePanelId={id}
           />
-        </PanelGroup>
+        </Group>
       </SecondaryPanelWidthContext.Provider>
     );
 
     try {
-      const { container } = render(
+      const view = render(
         <QueryClientProvider client={queryClient}>
           <Provider store={store}>
             <TooltipProvider>
@@ -1598,17 +1591,9 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
         </QueryClientProvider>,
       );
 
-      const panel1 = container.querySelector<HTMLElement>(
-        '[data-panel-id="panel-pane-1"]',
-      )!;
-
-      const panel2 = container.querySelector<HTMLElement>(
-        '[data-panel-id="panel-pane-2"]',
-      )!;
-
-      const handle1 = container.querySelector<HTMLElement>(
-        '[data-panel-resize-handle-id="panel-pane-1-handle"]',
-      )!;
+      const panel1 = view.getByTestId("panel-pane-1");
+      const panel2 = view.getByTestId("panel-pane-2");
+      const handle1 = view.getByTestId("panel-pane-1-handle");
 
       const hitTarget1 = handle1.querySelector<HTMLElement>(
         "[data-panel-resize-hit-target]",
@@ -1665,8 +1650,8 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
       );
 
       expect(store.get(resizingSecondaryPanelIdAtom)).toBeNull();
-      expect(Number(panel1.style.flexGrow)).toBeCloseTo(35, 1);
-      expect(Number(panel2.style.flexGrow)).toBe(50);
+      expect(panelWidthPercent(panel1)).toBeCloseTo(35, 1);
+      expect(panelWidthPercent(panel2)).toBe(50);
       expect(store.get(width1)).toBeCloseTo(35, 1);
 
       if (perChat) {
