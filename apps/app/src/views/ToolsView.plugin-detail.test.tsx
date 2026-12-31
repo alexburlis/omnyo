@@ -39,7 +39,13 @@ import {
   pluginFrontendDiagnosticRequiresFailureBanner,
 } from "@/components/tools/PluginDetail";
 import type { PluginCatalogSearchEntry } from "@/hooks/queries/plugin-catalog-queries";
-import { pluginSourceQueryKey } from "@/hooks/queries/query-keys";
+import {
+  pluginSourceQueryKey,
+  systemConfigQueryKey,
+} from "@/hooks/queries/query-keys";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
+import { pluginCrashScope, recordPluginCrash } from "@/lib/plugin-crash-log";
+import { makeSystemConfig } from "@/test/fixtures/system-config";
 import { formatAbsoluteDate } from "@/components/plugin/management/plugin-ui";
 import type { PluginFrontendDiagnostic } from "@/lib/plugin-frontend";
 import {
@@ -2391,6 +2397,88 @@ describe("detail disable workspace cleanup", () => {
 });
 
 describe("plugin detail source and settings", () => {
+  it("copies and clears only this plugin's local crashes and follows account and host changes", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const { queryClient } = createQueryClientTestHarness();
+    const host = "host-detail";
+    const scope = pluginCrashScope(DEFAULT_SOLO_TEAM_ME, host)!;
+
+    const setHost = (primaryHostId: string) => {
+      queryClient.setQueryData(
+        systemConfigQueryKey(),
+        makeSystemConfig({ primaryHostId }),
+      );
+    };
+
+    queryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
+    setHost(host);
+    recordPluginCrash(queryClient, "other", "threadList", new Error("private"));
+
+    const { unmount } = renderPluginDetail(
+      { plugin: GITHUB_PLUGIN },
+      { queryClient },
+    );
+
+    expect(screen.queryByText("Recent UI crashes")).toBeNull();
+    act(() =>
+      recordPluginCrash(
+        queryClient,
+        "github",
+        "appOverlay",
+        new TypeError("private"),
+      ),
+    );
+    expect(screen.getByText("App overlay · TypeError")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy crash details" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(writeText.mock.calls[0]![0])).toEqual([
+      {
+        at: expect.any(Number),
+        kind: "TypeError",
+        pluginId: "github",
+        area: "App overlay",
+      },
+    ]);
+    let switchUser: (() => void) | undefined;
+
+    const pending = queryClient.fetchQuery({
+      queryKey: teamMeQueryKey(),
+      staleTime: 0,
+      queryFn: () =>
+        new Promise<typeof DEFAULT_SOLO_TEAM_ME>((resolve) => {
+          switchUser = () =>
+            resolve({ ...DEFAULT_SOLO_TEAM_ME, userId: "second" });
+        }),
+    });
+
+    expect(queryClient.isFetching({ queryKey: teamMeQueryKey() })).toBe(1);
+    expect(screen.getByText("App overlay · TypeError")).toBeTruthy();
+    await act(async () => {
+      switchUser?.();
+      await pending;
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Recent UI crashes")).toBeNull(),
+    );
+    act(() => {
+      queryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
+      setHost("second-host");
+    });
+    unmount();
+    renderPluginDetail({ plugin: GITHUB_PLUGIN }, { queryClient });
+    expect(screen.queryByText("Recent UI crashes")).toBeNull();
+    act(() => setHost(host));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clear crash history" }),
+    );
+    expect(screen.queryByText("Recent UI crashes")).toBeNull();
+    expect(JSON.parse(localStorage.getItem(scope) ?? "null")).toEqual([
+      expect.objectContaining({ pluginId: "other" }),
+    ]);
+    localStorage.removeItem(scope);
+  });
+
   it("shows a local plugin's source with open and copy actions outside the overflow menu", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

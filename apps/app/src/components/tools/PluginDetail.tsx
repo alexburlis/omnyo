@@ -4,7 +4,15 @@ import {
   PluginCardAuthorAvatar,
 } from "@/components/plugin/management/PluginCard";
 import { PluginOfficialBadge } from "@/components/plugin/management/PluginOfficialBadge";
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button } from "@omnyo/shared-ui/button";
+import { useTeamMe } from "@/lib/team";
+import { useSystemConfig } from "@/hooks/queries/system-queries";
+import {
+  clearPluginCrashes,
+  pluginCrashScope,
+  pluginCrashHistory,
+} from "@/lib/plugin-crash-log";
 import {
   ResourceActionButton,
   ResourceActivitySection,
@@ -85,6 +93,96 @@ import {
   pluginRemovalLabel,
 } from "@/components/plugin/management/plugin-removal";
 import { useClipboardCopy } from "@/lib/clipboard";
+
+function PluginCrashHistory({ pluginId }: { pluginId: string }) {
+  // INVARIANT: Observe the existing identity without fetching anything for diagnostics.
+  const me = useTeamMe({ enabled: false });
+  const config = useSystemConfig({ enabled: false });
+  const scope = pluginCrashScope(me.data, config.data?.primaryHostId);
+
+  if (!scope || !me.isSuccess || !config.isSuccess) return null;
+
+  return (
+    <ScopedPluginCrashes
+      key={JSON.stringify([scope, pluginId])}
+      scope={scope}
+      pluginId={pluginId}
+    />
+  );
+}
+
+function ScopedPluginCrashes({
+  scope,
+  pluginId,
+}: {
+  scope: string;
+  pluginId: string;
+}) {
+  const [history] = useState(() => pluginCrashHistory(scope, pluginId));
+
+  const crashes = useSyncExternalStore(
+    history.subscribe,
+    history.getSnapshot,
+    history.getSnapshot,
+  );
+
+  const { copied, copy } = useClipboardCopy({
+    text: JSON.stringify(crashes, null, 2),
+    errorMessage: "Failed to copy crash details.",
+  });
+
+  if (!crashes.length) return null;
+
+  return (
+    <ResourceActivitySection label="Recent UI crashes">
+      <p className="text-xs text-muted-foreground">
+        Last 7 days on this device. Messages and stack traces are excluded.
+      </p>
+      <ul className="space-y-2 text-xs">
+        {crashes.map((entry, index) => (
+          <li key={entry.at + "-" + index} className="space-y-0.5">
+            <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+              <span>
+                {entry.area} · {entry.kind}
+              </span>
+              <time
+                className="text-muted-foreground"
+                dateTime={new Date(entry.at).toISOString()}
+              >
+                {new Date(entry.at).toLocaleString()}
+              </time>
+            </div>
+            {entry.errorId ? (
+              <p className="break-all font-mono text-2xs text-muted-foreground">
+                Error ID {entry.errorId}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="pointer-coarse:min-h-11"
+          onClick={() => void copy()}
+        >
+          {copied ? "Copied" : "Copy crash details"}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="pointer-coarse:min-h-11"
+          onClick={() => clearPluginCrashes(scope, pluginId)}
+        >
+          Clear crash history
+        </Button>
+      </div>
+    </ResourceActivitySection>
+  );
+}
 
 function PluginLocalSource({
   path,
@@ -576,6 +674,7 @@ export function PluginDetail({
             <PluginSchedules plugin={plugin} />
           </ResourceActivitySection>
         ) : null}
+        <PluginCrashHistory pluginId={plugin.id} />
         {catalogEntry === undefined ? null : (
           <PluginMoreFromAuthorSection
             entry={catalogEntry}
