@@ -578,6 +578,18 @@ describe("Glance user journeys", () => {
     expect(archive).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves a short Inbox question beside the Open label", async () => {
+    const { rpc } = completedFixture();
+    const snapshot = statusSnapshot("finished", "Open?");
+    snapshot.inbox[0]!.reason.kind = "ask";
+    renderCard(rpc, thread("thr_one"), {
+      inboxSnapshot: { snapshot },
+      sdk: completionSdk(),
+    });
+
+    await waitFor(() => expect(cardToggle().textContent).toBe("Open · Open?"));
+  });
+
   it("keeps a fresh result visible when the only Inbox reason is open", async () => {
     const { rpc } = completedFixture();
     const snapshot = statusSnapshot("finished", "open");

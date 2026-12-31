@@ -27,7 +27,7 @@ export const readyLabel = "Ready to archive";
 
 function comparisonKey(text: string) {
   return text
-    .replace(/[.!?]+$/u, "")
+    .replace(/[.!]+$/u, "")
     .trim()
     .toLowerCase();
 }

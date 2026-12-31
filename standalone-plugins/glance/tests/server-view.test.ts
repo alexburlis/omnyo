@@ -229,6 +229,16 @@ it.each([
   expect(archiveReadiness("ready", current, null)).toBe("not-ready");
 });
 
+it("keeps a short follow-up question distinct from a status label", () => {
+  const current = work("open");
+  current.primary.reason = { code: "assessed-ask", text: "Open?" };
+  expect(cardPresentation(reported, undefined, current)).toMatchObject({
+    status: "open",
+    headline: "Open?",
+    lastReported: { headline: reported.headline },
+  });
+});
+
 it("does not promote a stale result or a previous next step for a bare open status", () => {
   const current = work("open");
   current.primary.reason = { code: "assessed-open", text: "Open (reported by the agent)" };
