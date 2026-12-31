@@ -39,6 +39,7 @@ import type { TestAppHarness } from "../helpers/test-app.js";
 import {
   acceptSteer,
   agentRequest,
+  answerRetryHealthChecks,
   endTurn,
   entryOf,
   ownerRequest,
@@ -323,6 +324,7 @@ export function seedPropertyWorld(
   hostId: string,
 ): PropertyWorld {
   const base = seedInboxWorld(harness, hostId);
+  answerRetryHealthChecks(base);
   const root = seedChat(base);
   const source = seedChat(base);
 

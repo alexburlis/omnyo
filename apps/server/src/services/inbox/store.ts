@@ -365,6 +365,19 @@ export function findWaitsByMarker(
     .all();
 }
 
+export function isCurrentWake(wait: WaitRow): boolean {
+  const prefix = `${wait.id}:${wait.generation}:`;
+
+  return (
+    wait.explicitPhase === null &&
+    ((wait.status === "dispatched" &&
+      (wait.dispatchKey === prefix + "resume" ||
+        wait.dispatchKey === prefix + "check")) ||
+      (wait.status === "evaluating" &&
+        wait.dispatchKey === prefix + "evaluate"))
+  );
+}
+
 export function findWaitsByDispatchRequest(
   db: DbQueryConnection,
   threadId: string,
