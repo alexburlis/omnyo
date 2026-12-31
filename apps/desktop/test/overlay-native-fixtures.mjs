@@ -554,13 +554,12 @@ export async function DecisionBrowser({
     );
 
     // INVARIANT: Hidden macOS windows stall Viz viewport acks on reused child WebContentsViews after one resize, so measure against the live View bounds.
+    const sampleWidth = Number(toastBounds.width / zoom);
+    const sampleHeight = Number(toastBounds.height / zoom);
+    assert.ok(Number.isFinite(sampleWidth) && Number.isFinite(sampleHeight));
+
     const appSample = await toastView.webContents.executeJavaScript(
-      `(${inspectGeometry.toString()})(document.querySelector(".toast-card"), (el) => el.classList.contains("toast-card"), ${JSON.stringify(
-        {
-          width: toastBounds.width / zoom,
-          height: toastBounds.height / zoom,
-        },
-      )})`,
+      `(${inspectGeometry.toString()})(document.querySelector(".toast-card"), (el) => el.classList.contains("toast-card"), { width: ${sampleWidth}, height: ${sampleHeight} })`,
     );
 
     assert.deepEqual(appSample.issues, []);

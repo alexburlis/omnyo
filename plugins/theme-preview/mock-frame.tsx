@@ -459,8 +459,17 @@ function LauncherTiles({ machines = false }: { machines?: boolean }) {
             alignItems: "center",
             gap: 4,
             borderRadius: 12,
-            background: index === 0 ? v("state-active") : "transparent",
+            background:
+              index === 0
+                ? `color-mix(in oklab, ${v("state-active")} 90%, ${v("timeline-accent", v("ink"))} 14%)`
+                : "transparent",
             color: index === 0 ? v("foreground") : v("muted-foreground"),
+            fontWeight: index === 0 ? 600 : undefined,
+            outline:
+              index === 0
+                ? `1.5px solid color-mix(in oklab, ${v("ink", v("foreground"))} 36%, ${v("timeline-accent", v("ink"))} 24%)`
+                : undefined,
+            outlineOffset: index === 0 ? -1.5 : undefined,
           }}
         >
           {machines ? (

@@ -1,13 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const graceMs = 1500;
 
 const windows = process.platform === "win32";
 
-const gatedExec =
-  'read -r go <&3 && [ "$go" = run ] || exit 125\nexec 3<&-\nexec "$@"';
+const gateScript = fileURLToPath(new URL("./queue-gate.sh", import.meta.url));
 
 export function groupAlive(pid) {
   if (windows || !Number.isSafeInteger(pid) || pid <= 1) return false;
@@ -71,7 +71,7 @@ export async function runQueueCommand(
   const ownGroup = !windows && !group;
 
   const child = ownGroup
-    ? spawn("/bin/sh", ["-c", gatedExec, "queue", command, ...args], {
+    ? spawn(gateScript, [command, ...args], {
         cwd,
         env,
         detached: true,

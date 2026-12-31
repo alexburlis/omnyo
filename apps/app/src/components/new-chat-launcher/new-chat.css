@@ -17,21 +17,46 @@
   max-width: 3.75rem;
 }
 
-/* Leave the dialog unclipped for anchored composer suggestions. */
-.omnyo-new-chat-launcher [data-new-chat-dock] {
+.new-chat-glass:not(.omnyo-compact-new-chat-dock) [data-new-chat-dock] {
   gap: 0.625rem;
   padding-top: 0.625rem;
+}
+
+/* Give longer machine names the spare width in shorter rows. */
+.new-chat-glass:not(.omnyo-compact-new-chat-dock)
+  [aria-label="Machines"]
+  .new-chat-tile {
+  flex-grow: 1;
+  max-width: 5.75rem;
+  height: 3.25rem;
+}
+
+/* Leave the dialog unclipped for anchored composer suggestions. */
+.omnyo-new-chat-launcher [data-new-chat-dock] {
   max-height: max(6rem, calc(40dvh + 0.5rem));
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 
-/* Give longer machine names the spare width in shorter rows. */
-.omnyo-new-chat-launcher [aria-label="Machines"] .new-chat-tile {
-  flex-grow: 1;
-  max-width: 5.75rem;
-  height: 3.25rem;
+.new-chat-glass
+  :is(.new-chat-tile, .new-chat-machine-chip):is(
+    [aria-pressed="true"],
+    [aria-expanded="true"]
+  ) {
+  background-color: color-mix(
+    in oklab,
+    var(--state-active) 88%,
+    var(--timeline-accent) 12%
+  );
+  color: var(--foreground);
+  outline: 1.5px solid
+    color-mix(in oklab, var(--ink) 34%, var(--timeline-accent) 22%);
+  outline-offset: -1.5px;
+  box-shadow:
+    inset 0 1px var(--material-glint-strong),
+    var(--shadow-control);
+  font-weight: 600;
 }
 
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
@@ -56,7 +81,9 @@
         transparent 48%,
         var(--material-glint-soft)
       );
-    box-shadow: var(--material-shadow-float);
+    box-shadow:
+      inset 0 1px var(--material-glint-strong),
+      var(--material-shadow-float);
     backdrop-filter: blur(18px) saturate(155%);
   }
 
@@ -84,31 +111,47 @@
     --pane-opacity: 58%;
   }
 
-  .omnyo-new-chat-launcher
-    .new-chat-tile:is([aria-pressed="true"], [aria-expanded="true"]) {
-    background-color: color-mix(in oklab, var(--state-active) 60%, transparent);
-    background-image: linear-gradient(
-      var(--material-glint-medium),
-      transparent
-    );
-    outline: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
-    outline-offset: -1px;
-    font-weight: 500;
-  }
-
-  .omnyo-compact-new-chat-dock
+  .new-chat-glass
     :is(.new-chat-tile, .new-chat-machine-chip):is(
       [aria-pressed="true"],
       [aria-expanded="true"]
     ) {
-    background-color: color-mix(in oklab, var(--state-active) 72%, transparent);
-    background-image: linear-gradient(
-      var(--material-glint-medium),
-      transparent
+    background-color: color-mix(
+      in oklab,
+      var(--state-active) 90%,
+      var(--timeline-accent) 14%
     );
-    outline: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
-    outline-offset: -1px;
-    font-weight: 500;
+    background-image: linear-gradient(
+      180deg,
+      var(--material-glint-strong),
+      transparent 68%
+    );
+    outline: 1.5px solid
+      color-mix(in oklab, var(--ink) 36%, var(--timeline-accent) 24%);
+    outline-offset: -1.5px;
+    box-shadow:
+      inset 0 1px var(--material-glint-strong),
+      0 2px 10px -2px
+        color-mix(in oklab, var(--shadow-color, black) 35%, transparent);
+    font-weight: 600;
+  }
+
+  .dark
+    .new-chat-glass
+    :is(.new-chat-tile, .new-chat-machine-chip):is(
+      [aria-pressed="true"],
+      [aria-expanded="true"]
+    ) {
+    background-color: color-mix(
+      in oklab,
+      var(--state-active) 94%,
+      var(--timeline-accent) 16%
+    );
+    outline-color: color-mix(
+      in oklab,
+      var(--ink) 42%,
+      var(--timeline-accent) 26%
+    );
   }
 }
 

@@ -351,10 +351,97 @@ function segmentHasDisallowedWriteRedirect(segment: string): boolean {
   return false;
 }
 
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[A-Za-z0-9_]/u.test(ch);
+}
+
+function isWhitespaceChar(ch: string | undefined): boolean {
+  return ch !== undefined && /\s/u.test(ch);
+}
+
+function matchHarmlessRedirectEnd(
+  segment: string,
+  start: number,
+): number | null {
+  let cursor = start;
+  const first = segment[cursor];
+
+  if (first === "1" || first === "2") {
+    cursor += 1;
+  } else if (first === "&") {
+    if (segment[cursor + 1] !== ">") return null;
+    cursor += 2;
+
+    while (cursor < segment.length && isWhitespaceChar(segment[cursor])) {
+      cursor += 1;
+    }
+
+    if (
+      segment.startsWith("/dev/null", cursor) &&
+      !isWordChar(segment[cursor + 9])
+    ) {
+      return cursor + 9;
+    }
+
+    return null;
+  }
+
+  if (segment[cursor] !== ">") return null;
+  cursor += 1;
+
+  if (segment[cursor] === "&") {
+    const fd = segment[cursor + 1];
+
+    if ((fd === "1" || fd === "2") && !isWordChar(segment[cursor + 2])) {
+      return cursor + 2;
+    }
+
+    return null;
+  }
+
+  while (cursor < segment.length && isWhitespaceChar(segment[cursor])) {
+    cursor += 1;
+  }
+
+  if (
+    segment.startsWith("/dev/null", cursor) &&
+    !isWordChar(segment[cursor + 9])
+  ) {
+    return cursor + 9;
+  }
+
+  return null;
+}
+
 function stripHarmlessTrailingRedirects(segment: string): string {
-  return segment
-    .replace(/\s*(?:[12]?>&[12]|[12]?>\s*\/dev\/null|&>\s*\/dev\/null)\b/gu, "")
-    .trim();
+  let result = "";
+  let i = 0;
+
+  while (i < segment.length) {
+    let probe = i;
+
+    while (probe < segment.length && isWhitespaceChar(segment[probe])) {
+      probe += 1;
+    }
+
+    const matchEnd = matchHarmlessRedirectEnd(segment, probe);
+
+    if (matchEnd !== null) {
+      i = matchEnd;
+      continue;
+    }
+
+    if (probe > i) {
+      result += segment.slice(i, probe);
+      i = probe;
+      continue;
+    }
+
+    result += segment[i]!;
+    i += 1;
+  }
+
+  return result.trim();
 }
 
 function tokenizeSimple(segment: string): string[] {
@@ -606,7 +693,7 @@ export function classifyShellCommandPhase(
   const shellCommand = extractShellCommandFromString(command) ?? command;
   let result: CommandPhase | null = null;
 
-  for (const segment of shellCommand.split(/\s*(?:&&|\|\||;|\||\n)\s*/u)) {
+  for (const segment of shellCommand.split(/&&|\|\||;|\||\n/u)) {
     const unwrapped = segment.trim().replace(WRAPPER_PREFIX_PATTERN, "");
 
     if (TRIVIAL_SETUP_PATTERN.test(unwrapped)) continue;
