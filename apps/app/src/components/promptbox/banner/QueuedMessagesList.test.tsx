@@ -2487,11 +2487,12 @@ describe("queued row affordances", () => {
     expect(queryByText("(empty message)")).toBeNull();
   });
 
-  it("names a wait wake-up and hides its marker text and script sender", () => {
-    const { getByText, queryByText } = renderQueuedMessages([
+  it("names a wait wake-up and hides its marker text and self or script sender", () => {
+    const { container, getByText, queryByText } = renderQueuedMessages([
       makeThreadQueuedMessage({
         id: "q_wait",
         initiator: "system",
+        senderThreadId: "thr_prompt_pills",
         messageSource: { kind: "script", label: "Wait" },
         content: [
           {
@@ -2508,13 +2509,20 @@ describe("queued row affordances", () => {
     expect(getByText("Wait check-in")).toBeTruthy();
     expect(queryByText(/callback-wait/u)).toBeNull();
     expect(queryByText("Script Wait")).toBeNull();
+    expect(
+      container.querySelector(
+        '[data-queued-message-id="q_wait"] [data-queued-message-sender]',
+      ),
+    ).toBeNull();
+    expect(queryByText("thr_prompt_pills")).toBeNull();
   });
 
-  it("shows the Inbox notice's own text with a plain sender", () => {
-    const { getByText, queryByText } = renderQueuedMessages([
+  it("shows the Inbox notice's own text with a plain sender even when senderThreadId is set", () => {
+    const { container, getByText, queryByText } = renderQueuedMessages([
       makeThreadQueuedMessage({
         id: "q_inbox",
         initiator: "system",
+        senderThreadId: "thr_prompt_pills",
         messageSource: { kind: "script", label: "Inbox" },
         content: [
           {
@@ -2530,6 +2538,12 @@ describe("queued row affordances", () => {
 
     expect(getByText("Inbox")).toBeTruthy();
     expect(queryByText("Script Inbox")).toBeNull();
+    expect(queryByText("thr_prompt_pills")).toBeNull();
+    expect(
+      container.querySelector(
+        '[data-queued-message-id="q_inbox"] .prompt-mention-pill',
+      ),
+    ).toBeNull();
   });
 
   it("keeps a user message held by an update unchanged", () => {

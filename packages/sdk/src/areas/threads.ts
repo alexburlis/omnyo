@@ -20,6 +20,7 @@ import {
 } from "@omnyo/domain";
 import {
   DEFAULT_TURN_RETRY_REASON,
+  IDEMPOTENCY_KEY_HEADER,
   SUBMISSION_CONTRACT_VERSION,
   threadTabsResponseSchema,
 } from "@omnyo/server-contract";
@@ -982,6 +983,15 @@ function updateJson(args: ThreadUpdateArgs): UpdateThreadRequest {
   return payload;
 }
 
+/** getRandomValues also works on local HTTP origins. */
+function createSendKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+}
+
 function sendJson(args: ThreadSendArgs): SendMessageRequest {
   return {
     ...(args.expectedEnvironmentId
@@ -1913,10 +1923,10 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
     },
     async send(input) {
       return transport.readJson(
-        transport.api.v1.threads[":id"].send.$post({
-          param: { id: input.threadId },
-          json: sendJson(input),
-        }),
+        transport.api.v1.threads[":id"].send.$post(
+          { param: { id: input.threadId }, json: sendJson(input) },
+          { headers: { [IDEMPOTENCY_KEY_HEADER]: createSendKey() } },
+        ),
       );
     },
     async shelve(input) {

@@ -11,6 +11,7 @@ import {
   getThread,
   isPrivateBotThread,
   readDaemonEventReceiptIndex,
+  threadTurnMarks,
   type DbConnection,
   type DbQueryConnection,
   type DbTransaction,
@@ -26,7 +27,8 @@ import {
   isServerMoveFrozen,
   isServerMoveSnapshotFenced,
 } from "../server-move/freeze-state.js";
-import { getOpenTurnMark } from "./store.js";
+import { getOpenMaintenanceRequest } from "../threads/maintenance-run.js";
+import { getOpenTurnMark, insertTurnMark } from "./store.js";
 
 export const YIELD_TOOL: DynamicTool = {
   name: YIELD_UNTIL_TOOL_NAME,
@@ -63,6 +65,44 @@ export function enableExplicitYield(
 
 export function canYield(db: DbConnection, providerId: string): boolean {
   return providerId === "codex" && yieldHandlers.has(db);
+}
+
+export function isUnmarkedProviderContinuationTurn(
+  db: DbQueryConnection,
+  threadId: string,
+  turnId: string,
+): boolean {
+  if (getOpenTurnMark(db, threadId) !== null) return false;
+
+  if (getOpenMaintenanceRequest(db, threadId) !== null) return false;
+
+  const existingMark = db
+    .select({ turnId: threadTurnMarks.turnId })
+    .from(threadTurnMarks)
+    .where(
+      and(
+        eq(threadTurnMarks.threadId, threadId),
+        eq(threadTurnMarks.turnId, turnId),
+      ),
+    )
+    .get();
+
+  if (existingMark !== undefined) return false;
+
+  const accepted = db
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, threadId),
+        eq(events.turnId, turnId),
+        eq(events.type, "turn/input/accepted"),
+      ),
+    )
+    .limit(1)
+    .get();
+
+  return accepted === undefined;
 }
 
 function rejected(reason: string): ToolCallResponse {
@@ -151,6 +191,11 @@ export async function proposeYield(
   return db.transaction(
     (tx) => {
       const thread = getThread(tx, threadId);
+      const openMark = getOpenTurnMark(tx, threadId);
+
+      const providerContinuation =
+        openMark === null &&
+        isUnmarkedProviderContinuationTurn(tx, threadId, turnId);
 
       if (
         signal.aborted ||
@@ -167,7 +212,7 @@ export async function proposeYield(
         getLastStoredProviderThreadId(tx, threadId) !==
           origin.providerThreadId ||
         getActiveStoredTurnId(tx, threadId) !== turnId ||
-        getOpenTurnMark(tx, threadId)?.turnId !== turnId
+        (openMark?.turnId !== turnId && !providerContinuation)
       )
         return rejected("This root turn is not eligible to yield.");
 
@@ -240,7 +285,20 @@ export async function proposeYield(
 
       if (competitor) return rejected("Another call is still running.");
 
-      return register(tx, evidence, request.arguments);
+      const reply = register(tx, evidence, request.arguments);
+
+      if (providerContinuation && reply.success) {
+        insertTurnMark(tx, {
+          threadId,
+          turnId,
+          waitId: null,
+          waitGeneration: null,
+          evaluation: false,
+          now: Date.now(),
+        });
+      }
+
+      return reply;
     },
     { behavior: "immediate" },
   );
@@ -274,7 +332,17 @@ export function hasConfirmedYield(
       case "thread/contextWindowUsage/updated":
       case "provider/rateLimits/updated":
       case "turn/diff/updated":
+      case "thread/goal/updated":
+      case "thread/goal/cleared":
         continue;
+      case "thread/extensionState/updated": {
+        const data = JSON.parse(row.data);
+
+        if (data?.kind === "provider-codex/goal") continue;
+
+        return false;
+      }
+
       case "item/started":
       case "item/agentMessage/delta":
       case "item/completed":

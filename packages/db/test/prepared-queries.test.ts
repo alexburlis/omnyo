@@ -1,5 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import { hasTurnBoundActivePendingInteractionForThread } from "../src/data/pending-interactions.js";
 import { getLastStoredTurnRequestEvent } from "../src/data/events.js";
 import { getHost, getNonDestroyedHost } from "../src/data/hosts.js";
 import {
@@ -11,6 +12,7 @@ import {
 } from "../src/data/plugin-storage.js";
 import {
   createThread,
+  getPreparingThreadIdleMove,
   getThread,
   getThreadStartupContext,
   listActiveHostThreads,
@@ -166,6 +168,8 @@ describe("connection prepared queries", () => {
       () => listActiveHostThreads(db, { hostId: "missing" }),
       () => listRunningThreads(db),
       () => getLastStoredTurnRequestEvent(db, "missing"),
+      () => hasTurnBoundActivePendingInteractionForThread(db, "missing"),
+      () => getPreparingThreadIdleMove(db, "missing"),
     ];
 
     for (const call of calls) call();

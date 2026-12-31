@@ -263,22 +263,29 @@ export function getActivePendingInteractionForThread(
   );
 }
 
+const prepareTurnBoundPendingInteraction = (
+  db: PendingInteractionReadConnection,
+) =>
+  db
+    .select({ id: pendingInteractions.id })
+    .from(pendingInteractions)
+    .where(
+      and(
+        eq(pendingInteractions.threadId, placeholder("threadId")),
+        inArray(pendingInteractions.status, ["pending", "resolving"]),
+        isNotNull(pendingInteractions.turnId),
+      ),
+    )
+    .prepare();
+
 export function hasTurnBoundActivePendingInteractionForThread(
   db: PendingInteractionReadConnection,
   threadId: string,
 ): boolean {
   return (
-    db
-      .select({ id: pendingInteractions.id })
-      .from(pendingInteractions)
-      .where(
-        and(
-          eq(pendingInteractions.threadId, threadId),
-          inArray(pendingInteractions.status, ["pending", "resolving"]),
-          isNotNull(pendingInteractions.turnId),
-        ),
-      )
-      .get() !== undefined
+    prepareCachedQuery(db, prepareTurnBoundPendingInteraction).get({
+      threadId,
+    }) !== undefined
   );
 }
 
@@ -377,7 +384,10 @@ export function listHostThreadIdsWithInterruptiblePendingInteractions(
     .innerJoin(threads, eq(pendingInteractions.threadId, threads.id))
     .innerJoin(environments, eq(threads.environmentId, environments.id))
     .where(
-      and(eq(environments.hostId, args.hostId), interruptiblePendingInteraction),
+      and(
+        eq(environments.hostId, args.hostId),
+        interruptiblePendingInteraction,
+      ),
     )
     .all()
     .map((row) => row.threadId);
