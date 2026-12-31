@@ -2891,6 +2891,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     installation: Installation,
     signal?: AbortSignal,
     checks?: CopyChecks,
+    allowLegacyOverride = false,
   ) {
     const current = await verifyOutputs(
       manifest,
@@ -2899,6 +2900,9 @@ export function createManagedHost(options: ManagedHostOptions) {
       signal,
       { checks },
     );
+
+    if (allowLegacyOverride && manifest.outputVerification === undefined)
+      return current;
 
     if (
       (manifest.keeperDigest ?? digest([])) !== current.identity ||
@@ -2909,6 +2913,27 @@ export function createManagedHost(options: ManagedHostOptions) {
         "keeper-changed",
         "An output changed or lacks a content receipt. A fresh producer closeout is required.",
       );
+
+    return current;
+  }
+
+  function snapshotKeeperMetadata(manifest: Manifest) {
+    return {
+      keeperDigest: manifest.keeperDigest,
+      outputVerification: manifest.outputVerification,
+    };
+  }
+
+  function restoreKeeperMetadata(
+    manifest: Manifest,
+    before: ReturnType<typeof snapshotKeeperMetadata>,
+  ) {
+    if (before.keeperDigest === undefined) delete manifest.keeperDigest;
+    else manifest.keeperDigest = before.keeperDigest;
+
+    if (before.outputVerification === undefined)
+      delete manifest.outputVerification;
+    else manifest.outputVerification = before.outputVerification;
   }
 
   async function ownerDecision(raw: ManagedHostDecision, signal?: AbortSignal) {
@@ -3494,6 +3519,7 @@ export function createManagedHost(options: ManagedHostOptions) {
 
       if (!isOverride && authority.grant === null)
         throw new Error("Review cannot replace a missing native owner grant.");
+      const beforeKeepers = snapshotKeeperMetadata(manifest);
       let observed: Capture;
 
       try {
@@ -3509,12 +3535,28 @@ export function createManagedHost(options: ManagedHostOptions) {
               "The allocation changed; its release must be renewed.",
             );
         } else if (manifest.closeout?.retainedOutputs.length) {
-          await assertKeepers(manifest, installation, signal);
+          const verified = await assertKeepers(
+            manifest,
+            installation,
+            signal,
+            undefined,
+            true,
+          );
+
+          if (manifest.outputVerification === undefined) {
+            manifest.keeperDigest = verified.identity;
+            manifest.outputVerification = {
+              version: 1,
+              verifiedAt: now(),
+              outputs: verified.outputs,
+            };
+          }
         }
       } catch (error) {
         signal?.throwIfAborted();
 
         if (!(error instanceof Held) && !hasCode(error, "ENOENT")) throw error;
+        restoreKeeperMetadata(manifest, beforeKeepers);
         hold(manifest, error);
         await save(manifest);
 
@@ -3603,6 +3645,9 @@ export function createManagedHost(options: ManagedHostOptions) {
           "The interrupted physical transition must be reconciled; it cannot be replayed.",
         );
 
+      const beforeKeepers = snapshotKeeperMetadata(manifest);
+      let savedTransitionIntent = false;
+
       try {
         const isOverride = input.override === true;
         await validateParents(manifest, installation);
@@ -3690,8 +3735,28 @@ export function createManagedHost(options: ManagedHostOptions) {
             );
           await assertIdle(currentPath(manifest, installation), signal);
 
-          if (!isOverride || manifest.closeout?.retainedOutputs.length)
-            await assertKeepers(manifest, installation, signal);
+          if (!isOverride || manifest.closeout?.retainedOutputs.length) {
+            const verified = await assertKeepers(
+              manifest,
+              installation,
+              signal,
+              undefined,
+              isOverride,
+            );
+
+            if (
+              isOverride &&
+              manifest.outputVerification === undefined &&
+              manifest.closeout?.retainedOutputs.length
+            ) {
+              manifest.keeperDigest = verified.identity;
+              manifest.outputVerification = {
+                version: 1,
+                verifiedAt: now(),
+                outputs: verified.outputs,
+              };
+            }
+          }
 
           const beforeIntent = manifest.phase;
 
@@ -3703,6 +3768,7 @@ export function createManagedHost(options: ManagedHostOptions) {
               await assertKeepers(manifest, installation, signal, checks);
             } catch (error) {
               manifest.phase = beforeIntent;
+              restoreKeeperMetadata(manifest, beforeKeepers);
               throw error;
             }
           };
@@ -3746,6 +3812,7 @@ export function createManagedHost(options: ManagedHostOptions) {
             manifest.revision++;
             manifest.hold = platformHold();
             await save(manifest);
+            savedTransitionIntent = true;
             await options.fault?.("after-intent", manifest.id);
             signal?.throwIfAborted();
             await validateParents(manifest, installation);
@@ -3817,6 +3884,7 @@ export function createManagedHost(options: ManagedHostOptions) {
             manifest.revision++;
             manifest.hold = platformHold();
             await save(manifest);
+            savedTransitionIntent = true;
             await options.fault?.("after-intent", manifest.id);
             signal?.throwIfAborted();
 
@@ -3950,6 +4018,8 @@ export function createManagedHost(options: ManagedHostOptions) {
         manifest.hold = platformHold();
         await save(manifest);
       } catch (error) {
+        if (!savedTransitionIntent)
+          restoreKeeperMetadata(manifest, beforeKeepers);
         hold(manifest, error);
         await save(manifest);
       }
