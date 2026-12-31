@@ -860,6 +860,68 @@ test("runner syncs external resume clearing lastFailedSha while idle", async () 
   assert.equal(runner.getModel().phase.targetSha, SHA_A);
 });
 
+test("a running daemon honors a resume for its own automatic pause", async () => {
+  const { model: paused } = reduceAutoRelease(
+    {
+      ...createInitialModel(),
+      phase: { kind: "preparing", targetSha: SHA_A, startedAtMs: 1 },
+      consecutiveFailures: 2,
+    },
+    { type: "prepare_failed", sha: SHA_A, nowMs: 10 },
+  );
+
+  for (const scenario of ["missing", "stale", "before", "during"]) {
+    let persisted = paused;
+
+    const resume = () => {
+      persisted = reduceAutoRelease(persisted, {
+        type: "resume",
+        nowMs: 20,
+      }).model;
+    };
+
+    const runner = createAutoReleaseRunner({
+      log: () => {},
+      effects: {
+        loadModel: async () => persisted,
+        saveModel: async (next) => {
+          persisted = next;
+        },
+        fetchRemoteMainSha: async () => {
+          if (scenario === "during") resume();
+
+          return SHA_B;
+        },
+      },
+    });
+
+    await runner.init();
+
+    if (scenario === "missing") persisted = createInitialModel();
+
+    if (scenario === "stale") {
+      resume();
+      persisted = {
+        ...persisted,
+        history: [{ ...paused.history.at(-1), finishedAtMs: 5 }],
+      };
+    }
+
+    if (scenario === "before") resume();
+    await runner.tick();
+
+    if (scenario === "before" || scenario === "during") {
+      assert.equal(persisted.phase.kind, "debouncing", scenario);
+      assert.equal(persisted.phase.targetSha, SHA_B);
+      assert.equal(persisted.consecutiveFailures, 0);
+      assert.equal(persisted.lastFailedSha, null);
+    } else {
+      assert.equal(persisted.phase.kind, "paused", scenario);
+      assert.equal(persisted.lastFailedSha, SHA_A);
+    }
+  }
+});
+
 test("auto-release modules are classified as delivery scripts", () => {
   assert.equal(isDeliveryScript("scripts/auto-release.mjs"), true);
   assert.equal(isDeliveryScript("scripts/lib/auto-release-ci.mjs"), true);

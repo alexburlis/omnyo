@@ -1261,6 +1261,15 @@ export function createAutoReleaseRunner({
   async function syncExternalPauseFlag() {
     const persisted = await loadPersistedModel();
 
+    // SAFETY: Only a resume for this failed run may clear the automatic pause.
+    const failure = persisted.history?.at(-1);
+
+    const resumedAfterPause =
+      model.phase.kind === "paused" &&
+      persisted.phase.kind === "idle" &&
+      failure?.sha === model.lastFailedSha &&
+      failure?.finishedAtMs === model.phase.pausedAtMs;
+
     if (persisted.pausedByOwner && !model.pausedByOwner) {
       await dispatch({
         type: "pause",
@@ -1270,7 +1279,7 @@ export function createAutoReleaseRunner({
     } else if (
       !persisted.pausedByOwner &&
       (model.pausedByOwner ||
-        (model.phase.kind === "idle" &&
+        ((model.phase.kind === "idle" || resumedAfterPause) &&
           persisted.lastFailedSha === null &&
           model.lastFailedSha !== null))
     ) {
@@ -1281,6 +1290,10 @@ export function createAutoReleaseRunner({
   async function tick() {
     await syncExternalPauseFlag();
     const sha = await fetchRemoteMainSha();
+
+    // INVARIANT: Preserve a resume that arrived while fetching main.
+    if (model.phase.kind === "paused") await syncExternalPauseFlag();
+
     await dispatch({ type: "main_observed", sha, nowMs: now() });
   }
 
