@@ -163,6 +163,7 @@ const unpackagedInputs = new Set([
   "packages/omnyo-app/scripts/smoke-boot.mjs",
   "packages/omnyo-app/scripts/smoke-tarball.mjs",
   "scripts/archive-replay.mjs",
+  "scripts/bb-overlap.mjs",
   "scripts/bench-cow-worktrees.mjs",
   "scripts/build-queue.mjs",
   "scripts/check-merge.mjs",
