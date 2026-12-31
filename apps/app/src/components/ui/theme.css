@@ -295,6 +295,13 @@ html[data-native-platform="ios"]
 }
 
 :root {
+  /* PDF pages keep their paper and ink colors across light and dark themes. */
+  --pdf-paper: #ffffff;
+  --pdf-ink: #000000;
+  --pdf-mark-selection: #3489ff59;
+  --pdf-mark-active: #fb8b2480;
+  --pdf-mark-result: #ffe13170;
+
   --motion-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
   --motion-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
   --motion-ease-in: cubic-bezier(0.42, 0, 1, 1);
