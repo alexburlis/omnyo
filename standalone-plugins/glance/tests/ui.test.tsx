@@ -255,6 +255,39 @@ function GlanceStatusSurfaces({ showComposer = true }: { showComposer?: boolean 
   );
 }
 
+function ComposerWithPanel({ compact = false }: { compact?: boolean }) {
+  const Companion = companion().component;
+  const Banner = composerReadiness().component;
+
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div data-app-composer="">
+      <style>{readFileSync(resolve(process.cwd(), "components/glance.css"), "utf8")}</style>
+      <Companion
+        {...companionProps("inline")}
+        experimental_panel={({ title, status, summary, children }) => (
+          <div data-composer-panels="" data-composer-panels-compact={compact || undefined}>
+            {open ? <section aria-label={title}>{children}</section> : null}
+            <button
+              type="button"
+              aria-label={title}
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {status}
+              <span data-panel-summary="" hidden={compact}>
+                {summary}
+              </span>
+            </button>
+          </div>
+        )}
+      />
+      <Banner />
+    </div>
+  );
+}
+
 function cardToggle() {
   return screen.getByRole("button", { name: "Chat card" });
 }
@@ -543,6 +576,84 @@ describe("Glance user journeys", () => {
     expect(cardToggle().contains(button)).toBe(false);
     fireEvent.click(button);
     expect(archive).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a short Inbox question beside the Open label", async () => {
+    const { rpc } = completedFixture();
+    const snapshot = statusSnapshot("finished", "Open?");
+    snapshot.inbox[0]!.reason.kind = "ask";
+    renderCard(rpc, thread("thr_one"), {
+      inboxSnapshot: { snapshot },
+      sdk: completionSdk(),
+    });
+
+    await waitFor(() => expect(cardToggle().textContent).toBe("Open · Open?"));
+  });
+
+  it("keeps a fresh result visible when the only Inbox reason is open", async () => {
+    const { rpc } = completedFixture();
+    const snapshot = statusSnapshot("finished", "open");
+    snapshot.inbox[0]!.reason.kind = "recap";
+    renderCard(rpc, thread("thr_one"), {
+      inboxSnapshot: { snapshot },
+      sdk: completionSdk(),
+    });
+
+    await waitFor(() =>
+      expect(cardToggle().textContent).toBe("Open · The completed result is delivered"),
+    );
+    fireEvent.click(cardToggle());
+    expect(screen.getByText("The completed result is delivered")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Last reported" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  });
+
+  it("shows Open and the fresh result once when the only Inbox reason is open", async () => {
+    const { rpc } = completedFixture();
+    const snapshot = statusSnapshot("finished", "open");
+    snapshot.inbox[0]!.reason.kind = "recap";
+    renderSlot(
+      { component: ComposerWithPanel },
+      {},
+      {
+        pluginId: "glance",
+        rpc,
+        composer: { scope: { kind: "thread", threadId: "thr_one" } },
+        sidebarThreads: { threads: [thread("thr_one")] },
+        inboxSnapshot: { snapshot },
+        sdk: completionSdk(),
+      },
+    );
+
+    const toggle = () => screen.getByRole("button", { name: "Glance" });
+
+    const visible = (text: string) =>
+      screen.queryAllByText(text, { exact: false }).filter((node) => !isInaccessible(node));
+
+    const check = () => {
+      expect(visible("Open")).toHaveLength(1);
+      expect(visible("The completed result is delivered")).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+    };
+
+    await waitFor(check);
+    fireEvent.click(toggle());
+    expect(screen.getByRole("region", { name: "Glance" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Last reported" })).toBeNull();
+    check();
+    fireEvent.click(toggle());
+    expect(screen.queryByRole("region", { name: "Glance" })).toBeNull();
+    check();
+  });
+
+  it("shows Open once without a saved result", async () => {
+    const { data, rpc } = fixtures();
+    data.view = null;
+    renderCard(rpc, thread("thr_one"), {
+      experimental_threadWork: { thr_one: serverWork("open", " OPEN. ") },
+    });
+
+    await waitFor(() => expect(cardToggle().textContent).toBe("Open"));
   });
 
   it.each([
@@ -3073,41 +3184,8 @@ describe("shared Inbox archive readiness", () => {
       const snapshot = statusSnapshot("finished", statusOnly ? "Ready to archive" : reason);
       snapshot.inbox[0]!.archiveReady = true;
       snapshot.inbox[0]!.reason.kind = "recap";
-      const Companion = companion().component;
-      const Banner = composerReadiness().component;
-
-      function Composer() {
-        const [open, setOpen] = useState(false);
-
-        return (
-          <div data-app-composer="">
-            <style>{readFileSync(resolve(process.cwd(), "components/glance.css"), "utf8")}</style>
-            <Companion
-              {...companionProps("inline")}
-              experimental_panel={({ title, status, summary, children }) => (
-                <div data-composer-panels="" data-composer-panels-compact={compact || undefined}>
-                  {open ? <section aria-label={title}>{children}</section> : null}
-                  <button
-                    type="button"
-                    aria-label={title}
-                    aria-expanded={open}
-                    onClick={() => setOpen(!open)}
-                  >
-                    {status}
-                    <span data-panel-summary="" hidden={compact}>
-                      {summary}
-                    </span>
-                  </button>
-                </div>
-              )}
-            />
-            <Banner />
-          </div>
-        );
-      }
-
       renderSlot(
-        { component: Composer },
+        { component: () => <ComposerWithPanel compact={compact} /> },
         {},
         {
           pluginId: "glance",
