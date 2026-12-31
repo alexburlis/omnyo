@@ -2215,7 +2215,7 @@ html[data-window-vibrancy]
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible {
   box-shadow:
-    var(--material-shadow-float),
+    var(--material-shadow-toast),
     0 0 0 2px var(--ring);
 }
 
