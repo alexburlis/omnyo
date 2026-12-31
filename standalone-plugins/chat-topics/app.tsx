@@ -114,6 +114,7 @@ import {
   showsUnread,
   threadActivityAt,
   hasOwnActivity,
+  subchatStatus,
   type ChatNode,
   type ChatState,
   type ProjectGroup,
@@ -419,8 +420,19 @@ const ChatRow = memo(function ChatRow({
   const shelved = section === "shelf";
   const asking = !shelved && rootAttention(node).asking;
   const showRunContext = !isRenaming && node.state === "run" && !asking;
-  const dot = asking ? "need" : nodeDot(node);
-  const alsoWorking = !scoped && (asking || node.state !== "run") && hasOwnActivity(node.thread);
+  const coordination = asking ? null : subchatStatus(node);
+
+  const dot = asking
+    ? "need"
+    : coordination?.kind === "children"
+      ? "idle"
+      : coordination?.kind === "helping"
+        ? "run"
+        : nodeDot(node);
+
+  const alsoWorking =
+    !coordination && !scoped && (asking || node.state !== "run") && hasOwnActivity(node.thread);
+
   const unread = !alsoWorking && showsUnread(node);
   const marker = chatMarker(thread, dot === "run" && node.own === "run", unread);
   const detail = rowLine(node);
@@ -438,7 +450,7 @@ const ChatRow = memo(function ChatRow({
   const peekOpen = isPeekWait && waitPeekOpen;
   const waitCopy = isPeekWait && waitEntry !== null ? waitingRowCopy(waitEntry, waitNow) : null;
   const displayTitle = waitCopy !== null ? waitCopy.primary : title;
-  const displaySummary = waitCopy !== null ? waitCopy.secondary : summary;
+  const displaySummary = coordination?.text ?? (waitCopy !== null ? waitCopy.secondary : summary);
   const waitHappenedId = isPeekWait && waitEntry !== null ? happenedWaitId(waitEntry) : null;
 
   const waitCancelId =
@@ -477,6 +489,7 @@ const ChatRow = memo(function ChatRow({
         data-state={shelved ? "shelf" : asking ? "need" : node.state}
         data-wait-peek-open={peekOpen ? "" : undefined}
         data-working={dot === "run" || undefined}
+        data-coordination={coordination?.kind}
         data-asking={asking}
         data-needs-you={waitsOnYou ? "" : undefined}
         data-failed-row={isFailedRow ? "" : undefined}
@@ -540,8 +553,15 @@ const ChatRow = memo(function ChatRow({
             });
           }}
         >
-          {scoped ? null : (
-            <StateDot thread={thread} kind={dot} label={label} agents={childCount} />
+          {coordination?.kind === "parent" ? (
+            <Icon name="Clock" aria-hidden className="ctf-parent-clock" />
+          ) : scoped ? null : (
+            <StateDot
+              thread={thread}
+              kind={dot}
+              label={coordination?.text ?? label}
+              agents={childCount}
+            />
           )}
           {alsoWorking ? (
             <StateDot thread={thread} kind="run" label="Working" agents={childCount} />
@@ -550,9 +570,11 @@ const ChatRow = memo(function ChatRow({
           {thread.experimental_agentLaunched && <AgentBadge />}
           <span className="ct-row-text">
             {titleEdit.editor ?? (
-              <span className="omnyo-thread-title ct-row-title">
-                <RowTitle title={title} displayTitle={displayTitle} />
-              </span>
+              <RowTitle
+                className="omnyo-thread-title ct-row-title"
+                title={title}
+                displayTitle={displayTitle}
+              />
             )}
             {!isRenaming && displaySummary !== null ? (
               <span className="ct-row-summary text-xs">{displaySummary}</span>
@@ -567,7 +589,8 @@ const ChatRow = memo(function ChatRow({
               now={waitNow}
               label={waitCopy?.peekDetail ?? label}
             />
-          ) : scoped && dot === "run" ? (
+          ) : coordination?.kind === "parent" ||
+            coordination?.kind === "children" ? null : scoped && dot === "run" ? (
             <StateDot thread={thread} kind="run" label={label} agents={childCount} />
           ) : isRenaming || dot === "run" || alsoWorking ? null : (
             <RowTrailing
