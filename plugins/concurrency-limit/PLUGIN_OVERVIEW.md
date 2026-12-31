@@ -22,6 +22,8 @@ Running turns finish in place. A single queued text follow-up or retry can move 
 
 ## Where a chat starts
 
+Overflow needs a healthy, connected machine. If setup fails, the message queues on the original machine.
+
 A new chat can move once before its first turn when the origin is full, overloaded or incompatible. Omnyo checks overall limits, resources, requirements, model and permissions, preferring matching OS/arch, then OS, then spare capacity.
 
 Under **Project needs**, leave blank for automatic matching or enter comma-separated tags (`macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`, `nvidia-gpu`, `tag:<name>`). Per-machine rules allow cross-OS by default; iOS simulator requests still require a Mac runtime.

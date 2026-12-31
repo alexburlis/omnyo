@@ -8,6 +8,8 @@ import {
 } from "@omnyo/db";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import {
+  claudeProfileBindingSchema,
+  threadCreateOriginSchema,
   environmentMachineSelectionSchema,
   flattenPromptInputGroups,
   type PromptInput,
@@ -88,7 +90,20 @@ const checkoutSetupSchema = z.object({
 
 export type CheckoutSetup = z.infer<typeof checkoutSetupSchema>;
 
+export const overflowReturnSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("start"),
+    intent: providerIntentSchema,
+    binding: claudeProfileBindingSchema.nullable(),
+    origin: threadCreateOriginSchema.nullable(),
+    originPluginId: z.string().nullable(),
+    unprofiled: z.literal(true).optional(),
+  }),
+  z.object({ kind: z.literal("follow-up") }),
+]);
+
 export const threadProvisionCommonPayloadSchema = z.object({
+  overflowReturn: overflowReturnSchema.optional(),
   historyTransfer: z
     .object({
       origin: z.string(),

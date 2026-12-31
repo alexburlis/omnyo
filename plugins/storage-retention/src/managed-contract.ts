@@ -225,6 +225,7 @@ export const managedSnapshotSchema = z
   .object({
     digest: z.string().regex(/^[0-9a-f]{64}$/),
     logicalBytes: z.number().int().nonnegative(),
+    allocatedBytes: z.number().int().nonnegative().optional(),
     entryCount: z.number().int().nonnegative(),
     capturedAt: z.number().nonnegative(),
   })
@@ -441,6 +442,24 @@ export function missingQuarantine(item: ManagedAllocation) {
 
 export function countedQuarantine(item: ManagedAllocation) {
   return item.phase === "quarantined" && !missingQuarantine(item);
+}
+
+export function allocationBudgetBytes(
+  item: Pick<ManagedAllocation, "snapshot">,
+): number {
+  if (!item.snapshot) return 0;
+
+  return item.snapshot.allocatedBytes ?? item.snapshot.logicalBytes;
+}
+
+export function budgetedQuarantine(item: ManagedAllocation): boolean {
+  return (
+    countedQuarantine(item) &&
+    item.grant !== null &&
+    (item.hold === null ||
+      item.hold.code === "coordinator-hold" ||
+      item.hold.code === "quarantine-unverified")
+  );
 }
 
 export type ManagedSnapshot = z.infer<typeof managedSnapshotSchema>;

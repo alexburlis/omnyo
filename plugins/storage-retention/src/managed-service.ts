@@ -14,6 +14,8 @@ import type { PluginAgentToolContext, PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   defaultManagedPolicy,
+  allocationBudgetBytes,
+  budgetedQuarantine,
   countedQuarantine,
   missingQuarantine,
   MANAGED_HOLDING_MS,
@@ -452,10 +454,11 @@ function reservedBytes(item: ManagedAllocation) {
 
   switch (item.phase) {
     case "quarantined":
+      return budgetedQuarantine(item) ? allocationBudgetBytes(item) : 0;
     case "quarantine-intent":
     case "restore-intent":
     case "purge-intent":
-      return item.snapshot?.logicalBytes ?? 0;
+      return allocationBudgetBytes(item);
     default:
       return 0;
   }
@@ -488,7 +491,7 @@ function quarantineCapacity(
 
   function fits(item: ManagedAllocation) {
     return (
-      item.snapshot !== null && item.snapshot.logicalBytes <= available(item)
+      item.snapshot !== null && allocationBudgetBytes(item) <= available(item)
     );
   }
 
@@ -496,7 +499,7 @@ function quarantineCapacity(
     if (!item.snapshot)
       return held(item, "Quarantine requires a verified allocation snapshot.");
     const remaining = Math.max(0, available(item));
-    const needed = item.snapshot.logicalBytes;
+    const needed = allocationBudgetBytes(item);
 
     const reason =
       needed > policy.quarantineBudgetBytes

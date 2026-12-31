@@ -1,6 +1,5 @@
 import {
   findProjectEnvironmentByHostPath,
-  getHost,
   getProjectSourceByHost,
   getQueuedThreadStartMessage,
   getThread,
@@ -41,7 +40,6 @@ import { ApiError } from "../../errors.js";
 import { audienceForThread } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-provider-ids.js";
-import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
 import { callHostRetryableOnlineRpcForWork } from "../hosts/online-rpc.js";
 import {
@@ -71,6 +69,7 @@ import {
   OVERFLOW_PLUGIN_ID,
   overflowRoute,
   overflowHookActive,
+  availableStartHost,
   overflowHealth,
 } from "./automatic-overflow.js";
 
@@ -249,6 +248,12 @@ function readPendingContext(
   return { raw, context: pendingThreadStartContextSchema.parse(value) };
 }
 
+function isAutomaticMove(initiator: ThreadStartMoveInitiator) {
+  return (
+    initiator.kind === "plugin" && initiator.pluginId === OVERFLOW_PLUGIN_ID
+  );
+}
+
 function canRequestFollowUp(initiator: ThreadStartMoveInitiator) {
   return (
     initiator.kind === "person" || initiator.pluginId === OVERFLOW_PLUGIN_ID
@@ -346,6 +351,7 @@ function checkMovableThread(
   if (
     args.initiator.kind === "plugin" &&
     (pending.context.machinePinned ||
+      pending.context.overflowReturn ||
       intent.automaticOrigin !== undefined ||
       intent.machine.clonePath !== undefined)
   ) {
@@ -509,18 +515,18 @@ function checkTarget(
     throw error;
   }
 
+  const automatic = isAutomaticMove(args.initiator);
+
   const route =
-    followUp ||
-    (args.initiator.kind === "plugin" &&
-      args.initiator.pluginId === OVERFLOW_PLUGIN_ID)
+    followUp || automatic
       ? overflowRoute(deps.db, args.expectedHostId, args.hostId)
       : { kind: "legacy" as const };
 
   if (
     route.kind === "disabled" ||
-    (route.kind === "explicit" &&
-      (!overflowHookActive() ||
-        overflowHealth(deps, args.hostId).status !== "healthy"))
+    (route.kind === "explicit" && !overflowHookActive()) ||
+    ((automatic || followUp) &&
+      overflowHealth(deps, args.hostId).status !== "healthy")
   ) {
     return refuse(
       "target_unavailable",
@@ -528,17 +534,9 @@ function checkTarget(
     );
   }
 
-  const host = getHost(deps.db, args.hostId);
-  const withStatus = getNonDestroyedHostWithStatus(deps, args.hostId);
+  const host = availableStartHost(deps, args.hostId);
 
-  if (
-    host === null ||
-    withStatus === null ||
-    withStatus.status !== "connected" ||
-    host.phase !== "active" ||
-    host.availability !== "available" ||
-    host.type !== "persistent"
-  ) {
+  if (!host) {
     return refuse(
       "target_unavailable",
       "That machine can't take new chats now.",
@@ -801,6 +799,8 @@ function commitMove(
     return refuse("machine_changed", "The chat settings changed while moving.");
   }
 
+  const automatic = isAutomaticMove(args.initiator);
+
   const moveNote =
     args.note ?? machineMoveMessage(deps.db, args.expectedHostId, args.hostId);
 
@@ -817,6 +817,7 @@ function commitMove(
       );
     offerExistingMove(deps.db, current.existing, {
       ...prepared.context,
+      overflowReturn: automatic ? { kind: "follow-up" } : undefined,
       environmentIntent: prepared.targetIntent,
       moveNote,
     });
@@ -855,6 +856,16 @@ function commitMove(
 
       const nextContext: PendingThreadStartContext = {
         ...prepared.context,
+        overflowReturn: automatic
+          ? {
+              kind: "start",
+              intent: current.intent,
+              binding: current.thread.claudeProfileBinding,
+              origin: startRow.origin,
+              originPluginId: startRow.originPluginId,
+              unprofiled: current.context.unprofiled,
+            }
+          : undefined,
         environmentIntent: prepared.targetIntent,
         machinePinned:
           args.initiator.kind === "person"

@@ -1,4 +1,5 @@
 import {
+  getHost,
   getPluginKvValue,
   getProjectSourceByHost,
   type DbConnection,
@@ -11,6 +12,7 @@ import {
 } from "@omnyo/domain";
 import { z } from "zod";
 import type { AppDeps } from "../../types.js";
+import { isHostConnected } from "../lib/entity-lookup.js";
 import { ApiError } from "../../errors.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/environment-provider-ids.js";
 import { pluginHookProvider } from "../plugins/plugin-extension-bridge.js";
@@ -114,6 +116,31 @@ export function overflowHealth(deps: Pick<AppDeps, "hub">, hostId: string) {
   return deps.hub.machineHealth.read(
     hostId,
     sessionId ? deps.hub.getDaemonLastHeardAt(sessionId) : null,
+  );
+}
+
+export function availableStartHost(
+  deps: Pick<AppDeps, "db" | "hub">,
+  hostId: string,
+) {
+  const host = getHost(deps.db, hostId);
+
+  return host?.phase === "active" &&
+    host.type === "persistent" &&
+    host.availability === "available" &&
+    host.executionEnabled !== 0 &&
+    isHostConnected(deps, hostId)
+    ? host
+    : null;
+}
+
+export function overflowDestinationReady(
+  deps: Pick<AppDeps, "db" | "hub">,
+  hostId: string,
+) {
+  return (
+    availableStartHost(deps, hostId) !== null &&
+    overflowHealth(deps, hostId).status === "healthy"
   );
 }
 

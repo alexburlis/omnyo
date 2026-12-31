@@ -55,6 +55,7 @@ import { z } from "zod";
 import { textInput } from "../helpers/prompt-input.js";
 import {
   reportNextEnvironmentAttachSuccess,
+  reportQueuedCommandError,
   waitForQueuedCommand,
   reportQueuedCommandSuccess,
 } from "../helpers/commands.js";
@@ -156,6 +157,7 @@ async function waitingChat(
   machineChoice: "default" | "explicit" = "default",
 ) {
   seedMachines(harness);
+  harness.hub.machineHealth.ping(TARGET, idle);
   installFakePersonalWorkspaceProvider();
   holdStartsOn(ORIGIN, TARGET);
 
@@ -693,12 +695,121 @@ describe("moveWaitingThreadStart", () => {
       });
     });
   });
-  it.each([false, true])(
-    "selects agent-only or Git provisioning for a new default project (Git: %s)",
-    async (git) => {
+  it.each(["copy", "disconnect", "timeout"])(
+    "returns an automatic start to the original queue on %s and starts there once",
+    async (failure) => {
+      await withTestHarness(async (h) => {
+        const thread = await waitingChat(h);
+        configureOverflow(h);
+        h.hub.machineHealth.ping(TARGET, idle);
+        const original = readPendingThreadStartContext(h.deps, thread.id);
+
+        const provider = installFakePersonalWorkspaceProvider(({ host }) =>
+          host?.id === TARGET
+            ? {
+                action: "reject",
+                message:
+                  "The selected source commit changed during the transfer.",
+              }
+            : { action: "wait", reason: "Preparing original workspace" },
+        );
+
+        installDispatchHook(({ host }) => {
+          if (host?.id === ORIGIN)
+            return { action: "wait", reason: "Origin is full" };
+
+          if (failure === "disconnect")
+            h.hub.unregisterDaemon(h.hub.getDaemonSessionIdForHost(TARGET)!);
+
+          if (failure === "timeout")
+            h.hub.machineHealth.command(TARGET, "timeout");
+
+          return { action: "proceed" };
+        });
+
+        const args = {
+          threadId: thread.id,
+          hostId: TARGET,
+          expectedHostId: ORIGIN,
+          initiator: PLUGIN,
+        };
+
+        expect(
+          await moveWaitingThreadStart(h.deps, args, readyProbe),
+        ).toMatchObject({ kind: "moved" });
+        await vi.waitFor(
+          () => {
+            expect(
+              readPendingThreadStartContext(h.deps, thread.id),
+            ).toMatchObject({
+              environmentIntent: original?.environmentIntent,
+              machinePinned: true,
+              moveNote: null,
+            });
+            expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+              {
+                waitingOn: expect.stringContaining("Origin is full"),
+                claimedAt: null,
+                failureReason: null,
+              },
+            ]);
+          },
+          { timeout: 4000 },
+        );
+        expect(provider.contexts).toHaveLength(failure === "copy" ? 1 : 0);
+        expect(getThread(h.db, thread.id)?.status).toBe("pending");
+        expect(
+          await moveWaitingThreadStart(h.deps, args, readyProbe),
+        ).toMatchObject({ kind: "refused", code: "pinned" });
+        registerHostRpcResponder(h, {
+          hostId: ORIGIN,
+          sessionId: h.hub.getDaemonSessionIdForHost(ORIGIN)!,
+          handle: ({ command }) => {
+            if (command.type !== "provider.health")
+              throw new Error(command.type);
+
+            return healthAnswer("ready");
+          },
+        });
+        holdStartsOn();
+        await vi.waitFor(
+          () => expect(isDispatchRequeuedRecently(thread.id)).toBe(false),
+          { timeout: 2500 },
+        );
+        await runQueuedMessageDispatch(h.deps, { kind: "plugin-recheck" });
+        await vi.waitFor(() => {
+          expect(getThread(h.db, thread.id)?.status).toBe("starting");
+          expect(
+            provider.contexts.filter((c) => c.host?.id === ORIGIN),
+          ).toHaveLength(1);
+        });
+        expect(
+          readThreadProvisionContext(h.db, thread.id)?.request.input,
+        ).toMatchObject([{ text: "Plan the week" }]);
+        expect(
+          listQueuedThreadMessages(h.db, thread.id, { includeClaimed: true }),
+        ).toHaveLength(0);
+        expect(
+          listEvents(h.db, { threadId: thread.id }).filter(
+            (e) => e.type === "system/error",
+          ),
+        ).toHaveLength(0);
+      });
+    },
+  );
+
+  it.each([
+    { git: false, fail: false },
+    { git: true, fail: false },
+    { git: true, fail: true },
+  ])(
+    "selects the right copy and preserves the original checkout for %o",
+    async ({ git, fail }) => {
       await withTestHarness(async (h) => {
         seedMachines(h);
-        holdStartsOn(ORIGIN, TARGET);
+
+        if (fail) holdStartsOn(ORIGIN);
+        else holdStartsOn(ORIGIN, TARGET);
         configureOverflow(h);
         h.hub.machineHealth.ping(TARGET, idle);
 
@@ -732,7 +843,10 @@ describe("moveWaitingThreadStart", () => {
             projectless: false,
           },
           inputs: z.object({}).passthrough(),
-          decide: () => ({ action: "wait", reason: "Testing" }),
+          decide: () =>
+            fail
+              ? { action: "reject", message: "Host is not connected" }
+              : { action: "wait", reason: "Testing" },
         });
 
         const move = moveWaitingThreadStart(
@@ -759,6 +873,32 @@ describe("moveWaitingThreadStart", () => {
           },
         });
         expect(await move).toMatchObject({ kind: "moved" });
+
+        if (fail) {
+          await vi.waitFor(
+            () => {
+              expect(
+                readPendingThreadStartContext(h.deps, thread.id),
+              ).toMatchObject({
+                machinePinned: true,
+                environmentIntent: {
+                  environmentProviderId: "project-checkout",
+                  machine: { hostId: ORIGIN },
+                  inputs: { path: source.path },
+                },
+              });
+              expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+                {
+                  content: expect.stringContaining("Investigate the issue"),
+                  waitingOn: expect.stringContaining("Origin"),
+                },
+              ]);
+            },
+            { timeout: 3000 },
+          );
+
+          return;
+        }
 
         const intent = readPendingThreadStartContext(
           h.deps,
@@ -1040,6 +1180,65 @@ describe("moveWaitingThreadStart", () => {
       });
     },
   );
+  it("returns a failed follow-up copy without re-sending the transferred history", async () => {
+    await withTestHarness(async (h) => {
+      const { thread, args } = followUp(h);
+      installFakePersonalWorkspaceProvider(() => ({
+        action: "reject",
+        message: "Host is not connected",
+      }));
+      expect(
+        await moveWaitingThreadStart(h.deps, args, readyProbe),
+      ).toMatchObject({ kind: "moved" });
+      await vi.waitFor(
+        () =>
+          expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+            {
+              waitingOn: expect.stringContaining("Origin is full"),
+              content: expect.stringContaining("Next question"),
+            },
+          ]),
+        { timeout: 4000 },
+      );
+      expect(getThread(h.db, thread.id)).toMatchObject({
+        status: "idle",
+        environmentId: thread.environmentId,
+      });
+      expect(
+        listQueuedThreadMessages(h.db, thread.id)[0]?.content,
+      ).not.toContain("User message 1");
+      expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
+      expect(readThreadProvisionContext(h.db, thread.id)).toBeNull();
+    });
+  });
+  it("queues a follow-up on the original environment when attachment fails", async () => {
+    await withTestHarness(async (h) => {
+      const { thread, args } = followUp(h, true);
+      expect(
+        await moveWaitingThreadStart(h.deps, args, readyProbe),
+      ).toMatchObject({ kind: "moved" });
+
+      const attach = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "environment.attach",
+        4000,
+      );
+
+      await reportQueuedCommandError(h, attach, {
+        errorCode: "host_offline",
+        errorMessage: "Host is not connected",
+      });
+      await vi.waitFor(() =>
+        expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+          { waitingOn: expect.stringContaining("Origin is full") },
+        ]),
+      );
+      expect(getThread(h.db, thread.id)).toMatchObject({
+        status: "idle",
+        environmentId: thread.environmentId,
+      });
+    });
+  });
   it("does not deliver prior history after permission is revoked during setup", async () => {
     await withTestHarness(async (h) => {
       const { thread, args } = followUp(h, true);
@@ -1054,15 +1253,15 @@ describe("moveWaitingThreadStart", () => {
       configureOverflow(h);
       await reportNextEnvironmentAttachSuccess(h, thread.id);
       await vi.waitFor(
-        () => expect(getThread(h.db, thread.id)?.status).toBe("error"),
+        () => expect(getThread(h.db, thread.id)?.status).toBe("idle"),
         { timeout: 4000 },
       );
+      expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+        { content: expect.stringContaining("Next question") },
+      ]);
       expect(
-        listEvents(h.db, { threadId: thread.id })
-          .filter((e) => e.type === "system/error")
-          .map((e) => e.data)
-          .join(" "),
-      ).toContain("history");
+        listQueuedThreadMessages(h.db, thread.id)[0]?.content,
+      ).not.toContain("User message 1");
       expect(getThread(h.db, thread.id)?.environmentId).toBe(
         thread.environmentId,
       );
@@ -1217,6 +1416,7 @@ describe("moveWaitingThreadStart", () => {
   it("starts a waiting chat on a free machine without waiting out the requeue pacing", async () => {
     await withTestHarness(async (harness) => {
       seedMachines(harness);
+      harness.hub.machineHealth.ping(TARGET, idle);
       installFakePersonalWorkspaceProvider();
       holdStartsOn(ORIGIN);
 

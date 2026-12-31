@@ -649,7 +649,12 @@ its staged and unstaged changes, deletions and eligible untracked files.
 The choice applies to future selections too. Read about
 [temporary copies and recovery](../plugins/environment-temporary-copy/PLUGIN_OVERVIEW.md).
 
-Existing configurations without per-machine rules keep their legacy behavior.
+Automatic moves require a connected destination with recent healthy readings.
+If the destination becomes unavailable or workspace setup fails before the
+agent starts, the message waits for capacity on the original machine.
+Omnyo skips further automatic moves for that message.
+
+Existing configurations without per-machine rules keep their legacy routes.
 **Use per-machine rules** clears the implicit routes. Sending stays off for
 each origin until you enable it and choose a destination. To require a
 particular operating system or tool, set [project needs](../plugins/concurrency-limit/PLUGIN_OVERVIEW.md)

@@ -31,6 +31,7 @@ import {
   arrangement,
   DEFAULT_OVERFLOW_TOOL_WIDTH_PX,
   defaultSide,
+  isFixedControl,
   OVERFLOW_UNFOLD_HYSTERESIS_PX,
   place,
   placements,
@@ -229,16 +230,6 @@ function measureFixedExtraWidth(lanes: HTMLElement[], gap: number): number {
   return totalWidth + totalCount * gap;
 }
 
-function laneIds(layout: Layout, side: Side): string[] {
-  const ids = layout[side];
-
-  const reserveStop =
-    side === "right" &&
-    (layout.hidden.includes("Send") || layout.more.includes("Send"));
-
-  return reserveStop ? [...ids, "Send"] : ids;
-}
-
 function useToolbarOverflow({
   enabled,
   arranged,
@@ -331,7 +322,7 @@ function useToolbarOverflow({
       const candidates: OverflowToolInput[] = [];
 
       for (const side of ["left", "right"] as const) {
-        for (const id of laneIds(layout, side)) {
+        for (const id of layout[side]) {
           const tool = toolsById.get(id);
 
           if (!tool) continue;
@@ -576,7 +567,7 @@ export function ComposerLane({ side }: { side: Side }) {
 
   if (!toolbar?.arranged) return null;
 
-  return laneIds(toolbar.layout, side).map((id) => {
+  return toolbar.layout[side].map((id) => {
     const tool = toolbar.tools.find((tool) => tool.id === id);
 
     return tool ? <div key={id} ref={tool.mount} className="contents" /> : null;
@@ -625,6 +616,9 @@ function dropAt(source: HTMLElement, x: number, y: number) {
   const lane = controls.filter((node) => node.dataset.side === side);
 
   const before = lane.find((node) => {
+    if (node.dataset.toolId === "Add") return false;
+
+    if (node.dataset.toolId === "Send") return true;
     const rect = node.getBoundingClientRect();
 
     return x < rect.left + rect.width / 2;
@@ -832,7 +826,10 @@ export function ComposerControl({
       (fold && toolbar?.narrow) ||
       Boolean(toolbar?.overflowed.has(id)));
 
-  const gestures = useReorder(id, Boolean(toolbar?.arranged && !inMenu));
+  const gestures = useReorder(
+    id,
+    Boolean(toolbar?.arranged && !inMenu && !isFixedControl(id)),
+  );
 
   if (!toolbar) return children;
 
@@ -851,6 +848,7 @@ export function ComposerControl({
         <div
           className={cn(
             "flex min-w-0 touch-none items-center empty:hidden has-[>[data-plugin-composer-action]>[data-omnyo-plugin-root]:empty]:hidden has-[>[data-plugin-composer-status]>[data-omnyo-plugin-root]:empty]:hidden has-[>[data-composer-machine]:empty]:hidden data-dragging:opacity-40 data-[drop=left]:shadow-[-2px_0_var(--ring)] data-[drop=right]:shadow-[2px_0_var(--ring)]",
+            id === "Send" && "order-last",
             shrinkable
               ? "max-w-full shrink has-[>[data-model-favorites-bar]]:flex-1"
               : "shrink-0",
@@ -894,7 +892,7 @@ export function ControlPreferences({
 
   return (
     <>
-      {toolbar.arranged && (
+      {toolbar.arranged && !isFixedControl(id) && (
         <>
           <ContextMenuItem onSelect={() => toolbar.move(id, "left")}>
             Move left
@@ -904,7 +902,7 @@ export function ControlPreferences({
           </ContextMenuItem>
         </>
       )}
-      {!required && (
+      {!required && !isFixedControl(id) && (
         <>
           <ContextMenuItem
             onSelect={() => toolbar.move(id, pinned ? "more" : defaultSide(id))}
@@ -957,13 +955,14 @@ export function ToolbarPreferences() {
         onDone={() => toolbar.setMoreOpen(false)}
       >
         <p className="px-2 py-1 text-xs text-muted-foreground">
-          Drag icons to reorder, or focus one and press Alt + Shift + ← or →.
+          Add and Send stay at the edges. Drag other icons to reorder, or focus
+          one and press Alt + Shift + ← or →.
         </p>
         {placements.flatMap((dest) =>
           layout[dest].map((id) => {
             const tool = tools.find((tool) => tool.id === id);
 
-            if (!tool) return null;
+            if (!tool || isFixedControl(id)) return null;
 
             return (
               <label

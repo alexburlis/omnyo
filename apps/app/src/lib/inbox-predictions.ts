@@ -246,14 +246,43 @@ function resultCard(entry: InboxEntry): InboxEntry["card"] {
     : card;
 }
 
+function restsResultCardWhenShelved(
+  card: NonNullable<InboxEntry["card"]>,
+): boolean {
+  return (
+    RESTS_WHEN_SHELVED.has(card.primary.kind) ||
+    (card.primary.kind === "reply" &&
+      card.primary.waiterTitles.length === 0 &&
+      !card.causes.some((cause) => cause.cause === "dead-wake"))
+  );
+}
+
+function isWorkBlockerCard(entry: InboxEntry): boolean {
+  return (
+    entry.state === "blocked" &&
+    entry.reason.kind === "ask" &&
+    entry.card?.kind === "problem" &&
+    entry.card.failure === null &&
+    entry.card.primary.kind === "reply" &&
+    entry.card.primary.waiterTitles.length === 0
+  );
+}
+
 function shelvedEntry(entry: InboxEntry): InboxEntry {
+  if (isWorkBlockerCard(entry)) {
+    return { ...entry, view: "resting", shelved: true, archiveReady: false };
+  }
+
   const card = resultCard(entry);
   const shelved = { ...entry, shelved: true, archiveReady: false };
 
-  return card === null || !RESTS_WHEN_SHELVED.has(card.primary.kind)
+  return card === null || !restsResultCardWhenShelved(card)
     ? shelved
     : {
         ...shelved,
+        ...(entry.state === "needs-you" && entry.reason.kind === "ask"
+          ? { state: "finished" as const }
+          : {}),
         card: { ...card, primary: { kind: "ok", thenWaits: null } },
       };
 }
@@ -277,7 +306,13 @@ export function shelveInboxThread(
     const entry = shelvedEntry(source);
 
     const marked = mapLists(snapshot, WORK_LISTS, (entries) =>
-      entries.map((item) => (item.threadId === threadId ? entry : item)),
+      entries.flatMap((item) =>
+        item.threadId !== threadId
+          ? [item]
+          : isWorkBlockerCard(item)
+            ? []
+            : [shelvedEntry(item)],
+      ),
     );
 
     return recountInbox({

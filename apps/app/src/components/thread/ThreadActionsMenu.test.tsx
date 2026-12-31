@@ -39,7 +39,12 @@ import {
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
-import { threadQueryKey } from "@/hooks/queries/query-keys";
+import {
+  sidebarNavigationQueryKey,
+  systemExecutionOptionsQueryKey,
+  threadDefaultExecutionOptionsQueryKey,
+  threadQueryKey,
+} from "@/hooks/queries/query-keys";
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
@@ -58,6 +63,10 @@ import {
   useThreadActionRegistrationInfos,
 } from "@/lib/thread-actions/thread-action-registry";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import {
+  makeProjectWithThreadsResponse,
+  makeSidebarBootstrapResponse,
+} from "@/test/fixtures/projects";
 import { usePublishThreadPanelOpener } from "@/components/plugin/plugin-thread-panel-navigation";
 import {
   ThreadActionsContextMenu,
@@ -194,6 +203,7 @@ const baseThread = makeThreadListEntry({
 
 interface SurfaceOptions {
   thread: ThreadListEntry;
+  speedScope?: "selection" | "thread";
   inline?: readonly PluginThreadActionsInlineItem[];
   requestRename?: (threadId: string) => void;
 }
@@ -209,9 +219,10 @@ const SURFACES: readonly Surface[] = [
   {
     name: "desktop dropdown",
     compact: false,
-    render: ({ thread, inline, requestRename }) => (
+    render: ({ thread, inline, requestRename, speedScope }) => (
       <ThreadActionsMenu
         thread={threadListEntryActionTarget(thread)}
+        speedScope={speedScope}
         trigger={(props) => (
           <button {...props} type="button">
             Thread actions
@@ -318,6 +329,7 @@ function twoPaneLayout(focusedPaneId: string): SplitLayout {
 type NativeBridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
 
 interface HostState {
+  queryClient?: QueryClient;
   nativeBridge?: NativeBridge | null;
   route?: string;
   layout?: SplitLayout | null;
@@ -352,9 +364,9 @@ function renderSurface(
     threadActions = [],
     commands = false,
     nativeBridge = null,
+    queryClient = new QueryClient(),
   }: HostState = {},
 ) {
-  const queryClient = new QueryClient();
   const store = createStore();
 
   if (layout !== null) store.set(splitLayoutAtom, layout);
@@ -1303,15 +1315,19 @@ describe("chat selection in the context menu", () => {
     capabilities: { supportsServiceTier: true },
   });
 
+  const agy = makeProviderInfo({ id: "acp-antigravity" });
+  const unsupported = makeThreadListEntry({ id: "agy", providerId: agy.id });
+
   function renderSpeeds(
     threads: ThreadListEntry[],
     nativeBridge?: NativeBridge,
     context: Surface = surface!,
+    queryClient?: QueryClient,
   ) {
     const [thread, ...others] = threads;
 
     if (!thread) throw new Error("Missing clicked thread");
-    speedProviders.mockReturnValue({ data: [codex, claude] });
+    speedProviders.mockReturnValue({ data: [codex, claude, agy] });
     sdkThreads.defaultExecutionOptions.mockResolvedValue({
       model: "test-model",
     });
@@ -1326,7 +1342,11 @@ describe("chat selection in the context menu", () => {
       serviceTier,
     }));
 
-    return renderSurface(context, { thread }, { others, nativeBridge });
+    return renderSurface(
+      context,
+      { thread },
+      { others, nativeBridge, queryClient },
+    );
   }
 
   afterEach(() => {
@@ -1395,6 +1415,137 @@ describe("chat selection in the context menu", () => {
       expect(getChatSelection()).toEqual([...ids, "idle"]);
     },
   );
+
+  it.each([
+    { current: "fast", speed: "Fast", tier: "default", choice: "Default" },
+    { current: "default", speed: "Default", tier: "fast", choice: "Fast" },
+  ])(
+    "sets $choice on selected Codex chats from an unsupported row despite stale details",
+    async ({ current, speed, tier, choice }) => {
+      const client = new QueryClient();
+
+      const chats = ["one", "two"].map((id) =>
+        makeThreadListEntry({ id, status: "active", serviceTier: current }),
+      );
+
+      const threads = [unsupported, ...chats];
+      setChatSelection(threads.map(({ id }) => id));
+      renderSpeeds(
+        [unsupported, ...chats.map((chat) => ({ ...chat, serviceTier: tier }))],
+        undefined,
+        surface,
+        client,
+      );
+      client.setQueryData(
+        sidebarNavigationQueryKey(),
+        makeSidebarBootstrapResponse({
+          projects: [makeProjectWithThreadsResponse({ threads })],
+        }),
+      );
+      await surface.open();
+      await choose(surface, `Speed ${speed}`, `${choice} (2 of 3)`);
+      await waitFor(() => expect(sdkThreads.update).toHaveBeenCalledTimes(2));
+      expect(sdkThreads.update.mock.calls.map(([args]) => args)).toEqual(
+        expect.arrayContaining(
+          chats.map(({ id }) => ({ threadId: id, serviceTier: tier })),
+        ),
+      );
+      expect(sdkThreads.defaultExecutionOptions).not.toHaveBeenCalledWith({
+        threadId: unsupported.id,
+      });
+    },
+  );
+
+  it.each(
+    SURFACES.filter(
+      ({ name }) => name === "desktop dropdown" || name === "compact drawer",
+    ),
+  )(
+    "resets Codex speed from a selected unsupported row in the $name",
+    async (context) => {
+      setChatSelection([unsupported.id, baseThread.id]);
+      renderSpeeds(
+        [unsupported, { ...baseThread, serviceTier: "fast" }],
+        undefined,
+        context,
+      );
+      await context.open();
+      expect(
+        await screen.findByRole("menuitem", { name: "Rename" }),
+      ).toBeTruthy();
+      await choose(context, "Speed Fast", "Default (1 of 2)");
+      await waitFor(() =>
+        expect(sdkThreads.update).toHaveBeenCalledExactlyOnceWith({
+          threadId: baseThread.id,
+          serviceTier: "default",
+        }),
+      );
+    },
+  );
+
+  it("keeps the chat header scoped to the open chat even when its row is selected", async () => {
+    const dropdown = SURFACES.find(({ name }) => name === "desktop dropdown")!;
+    const thread = { ...baseThread, serviceTier: "fast" };
+    const other = makeThreadListEntry({ id: "other", serviceTier: "fast" });
+    setChatSelection([thread.id, other.id]);
+    speedProviders.mockReturnValue({ data: [codex] });
+    sdkThreads.update.mockResolvedValue({ ...thread, serviceTier: "default" });
+    renderSurface(
+      dropdown,
+      { thread, speedScope: "thread" },
+      { others: [other] },
+    );
+    await dropdown.open();
+    await choose(dropdown, "Speed Fast", "Default");
+    await waitFor(() =>
+      expect(sdkThreads.update).toHaveBeenCalledExactlyOnceWith({
+        threadId: thread.id,
+        serviceTier: "default",
+      }),
+    );
+  });
+
+  it("allows a reset when the cached defaults expired and the model is missing", async () => {
+    const client = new QueryClient();
+    const key = threadDefaultExecutionOptionsQueryKey(baseThread.id);
+    client.setQueryData(key, { model: "retired", serviceTier: "default" });
+    await client.invalidateQueries({ queryKey: key });
+    client.setQueryData(
+      systemExecutionOptionsQueryKey({
+        environmentId: baseThread.environmentId,
+        hostId: null,
+        providerId: codex.id,
+        selectedModel: "retired",
+      }),
+      {
+        providers: [codex],
+        models: [],
+        selectedOnlyModels: [],
+        modelLoadError: null,
+      },
+    );
+    setChatSelection([unsupported.id, baseThread.id]);
+    renderSpeeds([unsupported, baseThread], undefined, surface, client);
+    await surface.open();
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Speed" }), {
+      key: "ArrowRight",
+    });
+
+    const reset = await screen.findByRole("menuitem", {
+      name: "Default (1 of 2)",
+    });
+
+    expect(screen.queryByRole("menuitem", { name: /^Fast/ })).toBeNull();
+    fireEvent.click(reset);
+    await waitFor(() =>
+      expect(sdkThreads.update).toHaveBeenCalledExactlyOnceWith({
+        threadId: baseThread.id,
+        serviceTier: "default",
+      }),
+    );
+    expect(sdkThreads.defaultExecutionOptions).not.toHaveBeenCalled();
+    expect(executionOptions).not.toHaveBeenCalled();
+  });
 
   it("checks each selected model before enabling a tier and reports partial failures", async () => {
     const threads = ["first", "restricted", "failed"].map((id) =>

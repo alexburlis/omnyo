@@ -325,6 +325,169 @@ describe("inbox predictions", () => {
     expect(unshelved.shelf).toEqual([]);
   });
 
+  it("rests suggested-reply, owner-ask, and work-blocker cards when shelved", () => {
+    const suggested = entry("thr_reply", {
+      card: card({ primary: { kind: "reply", waiterTitles: [] } }),
+    });
+
+    const shelvedReply = shelveInboxThread(
+      snapshot({ inbox: [suggested] }),
+      "thr_reply",
+      true,
+    );
+
+    expect(shelvedReply.inbox[0]).toMatchObject({
+      state: "finished",
+      shelved: true,
+      archiveReady: false,
+      card: { primary: { kind: "ok", thenWaits: null } },
+    });
+    expect(ids(shelvedReply.shelf)).toEqual(["thr_reply"]);
+
+    const askCases: readonly [InboxEntry["state"], InboxCard["primary"]][] = [
+      ["finished", { kind: "reply", waiterTitles: [] }],
+      ["needs-you", { kind: "reply", waiterTitles: [] }],
+      ["needs-you", { kind: "your-call" }],
+    ];
+
+    for (const [state, primary] of askCases) {
+      const ask = entry("thr_ask", {
+        state,
+        reason: { kind: "ask", text: "Pick one", threadId: "thr_ask" },
+        card: card({ primary }),
+      });
+
+      const shelvedAsk = shelveInboxThread(
+        snapshot({ inbox: [ask] }),
+        "thr_ask",
+        true,
+      );
+
+      expect(shelvedAsk.inbox[0]).toMatchObject({
+        state: "finished",
+        shelved: true,
+        archiveReady: false,
+        card: { primary: { kind: "ok", thenWaits: null } },
+      });
+      expect(ids(shelvedAsk.shelf)).toEqual(["thr_ask"]);
+    }
+
+    const blocker = entry("thr_blocker", {
+      state: "blocked",
+      reason: {
+        kind: "ask",
+        text: "Needs manual step",
+        threadId: "thr_blocker",
+      },
+      card: card({
+        kind: "problem",
+        failure: null,
+        primary: { kind: "reply", waiterTitles: [] },
+      }),
+    });
+
+    const shelvedBlocker = shelveInboxThread(
+      snapshot({
+        inbox: [blocker],
+        counts: {
+          needsYou: 0,
+          inbox: 1,
+          questions: 0,
+          running: 0,
+          waiting: 0,
+          onYou: [],
+          nextBackAt: null,
+        },
+      }),
+      "thr_blocker",
+      true,
+    );
+
+    expect(shelvedBlocker.inbox).toEqual([]);
+    expect(shelvedBlocker.counts.inbox).toBe(0);
+    expect(shelvedBlocker.shelf[0]).toMatchObject({
+      threadId: "thr_blocker",
+      view: "resting",
+      shelved: true,
+      archiveReady: false,
+    });
+    expect(shelveInboxThread(shelvedBlocker, "thr_blocker", false)).toBe(
+      shelvedBlocker,
+    );
+  });
+
+  it("keeps waiter-owed reply, dead-wake reply, and failure problem cards active on shelve", () => {
+    const owed = entry("thr_owed", {
+      card: card({ primary: { kind: "reply", waiterTitles: ["Release"] } }),
+    });
+
+    const shelvedOwed = shelveInboxThread(
+      snapshot({ inbox: [owed] }),
+      "thr_owed",
+      true,
+    );
+
+    expect(shelvedOwed.inbox[0]?.card?.primary).toEqual({
+      kind: "reply",
+      waiterTitles: ["Release"],
+    });
+
+    const deadWake = entry("thr_dead", {
+      card: card({
+        primary: { kind: "reply", waiterTitles: [] },
+        causes: [
+          {
+            receiptId: "rcp_dead",
+            cause: "dead-wake",
+            threadId: "thr_dead",
+            fromTitle: null,
+            summary: "Wake stopped",
+            at: 2,
+          },
+        ],
+      }),
+    });
+
+    const shelvedDead = shelveInboxThread(
+      snapshot({ inbox: [deadWake] }),
+      "thr_dead",
+      true,
+    );
+
+    expect(shelvedDead.inbox[0]?.card?.primary).toEqual({
+      kind: "reply",
+      waiterTitles: [],
+    });
+
+    const failureProblem = entry("thr_fail", {
+      state: "blocked",
+      reason: { kind: "ask", text: "Fix error", threadId: "thr_fail" },
+      card: card({
+        kind: "problem",
+        primary: { kind: "reply", waiterTitles: [] },
+        failure: {
+          threadId: "thr_fail",
+          reason: "Crashed",
+          queuedCount: 0,
+          scheduledCount: 0,
+        },
+      }),
+    });
+
+    const shelvedFailure = shelveInboxThread(
+      snapshot({ inbox: [failureProblem] }),
+      "thr_fail",
+      true,
+    );
+
+    expect(shelvedFailure.inbox).toHaveLength(1);
+    expect(shelvedFailure.inbox[0]).toMatchObject({
+      view: "inbox",
+      shelved: true,
+      card: { kind: "problem", primary: { kind: "reply", waiterTitles: [] } },
+    });
+  });
+
   it("keeps a resting Shelf chat in place on unshelve until the server places it", () => {
     const resting = entry("thr_a", {
       view: "resting",

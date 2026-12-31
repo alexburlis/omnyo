@@ -22,6 +22,7 @@ import {
 } from "@omnyo/domain";
 import type { StartedOnBehalfOf } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
+import { overflowDestinationReady } from "./automatic-overflow.js";
 import { ApiError } from "../../errors.js";
 import { audienceForThread, audienceForUser } from "../../ws/audience.js";
 import { resolveNativeImportFork } from "./native-import-fork.js";
@@ -73,6 +74,7 @@ import { recordAcceptedPromptHistoryEntry } from "../prompt-history.js";
 import { noteTurnTraceProvisioning } from "../system/turn-trace.js";
 
 interface RequestThreadProvisionArgs {
+  overflowReturn?: ThreadProvisionContext["request"]["overflowReturn"];
   historyTransfer?: ThreadProvisionContext["request"]["historyTransfer"];
   systemMessageKind?: SystemMessageKind;
   systemMessageSubject?: SystemMessageSubject | null;
@@ -410,6 +412,7 @@ export function requestThreadProvision(
 
     const context = createThreadStartup({
       clientRequestId: request.requestId,
+      overflowReturn: args.overflowReturn,
       historyTransfer: args.historyTransfer,
       environmentIntent: args.environmentIntent,
       execution: args.execution,
@@ -748,6 +751,20 @@ async function advanceThreadProvisioningOnce(
   }
 
   try {
+    const target = context.request.environmentIntent;
+
+    if (
+      context.request.overflowReturn &&
+      target.type === "provider" &&
+      target.machine.type === "existing" &&
+      !overflowDestinationReady(deps, target.machine.hostId)
+    )
+      throw new ApiError(
+        409,
+        "placement_refused",
+        "The overflow machine is unavailable.",
+      );
+
     const ready = await ensureThreadProvisionEnvironmentReady(deps, {
       context,
       thread,

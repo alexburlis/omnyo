@@ -1417,3 +1417,312 @@ it("preserves structured per-item failure reasons from process-private-temp inst
     "1 allocation held (1× owner-mismatch).",
   );
 });
+
+it.runIf(process.platform === "darwin")(
+  "protects active adapter run and carried origin artifacts during rotation",
+  async () => {
+    const root = await directory();
+    const stateDir = path.join(root, "adapter-state");
+    await fs.mkdir(stateDir, { recursive: true });
+    const source = await sourceFixture(root);
+    await fs.writeFile(
+      source.policyPath,
+      `approved = true\nstate_directory = ${JSON.stringify(stateDir)}\n`,
+    );
+    await fs.writeFile(
+      path.join(source.sourceDirectory, "housekeeping.py"),
+      [
+        "import json, sys",
+        "args = dict(zip(sys.argv[2::2], sys.argv[3::2]))",
+        "result = {'schema': 1, 'runId': args['--run-id'], 'state': 'completed', 'reason': None, 'bindingsDigest': args['--expected-bindings'], 'stages': [{'name': 'periodic', 'state': 'complete', 'reason': None, 'items': 0, 'bytes': 0}], 'reserved': {'items': 0, 'bytes': 0}}",
+        "print(json.dumps(result))",
+      ].join("\n"),
+    );
+
+    const dataDir = path.join(root, "data");
+    const hkDir = path.join(dataDir, "housekeeping-v1");
+    await fs.mkdir(hkDir, { recursive: true });
+
+    const oldRunIds = Array.from(
+      { length: 30 },
+      (_, index) =>
+        `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    );
+
+    const activeId = oldRunIds[0]!;
+    const carriedId = oldRunIds[1]!;
+    const prunableId = oldRunIds[2]!;
+    const nowDate = Date.now();
+
+    for (const [index, runId] of oldRunIds.entries()) {
+      const mtime = new Date(nowDate - (oldRunIds.length - index) * 60_000);
+
+      for (const suffix of [
+        `run-${runId}.json`,
+        `${runId}.json`,
+        `${runId}-periodic.json`,
+        `${runId}-periodic.log`,
+      ]) {
+        const filePath = path.join(hkDir, suffix);
+
+        const body =
+          runId === activeId && suffix === `${runId}.json`
+            ? JSON.stringify({
+                schema: 1,
+                runId: activeId,
+                carried: [{ runId: carriedId }],
+              })
+            : "{}\n";
+
+        await fs.writeFile(filePath, body);
+        await fs.utimes(filePath, mtime, mtime);
+      }
+    }
+
+    await fs.writeFile(
+      path.join(stateDir, "housekeeping-active.json"),
+      JSON.stringify({
+        schema: 1,
+        runId: activeId,
+        stateDirectory: hkDir,
+      }),
+    );
+
+    const closed = completion();
+
+    const native = createHousekeepingHost({
+      dataDir,
+      now: () => 2000,
+      retainWorker: () => ({ dispose: closed.resolve }),
+      recoverTemps: async () => [],
+    });
+
+    const preview = await native.adapterPreview(source);
+
+    const registration = await native.adapterAdopt({
+      revision: preview.revision,
+      previewDigest: preview.previewDigest,
+    });
+
+    const req = run({
+      startedAt: 2000,
+      registrationRevision: registration.revision,
+      bindingsDigest: registration.bindingsDigest,
+    });
+
+    await native.start({ run: req });
+    await closed.promise;
+    const remaining = await fs.readdir(hkDir);
+
+    for (const protectedId of [activeId, carriedId]) {
+      expect(remaining).toContain(`run-${protectedId}.json`);
+      expect(remaining).toContain(`${protectedId}.json`);
+      expect(remaining).toContain(`${protectedId}-periodic.json`);
+      expect(remaining).toContain(`${protectedId}-periodic.log`);
+    }
+
+    expect(remaining).not.toContain(`run-${prunableId}.json`);
+    expect(remaining).not.toContain(`${prunableId}-periodic.json`);
+    expect(remaining).not.toContain(`${prunableId}-periodic.log`);
+    expect(remaining).toContain(`${prunableId}.json`);
+  },
+);
+
+it.runIf(process.platform === "darwin")(
+  "archives an orphaned active pointer before apply when last run is terminal with zero reservations",
+  async () => {
+    const root = await directory();
+    const stateDir = path.join(root, "adapter-state");
+    await fs.mkdir(stateDir, { recursive: true });
+    const source = await sourceFixture(root);
+    await fs.writeFile(
+      source.policyPath,
+      `approved = true\nstate_directory = ${JSON.stringify(stateDir)}\n`,
+    );
+    await fs.writeFile(
+      path.join(source.sourceDirectory, "housekeeping.py"),
+      [
+        "import json, os, sys",
+        "args = dict(zip(sys.argv[2::2], sys.argv[3::2]))",
+        `pointer = os.path.join(${JSON.stringify(stateDir)}, 'housekeeping-active.json')`,
+        "if os.path.exists(pointer):",
+        "    data = json.load(open(pointer))",
+        "    if not os.path.exists(os.path.join(data['stateDirectory'], data['runId'] + '.json')):",
+        "        print(json.dumps({'schema': 1, 'runId': args['--run-id'], 'state': 'held', 'reason': 'prior-run-journal-is-missing', 'bindingsDigest': args['--expected-bindings'], 'stages': [], 'reserved': {'items': 0, 'bytes': 0}}))",
+        "        sys.exit(0)",
+        "print(json.dumps({'schema': 1, 'runId': args['--run-id'], 'state': 'completed', 'reason': None, 'bindingsDigest': args['--expected-bindings'], 'stages': [{'name': 'periodic', 'state': 'complete', 'reason': None, 'items': 0, 'bytes': 0}], 'reserved': {'items': 0, 'bytes': 0}}))",
+      ].join("\n"),
+    );
+
+    const dataDir = path.join(root, "data");
+    const hkDir = path.join(dataDir, "housekeeping-v1");
+    await fs.mkdir(hkDir, { recursive: true });
+    const orphanId = randomUUID();
+
+    await fs.writeFile(
+      path.join(stateDir, "housekeeping-active.json"),
+      JSON.stringify({
+        schema: 1,
+        runId: orphanId,
+        stateDirectory: hkDir,
+      }),
+    );
+
+    const closed = completion();
+
+    const native = createHousekeepingHost({
+      dataDir,
+      now: () => 5000,
+      retainWorker: () => ({ dispose: closed.resolve }),
+      recoverTemps: async () => [],
+    });
+
+    const preview = await native.adapterPreview(source);
+
+    const registration = await native.adapterAdopt({
+      revision: preview.revision,
+      previewDigest: preview.previewDigest,
+    });
+
+    const priorLastRun = run({
+      id: randomUUID(),
+      state: "held",
+      finishedAt: 4000,
+      registrationRevision: registration.revision,
+      bindingsDigest: registration.bindingsDigest,
+      reserved: { items: 0, bytes: 0 },
+      reason: "prior-run-journal-is-missing",
+    });
+
+    const savedState = JSON.parse(
+      await fs.readFile(path.join(hkDir, "state.json"), "utf8"),
+    );
+
+    await fs.writeFile(
+      path.join(hkDir, "state.json"),
+      JSON.stringify({ ...savedState, lastRun: priorLastRun }),
+    );
+
+    const req = run({
+      startedAt: 5000,
+      registrationRevision: registration.revision,
+      bindingsDigest: registration.bindingsDigest,
+    });
+
+    await native.start({ run: req });
+    await closed.promise;
+    const receipt = await native.run({ id: req.id });
+    expect(receipt.state).toBe("completed");
+    expect(receipt.reason).toBeNull();
+    const stateFiles = await fs.readdir(stateDir);
+    expect(stateFiles).not.toContain("housekeeping-active.json");
+    expect(stateFiles).toContain(
+      `housekeeping-active.recovered-${orphanId}-5000.json`,
+    );
+  },
+);
+
+it
+  .runIf(process.platform === "darwin")
+  .each([
+    "preview-mode",
+    "reserved-nonzero",
+    "matches-last-run",
+    "outside-directory",
+  ] as const)(
+  "refuses to archive orphaned active pointer under unsafe condition (%s)",
+  async (variant) => {
+    const root = await directory();
+    const stateDir = path.join(root, "adapter-state");
+    const externalDir = path.join(root, "external-hk");
+    await fs.mkdir(stateDir, { recursive: true });
+    await fs.mkdir(externalDir, { recursive: true });
+    const source = await sourceFixture(root);
+    await fs.writeFile(
+      source.policyPath,
+      `approved = true\nstate_directory = ${JSON.stringify(stateDir)}\n`,
+    );
+    await fs.writeFile(
+      path.join(source.sourceDirectory, "housekeeping.py"),
+      [
+        "import json, sys",
+        "args = dict(zip(sys.argv[2::2], sys.argv[3::2]))",
+        "print(json.dumps({'schema': 1, 'runId': args['--run-id'], 'state': 'held', 'reason': 'prior-run-journal-is-missing', 'bindingsDigest': args['--expected-bindings'], 'stages': [], 'reserved': {'items': 0, 'bytes': 0}}))",
+      ].join("\n"),
+    );
+
+    const dataDir = path.join(root, "data");
+    const hkDir = path.join(dataDir, "housekeeping-v1");
+    await fs.mkdir(hkDir, { recursive: true });
+    const orphanId = randomUUID();
+    const lastRunId = variant === "matches-last-run" ? orphanId : randomUUID();
+
+    await fs.writeFile(
+      path.join(stateDir, "housekeeping-active.json"),
+      JSON.stringify({
+        schema: 1,
+        runId: orphanId,
+        stateDirectory: variant === "outside-directory" ? externalDir : hkDir,
+      }),
+    );
+
+    const closed = completion();
+
+    const native = createHousekeepingHost({
+      dataDir,
+      now: () => 6000,
+      retainWorker: () => ({ dispose: closed.resolve }),
+      recoverTemps: async () => [],
+      inspectTemps: async () => [],
+    });
+
+    const preview = await native.adapterPreview(source);
+
+    const registration = await native.adapterAdopt({
+      revision: preview.revision,
+      previewDigest: preview.previewDigest,
+    });
+
+    const priorLastRun = run({
+      id: lastRunId,
+      state: "held",
+      finishedAt: 5000,
+      registrationRevision: registration.revision,
+      bindingsDigest: registration.bindingsDigest,
+      reserved:
+        variant === "reserved-nonzero"
+          ? { items: 1, bytes: 0 }
+          : { items: 0, bytes: 0 },
+      reason: "prior-run-journal-is-missing",
+    });
+
+    const savedState = JSON.parse(
+      await fs.readFile(path.join(hkDir, "state.json"), "utf8"),
+    );
+
+    await fs.writeFile(
+      path.join(hkDir, "state.json"),
+      JSON.stringify({ ...savedState, lastRun: priorLastRun }),
+    );
+
+    const req = run({
+      mode: variant === "preview-mode" ? "preview" : "apply",
+      startedAt: 6000,
+      registrationRevision: registration.revision,
+      bindingsDigest: registration.bindingsDigest,
+    });
+
+    await native.start({ run: req });
+    await closed.promise;
+    const stateFiles = await fs.readdir(stateDir);
+    expect(stateFiles).toContain("housekeeping-active.json");
+    expect(
+      stateFiles.some((name) =>
+        name.startsWith("housekeeping-active.recovered"),
+      ),
+    ).toBe(false);
+    expect((await native.run({ id: req.id })).reason).toBe(
+      "prior-run-journal-is-missing",
+    );
+  },
+);

@@ -8,10 +8,17 @@ import {
   type ThreadListEntry,
 } from "@omnyo/domain";
 import { experimental_THREAD_ACTION_GROUPS } from "@omnyo/plugin-sdk";
-import type { SystemExecutionOptionsResponse } from "@omnyo/server-contract";
+import type {
+  SidebarBootstrapResponse,
+  SystemExecutionOptionsResponse,
+} from "@omnyo/server-contract";
 import { appToast } from "@/components/ui/app-toast";
 import { useUpdateThread } from "@/hooks/mutations/thread-state-mutations";
-import { threadDefaultExecutionOptionsQueryKey } from "@/hooks/queries/query-keys";
+import {
+  sidebarNavigationQueryKey,
+  threadDefaultExecutionOptionsQueryKey,
+  threadQueryKey,
+} from "@/hooks/queries/query-keys";
 import {
   systemExecutionOptionsQueryOptions,
   threadModelCatalogRouting,
@@ -25,7 +32,10 @@ import {
 import { showMutationErrorToast } from "@/lib/mutation-errors";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { sdk } from "@/lib/sdk";
-import { lookupCachedThread } from "@/lib/thread-cache-resolution";
+import {
+  lookupCachedThread,
+  threadEntryMapFor,
+} from "@/lib/thread-cache-resolution";
 import type { ThreadActionMenuEntry } from "./ThreadActionMenuItems";
 
 const MAX_CONCURRENT_CHANGES = 4;
@@ -113,12 +123,19 @@ async function supportsSpeed(
 
 export function useThreadSpeedMenuEntry(
   threadIds: readonly string[],
+  { showSelectionSize = false } = {},
 ): ThreadActionMenuEntry | null {
   const client = useQueryClient();
   const providers = useSystemProviders().data;
   const settings = useSystemConfig().data?.generalSettings;
   const { mutateAsync } = useUpdateThread({ showErrorToast: false });
   const ids = [...new Set(threadIds)];
+
+  const sidebar = client.getQueryState<SidebarBootstrapResponse>(
+    sidebarNavigationQueryKey(),
+  );
+
+  const rows = threadEntryMapFor(sidebar?.data);
 
   // INVARIANT: An idle sidebar row with no tier has unknown speed until its details load.
   const chats = ids.flatMap((id) => {
@@ -131,15 +148,30 @@ export function useThreadSpeedMenuEntry(
 
     if (!provider?.capabilities.supportsServiceTier) return [];
 
-    const defaults = client.getQueryData<ResolvedThreadExecutionOptions | null>(
-      threadDefaultExecutionOptionsQueryKey(id),
-    );
+    const defaults =
+      client.getQueryState<ResolvedThreadExecutionOptions | null>(
+        threadDefaultExecutionOptionsQueryKey(id),
+      );
+
+    const row = rows.get(id);
+    const detail = client.getQueryState(threadQueryKey(id));
+
+    const rowTier = sidebar?.isInvalidated ? undefined : row?.serviceTier;
+
+    const cachedTier =
+      detail?.data === undefined && row
+        ? rowTier
+        : detail?.isInvalidated
+          ? undefined
+          : thread.serviceTier;
 
     const current = isThreadSpeedPending(id)
       ? undefined
-      : (thread.serviceTier ?? defaults?.serviceTier);
+      : (rowTier ??
+        cachedTier ??
+        (defaults?.isInvalidated ? undefined : defaults?.data?.serviceTier));
 
-    const model = defaults?.model;
+    const model = defaults?.data?.model;
 
     const catalog = model
       ? (client.getQueryData(
@@ -151,8 +183,7 @@ export function useThreadSpeedMenuEntry(
       ? speedOptions(provider, model, catalog)
       : [];
 
-    if (!options.length && (!current || current === DEFAULT_SERVICE_TIER))
-      return [];
+    if (!options.length && current === DEFAULT_SERVICE_TIER) return [];
 
     return [{ thread, provider, current, options }];
   });
@@ -182,7 +213,7 @@ export function useThreadSpeedMenuEntry(
       {
         id,
         label:
-          eligible.length === ids.length
+          eligible.length === ids.length && !showSelectionSize
             ? label
             : `${label} (${eligible.length} of ${ids.length})`,
         selected: current === id,

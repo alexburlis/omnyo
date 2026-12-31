@@ -43,6 +43,7 @@ import {
   saveThreadProvisionContext,
   type ThreadProvisionContext,
 } from "./thread-startup-store.js";
+import { requeueFailedOverflow } from "./overflow-return.js";
 import { applyLoggedThreadLifecycleEvent } from "./lifecycle-outcome.js";
 import { isParentNotifiableChildThread } from "./thread-parent.js";
 import { queueChildThreadTurnNotificationBestEffort } from "./child-thread-notifications.js";
@@ -130,6 +131,30 @@ export function failThreadProvisioning(
 ): void {
   const context = getThreadProvisionContext(deps.db, args.thread.id);
   clearThreadProvisionSchedule(args.thread.id);
+
+  if (
+    context?.request.overflowReturn &&
+    deps.db.transaction(
+      (db) =>
+        requeueFailedOverflow(
+          { ...deps, db },
+          args.thread.id,
+          args.environmentId,
+        ),
+      { behavior: "immediate" },
+    )
+  ) {
+    deps.logger.warn(
+      {
+        threadId: args.thread.id,
+        provisioningId: context.state.provisioningId,
+      },
+      "Automatic workspace setup failed, returning to original queue",
+    );
+    resumeReturnedOverflow(deps, args.thread.id);
+
+    return;
+  }
 
   const transfer = context?.request.historyTransfer;
 
@@ -220,6 +245,23 @@ export function failThreadProvisioning(
   );
 
   if (outcome.applied) queueChildSetupFailureNotification(deps, args.thread);
+}
+
+export function resumeReturnedOverflow(
+  deps: ThreadProvisioningDeps,
+  threadId: string,
+) {
+  requestQueuedMessageDispatch(deps, { kind: "provisioning-ended", threadId });
+  void cancelProviderEnvironmentCreation(deps, threadId)
+    .catch((error) =>
+      deps.logger.warn(
+        { threadId, error },
+        "Overflow workspace cleanup will retry",
+      ),
+    )
+    .finally(() =>
+      requestQueuedMessageDispatch(deps, { kind: "thread-ready", threadId }),
+    );
 }
 
 export function queueChildSetupFailureNotification(
