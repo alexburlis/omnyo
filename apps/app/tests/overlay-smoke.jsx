@@ -34,6 +34,7 @@ import * as fixtures from "./overlay-fixtures.jsx";
 import { shortcuts } from "./overlay-shortcuts.jsx";
 import { imagePreview } from "./overlay-image-preview.jsx";
 import { checkUnlock } from "./overlay-unlock.mjs";
+import { panelResize } from "./panel-resize.jsx";
 import {
   observeOverlay,
   overlayRegistry,
@@ -381,6 +382,7 @@ export function start() {
 
   window.nativeFlows = { Shortcuts: shortcuts, ImagePreview: imagePreview };
   window.checkUnlock = checkUnlock;
+  window.panelResize = panelResize;
 
   createRoot(container).render(<TestPanel />);
   window.prepareSurfaces = () => {

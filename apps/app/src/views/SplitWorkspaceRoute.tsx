@@ -1,6 +1,5 @@
 import { pluginDetailKeyFromRoute } from "@/components/plugin/plugin-detail-key";
 import { useMemo } from "react";
-import { disableGlobalCursorStyles } from "react-resizable-panels";
 import { matchPath, Navigate, useLocation } from "react-router-dom";
 import { useAtomValue } from "jotai";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
@@ -27,8 +26,6 @@ import {
   useIsChatOnlyMember,
 } from "@/lib/team";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
-
-disableGlobalCursorStyles();
 
 export default function SplitWorkspaceRoute() {
   const location = useLocation();
