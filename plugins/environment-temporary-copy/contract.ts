@@ -96,10 +96,12 @@ export const temporaryCopyHostContract = defineRpcContract({
         sourcePath: z.string().min(1),
         branch: branchSelectionSchema,
         includeLocalEdits: z.boolean(),
+        reportCommit: z.literal(true).optional(),
       })
       .strict(),
     output: z
       .object({
+        commit: shaSchema.optional(),
         ok: z.boolean(),
         hasSetupHook: z.boolean(),
         issues: z.array(z.string()),

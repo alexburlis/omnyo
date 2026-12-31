@@ -279,6 +279,241 @@ function prepareInput(harness: FakePluginHarness) {
 }
 
 describe("temporary copy provider", () => {
+  it.each(["ready", "missing", "wrong", "denied", "edits", "revoked"] as const)(
+    "checks worker Git objects and preserves the origin (%s)",
+    async (scenario) => {
+      let allowed = true;
+
+      const { provider, createContext, harness } = await setup(
+        hostResponder({
+          checkPrerequisites: ({ hostId }) => {
+            if (hostId === TARGET && scenario === "denied")
+              throw new Error("not allowed");
+
+            if (hostId === TARGET && scenario === "revoked") allowed = false;
+
+            if (hostId === TARGET && scenario === "missing")
+              return { ok: false, hasSetupHook: false, issues: ["no commit"] };
+
+            return {
+              ok: true,
+              hasSetupHook: false,
+              issues: [],
+              commit: COMMIT,
+            };
+          },
+          createSnapshot: () => ({
+            commit: scenario === "wrong" ? TIP : COMMIT,
+            workspace: WORKSPACE,
+            size: 10,
+            sha256: SHA,
+          }),
+          materialize: () => ({ path: COPY_PATH, verified: true }),
+        }),
+      );
+
+      const result = await provider.create({
+        ...createContext,
+        inputs: {
+          ...createContext.inputs,
+          includeLocalEdits: scenario === "edits",
+          localSource: { path: "/local", id: "src_local" },
+        },
+        experimental_assertCopyAllowed() {
+          if (!allowed) throw new Error("permission revoked");
+        },
+      });
+
+      const trace = calls(harness);
+
+      if (["wrong", "denied", "revoked"].includes(scenario)) {
+        expect(result.status).toBe("failed");
+        expect(trace).not.toContain("materialize@" + TARGET);
+        expect(trace).not.toContain("createSnapshot@" + ORIGIN);
+
+        return;
+      }
+
+      expect(result).toMatchObject({
+        status: "created",
+        resource: {
+          sourceHostId: ORIGIN,
+          sourcePath: SOURCE_PATH,
+          baseCommit: COMMIT,
+        },
+      });
+
+      if (scenario === "ready" || scenario === "edits")
+        expect(trace).toContain("verifySnapshot@" + ORIGIN);
+      else expect(trace).not.toContain("verifySnapshot@" + ORIGIN);
+
+      if (scenario === "ready") {
+        expect(trace).not.toContain("readRelay@" + ORIGIN);
+        expect(trace).not.toContain("appendRelay@" + TARGET);
+        expect(harness.experimental_hostRpcCalls).toContainEqual(
+          expect.objectContaining({
+            method: "createSnapshot",
+            hostId: TARGET,
+            input: expect.objectContaining({
+              sourcePath: "/local",
+              branch: { kind: "named", name: COMMIT },
+              includeLocalEdits: false,
+            }),
+          }),
+        );
+      } else {
+        expect(trace).toContain("createSnapshot@" + ORIGIN);
+        expect(trace).toContain("appendRelay@" + TARGET);
+      }
+    },
+  );
+
+  it("materializes identical committed inputs with and without a worker source", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const { createHash } = await import("node:crypto");
+    const { loadavg } = await import("node:os");
+    const { default: host } = await import("./host.js");
+    const profile = process.env.OMNYO_PROFILE_WORKER_COPY === "1";
+
+    const dir = await realpath(
+      await mkdtemp(join(tmpdir(), "worker-locality-")),
+    );
+
+    const sourcePath = join(dir, "source");
+    const worker = join(dir, "worker");
+
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+          ...args,
+        ],
+        { cwd, encoding: "utf8" },
+      ).trim();
+
+    try {
+      git(dir, "init", "-q", sourcePath);
+      const data = Buffer.alloc(profile ? 12 * 1024 * 1024 : 4096);
+      let value = 1234;
+
+      for (let i = 0; i < data.length; i += 4) {
+        value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
+        data.writeUInt32LE(value, i);
+      }
+
+      const digest = (b: Buffer) =>
+        createHash("sha256").update(b).digest("hex");
+
+      await writeFile(join(sourcePath, "asset.bin"), data);
+      await writeFile(join(sourcePath, "notes.txt"), "scene one\nscene two\n");
+      git(sourcePath, "add", "-A");
+      git(sourcePath, "commit", "-qm", "fixture");
+      git(dir, "clone", "-q", "--no-local", sourcePath, worker);
+      await writeFile(join(worker, "notes.txt"), "private edit\n");
+      const samples = [];
+
+      for (let index = 0; index < (profile ? 8 : 2); index++) {
+        const local = [1, 2].includes(index % 4);
+
+        const { provider, createContext, harness } = await setup(
+          hostResponder(
+            Object.fromEntries(
+              [
+                "checkPrerequisites",
+                "createSnapshot",
+                "verifySnapshot",
+                "relayDigest",
+                "readRelay",
+                "appendRelay",
+                "deleteRelay",
+                "materialize",
+              ].map((method) => [
+                method,
+                (call: HostRpcCall) => {
+                  const handler =
+                    host.handlers[method as keyof typeof host.handlers];
+
+                  return handler(
+                    call.input as never,
+                    {
+                      experimental_paths: { dataDir: join(dir, call.hostId) },
+                    } as never,
+                  );
+                },
+              ]),
+            ),
+          ),
+        );
+
+        const start = performance.now();
+
+        const result = await provider.create({
+          ...createContext,
+          pathKey: "copy-" + index,
+          inputs: {
+            ...createContext.inputs,
+            sourcePath,
+            includeLocalEdits: false,
+            worktree: { branch: { kind: "named", name: "HEAD" } },
+            ...(local ? { localSource: { id: "src_copy", path: worker } } : {}),
+          },
+        });
+
+        const setupMs = performance.now() - start;
+
+        if (result.status !== "created")
+          throw new Error(JSON.stringify(result));
+        expect(git(result.path, "rev-parse", "HEAD")).toBe(
+          git(sourcePath, "rev-parse", "HEAD"),
+        );
+        const reads = [];
+
+        for (let i = 0; i < 2; i++) {
+          const begin = performance.now();
+          const hash = digest(await readFile(join(result.path, "asset.bin")));
+
+          const hits = (
+            await readFile(join(result.path, "notes.txt"), "utf8")
+          ).match(/scene/g)?.length;
+
+          reads.push(Math.round(performance.now() - begin));
+          expect(hash).toBe(digest(data));
+          expect(hits).toBe(2);
+        }
+
+        const bytes = harness.experimental_hostRpcCalls
+          .filter((c) => c.method === "readRelay")
+          .reduce((n, c) => n + (c.input as { length: number }).length, 0);
+
+        if (local) expect(bytes).toBe(0);
+        else expect(bytes).toBeGreaterThan(0);
+        samples.push({
+          local,
+          setupMs: Math.round(setupMs),
+          reads,
+          bytes,
+          load: loadavg()[0],
+        });
+      }
+
+      expect(await readFile(join(worker, "notes.txt"), "utf8")).toBe(
+        "private edit\n",
+      );
+
+      if (profile) console.log("Worker copy results", JSON.stringify(samples));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("provisions a non-Git chat with no snapshot, file relay or Git copy-back", async () => {
     const { provider, createContext, removeContext, harness } = await setup(
       hostResponder({

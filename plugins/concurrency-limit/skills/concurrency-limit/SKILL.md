@@ -15,6 +15,7 @@ omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tag
 omnyo concurrency-limit overflow [on|off] [--json]
 omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--existing-chats off|automatic|include-older] [--json]
 omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
+omnyo concurrency-limit locality <project-id> [on|off] [--json]
 ```
 
 Automatic host limits allow one thread per available processor. Standalone
@@ -49,6 +50,11 @@ prefers the same system and architecture. Needs are comma-separated from
 `macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`,
 `nvidia-gpu` and `tag:<name>`. Use `auto` to clear explicit requirements.
 Legacy routing still applies source and first-message filters.
+
+Locality is an opt-in preference for registered project sources among
+eligible destinations. Verify the actual checkout, commit, inputs and tools.
+It neither grants access nor changes project needs. Git copies remain isolated.
+Choose the actual Git-root project for an automatic committed-file copy.
 
 For a default project folder outside Git, automatic overflow starts the
 agent on the receiver without transferring files. Use the supplied

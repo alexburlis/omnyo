@@ -12,7 +12,7 @@ The origin sends the base commit. **Include local edits** adds staged/unstaged c
 
 Automatic copies stop if local edits target another base, change during capture, or contain unsafe content (nested repo or possible credential). Keep secrets out of the repo; trust each destination with the full project.
 
-Omnyo relays checked chunks, verifies the copy, and runs the setup script if present; otherwise the agent installs missing dependencies within its permissions.
+With locality on, a worker that has the exact commit can build its own isolated copy from Git objects. Otherwise Omnyo relays checked chunks. It verifies the copy and runs any setup script. Without one, the agent prepares missing dependencies within its permissions.
 
 ## Retrying a failed copy
 

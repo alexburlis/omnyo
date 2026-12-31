@@ -263,6 +263,13 @@ function normalizeOverflow(
     hosts: [...overflow.hosts].sort((left, right) =>
       left.hostId.localeCompare(right.hostId),
     ),
+    ...(overflow.preferProjectSources?.length
+      ? {
+          preferProjectSources: [
+            ...new Set(overflow.preferProjectSources),
+          ].sort(),
+        }
+      : {}),
     projectNeeds: [...overflow.projectNeeds].sort((left, right) =>
       left.projectId.localeCompare(right.projectId),
     ),
@@ -1159,6 +1166,63 @@ export default async function concurrencyLimitPlugin(
                 : legacy
                   ? "Legacy routing"
                   : formatOrigin(result),
+            };
+          },
+        }),
+        locality: cliCommand({
+          summary: "Prefer eligible workers with a registered project source",
+          description:
+            "Only applies to trusted per-machine routes. Existing access and copy permissions still apply.",
+          positionals: [
+            { name: "project-id", description: "Project ID", required: true },
+            { name: "state", description: "on or off. Omit to inspect." },
+          ],
+          options: { json: JSON_OPTION },
+          async run(input) {
+            const projectId = input.positionals["project-id"];
+            const requested = input.positionals.state;
+            const projects = await api.sdk.projects.list();
+
+            if (!projects.some((project) => project.id === projectId)) {
+              throw new PluginCliError(`Unknown project: ${projectId}`, {
+                code: "unknown_project",
+              });
+            }
+
+            const preferred = new Set(
+              configuration.overflow.preferProjectSources,
+            );
+
+            if (requested !== undefined) {
+              if (parseOnOff(requested, "Locality")) {
+                if (!configuration.overflow.origins)
+                  throw new PluginCliError(
+                    "Locality requires per-machine rules.",
+                    { code: "requires_explicit_routes" },
+                  );
+                preferred.add(projectId);
+              } else preferred.delete(projectId);
+              await saveConfiguration({
+                ...configuration,
+                overflow: {
+                  ...configuration.overflow,
+                  preferProjectSources: [...preferred],
+                },
+              });
+            }
+
+            const enabled =
+              configuration.overflow.preferProjectSources?.includes(
+                projectId,
+              ) ?? false;
+
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify({ projectId, enabled })
+                : enabled
+                  ? "On"
+                  : "Off",
             };
           },
         }),
@@ -2095,16 +2159,39 @@ export default async function concurrencyLimitPlugin(
 
       let candidates = listing.machines.filter((machine) => machine.eligible);
 
+      const preferSources =
+        route.kind === "movable" &&
+        candidates.length > 1 &&
+        overflow.preferProjectSources?.includes(thread.projectId);
+
+      const sourceHosts = preferSources
+        ? api.sdk.projects
+            .get({ projectId: thread.projectId })
+            .then(
+              (project) =>
+                new Set(
+                  project.sources
+                    .filter(
+                      (source) => source.type === "local_path" && source.path,
+                    )
+                    .map((source) => source.hostId),
+                ),
+            )
+            .catch(() => undefined)
+        : undefined;
+
       do {
-        const [running, availableHosts, detectedAnyOs] = await Promise.all([
-          listCountedRunning(),
-          api.sdk.hosts.list(),
-          route.kind === "legacy" &&
-          declaredNeeds(overflow, thread.projectId) === null
-            ? detectProjectAnyOs(thread.projectId, origin)
-            : false,
-          ensureFreshHealth(),
-        ]);
+        const [running, availableHosts, detectedAnyOs, projectSourceHosts] =
+          await Promise.all([
+            listCountedRunning(),
+            api.sdk.hosts.list(),
+            route.kind === "legacy" &&
+            declaredNeeds(overflow, thread.projectId) === null
+              ? detectProjectAnyOs(thread.projectId, origin)
+              : false,
+            sourceHosts,
+            ensureFreshHealth(),
+          ]);
 
         if (!current() || running.some((entry) => entry.id === threadId))
           return;
@@ -2154,6 +2241,7 @@ export default async function concurrencyLimitPlugin(
               }
             : {}),
           detectedAnyOs,
+          projectSourceHosts,
         });
 
         if (target === null) {
