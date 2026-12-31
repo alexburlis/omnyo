@@ -1917,4 +1917,233 @@ describe("yieldUntil authenticated root boundary", () => {
       });
     },
   );
+
+  it.each([
+    { name: "reasoning, final answer, and codex readState", expected: true },
+    { name: "reasoning then toolCall", expected: false },
+    { name: "reasoning then two agentMessage items", expected: false },
+    { name: "reasoning on wrong turn", expected: false },
+    { name: "reasoning with parentToolCallId", expected: false },
+    { name: "unknown provider/unhandled rawType", expected: false },
+    { name: "non-codex provider/unhandled readState", expected: false },
+    { name: "foreign providerThreadId readState", expected: false },
+  ])(
+    "evaluates post-yield reasoning and readState boundary ($name -> $expected)",
+    async ({ name, expected }) => {
+      await withTestHarness(async (harness) => {
+        const { call, base, item, request, append } = await begin(harness);
+        const proposals: YieldEvidence[] = [];
+
+        enableExplicitYield(harness.db, (_tx, evidence) => {
+          proposals.push(evidence);
+
+          return {
+            success: true,
+            contentItems: [{ type: "inputText", text: "yielding" }],
+          };
+        });
+
+        expect(await (await call()).json()).toMatchObject({ success: true });
+        await append({
+          ...base,
+          type: "item/completed",
+          item: { ...item, status: "completed", result: "yielding" },
+        });
+
+        const nextSeq = () =>
+          getLatestThreadSequence(harness.db, { threadId: base.threadId }) + 1;
+
+        const parentToolCallId =
+          name === "reasoning with parentToolCallId" ? "parent-1" : undefined;
+
+        if (name === "reasoning on wrong turn") {
+          seedEvent(harness.deps, {
+            threadId: base.threadId,
+            providerThreadId: base.providerThreadId,
+            scope: turnScope("other"),
+            type: "item/started",
+            sequence: nextSeq(),
+            data: {
+              providerThreadId: base.providerThreadId,
+              item: {
+                type: "reasoning",
+                id: "thinking",
+                summary: [],
+                content: [],
+              },
+            },
+          });
+          seedEvent(harness.deps, {
+            threadId: base.threadId,
+            providerThreadId: base.providerThreadId,
+            scope: turnScope("other"),
+            type: "item/reasoning/summaryTextDelta",
+            sequence: nextSeq(),
+            data: {
+              providerThreadId: base.providerThreadId,
+              itemId: "thinking",
+              delta: "Done.",
+            },
+          });
+          seedEvent(harness.deps, {
+            threadId: base.threadId,
+            providerThreadId: base.providerThreadId,
+            scope: turnScope("other"),
+            type: "item/reasoning/textDelta",
+            sequence: nextSeq(),
+            data: {
+              providerThreadId: base.providerThreadId,
+              itemId: "thinking",
+              delta: "Waiting.",
+            },
+          });
+          seedEvent(harness.deps, {
+            threadId: base.threadId,
+            providerThreadId: base.providerThreadId,
+            scope: turnScope("other"),
+            type: "item/completed",
+            sequence: nextSeq(),
+            data: {
+              providerThreadId: base.providerThreadId,
+              item: {
+                type: "reasoning",
+                id: "thinking",
+                summary: [],
+                content: [],
+              },
+            },
+          });
+        } else {
+          await append({
+            ...base,
+            type: "item/started",
+            item: {
+              type: "reasoning",
+              id: "thinking",
+              summary: [],
+              content: [],
+              ...(parentToolCallId ? { parentToolCallId } : {}),
+            },
+          });
+          await append({
+            ...base,
+            type: "item/reasoning/summaryTextDelta",
+            ...(parentToolCallId ? { parentToolCallId } : {}),
+            itemId: "thinking",
+            delta: "Done.",
+          });
+          await append({
+            ...base,
+            type: "item/reasoning/textDelta",
+            ...(parentToolCallId ? { parentToolCallId } : {}),
+            itemId: "thinking",
+            delta: "Waiting.",
+          });
+          await append({
+            ...base,
+            type: "item/completed",
+            item: {
+              type: "reasoning",
+              id: "thinking",
+              summary: [],
+              content: [],
+              ...(parentToolCallId ? { parentToolCallId } : {}),
+            },
+          });
+        }
+
+        if (name === "reasoning then toolCall") {
+          await append({
+            ...base,
+            type: "item/started",
+            item: {
+              type: "toolCall",
+              tool: "other",
+              id: "after",
+              status: "pending",
+            },
+          });
+        }
+
+        await append({
+          ...base,
+          type: "item/started",
+          item: {
+            type: "agentMessage",
+            id: "closing-1",
+            text: "",
+            phase: "final_answer",
+          },
+        });
+        await append({
+          ...base,
+          type: "item/agentMessage/delta",
+          itemId: "closing-1",
+          delta: "Waiting.",
+        });
+        await append({
+          ...base,
+          type: "item/completed",
+          item: {
+            type: "agentMessage",
+            id: "closing-1",
+            text: "Waiting.",
+            phase: "final_answer",
+          },
+        });
+
+        if (name === "reasoning then two agentMessage items") {
+          await append({
+            ...base,
+            type: "item/started",
+            item: {
+              type: "agentMessage",
+              id: "closing-2",
+              text: "Extra.",
+              phase: "final_answer",
+            },
+          });
+        }
+
+        seedEvent(harness.deps, {
+          threadId: base.threadId,
+          scope: threadScope(),
+          type: "provider/unhandled",
+          sequence: nextSeq(),
+          data: {
+            providerThreadId:
+              name === "foreign providerThreadId readState"
+                ? "foreign-thread"
+                : base.providerThreadId,
+            providerId:
+              name === "non-codex provider/unhandled readState"
+                ? "claude"
+                : "codex",
+            rawType:
+              name === "unknown provider/unhandled rawType"
+                ? "thread/unknown"
+                : "thread/readState/changed",
+            rawEvent: {
+              jsonrpc: "2.0",
+              method:
+                name === "unknown provider/unhandled rawType"
+                  ? "thread/unknown"
+                  : "thread/readState/changed",
+              params: { threadId: base.providerThreadId },
+            },
+          },
+        });
+
+        await append({
+          ...base,
+          type: "turn/completed",
+          yieldOrigin: request.yieldOrigin,
+          providerCheckpointId: request.yieldOrigin.providerTurnId,
+          status: "completed",
+        });
+
+        expect(hasConfirmedYield(harness.db, proposals[0]!)).toBe(expected);
+      });
+    },
+  );
 });

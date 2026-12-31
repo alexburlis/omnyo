@@ -325,6 +325,7 @@ export function hasConfirmedYield(
 
   let exchanged = false;
   let closingId: string | null = null;
+  const reasoningIds = new Set<string>();
 
   for (const row of tail) {
     switch (row.type) {
@@ -343,8 +344,21 @@ export function hasConfirmedYield(
         return false;
       }
 
+      case "provider/unhandled": {
+        const data = JSON.parse(row.data);
+
+        if (
+          data?.providerId === "codex" &&
+          data?.rawType === "thread/readState/changed" &&
+          (data.providerThreadId === undefined ||
+            data.providerThreadId === evidence.origin.providerThreadId)
+        )
+          continue;
+
+        return false;
+      }
+
       case "item/started":
-      case "item/agentMessage/delta":
       case "item/completed":
         if (
           row.type === "item/completed" &&
@@ -359,14 +373,50 @@ export function hasConfirmedYield(
           !exchanged ||
           row.turnId !== evidence.turnId ||
           row.providerThreadId !== evidence.origin.providerThreadId ||
-          (row.itemKind !== "agentMessage" &&
-            row.type !== "item/agentMessage/delta") ||
           row.parentToolCallId !== null ||
-          !row.itemId ||
-          (closingId && closingId !== row.itemId)
+          !row.itemId
+        )
+          return false;
+
+        if (row.itemKind === "reasoning") {
+          if (row.itemId === closingId) return false;
+          reasoningIds.add(row.itemId);
+          continue;
+        }
+
+        if (
+          row.itemKind !== "agentMessage" ||
+          reasoningIds.has(row.itemId) ||
+          (closingId !== null && closingId !== row.itemId)
         )
           return false;
         closingId = row.itemId;
+        continue;
+      case "item/agentMessage/delta":
+        if (
+          !exchanged ||
+          row.turnId !== evidence.turnId ||
+          row.providerThreadId !== evidence.origin.providerThreadId ||
+          row.parentToolCallId !== null ||
+          !row.itemId ||
+          reasoningIds.has(row.itemId) ||
+          (closingId !== null && closingId !== row.itemId)
+        )
+          return false;
+        closingId = row.itemId;
+        continue;
+      case "item/reasoning/summaryTextDelta":
+      case "item/reasoning/textDelta":
+        if (
+          !exchanged ||
+          row.turnId !== evidence.turnId ||
+          row.providerThreadId !== evidence.origin.providerThreadId ||
+          row.parentToolCallId !== null ||
+          !row.itemId ||
+          row.itemId === closingId
+        )
+          return false;
+        reasoningIds.add(row.itemId);
         continue;
       case "turn/completed": {
         const data = JSON.parse(row.data);

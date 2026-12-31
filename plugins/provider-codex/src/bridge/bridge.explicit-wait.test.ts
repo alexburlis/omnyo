@@ -49,10 +49,28 @@ export async function runTurn({ threadId, turnId, notify, request, close }) {
   if (scenario === "later work") {
     notify("item/started", { threadId, turnId, item: { ...item, id: "another", tool: "anotherTool" } });
   }
-  if (scenario === "success") {
+  if (
+    scenario === "reasoning then final" ||
+    scenario === "reasoning then later work" ||
+    scenario === "reasoning wrong turn"
+  ) {
+    const reasoningTurnId = scenario === "reasoning wrong turn" ? "other" : turnId;
+    const thinking = { type: "reasoning", id: "thinking", summary: [], content: [] };
+    notify("item/started", { threadId, turnId: reasoningTurnId, item: thinking });
+    notify("item/reasoning/summaryTextDelta", { threadId, turnId: reasoningTurnId, itemId: "thinking", delta: "Done." });
+    notify("item/reasoning/textDelta", { threadId, turnId: reasoningTurnId, itemId: "thinking", delta: "Waiting." });
+    notify("item/completed", { threadId, turnId: reasoningTurnId, item: thinking });
+  }
+  if (scenario === "reasoning then later work") {
+    notify("item/started", { threadId, turnId, item: { ...item, id: "another", tool: "anotherTool" } });
+  }
+  if (scenario === "success" || scenario === "reasoning then final") {
     const final = { type: "agentMessage", id: "closing", text: "Waiting", phase: "final_answer" };
     notify("item/started", { threadId, turnId, item: final });
     notify("item/completed", { threadId, turnId, item: final });
+  }
+  if (scenario === "reasoning then final") {
+    notify("thread/readState/changed", { threadId, readState: { revision: "rev-1" } });
   }
   const status = scenario === "interrupted" ? "interrupted" : scenario === "invalid end" ? "inProgress" : "completed";
   notify("turn/completed", { threadId, turn: { id: turnId, status } });
@@ -62,6 +80,9 @@ export async function runTurn({ threadId, turnId, notify, request, close }) {
 
 it.each([
   "success",
+  "reasoning then final",
+  "reasoning then later work",
+  "reasoning wrong turn",
   "tool failure",
   "duplicate",
   "child",
@@ -134,6 +155,9 @@ it.each([
 
       const admitted = [
         "success",
+        "reasoning then final",
+        "reasoning then later work",
+        "reasoning wrong turn",
         "tool failure",
         "duplicate",
         "later work",
@@ -218,7 +242,7 @@ it.each([
 
       expect(completion).toBeDefined();
 
-      if (scenario === "success") {
+      if (scenario === "success" || scenario === "reasoning then final") {
         expect(completion?.yieldOrigin).toEqual(
           expect.objectContaining({
             version: 1,
@@ -229,6 +253,12 @@ it.each([
         );
       } else {
         expect(completion?.yieldOrigin).toBeUndefined();
+      }
+
+      if (scenario === "reasoning then final") {
+        expect(deltas().some((delta) => delta.kind === "unhandled")).toBe(
+          false,
+        );
       }
 
       expect((await bridge.waitForResponse(2)).error).toBeUndefined();
