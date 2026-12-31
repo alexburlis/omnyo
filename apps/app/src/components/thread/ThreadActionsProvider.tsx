@@ -1,5 +1,4 @@
 import {
-  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -7,6 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { useLocation } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSetAtom, useStore } from "jotai";
@@ -403,8 +403,8 @@ export function ThreadActionsProvider({
           ) {
             if (nextRoute === null) setRootComposeProjectId(thread.projectId);
             viewedRouteRef.current = destination;
-            startTransition(() => {
-              navigateImmediately(destination);
+            flushSync(() => {
+              navigate(destination);
             });
           }
         },
@@ -421,6 +421,7 @@ export function ThreadActionsProvider({
     },
     [
       closePanesForThreads,
+      navigate,
       navigateImmediately,
       queryClient,
       setRootComposeProjectId,

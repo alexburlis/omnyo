@@ -23,6 +23,7 @@ import {
 } from "drizzle-orm";
 import { alias, type SQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
+  INBOX_TERMINAL_EXIT_EVENT_PREFIX,
   QUEUED_MESSAGE_PLUGIN_WAIT_HOLDER_PREFIX,
   projectAttachmentPaths,
   queuedMessageSystemNoticeSchema,
@@ -54,6 +55,7 @@ import {
   environments,
   events,
   queuedThreadMessages,
+  threadWaits,
   threads,
 } from "../schema.js";
 import {
@@ -225,7 +227,12 @@ export interface QueuedThreadMessageGroupBoundaryStaleOrder {
   kind: "stale_neighbor";
 }
 
+interface IndependentWaitGroup {
+  kind: "independent_wait";
+}
+
 export type ReorderQueuedThreadMessageResult =
+  | IndependentWaitGroup
   | ReorderQueuedThreadMessageSuccess
   | ReorderQueuedThreadMessageUnchanged
   | ReorderQueuedThreadMessageNotFound
@@ -236,6 +243,7 @@ export type ReorderQueuedThreadMessageResult =
   | QueuedThreadMessageGroupBoundaryInvalidExecutionOptions;
 
 export type SetQueuedThreadMessageGroupBoundaryResult =
+  | IndependentWaitGroup
   | QueuedThreadMessageGroupBoundarySuccess
   | QueuedThreadMessageGroupBoundaryUnchanged
   | QueuedThreadMessageGroupBoundaryNotFound
@@ -285,8 +293,48 @@ class SetQueuedThreadMessageGroupBoundaryRollback extends Error {
   }
 }
 
+function independentWakeIds(
+  db: DbQueryConnection,
+  rows: readonly QueuedThreadMessageRow[],
+): Set<string> {
+  const ids = new Set<string>();
+
+  if (rows.length < 2) return ids;
+
+  const waits = db
+    .select({
+      id: threadWaits.dispatchQueuedMessageId,
+      kind: threadWaits.kind,
+      key: threadWaits.key,
+    })
+    .from(threadWaits)
+    .where(
+      and(
+        eq(threadWaits.threadId, rows[0]!.threadId),
+        inArray(
+          threadWaits.dispatchQueuedMessageId,
+          rows.map((row) => row.id),
+        ),
+      ),
+    )
+    .all();
+
+  for (const wait of waits)
+    if (
+      wait.id !== null &&
+      !(
+        wait.kind === "event" &&
+        wait.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)
+      )
+    )
+      ids.add(wait.id);
+
+  return ids;
+}
+
 function collectLeadGroupIds(
   queuedMessages: readonly QueuedThreadMessageRow[],
+  independent: ReadonlySet<string>,
 ): string[] {
   const ids: string[] = [];
   const firstQueuedMessage = queuedMessages[0] ?? null;
@@ -299,6 +347,8 @@ function collectLeadGroupIds(
 
     if (
       !nextQueuedMessage ||
+      independent.has(queuedMessage.id) ||
+      independent.has(nextQueuedMessage.id) ||
       !queuedMessageGroupingEnvelopeMatches(
         firstQueuedMessage,
         nextQueuedMessage,
@@ -312,13 +362,22 @@ function collectLeadGroupIds(
 }
 
 function partitionQueuedMessageGroups(
+  db: DbQueryConnection,
   queuedMessages: readonly QueuedThreadMessageRow[],
 ): QueuedThreadMessageRow[][] {
+  const independent = queuedMessages.some((row) => row.groupWithNext)
+    ? independentWakeIds(db, queuedMessages)
+    : new Set<string>();
+
   const groups: QueuedThreadMessageRow[][] = [];
   let index = 0;
 
   while (index < queuedMessages.length) {
-    const size = collectLeadGroupIds(queuedMessages.slice(index)).length;
+    const size = collectLeadGroupIds(
+      queuedMessages.slice(index),
+      independent,
+    ).length;
+
     groups.push(queuedMessages.slice(index, index + size));
     index += size;
   }
@@ -645,6 +704,9 @@ function applyQueuedThreadMessageGroupBoundary(
     if (hasMixedExecutionOptions) {
       return { kind: "invalid_execution_options" };
     }
+
+    if (independentWakeIds(db, groupedMessages).size > 0)
+      return { kind: "independent_wait" };
   }
 
   let changed = false;
@@ -1707,7 +1769,7 @@ export function claimQueuedThreadMessageGroup(
       const queuedMessages = listQueuedThreadMessages(tx, existing.threadId);
 
       const group =
-        partitionQueuedMessageGroups(queuedMessages).find((rows) =>
+        partitionQueuedMessageGroups(tx, queuedMessages).find((rows) =>
           rows.some((row) => row.id === id),
         ) ?? null;
 
@@ -1768,6 +1830,7 @@ export function claimNextQueuedThreadMessageGroup(
       const now = Date.now();
 
       const drainableGroups = partitionQueuedMessageGroups(
+        tx,
         queuedMessages,
       ).filter((rows) => rows.some(isIdleDrainableQueuedMessage));
 
@@ -1818,6 +1881,7 @@ function mapReorderGroupBoundaryResult(
     case "claimed":
     case "invalid_sender":
     case "invalid_execution_options":
+    case "independent_wait":
       return groupResult;
     case "updated":
       return {
@@ -1912,7 +1976,11 @@ export function reorderQueuedThreadMessage({
         }
 
         const currentQueuedMessages = listQueuedThreadMessages(tx, threadId);
-        const originalLeadGroupIds = collectLeadGroupIds(currentQueuedMessages);
+
+        const originalLeadGroupIds = collectLeadGroupIds(
+          currentQueuedMessages,
+          independentWakeIds(tx, currentQueuedMessages),
+        );
 
         const currentIndex = currentQueuedMessages.findIndex(
           (queuedMessage) => queuedMessage.id === queuedMessageId,

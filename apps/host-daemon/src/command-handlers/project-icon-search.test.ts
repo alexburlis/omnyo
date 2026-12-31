@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runGit } from "../workspace/index.js";
+import { searchInFileSearchWorker } from "./file-search-client.js";
 import { discoverProjectIcons } from "./project-icon-search.js";
 
 const roots: string[] = [];
@@ -27,6 +28,46 @@ async function file(root: string, name: string) {
 }
 
 describe("discoverProjectIcons", () => {
+  it("refreshes root icon eligibility in the same worker after Git index changes", async () => {
+    const root = await fixture();
+    await runGit(["init", "-q"], { cwd: root });
+    await file(root, "icon.png");
+
+    const list = () =>
+      searchInFileSearchWorker({
+        root,
+        kind: "files",
+        discovery: "icons",
+        includeFiles: true,
+        includeDirectories: false,
+        includeHidden: false,
+        respectGitIgnore: true,
+        excludeNames: [],
+        limit: 100,
+      });
+
+    expect(await list()).toMatchObject({ files: [] });
+    await runGit(["add", "icon.png"], { cwd: root });
+    expect(await list()).toMatchObject({ files: [{ path: "icon.png" }] });
+    await runGit(["rm", "--cached", "icon.png"], { cwd: root });
+    expect(await list()).toMatchObject({ files: [] });
+  });
+
+  it("prefers the root PNG outside Git even at a one-file limit", async () => {
+    const root = await fixture();
+    await file(root, "app-icon.svg");
+    await file(root, "icon.png");
+
+    const result = await discoverProjectIcons({
+      root,
+      excludeNames: [],
+      limit: 1,
+    });
+
+    expect(result.files.map((entry) => entry.path)).toEqual(["icon.png"]);
+    expect(result.truncated).toBe(true);
+  });
+
   it("keeps the root icon when earlier paths fill the limit", async () => {
     const root = await fixture();
     await runGit(["init", "-q"], { cwd: root });

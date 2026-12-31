@@ -19,6 +19,7 @@
   display: none;
 }
 
+[aria-expanded="true"] > [data-panel-summary] [data-glance-open-preview],
 [aria-expanded="true"] > [data-panel-summary] [data-glance-archive-preview],
 [data-app-composer]:has([data-glance-archive-row])
   :is([data-glance-archive-shared], [data-glance-archive-next]),

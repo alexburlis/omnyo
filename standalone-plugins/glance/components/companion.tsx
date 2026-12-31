@@ -436,7 +436,10 @@ function InlineCard({
         : null;
 
     panelSummary = (
-      <span className="flex min-w-0 items-center gap-1.5">
+      <span
+        data-glance-open-preview={presentationStatus === "open" ? "" : undefined}
+        className="flex min-w-0 items-center gap-1.5"
+      >
         <span
           data-glance-ready={display.kind === "ready-to-archive" ? "" : undefined}
           className="shrink-0 font-medium text-foreground"

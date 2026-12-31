@@ -598,7 +598,7 @@ function failedTarget(item: Item): string {
 }
 
 function needsYouRowButton(item: Item, title: string, context: FeedContext): ReactNode {
-  if (feedItemSection(item) === "failed") {
+  if (feedItemSection(item) === "failed" && !item.entry.incident) {
     const targetThreadId = failedTarget(item);
 
     return (
@@ -1519,6 +1519,47 @@ interface FeedRowProps extends FeedMemberProps {
   overlay?: ReactNode;
 }
 
+function AffectedSubchats({
+  failures,
+  openThread,
+}: {
+  failures: NonNullable<InboxEntry["affectedSubchats"]>;
+  openThread: FeedContext["openThread"];
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="ctf-affected">
+      <button
+        type="button"
+        className="ctf-affected-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} className="size-3.5" aria-hidden />
+        {plural(failures.length, "subchat")} affected
+      </button>
+      {expanded ? (
+        <ul>
+          {failures.map((failure) => (
+            <li key={failure.threadId}>
+              <button
+                type="button"
+                onClick={(event) =>
+                  openFromClick(event, (_split, intent) => openThread(failure.threadId, intent))
+                }
+              >
+                <strong>{failure.title}</strong>
+                <span>{failure.reason}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 function FeedRow({
   item,
   card = null,
@@ -1782,6 +1823,9 @@ function FeedRow({
           <ThreadUsage usage={context.usage} threadId={threadId} status={thread?.status} />
           {overlay}
         </div>
+        {entry.threadId === threadId && entry.affectedSubchats?.length ? (
+          <AffectedSubchats failures={entry.affectedSubchats} openThread={context.openThread} />
+        ) : null}
         <SubChats threadId={threadId} pinKey={ownerPinKey} context={context} />
       </div>
     </ThreadMenu>
@@ -3333,10 +3377,22 @@ export function InboxFeed({
     else if (outcome?.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
   };
 
+  const retryTargets = useMemo(() => {
+    const ids = rootItems.filter(isFailedFeedItem).flatMap((item) => {
+      const members = item.entry.incident?.members;
+
+      return members?.length
+        ? members.map((member) => member.failure?.threadId ?? member.threadId)
+        : [failedTarget(item)];
+    });
+
+    return [...new Set(ids)];
+  }, [rootItems]);
+
   const retryAll = async () => {
     setNotice(null);
     setOverlay(null);
-    const outcome = await inbox.retryAll(rootItems.filter(isFailedFeedItem).map(failedTarget));
+    const outcome = await inbox.retryAll(retryTargets);
 
     if (outcome.kind === "refused") setNotice(outcome.message);
     else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
@@ -4389,7 +4445,7 @@ export function InboxFeed({
             key === "failed" && count > 0 ? (
               <RetryAllButton
                 className="ctf-row-act ctf-heading-action"
-                count={count}
+                count={retryTargets.length}
                 onRetry={retryAll}
               />
             ) : null
@@ -4426,6 +4482,7 @@ export function InboxFeed({
       )}
       <ListMotion
         scopeKey="inbox"
+        activeId={effectiveActiveThreadId}
         motionOrder={motionOrder}
         orderFrozen={orderFreeze.frozen}
         className="ctf"

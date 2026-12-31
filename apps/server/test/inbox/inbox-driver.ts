@@ -9,9 +9,11 @@ import {
 } from "@omnyo/domain";
 import {
   groupHostDaemonEvents,
+  hostDaemonOnlineRpcResponseMessageSchema,
   type HostDaemonEventEnvelope,
 } from "@omnyo/host-daemon-contract";
-import { expect } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
+import { healthAnswer } from "../helpers/provider-model-catalogs.js";
 import { z } from "zod";
 import {
   internalAuthHeaders,
@@ -72,6 +74,30 @@ export function seedInboxWorld(
     providerThreadIds: new Map(),
     turnCounter: { value: 0 },
   };
+}
+
+export function answerRetryHealthChecks(world: InboxWorld): void {
+  const { hub } = world.harness;
+  const send = hub.requestHostOnlineRpc.bind(hub);
+
+  const rpc = vi
+    .spyOn(hub, "requestHostOnlineRpc")
+    .mockImplementation(async (args) => {
+      const { command, requestId } = args.message;
+
+      if (command.type !== "provider.health") return send(args);
+
+      return hostDaemonOnlineRpcResponseMessageSchema.parse({
+        type: "host-rpc.response",
+        requestId,
+        commandType: command.type,
+        ...healthAnswer("ready"),
+      });
+    });
+
+  onTestFinished(() => {
+    rpc.mockRestore();
+  });
 }
 
 export function seedChat(
