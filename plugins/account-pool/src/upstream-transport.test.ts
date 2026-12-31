@@ -438,12 +438,27 @@ it("ties wire events to one outgoing POST per overlapping handoff", async () => 
   }
 });
 
+it("accepts a native Request and returns a native Response on undici v8", async () => {
+  const target = await upstream();
+  const transport = createUpstreamTransport();
+  cleanups.push(transport.destroy);
+
+  const response = await transport.fetch(
+    new Request(target.url, { method: "POST", body: "hello" }),
+  );
+
+  expect(response).toBeInstanceOf(Response);
+  expect(await response.text()).toBe("OK");
+  expect(target.requests()).toBe(1);
+});
+
 it("configures explicit 5s IPv4 connect options on EnvHttpProxyAgent", async () => {
   const constructorCalls: unknown[] = [];
 
   try {
     vi.resetModules();
     vi.doMock("undici", () => ({
+      fetch: vi.fn(),
       EnvHttpProxyAgent: class MockEnvHttpProxyAgent {
         constructor(options: unknown) {
           constructorCalls.push(options);

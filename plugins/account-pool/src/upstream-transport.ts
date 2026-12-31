@@ -1,6 +1,94 @@
-import { EnvHttpProxyAgent } from "undici";
+import {
+  EnvHttpProxyAgent,
+  fetch as undiciFetch,
+  type Dispatcher,
+  type RequestInfo as UndiciRequestInfo,
+  type RequestInit as UndiciRequestInit,
+  type Response as UndiciResponse,
+} from "undici";
 import { z } from "zod";
 import type { codexRejectionRequestDiagnostic } from "./request-body.js";
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+function toUndiciHeaders(
+  base: HeadersInit | undefined,
+  override?: HeadersInit,
+): Array<[string, string]> {
+  const headers = new Headers(base);
+
+  if (override !== undefined) {
+    new Headers(override).forEach((value, name) => {
+      headers.set(name, value);
+    });
+  }
+
+  return [...headers.entries()];
+}
+
+function toUndiciFetchArgs(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  dispatcher: Dispatcher,
+): [UndiciRequestInfo, UndiciRequestInit] {
+  if (!(input instanceof Request)) {
+    const body = init?.body;
+    const isStream = body instanceof ReadableStream;
+
+    return [
+      input,
+      {
+        ...(init as UndiciRequestInit | undefined),
+        ...(init?.headers !== undefined
+          ? { headers: toUndiciHeaders(init.headers) }
+          : {}),
+        ...(isStream ? { duplex: "half" } : {}),
+        dispatcher,
+      },
+    ];
+  }
+
+  const body = init?.body !== undefined ? init.body : input.body;
+  const needsDuplex = body instanceof ReadableStream;
+
+  return [
+    input.url,
+    {
+      method: init?.method ?? input.method,
+      headers: toUndiciHeaders(input.headers, init?.headers),
+      signal: init?.signal ?? input.signal,
+      redirect: init?.redirect ?? input.redirect,
+      ...(body !== null && body !== undefined
+        ? {
+            body: body as UndiciRequestInit["body"],
+            ...(needsDuplex ? { duplex: "half" } : {}),
+          }
+        : {}),
+      dispatcher,
+    },
+  ];
+}
+
+function toNativeResponse(response: UndiciResponse): Response {
+  if (response instanceof Response) return response;
+
+  const headers = new Headers();
+
+  for (const [name, value] of response.headers.entries()) {
+    headers.append(name, value);
+  }
+
+  return new Response(
+    NULL_BODY_STATUSES.has(response.status)
+      ? null
+      : (response.body as BodyInit | null),
+    {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    },
+  );
+}
 
 export function createUpstreamTransport() {
   const dispatcher = new EnvHttpProxyAgent({
@@ -13,9 +101,13 @@ export function createUpstreamTransport() {
   });
 
   const upstreamFetch: typeof fetch = (input, init) => {
-    const options = { ...init, dispatcher };
+    const [undiciInput, undiciInit] = toUndiciFetchArgs(
+      input,
+      init,
+      dispatcher,
+    );
 
-    return fetch(input, options);
+    return undiciFetch(undiciInput, undiciInit).then(toNativeResponse);
   };
 
   return {

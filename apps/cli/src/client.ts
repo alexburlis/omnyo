@@ -26,9 +26,107 @@ import {
   type CreateThreadRequest,
   type SubmitRequest,
 } from "@omnyo/server-contract";
-import { Agent, EnvHttpProxyAgent, type Dispatcher } from "undici";
+import {
+  Agent,
+  EnvHttpProxyAgent,
+  fetch as undiciFetch,
+  type Dispatcher,
+  type RequestInfo as UndiciRequestInfo,
+  type RequestInit as UndiciRequestInit,
+  type Response as UndiciResponse,
+} from "undici";
 
 type CliRequestInit = RequestInit & { dispatcher?: Dispatcher };
+
+const NATIVE_GLOBAL_FETCH_SYMBOL = Symbol.for("omnyo.cli.nativeGlobalFetch.v1");
+
+const globalWithNativeFetch = globalThis as typeof globalThis & {
+  [NATIVE_GLOBAL_FETCH_SYMBOL]?: typeof fetch;
+};
+
+const nativeGlobalFetch = (globalWithNativeFetch[NATIVE_GLOBAL_FETCH_SYMBOL] ??=
+  globalThis.fetch);
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+function toUndiciHeaders(
+  base: HeadersInit | undefined,
+  override?: HeadersInit,
+): Array<[string, string]> {
+  const headers = new Headers(base);
+
+  if (override !== undefined) {
+    new Headers(override).forEach((value, name) => {
+      headers.set(name, value);
+    });
+  }
+
+  return [...headers.entries()];
+}
+
+function toUndiciFetchArgs(
+  input: RequestInfo | URL,
+  init: CliRequestInit | undefined,
+  dispatcher: Dispatcher,
+): [UndiciRequestInfo, UndiciRequestInit] {
+  if (!(input instanceof Request)) {
+    const body = init?.body;
+    const isStream = body instanceof ReadableStream;
+
+    return [
+      input,
+      {
+        ...(init as UndiciRequestInit | undefined),
+        ...(init?.headers !== undefined
+          ? { headers: toUndiciHeaders(init.headers) }
+          : {}),
+        ...(isStream ? { duplex: "half" } : {}),
+        dispatcher,
+      },
+    ];
+  }
+
+  const body = init?.body !== undefined ? init.body : input.body;
+  const needsDuplex = body instanceof ReadableStream;
+
+  return [
+    input.url,
+    {
+      method: init?.method ?? input.method,
+      headers: toUndiciHeaders(input.headers, init?.headers),
+      signal: init?.signal ?? input.signal,
+      redirect: init?.redirect ?? input.redirect,
+      ...(body !== null && body !== undefined
+        ? {
+            body: body as UndiciRequestInit["body"],
+            ...(needsDuplex ? { duplex: "half" } : {}),
+          }
+        : {}),
+      dispatcher,
+    },
+  ];
+}
+
+function toNativeResponse(response: UndiciResponse): Response {
+  if (response instanceof Response) return response;
+
+  const headers = new Headers();
+
+  for (const [name, value] of response.headers.entries()) {
+    headers.append(name, value);
+  }
+
+  return new Response(
+    NULL_BODY_STATUSES.has(response.status)
+      ? null
+      : (response.body as BodyInit | null),
+    {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    },
+  );
+}
 
 const CALLER_HEADER_ENV_NAMES = [
   [INBOX_CALLER_THREAD_HEADER, "OMNYO_THREAD_ID"],
@@ -198,15 +296,28 @@ function dispatchCliFetch(
     nextInit = { ...init, headers };
   }
 
-  const dispatcher = environmentProxyDispatcher();
+  const effectiveDispatcher =
+    nextInit?.dispatcher ?? environmentProxyDispatcher() ?? undefined;
 
-  if (dispatcher === null || nextInit?.dispatcher !== undefined) {
-    return fetch(input, nextInit);
+  if (
+    effectiveDispatcher === undefined ||
+    globalThis.fetch !== nativeGlobalFetch
+  ) {
+    const finalInit =
+      effectiveDispatcher !== undefined && nextInit?.dispatcher === undefined
+        ? { ...nextInit, dispatcher: effectiveDispatcher }
+        : nextInit;
+
+    return fetch(input, finalInit);
   }
 
-  const proxiedInit: CliRequestInit = { ...nextInit, dispatcher };
+  const [undiciInput, undiciInit] = toUndiciFetchArgs(
+    input,
+    nextInit,
+    effectiveDispatcher,
+  );
 
-  return fetch(input, proxiedInit);
+  return undiciFetch(undiciInput, undiciInit).then(toNativeResponse);
 }
 
 export function cliFetch(
