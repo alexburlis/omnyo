@@ -76,7 +76,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
-  type RefObject,
 } from "react";
 import {
   commandPillDismissedRangeEnd,
@@ -255,78 +254,6 @@ import {
   COMPOSER_SEND_BUTTON_CLASS,
   COMPOSER_TOOL_BUTTON_CLASS,
 } from "./composer-tool-button";
-
-const NARROW_ACTION_ROW_RETEST_STEP_PX = 16;
-
-function actionRowOverflow(leading: HTMLElement): number {
-  let overflow = leading.scrollWidth - leading.clientWidth;
-
-  for (const button of leading.querySelectorAll("button")) {
-    overflow = Math.max(overflow, button.scrollWidth - button.clientWidth);
-  }
-
-  return overflow;
-}
-
-function useActionRowLayout(
-  rowRef: RefObject<HTMLDivElement | null>,
-  enabled: boolean,
-) {
-  const [latchedWidth, setLatchedWidth] = useState<number | null>(null);
-  const awaitingResizeReportRef = useRef(false);
-
-  useLayoutEffect(() => {
-    const row = rowRef.current;
-
-    if (!enabled || row === null) return;
-
-    const leading = row.querySelector<HTMLElement>(
-      ":scope > [data-promptbox-expanded-only]",
-    );
-
-    if (leading === null) return;
-
-    let measuredWidth = 0;
-
-    const measure = () => {
-      const width = row.clientWidth;
-
-      if (width === 0 || width === measuredWidth) return;
-      measuredWidth = width;
-
-      if (latchedWidth === null) {
-        if (actionRowOverflow(leading) <= 1) return;
-      } else if (width < latchedWidth + NARROW_ACTION_ROW_RETEST_STEP_PX) {
-        return;
-      }
-
-      const next = latchedWidth === null ? width : null;
-
-      awaitingResizeReportRef.current = next === null;
-      setLatchedWidth(next);
-    };
-
-    if (typeof ResizeObserver === "undefined") {
-      if (awaitingResizeReportRef.current) {
-        awaitingResizeReportRef.current = false;
-      } else {
-        measure();
-      }
-
-      return;
-    }
-
-    awaitingResizeReportRef.current = false;
-
-    const observer = new ResizeObserver(() => measure());
-
-    observer.observe(row);
-
-    return () => observer.disconnect();
-  }, [enabled, latchedWidth, rowRef]);
-
-  return enabled && latchedWidth !== null;
-}
 
 const PROMPTBOX_SELECTION_REVEAL_MARGIN = 12;
 
@@ -1836,10 +1763,8 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
 
   const showCompactLayout = compactRequested && readySuggestion === null;
 
-  const narrowActionRow = useActionRowLayout(
-    actionRowRef,
-    !showCompactLayout && !isCompactViewport && plusMenu !== "attachments",
-  );
+  const toolbarEnabled =
+    !showCompactLayout && !replyField && plusMenu === "inline";
 
   const editorPlaceholder = suggestionOverlayShown ? "" : effectivePlaceholder;
   const placeholderRef = useLatestRef(editorPlaceholder);
@@ -5692,12 +5617,9 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
               <ComposerToolbar
                 rowRef={actionRowRef}
                 arranged
-                enabled={
-                  !showCompactLayout && !replyField && plusMenu === "inline"
-                }
-                narrow={
-                  footerStart != null && (isCompactViewport || narrowActionRow)
-                }
+                enabled={toolbarEnabled}
+                voiceActive={showVoiceActionGroup}
+                narrow={footerStart != null && isCompactViewport}
               >
                 <div
                   ref={actionRowRef}
@@ -5706,7 +5628,6 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
                     "relative flex min-w-0 shrink-0 select-none flex-row flex-nowrap items-center gap-1 pb-2 pl-3.5 pr-3.25 pt-1.5",
                     !showCompactLayout &&
                       "min-h-11.5 max-md:min-h-9 max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1 max-md:pt-0 max-md:pointer-coarse:min-h-11",
-                    narrowActionRow && "flex-wrap",
                     showCompactLayout && "flex-nowrap gap-0 p-0 pr-2",
                     showCompactLayout &&
                       showVoiceActionGroup &&
@@ -5748,13 +5669,8 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
                       data-composer-side="left"
                       data-promptbox-standard-actions=""
                       className={cn(
-                        "flex min-w-0 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
-                        "overflow-x-auto overscroll-x-contain [scrollbar-width:none]",
-                        narrowActionRow
-                          ? "basis-full empty:hidden"
-                          : plusMenu === "attachments"
-                            ? "flex-1"
-                            : "flex-1 md:flex-initial",
+                        "flex min-w-0 flex-1 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
+                        "overflow-x-auto overscroll-x-contain [scrollbar-width:none] has-[~[data-composer-side=right]_[data-composer-shrinkable]]:flex-none",
                         showVoiceActionGroup
                           ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                           : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
@@ -5792,15 +5708,11 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
                       "ml-auto flex shrink-0 flex-row flex-nowrap items-center justify-end gap-1 transition-[opacity,translate] motion-reduce:transition-none max-md:flex-nowrap max-md:gap-0",
                       showCompactLayout
                         ? "max-w-full flex-none"
-                        : narrowActionRow
-                          ? "min-w-0 shrink basis-full"
+                        : toolbarEnabled
+                          ? "has-[[data-composer-shrinkable]]:flex-1 has-[[data-composer-shrinkable]]:shrink"
                           : "md:flex-auto",
                       !showCompactLayout &&
                         "min-w-0 overflow-x-auto [scrollbar-width:none] justify-end-safe",
-                      !showCompactLayout &&
-                        isCompactViewport &&
-                        threadDetails &&
-                        "min-w-0 max-w-[65%]",
                       showVoiceActionGroup
                         ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                         : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
@@ -5826,10 +5738,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
                       submitAccessory
                     ) : (
                       <>
-                        <ComposerRailExtras
-                          fillsRow={narrowActionRow}
-                          pinned={statusActions}
-                        >
+                        <ComposerRailExtras pinned={statusActions}>
                           {submitAccessory}
                         </ComposerRailExtras>
                         <ComposerActionsSlot

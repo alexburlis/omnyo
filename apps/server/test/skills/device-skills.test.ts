@@ -29,6 +29,7 @@ import { hashSkillTreeEntries } from "../../src/services/skills/injected-skills.
 import {
   offlineSkills,
   readDeviceSkill,
+  resolveDeviceCandidates,
   resolveDeviceSkills,
 } from "../../src/services/skills/device-skills.js";
 import { validateQueuedSkills } from "../../src/services/skills/skill-selections.js";
@@ -534,3 +535,74 @@ it("keeps fast and slow inventories while bounding a stalled machine to one scan
     }
   });
 });
+
+it.each(["source", "target", "neither"] as const)(
+  "honors access at completion when sharing changes during discovery on %s",
+  async (side) => {
+    await withTestHarness(async (harness) => {
+      const { deps } = harness;
+      const target = seedHostSession(deps);
+      const source = seedHostSession(deps);
+      const progress = vi.fn();
+      let answered = false;
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: source.host.id,
+        sessionId: source.session.id,
+        handle: ({ command }) => {
+          if (command.type !== "host.device_skills")
+            throw new Error(command.type);
+
+          if (side !== "neither")
+            setHostSharing(deps, {
+              hostId: (side === "source" ? source : target).host.id,
+              hostOwnerUserId: LOCAL_OWNER_USER_ID,
+              audience: "workspace",
+              allowedUserIds: [],
+              principal: { userId: LOCAL_OWNER_USER_ID, role: "owner" },
+            });
+
+          answered = true;
+
+          return {
+            ok: true,
+            result: {
+              skills: [
+                {
+                  id: "skill_" + "a".repeat(64),
+                  name: "private-skill",
+                  description: null,
+                },
+              ],
+            },
+          };
+        },
+      });
+
+      try {
+        const skills = await resolveDeviceCandidates(
+          deps,
+          target.host.id,
+          LOCAL_OWNER_USER_ID,
+          false,
+          progress,
+        );
+
+        expect(responder.requests).toHaveLength(1);
+        expect(answered).toBe(true);
+
+        if (side === "neither") {
+          expect(skills.map((skill) => skill.name)).toEqual(["private-skill"]);
+          expect(progress).toHaveBeenCalledWith(skills, false);
+          expect(progress).toHaveBeenCalledWith([], false);
+        } else {
+          expect(skills).toEqual([]);
+
+          for (const [batch] of progress.mock.calls) expect(batch).toEqual([]);
+        }
+      } finally {
+        responder.unregister();
+      }
+    });
+  },
+);

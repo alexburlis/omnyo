@@ -1,4 +1,4 @@
-import { excluded, sessionHash } from "./exclusions.js";
+import { excluded, fileSessionId, sessionHash } from "./exclusions.js";
 import type {
   ExperimentalPluginRpcHandlerContext,
   PluginApi,
@@ -33,6 +33,7 @@ import {
   mainRepositoryPaths,
   planChatStatus,
   plannedProjects,
+  ProjectPlanner,
   PROJECTS_CHANGED_REASON,
   selectionPlan,
   withRealMainRepository,
@@ -291,14 +292,18 @@ export function createChatImporter(api: PluginApi) {
     hostId: string,
     projectPaths: readonly string[],
     method: "scan" | "liveScan" = "scan",
+    fileState?: HostState,
   ): Promise<HostState> {
-    const known = states.get(hostId);
+    const known = fileState ?? states.get(hostId);
 
     const unresolved = projectPaths.filter(
       (path) => known === undefined || !known.realPaths.has(path),
     );
 
     if (known !== undefined && unresolved.length === 0) return known;
+
+    // SAFETY: A project change during a single-file import must never trigger discovery.
+    if (fileState) throw new ChatImportError(PROJECTS_CHANGED_REASON);
 
     const { state } = await scan(
       hostId,
@@ -311,9 +316,15 @@ export function createChatImporter(api: PluginApi) {
     return state;
   }
 
-  async function projectsOnHost(hostId: string) {
+  async function projectsOnHost(hostId: string, fileState?: HostState) {
     const projects = await listProjects();
-    const state = await hostState(hostId, hostLocalPaths(projects, hostId));
+
+    const state = await hostState(
+      hostId,
+      hostLocalPaths(projects, hostId),
+      "scan",
+      fileState,
+    );
 
     return { projects, state };
   }
@@ -392,7 +403,92 @@ export function createChatImporter(api: PluginApi) {
     });
   }
 
-  async function readSource(input: LiveSource, signal?: AbortSignal) {
+  async function codexFile(
+    sourcePath: string,
+    requestedHost: string | undefined,
+    apply: boolean,
+  ) {
+    const {
+      host: { id: hostId },
+    } = await resolveHost(requestedHost);
+
+    const sourceProviderThreadId = fileSessionId("codex", sourcePath);
+
+    if (!sourceProviderThreadId)
+      throw new ChatImportError("Choose a Codex rollout JSONL file.");
+
+    const source = {
+      providerId: "codex" as const,
+      sourcePath,
+      sourceProviderThreadId,
+      hostId,
+    };
+
+    const denied = authorize(hostId, source);
+    const projects = await listProjects();
+
+    const [output, claims] = await Promise.all([
+      host.call(
+        "scan",
+        {
+          codexFile: sourcePath,
+          exclusions: denied,
+          resolvePaths: hostLocalPaths(projects, hostId),
+        },
+        { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS },
+      ),
+      loadClaims(hostId, "codex"),
+    ]);
+
+    const chat = output.chats[0];
+
+    if (
+      output.chats.length !== 1 ||
+      !chat ||
+      chat.client !== "cli" ||
+      chat.providerId !== "codex" ||
+      chat.sourcePath !== sourcePath ||
+      chat.sourceProviderThreadId !== sourceProviderThreadId
+    )
+      throw new ChatImportError("This Codex CLI chat is unavailable.");
+    authorize(hostId, chat);
+
+    const context = { homeDir: output.homeDir, roots: output.roots };
+
+    const realPaths = new Map(
+      output.resolvedPaths.map(({ path, realPath }) => [path, realPath]),
+    );
+
+    const key = chatKey("codex", sourceProviderThreadId);
+
+    const plan = planChatStatus(
+      chat,
+      claimIndex({ codex: claims, "claude-code": [] }),
+      context,
+    );
+
+    if (plan.status !== "ready") return { key, project: null, ...plan };
+
+    const project = new ProjectPlanner(
+      plannedProjects(projects, hostId, realPaths),
+      context,
+    ).target(withRealMainRepository(chat, realPaths));
+
+    if (!apply) return { key, project, ...plan };
+
+    const result = await importChat(
+      { ...source, project },
+      { context, realPaths },
+    );
+
+    return { key, project, ...result };
+  }
+
+  async function readSource(
+    input: LiveSource,
+    signal?: AbortSignal,
+    fileState?: HostState,
+  ) {
     const { hostId, providerId, sourcePath, sourceProviderThreadId } = input;
 
     const [read, claims, { projects, state }] = await Promise.all([
@@ -407,10 +503,11 @@ export function createChatImporter(api: PluginApi) {
         { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS, signal },
       ),
       loadClaims(hostId, providerId),
-      projectsOnHost(hostId),
+      projectsOnHost(hostId, fileState),
     ]);
 
     if (
+      (fileState !== undefined && read.summary.client !== "cli") ||
       read.summary.sourcePath !== sourcePath ||
       read.summary.providerId !== providerId ||
       read.summary.sourceProviderThreadId !== sourceProviderThreadId
@@ -604,7 +701,10 @@ export function createChatImporter(api: PluginApi) {
     };
   }
 
-  async function importChat(input: ImportChatInput): Promise<ImportChatOutput> {
+  async function importChat(
+    input: ImportChatInput,
+    fileState?: HostState,
+  ): Promise<ImportChatOutput> {
     const progress: ImportProgress = {
       projectId: null,
       createdProject: false,
@@ -615,7 +715,12 @@ export function createChatImporter(api: PluginApi) {
     try {
       const { host: selected } = await resolveHost(input.hostId);
 
-      const { read, plan, projects } = await readSource(input);
+      const { read, plan, projects } = await readSource(
+        input,
+        undefined,
+        fileState,
+      );
+
       progress.omittedTurns = read.omittedTurns;
       progress.skippedLines = read.skippedLines;
 
@@ -638,6 +743,8 @@ export function createChatImporter(api: PluginApi) {
       const located = await hostState(
         selected.id,
         mainRepositoryPaths([read.summary]),
+        "scan",
+        fileState,
       );
 
       const target = checkTarget(
@@ -705,7 +812,7 @@ export function createChatImporter(api: PluginApi) {
     }
   }
 
-  return { hosts, preview, importChat, live, readLive, setLive };
+  return { hosts, preview, importChat, codexFile, live, readLive, setLive };
 }
 
 export default function chatImporterPlugin(api: PluginApi): void {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import { useRef } from "react";
 import { Provider } from "jotai";
-import { arrangement } from "./composer-layout";
+import { arrangement, selectOverflowedTools } from "./composer-layout";
 import {
   cleanup,
   fireEvent,
@@ -8,7 +9,7 @@ import {
   screen,
   act,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ComposerToolbar,
   ComposerControl,
@@ -264,4 +265,448 @@ it("reorders in the same lane from the keyboard without losing focus", () => {
     "Choose modelAttach",
   );
   expect(document.activeElement).toBe(attach);
+});
+
+describe("selectOverflowedTools", () => {
+  const makeTool = (
+    id: string,
+    width: number,
+    options: {
+      fold?: boolean;
+      required?: boolean;
+      side?: "left" | "right";
+    } = {},
+  ) => ({
+    id,
+    width,
+    fold: options.fold ?? false,
+    required: options.required,
+    side: options.side ?? "right",
+  });
+
+  it("keeps all tools inline when everything fits and folds in priority order as width shrinks", () => {
+    const tools = [
+      makeTool("Add", 28, { side: "left" }),
+      makeTool("Model", 80, { side: "left" }),
+      makeTool("Chat details", 40, { fold: true }),
+      makeTool("Session options", 40, { fold: true }),
+      makeTool("Compaction", 40, { fold: true }),
+      makeTool("Context", 40, { fold: true }),
+      makeTool("Machine", 40, { fold: true }),
+      makeTool("Plugin status", 40, { fold: true }),
+      makeTool("Dev servers", 40),
+      makeTool("Plugin inline", 40),
+      makeTool("Terminal", 40),
+      makeTool("Fast mode", 28, { side: "left" }),
+      makeTool("Permissions", 28),
+      makeTool("Voice", 28),
+      makeTool("More", 28),
+      makeTool("Send", 32),
+    ];
+
+    expect(
+      selectOverflowedTools({
+        availableWidth: 1000,
+        fixedExtraWidth: 0,
+        gap: 4,
+        tools,
+        previousOverflowed: new Set(),
+      }).size,
+    ).toBe(0);
+
+    const expectedFoldOrder = [
+      "Chat details",
+      "Session options",
+      "Compaction",
+      "Context",
+      "Machine",
+      "Plugin status",
+      "Dev servers",
+      "Plugin inline",
+      "Terminal",
+      "Fast mode",
+      "Permissions",
+      "Voice",
+    ];
+
+    const total = (kept: typeof tools) => {
+      const left = kept.filter((t) => t.side === "left" && t.width > 0).length;
+
+      const right = kept.filter(
+        (t) => t.side === "right" && t.width > 0,
+      ).length;
+
+      return (
+        kept.reduce((sum, t) => sum + t.width, 0) +
+        Math.max(0, left - 1) * 4 +
+        Math.max(0, right - 1) * 4 +
+        (left > 0 && right > 0 ? 4 : 0)
+      );
+    };
+
+    for (
+      let foldCount = 1;
+      foldCount <= expectedFoldOrder.length;
+      foldCount++
+    ) {
+      const shouldFold = new Set(expectedFoldOrder.slice(0, foldCount));
+      const keptTools = tools.filter((t) => !shouldFold.has(t.id));
+      const budget = total(keptTools);
+
+      const overflowed = selectOverflowedTools({
+        availableWidth: budget,
+        fixedExtraWidth: 0,
+        gap: 4,
+        tools,
+        previousOverflowed: new Set(),
+      });
+
+      expect([...overflowed].sort()).toEqual([...shouldFold].sort());
+    }
+  });
+
+  it("never auto-folds the four essential controls or required controls", () => {
+    const tools = [
+      makeTool("Add", 28, { side: "left" }),
+      makeTool("Model", 80, { side: "left" }),
+      makeTool("Custom required", 60, { required: true }),
+      makeTool("Voice", 28),
+      makeTool("More", 28),
+      makeTool("Send", 32),
+    ];
+
+    expect([
+      ...selectOverflowedTools({
+        availableWidth: 10,
+        fixedExtraWidth: 0,
+        gap: 4,
+        tools,
+        previousOverflowed: new Set(),
+      }),
+    ]).toEqual(["Voice"]);
+
+    expect([
+      ...selectOverflowedTools({
+        availableWidth: 500,
+        fixedExtraWidth: 0,
+        gap: 4,
+        tools,
+        previousOverflowed: new Set(),
+        forceFoldAll: true,
+      }),
+    ]).toEqual(["Voice"]);
+  });
+
+  it("enforces strict monotonicity when a wide higher-priority control overflows", () => {
+    const tools = [
+      makeTool("Add", 28, { side: "left" }),
+      makeTool("Model", 80, { side: "left" }),
+      makeTool("Machine", 100, { fold: true }),
+      makeTool("Context", 20, { fold: true }),
+      makeTool("More", 28),
+      makeTool("Send", 32),
+    ];
+
+    const overflowed = selectOverflowedTools({
+      availableWidth: 220,
+      fixedExtraWidth: 0,
+      gap: 4,
+      tools,
+      previousOverflowed: new Set(),
+    });
+
+    expect([...overflowed].sort()).toEqual(["Context", "Machine"]);
+  });
+
+  it("applies hysteresis before unfolding previously folded controls", () => {
+    const tools = [
+      makeTool("Add", 28, { side: "left" }),
+      makeTool("Model", 80, { side: "left" }),
+      makeTool("Voice", 28),
+      makeTool("More", 28),
+      makeTool("Send", 32),
+    ];
+
+    expect([
+      ...selectOverflowedTools({
+        availableWidth: 215,
+        fixedExtraWidth: 0,
+        gap: 4,
+        tools,
+        previousOverflowed: new Set(["Voice"]),
+        unfoldHysteresisPx: 8,
+      }),
+    ]).toEqual(["Voice"]);
+
+    expect(
+      selectOverflowedTools({
+        availableWidth: 220,
+        fixedExtraWidth: 0,
+        gap: 4,
+        tools,
+        previousOverflowed: new Set(["Voice"]),
+        unfoldHysteresisPx: 8,
+      }).size,
+    ).toBe(0);
+  });
+
+  it("keeps zero-width inline controls from blocking the prefix", () => {
+    const tools = [
+      makeTool("Add", 28, { side: "left" }),
+      makeTool("Model", 80, { side: "left" }),
+      makeTool("Dev servers", 0),
+      makeTool("Machine", 40, { fold: true }),
+      makeTool("More", 28),
+      makeTool("Send", 32),
+    ];
+
+    expect(
+      selectOverflowedTools({
+        availableWidth: 230,
+        fixedExtraWidth: 0,
+        gap: 4,
+        tools,
+        previousOverflowed: new Set(),
+      }).size,
+    ).toBe(0);
+  });
+});
+
+function installMockResizeObserver() {
+  const callbacks = new Set<() => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class implements ResizeObserver {
+      constructor(readonly callback: ResizeObserverCallback) {}
+      readonly trigger = () => this.callback([], this);
+      observe() {
+        callbacks.add(this.trigger);
+      }
+      unobserve() {}
+      disconnect() {
+        callbacks.delete(this.trigger);
+      }
+    },
+  );
+
+  return {
+    trigger() {
+      act(() => {
+        for (const callback of [...callbacks]) callback();
+      });
+    },
+    restore() {
+      vi.unstubAllGlobals();
+    },
+  };
+}
+
+function OverflowToolbarHarness({ required = false }: { required?: boolean }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  return (
+    <Provider>
+      <ComposerToolbar enabled arranged narrow={false} rowRef={rowRef}>
+        <div ref={rowRef} data-promptbox-action-row="">
+          <div data-composer-side="left">
+            <ComposerLane side="left" />
+          </div>
+          <div data-composer-side="right">
+            <ComposerLane side="right" />
+          </div>
+          <ComposerControl name="Add">
+            <button type="button">Add</button>
+          </ComposerControl>
+          <ComposerControl name="Model" shrinkable>
+            <button type="button">Model</button>
+          </ComposerControl>
+          <ComposerControl name="Machine" fold>
+            <button type="button">Machine</button>
+          </ComposerControl>
+          <ComposerControl name="Dev servers">
+            <button type="button">Dev servers</button>
+          </ComposerControl>
+          <ComposerControl name="Voice">
+            <button type="button">Voice</button>
+          </ComposerControl>
+          <ComposerRailExtras>{null}</ComposerRailExtras>
+          <ComposerControl name="Send" required={required}>
+            <button type="button">{required ? "Stop" : "Send"}</button>
+          </ComposerControl>
+        </div>
+      </ComposerToolbar>
+    </Provider>
+  );
+}
+
+it("reserves the inline Stop width even when Send was hidden", () => {
+  localStorage.setItem(
+    "omnyo.composer.layout",
+    JSON.stringify({
+      left: ["Add", "Model"],
+      right: ["Voice", "More"],
+      hidden: ["Send"],
+      more: ["Dev servers", "Machine"],
+    }),
+  );
+  const resize = installMockResizeObserver();
+
+  const widths: Record<string, number> = {
+    Add: 28,
+    Model: 80,
+    Voice: 28,
+    More: 28,
+    Send: 32,
+  };
+
+  const width = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-promptbox-action-row")
+        ? 190
+        : (widths[this.dataset.toolId ?? ""] ?? 0);
+    });
+
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.clientWidth, 28);
+    });
+
+  try {
+    const view = render(<OverflowToolbarHarness />);
+    resize.trigger();
+    expect(button("Voice")).toBeTruthy();
+    view.rerender(<OverflowToolbarHarness required />);
+    resize.trigger();
+    expect(button("Stop")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voice" })).toBeNull();
+    fireEvent.click(button("More composer controls"));
+    expect(button("Voice").closest('[role="dialog"]')).toBeTruthy();
+  } finally {
+    resize.restore();
+    width.mockRestore();
+    rect.mockRestore();
+  }
+});
+
+it("folds tools progressively into More, skips overflowed items on keyboard reorder, keeps More open for portaled overlays, and restores with hysteresis", () => {
+  let rowWidth = 400;
+
+  const widths: Record<string, number> = {
+    Add: 28,
+    Model: 80,
+    Machine: 60,
+    "Dev servers": 60,
+    Voice: 28,
+    More: 28,
+    Send: 32,
+  };
+
+  const widthOf = (el: Element): number => {
+    if (el.hasAttribute("data-promptbox-action-row")) return rowWidth;
+
+    const id = el.getAttribute("data-tool-id");
+
+    return id ? (widths[id] ?? 0) : 0;
+  };
+
+  const clientWidth = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return widthOf(this);
+    });
+
+  const offsetWidth = vi
+    .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return widthOf(this);
+    });
+
+  const scrollWidth = vi
+    .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return widthOf(this);
+    });
+
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, widthOf(this), 28);
+    });
+
+  const resize = installMockResizeObserver();
+
+  try {
+    render(<OverflowToolbarHarness />);
+
+    const modelWrapper = button("Model").closest<HTMLElement>(
+      "[data-composer-shrinkable]",
+    );
+
+    expect(modelWrapper).toBeTruthy();
+    expect(modelWrapper?.classList.contains("shrink")).toBe(true);
+    expect(modelWrapper?.classList.contains("max-w-full")).toBe(true);
+
+    expect(button("Machine")).toBeTruthy();
+    expect(button("Dev servers")).toBeTruthy();
+    expect(button("Voice")).toBeTruthy();
+
+    button("Machine").focus();
+    rowWidth = 230;
+    resize.trigger();
+    expect(document.activeElement).toBe(button("More composer controls"));
+    expect(screen.queryByRole("button", { name: "Machine" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Dev servers" })).toBeNull();
+    expect(button("Add")).toBeTruthy();
+    expect(button("Model")).toBeTruthy();
+    expect(button("Voice")).toBeTruthy();
+    expect(button("More composer controls")).toBeTruthy();
+    expect(button("Send")).toBeTruthy();
+
+    const voice = button("Voice");
+    voice.focus();
+    fireEvent.keyDown(voice, {
+      key: "ArrowLeft",
+      altKey: true,
+      shiftKey: true,
+    });
+    expect(voice.closest('[data-composer-side="right"]')).toBeTruthy();
+
+    fireEvent.click(button("More composer controls"));
+    expect(button("Machine").closest('[role="dialog"]')).toBeTruthy();
+    expect(button("Dev servers").closest('[role="dialog"]')).toBeTruthy();
+
+    const portalOverlay = document.createElement("div");
+    portalOverlay.setAttribute("data-omnyo-portaled-overlay", "");
+    const option = document.createElement("button");
+    option.textContent = "Nested choice";
+    portalOverlay.appendChild(option);
+    document.body.appendChild(portalOverlay);
+
+    try {
+      fireEvent.pointerDown(option, { button: 0 });
+      fireEvent.click(option);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    } finally {
+      portalOverlay.remove();
+    }
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    rowWidth = 280;
+    resize.trigger();
+    expect(screen.queryByRole("button", { name: "Dev servers" })).toBeNull();
+
+    rowWidth = 290;
+    resize.trigger();
+    expect(button("Dev servers")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Machine" })).toBeNull();
+  } finally {
+    resize.restore();
+    clientWidth.mockRestore();
+    offsetWidth.mockRestore();
+    scrollWidth.mockRestore();
+    rect.mockRestore();
+  }
 });

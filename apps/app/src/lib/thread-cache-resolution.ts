@@ -37,7 +37,10 @@ export function threadEntryMapFor(
 export function lookupCachedThread(
   queryClient: QueryClient,
   threadId: string,
-): Thread | null {
+):
+  | (Thread &
+      Partial<Pick<ThreadListEntry, "environmentHostId" | "serviceTier">>)
+  | null {
   const detail = queryClient.getQueryData<Thread>(threadQueryKey(threadId));
 
   if (detail !== undefined) return detail;

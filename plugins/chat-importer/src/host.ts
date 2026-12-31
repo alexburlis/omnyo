@@ -14,6 +14,7 @@ import {
   chatImporterHostSignals,
   LIVE_WINDOW_MS,
   readChatOutputSchema,
+  type FileScanInput,
   type NativeChatSummary,
   type NativeProviderId,
   type ReadChatInput,
@@ -50,6 +51,7 @@ import {
   type NativeHostEnvironment,
   type NativeRoots,
 } from "./native/paths.js";
+import { mainRepositoryPaths } from "./service.js";
 import { describeCwd } from "./native/project-root.js";
 
 const DAY_MS = 86_400_000;
@@ -120,6 +122,7 @@ async function scanStoreFiles(
   denied: ReadonlySet<string>,
   signal?: AbortSignal,
   canonicalStore?: string,
+  includeTitles = true,
 ): Promise<ScanEntry[]> {
   if (files.length === 0) return [];
   const emptyTitles = new Map<string, string>();
@@ -192,7 +195,7 @@ async function scanStoreFiles(
 
         let chat = result.chat;
 
-        if (providerId === "codex") {
+        if (providerId === "codex" && includeTitles) {
           titles ??= readCodexTitleIndex(path.dirname(storePath), signal);
           const title = (await titles).get(chat.sourceProviderThreadId);
 
@@ -327,6 +330,60 @@ async function liveStore(
     canonicalPath === path.join(config, path.basename(storePath))
     ? { providerId, storePath, canonicalPath }
     : null;
+}
+
+async function scanCodexFile(
+  environment: NativeHostEnvironment,
+  input: FileScanInput,
+  signal?: AbortSignal,
+): Promise<ScanOutput> {
+  const roots = resolveNativeRoots(environment);
+  const storePath = codexSessionsDir(roots.codexHome);
+  const source = input.codexFile;
+
+  if (
+    !path.isAbsolute(source) ||
+    source !== path.resolve(source) ||
+    !isPathInside(storePath, source) ||
+    !fileSessionId("codex", source)
+  )
+    throw new Error(
+      "Choose an absolute Codex rollout path under CODEX_HOME/sessions.",
+    );
+
+  const store = await liveStore("codex", storePath);
+
+  if (!store) throw identityRefusal();
+
+  const denied = new Set(input.exclusions);
+
+  // INVARIANT: A file preview skips directory traversal, title indexing and the recency cutoff.
+  const entries = await scanStoreFiles(
+    environment,
+    "codex",
+    storePath,
+    [source],
+    0,
+    denied,
+    signal,
+    store.canonicalPath,
+    false,
+  );
+
+  const outcome = entries[0]?.outcome;
+
+  if (outcome?.kind !== "chat") throw identityRefusal();
+
+  return scanResult(
+    roots,
+    { codex: roots.codexHome, claude: roots.claudeConfigDir },
+    entries,
+    denied,
+    await resolveRequestedPaths([
+      ...input.resolvePaths,
+      ...mainRepositoryPaths([outcome.chat]),
+    ]),
+  );
 }
 
 async function scanLiveChats(
@@ -575,7 +632,9 @@ export function createChatImporterHostEntry(
         return null;
       },
       scan: (input, context) =>
-        scanNativeChats(environment, input, context.signal),
+        "codexFile" in input
+          ? scanCodexFile(environment, input, context.signal)
+          : scanNativeChats(environment, input, context.signal),
       readChat: (input, context) =>
         readNativeChat(environment, input, context.signal),
     },

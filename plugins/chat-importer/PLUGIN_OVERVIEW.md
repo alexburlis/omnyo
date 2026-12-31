@@ -23,10 +23,11 @@ Chats that Omnyo ran itself, scripted runs such as `codex exec`, and subagent lo
 
 Use it from first-run onboarding, from the plugin settings page, or from the CLI:
 
+- `omnyo chat-import file "$ROLLOUT_PATH"` previews one Codex CLI session of any age. Use the absolute path of a rollout JSONL inside the selected machine’s Codex sessions folder. Add `--apply` to import an idle copy.
 - `omnyo chat-import scan --days 7` counts and lists chats from the last 7 days.
 - `omnyo chat-import run` imports every ready chat, one at a time. Add `--chat PROVIDER:ID` to import only specific chats.
 
-Add `--json` to either command for machine-readable output.
+Add `--json` to any command for machine-readable output.
 
 ## Requirements
 

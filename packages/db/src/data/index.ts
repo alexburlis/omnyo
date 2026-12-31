@@ -101,6 +101,7 @@ export {
   countLiveThreadsInEnvironment,
   countThreads,
   countNonDeletedAssignedChildThreads,
+  getPreparingThreadIdleMove,
   getThread,
   getThreadExecutionOverride,
   hasActiveThreadAttention,
@@ -747,6 +748,7 @@ export * from "./usage-telemetry.js";
 
 export {
   createResourceGrant,
+  hasActiveHostUseGrant,
   getResourceGrant,
   updateResourceGrantPermission,
   listActiveResourceGrants,
