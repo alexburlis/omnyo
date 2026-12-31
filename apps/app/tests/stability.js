@@ -1,5 +1,8 @@
 import { assertStableTransition } from "@omnyo/plugin-sdk/testing/app";
 import { checkProjectRefresh } from "../../../plugins/tasks/tests/project-refresh";
+import { checkBoardMove } from "../../../plugins/tasks/tests/board-stability";
+import { mountProjectBoard } from "../../../plugins/tasks/tests/project-board";
+import { mountWorkBoard } from "../../../plugins/tasks/tests/work-board";
 import { nextFrame } from "./overlay-interactions.mjs";
 
 /** A single bad frame must fail even when no React commit sees it. */
@@ -45,11 +48,58 @@ async function proveDetector(style, reason) {
   throw new Error("Missed deliberate defect: " + reason);
 }
 
+/** A recovered visual jump on an unrelated card must fail the board check. */
+async function proveBoardDetector(reason) {
+  try {
+    await checkBoardMove(
+      (commit, browser) => {
+        const fixture = mountProjectBoard(commit, browser);
+
+        return {
+          ...fixture,
+          async refresh(confirmed) {
+            await fixture.refresh(confirmed);
+
+            if (confirmed) return;
+            const neighbor = document.querySelector(fixture.neighbor);
+            const lane = neighbor.closest("[data-board-column]");
+            const top = lane.scrollTop;
+
+            if (reason === "lane scroll changed") lane.scrollTop = 0;
+            else neighbor.style.transform = "translateY(12px)";
+            await nextFrame();
+            lane.scrollTop = top;
+            neighbor.style.removeProperty("transform");
+          },
+        };
+      },
+      true,
+      true,
+    );
+  } catch (error) {
+    if (
+      error.message.includes("stale refresh while saving, frame") &&
+      error.message.includes(reason)
+    )
+      return reason;
+    throw error;
+  }
+
+  throw new Error("Missed deliberate board jump");
+}
+
 export async function checkStability() {
   await document.fonts.ready;
   await checkProjectRefresh(true);
 
+  for (const mount of [mountProjectBoard, mountWorkBoard]) {
+    await checkBoardMove(mount, true, true);
+    await checkBoardMove(mount, false, true);
+  }
+
   return [
+    await proveBoardDetector("card y moved"),
+    await proveBoardDetector("lane scroll changed"),
     await proveDetector(null, "lost focus"),
     await proveDetector({ opacity: "0.5" }, "opacity dropped"),
     await proveDetector({ transform: "translateY(12px)" }, "y moved"),

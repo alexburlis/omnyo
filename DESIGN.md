@@ -293,6 +293,13 @@ cached state through settling. Keep the first failure even if the UI recovers.
 See [Tasks project refresh](plugins/tasks/tests/project-refresh.tsx) for a shared
 fixture using `assertStableTransition` from `@omnyo/plugin-sdk/testing/app`.
 
+For [Tasks board moves](plugins/tasks/tests/board-stability.ts), keep one card in
+its new lane through reconnect and confirmation. A drag preview may coexist
+with the source while dragging. Only a rejected move may return the card to
+its original lane, once. Keep the focused card in an unaffected lane visible
+and stationary, preserving its scroll offset. Exercise both boards in
+`pnpm run check:stability`.
+
 ### Guards
 
 - `apps/app/src/components/ui/theme.test.ts` compares the generated durations

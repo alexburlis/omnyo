@@ -399,6 +399,8 @@ async function run() {
     );
 
     assert.deepEqual(defects, [
+      "card y moved",
+      "lane scroll changed",
       "lost focus",
       "opacity dropped",
       "y moved",
@@ -407,7 +409,7 @@ async function run() {
     ]);
     assert.equal(host.isVisible(), false);
     console.log(
-      "Tasks project refresh stable. Detected deliberate defects:",
+      "Tasks project refresh and both board moves stable. Detected deliberate defects:",
       defects,
     );
   }
