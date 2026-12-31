@@ -23,6 +23,7 @@ import {
   readChunk,
   readOriginCheckout,
   recordUnsavedWork,
+  relayDigest,
   relayRoot,
   removeCopy,
   removeOriginCheckout,
@@ -165,6 +166,12 @@ export default experimental_defineHostEntry({
       });
 
       return { ok: true as const };
+    },
+    relayDigest(input, context) {
+      return relayDigest(
+        relayFile(context.experimental_paths.dataDir, input.snapshotId),
+        input.length,
+      );
     },
     readRelay(input, context) {
       return readChunk(
