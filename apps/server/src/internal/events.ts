@@ -1,6 +1,6 @@
 import { performance } from "node:perf_hooks";
 import { Buffer } from "node:buffer";
-import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import {
   appendDaemonEventsInTransaction,
   appendRetainedDaemonEventsInTransaction,
@@ -66,7 +66,9 @@ import { getOpenTurnMark } from "../services/inbox/store.js";
 import {
   getExplicitClaim,
   rejectExplicitDispatch,
+  supersedeExplicitWaitForProviderTurnStart,
 } from "../services/inbox/explicit-dispatch.js";
+import { getOpenMaintenanceRequest } from "../services/threads/maintenance-run.js";
 import {
   queueChildThreadTurnNotificationBestEffort,
   shouldNotifyChildTurn,
@@ -454,6 +456,79 @@ function isRootTurnStartedEvent(
   return !event.parentToolCallId;
 }
 
+function hasUnmatchedTurnRequestSinceLastCompletion(
+  tx: DbTransaction,
+  threadId: string,
+): boolean {
+  const latestRequest = tx
+    .select({
+      sequence: storedEvents.sequence,
+      data: storedEvents.data,
+    })
+    .from(storedEvents)
+    .where(
+      and(
+        eq(storedEvents.threadId, threadId),
+        eq(storedEvents.type, "client/turn/requested"),
+      ),
+    )
+    .orderBy(desc(storedEvents.sequence))
+    .limit(1)
+    .get();
+
+  if (!latestRequest) return false;
+
+  const completedAfter = tx
+    .select({ id: storedEvents.id })
+    .from(storedEvents)
+    .where(
+      and(
+        eq(storedEvents.threadId, threadId),
+        eq(storedEvents.type, "turn/completed"),
+        gt(storedEvents.sequence, latestRequest.sequence),
+      ),
+    )
+    .limit(1)
+    .get();
+
+  if (completedAfter) return false;
+
+  const parsed: unknown = JSON.parse(latestRequest.data);
+
+  const requestId =
+    typeof parsed === "object" &&
+    parsed !== null &&
+    "requestId" in parsed &&
+    typeof parsed.requestId === "string"
+      ? parsed.requestId
+      : null;
+
+  if (!requestId) return false;
+
+  const resolved = tx
+    .select({ id: storedEvents.id })
+    .from(storedEvents)
+    .where(
+      and(
+        eq(storedEvents.threadId, threadId),
+        or(
+          and(
+            eq(storedEvents.type, "turn/input/accepted"),
+            sql`json_extract(${storedEvents.data}, '$.clientRequestId') = ${requestId}`,
+          ),
+          and(
+            eq(storedEvents.type, "client/turn/rejected"),
+            sql`json_extract(${storedEvents.data}, '$.requestId') = ${requestId}`,
+          ),
+        ),
+      ),
+    )
+    .limit(1)
+    .get();
+
+  return resolved === undefined;
+}
+
 function resolveProviderIdentifiers(event: HostDaemonEventEnvelope["event"]): {
   providerThreadId: string | null;
 } {
@@ -721,6 +796,35 @@ function applyEventEffects(
 
       if (!isRootTurnStartedEvent(event)) {
         continue;
+      }
+
+      const hasAcceptedInBatch = events.some(
+        (candidate) =>
+          candidate.threadId === entry.threadId &&
+          candidate.event.type === "turn/input/accepted" &&
+          getThreadEventScopeTurnId(candidate.event.scope) === turnId,
+      );
+
+      if (!hasAcceptedInBatch) {
+        const superseded = deps.db.transaction(
+          (tx) =>
+            getOpenMaintenanceRequest(tx, entry.threadId) === null &&
+            !hasUnmatchedTurnRequestSinceLastCompletion(tx, entry.threadId) &&
+            supersedeExplicitWaitForProviderTurnStart(tx, {
+              threadId: entry.threadId,
+              turnId,
+              now: Date.now(),
+            }),
+          { behavior: "immediate" },
+        );
+
+        if (superseded) {
+          deps.hub.notifyThread(
+            entry.threadId,
+            ["work-changed"],
+            audienceForThread(deps.db, entry.threadId),
+          );
+        }
       }
 
       followUps.push({

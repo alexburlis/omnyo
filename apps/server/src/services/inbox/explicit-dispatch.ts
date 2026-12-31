@@ -581,6 +581,44 @@ export function cancelExplicitWaitForStop(
   close(db, wait, "stopped", args.now);
 }
 
+export function supersedeExplicitWaitForProviderTurnStart(
+  db: DbQueryConnection,
+  args: {
+    threadId: string;
+    turnId: string;
+    now: number;
+    allowAutomaticClaim?: boolean;
+  },
+): boolean {
+  const wait = current(db, args.threadId);
+
+  if (!wait || wait.ownerTurnId === args.turnId) return false;
+
+  const canSupersede =
+    wait.explicitPhase === "waiting" ||
+    (args.allowAutomaticClaim === true &&
+      wait.explicitPhase === "claimed" &&
+      wait.explicitDelivery?.kind === "automatic");
+
+  if (!canSupersede) return false;
+
+  updateWait(
+    db,
+    wait.id,
+    {
+      status: "closed",
+      explicitPhase: "closed",
+      closedAt: args.now,
+      closedReason: "superseded",
+      explicitDelivery: null,
+    },
+    args.now,
+  );
+  release(db, wait, args.now, { turnId: args.turnId });
+
+  return true;
+}
+
 export function cancelExplicitGeneration(
   db: DbQueryConnection,
   args: Target & { waitId: string; generation: number },
