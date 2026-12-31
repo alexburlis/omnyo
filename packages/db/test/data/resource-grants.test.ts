@@ -7,6 +7,7 @@ import {
   completeTeamMemberRemoval,
   listPendingTeamMemberRemovals,
   getResourceGrant,
+  hasActiveHostUseGrant,
   updateResourceGrantPermission,
   ensureLocalOwnerTeamMember,
   getTeamMember,
@@ -31,6 +32,41 @@ const grant = {
 } as const;
 
 describe("resource grants", () => {
+  it("reads current host use grants across subjects and transactions", () => {
+    withDb(createMigratedConnection(), (db) => {
+      const host = { ...grant, resourceKind: "host", resourceId: "host_a" };
+      const use = { ...host, permission: "use" } as const;
+
+      createResourceGrant(db, host);
+      createResourceGrant(db, { ...use, resourceKind: "thread" });
+      createResourceGrant(db, { ...use, resourceId: "host_b" });
+      expect(hasActiveHostUseGrant(db, "host_a")).toBe(false);
+      expect(hasActiveHostUseGrant(db, "host_b")).toBe(true);
+
+      db.transaction((tx) => {
+        const user = createResourceGrant(tx, {
+          ...use,
+          membershipGeneration: 3,
+        });
+
+        expect(hasActiveHostUseGrant(tx, "host_a")).toBe(true);
+        revokeResourceGrant(tx, { id: user.id, membershipGeneration: 3 });
+        expect(hasActiveHostUseGrant(tx, "host_a")).toBe(false);
+      });
+
+      const workspace = createResourceGrant(db, {
+        ...use,
+        subjectType: "workspace",
+        subjectId: "default",
+        membershipGeneration: 0,
+      });
+
+      expect(hasActiveHostUseGrant(db, "host_a")).toBe(true);
+      revokeResourceGrant(db, { id: workspace.id, membershipGeneration: 0 });
+      expect(hasActiveHostUseGrant(db, "host_a")).toBe(false);
+    });
+  });
+
   it("isolates resources, subjects and membership generations and preserves revocations", () => {
     withDb(createMigratedConnection(), (db) => {
       const first = createResourceGrant(db, { ...grant, createdAt: 1 });
