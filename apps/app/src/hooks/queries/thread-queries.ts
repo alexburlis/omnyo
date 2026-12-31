@@ -838,16 +838,23 @@ export function useThread(id: string, options?: QueryOptions) {
         threadQueryKey(id),
       );
 
-      const bootstrapFresh =
+      const compatible =
         !detail?.isInvalidated &&
-        bootstrapState?.data !== undefined &&
+        !bootstrapState?.isInvalidated &&
         (!detail?.data ||
-          detail.data.environmentId === bootstrapState.data.environmentId) &&
+          !bootstrapState?.data ||
+          detail.data.environmentId === bootstrapState.data.environmentId);
+
+      const bootstrapFresh =
+        bootstrapState?.data !== undefined &&
         bootstrapState.dataUpdatedAt > 0 &&
         Date.now() - bootstrapState.dataUpdatedAt <=
           THREAD_DETAIL_STALE_TIME_MS;
 
-      if (bootstrapState?.fetchStatus === "fetching" || bootstrapFresh) {
+      if (
+        compatible &&
+        (bootstrapState?.fetchStatus === "fetching" || bootstrapFresh)
+      ) {
         const bootstrap = await queryClient.fetchQuery(
           threadDetailBootstrapQueryOptions(
             queryClient,
