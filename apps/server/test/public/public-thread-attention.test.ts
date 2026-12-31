@@ -1,3 +1,4 @@
+import { sendThreadMessage } from "../../src/services/threads/thread-send.js";
 import { workAssignmentCore } from "../../src/services/threads/work-assignments.js";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -17,6 +18,7 @@ import {
   INBOX_CALLER_THREAD_HEADER,
   threadAttentionResultSchema,
   threadAttentionSnapshotSchema,
+  threadListEntrySchema,
   threadQuestionInputSchema,
 } from "@omnyo/domain";
 import {
@@ -736,6 +738,122 @@ describe("child chat questions", () => {
           .flatMap((part) => (part.type === "text" ? [part.text] : []))
           .join("\n"),
       ).toContain(`@thread:${launched.id} asks you, not the owner:`);
+    });
+  });
+
+  it("tracks each required child question until that parent replies", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        environment,
+        project,
+        thread: parent,
+      } = seedThreadFixture(harness, { thread: { status: "idle" } });
+
+      const spawn = () =>
+        seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          parentThreadId: parent.id,
+          launchedByThreadId: parent.id,
+          status: "idle",
+        });
+
+      const first = spawn();
+      const second = spawn();
+      const optional = spawn();
+
+      for (const chat of [parent, first, second, optional])
+        seedThreadRuntimeState(harness.deps, {
+          threadId: chat.id,
+          environmentId: environment.id,
+          providerThreadId: "provider-" + chat.id,
+        });
+
+      const waiting = async () => {
+        const response = await harness.app.request(
+          `/api/v1/threads?threadIds=${first.id},${second.id},${optional.id}`,
+        );
+
+        expect(response.status).toBe(200);
+
+        const entries = threadListEntrySchema
+          .array()
+          .parse(await response.json());
+
+        return entries
+          .filter((entry) =>
+            entry.work?.waits.some(
+              (wait) =>
+                wait.actor.kind === "thread" &&
+                wait.actor.id === parent.id &&
+                wait.reason === "Waiting for parent",
+            ),
+          )
+          .map((entry) => entry.id)
+          .sort();
+      };
+
+      for (const chat of [first, second, optional]) {
+        const opened = await command(harness, chat.id, {
+          action: "open",
+          questions: [
+            { ...question, mode: chat === optional ? "optional" : "required" },
+          ],
+        });
+
+        expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+        expect(storedQuestions(harness, chat.id)).toEqual([]);
+      }
+
+      expect(await waiting()).toEqual([first.id, second.id].sort());
+
+      for (const thread of [first, second]) {
+        await sendThreadMessage(harness.deps, {
+          environment,
+          thread,
+          trigger: "user",
+          payload: {
+            input: textInput("Test the ISO layout."),
+            mode: "start",
+            model: "gpt-5",
+            permissionMode: "full",
+            reasoningLevel: "medium",
+            senderThreadId: parent.id,
+            serviceTier: "default",
+          },
+        });
+        expect(await waiting()).toEqual(thread === first ? [second.id] : []);
+      }
+    });
+  });
+
+  it("does not ask the owner if an agent's launcher is unavailable", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        environment,
+        project,
+        thread: parent,
+      } = seedThreadFixture(harness);
+
+      const child = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        launchedByThreadId: parent.id,
+      });
+
+      harness.db
+        .update(threads)
+        .set({ archivedAt: Date.now() })
+        .where(eq(threads.id, parent.id))
+        .run();
+
+      const opened = await command(harness, child.id, {
+        action: "open",
+        questions: [question],
+      });
+
+      expect(opened.status).toBe(409);
+      expect(storedQuestions(harness, child.id)).toEqual([]);
     });
   });
 

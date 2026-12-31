@@ -219,6 +219,7 @@ import {
   type TypeaheadSuggestion,
 } from "./mentions/MentionMenu";
 import { markRecentSkillSeen } from "./mentions/recent-skill-seen";
+import { PENDING_SKILL_REVISION } from "./mentions/prompt-mention-display";
 import { parsePromptMentionClipboardElement } from "./mentions/prompt-mention-clipboard";
 import {
   readMessageClipboardHtml,
@@ -4471,15 +4472,29 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
   const liveResolver = useRef(resolver);
   liveResolver.current = resolver;
   const verifyingSelection = useRef(false);
+  const { pendingSkills } = skillPicker;
+
+  const [pendingSkillSubmit, setPendingSkillSubmit] = useState<{
+    draft: PromptDraftState;
+    route: string;
+    modifier: boolean;
+  } | null>(null);
 
   const withVerifiedSkills = useCallback(
-    (send: () => void) => {
+    (send: () => void, modifier = false) => {
       if (verifyingSelection.current) return;
       const draft = getCurrentFullDraft();
 
-      const bound = draft.mentions.flatMap(({ resource }) =>
+      const bound = draft.mentions.flatMap(({ resource }, index) =>
         resource.kind === "command" && resource.skillSelection
-          ? [{ name: resource.name, choice: resource.skillSelection }]
+          ? [
+              {
+                name: resource.name,
+                choice: resource.skillSelection,
+                index,
+                resource,
+              },
+            ]
           : [],
       );
 
@@ -4498,6 +4513,45 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
 
       if (!current) {
         stale();
+
+        return;
+      }
+
+      const pending = bound.filter(
+        ({ choice }) => choice.revision === PENDING_SKILL_REVISION,
+      );
+
+      if (pending.length) {
+        const bindings = pending.map(({ choice }) =>
+          pendingSkills.current.get(choice.id),
+        );
+
+        if (bindings.includes(undefined)) {
+          stale();
+
+          return;
+        }
+
+        verifyingSelection.current = true;
+        void Promise.all(bindings).then((selections) => {
+          verifyingSelection.current = false;
+          const mentions = [...draft.mentions];
+
+          for (const [i, selection] of selections.entries()) {
+            if (!selection) return;
+            const { index, resource } = pending[i]!;
+            mentions[index] = {
+              ...mentions[index]!,
+              resource: { ...resource, skillSelection: selection },
+            };
+          }
+
+          setPendingSkillSubmit({
+            draft: { ...draft, mentions },
+            route: current.key,
+            modifier,
+          });
+        });
 
         return;
       }
@@ -4542,7 +4596,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
           verifyingSelection.current = false;
         });
     },
-    [getCurrentFullDraft],
+    [getCurrentFullDraft, pendingSkills],
   );
 
   const submitPrompt = useCallback(() => {
@@ -4649,8 +4703,29 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     withVerifiedSkills(() => {
       onModifierSubmit({ sendNow: true });
       shellHaptic("impact-light");
-    });
+    }, true);
   }, [canModifierSubmit, onModifierSubmit, withVerifiedSkills]);
+
+  useEffect(() => {
+    if (!pendingSkillSubmit) return;
+    setPendingSkillSubmit(null);
+    const { draft, route, modifier } = pendingSkillSubmit;
+
+    if (
+      route !== resolver?.key ||
+      !arePromptDraftStatesEqual(draft, getCurrentFullDraft())
+    )
+      return;
+
+    if (modifier) submitModifierPrompt();
+    else submitPrompt();
+  }, [
+    getCurrentFullDraft,
+    pendingSkillSubmit,
+    resolver?.key,
+    submitModifierPrompt,
+    submitPrompt,
+  ]);
 
   const applyHistoryDraft = useCallback(
     (draft: PromptDraftState) => {
