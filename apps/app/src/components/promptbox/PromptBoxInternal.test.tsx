@@ -7594,27 +7594,216 @@ describe("PromptBoxInternal command typeahead submit", () => {
     await waitFor(() => expect(screen.queryByText(name)).not.toBeNull());
   }
 
-  it("compares skill versions in place, goes back and keeps an offline selection in the draft", async () => {
-    const choices = ["Global", "Mac Pro"].map((label, i) => ({
+  function skillSources(labels: string[]) {
+    const choices = labels.map((label, index) => ({
       label,
-      kind: i ? ("device" as const) : ("global" as const),
-      id: String(i).repeat(64),
+      kind: "device" as const,
+      id: String(index + 1).repeat(64),
       description: "Check files",
     }));
 
     const suggestion = { ...userSkillSuggestion, skillChoices: choices };
 
-    const verified = choices.map(({ label, id }) => ({
+    const verified = choices.map(({ id, label }, index) => ({
       ...suggestion,
-      skillSelection: { label, id, revision: id, version: 1 as const },
+      skillSelection: {
+        label,
+        id,
+        revision: (index ? "b" : "a").repeat(64),
+        version: 1 as const,
+        environmentId: "env",
+      },
     }));
 
-    const verify = vi.fn().mockResolvedValue(verified);
+    const pending = createDeferredPromise<ProviderCommandSuggestion[]>();
+    const verify = vi.fn().mockReturnValue(pending.promise);
 
-    const { changes, onSubmit, promptBoxRef } = renderCommandPromptBox(
-      suggestion,
-      { key: "target", verify, notice: null, offline: [], retry: vi.fn() },
+    const box = renderCommandPromptBox(suggestion, {
+      key: "target",
+      verify,
+      notice: null,
+      offline: [],
+      retry: vi.fn(),
+    });
+
+    return { ...box, verified, verify, pending };
+  }
+
+  function pressCommandKey(key: string) {
+    fireEvent.keyDown(getPromptEditorElement(), { key });
+  }
+
+  it("inserts a single skill source on Enter before verification and preserves typing", async () => {
+    const { changes, onSubmit, promptBoxRef, verified, verify, pending } =
+      skillSources(["Mac Pro"]);
+
+    await openCommandMenu(promptBoxRef, "/rev", "review");
+    expect(verify).not.toHaveBeenCalled();
+    pressCommandKey("Enter");
+    expect(latestValue(changes)).toBe("/review ");
+    expect(screen.queryByText("Checking review…")).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await act(async () => promptBoxRef.current?.insertTypedText("these files"));
+    expect(latestValue(changes)).toBe("/review these files");
+    await act(async () => pending.resolve(verified));
+    expect(latestValue(changes)).toBe("/review these files");
+    expect(latestChange(changes)?.mentions).toMatchObject([
+      { resource: { skillSelection: verified[0]!.skillSelection } },
+    ]);
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("lets Enter choose a skill source while versions are still loading", async () => {
+    const { changes, onSubmit, promptBoxRef, verified, verify, pending } =
+      skillSources(["Global", "Mac Pro"]);
+
+    await openCommandMenu(promptBoxRef, "/rev", "review");
+    pressCommandKey("Enter");
+    expect(screen.getByText("Mac Pro")).toBeTruthy();
+    pressCommandKey("ArrowDown");
+    pressCommandKey("Enter");
+    expect(latestValue(changes)).toBe("/review ");
+    await act(async () => pending.resolve(verified));
+    expect(latestChange(changes)?.mentions).toMatchObject([
+      { resource: { skillSelection: verified[1]!.skillSelection } },
+    ]);
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("does not restore a deleted mention when skill verification completes", async () => {
+    const { changes, promptBoxRef, verified, pending } = skillSources([
+      "Mac Pro",
+    ]);
+
+    await openCommandMenu(promptBoxRef, "/rev", "review");
+    pressCommandKey("Enter");
+    expect(latestValue(changes)).toBe("/review ");
+    const editor = (getPromptEditorElement() as TiptapEditorHTMLElement).editor;
+
+    if (!editor) throw new Error("Composer editor is missing");
+    act(() => {
+      editor.commands.clearContent();
+    });
+    const afterDelete = latestChange(changes);
+    expect(afterDelete?.mentions).toEqual([]);
+    await act(async () => pending.resolve(verified));
+    expect(latestChange(changes)).toEqual(afterDelete);
+  });
+
+  it.each([false, true])(
+    "waits for skill verification on a fast send and cancels if edited: %s",
+    async (edit) => {
+      const { changes, onSubmit, promptBoxRef, verified, verify, pending } =
+        skillSources(["Mac Pro"]);
+
+      await openCommandMenu(promptBoxRef, "/rev", "review");
+      pressCommandKey("Enter");
+      pressCommandKey("Enter");
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(verify).toHaveBeenCalledTimes(1);
+
+      if (edit)
+        await act(async () => promptBoxRef.current?.insertTypedText("more"));
+      await act(async () => pending.resolve(verified));
+      expect(latestChange(changes)?.mentions).toMatchObject([
+        { resource: { skillSelection: verified[0]!.skillSelection } },
+      ]);
+      expect(onSubmit).toHaveBeenCalledTimes(edit ? 0 : 1);
+    },
+  );
+
+  it.each([false, true])(
+    "keeps the highlighted skill source when revisions arrive during navigation (equivalent %s)",
+    async (equivalent) => {
+      const { changes, promptBoxRef, verified, pending, onSubmit } =
+        skillSources(["Global", "Mac Pro"]);
+
+      const choice = verified[1]!;
+
+      if (equivalent)
+        choice.skillSelection.revision = verified[0]!.skillSelection.revision;
+      await openCommandMenu(promptBoxRef, "/rev", "review");
+      pressCommandKey("Enter");
+      pressCommandKey("ArrowDown");
+      await act(async () =>
+        pending.resolve([verified[0]!, { ...choice, equivalent }]),
+      );
+      expect(latestValue(changes)).toBe("/rev");
+      pressCommandKey("Enter");
+      expect(latestChange(changes)?.mentions).toMatchObject([
+        { resource: { skillSelection: choice.skillSelection } },
+      ]);
+      expect(onSubmit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    "collapses equivalent skill sources unless dismissed (dismissed %s)",
+    async (dismiss) => {
+      const { changes, promptBoxRef, verified, pending } = skillSources([
+        "Global",
+        "Mac Pro",
+      ]);
+
+      verified[1]!.skillSelection.revision =
+        verified[0]!.skillSelection.revision;
+      await openCommandMenu(promptBoxRef, "/rev", "review");
+      pressCommandKey("Enter");
+
+      if (dismiss) pressCommandKey("Escape");
+      await act(async () =>
+        pending.resolve([verified[0]!, { ...verified[1]!, equivalent: true }]),
+      );
+      expect(latestValue(changes)).toBe(dismiss ? "/rev" : "/review ");
+      expect(latestChange(changes)?.mentions).toMatchObject(
+        dismiss
+          ? []
+          : [{ resource: { skillSelection: verified[0]!.skillSelection } }],
+      );
+    },
+  );
+
+  it("keeps the draft and blocks fast send when skill verification fails", async () => {
+    const { changes, onSubmit, promptBoxRef, pending } = skillSources([
+      "Mac Pro",
+    ]);
+
+    await openCommandMenu(promptBoxRef, "/rev", "review");
+    pressCommandKey("Enter");
+    pressCommandKey("Enter");
+    await act(async () => pending.reject(new Error("Device offline")));
+    expect(latestValue(changes)).toBe("/review ");
+    expect(onSubmit).not.toHaveBeenCalled();
+    pressCommandKey("Enter");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("never submits a different skill source when a selected source disappears", async () => {
+    const { changes, onSubmit, promptBoxRef, verified, pending } = skillSources(
+      ["Mac Pro"],
     );
+
+    await openCommandMenu(promptBoxRef, "/rev", "review");
+    pressCommandKey("Enter");
+    expect(latestValue(changes)).toBe("/review ");
+    const other = { ...verified[0]!.skillSelection, id: "f".repeat(64) };
+    await act(async () =>
+      pending.resolve([{ ...verified[0]!, skillSelection: other }]),
+    );
+    await act(async () => pressCommandKey("Enter"));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(latestChange(changes)?.mentions[0]?.resource).toMatchObject({
+      skillSelection: { id: verified[0]!.skillSelection.id },
+    });
+  });
+
+  it("compares skill versions in place, goes back and keeps an offline selection in the draft", async () => {
+    const { changes, onSubmit, promptBoxRef, verified, verify, pending } =
+      skillSources(["Global", "Mac Pro"]);
+
+    pending.resolve(verified);
 
     const key = async (key: string) => {
       await act(async () => {

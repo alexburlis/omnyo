@@ -216,7 +216,12 @@ function ProjectRow({
       ]}
     >
       <ProjectDot color={project.color} />
-      <span className="min-w-0 flex-1 truncate">{project.name}</span>
+      <span
+        data-task-project-id={project.id}
+        className="min-w-0 flex-1 truncate"
+      >
+        {project.name}
+      </span>
       {summary !== undefined && summary.activeAgentCount > 0 ? (
         <span
           className="flex shrink-0"
@@ -241,7 +246,7 @@ function ProjectRow({
 function SidebarSkeleton() {
   return (
     <DelayedLoading>
-      <div className="space-y-2 px-2 pt-2">
+      <div data-tasks-loading="" className="space-y-2 px-2 pt-2">
         {["w-3/4", "w-2/3", "w-4/5", "w-3/5", "w-2/3"].map((width, index) => (
           <div className="flex h-7 items-center gap-2 px-2" key={index}>
             <Skeleton className="size-3 rounded-sm" />

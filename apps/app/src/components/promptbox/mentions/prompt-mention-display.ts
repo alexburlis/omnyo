@@ -15,6 +15,9 @@ export interface PromptMentionPillParts {
   kindTag: string | null;
 }
 
+// INVARIANT: The null digest keeps an unverified draft bound to its source and fails the server's revision check.
+export const PENDING_SKILL_REVISION = "0".repeat(64);
+
 const CURATED_SKILL_PLUGIN_ID = "skill-discovery";
 
 const CURATED_SKILL_ITEM_PREFIX = "curated-skill:";
@@ -205,7 +208,9 @@ export function promptMentionTooltipLabel(
         " · " +
         resource.skillSelection.label +
         " · " +
-        resource.skillSelection.revision.slice(0, 8)
+        (resource.skillSelection.revision === PENDING_SKILL_REVISION
+          ? "Unverified"
+          : resource.skillSelection.revision.slice(0, 8))
       );
 
     return `${resource.trigger}${resource.name}${resource.argumentHint ? ` ${resource.argumentHint}` : ""}`;

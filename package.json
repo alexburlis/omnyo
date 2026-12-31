@@ -58,6 +58,7 @@
     "check:inbox-order": "node scripts/build-queue.mjs --label inbox-order --dev-wait --build --execution-timeout-ms 300000 -- pnpm --filter omnyo-plugin-chat-topics run test:inbox-order",
     "check:overlays:native": "node scripts/build-queue.mjs --label overlay-native --task-class overlays-native -- node apps/desktop/test/run-overlay-smoke.mjs",
     "check:overlays": "node scripts/build-queue.mjs --label check:overlays --task-class overlays -- node --test scripts/overlay-*.test.mjs",
+    "check:stability": "node scripts/build-queue.mjs --label tasks-stability --task-class overlays-native -- node apps/desktop/test/run-overlay-smoke.mjs --stability-only",
     "check:plugin-forks": "node scripts/check-plugin-forks.mjs",
     "typecheck": "node scripts/build-queue.mjs --label typecheck --task-class typecheck-full --supersede auto -- turbo run typecheck --concurrency=6",
     "eval:fleet": "node scripts/build-queue.mjs --dev-wait --label fleet-eval --execution-timeout-ms 1800000 -- node --conditions=source --import tsx scripts/fleet-eval/run.mjs",

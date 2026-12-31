@@ -223,24 +223,25 @@ export function collectInboxEntries(
   });
 
   const children = roots.flatMap((root) =>
-    (families.get(root.id) ?? [])
-      .filter(
-        (row) =>
-          row.ownerUserId === root.ownerUserId &&
-          row.parentThreadId !== null &&
-          row.visibility === "visible" &&
-          row.archivedAt === null &&
-          row.shelvedAt === null &&
-          row.originKind === null,
-      )
-      .map((row) => row.id),
+    (families.get(root.id) ?? []).filter(
+      (row) =>
+        row.ownerUserId === root.ownerUserId &&
+        row.parentThreadId !== null &&
+        row.visibility === "visible" &&
+        row.archivedAt === null &&
+        row.shelvedAt === null &&
+        row.originKind === null,
+    ),
   );
+
+  const childrenByParent = groupBy(children, (child) => child.parentThreadId!);
+  const familyIds = [...memberIds, ...children.map((child) => child.id)];
 
   const workFacts = new ThreadWorkFacts(db);
 
   const allEntries = toThreadListEntryResponses(deps, {
     threads: listThreadsWithPendingInteractionState(db, {
-      threadIds: [...memberIds, ...children],
+      threadIds: familyIds,
       includeHidden: true,
     }),
     workFacts,
@@ -298,7 +299,7 @@ export function collectInboxEntries(
     waits.map((wait) => wait.id),
   );
 
-  const failures = listOpenFailures(db, memberIds);
+  const failures = listOpenFailures(db, familyIds);
 
   const retryQueuedMessageIds = [
     ...new Set(
@@ -841,6 +842,24 @@ export function collectInboxEntries(
 
     const projected = projectInboxFamily(facts);
 
+    const affectedSubchats = (childrenByParent.get(root.id) ?? []).flatMap(
+      (child) => {
+        const failure = failuresByThread.get(child.id)?.at(-1);
+
+        if (!failure) return [];
+
+        return [
+          {
+            threadId: child.id,
+            title: child.title ?? child.titleFallback ?? "Untitled chat",
+            reason: formatErrorWithCode(failure.reason, failure.errorCode),
+          },
+        ];
+      },
+    );
+
+    if (affectedSubchats.length) projected.affectedSubchats = affectedSubchats;
+
     if (projected.running && agents.length)
       projected.running.agents = agents.map(({ threadId, note }) => ({
         threadId,
@@ -869,6 +888,7 @@ export function collectInboxSnapshot(
           entry.view,
           entry.state,
           entry.reason.text,
+          ...(entry.affectedSubchats ?? []),
         ]),
       ),
     )
