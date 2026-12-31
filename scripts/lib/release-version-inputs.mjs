@@ -171,6 +171,7 @@ const unpackagedInputs = new Set([
   "scripts/design-colors.mjs",
   "scripts/design-system-inventory.mjs",
   "scripts/ensure-native-modules.mjs",
+  "scripts/lan-chat-rehearsal-peer.mjs",
   "scripts/lib/build-cache.d.mts",
   "scripts/lib/ci-plugin-forks.mjs",
   "scripts/lib/measure-agent-context-core.ts",

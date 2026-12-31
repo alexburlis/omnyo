@@ -179,12 +179,7 @@ export function PdfPage({
             top: y * 100 + "%",
             width: (right - x) * 100 + "%",
             height: (bottom - y) * 100 + "%",
-            backgroundColor:
-              mode === "selection"
-                ? "#3489ff59"
-                : mode === "active"
-                  ? "#fb8b2480"
-                  : "#ffe13170",
+            backgroundColor: `var(--pdf-mark-${mode})`,
           }}
         />
       ),
@@ -199,7 +194,8 @@ export function PdfPage({
     >
       <div
         ref={sheet}
-        className="relative mx-auto cursor-text overflow-hidden bg-white text-black shadow-sm select-none"
+        className="relative mx-auto cursor-text overflow-hidden shadow-sm select-none"
+        style={{ backgroundColor: "var(--pdf-paper)", color: "var(--pdf-ink)" }}
         data-pdf-sheet=""
         onPointerDown={(e) => {
           if (e.button !== 0) return;

@@ -218,6 +218,32 @@ async function check(page, url) {
             });
 
           assert.equal(text, target.wrapLines.join("\n"));
+
+          if (entry.page === 1 && target === entry.targets[0]) {
+            const colors = await sheet.evaluate((el) => {
+              const style = getComputedStyle(el);
+
+              return [
+                style.backgroundColor,
+                style.color,
+                ...["selection", "active", "result"].map(
+                  (mode) =>
+                    getComputedStyle(
+                      el.querySelector(`[data-pdf-mark="${mode}"]`),
+                    ).backgroundColor,
+                ),
+              ];
+            });
+
+            assert.deepEqual(colors.slice(0, 2), [
+              "rgb(255, 255, 255)",
+              "rgb(0, 0, 0)",
+            ]);
+            assert.equal(new Set(colors).size, 5);
+
+            for (const mark of colors.slice(2))
+              assert.match(mark, /^rgba\(.+, 0\.[0-9]+\)$/u);
+          }
         }
       }
 
