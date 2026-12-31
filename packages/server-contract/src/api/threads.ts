@@ -482,6 +482,9 @@ const sendMessageRequestFieldsSchema = z.object({
   sendNow: z.literal(true).optional(),
 });
 
+/** Identifies one send across transport retries. Independent of a turn request ID. */
+export const IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+
 export const sendMessageRequestSchema = sendMessageRequestFieldsSchema;
 
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;

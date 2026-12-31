@@ -89,6 +89,7 @@ function OverflowingComposerRailExtras({
   const forceMenu =
     !!toolbar &&
     (toolbar.arranged ||
+      toolbar.overflowed.size > 0 ||
       toolbar.layout.more.length > 0 ||
       toolbar.layout.hidden.length > 0 ||
       toolbar.narrow ||
@@ -216,7 +217,9 @@ function OverflowingComposerRailExtras({
                 >
                   <Icon
                     name={
-                      isCompactViewport ? "SlidersHorizontal" : "MoreHorizontal"
+                      isCompactViewport && !toolbar?.arranged
+                        ? "SlidersHorizontal"
+                        : "MoreHorizontal"
                     }
                     className="size-4"
                   />
@@ -236,7 +239,9 @@ function OverflowingComposerRailExtras({
                 onInteractOutside={(event) => {
                   if (
                     event.target instanceof Element &&
-                    event.target.closest("[data-composer-control-menu]")
+                    event.target.closest(
+                      "[data-composer-control-menu],[data-omnyo-portaled-overlay],[data-persistent-drawer-content]",
+                    )
                   )
                     event.preventDefault();
                 }}

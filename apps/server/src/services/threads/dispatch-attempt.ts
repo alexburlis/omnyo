@@ -1506,6 +1506,10 @@ async function runDispatchAttempt(
 
         if (
           current?.status !== thread.status ||
+          ((payload.mode !== "start" || explicit) &&
+            deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(
+              thread.id,
+            )) ||
           (!sendNow &&
             run.deliveryMode === "queue" &&
             current.status === "active" &&
@@ -1607,6 +1611,14 @@ async function reattemptDispatchForThreadChange(
 
   if (run.reattempted) {
     ensureThreadIsWritable(thread, true);
+
+    if (
+      args.payload.mode !== "start" &&
+      deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(thread.id)
+    ) {
+      return waitOn({ kind: "interaction" }, null);
+    }
+
     const outcome = waitOn({ kind: "thread-busy" }, null);
     deps.logger.info(
       {
