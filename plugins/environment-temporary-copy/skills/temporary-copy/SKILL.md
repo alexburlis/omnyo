@@ -13,6 +13,10 @@ projects folder. Preserve local changes and install ordinary dependencies as
 needed. No files sync automatically in this mode. The Git copy commands below
 only apply to a temporary Git repository.
 
+Group related origin-only reads when possible. Keep searches, hashing,
+analysis and compatible tests on the worker with verified inputs. Honor
+explicit machine choices, device requirements and build queues.
+
 Keep work in the temporary copy. Check Git status before editing. The copy
 may include the user's staged, unstaged and untracked files. Preserve them.
 Commit only your own changes. Omnyo sends commits back after each turn.

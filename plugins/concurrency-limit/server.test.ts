@@ -118,6 +118,7 @@ interface SetupOptions {
   loadAverage?: (hostId: string) => number;
   detectedFacts?: DetectedFacts | null;
   detectedByHost?: Record<string, DetectedFacts>;
+  projectLookup?: (projectId: string) => void;
   projects?: Array<{
     id: string;
     name: string;
@@ -174,6 +175,17 @@ async function setup(options: SetupOptions = {}) {
         ...(options.pathsExist ? { pathsExist: options.pathsExist } : {}),
       },
       projects: {
+        get: async ({ projectId }: { projectId: string }) => {
+          options.projectLookup?.(projectId);
+
+          const project = options.projects?.find(
+            (item) => item.id === projectId,
+          );
+
+          if (!project) throw new Error("Missing project");
+
+          return project;
+        },
         list: async () =>
           (options.projects ?? []).map((project) => ({
             id: project.id,
@@ -1418,6 +1430,88 @@ describe("overflow", () => {
       overflow: { origins: [{ ...expected, destinationHostIds: [] }] },
     });
   });
+
+  it("saves a reversible preference independently from grants and project requirements", async () => {
+    const { harness, api, stop } = await nativeSetup({
+      projects: [{ id: "proj-a", name: "One" }],
+    });
+
+    try {
+      const cli = harness.behavior.runCli;
+      expect((await cli(["locality", "proj-a"])).stdout).toBe("Off");
+      expect((await cli(["locality", "unknown", "on"])).exitCode).toBe(1);
+      expect((await cli(["locality", "proj-a", "on"])).stdout).toBe("On");
+      expect((await cli(["locality", "proj-a", "on"])).stdout).toBe("On");
+      expect(await api.storage.kv.get("configuration")).toMatchObject({
+        overflow: { ...explicit, preferProjectSources: ["proj-a"] },
+      });
+      expect((await cli(["locality", "proj-a", "off"])).stdout).toBe("Off");
+      expect(await api.storage.kv.get("configuration")).toEqual(
+        overflowConfiguration({ overflow: explicit }),
+      );
+    } finally {
+      await stop();
+    }
+  });
+
+  it.each(["default", "preferred", "missing", "busy", "other"] as const)(
+    "uses the coordinator registry only on opted-in overflow (%s)",
+    async (scenario) => {
+      const projectLookup = vi.fn(() => {
+        if (scenario === "missing") throw new Error("unavailable");
+      });
+
+      const { hook, harness, stop, moves } = await nativeSetup({
+        projects: [
+          {
+            id: "proj-a",
+            name: "One",
+            sources: [
+              { type: "local_path", path: "/project", hostId: studio.id },
+            ],
+          },
+        ],
+        projectLookup,
+        configuration: overflowConfiguration({
+          overflow: {
+            ...explicit,
+            origins: [{ ...grant, destinationHostIds: [air.id, studio.id] }],
+            preferProjectSources:
+              scenario === "default"
+                ? []
+                : [scenario === "other" ? "proj-b" : "proj-a"],
+          },
+        }),
+        hostsHealth: async () => ({
+          hosts: [
+            health(laptop.id, true),
+            health(air.id),
+            health(studio.id, scenario === "busy"),
+          ],
+        }),
+      });
+
+      try {
+        await vi.waitFor(async () =>
+          expect(await hook(pending("Review project"))).toMatchObject({
+            action: "wait",
+          }),
+        );
+        expect(projectLookup).not.toHaveBeenCalled();
+        await queueWaitingChat(harness);
+        await vi.waitFor(() =>
+          expect(moves[0]?.hostId).toBe(
+            scenario === "preferred" ? studio.id : air.id,
+          ),
+        );
+        expect(projectLookup).toHaveBeenCalledTimes(
+          scenario === "default" || scenario === "other" ? 0 : 1,
+        );
+      } finally {
+        await stop();
+      }
+    },
+  );
 
   it("checks pressure for an eligible follow-up and admits it on a healthy destination", async () => {
     const { hook, harness, moves, stop } = await nativeSetup({

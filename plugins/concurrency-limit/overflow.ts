@@ -83,6 +83,10 @@ export const overflowConfigurationSchema = z
       )
       .optional(),
     projectNeeds: z.array(projectNeedsSchema).max(512),
+    preferProjectSources: z
+      .array(z.string().min(1).max(256))
+      .max(512)
+      .optional(),
   })
   .strict();
 
@@ -323,6 +327,8 @@ export interface ChooseOverflowTargetInput {
   detectedAnyOs?: boolean;
   intent?: ExecutionIntent;
   spareCpu?: (hostId: string) => number;
+
+  projectSourceHosts?: ReadonlySet<string>;
 }
 
 export function chooseOverflowTarget(
@@ -372,10 +378,16 @@ export function chooseOverflowTarget(
 
       const cpu = input.spareCpu?.(candidate.hostId) ?? 0;
 
-      return free > 0 ? [{ candidate, free, affinity, cpu }] : [];
+      if (free <= 0) return [];
+
+      const local =
+        explicit && input.projectSourceHosts?.has(candidate.hostId) ? 1 : 0;
+
+      return [{ candidate, free, affinity, cpu, local }];
     })
     .sort(
       (left, right) =>
+        right.local - left.local ||
         right.affinity - left.affinity ||
         right.free - left.free ||
         right.cpu - left.cpu ||

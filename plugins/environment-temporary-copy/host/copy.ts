@@ -401,12 +401,13 @@ export async function resolveBaseCommit(
   if (selection.kind === "named") {
     const safeName = assertSafeGitRefArgument(selection.name, "branch name");
 
-    return git(sourcePath, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      `${safeName}^{commit}`,
-    ]);
+    return git(
+      sourcePath,
+      ["rev-parse", "--verify", "--end-of-options", `${safeName}^{commit}`],
+      /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(safeName)
+        ? { GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" }
+        : undefined,
+    );
   }
 
   const refs = await readDefaultBranchRefs(sourcePath);

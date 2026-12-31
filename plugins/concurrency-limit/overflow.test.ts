@@ -259,6 +259,59 @@ describe("explicit routes", () => {
     spareCpu: (hostId: string) => (hostId === "fast" ? 85 : 30),
   };
 
+  it("prefers registered sources only among compatible trusted workers", () => {
+    const local = { ...input, projectSourceHosts: new Set(["linux"]) };
+    expect(chooseOverflowTarget(local)?.hostId).toBe("linux");
+    expect(
+      chooseOverflowTarget({
+        ...local,
+        freeSlots: (id) => (id === "linux" ? 0 : 1),
+      })?.hostId,
+    ).toBe("fast");
+    expect(
+      chooseOverflowTarget({ ...local, projectSourceHosts: new Set(["gone"]) })
+        ?.hostId,
+    ).toBe("fast");
+    expect(
+      chooseOverflowTarget({
+        ...local,
+        intent: executionIntent("Run on macOS"),
+      })?.hostId,
+    ).toBe("fast");
+    expect(
+      chooseOverflowTarget({
+        ...local,
+        intent: executionIntent("Run on this machine"),
+      }),
+    ).toBeNull();
+    expect(
+      chooseOverflowTarget({
+        ...local,
+        overflow: {
+          ...input.overflow,
+          hosts: [{ hostId: "linux", tags: [], takesOverflow: false }],
+        },
+      })?.hostId,
+    ).toBe("fast");
+    expect(
+      chooseOverflowTarget({
+        ...local,
+        overflow: {
+          ...input.overflow,
+          origins: [
+            { hostId: "home", enabled: true, destinationHostIds: ["arm"] },
+          ],
+        },
+      })?.hostId,
+    ).toBe("arm");
+    expect(
+      chooseOverflowTarget({
+        ...local,
+        projectSourceHosts: new Set(["linux", "arm", "fast"]),
+      })?.hostId,
+    ).toBe("fast");
+  });
+
   it("orders by OS, architecture, spare resources and stable name", () => {
     expect(chooseOverflowTarget(input)?.hostId).toBe("fast");
     expect(chooseOverflowTarget({ ...input, spareCpu: () => 10 })?.hostId).toBe(

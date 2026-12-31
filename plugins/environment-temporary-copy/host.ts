@@ -127,11 +127,13 @@ export default experimental_defineHostEntry({
       try {
         const commit = await resolveBaseCommit(input.sourcePath, input.branch);
 
-        return await checkWorkspacePrerequisites({
+        const result = await checkWorkspacePrerequisites({
           sourcePath: input.sourcePath,
           commit,
           includeLocalEdits: input.includeLocalEdits,
         });
+
+        return result.ok && input.reportCommit ? { ...result, commit } : result;
       } catch (error) {
         return {
           ok: false,

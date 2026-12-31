@@ -150,7 +150,14 @@ export function authorizeCopyHandoff(
       projectId: thread.projectId,
       ownerUserId,
       hostId: env.hostId,
-      inputs: selection.inputs,
+      inputs:
+        inputs.includeLocalEdits === undefined
+          ? selection.inputs
+          : {
+              sourceHostId: inputs.sourceHostId,
+              sourcePath: inputs.sourcePath,
+              includeLocalEdits: inputs.includeLocalEdits,
+            },
       ...(inputs.includeLocalEdits !== undefined
         ? { automaticOrigin: copy.sourceHostId }
         : {}),

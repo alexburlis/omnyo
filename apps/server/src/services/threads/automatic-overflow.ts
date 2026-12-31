@@ -26,6 +26,7 @@ export const OVERFLOW_PLUGIN_ID = "concurrency-limit";
 const routingSchema = z.object({
   overflow: z.object({
     enabled: z.boolean(),
+    preferProjectSources: z.array(z.string()).optional(),
     hosts: z.array(
       z.object({ hostId: z.string(), takesOverflow: z.boolean() }),
     ),
@@ -51,6 +52,7 @@ type Route =
   | {
       kind: "explicit";
       includeLocalEdits: boolean;
+      preferProjectSources?: string[];
       existingChats: "off" | "automatic" | "include-older";
     };
 
@@ -98,6 +100,9 @@ export function overflowRoute(
   return {
     kind: "explicit",
     includeLocalEdits: rule.includeLocalEdits === true,
+    ...(overflow.preferProjectSources
+      ? { preferProjectSources: overflow.preferProjectSources }
+      : {}),
     existingChats: rule.existingChats ?? "off",
   };
 }
@@ -260,9 +265,23 @@ export function agentWorkspaceInstructions(
       "The original project folder changed.",
     );
 
+  const local =
+    typeof inputs.workerSourceId === "string"
+      ? getProjectSourceByHost(db, environment.projectId, environment.hostId)
+      : null;
+
   return [
     "This agent started on a free machine in an empty workspace. The project folder remains on the original machine. There is no automatic file sync.",
     "Choose where to run each step based on project state, available tools and hardware. Prefer local work when possible.",
+    ...(local?.path &&
+    local.id === inputs.workerSourceId &&
+    safeId.test(local.id) &&
+    safeId.test(environment.projectId)
+      ? [
+          `First check this machine's registered source ${local.id} in the output of omnyo project show ${environment.projectId} --json. Treat registration as a hint only. Verify repository identity, the exact commit, necessary files and tools. Use an isolated worktree for edits. Never guess which nested repository to use or overwrite a checkout. Batch necessary reads from the original machine. Keep searches, hashing and compatible tests here with verified inputs. Keep secrets and local edits on their original machine. Respect explicit machine choices.`,
+        ]
+      : []),
+
     "For authorized project commands on the original machine use `omnyo run --no-request-access --machine " +
       sourceHostId +
       " --source " +
@@ -322,6 +341,25 @@ export function verifyCopySource(
       ownerOnly: true,
     });
 
+  if (inputs.localSource !== undefined) {
+    const local = inputs.localSource;
+    const match = getProjectSourceByHost(deps.db, projectId, hostId);
+
+    if (
+      !automaticOrigin ||
+      args.idleOrigin !== undefined ||
+      inputs.folderSourceId !== undefined ||
+      inputs.includeLocalEdits !== false ||
+      !local ||
+      typeof local !== "object" ||
+      Array.isArray(local) ||
+      !match?.path ||
+      local.id !== match.id ||
+      local.path !== match.path
+    )
+      throw invalid();
+  }
+
   if (args.idleOrigin !== undefined) {
     if (
       source !== args.idleOrigin ||
@@ -344,6 +382,8 @@ export function verifyCopySource(
     source !== automaticOrigin ||
     !overflowHookActive() ||
     route.kind !== "explicit" ||
+    (inputs.localSource !== undefined &&
+      !route.preferProjectSources?.includes(projectId)) ||
     route.includeLocalEdits !== inputs.includeLocalEdits
   )
     throw invalid();

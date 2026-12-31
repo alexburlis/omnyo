@@ -5,6 +5,7 @@ import {
   overflowRoute,
 } from "../../src/services/threads/automatic-overflow.js";
 import {
+  createProjectSource,
   getThread,
   hosts,
   queuedThreadMessages,
@@ -172,6 +173,7 @@ function configureOverflow(
   enabled = true,
   existingChats?: string,
   includeLocalEdits = true,
+  preferProjectSources?: string[],
 ) {
   setPluginKvValue(
     harness.db,
@@ -180,6 +182,7 @@ function configureOverflow(
     JSON.stringify({
       overflow: {
         enabled,
+        preferProjectSources,
         hosts: [],
         origins: [
           {
@@ -525,6 +528,65 @@ describe("automatic placement", () => {
       expect(probe.agentReady).toHaveBeenCalledTimes(1);
     });
   });
+  it("checks the exact registered worker source and opt-in again during transfer", async () => {
+    await withTestHarness(async (h) => {
+      seedMachines(h);
+      holdStartsOn(ORIGIN);
+
+      const { project, source } = seedProjectWithSource(h.deps, {
+        hostId: ORIGIN,
+      });
+
+      const local = createProjectSource(h.db, h.hub, {
+        projectId: project.id,
+        type: "local_path",
+        hostId: TARGET,
+        path: "/tmp/registered-worker",
+      });
+
+      const localSource = { id: local.id, path: local.path };
+
+      const inputs = {
+        sourceHostId: ORIGIN,
+        sourcePath: source.path,
+        includeLocalEdits: false,
+        localSource,
+      };
+
+      const args = {
+        projectId: project.id,
+        ownerUserId: LOCAL_OWNER_USER_ID,
+        hostId: TARGET,
+        automaticOrigin: ORIGIN,
+        inputs,
+      };
+
+      configureOverflow(h, true, undefined, false, [project.id]);
+      expect(() => verifyCopySource(h.deps, args)).not.toThrow();
+
+      const invalidInputs: Record<
+        string,
+        string | boolean | typeof localSource
+      >[] = [
+        { localSource: { ...localSource, path: "/wrong" } },
+        { localSource: { ...localSource, id: "src_other" } },
+        { folderSourceId: source.id },
+        { includeLocalEdits: true },
+      ];
+
+      for (const change of invalidInputs) {
+        expect(() =>
+          verifyCopySource(h.deps, {
+            ...args,
+            inputs: { ...inputs, ...change },
+          }),
+        ).toThrow();
+      }
+
+      configureOverflow(h, true, undefined, false, ["unrelated"]);
+      expect(() => verifyCopySource(h.deps, args)).toThrow();
+    });
+  });
   it("requires a coordinator move, registered source and current grant at transfer", async () => {
     await withTestHarness(async (harness) => {
       seedMachines(harness);
@@ -581,6 +643,15 @@ describe("moveWaitingThreadStart", () => {
       const { project, source } = seedProjectWithSource(h.deps, {
         hostId: ORIGIN,
       });
+
+      const local = createProjectSource(h.db, h.hub, {
+        projectId: project.id,
+        type: "local_path",
+        hostId: TARGET,
+        path: "/tmp/worker-source",
+      });
+
+      configureOverflow(h, true, "automatic", false, [project.id]);
 
       const environment = seedEnvironment(h.deps, {
         hostId: ORIGIN,
@@ -677,6 +748,9 @@ describe("moveWaitingThreadStart", () => {
       );
 
       expect(start.row.hostId).toBe(TARGET);
+      expect(start.command).toMatchObject({
+        instructions: expect.stringContaining("registered source " + local.id),
+      });
       expect(start.command).toMatchObject({
         threadId: thread.id,
         instructions: expect.stringContaining(
@@ -802,20 +876,38 @@ describe("moveWaitingThreadStart", () => {
     { git: false, fail: false },
     { git: true, fail: false },
     { git: true, fail: true },
+    { git: false, fail: false, prefer: true, edits: false },
+    { git: true, fail: false, prefer: true, edits: false },
+    { git: true, fail: true, prefer: true, edits: false },
+    { git: true, fail: false, prefer: true, edits: true },
   ])(
     "selects the right copy and preserves the original checkout for %o",
-    async ({ git, fail }) => {
+    async ({ git, fail, prefer = false, edits = true }) => {
       await withTestHarness(async (h) => {
         seedMachines(h);
 
         if (fail) holdStartsOn(ORIGIN);
         else holdStartsOn(ORIGIN, TARGET);
-        configureOverflow(h);
         h.hub.machineHealth.ping(TARGET, idle);
 
         const { project, source } = seedProjectWithSource(h.deps, {
           hostId: ORIGIN,
         });
+
+        const worker = createProjectSource(h.db, h.hub, {
+          projectId: project.id,
+          type: "local_path",
+          hostId: TARGET,
+          path: "/tmp/registered-worker",
+        });
+
+        configureOverflow(
+          h,
+          true,
+          undefined,
+          edits,
+          prefer ? [project.id] : undefined,
+        );
 
         const thread = await createThreadFromRequest(h.deps, {
           environment: {
@@ -909,6 +1001,13 @@ describe("moveWaitingThreadStart", () => {
           automaticOrigin: ORIGIN,
           inputs: { sourcePath: source.path, sourceHostId: ORIGIN },
         });
+
+        if (git && prefer && !edits)
+          expect(intent).toHaveProperty("inputs.localSource", {
+            id: worker.id,
+            path: worker.path,
+          });
+        else expect(intent).not.toHaveProperty("inputs.localSource");
 
         if (git) expect(intent).not.toHaveProperty("inputs.folderSourceId");
         else expect(intent).toHaveProperty("inputs.folderSourceId", source.id);

@@ -12,7 +12,7 @@ The original machine sends the selected base commit. **Include local edits** als
 
 Automatic copies stop if local edits belong to a different base, if the snapshot changes in transit or if Omnyo detects unsafe content such as a nested repository or a possible credential in local changes. Keep secrets out of the repository and trust each destination with the full project.
 
-Omnyo relays checked chunks, verifies the copy and runs the project's setup script when available. Without one, the agent prepares missing dependencies within its permissions.
+With locality on, a worker that has the exact commit can build its own isolated copy from Git objects. Otherwise Omnyo relays checked chunks. It verifies the copy and runs any setup script. Without one, the agent prepares missing dependencies within its permissions.
 
 ## Getting work back
 

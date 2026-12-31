@@ -38,6 +38,10 @@ export const temporaryCopyInputsSchema = z
     sourcePath: z.string().min(1),
     includeLocalEdits: z.boolean().optional(),
     folderSourceId: z.string().min(1).optional(),
+    workerSourceId: z.string().min(1).optional(),
+    localSource: z
+      .strictObject({ id: z.string().min(1), path: z.string().min(1) })
+      .optional(),
     worktree: z
       .object({ branch: branchSelectionSchema.default({ kind: "default" }) })
       .strict()
@@ -198,7 +202,7 @@ function copyInstructions(target: string, origin: string): string {
     `Commit here as usual; commits return to ${origin} after each turn.`,
     `If the project has no setup hook, prepare missing ordinary dependencies here using the project's documented commands within your permissions and spending limits. Verify readiness before using them. Report blocked setup precisely.`,
     `Before a machine-specific step, verify the required tools, runtime and exact device on the intended machine. Stop and report the missing capability or permission if unavailable. Keep project launch guards and approval requirements in force.`,
-    `To run anything that needs ${origin}, such as an Xcode build, a simulator, \`git push\` or a release, run \`omnyo temporary-copy run "$OMNYO_THREAD_ID" -- <command>\`.`,
+    `Run portable searches, checks and tests here on the exact inputs, preserving build queues. Batch related origin-only reads. For steps requiring ${origin}, such as an authorized push or a device only available there, run \`omnyo temporary-copy run "$OMNYO_THREAD_ID" -- <command>\`.`,
     `It sends your commits and uncommitted changes, runs the command on ${origin} in a checkout of this chat's branch, prints the output and brings back commits the command made.`,
     `For a job longer than about ten minutes add \`--detach\`, follow it with \`omnyo terminal output <terminal-id>\`, then run \`omnyo temporary-copy pull "$OMNYO_THREAD_ID"\`.`,
   ].join(" ");
@@ -1166,16 +1170,77 @@ export default async function temporaryCopyPlugin(
         assertCopyAllowed?.();
         relayStarted = true;
 
+        const local = context.inputs.localSource;
+        let seedCommit: string | undefined;
+
+        if (local && includeLocalEdits === false) {
+          const base = await host.call(
+            "checkPrerequisites",
+            {
+              sourcePath,
+              branch: worktree.branch,
+              includeLocalEdits: false,
+              reportCommit: true,
+            },
+            { hostId: sourceHostId, signal: context.signal, timeoutMs: 15000 },
+          );
+
+          if (!base.ok)
+            throw new Error(
+              "The source no longer meets the copy requirements.",
+            );
+
+          if (base.commit) {
+            assertCopyAllowed?.();
+
+            const match = await host.call(
+              "checkPrerequisites",
+              {
+                sourcePath: local.path,
+                branch: { kind: "named", name: base.commit },
+                includeLocalEdits: false,
+                reportCommit: true,
+              },
+              {
+                hostId: context.host.id,
+                signal: context.signal,
+                timeoutMs: 15000,
+              },
+            );
+
+            if (match.ok && match.commit === base.commit)
+              seedCommit = base.commit;
+          }
+
+          assertCopyAllowed?.();
+        }
+
+        const seed =
+          local && seedCommit
+            ? {
+                hostId: context.host.id,
+                sourcePath: local.path,
+                commit: seedCommit,
+              }
+            : undefined;
+
+        if (seed)
+          context.report.step(
+            "Building an isolated copy from the verified commit on this machine.",
+          );
+
         const snapshot = await host.call(
           "createSnapshot",
           {
             snapshotId,
-            sourcePath,
-            branch: worktree.branch,
+            sourcePath: seed?.sourcePath ?? sourcePath,
+            branch: seed
+              ? { kind: "named", name: seed.commit }
+              : worktree.branch,
             ...(includeLocalEdits === undefined ? {} : { includeLocalEdits }),
           },
           {
-            hostId: sourceHostId,
+            hostId: seed?.hostId ?? sourceHostId,
             signal: context.signal,
             timeoutMs: SNAPSHOT_TIMEOUT_MS,
           },
@@ -1195,14 +1260,18 @@ export default async function temporaryCopyPlugin(
           );
         }
 
-        await relay({
-          fromHostId: sourceHostId,
-          toHostId: context.host.id,
-          snapshotId,
-          size: snapshot.size,
-          signal: context.signal,
-          ...(assertCopyAllowed ? { assertCopyAllowed } : {}),
-        });
+        if (seed && snapshot.commit !== seed.commit)
+          throw new Error("The worker returned the wrong commit.");
+
+        if (!seed)
+          await relay({
+            fromHostId: sourceHostId,
+            toHostId: context.host.id,
+            snapshotId,
+            size: snapshot.size,
+            signal: context.signal,
+            ...(assertCopyAllowed ? { assertCopyAllowed } : {}),
+          });
         assertCopyAllowed?.();
 
         const { path, verified } = await host.call(
