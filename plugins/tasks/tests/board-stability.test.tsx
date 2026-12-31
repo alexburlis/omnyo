@@ -28,6 +28,12 @@ describe.each([
     checkBoardMove(mount, false));
 });
 
+it("keeps a confirmed project move when the old reconnect read arrives late", () =>
+  checkBoardMove(
+    (commit, browser) => mountProjectBoard(commit, browser, true),
+    true,
+  ));
+
 it.each([
   ["missing", "expected one copy, found 0"],
   ["duplicate", "expected one copy, found 2"],

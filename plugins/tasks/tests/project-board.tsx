@@ -13,6 +13,7 @@ import { holdBoardWrite, type BoardFixture } from "./board-stability.js";
 export function mountProjectBoard(
   onCommit: () => void,
   browser: boolean,
+  delayReconnect = false,
 ): BoardFixture {
   const task = makeTask({ title: "Check sync" });
   const moved = { ...task, status: "in_progress" as const };
@@ -30,6 +31,7 @@ export function mountProjectBoard(
   let reads = 0;
   let writes = 0;
   let saved = false;
+  const reconnect = holdBoardWrite();
   const { pending, release } = holdBoardWrite();
   const card = '[data-task-key="TSK-1"]';
 
@@ -51,13 +53,16 @@ export function mountProjectBoard(
         listProjects: () => ({ projects: [] }),
         listLabels: () => ({ labels: [] }),
         listAttachments: () => ({ attachments: [] }),
-        listTasks: (input: unknown) => {
+        listTasks: async (input: unknown) => {
           if (rpcInput(input).activeOnly)
             return { tasks: [], nextCursor: null };
           reads++;
+          const tasks = [saved ? moved : task, ...backlog];
+
+          if (delayReconnect && reads === 2) await reconnect.pending;
 
           return {
-            tasks: [saved ? moved : task, ...backlog],
+            tasks,
             nextCursor: null,
           };
         },
@@ -140,6 +145,13 @@ export function mountProjectBoard(
         release(ok);
         await pending;
       });
+
+      if (delayReconnect) {
+        await act(async () => {
+          reconnect.release(true);
+          await reconnect.pending;
+        });
+      }
     },
   };
 }
