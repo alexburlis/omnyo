@@ -31,6 +31,7 @@ async function fixture(t, outcome = "passed") {
     "scripts/build-queue.mjs",
     "scripts/lib/build-cache.mjs",
     "scripts/lib/queue-command.mjs",
+    "scripts/lib/queue-gate.sh",
     "scripts/lib/queue-estimate.mjs",
     "scripts/lib/queue-metrics.mjs",
     "scripts/lib/typecheck-metrics.mjs",
@@ -45,6 +46,8 @@ async function fixture(t, outcome = "passed") {
     const target = join(root, file);
     await mkdir(dirname(target), { recursive: true });
     await copyFile(join(source, "..", file), target);
+
+    if (file.endsWith(".sh")) await chmod(target, 0o755);
   }
 
   await writeFile(

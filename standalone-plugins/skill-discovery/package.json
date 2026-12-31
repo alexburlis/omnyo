@@ -60,7 +60,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cron-parser": "^5.10.1",
-    "hono": "4.13.18",
+    "hono": "4.13.28",
     "oxfmt": "^0.64.0",
     "oxlint": "^1.79.0",
     "react": "19.2.4",

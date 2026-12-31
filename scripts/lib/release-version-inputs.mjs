@@ -182,6 +182,7 @@ const unpackagedInputs = new Set([
   "scripts/lib/plugin-fork-cache.mjs",
   "scripts/lib/plugin-fork.mjs",
   "scripts/lib/queue-command.mjs",
+  "scripts/lib/queue-gate.sh",
   "scripts/lib/queue-estimate.mjs",
   "scripts/lib/queue-metrics.mjs",
   "scripts/lib/semantic-comment.mjs",

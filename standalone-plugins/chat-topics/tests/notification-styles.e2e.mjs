@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
-import { assertNotificationMarkers } from "./notification-markers.mjs";
+import { assertNotificationMarkers, waitForRowFills } from "./notification-markers.mjs";
 
 const J_STATES = ["need", "blk", "run", "wait", "done", "idle"];
 
@@ -82,12 +82,12 @@ const browser = await chromium.launch({ channel: "chrome", headless: true, chrom
 
 try {
   const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  const css = `:root { --spacing: 0.25rem; --ct-edge: 10px; --ct-text: 37px; } ${await readFile(process.argv[2] ?? new URL("../app.css", import.meta.url), "utf8")}`;
+  const css = `:root { --spacing: 0.25rem; } ${await readFile(process.argv[2] ?? new URL("../app.css", import.meta.url), "utf8")}`;
 
   for (const width of [200, 280, 360]) {
     for (const working of [false, true]) {
       await page.setContent(
-        `<style>* { box-sizing: border-box; } body { width: ${width}px; margin: 0; } ${css}</style><main data-omnyo-plugin="chat-topics"><div class="ctf-kids-list"><div class="ctf-kid-row" data-active="true"><a class="ctf-kid" href="#child"><span class="ct-dot" data-dot="need"></span>${working ? '<span class="ct-dot" data-dot="run" data-agents="2"></span>' : UNREAD_DOT}<span class="ctf-kid-title">Ordinary child title with enough text to truncate</span></a><div class="ct-rail"><time class="ct-age">2d</time></div></div></div></main>`,
+        `<style>* { box-sizing: border-box; } body { width: ${width}px; margin: 0; } ${css}</style><main class="ct-list" data-omnyo-plugin="chat-topics"><div class="ctf-kids-list"><div class="ctf-kid-row" data-active="true"><a class="ctf-kid" href="#child"><span class="ct-dot" data-dot="need"></span>${working ? '<span class="ct-dot" data-dot="run" data-agents="2"></span>' : UNREAD_DOT}<span class="ctf-kid-title">Ordinary child title with enough text to truncate</span></a><div class="ct-rail"><time class="ct-age">2d</time></div></div></div></main>`,
       );
       await page.locator(".ctf-kid").focus();
 
@@ -151,7 +151,7 @@ try {
   );
 
   await page.setContent(
-    `<style>:root { color-scheme: dark; --foreground: #e5e5e5; --background: #151515; --muted: #2a2a2a; --muted-foreground: #999; --accent: #333; --success: #20ad66; --destructive: #f54b4b; --attention: #d8a431; --attention-text: #d8a431; --warning: #ef8a4a; --timeline-accent: #79a9db; } *, ::before, ::after { box-sizing: border-box; } body { margin: 20px; width: 280px; background: #222; } ${css}</style><main data-omnyo-plugin="chat-topics">${rows.join("")}</main>`,
+    `<style>:root { color-scheme: dark; --foreground: #e5e5e5; --background: #151515; --muted: #2a2a2a; --muted-foreground: #999; --muted-foreground-on-fill: #aaa; --accent: #333; --success: #20ad66; --destructive: #f54b4b; --attention: #d8a431; --attention-text: #d8a431; --warning: #ef8a4a; --timeline-accent: #79a9db; } *, ::before, ::after { box-sizing: border-box; } body { margin: 20px; width: 280px; background: #222; } ${css}</style><main class="ct-list" data-omnyo-plugin="chat-topics">${rows.join("")}</main>`,
   );
   await assertUnreadGutter(page, "main > .ct-row", [".ct-row-title"]);
   await page.locator("main").evaluate(
@@ -245,7 +245,9 @@ try {
     });
 
     for (const entry of styles)
-      if (entry.state !== "run")
+      if (entry.state === "run")
+        assert.notEqual(entry.color, foreground, `${row}: working titles are muted`);
+      else
         assert.equal(
           entry.color,
           foreground,
@@ -437,6 +439,7 @@ try {
     const id = `j-${state}-false`;
 
     await page.locator(`.ctf-row[data-feed-row="${id}"] .ctf-row-link`).hover();
+    await waitForRowFills(page.locator("main"));
     await assertJ(id);
   }
 

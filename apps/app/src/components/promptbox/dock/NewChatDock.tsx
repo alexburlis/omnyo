@@ -122,7 +122,7 @@ const PROJECT_COMMANDS = [
 const CELL_CLASS_NAME = cn(
   "new-chat-tile flex aspect-square min-w-0 shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-2xs tracking-tight text-muted-foreground outline-none",
   "hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "aria-pressed:bg-state-active aria-pressed:text-foreground aria-expanded:bg-state-active",
+  "aria-pressed:bg-state-active aria-pressed:font-semibold aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
   "disabled:cursor-default disabled:opacity-60",
   CONTROL_HOVER_TRANSITION,
 );
@@ -130,7 +130,7 @@ const CELL_CLASS_NAME = cn(
 const COMPACT_PROJECT_CELL_CLASS_NAME = cn(
   "new-chat-tile flex min-w-0 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl px-1.5 py-2 text-caption leading-tight tracking-tight text-muted-foreground outline-none",
   "hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "aria-pressed:bg-state-active aria-pressed:font-medium aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
+  "aria-pressed:bg-state-active aria-pressed:font-semibold aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
   "disabled:cursor-default disabled:opacity-60",
   CONTROL_HOVER_TRANSITION,
 );
@@ -138,7 +138,7 @@ const COMPACT_PROJECT_CELL_CLASS_NAME = cn(
 const COMPACT_MACHINE_CHIP_CLASS_NAME = cn(
   "new-chat-machine-chip inline-flex h-9 max-w-[11rem] min-w-0 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs text-muted-foreground outline-none",
   "hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "aria-pressed:bg-state-active aria-pressed:font-medium aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
+  "aria-pressed:bg-state-active aria-pressed:font-semibold aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
   "disabled:cursor-default disabled:opacity-60",
   CONTROL_HOVER_TRANSITION,
 );

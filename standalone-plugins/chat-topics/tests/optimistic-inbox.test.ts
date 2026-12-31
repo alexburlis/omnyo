@@ -6,6 +6,7 @@ import {
   offersUndo,
   predictAct,
   restoreThreadRows,
+  shelfRows,
   shelvedOnly,
   type InboxActRequest,
 } from "../lib/inbox.ts";
@@ -15,7 +16,7 @@ import {
   undoAfter,
   type InboxOutcome,
 } from "../lib/inbox-store.ts";
-import { card, counts, entry, question, snapshot, waiting } from "./inbox-fixtures.ts";
+import { card, cause, counts, entry, question, snapshot, waiting } from "./inbox-fixtures.ts";
 
 const ARCHIVE_A: InboxActRequest = {
   action: "archive",
@@ -93,6 +94,92 @@ describe("predictAct for cursor decisions", () => {
       both.inbox.every((item) => shelvedOnly(item)),
       true,
     );
+  });
+
+  it("shelving suggested-reply, owner-ask, and work-blocker cards leaves Inbox and enters Shelf", () => {
+    const suggested = entry("reply", { card: card({ kind: "reply", waiterTitles: [] }) });
+
+    const askFinished = entry("ask-fin", {
+      state: "finished",
+      reason: { kind: "ask", text: "Pick one", threadId: "ask-fin" },
+      card: card({ kind: "reply", waiterTitles: [] }),
+    });
+
+    const askNeed = entry("ask-need", {
+      state: "needs-you",
+      reason: { kind: "ask", text: "Confirm", threadId: "ask-need" },
+      card: card({ kind: "reply", waiterTitles: [] }),
+    });
+
+    const blocker = entry("blocker", {
+      state: "blocked",
+      reason: { kind: "ask", text: "Manual step", threadId: "blocker" },
+      card: card({ kind: "reply", waiterTitles: [] }, { kind: "problem", failure: null }),
+    });
+
+    const base = snapshot({ inbox: [suggested, askFinished, askNeed, blocker] });
+
+    const next = ["reply", "ask-fin", "ask-need", "blocker"].reduce(
+      (current, id) => predictAct(current, shelve(id)),
+      base,
+    );
+
+    assert.equal(
+      next.inbox.every((item) => shelvedOnly(item)),
+      true,
+    );
+    assert.equal(
+      next.inbox.some((item) => item.threadId === "blocker"),
+      false,
+    );
+    assert.equal(next.inbox.find((item) => item.threadId === "ask-need")?.state, "finished");
+    assert.deepEqual(ids(shelfRows(next)), ["reply", "ask-fin", "ask-need", "blocker"]);
+
+    for (const id of ["reply", "ask-fin", "ask-need", "blocker"]) {
+      assert.equal(
+        leavesInbox(base, (value) => predictAct(value, shelve(id)), id),
+        true,
+        id,
+      );
+    }
+  });
+
+  it("keeps waiter-owed reply, dead-wake reply, and failure problem cards out of shelfRows", () => {
+    const owed = entry("owed", { card: card({ kind: "reply", waiterTitles: ["Release"] }) });
+
+    const deadWake = entry("dead", {
+      card: card(
+        { kind: "reply", waiterTitles: [] },
+        { causes: [cause("r-dead", { cause: "dead-wake" })] },
+      ),
+    });
+
+    const failure = entry("fail", {
+      state: "blocked",
+      reason: { kind: "ask", text: "Fix error", threadId: "fail" },
+      card: card(
+        { kind: "reply", waiterTitles: [] },
+        {
+          kind: "problem",
+          failure: { threadId: "fail", reason: "Crashed", queuedCount: 0, scheduledCount: 0 },
+        },
+      ),
+    });
+
+    const base = snapshot({ inbox: [owed, deadWake, failure] });
+
+    for (const id of ["owed", "dead", "fail"]) {
+      const next = predictAct(base, shelve(id));
+      const row = next.inbox.find((item) => item.threadId === id);
+
+      assert.equal(row !== undefined && shelvedOnly(row), false, id);
+      assert.equal(
+        leavesInbox(base, (value) => predictAct(value, shelve(id)), id),
+        false,
+        id,
+      );
+      assert.deepEqual(ids(shelfRows(next)), [], id);
+    }
   });
 
   it("unshelving keeps a card whose work still continues", () => {

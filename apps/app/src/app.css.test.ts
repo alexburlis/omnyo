@@ -451,6 +451,31 @@ describe("desktop popup entry", () => {
     );
   });
 
+  it("shares the ⌘N dock geometry and prominent active tile styling across Home and the launcher", () => {
+    const launcher = readFileSync(
+      new URL("./components/new-chat-launcher/new-chat.css", import.meta.url),
+      "utf8",
+    ).replace(/\s+/gu, " ");
+
+    expect(launcher).toContain(
+      ".new-chat-glass:not(.omnyo-compact-new-chat-dock) [data-new-chat-dock] { gap: 0.625rem; padding-top: 0.625rem; }",
+    );
+    expect(launcher).toContain(
+      '.new-chat-glass:not(.omnyo-compact-new-chat-dock) [aria-label="Machines"] .new-chat-tile { flex-grow: 1; max-width: 5.75rem; height: 3.25rem; }',
+    );
+    expect(launcher).toContain(
+      '.new-chat-glass :is(.new-chat-tile, .new-chat-machine-chip):is( [aria-pressed="true"], [aria-expanded="true"] )',
+    );
+    expect(launcher).toContain("outline: 1.5px solid");
+    expect(launcher).toContain("font-weight: 600;");
+    expect(launcher).not.toContain(
+      '.omnyo-new-chat-launcher [aria-label="Machines"] .new-chat-tile',
+    );
+    expect(launcher).not.toContain(
+      ".omnyo-new-chat-launcher .new-chat-tile:is(",
+    );
+  });
+
   it("keeps the palette visible from frame one without changing the backdrop or mobile fade", () => {
     expect(rules).toMatch(
       /@media \(width >= 48rem\) \{ [^@]+?\.omnyo-spotlight\[data-state="open"\] \{ --spotlight-enter-opacity: 1; \}/u,

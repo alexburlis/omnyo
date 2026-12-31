@@ -38,7 +38,7 @@
     "@types/react-test-renderer": "^19.3.0",
     "better-sqlite3": "12.10.0",
     "cron-parser": "5.10.1",
-    "hono": "4.13.18",
+    "hono": "4.13.28",
     "jsdom": "^26.1.0",
     "oxfmt": "^0.64.0",
     "oxlint": "^1.79.0",
