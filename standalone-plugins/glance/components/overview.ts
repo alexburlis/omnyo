@@ -32,7 +32,7 @@ function comparisonKey(text: string) {
     .toLowerCase();
 }
 
-function distinctOverviewText(
+export function distinctOverviewText(
   value: string | null | undefined,
   ...shown: (string | null)[]
 ): string | null {

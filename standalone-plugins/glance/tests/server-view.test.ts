@@ -229,6 +229,20 @@ it.each([
   expect(archiveReadiness("ready", current, null)).toBe("not-ready");
 });
 
+it("does not promote a stale result or a previous next step for a bare open status", () => {
+  const current = work("open");
+  current.primary.reason = { code: "assessed-open", text: "Open (reported by the agent)" };
+  expect(cardPresentation(reported, undefined, current)).toMatchObject({
+    status: "open",
+    headline: reported.headline,
+    next: null,
+    lastReported: null,
+  });
+  const stale = cardPresentation({ ...reported, stale: true }, undefined, current);
+  expect(stale.headline).toBe("Nothing is running in this chat");
+  expect(stale.lastReported).toEqual({ headline: reported.headline, next: reported.next });
+});
+
 it("vetoes an old Tidy mark when the snapshot is stale or now open", () => {
   const ready = work("ready-to-archive");
   expect(archiveReadiness("ready", ready, view({ archiveReady: true }))).toBe("ready");
