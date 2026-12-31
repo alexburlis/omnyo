@@ -134,183 +134,216 @@ describe("a waited-on sub-chat reports through its condition", () => {
 });
 
 describe("explicit child request settlement", () => {
-  it("keeps the same request over two yields and settles the parent once despite deferral and replay", async () => {
-    await withTestHarness(async (harness) => {
-      const world = seedInboxWorld(harness, "host-child-yields");
-      enableWaits(world);
-      const parent = seedChat(world);
-      const child = seedChat(world, { parentThreadId: parent.id });
-      await ownerSend(world, parent.id, "Delegate the two checks");
-      const parentTurn = await startSubmittedTurn(world, parent.id);
+  it.each(["submitted", "provider", "deferred"] as const)(
+    "keeps the same child request over two yields and settles the parent once after %s continuation",
+    async (mode) => {
+      await withTestHarness(async (harness) => {
+        const world = seedInboxWorld(harness, "host-child-yields");
+        enableWaits(world);
+        const parent = seedChat(world);
+        const child = seedChat(world, { parentThreadId: parent.id });
+        await ownerSend(world, parent.id, "Delegate the two checks");
+        const parentTurn = await startSubmittedTurn(world, parent.id);
 
-      const sent = await agentRequest(
-        world,
-        parent.id,
-        `/threads/${parent.id}/chat-requests`,
-        {
-          action: "request",
-          sourceThreadId: child.id,
-          text: "Run both checks",
-        },
-      );
-
-      expect(sent.status).toBe(200);
-      const response = chatRequestResponseSchema.parse(await sent.json());
-
-      if (response.kind !== "requested")
-        throw new Error("Missing child request");
-      const { handle } = response;
-      const first = await startSubmittedTurn(world, child.id);
-
-      const results = () =>
-        harness.db
-          .select()
-          .from(threadWaitResults)
-          .where(eq(threadWaitResults.threadId, parent.id))
-          .all();
-
-      const requestId = results()[0]?.producerRequestId;
-      expect(requestId).toBeTruthy();
-
-      const replay = (turnId: string) =>
-        queueChildThreadTurnNotificationBestEffort(harness.deps, {
-          childThread: child,
-          parentThreadId: parent.id,
-          turnStatus: "completed",
-          turnId,
-        });
-
-      const suspension = await yieldFor(world, parentTurn, [handle]);
-
-      if (suspension.kind !== "yielding")
-        throw new Error("Missing parent suspension");
-
-      const stale = await agentRequest(
-        world,
-        parent.id,
-        `/threads/${parent.id}/attention`,
-        {
-          action: "clear",
-          id: suspension.waitId,
-        },
-      );
-
-      expect(stale.status).toBe(409);
-
-      const stillWaiting = async (turnId: string) => {
-        await replay(turnId);
-        await settle(world, parent.id);
-        expect(results()).toMatchObject([
+        const sent = await agentRequest(
+          world,
+          parent.id,
+          `/threads/${parent.id}/chat-requests`,
           {
-            producerRequestId: requestId,
-            correlationId: handle.id,
-            outcome: null,
+            action: "request",
+            sourceThreadId: child.id,
+            text: "Run both checks",
           },
-        ]);
-        expect(pendingSubmitCount(world, parent.id)).toBe(0);
-        expect(listQueuedThreadMessages(harness.db, parent.id)).toEqual([]);
-      };
+        );
 
-      const nested = {
-        threadId: child.id,
-        providerThreadId: world.providerThreadIds.get(child.id) ?? "",
-        scope: turnScope("nested-turn"),
-      };
+        expect(sent.status).toBe(200);
+        const response = chatRequestResponseSchema.parse(await sent.json());
 
-      await postDaemonEvents(world, [
-        {
-          threadId: child.id,
-          event: {
-            ...nested,
-            type: "turn/started",
-            parentToolCallId: "nested-call",
+        if (response.kind !== "requested")
+          throw new Error("Missing child request");
+        const { handle } = response;
+        const first = await startSubmittedTurn(world, child.id);
+
+        const results = () =>
+          harness.db
+            .select()
+            .from(threadWaitResults)
+            .where(eq(threadWaitResults.threadId, parent.id))
+            .all();
+
+        const requestId = results()[0]?.producerRequestId;
+        expect(requestId).toBeTruthy();
+
+        const replay = (turnId: string) =>
+          queueChildThreadTurnNotificationBestEffort(harness.deps, {
+            childThread: child,
+            parentThreadId: parent.id,
+            turnStatus: "completed",
+            turnId,
+          });
+
+        const suspension = await yieldFor(world, parentTurn, [handle]);
+
+        if (suspension.kind !== "yielding")
+          throw new Error("Missing parent suspension");
+
+        const stale = await agentRequest(
+          world,
+          parent.id,
+          `/threads/${parent.id}/attention`,
+          {
+            action: "clear",
+            id: suspension.waitId,
           },
-        },
-        {
+        );
+
+        expect(stale.status).toBe(409);
+
+        const stillWaiting = async (turnId: string) => {
+          await replay(turnId);
+          await settle(world, parent.id);
+          expect(results()).toMatchObject([
+            {
+              producerRequestId: requestId,
+              correlationId: handle.id,
+              outcome: null,
+            },
+          ]);
+          expect(pendingSubmitCount(world, parent.id)).toBe(0);
+          expect(listQueuedThreadMessages(harness.db, parent.id)).toEqual([]);
+        };
+
+        const nested = {
           threadId: child.id,
-          event: { ...nested, type: "turn/completed", status: "completed" },
-        },
-      ]);
-      await stillWaiting(first.turnId);
+          providerThreadId: world.providerThreadIds.get(child.id) ?? "",
+          scope: turnScope("nested-turn"),
+        };
 
-      const job = seedJob(world, child.id);
-      trackInFlightTurnRequest(child.id);
-
-      try {
-        expect(
-          await yieldFor(world, first, [{ kind: "terminal", id: job.id }]),
-        ).toMatchObject({ kind: "yielding" });
-        expect(
-          getTurnMark(harness.db, child.id, first.turnId)?.endedAt,
-        ).toBeNull();
-        await stillWaiting(first.turnId);
-      } finally {
-        await settleInFlightTurnRequest(harness.deps, child.id);
-      }
-
-      expect(
-        getTurnMark(harness.db, child.id, first.turnId)?.endedOutcome,
-      ).toBe("yielded");
-      await stillWaiting(first.turnId);
-      await finishJob(world, job);
-      const second = await startSubmittedTurn(world, child.id);
-      expect(results()[0]?.producerTurnId).toBe(second.turnId);
-      await stillWaiting(first.turnId);
-
-      const next = seedJob(world, child.id);
-      expect(
-        await yieldFor(world, second, [{ kind: "terminal", id: next.id }]),
-      ).toMatchObject({ kind: "yielding" });
-      await stillWaiting(second.turnId);
-      await finishJob(world, next);
-      const last = await startSubmittedTurn(world, child.id);
-      expect(results()[0]?.producerTurnId).toBe(last.turnId);
-
-      await postDaemonEvents(world, [
-        {
-          threadId: child.id,
-          event: {
-            type: "item/completed",
+        await postDaemonEvents(world, [
+          {
             threadId: child.id,
-            providerThreadId: world.providerThreadIds.get(child.id) ?? "",
-            scope: turnScope(last.turnId),
-            item: {
-              type: "agentMessage",
-              id: "child-result",
-              text: "Both checks passed.",
+            event: {
+              ...nested,
+              type: "turn/started",
+              parentToolCallId: "nested-call",
             },
           },
-        },
-      ]);
-      await endTurn(world, last, "completed");
-      await replay(first.turnId);
-      await replay(second.turnId);
-      await replay(last.turnId);
-      await settle(world, parent.id);
-      expect(
-        getTurnMark(harness.db, child.id, second.turnId)?.endedOutcome,
-      ).toBe("yielded");
-      expect(results()).toMatchObject([
-        {
-          correlationId: handle.id,
-          producerRequestId: requestId,
-          producerTurnId: last.turnId,
-          outcome: "succeeded",
-          text: "Both checks passed.",
-        },
-      ]);
-      expect(listQueuedThreadMessages(harness.db, parent.id)).toEqual([]);
-      expect(pendingSubmitCount(world, parent.id)).toBe(1);
+          {
+            threadId: child.id,
+            event: { ...nested, type: "turn/completed", status: "completed" },
+          },
+        ]);
+        await stillWaiting(first.turnId);
 
-      const resume = await startSubmittedTurn(world, parent.id);
-      await replay(last.turnId);
-      await endTurn(world, resume, "completed");
-      await settle(world, parent.id);
-      expect(results()).toHaveLength(1);
-      expect(listQueuedThreadMessages(harness.db, parent.id)).toEqual([]);
-      expect(pendingSubmitCount(world, parent.id)).toBe(0);
-    });
-  }, 30_000);
+        const job = seedJob(world, child.id);
+
+        const continuation = {
+          threadId: child.id,
+          turnId: "child-goal-continuation",
+        };
+
+        const startContinuation = () =>
+          postDaemonEvents(world, [
+            {
+              threadId: child.id,
+              event: {
+                type: "turn/started",
+                threadId: child.id,
+                providerThreadId: world.providerThreadIds.get(child.id)!,
+                scope: turnScope(continuation.turnId),
+              },
+            },
+          ]);
+
+        trackInFlightTurnRequest(child.id);
+
+        try {
+          expect(
+            await yieldFor(world, first, [{ kind: "terminal", id: job.id }]),
+          ).toMatchObject({ kind: "yielding" });
+          expect(
+            getTurnMark(harness.db, child.id, first.turnId)?.endedAt,
+          ).toBeNull();
+          await stillWaiting(first.turnId);
+
+          if (mode === "deferred") await startContinuation();
+        } finally {
+          await settleInFlightTurnRequest(harness.deps, child.id);
+        }
+
+        expect(
+          getTurnMark(harness.db, child.id, first.turnId)?.endedOutcome,
+        ).toBe("yielded");
+        await stillWaiting(first.turnId);
+
+        if (mode === "provider") await startContinuation();
+
+        await finishJob(world, job);
+
+        const second =
+          mode === "submitted"
+            ? await startSubmittedTurn(world, child.id)
+            : continuation;
+
+        expect(results()[0]?.producerTurnId).toBe(second.turnId);
+        await stillWaiting(first.turnId);
+
+        const next = seedJob(world, child.id);
+        expect(
+          await yieldFor(world, second, [{ kind: "terminal", id: next.id }]),
+        ).toMatchObject({ kind: "yielding" });
+        await stillWaiting(second.turnId);
+        await finishJob(world, next);
+        const last = await startSubmittedTurn(world, child.id);
+        expect(results()[0]?.producerTurnId).toBe(last.turnId);
+
+        await postDaemonEvents(world, [
+          {
+            threadId: child.id,
+            event: {
+              type: "item/completed",
+              threadId: child.id,
+              providerThreadId: world.providerThreadIds.get(child.id) ?? "",
+              scope: turnScope(last.turnId),
+              item: {
+                type: "agentMessage",
+                id: "child-result",
+                text: "Both checks passed.",
+              },
+            },
+          },
+        ]);
+        await endTurn(world, last, "completed");
+        await replay(first.turnId);
+        await replay(second.turnId);
+        await replay(last.turnId);
+        await settle(world, parent.id);
+        expect(
+          getTurnMark(harness.db, child.id, second.turnId)?.endedOutcome,
+        ).toBe("yielded");
+        expect(results()).toMatchObject([
+          {
+            correlationId: handle.id,
+            producerRequestId: requestId,
+            producerTurnId: last.turnId,
+            outcome: "succeeded",
+            text: "Both checks passed.",
+          },
+        ]);
+        expect(listQueuedThreadMessages(harness.db, parent.id)).toEqual([]);
+        expect(pendingSubmitCount(world, parent.id)).toBe(1);
+
+        const resume = await startSubmittedTurn(world, parent.id);
+        await replay(last.turnId);
+        await endTurn(world, resume, "completed");
+        await settle(world, parent.id);
+        expect(results()).toHaveLength(1);
+        expect(listQueuedThreadMessages(harness.db, parent.id)).toEqual([]);
+        expect(pendingSubmitCount(world, parent.id)).toBe(0);
+      });
+    },
+    30_000,
+  );
 
   it("keeps unrelated child completions separate and suppresses a duplicate notice after an explicit reply", async () => {
     await withTestHarness(async (harness) => {

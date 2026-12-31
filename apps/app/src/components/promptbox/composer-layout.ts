@@ -11,6 +11,149 @@ export interface Tool {
   name: string;
   fold: boolean;
   overflow: boolean;
+  required?: boolean;
+}
+
+export const ESSENTIAL_TOOLS: ReadonlySet<string> = new Set([
+  "Add",
+  "Model",
+  "More",
+  "Send",
+]);
+
+export const DEFAULT_OVERFLOW_TOOL_WIDTH_PX = 32;
+
+export const OVERFLOW_UNFOLD_HYSTERESIS_PX = 8;
+
+const FOLD_PRIORITY_BY_ID: Readonly<Record<string, number>> = {
+  "Chat details": 10,
+  "Session options": 20,
+  Compaction: 30,
+  Context: 40,
+  Machine: 50,
+  "Dev servers": 70,
+  Terminal: 90,
+  "Fast mode": 100,
+  Permissions: 110,
+  Voice: 120,
+};
+
+export function canAutoFold(tool: Pick<Tool, "id" | "required">): boolean {
+  return !tool.required && !ESSENTIAL_TOOLS.has(tool.id);
+}
+
+export function foldPriority(tool: Pick<Tool, "id" | "fold">): number {
+  const known = FOLD_PRIORITY_BY_ID[tool.id];
+
+  if (known !== undefined) return known;
+
+  return tool.fold ? 60 : 80;
+}
+
+export interface OverflowToolInput {
+  id: string;
+  fold: boolean;
+  required?: boolean;
+  width: number;
+  side: Side;
+}
+
+export interface SelectOverflowArgs {
+  availableWidth: number;
+  fixedExtraWidth: number;
+  gap: number;
+  tools: readonly OverflowToolInput[];
+  previousOverflowed: ReadonlySet<string>;
+  unfoldHysteresisPx?: number;
+  forceFoldAll?: boolean;
+}
+
+function computeRequiredWidth(
+  visible: readonly OverflowToolInput[],
+  fixedExtraWidth: number,
+  gap: number,
+): number {
+  let width = fixedExtraWidth;
+  let leftCount = 0;
+  let rightCount = 0;
+
+  for (const tool of visible) {
+    if (tool.width <= 0) continue;
+    width += tool.width;
+
+    if (tool.side === "left") leftCount += 1;
+    else rightCount += 1;
+  }
+
+  if (leftCount > 1) width += (leftCount - 1) * gap;
+
+  if (rightCount > 1) width += (rightCount - 1) * gap;
+
+  if (leftCount > 0 && rightCount > 0) width += gap;
+
+  return width;
+}
+
+export function selectOverflowedTools({
+  availableWidth,
+  fixedExtraWidth,
+  gap,
+  tools,
+  previousOverflowed,
+  unfoldHysteresisPx = OVERFLOW_UNFOLD_HYSTERESIS_PX,
+  forceFoldAll = false,
+}: SelectOverflowArgs): Set<string> {
+  if (availableWidth <= 0) return new Set();
+
+  if (forceFoldAll) {
+    return new Set(tools.filter(canAutoFold).map((tool) => tool.id));
+  }
+
+  const kept: OverflowToolInput[] = tools.filter((tool) => !canAutoFold(tool));
+
+  const foldable = tools
+    .map((tool, index) => ({ tool, index }))
+    .filter(({ tool }) => canAutoFold(tool))
+    .sort(
+      (a, b) =>
+        foldPriority(b.tool) - foldPriority(a.tool) || a.index - b.index,
+    );
+
+  let stopped = false;
+  const overflowed = new Set<string>();
+
+  for (const { tool } of foldable) {
+    const wasOverflowed = previousOverflowed.has(tool.id);
+
+    if (tool.width <= 0 && !wasOverflowed) {
+      kept.push(tool);
+      continue;
+    }
+
+    if (stopped) {
+      overflowed.add(tool.id);
+      continue;
+    }
+
+    const required = computeRequiredWidth(
+      [...kept, tool],
+      fixedExtraWidth,
+      gap,
+    );
+
+    const fits = wasOverflowed
+      ? required + unfoldHysteresisPx <= availableWidth
+      : required <= availableWidth + 1;
+
+    if (fits) {
+      kept.push(tool);
+    } else {
+      stopped = true;
+      overflowed.add(tool.id);
+    }
+  }
+
+  return overflowed;
 }
 
 const leading = ["Add", "Fast mode", "Model", "Session options"];

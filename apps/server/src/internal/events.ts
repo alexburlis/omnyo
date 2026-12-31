@@ -7,6 +7,7 @@ import {
   deriveStoredEventItemFields,
   getThread,
   findLastRootStoredTurnStarted,
+  findLatestUnresolvedClientTurnRequestIdAfterSequence,
   getLastStoredTurnRequestEvent,
   listActiveBackgroundTaskCountsByThreadIds,
   listStoredTurnCompletedKeys,
@@ -66,7 +67,13 @@ import { getOpenTurnMark } from "../services/inbox/store.js";
 import {
   getExplicitClaim,
   rejectExplicitDispatch,
+  getOpenExplicitWait,
+  supersedeExplicitWaitForProviderTurnStart,
 } from "../services/inbox/explicit-dispatch.js";
+import {
+  hasConfirmedYield,
+  isUnmarkedProviderContinuationTurn,
+} from "../services/inbox/yield-boundary.js";
 import {
   queueChildThreadTurnNotificationBestEffort,
   shouldNotifyChildTurn,
@@ -91,7 +98,10 @@ import {
   getTurnInterruption,
   readTurnCompletion,
 } from "./turn-completed-events.js";
-import { onTurnInputAccepted } from "../services/inbox/engine.js";
+import {
+  applyInboxRunEnd,
+  onTurnInputAccepted,
+} from "../services/inbox/engine.js";
 import { refreshMaintenanceCacheReadShare } from "../services/threads/maintenance-silence.js";
 import { emitPluginThreadCompacted } from "../services/plugins/plugin-thread-events.js";
 import {
@@ -454,6 +464,80 @@ function isRootTurnStartedEvent(
   return !event.parentToolCallId;
 }
 
+function continueExplicitWait(
+  tx: DbTransaction,
+  threadId: string,
+  turnId: string,
+): boolean {
+  const wait = getOpenExplicitWait(tx, threadId);
+
+  if (!wait?.ownerTurnId || wait.ownerTurnId === turnId) return false;
+
+  const start = findLastRootStoredTurnStarted(tx, { threadId });
+
+  if (start?.turnId !== turnId) return false;
+
+  const previous = tx
+    .select({ sequence: storedEvents.sequence })
+    .from(storedEvents)
+    .where(
+      and(
+        eq(storedEvents.threadId, threadId),
+        eq(storedEvents.turnId, wait.ownerTurnId),
+        eq(storedEvents.type, "turn/completed"),
+        lt(storedEvents.sequence, start.sequence),
+      ),
+    )
+    .get();
+
+  if (!previous) return false;
+
+  const requestId = findLatestUnresolvedClientTurnRequestIdAfterSequence(tx, {
+    threadId,
+    afterSequence: previous.sequence,
+  });
+
+  // INVARIANT: An automatic retry may be refused before the competing start event arrives.
+  const refused =
+    wait.explicitPhase === "claimed" &&
+    wait.explicitDelivery?.kind === "automatic" &&
+    wait.explicitDelivery.delivery === "unsent" &&
+    requestId !== null &&
+    requestId === wait.dispatchRequestId;
+
+  if (requestId !== null && !refused) return false;
+  const now = Date.now();
+
+  // INVARIANT: A deferred completion will be skipped once the new turn is active.
+  if (wait.explicitPhase === "yielding") {
+    if (
+      getOpenTurnMark(tx, threadId)?.turnId !== wait.ownerTurnId ||
+      !wait.yieldEvidence ||
+      !hasConfirmedYield(tx, JSON.parse(wait.yieldEvidence))
+    )
+      return false;
+
+    applyInboxRunEnd(tx, {
+      threadId,
+      turnId: wait.ownerTurnId,
+      outcome: "completed",
+      retryDecider: false,
+      reason: null,
+      summary: null,
+      now,
+    });
+  }
+
+  if (!isUnmarkedProviderContinuationTurn(tx, threadId, turnId)) return false;
+
+  return supersedeExplicitWaitForProviderTurnStart(tx, {
+    threadId,
+    turnId,
+    now,
+    allowAutomaticClaim: refused,
+  });
+}
+
 function resolveProviderIdentifiers(event: HostDaemonEventEnvelope["event"]): {
   providerThreadId: string | null;
 } {
@@ -721,6 +805,21 @@ function applyEventEffects(
 
       if (!isRootTurnStartedEvent(event)) {
         continue;
+      }
+
+      if (getOpenExplicitWait(deps.db, entry.threadId)) {
+        const superseded = deps.db.transaction(
+          (tx) => continueExplicitWait(tx, entry.threadId, turnId),
+          { behavior: "immediate" },
+        );
+
+        if (superseded) {
+          deps.hub.notifyThread(
+            entry.threadId,
+            ["work-changed"],
+            audienceForThread(deps.db, entry.threadId),
+          );
+        }
       }
 
       followUps.push({

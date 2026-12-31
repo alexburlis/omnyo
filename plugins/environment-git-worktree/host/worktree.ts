@@ -892,13 +892,16 @@ async function createWorktreeUnderAdmission(
   }
 
   throwIfProvisionAborted(args.signal);
-  await removeAbandonedAttemptWorktree({
-    sourcePath: args.sourcePath,
-    ownWorktreesRoot: args.ownWorktreesRoot,
-    branchName: args.branchName,
-    onProgress: args.onProgress,
-    signal: args.signal,
-  });
+
+  if (args.branchMode === "reset") {
+    await removeAbandonedAttemptWorktree({
+      sourcePath: args.sourcePath,
+      ownWorktreesRoot: args.ownWorktreesRoot,
+      branchName: args.branchName,
+      onProgress: args.onProgress,
+      signal: args.signal,
+    });
+  }
 
   throwIfProvisionAborted(args.signal);
   await ensureWorkspaceParentDirectory(args.targetPath);
