@@ -881,6 +881,22 @@ test("enforces swapHeadroomBytes once per home volume across concurrent jobs and
   await finishReservation(root, "legacy-1");
 });
 
+function mockAvailableSpace(t, root, readAvailable) {
+  const { statfsSync } = fs;
+
+  const space = t.mock.method(fs, "statfsSync", (dir, options) => {
+    if (dir !== root || !options?.bigint) return statfsSync(dir, options);
+
+    return { bavail: BigInt(readAvailable()), bsize: 1n, blocks: 100_000_000n };
+  });
+
+  syncBuiltinESMExports();
+  t.after(() => {
+    space.mock.restore();
+    syncBuiltinESMExports();
+  });
+}
+
 test("subtracts allocated bytes inside explicit usageDirectory without double-counting", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "usage-dir-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -889,19 +905,7 @@ test("subtracts allocated bytes inside explicit usageDirectory without double-co
   const floor = 1_000_000;
 
   let available = floor + 26_000_000;
-  const { statfsSync } = fs;
-
-  const space = t.mock.method(fs, "statfsSync", (dir, options) => {
-    if (dir !== root || !options?.bigint) return statfsSync(dir, options);
-
-    return { bavail: BigInt(available), bsize: 1n, blocks: 100_000_000n };
-  });
-
-  syncBuiltinESMExports();
-  t.after(() => {
-    space.mock.restore();
-    syncBuiltinESMExports();
-  });
+  mockAvailableSpace(t, root, () => available);
   await mkdir(join(root, ".omnyo"));
   await writeFile(
     join(root, ".omnyo", "storage-pressure.json"),
@@ -960,10 +964,9 @@ test("migrates legacy 5-column claims table and subtracts managed-cleanup contai
     new Uint8Array(written),
   );
 
-  const { bavail, bsize } = await statfs(root);
-  const avail = Number(bavail * bsize);
   const budget = 20_000_000;
-  const floor = Math.max(1, avail - 14_000_000);
+  const floor = 1_000_000;
+  mockAvailableSpace(t, root, () => floor + 14_000_000);
   await mkdir(join(root, ".omnyo"));
   await writeFile(
     join(root, ".omnyo", "storage-pressure.json"),
@@ -1024,10 +1027,10 @@ test("baselineBytes prevents double-subtracting pre-existing bytes on reuse", as
   const existing = 10_000_000;
   await writeFile(join(usageDir, "existing.bin"), new Uint8Array(existing));
 
-  const { bavail, bsize } = await statfs(root);
-  const avail = Number(bavail * bsize);
   const remainingBudget = 10_000_000;
-  const floor = Math.max(1, avail - 16_000_000);
+  const floor = 1_000_000;
+  let available = floor + 16_000_000;
+  mockAvailableSpace(t, root, () => available);
   await mkdir(join(root, ".omnyo"));
   await writeFile(
     join(root, ".omnyo", "storage-pressure.json"),
@@ -1056,7 +1059,9 @@ test("baselineBytes prevents double-subtracting pre-existing bytes on reuse", as
     { code: "STORAGE_PRESSURE" },
   );
 
-  await writeFile(join(usageDir, "extra.bin"), new Uint8Array(6_000_000));
+  const written = 6_000_000;
+  await writeFile(join(usageDir, "extra.bin"), new Uint8Array(written));
+  available -= written;
 
   const releaseB = await reserveStorage(root, "job-fits", root, {
     role: "build",
@@ -1073,9 +1078,8 @@ test("does not subtract unrelated files in plain directory claims without usageD
   const root = await realpath(await mkdtemp(join(tmpdir(), "plain-dir-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, "unrelated.bin"), new Uint8Array(20_000_000));
-  const { bavail, bsize } = await statfs(root);
-  const avail = Number(bavail * bsize);
-  const floor = Math.max(1, avail - 15_000_000);
+  const floor = 1_000_000;
+  mockAvailableSpace(t, root, () => floor + 15_000_000);
   await mkdir(join(root, ".omnyo"));
   await writeFile(
     join(root, ".omnyo", "storage-pressure.json"),
