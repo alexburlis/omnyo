@@ -237,18 +237,22 @@ export async function invokeBridgeHooks(
   return outputs;
 }
 
-export function createResultUsage(): SdkResultUsage {
+export function createResultUsage(
+  counts = { input: 0, output: 0, read: 0, write: 0 },
+): SdkResultUsage {
   return {
     cache_creation: {
-      ephemeral_1h_input_tokens: 0,
+      ephemeral_1h_input_tokens: counts.write,
       ephemeral_5m_input_tokens: 0,
     },
-    cache_creation_input_tokens: 0,
-    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: counts.write,
+    cache_read_input_tokens: counts.read,
+    fallback_credit: null,
     inference_geo: "",
-    input_tokens: 0,
+    input_tokens: counts.input,
     iterations: [],
-    output_tokens: 0,
+    output_tokens: counts.output,
+    output_tokens_details: { thinking_tokens: 0 },
     server_tool_use: { web_fetch_requests: 0, web_search_requests: 0 },
     service_tier: "standard",
     speed: "standard",
@@ -341,6 +345,7 @@ export function createAuthenticationErrorMessage(
         },
       ],
       context_management: null,
+      diagnostics: null,
       model: "<synthetic>",
       stop_details: null,
       stop_reason: "stop_sequence",
@@ -375,6 +380,7 @@ export function createAssistantToolUseMessage(args: {
         },
       ],
       context_management: null,
+      diagnostics: null,
       model: "claude-sonnet-5",
       stop_details: null,
       stop_reason: "tool_use",

@@ -23,6 +23,8 @@
     "@omnyo/domain": "workspace:*",
     "@omnyo/sdk": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
+    "@expo/dom-webview": "~58.0.2",
+    "@expo/metro-runtime": "~58.0.19",
     "@expo/ui": "58.2.1",
     "@gorhom/bottom-sheet": "^5.2.14",
     "@hugeicons/core-free-icons": "^4.5.1",

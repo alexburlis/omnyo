@@ -133,7 +133,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
 
   const unavailable = connection?.client === null ? connection.session : null;
   const session = connection?.client ? connection.session : IDLE_SESSION;
-  const webViewRef = useRef<WebView>(null);
+  const webViewRef = useRef<WebView<WebViewProps>>(null);
   const canGoBack = useRef(false);
   const pageNavigates = useRef(false);
   const keepAwakeActiveRef = useRef(false);
@@ -807,11 +807,11 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
 
 type ShellWebViewProps = Omit<WebViewProps, "source"> & {
   initialUrl: string;
-  ref: Ref<WebView>;
+  ref: Ref<WebView<WebViewProps>>;
 };
 
 function ShellWebView({ initialUrl, ref, ...props }: ShellWebViewProps) {
   const [source] = useState(() => ({ uri: initialUrl }));
 
-  return <WebView {...props} ref={ref} source={source} />;
+  return <WebView<WebViewProps> {...props} ref={ref} source={source} />;
 }

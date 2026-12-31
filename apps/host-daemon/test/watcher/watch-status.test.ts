@@ -444,7 +444,7 @@ afterEach(async () => {
   );
 });
 
-describe.sequential("watchWorkspaceStatus", () => {
+describe("watchWorkspaceStatus", () => {
   it.each(["home directory", "home alias", "filesystem root"])(
     "skips discovery and subscription for a non-Git %s",
     async (kind) => {

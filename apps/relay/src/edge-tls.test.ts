@@ -1016,6 +1016,18 @@ describe("relay Strict-Transport-Security", () => {
       [...HTTP2_FORBIDDEN_RESPONSE_HEADERS].map((name) => [name, "x"]),
     );
 
+    const rawHeaders = Object.freeze([
+      ...Object.keys(forbidden).flatMap((name) => [name.toUpperCase(), "x"]),
+      "Strict-Transport-Security",
+      "max-age=0",
+      "X-Kept",
+      "yes",
+      "Set-Cookie",
+      "one=1",
+      "Set-Cookie",
+      "two=2",
+    ]);
+
     const handlers: Array<(response: RelayHttp2ServerResponse) => void> = [
       (response) => {
         response.writeHead(200, {
@@ -1044,11 +1056,19 @@ describe("relay Strict-Transport-Security", () => {
         response.appendHeader("x-kept", "yes");
         response.end("2");
       },
+      (response) => {
+        response.writeHead(200, rawHeaders);
+        response.end("3");
+      },
+      (response) => {
+        response.writeHead(200, "OK", rawHeaders);
+        response.end("4");
+      },
     ];
 
     const upstream = getRequestListener(
       () =>
-        new Response("3", {
+        new Response("5", {
           headers: [
             ...Object.entries(forbidden),
             ["strict-transport-security", "max-age=0"],
@@ -1075,11 +1095,18 @@ describe("relay Strict-Transport-Security", () => {
     client.on("error", () => {});
 
     try {
+      const indices = [...handlers.keys(), handlers.length];
+
       const results = await Promise.all(
-        [0, 1, 2, 3].map((index) =>
-          http2Request(client, { ":path": `/${index}` }),
-        ),
+        indices.map((index) => http2Request(client, { ":path": `/${index}` })),
       );
+
+      for (const index of [3, 4]) {
+        expect(results[index]?.headers["set-cookie"]).toEqual([
+          "one=1",
+          "two=2",
+        ]);
+      }
 
       expect(
         results.map((result) => ({
@@ -1090,7 +1117,7 @@ describe("relay Strict-Transport-Security", () => {
           forbidden: forbiddenHeaderNames(result.headers),
         })),
       ).toEqual(
-        [0, 1, 2, 3].map((index) => ({
+        indices.map((index) => ({
           status: 200,
           body: String(index),
           kept: "yes",
