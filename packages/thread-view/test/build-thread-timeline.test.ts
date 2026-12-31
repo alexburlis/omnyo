@@ -742,6 +742,24 @@ describe("buildThreadTimelineFromEvents", () => {
     expect(row).not.toHaveProperty("statusLabels");
   });
 
+  it("carries a completed message phase through buffered deltas", () => {
+    const event = createTimelineEventFactory({ threadId: "thread-1" });
+    const start = event.turnStarted({ turnId: "turn-1" });
+    const delta = event.assistantDelta({ itemId: "m", delta: "Work" });
+    const done = event.assistantCompleted({ itemId: "m", text: "Working" });
+
+    if (done.data.item.type !== "agentMessage")
+      throw new Error("Missing assistant message");
+    done.data.item.phase = "commentary";
+    expect(rowsFor([start, delta, done])).toContainEqual(
+      expect.objectContaining({
+        kind: "conversation",
+        phase: "commentary",
+        text: "Working",
+      }),
+    );
+  });
+
   it("builds the same timeline with or without held-turn main-run updates", () => {
     const build = (withMainRun: boolean) => {
       const event = createTimelineEventFactory({ threadId: "thread-1" });

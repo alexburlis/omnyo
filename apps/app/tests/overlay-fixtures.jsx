@@ -1,6 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginContext } from "../src/components/plugin/plugin-context";
 import { GlobalContextMenuHost } from "../src/components/ui/GlobalContextMenuHost";
+import { ThreadExecutionMachine } from "../src/components/promptbox/ThreadExecutionMachine";
+import {
+  hostsQueryKey,
+  systemConfigQueryKey,
+  threadStartMachinesQueryKey,
+} from "../src/hooks/queries/query-keys";
 import { VoiceInputButton } from "../src/components/promptbox/VoiceInputButton";
 import { MicrophonePreferencesSplit } from "../src/components/promptbox/MicrophonePreferencesSplit";
 import { TaskManagerToggle } from "../../../standalone-plugins/chat-topics/components/task-manager";
@@ -882,6 +888,55 @@ export function MenubarSubmenu() {
         </MenubarMenu>
       </Menubar>
     </div>
+  );
+}
+
+export function MachineHistory() {
+  const [client] = useState(() => {
+    const cache = new QueryClient({
+      defaultOptions: { queries: { refetchOnMount: false, retry: false } },
+    });
+
+    const key = threadStartMachinesQueryKey("history");
+
+    cache.setQueryData(hostsQueryKey(), [
+      {
+        id: "laptop",
+        name: "MacBook Pro",
+        platform: "darwin",
+        status: "connected",
+      },
+    ]);
+    cache.setQueryData(systemConfigQueryKey(), { primaryHostId: "laptop" });
+    cache.setQueryData(
+      [...key, "history"],
+      [
+        {
+          sequence: 12,
+          createdAt: 1798704451198,
+          message: "Started on MacBook Pro because Mac Studio was full.",
+        },
+        {
+          sequence: 4,
+          createdAt: 1798704351198,
+          message: "Idle on Mac Studio.",
+        },
+      ],
+    );
+    cache.setQueryData([...key, "idle"], {
+      originHostId: "laptop",
+      machines: [{ hostId: "studio", name: "Mac Studio", eligible: true }],
+    });
+
+    return cache;
+  });
+
+  return (
+    <QueryClientProvider client={client}>
+      <div style={strip}>
+        <ThreadExecutionMachine threadId="history" hostId="laptop" />
+      </div>
+    </QueryClientProvider>
   );
 }
 

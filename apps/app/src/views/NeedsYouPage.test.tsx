@@ -216,6 +216,51 @@ afterEach(() => {
 });
 
 describe("Needs you", () => {
+  it("keeps Items and Recent without empty filters in Minimalist", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    try {
+      inbox.snapshot = {
+        ...inbox.snapshot!,
+        inbox: [],
+        counts: {
+          ...inbox.snapshot!.counts,
+          needsYou: 0,
+          inbox: 0,
+          questions: 0,
+        },
+      };
+      renderPage();
+      expect(await screen.findByText("You’re caught up")).toBeTruthy();
+      expect(
+        screen.queryByRole("group", { name: "Filter by space" }),
+      ).toBeNull();
+      expect(screen.getByText("Recent")).toBeTruthy();
+    } finally {
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
+
+  it("keeps the primary recovery action visible and discloses secondary actions", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    try {
+      renderPage();
+
+      const row = (await screen.findByText("Recover failed run")).closest(
+        "li",
+      )!;
+
+      const item = within(row);
+      expect(item.queryByText("Archive")).toBeNull();
+      expect(item.getByText("Retry")).toBeTruthy();
+      fireEvent.click(item.getByText("Details"));
+      expect(item.getByText("Archive")).toBeTruthy();
+      expect(item.getByText("Open")).toBeTruthy();
+    } finally {
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
   it("drags a chat row into the main view but not its buttons", async () => {
     renderPageInMain({ layout: null });
 

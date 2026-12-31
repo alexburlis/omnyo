@@ -337,10 +337,25 @@ describe("Concurrency limit settings", () => {
 
     expect(await slot.findByText("Host limits")).toBeTruthy();
     expect(
-      slot.getByText("Auto allows one thread per available processor."),
+      slot.getByText(/High load or memory pressure can reduce any host limit/u),
     ).toBeTruthy();
     expect(slot.getByText("8 processors")).toBeTruthy();
     expect(slot.getByText("Offline")).toBeTruthy();
+    expect(
+      slot
+        .getByRole("spinbutton", { name: "Laptop thread limit" })
+        .getAttribute("placeholder"),
+    ).toBe("Auto (8)");
+  });
+
+  it("shows a temporary pause without replacing the automatic limit", async () => {
+    const slot = renderOverflow(overflowOff, [
+      { ...hosts[0]!, effectiveLimit: 0 },
+    ]);
+
+    expect(
+      await slot.findByText("New turns paused automatically · 8 processors"),
+    ).toBeTruthy();
     expect(
       slot
         .getByRole("spinbutton", { name: "Laptop thread limit" })

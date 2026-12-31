@@ -1,3 +1,4 @@
+import { useMinimalist } from "@/lib/interface-detail";
 import { useMemo } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import {
@@ -341,11 +342,27 @@ export function HomeStatusPanel({
   onOpenInbox,
 }: HomeStatusPanelProps) {
   const continueAll = useContinueAllThreads();
+  const minimalist = useMinimalist();
   const quietCounts = homeQuietCountsLine({ running, ready });
   const hiddenNeeds = needs - needsRows.length;
   const hiddenFailed = failed - failedRows.length;
   const hiddenNeedsText = `${hiddenNeeds} more ${hiddenNeeds === 1 ? "chat needs" : "need"} you`;
   const hiddenFailedText = `${hiddenFailed} more failed`;
+
+  if (minimalist && needs === 0 && failed === 0) {
+    return (
+      <button
+        type="button"
+        onClick={onOpenInbox}
+        className="mx-auto flex min-h-9 max-w-full items-center gap-2 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {running > 0 ? <StatusDot tone="active" /> : null}
+        <span className="truncate tabular-nums">{quietCounts}</span>
+        <span>Inbox</span>
+        <Icon name="ChevronRight" className="size-3.5" aria-hidden />
+      </button>
+    );
+  }
 
   return (
     <section
@@ -357,7 +374,9 @@ export function HomeStatusPanel({
         <HomeStatusGroupHeading
           id={HOME_STATUS_HEADING_ID}
           level={2}
-          title={needs > 0 ? "Needs you" : "Nothing needs you"}
+          title={
+            needs > 0 ? "Needs you" : minimalist ? "Inbox" : "Nothing needs you"
+          }
           count={needs > 0 ? needs : null}
           countLabel={chatCountLabel(needs)}
           tone={needs > 0 ? "attention" : "quiet"}

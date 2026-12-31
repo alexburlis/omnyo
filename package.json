@@ -55,6 +55,7 @@
     "storybook": "turbo run storybook --filter=@omnyo/app",
     "lint": "pnpm run check:overlays && pnpm run check:overlays:native && oxlint --config .oxlintrc.json . && turbo run lint",
     "check:merge": "node scripts/check-merge.mjs",
+    "check:inbox-order": "node scripts/build-queue.mjs --label inbox-order --dev-wait --build --execution-timeout-ms 300000 -- pnpm --filter omnyo-plugin-chat-topics run test:inbox-order",
     "check:overlays:native": "node scripts/build-queue.mjs --label overlay-native --task-class overlays-native -- node apps/desktop/test/run-overlay-smoke.mjs",
     "check:overlays": "node scripts/build-queue.mjs --label check:overlays --task-class overlays -- node --test scripts/overlay-*.test.mjs",
     "check:stability": "node scripts/build-queue.mjs --label tasks-stability --task-class overlays-native -- node apps/desktop/test/run-overlay-smoke.mjs --stability-only",

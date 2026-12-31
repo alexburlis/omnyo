@@ -68,11 +68,7 @@ export async function assertNotificationMarkers(page, list) {
 
   const assertRows = (rows) => {
     for (const row of rows) {
-      assert.equal(
-        row.opacity,
-        row.dot?.kind === "run" ? "0.6" : "1",
-        `${row.id}: only working chats are dimmed`,
-      );
+      assert.equal(row.opacity, "1", `${row.id}: chat rows keep full opacity while working`);
 
       if (!row.scoped || row.state === "run" || row.dot !== null) {
         assert.ok(row.dot !== null, `${row.id}: the row link includes a state dot`);
@@ -121,7 +117,11 @@ export async function assertNotificationMarkers(page, list) {
       }
 
       if (row.state === "run")
-        assert.equal(row.title, row.foreground, `${row.id}: the row dims the title once`);
+        assert.equal(
+          row.title,
+          row.foreground,
+          `${row.id}: working titles keep the foreground color`,
+        );
     }
   };
 

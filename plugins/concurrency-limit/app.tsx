@@ -116,6 +116,14 @@ function parseNeedsDraft(
 function describeHost(host: HostView): string {
   const parts: string[] = [];
 
+  if (host.effectiveLimit < (host.override ?? host.automaticLimit)) {
+    parts.push(
+      host.effectiveLimit === 0
+        ? "New turns paused automatically"
+        : `Limit temporarily reduced to ${host.effectiveLimit}`,
+    );
+  }
+
   if (host.availableParallelism !== null) {
     parts.push(`${host.availableParallelism} processors`);
   }
@@ -643,7 +651,9 @@ function ConcurrencyLimitSettings() {
       <div className="border-t border-border/60 pt-4">
         <h3 className="text-sm font-medium text-foreground">Host limits</h3>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          Auto allows one thread per available processor.
+          Auto allows up to one chat per available processor. High load or
+          memory pressure can reduce any host limit or pause new turns. Running
+          turns continue.
         </p>
 
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">

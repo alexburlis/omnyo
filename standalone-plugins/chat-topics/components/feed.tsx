@@ -82,6 +82,8 @@ import {
   keyCommand,
   leavesInbox,
   moveLabel,
+  affectedChatChoices,
+  failureSubtitle,
   needsYouSubtitle,
   offersUndo,
   predictAct,
@@ -168,6 +170,7 @@ import { useInbox, type InboxOutcome } from "../lib/use-inbox.ts";
 import { ChatActionsMenu, ChatRowMenu } from "./chat-actions.tsx";
 import { RenameAlert, useInlineTitleEdit } from "./title-edit.tsx";
 import { ListMotion } from "./list-motion.tsx";
+import { SectionToggle } from "./section-toggle.tsx";
 import { ProjectOrbit, syncStatusSpinClock } from "./chat-spinner.tsx";
 import {
   DOT_LABEL,
@@ -358,9 +361,7 @@ function isFailedFeedItem(item: Item): boolean {
 function needsYouLine(item: Item): string | null {
   const { entry } = item;
 
-  return feedItemSection(item) === "failed"
-    ? (entry.card?.failure?.reason ?? entry.reason.text)
-    : needsYouSubtitle(entry);
+  return feedItemSection(item) === "failed" ? failureSubtitle(entry) : needsYouSubtitle(entry);
 }
 
 function trailingMark(item: Item, dot: DotKind): RowMark | null {
@@ -1416,15 +1417,32 @@ function inboxMenuItems(
     });
   }
 
+  if (entry.incident && members?.length) {
+    items.push({
+      key: "chat-topics/inbox-incident",
+      group: INBOX_MENU_GROUP,
+      action: {
+        label: "Affected chats",
+        icon: "MessageSquare",
+        choices: affectedChatChoices(entry.incident),
+        run: ({ value }) => {
+          const member = members.find((candidate) => candidate.threadId === value);
+
+          if (member) context.openThread(member.threadId);
+        },
+      },
+    });
+  }
+
   if (members !== null && members.length > 0)
     items.push({
       key: "chat-topics/inbox-runs",
       group: INBOX_MENU_GROUP,
       action: {
-        label: "Runs",
+        label: entry.incident ? "Individual actions" : "Runs",
         icon: "Play",
         choices: {
-          heading: "Runs",
+          heading: entry.incident ? "Individual actions" : "Runs",
           items: members.map((run) => ({
             id: run.threadId,
             label: `${primaryLabel(run.primary, context.now, true)} · ${run.title}`,
@@ -1565,7 +1583,6 @@ function FeedRow({
         data-inbox-card={card === null ? undefined : threadId}
         data-kind={card?.kind}
         data-inbox-row={card === null ? item.section : undefined}
-        data-wait-quiet={isPeekWait ? "" : undefined}
         data-wait-peek-open={peekOpen ? "" : undefined}
         data-working={mark === "run" || undefined}
         data-needs-you={waitsOnYou ? "" : undefined}
@@ -1610,9 +1627,7 @@ function FeedRow({
               marker={marker}
               editing={titleEdit.isEditing}
               splitProps={splitProps}
-              label={[displayTitle, dotLabel, description, assessment?.text]
-                .filter(Boolean)
-                .join(". ")}
+              label={[title, dotLabel, description, assessment?.text].filter(Boolean).join(". ")}
               summary={assessment?.text ?? summary}
               context={context}
             >
@@ -1623,7 +1638,11 @@ function FeedRow({
                 marker={marker}
                 context={context}
               />
-              {titleEdit.editor ?? <span className="ctf-title">{displayTitle}</span>}
+              {titleEdit.editor ?? (
+                <span className="ctf-title">
+                  <RowTitle title={title} displayTitle={displayTitle} />
+                </span>
+              )}
               {showRunContext && !titleEdit.isEditing ? (
                 <RemoteMachineIcon thread={thread} />
               ) : null}
@@ -1802,7 +1821,18 @@ function RunProgress({ progress }: { progress: RunningProgress }) {
   );
 }
 
-function WaitTiming({
+export function RowTitle({ title, displayTitle }: { title: string; displayTitle: string }) {
+  if (title === displayTitle) return title;
+
+  return (
+    <>
+      <span className="ct-chat-name">{title}</span>
+      <span className="ct-wait-condition">{displayTitle}</span>
+    </>
+  );
+}
+
+export function WaitTiming({
   row,
   now,
   label,
@@ -1818,22 +1848,13 @@ function WaitTiming({
   if (chip === null && at === null) return null;
 
   return (
-    <span className="ctf-row-mark ctf-wait-time" title={label ?? undefined}>
-      {chip && (
-        <span
-          className="ctf-wait-chip"
-          data-ct-trailing=""
-          data-warning={chip.warning ? "" : undefined}
-        >
-          {chip.icon === "Spinner" ? (
-            <span aria-hidden className="ctf-wait-chip-icon omnyo-spinner" />
-          ) : (
-            <Icon name={chip.icon} aria-hidden className="ctf-wait-chip-icon" />
-          )}
-          {chip.text}
-        </span>
-      )}
-      {at !== null && waitingIn(now, at)}
+    <span
+      className="ctf-row-mark ctf-wait-time"
+      title={label ?? undefined}
+      data-warning={chip?.warning || undefined}
+      data-checking={row.checking || undefined}
+    >
+      {at === null ? chip?.text : waitingIn(now, at)}
     </span>
   );
 }
@@ -1863,7 +1884,6 @@ interface FeedHeadingProps {
   label: string;
   motionKey: string;
   groupKey?: InboxGroupKey;
-  subtitle?: string;
   lead?: ReactNode;
   whisper?: string | null;
   count: number;
@@ -1877,7 +1897,6 @@ function FeedHeading({
   label,
   motionKey,
   groupKey,
-  subtitle,
   lead = null,
   whisper = null,
   count,
@@ -1887,52 +1906,28 @@ function FeedHeading({
   onToggle,
 }: FeedHeadingProps) {
   const Heading = groupKey === undefined ? "h4" : "h3";
-  const title = <span className="ctf-heading-label">{label}</span>;
-  const isWaitBar = groupKey === "waiting";
 
   return (
     <Heading
-      className={isWaitBar ? "ctf-heading ctf-wait-heading" : "ctf-heading"}
+      className="ctf-heading"
       data-group-heading={groupKey}
       data-chat-motion-key={motionKey}
       {...drag}
     >
       {onToggle === undefined ? (
-        title
+        <span className="ctf-heading-label">{label}</span>
       ) : (
-        <button
-          type="button"
-          className={isWaitBar ? "ctf-shelf-toggle ctf-wait-bar" : "ctf-shelf-toggle"}
-          data-feed-running={groupKey === "run" ? "" : undefined}
-          aria-expanded={open}
-          aria-label={[label, subtitle, plural(count, "chat"), whisper ?? undefined]
-            .filter(Boolean)
-            .join(", ")}
-          onClick={onToggle}
-        >
-          {lead}
-          {title}
-          {isWaitBar ? (
-            <>
-              <span className="ctf-wait-count">{count}</span>
-              <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
-              {whisper === null ? null : <span className="ctf-wait-whisper">{whisper}</span>}
-            </>
-          ) : (
-            <>
-              <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
-              {subtitle && <span className="ctf-heading-context">{subtitle}</span>}
-              {groupKey === "failed" || (groupKey === undefined && actions) ? null : (
-                <span
-                  className="ctf-heading-count"
-                  data-tone={groupKey === "need" && count > 0 ? "attention" : undefined}
-                >
-                  {count}
-                </span>
-              )}
-            </>
-          )}
-        </button>
+        <SectionToggle
+          label={label}
+          count={count}
+          section={groupKey}
+          open={open}
+          onToggle={onToggle}
+          hideCount={groupKey === "failed" || (groupKey === undefined && Boolean(actions))}
+          attention={groupKey === "need" && count > 0}
+          hint={whisper}
+          indicator={lead}
+        />
       )}
       {actions}
     </Heading>
@@ -4280,7 +4275,7 @@ export function InboxFeed({
       <section
         key={key}
         {...groupDrag.section(key)}
-        className={isWaitGroup ? "ctf-cluster ctf-wait-cluster" : "ctf-cluster"}
+        className="ctf-cluster"
         data-feed-group={key}
         data-feed-section={
           key === "need"

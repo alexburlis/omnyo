@@ -348,6 +348,20 @@ describe("bots_list RPC", () => {
   });
 });
 
+it.each([
+  ["create-bot", "Bot"],
+  ["private-ask", "SquareLock02"],
+  ["starter-bug", "Bug"],
+])("uses the %s action icon consistently across chat surfaces", (id, icon) => {
+  const action = loadedApp.messageActions.find((item) => item.id === id);
+  expect(action?.icon).toBe(icon);
+
+  if (id !== "create-bot") {
+    const panel = loadedApp.threadPanelActions.find((item) => item.id === id);
+    expect(panel?.icon).toBe(icon);
+  }
+});
+
 describe("Bots navPanel and BotsSidebar", () => {
   it("registers the navPanel as Bots with Bot icon and experimental_sidebar", () => {
     const panel = loadedApp.navPanels.find(

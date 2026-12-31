@@ -1,7 +1,6 @@
 import {
   INBOX_SECTION_KEYS,
   moveSection,
-  sameOrder,
   type DropPlace,
   type InboxFoldKey,
   type InboxSectionKey,
@@ -39,34 +38,23 @@ export function inboxGroupOf(section: InboxSectionKey): InboxGroupKey {
   return GROUP_OF[section];
 }
 
-function groupPosition(key: InboxGroupKey, order: readonly InboxSectionKey[]): number {
-  let best = Number.POSITIVE_INFINITY;
-
-  for (const [index, section] of order.entries()) {
-    if (GROUP_OF[section] === key && index < best) best = index;
-  }
-
-  return best;
+export function defaultInboxOrder(): InboxSectionKey[] {
+  return INBOX_GROUP_KEYS.flatMap((group) =>
+    INBOX_SECTION_KEYS.filter((section) => inboxGroupOf(section) === group),
+  );
 }
 
 export function inboxGroups(
   order: readonly InboxSectionKey[],
   hidden: ReadonlySet<InboxSectionKey> = new Set(),
 ): InboxGroup[] {
-  const useDefault = sameOrder(order, INBOX_SECTION_KEYS);
+  return [...new Set(order.map(inboxGroupOf))].flatMap((key) => {
+    const members = order.filter(
+      (section) => inboxGroupOf(section) === key && !hidden.has(section),
+    );
 
-  return [...INBOX_GROUP_KEYS]
-    .sort((a, b) =>
-      useDefault
-        ? INBOX_GROUP_KEYS.indexOf(a) - INBOX_GROUP_KEYS.indexOf(b)
-        : groupPosition(a, order) - groupPosition(b, order) ||
-          INBOX_GROUP_KEYS.indexOf(a) - INBOX_GROUP_KEYS.indexOf(b),
-    )
-    .flatMap((key) => {
-      const members = order.filter((section) => GROUP_OF[section] === key && !hidden.has(section));
-
-      return members.length === 0 ? [] : [{ key, members }];
-    });
+    return members.length === 0 ? [] : [{ key, members }];
+  });
 }
 
 export interface InboxMemberLayout {

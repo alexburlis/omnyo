@@ -46,6 +46,45 @@ vi.mock("node:fs/promises", async (original) => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("public project attachments", () => {
+  it("streams only the requested PDF bytes after attachment authorization", async () => {
+    await withTestHarness(async (harness) => {
+      const { project } = seedThreadFixture(harness);
+
+      const file = new File(["%PDF-1.7\nabcdef"], "sample.pdf", {
+        type: "application/pdf",
+      });
+
+      const stored = uploadedPromptAttachmentSchema.parse(
+        await readJson(await upload(harness.app, project.id, file)),
+      );
+
+      const url = `/api/v1/projects/${project.id}/attachments/content?path=${encodeURIComponent(stored.path)}`;
+
+      const get = (range: string, extra = {}) =>
+        harness.app.request(url, { headers: { range, ...extra } });
+
+      const read = vi.mocked(fileSystem.readFile);
+      read.mockClear();
+      const first = await get("bytes=0-4");
+      expect(first.status).toBe(206);
+      expect(first.headers.get("content-type")).toBe("application/pdf");
+      expect(first.headers.get("content-range")).toBe("bytes 0-4/15");
+      expect(first.headers.get("content-length")).toBe("5");
+      expect(await first.text()).toBe("%PDF-");
+      const tail = await get("bytes=-3");
+      expect(tail.headers.get("etag")).toBe(first.headers.get("etag"));
+      expect(await tail.text()).toBe("def");
+      const bad = await get("bytes=15-");
+      expect(bad.status).toBe(416);
+      expect(bad.headers.get("content-range")).toBe("bytes */15");
+      const stale = await get("bytes=0-4", { "if-range": '"stale"' });
+      expect(stale.status).toBe(200);
+      expect(await stale.text()).toBe(await file.text());
+      expect(
+        read.mock.calls.some(([path]) => String(path).endsWith(stored.path)),
+      ).toBe(false);
+    });
+  });
   it("retains existing attachments for a public cross-project owner and rejects invalid claims", async () => {
     await withTestHarness(async (harness) => {
       const owner = seedThreadFixture(harness);

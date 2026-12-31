@@ -15,16 +15,25 @@ const OPTIONS = { refreshOnOpen: false, withHistory: false };
 export function LeftRunningCompanion({ threadId, placement }: ExperimentalThreadCompanionProps) {
   const navigate = experimental_useAppNavigate();
   const { list } = useLeftRunning(threadId, OPTIONS);
-  const leftovers = workloadRows(list).filter((row) => row.disposition.kind !== "in-use");
-  const largest = leftovers[0];
 
-  // INVARIANT: the chat header stays free of leftovers; they show only beside or under the chat.
-  if (largest === undefined || placement === "toolbar") return null;
+  if (placement === "toolbar" || list?.autoStop !== false) return null;
+
+  const leftovers = workloadRows(list).filter(
+    ({ disposition }) =>
+      disposition.kind === "waiting" &&
+      disposition.reason === "timer" &&
+      disposition.stopAt === null,
+  );
+
+  const first = leftovers[0];
+
+  if (first === undefined) return null;
 
   const memory = formatBytes(leftovers.reduce((total, row) => total + row.memoryBytes, 0));
   const open = () => navigate.toPluginPanel(PANEL_PATH, { subPath: threadId });
 
-  const summary = `${formatProcessCount(leftovers.length)} left running (${memory})`;
+  const title = `${formatProcessCount(leftovers.length)} left running`;
+  const summary = `${title} (${memory})`;
 
   return (
     <ResourceContextMenu
@@ -51,8 +60,8 @@ export function LeftRunningCompanion({ threadId, placement }: ExperimentalThread
           <Icon name="Terminal" aria-hidden="true" className="size-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium text-foreground">{`${formatProcessCount(leftovers.length)} left running`}</span>
-          <span className="mt-0.5 block truncate text-xs text-muted-foreground">{`${memory} · ${largest.nextStep === "Busy" ? "Still working" : largest.nextStep}`}</span>
+          <span className="block text-sm font-medium text-foreground">{title}</span>
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">{`${memory} · ${first.nextStep}`}</span>
         </span>
         <Icon
           name="ChevronRight"

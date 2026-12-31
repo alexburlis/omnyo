@@ -2,6 +2,7 @@ import { experimental_inboxClassification } from "@omnyo/plugin-sdk";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
+  defaultInboxOrder,
   moveInboxGroupOrder,
   stepInboxGroupOrder,
   stepInboxMemberOrder,
@@ -81,7 +82,7 @@ export function isInboxSectionKey(value: string): value is InboxSectionKey {
 export function normalizeOrder(stored: readonly string[]): InboxSectionKey[] {
   const order = [...new Set(stored)].filter(isInboxSectionKey);
 
-  if (order.length === 0) return [...INBOX_SECTION_KEYS];
+  if (order.length === 0) return defaultInboxOrder();
 
   if (!order.includes("finished"))
     order.splice(Math.max(0, order.indexOf("need") + 1), 0, "finished");
@@ -132,7 +133,7 @@ export function sameOrder(left: readonly string[], right: readonly string[]): bo
 
 export function isDefaultSections(sections: InboxSections): boolean {
   return (
-    sameOrder(sections.order, INBOX_SECTION_KEYS) &&
+    sameOrder(sections.order, defaultInboxOrder()) &&
     sections.hidden.size === 0 &&
     sections.showEmpty === DEFAULT_SHOW_EMPTY
   );
@@ -233,7 +234,7 @@ export function applySyncedInboxSections(payload: {
     showEmpty: normalized.showEmpty,
   };
 
-  if (sameOrder(next.order, INBOX_SECTION_KEYS)) removeStored(ORDER_KEY);
+  if (sameOrder(next.order, defaultInboxOrder())) removeStored(ORDER_KEY);
   else writeStored(ORDER_KEY, next.order);
 
   if (next.hidden.size === 0) removeStored(HIDDEN_KEY);
@@ -306,7 +307,7 @@ export function setInboxShowEmpty(showEmpty: boolean) {
 export function resetInboxSections() {
   for (const key of STORED_KEYS) removeStored(key);
   persistAndPublish({
-    order: [...INBOX_SECTION_KEYS],
+    order: defaultInboxOrder(),
     hidden: new Set(),
     showEmpty: DEFAULT_SHOW_EMPTY,
   });

@@ -52,6 +52,10 @@ import {
   type ReceiptRow,
   type WaitRow,
 } from "./store.js";
+import {
+  correlateIncident,
+  incidentForFailedTurn,
+} from "./failure-incidents.js";
 import { getInboxThread, isInboxDomainRoot } from "./family.js";
 import {
   bindChatRequests,
@@ -699,11 +703,22 @@ function recordFailure(
       args.now,
     );
 
+  const requestId =
+    args.requestId ?? failedTurnRequestId(db, args.threadId, args.turnId);
+
+  const incident = incidentForFailedTurn(db, {
+    threadId: args.threadId,
+    turnId: args.turnId,
+    requestId,
+    errorCode: args.errorCode ?? null,
+    now: args.now,
+  });
+
   const failure = insertFailure(db, {
     threadId: args.threadId,
     turnId: args.turnId,
-    requestId:
-      args.requestId ?? failedTurnRequestId(db, args.threadId, args.turnId),
+    requestId,
+    incident,
     waitId: args.heldWaitId,
     state: args.retryDecider ? "deciding" : "actionable",
     reason: args.reason,
@@ -785,16 +800,29 @@ export function declineRetry(
       ? makeFailureActionable(db, failure, args.now)
       : failure;
 
-  updateFailure(
-    db,
-    decided.id,
-    {
-      incidentKey: args.incident?.key ?? null,
-      incidentLabel: args.incident?.label ?? null,
-      resetAt: args.incident?.resetAt ?? null,
-    },
-    args.now,
-  );
+  if (args.incident) {
+    const incident = correlateIncident(
+      db,
+      decided.threadId,
+      decided.createdAt,
+      {
+        label: args.incident.label,
+        scope: ["declined", args.incident.key, args.incident.resetAt],
+      },
+    );
+
+    if (incident)
+      updateFailure(
+        db,
+        decided.id,
+        {
+          incidentKey: incident.key,
+          incidentLabel: incident.label,
+          resetAt: args.incident.resetAt,
+        },
+        args.now,
+      );
+  }
 
   return "actionable";
 }

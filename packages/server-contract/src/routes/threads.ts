@@ -94,6 +94,7 @@ import {
   idleMoveRequestSchema,
   type IdleMoveResult,
   type IdleMoveListing,
+  type ThreadMachineMove,
   threadStartMachineRequestSchema,
   threadStartMachinesQuerySchema,
   threadStorageFilesQuerySchema,
@@ -525,6 +526,10 @@ export const threadsRoutes = {
   restoreEnvironment: postRoute(
     "/threads/:id/restore-environment",
     jsonResponse<ThreadResponse>(),
+  ),
+  machineMoves: getRoute(
+    "/threads/:id/machine-moves",
+    jsonResponse<ThreadMachineMove[]>(),
   ),
   idleMachines: getRoute(
     "/threads/:id/idle-machines",

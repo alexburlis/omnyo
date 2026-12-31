@@ -78,7 +78,7 @@ import { useTeamMe } from "@/lib/team";
 
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
-import { useInterfaceOption } from "@/lib/interface-detail";
+import { useInterfaceOption, useMinimalist } from "@/lib/interface-detail";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { CONTEXT_INACTIVE_TEXT_CLASS } from "@omnyo/shared-ui/context-selection";
@@ -212,6 +212,26 @@ export function ThreadDetailHeader({
   );
 
   const collapseActions = !useInterfaceOption("header");
+  const minimalist = useMinimalist();
+  const [disclosedFor, disclose] = useState<string | null>(null);
+  const showExtras = disclosedFor === threadId;
+
+  const foldPlugins =
+    minimalist &&
+    collapseActions &&
+    actionsMenu !== null &&
+    !isCompactViewport &&
+    !!pluginActions;
+
+  const pluginToggle: PluginThreadActionsInlineItem = {
+    key: "thread/plugin-actions",
+    group: "settings",
+    action: {
+      label: showExtras ? "Hide plugin actions" : "Show plugin actions",
+      icon: "Blocks",
+      run: () => disclose(showExtras ? null : threadId),
+    },
+  };
 
   const usesResponsiveActionOverflow =
     isCompactViewport ||
@@ -246,7 +266,11 @@ export function ThreadDetailHeader({
         {actionsMenu({
           includeResponsiveActions: usesResponsiveActionOverflow,
           isCompactViewport,
-          paneItems: isCompactViewport ? [] : paneMenuItems,
+          paneItems: isCompactViewport
+            ? []
+            : foldPlugins
+              ? [pluginToggle, ...paneMenuItems]
+              : paneMenuItems,
           requestRename: requestRenameFromMenu,
           requestShare: hasTeam ? () => setShareOpen(true) : undefined,
           onCloseAutoFocus: handleActionsMenuCloseAutoFocus,
@@ -262,9 +286,12 @@ export function ThreadDetailHeader({
     <div
       className={cn(
         "flex items-center gap-1.5",
-        "-mx-1 min-w-0 shrink overflow-x-clip px-1",
-        "@max-[26rem]/page-header:hidden",
+        "-mx-1 min-w-0 shrink px-1",
+        foldPlugins && showExtras
+          ? "max-w-[42cqw] overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
+          : "overflow-x-clip @max-[26rem]/page-header:hidden",
       )}
+      data-fold-plugins={foldPlugins && !showExtras ? "" : undefined}
       data-thread-header-workflow-actions=""
     >
       <ThreadCompanionToolbarSlot />
@@ -582,6 +609,7 @@ function ThreadComposerDetails({
 }) {
   const defaultMachineId = useDefaultMachineId();
   const alwaysName = useInterfaceOption("machineName");
+  const minimalist = useMinimalist();
   const machineStatus = machine?.status;
 
   const iconOnly =
@@ -639,7 +667,9 @@ function ThreadComposerDetails({
               showName={
                 alwaysName ||
                 (!iconOnly &&
-                  (!machine.platform || machine.platform === "unknown"))
+                  (minimalist ||
+                    !machine.platform ||
+                    machine.platform === "unknown"))
               }
             />
           ) : (

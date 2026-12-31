@@ -409,6 +409,32 @@ describe("codex thread lifecycle translation", () => {
 });
 
 describe("codex item translation", () => {
+  it.each(["commentary", "final_answer"] as const)(
+    "preserves the %s phase on completion",
+    (phase) => {
+      const h = createHarness();
+
+      const events = h.translate(
+        itemCompleted({
+          type: "agentMessage",
+          id: "msg",
+          text: "Done",
+          phase,
+          memoryCitation: null,
+          delivery: null,
+          questions: null,
+        }),
+      );
+
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "item/completed",
+          item: expect.objectContaining({ phase }),
+        }),
+      );
+    },
+  );
+
   it("translates item/started with agentMessage", () => {
     const h = createHarness();
 

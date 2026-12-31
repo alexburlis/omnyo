@@ -226,6 +226,9 @@ describe("SectionDragState (SM-112)", () => {
       key: "need",
       drop: { key: "ready", place: "before" },
     });
+    assert.equal(transitionSectionDrag(state, { type: "LEAVE", key: "need" }), state);
+    state = transitionSectionDrag<InboxSectionKey>(state, { type: "LEAVE", key: "ready" });
+    assert.deepEqual(state, { kind: "dragging", key: "need", drop: null });
     state = transitionSectionDrag<InboxSectionKey>(state, { type: "END" });
     assert.deepEqual(state, { kind: "idle" });
   });

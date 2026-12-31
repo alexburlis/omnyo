@@ -54,6 +54,7 @@ function swipeToast(
     | "lostPointerCapture"
     | "pointerCancel"
     | "pointerUp" = "pointerUp",
+  pointerType = "touch",
 ): void {
   Object.defineProperty(toastElement, "setPointerCapture", {
     configurable: true,
@@ -67,20 +68,20 @@ function swipeToast(
     clientX: startX,
     clientY: startY,
     pointerId,
-    pointerType: "touch",
+    pointerType,
   });
   fireEvent.pointerMove(pointerTarget, {
     clientX: endX,
     clientY: endY,
     pointerId,
-    pointerType: "touch",
+    pointerType,
   });
 
   const terminalEventInit = {
     clientX: endX,
     clientY: endY,
     pointerId,
-    pointerType: "touch",
+    pointerType,
   };
 
   if (terminalEvent === "pointerCancel") {
@@ -305,6 +306,45 @@ describe("AppToaster", () => {
       );
     });
   });
+
+  it.each(["mouse", "touch"])(
+    "swiping the full chat action with %s dismisses without opening",
+    async (pointerType) => {
+      const onDismiss = vi.fn();
+      const onOpen = vi.fn();
+      render(
+        <CompactViewportOverrideProvider isCompactViewport={false}>
+          <AppToasterView />
+        </CompactViewportOverrideProvider>,
+      );
+      act(() => {
+        toast("Chat finished", {
+          className: "omnyo-chat-toast",
+          action: { label: "Open chat", onClick: onOpen },
+          duration: Number.POSITIVE_INFINITY,
+          onDismiss,
+        });
+      });
+
+      const button = await waitFor(() => {
+        const action = document.querySelector<HTMLButtonElement>(
+          ".omnyo-chat-toast [data-action]",
+        );
+
+        if (!action) throw new Error("Missing chat action");
+
+        return action;
+      });
+
+      const card = button.closest<HTMLElement>("[data-sonner-toast]");
+
+      if (!card) throw new Error("Missing chat toast");
+      swipeToast(card, 1, 120, 100, 200, 100, button, "pointerUp", pointerType);
+      fireEvent.click(button, { detail: 1 });
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(onDismiss).toHaveBeenCalledOnce();
+    },
+  );
 
   it("keeps an archive title tappable but does not open it during a swipe", async () => {
     const onDismiss = vi.fn();

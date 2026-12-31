@@ -56,7 +56,8 @@ processes alone.
 
 - The chat's agent and its MCP servers. `stop` refuses them.
 - Daemons chats share: `adb`, `gpg-agent`, `keyboxd`, `dirmngr`, `scdaemon` and `op`.
-- Anything in a chat that is running, busy or has open work.
+- The shared RunShelf monitor. Individual commands and test runs follow the normal cleanup rules.
+- Anything in a chat that is running, busy or has open work. Pausing archive suggestions alone leaves process cleanup on.
 - A process using more than 5% of one core. A long job finishes first.
 
 ## Check inspection coverage

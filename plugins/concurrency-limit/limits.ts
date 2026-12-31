@@ -50,30 +50,46 @@ export function resolveLoadPerCore(load?: HostLoadInput | null): number | null {
   return Math.max(0, load.loadavg1m) / load.availableParallelism;
 }
 
+export interface HostCapacity {
+  readonly limit: number;
+  readonly cause: "memory" | "load" | "both" | null;
+}
+
+export function resolveHostCapacity(
+  baseLimit: number,
+  pressure: MemoryPressureTier,
+  load?: HostLoadInput | null,
+): HostCapacity {
+  // INVARIANT: A configured pause stays in force even after the machine recovers.
+  if (baseLimit === 0) return { limit: 0, cause: null };
+
+  if (pressure === "critical") return { limit: 0, cause: "memory" };
+
+  const loadPerCore = resolveLoadPerCore(load) ?? 0;
+
+  if (loadPerCore >= LOAD_THROTTLE_RATIO_PAUSE) {
+    return { limit: 0, cause: "load" };
+  }
+
+  const memory = pressure === "warning";
+  const busy = loadPerCore >= LOAD_THROTTLE_RATIO_HALF;
+  let limit = baseLimit;
+
+  if (memory) limit = Math.max(1, Math.floor(limit / 2));
+
+  if (busy) limit = Math.max(1, Math.floor(limit / 2));
+
+  if (limit === baseLimit) return { limit, cause: null };
+
+  return { limit, cause: memory && busy ? "both" : memory ? "memory" : "load" };
+}
+
 export function resolveEffectiveHostLimit(
   baseLimit: number,
   pressure: MemoryPressureTier,
   load?: HostLoadInput | null,
 ): number {
-  if (pressure === "critical") return 0;
-
-  const loadPerCore = resolveLoadPerCore(load);
-
-  if (loadPerCore !== null && loadPerCore >= LOAD_THROTTLE_RATIO_PAUSE) {
-    return 0;
-  }
-
-  let effective = baseLimit;
-
-  if (pressure === "warning") {
-    effective = Math.min(effective, Math.max(1, Math.floor(effective / 2)));
-  }
-
-  if (loadPerCore !== null && loadPerCore >= LOAD_THROTTLE_RATIO_HALF) {
-    effective = Math.min(effective, Math.max(1, Math.floor(effective / 2)));
-  }
-
-  return effective;
+  return resolveHostCapacity(baseLimit, pressure, load).limit;
 }
 
 export function resolveCheckoutConcurrencyLimit(
@@ -107,7 +123,7 @@ export function isCheckoutSlotAvailable(args: {
   checkoutKey: string | null;
   load?: HostLoadInput | null;
   baseLimit?: number;
-}): { allowed: true } | { allowed: false; limit: number } {
+}): { allowed: true } | { allowed: false; limit: number; used: number } {
   if (args.checkoutKey === null) return { allowed: true };
 
   const limit = resolveCheckoutConcurrencyLimit(args.load, args.baseLimit);
@@ -117,7 +133,7 @@ export function isCheckoutSlotAvailable(args: {
   ).length;
 
   if (activeCount >= limit) {
-    return { allowed: false, limit };
+    return { allowed: false, limit, used: activeCount };
   }
 
   return { allowed: true };

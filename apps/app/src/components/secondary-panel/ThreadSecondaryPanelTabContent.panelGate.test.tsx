@@ -16,6 +16,7 @@ import {
   environmentFilePreviewQueryKeyPrefix,
   hostFilePreviewQueryKey,
 } from "@/hooks/queries/query-keys";
+import { PierreWorkerPoolGateContext } from "@/lib/pierre-worker-pool-gate";
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
@@ -182,6 +183,63 @@ describe("GitDiffTabContent truncated diff notice", () => {
     expect(notice.getAttribute("title")).toBe(
       "Showing the first 1 changed files. There are more changes than this panel can list.",
     );
+  });
+});
+
+describe("PDF preview lifetime", () => {
+  function renderAttachment() {
+    const { wrapper: Wrapper } = createQueryClientTestHarness();
+    const request = vi.fn();
+    const terminate = vi.fn();
+    const postMessage = vi.fn();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        postMessage = postMessage;
+        terminate = terminate;
+      },
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response("%PDF-1.7\n%%EOF", {
+        headers: { "content-type": "application/pdf" },
+      }),
+    );
+
+    const tab = (isPanelOpen: boolean) => (
+      <Wrapper>
+        <PierreWorkerPoolGateContext.Provider
+          value={{ request, ready: false, pool: undefined }}
+        >
+          <FilePreviewTabContent
+            variant="attachment"
+            isPanelOpen={isPanelOpen}
+            name="report.pdf"
+            path="files/report.pdf"
+            projectId="proj-1"
+          />
+        </PierreWorkerPoolGateContext.Provider>
+      </Wrapper>
+    );
+
+    const view = render(tab(true));
+
+    return { view, tab, request, postMessage, terminate };
+  }
+
+  it("releases the worker even when closing only hides the retained panel", async () => {
+    const { view, tab, postMessage, terminate } = renderAttachment();
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
+    view.rerender(tab(false));
+    expect(terminate).toHaveBeenCalledTimes(1);
+    view.rerender(tab(true));
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+    view.unmount();
+    expect(terminate).toHaveBeenCalledTimes(2);
+  });
+  it("does not start the code worker pool for PDF previews", async () => {
+    const { postMessage, request } = renderAttachment();
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

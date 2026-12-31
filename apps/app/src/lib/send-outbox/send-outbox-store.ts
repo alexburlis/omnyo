@@ -6,6 +6,8 @@ import {
 } from "./send-outbox-database";
 import {
   outboxEntrySchema,
+  resolveOutboxPause,
+  type OutboxPauseResolution,
   type NewOutboxEntry,
   type OutboxEntry,
   type OutboxEntryState,
@@ -50,8 +52,10 @@ export interface SendOutboxStore {
     token: string;
   }): Promise<void>;
   setState(submissionId: string, state: OutboxEntryState): Promise<void>;
-  reset(submissionId: string): Promise<void>;
-  discard(submissionId: string): Promise<void>;
+  resolvePause(
+    submissionId: string,
+    resolution: OutboxPauseResolution,
+  ): Promise<void>;
   settle(args: {
     alias: OutboxChatAlias | null;
     submissionId: string;
@@ -193,7 +197,7 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
 
   const updateEntry = async (
     submissionId: string,
-    update: (entry: OutboxEntry) => OutboxEntry,
+    update: (entry: OutboxEntry) => OutboxEntry | null,
   ): Promise<void> => {
     const transaction = (await open()).transaction(ENTRIES_STORE, "readwrite");
     const store = transaction.objectStore(ENTRIES_STORE);
@@ -201,7 +205,11 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
     const stored: unknown = await requestResult(store.get(submissionId));
 
     if (stored !== undefined) {
-      store.put(update(outboxEntrySchema.parse(stored)));
+      const entry = outboxEntrySchema.parse(stored);
+      const next = update(entry);
+
+      if (next === null) store.delete(submissionId);
+      else if (next !== entry) store.put(next);
     }
 
     await done;
@@ -264,26 +272,10 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
     async setState(submissionId, state) {
       await updateEntry(submissionId, (entry) => ({ ...entry, state }));
     },
-    async reset(submissionId) {
-      await updateEntry(submissionId, (entry) => ({
-        ...entry,
-        attachments: entry.attachments.map((attachment) => ({
-          ...attachment,
-          uploadedPath: null,
-        })),
-        state: { kind: "waiting" },
-      }));
-    },
-    async discard(submissionId) {
-      const transaction = (await open()).transaction(
-        ENTRIES_STORE,
-        "readwrite",
+    async resolvePause(submissionId, resolution) {
+      await updateEntry(submissionId, (entry) =>
+        resolveOutboxPause(entry, resolution),
       );
-
-      const done = transactionDone(transaction);
-      transaction.objectStore(ENTRIES_STORE).delete(submissionId);
-      await done;
-      announce();
     },
     async settle(args) {
       const transaction = (await open()).transaction(

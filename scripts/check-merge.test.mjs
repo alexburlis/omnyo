@@ -12,6 +12,7 @@ function fixture({
   dirty = false,
   whileWaiting = {},
   timers,
+  diff,
   changedFiles = ["apps/app/src/Dialog.tsx"],
   blobs = {},
 } = {}) {
@@ -55,7 +56,7 @@ function fixture({
     if (args[0] === "diff") {
       assert.ok(args.includes("--name-status"));
 
-      return changedFiles.map((file) => "M\0" + file + "\0").join("");
+      return diff ?? changedFiles.map((file) => "M\0" + file + "\0").join("");
     }
 
     if (args[0] === "show") {
@@ -119,6 +120,7 @@ test("UI, desktop, overlay, or dependency PRs run both check:overlays and check:
       head,
       base,
       nativeOverlayChecked: true,
+      inboxOrderChecked: false,
     });
 
     const read = [
@@ -202,6 +204,7 @@ test("backend, relay, docs, or plain release version-bump PRs skip check:overlay
       head,
       base,
       nativeOverlayChecked: false,
+      inboxOrderChecked: false,
     });
     assert.deepEqual(
       f.commands
@@ -209,6 +212,151 @@ test("backend, relay, docs, or plain release version-bump PRs skip check:overlay
         .map(([, , script]) => script),
       ["check:overlays"],
     );
+  }
+});
+
+const topics = "standalone-plugins/chat-topics";
+
+test("Inbox inputs select the ordering check even without a native overlay change", async () => {
+  for (const file of [
+    `${topics}/app.tsx`,
+    `${topics}/app.css`,
+    `${topics}/components/section-drag.ts`,
+    `${topics}/components/feed.tsx`,
+    `${topics}/components/inbox-settings.tsx`,
+    `${topics}/lib/inbox-order.ts`,
+    `${topics}/lib/inbox-groups.ts`,
+    `${topics}/lib/use-inbox-sync.ts`,
+    `${topics}/lib/storage.ts`,
+    `${topics}/server.ts`,
+    `${topics}/package.json`,
+    `${topics}/tests/inbox-groups.test.ts`,
+    `${topics}/tests/ui-sm.test.ts`,
+    `${topics}/tests/row-interactions.e2e.mjs`,
+    "standalone-plugins/test-harness/playwright-plugin-app.mjs",
+    "packages/domain/src/inbox.ts",
+    "packages/plugin-sdk/src/index.ts",
+    "apps/app/src/hooks/cache-owners/inbox-snapshot-cache-owner.ts",
+    "apps/server/src/services/inbox/store.ts",
+  ]) {
+    const f = fixture({
+      changedFiles: [file],
+      blobs: {
+        [base + ":" + file]: "export {};",
+        [head + ":" + file]: "export {};",
+      },
+    });
+
+    const result = await f.verify();
+
+    assert.equal(result.inboxOrderChecked, true, file);
+    assert.deepEqual(
+      f.checks.map(({ script }) => script),
+      [
+        "check:overlays",
+        "check:inbox-order",
+        ...(result.nativeOverlayChecked ? ["check:overlays:native"] : []),
+      ],
+      file,
+    );
+
+    if (file === "packages/domain/src/inbox.ts")
+      assert.equal(result.nativeOverlayChecked, false);
+  }
+});
+
+test("a move out of the Inbox still checks the deleted input", async () => {
+  const f = fixture({
+    diff: [
+      "D",
+      `${topics}/components/section-drag.ts`,
+      "A",
+      "other.ts",
+      "",
+    ].join("\0"),
+  });
+
+  assert.equal((await f.verify()).inboxOrderChecked, true);
+});
+
+test("one diff and one queue slot cover mixed changes", async () => {
+  const f = fixture({
+    diff: [
+      "M",
+      "apps/app/src/Dialog.tsx",
+      "M",
+      `${topics}/lib/inbox-order.ts`,
+      "A",
+      `${topics}/tests/inbox-new.test.ts`,
+      "",
+    ].join("\0"),
+  });
+
+  const result = await f.verify();
+  assert.equal(result.inboxOrderChecked, true);
+  assert.equal(result.nativeOverlayChecked, true);
+  assert.equal(f.admissions.length, 1);
+  assert.equal(f.admissions[0].build, true);
+  assert.deepEqual(
+    f.commands.filter(([, op]) => op === "diff"),
+    [
+      [
+        "git",
+        "diff",
+        "--no-ext-diff",
+        "--no-renames",
+        "--name-status",
+        "-z",
+        base,
+        head,
+        "--",
+      ],
+    ],
+  );
+  assert.deepEqual(
+    f.checks.map(({ script }) => script),
+    ["check:overlays", "check:inbox-order", "check:overlays:native"],
+  );
+  assert.deepEqual(f.githubInQueue, [false, true, false]);
+});
+
+test("unrelated changes and documentation skip Inbox ordering", async () => {
+  const f = fixture({
+    changedFiles: [
+      `${topics}/README.md`,
+      `${topics}/lib/tags.ts`,
+      "apps/web/src/features/pages/inbox.ts",
+      "docs/inbox.md",
+      "apps/app/src/Page.tsx",
+    ],
+  });
+
+  assert.equal((await f.verify()).inboxOrderChecked, false);
+  assert.equal(f.admissions[0].build, false);
+  assert.deepEqual(
+    f.checks.map(({ script }) => script),
+    ["check:overlays", "check:overlays:native"],
+  );
+});
+
+test("an ordering failure rejects the merge check before native smoke runs", async () => {
+  const f = fixture({
+    changedFiles: [`${topics}/app.css`],
+    fail: "check:inbox-order",
+  });
+
+  await assert.rejects(f.verify(), /check:inbox-order failed/u);
+  assert.deepEqual(
+    f.checks.map(({ script }) => script),
+    ["check:overlays", "check:inbox-order"],
+  );
+});
+
+test("ambiguous git changes keep both conditional checks enabled", async () => {
+  for (const diff of ["M\0truncated.ts", "U\0unknown.ts\0"]) {
+    const result = await fixture({ diff }).verify();
+    assert.equal(result.inboxOrderChecked, true);
+    assert.equal(result.nativeOverlayChecked, true);
   }
 });
 
@@ -281,7 +429,7 @@ test("fails fast with pr_already_closed before checking git or queueing when PR 
   }
 });
 
-test("changes while waiting invalidate the snapshot before either overlay starts", async () => {
+test("changes while waiting invalidate the snapshot before any check starts", async () => {
   const moved = "c".repeat(40);
 
   for (const whileWaiting of [
@@ -292,7 +440,7 @@ test("changes while waiting invalidate the snapshot before either overlay starts
     { pr: { baseRefOid: moved } },
     { pr: { isDraft: true } },
   ]) {
-    const f = fixture({ whileWaiting });
+    const f = fixture({ whileWaiting, changedFiles: [`${topics}/app.tsx`] });
     await assert.rejects(f.verify(), /clean checkout|changed|open, ready/u);
     assert.deepEqual(f.checks, []);
   }

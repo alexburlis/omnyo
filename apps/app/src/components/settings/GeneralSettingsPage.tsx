@@ -210,7 +210,7 @@ export function GeneralSettingsSection({
 
           <SettingsWithControl
             label="Show Git status"
-            description="Show branch, changes, pull request and Commit in the thread header."
+            description="Show the Git changes button in chats. Open it for branch, pull request and commit details."
           >
             <Switch
               checked={settings.showGitChanges}
