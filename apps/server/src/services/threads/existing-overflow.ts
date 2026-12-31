@@ -5,6 +5,7 @@ import {
   getProjectSourceByHost,
   getThread,
   getThreadPluginMetadata,
+  getQueuedThreadMessage,
   hasThreadUpdateBackgroundWork,
   getThreadStartupContext,
   listQueuedThreadMessages,
@@ -92,6 +93,9 @@ export function existingOrigin(deps: Deps, thread: Thread, target?: string) {
 
   if (
     pin.corrupt ||
+    (typeof pin.metadata.returnedMessageId === "string" &&
+      getQueuedThreadMessage(db, pin.metadata.returnedMessageId)?.threadId ===
+        thread.id) ||
     pin.metadata.machinePinned === true ||
     (pin.metadata.machinePinned !== false &&
       route.existingChats !== "include-older")

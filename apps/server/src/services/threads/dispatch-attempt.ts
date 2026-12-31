@@ -119,6 +119,7 @@ import {
   scheduleThreadProvisioningAdvance,
 } from "./thread-provisioning.js";
 import {
+  overflowReturnSchema,
   threadForkDescriptorSchema,
   threadProvisionEnvironmentIntentSchema,
 } from "./thread-startup-store.js";
@@ -178,13 +179,19 @@ import {
   canRouteStart,
   overflowRoute,
   overflowHealth,
+  overflowDestinationReady,
   overflowHookActive,
   referencesMachineFile,
   OVERFLOW_PLUGIN_ID,
 } from "./automatic-overflow.js";
+import {
+  pinReturnedFollowUp,
+  restoreOverflowStart,
+} from "./overflow-return.js";
 import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
 
 export const pendingThreadStartContextSchema = z.object({
+  overflowReturn: overflowReturnSchema.optional(),
   environmentIntent: threadProvisionEnvironmentIntentSchema,
   fork: threadForkDescriptorSchema.nullable(),
 
@@ -208,7 +215,11 @@ export function pendingStartPlacement(
 ) {
   const intent = start.environmentIntent;
 
-  if (intent.type === "provider" && intent.automaticOrigin) return "moved";
+  if (
+    start.overflowReturn ||
+    (intent.type === "provider" && intent.automaticOrigin)
+  )
+    return "moved";
 
   return start.machinePinned ||
     start.fork !== null ||
@@ -874,7 +885,76 @@ async function runDispatchAttempt(
 
   let didForceRefreshReadiness = false;
 
+  const returnToOrigin = () => {
+    const original = pendingStart?.overflowReturn;
+
+    if (!original || !claimed?.length || admitted.value) return false;
+
+    const restored = deps.db.transaction(
+      (db) => {
+        const current = getThread(db, thread.id);
+
+        if (
+          !current ||
+          current.status !== thread.status ||
+          current.archivedAt !== null ||
+          current.deletedAt !== null ||
+          current.environmentId !== thread.environmentId ||
+          !areQueuedThreadMessageClaimsActive(db, claimed)
+        )
+          return false;
+
+        if (original.kind === "start") {
+          const saved = readThreadStartupContextOfKind(
+            db,
+            thread.id,
+            "pending",
+            pendingThreadStartContextSchema,
+          );
+
+          if (
+            !saved ||
+            saved.overflowReturn?.kind !== "start" ||
+            JSON.stringify(saved.environmentIntent) !==
+              JSON.stringify(startIntent)
+          )
+            return false;
+          restoreOverflowStart(
+            db,
+            thread.id,
+            saved.overflowReturn,
+            saved.titleProvided,
+            saved.startedOnBehalfOf,
+          );
+        } else {
+          pinReturnedFollowUp(db, thread.id, claimed[0]!.id);
+        }
+
+        return true;
+      },
+      { behavior: "immediate" },
+    );
+
+    if (!restored) return false;
+    deps.hub.notifyThread(
+      thread.id,
+      ["environment-changed", "queue-changed"],
+      audienceForThread(deps.db, thread.id),
+    );
+    continued.reattemptThread = getThread(deps.db, thread.id);
+
+    return true;
+  };
+
+  const failedDestination = () =>
+    pendingStart?.overflowReturn &&
+    startHost &&
+    !overflowDestinationReady(deps, startHost) &&
+    returnToOrigin();
+
   const continueThroughCoreWaits = async (): Promise<void> => {
+    if (failedDestination()) return;
+
     if (thread.status === "idle")
       assertIdlePlacement(deps.db, thread, payload.expectedEnvironmentId);
 
@@ -1232,7 +1312,15 @@ async function runDispatchAttempt(
     }
   };
 
-  if (!sendNow && hasMessageDispatchHooks()) {
+  const checkAdmission = async () => {
+    if (failedDestination()) return;
+
+    if (sendNow || !hasMessageDispatchHooks()) {
+      await continueThroughCoreWaits();
+
+      return;
+    }
+
     const outcome = await runMessageDispatchHookPass(deps, {
       ...(startPlacement ? { startPlacement } : {}),
       thread,
@@ -1271,6 +1359,8 @@ async function runDispatchAttempt(
     });
 
     if (outcome.kind === "wait") {
+      if (failedDestination()) return;
+
       const held = waitOn(
         {
           kind: "plugin",
@@ -1295,10 +1385,18 @@ async function runDispatchAttempt(
           queuedMessageId: held.entry.id,
         });
 
-      return held;
+      continued.outcome = held;
     }
-  } else {
-    await continueThroughCoreWaits();
+  };
+
+  try {
+    await checkAdmission();
+  } catch (error) {
+    if (!(error instanceof ApiError) || !returnToOrigin()) throw error;
+    deps.logger.warn(
+      { threadId: thread.id, hostId: startHost, code: error.body.code },
+      "Overflow admission failed, returning to original queue",
+    );
   }
 
   if (continued.outcome !== null) {
@@ -1776,6 +1874,19 @@ async function admitPendingThread(
           );
 
         if (admittedContext === null) throw new PendingThreadAdmissionLost();
+        const target = admittedContext.environmentIntent;
+
+        if (
+          admittedContext.overflowReturn &&
+          target.type === "provider" &&
+          target.machine.type === "existing" &&
+          !overflowDestinationReady(deps, target.machine.hostId)
+        )
+          throw new ApiError(
+            409,
+            "placement_refused",
+            "The overflow machine is unavailable.",
+          );
 
         if (
           args.move &&
@@ -1826,6 +1937,7 @@ async function admitPendingThread(
         if (starting === null) throw new PendingThreadAdmissionLost();
 
         const provision = requestThreadProvision(deps, {
+          overflowReturn: admittedContext.overflowReturn,
           ...(args.move
             ? {
                 historyTransfer: {

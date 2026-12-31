@@ -88,7 +88,9 @@ import {
   type ThreadProvisioningDeps,
   ensureWorkspaceReadyEventInTransaction,
   queueChildSetupFailureNotification,
+  resumeReturnedOverflow,
 } from "../threads/thread-provisioning-environment.js";
+import { requeueFailedOverflow } from "../threads/overflow-return.js";
 import { toEnvironmentResponse } from "./environment-response.js";
 import {
   getEnvironmentProvider,
@@ -1685,7 +1687,7 @@ function shouldPreserveThreadProvisionCancellationOutcome(
 function recordEnvironmentProvisioningFailureInTransaction(
   deps: EnvironmentProvisionTransactionDeps,
   args: FailEnvironmentProvisioningDurablyArgs,
-): string[] {
+): CommandResultPostCommitAction[] {
   const environment = getEnvironment(deps.db, args.environmentId);
 
   if (!environment) {
@@ -1744,10 +1746,16 @@ function recordEnvironmentProvisioningFailureInTransaction(
     entries: [args.failureEntry],
   });
 
-  const failedThreadIds: string[] = [];
+  const actions: CommandResultPostCommitAction[] = [];
 
   for (const thread of failureThreads) {
     clearThreadProvisionSchedule(thread.id);
+
+    if (requeueFailedOverflow(deps, thread.id, environment.id, true)) {
+      actions.push({ run: (next) => resumeReturnedOverflow(next, thread.id) });
+      continue;
+    }
+
     appendSystemErrorEventInTransaction(deps, {
       threadId: thread.id,
       environmentId: environment.id,
@@ -1778,11 +1786,18 @@ function recordEnvironmentProvisioningFailureInTransaction(
         ["status-changed"],
         audienceForThread(deps.db, thread.id),
       );
-      failedThreadIds.push(thread.id);
+      actions.push({
+        run: (next) => {
+          const current = getThread(next.db, thread.id);
+
+          if (current && current.deletedAt === null)
+            queueChildSetupFailureNotification(next, current);
+        },
+      });
     }
   }
 
-  return failedThreadIds;
+  return actions;
 }
 
 export function settleEnvironmentProvisionCommandResult(
@@ -1977,33 +1992,21 @@ function settleEnvironmentProvisionOutcome(
 
   const environmentProvisioningId = initiator.provisioningId;
 
-  const failedThreadIds = recordEnvironmentProvisioningFailureInTransaction(
-    args.deps,
-    {
-      environmentId: args.command.environmentId,
-      failureReason: args.report.errorMessage,
-      provisioningId: environmentProvisioningId,
-      failureEntry: {
-        type: "step",
-        key: "workspace-failed",
-        text: "Workspace setup failed",
-        status: "failed",
-        startedAt: args.execution.createdAt,
-        metadata: { durationMs: Date.now() - args.execution.createdAt },
-      },
+  const actions = recordEnvironmentProvisioningFailureInTransaction(args.deps, {
+    environmentId: args.command.environmentId,
+    failureReason: args.report.errorMessage,
+    provisioningId: environmentProvisioningId,
+    failureEntry: {
+      type: "step",
+      key: "workspace-failed",
+      text: "Workspace setup failed",
+      status: "failed",
+      startedAt: args.execution.createdAt,
+      metadata: { durationMs: Date.now() - args.execution.createdAt },
     },
-  );
+  });
 
-  for (const threadId of failedThreadIds) {
-    postCommitActions.push({
-      run: (deps) => {
-        const thread = getThread(deps.db, threadId);
-
-        if (thread && thread.deletedAt === null)
-          queueChildSetupFailureNotification(deps, thread);
-      },
-    });
-  }
+  postCommitActions.push(...actions);
 
   return { postCommitActions };
 }
@@ -2103,7 +2106,7 @@ function interruptUnrecoverableEnvironmentProvisioning(
 
   const now = Date.now();
 
-  const failedThreadIds = deps.db.transaction(
+  const actions = deps.db.transaction(
     (tx) => {
       return recordEnvironmentProvisioningFailureInTransaction(
         {
@@ -2128,12 +2131,7 @@ function interruptUnrecoverableEnvironmentProvisioning(
     { behavior: "immediate" },
   );
 
-  for (const threadId of failedThreadIds) {
-    const thread = getThread(deps.db, threadId);
-
-    if (thread && thread.deletedAt === null)
-      queueChildSetupFailureNotification(deps, thread);
-  }
+  for (const action of actions) void action.run(deps);
 }
 
 export function interruptEnvironmentProvisioningForHost(

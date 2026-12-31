@@ -10,7 +10,7 @@ import {
   makeQueueEntry,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import plugin from "./server.js";
 
 type RunningThread = Awaited<
@@ -1678,6 +1678,130 @@ describe("overflow", () => {
     };
   }
 
+  it.each(["degraded", "unreachable", "stale", "missing"] as const)(
+    "keeps legacy overflow off a connected machine with %s health",
+    async (problem) => {
+      const { hook, moves, stop } = await nativeSetup({
+        configuration: overflowConfiguration(),
+        running: [running()],
+        startMachines: listing({ hostId: air.id, name: air.name }),
+        hostsHealth: async () => ({
+          hosts:
+            problem === "missing"
+              ? [health(laptop.id)]
+              : [
+                  health(laptop.id),
+                  {
+                    ...health(air.id, false, problem === "stale" ? 15_000 : 0),
+                    status: problem === "stale" ? "healthy" : problem,
+                  },
+                ],
+        }),
+      });
+
+      try {
+        await hook.experimental_placeStart!(composerStart());
+        expect(moves).toEqual([]);
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  it("waits for a pending health refresh before choosing a destination", async () => {
+    vi.useFakeTimers();
+    let checking = false;
+    let release!: () => void;
+
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const { hook, moves, stop } = await nativeSetup({
+      running: [running()],
+      hostsHealth: async () => {
+        if (checking) await response;
+
+        return {
+          hosts: [
+            health(laptop.id),
+            { ...health(air.id), status: checking ? "unreachable" : "healthy" },
+          ],
+        };
+      },
+    });
+
+    try {
+      await vi.advanceTimersByTimeAsync(2_000);
+      checking = true;
+      const placing = hook.experimental_placeStart!(composerStart());
+      await vi.advanceTimersByTimeAsync(0);
+      release();
+      await placing;
+      expect(moves).toEqual([]);
+    } finally {
+      release();
+      await stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["reserved", "admitted"])(
+    "frees the %s destination and waits on the original machine after a pinned return",
+    async (stage) => {
+      vi.useFakeTimers();
+      const active = [running()];
+
+      const { hook, harness, moves, stop } = await nativeSetup({
+        configuration: overflowConfiguration({
+          overflow: explicit,
+          hostOverrides: [laptop, air].map(({ id }) => ({
+            hostId: id,
+            limit: 1,
+          })),
+        }),
+        running: active,
+        hostsHealth: async () => ({
+          hosts: [health(laptop.id), health(air.id)],
+        }),
+      });
+
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        const start = composerStart();
+        await hook.experimental_placeStart!(start);
+        expect(moves.map((move) => move.hostId)).toEqual([air.id]);
+
+        if (stage === "admitted")
+          await expect(
+            hook(pending(start.text, start.threadId, "moved")),
+          ).resolves.toEqual({
+            action: "proceed",
+          });
+
+        const pinned = pending(start.text, start.threadId, "pinned");
+        await expect(hook(pinned)).resolves.toEqual({
+          action: "wait",
+          reason: "1 slot in use on Laptop · Limit 1",
+        });
+        await expect(
+          hook(dispatchContext({ hostId: air.id, thread: { id: "another" } })),
+        ).resolves.toEqual({ action: "proceed" });
+        await harness.behavior.emitThreadEvent("message.cancelled", {
+          entry: makeQueueEntry({ threadId: "another" }),
+        });
+        await queueWaitingChat(harness);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(moves).toHaveLength(1);
+        active.length = 0;
+        await expect(hook(pinned)).resolves.toEqual({ action: "proceed" });
+      } finally {
+        await stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it.each(["free", "full", "busy", "legacy", "global"])(
     "checks a %s origin before any hold or reservation",
     async (scenario) => {
@@ -2202,10 +2326,26 @@ describe("overflow", () => {
     }
   });
 
+  async function legacySetup(options: SetupOptions) {
+    const fake = await nativeSetup({
+      detectedByHost: Object.fromEntries(
+        (options.facts ?? []).map(({ hostId, facts }) => [hostId, facts]),
+      ),
+      hostsHealth: async () => ({
+        hosts: [health(laptop.id), health(air.id), health(studio.id)],
+      }),
+      ...options,
+    });
+
+    onTestFinished(fake.stop);
+
+    return fake;
+  }
+
   it("moves a waiting chat from a full machine to the free machine with the most slots", async () => {
     const recorder = recordMoves();
 
-    const { harness } = await setup({
+    const { harness } = await legacySetup({
       configuration: overflowConfiguration(),
       capacities,
       facts: macFacts,
@@ -2250,7 +2390,7 @@ describe("overflow", () => {
   ])("leaves a waiting chat alone when $name", async (scenario) => {
     const recorder = recordMoves();
 
-    const { harness } = await setup({
+    const { harness } = await legacySetup({
       configuration: scenario.configuration,
       capacities,
       facts: macFacts,
@@ -2274,7 +2414,7 @@ describe("overflow", () => {
 
     const sameOs = recordMoves();
 
-    const first = await setup({
+    const first = await legacySetup({
       configuration: overflowConfiguration(),
       capacities,
       facts: windowsAir,
@@ -2290,7 +2430,7 @@ describe("overflow", () => {
 
     const anyOs = recordMoves();
 
-    const second = await setup({
+    const second = await legacySetup({
       configuration: overflowConfiguration({
         overflow: {
           enabled: true,
@@ -2313,7 +2453,7 @@ describe("overflow", () => {
   it("skips machines that do not take overflow or lack a declared need", async () => {
     const recorder = recordMoves();
 
-    const { harness } = await setup({
+    const { harness } = await legacySetup({
       configuration: overflowConfiguration({
         overflow: {
           enabled: true,
@@ -2356,7 +2496,7 @@ describe("overflow", () => {
   it("keeps a chat home when its first message clearly needs Xcode or a release", async () => {
     const recorder = recordMoves();
 
-    const { harness } = await setup({
+    const { harness } = await legacySetup({
       configuration: overflowConfiguration(),
       capacities,
       facts: macFacts,
@@ -2406,7 +2546,7 @@ describe("overflow", () => {
     async (text) => {
       const recorder = recordMoves();
 
-      const { harness } = await setup({
+      const { harness } = await legacySetup({
         configuration: overflowConfiguration(),
         capacities,
         facts: macFacts,
@@ -2435,7 +2575,7 @@ describe("overflow", () => {
   it("says once why no machine can take a waiting chat", async () => {
     const recorder = recordMoves();
 
-    const { harness } = await setup({
+    const { harness } = await legacySetup({
       configuration: overflowConfiguration(),
       capacities,
       facts: macFacts,
@@ -2478,7 +2618,7 @@ describe("overflow", () => {
   it("waits out a cooldown after a refused move instead of retrying at once", async () => {
     const recorder = recordMoves("refused");
 
-    const { harness } = await setup({
+    const { harness } = await legacySetup({
       configuration: overflowConfiguration(),
       capacities,
       facts: macFacts,
@@ -2610,10 +2750,11 @@ describe("overflow", () => {
       hostsHealth: async () => ({
         hosts: [
           {
-            hostId: "host-a",
+            ...health("host-a"),
             samples: [
               {
                 at: now,
+                cpuPercent: 25,
                 memoryUsedBytes: 90,
                 memoryTotalBytes: 100,
                 memoryPressurePercent: 90,
@@ -2622,10 +2763,11 @@ describe("overflow", () => {
             ],
           },
           {
-            hostId: "host-b",
+            ...health("host-b"),
             samples: [
               {
                 at: now,
+                cpuPercent: 25,
                 memoryUsedBytes: 80,
                 memoryTotalBytes: 100,
                 memoryPressurePercent: 80,
@@ -2634,10 +2776,11 @@ describe("overflow", () => {
             ],
           },
           {
-            hostId: "host-c",
+            ...health("host-c"),
             samples: [
               {
                 at: now,
+                cpuPercent: 25,
                 memoryUsedBytes: 30,
                 memoryTotalBytes: 100,
                 memoryPressurePercent: 30,
@@ -2694,7 +2837,7 @@ describe("overflow", () => {
       }),
     ];
 
-    const clean = await setup({
+    const clean = await legacySetup({
       configuration: overflowConfiguration(),
       capacities,
       facts: windowsAir,
@@ -2717,7 +2860,7 @@ describe("overflow", () => {
     await queueWaitingChat(clean.harness);
     await vi.waitFor(() => expect(allowed.moves).toHaveLength(1));
 
-    const apple = await setup({
+    const apple = await legacySetup({
       configuration: overflowConfiguration(),
       capacities,
       facts: windowsAir,
