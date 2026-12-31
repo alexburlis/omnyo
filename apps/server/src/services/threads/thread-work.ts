@@ -1052,7 +1052,7 @@ export function buildThreadWorkSummaries(
         source.deletedAt !== null ||
         !evidence.coverageComplete)
     )
-      evidence.postponement ??= archiveHold;
+      evidence.archiveHold = archiveHold;
 
     const openMark = openMarksByThread.get(source.id);
 
@@ -1166,7 +1166,7 @@ export function buildThreadWorkSummaries(
       evidence.checkingWait,
       evidence.owesDelivery,
       evidence.continuation,
-      evidence.postponement,
+      evidence.postponement ?? evidence.archiveHold ?? null,
       saved?.pendingArchiveObjective,
       evidence.unknownReason,
       contributions.map((contribution) => [

@@ -10,6 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { useMinimalist } from "@/lib/interface-detail";
 import { useAtom, useAtomValue } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import {
@@ -64,6 +65,7 @@ interface Slot extends Tool {
 }
 
 function useToolbarState(narrow: boolean, arranged: boolean) {
+  const minimalist = useMinimalist();
   const legacy = useAtomValue(legacyControls);
   const [saved, save] = useAtom(preference);
   const [tools, setTools] = useState<Slot[]>([]);
@@ -84,8 +86,8 @@ function useToolbarState(narrow: boolean, arranged: boolean) {
   );
 
   const layout = useMemo(
-    () => arrangement(tools, saved, legacy),
-    [tools, saved, legacy],
+    () => arrangement(tools, saved, legacy, minimalist),
+    [tools, saved, legacy, minimalist],
   );
 
   const move = useCallback(
@@ -109,7 +111,7 @@ function useToolbarState(narrow: boolean, arranged: boolean) {
       panel,
       setPanel,
       move,
-      reset: () => save(arrangement(tools, null, [])),
+      reset: () => save(arrangement(tools, null, [], minimalist)),
     }),
     [
       layout,
@@ -121,6 +123,7 @@ function useToolbarState(narrow: boolean, arranged: boolean) {
       panel,
       setMoreOpen,
       move,
+      minimalist,
       save,
     ],
   );

@@ -524,3 +524,7 @@
 .stm-shortcut-row dd {
   margin: 0;
 }
+
+[data-interface-detail="minimalist"] .stm-table-row .stm-row-sub {
+  display: none;
+}

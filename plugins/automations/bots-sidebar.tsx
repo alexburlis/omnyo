@@ -355,7 +355,9 @@ export function BotsSidebar({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate">{bot.name}</span>
                         {bot.detail !== null ? (
-                          <span className="block truncate text-xs text-muted-foreground">
+                          <span
+                            className={`block truncate text-xs text-muted-foreground ${bot.status === "needs-you" || (bot.status === "running" && bot.detail !== section.label && bot.detail !== bot.name) ? "" : "[[data-interface-detail=minimalist]_&]:hidden"}`}
+                          >
                             {bot.detail}
                           </span>
                         ) : null}

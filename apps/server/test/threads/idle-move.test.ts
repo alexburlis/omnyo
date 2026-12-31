@@ -482,6 +482,18 @@ it.each([true, false])(
       ).rejects.toThrow("different request");
       const moved = getThread(h.db, thread.id)!;
       expect(moved.status).toBe("idle");
+
+      const moves = await h.app.request(
+        "/api/v1/threads/" + thread.id + "/machine-moves",
+      );
+
+      expect(await moves.json()).toEqual([
+        {
+          sequence: expect.any(Number),
+          createdAt: expect.any(Number),
+          message: "Moved from Origin to Target.",
+        },
+      ]);
       expect(getEnvironment(h.db, moved.environmentId!)?.hostId).toBe(to);
       expect(
         getThreadPluginMetadata(h.db, thread.id, "concurrency-limit").metadata
@@ -556,6 +568,44 @@ it("keeps the original and refuses a claimed or scheduled queue item", async () 
     await expect(moveIdleThread(h.deps, args, ready)).rejects.toThrow("queue");
     expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(1);
     expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+  });
+});
+
+it("returns only completed moves for this thread, newest first", async () => {
+  await withTestHarness(async (h) => {
+    const { thread } = await setup(h);
+    const path = "/api/v1/threads/" + thread.id + "/machine-moves";
+
+    expect(await (await h.app.request(path)).json()).toEqual([]);
+
+    for (const [operation, status, message] of [
+      ["idle_machine_move", "completed", "Idle on Origin."],
+      ["machine_placement", "failed", "Failed."],
+      [THREAD_CONTEXT_CLEAR_OPERATION, "completed", "Cleared."],
+      [
+        "machine_placement",
+        "completed",
+        "Started on Target because Origin was full.",
+      ],
+    ] as const) {
+      appendThreadEvent(h.deps, {
+        type: "system/operation",
+        threadId: thread.id,
+        environmentId: thread.environmentId,
+        scope: threadScope(),
+        data: { operation, operationId: createEventId(), status, message },
+      });
+    }
+
+    expect(await (await h.app.request(path)).json()).toEqual([
+      expect.objectContaining({
+        message: "Started on Target because Origin was full.",
+      }),
+      expect.objectContaining({ message: "Idle on Origin." }),
+    ]);
+    expect(
+      (await h.app.request("/api/v1/threads/missing/machine-moves")).status,
+    ).toBe(404);
   });
 });
 

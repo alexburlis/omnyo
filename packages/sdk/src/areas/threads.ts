@@ -86,6 +86,7 @@ import type {
   RetryTurnResponse,
   IdleMoveRequest,
   IdleMoveListing,
+  ThreadMachineMove,
   IdleMoveResult,
   ThreadStartMachineRequestInput,
   ThreadStartMachineResponse,
@@ -837,6 +838,9 @@ export interface ThreadsArea {
   restoreEnvironment(
     args: ThreadActionArgs,
   ): Promise<ThreadRestoreEnvironmentResult>;
+  experimental_listMachineMoves(
+    args: ThreadActionArgs,
+  ): Promise<ThreadMachineMove[]>;
   experimental_listIdleMachines(
     args: ThreadActionArgs,
   ): Promise<IdleMoveListing | null>;
@@ -1951,6 +1955,14 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       return transport.readJson(
         transport.api.v1.threads["native-sessions"].$get(
           { query },
+          ...signalRequestArgs(signal),
+        ),
+      );
+    },
+    async experimental_listMachineMoves({ threadId, signal }) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"]["machine-moves"].$get(
+          { param: { id: threadId } },
           ...signalRequestArgs(signal),
         ),
       );

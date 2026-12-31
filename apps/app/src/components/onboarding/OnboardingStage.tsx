@@ -1,3 +1,4 @@
+import { InterfacePreview } from "../InterfacePreview";
 import "./onboarding-brand.css";
 
 import { useRef, type ReactNode } from "react";
@@ -494,8 +495,8 @@ export function OnboardingStage({
               <OnboardingMark className="size-3 text-foreground" />
               Omnyo
             </span>
-            <span className="w-11 text-right text-[10px] text-muted-foreground">
-              {minimalist ? "Minimal" : "Detailed"}
+            <span className="w-14 text-right text-[10px] text-muted-foreground">
+              {minimalist ? "Minimalist" : "Detailed"}
             </span>
           </div>
           <div className="flex min-h-0 flex-1">
@@ -562,17 +563,23 @@ export function OnboardingStage({
                 </Region>
               ) : null}
               <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4">
-                <OnboardingMark className="size-9 text-foreground" />
-                <span className="text-sm font-medium">
-                  {step === "account"
-                    ? "Your coding workspace"
-                    : "What should we build?"}
-                </span>
-                {!minimalist ? (
-                  <span className="rounded-full border border-border-hairline bg-surface-recessed px-2 py-0.5 text-[10px] text-muted-foreground">
-                    Diff inspector · Tool details · Status bar
-                  </span>
-                ) : null}
+                {step === "interface" ? (
+                  <InterfacePreview detailed={!minimalist} finished />
+                ) : (
+                  <>
+                    <OnboardingMark className="size-9 text-foreground" />
+                    <span className="text-sm font-medium">
+                      {step === "account"
+                        ? "Your coding workspace"
+                        : "What should we build?"}
+                    </span>
+                    {!minimalist ? (
+                      <span className="rounded-full border border-border-hairline bg-surface-recessed px-2 py-0.5 text-[10px] text-muted-foreground">
+                        Diff inspector · Tool details · Status bar
+                      </span>
+                    ) : null}
+                  </>
+                )}
                 {fullDiskAccessGranted ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[10px] font-medium text-success-foreground">
                     <Icon name="ShieldCheck" aria-hidden className="size-3" />

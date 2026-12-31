@@ -279,7 +279,8 @@ export function AppearanceSettingsSection({
 
   return (
     <div className="space-y-6">
-      <SettingsSection title="Appearance">
+      <InterfaceDetailSetting />
+      <SettingsSection title="Theme and window">
         <div className={SETTINGS_ROW_STACK_CLASS}>
           <SettingsWithControl label="Theme" labelId={themeLabelId}>
             <DropdownMenu>
@@ -431,7 +432,6 @@ export function AppearanceSettingsSection({
       </SettingsSection>
       <SettingsSection title="Interface">
         <div className={SETTINGS_ROW_STACK_CLASS}>
-          <InterfaceDetailSetting />
           <ChatWidthSetting />
           <SidebarThreadListSetting />
           <CodeRendererSettings />

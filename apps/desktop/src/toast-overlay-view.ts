@@ -237,6 +237,28 @@ function renderToastOverlayView(palette?: OmnyoDesktopWindowPalette): string {
       white-space: normal;
     }
 
+    .toast-card:has(> [data-toast-action="card"]) {
+      padding: 0;
+    }
+
+    .toast-card > .action-btn[data-toast-action="card"] {
+      display: block;
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: inherit;
+      color: inherit;
+      background: transparent;
+      text-align: start;
+      font: inherit;
+      cursor: pointer;
+      outline-offset: -3px;
+      transition: background-color 140ms ease;
+    }
+
+    .toast-card > .action-btn[data-toast-action="card"]:hover {
+      background: color-mix(in srgb, var(--foreground) 5%, transparent);
+    }
+
     .action-btn[data-toast-action="soft"] {
       background: var(--toast-action-soft-bg);
       box-shadow:

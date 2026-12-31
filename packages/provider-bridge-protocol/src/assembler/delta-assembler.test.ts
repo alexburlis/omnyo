@@ -1139,7 +1139,7 @@ describe("delta assembler (keyed provider turns)", () => {
         kind: "item.close",
         key: { providerItemId: "msg-1" },
         status: "completed",
-        item: { type: "agentMessage", text: "hello" },
+        item: { type: "agentMessage", text: "hello", phase: "commentary" },
         providerTurnId: "turn-1",
       },
     );
@@ -1155,7 +1155,12 @@ describe("delta assembler (keyed provider turns)", () => {
     const startedId = itemOf(events[1])?.id ?? "";
     expect(startedId).not.toBe("");
     expect(events[4]).toMatchObject({
-      item: { type: "agentMessage", id: startedId, text: "hello" },
+      item: {
+        type: "agentMessage",
+        id: startedId,
+        text: "hello",
+        phase: "commentary",
+      },
     });
   });
 

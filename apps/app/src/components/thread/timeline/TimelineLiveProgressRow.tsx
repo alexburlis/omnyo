@@ -5,7 +5,10 @@ import {
   type TimelineTitle,
 } from "@omnyo/thread-view";
 import { useSecondTick } from "@/hooks/useSecondTick";
-import { minimalistLiveActivityAtom } from "@/lib/interface-detail";
+import {
+  minimalistLiveActivityAtom,
+  useInterfaceOption,
+} from "@/lib/interface-detail";
 import { ExpandableTimelineRow } from "./ExpandableTimelineRow.js";
 import { TimelineReasoningDetail } from "./TimelineReasoningDetail.js";
 import {
@@ -46,9 +49,10 @@ export function TimelineLiveProgressRow({
   isThinking = false,
   details,
   reasoningId,
-  startedAt,
+  startedAt: start,
   pendingTodos = null,
 }: TimelineLiveProgressRowProps) {
+  const startedAt = useInterfaceOption("workingTime") ? start : undefined;
   const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
   const resolvedLabel = label ?? (isThinking ? "Thinking…" : "Working…");
   const hasDetails = (details?.trim().length ?? 0) > 0;

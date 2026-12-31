@@ -135,8 +135,10 @@ it("keeps the illustrated choices, View command and other windows in sync", asyn
     const view = render(controls);
     expect(mode("Detailed").checked).toBe(true);
     expect(
-      view.container.querySelectorAll("fieldset svg[viewBox='0 0 168 94']"),
+      view.container.querySelectorAll("[data-interface-preview]"),
     ).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Finished" }));
+    expect(screen.getAllByText("All four files match.")).toHaveLength(2);
     await expectMenu("Switch to Minimalist UI");
     act(() => mocks.received.at(-1)?.(command));
     expect(localStorage.getItem(key)).toBeNull();
@@ -154,6 +156,12 @@ it("keeps the illustrated choices, View command and other windows in sync", asyn
     const option = (name: string) =>
       screen.getByLabelText<HTMLInputElement>(name);
 
+    expect(option("Show account usage").checked).toBe(false);
+    expect(
+      option("Show context usage below the warning threshold").checked,
+    ).toBe(false);
+    expect(document.documentElement.dataset.workingTime).toBe("false");
+    expect(document.documentElement.dataset.gitChanges).toBe("false");
     const apps = "Keep the app strip expanded";
     const timing = "Show individual step timing";
     expect(option(apps).checked).toBe(true);
@@ -238,9 +246,16 @@ it("changes each detail independently and asks before restoring Detailed", () =>
     expect(screen.queryByLabelText("Keep the composer expanded")).toBeNull();
     expect(screen.queryByLabelText(/in the collapsed composer/)).toBeNull();
 
+    const defaults = choices.map((item) => item.checked);
+    expect(choices.filter((item) => !item.checked)).toEqual([
+      screen.getByLabelText("Show the default machine name"),
+    ]);
+
     for (const choice of choices) {
       fireEvent.click(choice);
-      expect(choices.filter((item) => !item.checked)).toEqual([choice]);
+      expect(
+        choices.filter((item, index) => item.checked !== defaults[index]),
+      ).toEqual([choice]);
       fireEvent.click(choice);
     }
 
@@ -248,7 +263,7 @@ it("changes each detail independently and asks before restoring Detailed", () =>
     fireEvent.click(screen.getByRole("radio", { name: "Detailed" }));
     expect(choices[0]!.checked).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Apply Detailed" }));
-    expect(choices.every((item) => item.checked)).toBe(true);
+    expect(choices.map((item) => item.checked)).toEqual(defaults);
   } finally {
     localStorage.removeItem("omnyo.interfaceDetail");
     localStorage.removeItem("omnyo.interfaceOptions");

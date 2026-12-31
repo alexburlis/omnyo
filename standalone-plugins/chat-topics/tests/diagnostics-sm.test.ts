@@ -34,7 +34,8 @@ describe("SamplerState + UploaderState (SM-104)", () => {
     assert.deepEqual(controller.inspect(), { sampler: "closed", uploader: "closed" });
   });
 
-  it("flushes unmount sample after an in-flight upload finishes", async () => {
+  it("flushes unmount sample after an in-flight upload finishes", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const entered = gate();
     const release = gate();
     const captured: SampleReason[] = [];
@@ -70,7 +71,8 @@ describe("SamplerState + UploaderState (SM-104)", () => {
     });
 
     controller.queue("hover", "row-1");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    t.mock.timers.tick(0);
+    t.mock.timers.tick(5);
     assert.ok(firstUpload !== null);
     await paused(entered.promise, firstUpload);
 

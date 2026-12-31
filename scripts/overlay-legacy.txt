@@ -83,7 +83,6 @@ apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx#PromptBoxActionsMenu 
 apps/app/src/components/promptbox/PromptBoxInternal.tsx#PromptBoxInternal ComposerPopupHost
 apps/app/src/components/promptbox/PromptBoxInternal.tsx#PromptBoxInternal PluginComposerPopup
 apps/app/src/components/promptbox/PromptBoxInternal.tsx#PromptSubmitButton TooltipContent
-apps/app/src/components/promptbox/ThreadExecutionMachine.tsx#ThreadExecutionMachine PopoverContent
 apps/app/src/components/promptbox/VoiceInputButton.tsx#VoiceInputButton Popover
 apps/app/src/components/promptbox/VoiceInputButton.tsx#VoiceInputButton TooltipContent
 apps/app/src/components/promptbox/VoiceRecordingBar.tsx#VoiceRecordingBar TooltipContent

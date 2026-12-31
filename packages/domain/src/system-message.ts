@@ -46,6 +46,7 @@ export type SystemThreadInterruptedReason = z.infer<
 >;
 
 export const childThreadOutcomeSchema = z.object({
+  incidentKey: z.string().optional(),
   threadId: z.string(),
   status: z.enum(["completed", "failed", "interrupted"]),
   interruption: z

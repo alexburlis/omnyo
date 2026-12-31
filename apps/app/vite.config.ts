@@ -57,6 +57,8 @@ export const sharedViteConfig = {
     },
   },
   optimizeDeps: {
+    // INVARIANT: Keep PDFium next to its module-relative WASM file in development.
+    exclude: ["@embedpdf/pdfium"],
     include: ["@xterm/addon-fit", "@xterm/addon-web-links", "@xterm/xterm"],
   },
   resolve: {

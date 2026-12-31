@@ -440,6 +440,37 @@ describe("shared chat work projection", () => {
     expect(postponed.archive.recommended).toBe(false);
   });
 
+  it("distinguishes a verified archive pause from an unresolved postponement", () => {
+    const archiveHold = {
+      reason: "Archive suggestions paused.",
+      until: null,
+      resumeActor: { kind: "user" as const, id: null, label: "Resume" },
+      archiveDismissal: { count: 1 as const, inputSeq: 5 },
+    };
+
+    const paused = projectThreadWork(evidence({ archiveHold }));
+
+    expect(paused.primary.reason.code).toBe("archive-suggestions-paused");
+    const dependency = { ...archiveHold, reason: "Waiting for a release." };
+
+    const pending = projectThreadWork(
+      evidence({ archiveHold, postponement: dependency }),
+    );
+
+    expect(pending.primary.reason.code).toBe("postponed");
+    expect(pending.postponement).toEqual(dependency);
+    expect(paused.archive.eligible).toBe(false);
+    expect(paused.postponement).toEqual(archiveHold);
+    expect(
+      projectThreadWork(evidence({ archiveHold, coverageComplete: false }))
+        .primary.reason.code,
+    ).toBe("postponed");
+    expect(
+      projectThreadWork(evidence({ archiveHold, activity: [activity] })).primary
+        .reason.code,
+    ).toBe("owned-work");
+  });
+
   it("labels a fresh assessment waiting on an outside event External, never Ready", () => {
     const result = projectThreadWork(
       evidence({

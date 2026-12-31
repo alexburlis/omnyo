@@ -49,7 +49,6 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "monaco-editor",
   "omnyo-account",
   "omnyo-guide",
-  "pdf-preview",
   "plugin-api-docs",
   "project-actions",
   "provider-claude-code",

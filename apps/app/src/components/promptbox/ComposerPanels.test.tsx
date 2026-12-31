@@ -151,6 +151,7 @@ it("uses the current on-screen height when an opening panel changes size", () =>
 
   if (!band || !content) throw new Error("Missing banner band");
 
+  resizeObserver.triggerObserved();
   let target = 160;
   vi.spyOn(content, "getBoundingClientRect").mockImplementation(
     () => new DOMRect(0, 0, 0, target),

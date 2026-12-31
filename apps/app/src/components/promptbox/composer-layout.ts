@@ -65,6 +65,7 @@ export function arrangement(
   tools: Tool[],
   saved: Layout | null,
   legacy: string[],
+  minimalist = false,
 ): Layout {
   const layout: Layout = saved
     ? { ...saved }
@@ -76,7 +77,13 @@ export function arrangement(
     if (known.has(tool.id)) continue;
 
     const dest =
-      (!saved && legacy.includes(tool.name)) || tool.overflow
+      (!saved &&
+        (legacy.includes(tool.name) ||
+          (minimalist &&
+            ["Fast mode", "Dev servers", "Terminal", "Compaction"].includes(
+              tool.id,
+            )))) ||
+      tool.overflow
         ? "more"
         : defaultSide(tool.id);
 
