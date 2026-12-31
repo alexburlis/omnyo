@@ -14,9 +14,9 @@ import {
 } from "react";
 import { useAtomValue } from "jotai";
 import {
+  Group,
   Panel,
-  PanelGroup,
-  type ImperativePanelGroupHandle,
+  type GroupImperativeHandle,
 } from "react-resizable-panels";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
@@ -38,6 +38,7 @@ import {
   CHAT_WITH_PANEL_MIN_WIDTH_PX,
   clampSecondaryPanelWidthPercent,
   DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
+  SECONDARY_PANEL_ID,
   SecondaryPanelMinimumContext,
   type SecondaryPanelWidthLimits,
 } from "./secondaryPanelSizing";
@@ -64,21 +65,12 @@ function sameSecondaryPanelLimits(
 }
 
 function getViolatedSecondaryWidth(
-  group: ImperativePanelGroupHandle | null,
+  group: GroupImperativeHandle | null,
+  secondaryId: string,
   limits: SecondaryPanelWidthLimits,
   persistedWidthPercent: number,
 ): number | null {
-  if (group === null) {
-    return null;
-  }
-
-  const layout = group.getLayout();
-
-  if (layout.length !== 2) {
-    return null;
-  }
-
-  const currentSecondary = layout[1];
+  const currentSecondary = group?.getLayout()[secondaryId];
 
   if (currentSecondary === undefined) {
     return null;
@@ -220,15 +212,29 @@ export function SecondaryPanelLayout({
 
   const persistedSecondaryWidthPercent = useAtomValue(widthAtom);
 
-  const clampedPersistedSecondaryWidthPercent = clampSecondaryPanelWidthPercent(
-    persistedSecondaryWidthPercent,
+  const [initialWidth] = useState(persistedSecondaryWidthPercent);
+
+  const clampedInitialWidth = clampSecondaryPanelWidthPercent(
+    initialWidth,
     minimumSize,
   );
 
   const isMainCollapsed = open && !renderAsDrawer && collapse?.active === true;
 
-  const horizontalPanelGroupRef = useRef<ImperativePanelGroupHandle | null>(
-    null,
+  const horizontalPanelGroupRef = useRef<GroupImperativeHandle>(null);
+  const splitPaneId = paneContext?.isSplitPane ? paneContext.paneId : null;
+  const suffix = splitPaneId === null ? "" : `-${splitPaneId}`;
+  const mainId = mainPanelId + suffix;
+  const resizablePanelId = SECONDARY_PANEL_ID + suffix;
+
+  const setSecondaryWidth = useCallback(
+    (percent: number) => {
+      horizontalPanelGroupRef.current?.setLayout({
+        [mainId]: FULL_PANEL_SIZE_PERCENT - percent,
+        [resizablePanelId]: percent,
+      });
+    },
+    [mainId, resizablePanelId],
   );
 
   const persistedSecondaryWidthRef = useLatestRef(
@@ -300,16 +306,14 @@ export function SecondaryPanelLayout({
 
         const violatedTarget = getViolatedSecondaryWidth(
           horizontalPanelGroupRef.current,
+          resizablePanelId,
           nextLimits,
           persistedSecondaryWidthRef.current,
         );
 
         if (violatedTarget !== null) {
           clearSettleTimer();
-          horizontalPanelGroupRef.current?.setLayout([
-            FULL_PANEL_SIZE_PERCENT - violatedTarget,
-            violatedTarget,
-          ]);
+          setSecondaryWidth(violatedTarget);
           commitLimits(nextLimits);
 
           return;
@@ -357,6 +361,8 @@ export function SecondaryPanelLayout({
       openRef,
       persistedSecondaryWidthRef,
       renderAsDrawerRef,
+      resizablePanelId,
+      setSecondaryWidth,
     ],
   );
 
@@ -387,18 +393,18 @@ export function SecondaryPanelLayout({
       }
     }
 
-    if (group === null || group.getLayout().length !== 2) {
+    if (group?.getLayout()[resizablePanelId] === undefined) {
       return;
     }
 
     if (!open) {
-      group.setLayout([FULL_PANEL_SIZE_PERCENT, 0]);
+      setSecondaryWidth(0);
 
       return;
     }
 
     if (isMainCollapsed) {
-      group.setLayout([0, FULL_PANEL_SIZE_PERCENT]);
+      setSecondaryWidth(FULL_PANEL_SIZE_PERCENT);
 
       return;
     }
@@ -408,19 +414,17 @@ export function SecondaryPanelLayout({
       latestLimits,
     );
 
-    group.setLayout([FULL_PANEL_SIZE_PERCENT - secondaryWidth, secondaryWidth]);
+    setSecondaryWidth(secondaryWidth);
 
     const violatedTarget = getViolatedSecondaryWidth(
       group,
+      resizablePanelId,
       latestLimits,
       persistedSecondaryWidthRef.current,
     );
 
     if (violatedTarget !== null) {
-      group.setLayout([
-        FULL_PANEL_SIZE_PERCENT - violatedTarget,
-        violatedTarget,
-      ]);
+      setSecondaryWidth(violatedTarget);
     }
   }, [
     isMainCollapsed,
@@ -428,6 +432,8 @@ export function SecondaryPanelLayout({
     open,
     persistedSecondaryWidthRef,
     renderAsDrawer,
+    resizablePanelId,
+    setSecondaryWidth,
     widthAtom,
   ]);
 
@@ -450,16 +456,9 @@ export function SecondaryPanelLayout({
     };
   }, [open, renderAsDrawer, resetKey]);
 
-  const splitPaneId = paneContext?.isSplitPane ? paneContext.paneId : null;
-
   const canShowNativeBrowserView = renderAsDrawer
     ? open && measuredDrawer === resetKey
     : open && (splitPaneId === null || paneContext?.isFocused === true);
-
-  const resizablePanelId =
-    splitPaneId === null
-      ? undefined
-      : `thread-detail-secondary-panel-${splitPaneId}`;
 
   const inlinePanel = useMemo(
     () =>
@@ -517,34 +516,31 @@ export function SecondaryPanelLayout({
         className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col"
       >
         {mainHeader}
-        <PanelGroup
+        <Group
           key={panelGroupKey ?? resetKey}
-          ref={horizontalPanelGroupRef}
+          groupRef={horizontalPanelGroupRef}
           data-split-resize-grid-root=""
-          direction="horizontal"
+          orientation="horizontal"
+          disableCursor
+          resizeTargetMinimumSize={{ coarse: 0, fine: 0 }}
           className="@container isolate min-h-0 min-w-0 flex-1"
           style={{ overflow: "clip" }}
         >
           <Panel
-            id={
-              splitPaneId === null
-                ? mainPanelId
-                : `${mainPanelId}-${splitPaneId}`
-            }
+            id={mainId}
             {...(collapse === undefined
               ? {}
               : { collapsible: true, collapsedSize: 0 })}
             defaultSize={
               isMainCollapsed
-                ? 0
+                ? "0%"
                 : open && !renderAsDrawer
-                  ? FULL_PANEL_SIZE_PERCENT -
-                    clampedPersistedSecondaryWidthPercent
-                  : FULL_PANEL_SIZE_PERCENT
+                  ? `${FULL_PANEL_SIZE_PERCENT - clampedInitialWidth}%`
+                  : "100%"
             }
-            minSize={minimumSize.min * 100}
-            order={1}
-            className="isolate min-w-0 overflow-clip"
+            minSize={`${minimumSize.min * 100}%`}
+            className="isolate min-w-0"
+            style={{ overflow: "clip" }}
           >
             {mainContent}
           </Panel>
@@ -553,7 +549,7 @@ export function SecondaryPanelLayout({
               {inlinePanel}
             </SecondaryPanelMinimumContext.Provider>
           </SecondaryPanelMinimumRefContext.Provider>
-        </PanelGroup>
+        </Group>
         {mainTakeover ? (
           <div
             data-pane-takeover=""

@@ -1,9 +1,5 @@
-import { useLayoutEffect, type Ref, type RefObject } from "react";
-import {
-  Panel,
-  type ImperativePanelHandle,
-  type PanelProps,
-} from "react-resizable-panels";
+import { useLayoutEffect, useState, type RefObject } from "react";
+import { Panel, type PanelProps } from "react-resizable-panels";
 import {
   clampSecondaryPanelWidthPercent,
   CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT,
@@ -22,7 +18,6 @@ type SecondaryPanelSizedPanelProps = Omit<
   isOpen: boolean;
   openSize: number;
   minimumSizeRef?: RefObject<SecondaryPanelWidthLimits>;
-  ref?: Ref<ImperativePanelHandle>;
 };
 
 /**
@@ -38,6 +33,9 @@ export function SecondaryPanelSizedPanel({
   ...props
 }: SecondaryPanelSizedPanelProps) {
   const minimumSize = useSecondaryPanelMinimum();
+
+  // INVARIANT: Changing a v4 default reflows this pane when a sibling saves a shared width.
+  const [initialWidth] = useState(openSize);
   useLayoutEffect(() => {
     if (minimumSizeRef !== undefined) minimumSizeRef.current = minimumSize;
   }, [minimumSize, minimumSizeRef]);
@@ -45,15 +43,15 @@ export function SecondaryPanelSizedPanel({
   const defaultSize = isOpen
     ? isConversationCollapsed
       ? CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT
-      : clampSecondaryPanelWidthPercent(openSize, minimumSize)
+      : clampSecondaryPanelWidthPercent(initialWidth, minimumSize)
     : 0;
 
+  // INVARIANT: The main panel enforces its own minimum. A matching maxSize here would cap full-screen requests until v4 registers the new constraints.
   return (
     <Panel
       {...props}
-      defaultSize={defaultSize}
-      minSize={(1 - minimumSize.max) * 100}
-      maxSize={isConversationCollapsed ? 100 : (1 - minimumSize.min) * 100}
+      defaultSize={`${defaultSize}%`}
+      minSize={`${(1 - minimumSize.max) * 100}%`}
     />
   );
 }

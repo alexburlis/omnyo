@@ -17,7 +17,7 @@ import { useAtomValue } from "jotai";
 import type { DiffFileEntry } from "@omnyo/server-contract";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
-import { PanelResizeHandle } from "react-resizable-panels";
+import { Separator, type PanelSize } from "react-resizable-panels";
 import { Button } from "@omnyo/shared-ui/button";
 import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
@@ -33,6 +33,7 @@ import {
 } from "./panelChromeClasses";
 import {
   clampSecondaryPanelWidthPercent,
+  SECONDARY_PANEL_ID,
   useSecondaryPanelMinimum,
 } from "./secondaryPanelSizing";
 import {
@@ -280,7 +281,7 @@ function restoreFocusOutsidePanel(
   }
 
   const gridRoot = panel.closest(
-    '[data-split-resize-grid-root], [data-panel-group], [data-testid="panel-group"]',
+    '[data-split-resize-grid-root], [data-group], [data-testid="panel-group"]',
   );
 
   const composerShell =
@@ -507,7 +508,7 @@ function ThreadSecondaryPanelContent({
   showFullScreenShortcut = false,
   showNewTabButton = true,
   inlinePanelToggle = "button",
-  resizablePanelId = "thread-detail-secondary-panel",
+  resizablePanelId = SECONDARY_PANEL_ID,
   onPanelFocus,
   onCollapse,
   onClose,
@@ -607,28 +608,22 @@ function ThreadSecondaryPanelContent({
   }, [splitPanelStateId]);
 
   const handlePanelResize = useCallback(
-    (size: number) => {
-      if (size > 0) {
+    (size: PanelSize) => {
+      if (size.asPercentage > 0) {
         hasPanelExpandedRef.current = true;
+      } else if (
+        isOpen &&
+        hasPanelExpandedRef.current &&
+        resizablePanelRef.current?.isCollapsed()
+      ) {
+        hasPanelExpandedRef.current = false;
+        onCollapse();
       }
 
       handleSecondaryPanelResize(size);
     },
-    [handleSecondaryPanelResize],
+    [handleSecondaryPanelResize, isOpen, onCollapse, resizablePanelRef],
   );
-
-  const handlePanelCollapse = useCallback(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    if (!hasPanelExpandedRef.current) {
-      return;
-    }
-
-    hasPanelExpandedRef.current = false;
-    onCollapse();
-  }, [isOpen, onCollapse]);
 
   useLayoutEffect(() => {
     if (!renderAsDrawer && isOpen) dispatchBrowserViewBoundsSync();
@@ -1682,7 +1677,7 @@ function ThreadSecondaryPanelContent({
         hitTargetRef={resizeHitTargetRef}
       />
       <SecondaryPanelSizedPanel
-        ref={resizablePanelRef}
+        panelRef={resizablePanelRef}
         minimumSizeRef={minimumSizeRef}
         id={resizablePanelId}
         collapsible
@@ -1690,9 +1685,7 @@ function ThreadSecondaryPanelContent({
         isConversationCollapsed={isConversationCollapsed}
         isOpen={isOpen}
         openSize={persistedWidthPercent}
-        onCollapse={handlePanelCollapse}
         onResize={handlePanelResize}
-        order={2}
         style={SECONDARY_PANEL_STYLE}
         className="relative min-w-0 overflow-visible"
       >
@@ -1813,14 +1806,21 @@ function SecondaryPanelResizeHandle({
   hitTargetRef,
 }: SecondaryPanelResizeHandleProps) {
   const isResizing = useAtomValue(resizingSecondaryPanelIdAtom) === panelId;
+  const separatorRef = useRef<HTMLDivElement>(null);
+  const disabled = !isOpen || isConversationCollapsed;
+
+  useLayoutEffect(() => {
+    // INVARIANT: Re-enabling a v4 separator restores its default tab stop.
+    if (!disabled && separatorRef.current) separatorRef.current.tabIndex = -1;
+  }, [disabled]);
 
   return (
-    <PanelResizeHandle
+    <Separator
       id={id}
-      disabled={!isOpen || isConversationCollapsed}
+      elementRef={separatorRef}
+      disabled={disabled}
+      disableDoubleClick
       data-panel-resize-snap-handle=""
-      hitAreaMargins={{ coarse: 0, fine: 0 }}
-      tabIndex={-1}
       className={cn(
         "group relative shrink-0 overflow-visible bg-transparent",
         "z-[25]",
@@ -1850,6 +1850,6 @@ function SecondaryPanelResizeHandle({
             : "group-hover:bg-accent-foreground/35",
         )}
       />
-    </PanelResizeHandle>
+    </Separator>
   );
 }

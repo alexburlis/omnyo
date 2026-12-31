@@ -4,16 +4,21 @@ import { createSplitResizeSnapSession } from "@/lib/split-resize-snap";
 interface UsePanelResizeSnapArgs {
   onResize: (leadingFraction: number) => void;
   onDragging: (isDragging: boolean) => void;
+  onCommit: () => void;
 }
 
 export function usePanelResizeSnap({
   onResize,
   onDragging,
+  onCommit,
 }: UsePanelResizeSnapArgs) {
   const hitTargetRef = useRef<HTMLSpanElement>(null);
   const activeDragRef = useRef<((commit: boolean) => void) | null>(null);
 
-  useLayoutEffect(() => () => activeDragRef.current?.(false), [onDragging]);
+  useLayoutEffect(
+    () => () => activeDragRef.current?.(false),
+    [onCommit, onDragging],
+  );
 
   useEffect(() => {
     const onPointerDownCapture = (event: PointerEvent) => {
@@ -28,7 +33,7 @@ export function usePanelResizeSnap({
       if (
         divider === null ||
         hitTargetRef.current?.parentElement !== divider ||
-        divider.getAttribute("data-panel-resize-handle-enabled") !== "true" ||
+        divider.getAttribute("aria-disabled") === "true" ||
         event.button !== 0
       )
         return;
@@ -133,7 +138,7 @@ export function usePanelResizeSnap({
 
         if (commit) {
           flushResize();
-          previous.getBoundingClientRect();
+          onCommit();
         } else if (frame !== null) {
           ownerWindow.cancelAnimationFrame(frame);
         }
@@ -162,7 +167,7 @@ export function usePanelResizeSnap({
 
     return () =>
       window.removeEventListener("pointerdown", onPointerDownCapture, true);
-  }, [onDragging, onResize]);
+  }, [onCommit, onDragging, onResize]);
 
   return hitTargetRef;
 }

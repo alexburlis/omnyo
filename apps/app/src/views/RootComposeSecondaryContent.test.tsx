@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { GroupProps, Layout, PanelProps } from "react-resizable-panels";
 import type { ComponentProps, ReactNode } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,19 +17,6 @@ import {
 type RootComposeSecondaryContentProps = ComponentProps<
   typeof RootComposeSecondaryContent
 >;
-
-interface PanelGroupHandle {
-  getLayout: () => number[];
-  setLayout: (layout: number[]) => void;
-}
-
-interface PanelGroupProps {
-  children?: ReactNode;
-}
-
-interface PanelProps {
-  children?: ReactNode;
-}
 
 interface RenderRootComposeArgs {
   isCompactViewport: boolean;
@@ -47,8 +35,11 @@ const capturedSecondaryPanelProps = vi.hoisted(() => ({
 }));
 
 const panelGroupState = vi.hoisted(() => ({
-  getLayout: vi.fn(() => [60, 40]),
-  setLayout: vi.fn(),
+  getLayout: vi.fn((): Layout => ({
+    "root-compose-main-panel": 60,
+    "thread-detail-secondary-panel": 40,
+  })),
+  setLayout: vi.fn((layout: Layout) => layout),
 }));
 
 const noop = () => {};
@@ -69,31 +60,15 @@ vi.mock("jotai", async (importOriginal) => ({
 vi.mock("react-resizable-panels", async () => {
   const React = await import("react");
 
-  const PanelGroup = React.forwardRef<PanelGroupHandle, PanelGroupProps>(
-    ({ children }, ref) => {
-      React.useImperativeHandle(
-        ref,
-        () => ({
-          getLayout: panelGroupState.getLayout,
-          setLayout: panelGroupState.setLayout,
-        }),
-        [],
-      );
+  function Group({ children, groupRef }: GroupProps) {
+    React.useImperativeHandle(groupRef, () => panelGroupState, []);
 
-      return React.createElement(
-        "div",
-        { "data-testid": "panel-group" },
-        children,
-      );
-    },
-  );
+    return <div>{children}</div>;
+  }
 
-  PanelGroup.displayName = "MockPanelGroup";
+  const Panel = ({ children }: PanelProps) => <div>{children}</div>;
 
-  const Panel = ({ children }: PanelProps) =>
-    React.createElement("div", { "data-testid": "panel" }, children);
-
-  return { Panel, PanelGroup };
+  return { Panel, Group };
 });
 
 vi.mock("@omnyo/shared-ui/responsive-overlay", async (importOriginal) => {
@@ -400,17 +375,26 @@ describe("RootComposeSecondaryContent desktop layout", () => {
     });
 
     expect(panelGroupState.setLayout).toHaveBeenCalledTimes(1);
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([100, 0]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith({
+      "root-compose-main-panel": 100,
+      "thread-detail-secondary-panel": 0,
+    });
     panelGroupState.setLayout.mockClear();
 
     view.rerenderWith({ isSecondaryPanelOpen: true });
     expect(panelGroupState.setLayout).toHaveBeenCalledTimes(1);
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith({
+      "root-compose-main-panel": 60,
+      "thread-detail-secondary-panel": 40,
+    });
 
     panelGroupState.setLayout.mockClear();
     view.rerenderWith({ isSecondaryPanelOpen: false });
     expect(panelGroupState.setLayout).toHaveBeenCalledTimes(1);
-    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([100, 0]);
+    expect(panelGroupState.setLayout).toHaveBeenLastCalledWith({
+      "root-compose-main-panel": 100,
+      "thread-detail-secondary-panel": 0,
+    });
   });
 
   it("shows the root fallback before realizing compact drawer content", async () => {

@@ -47,7 +47,7 @@ it.each([false, true])(
               drawerLabel="Details"
               drawerFallback={null}
               mainPanelId="chat"
-              main={<div data-testid="chat">Chat</div>}
+              main={<div>Chat</div>}
               renderPanel={() => <div data-testid="details">Details</div>}
             />
           </CompactViewportOverrideProvider>
@@ -55,7 +55,7 @@ it.each([false, true])(
       </main>,
     );
     const workspace = screen.getByTestId("workspace");
-    const chat = screen.getByTestId("chat");
+    const chat = screen.getByText("Chat");
     const width = open ? 500 : 1000;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
