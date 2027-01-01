@@ -1,3 +1,8 @@
+import { Button } from "@omnyo/shared-ui/button";
+import { Kbd } from "@omnyo/shared-ui/kbd";
+import { SearchField } from "@omnyo/shared-ui/search-field";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@omnyo/shared-ui/tabs";
+import { WorkspacePicker } from "./workspace-picker";
 import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
@@ -177,110 +182,6 @@ function keyboardRows(event: KeyboardEvent<HTMLDivElement>) {
     event.preventDefault();
     next.focus();
   }
-}
-
-function WorkspacePicker({
-  state,
-  destinationLocked,
-  provider,
-  scope,
-  providerLabel,
-  providerFilter,
-  scopeFilter,
-}: {
-  state: SkillWorkspaceState;
-  destinationLocked: boolean;
-  provider: string;
-  scope: string;
-  providerLabel(provider: string | null): string;
-  providerFilter(value: string): void;
-  scopeFilter(value: string): void;
-}) {
-  const providers = [...new Set(state.sources.map((source) => source.provider ?? "shared"))];
-  const scopes = [...new Set(state.sources.map((source) => source.scope))].sort();
-
-  return (
-    <details className="sd-filters">
-      <summary className="sd-button">
-        <Icon name="SlidersHorizontal" aria-hidden="true" /> Workspace
-      </summary>
-      <div className="sd-filter-fields sd-form omnyo-glass-popover">
-        <label>
-          Project
-          <select
-            value={state.workspace.projectId ?? ""}
-            disabled={destinationLocked}
-            onChange={(event) =>
-              state.setWorkspace({ projectId: event.target.value || null, environmentId: null })
-            }
-          >
-            <option value="" disabled>
-              Choose a project
-            </option>
-            {state.projectList.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Environment
-          <select
-            value={state.workspace.environmentId ?? ""}
-            disabled={destinationLocked || state.workspace.projectId === null}
-            onChange={(event) =>
-              state.setWorkspace({ ...state.workspace, environmentId: event.target.value || null })
-            }
-          >
-            <option value="">Source checkout</option>
-            {state.workspace.environmentId &&
-              !state.environmentList.some(
-                (environment) => environment.id === state.workspace.environmentId,
-              ) && (
-                <option disabled value={state.workspace.environmentId}>
-                  Selected environment unavailable
-                </option>
-              )}
-            {state.environmentList.map((environment) => (
-              <option
-                key={environment.id}
-                value={environment.id}
-                disabled={environment.status !== "ready"}
-              >
-                {environment.name ?? environment.branchName ?? environment.id}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Provider filter
-          <select value={provider} onChange={(event) => providerFilter(event.target.value)}>
-            <option value="">All providers</option>
-            {providers.map((item) => (
-              <option key={item} value={item}>
-                {providerLabel(item)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Scope filter
-          <select value={scope} onChange={(event) => scopeFilter(event.target.value)}>
-            <option value="">All scopes</option>
-            {scopes.map((item) => (
-              <option key={item} value={item}>
-                {scopeLabel(item)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button className="sd-button" type="button" onClick={state.reload}>
-          <Icon name="skill-discovery-refresh" aria-hidden="true" /> Refresh inventory
-        </button>
-      </div>
-    </details>
-  );
 }
 
 function ReferenceInspector({
@@ -1057,7 +958,7 @@ function WorkspaceLibrary({
     setPane(next);
   }
 
-  function selectSection(next: Section) {
+  function selectSection(next: Section, keepTabFocus = false) {
     if (packBusy || applyInFlight.current) return;
 
     clearFileImport();
@@ -1086,7 +987,8 @@ function WorkspaceLibrary({
     const fullPage =
       next.kind === "explore" || next.kind === "marketplace" || next.kind === "discover";
 
-    switchPane("list", fullPage ? ".sd-full [data-sd-heading]" : ".sd-list [data-sd-heading]");
+    if (keepTabFocus) setPane("list");
+    else switchPane("list", fullPage ? ".sd-full [data-sd-heading]" : ".sd-list [data-sd-heading]");
   }
 
   async function chooseFiles(files: FileList | null) {
@@ -1267,6 +1169,12 @@ function WorkspaceLibrary({
 
   const showingInstalled =
     section.kind !== "explore" && section.kind !== "marketplace" && section.kind !== "discover";
+
+  const activeTab = showingInstalled
+    ? "installed"
+    : section.kind === "explore"
+      ? "import"
+      : "marketplace";
 
   const variantIds = row?.kind === "skill" ? row.variantIds : [];
 
@@ -1649,15 +1557,16 @@ function WorkspaceLibrary({
           <div onKeyDown={keyboardRows}>
             <div className="sd-section-label">
               <h2>Collections</h2>
-              <button
+              <Button
                 type="button"
-                className="sd-icon-button"
+                size="icon-sm"
+                variant="ghost"
                 aria-label="New collection"
                 disabled={!writeReady}
                 onClick={() => edit({ kind: "collection", parentId: null })}
               >
                 <Icon name="Plus" aria-hidden="true" />
-              </button>
+              </Button>
             </div>
             {collectionBranch(null, 0)}
             {localLibrary.collections.length === 0 && library !== null && (
@@ -1769,9 +1678,9 @@ function WorkspaceLibrary({
           />
         )}
         <section className="sd-pane sd-list" aria-label="Items" hidden={section.kind === "history"}>
-          <button type="button" className="sd-button sd-back" onClick={backToTree}>
+          <Button type="button" className="sd-back" variant="ghost" onClick={backToTree}>
             <Icon name="ArrowLeft" aria-hidden="true" /> Collections
-          </button>
+          </Button>
           {ancestors.length > 1 && (
             <nav className="sd-crumb" aria-label="Collection path">
               {ancestors.slice(0, -1).map((part) => (
@@ -1790,15 +1699,16 @@ function WorkspaceLibrary({
               {title}
             </h2>
             {section.kind === "prompts" && (
-              <button
+              <Button
                 type="button"
-                className="sd-icon-button"
+                size="icon-sm"
+                variant="ghost"
                 aria-label="New saved prompt"
                 disabled={!writeReady}
                 onClick={() => edit({ kind: "prompt" })}
               >
                 <Icon name="Plus" aria-hidden="true" />
-              </button>
+              </Button>
             )}
           </div>
           {collection?.description && <p className="sd-list-note">{collection.description}</p>}
@@ -1903,14 +1813,15 @@ function WorkspaceLibrary({
           aria-label="Details"
           hidden={section.kind === "history"}
         >
-          <button
+          <Button
             type="button"
-            className="sd-button sd-back"
+            className="sd-back"
+            variant="ghost"
             disabled={packBusy}
             onClick={backToList}
           >
             <Icon name="ArrowLeft" aria-hidden="true" /> {title}
-          </button>
+          </Button>
           {installedId !== null && row === undefined && !state.loading ? (
             <p role="status" className="sd-muted">
               This skill is unavailable in the selected workspace.
@@ -2328,7 +2239,13 @@ function WorkspaceLibrary({
   }
 
   return (
-    <div
+    <Tabs
+      value={activeTab}
+      onValueChange={(value) => {
+        if (value === "installed") selectSection({ kind: "catalogue", path: [] }, true);
+        else if (value === "marketplace") selectSection({ kind: "marketplace" }, true);
+        else if (value === "import") selectSection({ kind: "explore" }, true);
+      }}
       className="sd-page text-foreground bg-background"
       ref={root}
       data-pane={pane}
@@ -2360,7 +2277,9 @@ function WorkspaceLibrary({
           !event.ctrlKey &&
           !event.metaKey &&
           event.target instanceof Element &&
-          !event.target.closest("input,select,textarea,[contenteditable=true]")
+          !event.target.closest(
+            "input,select,textarea,[contenteditable=true],[data-omnyo-portaled-overlay]",
+          )
         ) {
           event.preventDefault();
           searchInput.current?.focus();
@@ -2371,53 +2290,42 @@ function WorkspaceLibrary({
         <span className="sd-brand">
           <Icon name={NAVIGATION_ICONS.skills} aria-hidden="true" /> Skills
         </span>
-        <nav className="sd-tabs sd-top-tabs" aria-label="Skills">
-          <button
-            type="button"
-            aria-current={showingInstalled ? "page" : undefined}
-            disabled={packBusy}
-            onClick={() => selectSection({ kind: "catalogue", path: [] })}
-          >
+        <TabsList aria-label="Skills" className="sd-views">
+          <TabsTrigger value="installed" disabled={packBusy}>
             Installed
-          </button>
-          <button
-            type="button"
-            aria-current={
-              section.kind === "marketplace" || section.kind === "discover" ? "page" : undefined
-            }
-            disabled={packBusy}
-            onClick={() => selectSection({ kind: "marketplace" })}
-          >
+          </TabsTrigger>
+          <TabsTrigger value="marketplace" disabled={packBusy}>
             Marketplace
-          </button>
-        </nav>
+          </TabsTrigger>
+          <TabsTrigger value="import" disabled={packBusy}>
+            Import
+          </TabsTrigger>
+        </TabsList>
         {showingInstalled && (
           <div className="sd-search">
-            <Icon name="Search" aria-hidden="true" />
-            <input
+            <SearchField
               ref={searchInput}
+              aria-keyshortcuts="/"
+              clearOnEscape
               aria-label={
                 section.kind === "history"
                   ? "Search prompt history"
                   : "Search installed skills and prompts"
               }
-              type="search"
               placeholder={
-                section.kind === "history"
-                  ? "Search saved and previous prompts"
-                  : "Search installed skills and prompts"
+                section.kind === "history" ? "Search prompt history" : "Search skills and prompts"
               }
               value={query}
-              onChange={(event) => {
+              onValueChange={(value) => {
                 if (applyInFlight.current) return;
 
                 if (installedId !== null) navigate.toPluginPanel("browse", { replace: true });
                 dispatchEditor({ type: "dismiss_form" });
-                setQuery(event.target.value);
+                setQuery(value);
                 setPane("list");
               }}
             />
-            <kbd aria-hidden="true">/</kbd>
+            {!query && <Kbd className="absolute right-1 top-1/2 -translate-y-1/2">/</Kbd>}
           </div>
         )}
         <WorkspacePicker
@@ -2426,17 +2334,10 @@ function WorkspaceLibrary({
           provider={providerFilter}
           scope={scope}
           providerLabel={providerLabel}
+          scopeLabel={scopeLabel}
           providerFilter={setProviderFilter}
           scopeFilter={setScope}
         />
-        <button
-          type="button"
-          className="sd-button"
-          disabled={packBusy}
-          onClick={() => selectSection({ kind: "explore" })}
-        >
-          <Icon name="Plus" aria-hidden="true" /> Import
-        </button>
         <input
           ref={fileInput}
           hidden
@@ -2465,92 +2366,104 @@ function WorkspaceLibrary({
           retry={() => setVersion((value) => value + 1)}
         />
       )}
-      {section.kind === "marketplace" ? (
-        <MarketplacePage
-          initialQuery={marketplaceQuery}
-          openCurated={() => selectSection({ kind: "discover" })}
-          review={(slug, digest) => {
-            selectSection({ kind: "explore" });
-            setMarketplaceSource({ kind: "marketplace", slug, digest });
-          }}
-        />
-      ) : section.kind === "discover" ? (
-        <section className="sd-full sd-import" aria-label="Curated skills">
-          <h2 data-sd-heading tabIndex={-1}>
-            Curated skills
-          </h2>
-          <CuratedBrowser
-            workspace={
-              state.rootPath !== null || state.project?.kind === "personal" ? workspace : null
-            }
-            onBusy={setPackBusy}
-            onInstalled={() => {
-              state.reload();
-              setVersion((value) => value + 1);
+      <TabsContent value={activeTab} className="mt-0 flex min-h-0 flex-1 flex-col">
+        {section.kind === "marketplace" ? (
+          <MarketplacePage
+            initialQuery={marketplaceQuery}
+            openCurated={() => selectSection({ kind: "discover" })}
+            review={(slug, digest) => {
+              selectSection({ kind: "explore" });
+              setMarketplaceSource({ kind: "marketplace", slug, digest });
             }}
           />
-        </section>
-      ) : section.kind === "explore" ? (
-        <section className="sd-full sd-import" aria-label="Import skills">
-          {fileError && (
-            <p className="sd-notice" role="alert">
-              {fileError}
-            </p>
-          )}
-          <PackExplorer
-            key={subPath}
-            source={previewSource}
-            invalidLink={directImport && linkedSource === null}
-            state={state}
-            onCancel={() =>
-              selectSection(
-                previewSource?.kind === "marketplace"
-                  ? { kind: "marketplace" }
-                  : { kind: "catalogue", path: [] },
-              )
-            }
-            onChooseFile={() => fileInput.current?.click()}
-            onInstallBusy={setPackBusy}
-            onOpenCollection={(receipt) => {
-              if (receipt.projectId === projectId && receipt.environmentId === environmentId) {
-                selectSection({ kind: "collection", id: receipt.collectionId });
-                setVersion((value) => value + 1);
+        ) : section.kind === "discover" ? (
+          <section className="sd-full sd-import" aria-label="Curated skills">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold" data-sd-heading tabIndex={-1}>
+                Curated skills
+              </h2>
+              <Button
+                variant="ghost"
+                type="button"
+                disabled={packBusy}
+                onClick={() => selectSection({ kind: "marketplace" })}
+              >
+                <Icon name="ArrowLeft" aria-hidden="true" /> Back to Marketplace
+              </Button>
+            </div>
+            <CuratedBrowser
+              workspace={
+                state.rootPath !== null || state.project?.kind === "personal" ? workspace : null
+              }
+              onBusy={setPackBusy}
+              onInstalled={() => {
                 state.reload();
-
-                return;
+                setVersion((value) => value + 1);
+              }}
+            />
+          </section>
+        ) : section.kind === "explore" ? (
+          <section className="sd-full sd-import" aria-label="Import skills">
+            {fileError && (
+              <p className="sd-notice" role="alert">
+                {fileError}
+              </p>
+            )}
+            <PackExplorer
+              key={subPath}
+              source={previewSource}
+              invalidLink={directImport && linkedSource === null}
+              state={state}
+              onCancel={() =>
+                selectSection(
+                  previewSource?.kind === "marketplace"
+                    ? { kind: "marketplace" }
+                    : { kind: "catalogue", path: [] },
+                )
               }
+              onChooseFile={() => fileInput.current?.click()}
+              onInstallBusy={setPackBusy}
+              onOpenCollection={(receipt) => {
+                if (receipt.projectId === projectId && receipt.environmentId === environmentId) {
+                  selectSection({ kind: "collection", id: receipt.collectionId });
+                  setVersion((value) => value + 1);
+                  state.reload();
 
-              const targetKey = JSON.stringify([receipt.projectId, receipt.environmentId]);
-              const targetStorageKey = `${pluginId}:library:${targetKey}`;
-              const existing = initialPreferences(targetStorageKey);
+                  return;
+                }
 
-              try {
-                window.localStorage.setItem(
-                  targetStorageKey,
-                  JSON.stringify({
-                    ...existing,
-                    section: { kind: "collection", id: receipt.collectionId },
-                    rowKey: null,
-                  }),
-                );
-              } catch {
-                console.warn("Could not save Skills preferences.");
-              }
+                const targetKey = JSON.stringify([receipt.projectId, receipt.environmentId]);
+                const targetStorageKey = `${pluginId}:library:${targetKey}`;
+                const existing = initialPreferences(targetStorageKey);
 
-              clearFileImport();
+                try {
+                  window.localStorage.setItem(
+                    targetStorageKey,
+                    JSON.stringify({
+                      ...existing,
+                      section: { kind: "collection", id: receipt.collectionId },
+                      rowKey: null,
+                    }),
+                  );
+                } catch {
+                  console.warn("Could not save Skills preferences.");
+                }
 
-              if (subPath !== "") navigate.toPluginPanel("browse", { replace: true });
-              state.setWorkspace({
-                projectId: receipt.projectId,
-                environmentId: receipt.environmentId,
-              });
-              state.reload();
-            }}
-          />
-        </section>
-      ) : (
-        renderInstalled()
-      )}
+                clearFileImport();
+
+                if (subPath !== "") navigate.toPluginPanel("browse", { replace: true });
+                state.setWorkspace({
+                  projectId: receipt.projectId,
+                  environmentId: receipt.environmentId,
+                });
+                state.reload();
+              }}
+            />
+          </section>
+        ) : (
+          renderInstalled()
+        )}
+      </TabsContent>
       <SkillDraft
         key={JSON.stringify([projectId, environmentId])}
         state={state}
@@ -2565,6 +2478,6 @@ function WorkspaceLibrary({
         onSent={() => setPreferences((current) => ({ ...current, draft: [] }))}
         onOpenChange={setComposerOpen}
       />
-    </div>
+    </Tabs>
   );
 }

@@ -39,7 +39,10 @@
   margin: 0;
 }
 
-:where(.sd-page, .sd-modal-dialog) :focus-visible {
+:where(.sd-page, .sd-modal-dialog)
+  :focus-visible:not(
+    :where(.sd-bar *, [role="tab"], [role="tabpanel"], .sd-marketplace-filters *)
+  ) {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
@@ -72,57 +75,52 @@
 
 .sd-bar {
   display: flex;
-  flex-shrink: 0;
+  flex: none;
   align-items: center;
-  gap: calc(var(--spacing) * 2.5);
-  min-height: 48px;
-  padding: calc(var(--spacing) * 2.25) calc(var(--spacing) * 3);
-  border-bottom: 1px solid var(--sd-line);
+  gap: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  border-bottom: 1px solid var(--border);
 }
 
 .sd-brand {
   display: inline-flex;
   align-items: center;
   gap: calc(var(--spacing) * 1.5);
-  white-space: nowrap;
-  font-weight: 650;
+  margin-right: var(--spacing);
+  font-weight: 600;
+}
+
+.sd-views,
+.sd-workspace {
+  flex: none;
+}
+
+.sd-workspace {
+  margin-left: auto;
 }
 
 .sd-search {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: calc(var(--spacing) * 1.75);
+  position: relative;
   min-width: 0;
-  min-height: 31px;
-  padding: 0 calc(var(--spacing) * 2);
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--sd-hover);
-  color: var(--sd-muted);
-}
-
-.sd-search:focus-within {
-  border-color: var(--ring);
-}
-
-.sd-search input {
   flex: 1;
-  min-width: 0;
-  width: 100%;
-  padding: calc(var(--spacing) * 1.25) 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--sd-ink);
 }
 
-.sd-search kbd {
-  padding: 0 var(--spacing);
-  border: 1px solid var(--sd-line);
-  border-radius: 4px;
-  color: var(--sd-muted);
-  font-size: var(--text-2xs);
+@container skill-library (width < 800px) {
+  .sd-bar {
+    flex-wrap: wrap;
+  }
+
+  .sd-search {
+    order: 2;
+    flex-basis: 100%;
+  }
+}
+
+@container skill-library (width < 620px) {
+  .sd-views {
+    order: 1;
+    width: 100%;
+  }
 }
 
 .sd-button,
@@ -178,32 +176,6 @@
   text-decoration: underline;
   text-decoration-color: var(--sd-line);
   text-underline-offset: 3px;
-}
-
-.sd-filters {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.sd-filters summary {
-  list-style: none;
-  user-select: none;
-  cursor: pointer;
-}
-
-.sd-filters summary::-webkit-details-marker {
-  display: none;
-}
-
-.sd-filter-fields {
-  position: absolute;
-  z-index: 4;
-  top: calc(100% + 8px);
-  right: 0;
-  display: grid;
-  min-width: min(264px, calc(100vw - 32px));
-  padding: calc(var(--spacing) * 3);
-  border-radius: 10px;
 }
 
 .sd-panes {
@@ -581,27 +553,6 @@
   margin-bottom: calc(var(--spacing) * 1.75);
 }
 
-.sd-tabs {
-  display: flex;
-  gap: calc(var(--spacing) * 3.25);
-  margin: calc(var(--spacing) * 3.25) 0 calc(var(--spacing) * 2.5);
-  border-bottom: 1px solid var(--sd-faint);
-}
-
-.sd-tabs button {
-  padding: calc(var(--spacing) * 1.75) calc(var(--spacing) * 0.25);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--sd-muted);
-}
-
-.sd-tabs button[aria-pressed="true"] {
-  border-bottom-color: var(--sd-ink);
-  color: var(--sd-ink);
-  font-weight: 630;
-}
-
 .sd-markdown {
   margin-top: calc(var(--spacing) * 3);
   overflow-wrap: anywhere;
@@ -705,7 +656,7 @@ div.sd-notice > .sd-notice-footer {
 
 .sd-form input:not([type="checkbox"]),
 .sd-form textarea,
-.sd-page select,
+.sd-page select:not(.sd-marketplace select),
 .sd-modal-dialog select {
   display: block;
   min-width: 0;
@@ -1177,24 +1128,6 @@ div.sd-notice > .sd-notice-footer {
 }
 
 @container skill-library (width < 480px) {
-  .sd-bar {
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 1.5);
-  }
-
-  .sd-brand {
-    margin-right: auto;
-  }
-
-  .sd-search {
-    order: 4;
-    flex-basis: 100%;
-  }
-
-  .sd-search kbd {
-    display: none;
-  }
-
   .sd-draft-preview {
     align-items: start;
     flex-direction: column;
@@ -1579,7 +1512,18 @@ div.sd-notice > .sd-notice-footer {
   gap: calc(var(--spacing) * 5);
 }
 
-.sd-marketplace-heading,
+.sd-marketplace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing) * 2);
+}
+
+.sd-marketplace-heading .sd-actions {
+  margin: 0;
+}
+
 .sd-marketplace-card {
   display: flex;
   flex-direction: column;
@@ -1588,6 +1532,7 @@ div.sd-notice > .sd-notice-footer {
 
 .sd-marketplace h2 {
   font-size: var(--text-base);
+  font-weight: 600;
 }
 
 .sd-marketplace-meta {
@@ -1603,7 +1548,10 @@ div.sd-notice > .sd-notice-footer {
   gap: calc(var(--spacing) * 2.5);
 }
 
-.sd-marketplace label {
+.sd-marketplace label,
+.sd-marketplace-search {
+  color: var(--sd-muted);
+  font-size: var(--text-xs);
   display: flex;
   flex-direction: column;
   gap: var(--spacing);
@@ -1614,16 +1562,17 @@ div.sd-notice > .sd-notice-footer {
   flex: 1 1 240px;
 }
 
-.sd-marketplace input,
-.sd-marketplace select {
-  min-height: 36px;
-  max-width: 100%;
-  border: 1px solid var(--sd-line);
-  border-radius: 6px;
-  padding: calc(var(--spacing) * 1.75) calc(var(--spacing) * 2.5);
-  background: var(--sd-canvas);
-  color: inherit;
-  font: inherit;
+@container skill-library (width < 620px) {
+  .sd-marketplace-filters {
+    display: grid;
+    grid-template-columns: 2fr 3fr;
+    align-items: end;
+  }
+
+  .sd-marketplace-search,
+  .sd-marketplace-filters label:last-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .sd-marketplace-grid {
@@ -1635,23 +1584,12 @@ div.sd-notice > .sd-notice-footer {
 .sd-marketplace-card {
   min-width: 0;
   padding: calc(var(--spacing) * 4);
-  border: 1px solid var(--sd-line);
-  border-radius: 8px;
   overflow-wrap: anywhere;
 }
 
 .sd-marketplace-actions {
   margin-top: auto;
   padding-top: calc(var(--spacing) * 1.5);
-}
-
-.sd-top-tabs {
-  flex-shrink: 0;
-}
-
-.sd-top-tabs button[aria-current="page"] {
-  background: var(--sd-selected);
-  color: var(--sd-ink);
 }
 
 .sd-import > * {
@@ -1679,20 +1617,6 @@ div.sd-notice > .sd-notice-footer {
 }
 
 @container skill-library (width < 620px) {
-  .sd-bar {
-    flex-wrap: wrap;
-  }
-
-  .sd-top-tabs {
-    order: 3;
-    flex-basis: 100%;
-  }
-
-  .sd-search {
-    order: 4;
-    flex-basis: 100%;
-  }
-
   .sd-dest-head {
     align-items: stretch;
   }

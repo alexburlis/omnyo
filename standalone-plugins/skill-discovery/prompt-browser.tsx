@@ -1,3 +1,4 @@
+import { Button } from "@omnyo/shared-ui/button";
 import { useEffect, useReducer, useRef, useState } from "react";
 import {
   experimental_copyToClipboard,
@@ -181,9 +182,9 @@ export function PromptHistoryBrowser({
 
   return (
     <section className="sd-pane sd-list sd-prompt-history" aria-label="Prompt history">
-      <button type="button" className="sd-button sd-back" onClick={onBack}>
+      <Button type="button" className="sd-back" variant="ghost" onClick={onBack}>
         <Icon name="ArrowLeft" aria-hidden="true" /> Collections
-      </button>
+      </Button>
       <div className="sd-list-head">
         <h2 data-sd-heading tabIndex={-1}>
           Prompt history
