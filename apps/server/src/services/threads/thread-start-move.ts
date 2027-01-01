@@ -453,7 +453,26 @@ export interface StartMoveTargetProbe {
   }): Promise<boolean>;
 }
 
-export function hostRpcTargetProbe(deps: AppDeps): StartMoveTargetProbe {
+export function hostRpcTargetProbe(
+  deps: Pick<
+    AppDeps,
+    | "config"
+    | "db"
+    | "hub"
+    | "logger"
+    | "lifecycleDedupers"
+    | "machineAuth"
+    | "providerRegistry"
+    | "pluginHostArtifacts"
+    | "aiServices"
+    | "skillTreeRegistry"
+    | "telemetry"
+    | "vault"
+    | "getRunningCoordinatorCommit"
+    | "getLiveWebCommit"
+    | "checkCommitAncestor"
+  >,
+): StartMoveTargetProbe {
   return {
     async agentReady({
       hostId,

@@ -23,18 +23,20 @@ import {
   updateThread,
   getPreparingEnvironment,
   type DbConnection,
+  type EnvironmentRow,
 } from "@omnyo/db";
-import { clampPermissionModeToCeiling, threadScope } from "@omnyo/domain";
+import {
+  clampPermissionModeToCeiling,
+  threadScope,
+  type Thread,
+} from "@omnyo/domain";
 import type {
   IdleMoveListing,
   IdleMoveRequest,
   IdleMoveResult,
 } from "@omnyo/server-contract";
 import { and, eq } from "drizzle-orm";
-import type {
-  AppDeps,
-  LoggedPendingInteractionWorkSessionDeps,
-} from "../../types.js";
+import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
 import { audienceForThread } from "../../ws/audience.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/environment-provider-ids.js";
@@ -102,12 +104,80 @@ import {
   type StartMoveTargetProbe,
 } from "./thread-start-move.js";
 
-type ReturnOrigin = {
+export type ReturnOrigin = {
   hostId: string;
   sourcePath: string;
   sourceId: string;
   isAgentWorkspace: boolean;
 };
+
+export interface MoveIdleThreadOptions {
+  pinMachine?: boolean;
+  message?: string;
+}
+
+export function readTemporaryCopyReturnOrigin(
+  db: DbConnection,
+  thread: Pick<Thread, "projectId">,
+  environment: EnvironmentRow,
+): ReturnOrigin | null {
+  if (
+    environment.environmentProviderId !==
+      TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID ||
+    environment.environmentProviderPluginId !== "environment-temporary-copy"
+  ) {
+    return null;
+  }
+
+  const inputs = environment.environmentProviderSelection?.inputs;
+
+  const originHostId =
+    inputs &&
+    typeof inputs === "object" &&
+    !Array.isArray(inputs) &&
+    typeof inputs.sourceHostId === "string"
+      ? inputs.sourceHostId
+      : null;
+
+  const sourcePath =
+    inputs &&
+    typeof inputs === "object" &&
+    !Array.isArray(inputs) &&
+    typeof inputs.sourcePath === "string"
+      ? inputs.sourcePath
+      : null;
+
+  const folderSourceId =
+    inputs &&
+    typeof inputs === "object" &&
+    !Array.isArray(inputs) &&
+    inputs.folderSourceId !== undefined
+      ? inputs.folderSourceId
+      : undefined;
+
+  const originRegistered =
+    originHostId !== null
+      ? getProjectSourceByHost(db, thread.projectId, originHostId)
+      : null;
+
+  if (
+    !originHostId ||
+    !sourcePath ||
+    originHostId === environment.hostId ||
+    !originRegistered ||
+    originRegistered.path !== sourcePath ||
+    (folderSourceId !== undefined && folderSourceId !== originRegistered.id)
+  ) {
+    return null;
+  }
+
+  return {
+    hostId: originHostId,
+    sourcePath,
+    sourceId: originRegistered.id,
+    isAgentWorkspace: folderSourceId !== undefined,
+  };
+}
 
 type Choice = Extract<IdleMoveRequest, { kind: "move" }>;
 
@@ -117,7 +187,7 @@ type Args = Choice & Owner;
 
 const running = new WeakMap<DbConnection, Map<string, AbortController>>();
 
-function source(deps: AppDeps, owner: Owner) {
+function source(deps: LoggedPendingInteractionWorkSessionDeps, owner: Owner) {
   const thread = getThread(deps.db, owner.threadId);
 
   if (
@@ -202,57 +272,12 @@ function source(deps: AppDeps, owner: Owner) {
   let returnOrigin: ReturnOrigin | null = null;
 
   if (provider === TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID) {
-    const inputs = environment.environmentProviderSelection?.inputs;
+    returnOrigin = readTemporaryCopyReturnOrigin(db, thread, environment);
 
-    const originHostId =
-      inputs &&
-      typeof inputs === "object" &&
-      !Array.isArray(inputs) &&
-      typeof inputs.sourceHostId === "string"
-        ? inputs.sourceHostId
-        : null;
-
-    const sourcePath =
-      inputs &&
-      typeof inputs === "object" &&
-      !Array.isArray(inputs) &&
-      typeof inputs.sourcePath === "string"
-        ? inputs.sourcePath
-        : null;
-
-    const folderSourceId =
-      inputs &&
-      typeof inputs === "object" &&
-      !Array.isArray(inputs) &&
-      inputs.folderSourceId !== undefined
-        ? inputs.folderSourceId
-        : undefined;
-
-    const originRegistered =
-      originHostId !== null
-        ? getProjectSourceByHost(db, thread.projectId, originHostId)
-        : null;
-
-    if (
-      environment.environmentProviderPluginId !==
-        "environment-temporary-copy" ||
-      !originHostId ||
-      !sourcePath ||
-      originHostId === environment.hostId ||
-      !originRegistered ||
-      originRegistered.path !== sourcePath ||
-      (folderSourceId !== undefined && folderSourceId !== originRegistered.id)
-    )
+    if (returnOrigin === null)
       idleConflict(
         "The original checkout changed, so this temporary copy cannot return.",
       );
-
-    returnOrigin = {
-      hostId: originHostId,
-      sourcePath,
-      sourceId: originRegistered.id,
-      isAgentWorkspace: folderSourceId !== undefined,
-    };
   } else if (
     provider !== providers.personalWorkspace &&
     (provider !== providers.projectCheckout ||
@@ -282,7 +307,7 @@ function source(deps: AppDeps, owner: Owner) {
 }
 
 function target(
-  deps: AppDeps,
+  deps: LoggedPendingInteractionWorkSessionDeps,
   current: ReturnType<typeof source>,
   hostId: string,
   includeLocalEdits: boolean,
@@ -440,7 +465,7 @@ function safeReason(error: unknown) {
 }
 
 export async function listIdleMachines(
-  deps: AppDeps,
+  deps: LoggedPendingInteractionWorkSessionDeps,
   owner: Owner,
 ): Promise<IdleMoveListing | null> {
   const candidate = getThread(deps.db, owner.threadId);
@@ -509,7 +534,7 @@ export async function listIdleMachines(
   };
 }
 
-function check(deps: AppDeps, args: Args) {
+function check(deps: LoggedPendingInteractionWorkSessionDeps, args: Args) {
   const current = source(deps, args);
 
   if (
@@ -524,10 +549,11 @@ function check(deps: AppDeps, args: Args) {
 }
 
 async function prepareAndCommit(
-  deps: AppDeps,
+  deps: LoggedPendingInteractionWorkSessionDeps,
   args: Args,
   signal: AbortSignal,
   probe: StartMoveTargetProbe,
+  options?: MoveIdleThreadOptions,
 ) {
   const initial = check(deps, args);
 
@@ -672,6 +698,7 @@ async function prepareAndCommit(
       updateThread(tx, noopNotifier, threadId, { environmentId: ready.id });
 
       if (
+        options?.pinMachine !== false &&
         !patchThreadPluginMetadata(tx, {
           threadId,
           pluginId: OVERFLOW_PLUGIN_ID,
@@ -690,7 +717,9 @@ async function prepareAndCommit(
           operation: "idle_machine_move",
           operationId: moveId,
           status: "completed",
-          message: machineMoveMessage(deps.db, args.expectedHostId, hostId),
+          message:
+            options?.message ??
+            machineMoveMessage(deps.db, args.expectedHostId, hostId),
         },
       });
 
@@ -772,9 +801,10 @@ export function recoverIdleMoves(
 }
 
 export async function moveIdleThread(
-  deps: AppDeps,
+  deps: LoggedPendingInteractionWorkSessionDeps,
   args: Owner & IdleMoveRequest,
   probe: StartMoveTargetProbe = hostRpcTargetProbe(deps),
+  options?: MoveIdleThreadOptions,
 ): Promise<IdleMoveResult> {
   const { db } = deps;
   const { threadId, moveId } = args;
@@ -857,7 +887,7 @@ export async function moveIdleThread(
     active.set(moveId, controller);
 
     try {
-      await prepareAndCommit(deps, args, signal, probe);
+      await prepareAndCommit(deps, args, signal, probe, options);
     } catch (error) {
       const cancelled = controller.signal.aborted;
 

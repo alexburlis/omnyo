@@ -1,5 +1,9 @@
 import { dispatchExplicitResume } from "./dispatch-attempt.js";
 import { recoverExplicitResumes } from "./auto-recovery.js";
+import {
+  executePendingTemporaryCopyReturnIfPresent,
+  maybeAutoReturnOverflowCopy,
+} from "./temporary-copy-return.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
 import { isMachineWaitingForExecution } from "../machines/lifecycle.js";
 import { isServerMoveFrozen } from "../server-move/freeze-state.js";
@@ -381,8 +385,15 @@ async function runThreadReadyDispatch(
     await deps.lifecycleDedupers.queuedMessageDispatch.run(
       threadId,
       async () => {
+        await executePendingTemporaryCopyReturnIfPresent(deps, threadId);
         await sendNextQueuedMessageIfPresent(deps, { threadId });
         await dispatchExplicitResume(deps, threadId);
+        await maybeAutoReturnOverflowCopy(deps, threadId).catch((error) =>
+          deps.logger.debug(
+            { threadId, ...runtimeErrorLogFields(deps.config, error) },
+            "Automatic temporary-copy return skipped",
+          ),
+        );
       },
     );
   } catch (error) {

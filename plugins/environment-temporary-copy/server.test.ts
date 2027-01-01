@@ -1156,6 +1156,7 @@ describe("temporary copy provider", () => {
     expect(text).toContain(
       'omnyo temporary-copy run "$OMNYO_THREAD_ID" -- <command>',
     );
+    expect(text).toContain('omnyo temporary-copy return "$OMNYO_THREAD_ID"');
     expect(text?.length).toBeLessThanOrEqual(4096);
     expect(text).toContain("no setup hook");
     expect(text).toContain("Verify readiness");
@@ -2206,5 +2207,66 @@ describe("finite setup hook owner V1", () => {
     await expect(api.storage.kv.get(`copy:${THREAD_ID}`)).resolves.toEqual(
       legacy,
     );
+  });
+
+  it("handles the return CLI command for scheduled, returned, json, and unsupported coordinators", async () => {
+    const { harness } = await setup();
+    const owner = { userId: "owner-1", role: "owner" as const };
+
+    const unsupported = await harness.behavior.runCli(["return", THREAD_ID], {
+      experimental_callerUser: owner,
+    });
+
+    expect(unsupported.exitCode).toBe(1);
+    expect(unsupported.stderr).toContain(
+      "does not support returning temporary copies yet.",
+    );
+
+    const returnCopy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: "scheduled",
+        originHostId: ORIGIN,
+        originHostName: "Pro",
+      })
+      .mockResolvedValueOnce({
+        status: "returned",
+        originHostId: ORIGIN,
+        originHostName: "Pro",
+        queuedMessageId: "q_1",
+      });
+
+    const scheduled = await harness.behavior.runCli(
+      ["return", THREAD_ID, "--continue", "Finish checks"],
+      {
+        experimental_callerUser: owner,
+        threadId: THREAD_ID,
+        experimental_returnTemporaryCopy: returnCopy,
+      },
+    );
+
+    expect(scheduled.exitCode).toBe(0);
+    expect(scheduled.stdout).toContain("Scheduled return to Pro");
+    expect(returnCopy).toHaveBeenCalledWith({
+      threadId: THREAD_ID,
+      continuePrompt: "Finish checks",
+    });
+
+    const returned = await harness.behavior.runCli(
+      ["return", THREAD_ID, "--json"],
+      {
+        experimental_callerUser: owner,
+        threadId: THREAD_ID,
+        experimental_returnTemporaryCopy: returnCopy,
+      },
+    );
+
+    expect(returned.exitCode).toBe(0);
+    expect(JSON.parse(returned.stdout)).toEqual({
+      status: "returned",
+      originHostId: ORIGIN,
+      originHostName: "Pro",
+      queuedMessageId: "q_1",
+    });
   });
 });

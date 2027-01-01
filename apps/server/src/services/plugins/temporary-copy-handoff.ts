@@ -16,6 +16,7 @@ import { runWithCallerHostScope } from "../hosts/caller-host-scope.js";
 import {
   bindMachineCommand,
   existingMachineCommand,
+  resolveInteractiveCommandSubject,
 } from "../hosts/machine-access.js";
 import { requirePublicThreadEnvironment } from "../lib/entity-lookup.js";
 import {
@@ -23,6 +24,9 @@ import {
   verifyCopySource,
 } from "../threads/automatic-overflow.js";
 import { assertOrdinaryThread } from "../threads/bot-guard.js";
+import { readTemporaryCopyReturnOrigin } from "../threads/idle-move.js";
+import { requestTemporaryCopyReturn } from "../threads/temporary-copy-return.js";
+import { activeAgentAutomation } from "./active-agent-automation.js";
 
 const pluginId = "environment-temporary-copy";
 
@@ -66,6 +70,38 @@ function allowedCommand(argv: string[], threadId: string) {
   if (action === "sync" || action === "pull")
     return rest.length === 0 || (rest.length === 1 && rest[0] === "--json");
 
+  if (action === "return") {
+    let seenContinue = false;
+
+    for (let i = 0; i < rest.length; i += 1) {
+      const token = rest[i]!;
+
+      if (token === "--json") continue;
+
+      if (token === "--continue") {
+        const value = rest[i + 1];
+
+        if (seenContinue || value === undefined || value.trim().length === 0)
+          return false;
+        seenContinue = true;
+        i += 1;
+        continue;
+      }
+
+      if (token.startsWith("--continue=")) {
+        const value = token.slice("--continue=".length);
+
+        if (seenContinue || value.trim().length === 0) return false;
+        seenContinue = true;
+        continue;
+      }
+
+      return false;
+    }
+
+    return true;
+  }
+
   if (action !== "run") return false;
   const separator = rest.indexOf("--");
 
@@ -83,9 +119,11 @@ export function authorizeCopyHandoff(
   context: Context,
   argv: string[],
   caller: { threadId?: unknown; projectId?: unknown },
-): Required<
-  Pick<PluginCliContext, "threadId" | "projectId" | "experimental_copyHandoff">
-> {
+): Required<Pick<PluginCliContext, "threadId" | "projectId">> &
+  Pick<
+    PluginCliContext,
+    "experimental_copyHandoff" | "experimental_returnTemporaryCopy"
+  > {
   const principal = getRequestPrincipal(context);
   const scope = getCallerHostScope(context);
   const threadId = getVerifiedCallerThreadId(context)?.trim() ?? "";
@@ -101,6 +139,53 @@ export function authorizeCopyHandoff(
 
   const { db } = deps;
   const { userId: ownerUserId } = principal;
+
+  if (argv[0] === "return") {
+    context.req.raw.signal.throwIfAborted();
+
+    if (activeAgentAutomation(deps, threadId) !== null) return denied();
+
+    const { thread, environment: env } = requirePublicThreadEnvironment(
+      db,
+      threadId,
+      ownerUserId,
+    );
+
+    assertOrdinaryThread(db, thread.id);
+
+    if (
+      thread.status !== "active" ||
+      thread.visibility !== "visible" ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      thread.projectId !== env.projectId ||
+      (caller.projectId !== undefined &&
+        caller.projectId !== thread.projectId) ||
+      env.status !== "ready" ||
+      env.teardownStatus !== null ||
+      env.retireAt !== null ||
+      env.environmentProviderPluginId !== pluginId ||
+      env.environmentProviderId !== TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID ||
+      readTemporaryCopyReturnOrigin(db, thread, env) === null
+    )
+      return denied();
+
+    return {
+      threadId,
+      projectId: thread.projectId,
+      experimental_returnTemporaryCopy: (input) => {
+        if (input.threadId !== threadId) return denied();
+
+        return requestTemporaryCopyReturn(deps, {
+          threadId: input.threadId,
+          ownerUserId,
+          ...(input.continuePrompt === undefined
+            ? {}
+            : { continuePrompt: input.continuePrompt }),
+        });
+      },
+    };
+  }
 
   function verify() {
     context.req.raw.signal.throwIfAborted();
@@ -142,26 +227,61 @@ export function authorizeCopyHandoff(
     )
       return denied();
 
-    const access = existingMachineCommand(context, deps, copy.sourceHostId);
+    if (inputs.includeLocalEdits !== undefined) {
+      verifyCopySource(deps, {
+        projectId: thread.projectId,
+        ownerUserId,
+        hostId: env.hostId,
+        inputs: {
+          sourceHostId: inputs.sourceHostId,
+          sourcePath: inputs.sourcePath,
+          includeLocalEdits: inputs.includeLocalEdits,
+        },
+        automaticOrigin: copy.sourceHostId,
+      });
+    }
 
-    if (!access || access.threadId !== thread.id) return denied();
+    const grant = existingMachineCommand(context, deps, copy.sourceHostId);
 
-    verifyCopySource(deps, {
-      projectId: thread.projectId,
-      ownerUserId,
-      hostId: env.hostId,
-      inputs:
-        inputs.includeLocalEdits === undefined
-          ? selection.inputs
-          : {
-              sourceHostId: inputs.sourceHostId,
-              sourcePath: inputs.sourcePath,
-              includeLocalEdits: inputs.includeLocalEdits,
-            },
-      ...(inputs.includeLocalEdits !== undefined
-        ? { automaticOrigin: copy.sourceHostId }
-        : {}),
-    });
+    let access:
+      | {
+          kind: "grant";
+          grant: { threadId: string; decisionId: string; runId: string | null };
+          key: string;
+        }
+      | { kind: "overflow"; threadId: string; key: string };
+
+    if (grant && grant.threadId === thread.id) {
+      access = {
+        kind: "grant",
+        grant,
+        key: "grant:" + grant.decisionId,
+      };
+    } else if (inputs.includeLocalEdits !== undefined) {
+      const interactive = resolveInteractiveCommandSubject(
+        context,
+        deps,
+        copy.sourceHostId,
+      );
+
+      if (!interactive || interactive.threadId !== thread.id) return denied();
+      access = {
+        kind: "overflow",
+        threadId: thread.id,
+        key: "overflow:" + copy.sourceHostId,
+      };
+    } else {
+      return denied();
+    }
+
+    if (inputs.includeLocalEdits === undefined) {
+      verifyCopySource(deps, {
+        projectId: thread.projectId,
+        ownerUserId,
+        hostId: env.hostId,
+        inputs: selection.inputs,
+      });
+    }
 
     let stored: unknown;
 
@@ -194,7 +314,7 @@ export function authorizeCopyHandoff(
     if (
       current.environmentId !== initial.environmentId ||
       current.projectId !== initial.projectId ||
-      current.access.decisionId !== initial.access.decisionId ||
+      current.access.key !== initial.access.key ||
       !isDeepStrictEqual(current.copy, initial.copy) ||
       !isDeepStrictEqual(current.copy, identity.safeParse(record).data)
     )
@@ -243,7 +363,9 @@ export function authorizeCopyHandoff(
             }),
         );
 
-        bindMachineCommand(deps, session.id, access);
+        if (access.kind === "grant") {
+          bindMachineCommand(deps, session.id, access.grant);
+        }
 
         return { id: session.id };
       },
