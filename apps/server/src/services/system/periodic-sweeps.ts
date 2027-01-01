@@ -1,6 +1,8 @@
 import { runEventSourcePoll } from "../inbox/event-source-runner.js";
 import { runInboxSweep } from "../inbox/sweep.js";
 import { performance } from "node:perf_hooks";
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
+import { isServerMoveFrozen } from "../server-move/freeze-state.js";
 import {
   runThreadPruningSweep,
   THREAD_PRUNING_SWEEP_LIMITS,
@@ -107,6 +109,20 @@ const DATABASE_INCREMENTAL_VACUUM_CHUNK_PAGES = 64;
 const DELETED_THREAD_HISTORY_PURGE_BUDGET_MS = 200;
 
 const DELETED_THREAD_MAX_ATTEMPTS = 64;
+
+const SWEEP_TURN_BUDGET_MS = 10;
+
+function createSweepCheckpoint() {
+  let startedAt = performance.now();
+
+  return () => {
+    if (performance.now() - startedAt < SWEEP_TURN_BUDGET_MS) return;
+
+    return nextEventLoopTurn().then(() => {
+      startedAt = performance.now();
+    });
+  };
+}
 
 interface DeletedThreadKey {
   deletedAt: number;
@@ -299,22 +315,28 @@ export async function runPeriodicSweepJobs(
     }
   }
 
-  const runLocalLane = async (): Promise<void> => {
-    for (const job of localJobs) {
-      await runPeriodicSweepJob(deps, job, now);
+  const checkpoint = createSweepCheckpoint();
+
+  const runLane = async (lane: PeriodicSweepJobList): Promise<void> => {
+    const pending: Promise<void>[] = [];
+
+    for (const job of lane) {
+      const pause = checkpoint();
+
+      if (pause) await pause;
+
+      if (isServerMoveFrozen(deps.db)) break;
+
+      const task = runPeriodicSweepJob(deps, job, now);
+
+      if (job.isolation === "remote") pending.push(task);
+      else await task;
     }
+
+    await Promise.all(pending);
   };
 
-  if (remoteJobs.length === 0) {
-    await runLocalLane();
-
-    return;
-  }
-
-  await Promise.all([
-    runLocalLane(),
-    ...remoteJobs.map((job) => runPeriodicSweepJob(deps, job, now)),
-  ]);
+  await Promise.all([runLane(localJobs), runLane(remoteJobs)]);
 }
 
 async function runChunkedIncrementalVacuum(
@@ -540,11 +562,17 @@ async function runThreadTeardownSweeps(
     LIMIT ${DELETED_THREAD_MAX_ATTEMPTS + 1}
   `);
 
+  const checkpoint = createSweepCheckpoint();
   let attempts = 0;
 
   for (const thread of page) {
+    if (attempts >= DELETED_THREAD_MAX_ATTEMPTS) return;
+    const pause = checkpoint();
+
+    if (pause) await pause;
+
     if (
-      attempts >= DELETED_THREAD_MAX_ATTEMPTS ||
+      isServerMoveFrozen(deps.db) ||
       (attempts > 0 &&
         performance.now() - startedAt >= DELETED_THREAD_HISTORY_PURGE_BUDGET_MS)
     )

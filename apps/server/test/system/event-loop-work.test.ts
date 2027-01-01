@@ -72,23 +72,25 @@ describe("event loop work snapshots", () => {
       const failure = new Error("work failed");
 
       try {
-        nowSpy
-          .mockReturnValueOnce(0)
-          .mockReturnValueOnce(7)
-          .mockReturnValueOnce(10)
-          .mockReturnValueOnce(1_010);
+        let elapsed = 0;
+        nowSpy.mockImplementation(() => elapsed);
         cpuSpy
           .mockReturnValueOnce({ user: 0, system: 0 })
           .mockReturnValueOnce({ user: 2_000, system: 1_000 });
         expect(() =>
           runEventLoopWorkSync("failed sync", () => {
+            elapsed = 7;
             throw failure;
           }),
         ).toThrow(failure);
 
+        elapsed = 10;
+
         const completion = runEventLoopWork("async", () =>
           rejects ? Promise.reject(failure) : Promise.resolve("finished"),
         );
+
+        elapsed += 1_000;
 
         if (rejects) await expect(completion).rejects.toBe(failure);
         else await expect(completion).resolves.toBe("finished");
@@ -120,7 +122,11 @@ describe("event loop work snapshots", () => {
       .mockReturnValueOnce({ user: 0, system: 0 })
       .mockReturnValueOnce({ user: 350_000, system: 10_000 });
 
-    const { promise, resolve } = Promise.withResolvers<void>();
+    let resolve!: () => void;
+
+    const promise = new Promise<void>((release) => {
+      resolve = release;
+    });
 
     try {
       const completion = runEventLoopWork("sweep:maintenance", () => {

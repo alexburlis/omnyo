@@ -190,6 +190,46 @@ describe("deleted thread history purge", () => {
       }
     });
   });
+  it("yields between costly teardown transactions without abandoning the pass", async () => {
+    await withTestHarness(async (h) => {
+      const { host } = seedHostSession(h.deps);
+      const { project } = seedProjectWithSource(h.deps, { hostId: host.id });
+
+      const ids = Array.from({ length: 3 }, () => {
+        const thread = seedThread(h.deps, { projectId: project.id });
+        markThreadDeleted(h.db, h.hub, { threadId: thread.id, deletedAt: 123 });
+        markThreadStorageDeleted(h.db, { threadId: thread.id });
+
+        return thread.id;
+      });
+
+      const visits = vi.spyOn(
+        h.deps.terminalSessions,
+        "closeDeletedThreadTerminals",
+      );
+
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => visits.mock.calls.length * 25);
+
+      const remaining = () =>
+        ids.filter((id) => getThread(h.db, id) !== null).length;
+
+      const observed = new Promise<number>((resolve) => {
+        setImmediate(() => resolve(remaining()));
+      });
+
+      try {
+        await runThreadLifecycleSweep(h.deps);
+        expect(await observed).toBe(2);
+        expect(remaining()).toBe(0);
+      } finally {
+        clock.mockRestore();
+        visits.mockRestore();
+      }
+    });
+  });
+
   it("stops purging deleted histories once a sweep spends its time budget", async () => {
     await withTestHarness(async (harness) => {
       const { host } = seedHostSession(harness.deps);

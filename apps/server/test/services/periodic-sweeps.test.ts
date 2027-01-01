@@ -812,58 +812,69 @@ describe("runPeriodicSweeps", () => {
     });
   });
 
-  it("isolates slow remote sweeps so they do not stall local sweep jobs", async () => {
-    await withTestHarness(async (harness) => {
-      let releaseRemote: (() => void) | null = null;
-      let resolveRemoteStarted: (() => void) | null = null;
+  it.each([
+    ["remote", "local"],
+    ["local", "remote"],
+    ["remote", "remote"],
+  ] as const)(
+    "keeps a held %s job from blocking an independent %s job",
+    async (held, independent) => {
+      await withTestHarness(async (harness) => {
+        let releaseHeld!: () => void;
+        let markStarted!: () => void;
 
-      const remoteStarted = new Promise<void>((resolve) => {
-        resolveRemoteStarted = resolve;
+        const started = new Promise<void>((resolve) => {
+          markStarted = resolve;
+        });
+
+        let independentRuns = 0;
+
+        const jobs: PeriodicSweepJob[] = [
+          {
+            cadenceMs: 0,
+            category: "durable-intent-retry",
+            isolation: held,
+            name: "test-held-sweep",
+            async run() {
+              markStarted();
+              await new Promise<void>((resolve) => {
+                releaseHeld = resolve;
+              });
+            },
+          },
+          {
+            cadenceMs: 0,
+            category: "durable-intent-retry",
+            isolation: independent,
+            name: "test-independent-sweep",
+            run() {
+              independentRuns += 1;
+            },
+          },
+        ];
+
+        const deps = {
+          ...harness.deps,
+          pluginSchedules: harness.pluginService,
+          plugins: harness.pluginService,
+          pluginService: harness.pluginService,
+          pluginCatalogService: harness.pluginCatalogService,
+        };
+
+        const firstSweep = runPeriodicSweepJobs(deps, jobs, 30_000);
+        await started;
+
+        try {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect(independentRuns).toBe(1);
+
+          await runPeriodicSweepJobs(deps, jobs, 30_001);
+          expect(independentRuns).toBe(2);
+        } finally {
+          releaseHeld();
+          await firstSweep;
+        }
       });
-
-      let localRuns = 0;
-
-      const jobs: PeriodicSweepJob[] = [
-        {
-          cadenceMs: 0,
-          category: "durable-intent-retry",
-          isolation: "remote",
-          name: "test-slow-remote-sweep",
-          async run() {
-            resolveRemoteStarted?.();
-            await new Promise<void>((resolve) => {
-              releaseRemote = resolve;
-            });
-          },
-        },
-        {
-          cadenceMs: 0,
-          category: "durable-intent-retry",
-          name: "test-fast-local-sweep",
-          run() {
-            localRuns += 1;
-          },
-        },
-      ];
-
-      const deps = {
-        ...harness.deps,
-        pluginSchedules: harness.pluginService,
-        plugins: harness.pluginService,
-        pluginService: harness.pluginService,
-        pluginCatalogService: harness.pluginCatalogService,
-      };
-
-      const firstSweep = runPeriodicSweepJobs(deps, jobs, 30_000);
-      await remoteStarted;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(localRuns).toBe(1);
-
-      await runPeriodicSweepJobs(deps, jobs, 30_001);
-      expect(localRuns).toBe(2);
-
-      releaseRunningJob(releaseRemote);
-      await firstSweep;
-    });
-  });
+    },
+  );
 });
