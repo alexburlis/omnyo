@@ -71,8 +71,11 @@ server move does not rewrite aliases. `omnyo-app config` applies the change live
 - Add `.omnyo/AGENTS.md` at a workspace root to inject repo-specific instructions
   into every thread that runs there. Track the workspace file with git so fresh
   managed worktrees include it.
-- Omnyo appends data-dir instructions first, then workspace instructions, to the
-  thread system prompt for all providers when a provider session starts.
+- In regular sessions, Omnyo adds the enabled Custom Instructions plugin's
+  preferences before the data-dir file, followed by the workspace file.
+  A provider may also load its own instructions on the selected machine.
+  Keep each rule in one place. Check the actual checkout and start a fresh
+  session when troubleshooting conflicting or repeated guidance.
 - Only the plural `AGENTS.md` is read, only from those exact locations (no
   parent-directory walk); an empty file is ignored. Run
   `omnyo guide agent-configuration` for details (it also covers project

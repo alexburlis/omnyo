@@ -12,6 +12,19 @@ directory. These files shape how agents behave in provider-backed threads.
 The journaled workspace prepare step imports legacy `.bb` data into `.omnyo`
 before context reads. Conflicting or malformed roots stop preparation.
 
+Choosing where a rule belongs
+
+  Keep short response preferences in the Custom Instructions plugin. Machine
+  credentials cannot change plugin settings. Use the data directory for rules
+  shared across projects and the workspace for project-specific instructions.
+  Keep personal details and machine-local paths out of shared files.
+
+  In a regular session, Omnyo appends Custom Instructions when enabled, then
+  the data-directory file, then the workspace file. Repeated or conflicting
+  rules can reach the provider together. Check the actual checkout and the
+  provider's native files on the selected machine when diagnosing differences.
+  Test changes in a fresh session and keep raw prompts private.
+
 User instructions (<dataDir>/AGENTS.md):
 
   Add an AGENTS.md file to the Omnyo data dir (usually ~/.omnyo/AGENTS.md) to give

@@ -42,13 +42,29 @@ describe("context lifecycle, isolation, and rollback acceptance", () => {
     expect(piEntry?.defaultEnabled).toBe(false);
   });
 
-  it("preserves custom instructions verbatim on upgrade and clears catalog state on rollback to legacy", async () => {
+  it("keeps each instruction source once and in order across compact startup and legacy rollback", async () => {
     await withTestHarness(async (harness) => {
       const customRule =
         "UPGRADE_SENTINEL: Always retain exact user-written formatting rules.";
 
       const dataDirAgents =
         "DATA_DIR_SENTINEL: Personal workspace policy remains verbatim.";
+
+      const workspaceAgents =
+        "WORKSPACE_SENTINEL: Check the queued job before retrying.";
+
+      function expectInstructionSources(instructions: string) {
+        const sources = [customRule, dataDirAgents, workspaceAgents];
+        let previous = -1;
+
+        for (const source of sources) {
+          const position = instructions.indexOf(source);
+
+          expect(position).toBeGreaterThan(previous);
+          expect(instructions.lastIndexOf(source)).toBe(position);
+          previous = position;
+        }
+      }
 
       await writeFile(
         path.join(harness.deps.config.dataDir, "AGENTS.md"),
@@ -93,7 +109,7 @@ describe("context lifecycle, isolation, and rollback acceptance", () => {
             return {
               ok: true,
               result: {
-                agentInstructions: null,
+                agentInstructions: workspaceAgents,
                 projectSkills: [],
                 projectSkillsTruncated: false,
                 sharedSkills: [],
@@ -114,8 +130,7 @@ describe("context lifecycle, isolation, and rollback acceptance", () => {
           discoveryStrategy: "native-tool-search",
         });
 
-        expect(compact.instructions).toContain(customRule);
-        expect(compact.instructions).toContain(dataDirAgents);
+        expectInstructionSources(compact.instructions);
         expect(compact.catalogRevision).toMatch(/^cat_[0-9a-f]{24}$/u);
         expect(getThreadContextCatalog(thread.id)?.revision).toBe(
           compact.catalogRevision,
@@ -132,8 +147,7 @@ describe("context lifecycle, isolation, and rollback acceptance", () => {
         );
 
         expect(rolledBack.catalogRevision).toBeUndefined();
-        expect(rolledBack.instructions).toContain(customRule);
-        expect(rolledBack.instructions).toContain(dataDirAgents);
+        expectInstructionSources(rolledBack.instructions);
         expect(getThreadContextCatalog(thread.id)).toBeUndefined();
 
         expect(

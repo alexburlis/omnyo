@@ -37,7 +37,7 @@ describe("omnyo guide command output", () => {
 
     const output = collectLogLines(vi.mocked(console.log)).join("\n");
     expect(output).toContain(
-      "omnyo terminal output|read <terminalId>  [--since-seq <n>] [--tail-bytes <n>] [--limit-chunks <n>] [--json]\n    Print terminal output",
+      "omnyo terminal output|read <terminalId>  [--since-seq <n>] [--cursor] [--tail-bytes <n>] [--limit-chunks <n>] [--json]\n    Print terminal output from daemon scrollback",
     );
     expect(output).not.toContain("omnyo thread ");
   }, 30_000);
@@ -73,6 +73,16 @@ describe("omnyo guide command output", () => {
       "Command groups: question, callback, inbox, wait, browser, status",
     );
   }, 30_000);
+
+  it("shows where session instructions come from in the agent configuration guide", async () => {
+    await runCommand(["guide", "agent-configuration"], registerGuideCommand);
+
+    const output = collectLogLines(vi.mocked(console.log)).join("\n");
+    expect(output).toContain("Custom Instructions");
+    expect(output).toContain("<dataDir>/AGENTS.md");
+    expect(output).toContain("<workspace>/.omnyo/AGENTS.md");
+    expect(output).toContain("provider-native instruction files");
+  });
 
   it("omnyo guide terminals renders the terminals chapter", async () => {
     await runCommand(["guide", "terminals"], registerGuideCommand);
