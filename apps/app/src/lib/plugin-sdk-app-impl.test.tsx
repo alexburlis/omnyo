@@ -542,13 +542,14 @@ describe("plugin SDK navigation components", () => {
     );
     fireEvent.click(link);
     expect(preload).toHaveBeenCalledOnce();
-    expect(getThread).toHaveBeenCalledTimes(2);
-
-    for (const include of ["environment,host", "experimental_pluginData"]) {
-      expect(getThread).toHaveBeenCalledWith(
-        expect.objectContaining({ threadId: "thr_sidebar", include }),
-      );
-    }
+    // INVARIANT: Plugin data waits for foreground reads to settle. This test holds them open.
+    expect(getThread).toHaveBeenCalledOnce();
+    expect(getThread).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "thr_sidebar",
+        include: "environment,host",
+      }),
+    );
 
     expect(timeline).toHaveBeenCalledOnce();
     expect(screen.getByTestId("visible-route").textContent).toBe("loading");

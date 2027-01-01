@@ -1299,6 +1299,9 @@ async function handleMessage(message) {
     }
 
     case "authenticate": {
+      if (flag("FAKE_ACP_AUTH_TRANSPORT_ERROR"))
+        return sendError(message.id, -32603, "Transport disconnected");
+
       const methodId = message.params?.methodId;
 
       if (!authMethods.includes(methodId)) {

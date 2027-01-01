@@ -33,7 +33,7 @@ export function AppToaster() {
 
     void whenCriticalLoadsSettled().then(() => {
       if (!cancelled && !isToasterRequested() && !AppToasterSplit.isLoaded()) {
-        void AppToasterSplit.preload();
+        void AppToasterSplit.preloadWhenIdle();
       }
     });
 

@@ -3,7 +3,11 @@ import { createReadStream, type Stats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execPortableFile, resolveExecutable } from "@omnyo/process-utils";
+import {
+  execPortableFile,
+  hasInteractiveWindowsSession,
+  resolveExecutable,
+} from "@omnyo/process-utils";
 import type { HostDaemonCommandResult } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
 import type { CommandOf } from "./command-dispatch-support.js";
@@ -408,10 +412,11 @@ export async function removeAntigravitySessions(
 ) {
   const antigravityHolds: Hold[] = [];
   const antigravityRemovedSessionIds: string[] = [];
+  const allowed = await hasInteractiveWindowsSession();
 
   for (const sessionId of new Set(args.sessions.sessionIds)) {
     const reason =
-      args.sessions.requireLaunchReceipt === true
+      allowed && args.sessions.requireLaunchReceipt === true
         ? await erase(args, sessionId, installation)
         : "unverified-location";
 

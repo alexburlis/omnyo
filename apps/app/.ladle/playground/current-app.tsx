@@ -48,10 +48,29 @@ import "@/platform-behavior.css";
 
 initializePreferredTheme();
 
-// INVARIANT: The sample uses a memory router, so the browser URL cannot trigger App's initial thread route preload.
-void SplitWorkspaceRoute.preload();
+function afterFirstMessage(root: HTMLElement) {
+  return new Promise<void>((resolve) => {
+    // INVARIANT: Reveal live messages or split errors before requesting sidebar plugins.
+    const observer = new MutationObserver(() => {
+      if (
+        !root.querySelector('[data-message-column], [role="alert"]:not(:empty)')
+      )
+        return;
+      observer.disconnect();
+      document.getElementById("sample-transcript")?.remove();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
 
-void LazyThreadDetailView.preload();
+    observer.observe(root, { subtree: true, childList: true });
+  });
+}
+
+// INVARIANT: The sample uses a memory router, so the browser URL cannot trigger App's initial thread route preload.
+// INVARIANT: Both routes are in the startup preload list. Mount the sample once they settle so it can render the conversation in its first commit.
+await Promise.all([
+  SplitWorkspaceRoute.preload(),
+  LazyThreadDetailView.preload(),
+]);
 
 const entry = getThreadRoutePath({
   projectId: SHELL_STORY_SCOPED_PROJECT_ID,
@@ -234,16 +253,22 @@ function SampleThreads({ children }: { children: ReactNode }) {
 
 export function SampleApp({
   route = entry,
+  afterMessage,
   children,
 }: {
   route?: string;
+  afterMessage?: Promise<void>;
   children?: ReactNode;
 }) {
   return (
     <MemoryRouter initialEntries={[route]} useTransitions={false}>
       <Provider>
         <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
-          <ShellStoryFixtures scope={INBOX_SIDEBAR_SCOPE} routePath={route}>
+          <ShellStoryFixtures
+            loadPluginsAfter={afterMessage}
+            scope={INBOX_SIDEBAR_SCOPE}
+            routePath={route}
+          >
             <SampleThreads>
               <QuickCreateProjectProvider>
                 <TooltipProvider>
@@ -265,5 +290,6 @@ export function SampleApp({
 }
 
 export function mountCurrentApp() {
-  createRoot(document.getElementById("root")!).render(<SampleApp />);
+  const root = document.getElementById("root")!;
+  createRoot(root).render(<SampleApp afterMessage={afterFirstMessage(root)} />);
 }

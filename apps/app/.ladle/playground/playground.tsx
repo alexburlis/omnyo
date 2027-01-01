@@ -266,9 +266,19 @@ function ConnectionStatus() {
   useEffect(() => {
     if (!revision) return;
     let timer: number;
-    const controller = new AbortController();
+    let active: AbortController | undefined;
+
+    function pause() {
+      window.clearTimeout(timer);
+      active?.abort();
+      active = undefined;
+    }
 
     async function check() {
+      if (document.hidden || active) return;
+      const controller = new AbortController();
+      active = controller;
+
       try {
         const response = await fetch("./playground-revision", {
           cache: "no-store",
@@ -281,6 +291,8 @@ function ConnectionStatus() {
         if (!response.ok) throw new Error("Preview unavailable");
         const state = await response.json();
 
+        if (controller.signal.aborted) return;
+
         if (state.revision !== revision && state.status === "Live") {
           location.reload();
 
@@ -289,17 +301,26 @@ function ConnectionStatus() {
 
         setStatus(state.status);
       } catch {
+        if (controller.signal.aborted) return;
         setStatus("Disconnected");
       }
 
-      if (!controller.signal.aborted) timer = window.setTimeout(check, 4000);
+      active = undefined;
+      timer = window.setTimeout(check, 4000);
     }
 
+    function visibilityChanged() {
+      pause();
+
+      if (!document.hidden) void check();
+    }
+
+    document.addEventListener("visibilitychange", visibilityChanged);
     void check();
 
     return () => {
-      controller.abort();
-      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      pause();
     };
   }, []);
 

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED } from "@omnyo/domain";
 import type { ProviderHealth } from "@omnyo/host-daemon-contract";
 import {
   NEGATIVE_READINESS_TTL_MS,
@@ -255,6 +256,42 @@ describe("MachineReadinessService state machine", () => {
       code: "cli_missing",
     });
   });
+
+  it.each(["unknown", "not_installed"] as const)(
+    "blocks noninteractive AGY without login advice for %s",
+    (status) => {
+      const service = createMachineReadinessService();
+      const key = { hostId: "host-win", providerId: "acp-antigravity" };
+
+      const state = service.recordHealth(
+        key,
+        {
+          ...BASE_HEALTH,
+          status,
+          statusMessage: `Worker: ${ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED}`,
+        },
+        { autoInstallEnabled: true },
+      );
+
+      expect(state).toMatchObject({
+        phase: "blocked_actionable",
+        code: "prerequisite_failed",
+        reason: ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED,
+      });
+
+      if (state.phase !== "blocked_actionable") return;
+
+      const error = toMachineReadinessApiError(
+        { kind: "blocked_actionable", state },
+        key,
+      );
+
+      expect(error.body.code).toBe("machine_readiness_blocked");
+      expect(error.body.message).toContain("interactive Windows session");
+      expect(error.body.message).not.toContain("agy acp --login");
+      expect(service.recordHealth(key, BASE_HEALTH).phase).toBe("ready");
+    },
+  );
 
   it("memoizes warm ready hosts and re-probes negative states immediately on preflight", async () => {
     const db = {};

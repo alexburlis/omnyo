@@ -64,6 +64,31 @@ function moduleThatStaysBrokenIfImportedOffline(
   });
 }
 
+it("keeps idle preloads in the app and respects the sample's opt-out without disabling intent", async () => {
+  const component = () => <p>Menu</p>;
+  const load = vi.fn(async () => component);
+
+  const create = () =>
+    defineSplit({ id: "idle-menu", load, loading: () => null });
+
+  await create().preloadWhenIdle();
+  expect(load).toHaveBeenCalledOnce();
+
+  try {
+    vi.stubEnv("OMNYO_SKIP_IDLE_PRELOADS", "true");
+    const menu = create();
+    await menu.preloadWhenIdle();
+    expect(menu.isLoaded()).toBe(false);
+    expect(load).toHaveBeenCalledOnce();
+    menu.intentProps.onPointerEnter();
+    await menu.preload();
+    expect(menu.isLoaded()).toBe(true);
+    expect(load).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("keeps a feature loadable after its explicit preload met a failing relay", async () => {
   vi.useFakeTimers();
   let relayUp = false;

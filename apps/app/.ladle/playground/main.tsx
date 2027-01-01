@@ -1,6 +1,5 @@
 import { createRoot } from "react-dom/client";
 import "@omnyo/shared-ui/icon-extended";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { Playground } from "./playground";
 import iconUrl from "../../public/favicon-32x32-dev.png?inline";
 import "./standalone.css";
@@ -21,10 +20,6 @@ const frame = new URLSearchParams(location.search).has("scene");
 
 if (frame) await import("./sample-network");
 
-const Preview = frame ? (await import("./preview")).Preview : null;
+const Preview = frame ? (await import("./preview")).StandalonePreview : null;
 
-createRoot(root).render(
-  <TooltipProvider>
-    {Preview ? <Preview standalone /> : <Playground standalone />}
-  </TooltipProvider>,
-);
+createRoot(root).render(Preview ? <Preview /> : <Playground standalone />);

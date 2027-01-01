@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { brotliDecompressSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,9 +13,19 @@ const { Hono } = createRequire(
   new URL("../../../server/package.json", import.meta.url),
 )("hono");
 
+const controls = new Set();
+
+const diffViewers = new Set();
+
+const sidebarPlugins = new Set();
+
 const profile = process.argv.includes("--profile");
 
-const origin = "http://127.0.0.1:38886";
+const downlinkMbps = Number(process.env.PREVIEW_TEST_DOWNLINK_MBPS ?? 0);
+
+assert(Number.isFinite(downlinkMbps) && downlinkMbps >= 0);
+
+const nativeHttp = profile && process.argv.includes("--http");
 
 const prompt =
   "Can we split the sidebar work so the team can review it in parallel?";
@@ -25,6 +36,10 @@ const outDir = resolve(root, "../../dist/playground-check");
 
 async function check(browser, server, analysis, mode) {
   const page = await browser.newPage({
+    // SAFETY: Interception forces no-cache headers. Use a dead proxy for off-host traffic during real HTTP measurements.
+    ...(nativeHttp && {
+      proxy: { server: "http://127.0.0.1:0", bypass: "127.0.0.1" },
+    }),
     viewport:
       mode === "phone"
         ? { width: 390, height: 844 }
@@ -37,7 +52,13 @@ async function check(browser, server, analysis, mode) {
   const scripts = new Set();
   const full = new Map();
   const gate = Promise.withResolvers();
-  let bytes = 0;
+  const assets = [];
+  let rpcBytes = 0;
+  let totalRpcBytes = 0;
+  let validated = 0;
+  let availableAt = 0;
+  let revisionChecks = 0;
+  let diffLoaded = false;
   let requests = 0;
   let frames = 0;
   let blocked = false;
@@ -49,7 +70,7 @@ async function check(browser, server, analysis, mode) {
       port: server.httpServer.address().port,
     }),
     validateRun: async () => {},
-    preparedJavaScript: (_id, _run, bytes) => analysis.lookup(bytes),
+    preparedAsset: (_id, _run, bytes, kind) => analysis.lookup(bytes, kind),
   });
 
   const app = new Hono();
@@ -77,6 +98,7 @@ async function check(browser, server, analysis, mode) {
         if (command.path === "/current.html") frames++;
 
         if (
+          (mode === "controls" && controls.has(command.path)) ||
           (mode === "held" && /^\/index-[\w-]+\.js$/u.test(command.path)) ||
           ((mode === "heldApp" || mode === "phone") &&
             /^\/current-[\w-]+\.js$/u.test(command.path))
@@ -88,13 +110,23 @@ async function check(browser, server, analysis, mode) {
         await delay(80);
         const result = await host.http(command);
 
+        if (profile) {
+          totalRpcBytes +=
+            Buffer.byteLength(JSON.stringify(command)) +
+            Buffer.byteLength(JSON.stringify(result));
+
+          if (result.status === 304) validated++;
+        }
+
         if (result.status === 200 && /\.(css|js)$/u.test(command.path)) {
-          bytes += Buffer.byteLength(result.bodyBase64, "base64");
+          rpcBytes += Buffer.byteLength(JSON.stringify(result));
+
+          if (diffViewers.has(command.path)) diffLoaded = true;
           full.set(command.path, (full.get(command.path) ?? 0) + 1);
 
           if (
             command.path.endsWith(".js") &&
-            analysis.lookup(Buffer.from(result.bodyBase64, "base64"))
+            new Headers(result.headers).has("x-omnyo-preview-analysis-v1")
           )
             scripts.add(command.path);
         }
@@ -107,48 +139,120 @@ async function check(browser, server, analysis, mode) {
 
   page.on("pageerror", (error) => failures.push(error.name));
 
-  try {
-    await page.route("**/*", async (route) => {
-      const request = route.request();
-      const url = new URL(request.url());
+  let origin = "http://127.0.0.1:38886";
+  let http;
 
-      if (url.origin !== origin) {
-        failures.push("External request");
+  async function receive(result, url) {
+    const headers = Object.fromEntries(result.headers);
 
-        return route.abort();
-      }
-
-      if (
-        mode === "failedImport" &&
-        /\/current-app-[\w-]+\.js$/u.test(url.pathname)
-      ) {
-        return route.abort();
-      }
-
-      const result = await app.request(url.href, {
-        method: request.method(),
-        headers: request.headers(),
-        body: request.postData() ?? undefined,
-      });
-
-      const headers = Object.fromEntries(result.headers);
-
-      if (
-        !result.ok ||
-        headers["cache-control"] !== "no-store" ||
-        Object.keys(headers).some((key) =>
-          key.startsWith("x-omnyo-preview-analysis"),
-        )
+    if (
+      !result.ok ||
+      headers["cache-control"] !== "no-store" ||
+      Object.keys(headers).some((key) =>
+        key.startsWith("x-omnyo-preview-analysis"),
       )
-        failures.push("Unexpected response " + result.status);
+    )
+      failures.push("Unexpected response " + result.status);
 
-      if (page.isClosed()) return;
-      await route.fulfill({
-        status: result.status,
-        headers,
-        body: Buffer.from(await result.arrayBuffer()),
+    const payload = Buffer.from(await result.arrayBuffer());
+
+    // INVARIANT: Both frames share the same simulated downlink. Charge response bytes before delivery.
+    if (profile && downlinkMbps > 0) {
+      const now = performance.now();
+      availableAt =
+        Math.max(now, availableAt) +
+        (payload.length * 8) / (downlinkMbps * 1000);
+      await delay(availableAt - now);
+    }
+
+    const body =
+      nativeHttp || headers["content-encoding"] !== "br"
+        ? payload
+        : brotliDecompressSync(payload);
+
+    if (/\.(css|js)$/u.test(url.pathname))
+      assets.push({
+        at: Date.now(),
+        relay: payload.length,
+        decoded: nativeHttp ? undefined : body.length,
       });
+
+    if (!nativeHttp) delete headers["content-encoding"];
+
+    return { status: result.status, headers, body };
+  }
+
+  async function intercept(route) {
+    const request = route.request();
+    const url = new URL(request.url());
+
+    if (url.origin !== origin) {
+      failures.push("External request");
+
+      return route.abort();
+    }
+
+    if (
+      (mode === "failedImport" &&
+        /\/current-app-[\w-]+\.js$/u.test(url.pathname)) ||
+      (mode === "failedSidebar" &&
+        sidebarPlugins.has("/" + url.pathname.split("/").at(-1)))
+    ) {
+      return route.abort();
+    }
+
+    if (url.pathname.endsWith("/playground-revision")) {
+      revisionChecks++;
+
+      return route.fulfill({
+        json: {
+          revision: "fixture",
+          status: revisionChecks === 1 ? "Updating" : "Live",
+        },
+      });
+    }
+
+    const result = await app.request(url.href, {
+      method: request.method(),
+      headers: { ...request.headers(), "accept-encoding": "br" },
+      body: request.postData() ?? undefined,
     });
+
+    const response = await receive(result, url);
+
+    if (!page.isClosed()) await route.fulfill(response);
+  }
+
+  try {
+    if (nativeHttp) {
+      const { createAdaptorServer } = createRequire(
+        new URL("../../../server/package.json", import.meta.url),
+      )("@hono/node-server");
+
+      http = createAdaptorServer({
+        fetch: async (req) => {
+          const url = new URL(req.url);
+
+          if (url.origin !== origin) return new Response(null, { status: 403 });
+
+          const { body, headers, status } = await receive(
+            await app.fetch(req),
+            url,
+          );
+
+          return new Response(body, { status, headers });
+        },
+      });
+      await new Promise((resolve, reject) => {
+        http.once("error", reject);
+        http.listen(0, "127.0.0.1", resolve);
+      });
+      origin = "http://127.0.0.1:" + http.address().port;
+      page.on("request", (request) => {
+        if (new URL(request.url()).origin !== origin)
+          failures.push("External request");
+      });
+    } else await page.route("**/*", intercept);
 
     await page.addInitScript(
       ({ fallback, text }) => {
@@ -242,6 +346,14 @@ async function check(browser, server, analysis, mode) {
     if (mode === "prototype") {
       await chat.locator("[data-flow-list=Inbox]").waitFor();
       assert.equal(frames, 0);
+      await chat
+        .locator('[data-testid="sidebar-footer-bar"]')
+        .getByRole("button", { name: "Settings" })
+        .hover();
+      await chat
+        .getByRole("tooltip", { name: "Settings" })
+        .first()
+        .waitFor({ timeout: 3000 });
       await editor
         .getByRole("button", { name: "Current app", exact: true })
         .click();
@@ -387,27 +499,239 @@ async function check(browser, server, analysis, mode) {
       assert.deepEqual(contentMatches, [true, true, true, true]);
     }
 
-    if (profile) {
-      const start = await page.evaluate(() => performance.timeOrigin);
-
-      const phases = await message.evaluate((_, origin) => {
-        const [nav] = performance.getEntriesByType("navigation");
-        const offset = performance.timeOrigin - origin;
-        const ms = (time) => Math.round(offset + time);
-
-        return {
-          start: ms(0),
-          html: ms(nav.responseEnd),
-          entry: ms(nav.domContentLoadedEventEnd),
-          root: ms(window.rootChanged),
-          prompt: ms(window.promptMounted),
-        };
-      }, start);
-
+    if (mode === "failedSidebar") {
+      await chat
+        .getByText("Sidebar controls failed to load. Reload to try again.")
+        .waitFor();
+      await chat
+        .locator(".ProseMirror[contenteditable=true]")
+        .first()
+        .waitFor();
+      assert(await message.isVisible());
+      assert.deepEqual(failures, []);
       console.log(
-        "profile",
-        JSON.stringify({ bytes, ...phases, readable, elapsed }),
+        "The live chat and reply editor survive sidebar load failure",
       );
+
+      return;
+    }
+
+    if (mode === "controls") {
+      const composer = chat
+        .locator(".ProseMirror[contenteditable=true]")
+        .first();
+
+      const sidebar = chat.locator("[data-sidebar-thread-id]").first();
+      assert.equal(
+        await chat.locator("#root [data-message-column]").count(),
+        4,
+      );
+      assert.equal(await composer.count(), 0);
+      assert.equal(await sidebar.count(), 0);
+      await message.evaluate((node) => {
+        const { x, width } = node.getBoundingClientRect();
+        window.unstable = false;
+
+        const check = () => {
+          const box = node.getBoundingClientRect();
+
+          if (
+            !node.isConnected ||
+            !node.checkVisibility({ visibilityProperty: true }) ||
+            Math.abs(x - box.x) > 1 ||
+            Math.abs(width - box.width) > 1
+          )
+            window.unstable = true;
+        };
+
+        const observer = new MutationObserver(check);
+        observer.observe(document.getElementById("root"), {
+          childList: true,
+          subtree: true,
+          attributes: true,
+        });
+
+        const frame = () => {
+          check();
+
+          if (!window.finished) requestAnimationFrame(frame);
+          else observer.disconnect();
+        };
+
+        frame();
+      });
+      gate.resolve();
+      await composer.waitFor();
+      await sidebar.waitFor();
+      await chat.locator("[data-usage-ring]").first().waitFor();
+      assert(blocked);
+      assert(!diffLoaded);
+      assert(
+        await message.evaluate(async () => {
+          const diff =
+            window.__omnyoPluginRuntime.pluginSdkApp.experimental_Diff;
+
+          if (diff.isLoaded()) return false;
+          await diff.preload();
+
+          return diff.isLoaded();
+        }),
+      );
+      assert.equal(
+        await message.evaluate(async () => {
+          window.finished = true;
+          await new Promise(requestAnimationFrame);
+
+          return window.unstable;
+        }),
+        false,
+      );
+
+      const status = editor.locator(".lab-connection");
+      await editor.locator('.lab-connection[data-state="Updating"]').waitFor();
+      await status.evaluate(() => {
+        Object.defineProperty(document, "hidden", {
+          value: true,
+          configurable: true,
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      const before = revisionChecks;
+      await delay(4100);
+      assert.equal(revisionChecks, before);
+      await status.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await editor
+        .locator('.lab-connection[data-state="Live"]')
+        .waitFor({ timeout: 1200 });
+      assert.equal(revisionChecks, before + 1);
+
+      const model = chat.getByRole("button", { name: /^All models/u }).first();
+
+      const menuLoaded = () =>
+        [...full.keys()].some((path) =>
+          path.startsWith("/ModelReasoningMenu-"),
+        );
+
+      assert(!menuLoaded());
+      await model.click({ timeout: 3000 });
+      await chat.getByLabel("Search models").first().waitFor({ timeout: 3000 });
+      await chat
+        .locator("[data-model-matrix-row]")
+        .first()
+        .waitFor({ timeout: 3000 });
+      assert(menuLoaded());
+      await page.keyboard.press("Escape");
+      await chat
+        .getByLabel("Search models")
+        .first()
+        .waitFor({ state: "hidden" });
+      await composer.fill("Draft after handoff");
+      assert(
+        await composer.evaluate((node) =>
+          node.textContent.includes("Draft after handoff"),
+        ),
+      );
+    }
+
+    if (profile) {
+      async function record(navigation, start, readable, elapsed) {
+        const phases = await message.evaluate((_, origin) => {
+          const [nav] = performance.getEntriesByType("navigation");
+          const offset = performance.timeOrigin - origin;
+          const ms = (time) => Math.round(offset + time);
+
+          return {
+            start: ms(0),
+            html: ms(nav.responseEnd),
+            entry: ms(nav.domContentLoadedEventEnd),
+            root: ms(window.rootChanged),
+            prompt: ms(window.promptMounted),
+          };
+        }, start);
+
+        await chat
+          .locator(".ProseMirror[contenteditable=true]")
+          .first()
+          .waitFor();
+        await chat.locator("[data-sidebar-thread-id]").first().waitFor();
+        await chat.locator("[data-usage-ring]").first().waitFor();
+        const ready = Math.round(Date.now() - start);
+        const initial = assets.filter((a) => a.at <= start + elapsed);
+        const sum = (rows, key) => rows.reduce((n, a) => n + a[key], 0);
+        const relayBytes = sum(assets, "relay");
+        const decodedBytes = nativeHttp ? undefined : sum(assets, "decoded");
+        const readyRpc = rpcBytes;
+
+        // INVARIANT: Count speculative requests that finish just after the controls become usable.
+        await delay(500);
+        console.log(
+          "profile",
+          JSON.stringify({
+            navigation,
+            nativeHttp,
+            downlinkMbps,
+            requests,
+            validated,
+            totalRpcBytes,
+            rpcBytes: readyRpc,
+            relayBytes,
+            decodedBytes,
+            settledRelay: sum(assets, "relay"),
+            initialRelay: sum(initial, "relay"),
+            initialDecoded: nativeHttp ? undefined : sum(initial, "decoded"),
+            ...phases,
+            readable,
+            elapsed,
+            ready,
+          }),
+        );
+      }
+
+      await record(
+        "cold",
+        await page.evaluate(() => performance.timeOrigin),
+        readable,
+        elapsed,
+      );
+
+      for (const path of full.keys()) {
+        if (path.endsWith(".js"))
+          assert(scripts.has(path), "Unprepared script " + path);
+      }
+
+      assets.length = 0;
+      requests = validated = totalRpcBytes = rpcBytes = 0;
+
+      // INVARIANT: Reuse the iframe URL within its existing grant. Reloading the outer shell would mint a different grant.
+      const offset = await page.evaluate(() => {
+        const frame = document.getElementById("preview");
+        window.firstMessageMs = window.transcriptMs = undefined;
+        const now = performance.now();
+        frame.setAttribute("src", frame.src);
+
+        return now;
+      });
+
+      await page.waitForFunction(() => window.firstMessageMs > 0);
+
+      const repeat = await page.evaluate(
+        (offset) => ({
+          start: performance.timeOrigin + offset,
+          readable: Math.round(
+            (window.transcriptMs ?? window.firstMessageMs) - offset,
+          ),
+          elapsed: Math.round(window.firstMessageMs - offset),
+        }),
+        offset,
+      );
+
+      assert(await message.isVisible());
+      await record("repeat", repeat.start, repeat.readable, repeat.elapsed);
+      assert(validated > 0);
+      assert.equal(rpcBytes, 0, "unchanged repeat downloaded full assets");
     }
 
     if (mode === "held") {
@@ -453,7 +777,7 @@ async function check(browser, server, analysis, mode) {
       );
     }
 
-    assert.equal(frames, 1);
+    assert.equal(frames, profile ? 2 : 1);
     assert.deepEqual(failures, []);
     const duplicates = [...full.values()].filter((count) => count > 1).length;
     console.log(
@@ -467,7 +791,19 @@ async function check(browser, server, analysis, mode) {
         duplicates,
       }),
     );
-    assert(scripts.size > 30);
+
+    if (mode !== "controls" && !profile)
+      await chat
+        .locator(".ProseMirror[contenteditable=true]")
+        .first()
+        .waitFor();
+
+    if (mode === "controls") {
+      const relay = assets.reduce((n, a) => n + a.relay, 0);
+      const decoded = assets.reduce((n, a) => n + a.decoded, 0);
+      assert(relay < decoded / 2);
+    }
+
     assert.equal(
       duplicates,
       0,
@@ -481,6 +817,12 @@ async function check(browser, server, analysis, mode) {
   } finally {
     gate.resolve();
     await page.close();
+
+    if (http) {
+      http.closeAllConnections?.();
+      await new Promise((resolve) => http.close(resolve));
+    }
+
     host.dispose();
     await service.dispose();
   }
@@ -496,11 +838,66 @@ async function run() {
     const options = {
       root,
       configFile: resolve(root, "vite.config.ts"),
+      ...(!profile && {
+        define: {
+          "import.meta.env.VITE_PLAYGROUND_REVISION": JSON.stringify("fixture"),
+        },
+      }),
       build: { outDir },
       logLevel: "error",
     };
 
-    await build(options);
+    const { output } = await build(options);
+
+    for (const html of output) {
+      if (html.type !== "asset" || !html.fileName.endsWith(".html")) continue;
+
+      for (const match of String(html.source).matchAll(
+        /(?:src|href)="\.\/([^"]+\.(?:js|css))"/gu,
+      )) {
+        const name = match[1];
+        const asset = output.find((f) => f.fileName === name);
+
+        const bytes = Buffer.from(
+          asset.type === "chunk" ? asset.code : asset.source,
+        );
+
+        const script = name.endsWith(".js");
+        const prepared = analysis.lookup(bytes, script ? "js" : "css");
+
+        if (script) assert(prepared?.plan, "Unprepared script " + name);
+
+        if (bytes.length >= 1024)
+          assert(prepared?.brotliBase64, "Uncompressed asset " + name);
+      }
+    }
+
+    for (const chunk of output) {
+      if (chunk.type !== "chunk") continue;
+
+      if (chunk.facadeModuleId?.endsWith("/chat-topics/app.tsx"))
+        sidebarPlugins.add("/" + chunk.fileName);
+
+      if (
+        chunk.moduleIds.some((id) =>
+          /\/(?:thread-detail\/ThreadDetailPromptArea\.tsx|editor\/prompt-editor-pool\.ts|promptbox\/PromptBoxInternal\.tsx|chat-topics\/app\.tsx|account-usage\/app\.tsx)$/u.test(
+            id,
+          ),
+        )
+      )
+        controls.add("/" + chunk.fileName);
+
+      if (
+        chunk.moduleIds.some(
+          (id) =>
+            id.endsWith("/components/CodeView.js") &&
+            id.includes("@pierre/diffs"),
+        )
+      )
+        diffViewers.add("/" + chunk.fileName);
+    }
+
+    assert(controls.size >= 3 && diffViewers.size > 0);
     server = await preview({
       ...options,
       configFile: false,
@@ -522,6 +919,8 @@ async function run() {
       return;
     }
 
+    await check(browser, server, analysis, "controls");
+    await check(browser, server, analysis, "failedSidebar");
     await check(browser, server, analysis, "heldApp");
     await check(browser, server, analysis, "failedImport");
     await check(browser, server, analysis, "phone");

@@ -328,6 +328,27 @@ it("signs in on the selected machine and refreshes quota after approval", async 
   expect(slot.queryByText("Signed out")).toBeNull();
 });
 
+it("explains an unavailable Windows session without offering another sign-in", async () => {
+  const slot = renderAntigravity(
+    vi.fn().mockResolvedValue({
+      "acp-antigravity": {
+        status: "error",
+        reason: "interactive_session_required",
+        message: "private diagnostic",
+      },
+    }),
+    vi.fn().mockResolvedValue([machine("Windows")]),
+  );
+
+  expect(
+    await slot.findByText("Requires an interactive Windows session"),
+  ).toBeTruthy();
+  expect(slot.queryByText(/private diagnostic/)).toBeNull();
+  expect(
+    slot.queryByRole("button", { name: "Sign in to Antigravity on Windows" }),
+  ).toBeNull();
+});
+
 it("refreshes on return to the page and distinguishes verified sign-in from quota errors", async () => {
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
 

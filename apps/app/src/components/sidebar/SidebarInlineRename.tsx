@@ -31,7 +31,7 @@ function scheduleInlineRenameEditorPreload(): void {
     inlineRenamePreloadScheduled = false;
 
     if (!InlineRenameEditor.isLoaded()) {
-      void InlineRenameEditor.preload();
+      void InlineRenameEditor.preloadWhenIdle();
     }
   });
 }

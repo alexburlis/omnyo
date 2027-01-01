@@ -1142,8 +1142,8 @@ export async function createHostDaemonApp(
   });
 
   const previewTransport = new PreviewHostTransport({
-    preparedJavaScript: (previewId, runId, bytes) =>
-      managedPreviews.preparedJavaScript(previewId, runId, bytes),
+    preparedAsset: (previewId, runId, bytes, kind) =>
+      managedPreviews.preparedAsset(previewId, runId, bytes, kind),
     logger: options.logger,
     getTarget: (previewId, runId) =>
       managedPreviews.resolveTarget(previewId, runId),

@@ -39,6 +39,7 @@ import {
   readAntigravityUsage,
 } from "./antigravity-usage.js";
 import { readOpenCodeGoUsage } from "./opencode-usage.js";
+import { antigravityLaunchBlock } from "./antigravity-context.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -231,6 +232,7 @@ async function resolveAcpCommandPath(
 }
 
 export async function getAcpProviderHealth(args: {
+  providerId?: string;
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
   dialectId?: string;
@@ -252,6 +254,19 @@ export async function getAcpProviderHealth(args: {
   }
 
   const resolvedCommand = await resolveAcpCommandPath(args.command, args.env);
+
+  const block = await antigravityLaunchBlock(
+    args.command,
+    args.dialectId,
+    args.providerId,
+  );
+
+  if (block) {
+    return buildHealthResult({
+      status: resolvedCommand === null ? "not_installed" : "unknown",
+      statusMessage: block,
+    });
+  }
 
   if (resolvedCommand === null) {
     const result = healthResult({
@@ -317,6 +332,7 @@ export async function getAcpProviderHealth(args: {
           health: {
             ...result.health,
             status: status ?? result.health.status,
+            ...(status === "ready" ? { signedIn: true } : {}),
             statusMessage:
               status && status !== "ready"
                 ? result.health.statusMessage
@@ -387,6 +403,7 @@ export async function getAcpProviderHealth(args: {
 }
 
 export async function getAcpProviderInstallationStatus(args: {
+  providerId?: string;
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
   dialectId?: string;
@@ -401,8 +418,14 @@ export async function getAcpProviderInstallationStatus(args: {
 
   const installed = resolvedExecutable !== null;
 
+  const block = await antigravityLaunchBlock(
+    args.command,
+    args.dialectId,
+    args.providerId,
+  );
+
   const currentVersion =
-    installed && resolvedExecutable !== null
+    !block && resolvedExecutable !== null
       ? await readCliVersion(resolvedExecutable)
       : null;
 
@@ -425,7 +448,7 @@ export async function getAcpProviderInstallationStatus(args: {
       ? "update"
       : null;
 
-  const installer = actionKind === null ? null : installerFor(args);
+  const installer = block || actionKind === null ? null : installerFor(args);
 
   return buildInstallationStatus({
     executableName,
@@ -447,12 +470,21 @@ export async function getAcpProviderInstallationStatus(args: {
 }
 
 export async function getAcpProviderInstallationRun(args: {
+  providerId?: string;
   env?: NodeJS.ProcessEnv;
   dialectId?: string;
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
   action: "install" | "update";
 }): Promise<ProviderInstallationRunResult> {
+  const block = await antigravityLaunchBlock(
+    args.command,
+    args.dialectId,
+    args.providerId,
+  );
+
+  if (block) return { available: false, message: block };
+
   const status = await getAcpProviderInstallationStatus(args);
 
   return buildAcpProviderInstallationRun(status, args);
@@ -590,11 +622,31 @@ function fetchDashboard(
 }
 
 export async function getAcpProviderUsage(args: {
+  providerId?: string;
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
   dialectId: string;
   env: NodeJS.ProcessEnv;
 }): Promise<ProviderUsageResult> {
+  const block = await antigravityLaunchBlock(
+    args.command,
+    args.dialectId,
+    args.providerId,
+  );
+
+  if (block) {
+    return {
+      supported: true,
+      usage: {
+        status: "error",
+        reason: "interactive_session_required",
+        message: block,
+        accountEmail: null,
+        planLabel: null,
+      },
+    };
+  }
+
   const resolvedExecutable = await resolveAcpCommandPath(
     args.command,
     args.env,

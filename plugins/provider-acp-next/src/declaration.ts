@@ -72,6 +72,8 @@ export function acpProviderDeclaration(
       ? {}
       : { experimental_resolvesNativeRoots: true }),
     experimental_bridgeOptions: {
+      // SAFETY: An Antigravity override may change both its command and dialect.
+      ...(agent.id === "acp-antigravity" ? { acpProviderId: agent.id } : {}),
       ...(agent.dialect === undefined ? {} : { acpDialect: agent.dialect }),
       ...(agent.parameterizedModelPicker === true
         ? { parameterizedModelPicker: true }

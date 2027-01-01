@@ -230,7 +230,7 @@ export function NewChatLauncherOverlay() {
 
     void whenCriticalLoadsSettled().then(() => {
       if (!cancelled && !LazyLauncherComposer.isLoaded()) {
-        void LazyLauncherComposer.preload();
+        void LazyLauncherComposer.preloadWhenIdle();
       }
     });
 

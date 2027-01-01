@@ -9,6 +9,7 @@ import {
   type ProviderModelCatalogRowKey,
 } from "@omnyo/db";
 import {
+  ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED,
   availableModelSchema,
   providerModelCatalogDependsOnWorkspace,
   type AvailableModel,
@@ -94,7 +95,11 @@ export interface ProviderModelCatalogStore {
     deps: WorkSessionDeps,
     args: { hostId: string; provider: ProviderInfo; actorUserId?: string },
   ): Promise<void>;
-  clearFailure(hostId: string, providerId: string): void;
+  clearFailure(
+    hostId: string,
+    providerId: string,
+    scope?: { actorUserId: string; code: ProviderModelCatalogFailureCode },
+  ): void;
   clearFailuresForHost(hostId: string): void;
   forgetProvider(
     deps: WorkSessionDeps,
@@ -203,6 +208,10 @@ const storedModelListSchema = z.array(availableModelSchema);
 export function toProviderModelCatalogFailureCode(
   error: ApiError,
 ): ProviderModelCatalogFailureCode {
+  if (error.body.message.includes(ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED)) {
+    return "failed";
+  }
+
   switch (error.body.code) {
     case "command_timeout":
       return "timeout";
@@ -220,6 +229,10 @@ export function toProviderModelCatalogFailureDetail(
 ): string | null {
   if (!(error instanceof ApiError)) {
     return null;
+  }
+
+  if (error.body.message.includes(ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED)) {
+    return ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED;
   }
 
   const collapsed = error.body.message.replace(/\s+/g, " ").trim();
@@ -332,7 +345,10 @@ function currentState(entry: CatalogEntry, fingerprint: string) {
     entry.lastError?.kind === "unavailable" ? entry.lastError.detail : null;
 
   const servable =
-    failure === null || failure.code === "timeout" || failure.code === "failed"
+    failure === null ||
+    failure.code === "timeout" ||
+    (failure.code === "failed" &&
+      failure.detail !== ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED)
       ? good
       : null;
 
@@ -924,12 +940,35 @@ export function createProviderModelCatalogStore(options: {
         schedulePush(deps, entry.key.hostId);
       } catch (error) {
         if (entry.selectedModels.get(selectedModel) === discovery) {
-          entry.selectedModels.set(selectedModel, {
-            kind: "failed",
-            fingerprint,
-            detail: toProviderModelCatalogFailureDetail(error),
-            expiresAt: options.now() + FAILURE_TTL_MS,
-          });
+          const detail = toProviderModelCatalogFailureDetail(error);
+
+          if (detail === ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED) {
+            entry.selectedModels.delete(selectedModel);
+
+            if (
+              !discovery.markedStale &&
+              discovery.sessionId ===
+                deps.hub.getDaemonSessionIdForHost(entry.key.hostId) &&
+              entry.good?.fingerprint === fingerprint
+            ) {
+              entry.lastError = {
+                kind: "failure",
+                fingerprint,
+                code: "failed",
+                detail,
+                failedAt: options.now(),
+                consecutiveCount: 1,
+              };
+              schedulePush(deps, entry.key.hostId);
+            }
+          } else {
+            entry.selectedModels.set(selectedModel, {
+              kind: "failed",
+              fingerprint,
+              detail,
+              expiresAt: options.now() + FAILURE_TTL_MS,
+            });
+          }
         }
 
         deps.logger.warn(
@@ -1020,7 +1059,15 @@ export function createProviderModelCatalogStore(options: {
               bridgeLaunch,
               selectedModel,
             );
-            const latest = currentState(entry, fingerprint).servable;
+
+            const { servable: latest, failure } = currentState(
+              entry,
+              fingerprint,
+            );
+
+            if (failure?.detail === ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED) {
+              continue;
+            }
 
             if (latest !== null) {
               const selectedDiscovery = entry.selectedModels.get(selectedModel);
@@ -1107,11 +1154,15 @@ export function createProviderModelCatalogStore(options: {
       await startRefresh(deps, entry, fingerprint, bridgeLaunch);
     },
 
-    clearFailure(hostId, providerId) {
+    clearFailure(hostId, providerId, scope) {
       for (const entry of entries.values()) {
         if (
           entry.key.hostId === hostId &&
-          entry.key.providerId === providerId
+          entry.key.providerId === providerId &&
+          (scope === undefined ||
+            (entry.actorUserId === scope.actorUserId &&
+              entry.lastError?.kind === "failure" &&
+              entry.lastError.code === scope.code))
         ) {
           entry.lastError = null;
         }

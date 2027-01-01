@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED,
   antigravityLoginRequestSchema,
   isAntigravityLoginUrl,
   type AntigravityLoginRequest,
@@ -28,6 +29,7 @@ const messages = {
   ready: "Signed in to Antigravity.",
   cancelled: "",
   unavailable: "Antigravity is temporarily unavailable.",
+  interactive_session_required: ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED,
   busy: "Another sign-in is in progress.",
   expired: "Sign-in expired. Start again.",
   failed: "Couldn’t sign in. Try again.",
@@ -233,7 +235,9 @@ export function AntigravitySignIn({
           {messages[state.status] ? (
             <span role="status">{messages[state.status]}</span>
           ) : null}
-          {!pending && state.status !== "ready" ? (
+          {!pending &&
+          state.status !== "ready" &&
+          state.status !== "interactive_session_required" ? (
             <Button
               type="button"
               size="xs"
