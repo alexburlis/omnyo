@@ -205,6 +205,8 @@ export function createAutomaticQueuedMessageGroupEligibility(
         case undefined:
         case "plugin":
           return true;
+
+        case "provisioning":
         case "time":
           return member.sendAt !== null && member.sendAt <= args.now;
         case "thread-busy":
@@ -257,7 +259,6 @@ export function createAutomaticQueuedMessageGroupEligibility(
             threadTargetHostId(deps, args.thread),
           );
 
-        case "provisioning":
         case "interaction":
         case "bot-policy":
         case "superseded":
