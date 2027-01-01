@@ -122,12 +122,13 @@ export async function checkMessageDelivery() {
       focus: () => host.querySelector("input"),
     },
     async during() {
-      for (const waitingOn of [
-        null,
-        { kind: "provisioning" },
-        { kind: "turn-starting" },
+      for (const step of [
+        { waitingOn: null },
+        { waitingOn: { kind: "provisioning" }, sendAt: Date.now() + 5_000 },
+        { waitingOn: { kind: "provisioning" } },
+        { waitingOn: { kind: "turn-starting" } },
       ]) {
-        flushSync(() => client.setQueryData(key, [{ ...row, waitingOn }]));
+        flushSync(() => client.setQueryData(key, [{ ...row, ...step }]));
         await nextFrame();
       }
 

@@ -157,6 +157,7 @@ export function existingCandidate(
     row.failureReason ||
     row.payloadKind === "continuation" ||
     (row.sendAt ?? 0) > Date.now() ||
+    (row.editHeldUntil ?? 0) > Date.now() ||
     (row.claimedAt !== null) !== claimed ||
     (row.claimToken !== null) !== claimed
   )
