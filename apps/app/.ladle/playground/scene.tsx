@@ -97,10 +97,7 @@ import {
   projectName,
   scenario,
 } from "./scenarios";
-import {
-  ChatSpinner,
-  ProjectOrbit,
-} from "../../../../standalone-plugins/chat-topics/components/chat-spinner";
+import { ChatSpinner } from "../../../../standalone-plugins/chat-topics/components/chat-spinner";
 import { subchatAriaLabel } from "../../../../standalone-plugins/chat-topics/lib/subchat-label";
 import atlasMap from "./atlas-map.svg?inline";
 import {
@@ -784,16 +781,14 @@ function Workspace({
                             defaultOpen={label !== "Archive"}
                           >
                             <h3 className="ctf-heading">
-                              <CollapsibleTrigger className="ctf-shelf-toggle">
-                                <span className="ctf-heading-label">
-                                  {label}
-                                </span>
+                              <CollapsibleTrigger className="op-feed-heading group">
+                                <span className="truncate">{label}</span>
                                 <Icon
                                   name="ChevronRight"
                                   aria-hidden
-                                  className="ctf-shelf-chevron"
+                                  className="size-3 shrink-0 group-aria-expanded:rotate-90"
                                 />
-                                <span className="ctf-heading-count">
+                                <span className="ml-auto tabular-nums">
                                   {rows.length}
                                 </span>
                               </CollapsibleTrigger>
@@ -834,10 +829,6 @@ function Workspace({
                                                 <ProjectBadge
                                                   project={chat.project}
                                                 />
-                                                {activity &&
-                                                  chat.tone === "active" && (
-                                                    <ProjectOrbit />
-                                                  )}
                                               </span>
                                             )}
                                             {activity && scope !== all && (
@@ -848,6 +839,11 @@ function Workspace({
                                             <span className="ctf-title">
                                               {chat.title}
                                             </span>
+                                            {activity &&
+                                              scope === all &&
+                                              chat.tone === "active" && (
+                                                <StatusDot tone="active" spin />
+                                              )}
                                             {chat.pinned && (
                                               <Icon
                                                 name="Pin"

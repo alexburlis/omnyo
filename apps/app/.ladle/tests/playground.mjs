@@ -452,6 +452,35 @@ try {
   const search = preview.getByLabel("Search chats");
   const rows = preview.locator("[data-sidebar-thread-id]");
   await expect(rows).toHaveCount(8);
+  const headings = preview.locator(".ctf-heading button[aria-expanded]");
+  await expect(headings).toHaveCount(5);
+
+  for (const header of await headings.all()) {
+    const [label, arrow, count] = await header.evaluate((button) =>
+      Array.from(button.children, (node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+
+        return { x, right: x + width, center: y + height / 2 };
+      }),
+    );
+
+    assert(Math.abs(label.center - arrow.center) < 1);
+    assert(Math.abs(label.center - count.center) < 1);
+    assert(label.right <= arrow.x && arrow.right < count.x);
+  }
+
+  const working = headings.filter({ hasText: "Working" });
+  const activeRow = rows.filter({ hasText: "Offline map tiles" });
+  const mark = activeRow.locator('[data-tone="active"]');
+  await expect(mark).toBeVisible();
+  const badgeBox = await activeRow.locator(".ctf-row-project").boundingBox();
+  assert(badgeBox.x + badgeBox.width < (await mark.boundingBox()).x);
+  await working.click();
+  await expect(working).toHaveAttribute("aria-expanded", "false");
+  await expect(activeRow).toBeHidden();
+  await working.press("Enter");
+  await expect(activeRow).toBeVisible();
+
   await search.fill("offline");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("Offline map tiles");
