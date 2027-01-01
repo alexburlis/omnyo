@@ -15,6 +15,14 @@ which is the source of truth for every token named here;
 [`design-explorations/_brand.md`](design-explorations/_brand.md) summarises
 those visual tokens for explorations.
 
+## Delegation and intervention
+
+- Reuse shared tabs, search and workspace controls when the behavior matches. Keep the selected source visible when labels collide. If it disconnects, preserve the draft and require an explicit replacement.
+- Show the target, progress and next automatic step. In Minimalist mode fold successful setup into Activity. Keep warnings, outcomes and decisions visible. Reserve **Needs you** for actions only the person can take.
+- Keep Stop reachable in a narrow composer. Move secondary tools into More first. Keep inspection and redirection available while queued or running. Explain any point after which an effect can no longer be cancelled.
+- For a restart queued until idle, keep Force restart available. Identify the machine and affected chats before confirmation. Cancelling must leave the queued restart intact. Test both cancellation and confirmation, including the state after reconnect.
+- Check the same job from the UI and the machine-readable interface. Match the target, pending effect, risk, allowed actions and final result. Show enough evidence to verify the result without reading the full transcript.
+
 ## Interface detail
 
 Minimalist keeps the active conversation, controls and decisions in view.

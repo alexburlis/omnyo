@@ -9,6 +9,10 @@
 - **Retire your worktree at closeout** once clean (`git worktree remove <path>`, never `--force`); keep commits on a named branch.
 - **Checkpoint multi-batch worktrees with a draft PR before ending.** Never leave large refactors uncommitted in a local worktree across days while `main` moves; commit each verified batch and open/update a draft PR, or retire the worktree.
 
+## Product decisions
+
+For a consequential tradeoff, consult [PRINCIPLES.md](PRINCIPLES.md) and the relevant [goal](GOALS.md). Follow [DESIGN.md](DESIGN.md) for UI changes. Before review, use the [decision evaluation](evals/README.md) for eligible cases. Keep briefs private. Turn repeatable failure cases into behavior tests and report the observed result. These documents grant no additional permissions.
+
 # UI continuity
 
 - Follow [UI continuity](DESIGN.md#ui-continuity) for changes to asynchronous views. Exercise the transition with a held response and a distinct final value. Check intermediate commits and add frame coverage for critical views.
