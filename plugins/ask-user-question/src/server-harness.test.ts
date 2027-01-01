@@ -306,6 +306,30 @@ describe("asking a question", () => {
     },
   );
 
+  it("does not leave a child waiting for questions that were already obsolete", async () => {
+    const host = await createHost();
+    host.harness.sdk.stub("experimental_attention.command", () => ({
+      questions: [],
+      callbacks: [],
+      cleared: false,
+      callbackMarker: null,
+      routedToThreadId: null,
+    }));
+
+    const result = await host.harness.callAgentTool(TOOL_NAME, {
+      questions: questions.map((q) => ({
+        ...q,
+        obsoleteWhen: ["coordinator-version:1.0.0"],
+      })),
+      mode: "required",
+    });
+
+    expect(JSON.parse(await resultText(result))).toMatchObject({
+      delivery: "obsolete",
+      instruction: expect.stringContaining("No permission was granted"),
+    });
+  });
+
   it.each(["required", "optional"])(
     "tells a routed chat that its %s question went to the chat it reports to, not the owner",
     async (mode) => {

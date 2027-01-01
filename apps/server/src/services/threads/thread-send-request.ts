@@ -13,6 +13,7 @@ import { audienceForThread } from "../../ws/audience.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
 import { assertIdleDraft } from "./idle-move-state.js";
+import { childMessageExecutionInput } from "./thread-execution-plan.js";
 import { attemptDispatch } from "./dispatch-attempt.js";
 import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
 import { requireThreadCommandEnvironment } from "./thread-command-environment.js";
@@ -41,7 +42,7 @@ export async function acceptThreadSendRequest(
     senderThreadId: args.payload.senderThreadId,
   });
   assertThreadHostAcceptsWork(deps.db, args.thread, deps.config, deps.hub);
-  const { compactFirst, ...request } = args.payload;
+  const { compactFirst, ...request } = childMessageExecutionInput(deps, args);
 
   if (
     args.beforeRequestAppend &&

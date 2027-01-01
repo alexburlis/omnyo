@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   deleteThread,
   createPendingInteraction,
+  setPendingInteractionInterrupted,
   listPendingInteractionsByThread,
   listQueuedThreadMessages,
   markHostEnvironmentsDestroyed,
@@ -17,6 +18,7 @@ import {
 import type { HostDaemonInteractiveRequest } from "@omnyo/host-daemon-contract";
 import { renderTemplate } from "@omnyo/templates";
 import { describe, expect, it, vi } from "vitest";
+import { queueChildThreadNeedsAttentionNotificationBestEffort } from "../../src/services/threads/child-thread-notifications.js";
 import { appendThreadEvent } from "../../src/services/threads/thread-events.js";
 import { toPendingInteraction } from "../../src/services/interactions/pending-interaction-serialization.js";
 import {
@@ -601,7 +603,151 @@ describe("internal interactive request lifecycle", () => {
     });
   });
 
-  it("notifies a parent thread when a child needs attention for a pending interaction", async () => {
+  it("keeps the original approval actionable without waking the parent to ask again", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        thread: parent,
+        project,
+        environment,
+        session,
+      } = seedThreadFixture(harness);
+
+      seedThreadRuntimeState(harness.deps, {
+        environmentId: environment.id,
+        providerThreadId: "provider-visible-parent",
+        threadId: parent.id,
+        permissionMode: "auto",
+      });
+
+      const child = seedThread(harness.deps, {
+        environmentId: environment.id,
+        projectId: project.id,
+        parentThreadId: parent.id,
+        launchedByThreadId: parent.id,
+      });
+
+      const body = buildCommandApprovalInteractiveRequest({
+        sessionId: session.id,
+        suffix: "visible-child",
+        threadId: child.id,
+      });
+
+      for (const outcome of ["created", "existing"]) {
+        const response = await registerInteractiveRequest({ body, harness });
+        expect(response.status).toBe(200);
+        expect(await readJson(response)).toMatchObject({
+          outcome,
+          status: "pending",
+        });
+      }
+
+      const pending = listPendingInteractionsByThread(harness.db, {
+        threadId: child.id,
+      }).map(toPendingInteraction);
+
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({
+        status: "pending",
+        payload: body.interaction.payload,
+      });
+      await expect(
+        waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "turn.submit" && command.threadId === parent.id,
+          100,
+        ),
+      ).rejects.toThrow("Timed out waiting for queued command");
+      expect(
+        listQueuedThreadMessages(harness.db, parent.id, {
+          includeClaimed: true,
+        }),
+      ).toEqual([]);
+    });
+  });
+
+  it("drops deferred notices for interrupted, expired or mismatched interactions even with a replacement pending", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        thread: parent,
+        project,
+        environment,
+      } = seedThreadFixture(harness);
+
+      seedThreadRuntimeState(harness.deps, {
+        environmentId: environment.id,
+        providerThreadId: "provider-stale-parent",
+        threadId: parent.id,
+      });
+
+      const child = seedThread(harness.deps, {
+        projectId: project.id,
+        parentThreadId: parent.id,
+      });
+
+      const pending = (id: string, threadId: string, expiresAt?: number) =>
+        createPendingInteraction(harness.db, {
+          threadId,
+          turnId: "turn-" + id,
+          providerId: "codex",
+          providerThreadId: "provider-" + threadId,
+          providerRequestId: id,
+          payload: JSON.stringify(
+            createCommandApprovalPayload({
+              itemId: id,
+              reason: "Review",
+              command: "git push",
+              cwd: "/tmp/project",
+            }),
+          ),
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+        });
+
+      const old = pending("old", child.id);
+      setPendingInteractionInterrupted(harness.db, {
+        id: old.id,
+        statusReason: "Cancelled",
+      });
+      const expired = pending("expired", child.id, Date.now() - 1);
+
+      const sibling = seedThread(harness.deps, {
+        projectId: project.id,
+        parentThreadId: parent.id,
+      });
+
+      const other = pending("other", sibling.id);
+      const replacement = pending("replacement", child.id);
+
+      const notify = (interactionId: string) =>
+        queueChildThreadNeedsAttentionNotificationBestEffort(harness.deps, {
+          childThread: child,
+          parentThreadId: parent.id,
+          interactionId,
+          blockerSummary: null,
+        });
+
+      for (const row of [old, expired, other]) await notify(row.id);
+      expect(
+        listQueuedThreadMessages(harness.db, parent.id, {
+          includeClaimed: true,
+        }),
+      ).toEqual([]);
+
+      const submitted = ({
+        command,
+      }: {
+        command: { type: string; threadId?: string };
+      }) => command.type === "turn.submit" && command.threadId === parent.id;
+
+      await expect(
+        waitForQueuedCommand(harness, submitted, 100),
+      ).rejects.toThrow("Timed out waiting for queued command");
+      await notify(replacement.id);
+      await waitForQueuedCommand(harness, submitted);
+    });
+  });
+
+  it("notifies a nested parent once without copying sensitive approval details", async () => {
     await withTestHarness(async (harness) => {
       const { host, session } = seedHostSession(harness.deps, {
         id: "host-child-needs-attention",
@@ -623,8 +769,11 @@ describe("internal interactive request lifecycle", () => {
         projectId: project.id,
       });
 
+      const root = seedThread(harness.deps, { projectId: project.id });
+
       const parentThread = seedThread(harness.deps, {
         environmentId: parentEnvironment.id,
+        parentThreadId: root.id,
         projectId: project.id,
         title: "Project coordinator",
       });
@@ -675,11 +824,7 @@ describe("internal interactive request lifecycle", () => {
       const expectedText = renderTemplate(
         "systemMessageChildThreadNeedsAttention",
         {
-          blockerSummary: [
-            "Blocked on command approval:",
-            "Command: git push",
-            "Cwd: /tmp/project",
-          ].join("\n"),
+          blockerSummary: "Waiting for command approval.",
           threadMention,
         },
       );

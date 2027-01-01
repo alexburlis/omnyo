@@ -104,6 +104,7 @@ import {
   type ThreadCreateServiceRequestInput,
   type ThreadCreateServiceRequest,
 } from "./thread-create-request.js";
+import { childLaunchPermissionMode } from "./thread-execution-plan.js";
 import { resolveDispatchAuthor } from "./dispatch-author.js";
 import {
   deriveForkTitle,
@@ -1582,6 +1583,16 @@ export async function createThreadFromRequest(
       "fork_source_session_unavailable",
       "Cannot fork: source has no active session to clone",
     );
+  }
+
+  if (
+    request.launchedByThreadId &&
+    request.origin !== "plugin" &&
+    !options.privateId
+  ) {
+    const mode = childLaunchPermissionMode(deps, request);
+
+    if (mode !== undefined) request.permissionMode = mode;
   }
 
   const createArgs = {

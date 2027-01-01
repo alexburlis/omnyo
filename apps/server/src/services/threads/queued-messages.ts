@@ -72,6 +72,7 @@ import {
   storedQueuedThreadMessageRequestedBy,
   toThreadQueuedMessage,
 } from "./thread-queued-messages.js";
+import { childMessageExecutionInput } from "./thread-execution-plan.js";
 import { buildExecutionOptions } from "./thread-commands.js";
 import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import {
@@ -351,9 +352,11 @@ export async function prepareQueuedMessageAcceptance(
     ownerUserId: threadOwnerUserId,
   });
 
-  const execution = await buildExecutionOptions(deps, payload, {
-    threadId: thread.id,
-  });
+  const execution = await buildExecutionOptions(
+    deps,
+    args.protectedResume ? payload : childMessageExecutionInput(deps, args),
+    { threadId: thread.id },
+  );
 
   const queuedEnv =
     thread.environmentId === null

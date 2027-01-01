@@ -5,7 +5,6 @@ import {
   type HostDaemonInteractiveRequest,
   type HostDaemonInternalSchema,
 } from "@omnyo/host-daemon-contract";
-import { formatPendingInteractionSubjectDetailLines } from "@omnyo/domain/core-ui";
 import type { PendingInteraction, Thread } from "@omnyo/domain";
 import {
   isApprovalPendingInteractionPayload,
@@ -19,7 +18,6 @@ import {
   hasStoredTurnStarted,
   type DbQueryConnection,
 } from "@omnyo/db";
-import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import { parseStoredTurnRequestEvent } from "../services/threads/thread-events.js";
 import {
   isParentNotifiableChildThread,
@@ -45,13 +43,6 @@ interface RequestChildThreadNeedsAttentionNotificationArgs {
   blockerSummary: string | null;
   interaction: PendingInteraction;
 }
-
-const CHILD_THREAD_BLOCKER_SUMMARY_MAX_LINES = 4;
-
-const CHILD_THREAD_BLOCKER_SUMMARY_MAX_CHARS = 700;
-
-const CHILD_THREAD_BLOCKER_SUMMARY_TRUNCATION_MARKER =
-  "\n[... summary truncated ...]";
 
 function pendingInteractionBlockerLabel(
   interaction: PendingInteraction,
@@ -87,51 +78,11 @@ function pendingInteractionBlockerLabel(
   }
 }
 
-function truncateChildThreadBlockerSummary(summary: string): string {
-  if (summary.length <= CHILD_THREAD_BLOCKER_SUMMARY_MAX_CHARS) {
-    return summary;
-  }
-
-  const retainedLength = Math.max(
-    0,
-    CHILD_THREAD_BLOCKER_SUMMARY_MAX_CHARS -
-      CHILD_THREAD_BLOCKER_SUMMARY_TRUNCATION_MARKER.length,
-  );
-
-  return `${sliceUtf16Head(summary, retainedLength).trimEnd()}${CHILD_THREAD_BLOCKER_SUMMARY_TRUNCATION_MARKER}`;
-}
-
-function pluginFormTitleLines(interaction: PendingInteraction): string[] {
-  const { payload } = interaction;
-
-  return isApprovalPendingInteractionPayload(payload) ||
-    isUserQuestionPendingInteractionPayload(payload)
-    ? []
-    : [payload.title];
-}
-
 export function buildChildThreadBlockerSummary(
   interaction: PendingInteraction,
-): string | null {
-  const detailLines = formatPendingInteractionSubjectDetailLines(interaction);
-
-  const details = (
-    detailLines.length > 0 ? detailLines : pluginFormTitleLines(interaction)
-  )
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .slice(0, CHILD_THREAD_BLOCKER_SUMMARY_MAX_LINES);
-
-  if (details.length === 0) {
-    return null;
-  }
-
-  return truncateChildThreadBlockerSummary(
-    [
-      `Blocked on ${pendingInteractionBlockerLabel(interaction)}:`,
-      ...details,
-    ].join("\n"),
-  );
+): string {
+  // SAFETY: Command arguments, paths and form contents belong only on the interactive card.
+  return `Waiting for ${pendingInteractionBlockerLabel(interaction)}.`;
 }
 
 export function resolveTurnInteractionSenderThreadId(
@@ -175,6 +126,41 @@ function resolveInteractionNoticeRecipientThreadId(
   return thread.parentThreadId;
 }
 
+function visibleChat(thread: Thread): boolean {
+  return (
+    thread.visibility === "visible" &&
+    thread.deletedAt === null &&
+    thread.archivedAt === null &&
+    thread.shelvedAt === null &&
+    !thread.pluginHome
+  );
+}
+
+function hasDirectApprovalCard(
+  db: DbQueryConnection,
+  child: Thread & { ownerUserId: string },
+  recipientThreadId: string,
+  interaction: PendingInteraction,
+): boolean {
+  if (
+    !isApprovalPendingInteractionPayload(interaction.payload) ||
+    interaction.payload.subject.kind === "plan" ||
+    child.parentThreadId !== recipientThreadId ||
+    child.originKind !== null ||
+    !visibleChat(child)
+  )
+    return false;
+
+  const parent = getThread(db, recipientThreadId);
+
+  return (
+    parent !== null &&
+    parent.parentThreadId === null &&
+    parent.ownerUserId === child.ownerUserId &&
+    visibleChat(parent)
+  );
+}
+
 function requestChildThreadNeedsAttentionNotification(
   deps: AppDeps,
   args: RequestChildThreadNeedsAttentionNotificationArgs,
@@ -191,9 +177,17 @@ function requestChildThreadNeedsAttentionNotification(
     args.interaction,
   );
 
-  if (recipientThreadId === null) {
+  // INVARIANT: The composer already shows the original approval for a visible direct child.
+  if (
+    recipientThreadId === null ||
+    hasDirectApprovalCard(
+      deps.db,
+      childThread,
+      recipientThreadId,
+      args.interaction,
+    )
+  )
     return;
-  }
 
   deferAfterResponse({
     config: deps.config,
@@ -207,6 +201,7 @@ function requestChildThreadNeedsAttentionNotification(
     work: () =>
       queueChildThreadNeedsAttentionNotificationBestEffort(deps, {
         blockerSummary: args.blockerSummary,
+        interactionId: args.interaction.id,
         childThread,
         parentThreadId: recipientThreadId,
       }),

@@ -857,6 +857,150 @@ describe("child chat questions", () => {
     });
   });
 
+  it("checks obsolescence before forwarding child questions and waits only for live required questions", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        environment,
+        project,
+        thread: parent,
+      } = seedThreadFixture(harness, { thread: { status: "idle" } });
+
+      seedThreadRuntimeState(harness.deps, {
+        threadId: parent.id,
+        environmentId: environment.id,
+        providerThreadId: "provider-parent",
+      });
+
+      const child = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: parent.id,
+        launchedByThreadId: parent.id,
+      });
+
+      const commit = "a".repeat(40);
+      harness.deps.getRunningCoordinatorCommit = () => commit;
+
+      const retired = {
+        ...question,
+        prompt: "Already resolved?",
+        mode: "required",
+        obsoleteWhen: [`coordinator-commit:${commit}`],
+      };
+
+      const invalid = await command(harness, child.id, {
+        action: "open",
+        questions: [
+          question,
+          { ...retired, obsoleteWhen: ["http:https://example.com/health"] },
+        ],
+      });
+
+      expect(invalid.status).toBe(400);
+
+      const all = await command(harness, child.id, {
+        action: "open",
+        questions: [retired],
+      });
+
+      expect(all.status).toBe(200);
+      expect(threadAttentionResultSchema.parse(all.body)).toMatchObject({
+        questions: [],
+        routedToThreadId: null,
+      });
+      expect(
+        listQueuedThreadCommands(harness, "turn.submit", parent.id),
+      ).toHaveLength(0);
+
+      const mixed = await command(harness, child.id, {
+        action: "open",
+        questions: [retired, question],
+      });
+
+      expect(mixed.status).toBe(200);
+      expect(threadAttentionResultSchema.parse(mixed.body)).toMatchObject({
+        questions: [],
+        routedToThreadId: parent.id,
+      });
+
+      const commands = listQueuedThreadCommands(
+        harness,
+        "turn.submit",
+        parent.id,
+      );
+
+      expect(commands).toHaveLength(1);
+      expect(JSON.stringify(commands)).toContain("Which direction?");
+      expect(JSON.stringify(commands)).not.toContain("Already resolved?");
+      expect(storedQuestions(harness, child.id)).toEqual([]);
+
+      const view = await harness.app.request(
+        `/api/v1/threads?threadIds=${child.id}`,
+      );
+
+      const [entry] = threadListEntrySchema.array().parse(await view.json());
+      expect(entry?.id).toBe(child.id);
+      expect(
+        entry?.work?.waits.some((wait) => wait.reason === "Waiting for parent"),
+      ).toBe(false);
+    });
+  });
+
+  it("never forwards a question to a former parent if ownership changes during the check", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        environment,
+        project,
+        thread: parent,
+      } = seedThreadFixture(harness, { thread: { status: "idle" } });
+
+      seedThreadRuntimeState(harness.deps, {
+        threadId: parent.id,
+        environmentId: environment.id,
+        providerThreadId: "provider-parent",
+      });
+
+      const child = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: parent.id,
+      });
+
+      const replacement = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      harness.deps.getLiveWebCommit = async () => {
+        harness.db
+          .update(threads)
+          .set({ parentThreadId: replacement.id })
+          .where(eq(threads.id, child.id))
+          .run();
+
+        return null;
+      };
+
+      const opened = await command(harness, child.id, {
+        action: "open",
+        questions: [
+          { ...question, obsoleteWhen: ["web-commit:" + "b".repeat(40)] },
+        ],
+      });
+
+      expect(opened.status).toBe(409);
+
+      for (const recipient of [parent, replacement]) {
+        expect(
+          listQueuedThreadCommands(harness, "turn.submit", recipient.id),
+        ).toEqual([]);
+        expect(listQueuedThreadMessages(harness.db, recipient.id)).toEqual([]);
+      }
+
+      expect(storedQuestions(harness, child.id)).toEqual([]);
+    });
+  });
+
   it("asks the parent chat instead of the owner", async () => {
     await withTestHarness(async (harness) => {
       const {

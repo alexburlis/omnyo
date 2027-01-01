@@ -81,6 +81,18 @@ export default async function plugin(api: PluginApi) {
 
       const parentThreadId: unknown = result.routedToThreadId;
 
+      if (
+        parentThreadId === null &&
+        input.questions.every((item) => item.obsoleteWhen?.length) &&
+        result.questions.every((question) => question.state === "withdrawn")
+      )
+        return JSON.stringify({
+          questions: result.questions,
+          delivery: "obsolete",
+          instruction:
+            "These questions are already obsolete. No answer is coming. Recheck the current state and continue within existing authority. No permission was granted.",
+        });
+
       if (typeof parentThreadId === "string")
         return JSON.stringify({
           questions: [],
