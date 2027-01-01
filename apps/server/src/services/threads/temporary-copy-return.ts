@@ -35,7 +35,10 @@ import { ApiError } from "../../errors.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { audienceForThread } from "../../ws/audience.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/environment-provider-ids.js";
-import { getExplicitClaim } from "../inbox/explicit-dispatch.js";
+import {
+  getExplicitClaim,
+  getOpenExplicitWait,
+} from "../inbox/explicit-dispatch.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import {
   isServerMoveFrozen,
@@ -316,6 +319,7 @@ function hasPendingWork(deps: ReturnDeps, threadId: string): boolean {
 
   return (
     Boolean(getThreadStartupContext(db, threadId)) ||
+    Boolean(getOpenExplicitWait(db, threadId)) ||
     Boolean(getExplicitClaim(db, threadId)) ||
     hasThreadUpdateBackgroundWork(db, threadId) ||
     isThreadQueueAutoSendPaused(db, threadId) ||
