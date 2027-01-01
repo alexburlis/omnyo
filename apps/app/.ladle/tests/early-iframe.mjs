@@ -272,6 +272,50 @@ async function check(browser, server, analysis, mode) {
         };
       }, start);
 
+      if (process.argv.includes("--layout"))
+        console.log(
+          "layout",
+          JSON.stringify(
+            await message.evaluate((node) => {
+              const layout = [];
+
+              for (let child = node; child; child = child.parentElement) {
+                const { x, y, width, height } = child.getBoundingClientRect();
+                const style = getComputedStyle(child);
+
+                if (
+                  child === node ||
+                  style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
+                  child.hasAttribute("data-message-column")
+                )
+                  layout.push([
+                    x,
+                    y,
+                    width,
+                    height,
+                    style.backgroundColor,
+                    style.color,
+                    style.fontSize,
+                    style.lineHeight,
+                    style.borderRadius,
+                  ]);
+              }
+
+              return [
+                innerWidth,
+                innerHeight,
+                layout,
+                Array.from(
+                  document.querySelectorAll("[data-message-column]"),
+                ).map((c) => {
+                  const b = c.getBoundingClientRect();
+
+                  return [b.x, b.y, b.width, b.height];
+                }),
+              ];
+            }),
+          ),
+        );
       console.log("profile", JSON.stringify({ bytes, ...phases, elapsed }));
     }
 

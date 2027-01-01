@@ -9,6 +9,8 @@ import "@omnyo/shared-ui/icon-extended";
 import { installStoryApiResponses } from "../story-shell-stubs";
 import { initializePreferredTheme } from "@/hooks/useTheme";
 import { AppRoutes } from "@/App";
+import { SplitWorkspaceRoute } from "@/views/SplitWorkspaceRouteSplit";
+import { LazyThreadDetailView } from "@/views/thread-detail/LazyThreadDetailView";
 import { AppToaster } from "@/components/AppToaster";
 import {
   AppCommandProvider,
@@ -42,6 +44,11 @@ import "@/app-entry.css";
 import "@/platform-behavior.css";
 
 initializePreferredTheme();
+
+// INVARIANT: The sample uses a memory router, so the browser URL cannot trigger App's initial thread route preload.
+void SplitWorkspaceRoute.preload();
+
+void LazyThreadDetailView.preload();
 
 const entry = getThreadRoutePath({
   projectId: SHELL_STORY_SCOPED_PROJECT_ID,
