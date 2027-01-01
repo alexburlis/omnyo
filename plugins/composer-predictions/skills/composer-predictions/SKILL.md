@@ -17,11 +17,14 @@ Before requesting model work or opening references, inspect cached state:
 
 ## Same chat vs Fixed Codex
 
-- **Same chat** reads two drafts from the current agent's normal turn via
+- **Same chat** reads up to two drafts from the current agent's normal turn via
   `report_chat_outcome` before the final reply text (or
   `omnyo composer-predictions report --report-stdin` when unavailable on resumed
   Codex sessions). Send `{report, suggestedReply, alternateReply}` together with
-  the two drafts **outside** `report`:
+  both draft fields **outside** `report`. Prefer an actionable goal and a way
+  to verify it. Ask a question only when the answer changes the next step.
+  Use null for an unnecessary alternative and for both drafts when no useful
+  next step remains.
   - Completed work: `status`, `kind` (`"action"` for a verified change/operation,
     `"informational"` for a delivered answer/review), `outcome` (≤ 140 chars),
     `evidence` (≤ 140 chars). Aim ≤ 80 chars, no SHAs/paths/URLs/commands/HTTP

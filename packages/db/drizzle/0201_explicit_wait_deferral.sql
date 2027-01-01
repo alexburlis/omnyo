@@ -1,0 +1,1 @@
+ALTER TABLE `thread_waits` ADD `explicit_waiting_on` text;

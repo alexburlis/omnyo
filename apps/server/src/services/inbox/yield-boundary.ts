@@ -27,6 +27,7 @@ import {
   isServerMoveFrozen,
   isServerMoveSnapshotFenced,
 } from "../server-move/freeze-state.js";
+import { collectAfterCommit } from "../lib/after-commit.js";
 import { getOpenMaintenanceRequest } from "../threads/maintenance-run.js";
 import { getOpenTurnMark, insertTurnMark } from "./store.js";
 
@@ -188,120 +189,127 @@ export async function proposeYield(
   if (reached !== "reached")
     return rejected("The event stream is not current.");
 
-  return db.transaction(
-    (tx) => {
-      const thread = getThread(tx, threadId);
-      const openMark = getOpenTurnMark(tx, threadId);
+  const collected = collectAfterCommit(() =>
+    db.transaction(
+      (tx) => {
+        const thread = getThread(tx, threadId);
+        const openMark = getOpenTurnMark(tx, threadId);
 
-      const providerContinuation =
-        openMark === null &&
-        isUnmarkedProviderContinuationTurn(tx, threadId, turnId);
+        const providerContinuation =
+          openMark === null &&
+          isUnmarkedProviderContinuationTurn(tx, threadId, turnId);
 
-      if (
-        signal.aborted ||
-        isServerMoveFrozen(db) ||
-        isServerMoveSnapshotFenced(db) ||
-        readDaemonEventReceiptIndex(tx, key) < eventsThrough ||
-        thread?.providerId !== "codex" ||
-        thread.status !== "active" ||
-        thread.archivedAt !== null ||
-        thread.deletedAt !== null ||
-        isPrivateBotThread(tx, threadId) ||
-        !thread.environmentId ||
-        getEnvironment(tx, thread.environmentId)?.hostId !== hostId ||
-        getLastStoredProviderThreadId(tx, threadId) !==
-          origin.providerThreadId ||
-        getActiveStoredTurnId(tx, threadId) !== turnId ||
-        (openMark?.turnId !== turnId && !providerContinuation)
-      )
-        return rejected("This root turn is not eligible to yield.");
-
-      const latest = tx
-        .select()
-        .from(events)
-        .where(
-          and(
-            eq(events.threadId, threadId),
-            inArray(events.type, [
-              "turn/started",
-              "turn/input/accepted",
-              "client/turn/requested",
-              "item/started",
-              "item/completed",
-              "turn/completed",
-              "system/thread/interrupted",
-            ]),
-          ),
+        if (
+          signal.aborted ||
+          isServerMoveFrozen(db) ||
+          isServerMoveSnapshotFenced(db) ||
+          readDaemonEventReceiptIndex(tx, key) < eventsThrough ||
+          thread?.providerId !== "codex" ||
+          thread.status !== "active" ||
+          thread.archivedAt !== null ||
+          thread.deletedAt !== null ||
+          isPrivateBotThread(tx, threadId) ||
+          !thread.environmentId ||
+          getEnvironment(tx, thread.environmentId)?.hostId !== hostId ||
+          getLastStoredProviderThreadId(tx, threadId) !==
+            origin.providerThreadId ||
+          getActiveStoredTurnId(tx, threadId) !== turnId ||
+          (openMark?.turnId !== turnId && !providerContinuation)
         )
-        .orderBy(desc(events.sequence))
-        .limit(1)
-        .get();
+          return rejected("This root turn is not eligible to yield.");
 
-      if (latest?.type !== "item/started") return rejected("Stale yield call.");
+        const latest = tx
+          .select()
+          .from(events)
+          .where(
+            and(
+              eq(events.threadId, threadId),
+              inArray(events.type, [
+                "turn/started",
+                "turn/input/accepted",
+                "client/turn/requested",
+                "item/started",
+                "item/completed",
+                "turn/completed",
+                "system/thread/interrupted",
+              ]),
+            ),
+          )
+          .orderBy(desc(events.sequence))
+          .limit(1)
+          .get();
 
-      const evidence = {
-        threadId,
-        turnId,
-        callId,
-        sessionId,
-        instanceId,
-        hostId,
-        origin,
-        sequence: latest.sequence,
-      };
+        if (latest?.type !== "item/started")
+          return rejected("Stale yield call.");
 
-      if (
-        !currentSession(tx, evidence) ||
-        !matchingCall(latest, evidence, "pending") ||
-        !isDeepStrictEqual(
-          JSON.parse(latest.data).item.arguments,
-          request.arguments,
+        const evidence = {
+          threadId,
+          turnId,
+          callId,
+          sessionId,
+          instanceId,
+          hostId,
+          origin,
+          sequence: latest.sequence,
+        };
+
+        if (
+          !currentSession(tx, evidence) ||
+          !matchingCall(latest, evidence, "pending") ||
+          !isDeepStrictEqual(
+            JSON.parse(latest.data).item.arguments,
+            request.arguments,
+          )
         )
-      )
-        return rejected("The call does not belong to this session.");
+          return rejected("The call does not belong to this session.");
 
-      const competitor = tx
-        .select({ id: events.id })
-        .from(events)
-        .where(
-          and(
-            eq(events.threadId, threadId),
-            eq(events.turnId, turnId),
-            eq(events.type, "item/started"),
-            inArray(events.itemKind, [
-              "toolCall",
-              "commandExecution",
-              "fileChange",
-              "delegation",
-            ]),
-            sql`${events.sequence} < ${latest.sequence} AND NOT EXISTS (
+        const competitor = tx
+          .select({ id: events.id })
+          .from(events)
+          .where(
+            and(
+              eq(events.threadId, threadId),
+              eq(events.turnId, turnId),
+              eq(events.type, "item/started"),
+              inArray(events.itemKind, [
+                "toolCall",
+                "commandExecution",
+                "fileChange",
+                "delegation",
+              ]),
+              sql`${events.sequence} < ${latest.sequence} AND NOT EXISTS (
          SELECT 1 FROM events AS finished WHERE finished.thread_id=${events.threadId}
          AND finished.turn_id=${events.turnId} AND finished.item_id=${events.itemId}
          AND finished.type='item/completed' AND finished.sequence>${events.sequence})`,
-          ),
-        )
-        .limit(1)
-        .get();
+            ),
+          )
+          .limit(1)
+          .get();
 
-      if (competitor) return rejected("Another call is still running.");
+        if (competitor) return rejected("Another call is still running.");
 
-      const reply = register(tx, evidence, request.arguments);
+        const reply = register(tx, evidence, request.arguments);
 
-      if (providerContinuation && reply.success) {
-        insertTurnMark(tx, {
-          threadId,
-          turnId,
-          waitId: null,
-          waitGeneration: null,
-          evaluation: false,
-          now: Date.now(),
-        });
-      }
+        if (providerContinuation && reply.success) {
+          insertTurnMark(tx, {
+            threadId,
+            turnId,
+            waitId: null,
+            waitGeneration: null,
+            evaluation: false,
+            now: Date.now(),
+          });
+        }
 
-      return reply;
-    },
-    { behavior: "immediate" },
+        return reply;
+      },
+      { behavior: "immediate" },
+    ),
   );
+
+  for (const action of collected.actions) action();
+
+  return collected.result;
 }
 
 export function hasConfirmedYield(

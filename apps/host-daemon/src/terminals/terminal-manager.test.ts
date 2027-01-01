@@ -1542,6 +1542,145 @@ describe("TerminalManager", () => {
     );
   });
 
+  it("pins retained exited terminals past expiry and unretained eviction caps without starving unretained terminals", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const harness = createHarnessWithOptions({
+        exitedRetentionMs: 60_000,
+        maxExitedTerminals: 1,
+        maxExitedScrollbackBytes: 8,
+        onSendMessage: () => undefined,
+        resolveShell: async () => "/bin/zsh",
+      });
+
+      harness.manager.setRetainedTerminals(["term-retained"]);
+      const retained = await openTerminalWithId(harness, "term-retained");
+      retained.emitData("retained output\n");
+      retained.emitExit(0);
+
+      const first = await openTerminalWithId(harness, "term-first");
+      first.emitData("first\n");
+      first.emitExit(0);
+      const second = await openTerminalWithId(harness, "term-second");
+      second.emitData("second\n");
+      second.emitExit(0);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      await attachTerminal(harness, {
+        requestId: "attach-retained",
+        terminalId: "term-retained",
+      });
+      await attachTerminal(harness, {
+        requestId: "attach-first",
+        terminalId: "term-first",
+      });
+      await attachTerminal(harness, {
+        requestId: "attach-second",
+        terminalId: "term-second",
+      });
+
+      expect(harness.messages).toContainEqual({
+        type: "terminal.replay",
+        requestId: "attach-retained",
+        terminalId: "term-retained",
+        chunks: [textChunk("retained output\n", 0)],
+        replayStartSeq: 0,
+        nextSeq: 1,
+      });
+      expect(harness.messages).toContainEqual(
+        terminalNotFoundError({
+          requestId: "attach-first",
+          terminalId: "term-first",
+        }),
+      );
+      expect(harness.messages).toContainEqual(
+        terminalNotFoundError({
+          requestId: "attach-second",
+          terminalId: "term-second",
+        }),
+      );
+
+      harness.manager.setRetainedTerminals([]);
+      await vi.advanceTimersByTimeAsync(59_000);
+      await attachTerminal(harness, {
+        requestId: "attach-grace",
+        terminalId: "term-retained",
+      });
+      expect(harness.messages).toContainEqual({
+        type: "terminal.replay",
+        requestId: "attach-grace",
+        terminalId: "term-retained",
+        chunks: [textChunk("retained output\n", 0)],
+        replayStartSeq: 0,
+        nextSeq: 1,
+      });
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await attachTerminal(harness, {
+        requestId: "attach-after-unretain",
+        terminalId: "term-retained",
+      });
+      expect(harness.messages).toContainEqual(
+        terminalNotFoundError({
+          requestId: "attach-after-unretain",
+          terminalId: "term-retained",
+        }),
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels expiry when retaining an already-exited terminal and clears retained IDs on dispose", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const harness = createHarnessWithOptions({
+        exitedRetentionMs: 60_000,
+        onSendMessage: () => undefined,
+        resolveShell: async () => "/bin/zsh",
+      });
+
+      const pty = await openTerminalWithId(harness, "term-late-retain");
+      pty.emitData("done\n");
+      pty.emitExit(0);
+      expect(vi.getTimerCount()).toBe(1);
+
+      harness.manager.setRetainedTerminals(["term-late-retain"]);
+      expect(vi.getTimerCount()).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      await attachTerminal(harness, {
+        requestId: "attach-late-retained",
+        terminalId: "term-late-retain",
+      });
+      expect(harness.messages).toContainEqual({
+        type: "terminal.replay",
+        requestId: "attach-late-retained",
+        terminalId: "term-late-retain",
+        chunks: [textChunk("done\n", 0)],
+        replayStartSeq: 0,
+        nextSeq: 1,
+      });
+
+      harness.manager.dispose();
+
+      const afterDispose = await openTerminalWithId(
+        harness,
+        "term-late-retain",
+      );
+
+      afterDispose.emitData("again\n");
+      afterDispose.emitExit(0);
+      expect(vi.getTimerCount()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("answers primary device attribute queries without replaying them", async () => {
     const harness = createHarness();
     const pty = await openTerminal(harness);

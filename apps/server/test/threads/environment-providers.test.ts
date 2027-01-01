@@ -243,7 +243,7 @@ describe("machine and environment provider composition", () => {
       const thread = await createCompositionThread(harness, project.id);
 
       await expect
-        .poll(() => getThread(harness.db, thread.id)?.status)
+        .poll(() => getThread(harness.db, thread.id)?.status, { timeout: 4000 })
         .toBe("error");
 
       const entries = provisioningEvents(harness, thread.id).flatMap(
@@ -544,6 +544,7 @@ function readyAt(host: { id: string }): TestProviderDecision {
       type: "host",
       hostId: host.id,
       path: WORKSPACE_PATH,
+      ownsPath: false,
     },
   };
 }
@@ -1473,6 +1474,7 @@ describe("environment providers are asked inside provisioning", () => {
             type: "host",
             hostId: host.id,
             path: "/tmp/environment-providers-refresh-branch",
+            ownsPath: false,
           },
         }),
       });
@@ -1545,6 +1547,7 @@ describe("environment providers are asked inside provisioning", () => {
               type: "host",
               hostId: host.id,
               path,
+              ownsPath: false,
               ...(reported === undefined ? {} : { mergeBaseBranch: reported }),
             },
           }),

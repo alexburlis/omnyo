@@ -313,6 +313,7 @@ describe("continue a shared thread in the caller's own chat", () => {
         throw new Error("Expected thread start");
       expect(start.command.fork).toBeUndefined();
       expect(start.command.input.at(-1)).toEqual({
+        submissionId: continuationRequest.submissionId,
         type: "text",
         text: "Use that discussion to help me.",
         mentions: [],

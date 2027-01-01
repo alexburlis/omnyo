@@ -1678,6 +1678,30 @@ describe("acp bridge", () => {
     ).resolves.toBe("electron-run-as-node:missing");
   });
 
+  it("passes the exact thread context through a real child shell", async () => {
+    const { appThreadId, providerThreadId } = await env.startThread({
+      envVars: {
+        OMNYO_PROJECT_ID: "project",
+        OMNYO_THREAD_ID: "spoofed",
+        OMNYO_ENVIRONMENT_ID: "worker",
+        OMNYO_SERVER_URL: "http://127.0.0.1:1234",
+        OMNYO_INTERNAL_TEST: "must not pass",
+      },
+    });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "echo-shell-context", mentions: [] }],
+    });
+    await expect(
+      env.waitFor(
+        () => env.agentMessageTexts().find((t) => t.startsWith("shell:")),
+        "shell context",
+      ),
+    ).resolves.toBe(
+      "shell:project|" + appThreadId + "|worker|http://127.0.0.1:1234|",
+    );
+  });
+
   it("warns and launches the family id when a reasoning variant is missing", async () => {
     chmodSync(FAKE_AGENT_PATH, 0o755);
 

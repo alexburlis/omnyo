@@ -1,13 +1,18 @@
+import { getReturnedStart, acceptsReturnedStart } from "./overflow-recovery.js";
 import {
   canAdmitExplicitStart,
+  diagnoseExplicitStartDeferral,
   prepareExplicitResume,
   withPendingOwnerSend,
   type ExplicitStart,
 } from "./explicit-resume.js";
 import {
   claimExplicitDispatch,
+  clearExplicitWaitDeferral,
   getExplicitClaim,
+  getOpenExplicitWait,
   prepareExplicitDispatch,
+  recordExplicitWaitDeferral,
 } from "../inbox/explicit-dispatch.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import { assertIdlePlacement } from "./idle-move-state.js";
@@ -448,9 +453,61 @@ export async function dispatchExplicitResume(
 ): Promise<"dispatched" | "deferred"> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      if (getReturnedStart(deps.db, threadId)) return "deferred";
+
+      const previousWaitingOn =
+        getOpenExplicitWait(deps.db, threadId)?.explicitWaitingOn ?? null;
+
       const prepared = prepareExplicitResume(deps, threadId);
 
-      if (!prepared) return "deferred";
+      if (!prepared) {
+        const wait = getOpenExplicitWait(deps.db, threadId);
+
+        if (
+          wait &&
+          (wait.explicitPhase === "waiting" || wait.explicitPhase === "claimed")
+        ) {
+          const kind = getExplicitClaim(deps.db, threadId)?.kind ?? "automatic";
+          const now = Date.now();
+
+          const ready = prepareExplicitDispatch(deps.db, {
+            deps,
+            threadId,
+            kind,
+            now,
+          });
+
+          if (ready.kind === "prepared") {
+            const thread = getThread(deps.db, threadId);
+
+            const waitingOn = thread
+              ? diagnoseExplicitStartDeferral(deps, deps.db, thread, kind, now)
+              : null;
+
+            if (waitingOn !== null) {
+              recordExplicitWaitDeferral(deps, {
+                threadId,
+                waitId: ready.waitId,
+                generation: ready.generation,
+                waitingOn,
+                sendAt: null,
+                now,
+              });
+            }
+          } else if (
+            ready.kind === "blocked" &&
+            wait.explicitWaitingOn != null
+          ) {
+            clearExplicitWaitDeferral(deps, {
+              threadId,
+              waitId: wait.id,
+              now,
+            });
+          }
+        }
+
+        return "deferred";
+      }
 
       const outcome = await runDispatchAttempt(
         deps,
@@ -471,6 +528,17 @@ export async function dispatchExplicitResume(
 
       if (outcome.kind === "queued")
         throw new Error("An explicit resume cannot be queued");
+
+      if (outcome.kind === "dispatched" && previousWaitingOn !== null) {
+        deps.logger.info(
+          {
+            threadId,
+            waitId: prepared.start.prepared.waitId,
+            previousWaitingOn,
+          },
+          "Explicit wait resume admitted after deferral",
+        );
+      }
 
       return outcome.kind;
     } catch (error) {
@@ -585,6 +653,8 @@ async function runDispatchAttempt(
     );
 
   if (args.source.kind === "operation") {
+    if (getReturnedStart(deps.db, thread.id)) requireImmediateRequest();
+
     return runOperationDispatch(deps, args, args.source);
   }
 
@@ -841,7 +911,25 @@ async function runDispatchAttempt(
     waitingOn: QueuedMessageWaitingOn,
     sendAt: number | null,
   ): DispatchRunOutcome => {
-    if (explicit) return { kind: "deferred" };
+    if (explicit) {
+      const recorded = recordExplicitWaitDeferral(deps, {
+        threadId: thread.id,
+        waitId: explicit.prepared.waitId,
+        generation: explicit.prepared.generation,
+        waitingOn,
+        sendAt,
+      });
+
+      if (
+        waitingOn.kind === "plugin" &&
+        recorded.previousWaitingOn?.kind === "plugin" &&
+        recorded.previousWaitingOn.pluginId === waitingOn.pluginId
+      ) {
+        noteDispatchRequeued(thread.id, waitingOn.pluginId);
+      }
+
+      return { kind: "deferred" };
+    }
 
     if (needsImmediateRequest) requireImmediateRequest();
 
@@ -1327,6 +1415,17 @@ async function runDispatchAttempt(
 
   const checkAdmission = async () => {
     if (failedDestination()) return;
+
+    if (
+      !acceptsReturnedStart(
+        getReturnedStart(deps.db, thread.id),
+        claimed?.[0]?.id,
+      )
+    ) {
+      continued.outcome = waitOn({ kind: "thread-busy" }, null);
+
+      return;
+    }
 
     if (sendNow || !hasMessageDispatchHooks()) {
       await continueThroughCoreWaits();
@@ -1930,6 +2029,14 @@ async function admitPendingThread(
     startingThread = deps.db.transaction(
       (tx) => {
         checkWorkAttempt(deps.db, args.thread.id, tx);
+
+        if (
+          !acceptsReturnedStart(
+            getReturnedStart(tx, args.thread.id),
+            claimedRow?.id,
+          )
+        )
+          throw new PendingThreadAdmissionLost();
 
         if (args.recovery)
           assertCheckoutResumeCurrent(tx, args.thread, args.recovery);

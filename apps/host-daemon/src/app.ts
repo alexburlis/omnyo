@@ -43,6 +43,7 @@ import {
 import { startEventLoopStallMonitor } from "./event-loop-stall-monitor.js";
 import { startMachineMonitor } from "./machine-monitor.js";
 import { startHostDaemonHealthMonitor } from "./host-daemon-health-monitor.js";
+import { bindCliSession } from "@omnyo/config/cli";
 import { startLocalApiServer, type LocalApiServer } from "./local-api.js";
 import type { HostDaemonLocalApiConfig } from "./local-api-config.js";
 import type { HostDaemonLogger } from "./logger.js";
@@ -839,6 +840,9 @@ export async function createHostDaemonApp(
   });
 
   runtimeManager = new RuntimeManager({
+    bindCliSession: process.env.OMNYO_AGENT_ISOLATION_MODE
+      ? undefined
+      : bindCliSession,
     workspaceUnscopedWriterActivity: () =>
       terminalManager.getDirectAccessActivityCount(),
     bridgeBundleDir: options.bridgeBundleDir,
@@ -1477,6 +1481,8 @@ export async function createHostDaemonApp(
       sendServerMessage(response);
     },
     onCatalogRetain: (scopes) => commandMetadata.retain(scopes),
+    onTerminalRetain: (terminalIds) =>
+      terminalManager.setRetainedTerminals(terminalIds),
     onWatchSetReplace: async (message) => {
       if (sharedExecution?.hasProtectedWorkspaces)
         await Promise.all(

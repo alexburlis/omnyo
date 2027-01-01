@@ -10,6 +10,7 @@ for (const name of [
   "window",
   "document",
   "Element",
+  "DOMRect",
   "HTMLElement",
   "HTMLInputElement",
   "Node",

@@ -1,8 +1,11 @@
+import { SESSION_CONTEXT_KEYS } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { redactCredentialText } from "@omnyo/domain";
 import type {
   AgentRuntimeContributedEnvEntry,
   AgentRuntimeShellEnvironment,
 } from "./types.js";
+
+const reserved = new Set<string>([...SESSION_CONTEXT_KEYS, "OMNYO_THREAD_ID"]);
 
 interface ThreadShellEnvironmentArgs {
   environmentId: string;
@@ -77,6 +80,8 @@ export function resolveThreadEnvironment(args: ResolveThreadEnvironmentArgs): {
   );
 
   for (const contribution of args.contributedEnv) {
+    if (reserved.has(contribution.name.toUpperCase())) continue;
+
     const resolvedValue = resolveContributedEnvValue(
       contribution,
       args.baseShellEnv?.OMNYO_SERVER_URL,

@@ -53,7 +53,8 @@ function parseHostRpcRequest(
 
   if (
     message.type === "diagnostics-policy.replace" ||
-    message.type === "command-catalog-retain"
+    message.type === "command-catalog-retain" ||
+    message.type === "terminal.retain"
   )
     return null;
 

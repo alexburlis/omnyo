@@ -23,13 +23,16 @@ import {
 } from "@omnyo/db";
 import {
   chatsWaitingPhrase,
+  describeExplicitWaitDeferral,
   isChatStallReceipt,
   isGenericFailureReason,
   pendingInteractionPayloadSchema,
   projectThreadWork,
   queuedMessageWaitingOnSchema,
   queuedMessageWork,
+  serverUpdateWaitCopy,
   threadLifecycleWork,
+  type QueuedMessageWaitingOn,
   type ThreadActivityState,
   type ThreadChangeKind,
   type ThreadQueuedWork,
@@ -309,6 +312,37 @@ interface PendingWaitCondition {
   label: string;
 }
 
+function explicitDeferralActor(
+  waitingOn: QueuedMessageWaitingOn,
+): ThreadWorkActor {
+  switch (waitingOn.kind) {
+    case "plugin":
+      return {
+        kind: "external",
+        id: waitingOn.pluginId,
+        label:
+          waitingOn.pluginId === "concurrency-limit"
+            ? "Machine capacity"
+            : waitingOn.pluginId,
+      };
+    case "host-offline":
+    case "host-away":
+      return { kind: "external", id: null, label: waitingOn.hostName };
+    case "server-update":
+      return {
+        kind: "external",
+        id: null,
+        label: serverUpdateWaitCopy(waitingOn).actor,
+      };
+    case "bot-policy":
+      return { kind: "external", id: null, label: "Bot policy" };
+    case "interaction":
+      return { kind: "user", id: null, label: "You" };
+    default:
+      return { kind: "external", id: null, label: "Omnyo Inbox" };
+  }
+}
+
 function inboxWaitActor(
   kind: string,
   pending: readonly PendingWaitCondition[],
@@ -368,6 +402,8 @@ function readThreadWorkWaits(
         questionId: threadWaits.questionId,
         deadline: threadWaits.deadline,
         proposalKind: threadWaits.proposalKind,
+        explicitPhase: threadWaits.explicitPhase,
+        explicitWaitingOn: threadWaits.explicitWaitingOn,
       })
       .from(threadWaits)
       .where(
@@ -442,14 +478,23 @@ function readThreadWorkWaits(
     }
 
     for (const row of liveRows) {
+      const explicitDeferral =
+        row.explicitPhase !== null &&
+        row.explicitPhase !== "closed" &&
+        row.explicitWaitingOn !== null
+          ? row.explicitWaitingOn
+          : null;
+
       const wait: ThreadWorkWait = {
         id: row.id,
-        reason:
-          `${row.kind === "report" ? "On you" : "Waiting for"}: ${row.forText}`.slice(
-            0,
-            1000,
-          ),
-        actor: inboxWaitActor(row.kind, pending.get(row.id) ?? []),
+        reason: (explicitDeferral !== null
+          ? describeExplicitWaitDeferral(explicitDeferral)
+          : `${row.kind === "report" ? "On you" : "Waiting for"}: ${row.forText}`
+        ).slice(0, 1000),
+        actor:
+          explicitDeferral !== null
+            ? explicitDeferralActor(explicitDeferral)
+            : inboxWaitActor(row.kind, pending.get(row.id) ?? []),
       };
 
       const waits = waitsByThread.get(row.threadId) ?? [];
@@ -779,7 +824,59 @@ export function buildThreadWorkSummaries(
     if (lifecycle.provisioning !== null)
       evidence.activity.push(lifecycle.provisioning);
 
-    for (const entry of queue.get(source.id) ?? []) {
+    const entries = queue.get(source.id) ?? [];
+
+    const returned = evidence.closed ? null : workFacts.returns.get(source.id);
+
+    const retry =
+      returned && entries.find((entry) => entry.id === returned.messageId);
+
+    const waiting =
+      retry?.waitingOn && retry.failureReason === null
+        ? queuedMessageWaitingOnSchema.parse(JSON.parse(retry.waitingOn))
+        : null;
+
+    const notice =
+      returned?.cleanup ??
+      (waiting?.kind === "plugin"
+        ? {
+            kind: "waiting" as const,
+            title: waiting.reason,
+            detail: "Your message is saved in the original machine’s queue.",
+            retryAt: undefined,
+          }
+        : null);
+
+    if (returned && notice) {
+      const { kind, title, detail, retryAt } = notice;
+      const id = returned.messageId;
+
+      const actor = {
+        kind: "external" as const,
+        id,
+        label: returned.cleanup ? "Workspace cleanup" : "Message queue",
+      };
+
+      const code = "workspace-cleanup";
+
+      (evidence.notices ??= []).push({
+        id,
+        code,
+        title,
+        text: detail,
+        sourceId: source.id,
+        severity: kind === "blocked" ? "warning" : "info",
+        ...(retryAt !== undefined && { retryAt }),
+      });
+
+      if (kind === "blocked")
+        (evidence.blockers ??= []).push({ id, code, reason: title, actor });
+      else evidence.waits.push({ id, reason: title, actor });
+    }
+
+    for (const entry of entries) {
+      if (notice) continue;
+
       if (entry.failureReason !== null) continue;
 
       if (entry.payloadKind === "retry") continue;

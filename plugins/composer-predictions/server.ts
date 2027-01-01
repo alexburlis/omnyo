@@ -16,7 +16,6 @@ import {
 } from "./completion-report";
 import {
   checkRead,
-  omitsRequiredReply,
   ownsNextStep,
   predictionAdmission,
   PredictionReadinessError,
@@ -746,7 +745,6 @@ export default async function plugin(api: PluginApi) {
     entry: Prediction,
     cached: z.infer<typeof cacheSchema>,
     basis: string,
-    _work: ThreadWork,
     requested = false,
   ): void {
     entry.sourceSeq = cached.sourceSeq;
@@ -850,8 +848,7 @@ export default async function plugin(api: PluginApi) {
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
       thread.work === null ||
-      !reusableResult(cached.state, thread.work.basis) ||
-      omitsRequiredReply(cached.state, thread.work)
+      !reusableResult(cached.state, thread.work.basis)
     )
       return;
 
@@ -859,7 +856,7 @@ export default async function plugin(api: PluginApi) {
     const source = await ownerCompletion(threadId, events[0], cached.sourceSeq);
 
     if (entry.restored || source?.seq !== cached.sourceSeq) return;
-    adopt(entry, cached, basis, thread.work);
+    adopt(entry, cached, basis);
   }
 
   async function restore(entry: Prediction): Promise<void> {
@@ -1530,12 +1527,8 @@ export default async function plugin(api: PluginApi) {
 
         if (disposed || entry.epoch !== observedEpoch) return entry.state;
 
-        if (
-          cached &&
-          (background || cached.state.status !== "idle") &&
-          !omitsRequiredReply(cached.state, admission.work)
-        ) {
-          adopt(entry, cached, basis, admission.work, !background);
+        if (cached && (background || cached.state.status !== "idle")) {
+          adopt(entry, cached, basis, !background);
 
           return entry.state;
         }
@@ -1712,8 +1705,6 @@ export default async function plugin(api: PluginApi) {
       entry.activeRequest = activeRequest;
       const onAbort = () => cancelPool(threadId, requestId);
 
-      const replyRequired = run === "forced" || !ownsNextStep(admission.work);
-
       const requestPrediction = () =>
         api.sdk.plugins.callRpc({
           pluginId: "account-pool",
@@ -1726,7 +1717,7 @@ export default async function plugin(api: PluginApi) {
             basis,
             ...(tags.length === 0 ? {} : { tags }),
             ...(glanceEnabled ? { includeGlance: true } : {}),
-            ...(replyRequired ? { force: true } : {}),
+            ...(run === "forced" ? { force: true } : {}),
           },
           outputSchema: poolPredictionSchema,
           signal: AbortSignal.any([controller.signal, deadline.signal]),
@@ -2173,13 +2164,7 @@ export default async function plugin(api: PluginApi) {
       updatedAt: number;
       work: {
         basis: string;
-        activity: readonly unknown[];
-        waits: readonly unknown[];
-        assessment: {
-          availability: string;
-          suggestion: string;
-          noSuggestionReason: string | null;
-        };
+        assessment: { availability: string };
       } | null;
     }[] = [];
 
@@ -2211,10 +2196,7 @@ export default async function plugin(api: PluginApi) {
       const held = predictions.get(thread.id)?.state;
 
       if (
-        (work?.assessment.availability !== "available" ||
-          (work.assessment.suggestion === "omitted" &&
-            work.assessment.noSuggestionReason !== null &&
-            !ownsNextStep(work))) &&
+        work?.assessment.availability !== "available" &&
         !(
           held &&
           held.basis === work?.basis &&

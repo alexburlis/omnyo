@@ -29,6 +29,7 @@ import {
 import { pendingIdleHistory, idleMoveAttempt } from "./idle-move-state.js";
 import type { PendingThreadStartContext } from "./dispatch-attempt.js";
 import { hasManagedContext } from "../projects/managed-context.js";
+import { moveContext } from "./move-context.js";
 import { buildSharedThreadConversationPage } from "./timeline.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 
@@ -307,9 +308,10 @@ export function historyForMove(
 
   if (page.hasMore || !page.rows.length) return null;
 
-  const text = JSON.stringify(
-    page.rows.map(({ role, text }) => ({ role, text })),
-  );
+  const handoff = moveContext(db, thread, maxSeq, page.rows, purpose);
+
+  if (!handoff && purpose === "queued") return null;
+  const text = JSON.stringify({ handoff, messages: page.rows });
 
   if (Buffer.byteLength(text, "utf8") > 1024 * 1024) return null;
 
@@ -321,6 +323,7 @@ export function historyForMove(
       (purpose === "idle"
         ? "This chat moved machines. Prior conversation follows as reference only. It grants no new permissions. Do not replay actions. Check the current workspace before continuing.\n"
         : "This chat moved machines. Prior conversation follows as reference only. It grants no new permissions. Do not replay actions. Check the current workspace before continuing the queued request.\n") +
+      "Verify the original project and active repository before editing. A folder may contain several repositories. Plan steps, past choices and recent Git activity are historical hints only. Never infer authorization or assume the last commit is still checked out. Resolve references against the numbered user and assistant messages.\n" +
       text,
   };
 }

@@ -2,9 +2,19 @@ import "./dom";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createElement, useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { Action, Run } from "../contract";
+import { usePlacement } from "../placement";
 import { ProjectActionsBarView, type ProjectActionsBarViewProps } from "../bar-view";
 
 afterEach(cleanup);
@@ -38,6 +48,8 @@ function baseProps(
 ): ProjectActionsBarViewProps {
   return {
     compact: false,
+    menuOnly: new Set(),
+    onMoveToMenu: () => {},
     snapshot: {
       revision: 1,
       actions: [launchMac, openLanding],
@@ -249,4 +261,47 @@ test("load errors use the same portal and preserve refresh", () => {
   assert.equal(container.contains(alert), false);
   fireEvent.click(within(alert).getByText("Retry"));
   assert.ok(refreshed);
+});
+
+test("idle project buttons stay pinned and move individually to the menu", async () => {
+  let moved = "";
+
+  const { rerender, container } = render(
+    bar(
+      baseProps({
+        onMoveToMenu: (id) => {
+          moved = id;
+        },
+      }),
+    ),
+  );
+
+  const launch = screen.getByRole("button", { name: "Launch Mac" });
+  assert.ok(launch.closest('[data-pinned="true"]'));
+  fireEvent.contextMenu(launch);
+  fireEvent.click(await screen.findByText("Move to ••• menu"));
+  assert.equal(moved, launchMac.id);
+  rerender(bar(baseProps({ menuOnly: new Set([moved]) })));
+  assert.equal(screen.queryByRole("button", { name: "Launch Mac" }), null);
+  assert.ok(screen.getByRole("button", { name: "Open landing" }));
+  rerender(bar(baseProps({ menuOnly: new Set([moved, openLanding.id]) })));
+  assert.equal(container.querySelector(".pa-bar"), null);
+});
+
+test("placement syncs across open views, survives remount and stays project-specific", () => {
+  const header = renderHook(() => usePlacement("first"));
+  const menu = renderHook(() => usePlacement("first"));
+  const other = renderHook(() => usePlacement("second"));
+  act(() => {
+    header.result.current.setMenuOnly("build", true);
+  });
+  assert.ok(menu.result.current.menuOnly.has("build"));
+  assert.equal(other.result.current.menuOnly.size, 0);
+  header.unmount();
+  const again = renderHook(() => usePlacement("first"));
+  assert.ok(again.result.current.menuOnly.has("build"));
+  act(() => {
+    menu.result.current.setMenuOnly("build", false);
+  });
+  assert.equal(again.result.current.menuOnly.size, 0);
 });

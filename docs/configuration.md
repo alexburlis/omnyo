@@ -409,8 +409,12 @@ pnpm release:hot --prepare --base "$BASE" --commit "$COMMIT" --out "$OUTPUT"
 
 Review `manifest.json` and the printed approval digest. Each release lists all
 active payloads for the compiled base so a coordinator can skip intermediate
-updates. Only changed payloads need a build. Get explicit permission for the
-exact base, candidate, digest and public channel. Use the existing protected
+updates. Only changed payloads need a build. Verify the compiled base, exact candidate, prepared digest and public channel.
+An explicit request to ship those changes to those destinations covers the
+matching payload without repeat approval. Otherwise obtain explicit approval
+for that exact release before publishing. A changed base, head, main SHA,
+payload, digest or destination invalidates the match. Stop on drift or failed
+checks. Verify the digest again on readback. Use the existing protected
 host signing overlay outside the checkout for the isolated signer.
 
 ```sh
@@ -1647,8 +1651,23 @@ OpenCode agents; set the default agent in the OpenCode config instead.
 
 ## Agent Instructions
 
-Omnyo can inject user-level and workspace-level agent instructions into every
-provider-backed thread's system prompt, alongside the skills convention.
+Choose one home for each rule. In a regular provider session, Omnyo adds
+instructions from the enabled **Custom Instructions** plugin, then the
+data-directory file, then the workspace file. This is the order of the text.
+Omnyo does not resolve contradictions or remove repeated rules across sources.
+Restricted shared runs have separate context limits.
+
+- **Custom Instructions** works well for short preferences such as how to
+  summarize results. Change them in the plugin's settings. Machine credentials
+  cannot update plugin settings.
+- **Data-directory instructions** suit policies that apply across projects,
+  such as how to handle an interrupted operation.
+- **Workspace instructions** suit project conventions that every provider
+  should see. Track the file in Git so fresh worktrees receive it. Keep
+  personal information, credentials and machine-specific paths out of it.
+- **Provider-native files** can add rules specific to a provider or machine.
+  If a provider already reads the root `AGENTS.md`, copying it into
+  `.omnyo/AGENTS.md` can put the same rules in the prompt twice.
 
 For user-level defaults across projects, create `AGENTS.md` in the Omnyo data dir:
 
@@ -1677,6 +1696,32 @@ the files above itself and injects them, so use them for guidance you want every
 Omnyo thread to receive regardless of provider.
 
 Before reading workspace instructions at thread start or resume, the host explicitly prepares workspace identity. It imports a legacy `.bb` tree once into `.omnyo` only while its workspace writers are idle. The import preserves the whole tree and its permissions. Two existing roots, a changed migration owner, or malformed registry provenance fail visibly without overwriting either source. Ordinary discovery and reads never perform this import.
+
+### Example of a shared workspace rule
+
+For a project with a build queue, a short `.omnyo/AGENTS.md` entry might say
+
+```md
+Keep product decisions with the owner. Work within the approved scope.
+Before retrying a build, check the existing job and its completion signal.
+Reuse a running job. Resume unfinished work from verified results.
+Report the observed outcome or the exact blocker and next action.
+```
+
+Keep critical permission checks visible. Link detailed procedures from the
+step that needs them only if every target machine can read those instructions.
+For example, point to a queue guide in the checkout instead of a file in
+someone's home directory.
+
+### Check a fresh session
+
+When a rule is missing or repeated, check the selected machine, checkout and
+provider first. Inspect the active plugin setting, both Omnyo files and any
+native files the provider loads there. Check the beginning and end of long
+files for truncation. Use distinct, harmless phrases in a disposable workspace
+to check the provider's initial input when it offers local diagnostics.
+A provider's standalone diagnostic only shows the sources that invocation
+received. Keep raw prompts private.
 
 ## Skills
 

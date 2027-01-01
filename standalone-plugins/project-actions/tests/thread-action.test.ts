@@ -33,6 +33,7 @@ function data(snapshot: Partial<Snapshot>, overrides: Partial<ThreadActionData> 
 
   const value: ThreadActionData = {
     projectId: "prj_1",
+    placement: { menuOnly: new Set(), setMenuOnly: () => true },
     snapshot: { revision: 1, actions: [build, docs], runs: [], states: [], ...snapshot },
     confirmingStop: null,
     armStop(id) {
@@ -286,4 +287,38 @@ test("a failing stop is reported", async () => {
 
   await action?.run({ value: "confirm-stop:build", requestRename: () => {} });
   assert.deepEqual(errors, ["Could not force quit Build: rpc down"]);
+});
+
+test("a menu-only command can be restored without running it", async () => {
+  const restored: string[] = [];
+
+  const { value, calls } = data(
+    {},
+    {
+      placement: {
+        menuOnly: new Set(["build"]),
+        setMenuOnly: (id, hidden) => {
+          assert.equal(hidden, false);
+          restored.push(id);
+
+          return true;
+        },
+      },
+    },
+  );
+
+  const action = projectActionsThreadAction({
+    thread,
+    data: value,
+    openUrl: () => true,
+    notifyError: assert.fail,
+  });
+
+  assert.ok(action?.choices);
+  assert.ok(action.choices.items.some((item) => item.id === "build"));
+  const show = action.choices.items.find((item) => item.label === "Show Build in header");
+  assert.ok(show);
+  await action.run({ value: show.id, requestRename: () => {} });
+  assert.deepEqual(restored, ["build"]);
+  assert.deepEqual(calls, []);
 });

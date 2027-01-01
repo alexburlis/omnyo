@@ -116,3 +116,5 @@ export function loadCliServerHeaders(
     env: loader.env,
   });
 }
+
+export { bindCliSession, readCliSession } from "./cli-session.js";
