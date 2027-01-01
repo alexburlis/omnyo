@@ -13,7 +13,9 @@ const startupModules = [
 ];
 
 const deferredModules = [
+  "/playground/main.tsx",
   "/thread-detail/ThreadDetailPromptArea.tsx",
+  "/editor/prompt-editor-pool.ts",
   "/standalone-plugins/chat-topics/app.tsx",
   "/plugins/account-usage/app.tsx",
 ];
@@ -26,7 +28,7 @@ export function preloadSampleChat(): Plugin {
     async writeBundle(_options, bundle) {
       const pipe = process.env.OMNYO_PLAYGROUND_ANALYSIS_PIPE;
 
-      if (pipe) await prepareStartupScripts(bundle, pipe).catch(() => {});
+      if (pipe) await prepareStartupAssets(bundle, pipe).catch(() => {});
     },
     transformIndexHtml: {
       order: "post",
@@ -47,11 +49,19 @@ export function preloadSampleChat(): Plugin {
             staticClosure(bundle, chunk.fileName, files);
         }
 
+        const scriptSize = (name: string) => {
+          const chunk = bundle[name];
+
+          return chunk?.type === "chunk" ? chunk.code.length : 0;
+        };
+
+        // INVARIANT: Start the large scripts before their tiny import wrappers compete for browser connections.
         const links = [...files]
           .filter(
             (file) =>
               /\.(?:js|css)$/u.test(file) && !html.includes(`"./${file}"`),
           )
+          .sort((a, b) => scriptSize(b) - scriptSize(a))
           .map((file) => ({
             tag: "link",
             attrs: {
@@ -107,12 +117,9 @@ export function preloadSampleChat(): Plugin {
   };
 }
 
-// SAFETY: The managed host accepts only the build's final script text. It never gives the project a preview grant or accepts edits from the build.
-async function prepareStartupScripts(
-  bundle: Rollup.OutputBundle,
-  pipe: string,
-) {
-  const sources = new Set<string>();
+// SAFETY: The managed host accepts only the build's final asset text. It never gives the project a preview grant or accepts edits from the build.
+async function prepareStartupAssets(bundle: Rollup.OutputBundle, pipe: string) {
+  const files = new Set<string>();
 
   for (const name of ["index.html", "current.html"]) {
     const html = bundle[name];
@@ -120,36 +127,52 @@ async function prepareStartupScripts(
     if (html?.type !== "asset") continue;
 
     for (const match of String(html.source).matchAll(
-      /(?:src|href)="\.\/([^"]+\.js)"/gu,
+      /(?:src|href)="\.\/([^"]+\.(?:js|css))"/gu,
     )) {
-      const file = match[1];
-      const chunk = file && bundle[file];
-
-      if (chunk && chunk.type === "chunk") sources.add(chunk.code);
+      if (match[1]) files.add(match[1]);
     }
   }
 
   // INVARIANT: Prepare the second wave too, without making the browser fetch it early.
-  const deferred = new Set<string>();
-
   for (const chunk of Object.values(bundle)) {
     if (
       chunk.type === "chunk" &&
       deferredModules.some((path) => chunk.facadeModuleId?.endsWith(path))
     )
-      staticClosure(bundle, chunk.fileName, deferred);
+      staticClosure(bundle, chunk.fileName, files);
   }
 
-  for (const name of deferred) {
+  const sources: string[] = [];
+  let size = 2;
+
+  for (const name of files) {
     const chunk = bundle[name];
 
-    if (chunk?.type === "chunk" && sources.size < 128) sources.add(chunk.code);
+    const source =
+      chunk?.type === "chunk"
+        ? chunk.code
+        : name.endsWith(".css") && chunk?.type === "asset"
+          ? {
+              css:
+                typeof chunk.source === "string"
+                  ? chunk.source
+                  : Buffer.from(chunk.source).toString("utf8"),
+            }
+          : null;
+
+    if (!source) continue;
+    const entry = JSON.stringify(source);
+    const length = Buffer.byteLength(entry) + 1;
+
+    if (size + length > 16 * 1024 * 1024) continue;
+    sources.push(entry);
+    size += length;
+
+    if (sources.length === 128) break;
   }
 
-  if (!sources.size || sources.size > 128) return;
-  const body = JSON.stringify([...sources]);
-
-  if (Buffer.byteLength(body) > 16 * 1024 * 1024) return;
+  if (!sources.length) return;
+  const body = "[" + sources.join(",") + "]";
 
   await new Promise<void>((resolve) => {
     const client = createConnection(pipe, () => client.end(body));

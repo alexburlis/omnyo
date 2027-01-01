@@ -32,20 +32,29 @@ it("isolates build batches, ignores supplied instructions and replaces stale ana
     expect(
       await build(analysis.pipe, [
         first.toString(),
+        { css: next.toString(), plan: "forged", brotliBase64: "forged" },
         { operations: [] },
         "invalid javascript!",
       ]),
     ).toBe("ok");
     const encoded = analysis.lookup(first);
 
-    if (!encoded) throw new Error("Missing prepared script");
+    if (!encoded?.plan) throw new Error("Missing prepared script");
     expect(readJavaScriptPlan(first, encoded.plan)?.map((op) => op[2])).toEqual(
       ["module", "location"],
     );
     expect(analysis.lookup(next)).toBeUndefined();
+    const style = analysis.lookup(next, "css");
+
+    if (!style?.brotliBase64) throw new Error("Missing prepared CSS");
+    expect(style.plan).toBeUndefined();
+    expect(
+      brotliDecompressSync(Buffer.from(style.brotliBase64, "base64")),
+    ).toEqual(next);
     expect(
       await build(analysis.pipe, [first.toString(), next.toString()]),
     ).toBe("ok");
+    expect(analysis.lookup(next, "css")).toBeUndefined();
     expect(analysis.lookup(first)).toEqual(encoded);
     const changed = analysis.lookup(next);
 

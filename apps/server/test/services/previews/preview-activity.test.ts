@@ -265,6 +265,7 @@ describe("preview started activity", () => {
         session: { name: "Studio" },
       });
 
+      const outsider = seedThreadFixture(harness);
       const ensureCommands: Array<Record<string, unknown>> = [];
 
       registerHostRpcResponder(harness, {
@@ -316,8 +317,6 @@ describe("preview started activity", () => {
           projectId: fixture.project.id,
           environmentId: fixture.environment.id,
         });
-
-        const outsider = seedThreadFixture(harness);
 
         const crossOwnerSameProject = seedThread(harness.deps, {
           projectId: fixture.project.id,

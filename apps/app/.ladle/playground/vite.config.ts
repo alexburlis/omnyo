@@ -11,6 +11,7 @@ export default defineConfig({
   root: import.meta.dirname,
   base: "./",
   publicDir: false,
+  define: { "import.meta.env.OMNYO_SKIP_IDLE_PRELOADS": "true" },
   cacheDir: resolve(app, "node_modules/.vite/playground"),
   plugins: [
     preloadSampleChat(),
@@ -58,25 +59,41 @@ export default defineConfig({
             // INVARIANT: The sample's dynamic import must not pull the whole editor and its stylesheet into the entry.
             {
               name: "vite-preload-helper",
-              test: /vite\/preload-helper/,
-              priority: 5,
+              test: /vite\/(?:preload-helper|modulepreload-polyfill)/,
+              priority: 6,
             },
-            { name: "editor", test: /playground\/main\.tsx$/, priority: 4 },
+            { name: "editor", test: /playground\/main\.tsx$/, priority: 5 },
             {
               name: "prototype",
               test: /playground\/preview\.tsx$/,
               includeDependenciesRecursively: false,
-              priority: 3,
+              priority: 4,
+            },
+            {
+              name: "app-runtime",
+              test: /\/src\/lib\/portal-scope\.ts$/,
+              priority: 4,
             },
             {
               name: "current",
               test: /playground\/current-app\.tsx$/,
-              priority: 2,
+              priority: 3,
             },
             {
               name: "conversation",
-              test: /\/ThreadDetailView\.tsx$/,
+              test: /\/(?:ThreadDetailView|SplitWorkspaceRoute)\.tsx$/,
+              priority: 2,
+            },
+            // INVARIANT: Keep the delayed composer independent of sidebar plugin loads.
+            {
+              name: "composer",
+              test: /\/(?:ThreadDetailPromptArea\.tsx|prompt-editor-pool\.ts)$/,
               priority: 1,
+            },
+            {
+              name: "plugin-sdk",
+              test: /\/playground\/plugin-sdk-app\.ts$/,
+              priority: 0,
             },
           ],
         },

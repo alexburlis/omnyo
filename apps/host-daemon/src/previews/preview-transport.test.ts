@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 async function fixture(
-  preparedJavaScript?: (
+  preparedAsset?: (
     previewId: string,
     runId: string,
     bytes: Buffer,
@@ -31,7 +31,7 @@ async function fixture(
       origin: request.headers.origin,
     });
 
-    if (request.url === "/private-12345678.js")
+    if (request.url?.startsWith("/private-12345678."))
       response.setHeader("cache-control", "no-transform");
 
     if (request.url === "/cookie")
@@ -65,7 +65,7 @@ async function fixture(
   let running = true;
 
   const transport = new PreviewHostTransport({
-    ...(preparedJavaScript ? { preparedJavaScript } : {}),
+    ...(preparedAsset ? { preparedAsset } : {}),
     validateRun: async (id, runId) => {
       if (id !== "prv_test" || runId !== "run_test" || !running)
         throw new Error("Stale run");
@@ -119,7 +119,7 @@ async function fixture(
 }
 
 describe("registered preview host transport", () => {
-  it("only sends the precompressed version of eligible scripts", async () => {
+  it("only sends precompressed bytes for eligible scripts and styles", async () => {
     const f = await fixture((_id, _run, bytes) => ({
       plan: "plan",
       brotliBase64: brotliCompressSync(bytes).toString("base64"),
@@ -137,7 +137,23 @@ describe("registered preview host transport", () => {
       ),
     ).toMatchObject({ path });
 
-    for (const plain of ["/private-12345678.js", path + "?x=1", "/editor.js"]) {
+    const css = await read("/editor-12345678.css");
+    expect(new Headers(css.headers).has(PREVIEW_PLAN_HEADER)).toBe(false);
+    expect(new Headers(css.headers).get("content-encoding")).toBe("br");
+    expect(
+      JSON.parse(
+        brotliDecompressSync(Buffer.from(css.bodyBase64, "base64")).toString(),
+      ),
+    ).toMatchObject({ path: "/editor-12345678.css" });
+
+    for (const plain of [
+      "/private-12345678.js",
+      path + "?x=1",
+      "/editor.js",
+      "/private-12345678.css",
+      "/editor-12345678.css?v=1",
+      "/editor.css",
+    ]) {
       const res = await read(plain);
       expect(new Headers(res.headers).has("content-encoding")).toBe(false);
       expect(

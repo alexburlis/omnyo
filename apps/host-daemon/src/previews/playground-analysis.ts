@@ -11,14 +11,14 @@ import { resolveSiblingEntryPath } from "../lib/managed-child-ipc.js";
 
 const MAX_BUILD_BYTES = 16 * 1024 * 1024;
 
-export interface PreparedScript {
-  plan: string;
+export interface PreparedAsset {
+  plan?: string;
   brotliBase64?: string;
 }
 
 function analyze(
   payload: Buffer,
-  previous: ReadonlyMap<string, PreparedScript>,
+  previous: ReadonlyMap<string, PreparedAsset>,
 ) {
   const entry = resolveSiblingEntryPath(import.meta.url, [
     "./omnyo-preview-analysis-worker.mjs",
@@ -49,7 +49,7 @@ export async function createPlaygroundAnalysis() {
       ? "\\\\.\\pipe\\omnyo-js-" + randomUUID()
       : join(directory, "build");
 
-  let plans = new Map<string, PreparedScript>();
+  let plans = new Map<string, PreparedAsset>();
   let active: Socket | undefined;
   let closed = false;
 
@@ -88,7 +88,7 @@ export async function createPlaygroundAnalysis() {
       try {
         worker = analyze(Buffer.concat(chunks), plans);
         worker.on("error", () => client.destroy());
-        worker.once("message", (result: Map<string, PreparedScript>) => {
+        worker.once("message", (result: Map<string, PreparedAsset>) => {
           if (closed || client.destroyed) return;
           plans = result;
           client.end("ok");
@@ -122,8 +122,10 @@ export async function createPlaygroundAnalysis() {
 
   return {
     pipe,
-    lookup(bytes: Buffer) {
-      return plans.size ? plans.get(previewDigest(bytes)) : undefined;
+    lookup(bytes: Buffer, kind: "js" | "css" = "js") {
+      return plans.size
+        ? plans.get(kind + ":" + previewDigest(bytes))
+        : undefined;
     },
     close() {
       if (closed) return;

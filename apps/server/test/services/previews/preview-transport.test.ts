@@ -12,6 +12,7 @@ import {
   registerPreviewTransport,
   type PreviewTransportBinding,
 } from "../../../src/services/previews/preview-transport.js";
+import { PreviewAssets } from "../../../src/services/previews/preview-assets.js";
 import { browserRequestProblem } from "../../../src/browser-request-guard.js";
 import { ApiError } from "../../../src/errors.js";
 
@@ -160,6 +161,34 @@ async function fixture(accessTtlMs = 30000, port = 4399) {
 }
 
 describe("private preview transport access", () => {
+  it("bounds compressed variants and ignores late completions after replacement or revocation", () => {
+    const cache = new PreviewAssets();
+    const headers = new Headers({ etag: '"v1"', "content-type": "text/css" });
+    const original = Buffer.from("body{color:black}");
+    const encoded = { encoding: "br", bytes: Buffer.from("one") };
+
+    const save = (bytes: Buffer) =>
+      cache.update("a", "grant", 200, headers, bytes);
+
+    save(original);
+    cache.rememberEncoding("a", original, encoded);
+    save(original);
+    expect(cache.get("a")?.encoded).toBe(encoded);
+    save(Buffer.from("body{color:pink}"));
+    cache.rememberEncoding("a", original, encoded);
+    expect(cache.get("a")?.encoded).toBeUndefined();
+    const full = Buffer.alloc(32 * 1024 * 1024);
+    save(full);
+    cache.rememberEncoding("a", full, encoded);
+    expect(cache.get("a")?.encoded).toBeUndefined();
+    cache.forget("grant");
+    cache.rememberEncoding("a", full, encoded);
+    expect(cache.get("a")).toBeUndefined();
+    save(original);
+    cache.rememberEncoding("a", original, encoded);
+    expect(cache.get("a")?.encoded).toBe(encoded);
+  });
+
   it("negotiates rewritten bytes for each playground request, including validated hits", async () => {
     const f = await fixture(30000, scripts.PLAYGROUND_PORT);
     const path = "/editor-12345678.js";
@@ -194,6 +223,12 @@ describe("private preview transport access", () => {
 
     expect(first).toContain(f.contentBase + "/next.js");
     f.setResponse({ status: 304, headers: [], bodyBase64: "" });
+    const repeated = await read("br");
+    expect(brotliDecompressSync(await repeated.arrayBuffer()).toString()).toBe(
+      first,
+    );
+    expect(f.calls[1]).toMatchObject({ headers: [["if-none-match", '"v1"']] });
+
     const gzip = await read("br;q=0.1, gzip");
     expect(gzip.headers.get("content-encoding")).toBe("gzip");
     expect(gunzipSync(await gzip.arrayBuffer()).toString()).toBe(first);
@@ -201,6 +236,15 @@ describe("private preview transport access", () => {
     expect(plain.headers.has("content-encoding")).toBe(false);
     expect(await plain.text()).toBe(first);
     expect(f.calls[2]).toMatchObject({ headers: [["if-none-match", '"v1"']] });
+    f.setResponse({
+      status: 304,
+      headers: [["cache-control", "no-transform"]],
+      bodyBase64: "",
+    });
+    const restricted = await read("gzip");
+    expect(restricted.headers.has("content-encoding")).toBe(false);
+    expect(await restricted.text()).toBe(first);
+
     f.setResponse(upstream);
     const other = (await (await f.mint()).json()) as { contentBase: string };
 

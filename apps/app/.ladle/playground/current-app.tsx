@@ -64,9 +64,11 @@ const afterMessage = new Promise<void>((resolve) => {
 });
 
 // INVARIANT: The sample uses a memory router, so the browser URL cannot trigger App's initial thread route preload.
-void SplitWorkspaceRoute.preload();
-
-void LazyThreadDetailView.preload();
+// INVARIANT: Both routes are in the startup preload list. Mount the sample once they settle so it can render the conversation in its first commit.
+await Promise.all([
+  SplitWorkspaceRoute.preload(),
+  LazyThreadDetailView.preload(),
+]);
 
 const entry = getThreadRoutePath({
   projectId: SHELL_STORY_SCOPED_PROJECT_ID,

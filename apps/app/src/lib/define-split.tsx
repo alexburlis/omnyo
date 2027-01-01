@@ -342,6 +342,10 @@ export function defineSplit<P extends object>({
     displayName: `Split(${id})`,
     id,
     preload,
+    // INVARIANT: The relayed sample skips speculative downloads. Explicit loads and user intent always work.
+    preloadWhenIdle: import.meta.env?.["OMNYO_SKIP_IDLE_PRELOADS"]
+      ? () => Promise.resolve()
+      : preload,
     seed,
     isLoaded: () => loaded !== null,
     intentProps: {

@@ -79,7 +79,7 @@ vi.mock("./LazyLauncherComposer", () => {
   return {
     LazyLauncherComposer: Object.assign(LazyLauncherComposer, {
       isLoaded: () => mocks.launcherLoaded,
-      preload: mocks.preloadLauncher,
+      preloadWhenIdle: mocks.preloadLauncher,
     }),
   };
 });
