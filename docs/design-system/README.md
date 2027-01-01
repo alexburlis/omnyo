@@ -20,7 +20,10 @@ detail behind them. When the two disagree, the code is right; fix the page.
 Run `pnpm design:play` from the repository root and open
 [the playground](http://127.0.0.1:61019/). This starts a loopback-only Vite
 server that rebuilds after local edits. **Current app** opens a sample
-conversation using local fixtures. It can start while the editor is loading.
+conversation using local fixtures. The built playground includes the conversation
+in the initial HTML. You can read it while the editor and controls load. When
+the live conversation opens, it uses the same messages from
+`.ladle/playground/sample-messages.ts` in the app workspace.
 Switch to **Prototype** for the design controls. Switching back preserves the
 selected sample conversation. The prototype editor is also in **Start here →
 Playground** in the [component catalog](../../apps/app/.ladle/catalog/README.md).
