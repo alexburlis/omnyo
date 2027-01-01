@@ -2371,3 +2371,23 @@ describe("thread runtime cache owner", () => {
     cleanup();
   });
 });
+
+it("ignores an older queue read that completes after a newer delivery", () => {
+  const client = new QueryClient();
+
+  const held = [
+    makeQueuedMessage({
+      waitingOn: {
+        kind: "plugin",
+        pluginId: "concurrency-limit",
+        reason: "Full",
+      },
+    }),
+  ];
+
+  client.setQueryData(QUEUE_KEY, held);
+  const stale = beginPendingQueuedMessagesRead(client, THREAD_ID);
+  const current = beginPendingQueuedMessagesRead(client, THREAD_ID);
+  client.setQueryData(QUEUE_KEY, current([]));
+  expect(stale(held)).toEqual([]);
+});

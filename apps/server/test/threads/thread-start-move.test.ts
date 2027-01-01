@@ -382,6 +382,14 @@ describe("automatic placement", () => {
             threadId,
           });
         expect(events).toEqual(expected);
+        expect(
+          (dispatched.mock.calls[0] ?? queued.mock.calls[0])?.[0].content,
+        ).toMatchObject([
+          {
+            text: "Plan the week",
+            submissionId: "sub_0123456789abcdef0123456789abcdef",
+          },
+        ]);
 
         if (scenario === "pinned-busy") {
           expect(queued.mock.calls[0]?.[0].waitingOn).toMatchObject({
@@ -796,142 +804,191 @@ describe("automatic placement", () => {
 });
 
 describe("moveWaitingThreadStart", () => {
-  it("moves an unpinned follow-up from a non-Git project root without copying the folder", async () => {
-    await withTestHarness(async (h) => {
-      seedMachines(h);
-      holdStartsOn(ORIGIN);
-      configureOverflow(h, true, "automatic", false);
-      h.hub.machineHealth.ping(TARGET, idle);
+  it.each(["preflight", "held"])(
+    "moves an unpinned follow-up from a non-Git project root without copying the folder (%s)",
+    async (phase) => {
+      await withTestHarness(async (h) => {
+        seedMachines(h);
+        holdStartsOn(ORIGIN);
+        configureOverflow(h, true, "automatic", false);
+        h.hub.machineHealth.ping(TARGET, idle);
 
-      const { project, source } = seedProjectWithSource(h.deps, {
-        hostId: ORIGIN,
-      });
+        const { project, source } = seedProjectWithSource(h.deps, {
+          hostId: ORIGIN,
+        });
 
-      const local = createProjectSource(h.db, h.hub, {
-        projectId: project.id,
-        type: "local_path",
-        hostId: TARGET,
-        path: "/tmp/worker-source",
-      });
+        const local = createProjectSource(h.db, h.hub, {
+          projectId: project.id,
+          type: "local_path",
+          hostId: TARGET,
+          path: "/tmp/worker-source",
+        });
 
-      configureOverflow(h, true, "automatic", false, [project.id]);
+        configureOverflow(h, true, "automatic", false, [project.id]);
 
-      const environment = seedEnvironment(h.deps, {
-        hostId: ORIGIN,
-        projectId: project.id,
-        path: source.path,
-        isGitRepo: false,
-        environmentProviderId: "project-checkout",
-        environmentProviderPluginId: "environment-project-checkout",
-      });
+        const environment = seedEnvironment(h.deps, {
+          hostId: ORIGIN,
+          projectId: project.id,
+          path: source.path,
+          isGitRepo: false,
+          environmentProviderId: "project-checkout",
+          environmentProviderPluginId: "environment-project-checkout",
+        });
 
-      const thread = seedThread(h.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
+        const thread = seedThread(h.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+        });
 
-      seedTimelineTurns(h.db, thread, {
-        itemsPerTurn: [0],
-        completeLastTurn: true,
-      });
-      seedQueuedMessage(h.deps, {
-        threadId: thread.id,
-        content: textInput("Next question"),
-        waitingOn: {
-          kind: "plugin",
+        seedTimelineTurns(h.db, thread, {
+          itemsPerTurn: [0],
+          completeLastTurn: true,
+        });
+        seedQueuedMessage(h.deps, {
+          threadId: thread.id,
+          content: textInput("Next question"),
+          waitingOn:
+            phase === "preflight"
+              ? { kind: "thread-busy", starting: true }
+              : {
+                  kind: "plugin",
+                  pluginId: PLUGIN.pluginId,
+                  reason: "6 of 6 running",
+                },
+        });
+        expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
+        patchThreadPluginMetadata(h.db, {
+          threadId: thread.id,
           pluginId: PLUGIN.pluginId,
-          reason: "6 of 6 running",
-        },
-      });
-      expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
-      patchThreadPluginMetadata(h.db, {
-        threadId: thread.id,
-        pluginId: PLUGIN.pluginId,
-        set: { machinePinned: false },
-        remove: [],
-      });
+          set: { machinePinned: false },
+          remove: [],
+        });
 
-      const provider = installFakeEnvironmentProvider({
-        id: "temporary-copy",
-        pluginId: "environment-temporary-copy",
-        displayName: "Copy",
-        requires: {
-          projectCheckout: false,
-          gitCheckout: false,
-          gitRemote: false,
-          projectless: false,
-        },
-        inputs: z.object({}).passthrough(),
-        decide: () => ({
-          action: "ready",
-          environment: {
-            type: "host",
-            hostId: TARGET,
-            path: "/tmp/agent-workspace",
-            ownsPath: true,
+        const provider = installFakeEnvironmentProvider({
+          id: "temporary-copy",
+          pluginId: "environment-temporary-copy",
+          displayName: "Copy",
+          requires: {
+            projectCheckout: false,
+            gitCheckout: false,
+            gitRemote: false,
+            projectless: false,
           },
-        }),
-      });
+          inputs: z.object({}).passthrough(),
+          decide: () => ({
+            action: "ready",
+            environment: {
+              type: "host",
+              hostId: TARGET,
+              path: "/tmp/agent-workspace",
+              ownsPath: true,
+            },
+          }),
+        });
 
-      const args = {
-        threadId: thread.id,
-        initiator: PLUGIN,
-        expectedHostId: ORIGIN,
-        hostId: TARGET,
-      };
+        const args = {
+          threadId: thread.id,
+          initiator: PLUGIN,
+          expectedHostId: ORIGIN,
+          hostId: TARGET,
+        };
 
-      expect(
-        await moveWaitingThreadStart(h.deps, args, readyProbe),
-      ).toMatchObject({ kind: "moved" });
-      expect(await provider.waitForProvision()).toMatchObject({
-        host: { id: TARGET },
-        inputs: { sourceHostId: ORIGIN, folderSourceId: source.id },
-      });
+        if (phase === "preflight") {
+          // INVARIANT: An ordinary call cannot move an unheld row outside its admission.
+          expect(
+            await moveWaitingThreadStart(h.deps, args, readyProbe),
+          ).toMatchObject({ kind: "refused" });
+          const events: string[] = [];
 
-      const attach = await waitForQueuedCommand(
-        h,
-        (q) => q.command.type === "environment.attach",
-        4000,
-      );
+          const handler: PluginHookHandler<"message.dispatch"> = ({ host }) => {
+            events.push("admit:" + host?.id);
 
-      expect(attach.row.hostId).toBe(TARGET);
-      await reportQueuedCommandSuccess(h, attach, {
-        path: "/tmp/agent-workspace",
-        isGitRepo: false,
-        isWorktree: false,
-        branchName: null,
-        defaultBranch: null,
-        transcript: [],
-      });
+            return host?.id === TARGET
+              ? { action: "proceed" }
+              : { action: "wait", reason: "Full" };
+          };
 
-      const start = await waitForQueuedCommand(
-        h,
-        (q) => q.command.type === "thread.start",
-        4000,
-      );
+          handler.experimental_placeStart = async ({ isCurrent }) => {
+            if (!isCurrent()) return;
 
-      expect(start.row.hostId).toBe(TARGET);
-      expect(start.command).toMatchObject({
-        instructions: expect.stringContaining("registered source " + local.id),
+            const result = await moveWaitingThreadStart(
+              h.deps,
+              args,
+              readyProbe,
+            );
+
+            events.push(result.kind);
+          };
+
+          installDispatchHook(handler);
+
+          const drain = runQueuedMessageDispatch(h.deps, {
+            kind: "thread-ready",
+            threadId: thread.id,
+          });
+
+          await vi.waitFor(() =>
+            expect(events).toEqual(["moved", "admit:" + TARGET]),
+          );
+          await drain;
+        } else {
+          expect(
+            await moveWaitingThreadStart(h.deps, args, readyProbe),
+          ).toMatchObject({ kind: "moved" });
+        }
+
+        expect(await provider.waitForProvision()).toMatchObject({
+          host: { id: TARGET },
+          inputs: { sourceHostId: ORIGIN, folderSourceId: source.id },
+        });
+
+        const attach = await waitForQueuedCommand(
+          h,
+          (q) => q.command.type === "environment.attach",
+          4000,
+        );
+
+        expect(attach.row.hostId).toBe(TARGET);
+        await reportQueuedCommandSuccess(h, attach, {
+          path: "/tmp/agent-workspace",
+          isGitRepo: false,
+          isWorktree: false,
+          branchName: null,
+          defaultBranch: null,
+          transcript: [],
+        });
+
+        const start = await waitForQueuedCommand(
+          h,
+          (q) => q.command.type === "thread.start",
+          4000,
+        );
+
+        expect(start.row.hostId).toBe(TARGET);
+        expect(start.command).toMatchObject({
+          instructions: expect.stringContaining(
+            "registered source " + local.id,
+          ),
+        });
+        expect(start.command).toMatchObject({
+          threadId: thread.id,
+          instructions: expect.stringContaining(
+            `omnyo run --no-request-access --machine ${ORIGIN} --source ${source.id}`,
+          ),
+          input: [
+            { text: expect.stringContaining("User message 1") },
+            { text: "Next question" },
+          ],
+        });
+        expect(
+          listQueuedThreadMessages(h.db, thread.id, { includeClaimed: true }),
+        ).toHaveLength(0);
+        await reportQueuedCommandSuccess(h, start, {
+          providerThreadId: "destination-session",
+        });
       });
-      expect(start.command).toMatchObject({
-        threadId: thread.id,
-        instructions: expect.stringContaining(
-          `omnyo run --no-request-access --machine ${ORIGIN} --source ${source.id}`,
-        ),
-        input: [
-          { text: expect.stringContaining("User message 1") },
-          { text: "Next question" },
-        ],
-      });
-      expect(
-        listQueuedThreadMessages(h.db, thread.id, { includeClaimed: true }),
-      ).toHaveLength(0);
-      await reportQueuedCommandSuccess(h, start, {
-        providerThreadId: "destination-session",
-      });
-    });
-  });
+    },
+  );
   it.each(["copy", "disconnect", "timeout"])(
     "returns an automatic start to the original queue on %s and starts there once",
     async (failure) => {

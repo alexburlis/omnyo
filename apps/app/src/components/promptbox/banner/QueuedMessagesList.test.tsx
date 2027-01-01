@@ -1003,6 +1003,7 @@ describe("QueuedMessagesList", () => {
   it("does not move focus into actions after pointer expansion", () => {
     const { getByRole } = renderQueuedMessages([
       makeQueuedMessage("q_one", "First queued message"),
+      makeQueuedMessage("q_two", "Second queued message"),
     ]);
 
     expandQueue();
@@ -1012,6 +1013,7 @@ describe("QueuedMessagesList", () => {
     });
 
     focusWithKeyboard(reorderButton);
+    expect(document.activeElement).toBe(reorderButton);
 
     fireEvent.click(getByRole("button", { name: "Queued message 1 actions" }), {
       detail: 1,
@@ -2223,9 +2225,7 @@ describe("queued row affordances", () => {
     expandQueue();
 
     expect(getByText("Waiting for workspace")).toBeDefined();
-    expect(
-      getByText("Held by concurrency-limit · 4 of 4 running"),
-    ).toBeDefined();
+    expect(getByText("4 of 4 running")).toBeDefined();
     expect(queryByText("Waiting for the current turn")).toBeNull();
     expect(
       container.querySelectorAll("[data-queued-message-wait]"),
@@ -2246,9 +2246,7 @@ describe("queued row affordances", () => {
       <QueuedMessagesList defaultExpanded queuedMessages={[held]} />,
     );
 
-    expect(
-      getByText("Held by concurrency-limit · 4 of 4 running"),
-    ).toBeTruthy();
+    expect(getByText("4 of 4 running")).toBeTruthy();
     expect(queryByLabelText("Send queued message 1 now")).not.toBeNull();
 
     rerender(
@@ -2263,9 +2261,7 @@ describe("queued row affordances", () => {
 
     rerender(<QueuedMessagesList defaultExpanded queuedMessages={[held]} />);
 
-    expect(
-      getByText("Held by concurrency-limit · 4 of 4 running"),
-    ).toBeTruthy();
+    expect(getByText("4 of 4 running")).toBeTruthy();
     expect(queryByLabelText("Send queued message 1 now")).not.toBeNull();
   });
 

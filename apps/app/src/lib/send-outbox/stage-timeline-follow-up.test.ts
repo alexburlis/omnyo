@@ -8,10 +8,7 @@ import {
   readStagingFollowUps,
   removeStagingFollowUp,
 } from "./staging-follow-ups";
-import {
-  pendingQueueFollowUps,
-  pendingTimelineSubmissions,
-} from "./timeline-submissions";
+import { projectThreadDelivery } from "./timeline-submissions";
 import * as outbox from "./send-outbox";
 import type { OutboxEntry } from "./send-outbox-entry";
 
@@ -105,13 +102,13 @@ it("renders identical sends immediately and replaces only the confirmed submissi
   const first = send(),
     second = send();
 
-  const immediate = pendingTimelineSubmissions(
+  const immediate = projectThreadDelivery(
     threadId,
     "idle",
     readStagingFollowUps(),
     [],
     [],
-  );
+  ).timeline;
 
   expect(immediate.map((item) => item.row.text)).toEqual([
     "same words",
@@ -134,7 +131,15 @@ it("renders identical sends immediately and replaces only the confirmed submissi
     message: { expectedEnvironmentId: "before" },
   });
   expect(readStagingFollowUps()).toEqual([]);
-  const staged = pendingTimelineSubmissions(threadId, "idle", [], entries, []);
+
+  const staged = projectThreadDelivery(
+    threadId,
+    "idle",
+    [],
+    entries,
+    [],
+  ).timeline;
+
   expect(staged.map((item) => item.row.id)).toEqual(
     immediate.map((item) => item.row.id),
   );
@@ -148,7 +153,7 @@ it("renders identical sends immediately and replaces only the confirmed submissi
     }).map((row) => row.id),
   ).toEqual(["server:1", immediate[1]!.row.id]);
   expect(
-    pendingTimelineSubmissions(
+    projectThreadDelivery(
       threadId,
       "idle",
       [],
@@ -159,7 +164,7 @@ it("renders identical sends immediately and replaces only the confirmed submissi
         },
       ],
       [],
-    ),
+    ).timeline,
   ).toHaveLength(0);
 });
 
@@ -195,10 +200,10 @@ it.each([
 
     const staging = readStagingFollowUps();
     expect(
-      pendingTimelineSubmissions(threadId, status, staging, [], []),
+      projectThreadDelivery(threadId, status, staging, [], []).timeline,
     ).toHaveLength(chatRows);
     expect(
-      pendingQueueFollowUps(threadId, status, staging, [], []).map(
+      projectThreadDelivery(threadId, status, staging, [], []).localQueue.map(
         (message) =>
           message.content[0]?.type === "text" && message.content[0].text,
       ),

@@ -15,15 +15,8 @@ import { nativeQuestionSetKey } from "@/components/thread/user-questions/native-
 import { MobilePendingInteractionProvider } from "@/components/thread/pending-interactions/MobilePendingInteraction";
 import { useMobileArchiveReadinessRow } from "@/components/promptbox/banner/MobileArchiveReadinessRow";
 import { stageTimelineFollowUp } from "@/lib/send-outbox/stage-timeline-follow-up";
-import {
-  outboxEntryPlacement,
-  queuedMessageShowsInChat,
-} from "@/lib/send-outbox/timeline-submissions";
-import {
-  readTurnStartSubmissions,
-  subscribeTurnStartSubmissions,
-} from "@/lib/send-outbox/turn-start-submissions";
-import { usePendingQueueFollowUps } from "@/hooks/usePendingQueueFollowUps";
+import { outboxEntryPlacement } from "@/lib/send-outbox/timeline-submissions";
+import { useThreadDelivery } from "@/hooks/useThreadDelivery";
 import { useLiveThreadSpeed } from "@/hooks/useLiveThreadSpeed";
 import {
   ThreadInboxReason,
@@ -47,8 +40,6 @@ import {
   takePendingChatHandoff,
 } from "@/lib/pending-chat-creations";
 import { finishTypeAhead } from "@/lib/typed-ahead";
-import { useAppUpdateStatus } from "@/hooks/queries/app-update-queries";
-import { projectQueuedMessagesForUpdate } from "@/lib/queued-message-wait";
 import { withoutQueuedMessages } from "@/lib/compaction-queued-messages";
 import { useQueuedMessagesAwaitingCompaction } from "@/components/thread/timeline/CompactionQueuedMessages";
 import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-messages-expanded";
@@ -63,7 +54,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -283,8 +273,6 @@ const UNPROFILED_CLAUDE_SELECTION: ClaudeProfileSelection = {
   kind: "unprofiled",
 };
 
-const EMPTY_QUEUED_MESSAGES: readonly ThreadQueuedMessage[] = [];
-
 function HostConnectionErrorRegistrar({
   notice,
 }: {
@@ -488,27 +476,15 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     enabled: true,
   });
 
-  const { data: appUpdateStatus } = useAppUpdateStatus({
-    enabled: false,
-  });
+  const {
+    queued,
+    queue: queuedMessages,
+    localQueue: pendingQueueFollowUps,
+    turnStartSubmissionIds,
+    loaded,
+  } = useThreadDelivery(thread.id, thread, queuedMessagesQuery.data);
 
-  const queuedMessages = useMemo(
-    () =>
-      projectQueuedMessagesForUpdate({
-        queuedMessages: queuedMessagesQuery.data ?? EMPTY_QUEUED_MESSAGES,
-        threadStatus: thread.status,
-        newTurnsPausedForUpdate:
-          appUpdateStatus?.newTurnsPausedForUpdate ?? false,
-      }),
-    [
-      queuedMessagesQuery.data,
-      thread.status,
-      appUpdateStatus?.newTurnsPausedForUpdate,
-    ],
-  );
-
-  const queuedMessagesPending =
-    queuedMessagesQuery.data === undefined && queuedMessageCount > 0;
+  const queuedMessagesPending = !loaded && queuedMessageCount > 0;
 
   const queuedMessagesRef =
     useLatestRef<readonly ThreadQueuedMessage[]>(queuedMessages);
@@ -2664,44 +2640,18 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     ],
   );
 
-  const turnStartSubmissionIds = useSyncExternalStore(
-    subscribeTurnStartSubmissions,
-    readTurnStartSubmissions,
-    readTurnStartSubmissions,
-  );
-
-  const queuePaused = thread.work?.primary.reason.code === "queue-paused";
-
   const actionableQueuedMessages = useMemo(
     () =>
-      queuedMessages.filter(
+      queued.filter(
         (message) =>
           message.payload.kind !== "retry" &&
           !(
             message.payload.kind === "continuation" &&
             message.waitingOn?.kind !== "server-update" &&
             thread.status === "error"
-          ) &&
-          !queuedMessageShowsInChat(
-            message,
-            runtimeDisplayStatus,
-            turnStartSubmissionIds,
-            queuePaused,
           ),
       ),
-    [
-      queuedMessages,
-      runtimeDisplayStatus,
-      turnStartSubmissionIds,
-      queuePaused,
-      thread.status,
-    ],
-  );
-
-  const pendingQueueFollowUps = usePendingQueueFollowUps(
-    thread.id,
-    runtimeDisplayStatus,
-    queuedMessages,
+    [queued, thread.status],
   );
 
   const listedQueuedMessages = useMemo(

@@ -178,7 +178,11 @@ describe("thread runtime mutations", () => {
     const { wrapper } = createQueryClientTestHarness();
     const onStaged = vi.fn();
     const profileId = "11111111-1111-4111-8111-111111111111";
+    const submissionId = "sub_0123456789abcdef0123456789abcdef";
     vi.mocked(createThreadThroughOutbox).mockResolvedValue({
+      input: [
+        { type: "text", text: "Continue the work", mentions: [], submissionId },
+      ],
       threadId: "thread-1",
     });
     const { result } = renderHook(() => useCreateThread(), { wrapper });
@@ -197,7 +201,11 @@ describe("thread runtime mutations", () => {
 
       expect(accepted).toMatchObject({
         id: "thread-1",
-        pendingDetails: { projectId: "project-1", originKind: "handoff" },
+        pendingDetails: {
+          projectId: "project-1",
+          originKind: "handoff",
+          input: [{ submissionId }],
+        },
       });
     });
 

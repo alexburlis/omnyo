@@ -55,13 +55,31 @@ export function queuedMessageShowsInChat(
 
   if (!submissionId) return false;
 
-  const startsTurn = turnStartSubmissionIds?.has(submissionId) === true;
+  if (
+    message.failureReason !== null ||
+    message.sendAt !== null ||
+    message.payload.kind !== "inline" ||
+    message.initiator !== "user" ||
+    message.senderThreadId !== null
+  )
+    return false;
+
+  // INVARIANT: A start stays in the timeline while the scheduler selects a host, provisions its workspace and hands off to the provider. A durable blocker always wins over a local prediction.
+  const wait = message.waitingOn;
+
+  if (wait?.kind === "thread-busy" && wait.starting !== undefined)
+    return wait.starting;
+
+  const startsTurn =
+    message.origin === "app" ||
+    turnStartSubmissionIds?.has(submissionId) === true;
+
+  if (wait?.kind === "provisioning" || wait?.kind === "turn-starting")
+    return startsTurn;
 
   return (
-    (status === "idle" || startsTurn) &&
-    message.failureReason === null &&
-    message.sendAt === null &&
-    (message.waitingOn === null || message.waitingOn.kind === "thread-busy")
+    (wait === null || wait.kind === "thread-busy") &&
+    (status === "idle" || startsTurn)
   );
 }
 
@@ -137,26 +155,12 @@ function submissionIdOf(message: ThreadQueuedMessage): string | undefined {
   return message.content.find((part) => part.submissionId)?.submissionId;
 }
 
-const cachedPendingSubmissionRows = new Map<string, PendingSentMessage>();
-
-const MAX_CACHED_PENDING_SUBMISSION_ROWS = 256;
-
-function getOrBuildPendingSubmissionRow(args: {
+function pendingRow(args: {
   threadId: string;
   submissionId: string;
   createdAt: number;
   input: ThreadQueuedMessage["content"];
 }): PendingSentMessage {
-  const key = `${args.threadId}\0${args.submissionId}`;
-  const existing = cachedPendingSubmissionRows.get(key);
-
-  if (existing !== undefined) {
-    cachedPendingSubmissionRows.delete(key);
-    cachedPendingSubmissionRows.set(key, existing);
-
-    return existing;
-  }
-
   const row = buildOptimisticUserMessageRow({
     submissionId: args.submissionId,
     createdAt: args.createdAt,
@@ -167,24 +171,40 @@ function getOrBuildPendingSubmissionRow(args: {
     threadStatus: null,
   });
 
-  const entry: PendingSentMessage = {
-    row,
-    accepted: false,
-    supersededAtSeq: null,
-  };
-
-  cachedPendingSubmissionRows.set(key, entry);
-
-  if (cachedPendingSubmissionRows.size > MAX_CACHED_PENDING_SUBMISSION_ROWS) {
-    const oldestKey = cachedPendingSubmissionRows.keys().next().value;
-
-    if (oldestKey !== undefined) cachedPendingSubmissionRows.delete(oldestKey);
-  }
-
-  return entry;
+  return { row, accepted: false, supersededAtSeq: null };
 }
 
-export function pendingTimelineSubmissions(
+function optimisticQueuedFollowUp(
+  threadId: string,
+  followUp: PendingFollowUp,
+): ThreadQueuedMessage {
+  return {
+    id: `optimistic-queued-${followUp.submissionId}`,
+    origin: null,
+    originPluginId: null,
+    initiator: "user",
+    senderThreadId: null,
+    threadId,
+    content: followUp.input.map((part) => ({
+      ...part,
+      submissionId: followUp.submissionId,
+    })),
+    model: followUp.message.model ?? "pending",
+    reasoningLevel: followUp.message.reasoningLevel ?? "medium",
+    permissionMode: followUp.message.permissionMode ?? "auto",
+    serviceTier: followUp.message.serviceTier ?? "default",
+    groupWithNext: false,
+    sendAt: null,
+    waitingOn: { kind: "thread-busy" },
+    failureReason: null,
+    payload: { kind: "inline" },
+    editable: false,
+    createdAt: followUp.createdAt,
+    updatedAt: followUp.createdAt,
+  };
+}
+
+export function projectThreadDelivery(
   threadId: string,
   status: ThreadRuntimeDisplayStatus | undefined,
   staging: readonly StagingFollowUp[],
@@ -192,135 +212,84 @@ export function pendingTimelineSubmissions(
   queue: readonly ThreadQueuedMessage[],
   turnStartSubmissionIds?: ReadonlySet<string>,
   queuePaused = false,
-): readonly PendingSentMessage[] {
-  if (!staging.length && !entries.length && !queue.length) return EMPTY;
-  const rows = new Map<string, PendingSentMessage>();
-
-  function add(
-    submissionId: string,
-    createdAt: number,
-    input: ThreadQueuedMessage["content"],
-  ) {
-    const entry = getOrBuildPendingSubmissionRow({
-      threadId,
-      submissionId,
-      createdAt,
-      input,
-    });
-
-    rows.set(entry.row.id, entry);
-  }
-
-  for (const followUp of pendingFollowUps(threadId, staging, entries))
-    if (
-      followUpShowsInChat(status, followUp.submissionId, turnStartSubmissionIds)
-    )
-      add(followUp.submissionId, followUp.createdAt, followUp.input);
+) {
+  const timeline: PendingSentMessage[] = [];
+  const queued: ThreadQueuedMessage[] = [];
+  const localQueue: ThreadQueuedMessage[] = [];
+  const queuedIds = new Set<string>();
+  const known = new Set<string>();
+  const ephemeral = new Set<string>();
 
   for (const message of queue) {
+    if (message.threadId !== threadId) continue;
     const id = submissionIdOf(message);
+
+    if (id) known.add(id);
 
     if (
       id &&
-      message.threadId === threadId &&
       queuedMessageShowsInChat(
         message,
         status,
         turnStartSubmissionIds,
         queuePaused,
       )
-    )
-      add(id, message.createdAt, message.content);
+    ) {
+      timeline.push(
+        pendingRow({
+          threadId,
+          submissionId: id,
+          createdAt: message.createdAt,
+          input: message.content,
+        }),
+      );
+    } else {
+      queued.push(message);
+
+      if (id) queuedIds.add(id);
+    }
   }
 
-  if (rows.size === 0) return EMPTY;
+  for (const followUp of pendingFollowUps(threadId, staging, entries)) {
+    const { submissionId, createdAt, input } = followUp;
 
-  return [...rows.values()].sort((a, b) => a.row.createdAt - b.row.createdAt);
-}
+    if (known.has(submissionId)) continue;
 
-export function pendingQueueFollowUps(
-  threadId: string,
-  status: ThreadRuntimeDisplayStatus | undefined,
-  staging: readonly StagingFollowUp[],
-  entries: readonly OutboxEntry[],
-  queue: readonly ThreadQueuedMessage[],
-  turnStartSubmissionIds?: ReadonlySet<string>,
-): readonly ThreadQueuedMessage[] {
-  if (!staging.length && !entries.length) return NO_QUEUED_MESSAGES;
-  const queued = new Set(queue.map(submissionIdOf));
+    if (
+      followUpShowsInChat(status, submissionId, turnStartSubmissionIds) &&
+      !queuePaused
+    ) {
+      const row = pendingRow({
+        threadId,
+        submissionId,
+        createdAt,
+        input,
+      });
 
-  const messages = pendingFollowUps(threadId, staging, entries)
-    .filter(
-      (followUp) =>
-        !followUpShowsInChat(
-          status,
-          followUp.submissionId,
-          turnStartSubmissionIds,
-        ) && !queued.has(followUp.submissionId),
-    )
-    .map((followUp): ThreadQueuedMessage => ({
-      id: `optimistic-queued-${followUp.submissionId}`,
-      origin: null,
-      originPluginId: null,
-      initiator: "user",
-      senderThreadId: null,
-      threadId,
-      content: followUp.input.map((part) => ({
-        ...part,
-        submissionId: followUp.submissionId,
-      })),
-      model: followUp.message.model ?? "pending",
-      reasoningLevel: followUp.message.reasoningLevel ?? "medium",
-      permissionMode: followUp.message.permissionMode ?? "auto",
-      serviceTier: followUp.message.serviceTier ?? "default",
-      groupWithNext: false,
-      sendAt: null,
-      waitingOn: { kind: "thread-busy" },
-      failureReason: null,
-      payload: { kind: "inline" },
-      editable: false,
-      createdAt: followUp.createdAt,
-      updatedAt: followUp.createdAt,
-    }));
+      timeline.push(row);
 
-  return messages.length === 0 ? NO_QUEUED_MESSAGES : messages;
-}
-
-export function queuedSubmissionIds(
-  threadId: string,
-  status: ThreadRuntimeDisplayStatus | undefined,
-  staging: readonly StagingFollowUp[],
-  entries: readonly OutboxEntry[],
-  queue: readonly ThreadQueuedMessage[],
-  turnStartSubmissionIds?: ReadonlySet<string>,
-  queuePaused = false,
-): ReadonlySet<string> {
-  const ids = new Set<string>();
-
-  for (const message of [
-    ...queue.filter(
-      (message) =>
-        message.threadId === threadId &&
-        !queuedMessageShowsInChat(
-          message,
-          status,
-          turnStartSubmissionIds,
-          queuePaused,
-        ),
-    ),
-    ...pendingQueueFollowUps(
-      threadId,
-      status,
-      staging,
-      entries,
-      queue,
-      turnStartSubmissionIds,
-    ),
-  ]) {
-    const id = submissionIdOf(message);
-
-    if (id) ids.add(id);
+      // INVARIANT: A failed IndexedDB write must be able to retract a staged bubble.
+      if (!entries.some((entry) => entry.submissionId === submissionId))
+        ephemeral.add(row.row.id);
+    } else {
+      queuedIds.add(submissionId);
+      localQueue.push(optimisticQueuedFollowUp(threadId, followUp));
+    }
   }
 
-  return ids;
+  return {
+    timeline: timeline.length
+      ? timeline.sort((a, b) => a.row.createdAt - b.row.createdAt)
+      : EMPTY,
+    queued: queued.length ? queued : NO_QUEUED_MESSAGES,
+    localQueue: localQueue.length ? localQueue : NO_QUEUED_MESSAGES,
+    queuedIds,
+    ephemeral,
+    turnStartSubmissionIds,
+    paused: new Set(
+      entries
+        .filter((entry) => entry.state.kind === "paused")
+        .map((entry) => entry.submissionId),
+    ),
+  };
 }

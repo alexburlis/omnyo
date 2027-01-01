@@ -1,10 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { AppCreateThreadRequest } from "@omnyo/client-core";
-import type { ThreadResponse } from "@omnyo/server-contract";
+import type {
+  ThreadResponse,
+  ThreadTimelineResponse,
+  ThreadQueuedMessageListResponse,
+} from "@omnyo/server-contract";
 import { applyCreatedThread } from "@/hooks/mutations/thread-runtime-mutations";
 import {
   threadDetailBootstrapQueryKey,
   threadQueryKey,
+  threadQueuedMessagesQueryKey,
   threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
@@ -41,7 +46,40 @@ export async function preparePendingChat(
     );
 
     if (!thread) throw new Error("The new chat details are unavailable.");
-    applyCreatedThread({ queryClient, request: pendingDetails, thread });
+    await applyCreatedThread({ queryClient, request: pendingDetails, thread });
+
+    const queue = queryClient.getQueryData<ThreadQueuedMessageListResponse>(
+      threadQueuedMessagesQueryKey(threadId),
+    );
+
+    if (thread.queuedMessageCount > 0 && !queue)
+      throw new Error("The new chat queue could not load yet.");
+
+    const key = threadTimelineQueryKey(threadId);
+
+    const submissionId = pendingDetails.input.find(
+      (part) => part.submissionId,
+    )?.submissionId;
+
+    // INVARIANT: A dispatch between the parallel timeline and detail reads can leave a zero count and a stale timeline. Keep the pending route until the gap is reconciled.
+    if (
+      submissionId &&
+      !queue?.some((item) =>
+        item.content.some((part) => part.submissionId === submissionId),
+      ) &&
+      !queryClient
+        .getQueryData<ThreadTimelineResponse>(key)
+        ?.rows.some(
+          (row) =>
+            row.kind === "conversation" &&
+            row.role === "user" &&
+            row.turnRequest.submissionId === submissionId,
+        )
+    )
+      await queryClient.invalidateQueries(
+        { queryKey: key, exact: true, refetchType: "all" },
+        { throwOnError: true, cancelRefetch: false },
+      );
   }
 
   if (
