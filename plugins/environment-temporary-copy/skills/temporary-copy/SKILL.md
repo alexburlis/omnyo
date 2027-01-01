@@ -64,3 +64,13 @@ To copy commits back without running anything, use
 checkout and branch. When `branchUpdated` is false, the branch was rewritten or
 is checked out there, and the work is under
 `refs/omnyo/temporary-copy/<thread-id>/` in that checkout instead.
+
+To move this chat back to its original machine once your changes are committed,
+run:
+
+```sh
+omnyo temporary-copy return "$OMNYO_THREAD_ID" --continue "<next step>"
+```
+
+Omit `--continue` if no follow-up turn is needed. When a turn is active, Omnyo
+schedules the return as soon as the turn finishes; end your turn right away.

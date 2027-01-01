@@ -596,3 +596,261 @@ it("honors a chat-only command grant and stops a queued step when its overflow r
     }
   });
 });
+
+it("inherits origin command handoff on verified overflowed temporary copies and revokes immediately when the route closes", async () => {
+  await withTestHarness(async (h) => {
+    const f = fixture(h);
+    const { sourceHostId, sourcePath, targetHostId } = f.record;
+    const owner = LOCAL_OWNER_USER_ID;
+
+    const previous = pluginHookProvider();
+
+    const registry: { [K in PluginHookName]: PluginHookRegistration<K>[] } = {
+      "message.dispatch": [
+        {
+          pluginId: "concurrency-limit",
+          handler: () => ({ action: "proceed" }),
+        },
+      ],
+    };
+
+    setPluginHookProvider({
+      listHooks: (hook) => registry[hook],
+      invokeHook: (_pluginId, _label, run) => invokePluginInline(run),
+      decisionTimeoutMs: 1000,
+    });
+
+    const setRoute = (enabled: boolean) =>
+      setPluginKvValue(
+        h.db,
+        "concurrency-limit",
+        "configuration",
+        JSON.stringify({
+          overflow: {
+            enabled,
+            hosts: [],
+            origins: [
+              {
+                hostId: sourceHostId,
+                enabled: true,
+                destinationHostIds: [targetHostId],
+                includeLocalEdits: false,
+              },
+            ],
+          },
+        }),
+      );
+
+    try {
+      h.db
+        .update(environments)
+        .set({
+          environmentProviderSelection: {
+            machine: { type: "existing", hostId: targetHostId },
+            inputs: { sourceHostId, sourcePath, includeLocalEdits: false },
+          },
+        })
+        .where(eq(environments.id, f.env.id))
+        .run();
+      setRoute(true);
+
+      expect(machineAccessState(h.deps, owner, false).grants).toEqual([]);
+      expect(machineAccessState(h.deps, owner, false).automatic).toEqual([]);
+
+      const dispatch = vi
+        .spyOn(h.pluginService, "runCliCommand")
+        .mockResolvedValue({ exitCode: 0, stdout: "ok", stderr: "" });
+
+      for (const argv of [
+        ["sync", f.body.threadId],
+        ["pull", f.body.threadId, "--json"],
+        f.body.argv,
+      ]) {
+        const res = await f.post({ ...f.body, argv });
+        expect(res.status, await res.text()).toBe(200);
+      }
+
+      const handoff = dispatch.mock.calls.at(-1)![2].experimental_copyHandoff!;
+
+      const prepared = {
+        ...f.record,
+        originCheckout: "/origin/isolated",
+        originBase: "a".repeat(40),
+      };
+
+      f.save(prepared);
+
+      const creating = handoff.launch(prepared, {
+        mode: "command",
+        command: "git status",
+      });
+
+      const open = await waitForDaemonMessage(f.socket);
+
+      if (open.type !== "terminal.open") throw new Error(open.type);
+      acknowledgeTerminalOpen(
+        { ...f.origin, socket: f.socket, harness: h },
+        open,
+        prepared.originCheckout,
+      );
+      const launched = await creating;
+
+      const creatingUnrelated = h.deps.terminalSessions.createTerminal({
+        ownerUserId: owner,
+        payload: {
+          cols: 80,
+          rows: 24,
+          target: {
+            kind: "host_path",
+            hostId: sourceHostId,
+            cwd: "/origin/other",
+          },
+          start: { mode: "command", command: "pwd" },
+        },
+        remoteCommandThreadId: f.body.threadId,
+      });
+
+      const openUnrelated = await waitForDaemonMessage(f.socket, 1);
+
+      if (openUnrelated.type !== "terminal.open")
+        throw new Error(openUnrelated.type);
+      acknowledgeTerminalOpen(
+        { ...f.origin, socket: f.socket, harness: h },
+        openUnrelated,
+        "/origin/other",
+      );
+      const unrelated = await creatingUnrelated;
+
+      const readLaunched = () =>
+        h.rawApp.request("/api/v1/terminals/" + launched.id, {
+          headers: f.headers,
+        });
+
+      const readUnrelated = () =>
+        h.rawApp.request("/api/v1/terminals/" + unrelated.id, {
+          headers: f.headers,
+        });
+
+      expect((await readLaunched()).status).toBe(200);
+      expect((await readUnrelated()).status).toBe(403);
+      expect(machineAccessState(h.deps, owner, false).grants).toEqual([]);
+
+      setRoute(false);
+      expect(() => handoff.assertAllowed(prepared)).toThrow(
+        /overflow permission changed/u,
+      );
+      expect((await f.post()).status).toBe(409);
+      expect((await readLaunched()).status).toBe(403);
+
+      setRoute(true);
+      h.db
+        .update(hosts)
+        .set({ maxPermissionMode: "accept-edits" })
+        .where(eq(hosts.id, sourceHostId))
+        .run();
+      expect((await f.post()).status).toBe(403);
+      h.db
+        .update(hosts)
+        .set({ maxPermissionMode: "full" })
+        .where(eq(hosts.id, sourceHostId))
+        .run();
+
+      const unbind = bindAgentAutomations(h.db, () => ({
+        active: () => ({
+          automationId: "auto_1",
+          projectId: f.body.projectId,
+          name: "Auto",
+          runId: "run_1",
+          requestId: "req_1",
+          fingerprint: "fp_1",
+        }),
+        list: () => [],
+      }));
+
+      try {
+        expect((await f.post()).status).toBe(403);
+      } finally {
+        unbind();
+      }
+    } finally {
+      setPluginHookProvider(previous);
+    }
+  });
+});
+
+it("authorizes return handoff on active temporary copies without a standing command grant and validates flags", async () => {
+  await withTestHarness(async (h) => {
+    const f = fixture(h);
+    const { threadId } = f.body;
+
+    const dispatch = vi
+      .spyOn(h.pluginService, "runCliCommand")
+      .mockResolvedValue({ exitCode: 0, stdout: "ok", stderr: "" });
+
+    for (const argv of [
+      ["return", "other"],
+      ["return", threadId, "--unknown"],
+      ["return", threadId, "--continue"],
+      ["return", threadId, "--continue", "   "],
+      ["return", threadId, "--continue="],
+      ["return", threadId, "--continue", "a", "--continue", "b"],
+    ]) {
+      expect((await f.post({ ...f.body, argv })).status).toBe(403);
+    }
+
+    const unbind = bindAgentAutomations(h.db, () => ({
+      active: () => ({
+        automationId: "auto_1",
+        projectId: f.body.projectId,
+        name: "Auto",
+        runId: "run_1",
+        requestId: "req_1",
+        fingerprint: "fp_1",
+      }),
+      list: () => [],
+    }));
+
+    try {
+      expect(
+        (await f.post({ ...f.body, argv: ["return", threadId] })).status,
+      ).toBe(403);
+    } finally {
+      unbind();
+    }
+
+    h.db
+      .update(threads)
+      .set({ status: "idle" })
+      .where(eq(threads.id, threadId))
+      .run();
+    expect(
+      (await f.post({ ...f.body, argv: ["return", threadId] })).status,
+    ).toBe(403);
+    h.db
+      .update(threads)
+      .set({ status: "active" })
+      .where(eq(threads.id, threadId))
+      .run();
+
+    expect(dispatch).not.toHaveBeenCalled();
+
+    for (const argv of [
+      ["return", threadId],
+      ["return", threadId, "--json", "--continue", "Run checks on origin"],
+      ["return", threadId, "--continue=Finish on origin"],
+    ]) {
+      const res = await f.post({ ...f.body, argv });
+      expect(res.status, await res.text()).toBe(200);
+      expect(dispatch).toHaveBeenLastCalledWith(
+        plugin,
+        argv,
+        expect.objectContaining({
+          threadId,
+          projectId: f.body.projectId,
+          experimental_returnTemporaryCopy: expect.any(Function),
+        }),
+        threadId,
+      );
+    }
+  });
+});

@@ -656,11 +656,16 @@ export function registerPluginRoutes(
     context: Context,
     argv: string[],
     caller: { threadId?: unknown; projectId?: unknown },
-  ) => Required<
+  ) => Required<Pick<PluginCliContext, "threadId" | "projectId">> &
     Pick<
       PluginCliContext,
-      "threadId" | "projectId" | "experimental_copyHandoff"
-    >
+      "experimental_copyHandoff" | "experimental_returnTemporaryCopy"
+    >,
+  returnTemporaryCopy?: (
+    input: { threadId: string; continuePrompt?: string },
+    ownerUserId: string,
+  ) => ReturnType<
+    NonNullable<PluginCliContext["experimental_returnTemporaryCopy"]>
   >,
 ): void {
   const appAssetCompressionCache = createPluginAppAssetCompressionCache();
@@ -900,6 +905,17 @@ export function registerPluginRoutes(
       experimental_callerUser: principal,
       signal: context.req.raw.signal,
       ...(handoff ? handoff(context, argv, body ?? {}) : {}),
+      ...(!machine &&
+      id === "environment-temporary-copy" &&
+      isWorkspaceOwner(principal) &&
+      returnTemporaryCopy
+        ? {
+            experimental_returnTemporaryCopy: (input: {
+              threadId: string;
+              continuePrompt?: string;
+            }) => returnTemporaryCopy(input, principal.userId),
+          }
+        : {}),
     };
 
     if (!machine) {

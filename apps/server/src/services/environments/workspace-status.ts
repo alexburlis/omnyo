@@ -7,7 +7,7 @@ import {
   WORKSPACE_STATUS_MAX_UNTRACKED_LINE_STAT_BYTES,
   WORKSPACE_STATUS_MAX_UNTRACKED_LINE_STAT_FILES,
 } from "../../constants.js";
-import type { AppDeps } from "../../types.js";
+import type { AppDeps, LoggedWorkSessionDeps } from "../../types.js";
 import {
   callHostRetryableOnlineRpc,
   callHostRetryableOnlineRpcForWork,
@@ -38,7 +38,7 @@ export async function callEnvironmentWorkspaceStatus(
 }
 
 export async function callEnvironmentWorkspaceStatusForWork(
-  deps: AppDeps,
+  deps: LoggedWorkSessionDeps,
   args: CallEnvironmentWorkspaceStatusArgs,
 ): Promise<WorkspaceStatusResult> {
   return callEnvironmentWorkspaceStatusWith(
@@ -49,7 +49,7 @@ export async function callEnvironmentWorkspaceStatusForWork(
 }
 
 async function callEnvironmentWorkspaceStatusWith(
-  deps: AppDeps,
+  deps: LoggedWorkSessionDeps,
   args: CallEnvironmentWorkspaceStatusArgs,
   callRpc: typeof callHostRetryableOnlineRpc,
 ): Promise<WorkspaceStatusResult> {

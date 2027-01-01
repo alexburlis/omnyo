@@ -83,6 +83,7 @@ import {
 } from "../threads/queued-message-dispatch.js";
 import { releaseOrphanedQueuedMessageDispatchClaims } from "../threads/queued-messages.js";
 import { recoverServerStartupThreads } from "../threads/auto-recovery.js";
+import { runAutoReturnOverflowCopiesSweep } from "../threads/temporary-copy-return.js";
 import { runEventLoopWork, runEventLoopWorkSync } from "./event-loop-work.js";
 import { purgeCompactedThreadHistories } from "../threads/history-compaction.js";
 import { createAutoCompactionSweep } from "../threads/auto-compaction.js";
@@ -939,6 +940,13 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
     isolation: "remote",
     name: "project-deletion",
     run: runProjectDeletionSweep,
+  },
+  {
+    cadenceMs: 30_000,
+    category: "durable-intent-retry",
+    isolation: "remote",
+    name: "temporary-copy-auto-return",
+    run: (deps) => runAutoReturnOverflowCopiesSweep(deps),
   },
   {
     cadenceMs: 0,

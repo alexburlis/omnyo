@@ -15,10 +15,7 @@ import {
   type QueuedThreadMessageRow,
 } from "@omnyo/db";
 import type { PromptInput, Thread } from "@omnyo/domain";
-import type {
-  AppDeps,
-  LoggedPendingInteractionWorkSessionDeps,
-} from "../../types.js";
+import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/environment-provider-ids.js";
 import { requireWorkspaceCommandTarget } from "../environments/workspace-command-target.js";
 import { callEnvironmentWorkspaceStatusForWork } from "../environments/workspace-status.js";
@@ -217,7 +214,7 @@ export type ExistingCandidate = NonNullable<
 >;
 
 export async function sourceReady(
-  deps: AppDeps,
+  deps: LoggedPendingInteractionWorkSessionDeps,
   source: Pick<ExistingCandidate, "provider" | "environment"> & {
     route: { includeLocalEdits: boolean };
   },

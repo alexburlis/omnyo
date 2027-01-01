@@ -126,6 +126,7 @@ import { registerThreadRoutes } from "./routes/threads/index.js";
 import { registerQueueRoutes } from "./routes/queue.js";
 import { registerPluginRoutes } from "./routes/plugins.js";
 import { authorizeCopyHandoff } from "./services/plugins/temporary-copy-handoff.js";
+import { requestTemporaryCopyReturn } from "./services/threads/temporary-copy-return.js";
 import { registerPluginCatalogRoutes } from "./routes/plugin-catalog.js";
 import { registerPluginInstallJobRoutes } from "./routes/plugin-install-jobs.js";
 import { createPluginInstallJobs } from "./services/plugins/plugin-install-jobs.js";
@@ -2802,6 +2803,8 @@ export function createApp(
     pluginUpdateJobs,
     upgradeWebSocket,
     authorizeCopyHandoff.bind(null, deps),
+    (input, ownerUserId) =>
+      requestTemporaryCopyReturn(deps, { ...input, ownerUserId }),
   );
   registerSkillsRegistryRoutes(publicApi);
   registerServerMoveRoutes(publicApi, deps, serverMove);
