@@ -280,6 +280,7 @@ export function SkillPackImportOverlay() {
         <Dialog.Content
           {...scopeProps}
           ref={dialogRef}
+          aria-modal="true"
           aria-describedby={undefined}
           className="sd-modal-dialog"
           onOpenAutoFocus={(event) => event.preventDefault()}
