@@ -119,46 +119,42 @@ describe("deleted thread history purge", () => {
         return thread.id;
       });
 
-      const warnings = vi.spyOn(h.deps.logger, "warn");
+      const debug = vi.spyOn(h.deps.logger, "debug");
 
       const visits = vi.spyOn(
         h.deps.terminalSessions,
         "closeDeletedThreadTerminals",
       );
 
-      await runThreadLifecycleSweep(h.deps);
-      await expect
-        .poll(
-          () =>
-            warnings.mock.calls.filter(
-              ([, message]) =>
-                message ===
-                "Thread storage deletion is waiting for its host to reconnect",
-            ).length,
-        )
-        .toBe(3);
-      visits.mockClear();
-      let clock = 0;
-
-      const now = vi.spyOn(performance, "now").mockImplementation(() => {
-        clock += 1000;
-
-        return clock;
-      });
+      const now = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => visits.mock.calls.length * 1_000);
 
       try {
-        for (let pass = 0; pass < 4; pass++) {
+        for (let pass = 0; pass < deleted.length * 2; pass++) {
           await runThreadLifecycleSweep(h.deps);
           expect(eventCount(h, deleted[2]!)).toBe(pass < 2 ? 1 : 0);
           expect(visits).toHaveBeenCalledTimes(pass + 1);
           expect(visits).toHaveBeenLastCalledWith({
-            threadId: deleted[pass % 3],
+            threadId: deleted[pass % deleted.length],
           });
         }
       } finally {
         now.mockRestore();
+        visits.mockRestore();
       }
 
+      const waiting =
+        "Thread storage deletion is waiting for its host to reconnect";
+
+      expect(
+        debug.mock.calls.filter(([, message]) => message === waiting),
+      ).toEqual([
+        [
+          { environmentId: env.id, hostId: host.id, threadId: deleted[0] },
+          waiting,
+        ],
+      ]);
       expect(eventCount(h, deleted[0]!)).toBe(1);
       expect(eventCount(h, deleted[1]!)).toBe(1);
     });
