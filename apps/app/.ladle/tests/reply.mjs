@@ -432,13 +432,44 @@ export async function checkReply(run, expect) {
   await busy("Q04", async (page) => {
     await enqueue(page, "Start here", "Then review");
     await field(page).fill("Leave this draft");
-    await finish(page);
+
+    const viewport = page.locator(
+      "[data-thread-window]:visible [data-page-scroll-viewport]",
+    );
+
+    await expect
+      .poll(() =>
+        viewport.evaluate(
+          (el) => el.scrollHeight - el.scrollTop - el.clientHeight,
+        ),
+      )
+      .toBeLessThan(3);
+    const glance = summary(page, "Glance");
+    await expect(glance).toBeInViewport({ ratio: 0.99 });
+    const box = await glance.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await button(page, "Finish preview").click();
     await expect(queue(page).locator("span")).toHaveText(["Then review"]);
-    await expect(
-      page
-        .locator("[data-timeline-row-list=top-level]:visible")
-        .getByText("Start here", { exact: true }),
-    ).toBeVisible();
+
+    const sent = page
+      .locator("[data-timeline-row-list=top-level]:visible")
+      .getByText("Start here", { exact: true });
+
+    await expect(sent).toBeVisible();
+    await expect
+      .poll(() =>
+        sent.evaluate((node) => {
+          const footer = node
+            .closest("[data-page-scroll-viewport]")
+            .querySelector("[data-scroll-footer]");
+
+          return (
+            node.getBoundingClientRect().bottom <=
+            footer.getBoundingClientRect().top
+          );
+        }),
+      )
+      .toBe(true);
     await expect(field(page)).toHaveValue("Leave this draft");
     await expect(stop(page)).toBeVisible();
   });
