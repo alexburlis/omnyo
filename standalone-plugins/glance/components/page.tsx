@@ -108,10 +108,12 @@ export function GlancePage() {
   const sidebar = experimental_useSidebarThreads();
   const serverViews = useInboxStates();
   const navigate = experimental_useAppNavigate();
+
   const position = experimental_useViewStateSlot<ReadingPosition>(
     "overview-position",
     isReadingPosition,
   );
+
   const [zoom, setZoom] = useListPreference<"lines" | "cards">(
     experimental_useViewStateSlot<"lines" | "cards">(
       "overview-zoom",
@@ -119,6 +121,7 @@ export function GlancePage() {
     ),
     "lines",
   );
+
   const { collapsed, toggle } = useCollapsedGroups();
   const threads = new Map<string, PluginSidebarThread>();
 
