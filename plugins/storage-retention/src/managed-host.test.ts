@@ -3,7 +3,13 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { MANAGED_HOLDING_MS } from "./managed-contract.js";
-import { createManagedHost } from "./managed-host.js";
+import {
+  createManagedHost,
+  DEFAULT_ALLOCATION_MAX_SCAN_MS,
+  DEFAULT_ALLOCATION_STALL_MS,
+  DEFAULT_MAX_ENTRIES,
+  summarizeEntries,
+} from "./managed-host.js";
 import {
   managedExact,
   managedFixture,
@@ -1946,6 +1952,212 @@ describe("WP-8B compact manifests, auto-pruning, isolation, and admin override",
         JSON.parse(await fs.readFile(raced.manifestPath, "utf8"))
           .outputVerification,
       ).toBeUndefined();
+    } finally {
+      await f.cleanup();
+    }
+  });
+});
+
+describe("managed large-tree inspection and volume retry", () => {
+  it("streams summarizeEntries with exact SHA-256 parity across empty, mixed, and cross-device entries", () => {
+    const hash = (value: unknown) =>
+      createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+    const base = {
+      relative: "",
+      kind: "directory" as const,
+      dev: "100",
+      ino: "1",
+      mode: "16877",
+      nlink: "2",
+      size: "0",
+      mtimeNs: "10",
+      ctimeNs: "20",
+      link: null,
+    };
+
+    const file = {
+      relative: 'dir/with "quotes" & üñîçødé.txt',
+      kind: "file" as const,
+      dev: "100",
+      ino: "2",
+      mode: "33188",
+      nlink: "1",
+      size: "42",
+      mtimeNs: "30",
+      ctimeNs: "40",
+      link: null,
+    };
+
+    const symlink = {
+      relative: "link",
+      kind: "symlink" as const,
+      dev: "100",
+      ino: "3",
+      mode: "41471",
+      nlink: "1",
+      size: "5",
+      mtimeNs: "50",
+      ctimeNs: "60",
+      link: '../"target"',
+    };
+
+    const otherDev = { ...file, relative: "other", dev: "200", ino: "4" };
+
+    for (const entries of [
+      [],
+      [base],
+      [base, file, symlink],
+      [base, file, otherDev],
+    ]) {
+      const result = summarizeEntries(entries, 42, 1234, undefined, 4096);
+      expect(result.snapshot.digest).toBe(hash(entries));
+      expect(result.snapshot.entryCount).toBe(entries.length);
+      expect(result.snapshot.logicalBytes).toBe(42);
+      expect(result.snapshot.allocatedBytes).toBe(4096);
+
+      if (entries.length > 0) {
+        expect(result.renamedDigest).toBe(
+          hash(
+            entries.map((item, i) =>
+              i === 0 ? { ...item, ctimeNs: "0" } : item,
+            ),
+          ),
+        );
+      } else {
+        expect(result.renamedDigest).toBeUndefined();
+      }
+
+      const sameDev =
+        entries.length > 0 && entries.every((e) => e.dev === entries[0]!.dev);
+
+      if (sameDev) {
+        expect(result.deviceDigest).toBe(
+          hash(entries.map((item) => ({ ...item, dev: "0" }))),
+        );
+        expect(result.remountedRenamedDigest).toBe(
+          hash(
+            entries.map((item, i) =>
+              i === 0
+                ? { ...item, dev: "0", ctimeNs: "0" }
+                : { ...item, dev: "0" },
+            ),
+          ),
+        );
+      } else {
+        expect(result.deviceDigest).toBeUndefined();
+        expect(result.remountedRenamedDigest).toBeUndefined();
+      }
+    }
+
+    const mismatch = summarizeEntries([base, file], 42, 1234, "0".repeat(64));
+    expect(mismatch.snapshot.digest).toBe("0".repeat(64));
+    expect(mismatch.renamedDigest).toBeUndefined();
+    expect(mismatch.deviceDigest).toBeUndefined();
+    expect(mismatch.remountedRenamedDigest).toBeUndefined();
+  });
+
+  it("raises default entry cap to 1M while keeping explicit bounds enforced", async () => {
+    expect(DEFAULT_MAX_ENTRIES).toBe(1_048_576);
+    expect(DEFAULT_ALLOCATION_STALL_MS).toBe(15_000);
+    expect(DEFAULT_ALLOCATION_MAX_SCAN_MS).toBe(180_000);
+    const f = await managedFixture({ maxEntries: 2 });
+
+    try {
+      const item = await f.allocate();
+      await fs.writeFile(path.join(item.path, "a"), "1");
+      await fs.writeFile(path.join(item.path, "b"), "2");
+      const bounded = await f.host.managedInspect({ id: item.id });
+      expect(bounded.hold?.code).toBe("inspection-bound");
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it.each(["progressing", "stalled", "over-cap"] as const)(
+    "applies progress-aware scan bounds for %s allocation walks",
+    async (scenario) => {
+      const f = await managedFixture();
+
+      try {
+        const item = await f.allocate();
+
+        const files = Array.from({ length: 320 }, (_, i) =>
+          path.join(item.path, String(i).padStart(3, "0")),
+        );
+
+        await Promise.all(files.map((file) => fs.writeFile(file, "x")));
+        const original = fs.lstat;
+        let elapsed = 0;
+        let current = 0;
+        let batches = 0;
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => elapsed);
+
+        const stats = vi
+          .spyOn(fs, "lstat")
+          .mockImplementation(async (...args) => {
+            const file = String(args[0]);
+
+            if (!files.includes(file)) return original(...args);
+
+            if (current === 0) {
+              batches++;
+
+              if (scenario === "progressing") elapsed += 760;
+              else if (scenario === "stalled" && batches === 3)
+                elapsed += DEFAULT_ALLOCATION_STALL_MS + 100;
+              else if (scenario === "over-cap" && batches === 3)
+                elapsed += DEFAULT_ALLOCATION_MAX_SCAN_MS + 100;
+            }
+
+            current++;
+
+            try {
+              return await original(...args);
+            } finally {
+              current--;
+            }
+          });
+
+        try {
+          const result = await f.host.managedInspect({ id: item.id });
+
+          if (scenario === "progressing") {
+            expect(result.hold).toBeNull();
+            expect(result.snapshot?.entryCount).toBe(321);
+            expect(elapsed).toBeGreaterThan(DEFAULT_ALLOCATION_STALL_MS);
+          } else {
+            expect(result.hold?.code).toBe("inspection-bound");
+          }
+        } finally {
+          stats.mockRestore();
+          clock.mockRestore();
+        }
+      } finally {
+        await f.cleanup();
+      }
+    },
+  );
+
+  it("evicts failed volumeIdentity lookups so subsequent inspections recover", async () => {
+    let attempts = 0;
+
+    const f = await managedFixture({
+      volumeIdentity: async () => {
+        attempts++;
+
+        if (attempts === 1)
+          throw new Error("Command failed: /usr/sbin/diskutil info -plist");
+
+        return "11111111-1111-4111-8111-111111111111";
+      },
+    });
+
+    try {
+      await expect(f.allocate()).rejects.toThrow("diskutil");
+      const recovered = await f.allocate();
+      expect(recovered.phase).toBe("allocated");
+      expect(attempts).toBeGreaterThanOrEqual(2);
     } finally {
       await f.cleanup();
     }

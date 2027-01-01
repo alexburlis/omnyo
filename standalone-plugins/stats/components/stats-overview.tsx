@@ -1,3 +1,9 @@
+import {
+  ReadingList,
+  isReadingPosition,
+  type ReadingPosition,
+} from "@omnyo/shared-ui/resource-list";
+import { experimental_useViewStateSlot } from "@omnyo/plugin-sdk/app";
 import type { Dimension, Group, Report } from "../contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { PromptCache } from "./prompt-cache";
@@ -34,6 +40,9 @@ export function StatsOverview({
   onOpenChat,
   onFacet,
 }: StatsOverviewProps) {
+  const name = "stats-groups-" + groupBy + "-" + offset;
+  const position = experimental_useViewStateSlot<ReadingPosition>(name, isReadingPosition);
+
   return (
     <div className="flex flex-col gap-5">
       <div data-testid="stats-range-totals" className="stats-range-totals stats-surface">
@@ -79,7 +88,12 @@ export function StatsOverview({
           </div>
           <p>{number(report.groupCount)} groups · Select a row to filter</p>
         </div>
-        <div className="h-[340px] mt-3 overflow-auto [scrollbar-gutter:stable]">
+        <ReadingList
+          name={name}
+          position={position}
+          pending={loading}
+          className="h-[340px] mt-3 overflow-auto [scrollbar-gutter:stable]"
+        >
           <table data-testid="stats-breakdown" className="stats-data-table">
             <colgroup>
               <col style={{ width: "24%" }} />
@@ -111,7 +125,11 @@ export function StatsOverview({
             </thead>
             <tbody>
               {report.groups.map((group) => (
-                <tr key={group.key} className="border-b border-border last:border-0">
+                <tr
+                  key={group.key}
+                  data-reading-row={group.key}
+                  className="border-b border-border last:border-0"
+                >
                   <th scope="row" className="py-2 pr-4 text-left font-normal">
                     <div className="stats-group-cell">
                       <span className="stats-group-rail" aria-hidden="true" />
@@ -182,7 +200,7 @@ export function StatsOverview({
               No recorded usage matches these filters.
             </p>
           )}
-        </div>
+        </ReadingList>
         <div className="stats-breakdown-pagination">
           <p className="text-xs text-muted-foreground">
             {report.groups.length

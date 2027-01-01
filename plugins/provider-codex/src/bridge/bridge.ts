@@ -5,6 +5,8 @@ import { rejectAmbientConfinement } from "./protected-ask.js";
 import {
   CodexYieldExchange,
   YIELD_UNTIL,
+  YieldGoalPauseStore,
+  isYieldingToolResponse,
   type YieldOrigin,
 } from "./explicit-wait.js";
 import { selectedSkillMentions } from "../selected-skill-mentions.js";
@@ -50,6 +52,7 @@ import { readUnverifiedPoolRunClaims } from "./pool-token.js";
 import {
   CODEX_GOAL_EXTENSION_KIND,
   codexGoalSchema,
+  type CodexGoalState,
   CODEX_MACOS_PERMISSION_EXTENSION_KIND,
   summarizeCodexMacOsPermissions,
 } from "../extension-kinds.js";
@@ -177,6 +180,9 @@ const bridgeRuntime = experimental_createBridgeRuntime({
   onStart: ({ dataDir }) => {
     instructionContextStore = new InstructionContextStore(
       join(dataDir, "codex-instruction-context"),
+    );
+    yieldGoalPauseStore = new YieldGoalPauseStore(
+      join(dataDir, "codex-yield-paused-goals"),
     );
   },
   onShutdown: () => {
@@ -924,6 +930,9 @@ interface CodexBridgeSession {
   openCodexTurnIds: Set<string>;
   codexThreadIdsByTurnId: Map<string, string>;
   yieldExchange?: CodexYieldExchange;
+  codexGoalStatus: NonNullable<CodexGoalState>["status"] | null | undefined;
+  goalPausedForYieldTurnId: string | null;
+  goalCommandEpoch: number;
   responseOpenedTurns: Map<string, ResponseOpenedTurn>;
   unopenedCompactionDispatches: PendingCompactionDispatch[];
   turnSettledWaiters: Map<string, Array<() => void>>;
@@ -1014,6 +1023,202 @@ let sessionSerialCounter = 0;
 let configuredSkillExtraRoots: string[] | null = null;
 
 let instructionContextStore: InstructionContextStore | null = null;
+
+let yieldGoalPauseStore = new YieldGoalPauseStore(null);
+
+const YIELD_GOAL_RPC_TIMEOUT_MS = 5_000;
+
+function yieldGoalRpcTimeoutMs(): number {
+  return Math.min(CHILD_REQUEST_TIMEOUT_MS, YIELD_GOAL_RPC_TIMEOUT_MS);
+}
+
+const codexGoalUpdatedParamsSchema = z.object({
+  threadId: z.string(),
+  goal: codexGoalSchema,
+});
+
+const codexGoalClearedParamsSchema = z.object({
+  threadId: z.string(),
+});
+
+function observeCodexGoalNotification(
+  session: CodexBridgeSession,
+  method: string,
+  params: unknown,
+): void {
+  if (method === "thread/goal/updated") {
+    const parsed = codexGoalUpdatedParamsSchema.safeParse(params);
+
+    if (!parsed.success || parsed.data.threadId !== session.codexThreadId) {
+      return;
+    }
+
+    session.codexGoalStatus = parsed.data.goal.status;
+
+    if (parsed.data.goal.status !== "paused") {
+      session.goalPausedForYieldTurnId = null;
+      void yieldGoalPauseStore
+        .clear(parsed.data.threadId)
+        .catch(() => undefined);
+    }
+
+    return;
+  }
+
+  if (method === "thread/goal/cleared") {
+    const parsed = codexGoalClearedParamsSchema.safeParse(params);
+
+    if (!parsed.success || parsed.data.threadId !== session.codexThreadId) {
+      return;
+    }
+
+    session.codexGoalStatus = null;
+    session.goalPausedForYieldTurnId = null;
+    void yieldGoalPauseStore.clear(parsed.data.threadId).catch(() => undefined);
+  }
+}
+
+async function pauseActiveCodexGoalForYield(
+  session: CodexBridgeSession,
+  connection: CodexAppServerConnection,
+  yieldOrigin: YieldOrigin,
+): Promise<void> {
+  const timeoutMs = yieldGoalRpcTimeoutMs();
+  const threadId = yieldOrigin.providerThreadId;
+  const epoch = session.goalCommandEpoch;
+
+  try {
+    if (session.codexGoalStatus === undefined) {
+      const { goal } = await connection.request({
+        method: "thread/goal/get",
+        params: { threadId },
+        resultSchema: z.object({ goal: codexGoalSchema.nullable() }),
+        timeoutMs,
+      });
+
+      session.codexGoalStatus = goal?.status ?? null;
+    }
+
+    if (
+      session.goalCommandEpoch !== epoch ||
+      session.codexGoalStatus !== "active"
+    ) {
+      return;
+    }
+
+    await yieldGoalPauseStore.mark(threadId);
+
+    const { goal } = await connection.request({
+      method: "thread/goal/set",
+      params: { threadId, status: "paused" },
+      resultSchema: z.object({ goal: codexGoalSchema }),
+      timeoutMs,
+    });
+
+    if (session.goalCommandEpoch !== epoch) {
+      return;
+    }
+
+    session.codexGoalStatus = goal.status;
+
+    if (goal.status === "paused") {
+      if (!(session.yieldExchange?.isActive() ?? false)) {
+        session.goalPausedForYieldTurnId = yieldOrigin.providerTurnId;
+        maybeRestoreGoalAfterMidTurnYieldWithdraw(session);
+      } else {
+        await yieldGoalPauseStore.mark(threadId);
+        session.goalPausedForYieldTurnId = yieldOrigin.providerTurnId;
+      }
+    } else {
+      await yieldGoalPauseStore.clear(threadId);
+    }
+  } catch {
+    await yieldGoalPauseStore.clear(threadId).catch(() => undefined);
+  }
+}
+
+function maybeRestoreGoalAfterMidTurnYieldWithdraw(
+  session: CodexBridgeSession,
+): void {
+  const turnId = session.goalPausedForYieldTurnId;
+  const codexThreadId = session.codexThreadId;
+  const connection = session.connection;
+
+  if (
+    !turnId ||
+    !codexThreadId ||
+    !connection ||
+    connection.exited ||
+    session.closing ||
+    !session.openCodexTurnIds.has(turnId)
+  ) {
+    return;
+  }
+
+  session.goalPausedForYieldTurnId = null;
+  void yieldGoalPauseStore.clear(codexThreadId).catch(() => undefined);
+
+  if (session.codexGoalStatus !== "paused") {
+    return;
+  }
+
+  void connection
+    .request({
+      method: "thread/goal/set",
+      params: { threadId: codexThreadId, status: "active" },
+      resultSchema: z.object({ goal: codexGoalSchema }),
+      timeoutMs: yieldGoalRpcTimeoutMs(),
+    })
+    .then(({ goal }) => {
+      session.codexGoalStatus = goal.status;
+    })
+    .catch(() => undefined);
+}
+
+function withdrawYieldExchange(session: CodexBridgeSession): void {
+  session.yieldExchange?.withdraw();
+  maybeRestoreGoalAfterMidTurnYieldWithdraw(session);
+}
+
+async function resumeYieldPausedCodexGoalAfterTurnStart(
+  session: CodexBridgeSession,
+  connection: CodexAppServerConnection,
+  codexThreadId: string,
+): Promise<void> {
+  try {
+    if (!(await yieldGoalPauseStore.has(codexThreadId))) {
+      return;
+    }
+
+    await yieldGoalPauseStore.clear(codexThreadId);
+
+    const timeoutMs = yieldGoalRpcTimeoutMs();
+
+    const { goal } = await connection.request({
+      method: "thread/goal/get",
+      params: { threadId: codexThreadId },
+      resultSchema: z.object({ goal: codexGoalSchema.nullable() }),
+      timeoutMs,
+    });
+
+    if (goal?.status !== "paused") {
+      session.codexGoalStatus = goal?.status ?? null;
+
+      return;
+    }
+
+    const updated = await connection.request({
+      method: "thread/goal/set",
+      params: { threadId: codexThreadId, status: "active" },
+      resultSchema: z.object({ goal: codexGoalSchema }),
+      timeoutMs,
+    });
+
+    session.codexGoalStatus = updated.goal.status;
+  } catch {
+    return;
+  }
+}
 
 const codexCompactionItemSchema = z
   .object({
@@ -1361,7 +1566,7 @@ function dispatchSessionRequest(
         );
       })
       .catch((error: unknown) => {
-        session.yieldExchange?.withdraw();
+        withdrawYieldExchange(session);
         responder.error(
           BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
           describeCodexLaunchError(error),
@@ -2634,7 +2839,25 @@ async function handleChildNotification(
     }
   }
 
+  observeCodexGoalNotification(session, method, params);
+
+  const yieldWasActive = session.yieldExchange?.isActive() ?? false;
+
   const yieldOrigin = session.yieldExchange?.observe(method, params);
+
+  if (method === "turn/completed") {
+    const completedTurn = codexTurnNotificationPeekSchema.safeParse(params);
+
+    if (
+      completedTurn.success &&
+      completedTurn.data.threadId === session.codexThreadId &&
+      completedTurn.data.turn.id === session.goalPausedForYieldTurnId
+    ) {
+      session.goalPausedForYieldTurnId = null;
+    }
+  } else if (yieldWasActive && !(session.yieldExchange?.isActive() ?? false)) {
+    maybeRestoreGoalAfterMidTurnYieldWithdraw(session);
+  }
 
   const translatedDeltas = session.translator.translateEvent(
     toProviderRuntimeEvent(method, params),
@@ -2773,7 +2996,7 @@ function handleChildRequest(
     const parsed = codexChildToolCallParamsSchema.safeParse(params);
 
     if (!parsed.success) {
-      session.yieldExchange?.withdraw();
+      withdrawYieldExchange(session);
       responder.error(
         BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
         `Invalid codex tool call params: ${parsed.error.message}`,
@@ -2798,7 +3021,7 @@ function handleChildRequest(
       }
 
       if (!yieldOrigin) {
-        session.yieldExchange?.withdraw();
+        withdrawYieldExchange(session);
         responder.error(
           BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
           "yieldUntil requires a fresh native tool call on the current root turn",
@@ -2807,7 +3030,7 @@ function handleChildRequest(
         return;
       }
     } else {
-      session.yieldExchange?.withdraw();
+      withdrawYieldExchange(session);
     }
 
     void sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.toolCall, {
@@ -2822,8 +3045,23 @@ function handleChildRequest(
       tool: normalizedTool,
       arguments: parsed.data.arguments ?? {},
     })
-      .then((result) => {
+      .then(async (result) => {
         if (yieldOrigin) session.yieldExchange?.replied(yieldOrigin, result);
+
+        if (
+          yieldOrigin &&
+          isYieldingToolResponse(result) &&
+          currentSession(appThreadId, serial) === session &&
+          !session.closing &&
+          session.connection !== null &&
+          !session.connection.exited
+        ) {
+          await pauseActiveCodexGoalForYield(
+            session,
+            session.connection,
+            yieldOrigin,
+          );
+        }
 
         if (traceHandoffs)
           traceCodexOutput("dynamic", parsed.data.threadId, parsed.data.callId);
@@ -2840,7 +3078,7 @@ function handleChildRequest(
     return;
   }
 
-  session.yieldExchange?.withdraw();
+  withdrawYieldExchange(session);
 
   const macOsPermission = extractCodexMacOsPermissionRequest({
     id: 0,
@@ -3705,6 +3943,9 @@ async function constructThreadSession(
     sandboxControl: UNREAD_SANDBOX_CONTROL,
     openCodexTurnIds: new Set(),
     codexThreadIdsByTurnId: new Map(),
+    codexGoalStatus: undefined,
+    goalPausedForYieldTurnId: null,
+    goalCommandEpoch: 0,
     responseOpenedTurns: new Map(),
     unopenedCompactionDispatches: [],
     turnSettledWaiters: new Map(),
@@ -4388,6 +4629,9 @@ function registerResumableSession(session: CodexBridgeSession): void {
     sandboxControl: session.sandboxControl,
     openCodexTurnIds: new Set(),
     codexThreadIdsByTurnId: new Map(),
+    codexGoalStatus: session.codexGoalStatus,
+    goalPausedForYieldTurnId: null,
+    goalCommandEpoch: session.goalCommandEpoch,
     responseOpenedTurns: new Map(),
     unopenedCompactionDispatches: [],
     turnSettledWaiters: new Map(),
@@ -5210,6 +5454,8 @@ async function dispatchGoalCommand(
       resultSchema: z.object({ goal: codexGoalSchema.nullable() }),
     });
 
+    session.codexGoalStatus = goal?.status ?? null;
+
     sendThreadDeltas(session, [
       {
         kind: "extension.state",
@@ -5221,6 +5467,10 @@ async function dispatchGoalCommand(
     return;
   }
 
+  session.goalCommandEpoch += 1;
+  session.goalPausedForYieldTurnId = null;
+  await yieldGoalPauseStore.clear(threadId);
+
   if (command === "clear") {
     await connection.request({
       ...options,
@@ -5229,10 +5479,12 @@ async function dispatchGoalCommand(
       resultSchema: z.object({ cleared: z.boolean() }),
     });
 
+    session.codexGoalStatus = null;
+
     return;
   }
 
-  await connection.request({
+  const { goal } = await connection.request({
     ...options,
     method: "thread/goal/set",
     params: {
@@ -5244,6 +5496,8 @@ async function dispatchGoalCommand(
     },
     resultSchema: z.object({ goal: codexGoalSchema }),
   });
+
+  session.codexGoalStatus = goal.status;
 }
 
 async function handleTurnStart(
@@ -5398,6 +5652,12 @@ async function handleTurnStart(
 
               throw error;
             });
+
+          await resumeYieldPausedCodexGoalAfterTurnStart(
+            session,
+            connection,
+            codexThreadId,
+          );
         }
       } finally {
         releaseSubAgentUnloads();
@@ -5879,6 +6139,15 @@ async function handleThreadGoalClear(
   params: ThreadRefParamsShape,
 ): Promise<void> {
   try {
+    const existingSession = sessionsByOmnyoThreadId.get(params.threadId);
+
+    if (existingSession) {
+      existingSession.goalCommandEpoch += 1;
+      existingSession.goalPausedForYieldTurnId = null;
+    }
+
+    await yieldGoalPauseStore.clear(params.providerThreadId);
+
     const result = await withChildForThread(params.threadId, (connection) =>
       connection.request({
         method: "thread/goal/clear",
@@ -5887,6 +6156,13 @@ async function handleThreadGoalClear(
         timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
       }),
     );
+
+    const session = sessionsByOmnyoThreadId.get(params.threadId);
+
+    if (session) {
+      session.goalPausedForYieldTurnId = null;
+      session.codexGoalStatus = null;
+    }
 
     sendResult(id, result);
   } catch (error) {

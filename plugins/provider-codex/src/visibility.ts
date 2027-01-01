@@ -75,7 +75,7 @@ const CODEX_NOTIFICATION_COVERAGE = {
   "item/fileChange/outputDelta": "normalized",
   "item/mcpToolCall/progress": "normalized",
   "item/plan/delta": "normalized",
-  "item/reasoning/summaryPartAdded": "unknown",
+  "item/reasoning/summaryPartAdded": "noise",
   "item/reasoning/summaryTextDelta": "normalized",
   "item/reasoning/textDelta": "normalized",
   "item/started": "normalized",

@@ -521,6 +521,7 @@ describe("plugins/team-chat app", () => {
       'input[type="file"]',
     ) as HTMLInputElement;
 
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:paste-preview");
     const pasteFile = new File(["abcd"], "paste.png", { type: "image/png" });
     fireEvent.change(fileInput, { target: { files: [pasteFile] } });
 

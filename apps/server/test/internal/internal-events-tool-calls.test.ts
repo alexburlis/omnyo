@@ -1920,6 +1920,10 @@ describe("yieldUntil authenticated root boundary", () => {
 
   it.each([
     { name: "reasoning, final answer, and codex readState", expected: true },
+    {
+      name: "reasoning, final answer, and codex summaryPartAdded",
+      expected: true,
+    },
     { name: "reasoning then toolCall", expected: false },
     { name: "reasoning then two agentMessage items", expected: false },
     { name: "reasoning on wrong turn", expected: false },
@@ -1927,6 +1931,8 @@ describe("yieldUntil authenticated root boundary", () => {
     { name: "unknown provider/unhandled rawType", expected: false },
     { name: "non-codex provider/unhandled readState", expected: false },
     { name: "foreign providerThreadId readState", expected: false },
+    { name: "non-codex provider/unhandled summaryPartAdded", expected: false },
+    { name: "foreign providerThreadId summaryPartAdded", expected: false },
   ])(
     "evaluates post-yield reasoning and readState boundary ($name -> $expected)",
     async ({ name, expected }) => {
@@ -2105,30 +2111,29 @@ describe("yieldUntil authenticated root boundary", () => {
           });
         }
 
+        const rawType =
+          name === "unknown provider/unhandled rawType"
+            ? "thread/unknown"
+            : name.includes("summaryPartAdded")
+              ? "item/reasoning/summaryPartAdded"
+              : "thread/readState/changed";
+
         seedEvent(harness.deps, {
           threadId: base.threadId,
           scope: threadScope(),
           type: "provider/unhandled",
           sequence: nextSeq(),
           data: {
-            providerThreadId:
-              name === "foreign providerThreadId readState"
-                ? "foreign-thread"
-                : base.providerThreadId,
-            providerId:
-              name === "non-codex provider/unhandled readState"
-                ? "claude"
-                : "codex",
-            rawType:
-              name === "unknown provider/unhandled rawType"
-                ? "thread/unknown"
-                : "thread/readState/changed",
+            providerThreadId: name.startsWith("foreign providerThreadId")
+              ? "foreign-thread"
+              : base.providerThreadId,
+            providerId: name.startsWith("non-codex provider/unhandled")
+              ? "claude"
+              : "codex",
+            rawType,
             rawEvent: {
               jsonrpc: "2.0",
-              method:
-                name === "unknown provider/unhandled rawType"
-                  ? "thread/unknown"
-                  : "thread/readState/changed",
+              method: rawType,
               params: { threadId: base.providerThreadId },
             },
           },

@@ -442,7 +442,7 @@ export function start() {
     return window.menuActivated;
   };
 
-  window.checkDefects = () => {
+  window.checkDefects = async () => {
     const offscreen = portal.appendChild(document.createElement("div"));
     offscreen.setAttribute("data-omnyo-portaled-overlay", "");
     offscreen.style.cssText =
@@ -460,7 +460,7 @@ export function start() {
       "position:fixed;left:25px;top:160px;width:100px;height:64px;background:black";
 
     const negative = window
-      .inspectGeometry(portal)
+      .inspectGeometry(portal, null, { deliberate: true })
       .issues.map((issue) => issue.kind);
 
     const check = () => window.inspectGeometry(portal);
@@ -476,7 +476,11 @@ export function start() {
       );
     broken.style.height = "8px";
 
-    if (!check().issues.some((issue) => issue.kind === "clipped-text"))
+    if (
+      !window
+        .inspectGeometry(portal, null, { deliberate: true })
+        .issues.some((issue) => issue.kind === "clipped-text")
+    )
       throw new Error("Horizontal ellipsis masked vertical clipping");
 
     broken.style.cssText =
@@ -487,13 +491,43 @@ export function start() {
       "position:fixed;left:25px;top:50px;width:25px;height:36px;background:black";
     portal.append(cover);
 
-    if (!check().issues.some((issue) => issue.kind === "covered-control"))
-      throw new Error("Missed partial control coverage");
+    cover.id = "private-cover-id";
+    cover.setAttribute("aria-label", "private-cover-name");
 
+    await nextFrame();
+
+    const intercepted = check().issues.find(
+      (issue) => issue.kind === "covered-control",
+    )?.evidence;
+
+    if (
+      intercepted?.cause !== "intercepted" ||
+      intercepted.overlap.width !== 25 ||
+      intercepted.point.x >= 50 ||
+      intercepted.hit.bounds.left !== 25 ||
+      !intercepted.target.path.includes("button") ||
+      JSON.stringify(intercepted).includes("private-cover")
+    )
+      throw new Error(
+        "Incorrect partial control diagnostic " + JSON.stringify(intercepted),
+      );
+
+    await nextFrame();
     cover.style.width = "100px";
     cover.style.pointerEvents = "none";
     const sheets = document.adoptedStyleSheets.length;
     const painted = check();
+    const evidence = painted.issues[0]?.evidence;
+
+    if (
+      evidence?.cause !== "paint-only" ||
+      evidence.cover.pointerEvents !== "none" ||
+      !evidence.hit.path.includes("button")
+    )
+      throw new Error(
+        "Expected paint-only diagnostic with original hit target " +
+          JSON.stringify(evidence),
+      );
 
     for (const kind of ["covered-text", "covered-control"])
       if (!painted.issues.some((issue) => issue.kind === kind))
@@ -563,6 +597,9 @@ export function start() {
       throw new Error("Revealed nested label was clipped");
     portal.remove();
 
-    return negative;
+    if (window.__firstBlocked !== intercepted)
+      throw new Error("First blocked interaction was overwritten");
+
+    return { negative, intercepted };
   };
 }
