@@ -223,7 +223,22 @@ try {
 
   await expect(editor).toHaveCSS("backdrop-filter", "none");
   await expect(editor).toHaveCSS("background-image", "none");
-  await expect(editor).toHaveCSS("box-shadow", "none");
+  // INVARIANT: Only the dock applies glass. The editor's inset focus ring must preserve its bounds.
+  const hairline = / 0px 0px 0px 1px inset$/;
+  await expect(editor).toHaveCSS("box-shadow", hairline);
+
+  const idleEdge = await editor.evaluate(
+    (el) => getComputedStyle(el).boxShadow,
+  );
+
+  const idleBox = await editor.boundingBox();
+  const field = editor.getByRole("textbox");
+  await field.focus();
+  await expect(editor).not.toHaveCSS("box-shadow", idleEdge);
+  await expect(editor).toHaveCSS("box-shadow", hairline);
+  assert.deepEqual(await editor.boundingBox(), idleBox);
+  await field.blur();
+  await expect(editor).toHaveCSS("box-shadow", idleEdge);
   await expect(control("reflection")).toHaveValue("5");
   const glass = page.getByRole("switch", { name: "Glass finish" });
   await expect(glass).toBeChecked();
