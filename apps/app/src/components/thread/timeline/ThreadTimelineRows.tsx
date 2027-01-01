@@ -303,6 +303,7 @@ export interface ThreadTimelineRowsProps {
   isLoadingOlderTimelineRows?: boolean;
   onLoadOlderRows?: LoadOlderTimelineRowsHandler;
   timelineRows: TimelineRow[];
+  recoverySourceRows?: readonly TimelineRow[];
   threadId?: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
   hasLiveProgressTail?: boolean;
@@ -355,7 +356,7 @@ interface TimelineRendererStaticContextValue {
 }
 
 interface TimelineTurnStateContextValue {
-  latestReply: ThreadTimelineViewRow | undefined;
+  latestReply: ReturnType<typeof latestSuccessfulReply>;
   initialAutoExpandedRowIds: ReadonlySet<string>;
   liveAutoExpandedRowIds: ReadonlySet<string>;
 }
@@ -4401,9 +4402,11 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
     ],
   );
 
+  const recoveryRows = props.recoverySourceRows ?? props.timelineRows;
+
   const latestReply = useMemo(
-    () => latestSuccessfulReply(rows, scopeActive),
-    [rows, scopeActive],
+    () => latestSuccessfulReply(recoveryRows, scopeActive),
+    [recoveryRows, scopeActive],
   );
 
   const turnStateContextValue = useMemo<TimelineTurnStateContextValue>(

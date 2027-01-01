@@ -615,21 +615,23 @@ function isTrailingTerminalErrorRow(row: TimelineRow): boolean {
 }
 
 /**
- * Strips trailing terminal error rows while the unified recovery card owns displaying the failure.
+ * The recovery card owns the trailing errors, but those errors still decide
+ * whether a partial assistant reply belongs to a failed attempt.
  */
 export function suppressTrailingTerminalErrorRows(
   rows: TimelineRow[],
   active: boolean,
-): TimelineRow[] {
-  if (!active || rows.length === 0) return rows;
-
+) {
   let end = rows.length;
 
-  while (end > 0 && isTrailingTerminalErrorRow(rows[end - 1]!)) {
+  while (active && end > 0 && isTrailingTerminalErrorRow(rows[end - 1]!)) {
     end -= 1;
   }
 
-  return end === rows.length ? rows : rows.slice(0, end);
+  return {
+    timelineRows: end === rows.length ? rows : rows.slice(0, end),
+    recoverySourceRows: rows,
+  };
 }
 
 export function ThreadDetailView(props: ThreadDetailViewProps) {
@@ -2997,7 +2999,7 @@ function ThreadDetailViewContent(
     thread.deletedAt === null &&
     !isReadOnlyDisplay;
 
-  const displayedTimelineRows = useMemo(
+  const timelineRowProps = useMemo(
     () =>
       suppressTrailingTerminalErrorRows(timelineRows, hasUnifiedRecoveryCard),
     [timelineRows, hasUnifiedRecoveryCard],
@@ -3457,7 +3459,7 @@ function ThreadDetailViewContent(
   const composerWorking = showOngoingIndicator
     ? resolveComposerWorkingState({
         activeThinking,
-        rows: displayedTimelineRows,
+        rows: timelineRowProps.timelineRows,
         pendingTodos: timelineTodos,
       })
     : null;
@@ -3911,7 +3913,7 @@ function ThreadDetailViewContent(
                     ? "timeline"
                     : "composer",
                 pendingTodos: timelineTodos,
-                timelineRows: displayedTimelineRows,
+                ...timelineRowProps,
                 isStopping: thread.status === "stopping",
                 stoppingAnchorAt: thread.updatedAt,
                 threadId: thread.id,

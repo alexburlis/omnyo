@@ -48,7 +48,8 @@ describe("suppressTrailingTerminalErrorRows", () => {
 
     const filtered = suppressTrailingTerminalErrorRows(rows, true);
 
-    expect(filtered.map((row) => row.id)).toEqual([
+    expect(filtered.recoverySourceRows).toBe(rows);
+    expect(filtered.timelineRows.map((row) => row.id)).toEqual([
       "sys_older_err",
       "sys_mid_ok",
     ]);
@@ -57,6 +58,8 @@ describe("suppressTrailingTerminalErrorRows", () => {
   it("preserves all rows when the unified recovery card is inactive", () => {
     const rows = [middleOk, trailingError];
 
-    expect(suppressTrailingTerminalErrorRows(rows, false)).toBe(rows);
+    expect(suppressTrailingTerminalErrorRows(rows, false).timelineRows).toBe(
+      rows,
+    );
   });
 });

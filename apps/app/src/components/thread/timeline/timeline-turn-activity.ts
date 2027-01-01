@@ -1,3 +1,4 @@
+import type { TimelineRow } from "@omnyo/server-contract";
 import {
   APP_UPDATE_INTERRUPTION_TITLE,
   analyzeWorkFailureRecovery,
@@ -97,7 +98,7 @@ export function isFoldedTurnRow(
 /** A failed turn can flush partial assistant text as completed. Exclude the
  * whole attempt before looking for a subsequent answer in this chat. */
 export function latestSuccessfulReply(
-  rows: readonly ThreadTimelineViewRow[],
+  rows: readonly TimelineRow[],
   scopeActive: boolean,
 ) {
   const threadId = rows[0]?.threadId;
