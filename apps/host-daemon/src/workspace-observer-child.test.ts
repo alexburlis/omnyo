@@ -1,0 +1,144 @@
+import { EventEmitter } from "node:events";
+import path from "node:path";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import parcelWatcher from "@parcel/watcher";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createIsolatedWatchManager } from "./workspace-observer-client.js";
+import { forkManagedIpcChild } from "./lib/managed-child-ipc.js";
+
+vi.mock("./lib/managed-child-ipc.js", () => ({
+  forkManagedIpcChild: vi.fn(),
+  abandonManagedChild: vi.fn(),
+}));
+
+vi.mock("@omnyo/process-utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@omnyo/process-utils")>()),
+  enableInheritedProcessGroup: vi.fn(),
+}));
+
+vi.mock("@parcel/watcher", () => ({ default: { subscribe: vi.fn() } }));
+
+vi.mock("./watcher/path-exists.js", () => ({ pathExists: async () => true }));
+
+const slow = path.resolve("slow");
+
+const healthy = path.resolve("healthy");
+
+const subscribe = vi.mocked(parcelWatcher.subscribe);
+
+let manager: ReturnType<typeof createIsolatedWatchManager>;
+
+function watch(rootPath: string) {
+  const onReady = vi.fn();
+  const onChange = vi.fn();
+  const onWatchError = vi.fn();
+
+  const stop = manager.hostWatcher.watchPathRoot!({
+    rootPath,
+    ignoredPaths: [],
+    onChange,
+    onReady,
+    onWatchError,
+    onRescanRequired: vi.fn(),
+  });
+
+  return { onReady, onChange, onWatchError, stop };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.resetModules();
+  const inbox = new EventEmitter();
+
+  const child = Object.assign(new EventEmitter(), {
+    send: (message: unknown) => inbox.emit("message", message),
+  });
+
+  vi.mocked(forkManagedIpcChild).mockReturnValue({
+    child: child as unknown as ReturnType<typeof forkManagedIpcChild>["child"],
+    entry: "observer.js",
+  });
+  vi.stubGlobal(
+    "process",
+    Object.create(process, {
+      connected: { value: true },
+      on: { value: inbox.on.bind(inbox) },
+      send: { value: (message: unknown) => child.emit("message", message) },
+    }),
+  );
+  subscribe
+    .mockReset()
+    .mockResolvedValue({ unsubscribe: vi.fn(async () => undefined) });
+  manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
+});
+
+afterEach(async () => {
+  try {
+    await manager.shutdown();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  }
+});
+
+it("cancels a watch before readiness without a later observer timeout", async () => {
+  const pending = createDeferredPromise<parcelWatcher.AsyncSubscription>();
+  subscribe.mockReturnValueOnce(pending.promise);
+  const first = watch(slow);
+  const sibling = watch(healthy);
+  await import("./workspace-observer-child.js");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(subscribe).toHaveBeenCalledWith(slow, expect.any(Function), undefined);
+  await first.stop();
+  const unsubscribe = vi.fn(async () => undefined);
+  pending.resolve({ unsubscribe });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(first.onReady).not.toHaveBeenCalled();
+  expect(first.onWatchError).not.toHaveBeenCalled();
+  expect(sibling.onWatchError).not.toHaveBeenCalled();
+  expect(sibling.onReady).toHaveBeenCalledTimes(1);
+});
+
+it("keeps live siblings during delayed readiness and reports only the slow watch", async () => {
+  const pending = createDeferredPromise<parcelWatcher.AsyncSubscription>();
+  subscribe.mockReturnValueOnce(pending.promise);
+  const first = watch(slow);
+  const sibling = watch(healthy);
+  await import("./workspace-observer-child.js");
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(sibling.onWatchError).not.toHaveBeenCalled();
+  expect(sibling.onReady).toHaveBeenCalledTimes(1);
+  expect(first.onReady).not.toHaveBeenCalled();
+  expect(first.onWatchError).toHaveBeenCalledExactlyOnceWith({
+    rootPath: slow,
+    message: expect.stringContaining("timed out"),
+  });
+  pending.resolve({ unsubscribe: vi.fn(async () => undefined) });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(first.onReady).toHaveBeenCalledTimes(1);
+  const changes = [{ type: "update" as const, path: path.join(healthy, "a") }];
+  subscribe.mock.calls[1]![1](null, changes);
+  expect(sibling.onChange).toHaveBeenCalledExactlyOnceWith(changes);
+  expect(forkManagedIpcChild).toHaveBeenCalledTimes(1);
+});
+
+it.each(["No such file or directory", "Operation not permitted"])(
+  "isolates a native registration failure and retries the root once available (%s)",
+  async (message) => {
+    subscribe.mockRejectedValueOnce(new Error(message));
+    const first = watch(slow);
+    const sibling = watch(healthy);
+    await import("./workspace-observer-child.js");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sibling.onWatchError).not.toHaveBeenCalled();
+    expect(sibling.onReady).toHaveBeenCalledTimes(1);
+    expect(first.onWatchError).toHaveBeenCalledExactlyOnceWith({
+      rootPath: slow,
+      message,
+    });
+    expect(first.onReady).toHaveBeenCalledTimes(1);
+    expect(forkManagedIpcChild).toHaveBeenCalledTimes(1);
+  },
+);

@@ -690,6 +690,51 @@ describe("runPeriodicSweeps", () => {
     });
   });
 
+  it.each(["local", "remote"] as const)(
+    "lets queued I/O run between expensive %s sweep jobs",
+    async (isolation) => {
+      await withTestHarness(async (harness) => {
+        const order: string[] = [];
+        let elapsed = 0;
+
+        const clock = vi
+          .spyOn(performance, "now")
+          .mockImplementation(() => elapsed);
+
+        const jobs: PeriodicSweepJob[] = ["first", "second"].map((name) => ({
+          name,
+          isolation,
+          cadenceMs: 0,
+          category: "maintenance",
+          run() {
+            order.push(name);
+
+            if (name === "first") {
+              setImmediate(() => order.push("io"));
+              elapsed += 50;
+            }
+          },
+        }));
+
+        try {
+          await runPeriodicSweepJobs(
+            {
+              ...harness.deps,
+              pluginSchedules: harness.pluginService,
+              plugins: harness.pluginService,
+            },
+            jobs,
+            10_000,
+          );
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect(order).toEqual(["first", "io", "second"]);
+        } finally {
+          clock.mockRestore();
+        }
+      });
+    },
+  );
+
   it("skips a generic job that is already running in another tick", async () => {
     await withTestHarness(async (harness) => {
       let runCount = 0;

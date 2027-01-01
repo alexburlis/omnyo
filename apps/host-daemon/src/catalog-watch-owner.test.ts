@@ -198,6 +198,7 @@ it("does not emit dirty notifications when onWatchError fires before onReady and
 
 it.each([
   "Watched path does not exist yet: /work/.agents",
+  "error watching /work/.codex: No such file or directory",
   "inotify_add_watch on '/work/.codex' failed: No such file or directory",
 ])(
   "re-resolves an optional root after a registration race (%s)",
