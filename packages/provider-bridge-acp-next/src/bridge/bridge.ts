@@ -1,4 +1,5 @@
 import { canonicalAcpConfigOptionIdV1 } from "../session/legacy-config-option-id-v1.js";
+import { checkAcpLaunch } from "../acp/antigravity-context.js";
 import {
   isStandaloneBuiltinCompactCommand,
   pendingInteractionResolutionSchema,
@@ -1150,6 +1151,13 @@ async function startAgentSessionWhilePending(
   const params = request.params;
   const appThreadId = params.threadId;
 
+  // SAFETY: Check before approval writes, model CLI calls and replacing an existing session.
+  await checkAcpLaunch(
+    params.agent.command,
+    params.dialectId,
+    params.providerId,
+  );
+
   const existing = sessionsByOmnyoThreadId.get(appThreadId);
 
   if (existing) {
@@ -1331,6 +1339,7 @@ async function startAgentSessionWhilePending(
     session.capabilities = capabilities;
     assertSupportedAcpAgentVersion(dialect.id, capabilities);
     await authenticateAcpAgent({
+      dialectId: dialect.id,
       connection,
       env: childEnv,
       capabilities,
@@ -3119,6 +3128,7 @@ function decodeLaunchSpec(
 const acpProviderOptionsSchema = z
   .object({
     additionalWorkspaceWriteRoots: z.array(z.string()).optional(),
+    acpProviderId: z.string().optional(),
     acpDialect: z.string().min(1).optional(),
     parameterizedModelPicker: z.boolean().optional(),
     primaryModels: z.array(z.string().min(1)).optional(),
@@ -3158,9 +3168,14 @@ function decodeDialectId(
   return acpProviderOptionsSchema.parse(providerOptions ?? {}).acpDialect;
 }
 
-function maintenanceTarget(
-  providerOptions: Record<string, unknown> | undefined,
-): {
+function maintenanceTarget({
+  providerId,
+  providerOptions,
+}: {
+  providerId: string;
+  providerOptions?: Record<string, unknown>;
+}): {
+  providerId: string;
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
   dialectId: string;
@@ -3174,6 +3189,7 @@ function maintenanceTarget(
   });
 
   return {
+    providerId,
     maintenance: dialect.maintenance,
     command: launchSpec?.command ?? null,
     dialectId: dialect.id,
@@ -3210,17 +3226,24 @@ async function handleRequest(
       return;
 
     case "model/list": {
+      const launch = decodeLaunchSpec(request.params.providerOptions);
+
+      const { acpDialect: dialect, acpProviderId } =
+        acpProviderOptionsSchema.parse(request.params.providerOptions ?? {});
+
+      if (launch) await checkAcpLaunch(launch.command, dialect, acpProviderId);
+
       const modelPicker = decodeAcpModelPickerOptions(
         request.params.providerOptions,
       );
 
       await handleModelList(
         request.id,
-        buildAcpModelListParams(
-          decodeLaunchSpec(request.params.providerOptions),
-          { ...modelPicker, selectedModel: request.params.selectedModel },
-        ),
-        decodeDialectId(request.params.providerOptions),
+        buildAcpModelListParams(launch, {
+          ...modelPicker,
+          selectedModel: request.params.selectedModel,
+        }),
+        dialect,
       );
 
       return;
@@ -3229,9 +3252,7 @@ async function handleRequest(
     case "provider/health":
       sendResult(
         request.id,
-        await getAcpProviderHealth(
-          maintenanceTarget(request.params.providerOptions),
-        ),
+        await getAcpProviderHealth(maintenanceTarget(request.params)),
       );
 
       return;
@@ -3239,9 +3260,7 @@ async function handleRequest(
     case "provider/usage":
       sendResult(
         request.id,
-        await getAcpProviderUsage(
-          maintenanceTarget(request.params.providerOptions),
-        ),
+        await getAcpProviderUsage(maintenanceTarget(request.params)),
       );
 
       return;
@@ -3250,7 +3269,7 @@ async function handleRequest(
       sendResult(
         request.id,
         await getAcpProviderInstallationStatus(
-          maintenanceTarget(request.params.providerOptions),
+          maintenanceTarget(request.params),
         ),
       );
 
@@ -3260,7 +3279,7 @@ async function handleRequest(
       sendResult(
         request.id,
         await getAcpProviderInstallationRun({
-          ...maintenanceTarget(request.params.providerOptions),
+          ...maintenanceTarget(request.params),
           action: request.params.action,
         }),
       );
@@ -3300,11 +3319,15 @@ async function handleRequest(
         params.options.providerOptions,
       );
 
+      const options = acpProviderOptionsSchema.parse(
+        params.options.providerOptions,
+      );
+
       const sessionParams = buildAcpSessionParams({
-        additionalWorkspaceWriteRoots: decodeAdditionalWorkspaceWriteRoots(
-          params.options.providerOptions,
-        ),
-        dialectId: decodeDialectId(params.options.providerOptions),
+        providerId: options.acpProviderId,
+        additionalWorkspaceWriteRoots:
+          options.additionalWorkspaceWriteRoots ?? [],
+        dialectId: options.acpDialect,
         cwd: params.cwd,
         dynamicTools: params.dynamicTools,
         catalogRevision: params.catalogRevision,

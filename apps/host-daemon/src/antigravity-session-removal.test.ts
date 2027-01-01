@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   execPortableFile,
+  hasInteractiveWindowsSession,
   inspectDirectoryProcesses,
 } from "@omnyo/process-utils";
 import {
@@ -17,6 +18,7 @@ import { removeNativeSessions } from "./native-session-removal.js";
 
 vi.mock("@omnyo/process-utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@omnyo/process-utils")>()),
+  hasInteractiveWindowsSession: vi.fn(async () => true),
   inspectDirectoryProcesses: vi.fn(),
 }));
 
@@ -141,6 +143,16 @@ function provider(
 
   return { digests, run };
 }
+
+it("preserves sessions without invoking cleanup on a background worker", async () => {
+  vi.mocked(hasInteractiveWindowsSession).mockResolvedValueOnce(false);
+  const installation = provider();
+  const result = await removeAntigravitySessions(scope(), installation);
+  expect(hasInteractiveWindowsSession).toHaveBeenCalledOnce();
+  expect(result.preservedSessionIds).toEqual([id]);
+  expect(result.antigravityRemovedSessionIds).toEqual([]);
+  expect(installation.run).not.toHaveBeenCalled();
+});
 
 it("does not grant authority to historical sessions or a different Omnyo owner", async () => {
   await owned();

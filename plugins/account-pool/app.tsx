@@ -1264,6 +1264,9 @@ function signInStatus(usage: NativeQuota | undefined) {
         ? "Signed in"
         : "Signed in · Quota unavailable";
     case "error":
+      if (usage.reason === "interactive_session_required")
+        return "Requires an interactive Windows session";
+
       return usage.signedIn === true
         ? "Signed in · Quota unavailable"
         : "Sign-in and quota unavailable";

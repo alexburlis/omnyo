@@ -143,6 +143,7 @@ function resolveAcpAuthMethodId(
 }
 
 export async function authenticateAcpAgent(args: {
+  dialectId: string;
   connection: AcpAgentConnection;
   env: Record<string, string | undefined>;
   capabilities: AcpAgentCapabilities;
@@ -164,6 +165,9 @@ export async function authenticateAcpAgent(args: {
       timeoutMs: ACP_AUTHENTICATE_TIMEOUT_MS,
     });
   } catch (error) {
+    if (args.dialectId === "antigravity")
+      throw withAcpAuthRequiredRecovery(error);
+
     throw new AcpAuthRequiredError(
       error instanceof Error ? error.message : String(error),
     );

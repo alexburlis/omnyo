@@ -6,7 +6,11 @@ import {
   updateHost,
   upsertHost,
 } from "@omnyo/db";
-import type { JsonValue, ProviderFork } from "@omnyo/domain";
+import {
+  ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED,
+  type JsonValue,
+  type ProviderFork,
+} from "@omnyo/domain";
 import {
   HOST_ID_FILE_NAME,
   type HostDaemonOnlineRpcRequestMessage,
@@ -19,6 +23,7 @@ import {
 } from "../../src/services/system/execution-options.js";
 import { setPluginAgentContributions } from "../../src/services/plugins/plugin-agent-contributions.js";
 import { resolveBridgeLaunchForProviderId } from "../../src/services/system/provider-bridge-launch.js";
+import { getProviderStates } from "../../src/services/system/provider-states.js";
 import { applyThreadExecutionOverride } from "../../src/services/threads/thread-execution-override.js";
 import {
   registerHostRpcResponder,
@@ -64,7 +69,7 @@ type ListModelsAnswer = (
 
 function setupCatalogHost(
   harness: TestAppHarness,
-  args: { id: string; memoryEntryLimit?: number },
+  args: { id: string; memoryEntryLimit?: number; verifiedAgy?: boolean },
 ) {
   const clock = { now: BASE_NOW };
 
@@ -94,6 +99,12 @@ function setupCatalogHost(
           case "provider.antigravity_login":
             return login(request.command.request.action);
           case "provider.health":
+            if (
+              request.command.providerId === "acp-antigravity" &&
+              args.verifiedAgy !== undefined
+            )
+              return healthAnswer("ready", args.verifiedAgy);
+
             return healthAnswer("not_installed");
           case "provider.list_models":
             return answer(request.command);
@@ -1105,6 +1116,84 @@ describe("provider model catalog store", () => {
       ).toContain("model-two");
     });
   });
+
+  it.each(["refresh", "selected model"])(
+    "surfaces the AGY session prerequisite over a cached catalog during %s",
+    async (discovery) => {
+      await withTestHarness(async (harness) => {
+        const host = setupCatalogHost(harness, { id: "host-agy-session" });
+        const providerId = "acp-antigravity";
+        const query = { hostId: host.hostId, providerId };
+
+        const models = modelList("previous").map((model) => ({
+          ...model,
+          reasoningDiscovery: "unknown" as const,
+        }));
+
+        host.setAnswer(() => catalogAnswer(models));
+        expect(modelIds(await host.read(providerId))).toEqual(["previous"]);
+        host.setAnswer(() => ({
+          ok: false,
+          errorCode:
+            discovery === "refresh" ? "auth_required" : "command_failed",
+          errorMessage: `Worker: ${ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED}`,
+        }));
+
+        if (discovery === "refresh") {
+          host.clock.now += 30 * MINUTE;
+          await host.read(providerId);
+        } else {
+          const selected = await resolveSystemExecutionOptions(harness.deps, {
+            ...query,
+            selectedModel: "previous",
+          });
+
+          expect(selected.modelLoadError?.code).toBe("failed");
+        }
+
+        await vi.waitFor(async () => {
+          const blocked = await host.read(providerId);
+          expect(modelIds(blocked)).not.toContain("previous");
+          expect(blocked.modelLoadError).toEqual({
+            providerId,
+            code: "failed",
+            detail: ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED,
+          });
+        });
+        host.setAnswer(() => catalogAnswer(modelList("recovered")));
+        const ready = await resolveSystemProviderModels(harness.deps, query);
+        expect(ready.modelLoadError).toBeNull();
+        expect(modelIds(ready)).toEqual(["recovered"]);
+        expect(host.login).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it.each([false, true])(
+    "only clears a cached AGY auth failure on confirmed sign-in (verified %s)",
+    async (verifiedAgy) => {
+      await withTestHarness(async (harness) => {
+        const host = setupCatalogHost(harness, {
+          id: "host-agy-health",
+          verifiedAgy,
+        });
+
+        const provider = "acp-antigravity";
+        host.setAnswer(() => errorAnswer("auth_required"));
+        expect((await host.read(provider)).modelLoadError?.code).toBe(
+          "auth_required",
+        );
+        host.setAnswer(() => catalogAnswer(modelList("recovered")));
+        await getProviderStates(harness.deps, { hostId: host.hostId });
+        expect(host.listRequests(provider)).toHaveLength(1);
+        const result = await host.read(provider);
+
+        if (verifiedAgy) expect(modelIds(result)).toEqual(["recovered"]);
+        else expect(result.modelLoadError?.code).toBe("auth_required");
+        expect(host.login).not.toHaveBeenCalled();
+      });
+    },
+  );
 
   it("consumes a private challenge once and recovers immediately from a cached AGY failure", async () => {
     await withTestHarness(async (harness) => {

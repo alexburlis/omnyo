@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkAcpLaunch } from "./acp/antigravity-context.js";
 import { buildBridgeChildEnv } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import {
   AcpAgentExitedError,
@@ -38,6 +39,7 @@ export async function probeAcpAgent(
   let connection: ReturnType<typeof createAcpAgentConnection> | undefined;
 
   try {
+    await checkAcpLaunch(request.command);
     connection = createAcpAgentConnection({
       command: request.command,
       args: [...request.args],
