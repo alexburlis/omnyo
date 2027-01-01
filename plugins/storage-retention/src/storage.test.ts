@@ -967,6 +967,68 @@ it("releases the participant listener on failed recovery startup and on shutdown
   expect(events.size).toBe(0);
 });
 
+it("limits managed recovery to the reconnected machine when its identity is known", async () => {
+  const machines = ["host_a", "host_b"];
+  let connected!: (id?: string) => Promise<void>;
+
+  const host = createStorageTestHost({
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    sdk: {
+      hosts: {
+        list: async () =>
+          machines.map((id) => makeHostResponse({ id, status: "connected" })),
+      },
+      subscribe: (subscription) => {
+        if (subscription.event === "host:changed")
+          connected = async (id) =>
+            subscription.callback({
+              type: "changed",
+              entity: "host",
+              id,
+              changes: ["host-connected"],
+            });
+
+        return () => {};
+      },
+    },
+  });
+
+  await host.api.storage.kv.set("managed-cleanup.hosts.v1", machines);
+  plugin(host.api);
+  host.harness.behavior.runService("managed-scratch-recovery");
+
+  const calls = host.harness.inspection.experimental_hostRpcCalls;
+
+  const inventory = (from: number) =>
+    calls
+      .slice(from)
+      .map(({ hostId, method }) => `${hostId}/${method}`)
+      .sort();
+
+  const reconnect = async (id?: string) => {
+    const start = calls.length;
+    await connected(id);
+
+    return inventory(start);
+  };
+
+  const all = [
+    "host_a/managedList",
+    "host_a/managedListErrors",
+    "host_b/managedList",
+    "host_b/managedListErrors",
+  ];
+
+  await expect.poll(() => inventory(0)).toEqual(all);
+  expect(await reconnect("host_b")).toEqual([
+    "host_b/managedList",
+    "host_b/managedListErrors",
+  ]);
+  expect(await reconnect("host_unregistered")).toEqual([]);
+  expect(await reconnect()).toEqual(all);
+});
+
 it("rescans only the machine that reconnected when development cleanup is on", async () => {
   const fakeHome = await directory();
   const machineIds = ["host_a", "host_b", "host_c"];

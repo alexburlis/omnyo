@@ -2057,6 +2057,43 @@ describe("managed large-tree inspection and volume retry", () => {
     expect(mismatch.remountedRenamedDigest).toBeUndefined();
   });
 
+  it("keeps the original owner-end permission pending when its final scan hits a bound", async () => {
+    const f = await managedFixture();
+
+    try {
+      const item = await f.allocate();
+      const observed = await f.host.managedInspect({ id: item.id });
+
+      const decision = {
+        ...managedExact(observed),
+        actorThreadId: TEST_OWNER,
+        decision: { action: "owner-ended" as const },
+      };
+
+      f.options.maxEntries = 0;
+      const result = await f.host.managedOwnerDecision(decision);
+      expect(result).toMatchObject({
+        revision: observed.revision,
+        grant: null,
+        hold: { code: "inspection-bound" },
+      });
+      delete f.options.maxEntries;
+
+      const retried = await f.host.managedOwnerDecision({
+        ...decision,
+        decision: {
+          action: "owner-ended",
+          retry: { hostId: TEST_HOST, projectId: null },
+        },
+      });
+
+      expect(retried.grant?.kind).toBe("owner-ended");
+      expect(retried.hold).toBeNull();
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it("raises default entry cap to 1M while keeping explicit bounds enforced", async () => {
     expect(DEFAULT_MAX_ENTRIES).toBe(1_048_576);
     expect(DEFAULT_ALLOCATION_STALL_MS).toBe(15_000);
