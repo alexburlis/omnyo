@@ -188,7 +188,7 @@ Escape cancels a child draft, closes a disclosure or exits a nested surface. Pre
 | [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 583 |
 | [apps/app/src/components/sidebar/SidebarFooterCustomize.tsx](../../../apps/app/src/components/sidebar/SidebarFooterCustomize.tsx) | 20 |
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 337 |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 1329 |
+| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 1301 |
 | [plugins/automations/bot-editor.tsx](../../../plugins/automations/bot-editor.tsx) | 476 |
 | [plugins/automations/bot-profiles.tsx](../../../plugins/automations/bot-profiles.tsx) | 337 |
 | [plugins/automations/src/bot-access-review.tsx](../../../plugins/automations/src/bot-access-review.tsx) | 984 |

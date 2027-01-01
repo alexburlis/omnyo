@@ -27,16 +27,11 @@ stories left out).
 | Variant | What it looks like | Lines | Example |
 | --- | --- | --- | --- |
 | A. Arbitrary Tailwind shadow | `shadow-[inset_0_1px_0_var(--border)]` | 2 | [`GitDiffCardHeader.tsx:325`](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx), [`AppCommandShortcutOverlay.tsx:221`](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) |
-| B. Scale shadow on a role surface | `shadow-md`, `shadow-lg`, `shadow-xl` on a hand-made popover, menu, floating panel, banner or modal | 24 | [`ThreadTableOfContents.tsx:1405`](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx), [`tasks-editor.tsx:612`](../../../plugins/tasks/editor/tasks-editor.tsx), [`AppUpdateHost.tsx:211`](../../../apps/app/src/components/app-update/AppUpdateHost.tsx), [`OnboardingStage.tsx:449`](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) |
+| B. Scale shadow on a role surface | `shadow-md`, `shadow-lg`, `shadow-xl` on a hand-made popover, menu, floating panel, banner or modal | 24 | [`tasks-editor.tsx:612`](../../../plugins/tasks/editor/tasks-editor.tsx), [`AppUpdateHost.tsx:211`](../../../apps/app/src/components/app-update/AppUpdateHost.tsx), [`OnboardingStage.tsx:449`](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) |
 | C. Drop shadow in plugin CSS or a style object | `box-shadow: 0 6px 32px rgb(0 0 0 / 18%)`, `0 1px 3px color-mix(in oklab, var(--foreground) 10%, transparent)`, `boxShadow: "0 6px 20px …"` | 14 | [`self-improvement/app.css:32`](../../../standalone-plugins/self-improvement/app.css), [`canvas/app.css:75`](../../../standalone-plugins/canvas/app.css), [`splitDragSession.ts:335`](../../../apps/app/src/lib/split-drag/splitDragSession.ts) |
 | D. Scale shadow in plugin CSS | `box-shadow: var(--shadow-md)` or `var(--shadow-lg)` on a floating panel, toast or dialog, alone or as the last layer after a halo | 13 | [`canvas/project.css:504`](../../../standalone-plugins/canvas/project.css), [`chat-topics/app.css:2172`](../../../standalone-plugins/chat-topics/app.css), [`sentry/src/ui/style.css:627`](../../../standalone-plugins/sentry/src/ui/style.css), [`callback-links-dom.ts:220`](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) |
 
 As they are in the code:
-
-```tsx
-// B: apps/app/src/components/thread/toc/ThreadTableOfContents.tsx:1405
-<div className="rounded-lg border border-border bg-popover p-1 shadow-lg">
-```
 
 ```css
 /* C: standalone-plugins/self-improvement/app.css:19 */
@@ -102,11 +97,11 @@ by how large the old shadow was.
 ### B. Scale shadows on a role surface
 
 ```tsx
-// Before (ThreadTableOfContents.tsx:1405): a popover body
+// Previous chat outline
 <div className="rounded-lg border border-border bg-popover p-1 shadow-lg">
 
-// After
-<div className="omnyo-glass-popover rounded-lg p-1">
+// Current chat outline
+<div className={cn(MENU_CONTENT_BASE_CLASS, "flex min-h-0 flex-col")}>
 ```
 
 The material shadow draws its own 0.5 px edge (`inset 0 0 0 0.5px var(--material-line)`),
@@ -115,7 +110,7 @@ or build on `MENU_CONTENT_BASE_CLASS` ([menus-and-popovers](menus-and-popovers.m
 
 | Sites | Role | Replace with |
 | --- | --- | --- |
-| Table of contents, selection menu, context window, zoom controls, task mentions and Team Chat reactions | Floating | Shared component or `omnyo-glass-popover` on the outermost custom panel |
+| Selection menu, context window, zoom controls, task mentions and Team Chat reactions | Floating | Shared component or `omnyo-glass-popover` on the outermost custom panel |
 | `AppUpdateHost.tsx:211`, `ServerMoveOverlayView.tsx:123`, `OnboardingStage.tsx:449`, `AppShellFrame.tsx:35` (the skip link) | Taking over, or a floating prompt | `shadow-(--material-shadow-float)` with `bg-surface-elevated`; the skip link: raised |
 | `ArchiveStorageCleanupBannerHost.tsx:258` | A floating banner | `shadow-(--material-shadow-raised)` |
 | `team-chat/app/MessageComposer.tsx:913` | The composer | `shadow-(--material-shadow-raised)` (Elevation lists the composer as raised) |

@@ -19,7 +19,7 @@ Neighbouring families:
 | --- | --- |
 | `PaneTabStrip`, `TabPill`, `MobilePanelTabPager` | [`closeable-tabs`](closeable-tabs.md) |
 | Tab rows built from `aria-pressed` buttons (`.sentry-tabs`, `.sd-tabs`, `.stats-nav`) | This page. [`segmented-controls`](segmented-controls.md) excludes their files. |
-| Two-option switches drawn as a track with no tab roles (the table of contents' "Agent messages" and "Your messages", Slack "Import" and "Export") | [`segmented-controls`](segmented-controls.md), like Automations' Setup and Runs, which already uses `SegmentedControl`. |
+| Two-option switches drawn as a track with no tab roles (Slack "Import" and "Export") | [`segmented-controls`](segmented-controls.md), like Automations' Setup and Runs, which already uses `SegmentedControl`. |
 | The hand-written focus ring on a tab (`focus-visible:ring-2`) | Removed here with the tab; not counted again in [`focus-rings`](focus-rings.md). |
 | Counts inside a tab (`SECTION_COUNT_CLASS` in the Tasks stage tabs, Sentry's count chips) | Moved here with the tab; see [`count-badges`](count-badges.md) for counts elsewhere. |
 | The tone dot on a provider usage tab (`plugins/provider-usage/app.tsx:911`) | Counted in [`count-badges`](count-badges.md) as a corner dot. Decide it with the tab (see [When the target lacks something](#when-the-target-lacks-something)). |
