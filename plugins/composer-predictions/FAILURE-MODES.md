@@ -1,16 +1,12 @@
 # Prediction repair failure modes
 
-- A finished chat must have a suggested reply. On 20 November 2026, 18 of 22
-  finished Inbox chats had none: the prompt let the model omit a reply when the
-  work was complete, and its authority rule made it decline even a forced request
-  whose only next step was a release the user still had to request. Finished
-  chats and forced requests now require a reply through the prompt and output
-  schema, and a result without one fails validation. A suggestion may ask for the
-  approval the assistant awaits, because the user reads and sends it, but never
-  for more than the assistant proposed. Only work that owns the next step permits
-  an omission. A finished chat's stored result without a reply is predicted again
-  by the sweep, which skips results already held for the current basis;
-  dismissals are kept.
+- Requiring a reply on every finished chat encourages filler questions and
+  repeats inference after an intentional omission. Keep a current omission
+  through reload and background sweeps. Same chat can return zero, one or two
+  drafts. Fixed Codex requires a reply only for an explicit forced request.
+  Preserve that distinction. On 20 November 2026 a forced request could still
+  be declined when the only next step needed user approval. A draft can cover
+  the exact decision the assistant awaits without authorizing any action.
 
 - New turns clear the visible prediction state, but must preserve the separate
   last-failure diagnostic. Diagnostics RPC/CLI reads must never warm a chat or

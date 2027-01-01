@@ -737,11 +737,11 @@ describe("prediction server public boundaries", () => {
   });
 
   describe("finished chats", () => {
-    it("require a reply without marking the request as forced", async () => {
+    it("accept a concrete next step without forcing a reply", async () => {
       const test = await setup();
       await test.request();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
-      expect(poolCalls(test)[0]?.input.force).toBe(true);
+      expect(poolCalls(test)[0]?.input.force).toBeUndefined();
       await complete(test.pending, "Ship the runtime and web release.");
       expect(await test.state()).toMatchObject({
         status: "ready",
@@ -750,14 +750,14 @@ describe("prediction server public boundaries", () => {
       expect(await test.state()).not.toHaveProperty("forced");
     });
 
-    it("require a reply from background predictions", async () => {
+    it("allow background predictions to omit unnecessary replies", async () => {
       const test = await setup();
       await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
-      expect(poolCalls(test)[0]?.input.force).toBe(true);
+      expect(poolCalls(test)[0]?.input.force).toBeUndefined();
     });
 
-    it("predict again over a stored omission after a reload", async () => {
+    it("reuse a deliberate omission and its assessment across reloads and sweeps", async () => {
       const test = await setup();
       await test.request();
       test.pending.resolve({
@@ -778,12 +778,22 @@ describe("prediction server public boundaries", () => {
       cleanups.add(() => reloaded.harness.dispose());
       expect(
         await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
-      ).toMatchObject({ noSuggestionReason: null });
+      ).toMatchObject({
+        status: "ready",
+        text: null,
+        noSuggestionReason: "The work is complete.",
+        archiveReadiness: { ready: true },
+      });
       expect(poolCalls(reloaded)).toHaveLength(0);
 
       await startPrewarm(reloaded.harness);
-      await vi.waitFor(() => expect(poolCalls(reloaded)).toHaveLength(1));
-      expect(poolCalls(reloaded)[0]?.input.force).toBe(true);
+      await expect(
+        reloaded.harness.callRpc("request", { threadId: "thr_one" }),
+      ).resolves.toMatchObject({
+        text: null,
+        noSuggestionReason: "The work is complete.",
+      });
+      expect(poolCalls(reloaded)).toHaveLength(0);
     });
 
     it("keep a dismissed reply dismissed after a reload", async () => {
@@ -2090,12 +2100,14 @@ describe("prediction server public boundaries", () => {
   });
 
   it.each([
-    { kind: "informational", changed: false },
-    { kind: "action", changed: false },
-    { kind: "action", changed: true },
+    { kind: "informational", changed: false, drafts: 2 },
+    { kind: "action", changed: false, drafts: 2 },
+    { kind: "action", changed: true, drafts: 2 },
+    { kind: "action", changed: false, drafts: 0 },
+    { kind: "informational", changed: false, drafts: 1 },
   ])(
-    "keeps the Same chat suggestion separate from $kind readiness (changed input: $changed)",
-    async ({ kind, changed }) => {
+    "keeps $drafts Same chat drafts separate from $kind readiness (changed input: $changed)",
+    async ({ kind, changed, drafts }) => {
       const test = await setup({});
       const informational = kind === "informational";
 
@@ -2141,8 +2153,11 @@ describe("prediction server public boundaries", () => {
               outcome,
               evidence,
             },
-            suggestedReply: "Please show me the configuration diff.",
-            alternateReply: "Which setting matters most?",
+            suggestedReply: drafts
+              ? "Fix the retry delay and verify the timeout."
+              : null,
+            alternateReply:
+              drafts === 2 ? "Compare the configuration changes." : null,
           },
           { threadId: "thr_one" },
         ),
@@ -2155,7 +2170,10 @@ describe("prediction server public boundaries", () => {
 
       await expect(test.request()).resolves.toMatchObject({
         status: changed ? "none" : "ready",
-        text: changed ? null : "Please show me the configuration diff.",
+        text:
+          changed || !drafts
+            ? null
+            : "Fix the retry delay and verify the timeout.",
         sameChat: true,
         archiveReadiness: changed
           ? null
@@ -2171,14 +2189,14 @@ describe("prediction server public boundaries", () => {
         expect(test.source.thread.work?.archive.recommended).toBe(!changed),
       );
 
-      if (!changed) {
+      if (!changed && drafts === 2) {
         const force = () =>
           test.harness.callRpc("request", { threadId: "thr_one", force: true });
 
         await expect(force()).resolves.toMatchObject({
           forced: true,
           sameChat: true,
-          text: "Which setting matters most?",
+          text: "Compare the configuration changes.",
         });
         expect(poolCalls(test)).toEqual([]);
 
@@ -5326,6 +5344,9 @@ describe("automatic compaction", () => {
         "report_chat_outcome",
       ]);
       expect(sameChatConfig.instructions).toContain("suggestedReply");
+      expect(sameChatConfig.instructions).toContain("fix the root cause");
+      expect(sameChatConfig.instructions).toContain("both to null");
+      expect(sameChatConfig.instructions).toContain("leave it open");
       expect(sameChatConfig.instructions).toMatch(/user's voice/i);
       expect(sameChatConfig.instructions).toMatch(/never.*assistant reply/i);
 

@@ -657,7 +657,7 @@ export function compactClosingInstructions(
 
   if (toolNames.has("report_chat_outcome")) {
     reports.push(
-      "report_chat_outcome (two distinct user-voice next-message drafts)",
+      "report_chat_outcome (actionable user-voice drafts may be null)",
     );
     guidance.push(
       "Nest the outcome inside report; suggestedReply/alternateReply beside it.",

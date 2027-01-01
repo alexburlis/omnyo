@@ -217,6 +217,12 @@ export async function lookup(context, input) {
   setThreadContextCatalog({
     threadId,
     revision,
+    workspacePath: "/workspace",
+    instructions: context.system,
+    explicitSkillBlocks: [],
+    pluginVersions: {},
+    dynamicTools: context.tools,
+    injectedSkillSources: [],
     discoveryStrategy: context.discoveryStrategy ?? "native-tool-search",
     entries: context.entries.map(({ content, ...entry }) => ({
       ...entry,

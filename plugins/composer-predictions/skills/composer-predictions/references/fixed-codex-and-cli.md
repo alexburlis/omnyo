@@ -101,11 +101,10 @@ Fixed Codex mode, add `--fresh` to run inference again for that same turn, for
 example to compare results after a prompt change. The RPC equivalent is
 `request` with `fresh: true`. Each fresh request uses allowance.
 
-In Fixed Codex mode, a finished chat, where no job, callback, loop or child chat
-owns the next step, always gets a reply: completed work, a pending decision or
-an approval the assistant awaits never leaves it empty. A finished chat's stored
-result without a reply is predicted again; a dismissal is kept. Force a reply
-while other work owns the next step:
+Fixed Codex can omit a reply if another job owns the next step or nothing
+useful remains. The same turn keeps its saved omission across restarts. A
+pending decision or approval may still warrant a draft. To explicitly request
+a reply even after an omission, run this command.
 
 ```sh
 omnyo composer-predictions request <thread-id> --force --json

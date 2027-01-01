@@ -288,7 +288,7 @@ export const CONSOLIDATED_RULE_MAP: readonly ConsolidatedRuleMapping[] = [
   },
   {
     source: "omnyo--composer-predictions",
-    rule: "Submit report_chat_outcome with required reply suggestions",
+    rule: "Submit report_chat_outcome with nullable reply drafts",
     destination: "compact-opening",
     target: "trigger:report_chat_outcome",
   },

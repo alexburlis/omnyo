@@ -14,8 +14,9 @@ current agent’s suggestion without making a separate prediction request.
 
 Fixed Codex disables tools and validates the streamed response.
 The request contains bounded chat text, excluding tool outputs
-and attachment contents. It returns one suggested reply and archive assessment,
-or a reason to omit the reply when other work owns the next step.
+and attachment contents. It returns an archive assessment and either a suggested
+reply or a reason to omit it. Ordinary requests can skip a reply when other work
+owns the next step or no useful action remains. Forced requests require a reply.
 
 The composer and its read-only diagnostics show when Codex routing or eligible
 allowance is unavailable.

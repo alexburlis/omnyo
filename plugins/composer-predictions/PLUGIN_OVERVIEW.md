@@ -1,7 +1,8 @@
 **Experimental. We’re unaware of account bans from using this plugin. Provider terms do not clearly address every use of these features. Use at your own risk.**
 
 Choose **Prediction provider** in the plugin settings. **Same chat** is the
-default. The agent drafts two replies during its normal turn (or via
+default. Suggestions favor concrete steps you can verify. If there is no useful
+next step, the composer can stay empty. The agent drafts up to two replies during its normal turn (or via
 `omnyo composer-predictions report --report-stdin` when the tool is unavailable
 on resumed Codex chats). **Suggest another reply** switches to the unused saved
 draft first, then falls back to an on-demand **Fixed Codex** prediction when

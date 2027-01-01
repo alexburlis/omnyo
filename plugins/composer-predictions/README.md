@@ -18,9 +18,15 @@ is recorded once. Server logs use the `Prediction skipped:` prefix with this rec
 
 Bundled into Omnyo as `omnyo--composer-predictions`. In the plugin settings,
 choose **Same chat** (the default), **Fixed Codex via Account Pooler**, or turn
-Composer predictions off. Same chat asks the current agent for two drafts during its normal turn.
-Omnyo shows the first after completion. **Suggest another reply** switches to
-the unused saved draft without a new model call. If no unused agent draft
+Composer predictions off. Both modes favor a concrete next step with a way to
+check the result. After a diagnosis, for example, the draft can ask the agent to
+fix the cause and verify the original failure is gone. Questions are for answers
+that would change the next action. When no useful work remains, Omnyo can
+leave the composer empty. A draft never starts work on its own.
+
+Same chat asks the current agent for up to two drafts during its normal turn.
+Omnyo shows the first available draft after completion. **Suggest another reply**
+uses a distinct saved alternative without a new model call. If no unused agent draft
 exists, clicking **Suggest anyway** or **Suggest another reply** runs an
 on-demand **Fixed Codex** prediction using eligible pooled Codex allowance
 without replacing the agent's completion verdict or Glance card, and fails
@@ -41,16 +47,11 @@ shadow back. Typing hides it, and Escape or the dismiss control dismisses it.
 Leaving an empty box restores the suggestion. Desktop auto-focus does not hide it.
 Running turns, submission and new turns invalidate the suggestion.
 
-In Fixed Codex mode, a finished chat gets a suggested reply when inference is available. When no job, callback, loop or
-child chat owns the next step, the prediction must return one: completed work, a
-pending decision or an approval the assistant is waiting on, such as a release, is
-never a reason to omit it. The suggestion may ask for exactly that approval, because
-you read and send it yourself, but never for more than the assistant proposed. It
-does not resume work you paused, and it suggests reviewing a draft before anything
-you have not seen leaves Omnyo. A reply is omitted, with a reason, only while other
-work owns the next step. A finished chat's stored result without a reply, such as
-one saved before this rule, is predicted again; a dismissed suggestion stays
-dismissed.
+Fixed Codex can suggest a decision or approval the assistant explicitly awaits.
+It respects paused work and suggests reviewing unseen material before sending
+it outside Omnyo. Ordinary predictions can omit a reply when another job owns
+the next step or there is nothing useful to add. Omnyo saves the reason and
+reuses that result for the same turn after restart. Dismissals stay in effect.
 
 Both modes support manual suggestions. In Fixed Codex mode, the caption's
 Suggest another reply, Suggest anyway on an omitted reply, the composer's Suggest a
@@ -140,9 +141,7 @@ assessment. A previously checked prediction can be reused for the same turn,
 conversation basis and assessment version. Without usable evidence, readiness
 stays unassessed. Forced suggestions show the allowance failure.
 
-When a completed prediction has no suggested reply, which happens only while
-other work owns the next step or for results saved before finished chats required
-one, the composer shows
+When a completed prediction has no suggested reply, the composer shows
 “No suggested reply”, its recorded `noSuggestionReason` and Suggest anyway, except
 when waiting on an external event or ready to archive. In those cases, only the
 chat status appears, unless the user requested the reply; a requested reply that
