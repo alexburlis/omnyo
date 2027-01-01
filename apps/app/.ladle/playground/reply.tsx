@@ -412,6 +412,16 @@ function ReplyTool({
         onCloseAutoFocus={(event) => {
           if (returnToEditor.current) {
             event.preventDefault();
+            // INVARIANT: A newly opened menu owns focus even if its predecessor just unmounted.
+            const active = document.activeElement;
+
+            if (
+              active &&
+              active.closest(
+                '[role="dialog"], [role="menu"], [aria-expanded="true"]',
+              )
+            )
+              return;
             restore();
           }
         }}
