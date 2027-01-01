@@ -60,7 +60,7 @@ const execFileAsync = promisify(execFile);
 
 async function nativeVolumeIdentity(target: string): Promise<string | null> {
   if (process.platform !== "darwin") return null;
-  const options = { timeout: 2000, maxBuffer: 256 * 1024 };
+  const options = { timeout: 10_000, maxBuffer: 256 * 1024 };
 
   const device = (
     await execFileAsync("/usr/bin/stat", ["-f", "%Sd", target], options)
@@ -296,6 +296,18 @@ type Installation = z.infer<typeof installationSchema>;
 
 type Exact = { id: string; revision: number; snapshotDigest: string | null };
 
+export const DEFAULT_MAX_ENTRIES = 1_048_576;
+
+export const DEFAULT_KEEPER_MAX_ENTRIES = 20_000;
+
+export const DEFAULT_KEEPER_SCAN_MS = 2_000;
+
+export const DEFAULT_ALLOCATION_STALL_MS = 15_000;
+
+export const DEFAULT_ALLOCATION_MAX_SCAN_MS = 180_000;
+
+const SCAN_MS_PER_ENTRY = 2;
+
 export type ManagedHostOptions = {
   dataDir: string;
   homeDirectory?: string;
@@ -355,48 +367,110 @@ function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function summarizeEntries(
+function sameEntry(
+  left: Entry,
+  right: Entry,
+  options?: {
+    ignoreCtime?: boolean;
+    directoryPurge?: boolean;
+    unlinkedAlias?: boolean;
+  },
+) {
+  if (
+    left.relative !== right.relative ||
+    left.kind !== right.kind ||
+    left.dev !== right.dev ||
+    left.ino !== right.ino ||
+    left.mode !== right.mode ||
+    left.link !== right.link
+  )
+    return false;
+
+  if (options?.directoryPurge && left.kind === "directory") return true;
+
+  if (
+    left.size !== right.size ||
+    left.mtimeNs !== right.mtimeNs ||
+    (!options?.unlinkedAlias &&
+      (left.nlink !== right.nlink ||
+        (!options?.ignoreCtime && left.ctimeNs !== right.ctimeNs)))
+  )
+    return false;
+
+  return true;
+}
+
+export function summarizeEntries(
   entries: Entry[],
   logicalBytes: number,
   capturedAt: number,
   expectedDigest?: string,
   allocatedBytes?: number,
 ): CompactCapture {
-  const actualDigest = digest(entries);
+  const root = entries[0];
+  const rootDev = root?.dev;
+  const actualHash = createHash("sha256").update("[");
+
+  const renamedHash =
+    root !== undefined ? createHash("sha256").update("[") : null;
+
+  const deviceHash =
+    root !== undefined ? createHash("sha256").update("[") : null;
+
+  const remountedRenamedHash =
+    root !== undefined ? createHash("sha256").update("[") : null;
+
+  let allSameDevice = rootDev !== undefined;
+
+  for (let index = 0; index < entries.length; index++) {
+    const item = entries[index]!;
+    const separator = index === 0 ? "" : ",";
+    const serialized = JSON.stringify(item);
+    actualHash.update(separator).update(serialized);
+
+    if (renamedHash !== null)
+      renamedHash
+        .update(separator)
+        .update(
+          index === 0 ? JSON.stringify({ ...item, ctimeNs: "0" }) : serialized,
+        );
+
+    if (allSameDevice && item.dev !== rootDev) allSameDevice = false;
+
+    if (allSameDevice && deviceHash !== null && remountedRenamedHash !== null) {
+      const zeroDev = JSON.stringify({ ...item, dev: "0" });
+      deviceHash.update(separator).update(zeroDev);
+      remountedRenamedHash
+        .update(separator)
+        .update(
+          index === 0
+            ? JSON.stringify({ ...item, dev: "0", ctimeNs: "0" })
+            : zeroDev,
+        );
+    }
+  }
+
+  actualHash.update("]");
+  const actualDigest = actualHash.digest("hex");
 
   const digestMatches =
     expectedDigest === undefined || actualDigest === expectedDigest;
 
-  const root = entries[0];
-  const rootDev = root?.dev;
-
-  const singleDevice =
-    digestMatches &&
-    rootDev !== undefined &&
-    entries.every((item) => item.dev === rootDev);
+  const singleDevice = digestMatches && allSameDevice;
 
   const renamedDigest =
-    digestMatches && root !== undefined
-      ? digest(
-          entries.map((item, index) =>
-            index === 0 ? { ...item, ctimeNs: "0" } : item,
-          ),
-        )
+    digestMatches && renamedHash !== null
+      ? renamedHash.update("]").digest("hex")
       : undefined;
 
-  const deviceDigest = singleDevice
-    ? digest(entries.map((item) => ({ ...item, dev: "0" })))
-    : undefined;
+  const deviceDigest =
+    singleDevice && deviceHash !== null
+      ? deviceHash.update("]").digest("hex")
+      : undefined;
 
   const remountedRenamedDigest =
-    singleDevice && root !== undefined
-      ? digest(
-          entries.map((item, index) =>
-            index === 0
-              ? { ...item, dev: "0", ctimeNs: "0" }
-              : { ...item, dev: "0" },
-          ),
-        )
+    singleDevice && remountedRenamedHash !== null
+      ? remountedRenamedHash.update("]").digest("hex")
       : undefined;
 
   return {
@@ -527,7 +601,14 @@ export function createManagedHost(options: ManagedHostOptions) {
       volumes.set(dev, pending);
     }
 
-    const volumeId = await pending;
+    let volumeId: string | null;
+
+    try {
+      volumeId = await pending;
+    } catch (error) {
+      if (volumes.get(dev) === pending) volumes.delete(dev);
+      throw error;
+    }
 
     return { ...identity(stats), ...(volumeId === null ? {} : { volumeId }) };
   }
@@ -551,29 +632,37 @@ export function createManagedHost(options: ManagedHostOptions) {
       const omnyo = path.join(scratch, "omnyo");
       const parents = [home, scratch, omnyo];
 
-      for (const parent of parents) {
-        if (parent !== home)
-          await fs.mkdir(parent, { recursive: true, mode: 0o700 });
-        await directoryIdentity(parent);
-      }
+      let createdRoot = false;
 
-      const root = path.join(omnyo, `${id}--managed-cleanup`);
-      await fs.mkdir(root, { mode: 0o700 });
-      const anchors = [];
+      try {
+        for (const parent of parents) {
+          if (parent !== home)
+            await fs.mkdir(parent, { recursive: true, mode: 0o700 });
+          await directoryIdentity(parent);
+        }
 
-      for (const target of [...parents, root])
-        anchors.push({
-          path: target,
-          identity: await directoryIdentity(target),
+        const root = path.join(omnyo, `${id}--managed-cleanup`);
+        await fs.mkdir(root, { mode: 0o700 });
+        createdRoot = true;
+        const anchors = [];
+
+        for (const target of [...parents, root])
+          anchors.push({
+            path: target,
+            identity: await directoryIdentity(target),
+          });
+        const installation = { version: 1, id, anchors } satisfies Installation;
+        await atomicWrite(path.join(root, ".managed-cleanup.json"), {
+          version: 1,
+          installationId: id,
         });
-      const installation = { version: 1, id, anchors } satisfies Installation;
-      await atomicWrite(path.join(root, ".managed-cleanup.json"), {
-        version: 1,
-        installationId: id,
-      });
-      await atomicWrite(file, installation);
+        await atomicWrite(file, installation);
 
-      return installation;
+        return installation;
+      } catch (error) {
+        if (!createdRoot) initialization = null;
+        throw error;
+      }
     })();
 
     return initialization;
@@ -1228,7 +1317,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     signal?: AbortSignal,
   ): Promise<number | undefined> {
     const started = Date.now();
-    const maxEntries = options.maxEntries ?? 131_072;
+    const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
     let seen = 0;
     let total = 0;
 
@@ -1371,7 +1460,10 @@ export function createManagedHost(options: ManagedHostOptions) {
         signal,
         autoClose: false,
       })) {
-        if (Date.now() - scan.started > (options.maxScanMs ?? 2000))
+        if (
+          Date.now() - scan.started >
+          (options.maxScanMs ?? DEFAULT_KEEPER_SCAN_MS)
+        )
           throw new Held(
             "inspection-bound",
             "Keeper content inspection exceeded its time bound.",
@@ -1406,6 +1498,8 @@ export function createManagedHost(options: ManagedHostOptions) {
     investigating = false,
   ): Promise<Capture> {
     const started = keeper?.started ?? Date.now();
+    let lastProgress = started;
+    let progressCount = 0;
     await assertNoMounts(target, signal);
     const root = await fs.lstat(target, { bigint: true });
 
@@ -1430,12 +1524,50 @@ export function createManagedHost(options: ManagedHostOptions) {
     const readEntry = (relative: string) =>
       entry(filePath(relative), relative, String(root.dev));
 
+    function recordProgress(count: number) {
+      if (count > 0) {
+        progressCount += count;
+        lastProgress = Date.now();
+      }
+    }
+
+    function touchProgress() {
+      lastProgress = Date.now();
+    }
+
     function checkTime() {
       signal?.throwIfAborted();
+      const current = Date.now();
 
-      const maxScanMs = options.maxScanMs ?? (keeper ? 2_000 : 15_000);
+      if (keeper) {
+        if (current - started > (options.maxScanMs ?? DEFAULT_KEEPER_SCAN_MS))
+          throw new Held(
+            "inspection-bound",
+            "The metadata scan exceeded its time bound.",
+          );
 
-      if (Date.now() - started > maxScanMs)
+        return;
+      }
+
+      if (options.maxScanMs !== undefined) {
+        if (current - started > options.maxScanMs)
+          throw new Held(
+            "inspection-bound",
+            "The metadata scan exceeded its time bound.",
+          );
+
+        return;
+      }
+
+      const maxTotalMs = Math.min(
+        DEFAULT_ALLOCATION_MAX_SCAN_MS,
+        DEFAULT_ALLOCATION_STALL_MS + progressCount * SCAN_MS_PER_ENTRY,
+      );
+
+      if (
+        current - lastProgress > DEFAULT_ALLOCATION_STALL_MS ||
+        current - started > maxTotalMs
+      )
         throw new Held(
           "inspection-bound",
           "The metadata scan exceeded its time bound.",
@@ -1469,7 +1601,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     function checkCount(count: number) {
       const remaining = keeper
         ? keeper.entriesLeft
-        : (options.maxEntries ?? 131_072) - entries.length;
+        : (options.maxEntries ?? DEFAULT_MAX_ENTRIES) - entries.length;
 
       if (count > remaining)
         throw new Held(
@@ -1499,6 +1631,12 @@ export function createManagedHost(options: ManagedHostOptions) {
       checkCount(1);
       const targetPath = filePath(relative);
       const result = fetched ?? (await readStatEntry(relative));
+
+      if (fetched === undefined) {
+        checkTime();
+        recordProgress(1);
+      }
+
       const current = result.entry;
       entries.push(current);
 
@@ -1547,6 +1685,8 @@ export function createManagedHost(options: ManagedHostOptions) {
             "Cannot verify an ambiguous file name.",
           );
         names.push(child.name);
+
+        if (names.length % 256 === 0) touchProgress();
       }
 
       names.sort();
@@ -1563,8 +1703,10 @@ export function createManagedHost(options: ManagedHostOptions) {
         });
 
         checkCount(batch.length);
+        const fetchedChildren = await metadataWithAllocated(batch);
+        recordProgress(batch.length);
 
-        for (const fetchedChild of await metadataWithAllocated(batch)) {
+        for (const fetchedChild of fetchedChildren) {
           const child = fetchedChild.entry;
           const name = path.basename(child.relative);
 
@@ -1607,15 +1749,12 @@ export function createManagedHost(options: ManagedHostOptions) {
 
       const observed = await metadata(batch.map((x) => x.relative));
 
-      if (
-        observed.some(
-          (actual, i) => JSON.stringify(actual) !== JSON.stringify(batch[i]),
-        )
-      )
+      if (observed.some((actual, i) => !sameEntry(actual, batch[i]!)))
         throw new Held(
           "snapshot-changed",
           "The allocation changed during inspection.",
         );
+      recordProgress(batch.length);
     }
 
     const summary = summarizeEntries(
@@ -1633,22 +1772,15 @@ export function createManagedHost(options: ManagedHostOptions) {
   }
 
   function sameAfterRename(before: Entry[], after: Entry[]) {
-    const root = before[0];
-
     return (
-      root !== undefined &&
+      before.length > 0 &&
       before.length === after.length &&
       before.every((entry, index) => {
         const current = after[index];
 
-        if (!current) return false;
-
-        return (
-          JSON.stringify(entry) ===
-          JSON.stringify(
-            index === 0 ? { ...current, ctimeNs: root.ctimeNs } : current,
-          )
-        );
+        return current
+          ? sameEntry(entry, current, { ignoreCtime: index === 0 })
+          : false;
       })
     );
   }
@@ -2508,7 +2640,7 @@ export function createManagedHost(options: ManagedHostOptions) {
   function scanBudget(): KeeperScan {
     return {
       started: Date.now(),
-      entriesLeft: options.maxEntries ?? 20000,
+      entriesLeft: options.maxEntries ?? DEFAULT_KEEPER_MAX_ENTRIES,
       bytesLeft: 64 * 1024 ** 2,
       hashes: [],
     };
@@ -3970,43 +4102,15 @@ export function createManagedHost(options: ManagedHostOptions) {
                 expected.dev,
               );
 
-              const actualComparable =
-                actual.kind === "directory"
-                  ? {
-                      ...actual,
-                      ctimeNs: "purging",
-                      mtimeNs: "purging",
-                      nlink: "purging",
-                      size: "purging",
-                    }
-                  : unlinkedInodes.has(`${expected.dev}:${expected.ino}`)
-                    ? {
-                        ...actual,
-                        ctimeNs: "unlinked-alias",
-                        nlink: "unlinked-alias",
-                      }
-                    : actual;
-
-              const expectedComparable =
-                expected.kind === "directory"
-                  ? {
-                      ...expected,
-                      ctimeNs: "purging",
-                      mtimeNs: "purging",
-                      nlink: "purging",
-                      size: "purging",
-                    }
-                  : unlinkedInodes.has(`${expected.dev}:${expected.ino}`)
-                    ? {
-                        ...expected,
-                        ctimeNs: "unlinked-alias",
-                        nlink: "unlinked-alias",
-                      }
-                    : expected;
-
               if (
-                JSON.stringify(actualComparable) !==
-                JSON.stringify(expectedComparable)
+                !sameEntry(actual, expected, {
+                  directoryPurge:
+                    expected.kind === "directory" &&
+                    actual.kind === "directory",
+                  unlinkedAlias:
+                    actual.kind !== "directory" &&
+                    unlinkedInodes.has(`${expected.dev}:${expected.ino}`),
+                })
               )
                 throw new Held(
                   "snapshot-changed",
@@ -4020,13 +4124,14 @@ export function createManagedHost(options: ManagedHostOptions) {
                 if (
                   (copy.marker && !(await protectedMarker(copy.marker))) ||
                   (await fs.realpath(copy.target)) !== copy.target ||
-                  JSON.stringify(
+                  !sameEntry(
                     await entry(
                       copy.target,
                       copy.expected.relative,
                       copy.expected.dev,
                     ),
-                  ) !== JSON.stringify(copy.expected)
+                    copy.expected,
+                  )
                 )
                   throw new Held(
                     "keeper-changed",

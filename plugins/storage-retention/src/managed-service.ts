@@ -574,6 +574,8 @@ export function createManagedService(
       : AbortSignal.any([signal, disposal.signal]);
   }
 
+  const LARGE_TREE_RPC_TIMEOUT_MS = 5 * 60_000;
+
   const monitorUnavailable =
     "Waiting for managed cleanup to monitor participating chats.";
 
@@ -1143,7 +1145,7 @@ export function createManagedService(
     const item = await worker.call(
       "managedInspect",
       { id },
-      { hostId, signal },
+      { hostId, signal, timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS },
     );
 
     if (item.hostId !== hostId || item.id !== id)
@@ -1312,7 +1314,11 @@ export function createManagedService(
           actorThreadId: item.ownerThreadId,
           decision: { action: "owner-ended" },
         },
-        { hostId: item.hostId, signal },
+        {
+          hostId: item.hostId,
+          signal,
+          timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS,
+        },
       )
       .catch((error: unknown) => {
         throw new OwnerDecisionFailure("owner-ended", error);
@@ -1355,7 +1361,7 @@ export function createManagedService(
           ...(intent.continuity && { continuity: intent.continuity }),
         },
       },
-      { hostId: item.hostId, signal },
+      { hostId: item.hostId, signal, timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS },
     );
 
     if (
@@ -1890,6 +1896,7 @@ export function createManagedService(
         evidence = await worker.call("managedInvestigate", exact(item), {
           hostId: item.hostId,
           signal,
+          timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS,
         });
       } catch {
         active(signal);
@@ -2353,6 +2360,7 @@ export function createManagedService(
         const result = await worker.call("managedReview", exact(item), {
           hostId: item.hostId,
           signal: watch.signal,
+          timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS,
         });
 
         if (
@@ -2628,6 +2636,7 @@ export function createManagedService(
             {
               hostId: item.hostId,
               signal,
+              timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS,
             },
           );
 
@@ -2849,7 +2858,11 @@ export function createManagedService(
             actorThreadId: ctx.threadId,
             decision: { action: "verify-outputs", closeout: parsed.closeout },
           },
-          { hostId: item.hostId, signal },
+          {
+            hostId: item.hostId,
+            signal,
+            timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS,
+          },
         );
 
         if (
@@ -2978,7 +2991,11 @@ export function createManagedService(
         updated = await worker.call(
           "managedOwnerDecision",
           { ...exact(item), actorThreadId: ctx.threadId, decision },
-          { hostId: item.hostId, signal },
+          {
+            hostId: item.hostId,
+            signal,
+            timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS,
+          },
         );
       }
 
@@ -3161,7 +3178,11 @@ export function createManagedService(
           const recovered = await worker.call(
             "managedReconcile",
             { id: item.id },
-            { hostId: item.hostId, signal: boundedSignal },
+            {
+              hostId: item.hostId,
+              signal: boundedSignal,
+              timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS,
+            },
           );
 
           item = recovered.find((entry) => entry.id === item.id) ?? item;
