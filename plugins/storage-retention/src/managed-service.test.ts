@@ -165,6 +165,7 @@ async function fixture(
   });
 
   const calls: string[] = [];
+  const callTimeouts: Array<{ method: string; timeoutMs?: number }> = [];
 
   const host = createFakePluginHost({
     pluginId: "storage-retention",
@@ -172,6 +173,7 @@ async function fixture(
     experimental_hostEntry: true,
     experimental_callHostRpc: async (call) => {
       calls.push(call.method);
+      callTimeouts.push({ method: call.method, timeoutMs: call.timeoutMs });
 
       switch (call.method) {
         case "managedAllocate":
@@ -456,6 +458,7 @@ async function fixture(
     directory,
     threads,
     calls,
+    callTimeouts,
     unavailable,
     context,
     allocate,
@@ -4899,4 +4902,34 @@ it("lets admin override finish a partial-purge allocation through managedTransit
   expect(finished.phase).toBe("removed");
   expect(f.calls).not.toContain("managedReview");
   expect(f.calls).toContain("managedTransition");
+});
+
+it("passes five-minute RPC timeouts for large-tree inspection and review calls", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "review",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 10 * 1024 ** 3,
+    budgetScope: "shared",
+  });
+  const allocated = await f.allocate("keep-until-released", OWNER, "timeouts");
+  const released = await f.release(allocated);
+  f.callTimeouts.length = 0;
+
+  await f.service.request({
+    action: "inspect",
+    hostId: HOST,
+    id: released.id,
+  });
+
+  expect(
+    f.callTimeouts.filter((entry) => entry.method === "managedInspect"),
+  ).toEqual([{ method: "managedInspect", timeoutMs: 5 * 60_000 }]);
+
+  f.callTimeouts.length = 0;
+  await f.service.request({ action: "review", ...adminExact(released) });
+
+  expect(
+    f.callTimeouts.filter((entry) => entry.method === "managedReview"),
+  ).toEqual([{ method: "managedReview", timeoutMs: 5 * 60_000 }]);
 });
