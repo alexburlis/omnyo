@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   terminalSessions,
   threadWaitConditions,
@@ -25,6 +25,22 @@ const lastSentByHub = new WeakMap<object, Map<string, LastRetainSent>>();
 
 const TERMINAL_TARGET_PREFIX = "terminal:";
 
+export function terminalWaitConditionJoin() {
+  const target = threadWaitConditions.target;
+
+  return and(
+    eq(threadWaitConditions.kind, "event"),
+    eq(
+      sql`substr(${target}, 1, ${TERMINAL_TARGET_PREFIX.length})`,
+      TERMINAL_TARGET_PREFIX,
+    ),
+    eq(
+      terminalSessions.id,
+      sql`substr(${target}, ${TERMINAL_TARGET_PREFIX.length + 1})`,
+    ),
+  );
+}
+
 export function syncRetainedExplicitWaitTerminals(
   deps: TerminalRetentionDeps,
   hostIds?: Iterable<string>,
@@ -39,19 +55,9 @@ export function syncRetainedExplicitWaitTerminals(
       threadWaitConditions,
       eq(threadWaitConditions.waitId, threadWaits.id),
     )
-    .innerJoin(
-      terminalSessions,
-      eq(
-        terminalSessions.id,
-        sql`substr(${threadWaitConditions.target}, ${TERMINAL_TARGET_PREFIX.length + 1})`,
-      ),
-    )
+    .innerJoin(terminalSessions, terminalWaitConditionJoin())
     .where(
-      and(
-        inArray(threadWaits.explicitPhase, ["yielding", "waiting", "claimed"]),
-        eq(threadWaitConditions.kind, "event"),
-        like(threadWaitConditions.target, `${TERMINAL_TARGET_PREFIX}%`),
-      ),
+      inArray(threadWaits.explicitPhase, ["yielding", "waiting", "claimed"]),
     )
     .all();
 

@@ -1,4 +1,7 @@
-import { applyRealtimeThreadPatches } from "./realtime-cache-registry";
+import {
+  applyRealtimeThreadPatches,
+  applyRealtimeThreadPatchesBatch,
+} from "./realtime-cache-registry";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
@@ -612,6 +615,62 @@ describe("thread status admission races", () => {
       status: "idle",
       runtime: { displayStatus: "idle" },
       updatedAt: 101,
+    });
+  });
+});
+
+describe("environment changes", () => {
+  it("keeps a newer destination when a read overlaps an unrelated cache write", async () => {
+    const { idle, queryClient } = fixture();
+    const key = threadQueryKey(idle.id);
+
+    const reading = readThreadState(queryClient, idle.id, async () =>
+      makeThreadResponse({
+        ...idle,
+        updatedAt: 101,
+        environmentId: "checkout",
+      }),
+    );
+
+    queryClient.setQueryData(
+      key,
+      makeThreadResponse({ ...idle, lastReadAt: 105 }),
+    );
+    expect(await reading).toMatchObject({
+      environmentId: "checkout",
+      updatedAt: 101,
+      lastReadAt: 105,
+    });
+  });
+
+  it("rejects older destinations from a batched patch and a late read", async () => {
+    const { idle, queryClient } = fixture();
+    const key = threadQueryKey(idle.id);
+
+    const reading = readThreadState(queryClient, idle.id, async () =>
+      makeThreadResponse(idle),
+    );
+
+    const patch = (entry: typeof idle) => ({
+      threadId: idle.id,
+      changes: ["work-changed" as const],
+      listEntry: entry,
+      hasPendingInteraction: undefined,
+      statusChange: undefined,
+    });
+
+    const moved = { ...idle, environmentId: "checkout", updatedAt: 102 };
+    applyRealtimeThreadPatchesBatch(queryClient, [
+      patch(moved),
+      patch({ ...idle, updatedAt: 101 }),
+    ]);
+    expect(queryClient.getQueryData(key)).toMatchObject({
+      environmentId: "checkout",
+      updatedAt: 102,
+    });
+    expect(await reading).toMatchObject({
+      environmentId: "checkout",
+      updatedAt: 102,
     });
   });
 });

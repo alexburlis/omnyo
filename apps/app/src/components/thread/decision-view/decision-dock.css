@@ -20,9 +20,18 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 
+  [data-decision-reading],
+  [data-decision-actions] {
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+  }
+
+  [data-decision-actions] {
+    overflow-y: hidden;
+  }
+
   [data-decision-reading] {
     min-height: 2rem;
-    scrollbar-width: thin;
     scroll-padding-block: 4px;
   }
 

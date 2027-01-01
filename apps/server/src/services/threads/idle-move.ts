@@ -47,7 +47,10 @@ import {
   requestEnvironmentRemoval,
   sweepProviderEnvironment,
 } from "../environments/environment-engine.js";
-import { getExplicitClaim } from "../inbox/explicit-dispatch.js";
+import {
+  getExplicitClaim,
+  getOpenExplicitWait,
+} from "../inbox/explicit-dispatch.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
 import {
@@ -187,6 +190,38 @@ type Args = Choice & Owner;
 
 const running = new WeakMap<DbConnection, Map<string, AbortController>>();
 
+export function hasPendingIdleMoveWork(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  threadId: string,
+): boolean {
+  const { db } = deps;
+
+  return (
+    getThreadStartupContext(db, threadId) !== null ||
+    Boolean(getOpenExplicitWait(db, threadId)) ||
+    Boolean(getExplicitClaim(db, threadId)) ||
+    hasThreadUpdateBackgroundWork(db, threadId) ||
+    isThreadQueueAutoSendPaused(db, threadId) ||
+    listPendingInteractionsByThread(db, {
+      threadId,
+      statuses: ["pending", "resolving"],
+    }).length > 0 ||
+    getActiveTurnId(deps, threadId) !== null ||
+    Boolean(
+      findLatestUnresolvedClientTurnRequestIdAfterSequence(db, {
+        threadId,
+        afterSequence:
+          findLastCompletedRootStoredTurn(db, { threadId })
+            ?.completedSequence ?? 0,
+      }),
+    ) ||
+    hasLiveThreadStartInFlight(threadId) ||
+    hasLiveThreadStopInFlight(threadId) ||
+    isThreadContinuationInFlight(threadId) ||
+    listQueuedThreadMessages(db, threadId, { includeClaimed: true }).length > 0
+  );
+}
+
 function source(deps: LoggedPendingInteractionWorkSessionDeps, owner: Owner) {
   const thread = getThread(deps.db, owner.threadId);
 
@@ -217,27 +252,7 @@ function source(deps: LoggedPendingInteractionWorkSessionDeps, owner: Owner) {
     idleConflict("Only an idle, independent chat can move.");
   const { db } = deps;
 
-  if (
-    getThreadStartupContext(db, thread.id) !== null ||
-    getExplicitClaim(db, thread.id) ||
-    hasThreadUpdateBackgroundWork(db, thread.id) ||
-    isThreadQueueAutoSendPaused(db, thread.id) ||
-    listPendingInteractionsByThread(db, {
-      threadId: thread.id,
-      statuses: ["pending", "resolving"],
-    }).length ||
-    getActiveTurnId(deps, thread.id) !== null ||
-    findLatestUnresolvedClientTurnRequestIdAfterSequence(db, {
-      threadId: thread.id,
-      afterSequence:
-        findLastCompletedRootStoredTurn(db, { threadId: thread.id })
-          ?.completedSequence ?? 0,
-    }) ||
-    hasLiveThreadStartInFlight(thread.id) ||
-    hasLiveThreadStopInFlight(thread.id) ||
-    isThreadContinuationInFlight(thread.id) ||
-    listQueuedThreadMessages(db, thread.id, { includeClaimed: true }).length
-  )
+  if (hasPendingIdleMoveWork(deps, thread.id))
     idleConflict(
       "Finish pending work and clear the queue before moving this chat.",
     );

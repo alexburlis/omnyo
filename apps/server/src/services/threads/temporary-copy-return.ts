@@ -12,17 +12,11 @@ import {
   getProjectExecutionDefaults,
   getThread,
   getThreadPluginMetadata,
-  getThreadStartupContext,
   getPreparingEnvironment,
-  hasThreadUpdateBackgroundWork,
   isPrivateBotThread,
-  isThreadQueueAutoSendPaused,
-  listPendingInteractionsByThread,
   listQueuedThreadMessages,
   patchThreadPluginMetadata,
   threads,
-  findLastCompletedRootStoredTurn,
-  findLatestUnresolvedClientTurnRequestIdAfterSequence,
   type DbConnection,
 } from "@omnyo/db";
 import {
@@ -35,10 +29,7 @@ import { ApiError } from "../../errors.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { audienceForThread } from "../../ws/audience.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/environment-provider-ids.js";
-import {
-  getExplicitClaim,
-  getOpenExplicitWait,
-} from "../inbox/explicit-dispatch.js";
+import { getOpenExplicitWait } from "../inbox/explicit-dispatch.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import {
   isServerMoveFrozen,
@@ -56,23 +47,21 @@ import {
 } from "./automatic-overflow.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import { sourceReady } from "./existing-overflow.js";
-import { moveIdleThread, readTemporaryCopyReturnOrigin } from "./idle-move.js";
+import {
+  hasPendingIdleMoveWork,
+  moveIdleThread,
+  readTemporaryCopyReturnOrigin,
+} from "./idle-move.js";
 import { idleMoveAttempt } from "./idle-move-state.js";
 import { pinReturnedFollowUp } from "./overflow-return.js";
 import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
 import { buildExecutionOptionsNow } from "./thread-commands.js";
-import { isThreadContinuationInFlight } from "./thread-continuation-admission.js";
 import {
   appendThreadEventInTransaction,
-  getActiveTurnId,
   parseStoredTurnRequestEvent,
 } from "./thread-events.js";
 import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
 import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
-import {
-  hasLiveThreadStartInFlight,
-  hasLiveThreadStopInFlight,
-} from "./thread-lifecycle.js";
 import type { StartMoveTargetProbe } from "./thread-start-move.js";
 
 const TEMPORARY_COPY_PLUGIN_ID = "environment-temporary-copy";
@@ -318,29 +307,7 @@ function hasPendingWork(deps: ReturnDeps, threadId: string): boolean {
   const preparing = getPreparingEnvironment(db, threadId);
 
   return (
-    Boolean(getThreadStartupContext(db, threadId)) ||
-    Boolean(getOpenExplicitWait(db, threadId)) ||
-    Boolean(getExplicitClaim(db, threadId)) ||
-    hasThreadUpdateBackgroundWork(db, threadId) ||
-    isThreadQueueAutoSendPaused(db, threadId) ||
-    listPendingInteractionsByThread(db, {
-      threadId,
-      statuses: ["pending", "resolving"],
-    }).length > 0 ||
-    getActiveTurnId(deps, threadId) !== null ||
-    Boolean(
-      findLatestUnresolvedClientTurnRequestIdAfterSequence(db, {
-        threadId,
-        afterSequence:
-          findLastCompletedRootStoredTurn(db, { threadId })
-            ?.completedSequence ?? 0,
-      }),
-    ) ||
-    hasLiveThreadStartInFlight(threadId) ||
-    hasLiveThreadStopInFlight(threadId) ||
-    isThreadContinuationInFlight(threadId) ||
-    listQueuedThreadMessages(db, threadId, { includeClaimed: true }).length >
-      0 ||
+    hasPendingIdleMoveWork(deps, threadId) ||
     Boolean(idleMoveAttempt(db, threadId)) ||
     Boolean(preparing && preparing.teardownStatus !== "removed")
   );
@@ -638,6 +605,7 @@ export async function executePendingTemporaryCopyReturnIfPresent(
   if (thread.status !== "idle") return false;
 
   if (
+    getOpenExplicitWait(db, threadId) ||
     listQueuedThreadMessages(db, threadId, { includeClaimed: true }).length > 0
   ) {
     return false;
@@ -787,6 +755,12 @@ export async function maybeAutoReturnOverflowCopy(
   if (pin.corrupt || pin.metadata.machinePinned === true) return false;
 
   if (hasPendingWork(deps, threadId)) return false;
+
+  if (readPendingReturn(db, threadId)) {
+    requestQueuedMessageDispatch(deps, { kind: "thread-ready", threadId });
+
+    return false;
+  }
 
   const returnOrigin = readTemporaryCopyReturnOrigin(db, thread, environment);
 

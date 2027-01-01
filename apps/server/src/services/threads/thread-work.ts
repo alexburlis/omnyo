@@ -13,6 +13,7 @@ import {
   pendingInteractions,
   readStoredThreadWork,
   readThreadAttentionFacts,
+  terminalSessions,
   threadPluginMetadata,
   threadTurnMarks,
   threadWaitConditions,
@@ -46,6 +47,7 @@ import {
 } from "@omnyo/domain";
 import type { NotificationHub } from "../../ws/hub.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
+import { terminalWaitConditionJoin } from "../terminals/terminal-retention.js";
 import {
   listActiveProducers,
   listExpiredAgentEventWaits,
@@ -310,6 +312,7 @@ interface PendingWaitCondition {
   kind: string;
   target: string | null;
   label: string;
+  runningCommandThreadId: string | null;
 }
 
 function explicitDeferralActor(
@@ -369,6 +372,7 @@ function inboxWaitActor(
 
 interface ReadThreadWorkWaitsResult {
   waitsByThread: Map<string, ThreadWorkWait[]>;
+  runningCommandsByThread: Map<string, number>;
   snoozesByThread: Map<
     string,
     Array<{ questionId: string; until: number | null }>
@@ -382,6 +386,7 @@ function readThreadWorkWaits(
   ids: readonly string[],
 ): ReadThreadWorkWaitsResult {
   const waitsByThread = new Map<string, ThreadWorkWait[]>();
+  const runningCommandsByThread = new Map<string, number>();
 
   const snoozesByThread = new Map<
     string,
@@ -460,8 +465,17 @@ function readThreadWorkWaits(
         kind: threadWaitConditions.kind,
         target: threadWaitConditions.target,
         label: threadWaitConditions.label,
+        runningCommandThreadId: terminalSessions.threadId,
       })
       .from(threadWaitConditions)
+      .leftJoin(
+        terminalSessions,
+        and(
+          terminalWaitConditionJoin(),
+          eq(terminalSessions.singleCommand, true),
+          eq(terminalSessions.status, "running"),
+        ),
+      )
       .where(
         and(
           inArray(
@@ -485,6 +499,20 @@ function readThreadWorkWaits(
           ? row.explicitWaitingOn
           : null;
 
+      const conditions = pending.get(row.id) ?? [];
+
+      if (
+        row.status === "live" &&
+        row.explicitPhase === "waiting" &&
+        explicitDeferral === null
+      ) {
+        const count = conditions.filter(
+          (condition) => condition.runningCommandThreadId === row.threadId,
+        ).length;
+
+        if (count > 0) runningCommandsByThread.set(row.threadId, count);
+      }
+
       const wait: ThreadWorkWait = {
         id: row.id,
         reason: (explicitDeferral !== null
@@ -494,7 +522,7 @@ function readThreadWorkWaits(
         actor:
           explicitDeferral !== null
             ? explicitDeferralActor(explicitDeferral)
-            : inboxWaitActor(row.kind, pending.get(row.id) ?? []),
+            : inboxWaitActor(row.kind, conditions),
       };
 
       const waits = waitsByThread.get(row.threadId) ?? [];
@@ -509,6 +537,7 @@ function readThreadWorkWaits(
 
   return {
     waitsByThread,
+    runningCommandsByThread,
     snoozesByThread,
     proposalsByThread,
     checkingWaitById,
@@ -538,6 +567,7 @@ export function buildThreadWorkSummaries(
 
   const {
     waitsByThread: inboxWaits,
+    runningCommandsByThread,
     snoozesByThread,
     proposalsByThread,
     checkingWaitById,
@@ -1002,7 +1032,8 @@ export function buildThreadWorkSummaries(
       ["agent", source.activity.activeBackgroundAgentCount, "Background agent"],
       [
         "command",
-        source.activity.activeBackgroundCommandCount,
+        source.activity.activeBackgroundCommandCount +
+          (runningCommandsByThread.get(source.id) ?? 0),
         "Background command",
       ],
     ] as const) {

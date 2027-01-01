@@ -37,7 +37,7 @@ import {
   isPagedThreadListQueryKey,
   isCachedThreadListPlacementCurrent,
   replaceCachedThreadListEntry,
-  updateCachedThread,
+  patchThreadDetailFromListEntry,
   updateCachedThreadListPendingInteractionState,
   updateCachedThreadListStatusState,
   updateCachedThreadStatusState,
@@ -1005,11 +1005,7 @@ export function applyRealtimeThreadPatchesBatch(
           queryClient,
           entry,
         );
-        updateCachedThread(queryClient, entry.id, (thread) =>
-          entry.updatedAt < thread.updatedAt
-            ? thread
-            : { ...thread, work: entry.work },
-        );
+        patchThreadDetailFromListEntry(queryClient, entry);
       }
 
       if (
