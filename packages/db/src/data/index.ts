@@ -337,6 +337,8 @@ export {
   privateEnvironmentPrefix,
   isPrivateEnvironment,
   privateEnvironmentFilter,
+  canReplacePreparation,
+  isPreparationRetired,
   reserveEnvironment,
   updatePreparingEnvironment,
   listProviderLifecycleEnvironments,

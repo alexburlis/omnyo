@@ -1,3 +1,5 @@
+import { ThreadWorkErrorRegistrar } from "./ThreadWorkErrors";
+import { makeThreadWorkSummary } from "@omnyo/test-helpers/domain-fixtures";
 // @vitest-environment jsdom
 
 import {
@@ -833,6 +835,74 @@ describe("ComposerAboveDock combinations", () => {
     );
 
     expect(container.querySelector("[data-mobile-archive-button]")).toBeNull();
+  });
+
+  it("keeps the saved request visible as cleanup stalls and removes the notice on release", () => {
+    const view = (title: string, blocked = false, retryAt?: number) => {
+      const work = makeThreadWorkSummary({
+        primary: {
+          label: blocked ? "blocked" : "waiting",
+          reason: {
+            code: blocked ? "workspace-cleanup" : "external-wait",
+            text: title,
+          },
+        },
+        notices: [
+          {
+            id: "retry",
+            sourceId: "thr_1",
+            code: "workspace-cleanup",
+            severity: blocked ? "warning" : "info",
+            title,
+            text: "Your message is saved.",
+            ...(retryAt !== undefined && { retryAt }),
+          },
+        ],
+      });
+
+      return (
+        <FollowUpPromptBox
+          {...baseProps()}
+          attention={
+            <ThreadWorkErrorRegistrar
+              threadId="thr_1"
+              work={title ? work : null}
+            />
+          }
+        />
+      );
+    };
+
+    const { rerender } = render(view("Cleaning up on Worker"));
+
+    const trigger = screen.getByRole("button", {
+      name: /Cleaning up on Worker/,
+    });
+
+    fireEvent.click(trigger);
+    expect(screen.getByText(/Your message is saved/)).toBeTruthy();
+    const next = Date.now() + 60_000;
+    rerender(view("Cleanup on Worker failed", false, next));
+
+    const time = new Date(next).toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    expect(trigger.textContent).toContain("Next attempt at " + time);
+    rerender(view("Cleanup needs attention", true));
+    expect(trigger.textContent).not.toContain("Next attempt");
+    expect(screen.queryByText("Blocked")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /Cleanup needs attention/ }),
+    ).toBe(trigger);
+    expect(screen.getByText(/Your message is saved/)).toBeTruthy();
+    rerender(view("Origin is full"));
+    expect(screen.getByRole("button", { name: /Origin is full/ })).toBe(
+      trigger,
+    );
+    rerender(view(""));
+    expect(screen.queryByText(/Origin is full/)).toBeNull();
   });
 
   it("closes an open strip drawer when Escape is pressed on the strip trigger", () => {

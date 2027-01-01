@@ -1,3 +1,4 @@
+import { environmentAttemptSchema } from "../environments/environment-attempt.js";
 import {
   LOCAL_OWNER_USER_ID,
   getLatestThreadSequence,
@@ -34,6 +35,7 @@ import {
 } from "../environments/environment-engine.js";
 import {
   getPreparingEnvironment,
+  canReplacePreparation,
   reserveEnvironment,
   updatePreparingEnvironment,
 } from "@omnyo/db";
@@ -1493,7 +1495,13 @@ export function prepareProviderEnvironment(
   if (
     (row !== null &&
       row.attempt > 0 &&
-      row.environmentProviderPluginId !== record.pluginId) ||
+      row.environmentProviderPluginId !== record.pluginId &&
+      !canReplacePreparation(
+        deps.db,
+        row,
+        record.provider.id,
+        context.project.id,
+      )) ||
     (previous !== null &&
       previous.environmentProviderId !== null &&
       previous.environmentProviderPluginId !== record.pluginId)
@@ -1603,6 +1611,16 @@ export function prepareProviderEnvironment(
     const startup = getThreadProvisionContext(deps.db, context.thread.id);
 
     if (startup !== null) {
+      if (startup.request.overflowReturn) {
+        startup.state.overflowReservation = environmentAttemptSchema.parse(row);
+        saveThreadProvisionContext({
+          db: deps.db,
+          context: startup,
+          replace: false,
+          threadId: context.thread.id,
+        });
+      }
+
       appendThreadProvisioningEvent(deps, {
         threadId: context.thread.id,
         environmentId: row.id,

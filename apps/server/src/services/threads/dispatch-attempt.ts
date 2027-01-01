@@ -1,3 +1,4 @@
+import { getReturnedStart, acceptsReturnedStart } from "./overflow-recovery.js";
 import {
   canAdmitExplicitStart,
   prepareExplicitResume,
@@ -448,6 +449,8 @@ export async function dispatchExplicitResume(
 ): Promise<"dispatched" | "deferred"> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      if (getReturnedStart(deps.db, threadId)) return "deferred";
+
       const prepared = prepareExplicitResume(deps, threadId);
 
       if (!prepared) return "deferred";
@@ -585,6 +588,8 @@ async function runDispatchAttempt(
     );
 
   if (args.source.kind === "operation") {
+    if (getReturnedStart(deps.db, thread.id)) requireImmediateRequest();
+
     return runOperationDispatch(deps, args, args.source);
   }
 
@@ -1328,6 +1333,17 @@ async function runDispatchAttempt(
   const checkAdmission = async () => {
     if (failedDestination()) return;
 
+    if (
+      !acceptsReturnedStart(
+        getReturnedStart(deps.db, thread.id),
+        claimed?.[0]?.id,
+      )
+    ) {
+      continued.outcome = waitOn({ kind: "thread-busy" }, null);
+
+      return;
+    }
+
     if (sendNow || !hasMessageDispatchHooks()) {
       await continueThroughCoreWaits();
 
@@ -1930,6 +1946,14 @@ async function admitPendingThread(
     startingThread = deps.db.transaction(
       (tx) => {
         checkWorkAttempt(deps.db, args.thread.id, tx);
+
+        if (
+          !acceptsReturnedStart(
+            getReturnedStart(tx, args.thread.id),
+            claimedRow?.id,
+          )
+        )
+          throw new PendingThreadAdmissionLost();
 
         if (args.recovery)
           assertCheckoutResumeCurrent(tx, args.thread, args.recovery);

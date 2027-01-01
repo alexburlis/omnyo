@@ -1,3 +1,4 @@
+import { getReturnedStart } from "./overflow-recovery.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
 import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
@@ -190,6 +191,17 @@ export function getThreadContinueState(
   };
 
   if (thread.archivedAt !== null || thread.deletedAt !== null) return base;
+
+  const cleanup = getReturnedStart(deps.db, thread.id)?.cleanup;
+
+  if (cleanup)
+    return {
+      ...base,
+      action: "unavailable",
+      pending: cleanup.kind === "waiting",
+      message: cleanup.title,
+      cause: cleanup.detail,
+    };
 
   const blocker =
     thread.status === "error"

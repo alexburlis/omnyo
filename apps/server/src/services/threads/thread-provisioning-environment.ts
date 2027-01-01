@@ -25,6 +25,7 @@ import { audienceForUser } from "../../ws/audience.js";
 import {
   advanceEnvironmentProvisioning,
   cancelProviderEnvironmentCreation,
+  sweepProviderEnvironment,
 } from "../environments/environment-engine.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-provider-ids.js";
 import { runtimeErrorLogFields } from "../lib/error-log-fields.js";
@@ -43,6 +44,10 @@ import {
   saveThreadProvisionContext,
   type ThreadProvisionContext,
 } from "./thread-startup-store.js";
+import { emitPluginMessageQueued } from "../plugins/plugin-thread-events.js";
+import { toThreadQueuedMessage } from "./thread-queued-messages.js";
+import { sameEnvironmentAttempt } from "../environments/environment-attempt.js";
+import { getReturnedStart } from "./overflow-recovery.js";
 import { requeueFailedOverflow } from "./overflow-return.js";
 import { applyLoggedThreadLifecycleEvent } from "./lifecycle-outcome.js";
 import { isParentNotifiableChildThread } from "./thread-parent.js";
@@ -132,7 +137,7 @@ export function failThreadProvisioning(
   const context = getThreadProvisionContext(deps.db, args.thread.id);
   clearThreadProvisionSchedule(args.thread.id);
 
-  if (
+  const returned =
     context?.request.overflowReturn &&
     deps.db.transaction(
       (db) =>
@@ -142,8 +147,9 @@ export function failThreadProvisioning(
           args.environmentId,
         ),
       { behavior: "immediate" },
-    )
-  ) {
+    );
+
+  if (returned) {
     deps.logger.warn(
       {
         threadId: args.thread.id,
@@ -151,7 +157,7 @@ export function failThreadProvisioning(
       },
       "Automatic workspace setup failed, returning to original queue",
     );
-    resumeReturnedOverflow(deps, args.thread.id);
+    resumeReturnedOverflow(deps, returned);
 
     return;
   }
@@ -249,19 +255,38 @@ export function failThreadProvisioning(
 
 export function resumeReturnedOverflow(
   deps: ThreadProvisioningDeps,
-  threadId: string,
+  {
+    queued,
+    workspace,
+  }: Exclude<ReturnType<typeof requeueFailedOverflow>, false>,
 ) {
+  const threadId = queued.threadId;
+  const current = getReturnedStart(deps.db, threadId);
+
+  if (current?.messageId !== queued.id) return;
+  emitPluginMessageQueued(toThreadQueuedMessage(queued));
   requestQueuedMessageDispatch(deps, { kind: "provisioning-ended", threadId });
-  void cancelProviderEnvironmentCreation(deps, threadId)
-    .catch((error) =>
-      deps.logger.warn(
-        { threadId, error },
-        "Overflow workspace cleanup will retry",
-      ),
-    )
-    .finally(() =>
-      requestQueuedMessageDispatch(deps, { kind: "thread-ready", threadId }),
-    );
+
+  if (!workspace || workspace.teardownStatus === "removed") {
+    requestQueuedMessageDispatch(deps, { kind: "thread-ready", threadId });
+
+    return;
+  }
+
+  const row = getEnvironment(deps.db, workspace.id);
+
+  if (
+    !row ||
+    !sameEnvironmentAttempt(row, workspace) ||
+    row.ownerThreadId !== threadId
+  )
+    return;
+  void sweepProviderEnvironment(deps, workspace.id).catch((error) =>
+    deps.logger.warn(
+      { threadId, error },
+      "Overflow workspace cleanup did not complete",
+    ),
+  );
 }
 
 export function queueChildSetupFailureNotification(
