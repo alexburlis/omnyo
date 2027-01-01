@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkRequests } from "./request-cases.mjs";
 
 const sentry = 1;
 
@@ -378,7 +379,7 @@ async function adaptiveCases(run, expect) {
   function sample(id, scenario, check) {
     return run(
       id,
-      async (page) => {
+      async (page, capture) => {
         const view = inbox(page);
         const panel = page.locator("[data-flow-actions]").first();
         await expect(panel).toBeInViewport({ ratio: 0.99 });
@@ -408,11 +409,13 @@ async function adaptiveCases(run, expect) {
           bounds.chat >= 0.25 && bounds.visible,
           "Chat context should remain visible " + JSON.stringify(bounds),
         );
-        await check({ ...view, page, panel, height: bounds.height });
+        await check({ ...view, page, panel, capture, height: bounds.height });
       },
       scenario,
     );
   }
+
+  await checkRequests(sample, expect);
 
   await sample("I15", "optional", async ({ height, panel, page }) => {
     assert(height < 58);
@@ -430,10 +433,18 @@ async function adaptiveCases(run, expect) {
     await expect(action("Allow once")).toBeEnabled();
     await expect(decision(page)).toContainText("captions.test.ts");
   });
-  await sample("I17", "choices", async ({ page, action }) => {
-    await expect(decision(page).getByRole("radio")).toHaveCount(3);
-    await expect(action("Next")).toBeDisabled();
-  });
+  await sample(
+    "I17",
+    "choices",
+    async ({ page, action, editor, history, capture }) => {
+      await capture();
+      await editor.fill("Are these sections searchable?");
+      await editor.press("Enter");
+      await expect(history).toContainText("Are these sections searchable?");
+      await expect(decision(page).getByRole("radio")).toHaveCount(3);
+      await expect(action("Next")).toBeDisabled();
+    },
+  );
   await sample("I18", "choices", async ({ page, action, row, editor }) => {
     await editor.fill("Keep search visible.");
     const choice = decision(page).getByRole("radio", { name: /Sidebar/ });

@@ -17,6 +17,9 @@ import {
   recoveryPlan,
   checkCommand,
 } from "./decision-examples";
+import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";
+import { ApprovalEvidence } from "./approval-evidence";
+import { isApproval, isProposal, proposalDetails } from "./request-examples";
 import type { Chat, FlowEvent } from "./inbox";
 
 // INVARIANT: One questionnaire in this workspace. Keep its draft in memory while switching threads.
@@ -51,6 +54,9 @@ export type DecisionProps = {
   chat: Chat;
   dispatch: (event: FlowEvent) => void;
   sidebar: ReactNode;
+  openTarget: () => void;
+  focusReply: () => void;
+  onFormValue: (value: string) => void;
   questions: QuestionFormController | null;
 };
 
@@ -149,11 +155,101 @@ function RecoveryPlan() {
   );
 }
 
+function DecisionButtons({
+  chat,
+  dispatch,
+}: Pick<DecisionProps, "chat" | "dispatch">) {
+  const { request: kind, formValue } = chat.flow!;
+  const proposal = isProposal(kind);
+  const grant = !proposal && (kind === "permission" || isApproval(kind));
+  const session = kind === "scope" || kind === "tool";
+
+  const accept = grant
+    ? "Allow once"
+    : proposal
+      ? "Approve"
+      : kind === "plan"
+        ? "Approve plan"
+        : kind === "form"
+          ? "Send answer"
+          : "Yes, go ahead";
+
+  const reject =
+    grant || proposal
+      ? "Deny"
+      : kind === "plan"
+        ? "Leave unchanged"
+        : kind === "form"
+          ? "Cancel"
+          : "No, leave it as is";
+
+  function reply(send: string, decline = false) {
+    dispatch({ send, decline, quickReply: true });
+  }
+
+  if (kind === "returned")
+    return (
+      <>
+        <Button onClick={() => reply("Continue with the exported captions.")}>
+          Continue
+        </Button>
+        <Button variant="outline" onClick={() => dispatch("keep-waiting")}>
+          Keep waiting
+        </Button>
+        <Button variant="ghost" onClick={() => dispatch("later")}>
+          Remind later
+        </Button>
+      </>
+    );
+
+  return (
+    <>
+      <Button
+        type="button"
+        disabled={kind === "form" && !formValue}
+        onClick={() =>
+          reply(
+            kind === "form"
+              ? "Assign to " + formValue + "."
+              : kind === "plan"
+                ? "Approve the recovery plan."
+                : accept + ".",
+          )
+        }
+      >
+        {!session && <Icon name="Check" aria-hidden="true" />}
+        {accept}
+      </Button>
+      {session && (
+        <Button
+          variant="outline"
+          onClick={() => reply("Allow for this session.")}
+        >
+          Allow for session
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() =>
+          reply(
+            kind === "permission" ? "Deny this command." : reject + ".",
+            true,
+          )
+        }
+      >
+        {reject}
+      </Button>
+    </>
+  );
+}
+
 export function WorkspaceDecision({
   chat,
   dispatch,
   sidebar,
   questions,
+  onFormValue,
 }: DecisionProps) {
   const flow = chat.flow!;
   const kind = flow.request;
@@ -200,7 +296,25 @@ export function WorkspaceDecision({
       ? "Permission"
       : choices
         ? "Questions"
-        : "Needs you";
+        : kind === "file"
+          ? "File change"
+          : kind === "scope"
+            ? "Permissions"
+            : kind === "tool"
+              ? "Tool call"
+              : kind === "form"
+                ? "Required field"
+                : isProposal(kind)
+                  ? "Proposal"
+                  : kind === "returned"
+                    ? "Result ready"
+                    : flow.nextQuestion
+                      ? "Question 1 of 2"
+                      : flow.lastQuestion
+                        ? "Question 2 of 2"
+                        : flow.bot
+                          ? "Bot paused"
+                          : "Chat paused";
 
   const prompt = choices?.currentQuestion.prompt ?? flow.summary;
 
@@ -264,13 +378,9 @@ export function WorkspaceDecision({
                   (choices.currentIndex + 1) +
                   " of " +
                   choices.questions.length
-                : command
-                  ? "Permission"
-                  : plan
-                    ? "Plan · 3 steps"
-                    : flow.bot
-                      ? "Bot paused"
-                      : "Chat paused"}
+                : plan
+                  ? "Plan · 3 steps"
+                  : label}
             </span>
             <Button
               data-fold-request=""
@@ -309,49 +419,42 @@ export function WorkspaceDecision({
                 </div>
                 {command && (
                   <DecisionHighlightedCode
-                    code={checkCommand}
+                    code={
+                      flow.revised ? "pnpm test -- src/export" : checkCommand
+                    }
                     language="shell"
                     showCopy={false}
                   />
                 )}
                 {plan && <RecoveryPlan />}
+                {isApproval(kind) && <ApprovalEvidence kind={kind} />}
+                {kind && Object.hasOwn(proposalDetails, kind) && (
+                  <p className="text-sm text-muted-foreground">
+                    {proposalDetails[kind as keyof typeof proposalDetails]}
+                  </p>
+                )}
+                {kind === "form" && (
+                  <RadioGroup
+                    required
+                    aria-label="Team"
+                    className="flex flex-wrap gap-2"
+                    value={flow.formValue ?? ""}
+                    onValueChange={onFormValue}
+                  >
+                    {["Design", "Engineering"].map((team) => (
+                      <label
+                        key={team}
+                        className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border bg-surface-raised px-3 text-sm has-[[data-state=checked]]:border-attention"
+                      >
+                        <RadioGroupItem value={team} aria-label={team} />
+                        {team}
+                      </label>
+                    ))}
+                  </RadioGroup>
+                )}
               </div>
               <div className="op-question-options">
-                <Button
-                  type="button"
-                  onClick={() =>
-                    answer(
-                      command
-                        ? "Allow once."
-                        : plan
-                          ? "Approve the recovery plan."
-                          : "Yes, go ahead.",
-                    )
-                  }
-                >
-                  <Icon name="Check" aria-hidden="true" />
-                  {command
-                    ? "Allow once"
-                    : plan
-                      ? "Approve plan"
-                      : "Yes, go ahead"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    answer(
-                      command ? "Deny this command." : "No, leave it as is.",
-                      true,
-                    )
-                  }
-                >
-                  {command
-                    ? "Deny"
-                    : plan
-                      ? "Leave unchanged"
-                      : "No, leave it as is"}
-                </Button>
+                <DecisionButtons chat={chat} dispatch={dispatch} />
               </div>
             </>
           )}

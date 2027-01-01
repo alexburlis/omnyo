@@ -41,7 +41,7 @@ snapshot without automatic updates.
   the same app routes and local shell as Current app. The experimental
   chat list, new conversation menu, progress summaries and compact reply
   field are enabled here. Choose a **Workspace state** under **Glass**.
-  See the [chat workspace guide](chat-workspace.md) for all 144 interaction cases.
+  See the [chat workspace guide](chat-workspace.md) for all 170 interaction cases, including [file approval](http://127.0.0.1:61019/?composer=inbox&case=file) and [unconfirmed delivery](http://127.0.0.1:61019/?composer=inbox&case=uncertain).
 - **Studies** opens isolated examples for tuning glass, motion, typography,
   queue and notification components. Saved component links keep their original
   settings. These studies also run in **Start here → Playground** in the

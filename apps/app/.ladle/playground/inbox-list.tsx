@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState } from "react";
+import { RequestStatus } from "./request-status";
+import { Fragment, useEffect, useState, useLayoutEffect, useRef } from "react";
 import { WorkspaceDecision, type DecisionProps } from "./workspace-decision";
 import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { ThreadActionsContextMenu } from "@/components/thread/ThreadActionsMenu";
@@ -141,6 +142,10 @@ function Row({
 }) {
   const flow = chat.flow!;
   const unread = !!flow.unread;
+  const item = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (selected) item.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
 
   const state =
     flow.shelf && flow.phase !== "Needs you" && flow.phase !== "Failed"
@@ -187,6 +192,7 @@ function Row({
       >
         <button
           type="button"
+          ref={item}
           data-sidebar-thread-id={chat.id}
           data-status={state}
           data-unread={unread}
@@ -239,7 +245,8 @@ function Row({
                   className="size-1.5 shrink-0 rounded-full bg-success-foreground"
                 />
               )}
-              {!chat.archived && flow.phase === "Needs you" ? (
+              {!chat.archived &&
+              (flow.phase === "Needs you" || flow.request === "manual") ? (
                 <span className="op-question-mark">
                   <ThreadStatusGlyph
                     indicator="waiting-for-input"
@@ -499,6 +506,21 @@ export function InboxList({
 export function FlowActions(props: DecisionProps) {
   const { chat, dispatch, sidebar } = props;
   const flow = chat.flow!;
+
+  if (
+    !chat.archived &&
+    (flow.stage ||
+      (flow.request &&
+        [
+          "prose",
+          "manual",
+          "blocked",
+          "failure",
+          "external",
+          "unsupported",
+        ].includes(flow.request)))
+  )
+    return <RequestStatus {...props} />;
 
   if (
     !chat.archived &&

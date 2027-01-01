@@ -1,10 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import {
-  PERSONAL_PROJECT_ID,
-  type InboxEntry,
-  type InboxSnapshot,
-} from "@omnyo/domain";
+import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import type { ThreadConversationOutlineResponse } from "@omnyo/server-contract";
 import { INBOX_SNAPSHOT_QUERY_KEY } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import {
@@ -36,20 +32,18 @@ import { makeThreadListEntry } from "../story-fixtures";
 import { installStoryApiResponses } from "../story-shell-stubs";
 import { inboxProjects, sampleRunMs, type Chat } from "./inbox";
 import { Recording } from "./reply";
+import {
+  activityAt,
+  inboxSnapshot,
+  projectId,
+  workspaceId,
+} from "./request-snapshot";
+
+export { projectId, workspaceId };
 
 const start = Date.now();
 
 const recordingLanguage = "playground-recording";
-
-export function workspaceId(chat: Pick<Chat, "id">) {
-  return `thr_workspace_${chat.id}`;
-}
-
-export function projectId(name: string) {
-  return name === "No project"
-    ? PERSONAL_PROJECT_ID
-    : `proj_${name.toLowerCase().replace(/\W+/g, "_")}`;
-}
 
 export function workspacePath(chat: Chat) {
   return getThreadRoutePath({
@@ -58,20 +52,8 @@ export function workspacePath(chat: Chat) {
   });
 }
 
-function activityAt(chat: Chat) {
-  const age = Number.parseInt(chat.time, 10) || 0;
-
-  const minutes = chat.time.endsWith("h")
-    ? age * 60
-    : chat.time.endsWith("d")
-      ? age * 1440
-      : age;
-
-  return start - minutes * 60_000 + (chat.flow?.messages.length ?? 0);
-}
-
 export function listEntry(chat: Chat) {
-  const at = activityAt(chat);
+  const at = activityAt(chat, start);
   const phase = chat.flow?.phase;
 
   const status =
@@ -97,96 +79,6 @@ export function listEntry(chat: Chat) {
     status,
     runtime: { displayStatus: status },
   });
-}
-
-function inboxSnapshot(threads: Chat[]): InboxSnapshot {
-  const snapshot: InboxSnapshot = {
-    revision: "workspace",
-    generatedAt: start,
-    lastMove: null,
-    inbox: [],
-    running: [],
-    waiting: [],
-    shelf: [],
-    counts: {
-      needsYou: 0,
-      questions: 0,
-      running: 0,
-      waiting: 0,
-      inbox: 0,
-      nextBackAt: null,
-      onYou: [],
-    },
-  };
-
-  for (const chat of threads) {
-    const { flow } = chat;
-
-    if (!flow || chat.archived) continue;
-    const threadId = workspaceId(chat);
-    const failed = flow.phase === "Failed";
-    const optional = flow.request === "optional";
-    const question = flow.phase === "Needs you";
-
-    const view =
-      flow.phase === "Working"
-        ? "running"
-        : flow.phase === "Waiting"
-          ? "waiting"
-          : "inbox";
-
-    const state = question
-      ? "needs-you"
-      : failed
-        ? "failed"
-        : view === "running"
-          ? "working"
-          : view === "waiting"
-            ? "waiting"
-            : "finished";
-
-    const shelved = Boolean(flow.shelf && !question && !failed);
-
-    const item: InboxEntry = {
-      threadId,
-      title: chat.title,
-      projectId: projectId(chat.project),
-      automationId: flow.bot ? "automation_" + threadId : null,
-      state,
-      view,
-      shelved,
-      sortAt: activityAt(chat),
-      reason: {
-        kind: failed ? "failure" : question ? "question" : "recap",
-        text: flow.summary,
-        threadId,
-      },
-      recap: flow.summary,
-      archiveReady: false,
-      optionalQuestion: optional
-        ? { id: "screenshots", label: flow.summary, threadId }
-        : null,
-      pendingResults: 0,
-      card: null,
-      waiting: null,
-      running:
-        view === "running" ? { label: flow.summary, progress: null } : null,
-      incident: null,
-      runs: null,
-      latch: "workspace_" + threadId,
-    };
-
-    snapshot[shelved ? "shelf" : view].push(item);
-
-    if (!shelved) snapshot.counts[view]++;
-
-    if (question || failed || (optional && !shelved))
-      snapshot.counts.needsYou++;
-
-    if (question) snapshot.counts.questions++;
-  }
-
-  return snapshot;
 }
 
 function timeline(chat: Chat) {
@@ -266,7 +158,9 @@ function timeline(chat: Chat) {
     if (
       from === "assistant" &&
       !chat.archived &&
-      (chat.flow?.phase === "Needs you" || chat.flow?.request === "optional") &&
+      (chat.flow?.phase === "Needs you" ||
+        chat.flow?.request === "optional" ||
+        chat.flow?.request === "prose") &&
       index === messages.length - 1
     )
       return;
@@ -373,7 +267,7 @@ function seed(
     },
   });
 
-  const inbox = inboxSnapshot(threads);
+  const inbox = inboxSnapshot(threads, start);
   responses["/api/v1/sidebar-bootstrap"] = navigation;
   responses["/api/v1/inbox"] = inbox;
   client.setQueryData(sidebarNavigationQueryKey(), navigation);

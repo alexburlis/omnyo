@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { checkHierarchy } from "./hierarchy.mjs";
 import { checkNewChat } from "./new-chat.mjs";
 import { checkReply } from "./reply.mjs";
+import { requestCases } from "./request-cases.mjs";
 import { checkWorkspaceInbox } from "./workspace-inbox.mjs";
 import { checkWorkspaceNavigation } from "./workspace-navigation.mjs";
 
@@ -152,6 +153,7 @@ const windows = {
   I24: [390, 380],
   I25: [568, 320],
   I26: [1170, 740],
+  ...Object.fromEntries(requestCases.map(({ id, size }) => [id, size])),
 };
 
 export async function checkWorkspace(browser, url, expect) {
@@ -190,6 +192,17 @@ export async function checkWorkspace(browser, url, expect) {
 
     if (scenario !== "inbox") target.searchParams.set("case", scenario);
 
+    let captured = false;
+
+    async function capture() {
+      if (!output || captured) return;
+      await page.screenshot({
+        path: join(output, id + ".png"),
+        animations: "disabled",
+      });
+      captured = true;
+    }
+
     try {
       if (id === "P16")
         await page.addInitScript(() =>
@@ -206,7 +219,7 @@ export async function checkWorkspace(browser, url, expect) {
           .first()
           .waitFor({ state: "visible", timeout: 10000 });
       await page.evaluate(() => document.fonts.ready);
-      await exercise(page);
+      await exercise(page, capture);
       await page.evaluate(
         () =>
           new Promise((resolve) =>
@@ -221,11 +234,7 @@ export async function checkWorkspace(browser, url, expect) {
 
       assert(extra <= 1, "Document overflows by " + extra + "px");
 
-      if (output)
-        await page.screenshot({
-          path: join(output, id + ".png"),
-          animations: "disabled",
-        });
+      await capture();
     } catch (error) {
       failures.push(id);
       console.error(

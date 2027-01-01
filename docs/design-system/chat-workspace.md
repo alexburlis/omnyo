@@ -23,7 +23,7 @@ To check a change to an existing menu, open it in both views with defaults selec
 
 The amber question mark indicates a decision even after the chat is read. A failed run has a red Retry action instead. Waiting for an external event and optional prompts keep their smaller controls.
 
-[Open all Needs you examples](http://127.0.0.1:61019/?composer=inbox&case=choices). The examples share one Inbox. Switch rows to keep your selections and drafts. The links below reset the fixtures and select a specific conversation.
+[Open the extended Inbox](http://127.0.0.1:61019/?composer=inbox&case=file). Choose **Workspace state** to jump to a request or simulate a delivery problem. The original, smaller Inbox is still available from the Sentry link. Switch rows to keep your selections and drafts. The links below reset the fixtures and select a specific conversation.
 
 | Sample | What to try |
 |---|---|
@@ -34,6 +34,13 @@ The amber question mark indicates a decision even after the chat is read. A fail
 | [CI failure triage](http://127.0.0.1:61019/?composer=inbox&case=retry) | Review the error in the timeline and retry. |
 
 Use the down arrow or press Escape inside a blocking request to minimize it. **Review** restores the pending decision. In a short window, focusing the answer field folds the request so that the full toolbar and recent messages stay visible.
+
+### What determines the size
+
+- Questions, plan reviews, approvals and proposals pause a run. Show the decision and the evidence it needs. Keep actions in view while long content scrolls. A file edit includes its diff. A tool call shows its target. A watch includes its schedule and checks.
+- Shorter rows cover an optional question, a suggested reply in Results, confirmation of a manual step, a dependency on another chat and errors. A failed operation can offer Retry only when the sample says it is safe.
+- Approval requires an explicit action. Asking about a permission or a required choice leaves it pending. Unknown delivery disables a second send until a status check confirms the first answer. A revised request requires another review.
+- The sample uses the app’s Inbox projection and shared controls. A compile-time mapping checks the five decision types, four non-plan approval subjects and five actionable proposals. Archive remains a chat action, as in the app’s proposal selector. The plugin examples cover a required field, an external step and an unsupported client. Other plugins can supply their own presentation. Account access, scheduling, message delivery and file changes are all simulated.
 
 ## Coverage changes
 
@@ -196,3 +203,36 @@ The final column marks the 27 cases that required a design correction during the
 | I24 | Ask a question with the keyboard open. The command fits above the answer field. Focusing the field restores the toolbar and minimizes the request. |
 | I25 | Answer in landscape. Touch controls remain reachable with a short viewport and the conversation still visible. |
 | I26 | Retry a failed run. Retry resumes the same chat. A repeat failure brings back the compact error and Retry action. |
+
+## Additional requests and recovery
+
+The first image records the pending state. Each browser case then exercises its controls and checks the resulting state. The chat must keep a visible message and at least a quarter of the viewport. The permission case also checks the entire scope fits at 320 px.
+
+| ID | Open example | Viewport | Interaction |
+|---|---|---|---|
+| I27 | [File change](http://127.0.0.1:61019/?composer=inbox&case=file) | 1270 × 810 | Review the path and both lines of the diff. Allow just this edit. |
+| I28 | [Folders and network](http://127.0.0.1:61019/?composer=inbox&case=scope) | 320 × 568 | Inspect read, write and network access on a phone. Deny without starting work. |
+| I29 | [Tool call](http://127.0.0.1:61019/?composer=inbox&case=tool) | 940 × 690 | Read the issue target and title. Allow the tool for this session. |
+| I30 | [Scheduled checks](http://127.0.0.1:61019/?composer=inbox&case=proposal) | 1270 × 810 | Review the interval, limit and checks. Approve to start waiting. |
+| I31 | [Manual confirmation](http://127.0.0.1:61019/?composer=inbox&case=manual) | 390 × 760 | Report that the event happened and resume the chat. |
+| I32 | [Result arrived](http://127.0.0.1:61019/?composer=inbox&case=returned) | 320 × 568 | Defer the decision and verify the reminder in history. |
+| I33 | [Blocked by another chat](http://127.0.0.1:61019/?composer=inbox&case=blocked) | 1270 × 810 | Open the child request, answer it and check the parent resumes. |
+| I34 | [Retry unavailable](http://127.0.0.1:61019/?composer=inbox&case=failure) | 940 × 690 | Preserve queued messages when dismissing a failed build. |
+| I35 | [Reply requested](http://127.0.0.1:61019/?composer=inbox&case=prose) | 390 × 760 | Focus the editor from a plain-text request and answer in the same chat. |
+| I36 | [Two pending requests](http://127.0.0.1:61019/?composer=inbox&case=queued) | 1270 × 810 | Resolve the first question without resuming until the second is answered. |
+| I37 | [Plugin form](http://127.0.0.1:61019/?composer=inbox&case=form) | 940 × 690 | Require a team selection. Keep the choice when minimizing and reopening. |
+| I38 | [External step](http://127.0.0.1:61019/?composer=inbox&case=external) | 390 × 760 | Simulate sign-in without opening an account or leaving the page. |
+| I39 | [Plugin unavailable](http://127.0.0.1:61019/?composer=inbox&case=unsupported) | 320 × 568 | Dismiss an unsupported request without granting access. |
+| I40 | [Wait for confirmation](http://127.0.0.1:61019/?composer=inbox&case=report) | 940 × 690 | Approve the wait, then confirm the event when it arrives. |
+| I41 | [Wait for an event](http://127.0.0.1:61019/?composer=inbox&case=watch-event) | 390 × 760 | Approve the wait and check the chat can resume. |
+| I42 | [Shelf proposal](http://127.0.0.1:61019/?composer=inbox&case=shelve) | 1270 × 810 | Accept the move to Shelf and bring the chat back. |
+| I43 | [End a wait](http://127.0.0.1:61019/?composer=inbox&case=stop-waiting) | 940 × 690 | Decline the proposal and keep the original wait. |
+| I44 | [Loading request](http://127.0.0.1:61019/?composer=inbox&case=request-loading) | 1270 × 810 | Keep the draft while the command loads. Only allow a reviewed command. |
+| I45 | [Submitting](http://127.0.0.1:61019/?composer=inbox&case=sending) | 390 × 760 | Confirm the receipt without sending a second answer. |
+| I46 | [Answer not sent](http://127.0.0.1:61019/?composer=inbox&case=unsent) | 940 × 690 | Recover from disconnection and review the command again. |
+| I47 | [Answer refused](http://127.0.0.1:61019/?composer=inbox&case=refused) | 390 × 760 | Reload the permission request before granting access. |
+| I48 | [Revised request](http://127.0.0.1:61019/?composer=inbox&case=changed) | 1270 × 810 | Check that review shows the revised command and preserves the draft. |
+| I49 | [Unknown receipt](http://127.0.0.1:61019/?composer=inbox&case=uncertain) | 320 × 568 | Check for an existing receipt before allowing another answer. |
+| I50 | [Answered elsewhere](http://127.0.0.1:61019/?composer=inbox&case=answered) | 940 × 690 | Acknowledge another device’s answer and keep the local draft. |
+| I51 | [Interrupted](http://127.0.0.1:61019/?composer=inbox&case=interrupted) | 390 × 760 | Dismiss the closed request without restarting the run. |
+| I52 | [Read only](http://127.0.0.1:61019/?composer=inbox&case=readonly) | 1270 × 810 | Preserve the visible draft without enabling a response. |

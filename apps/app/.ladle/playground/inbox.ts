@@ -5,15 +5,29 @@ import {
   settingsQuestions,
   checkCommand,
   recoveryPlan,
+  requestStates,
+  type RequestStage,
   type RequestKind,
 } from "./decision-examples";
+
+import {
+  extraRequests,
+  finishRequest,
+  requiresButton,
+} from "./request-examples";
 
 export type Phase = "Needs you" | "Failed" | "Working" | "Waiting" | "Results";
 
 export type Flow = {
   phase: Phase;
   request?: RequestKind;
+  target?: number;
+  stage?: RequestStage;
+  nextQuestion?: string;
+  lastQuestion?: boolean;
   folded?: boolean;
+  revised?: boolean;
+  formValue?: string;
   bot?: boolean;
   unread?: boolean;
   shelf?: boolean;
@@ -290,7 +304,10 @@ export function workspaceChats(example: string): Chat[] {
     });
   }
 
-  if (Object.hasOwn(decisionExamples, example)) {
+  if (
+    Object.hasOwn(decisionExamples, example) ||
+    Object.hasOwn(requestStates, example)
+  ) {
     const requests: Chat[] = [];
 
     function request(
@@ -380,7 +397,42 @@ export function workspaceChats(example: string): Chat[] {
       "Include dark mode screenshots?",
     );
 
-    return [...requests, ...rows];
+    if (Object.hasOwn(requestStates, example)) {
+      const sample = requests[0]!;
+      const stage = example as RequestStage;
+      sample.flow!.stage = stage;
+
+      if (stage === "changed") {
+        sample.flow!.revised = true;
+        sample.flow!.summary = "Run the full export suite instead?";
+        sample.flow!.messages.at(-1)!.text =
+          "Run the full export suite instead?\n\n`pnpm test -- src/export`";
+      }
+
+      if (stage === "answered" || stage === "interrupted") {
+        sample.flow!.request = undefined;
+        sample.flow!.phase = "Results";
+        sample.flow!.summary =
+          stage === "answered"
+            ? "Already answered on another device."
+            : "The session ended before you answered.";
+        sample.flow!.messages.push({
+          from: "assistant",
+          text: sample.flow!.summary,
+        });
+      }
+
+      sample.draft = "Please keep the original file.";
+
+      return [...requests, ...rows];
+    }
+
+    const extra = extraRequests(rows.length + requests.length + 1);
+
+    // INVARIANT: Keep the original walkthrough short and give the extended examples one shared Inbox.
+    return extra.some((row) => row.flow?.request === example)
+      ? [...extra, ...requests, ...rows]
+      : [...requests, ...rows];
   }
 
   return example === "empty-archive"
@@ -389,6 +441,9 @@ export function workspaceChats(example: string): Chat[] {
 }
 
 export function initialWorkspaceChat(rows: Chat[], example: string) {
+  if (Object.hasOwn(requestStates, example))
+    return rows.find((row) => row.flow?.stage === example);
+
   if (example === "retry")
     return rows.find((row) => row.flow?.phase === "Failed");
 
@@ -443,7 +498,8 @@ export const groups = [
 export type Group = (typeof groups)[number];
 
 function groupOf({ phase, bot, shelf, request }: Flow): Group {
-  if (request === "optional" && !shelf) return "Needs you";
+  if ((request === "optional" || request === "manual") && !shelf)
+    return "Needs you";
 
   if (phase === "Needs you" || phase === "Failed") return "Needs you";
 
@@ -471,6 +527,10 @@ export function inboxGroups(rows: Chat[]) {
 }
 
 export type FlowEvent =
+  | "refresh"
+  | "dismiss"
+  | "later"
+  | "keep-waiting"
   | "fold"
   | "stop"
   | "finish"
@@ -552,6 +612,52 @@ export function advance(
       flow: { ...flow, folded: !flow.folded },
     });
 
+  if (event === "refresh") {
+    if (!flow.stage || flow.stage === "readonly") return rows;
+
+    if (flow.stage === "uncertain" || flow.stage === "sending") {
+      const summary = "Answer confirmed. The check is running.";
+
+      return replace({
+        flow: {
+          ...flow,
+          phase: "Working",
+          stage: undefined,
+          request: undefined,
+          folded: false,
+          summary,
+          finishAt: now + sampleRunMs,
+          messages: [...flow.messages, { from: "assistant", text: summary }],
+        },
+      });
+    }
+
+    return replace({ flow: { ...flow, stage: undefined, folded: false } });
+  }
+
+  if (event === "dismiss" || event === "later" || event === "keep-waiting") {
+    const waiting = event !== "dismiss";
+
+    const summary =
+      event === "later"
+        ? "Reminder set for tomorrow."
+        : waiting
+          ? "Waiting for the next update."
+          : "Dismissed without sending an answer.";
+
+    return replace({
+      flow: {
+        ...flow,
+        request: undefined,
+        stage: undefined,
+        folded: false,
+        summary,
+        phase: waiting ? "Waiting" : "Results",
+        messages: [...flow.messages, { from: "assistant", text: summary }],
+      },
+    });
+  }
+
   if (event === "stop") {
     return replace({
       draft: [...(chat.queue ?? []), chat.draft].filter(Boolean).join("\n\n"),
@@ -591,50 +697,82 @@ export function advance(
     !event.quickReply &&
     message === chat.draft.trim();
 
-  // SAFETY: A chat message about the command is never consent to run it.
   if (
-    flow.request === "permission" &&
+    typeof event === "object" &&
+    (flow.stage ||
+      (event.quickReply && !flow.request && flow.phase !== "Needs you"))
+  )
+    return rows;
+
+  if (flow.request === "failure" && event === "resume") return rows;
+
+  // SAFETY: A typed follow-up cannot bypass required answers or grant permission.
+  if (
+    requiresButton(flow.request) &&
     typeof event === "object" &&
     !event.quickReply
   ) {
+    const pending = flow.phase === "Needs you" || flow.request === "optional";
+    const messages = flow.messages.slice();
+    messages.splice(
+      pending ? Math.max(0, messages.length - 1) : messages.length,
+      0,
+      { from: "user", text: message },
+    );
+
     return replace({
       draft: sentDraft ? "" : chat.draft,
       setup:
         sentDraft && chat.setup ? { ...chat.setup, files: [] } : chat.setup,
       flow: {
         ...flow,
-        messages: [
-          ...flow.messages.slice(0, -1),
-          { from: "user", text: message },
-          ...flow.messages.slice(-1),
-        ],
+        messages,
       },
     });
   }
 
-  const declined = typeof event === "object" && event.decline;
+  const declined = typeof event === "object" && event.decline === true;
 
   const [phase, summary] = declined
     ? (["Results", "Left unchanged at your request."] as const)
     : updates[typeof event === "object" ? "resume" : event];
 
+  const outcome = message ? finishRequest(flow, declined) : {};
+
   const next: Flow = {
     ...flow,
     folded: undefined,
     request: undefined,
+    stage: undefined,
+    revised: undefined,
+    lastQuestion: undefined,
+    formValue: undefined,
     phase,
     summary,
     shelf: false,
+    ...outcome,
     unread: id !== selected && phase !== "Working",
-    finishAt: phase === "Working" ? now + sampleRunMs : undefined,
+    finishAt:
+      (outcome.phase ?? phase) === "Working" ? now + sampleRunMs : undefined,
     messages: [
       ...flow.messages,
       message
         ? { from: "user", text: message }
         : { from: "assistant", text: summary },
-      ...(declined ? [{ from: "assistant" as const, text: summary }] : []),
+      ...(declined || outcome.summary
+        ? [{ from: "assistant" as const, text: outcome.summary ?? summary }]
+        : []),
     ],
   };
+
+  if (flow.nextQuestion && message) {
+    next.phase = "Needs you";
+    next.summary = flow.nextQuestion;
+    next.nextQuestion = undefined;
+    next.lastQuestion = true;
+    next.finishAt = undefined;
+    next.messages.push({ from: "assistant", text: next.summary });
+  }
 
   return [
     {
@@ -655,6 +793,33 @@ export function advance(
       setup:
         sentDraft && chat.setup ? { ...chat.setup, files: [] } : chat.setup,
     },
-    ...rows.filter((row) => row.id !== id),
+    ...rows
+      .filter((row) => row.id !== id)
+      .map((row) => {
+        if (
+          !message ||
+          row.flow?.request !== "blocked" ||
+          row.flow.target !== id ||
+          next.phase === "Needs you"
+        )
+          return row;
+        const note = "Image credits answered. Continuing the review.";
+
+        return {
+          ...row,
+          flow: {
+            ...row.flow,
+            request: undefined,
+            target: undefined,
+            phase: "Working" as const,
+            summary: note,
+            finishAt: row.archived ? undefined : now + sampleRunMs,
+            messages: [
+              ...row.flow.messages,
+              { from: "assistant" as const, text: note },
+            ],
+          },
+        };
+      }),
   ];
 }

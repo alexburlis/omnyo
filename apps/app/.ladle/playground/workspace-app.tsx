@@ -531,6 +531,13 @@ function Workspace({
             key={chat.id}
             chat={chat}
             questions={questions}
+            openTarget={() => {
+              if (chat.flow?.target) visit(chat.flow.target);
+            }}
+            focusReply={() => editor.current?.focus({ preventScroll: true })}
+            onFormValue={(formValue) =>
+              update(chat, { flow: { ...chat.flow!, formValue } })
+            }
             dispatch={dispatch}
             sidebar={<MobileSidebar />}
           />

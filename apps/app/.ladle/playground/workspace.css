@@ -431,3 +431,68 @@ body.omnyo-app-shell > #playground {
 [data-workspace-footer]:has([data-blocking-question]) .op-draft textarea {
   max-height: min(14dvh, 115px);
 }
+
+[data-workspace-footer] .op-request-status {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+}
+.op-status-copy {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.op-status-copy strong,
+.op-status-buttons {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.op-status-copy strong {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.op-status-copy > span {
+  color: var(--muted-foreground);
+}
+@container reply (max-width: 520px) {
+  [data-workspace-footer] .op-request-status {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .op-status-copy {
+    flex-basis: 72%;
+  }
+  .op-request-status > :is(button:last-child, .op-status-buttons) {
+    margin-left: auto;
+  }
+  .op-decision [data-approval-evidence] dl {
+    font-size: 13px;
+    column-gap: 8px;
+    row-gap: 3px;
+  }
+  .op-decision [data-approval-evidence] > [data-slot="card"] {
+    padding: 6px 9px;
+  }
+  .op-question-options:has(button:nth-child(3)) {
+    gap: 4px;
+  }
+  .op-question-options:has(button:nth-child(3)) button {
+    font-size: 13px;
+    line-height: 1.2;
+    min-width: 0;
+  }
+}
+@media (pointer: coarse) {
+  .op-request-status button {
+    min-height: 44px;
+  }
+}

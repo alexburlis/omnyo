@@ -1,6 +1,37 @@
 import type { Question } from "@omnyo/shared-ui/question-form-state";
 
+export const requestStates = {
+  "request-loading": "Recovery · Loading",
+  sending: "Recovery · Submitting",
+  unsent: "Recovery · Could not send",
+  refused: "Recovery · Refused",
+  changed: "Recovery · Revised request",
+  uncertain: "Recovery · Unknown receipt",
+  answered: "Recovery · Answered elsewhere",
+  interrupted: "Recovery · Interrupted",
+  readonly: "Recovery · Read only",
+};
+
+export type RequestStage = keyof typeof requestStates;
+
 export const decisionExamples = {
+  file: "Inbox · File change",
+  scope: "Inbox · Folder and network access",
+  tool: "Inbox · Tool call",
+  proposal: "Inbox · Watch proposal",
+  manual: "Inbox · Waiting on you",
+  returned: "Inbox · Result arrived",
+  blocked: "Inbox · Blocked by another chat",
+  failure: "Inbox · Retry unavailable",
+  prose: "Inbox · Request for a reply",
+  queued: "Inbox · Two pending requests",
+  form: "Inbox · Plugin form",
+  external: "Inbox · External step",
+  unsupported: "Inbox · Plugin unavailable",
+  report: "Inbox · Report event",
+  "watch-event": "Inbox · Wait for event",
+  shelve: "Inbox · Shelf proposal",
+  "stop-waiting": "Inbox · Stop waiting",
   optional: "Inbox · Optional input",
   permission: "Inbox · Command approval",
   choices: "Inbox · Two questions",

@@ -1,3 +1,4 @@
+import { requiresButton } from "./request-examples";
 import {
   useLayoutEffect,
   useRef,
@@ -400,7 +401,7 @@ export function Reply(props: ReplyProps) {
   }
 
   function submit() {
-    if (!draft.trim()) return;
+    if (chat.flow?.stage || !draft.trim()) return;
 
     if (working)
       update({
@@ -489,6 +490,7 @@ export function Reply(props: ReplyProps) {
               )
                 dispatch("fold");
             }}
+            readOnly={chat.flow?.stage === "readonly"}
             aria-label={
               chat.flow?.request === "permission"
                 ? "Ask about this command"
@@ -497,15 +499,21 @@ export function Reply(props: ReplyProps) {
                   : "Ask a follow-up"
             }
             placeholder={
-              working
-                ? "Queue a follow-up…"
-                : chat.flow?.request === "permission"
-                  ? "Ask about this command…"
-                  : chat.flow?.request === "plan"
-                    ? "Or describe what to change…"
-                    : chat.flow?.phase === "Needs you"
-                      ? "Or type your answer…"
-                      : "Ask a follow-up…"
+              chat.flow?.stage === "readonly"
+                ? "Read only"
+                : chat.flow?.stage
+                  ? "Draft a follow-up…"
+                  : working
+                    ? "Queue a follow-up…"
+                    : chat.flow?.request === "permission"
+                      ? "Ask about this command…"
+                      : requiresButton(chat.flow?.request)
+                        ? "Ask a follow-up…"
+                        : chat.flow?.request === "plan"
+                          ? "Or describe what to change…"
+                          : chat.flow?.phase === "Needs you"
+                            ? "Or type your answer…"
+                            : "Ask a follow-up…"
             }
             value={draft}
             onChange={(event) => update({ draft: event.currentTarget.value })}
@@ -545,7 +553,7 @@ export function Reply(props: ReplyProps) {
             type="button"
             className={"op-send " + focus}
             aria-label={working ? "Queue message in mockup" : "Send in mockup"}
-            disabled={!draft.trim()}
+            disabled={!!chat.flow?.stage || !draft.trim()}
             onClick={submit}
           >
             <Icon name={working ? "ListEnd" : "ArrowUp"} />
