@@ -70,6 +70,28 @@ The preview changes only the sample. It cannot change a saved theme, send a
 chat, write source or publish a release. It renders browser menus. macOS
 controls native menu layout and timing.
 
+### Inbox flows
+
+Open [Inbox flows](http://127.0.0.1:61019/?composer=inbox) or choose it
+under **Glass → Scenarios**. The conversation and sidebar share local sample
+data. Reload the page to start over. Nothing is sent to a bot or saved to a
+real chat.
+
+- **Reply in place.** Answer the Sentry question or type a reply. The same
+  conversation stays open while its row moves from Needs you to Bots. For a
+  normal chat, try Retry failed uploads. Its row moves to Working.
+- **Follow a run.** Replies and retries finish after eight seconds. Before
+  then, try **Ask again**, **Wait**, **Fail** or **Finish**. A new question
+  or failure moves the same row back to Needs you. Resume a wait or retry a
+  failure. Bots keeps the full run list across projects.
+- **Read a result.** Open another conversation before a run finishes. Its
+  result gets a green dot. Opening the row clears it. Mark a result unread
+  or move it to Shelf. Working, Waiting and Shelf start collapsed.
+- **Browse Chats.** Ordinary conversations appear newest activity first with
+  their times visible. Reading, shelving and restoring preserve that order.
+  Switch projects or search to narrow the list. Use **Archived** in Chats or
+  Bots to find and restore archived items.
+
 ## Change a shared default
 
 Use the [shared modules](modules.md#shared-defaults) for app screens and plugin components.

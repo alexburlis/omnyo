@@ -302,7 +302,7 @@ export function SceneComposer({
         ? "active"
         : "success";
 
-  const comparing = sample !== "chat";
+  const comparing = show && sample !== "chat";
 
   const ready = Boolean(
     example && !chat.archived && !chat.archiveDismissed && tone === "success",
