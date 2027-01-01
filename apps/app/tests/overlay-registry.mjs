@@ -110,7 +110,7 @@ export const overlayRegistry = [
     ],
     sites: [
       components +
-        "/thread/toc/ThreadTableOfContents.tsx#ThreadTableOfContents TooltipContent",
+        "/thread/toc/ThreadTableOfContents.tsx#PromptScrubber TooltipContent",
     ],
   },
   {

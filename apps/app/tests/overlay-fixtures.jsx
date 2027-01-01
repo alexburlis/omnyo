@@ -872,9 +872,12 @@ export function Header() {
 function ChatMarkerRail() {
   const [client] = useState(() => new QueryClient());
 
-  const rows = ["Review the draft", "Check the totals", "Show the changes"].map(
-    (text, seq) =>
-      conversationRow({ id: `prompt-${seq}`, seq, role: "user", text }),
+  const rows = [
+    "Review the draft and check that all the decisions and action items are included before we finish.",
+    "Check the totals",
+    "Show the changes",
+  ].map((text, seq) =>
+    conversationRow({ id: `prompt-${seq}`, seq, role: "user", text }),
   );
 
   return (
@@ -882,7 +885,7 @@ function ChatMarkerRail() {
       <TooltipProvider>
         <div
           data-scroll-overlay=""
-          className="fixed inset-0 flex justify-end overflow-hidden"
+          className="fixed inset-0 flex items-center justify-end overflow-hidden p-3"
         >
           <ThreadTableOfContents
             threadId=""
@@ -905,12 +908,12 @@ export async function ChatMarker() {
     root.render(<ChatMarkerRail />);
     await settle();
 
-    const marker = node.querySelector(
-      '[aria-label="Go to message: Review the draft"]',
+    const slider = node.querySelector(
+      '[role="slider"][aria-label="Chat position"]',
     );
 
-    assertReachable(marker);
-    marker.dispatchEvent(
+    assertReachable(slider);
+    slider.dispatchEvent(
       new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }),
     );
     await settle();
@@ -919,15 +922,21 @@ export async function ChatMarker() {
       '[data-omnyo-portaled-overlay][data-side="left"]',
     );
 
-    if (!tip?.textContent.includes("Review the draft") || node.contains(tip))
+    if (
+      !tip?.textContent.includes("Prompt 1 of 3") ||
+      !tip.textContent.includes("Review the draft") ||
+      node.contains(tip)
+    )
       throw new Error("Missing portaled message preview");
     const geometry = window.inspectGeometry(tip);
-    assertReachable(marker);
-    marker.click();
+    assertReachable(slider);
+    slider.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     await settle();
 
     if (tip.isConnected && tip.dataset.state !== "closed")
-      throw new Error("Message preview stayed open after selection");
+      throw new Error("Message preview stayed open after Escape");
 
     return [geometry];
   } finally {

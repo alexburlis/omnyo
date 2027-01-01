@@ -663,31 +663,14 @@ function ThreadTocFixture() {
           ))}
         </div>
       </div>
-      <div
-        aria-hidden
-        style={{
-          width: 22,
-          padding: "8px 0 0 6px",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 7,
-        }}
-      >
-        {messages.map((_, index) => (
-          <span
-            key={index}
-            style={{
-              width: active === index ? 14 : 8,
-              height: 3,
-              borderRadius: 999,
-              background:
-                active === index
-                  ? `color-mix(in oklab, ${v("foreground")} 70%, transparent)`
-                  : `color-mix(in oklab, ${v("foreground")} 20%, transparent)`,
-            }}
-          />
-        ))}
+      <div aria-hidden className="relative my-1 w-5 shrink-0 self-stretch">
+        <span className="absolute inset-y-0 right-1 w-0.75 rounded-full bg-foreground/13" />
+        <span
+          className="absolute right-1 h-7 w-0.75 rounded-full bg-muted-foreground"
+          style={{
+            top: `clamp(0px, calc(${((active + 0.5) / messages.length) * 100}% - 14px), calc(100% - 28px))`,
+          }}
+        />
       </div>
     </aside>
   );
