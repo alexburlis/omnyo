@@ -63,6 +63,10 @@ import {
   useIsSidebarShowing,
   useSidebarActions,
 } from "@/components/ui/sidebar";
+import {
+  ToolbarScrollEdgeContext,
+  useToolbarScrollEdge,
+} from "@/components/layout/useToolbarScrollEdge";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { CompactScrollTitle } from "@/components/thread/CompactScrollTitle";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
@@ -90,12 +94,18 @@ import {
   projectName,
   scenario,
 } from "./scenarios";
-import {
-  ChatSpinner,
-  ProjectOrbit,
-} from "../../../../standalone-plugins/chat-topics/components/chat-spinner";
+import { ChatSpinner } from "../../../../standalone-plugins/chat-topics/components/chat-spinner";
 import { subchatAriaLabel } from "../../../../standalone-plugins/chat-topics/lib/subchat-label";
 import atlasMap from "./atlas-map.svg?inline";
+import {
+  advance,
+  inboxChats,
+  inboxProjects,
+  initialFlow,
+  type Chat,
+  type FlowEvent,
+} from "./inbox";
+import { InboxList, InboxMark, FlowActions } from "./inbox-list";
 import "./scene.css";
 
 type SceneProps = {
@@ -120,22 +130,6 @@ function SidebarMark({ tone }: { tone: StatusTone }) {
 }
 
 const defaultProjects = ["Atlas", "Notebook", "Studio"];
-
-type Chat = {
-  id: number;
-  project: string;
-  title: string;
-  time: string;
-  tone: StatusTone;
-  prompt: string;
-  reply: string;
-  parent?: number;
-  pinned?: boolean;
-  archived?: boolean;
-  archiveDismissed?: boolean;
-  sent: string[];
-  draft: string;
-};
 
 function sample(
   project: string,
@@ -323,13 +317,21 @@ function Workspace({
 
   const [menu, setMenu] = useState(false);
   const profile = scenario(composer);
-  const [threads, setThreads] = useState(() => scenarioChats(composer));
+  const inbox = composer === "inbox";
 
-  const projects = profile.busy
-    ? [...defaultProjects, ...moreProjects]
-    : profile.labels
-      ? [...defaultProjects, projectName]
-      : defaultProjects;
+  const [threads, setThreads] = useState(() =>
+    inbox ? inboxChats() : scenarioChats(composer),
+  );
+
+  const [archiveView, setArchiveView] = useState<string | null>(null);
+
+  const projects = inbox
+    ? inboxProjects
+    : profile.busy
+      ? [...defaultProjects, ...moreProjects]
+      : profile.labels
+        ? [...defaultProjects, projectName]
+        : defaultProjects;
 
   const [expanded, setExpanded] = useState<number[]>([]);
   const [footerItem, setFooterItem] = useState<string | null>(null);
@@ -340,7 +342,21 @@ function Workspace({
     </PopoverTrigger>
   );
 
-  const navigation = useSceneNavigation(all);
+  function markRead(id: number) {
+    setThreads((current) =>
+      current.map((row) =>
+        row.id === id && row.flow?.unread
+          ? { ...row, flow: { ...row.flow, unread: false } }
+          : row,
+      ),
+    );
+  }
+
+  const navigation = useSceneNavigation(
+    all,
+    inbox ? { first: threads[0]!.id, markRead } : undefined,
+  );
+
   const { app, scope, selected, browsing, navigate } = navigation;
   const [query, search] = useState<string | null>(null);
   const [activity, setActivity] = useState(true);
@@ -394,9 +410,12 @@ function Workspace({
 
   useEffect(() => {
     if (glanceToggle !== 0) {
-      toggleGlance(false);
+      // INVARIANT: The preset reconnects ResizeObserver before it can measure the starting height.
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => toggleGlance(false));
+      });
 
-      return;
+      return () => cancelAnimationFrame(frame);
     }
 
     if (composer !== "review") return;
@@ -418,16 +437,53 @@ function Workspace({
     toggleMobileSidebar();
   }, [sidebarToggle]);
 
-  if (!active) throw new Error("Missing sample chat");
-
   function update(chat: Chat, patch: Partial<Chat>) {
     setThreads((current) =>
       current.map((row) => (row.id === chat.id ? { ...row, ...patch } : row)),
     );
   }
 
+  function dispatch(event: FlowEvent) {
+    const now = Date.now();
+    setThreads((current) => advance(current, selected, event, selected, now));
+  }
+
+  const nextFinish = threads.reduce(
+    (next, row) => Math.min(next, row.flow?.finishAt ?? Infinity),
+    Infinity,
+  );
+
+  const finishDue = useEffectEvent(() => {
+    const now = Date.now();
+    setThreads((current) =>
+      current.reduce(
+        (rows, row) =>
+          row.flow?.finishAt && row.flow.finishAt <= now
+            ? advance(rows, row.id, "finish", selected, now)
+            : rows,
+        current,
+      ),
+    );
+  });
+
+  useEffect(() => {
+    if (!Number.isFinite(nextFinish)) return;
+
+    const timer = window.setTimeout(
+      finishDue,
+      Math.max(0, nextFinish - Date.now()) + 1,
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [nextFinish]);
+
+  const feed =
+    inbox && (app === "Inbox" || app === "Bots" || app === "Chats")
+      ? app
+      : null;
+
   function visit(id: number) {
-    navigate({ selected: id, app: "Chats" });
+    navigate({ selected: id, app: feed ?? "Chats" });
 
     if (compact) closeMobileSidebar();
   }
@@ -437,10 +493,12 @@ function Workspace({
     search(null);
   }
 
+  if (!active) throw new Error("Missing sample chat");
   const currentProject = scope === all ? active.project : scope;
 
   function newChat(source?: Chat) {
-    const id = threads.length;
+    const id = inbox ? threads.length + 1 : threads.length;
+    setArchiveView(null);
 
     const project = source?.project ?? currentProject;
 
@@ -449,7 +507,12 @@ function Workspace({
       : "";
 
     setThreads([
-      { ...sample(project, "New chat", "now", "", "", "neutral"), id, draft },
+      {
+        ...sample(project, "New chat", "now", "", "", "neutral"),
+        id,
+        draft,
+        flow: inbox ? initialFlow("Results", "") : undefined,
+      },
       ...threads,
     ]);
     search(null);
@@ -507,8 +570,9 @@ function Workspace({
     GitHub: { label: "Pull requests", ids: [0, 5, 6] },
   };
 
-  const sections =
-    app === "Chats"
+  const sections = feed
+    ? []
+    : app === "Chats"
       ? groups
       : app === "Inbox"
         ? groups.filter((group) => group.label === "Needs you")
@@ -610,7 +674,12 @@ function Workspace({
                           : "h-[30px] gap-1.5 text-sm pointer-coarse:h-9",
                       )}
                     >
-                      {scope !== all && <ProjectBadge project={scope} />}
+                      {scope !== all &&
+                        (inbox ? (
+                          <InboxMark project={scope} />
+                        ) : (
+                          <ProjectBadge project={scope} />
+                        ))}
                       <span className="truncate">{scope}</span>
                       <Icon
                         name="ChevronDown"
@@ -636,7 +705,11 @@ function Workspace({
                         key={project}
                         onSelect={() => filter(project)}
                       >
-                        <ProjectBadge project={project} />
+                        {inbox ? (
+                          <InboxMark project={project} />
+                        ) : (
+                          <ProjectBadge project={project} />
+                        )}
                         <span
                           className="min-w-0 flex-1 truncate"
                           title={project}
@@ -683,6 +756,19 @@ function Workspace({
                   </div>
                 )}
                 <SidebarContent className="gap-0 px-1.5">
+                  {feed && (
+                    <InboxList
+                      view={feed}
+                      chats={matching}
+                      selected={selected}
+                      visit={visit}
+                      archived={archiveView === feed}
+                      toggleArchive={() =>
+                        setArchiveView(archiveView === feed ? null : feed)
+                      }
+                      searching={searching}
+                    />
+                  )}
                   <div className="ctf">
                     {sections.map(
                       ({ label, rows }) =>
@@ -692,16 +778,14 @@ function Workspace({
                             defaultOpen={label !== "Archive"}
                           >
                             <h3 className="ctf-heading">
-                              <CollapsibleTrigger className="ctf-shelf-toggle">
-                                <span className="ctf-heading-label">
-                                  {label}
-                                </span>
+                              <CollapsibleTrigger className="op-feed-heading group">
+                                <span className="truncate">{label}</span>
                                 <Icon
                                   name="ChevronRight"
                                   aria-hidden
-                                  className="ctf-shelf-chevron"
+                                  className="size-3 shrink-0 group-aria-expanded:rotate-90"
                                 />
-                                <span className="ctf-heading-count">
+                                <span className="ml-auto tabular-nums">
                                   {rows.length}
                                 </span>
                               </CollapsibleTrigger>
@@ -742,10 +826,6 @@ function Workspace({
                                                 <ProjectBadge
                                                   project={chat.project}
                                                 />
-                                                {activity &&
-                                                  chat.tone === "active" && (
-                                                    <ProjectOrbit />
-                                                  )}
                                               </span>
                                             )}
                                             {activity && scope !== all && (
@@ -756,6 +836,11 @@ function Workspace({
                                             <span className="ctf-title">
                                               {chat.title}
                                             </span>
+                                            {activity &&
+                                              scope === all &&
+                                              chat.tone === "active" && (
+                                                <StatusDot tone="active" spin />
+                                              )}
                                             {chat.pinned && (
                                               <Icon
                                                 name="Pin"
@@ -904,7 +989,7 @@ function Workspace({
                           </Collapsible>
                         ),
                     )}
-                    {sections.every(({ rows }) => !rows.length) && (
+                    {!feed && sections.every(({ rows }) => !rows.length) && (
                       <p className="p-3 text-center text-sm text-muted-foreground">
                         No chats found
                       </p>
@@ -996,6 +1081,7 @@ function Workspace({
         >
           <Conversation
             key={active.id}
+            dispatch={dispatch}
             composer={active.id === 0 ? composer : "chat"}
             compactLayout={compactLayout}
             chat={active}
@@ -1076,6 +1162,7 @@ function SceneTranscript({
 }
 
 function Conversation({
+  dispatch,
   composer,
   compactLayout,
   chat,
@@ -1087,12 +1174,15 @@ function Conversation({
   composer: ComposerSample;
   compactLayout: boolean;
   chat: Chat;
+  dispatch: (event: FlowEvent) => void;
   activity: boolean;
   settings: Settings;
   editor: RefObject<HTMLTextAreaElement | null>;
   update: (patch: Partial<Chat>) => void;
 }) {
   const compact = useIsSidebarCompactViewport();
+  const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
+  const scrolled = useToolbarScrollEdge(scrollRoot, String(chat.id));
   const showing = useIsSidebarShowing();
   const [find, setFind] = useState<string | null>(null);
   const profile = scenario(composer);
@@ -1121,6 +1211,15 @@ function Conversation({
     const message = chat.draft.trim();
 
     if (!message) return;
+
+    if (chat.flow) {
+      dispatch({ send: message });
+      setFind(null);
+      editor.current?.focus();
+
+      return;
+    }
+
     update({
       draft: "",
       ...(glanceExample(composer) && { tone: "active", archived: false }),
@@ -1164,7 +1263,11 @@ function Conversation({
       <>
         {!showing && <SidebarTrigger />}
         <span className="inline-flex min-w-0 max-w-[36%] items-center gap-1.5 text-xs text-muted-foreground">
-          <Icon name="Folder" className="size-4 shrink-0" />
+          {chat.flow ? (
+            <InboxMark project={chat.project} />
+          ) : (
+            <Icon name="Folder" className="size-4 shrink-0" />
+          )}
           <span className="truncate">{chat.project}</span>
           <span aria-hidden="true">/</span>
         </span>
@@ -1173,6 +1276,11 @@ function Conversation({
         </h1>
       </>
     );
+
+  function toggleArchive() {
+    if (chat.flow) dispatch("archive");
+    else update({ archived: !chat.archived });
+  }
 
   const headerActions =
     find !== null ? null : (
@@ -1197,7 +1305,7 @@ function Conversation({
             aria-label={
               chat.archived ? "Restore current chat" : "Archive current chat"
             }
-            onClick={() => update({ archived: !chat.archived })}
+            onClick={toggleArchive}
           >
             <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
           </Button>
@@ -1218,15 +1326,15 @@ function Conversation({
               mobileTitle="Chat actions"
               {...placement(settings)}
             >
-              <DropdownMenuItem
-                onSelect={() => update({ pinned: !chat.pinned })}
-              >
-                <Icon name={chat.pinned ? "PinOff" : "Pin"} />
-                {chat.pinned ? "Unpin" : "Pin"} chat
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => update({ archived: !chat.archived })}
-              >
+              {!chat.flow && (
+                <DropdownMenuItem
+                  onSelect={() => update({ pinned: !chat.pinned })}
+                >
+                  <Icon name={chat.pinned ? "PinOff" : "Pin"} />
+                  {chat.pinned ? "Unpin" : "Pin"} chat
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={toggleArchive}>
                 <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
                 {chat.archived ? "Restore" : "Archive"} chat
               </DropdownMenuItem>
@@ -1238,19 +1346,22 @@ function Conversation({
 
   return (
     <div
+      ref={setScrollRoot}
       data-chat-scroll-under={compact ? undefined : ""}
       className="flex min-h-0 flex-1 flex-col"
     >
       {!compact && (
         <div data-chat-header="" className="contents">
-          <AppPageHeader
-            surface="chat"
-            dense
-            ownsWindowTopLeft={false}
-            isWindowDragRegion={false}
-            center={headerCenter}
-            actions={headerActions}
-          />
+          <ToolbarScrollEdgeContext.Provider value={scrolled}>
+            <AppPageHeader
+              surface="chat"
+              dense
+              ownsWindowTopLeft={false}
+              isWindowDragRegion={false}
+              center={headerCenter}
+              actions={headerActions}
+            />
+          </ToolbarScrollEdgeContext.Provider>
         </div>
       )}
       <PageShell
@@ -1262,7 +1373,13 @@ function Conversation({
               enabled
               resetKey={chat.id}
               accessibleTitle={chat.title}
-              leading={<ProjectBadge project={chat.project} />}
+              leading={
+                chat.flow ? (
+                  <InboxMark project={chat.project} />
+                ) : (
+                  <ProjectBadge project={chat.project} />
+                )
+              }
               title={chat.title}
             />
           ) : null
@@ -1273,94 +1390,105 @@ function Conversation({
         )}
         maxWidthClassName="max-w-[var(--omnyo-chat-max-width,836px)]"
         footer={
-          <SceneComposer
-            sample={composer}
-            compactLayout={compactLayout}
-            mobile={compact}
-            onArchive={(archived) => update({ archived })}
-            onNotReady={() => update({ archiveDismissed: true })}
-            chat={chat}
-            activity={activity}
-            editor={editor}
-            onDraft={(draft) => update({ draft })}
-            onSend={send}
-            onQueuedSend={(text) =>
-              update({ sent: [...chat.sent, text], time: "now" })
-            }
-            onResolve={(answer) =>
-              update({
-                tone: "active",
-                sent: answer ? [...chat.sent, answer] : chat.sent,
-              })
-            }
-          >
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  data-scene-model=""
-                  aria-label={`Model, ${model}`}
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 min-w-0 gap-1.5 rounded-full bg-foreground/5 px-2.5 text-xs text-foreground/90 inset-ring inset-ring-foreground/5 hover:bg-foreground/10"
+          chat.flow && chat.archived ? null : (
+            <SceneComposer
+              sample={composer}
+              compactLayout={compactLayout}
+              mobile={compact}
+              onArchive={(archived) => update({ archived })}
+              onNotReady={() => update({ archiveDismissed: true })}
+              chat={chat}
+              activity={!chat.flow && activity}
+              editor={editor}
+              onDraft={(draft) => update({ draft })}
+              onSend={send}
+              onQueuedSend={(text) =>
+                update({ sent: [...chat.sent, text], time: "now" })
+              }
+              onResolve={(answer) =>
+                update({
+                  tone: "active",
+                  sent: answer ? [...chat.sent, answer] : chat.sent,
+                })
+              }
+            >
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    data-scene-model=""
+                    aria-label={`Model, ${model}`}
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 min-w-0 gap-1.5 rounded-full bg-foreground/5 px-2.5 text-xs text-foreground/90 inset-ring inset-ring-foreground/5 hover:bg-foreground/10"
+                  >
+                    <Icon name="Bot" />
+                    <span className="truncate">{model}</span>
+                    <Icon name="ChevronDown" className="size-3" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  side="top"
+                  size="default"
+                  mobileTitle="Model"
+                  {...placement(settings)}
                 >
-                  <Icon name="Bot" />
-                  <span className="truncate">{model}</span>
-                  <Icon name="ChevronDown" className="size-3" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                side="top"
-                size="default"
-                mobileTitle="Model"
-                {...placement(settings)}
+                  {(profile.labels
+                    ? [modelName, "Codex", "Claude", "Gemini"]
+                    : ["Codex", "Claude", "Gemini"]
+                  ).map((name) => (
+                    <DropdownMenuItem
+                      key={name}
+                      onSelect={() => setModel(name)}
+                    >
+                      {name}
+                      {name === model && (
+                        <Icon name="Check" className="ml-auto" />
+                      )}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <HoverCard
+                openDelay={settings.preview}
+                closeDelay={settings.close}
               >
-                {(profile.labels
-                  ? [modelName, "Codex", "Claude", "Gemini"]
-                  : ["Codex", "Claude", "Gemini"]
-                ).map((name) => (
-                  <DropdownMenuItem key={name} onSelect={() => setModel(name)}>
-                    {name}
-                    {name === model && (
-                      <Icon name="Check" className="ml-auto" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <HoverCard openDelay={settings.preview} closeDelay={settings.close}>
-              <HoverCardTrigger asChild>
-                <span
-                  tabIndex={0}
-                  data-scene-branch=""
-                  aria-label={"Branch, " + branch}
-                  className="flex min-w-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-foreground/75 hover:bg-foreground/5"
+                <HoverCardTrigger asChild>
+                  <span
+                    tabIndex={0}
+                    data-scene-branch=""
+                    aria-label={"Branch, " + branch}
+                    className="flex min-w-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-foreground/75 hover:bg-foreground/5"
+                  >
+                    <Icon name="GitBranch" className="size-4 shrink-0" />
+                    <span className="truncate">{branch}</span>
+                  </span>
+                </HoverCardTrigger>
+                <HoverCardContent
+                  align="start"
+                  side="top"
+                  className="op-panel-padding text-sm"
+                  {...placement(settings)}
                 >
-                  <Icon name="GitBranch" className="size-4 shrink-0" />
-                  <span className="truncate">{branch}</span>
-                </span>
-              </HoverCardTrigger>
-              <HoverCardContent
-                align="start"
-                side="top"
-                className="op-panel-padding text-sm"
-                {...placement(settings)}
-              >
-                <strong className="wrap-anywhere">
-                  {chat.project} / {branch}
-                </strong>
-                <p className="mt-1 text-muted-foreground">
-                  Local checkout on MacBook Pro
-                </p>
-                <p className="mt-3 flex items-center gap-2 wrap-anywhere">
-                  <Icon name="GitCommit" /> Up to date with origin/{branch}
-                </p>
-              </HoverCardContent>
-            </HoverCard>
-          </SceneComposer>
+                  <strong className="wrap-anywhere">
+                    {chat.project} / {branch}
+                  </strong>
+                  <p className="mt-1 text-muted-foreground">
+                    Local checkout on MacBook Pro
+                  </p>
+                  <p className="mt-3 flex items-center gap-2 wrap-anywhere">
+                    <Icon name="GitCommit" /> Up to date with origin/{branch}
+                  </p>
+                </HoverCardContent>
+              </HoverCard>
+            </SceneComposer>
+          )
         }
       >
-        <SceneTranscript term={term} sent={chat.sent.length}>
+        <SceneTranscript
+          term={term}
+          sent={chat.sent.length + (chat.flow?.messages.length ?? 0)}
+        >
           {profile.history
             ? transcriptHistory.map(({ prompt, reply }, index) => (
                 <div key={prompt} className="contents">
@@ -1497,7 +1625,7 @@ function Conversation({
               </div>
             )}
           </div>
-          {!chat.prompt && !chat.sent.length && (
+          {!chat.prompt && !chat.sent.length && !chat.flow?.messages.length && (
             <h2 className="m-auto text-lead font-semibold">
               What would you like to work on?
             </h2>
@@ -1507,6 +1635,12 @@ function Conversation({
               {bubble(text)}
             </div>
           ))}
+          {chat.flow?.messages.map(({ from, text }, index) => (
+            <div key={index} data-timeline-row-id={"run-" + index}>
+              {from === "user" ? bubble(text) : highlight(text)}
+            </div>
+          ))}
+          {chat.flow && <FlowActions chat={chat} dispatch={dispatch} />}
         </SceneTranscript>
       </PageShell>
     </div>

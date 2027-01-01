@@ -11,6 +11,7 @@ import { DEFAULT_TOAST_DURATION } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 
 export const STRESS_SAMPLES = {
+  inbox: "Inbox flows",
   question: "Queue + ask",
   sidebar: "Busy sidebar",
   history: "Long chat",
@@ -35,6 +36,8 @@ export const BASIC_SAMPLES = {
 export const COMPOSER_SAMPLES = { ...BASIC_SAMPLES, ...STRESS_SAMPLES };
 
 export const SCENARIO_NOTES: Record<keyof typeof STRESS_SAMPLES, string> = {
+  inbox:
+    "Reply to a bot. Its chat stays open. Open another chat within eight seconds to see an unread result. Use Simulate to ask again, wait or fail.",
   glance: "Open Glance while the route checks are running.",
   archive:
     "Compare the archive actions with Original. Try Not ready or Archive.",

@@ -13,3 +13,21 @@
 .op-scene .op-panel-padding {
   padding: var(--op-panel-padding, calc(var(--spacing) * 4));
 }
+
+@media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
+  @supports (backdrop-filter: url("#omnyo-glass-edge")) {
+    .op-scene[data-material-finish="glass"]:not(
+        [data-slow-frames],
+        [data-reduced-transparency="true"]
+      ):has(#omnyo-glass-edge) {
+      --glass-edge-filter: url("#omnyo-glass-edge");
+      --material-composer-filter: blur(var(--glass-composer-blur))
+        saturate(180%) var(--glass-edge-filter);
+
+      [data-sonner-toast].omnyo-app-toast {
+        backdrop-filter: blur(var(--lg-surface-blur))
+          saturate(var(--lg-glass-sat)) var(--glass-edge-filter);
+      }
+    }
+  }
+}

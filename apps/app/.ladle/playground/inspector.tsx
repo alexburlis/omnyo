@@ -382,10 +382,14 @@ export function Inspector({
                 )}
               </section>
             )}
-            <p className="lab-note">{notes[section]}</p>
+            <p className="lab-note">
+              {composer === "inbox" && section === "Glass"
+                ? "Switch to Chats for the timeline and Archived. Open a result to mark it unread or move it to Shelf."
+                : notes[section]}
+            </p>
             {section === "Motion" && (
               <GlanceCompare
-                disabled={composer === "empty"}
+                disabled={composer === "empty" || composer === "inbox"}
                 settings={settings}
                 update={update}
                 onToggleGlance={onToggleGlance}
