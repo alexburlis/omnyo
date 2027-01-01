@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { createViewStateStore, type ViewStateStore } from "./view-state-store";
@@ -90,4 +90,27 @@ export function useViewStateSlot<T>(
       },
     };
   }, [isValueRef, key, slotId, url]);
+}
+
+export function useCollectionHistory() {
+  const { key, pathname, search, hash } = useLocation();
+
+  return useCallback(
+    <T>(name: string, valid: (value: unknown) => value is T) => {
+      const entry = { key, url: pathname + search + hash };
+      const slot = "collection:" + name;
+
+      return {
+        readEntry() {
+          const value = appViewStateStore().readEntry(entry, slot);
+
+          return !hash && valid(value) ? value : null;
+        },
+        write(value: T) {
+          appViewStateStore().write(entry, slot, value);
+        },
+      };
+    },
+    [key, pathname, search, hash],
+  );
 }

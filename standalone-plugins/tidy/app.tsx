@@ -1,3 +1,9 @@
+import { experimental_useViewStateSlot } from "@omnyo/plugin-sdk/app";
+import {
+  ReadingList,
+  isReadingPosition,
+  type ReadingPosition,
+} from "@omnyo/shared-ui/resource-list";
 import {
   useCallback,
   useEffect,
@@ -342,7 +348,10 @@ function EntryCard({
   onDismiss: () => void;
 }) {
   return (
-    <li className="rounded-xl border border-border bg-card px-4 py-3.5">
+    <li
+      data-reading-row={entry.threadId}
+      className="rounded-xl border border-border bg-card px-4 py-3.5"
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <button
@@ -390,8 +399,17 @@ function TidyPage() {
 
   useEffect(() => () => archiving.dismissFailure(), []);
 
+  const position = experimental_useViewStateSlot<ReadingPosition>(
+    "tidy-position",
+    isReadingPosition,
+  );
   return (
-    <div className="h-full min-h-0 flex-1 overflow-y-auto">
+    <ReadingList
+      name="tidy"
+      pending={loading}
+      position={position}
+      className="h-full min-h-0 flex-1 overflow-y-auto"
+    >
       <div className="mx-auto box-border w-full max-w-3xl px-4 pb-6 pt-3 md:px-5 md:pt-4">
         <p className="text-sm text-muted-foreground">
           Chats Omnyo judges finished, with the reason it gives. Nothing here is archived until you
@@ -438,7 +456,7 @@ function TidyPage() {
           </p>
         ) : null}
       </div>
-    </div>
+    </ReadingList>
   );
 }
 

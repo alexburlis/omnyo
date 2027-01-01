@@ -69,6 +69,7 @@ export function PluginCatalogGrid({
   onOpenPlugin: (pluginId: string, trigger: HTMLButtonElement) => void;
 }) {
   const list = useResourceInfiniteItems(entries, {
+    historyId: "catalog",
     pageSize: RESOURCE_GRID_PAGE_SIZE,
     resetKey,
   });
@@ -146,6 +147,7 @@ function CatalogPluginCardFrame({
   return (
     <div
       ref={cardRef}
+      data-reading-row={catalogEntryDetailKey(entry)}
       onFocus={LazyPluginDetailPaneView.intentProps.onFocus}
       onPointerDown={LazyPluginDetailPaneView.intentProps.onPointerDown}
     >

@@ -1,3 +1,5 @@
+import { describeBlockedPoint } from "../../../packages/plugin-sdk/src/testing/interaction.ts";
+
 export const nextFrame = () =>
   new Promise((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -19,6 +21,7 @@ export function assertClipDetected(panel) {
 
   const { issues } = window.inspectGeometry(panel, null, {
     height: bottom - 8,
+    deliberate: true,
   });
 
   if (
@@ -37,18 +40,29 @@ export function assertReachable(button) {
   if (!button) throw new Error("Missing overlay action");
   const rect = button.getBoundingClientRect();
 
-  if (
-    !rect.width ||
-    !button.contains(
-      document.elementFromPoint(
-        rect.x + rect.width / 2,
-        rect.y + rect.height / 2,
-      ),
-    )
-  )
+  assertHitAtPoint(
+    button,
+    rect.x + rect.width / 2,
+    rect.y + rect.height / 2,
+    "Unreachable action",
+  );
+}
+
+export function assertHitAtPoint(
+  target,
+  x,
+  y,
+  reason,
+  accept = (hit) => target.contains(hit),
+) {
+  const hit = document.elementFromPoint(x, y);
+
+  if (!accept(hit))
     throw new Error(
-      "Unreachable action " + button.id + " " + JSON.stringify(rect),
+      reason + " " + JSON.stringify(describeBlockedPoint(target, x, y)),
     );
+
+  return hit;
 }
 
 export const escapeAndRestore = async (target, restore) => {

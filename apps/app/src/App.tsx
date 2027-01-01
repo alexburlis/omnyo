@@ -40,7 +40,9 @@ import {
 import { useAtomValue } from "jotai";
 import { splitLayoutAtom } from "./lib/split-layout/atoms";
 import { holdsPluginDetailRoute } from "./lib/split-layout/openPaneContentInSplit";
-import { AppLayout } from "./components/layout/AppLayout";
+import { CollectionHistory } from "@omnyo/shared-ui/resource-list";
+import { useCollectionHistory } from "./lib/view-state/use-view-state-slot";
+import { AppLayout as Layout } from "./components/layout/AppLayout";
 import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { NEEDS_YOU_ROUTE_PATH } from "./lib/needs-you-model";
 import { AuthCallbackView } from "./views/AuthCallbackView";
@@ -481,6 +483,16 @@ function WorkspaceRoutes({ children }: { children: ReactNode }) {
       )}
       {!workspace && <Routes>{children}</Routes>}
     </>
+  );
+}
+
+function AppLayout({ children }: { children: React.ReactNode }) {
+  const history = useCollectionHistory();
+
+  return (
+    <CollectionHistory.Provider value={history}>
+      <Layout>{children}</Layout>
+    </CollectionHistory.Provider>
   );
 }
 

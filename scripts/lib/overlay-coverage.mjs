@@ -115,7 +115,7 @@ export async function scanOverlayFiles(
   return { layers, sites: sites.sort() };
 }
 
-async function listOverlayFiles() {
+export async function listOverlayFiles() {
   const { stdout } = await promisify(execFile)(
     "git",
     [
