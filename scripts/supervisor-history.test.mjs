@@ -497,6 +497,46 @@ test("synthetic sends, duplicates and longer instructions are excluded from nudg
   }
 });
 
+test("a context compaction without an answer gives no evidence of a stalled task", (t) => {
+  for (const parent of [null, "child"]) {
+    const { db, add, next } = source(t);
+    db.exec("DELETE FROM events WHERE sequence=6");
+    add(
+      6,
+      "a",
+      "item/completed",
+      { item: { type: "contextCompaction" } },
+      parent,
+    );
+    next();
+    const result = run(db);
+    assert.deepEqual(result.nudges, {
+      [parent ? "noAnswer" : "compaction"]: 1,
+    });
+    assert.equal(result.proposedChats, 0);
+    assert.equal(result.handoffs, 1);
+    assert.deepEqual(replay(db, { since: 850, before: 1500 }).nudges, {
+      beforeWindow: 1,
+    });
+  }
+});
+
+test("a boolean exit code cannot validate a command receipt or a plan step", (t) => {
+  for (const plan of [false, true]) {
+    const { db, next } = source(t);
+    next({ exitCode: false });
+
+    if (plan) {
+      setPlan(db, 5, [{ step: "compare", status: "pending" }]);
+      setPlan(db, 13, [{ step: "compare", status: "completed" }]);
+    }
+
+    const r = run(db);
+    assert.equal(r.citations.passed, 0);
+    assert.deepEqual(r.feedback[plan ? "reviewPlan" : "propose"], { nudge: 1 });
+  }
+});
+
 test("renaming an unfinished commitment in a later report cannot erase it, even at a window boundary", (t) => {
   const { db, next } = source(t);
   next({ taskName: "new unrelated task" });

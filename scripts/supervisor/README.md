@@ -46,7 +46,8 @@ visibility, retention and deletion affect which chats remain available.
 `nudges` groups short owner requests such as “continue” by what came
 immediately before them. It counts the request when it arrives, even if the
 next turn never finishes. A manual stop takes precedence over an interrupted
-turn. A stop breaks the link to any earlier proposal. The `feedback` counts
+turn. A stop breaks the link to any earlier proposal. A `compaction`
+turn includes context compaction with no final answer. The `feedback` counts
 below require a completed follow-up to credit any progress.
 
 | Count                                  | Interpretation                                                                                                                                                                        |

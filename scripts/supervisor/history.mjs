@@ -52,7 +52,7 @@ function queries(db) {
         THEN json_extract(data,'$.item.steps') END steps,
       CASE WHEN json_type(data,'$.item.arguments.report')='object' THEN json_extract(data,'$.item.arguments.report') END report
       FROM events INDEXED BY events_thread_turn_type_item_sequence_idx WHERE thread_id=? AND turn_id=? AND type='item/completed'
-       AND item_kind IN ('agentMessage','toolCall','planSteps') AND parent_tool_call_id IS NULL
+       AND item_kind IN ('agentMessage','toolCall','planSteps','contextCompaction') AND parent_tool_call_id IS NULL
        AND json_extract(data,'$.parentToolCallId') IS NULL AND item_kind=json_extract(data,'$.item.type')
        AND created_at<=? AND sequence>? AND sequence<? ORDER BY sequence`),
     ranCommand:
@@ -61,7 +61,9 @@ function queries(db) {
       AND sequence>? AND sequence<? AND created_at<=? AND parent_tool_call_id IS NULL
       AND json_extract(data,'$.parentToolCallId') IS NULL
       AND json_extract(data,'$.item.type')='commandExecution'
-      AND json_extract(data,'$.item.status')='completed' AND json_extract(data,'$.item.exitCode')=0 LIMIT 1`),
+      AND json_extract(data,'$.item.status')='completed'
+      AND json_type(data,'$.item.exitCode') IN ('integer','real')
+      AND json_extract(data,'$.item.exitCode')=0 LIMIT 1`),
     draft:
       db.prepare(`SELECT 1 FROM events input JOIN events report ON input.thread_id=report.thread_id
       WHERE input.thread_id=? AND input.sequence=? AND report.sequence=?
@@ -72,7 +74,7 @@ function queries(db) {
           trim(json_extract(report.data,'$.item.arguments.alternateReply')))`),
     proof:
       db.prepare(`SELECT turn_id id,type,item_kind kind,created_at at,json_extract(data,'$.item.status') status,
-      json_extract(data,'$.item.exitCode') code FROM events
+      CASE WHEN json_type(data,'$.item.exitCode') IN ('integer','real') THEN json_extract(data,'$.item.exitCode') END code FROM events
       WHERE thread_id=? AND sequence=?
       AND parent_tool_call_id IS NULL AND json_extract(data,'$.parentToolCallId') IS NULL
       AND item_kind=json_extract(data,'$.item.type')`),
@@ -115,8 +117,15 @@ function assessment(q, thread, request, end, scope, held, lookup) {
         row.hasText &&
         [null, "final_answer"].includes(row.phase),
     )
-  )
-    return null;
+  ) {
+    if (end.at < since) return { skip: "beforeWindow" };
+
+    return {
+      skip: rows.some((row) => row.kind === "contextCompaction")
+        ? "compaction"
+        : "noAnswer",
+    };
+  }
 
   const latest = rows.findLast(
     (row) => row.kind === "toolCall" && toolName(row) === "report_chat_outcome",
@@ -166,7 +175,7 @@ function assessment(q, thread, request, end, scope, held, lookup) {
     }
   }
 
-  if (end.at < since) return null;
+  if (end.at < since) return { skip: "beforeWindow" };
 
   const partial =
     covered.size !== accepted.size ||
@@ -366,8 +375,8 @@ function reviewThread(q, thread, { since, before }, summary) {
 
         const decision = assessment(q, thread, request, e, scope, held, lookup);
 
-        if (!decision) {
-          context = e.at < since ? "beforeWindow" : "noAnswer";
+        if (decision.skip) {
+          context = decision.skip;
           score("intervening");
           break;
         }
