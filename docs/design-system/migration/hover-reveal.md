@@ -128,7 +128,7 @@ Plain plugin CSS has no class. Write `@media (hover: none)`, the media query the
 | `apps/app/src/components/thread/timeline/MessageActionBar.tsx:130` (`HOVER_REVEAL_CLASS`) | On a coarse pointer the bar shows no hover actions at all: `usePointerCoarse()` swaps `rowActions` for `NO_MESSAGE_ACTIONS` (line 405) and touch gets its own path. |
 | `apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx` | `RowActions` supplies the More button and keeps it visible on devices without hover. |
 | `plugins/team-chat/app/ChannelTimeline.tsx:823` | A "Message actions" button (line 813, `[@media(hover:none)]:inline-flex`) opens the same toolbar on touch. |
-| `apps/app/src/components/thread/timeline/StickyUserMessage.tsx:394`, `standalone-plugins/workdesk/app.css:504` (`.wd-expand`), `standalone-plugins/chat-topics/app.css:485` (`.ct-section-fold`) | A hint or chevron inside a control that is itself visible. Nothing is lost on touch. |
+| `standalone-plugins/workdesk/app.css:504` (`.wd-expand`), `standalone-plugins/chat-topics/app.css:485` (`.ct-section-fold`) | A hint or chevron inside a control that is itself visible. Nothing is lost on touch. |
 | `standalone-plugins/glance/components/card.tsx:313` (`pointer-coarse:opacity-60` on an `aria-hidden` arrow) | Decoration, dimmed on touch by choice. |
 | `apps/app/src/components/plugin/management/PluginCatalogInstallControl.tsx` 78, 207 | Icon cross-fade inside a visible button. |
 | `opacity-50`/`opacity-60`/`opacity-70` at rest with `hover:opacity-100` (`ComposerSendMenu.tsx:168`, `NewChatDock.tsx:140`, `plugins/provider-usage/app.tsx:903`, `AppUpdateHost.tsx:303`) | Dimmed, not hidden. |

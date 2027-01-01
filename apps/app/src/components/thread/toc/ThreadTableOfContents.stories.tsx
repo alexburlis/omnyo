@@ -75,7 +75,7 @@ const timelineRows: TimelineRow[] = Array.from(
       text:
         turnIndex === 2
           ? ""
-          : `User checkpoint ${turnIndex + 1}: review the chat position markers, message excerpts, and direct jumps for this section. The excerpt should stay beside its marker while the full message remains in the conversation.`,
+          : `User checkpoint ${turnIndex + 1}: review the chat position scrubber, message excerpts, and direct jumps for this section. The excerpt should stay beside the selected point while the full message remains in the conversation.`,
       attachments:
         turnIndex === 2
           ? {
@@ -98,9 +98,9 @@ const timelineRows: TimelineRow[] = Array.from(
           ? Array.from(
               { length: 16 },
               (_, paragraph) =>
-                `Response detail ${paragraph + 1}. The current marker stays on this message while you scroll through a long answer. Hover or focus another marker to read its excerpt, then select it to return to that part of the conversation.`,
+                `Response detail ${paragraph + 1}. The thumb stays on this message while you scroll through a long answer. Scrub to another prompt to read its excerpt, then select it to return to that part of the conversation.`,
             ).join("\n\n")
-          : `Agent response ${turnIndex + 1}: the current marker follows the conversation as you scroll. Select a marker to jump to its message, or open the full outline for both your messages and agent replies.`,
+          : `Agent response ${turnIndex + 1}: the thumb follows the conversation as you scroll. Release the scrubber to jump to its message, or open the full outline for both your messages and agent replies.`,
     }),
   ],
 ).flat();

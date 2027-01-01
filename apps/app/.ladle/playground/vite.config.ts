@@ -10,19 +10,11 @@ const WINDOW_TOP_ROW_STUB_ID = "\0omnyo-playground-window-top-row";
 
 const PAGE_UPDATING_STUB_ID = "\0omnyo-playground-page-updating";
 
-const COMPACT_PREVIEW_STUB_ID = "\0omnyo-playground-compact-preview";
-
-const TITLE_MENTIONS_STUB_ID = "\0omnyo-playground-title-mentions";
-
 const SEAM_MODULES: Record<string, string> = {
   [WINDOW_TOP_ROW_STUB_ID]:
     "export function WindowTopRowControls() { return null; }\n",
   [PAGE_UPDATING_STUB_ID]:
     "export function PageUpdatingBadge() { return null; }\nexport function PageUpdatingBar() { return null; }\n",
-  [COMPACT_PREVIEW_STUB_ID]:
-    'import { createElement } from "react";\nexport function CompactMessagePreview({ text, className }) { return createElement("span", { className }, text); }\n',
-  [TITLE_MENTIONS_STUB_ID]:
-    "export function useThreadTitleDisplayText(text) { return text; }\n",
 };
 
 function playgroundAppSeams(): Plugin {
@@ -53,24 +45,6 @@ function playgroundAppSeams(): Plugin {
           )
         )
           return PAGE_UPDATING_STUB_ID;
-      }
-
-      if (
-        normalized?.endsWith(
-          "/components/thread/timeline/StickyUserMessage.tsx",
-        )
-      ) {
-        if (
-          normalizedSource === "./CompactMessagePreview.js" ||
-          normalizedSource === "./CompactMessagePreview"
-        )
-          return COMPACT_PREVIEW_STUB_ID;
-
-        if (
-          normalizedSource === "../ThreadTitleMentions.js" ||
-          normalizedSource === "../ThreadTitleMentions"
-        )
-          return TITLE_MENTIONS_STUB_ID;
       }
 
       return null;

@@ -1,5 +1,19 @@
-import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@omnyo/shared-ui/button";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import {
+  MENU_CONTENT_BASE_CLASS,
+  MENU_ITEM_BASE_CLASS,
+  MENU_LABEL_BASE_CLASS,
+} from "@omnyo/shared-ui/menu-styles";
+import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { PromptTextMention } from "@omnyo/domain";
 import type {
   ThreadConversationOutlineItem,
@@ -11,6 +25,7 @@ import type {
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
 import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
 import { timelineViewportTop } from "@/components/ui/bottom-anchored-scroll-snapshot.js";
+import { REVEAL_LOCAL_TIMELINE_HISTORY } from "@/components/thread/timeline/useInitialTimelineWindow";
 import { revealTimelineRow } from "@/components/thread/timeline/reveal-timeline-row.js";
 import { useThreadConversationOutline } from "@/hooks/queries/thread-queries";
 import { useSenderThreadMetadataById } from "@/hooks/useSenderThreadMetadataById";
@@ -29,7 +44,6 @@ import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   HOVER_DELAY_MS,
   FLOATING_POPOVER_MOTION,
-  LIST_HOVER_TRANSITION,
   MOTION_DURATION_MS,
   TRANSITION_FALLBACK_SLACK_MS,
 } from "@omnyo/shared-ui/motion";
@@ -82,11 +96,7 @@ const TOC_BOTTOM_ACTIVE_THRESHOLD_PX = 4;
 
 const TOC_MIN_USER_MESSAGES = 3;
 
-const TOC_MAX_RAIL_TICKS = 20;
-
-const TOC_RAIL_SLOT_HEIGHT_PX = 32;
-
-const TOC_RAIL_CONTROLS_HEIGHT_PX = 56;
+const TOC_MIN_RAIL_HEIGHT_PX = 152;
 
 const TOC_ACTIVE_UPDATE_IDLE_MS = 120;
 
@@ -224,98 +234,6 @@ function mergeLiveTocItems(
   ];
 }
 
-export function selectTocRailItems({
-  activeId,
-  items,
-  maxItems = TOC_MAX_RAIL_TICKS,
-}: {
-  activeId: string | null;
-  items: readonly TocItem[];
-  maxItems?: number;
-}): readonly TocItem[] {
-  if (items.length <= maxItems) return items;
-
-  const maxIndex = items.length - 1;
-
-  const activeIndex =
-    activeId === null ? -1 : items.findIndex((item) => item.id === activeId);
-
-  const sampledIndices = new Set<number>();
-
-  for (let slot = 0; slot < maxItems; slot += 1) {
-    sampledIndices.add(Math.round((slot * maxIndex) / (maxItems - 1)));
-  }
-
-  if (activeIndex >= 0) {
-    sampledIndices.add(activeIndex);
-
-    if (sampledIndices.size > maxItems) {
-      let removableIndex: number | null = null;
-      let removableDistance = Number.POSITIVE_INFINITY;
-
-      for (const index of sampledIndices) {
-        if (index === activeIndex || index === 0 || index === maxIndex) {
-          continue;
-        }
-
-        const distance = Math.abs(index - activeIndex);
-
-        if (distance < removableDistance) {
-          removableIndex = index;
-          removableDistance = distance;
-        }
-      }
-
-      if (removableIndex !== null) sampledIndices.delete(removableIndex);
-    }
-  }
-
-  return Array.from(sampledIndices)
-    .sort((a, b) => a - b)
-    .map((index) => items[index]);
-}
-
-function TocPanelTab({
-  label,
-  active,
-  hasSlidingIndicator,
-  onSelect,
-}: {
-  label: string;
-  active: boolean;
-  hasSlidingIndicator: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={active}
-      className={cn(
-        "flex h-7 flex-1 cursor-pointer items-center justify-center rounded-md text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        active
-          ? cn("text-foreground", !hasSlidingIndicator && "bg-state-hover")
-          : "text-muted-foreground hover:bg-state-hover",
-      )}
-    >
-      {label}
-    </button>
-  );
-}
-
-function TocPanelTabIndicator({ activeTab }: { activeTab: TocTab }) {
-  return (
-    <span
-      aria-hidden
-      data-toc-tab-indicator=""
-      className={cn(
-        "pointer-events-none absolute top-0 left-0 -z-10 h-7 w-[calc(50%-0.125rem)] rounded-md bg-state-hover transition-[translate] duration-(--motion-duration-base) ease-(--motion-ease-smooth) motion-reduce:transition-none",
-        activeTab === "user" && "translate-x-[calc(100%+0.25rem)]",
-      )}
-    />
-  );
-}
-
 function TocThreadMention({
   threadId,
   threadTitle,
@@ -343,9 +261,11 @@ function TocThreadMention({
 }
 
 function TocItemPreview({
+  lineClamp = "line-clamp-2",
   item,
   senderThreadMetadataById,
 }: {
+  lineClamp?: "line-clamp-2" | "line-clamp-3";
   item: TocItem;
   senderThreadMetadataById: ReadonlyMap<string, { title: string | null }>;
 }) {
@@ -355,7 +275,7 @@ function TocItemPreview({
   if (source === null) {
     return (
       <CompactMessagePreview
-        className="line-clamp-2"
+        className={lineClamp}
         text={text}
         mentions={item.mentions}
       />
@@ -373,7 +293,7 @@ function TocItemPreview({
         }
       />
       <CompactMessagePreview
-        className="line-clamp-2 min-w-0"
+        className={cn("min-w-0", lineClamp)}
         text={body || "Message"}
         mentions={shiftMentionsToTextRange({
           mentions: item.mentions ?? [],
@@ -446,10 +366,10 @@ function currentOutlineItems(
 function useThreadTocLayout(rootElement: HTMLElement | null) {
   const [layout, setLayout] = useState<{
     mode: "measuring" | "rail" | "compact";
-    maxRailItems: number;
+    height: number;
   }>(() => ({
     mode: typeof ResizeObserver === "undefined" ? "rail" : "measuring",
-    maxRailItems: TOC_MAX_RAIL_TICKS,
+    height: 0,
   }));
 
   useEffect(() => {
@@ -467,27 +387,16 @@ function useThreadTocLayout(rootElement: HTMLElement | null) {
       const blockSize =
         entry.contentBoxSize[0]?.blockSize ?? entry.contentRect.height;
 
-      const availableSlots = Math.floor(
-        (blockSize - TOC_RAIL_CONTROLS_HEIGHT_PX) / TOC_RAIL_SLOT_HEIGHT_PX,
-      );
-
-      const nextLayout: typeof layout = {
-        mode:
-          inlineSize >= TOC_MIN_VISIBLE_WIDTH_PX &&
-          availableSlots >= TOC_MIN_USER_MESSAGES
-            ? "rail"
-            : "compact",
-        maxRailItems: Math.max(
-          TOC_MIN_USER_MESSAGES,
-          Math.min(TOC_MAX_RAIL_TICKS, availableSlots),
-        ),
-      };
+      const mode =
+        inlineSize >= TOC_MIN_VISIBLE_WIDTH_PX &&
+        blockSize >= TOC_MIN_RAIL_HEIGHT_PX
+          ? "rail"
+          : "compact";
 
       setLayout((current) =>
-        current.mode === nextLayout.mode &&
-        current.maxRailItems === nextLayout.maxRailItems
+        current.mode === mode && current.height === blockSize
           ? current
-          : nextLayout,
+          : { mode, height: blockSize },
       );
     });
 
@@ -746,7 +655,7 @@ function TocPanelContents({
     if (!container || !el) return;
     const containerRect = container.getBoundingClientRect();
     const elRect = el.getBoundingClientRect();
-    const pad = 8;
+    const pad = 32;
 
     if (elRect.top < containerRect.top + pad) {
       container.scrollTo({
@@ -762,26 +671,23 @@ function TocPanelContents({
 
   return (
     <>
-      <div className="relative isolate flex items-center gap-1 pb-1">
-        {hasAgentMessages ? (
-          <>
-            <TocPanelTabIndicator activeTab={activeTab} />
-            <TocPanelTab
-              label="Agent messages"
-              active={activeTab === "agent"}
-              hasSlidingIndicator
-              onSelect={() => onSelectTab("agent")}
-            />
-          </>
-        ) : null}
-        <TocPanelTab
-          label="Your messages"
-          active={activeTab === "user"}
-          hasSlidingIndicator={hasAgentMessages}
-          onSelect={() => onSelectTab("user")}
+      {hasAgentMessages ? (
+        <SegmentedControl
+          size="sm"
+          fullWidth
+          ariaLabel="Messages"
+          value={activeTab}
+          options={[
+            { value: "agent", label: "Agent messages" },
+            { value: "user", label: "Your messages" },
+          ]}
+          onValueChange={onSelectTab}
+          className="mb-1 shrink-0"
         />
-      </div>
-      <div className="relative isolate">
+      ) : (
+        <div className={MENU_LABEL_BASE_CLASS}>Your messages</div>
+      )}
+      <div className="relative isolate flex min-h-0 flex-col">
         <div
           ref={scrollRef}
           className={cn(
@@ -810,14 +716,15 @@ function TocPanelContents({
                         aria-busy={pending}
                         onClick={() => onSelectItem(item.id)}
                         className={cn(
-                          "flex w-full cursor-pointer rounded-md px-2 py-1.5 text-left",
-                          LIST_HOVER_TRANSITION,
+                          MENU_ITEM_BASE_CLASS,
+                          INSET_FOCUS_RING_CLASS,
+                          "w-full cursor-pointer text-left",
                           active ? "bg-state-hover" : "hover:bg-state-hover",
                         )}
                       >
                         <span
                           className={cn(
-                            "text-xs leading-snug",
+                            "min-w-0 wrap-anywhere",
                             active
                               ? "text-foreground"
                               : "text-muted-foreground",
@@ -874,6 +781,235 @@ function TocPanelContents({
   );
 }
 
+function PromptScrubber({
+  items,
+  boundary,
+  currentId,
+  pending,
+  onSelect,
+  outlineOpen,
+  onCloseOutline,
+  senderThreadMetadataById,
+}: {
+  items: readonly TocItem[];
+  boundary: Element | undefined;
+  currentId: string | null;
+  pending: boolean;
+  onSelect: (id: string) => void;
+  outlineOpen: boolean;
+  onCloseOutline: () => void;
+  senderThreadMetadataById: ReadonlyMap<string, { title: string | null }>;
+}) {
+  const resolveMentionLabel = useResolveThreadTitle();
+  const rail = useRef<HTMLDivElement>(null);
+  const drag = useRef<number | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+
+  const indexes = useMemo(
+    () => new Map(items.map((item, index) => [item.id, index])),
+    [items],
+  );
+
+  const current = currentId === null ? undefined : indexes.get(currentId);
+  const preview = previewId === null ? undefined : indexes.get(previewId);
+  const index = preview ?? current ?? 0;
+  const item = items[index]!;
+  const showing = preview !== undefined && !outlineOpen;
+
+  const position = (i: number, radius: number) =>
+    `clamp(0px, calc(${((i + 0.5) / items.length) * 100}% - ${radius}px), calc(100% - ${radius * 2}px))`;
+
+  const dismiss = () => {
+    drag.current = null;
+    setPreviewId(null);
+  };
+
+  const show = (next: number) => {
+    if (outlineOpen) onCloseOutline();
+    setPreviewId(items[Math.max(0, Math.min(next, items.length - 1))]!.id);
+  };
+
+  const commit = () => {
+    dismiss();
+
+    if (previewId === null || preview !== undefined) onSelect(item.id);
+  };
+
+  const point = (y: number) => {
+    const bounds = rail.current?.getBoundingClientRect();
+
+    if (!bounds?.height) return;
+    show(Math.floor(((y - bounds.top) / bounds.height) * items.length));
+  };
+
+  const step = useEffectEvent((delta: number) => show(index + delta));
+  useEffect(() => {
+    const element = rail.current;
+
+    if (!element) return;
+
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      step(Math.sign(event.deltaY));
+    };
+
+    element.addEventListener("wheel", wheel, { passive: false });
+
+    return () => element.removeEventListener("wheel", wheel);
+  }, []);
+
+  const ordinal = `Prompt ${index + 1} of ${items.length}`;
+
+  return (
+    <div
+      ref={rail}
+      role="slider"
+      tabIndex={0}
+      aria-orientation="vertical"
+      aria-label="Chat position"
+      aria-description="Use the arrow keys to preview prompts, Enter to jump, or Escape to cancel."
+      aria-valuemin={1}
+      aria-valuemax={items.length}
+      aria-valuenow={index + 1}
+      aria-valuetext={`${ordinal}. ${resolveMentionLabel(item.label).slice(0, 160)}`}
+      aria-busy={pending}
+      className={cn(
+        "relative h-full w-9 cursor-ns-resize touch-none select-none rounded-lg",
+        INSET_FOCUS_RING_CLASS,
+      )}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || drag.current !== null) return;
+        drag.current = event.pointerId;
+        event.currentTarget.setPointerCapture(event.pointerId);
+
+        if (!showing || event.pointerType === "touch") point(event.clientY);
+      }}
+      onPointerMove={(event) => {
+        if (
+          drag.current !== null
+            ? drag.current !== event.pointerId
+            : event.pointerType === "touch" || event.buttons !== 0
+        )
+          return;
+        point(event.clientY);
+      }}
+      onPointerUp={(event) => {
+        if (drag.current !== event.pointerId) return;
+        commit();
+      }}
+      onLostPointerCapture={(event) => {
+        if (drag.current === event.pointerId) dismiss();
+      }}
+      onPointerCancel={(event) => {
+        if (drag.current === event.pointerId) dismiss();
+      }}
+      onPointerLeave={() => {
+        if (drag.current === null) dismiss();
+      }}
+      onFocus={(event) => {
+        if (drag.current === null && event.target.matches(":focus-visible"))
+          show(index);
+      }}
+      onBlur={dismiss}
+      onKeyDown={(event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+        switch (event.key) {
+          case "ArrowUp":
+          case "ArrowLeft":
+            show(index - 1);
+            break;
+          case "ArrowDown":
+          case "ArrowRight":
+            show(index + 1);
+            break;
+          case "PageUp":
+            show(index - 10);
+            break;
+          case "PageDown":
+            show(index + 10);
+            break;
+          case "Home":
+            show(0);
+            break;
+          case "End":
+            show(items.length - 1);
+            break;
+          case "Enter":
+          case " ":
+            commit();
+            break;
+          case "Escape":
+            if (!showing) return;
+            dismiss();
+            break;
+          default:
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 forced-colors:border-l",
+          showing
+            ? "right-3.25 w-1.75 bg-[repeating-linear-gradient(to_bottom,currentColor_0_1px,transparent_1px_8px)] text-foreground/25"
+            : "right-3.75 w-0.75 rounded-full bg-foreground/13",
+        )}
+      />
+      {current !== undefined && (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute right-3.75 h-7 w-0.75 rounded-full bg-muted-foreground forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none",
+            pending && "motion-safe:animate-pulse",
+          )}
+          style={{ top: position(current, 14) }}
+        />
+      )}
+      <Tooltip
+        open={showing}
+        onOpenChange={(next) => {
+          if (!next && drag.current === null) dismiss();
+        }}
+        delayDuration={HOVER_DELAY_MS.immediate}
+        disableHoverableContent
+      >
+        <TooltipTrigger asChild>
+          <span
+            aria-hidden
+            className="pointer-events-none absolute right-3 h-2.25 w-4"
+            style={{ top: position(index, 4.5) }}
+          >
+            {showing && (
+              <span className="absolute right-0 size-2.25 rounded-full bg-foreground ring-3 ring-background forced-colors:forced-color-adjust-none forced-colors:bg-[CanvasText]" />
+            )}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent
+          side="left"
+          updatePositionStrategy="always"
+          collisionBoundary={boundary}
+          className="pointer-events-none w-max max-w-62 rounded-xl px-3 py-2.25 text-sm leading-4.5 text-pretty"
+        >
+          <span className="mb-1 block text-caption leading-3.5 text-muted-foreground tabular-nums">
+            {ordinal}
+          </span>
+          <TocItemPreview
+            lineClamp="line-clamp-3"
+            item={item}
+            senderThreadMetadataById={senderThreadMetadataById}
+          />
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
+
 export function ThreadTableOfContents({
   contextBoundarySeq,
   threadId,
@@ -881,11 +1017,10 @@ export function ThreadTableOfContents({
   hasOlderTimelineRows,
   loadOlderTimelineRows,
 }: ThreadTableOfContentsProps) {
-  const resolveMentionLabel = useResolveThreadTitle();
   const initialLoadRevealed = useThreadInitialLoadRevealed();
   const bottomAnchor = useBottomAnchoredScrollActions();
   const [rootElement, setRootElement] = useState<HTMLElement | null>(null);
-  const { mode, maxRailItems } = useThreadTocLayout(rootElement);
+  const { mode, height } = useThreadTocLayout(rootElement);
   const railVisible = mode === "rail";
   const [open, setOpen] = useState(false);
   const [panelWasOpen, setPanelWasOpen] = useState(false);
@@ -1022,21 +1157,11 @@ export function ThreadTableOfContents({
       ? null
       : userSectionByRowId.get(activePositionRowId)) ?? activeUserId;
 
-  const railItems = useMemo(
-    () =>
-      selectTocRailItems({
-        activeId: positionUserId,
-        items: userItems,
-        maxItems: maxRailItems,
-      }),
-    [maxRailItems, positionUserId, userItems],
-  );
-
   const hasOlderRef = useRef(hasOlderTimelineRows);
   hasOlderRef.current = hasOlderTimelineRows;
   const loadOlderRef = useRef(loadOlderTimelineRows);
   loadOlderRef.current = loadOlderTimelineRows;
-  const jumpInProgressRef = useRef(false);
+  const jumpGeneration = useRef(0);
   const mountedRef = useRef(true);
   const openRequestFrameRef = useRef<number | null>(null);
 
@@ -1048,12 +1173,14 @@ export function ThreadTableOfContents({
 
   useEffect(() => {
     mountedRef.current = true;
+    jumpGeneration.current++;
+    setPendingJumpId(null);
 
     return () => {
       mountedRef.current = false;
       cancelOpenRequest();
     };
-  }, [cancelOpenRequest]);
+  }, [cancelOpenRequest, threadId]);
 
   const hasLoadedItems = userItems.length > 0 || agentItems.length > 0;
 
@@ -1229,23 +1356,27 @@ export function ThreadTableOfContents({
         revealTimelineRow(element, bottomAnchor);
       };
 
+      const generation = ++jumpGeneration.current;
+
+      const isCurrent = () =>
+        mountedRef.current && jumpGeneration.current === generation;
+
       let row = findTimelineRowElement(getScrollElement(), id);
 
       if (row) {
+        setPendingJumpId(null);
         scrollToRow(row);
 
         return;
       }
 
-      if (jumpInProgressRef.current) return;
-      jumpInProgressRef.current = true;
       setPendingJumpId(id);
 
       const waitForRenderedRow = async () => {
         for (let frame = 0; frame < TOC_JUMP_RENDER_FRAMES; frame++) {
           await waitForAnimationFrame();
 
-          if (!mountedRef.current) return null;
+          if (!isCurrent()) return null;
           const renderedRow = findTimelineRowElement(getScrollElement(), id);
 
           if (renderedRow) return renderedRow;
@@ -1255,10 +1386,17 @@ export function ThreadTableOfContents({
       };
 
       try {
+        // INVARIANT: The outline can precede the first paint of older local rows.
+        const viewport = getScrollElement();
+
+        if (viewport?.querySelector("[data-initial-history-pending]")) {
+          viewport.dispatchEvent(new Event(REVEAL_LOCAL_TIMELINE_HISTORY));
+        }
+
         if (timelineRows.some((timelineRow) => timelineRow.id === id)) {
           row = await waitForRenderedRow();
 
-          if (!mountedRef.current) return;
+          if (!isCurrent()) return;
         }
 
         let loads = 0;
@@ -1272,18 +1410,17 @@ export function ThreadTableOfContents({
             break;
           }
 
-          if (!mountedRef.current) return;
+          if (!isCurrent()) return;
           row = await waitForRenderedRow();
 
-          if (!mountedRef.current) return;
+          if (!isCurrent()) return;
         }
 
         if (!row) row = findTimelineRowElement(getScrollElement(), id);
 
         if (row) scrollToRow(row);
       } finally {
-        jumpInProgressRef.current = false;
-        setPendingJumpId(null);
+        if (isCurrent()) setPendingJumpId(null);
       }
     },
     [bottomAnchor, timelineRows],
@@ -1329,7 +1466,8 @@ export function ThreadTableOfContents({
     <div
       ref={setRootElement}
       data-thread-toc="rail"
-      className="group/toc relative w-8"
+      className="relative -mr-3 w-9"
+      style={{ height: height - 12 }}
       onMouseEnter={() => setHoveredThreadId(threadId)}
       onMouseLeave={(event) => {
         if (event.currentTarget.contains(document.activeElement)) return;
@@ -1350,57 +1488,21 @@ export function ThreadTableOfContents({
         outlineTriggerRef.current?.focus();
       }}
     >
-      <div className="relative">
-        <nav aria-label="Chat position" className="flex flex-col py-2">
-          {railItems.map((item) => {
-            const active = item.id === positionUserId;
-
-            return (
-              <Tooltip
-                key={item.id}
-                delayDuration={HOVER_DELAY_MS.immediate}
-                disableHoverableContent
-              >
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={`Go to message: ${resolveMentionLabel(item.label).slice(0, 160)}`}
-                    aria-current={active ? "location" : undefined}
-                    aria-busy={item.id === pendingJumpId}
-                    onClick={() => {
-                      void handleSelect(item.id);
-                    }}
-                    className={cn(
-                      "group/marker flex w-8 shrink-0 cursor-pointer items-center justify-end rounded-md pr-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                      "h-8",
-                    )}
-                  >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "h-2.5 w-3.5 shrink-0 rounded-full transition-colors motion-reduce:transition-none group-hover/marker:bg-foreground/60 group-focus-visible/marker:bg-foreground/60",
-                        active ? "bg-foreground" : "bg-foreground/20",
-                        item.id === pendingJumpId &&
-                          "motion-safe:animate-pulse",
-                      )}
-                    />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent
-                  side="left"
-                  sideOffset={FLOATING_PLACEMENT.gap.detached}
-                  className="max-w-72"
-                >
-                  <TocItemPreview
-                    item={item}
-                    senderThreadMetadataById={senderThreadMetadataById}
-                  />
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </nav>
-        <button
+      <div className="relative h-full">
+        <PromptScrubber
+          key={threadId}
+          items={userItems}
+          boundary={rootElement?.closest("[data-scroll-overlay]") ?? undefined}
+          currentId={positionUserId}
+          pending={pendingJumpId !== null}
+          onSelect={handleSelect}
+          outlineOpen={open}
+          onCloseOutline={() => setOpen(false)}
+          senderThreadMetadataById={senderThreadMetadataById}
+        />
+        <Button
+          variant="ghost"
+          size="icon"
           ref={outlineTriggerRef}
           type="button"
           aria-label="Thread table of contents"
@@ -1408,15 +1510,15 @@ export function ThreadTableOfContents({
           aria-controls={`thread-toc-panel-${threadId}`}
           onClick={() => setOpen((current) => !current)}
           className={cn(
-            "flex h-7 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[color,opacity] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            "absolute right-full bottom-0 flex text-muted-foreground",
             !open && [
-              "opacity-0 group-hover/toc:opacity-100 group-focus-within/toc:opacity-100",
+              "opacity-0 hover:opacity-100 focus-visible:opacity-100",
               HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
             ],
           )}
         >
-          <Icon name="MoreHorizontal" className="size-4" aria-hidden />
-        </button>
+          <Icon name="MoreHorizontal" aria-hidden />
+        </Button>
 
         {open || panelClosing ? (
           <div
@@ -1424,11 +1526,15 @@ export function ThreadTableOfContents({
             data-state={open ? "open" : "closed"}
             data-side="left"
             className={cn(
-              "pointer-events-auto absolute right-full top-0 w-[18.25rem] max-w-[calc(100vw-3rem)] origin-top-right pr-1 data-[state=closed]:pointer-events-none",
+              "pointer-events-auto absolute right-full bottom-7 flex max-h-[calc(100%-1.75rem)] w-[18.25rem] flex-col max-w-[calc(100vw-3rem)] origin-bottom-right pr-1 data-[state=closed]:pointer-events-none",
               FLOATING_POPOVER_MOTION,
             )}
           >
-            <div className="omnyo-glass-popover rounded-lg p-1">{panel}</div>
+            <div
+              className={cn(MENU_CONTENT_BASE_CLASS, "flex min-h-0 flex-col")}
+            >
+              {panel}
+            </div>
           </div>
         ) : null}
       </div>

@@ -57,20 +57,9 @@ The same look with no `role="group"`, and the pressed state either computed befo
 
 | Where | What | Look |
 | --- | --- | --- |
-| [`apps/app/src/components/thread/toc/ThreadTableOfContents.tsx:275`](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) `TocPanelTab`, rendered at `:766` and `:774` | "Agent messages" and "Your messages" over the table of contents; `aria-pressed={active}` | `h-7 flex-1 rounded-md text-xs`, its own sliding `bg-state-hover` thumb (`TocPanelTabIndicator`, `:303`). With no agent messages only "Your messages" is drawn. |
 | [`plugins/team-chat/app/SlackImportView.tsx:937`](../../../plugins/team-chat/app/SlackImportView.tsx) | "Import from Slack" and "Export to Slack ZIP"; no `aria-pressed`, nothing tells a screen reader which is on | `inline-flex rounded-md border border-border bg-background p-0.5 text-xs`, segments `rounded px-2.5 py-1 font-medium`, `bg-state-active` on | 
 
-```tsx
-// apps/app/src/components/thread/toc/ThreadTableOfContents.tsx:287
-<button type="button" onClick={onSelect} aria-pressed={active}
-  className={cn(
-    "flex h-7 flex-1 cursor-pointer items-center justify-center rounded-md text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-    active ? cn("text-foreground", !hasSlidingIndicator && "bg-state-hover") : "text-muted-foreground hover:bg-state-hover",
-  )}
->
-```
-
-`plugins/automations/workflow-panel.tsx:1185` already draws a two-section switch (Setup, Runs) this way with `SegmentedControl size="sm"`.
+[The chat outline](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) uses `SegmentedControl size="sm" fullWidth ariaLabel="Messages"` to switch between agent and user messages. With only user messages it shows a plain label.
 
 ### Plugin CSS track
 
@@ -207,7 +196,6 @@ Per site:
 | Workdesk period | Five options, `size="sm"`. "Custom" keeps revealing the date fields. While the Important toggle is on, today no period shows as pressed; `SegmentedControl` always shows one. See Open questions. |
 | New tab search | `size="sm"`, `ariaLabel="Search in"`, values `"names"` and `"contents"`; keep the bookmark cancel in `onValueChange`. |
 | Theme Preview colour mode | Icon-only segments with `ariaLabel` and `title` "Light mode" and "Dark mode"; `disabled` on both while `disabled`. The shared icon set has no sun or moon (`icon.tsx`, `icon-registry.ts`), so pass today's `<HugeiconsIcon icon={Sun03Icon} aria-hidden className="size-4" />` (and `Moon02Icon`) as the option's `label`, not `icon`. Delete the inline `style` track. |
-| Table of contents panel | `SegmentedControl size="sm" fullWidth ariaLabel="Messages"`, values `"agent"` and `"user"`, `onValueChange={onSelectTab}`. Delete `TocPanelTab` and `TocPanelTabIndicator`. With no agent messages there is one option: render no control (or a plain label), not a one-segment track. |
 | Slack import and export | `SegmentedControl size="sm" ariaLabel="Import or export"`, values `"import"` and `"export"`, `onValueChange={setActiveTab}`. Keep "Import another export" beside it. |
 | Product map preview layout | Icon options `Smartphone` and `Laptop` with `ariaLabel`; `disabled` and `title` on Desktop while `desktopLocked`. |
 | Prompt Library search scope | Applies at once, so `SegmentedControl size="sm"`. The site keeps focus in the search box with `onMouseDown={preventDefault}`; `SegmentedControl` takes no event props and moves focus to the segment. Leave it until that is decided (Open questions). |
@@ -394,7 +382,7 @@ The same goes for the Team Chat channel kind (put "Anyone in the workspace can v
   { "id": "pressed-equals", "pattern": "aria-pressed=\\{\\s*[\\w.?]+\\s*===\\s*", "unless": "===\\s*true\\b", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry", "standalone-plugins/stats/app.tsx", "standalone-plugins/sentry/src/ui/view.tsx", "standalone-plugins/skill-discovery/skill-inspector.tsx", "apps/app/src/views/NeedsYouPage.tsx", "standalone-plugins/workdesk/views.tsx", "standalone-plugins/workspace-github/components/workbench.tsx", "standalone-plugins/workspace-github/components/repository-settings.tsx", "plugins/storage-retention/src/worktrees/app.tsx", "plugins/automations/src/bot-connector-reply.tsx", "plugins/automations/src/recipe-chooser.tsx", "standalone-plugins/canvas/components/sources.tsx", "apps/app/src/components/promptbox/dock/NewChatDock.tsx", "apps/app/src/components/promptbox/MicrophonePreferences.tsx", "apps/app/src/components/ui/markdown-mermaid-diagram.tsx", "apps/app/src/components/secondary-panel/FilePreview.tsx", "apps/app/src/components/secondary-panel/GitDiffToolbar.tsx"], "fileTypes": ["tsx"], "note": "A pressed state compared with one value: one of several. Excluded files hold tabs, lists, single toggles or filters with counts (see Leave alone)." },
   { "id": "hand-radiogroup-segments", "tag": "div|button", "pattern": "\\brole=\"radio(?:group)?\"", "unless": "Island accent|className=\"cnv-swatch\"", "paths": ["plugins/prompt-library", "standalone-plugins/skill-discovery", "standalone-plugins/canvas"], "fileTypes": ["tsx"], "note": "Hand-written role=\"radiogroup\" tracks and their role=\"radio\" segments, each element once. The Canvas accent swatches are app-parts-to-share." },
   { "id": "several-on-toggles", "pattern": "aria-pressed=\\{[^}]*\\.(?:includes|has)\\(", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["packages/shared-ui/src/components/ui", "packages/plugin-registry"], "fileTypes": ["tsx"], "note": "Several buttons on at once: ToggleGroup type=\"multiple\"." },
-  { "id": "tracks-without-group", "tag": "button", "pattern": "aria-pressed=\\{active\\} className=\\{cn\\( \"flex h-7 flex-1 cursor-pointer items-center justify-center rounded-md text-xs|onClick=\\{\\(\\) => setActiveTab\\(\"(?:import|export)\"\\)\\}", "paths": ["apps/app/src/components/thread/toc", "plugins/team-chat"], "note": "The segments of hand-drawn two-option tracks with no group role: the table of contents' TocPanelTab (Agent messages, Your messages) and Slack import or export." },
+  { "id": "tracks-without-group", "tag": "button", "pattern": "onClick=\\{\\(\\) => setActiveTab\\(\"(?:import|export)\"\\)\\}", "paths": ["plugins/team-chat"], "note": "The Slack import and export buttons share a track without a group role." },
   { "id": "boolean-filter-toggles", "tag": "button", "pattern": "aria-pressed=\\{\\w+\\} onClick=\\{\\(\\) => set\\w+\\(\\(prev\\) => !prev\\)\\} className=\\{`rounded-full px-2\\.5 py-0\\.5", "paths": ["plugins/team-chat/app/SearchModal.tsx"], "note": "A row of independent boolean filters, several on at once: ToggleGroup type=\"multiple\" with the value built from the booleans." },
   { "id": "favorites-bar", "tag": "button", "pattern": "favoritePickClassName\\(|FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME|aria-label=\\{`Change model \\(", "paths": ["apps/app/src/components/pickers/ModelFavoritesBar.tsx", "apps/app/src/components/pickers/ModelReasoningPicker.tsx"], "leave": true, "note": "The model favourites bar: favourite and effort picks with pinned and unpinned looks, the star, the all-models segment and the Change model caption share one track. Favourite picks, menus and pin states in one bar, not one choice, so it stays whole (Leave alone)." },
   { "id": "count-filter-tracks", "tag": "button", "pattern": "aria-pressed=\\{(?:filter === value|option\\.id === value)\\}", "paths": ["plugins/storage-retention/src/worktrees/app.tsx", "standalone-plugins/workspace-github/components/workbench.tsx"], "leave": true, "note": "Filter tracks with a count in every option (worktree status filters, Workspace GitHub TypeSegments). SegmentedControl takes no count; they wait for the open question." }
@@ -415,24 +403,25 @@ _Generated by `node scripts/design-system-inventory.mjs` from the block above. D
 
 **36 matching lines in 21 files** (app 5 · plugins 15 · standalone plugins 16), plus 5 listed by hand.
 
-### `pressed-equals` — 20 lines in 14 files
+### `pressed-equals` — 21 lines in 15 files
 
 A pressed state compared with one value: one of several. Excluded files hold tabs, lists, single toggles or filters with counts (see Leave alone).
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/chrome/ComposerUnifiedStrip.tsx](../../../apps/app/src/components/promptbox/chrome/ComposerUnifiedStrip.tsx) | 181 |
+| [apps/app/src/components/promptbox/chrome/ComposerUnifiedStrip.tsx](../../../apps/app/src/components/promptbox/chrome/ComposerUnifiedStrip.tsx) | 246 |
 | [apps/app/src/components/secondary-panel/NewTabContentSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabContentSearch.tsx) | 156 |
+| [apps/app/src/components/settings/InterfaceDetailSetting.tsx](../../../apps/app/src/components/settings/InterfaceDetailSetting.tsx) | 36 |
 | [apps/app/src/components/sidebar/RailIconSize.tsx](../../../apps/app/src/components/sidebar/RailIconSize.tsx) | 111 |
-| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 486 |
+| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 492 |
 | [plugins/browser-automation/visual-controls.tsx](../../../plugins/browser-automation/visual-controls.tsx) | 226 |
 | [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | 695, 705, 739 |
-| [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 369, 386 |
-| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 903 |
+| [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 556, 573 |
+| [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 935 |
 | [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2514, 2521 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 151, 163 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 726, 735 |
-| [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 134 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 739, 748 |
+| [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 135 |
 | [standalone-plugins/workspace-github/components/review-browser.tsx](../../../standalone-plugins/workspace-github/components/review-browser.tsx) | 349 |
 | [standalone-plugins/workspace-github/components/review-form.tsx](../../../standalone-plugins/workspace-github/components/review-form.tsx) | 170 |
 
@@ -452,15 +441,14 @@ Several buttons on at once: ToggleGroup type="multiple".
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | 270 |
+| [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | 263 |
 
-### `tracks-without-group` — 3 elements in 2 files
+### `tracks-without-group` — 2 elements in 1 files
 
-The segments of hand-drawn two-option tracks with no group role: the table of contents' TocPanelTab (Agent messages, Your messages) and Slack import or export.
+The Slack import and export buttons share a track without a group role.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 290 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 945, 956 |
 
 ### `boolean-filter-toggles` — 5 elements in 1 files
@@ -491,7 +479,7 @@ The model favourites bar: favourite and effort picks with pinned and unpinned lo
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/pickers/ModelFavoritesBar.tsx](../../../apps/app/src/components/pickers/ModelFavoritesBar.tsx) | 684, 791, 857, 1074, 1142 |
+| [apps/app/src/components/pickers/ModelFavoritesBar.tsx](../../../apps/app/src/components/pickers/ModelFavoritesBar.tsx) | 679, 786, 852, 1069, 1137 |
 | [apps/app/src/components/pickers/ModelReasoningPicker.tsx](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx) | 1765 |
 
 ### `count-filter-tracks` — 2 elements in 2 files

@@ -345,12 +345,12 @@ describe("Theme Preview", () => {
       });
 
       expect(toc.querySelector(".omnyo-glass-popover")).not.toBeNull();
-      const tabs = within(toc).getAllByRole("tab");
+      const tabs = within(toc).getAllByRole("radio");
       expect(tabs.map((tab) => tab.textContent)).toEqual(["Agent", "You"]);
       expect(
         within(toc)
-          .getByRole("tab", { name: "You" })
-          .getAttribute("aria-selected"),
+          .getByRole("radio", { name: "You" })
+          .getAttribute("aria-checked"),
       ).toBe("true");
       expect(
         within(toc)
@@ -358,7 +358,7 @@ describe("Theme Preview", () => {
           .getAttribute("aria-current"),
       ).toBe("true");
 
-      fireEvent.mouseDown(within(toc).getByRole("tab", { name: "Agent" }));
+      fireEvent.click(within(toc).getByRole("radio", { name: "Agent" }));
 
       const second = await within(toc).findByRole("button", {
         name: /Selection now reads/i,
@@ -437,7 +437,7 @@ describe("Theme Preview", () => {
       ]);
       expect(
         splitPanes[1]?.querySelector<HTMLElement>("[data-pane-focus-scrim]")
-          ?.style.background,
+          ?.style.backgroundColor,
       ).toBe("transparent");
       expect(
         splitPanes[0]?.querySelector("[data-pane-inactive-content]"),
@@ -722,7 +722,7 @@ describe("Theme Preview", () => {
       )) {
         expect(block.style.display).toBe("grid");
         expect(block.style.gridTemplateColumns).not.toBe("");
-        expect(block.style.gridTemplateColumns).toBe("minmax(0, 1fr)");
+        expect(block.style.gridTemplateColumns).toBe("minmax(0px, 1fr)");
         expect(block.style.alignContent).toBe("start");
         expect(block.style.border).toContain("1px solid");
         expect(block.style.overflow).toBe("hidden");
@@ -1056,14 +1056,14 @@ describe("Theme Preview", () => {
       );
 
       expect(components?.style.gridTemplateColumns).toBe(
-        "repeat(2, minmax(0, 1fr))",
+        "repeat(2, minmax(0px, 1fr))",
       );
       expect(components?.style.columnGap).toBe("16px");
       expect(components?.style.rowGap).toBe("16px");
       expect(
         document.querySelector<HTMLElement>("[data-tp-button-grid]")?.style
           .gridTemplateColumns,
-      ).toBe("repeat(3, minmax(0, 1fr))");
+      ).toBe("repeat(3, minmax(0px, 1fr))");
 
       for (const block of document.querySelectorAll<HTMLElement>(
         "[data-tp-block=switch], [data-tp-block=checkbox]",
