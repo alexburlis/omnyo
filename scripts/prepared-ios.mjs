@@ -380,7 +380,9 @@ export async function prepareIos(
     "Protected iOS launch-smoke receipt differs",
   );
 
-  await effects.pruneStaging?.(join(store, "private-ship"), jobs);
+  if (!verifyOnly) {
+    await effects.pruneStaging?.(join(store, "private-ship"), jobs);
+  }
 
   return {
     ...bound,

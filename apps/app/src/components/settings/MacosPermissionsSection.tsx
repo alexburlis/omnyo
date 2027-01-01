@@ -9,10 +9,9 @@ import {
 import {
   attributionPresentation,
   isLaunchAgentRepairBusy,
-  launchAgentRepairLabel,
-  launchAgentRepairMode,
   usesWorkerBundle,
 } from "@/components/permissions/macos-permissions-presentation";
+import { ServiceRestartActions } from "@/components/permissions/ServiceRestartActions";
 import { SettingsSection } from "@/components/ui/settings-section";
 import {
   macosPermissionDisplayLabel,
@@ -252,28 +251,13 @@ export function MacosPermissionsSection({
           }
           actions={
             !guide && canRepairLaunchAgent ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                disabled={isRepairBusy}
-                onClick={() =>
-                  void repairLaunchAgent(launchAgentRepairMode(repairPhase))
-                }
-              >
-                {isRepairBusy ? (
-                  <Icon
-                    name="Loading"
-                    aria-hidden
-                    className="size-3 animate-spin"
-                  />
-                ) : null}
-                {launchAgentRepairLabel({
-                  repairPhase,
-                  plistUpdatedPendingRestart:
-                    attribution.plistUpdatedPendingRestart,
-                })}
-              </Button>
+              <ServiceRestartActions
+                key={hostId}
+                hostName={hostName}
+                permissions={permissions}
+                repairPhase={repairPhase}
+                repairLaunchAgent={repairLaunchAgent}
+              />
             ) : undefined
           }
         />

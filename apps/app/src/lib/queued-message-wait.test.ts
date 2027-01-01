@@ -50,6 +50,25 @@ function describeWait(
 }
 
 describe("describeQueuedMessageWait", () => {
+  it("explains admission waits without implying a user schedule or app update", () => {
+    const busy = {
+      kind: "time",
+      reason: "High load on Mac Pro · Retrying automatically",
+    } as const;
+
+    expect(describeWait(busy, { sendAt: NOW + 5000 })).toBe(busy.reason);
+    expect(
+      queuedMessageCountdownInstant({
+        payload: { kind: "inline" },
+        sendAt: NOW + 5000,
+        waitingOn: busy,
+      }),
+    ).toBeNull();
+    expect(describeWait({ kind: "server-update", serviceRestart: true })).toBe(
+      "Sending after the service restarts",
+    );
+  });
+
   it("keeps a policy hold visible and disables Send Now", () => {
     const waitingOn = { kind: "bot-policy", reason: "Grant revoked" } as const;
     expect(describeWait(waitingOn)).toBe("Grant revoked");

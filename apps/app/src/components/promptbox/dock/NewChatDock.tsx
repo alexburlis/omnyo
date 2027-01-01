@@ -28,7 +28,10 @@ import {
   PERSONAL_PROJECT_ID,
   type Host,
 } from "@omnyo/domain";
-import type { SystemEnvironmentProvider } from "@omnyo/server-contract";
+import type {
+  MachineChoice as MachineRoutingChoice,
+  SystemEnvironmentProvider,
+} from "@omnyo/server-contract";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { FIELD_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon, type BuiltinIconName } from "@omnyo/shared-ui/icon";
@@ -50,6 +53,7 @@ import {
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
 import { providerDisabledReason } from "@/components/pickers/environment-provider-scope";
+import { MachineRoutingControl } from "@/components/pickers/MachineRoutingControl";
 import type { ReuseThreadOption } from "@/components/pickers/ReuseEnvironmentPicker";
 import { ProjectSelector } from "@/components/pickers/ProjectSelector";
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
@@ -229,11 +233,30 @@ export const NewChatDockPanel = memo(function NewChatDockPanel({
     [dock.rankedProjectIds, names],
   );
 
+  const machineRouting = environment.machineRouting;
+
+  const pickRouting = (choice: MachineRoutingChoice) => {
+    if (!machineRouting || choice === machineRouting.choice) return;
+    shellHaptic("selection");
+    runHostScoped(() => machineRouting.onChange(choice));
+  };
+
   const pickWhere = (pick: WherePick) => {
+    if (
+      pick.kind === "host" &&
+      dock.where.machine.kind === "host" &&
+      dock.where.machine.hostId === pick.hostId
+    ) {
+      pickRouting("explicit");
+
+      return;
+    }
+
     const selection = wherePickSelection(
       dock.where,
       pick,
       dock.defaultThreadMachineId,
+      machineRouting?.choice,
     );
 
     if (selection === null) return;
@@ -255,6 +278,9 @@ export const NewChatDockPanel = memo(function NewChatDockPanel({
         machineProviderInputsSlot={machineProviderInputsSlot}
         variant={variant}
       />
+      {machineRouting ? (
+        <MachineRoutingControl {...machineRouting} onChange={pickRouting} />
+      ) : null}
       <MachineSwitchNote
         where={dock.where}
         project={project}
@@ -652,6 +678,7 @@ function WhereLine({
     <>
       <MachineMenu
         where={where}
+        automatic={environment.machineRouting?.choice === "default"}
         rows={rows}
         localHostId={environment.machines?.localDaemonHostId ?? null}
         hostless={hostless}
@@ -802,6 +829,7 @@ function machineDescription(choice: MachineChoice) {
 
 function MachineMenu({
   where,
+  automatic,
   rows,
   localHostId,
   hostless,
@@ -813,6 +841,7 @@ function MachineMenu({
   variant = "default",
 }: {
   where: NewChatWhere;
+  automatic: boolean;
   rows: readonly NewChatMachineOption[] | null;
   localHostId: string | null;
   hostless: readonly NewChatHostlessProvider[];
@@ -836,7 +865,9 @@ function MachineMenu({
   const choices: MachineChoice[] = [
     ...rows.map((row): MachineChoice => {
       const selected =
-        where.machine.kind === "host" && where.machine.hostId === row.host.id;
+        !automatic &&
+        where.machine.kind === "host" &&
+        where.machine.hostId === row.host.id;
 
       return {
         key: `host:${row.host.id}`,
@@ -1370,6 +1401,7 @@ function MachineSwitchNote({
             hosts.find((host) => host.id === defaultThreadMachineId) ?? null,
           resolvedHostId:
             where.machine.kind === "host" ? where.machine.hostId : null,
+          automatic: environment.machineRouting?.choice === "default",
           hostsWithProject: hosts.filter(
             (host) =>
               findLocalPathProjectSourceForHost(

@@ -7,10 +7,7 @@ import {
   type MacosPermissionsActionClient,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
-import {
-  isLaunchAgentRepairBusy,
-  launchAgentRepairMode,
-} from "@/components/permissions/macos-permissions-presentation";
+import { ServiceRestartActions } from "@/components/permissions/ServiceRestartActions";
 import { MacosAppDragTile } from "@/components/permissions/MacosAppDragTile";
 import { OnboardingLayout, type OnboardingStepChrome } from "./OnboardingViews";
 import { SuccessCheck } from "./SuccessCheck";
@@ -97,8 +94,6 @@ export function OnboardingPermissionsStep({
     openPrivacySettings("fullDiskAccess", { originRect, reduceMotion });
   };
 
-  const isRepairBusy = isLaunchAgentRepairBusy(repairPhase);
-
   const showUnhealthyIdentity =
     !serviceCurrent &&
     (attribution?.status === "standaloneNode" ||
@@ -179,28 +174,24 @@ export function OnboardingPermissionsStep({
             tone="warning"
             heading="Background service needs a quick switch."
             actions={
+              permissions &&
+              !permissions.workerSetup &&
               canRepairLaunchAgent ? (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="soft"
-                  disabled={isRepairBusy}
-                  onClick={() =>
-                    void repairLaunchAgent(launchAgentRepairMode(repairPhase))
-                  }
-                >
-                  {isRepairBusy
-                    ? "Restarting…"
-                    : repairPhase === "scheduled_when_idle"
-                      ? "Restart now"
-                      : "Fix service"}
-                </Button>
+                <ServiceRestartActions
+                  key={hostId}
+                  hostName="this Mac"
+                  permissions={permissions}
+                  repairPhase={repairPhase}
+                  repairLaunchAgent={repairLaunchAgent}
+                />
               ) : undefined
             }
           >
-            {attribution?.status === "appBundle"
-              ? "Restart the background service to finish switching to Omnyo.app."
-              : "Switch the background service to run through Omnyo.app so it shares Full Disk Access."}
+            {repairPhase === "scheduled_when_idle"
+              ? "The background service will restart when chats finish."
+              : attribution?.status === "appBundle"
+                ? "Restart the background service to finish switching to Omnyo.app."
+                : "Switch the background service to run through Omnyo.app so it shares Full Disk Access."}
           </Notice>
         ) : null}
 

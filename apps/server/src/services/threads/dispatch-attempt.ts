@@ -20,6 +20,7 @@ import {
 import {
   isHostUpdateDraining,
   isServerUpdateDraining,
+  updateDrainWait,
 } from "../system/server-update-drain.js";
 import {
   cancelPreparingMachinePause,
@@ -44,6 +45,8 @@ import {
 } from "@omnyo/db";
 import {
   createStandaloneBuiltinCompactCommandInput,
+  MACHINE_PING_MS,
+  QUEUED_MESSAGE_WAIT_REASON_MAX_LENGTH,
   threadScope,
   promptInputSchema,
   type PromptInput,
@@ -59,6 +62,7 @@ import {
   type ThreadMaintenanceKind,
   type ThreadQueuedMessage,
 } from "@omnyo/domain";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import type { SendMessageRequest } from "@omnyo/server-contract";
 import type {
   MessageDispatchHookContext,
@@ -77,7 +81,7 @@ import {
 } from "../inbox/engine.js";
 import { linkDispatchedQueueRows } from "../inbox/waits.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
-import { requirePublicProject } from "../lib/entity-lookup.js";
+import { isHostConnected, requirePublicProject } from "../lib/entity-lookup.js";
 import {
   NotificationBuffer,
   type BufferedTransaction,
@@ -199,6 +203,7 @@ export const pendingThreadStartContextSchema = z.object({
   startedOnBehalfOf: startedOnBehalfOfSchema.nullable(),
   titleProvided: z.boolean(),
   machinePinned: z.boolean().default(true),
+  queueOnPressure: z.literal(true).optional(),
   unprofiled: z.literal(true).optional(),
   moveNote: z.string().min(1).max(200).nullable().default(null),
 });
@@ -1064,13 +1069,13 @@ async function runDispatchAttempt(
       return;
     }
 
+    const targetHostId = dispatchHost?.id ?? threadTargetHostId(deps, thread);
+
     if (
       thread.status === "idle" ||
       thread.status === "pending" ||
       thread.status === "error"
     ) {
-      const targetHostId = dispatchHost?.id ?? threadTargetHostId(deps, thread);
-
       const targetHost =
         targetHostId === null ? null : getHost(deps.db, targetHostId);
 
@@ -1084,13 +1089,10 @@ async function runDispatchAttempt(
       }
     }
 
-    if (
-      isHostUpdateDraining(
-        deps,
-        move?.target ?? dispatchHost?.id ?? threadTargetHostId(deps, thread),
-      )
-    ) {
-      continued.outcome = waitOn({ kind: "server-update" }, null);
+    const updateHostId = move?.target ?? targetHostId;
+
+    if (isHostUpdateDraining(deps, updateHostId)) {
+      continued.outcome = waitOn(updateDrainWait(deps.db, updateHostId), null);
 
       return;
     }
@@ -1112,7 +1114,7 @@ async function runDispatchAttempt(
         thread.status === "error") &&
       isServerUpdateDraining(deps)
     ) {
-      continued.outcome = waitOn({ kind: "server-update" }, null);
+      continued.outcome = waitOn(updateDrainWait(deps.db), null);
 
       return;
     }
@@ -1232,7 +1234,8 @@ async function runDispatchAttempt(
             }
           }
 
-          deps.hub.machineHealth.assertCanStart(startHost);
+          if (!pendingStart?.queueOnPressure)
+            deps.hub.machineHealth.assertCanStart(startHost);
         }
 
         const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
@@ -1282,9 +1285,11 @@ async function runDispatchAttempt(
         }
       }
 
-      admitted.value = await admitPendingThread(deps, {
+      const admission = await admitPendingThread(deps, {
         author,
         claimed,
+        sendNow,
+        ownerUserId: currentThread.ownerUserId,
         payload:
           senderThreadId === null
             ? resolvedPayload
@@ -1304,7 +1309,15 @@ async function runDispatchAttempt(
         thread,
       });
 
-      if (admitted.value === null) {
+      if (admission?.kind === "wait") {
+        continued.outcome = waitOn(admission.waitingOn, admission.sendAt);
+
+        return;
+      }
+
+      admitted.value = admission;
+
+      if (admission === null) {
         if (recovery) throw staleCheckout();
         const current = getThread(deps.db, thread.id);
         continued.reattemptThread = current;
@@ -1617,6 +1630,12 @@ async function runDispatchAttempt(
         }
 
         if (acceptance.kind === "turn") {
+          if (
+            attempt === "start-turn" &&
+            isServerUpdateDraining(deps, environment.hostId)
+          )
+            throw new DispatchThreadStatusChangedError();
+
           if (needsImmediateRequest)
             needsImmediateRequest(tx, acceptance.requestId);
 
@@ -1807,6 +1826,8 @@ interface AdmitPendingThreadArgs {
   recovery: Awaited<ReturnType<typeof resumeCheckout>> | null;
   replay: boolean;
   author: DispatchAuthor;
+  ownerUserId: string;
+  sendNow: boolean;
   claimed: ClaimedQueuedThreadMessageRow[] | null;
   payload: SendMessageRequest & { inputGroups?: PromptInput[][] };
   respectManualStopPause: boolean;
@@ -1816,8 +1837,15 @@ interface AdmitPendingThreadArgs {
 }
 
 interface PendingThreadAdmission {
+  kind: "admitted";
   claimedRow: ClaimedQueuedThreadMessageRow | null;
   startingThread: Thread;
+}
+
+interface PendingThreadWait {
+  kind: "wait";
+  waitingOn: QueuedMessageWaitingOn;
+  sendAt: number | null;
 }
 
 class PendingThreadAdmissionLost extends Error {
@@ -1830,7 +1858,7 @@ class PendingThreadAdmissionLost extends Error {
 async function admitPendingThread(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: AdmitPendingThreadArgs,
-): Promise<PendingThreadAdmission | null> {
+): Promise<PendingThreadAdmission | PendingThreadWait | null> {
   const startContext =
     args.startContext ?? readPendingThreadStartContext(deps, args.thread.id);
 
@@ -1850,6 +1878,48 @@ async function admitPendingThread(
     threadId: args.thread.id,
     ...(args.move ? { hostId: args.move.target } : {}),
   });
+
+  const hostId = hostIdForEnvironmentIntent(
+    deps,
+    startContext.environmentIntent,
+  );
+
+  if (isServerUpdateDraining(deps, hostId))
+    return {
+      kind: "wait",
+      waitingOn: updateDrainWait(deps.db, hostId),
+      sendAt: null,
+    };
+
+  if (startContext.queueOnPressure && hostId !== null) {
+    assertHostAllowsExecutionForUser(deps, {
+      hostId,
+      ownerUserId: args.ownerUserId,
+      ownerOnly: true,
+    });
+
+    const connected = isHostConnected(deps, hostId);
+
+    const pressure =
+      !args.sendNow && deps.hub.machineHealth.startPressure(hostId);
+
+    if (!connected || pressure) {
+      const name = getHost(deps.db, hostId)?.name ?? hostId;
+
+      const reason = connected
+        ? `${pressure} on ${name} · Retrying automatically`
+        : `Waiting for ${name} to reconnect`;
+
+      return {
+        kind: "wait",
+        waitingOn: {
+          kind: "time",
+          reason: sliceUtf16Head(reason, QUEUED_MESSAGE_WAIT_REASON_MAX_LENGTH),
+        },
+        sendAt: Date.now() + MACHINE_PING_MS,
+      };
+    }
+  }
 
   const claimedRow = args.claimed?.[0] ?? null;
   let startingThread: Thread;
@@ -2019,6 +2089,7 @@ async function admitPendingThread(
   }
 
   return {
+    kind: "admitted",
     claimedRow,
     startingThread,
   };

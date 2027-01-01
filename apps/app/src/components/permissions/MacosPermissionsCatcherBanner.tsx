@@ -20,11 +20,7 @@ import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { getMacosPermissionsRoutePath } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
-import {
-  isLaunchAgentRepairBusy,
-  launchAgentRepairLabel,
-  launchAgentRepairMode,
-} from "./macos-permissions-presentation";
+import { ServiceRestartActions } from "@/components/permissions/ServiceRestartActions";
 
 /**
  * Height of the visible permissions banner, published on the document root so
@@ -147,8 +143,6 @@ export function MacosPermissionsCatcherBannerView({
   const showOpenSettings =
     !needsSetup && canOpenSettingsForPermission(issue.permission);
 
-  const isRepairBusy = isLaunchAgentRepairBusy(repairPhase);
-
   return (
     <aside
       ref={setBannerElement}
@@ -208,28 +202,13 @@ export function MacosPermissionsCatcherBannerView({
         )}
 
         {!permissions.workerSetup && canRepairLaunchAgent ? (
-          <Button
-            type="button"
-            size="xs"
-            variant={showOpenSettings ? "outline" : "default"}
-            disabled={isRepairBusy}
-            onClick={() =>
-              void repairLaunchAgent(launchAgentRepairMode(repairPhase))
-            }
-          >
-            {isRepairBusy ? (
-              <Icon
-                name="Loading"
-                aria-hidden
-                className="size-3 animate-spin"
-              />
-            ) : null}
-            {launchAgentRepairLabel({
-              repairPhase,
-              plistUpdatedPendingRestart:
-                attribution.plistUpdatedPendingRestart,
-            })}
-          </Button>
+          <ServiceRestartActions
+            key={host.id}
+            hostName={host.name}
+            permissions={permissions}
+            repairPhase={repairPhase}
+            repairLaunchAgent={repairLaunchAgent}
+          />
         ) : null}
 
         <Button

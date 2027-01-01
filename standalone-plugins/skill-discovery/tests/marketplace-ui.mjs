@@ -45,11 +45,14 @@ for (const name of [
   "window",
   "document",
   "navigator",
+  "Element",
   "HTMLElement",
   "HTMLInputElement",
   "HTMLButtonElement",
   "Node",
   "MutationObserver",
+  "EventTarget",
+  "NodeFilter",
   "Event",
   "CustomEvent",
   "KeyboardEvent",
@@ -75,6 +78,20 @@ const reactDomMod = await import("react-dom");
 
 globalThis.__omnyoPluginRuntime = {
   react: reactMod,
+  clsx: await import("clsx"),
+  tailwindMerge: await import("tailwind-merge"),
+  classVarianceAuthority: await import("class-variance-authority"),
+  radixContextMenu: await import("@radix-ui/react-context-menu"),
+  radixDialog: await import("@radix-ui/react-dialog"),
+  radixDropdownMenu: await import("@radix-ui/react-dropdown-menu"),
+  radixPopover: await import("@radix-ui/react-popover"),
+  radixTooltip: await import("@radix-ui/react-tooltip"),
+  sharedUiIcon: { Icon: () => null },
+  nativeContextMenu: {
+    NativeMenuBridgeContext: reactMod.createContext(null),
+    NativeMenuRootContext: reactMod.createContext(null),
+  },
+  nativePresentation: { useNativePresentation: () => ({ haptic: () => {} }) },
   reactDom: {
     ...reactDomMod,
     default: reactDomMod.default ?? reactDomMod,
@@ -169,7 +186,11 @@ function render(value = response, enabled = true, handler = () => value) {
     },
   );
 
-  fireEvent.click(slot.getByRole("button", { name: "Marketplace" }));
+  fireEvent.mouseDown(slot.getByRole("tab", { name: "Marketplace" }), { button: 0 });
+  assert.equal(
+    slot.getByRole("tab", { name: "Marketplace", selected: true }).getAttribute("aria-controls"),
+    slot.getByRole("tabpanel", { name: "Marketplace" }).id,
+  );
 
   return slot;
 }
@@ -177,6 +198,10 @@ function render(value = response, enabled = true, handler = () => value) {
 const slot = render();
 
 try {
+  await slot.findByText("1 result");
+  fireEvent.click(slot.getByRole("button", { name: "Curated skills" }));
+  assert.ok(slot.getByRole("tab", { name: "Marketplace", selected: true }));
+  fireEvent.click(slot.getByRole("button", { name: "Back to Marketplace" }));
   await slot.findByText("1 result");
   fireEvent.change(slot.getByLabelText("Type"), { target: { value: "" } });
   await slot.findByText("3 results");
@@ -321,6 +346,7 @@ function renderLibrary(subPath = "") {
         environments: { list: async () => [] },
         skills: {
           list: async () => ({ skills: [installed] }),
+          listFiles: async () => ({ files: ["SKILL.md"], truncated: false }),
           getContent: async () => ({ content: markdown, revision: "r1" }),
         },
       },
@@ -336,7 +362,20 @@ for (const input of ["picker", "drop"]) {
     await library.findByRole("button", { name: /Example Notes/iu });
 
     if (input === "picker") {
-      fireEvent.click(library.getByRole("button", { name: "Import", exact: true }));
+      const installedTab = library.getByRole("tab", { name: "Installed", selected: true });
+      fireEvent.keyDown(installedTab, { key: "/" });
+
+      const search = library.getByRole("searchbox", {
+        name: "Search installed skills and prompts",
+      });
+
+      assert.equal(document.activeElement, search);
+      fireEvent.change(search, { target: { value: "nonexistent" } });
+      assert.equal(library.queryByRole("button", { name: /Example Notes/iu }), null);
+      fireEvent.keyDown(search, { key: "Escape" });
+      assert.equal(search.value, "");
+      assert.ok(library.getByRole("button", { name: /Example Notes/iu }));
+      fireEvent.keyDown(library.getByRole("tab", { name: "Import" }), { key: "Enter" });
       assert.ok(library.getByRole("button", { name: "Choose file" }));
       fireEvent.change(library.getByLabelText("Import Markdown or skill pack"), {
         target: { files: [file] },
@@ -348,6 +387,7 @@ for (const input of ["picker", "drop"]) {
     }
 
     await library.findByRole("button", { name: "Install skill globally" });
+    assert.ok(library.getByRole("tab", { name: "Import", selected: true }));
     const review = library.inspection.rpcCalls.find((call) => call.method === "packReview");
     assert.deepEqual(review.input, {
       projectId: "proj_personal",
@@ -423,6 +463,11 @@ try {
     filename = this.download;
   };
 
+  await library.findByRole("tab", { name: "Overview", selected: true });
+  fireEvent.keyDown(library.getByRole("tab", { name: "Files" }), { key: "Enter" });
+  await library.findByLabelText("Package file");
+  assert.ok(library.getByRole("tabpanel", { name: "Files" }));
+  fireEvent.keyDown(library.getByRole("tab", { name: "Overview" }), { key: "Enter" });
   fireEvent.click(await library.findByRole("button", { name: "Export Markdown" }));
   assert.equal(filename, "example-notes.md");
   assert.equal(await exported.text(), markdown);
@@ -500,9 +545,15 @@ try {
 
   const dialog = await overlaySlot.findByRole("dialog");
   assert.equal(dialog.getAttribute("aria-modal"), "true");
-  const portalBackdrop = dialog.parentElement;
-  assert.equal(portalBackdrop.hasAttribute("data-omnyo-portaled-overlay"), true);
-  assert.equal(portalBackdrop.getAttribute("data-omnyo-plugin"), "test-plugin");
+  const portalBackdrop = document.querySelector(".sd-modal-backdrop");
+  assert.ok(portalBackdrop);
+
+  for (const layer of [dialog, portalBackdrop]) {
+    assert.equal(overlaySlot.container.contains(layer), false);
+    assert.equal(layer.hasAttribute("data-omnyo-portaled-overlay"), true);
+    assert.equal(layer.getAttribute("data-omnyo-plugin"), "skill-discovery");
+  }
+
   assert.equal(window[Symbol.for("omnyo.browser-dimming-modal-count.v1")], 1);
 
   await overlaySlot.findByRole("button", { name: "Install skill globally" });
@@ -517,7 +568,7 @@ try {
   fireEvent.click(overlaySlot.getByRole("radio", { name: /^Project\b/iu }));
   await overlaySlot.findByRole("button", { name: "Install skill in Test workspace" });
 
-  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(dialog, { key: "Escape" });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(dom.window.document.querySelector('[role="dialog"]'), null);
   assert.equal(window[Symbol.for("omnyo.browser-dimming-modal-count.v1")], 0);

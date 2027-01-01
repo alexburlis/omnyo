@@ -1,5 +1,9 @@
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { PickerEmptyState, pickerNoMatchMessage } from "./PickerEmptyState";
+import {
+  MachineRoutingControl,
+  type MachineRouting,
+} from "./MachineRoutingControl";
 import { useMemo, useRef, useState } from "react";
 import type { Host } from "@omnyo/domain";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -60,6 +64,7 @@ export function orderLocalHostFirst(
 }
 
 interface MachinePickerUIProps {
+  machineRouting?: MachineRouting;
   hosts: readonly Host[];
   localDaemonHostId: string | null;
   primaryHostId: string | null;
@@ -77,6 +82,7 @@ export function MachinePickerUI({
   localDaemonHostId,
   primaryHostId,
   selectedHostId,
+  machineRouting,
   onChange,
   muted,
   disabled = false,
@@ -141,7 +147,9 @@ export function MachinePickerUI({
           )}
         >
           <span className={OPTION_TRIGGER_CONTENT_CLASS_NAME}>
-            {selectedHost == null ? (
+            {machineRouting?.choice === "default" ? (
+              <span className="min-w-0 truncate">Automatic</span>
+            ) : selectedHost == null ? (
               <span className="min-w-0 truncate">Machine</span>
             ) : (
               <MachineLabel
@@ -153,6 +161,7 @@ export function MachinePickerUI({
                 iconClassName={COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS}
               />
             )}
+            {machineRouting?.choice === "explicit" ? "only" : null}
           </span>
           {disabled ? null : (
             <Icon
@@ -172,6 +181,11 @@ export function MachinePickerUI({
         autoFocusRef={showSearch ? searchInputRef : commandRef}
         className="flex max-h-[min(var(--radix-popover-content-available-height),calc(100dvh-0.5rem))] w-72 flex-col overflow-hidden p-0 max-md:min-h-0 max-md:w-full max-md:flex-1"
       >
+        {machineRouting ? (
+          <div className="shrink-0 border-b border-border-hairline p-2">
+            <MachineRoutingControl {...machineRouting} />
+          </div>
+        ) : null}
         <Command
           ref={commandRef}
           label="Search machines"

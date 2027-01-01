@@ -11,6 +11,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildBridgeEventScript } from "@omnyo/client-core/mobile-bridge";
 import { appSettingsSchema, type Host } from "@omnyo/domain";
+import { Profiler } from "react";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { makeHost as makeHostFixture } from "@omnyo/test-helpers/domain-fixtures";
 import { NativePresentationProvider } from "@omnyo/shared-ui/native-presentation-context";
 import type {
@@ -474,7 +476,7 @@ afterEach(() => {
 });
 
 describe("UpdatesSettingsSection", () => {
-  it("handles each service restart in Updates and never forces a queued restart", async () => {
+  it("confirms force restart per machine and preserves the queue on failure", async () => {
     const restart = makeServiceRestart();
     setInventory({
       serviceRestarts: [restart, makeServiceRestart("MacBook", true)],
@@ -489,10 +491,19 @@ describe("UpdatesSettingsSection", () => {
     renderSection();
     const card = within(q<HTMLElement>('[data-updates-domain="omnyo"]')!);
     expect(card.getByText("MacBook")).toBeDefined();
-    expect(card.getByText("Restart queued")).toBeDefined();
+
     expect(
-      card.queryByRole("button", { name: /restart.*MacBook/i }),
-    ).toBeNull();
+      card.getByText("Restart queued. Waiting for 1 active chat to finish."),
+    ).toBeTruthy();
+
+    const force = (name: string) =>
+      card.getByRole("button", { name: "Force restart on " + name });
+
+    fireEvent.click(force("MacBook"));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Force restart on MacBook?");
+    expect(dialog.textContent).toContain("1 active chat");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(sdk.hosts.repairMacosLaunchAgent).not.toHaveBeenCalled();
     fireEvent.click(
       card.getByRole("button", {
@@ -503,9 +514,114 @@ describe("UpdatesSettingsSection", () => {
       hostId: restart.host.id,
       mode: "auto",
     });
-    await waitFor(() =>
-      expect(card.getAllByText("Restart queued")).toHaveLength(2),
+    await waitFor(() => expect(force("Mac Pro")).toBeTruthy());
+    vi.mocked(sdk.hosts.repairMacosLaunchAgent).mockRejectedValueOnce(
+      new Error("Update in progress"),
     );
+    fireEvent.click(force("Mac Pro"));
+    expect(sdk.hosts.repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+    expect(await card.findByText("Update in progress")).toBeTruthy();
+    expect(sdk.hosts.repairMacosLaunchAgent).toHaveBeenLastCalledWith({
+      hostId: restart.host.id,
+      mode: "now",
+    });
+    expect(force("Mac Pro")).toBeTruthy();
+    expect(force("MacBook")).toBeTruthy();
+  });
+
+  it("keeps the queued row while pausing new turns and supports cancellation", async () => {
+    const restart = makeServiceRestart("Mac Pro", true);
+    const repair = restart.permissions.launchAgentRepair;
+    repair.queue = { scope: "coordinator", paused: false };
+    setInventory({ serviceRestarts: [restart] });
+
+    const pause =
+      createDeferredPromise<
+        Awaited<ReturnType<typeof sdk.hosts.repairMacosLaunchAgent>>
+      >();
+
+    const request = vi.mocked(sdk.hosts.repairMacosLaunchAgent);
+    request.mockReturnValueOnce(pause.promise).mockResolvedValueOnce({
+      status: "cancelled",
+      launchAgentRepair: { activeThreadCount: 1, pendingWhenIdle: false },
+    });
+    renderSection();
+    const row = screen.getByText(/1 active chat across all machines/);
+    const button = screen.getByRole("button", { name: "Pause all new turns" });
+    fireEvent.click(button);
+    expect(request).toHaveBeenLastCalledWith({
+      hostId: restart.host.id,
+      mode: "drain",
+    });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(row.isConnected).toBe(true);
+    repair.queue.paused = true;
+    await act(async () =>
+      pause.resolve({ status: "draining", launchAgentRepair: repair }),
+    );
+    expect(screen.getByText("New turns paused on all machines")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Force restart on Mac Pro" }),
+    ).toBeTruthy();
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Cancel restart on Mac Pro" }),
+      ),
+    );
+    expect(request).toHaveBeenLastCalledWith({
+      hostId: restart.host.id,
+      mode: "cancel",
+    });
+  });
+
+  it("offers an immediate restart before queueing and disables repeat clicks while pending", async () => {
+    const restart = makeServiceRestart();
+    restart.permissions.launchAgentRepair.activeThreadCount = 2;
+    setInventory({ serviceRestarts: [restart] });
+
+    const pending =
+      createDeferredPromise<
+        Awaited<ReturnType<typeof sdk.hosts.repairMacosLaunchAgent>>
+      >();
+
+    vi.mocked(sdk.hosts.repairMacosLaunchAgent).mockReturnValueOnce(
+      pending.promise,
+    );
+    renderSection();
+    expect(
+      screen.getByRole("button", { name: "Restart when idle on Mac Pro" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Force restart on Mac Pro" }),
+    );
+    expect((await screen.findByRole("dialog")).textContent).toContain(
+      "2 active chats",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+    expect(
+      screen
+        .getByRole("button", { name: "Restarting…" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(sdk.hosts.repairMacosLaunchAgent).toHaveBeenCalledWith({
+      hostId: restart.host.id,
+      mode: "now",
+    });
+    await act(async () =>
+      pending.resolve({
+        status: "restarting",
+        activeThreadCount: 2,
+        plistPath: "/agent.plist",
+        appBundlePath: "/Applications/Omnyo.app",
+        label: "omnyo",
+      }),
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Restarting…" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
   });
 
   it("keeps the existing setup route when the service cannot restart in app", () => {
@@ -2394,6 +2510,64 @@ describe("UpdatesSettingsSection", () => {
     expect(installUpdate).toHaveBeenCalledOnce();
   });
 
+  it("offers Force relaunch before a failed attempt and waits for confirmation", async () => {
+    const info = makeDesktopInfo({
+      downloadState: "downloaded",
+      pendingVersion: "0.0.6",
+      updateAvailable: true,
+      updateDownloaded: true,
+      updateImpact: "desktop-only",
+    });
+
+    const installUpdate = vi.fn().mockResolvedValue(undefined);
+    setDesktopState({
+      api: { checkForUpdates: vi.fn().mockResolvedValue(info), installUpdate },
+      info,
+    });
+    useUpdateInventoryMock.mockReturnValue(desktopFleet());
+    const status = createDeferredPromise<SystemAppUpdateStatus>();
+    vi.mocked(sdk.system.appUpdate).mockReturnValue(status.promise);
+    const buttons: (Element | null)[] = [];
+    renderWithProviders(
+      <Profiler
+        id="desktop"
+        onRender={() => {
+          buttons.push(
+            document.querySelector(
+              'button[aria-label*="Force relaunch Omnyo Desktop"]',
+            ),
+          );
+        }}
+      >
+        <UpdatesSettingsSection />
+      </Profiler>,
+      { router: true, tooltip: true },
+    );
+
+    const force = screen.getByRole("button", {
+      name: /Force relaunch Omnyo Desktop/,
+    });
+
+    force.focus();
+    expect(screen.queryByText("Server")).toBeNull();
+    status.resolve(makeAppUpdateStatus());
+    await screen.findByText("Server");
+    expect(
+      screen.getByRole("button", { name: /Force relaunch Omnyo Desktop/ }),
+    ).toBe(force);
+    expect(buttons.length).toBeGreaterThan(1);
+    expect(buttons.every((button) => button === force)).toBe(true);
+    expect(document.activeElement).toBe(force);
+    fireEvent.click(force);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("remote server will keep running");
+    expect(installUpdate).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Force relaunch" }),
+    );
+    expect(installUpdate).toHaveBeenCalledExactlyOnceWith({ force: true });
+  });
+
   it("asks before forcing a busy Desktop relaunch and calls installUpdate({ force: true })", async () => {
     const desktopInfo = makeDesktopInfo({
       downloadState: "downloaded",
@@ -2435,9 +2609,7 @@ describe("UpdatesSettingsSection", () => {
     expect(appToast.error).not.toHaveBeenCalled();
 
     const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByText("Pause chats to relaunch Desktop?"),
-    ).toBeDefined();
+    expect(within(dialog).getByText("Force relaunch Desktop?")).toBeDefined();
     expect(
       within(dialog).getByText(/2 running chats are active/),
     ).toBeDefined();

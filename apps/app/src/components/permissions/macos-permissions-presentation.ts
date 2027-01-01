@@ -15,29 +15,20 @@ export function usesWorkerBundle(attribution: LaunchAgentAttribution): boolean {
   );
 }
 
+export function isLaunchAgentRepairQueued(
+  phase: LaunchAgentRepairPhase,
+): boolean {
+  return phase === "scheduled_when_idle" || phase === "updating_queue";
+}
+
 export function isLaunchAgentRepairBusy(
   repairPhase: LaunchAgentRepairPhase,
 ): boolean {
-  return repairPhase === "submitting" || repairPhase === "restarting";
-}
-
-export function launchAgentRepairMode(
-  repairPhase: LaunchAgentRepairPhase,
-): "now" | "auto" {
-  return repairPhase === "scheduled_when_idle" ? "now" : "auto";
-}
-
-export function launchAgentRepairLabel(args: {
-  repairPhase: LaunchAgentRepairPhase;
-  plistUpdatedPendingRestart: boolean;
-}): string {
-  if (isLaunchAgentRepairBusy(args.repairPhase)) return "Restarting…";
-
-  if (args.repairPhase === "scheduled_when_idle") return "Restart now";
-
-  return args.plistUpdatedPendingRestart
-    ? "Restart background service"
-    : "Fix background service";
+  return (
+    repairPhase === "submitting" ||
+    repairPhase === "restarting" ||
+    repairPhase === "updating_queue"
+  );
 }
 
 export function attributionPresentation(
@@ -76,7 +67,7 @@ export function attributionPresentation(
         };
       }
 
-      if (repairPhase === "scheduled_when_idle") {
+      if (isLaunchAgentRepairQueued(repairPhase)) {
         return {
           tone: "pending",
           statusLabel: "Queued for idle",

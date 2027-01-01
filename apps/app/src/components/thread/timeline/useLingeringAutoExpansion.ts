@@ -4,6 +4,7 @@ import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-
 export function useLingeringAutoExpansion(
   autoExpanded: boolean,
   rowRef: RefObject<HTMLElement | null>,
+  lingerOnCollapse = true,
 ): boolean {
   const getScrollElement = useBottomAnchoredScrollActions()?.getScrollElement;
 
@@ -14,7 +15,9 @@ export function useLingeringAutoExpansion(
 
   if (previousAutoExpanded !== autoExpanded) {
     setPreviousAutoExpanded(autoExpanded);
-    setLingering(!autoExpanded && getScrollElement !== undefined);
+    setLingering(
+      lingerOnCollapse && !autoExpanded && getScrollElement !== undefined,
+    );
   }
 
   useEffect(() => {

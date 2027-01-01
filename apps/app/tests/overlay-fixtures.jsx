@@ -65,9 +65,11 @@ import { ProjectActionsBarView } from "../../../standalone-plugins/project-actio
 import "../../../standalone-plugins/project-actions/app.css";
 import { QueryProvider } from "../../../standalone-plugins/state-machines/src/ui/data/query";
 import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machines/src/ui/instance/UpgradeInstanceDialog";
+import { WorkspacePicker } from "../../../standalone-plugins/skill-discovery/workspace-picker";
 import { FolderPicker } from "../../../standalone-plugins/self-improvement/folder-picker";
 import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
 import { PreviewMenu } from "../../../plugins/inline-vis/preview-menu";
+import { ServiceRestartActions } from "../src/components/permissions/ServiceRestartActions";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
   AutomationsStep,
@@ -1059,6 +1061,25 @@ export function MachineHistory() {
   );
 }
 
+export function ServiceRestart() {
+  return (
+    <div style={strip}>
+      <ServiceRestartActions
+        inUpdates
+        hostName="Mac Pro"
+        permissions={{
+          launchAgentRepair: { pendingWhenIdle: true, activeThreadCount: 2 },
+          launchAgentAttribution: { plistUpdatedPendingRestart: true },
+        }}
+        repairPhase="scheduled_when_idle"
+        repairLaunchAgent={async () => {
+          throw new Error("Escape must not restart the service");
+        }}
+      />
+    </div>
+  );
+}
+
 export function Picker() {
   return (
     <div style={strip}>
@@ -1383,6 +1404,38 @@ export function OnboardingSlackImport() {
           <button type="button">Select export</button>
         </div>
       </OnboardingSlackImportDialog>
+    </div>
+  );
+}
+
+export function SkillWorkspacePicker() {
+  const [workspace, setWorkspace] = useState({
+    projectId: "project",
+    environmentId: null,
+  });
+
+  const [provider, setProvider] = useState("");
+  const [scope, setScope] = useState("");
+
+  return (
+    <div style={strip}>
+      <WorkspacePicker
+        state={{
+          workspace,
+          setWorkspace,
+          projectList: [{ id: "project", name: "Test workspace" }],
+          environmentList: [],
+          sources: [{ provider: null, scope: "omnyo-project" }],
+          reload: () => {},
+        }}
+        destinationLocked={false}
+        provider={provider}
+        scope={scope}
+        providerLabel={() => "Shared"}
+        scopeLabel={() => "Project"}
+        providerFilter={setProvider}
+        scopeFilter={setScope}
+      />
     </div>
   );
 }

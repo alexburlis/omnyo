@@ -68,7 +68,7 @@ import { createAiServiceRegistry } from "./services/ai/ai-service-registry.js";
 import {
   resumeMacosLaunchAgentRepair,
   stopMacosLaunchAgentRepairs,
-} from "./services/hosts/macos-permission-catcher.js";
+} from "./services/hosts/macos-launch-agent-repair.js";
 import { hasActiveTerminalSessions } from "./services/maintenance/server-maintenance.js";
 import { createMacosServiceRepair } from "./services/hosts/macos-service-replacement.js";
 import { createAppUpdateService } from "./services/system/app-update.js";

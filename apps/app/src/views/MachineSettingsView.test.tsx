@@ -897,6 +897,9 @@ describe("MachineSettingsView", () => {
       const harness = createQueryClientTestHarness();
       renderView(failure === "disconnect" ? "" : "#macos-permissions", harness);
       fireEvent.click(
+        await screen.findByRole("button", { name: "Force restart" }),
+      );
+      fireEvent.click(
         await screen.findByRole("button", { name: "Restart now" }),
       );
 

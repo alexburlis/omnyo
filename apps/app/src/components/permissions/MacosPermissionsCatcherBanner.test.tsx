@@ -410,6 +410,13 @@ describe("MacosPermissionsCatcherBannerView", () => {
       await screen.findByText(/will restart when chats finish/),
     ).toBeTruthy();
     expect(repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Force restart" }));
+    expect(repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+    expect(repairMacosLaunchAgent).toHaveBeenLastCalledWith({
+      hostId: macHost.id,
+      mode: "now",
+    });
   });
 
   const protectedFolderIssue = {

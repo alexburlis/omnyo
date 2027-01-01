@@ -1,3 +1,4 @@
+import type { TimelineRow } from "@omnyo/server-contract";
 import {
   APP_UPDATE_INTERRUPTION_TITLE,
   analyzeWorkFailureRecovery,
@@ -92,6 +93,51 @@ export function isFoldedTurnRow(
   row: ThreadTimelineViewRow,
 ): row is TimelineViewTurnRow {
   return row.kind === "turn" && row.status !== "pending";
+}
+
+/** A failed turn can flush partial assistant text as completed. Exclude the
+ * whole attempt before looking for a subsequent answer in this chat. */
+export function latestSuccessfulReply(
+  rows: readonly TimelineRow[],
+  scopeActive: boolean,
+) {
+  const threadId = rows[0]?.threadId;
+  const unsuccessful = new Set<string>();
+
+  for (const row of rows) {
+    if (row.threadId !== threadId || row.turnId === null) continue;
+
+    if (
+      (row.kind === "turn" && row.status !== "completed") ||
+      (row.kind === "system" &&
+        (row.systemKind === "error" ||
+          (row.systemKind === "operation" &&
+            row.operationKind === "thread-interrupted")))
+    ) {
+      unsuccessful.add(row.turnId);
+    }
+  }
+
+  const activeTurnId = scopeActive ? rows.at(-1)?.turnId : undefined;
+
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index]!;
+
+    if (
+      row.threadId === threadId &&
+      row.kind === "conversation" &&
+      row.role === "assistant" &&
+      row.status !== "streaming" &&
+      row.phase !== "commentary" &&
+      (row.turnId !== activeTurnId ||
+        (row.phase === "final_answer" && row.status === "completed")) &&
+      (row.turnId === null || !unsuccessful.has(row.turnId)) &&
+      row.text.trim().length > 0
+    )
+      return row;
+  }
+
+  return undefined;
 }
 
 export function turnGroupMembers(

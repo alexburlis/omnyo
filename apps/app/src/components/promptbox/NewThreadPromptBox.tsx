@@ -96,6 +96,7 @@ export interface NewThreadEnvironmentConfig {
   providersByHostId?: EnvironmentPickerUIProps["providersByHostId"];
   machineProviders?: readonly SystemMachineProvider[];
   selectedProviderHostId?: string | null;
+  machineRouting?: EnvironmentPickerUIProps["machineRouting"];
   inputsControlProviderIds?: ReadonlySet<string>;
   onSelectProvider?: EnvironmentPickerUIProps["onSelectProvider"];
   onSelectHost?: EnvironmentPickerUIProps["onSelectHost"];
@@ -572,6 +573,7 @@ export function EnvironmentSlot({
         providers={providers}
         providersByHostId={environment.providersByHostId}
         selectedProviderHostId={environment.selectedProviderHostId}
+        machineRouting={environment.machineRouting}
         inputsControlProviderIds={environment.inputsControlProviderIds}
         onSelectProvider={environment.onSelectProvider}
         onSelectHost={environment.onSelectHost}
@@ -667,6 +669,7 @@ export function ProjectlessMachineSlot({
           : null
       }
       onChange={handleMachineChange}
+      machineRouting={environment.machineRouting}
       disabled={environment.disabled}
       className="shrink-0"
       muted

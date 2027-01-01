@@ -359,6 +359,14 @@ chat cannot be paused, the update is cancelled and eligible chats resume.
 `dist/runtime-identity.json` digest; a mismatch keeps the current version
 running and records the failure.
 
+### Restart the macOS background service
+
+In **Settings → Updates**, choose **Restart when idle** to let active chats
+finish. If new work keeps arriving, choose **Pause all new turns** for the
+coordinator or **Pause new turns here** for a worker. Messages wait in the
+queue until the service reconnects. **Cancel restart** releases that pause.
+**Force restart** asks for confirmation because it can interrupt running chats.
+
 ### Signed public UI and plugin updates
 
 A public coordinator can deliver compatible UI and bundled plugin fixes between
@@ -635,6 +643,11 @@ Open **Plugins → Installed plugins → Concurrency Limit** to set limits.
 Changes save automatically. The overall limit starts at unlimited. Each host
 defaults to one thread per available processor. Clear its limit to restore
 Auto, or enter 0 to pause new work in that scope.
+
+For a new chat, **Automatic** prefers the displayed machine and can use a
+trusted destination. Choose the machine’s **only** option to keep this chat
+there. If the machine is busy, the first message waits and retries on that
+machine. The choice leaves routing for other chats unchanged.
 
 Under **Trusted destinations**, turn on sending from a machine and choose
 the machines you trust to receive its projects and run setup. Turn on

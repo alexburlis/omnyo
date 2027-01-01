@@ -122,6 +122,7 @@ function renderDock({
   projectless = false,
   locked = false,
   compact = false,
+  machineRouting,
   machines = hosts,
   where = {
     machine: { kind: "host", hostId: MAC },
@@ -134,6 +135,7 @@ function renderDock({
   projectless?: boolean;
   locked?: boolean;
   compact?: boolean;
+  machineRouting?: NewChatDockProps["environment"]["machineRouting"];
   machines?: typeof hosts;
   where?: NewChatWhere;
   select?: (
@@ -165,6 +167,7 @@ function renderDock({
     },
     environment: {
       value: "",
+      machineRouting,
       sources: project.sources,
       host: null,
       isLocal: false,
@@ -307,6 +310,61 @@ describe("NewChatDock", () => {
         pressed: true,
       }),
     ).toBeTruthy();
+  });
+
+  it("pins the preferred machine without resetting the workspace when its tile is clicked", () => {
+    const onChange = vi.fn();
+
+    const { select } = renderDock({
+      machineRouting: { choice: "default", hostName: "Mac Pro", onChange },
+    });
+
+    expect(
+      screen.getByRole("radio", { name: "Automatic", checked: true }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("radio", { name: "Mac Pro only", checked: false }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Prefers Mac Pro but may use another machine."),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Machine: Mac Pro", pressed: false }),
+    );
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("explicit");
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("explains the queue and allows returning to automatic placement", () => {
+    const onChange = vi.fn();
+    renderDock({
+      machineRouting: { choice: "explicit", hostName: "Mac Pro", onChange },
+    });
+    expect(
+      screen.getByRole("radio", { name: "Mac Pro only", checked: true }),
+    ).toBeTruthy();
+    expect(screen.getByText("Queues on Mac Pro if it’s busy.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Automatic" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("default");
+  });
+
+  it("keeps automatic placement when toggling a new worktree", () => {
+    const { select } = renderDock({
+      machineRouting: {
+        choice: "default",
+        hostName: "Mac Pro",
+        onChange: vi.fn(),
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "New worktree" }));
+    expect(select).toHaveBeenCalledExactlyOnceWith({
+      environment: expect.objectContaining({
+        hostId: MAC,
+        machineChoice: "default",
+        workspace: expect.objectContaining({ type: "managed-worktree" }),
+      }),
+    });
   });
 
   it("starts the chat in a new worktree on its machine with one toggle", async () => {
@@ -630,6 +688,11 @@ describe("NewChatDock", () => {
           value: "",
           sources: compactSources,
           host: null,
+          machineRouting: {
+            choice: "default",
+            hostName: "Mac Pro",
+            onChange: vi.fn(),
+          },
           isLocal: false,
           machines: { hosts, localDaemonHostId: MAC, primaryHostId: MAC },
           providers: NEW_CHAT_ENVIRONMENT_PROVIDERS,
@@ -664,6 +727,9 @@ describe("NewChatDock", () => {
     );
     expect(panel?.className).toContain("omnyo-compact-new-chat-dock");
     expect(panel?.className).toContain("new-chat-glass");
+    expect(
+      screen.getByRole("radio", { name: "Automatic", checked: true }),
+    ).toBeTruthy();
 
     const projectBtn = screen.getByRole("button", { name: "Stratoclash" });
     expect(projectBtn.className).toContain("text-caption");

@@ -168,6 +168,18 @@ export const overlayRegistry = [
     trigger: '[aria-label="Execution machine: MacBook Pro"]',
   },
   {
+    id: "ServiceRestart",
+    kind: "surface",
+    sites: [
+      shared +
+        "/confirm-delete-dialog.tsx#WebConfirmDeleteDialog DialogContent",
+    ],
+    selector: '[role="dialog"]',
+    text: "Force restart on Mac Pro?",
+    minActions: 2,
+    trigger: '[aria-label="Force restart on Mac Pro"]',
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [
@@ -376,6 +388,17 @@ export const overlayRegistry = [
     text: "Import from Slack",
     minActions: 1,
     trigger: '[aria-label="Open Slack import"]',
+  },
+  {
+    id: "SkillWorkspacePicker",
+    kind: "surface",
+    sites: [
+      "standalone-plugins/skill-discovery/workspace-picker.tsx#WorkspacePicker PopoverContent",
+    ],
+    selector: '[aria-label="Skill workspace"]',
+    text: "Refresh inventory",
+    minActions: 1,
+    trigger: ".sd-workspace",
   },
   {
     id: "CustomizerFolderPicker",

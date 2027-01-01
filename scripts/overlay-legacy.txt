@@ -285,7 +285,6 @@ packages/shared-ui/src/components/ui/alert-dialog.tsx#AlertDialogOverlay positio
 packages/shared-ui/src/components/ui/branch-picker-primitives.tsx#BranchPickerPopover PopoverContent
 packages/shared-ui/src/components/ui/command.tsx#CommandDialog DialogContent
 packages/shared-ui/src/components/ui/compact-long-press-menu.tsx#CompactLongPressMenu.menu DropdownMenuContent
-packages/shared-ui/src/components/ui/confirm-delete-dialog.tsx#WebConfirmDeleteDialog DialogContent
 packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenu ContextMenu
 packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenuContent HtmlContextMenuContent
 packages/shared-ui/src/components/ui/context-menu.tsx#ContextMenuContent NativeContextMenuContent

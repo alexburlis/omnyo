@@ -11,6 +11,7 @@ import { markStartupChatRendered } from "@/lib/startup-settled";
 import {
   createContext,
   memo,
+  use,
   useCallback,
   useContext,
   useEffect,
@@ -21,6 +22,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
+import {
+  parseMachineStart,
+  TimelineMachineStart,
+} from "./TimelineMachineStart";
 import { TimelineImageGallery } from "./TimelineImageGallery";
 import { TimelineImagePriorityContext } from "./timeline-image-priority";
 import {
@@ -45,6 +50,7 @@ import {
   formatUpdatePauseLabel,
   isFoldedTurnRow,
   isUpdatePauseRow,
+  latestSuccessfulReply,
 } from "./timeline-turn-activity";
 import {
   groupUnattendedTurns,
@@ -59,6 +65,7 @@ import {
 import {
   isActivityRow,
   minimalistActivityRows,
+  startupActivity,
   type ActivityRow,
 } from "./minimalist-activity";
 import {
@@ -294,6 +301,7 @@ export interface ThreadTimelineRowsProps {
   isLoadingOlderTimelineRows?: boolean;
   onLoadOlderRows?: LoadOlderTimelineRowsHandler;
   timelineRows: TimelineRow[];
+  recoverySourceRows?: readonly TimelineRow[];
   threadId?: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
   hasLiveProgressTail?: boolean;
@@ -346,6 +354,7 @@ interface TimelineRendererStaticContextValue {
 }
 
 interface TimelineTurnStateContextValue {
+  latestReply: ReturnType<typeof latestSuccessfulReply>;
   initialAutoExpandedRowIds: ReadonlySet<string>;
   liveAutoExpandedRowIds: ReadonlySet<string>;
 }
@@ -381,6 +390,7 @@ interface TimelineRowViewProps {
 }
 
 interface TimelineExpandableRowViewProps {
+  recovered: boolean;
   activeLatestBundleId: string | null;
   compactActivityIntents: boolean;
   scopeActive: boolean;
@@ -697,6 +707,7 @@ function areTimelineExpandableRowViewPropsEqual(
   next: TimelineExpandableRowViewProps,
 ): boolean {
   return (
+    previous.recovered === next.recovered &&
     previous.activeLatestBundleId === next.activeLatestBundleId &&
     previous.compactActivityIntents === next.compactActivityIntents &&
     previous.scopeActive === next.scopeActive &&
@@ -2613,6 +2624,20 @@ function TimelineRowView({
     row.kind === "system" &&
     row.systemKind === "operation" &&
     row.operationKind === "generic" &&
+    row.status === "completed" &&
+    !row.detail &&
+    !row.activityRef &&
+    !row.contentDeferred
+  ) {
+    const start = parseMachineStart(row.title);
+
+    if (start) return <TimelineMachineStart {...start} />;
+  }
+
+  if (
+    row.kind === "system" &&
+    row.systemKind === "operation" &&
+    row.operationKind === "generic" &&
     row.speedChange
   ) {
     const changedAt = new Date(row.createdAt);
@@ -2751,7 +2776,27 @@ function TimelineRowView({
     );
   }
 
-  if (!isRowExpandable(row) && pluginRendererSlot === null) {
+  const failure =
+    (row.kind === "system" && row.systemKind === "error") ||
+    (row.kind === "turn" && row.status === "error");
+
+  const reply = failure
+    ? use(TimelineTurnStateContext)?.latestReply
+    : undefined;
+
+  const recovered =
+    reply !== undefined &&
+    reply.threadId === row.threadId &&
+    reply.sourceSeqStart > row.sourceSeqEnd;
+
+  const startup = insideActivity ? startupActivity(row) : null;
+
+  if (
+    !startup &&
+    !recovered &&
+    !isRowExpandable(row) &&
+    pluginRendererSlot === null
+  ) {
     const staticLeadingIcon = leadingIconForRow(row);
     const staticLeadingIconStyle = leadingIconStyleForRow(row);
 
@@ -2794,6 +2839,7 @@ function TimelineRowView({
   return (
     <MemoizedTimelineExpandableRowView
       activeLatestBundleId={activeLatestBundleId}
+      recovered={recovered}
       row={row}
       scopeActive={scopeActive}
       showAssistantMessageActions={showAssistantMessageActions}
@@ -2811,6 +2857,7 @@ const MemoizedTimelineRowView = memo(
 
 function TimelineExpandableRowView({
   activeLatestBundleId,
+  recovered,
   compactActivityIntents,
   scopeActive,
   showAssistantMessageActions,
@@ -2826,11 +2873,14 @@ function TimelineExpandableRowView({
 
   const searchExpandedRowIds = useContext(TimelineSearchExpansionContext);
 
+  const insideActivity = useContext(InsideActivityContext);
+  const startup = insideActivity ? startupActivity(row) : null;
   const leadingIcon = leadingIconForRow(row);
   const leadingIconUrl = useLeadingIconUrlForRow(row);
   const leadingIconStyle = leadingIconStyleForRow(row);
 
   const foldedTurn = isFoldedTurnRow(row) ? row : null;
+  const recoveredError = recovered && row.kind === "system";
   const limitLiveExpansion = !useInterfaceOption("liveSteps");
   const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
 
@@ -2841,7 +2891,7 @@ function TimelineExpandableRowView({
     row.kind === "bundle-summary" &&
     (row.liveRole !== undefined || row.liveStep !== undefined);
 
-  const ledgerRow = isTimelineLedgerRow(row);
+  const ledgerRow = startup !== null || isTimelineLedgerRow(row);
 
   const isSummary =
     row.kind === "step-summary" || row.kind === "bundle-summary";
@@ -2895,6 +2945,16 @@ function TimelineExpandableRowView({
   const renderBody = useCallback(
     () => (
       <CompactSummaryContext.Provider value={compactSummary}>
+        {recoveredError ? (
+          <div className="text-sm whitespace-pre-wrap wrap-anywhere">
+            {row.title}
+          </div>
+        ) : null}
+        {startup === "features" && row.kind === "system" ? (
+          <p className="text-xs leading-5 text-muted-foreground wrap-anywhere">
+            {row.title}
+          </p>
+        ) : null}
         <TimelineExpandableBody
           activeLatestBundleId={activeLatestBundleId}
           scopeActive={scopeActive && row.status === "pending"}
@@ -2906,6 +2966,8 @@ function TimelineExpandableRowView({
     ),
     [
       compactSummary,
+      recoveredError,
+      startup,
       activeLatestBundleId,
       compactActivityIntents,
       row,
@@ -2990,15 +3052,25 @@ function TimelineExpandableRowView({
             : row.id
       }
       title={displayTitle}
+      expandable={startup !== "setup" || isRowExpandable(row)}
       chevronAlwaysVisible={
+        insideActivity ||
         collapseDetails ||
         foldedTurn !== null ||
         (row.kind === "system" && row.systemKind === "error")
       }
       result={resultContent}
       titleContent={
-        foldedTurn !== null ? (
-          <TimelineTurnActivityLine row={foldedTurn} />
+        recoveredError ? (
+          <span className="text-sm text-muted-foreground">Recovered</span>
+        ) : foldedTurn !== null ? (
+          <TimelineTurnActivityLine row={foldedTurn} recovered={recovered} />
+        ) : startup !== null ? (
+          <span className="text-sm text-muted-foreground">
+            {startup === "setup"
+              ? "Chat setup complete"
+              : "Experimental features enabled"}
+          </span>
         ) : ledgerRow ? (
           <TimelineTitleView
             title={displayTitle}
@@ -3012,7 +3084,10 @@ function TimelineExpandableRowView({
         ledgerRow
           ? {
               glyph: renderLedgerRowGlyph(row, {
-                icon: ledgerLeadingIconForRow(row),
+                icon:
+                  startup === "features"
+                    ? "Info"
+                    : ledgerLeadingIconForRow(row),
                 fallback:
                   row.kind === "work"
                     ? workRowGlyph(row, noNeverGlyph)
@@ -3049,20 +3124,22 @@ function TimelineExpandableRowView({
             })
       }
       horizontalPadding={horizontalPadding}
-      leadingIcon={leadingIcon}
+      leadingIcon={recoveredError ? "CircleCheck" : leadingIcon}
       leadingIconFallback={
         row.kind === "work" ? workRowGlyph(row, noNeverGlyph) : undefined
       }
       leadingIconUrl={leadingIconUrl}
       leadingIconStyle={leadingIconStyle}
       leadingIconTone={
-        row.kind === "system" && row.systemKind === "error"
+        !recoveredError && row.kind === "system" && row.systemKind === "error"
           ? "danger"
           : undefined
       }
+      lingerOnCollapse={!recovered}
       autoExpanded={
         initialAutoExpandedRowIds.has(row.id) ||
-        (!collapseDetails &&
+        (!recovered &&
+          !collapseDetails &&
           (holdsFailedExpansion(row) ||
             (limitLiveExpansion
               ? (isSummary || liveAutoExpandedRowIds.has(row.id)) &&
@@ -4319,12 +4396,20 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
     ],
   );
 
+  const recoveryRows = props.recoverySourceRows ?? props.timelineRows;
+
+  const latestReply = useMemo(
+    () => latestSuccessfulReply(recoveryRows, scopeActive),
+    [recoveryRows, scopeActive],
+  );
+
   const turnStateContextValue = useMemo<TimelineTurnStateContextValue>(
     () => ({
+      latestReply,
       initialAutoExpandedRowIds,
       liveAutoExpandedRowIds,
     }),
-    [initialAutoExpandedRowIds, liveAutoExpandedRowIds],
+    [initialAutoExpandedRowIds, liveAutoExpandedRowIds, latestReply],
   );
 
   return (
