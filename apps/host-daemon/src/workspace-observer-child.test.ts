@@ -18,7 +18,9 @@ vi.mock("@omnyo/process-utils", async (importOriginal) => ({
 
 vi.mock("@parcel/watcher", () => ({ default: { subscribe: vi.fn() } }));
 
-vi.mock("./watcher/path-exists.js", () => ({ pathExists: async () => true }));
+const pathExists = vi.hoisted(() => vi.fn(async (_path: string) => true));
+
+vi.mock("./watcher/path-exists.js", () => ({ pathExists }));
 
 const slow = path.resolve("slow");
 
@@ -125,7 +127,33 @@ it("keeps live siblings during delayed readiness and reports only the slow watch
   expect(forkManagedIpcChild).toHaveBeenCalledTimes(1);
 });
 
+it("stops a timed-out watch even while its filesystem preflight is blocked", async () => {
+  const pending = createDeferredPromise<boolean>();
+  pathExists.mockReturnValueOnce(pending.promise);
+  const first = watch(slow);
+  const sibling = watch(healthy);
+  await import("./workspace-observer-child.js");
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(first.onWatchError).toHaveBeenCalledOnce();
+  expect(sibling.onReady).toHaveBeenCalledOnce();
+  const stopped = vi.fn();
+  const stopping = Promise.resolve(first.stop()).then(stopped);
+
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopped).toHaveBeenCalledOnce();
+  } finally {
+    pending.resolve(true);
+    await stopping;
+  }
+
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  expect(sibling.onWatchError).not.toHaveBeenCalled();
+  expect(forkManagedIpcChild).toHaveBeenCalledTimes(1);
+});
+
 it.each([
+  `inotify_add_watch on '${slow}' failed: Permission denied`,
   `error watching ${slow}: No such file or directory`,
   `error watching ${slow}: Operation not permitted`,
 ])(

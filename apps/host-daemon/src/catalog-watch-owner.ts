@@ -48,25 +48,33 @@ function orderedWatches(watches: CatalogWatch[]): SubscriptionSpec[] {
 
   return watches
     .flatMap((watch): SubscriptionSpec[] => {
-      if (watch.shallow && watch.rootPath === home) {
-        return watch.targets.map((target) => ({
-          rootPath: target.path,
-          mode: "exact",
-          ignoredPaths: [],
-          targets: [target],
-        }));
+      const specs: SubscriptionSpec[] = [];
+      const targets: CatalogWatch["targets"] = [];
+
+      for (const target of watch.targets) {
+        if (
+          watch.shallow &&
+          (watch.rootPath === home ||
+            (process.platform === "darwin" && target.symbolicLink))
+        ) {
+          specs.push({
+            rootPath: target.path,
+            mode: "exact",
+            ignoredPaths: [],
+            targets: [target],
+          });
+        } else targets.push(target);
       }
 
-      return [
-        {
+      if (targets.length > 0)
+        specs.push({
           rootPath: watch.rootPath,
           ignoredPaths: [...watch.ignoredPaths].sort(),
           mode: watch.shallow ? "shallow" : "recursive",
-          targets: [...watch.targets].sort((a, b) =>
-            a.path.localeCompare(b.path),
-          ),
-        },
-      ];
+          targets: targets.sort((a, b) => a.path.localeCompare(b.path)),
+        });
+
+      return specs;
     })
     .sort(
       (a, b) =>

@@ -7,6 +7,9 @@ import {
   CatalogCache,
   catalogWatchTouches,
 } from "../../src/watcher/catalog-cache.js";
+import { CatalogWatchOwner } from "../../src/catalog-watch-owner.js";
+import { createHostWatcher } from "../../src/watcher/index.js";
+import { catalogWatchSchema } from "../../src/workspace-read-protocol.js";
 import { readMarkdownHeader } from "@omnyo/process-utils";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 
@@ -444,3 +447,58 @@ it("reads bounded frontmatter without retaining a large skill body", async () =>
     expect(await readMarkdownHeader(file)).toBe(header);
   });
 });
+
+it.runIf(process.platform === "darwin")(
+  "refreshes the catalog when a watched file link changes destinations",
+  async () => {
+    await fixture(async (root, cache) => {
+      const dir = path.join(root, "provider");
+      await fs.mkdir(dir);
+      const config = path.join(dir, "config.toml");
+      const a = path.join(root, "a");
+      const b = path.join(root, "b");
+      await fs.writeFile(a, "first");
+      await fs.writeFile(b, "second");
+      await fs.symlink(a, config);
+      const changed = vi.fn();
+
+      const owner = new CatalogWatchOwner(
+        createHostWatcher(),
+        () => cache.invalidate(),
+        changed,
+      );
+
+      const read = () =>
+        owner.read({ cwd: null, providerId: "test" }, async () => {
+          const snapshot = await cache.getSnapshot(
+            "config",
+            async (observe) => {
+              await observe(config);
+
+              return fs.readFile(config, "utf8");
+            },
+          );
+
+          return {
+            result: snapshot.value,
+            watches: snapshot.watches.map((watch) =>
+              catalogWatchSchema.parse(watch),
+            ),
+          };
+        });
+
+      try {
+        expect(await read()).toBe("first");
+        changed.mockClear();
+        await fs.unlink(config);
+        await fs.symlink(b, config);
+        await expect
+          .poll(() => changed.mock.calls.length, { timeout: 3000 })
+          .toBeGreaterThan(0);
+        expect(await read()).toBe("second");
+      } finally {
+        await owner.dispose();
+      }
+    });
+  },
+);

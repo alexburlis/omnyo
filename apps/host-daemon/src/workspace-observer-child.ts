@@ -71,7 +71,10 @@ setParcelWatcherBackend({
         if (
           error instanceof Error &&
           error.message.includes("inotify_add_watch") &&
-          !isMissingWatchPath(error.message)
+          !isMissingWatchPath(error.message) &&
+          !/(?:Permission denied|Operation not permitted|\bEACCES\b|\bEPERM\b)$/u.test(
+            error.message,
+          )
         )
           send({
             kind: "backend-failure",

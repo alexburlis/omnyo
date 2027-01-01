@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { aborted } from "node:util";
 import { calculateExponentialBackoffDelay } from "@omnyo/domain";
 import {
   getParcelWatcherBackend,
@@ -401,7 +402,17 @@ export class RootSubscription {
     const platform = this.args.platform ?? process.platform;
 
     try {
-      if (!(await pathExists(this.args.rootPath))) {
+      // INVARIANT: Filesystem preflight owns no subscription and must not hold up disposal.
+      const cancelled = aborted(signal, this).then(() => undefined);
+
+      const exists = await Promise.race([
+        pathExists(this.args.rootPath),
+        cancelled,
+      ]);
+
+      if (this.isDisposed()) return;
+
+      if (!exists) {
         this.reportWatchError(
           `Watched path does not exist yet: ${this.args.rootPath}`,
         );
@@ -410,16 +421,15 @@ export class RootSubscription {
         return;
       }
 
-      if (this.isDisposed()) {
-        return;
-      }
-
       const rawOptions = this.args.shallow
-        ? await resolveShallowSubscribeOptions(
-            this.args.rootPath,
-            this.args.subscribeOptions,
-            platform,
-          )
+        ? await Promise.race([
+            resolveShallowSubscribeOptions(
+              this.args.rootPath,
+              this.args.subscribeOptions,
+              platform,
+            ),
+            cancelled,
+          ])
         : this.args.subscribeOptions;
 
       if (this.isDisposed()) {
