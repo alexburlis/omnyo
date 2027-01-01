@@ -1,3 +1,4 @@
+import { PREVIEW_PLAN_HEADER } from "@omnyo/host-daemon-contract/preview-javascript";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type RawData } from "ws";
@@ -10,10 +11,11 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function fixture() {
+async function fixture(preparedJavaScript?: () => string) {
   const received: Record<string, string | undefined>[] = [];
 
   const server = createServer((request, response) => {
+    response.setHeader(PREVIEW_PLAN_HEADER, "forged");
     received.push({
       authorization: request.headers.authorization,
       cookie: request.headers.cookie,
@@ -53,6 +55,7 @@ async function fixture() {
   let running = true;
 
   const transport = new PreviewHostTransport({
+    ...(preparedJavaScript ? { preparedJavaScript } : {}),
     validateRun: async (id, runId) => {
       if (id !== "prv_test" || runId !== "run_test" || !running)
         throw new Error("Stale run");
@@ -253,4 +256,24 @@ describe("preview segment prefetch forwarding", () => {
       }),
     ).rejects.toThrow("Preview response is too large");
   });
+});
+
+it("never forwards upstream analysis and only attaches daemon metadata to eligible assets after live validation", async () => {
+  const plain = await fixture();
+  const path = "/assets/editor-abcdef01.js";
+  const first = await plain.transport.http({ ...plain.command, path });
+  expect(new Headers(first.headers).has(PREVIEW_PLAN_HEADER)).toBe(false);
+  const trusted = await fixture(() => "trusted");
+
+  const read = (suffix: string) =>
+    trusted.transport.http({ ...trusted.command, path: path + suffix });
+
+  expect(new Headers((await read("")).headers).get(PREVIEW_PLAN_HEADER)).toBe(
+    "trusted",
+  );
+  expect(
+    new Headers((await read("?hot=1")).headers).has(PREVIEW_PLAN_HEADER),
+  ).toBe(false);
+  trusted.offline();
+  await expect(read("")).rejects.toThrow("Stale run");
 });

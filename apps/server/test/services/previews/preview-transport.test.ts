@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as scripts from "@omnyo/host-daemon-contract/preview-javascript";
 import { Hono } from "hono";
 import { createNodeWebSocket } from "@hono/node-ws";
 import type { PreviewTransportCommand } from "@omnyo/host-daemon-contract";
@@ -15,7 +16,7 @@ afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
 
-async function fixture(accessTtlMs = 30000) {
+async function fixture(accessTtlMs = 30000, port = 4399) {
   const app = new Hono();
   app.onError((error) =>
     error instanceof ApiError
@@ -29,10 +30,11 @@ async function fixture(accessTtlMs = 30000) {
     hostId: "host_owner",
     sessionId: "session_owner",
     runId: "run_owner",
-    localUrl: "http://localhost:4399/compare/superwhisper",
+    localUrl: "http://localhost:" + port + "/compare/superwhisper",
   };
 
   const calls: PreviewTransportCommand[] = [];
+  let hold: Promise<void> | undefined;
   let resolveBindingCalls = 0;
   let validateBindingCalls = 0;
   let resolveBindingError: Error | null = null;
@@ -82,8 +84,13 @@ async function fixture(accessTtlMs = 30000) {
       },
       call: async (_binding, command) => {
         calls.push(command);
+        const result = response;
+        const pending = hold;
+        hold = undefined;
 
-        return response;
+        if (pending) await pending;
+
+        return result;
       },
       browserProblem: (context) =>
         browserRequestProblem(
@@ -130,6 +137,14 @@ async function fixture(accessTtlMs = 30000) {
     setValidateBindingError(error: Error | null) {
       validateBindingError = error;
     },
+    holdNextCall() {
+      let release!: () => void;
+      hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      return release;
+    },
     setResponse(value: typeof response) {
       response = value;
     },
@@ -140,6 +155,200 @@ async function fixture(accessTtlMs = 30000) {
 }
 
 describe("private preview transport access", () => {
+  it("uses only current matching host analysis and keeps it private across grants", async () => {
+    const f = await fixture(30000, scripts.PLAYGROUND_PORT);
+    const path = "/editor-a0b1c2d3.js";
+    const source = 'import "./a.js"; window.location.href';
+    const prepared = scripts.prepareJavaScript(source);
+
+    if (!prepared) throw new Error("No prepared script");
+
+    const read = async (
+      base: string,
+      value: string,
+      text = source,
+      header = scripts.PREVIEW_PLAN_HEADER,
+    ) => {
+      f.setResponse({
+        status: 200,
+        headers: [
+          ["content-type", "text/javascript"],
+          [header, value],
+        ],
+        bodyBase64: Buffer.from(text).toString("base64"),
+      });
+      const response = await f.app.request(base + path);
+      expect(response.status).toBe(200);
+      expect(response.headers.has(header)).toBe(false);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+
+      return response.text();
+    };
+
+    const parse = vi.spyOn(scripts, "analyzeJavaScript");
+
+    try {
+      const first = await read(f.contentBase, prepared.encoded);
+      expect(first).toContain(f.contentBase + "/a.js");
+      const next = (await (await f.mint()).json()) as { contentBase: string };
+      const second = await read(next.contentBase, prepared.encoded);
+      expect(second).toContain(next.contentBase + "/a.js");
+      expect(second).not.toContain(f.contentBase);
+      expect(parse).not.toHaveBeenCalled();
+      expect(await read(f.contentBase, "bad")).toBe(first);
+      expect(
+        await read(
+          f.contentBase,
+          prepared.encoded,
+          source,
+          "x-omnyo-preview-analysis-v0",
+        ),
+      ).toBe(first);
+      expect(
+        await read(
+          f.contentBase,
+          prepared.encoded,
+          source.replace("a.js", "b.js"),
+        ),
+      ).toContain(f.contentBase + "/b.js");
+      expect(parse).toHaveBeenCalledTimes(3);
+      f.changeRun();
+      expect((await f.app.request(f.contentBase + path)).ok).toBe(false);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it.each(["no-cache", "no-store", "replaced"])(
+    "keeps overlapping playground requests grant-bound and revalidates after a cold read (%s)",
+    async (mode) => {
+      const f = await fixture(30000, scripts.PLAYGROUND_PORT);
+      const path = "/editor-a0b1c2d3.js";
+      const read = () => f.app.request(f.contentBase + path);
+      f.setResponse({
+        status: 200,
+        headers: [
+          ["content-type", "text/javascript"],
+          ["etag", '"first"'],
+          ["cache-control", mode === "no-store" ? "no-store" : "no-cache"],
+        ],
+        bodyBase64: Buffer.from('import "./a.js"').toString("base64"),
+      });
+      const release = f.holdNextCall();
+      const first = read();
+      await vi.waitFor(() => expect(f.calls).toHaveLength(1));
+      const second = read();
+      const other = (await (await f.mint()).json()) as { contentBase: string };
+      const separate = await f.app.request(other.contentBase + path);
+
+      expect(await separate.text()).toContain(other.contentBase + "/a.js");
+      expect(f.getValidateBindingCalls()).toBe(3);
+      expect(f.calls).toHaveLength(2);
+
+      if (mode === "replaced") f.changeRun();
+      else if (mode === "no-cache")
+        f.setResponse({ status: 304, headers: [], bodyBase64: "" });
+      else
+        f.setResponse({
+          status: 200,
+          headers: [["content-type", "text/javascript"]],
+          bodyBase64: Buffer.from("updated()").toString("base64"),
+        });
+      release();
+      const initial = await (await first).text();
+      const next = await second;
+
+      if (mode === "replaced") {
+        expect(next.status).toBe(409);
+        expect(f.calls).toHaveLength(2);
+
+        return;
+      }
+
+      expect(f.calls).toHaveLength(3);
+      expect(f.calls[2]).toMatchObject({
+        headers: mode === "no-cache" ? [["if-none-match", '"first"']] : [],
+      });
+      expect(await next.text()).toBe(
+        mode === "no-cache" ? initial : "updated()",
+      );
+    },
+  );
+
+  it("reuses rewritten bundles only after validation within one grant and run", async () => {
+    const f = await fixture();
+    const path = "/editor-a0b1c2d3.css";
+    const read = () => f.app.request(f.contentBase + path);
+
+    const setCss = (version: string) =>
+      f.setResponse({
+        status: 200,
+        headers: [
+          ["content-type", "text/css"],
+          ["etag", `W/"${version}"`],
+          ["cache-control", "no-cache"],
+          ["vary", "Origin"],
+        ],
+        bodyBase64: Buffer.from(
+          `a{background:url("/${version}.png")}`,
+        ).toString("base64"),
+      });
+
+    setCss("first");
+    const initial = await (await read()).text();
+    expect(initial).toContain(f.contentBase + "/first.png");
+    f.setResponse({ status: 304, headers: [], bodyBase64: "" });
+    const cached = await read();
+    expect(f.calls.at(-1)).toMatchObject({
+      headers: [["if-none-match", 'W/"first"']],
+    });
+    expect(cached.status).toBe(200);
+    expect(cached.headers.get("cache-control")).toBe("no-store");
+    expect(cached.headers.get("content-type")).toBe("text/css");
+    expect(await cached.text()).toBe(initial);
+    setCss("second");
+    expect(await (await read()).text()).toContain("/second.png");
+
+    const next = (await (await f.mint()).json()) as {
+      contentBase: string;
+      runId: string;
+    };
+
+    expect(next.runId).toBe("run_owner");
+    const other = await f.app.request(next.contentBase + path);
+    expect(f.calls.at(-1)).toMatchObject({ headers: [] });
+    expect(await other.text()).toContain(next.contentBase + "/second.png");
+    await read();
+    expect(f.calls.at(-1)).toMatchObject({
+      headers: [["if-none-match", 'W/"second"']],
+    });
+    f.changeRun();
+    expect((await read()).status).toBe(409);
+    expect(f.calls).toHaveLength(5);
+    expect(f.getValidateBindingCalls()).toBe(6);
+  });
+
+  it.each([
+    ["/main.js", "no-cache"],
+    ["/app-a0b1c2d3.js?hot=1", "public"],
+    ["/app-a0b1c2d3.js", "private"],
+    ["/app-a0b1c2d3.js", "no-store"],
+  ])("bypasses conditional reuse for %s with %s", async (path, policy) => {
+    const f = await fixture();
+    f.setResponse({
+      status: 200,
+      headers: [
+        ["content-type", "text/javascript"],
+        ["cache-control", policy],
+        ["etag", '"v1"'],
+      ],
+      bodyBase64: "",
+    });
+    await f.app.request(f.contentBase + path);
+    await f.app.request(f.contentBase + path);
+    expect(f.calls.at(-1)).toMatchObject({ headers: [] });
+  });
+
   it("requires an Omnyo JSON origin for access and rejects launch data in that operation", async () => {
     const f = await fixture();
     expect((await f.mint("null")).status).toBe(403);

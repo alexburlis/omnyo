@@ -450,6 +450,7 @@ export async function createFixture(args: FixtureArgs = {}) {
       "omnyo-provider-bridge-worker.mjs",
       "omnyo-plugin-host-worker.mjs",
       "omnyo-file-search-worker.mjs",
+      "omnyo-preview-analysis-worker.mjs",
       "omnyo-process-launcher-worker.mjs",
       "omnyo-workspace-observer-child.mjs",
       "omnyo-workspace-read-child.mjs",

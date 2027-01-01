@@ -10,6 +10,11 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./preview-javascript": {
+      "source": "./src/preview-javascript.ts",
+      "types": "./src/preview-javascript.ts",
+      "default": "./src/preview-javascript.ts"
+    },
     "./host-artifact-signature": {
       "source": "./src/host-artifact-signature.ts",
       "types": "./src/host-artifact-signature.ts",
@@ -50,6 +55,8 @@
   "dependencies": {
     "@omnyo/domain": "workspace:*",
     "@omnyo/provider-bridge-protocol": "workspace:*",
+    "acorn": "8.19.2",
+    "acorn-walk": "8.3.5",
     "hono": "^4.13.28",
     "zod": "^4.6.7"
   },

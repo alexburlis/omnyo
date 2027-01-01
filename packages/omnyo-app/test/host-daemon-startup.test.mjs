@@ -38,6 +38,7 @@ beforeAll(async () => {
     "omnyo-provider-bridge-worker.mjs",
     "omnyo-plugin-host-worker.mjs",
     "omnyo-file-search-worker.mjs",
+    "omnyo-preview-analysis-worker.mjs",
     "omnyo-process-launcher-worker.mjs",
     "omnyo-workspace-observer-child.mjs",
     "omnyo-workspace-read-child.mjs",
@@ -97,6 +98,7 @@ afterAll(async () => {
 
 it.each([
   ["omnyo-file-search-worker.mjs", "file search worker"],
+  ["omnyo-preview-analysis-worker.mjs", "preview analysis worker"],
   ["omnyo-workspace-observer-child.mjs", "workspace observer child"],
   ["omnyo-workspace-read-child.mjs", "workspace read child"],
   ["omnyo-machine-monitor-child.mjs", "machine monitor child"],

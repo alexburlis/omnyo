@@ -22,6 +22,10 @@ import {
 } from "@/lib/fixed-panel-tabs-state";
 import { buildFileOpenerPanelTab } from "@/components/plugin/file-opener-tabs";
 import { usePluginDetailPanelState } from "@/components/plugin/plugin-detail-navigation";
+import {
+  useWarmManagedPreview,
+  takeWarmManagedPreview,
+} from "./warm-managed-preview";
 import { resetBrowserViewPersistence } from "./browserViewVisibilityCoordinator";
 import { getPanelTabHistoryKey } from "./recentlyClosedPanelTabs";
 import {
@@ -111,6 +115,169 @@ afterEach(() => {
   syncMocks.scheduleThreadTabsPersistence.mockClear();
   syncMocks.useThreadTabs.mockClear();
   delete window.omnyoDesktop;
+});
+
+describe("managed preview browser tabs", () => {
+  const binding = {
+    id: "prv_ready",
+    projectId: "p",
+    environmentId: "env1",
+    threadId: "thr_ready",
+    url: "http://localhost:61019/",
+    remoteUrl: "/preview/prv_ready/",
+    hostId: "other",
+    hostName: "Other",
+    createdAt: 0,
+  };
+
+  const url = new URL(binding.remoteUrl, window.location.href).href;
+
+  const online = {
+    state: "online" as const,
+    checkedAt: Date.now(),
+    runId: "ready",
+    detail: null,
+  };
+
+  function setup() {
+    vi.useFakeTimers();
+    const browser = createNoopDesktopBrowserApi();
+    const attach = vi.spyOn(browser, "attach");
+    const detach = vi.spyOn(browser, "detach");
+    window.omnyoDesktop = createOmnyoDesktopApi(
+      {
+        lastCheckedAt: null,
+        latestVersion: null,
+        pendingVersion: null,
+        platform: "macos",
+        updateAvailable: false,
+        updateDownloaded: false,
+        version: "0.0.0-test",
+      },
+      browser,
+    );
+
+    return { attach, detach };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it("adopts one hidden view on the first click and keeps it on repeat opens", () => {
+    const { attach, detach } = setup();
+    const { threadId, environmentId, remoteUrl } = binding;
+
+    const { result, unmount } = renderThreadHook(() => {
+      useWarmManagedPreview(binding, online, threadId, remoteUrl, true);
+      useWarmManagedPreview(binding, online, threadId, remoteUrl, true);
+
+      return useThreadFileTabsWithActiveTab({
+        panelStateId: threadId,
+        syncThreadId: threadId,
+        environmentId,
+        storageFiles: undefined,
+        terminalSessions: undefined,
+      });
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(attach).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId, url, visible: false }),
+    );
+    expect(result.current.browserTabs).toHaveLength(0);
+    expect(takeWarmManagedPreview("other", environmentId, url)).toBeNull();
+    expect(takeWarmManagedPreview(threadId, "elsewhere", url)).toBeNull();
+    expect(
+      takeWarmManagedPreview(threadId, environmentId, url + "other"),
+    ).toBeNull();
+
+    for (let i = 0; i < 2; i++) {
+      act(() => {
+        result.current.openTab({ kind: "browser", url });
+      });
+      expect(result.current.activeBrowserTab?.id).toBe(
+        attach.mock.calls[0]?.[0].tabId,
+      );
+      expect(result.current.browserTabs).toHaveLength(1);
+      const tabId = result.current.activeBrowserTab?.id;
+
+      if (!tabId) throw new Error("Missing browser tab");
+      act(() => {
+        result.current.updateBrowserTab({
+          tabId,
+          url: url + "?view=current&design=v1",
+          title: "Playground",
+        });
+      });
+    }
+
+    unmount();
+    expect(detach).not.toHaveBeenCalled();
+  });
+
+  it("skips arbitrary paths and inactive links, and releases stale or unclaimed views", () => {
+    const { attach, detach } = setup();
+    const { threadId, remoteUrl } = binding;
+
+    const view = renderThreadHook(
+      ({ href, visible, runId, owner }) =>
+        useWarmManagedPreview(
+          binding,
+          runId ? { ...online, runId } : null,
+          owner,
+          href,
+          visible,
+        ),
+      {
+        initialProps: {
+          href: remoteUrl + "action",
+          visible: true,
+          runId: "old",
+          owner: threadId,
+        },
+      },
+    );
+
+    const valid = {
+      href: remoteUrl,
+      visible: true,
+      runId: "old",
+      owner: threadId,
+    };
+
+    for (const change of [
+      { visible: false },
+      { owner: "foreign" },
+      { runId: "" },
+      { href: binding.url },
+    ]) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      view.rerender({ ...valid, ...change });
+    }
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(attach).not.toHaveBeenCalled();
+    view.rerender(valid);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    view.rerender({ ...valid, runId: "new" });
+    expect(detach).toHaveBeenCalledWith(attach.mock.calls[0]?.[0].tabId);
+    act(() => {
+      vi.advanceTimersByTime(55000);
+    });
+    expect(attach).toHaveBeenCalledTimes(2);
+    expect(detach).toHaveBeenCalledWith(attach.mock.calls[1]?.[0].tabId);
+    expect(
+      takeWarmManagedPreview(threadId, binding.environmentId, url),
+    ).toBeNull();
+  });
 });
 
 describe("useThreadFileTabs recently closed tabs", () => {

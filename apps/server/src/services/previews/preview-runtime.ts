@@ -1,5 +1,7 @@
-import { parse, type AnyNode, type Pattern } from "acorn";
-import { fullAncestor } from "acorn-walk";
+import {
+  analyzeJavaScript,
+  type PreviewOperation,
+} from "@omnyo/host-daemon-contract/preview-javascript";
 import { parse as parseHtml, type DefaultTreeAdapterMap } from "parse5";
 
 interface PreviewContentContext {
@@ -15,16 +17,19 @@ interface Edit {
 }
 
 function applyEdits(source: string, edits: Edit[]): string {
-  let result = source;
+  if (!edits.length) return source;
+  const parts: string[] = [];
   let boundary = source.length;
 
   for (const edit of edits.sort((a, b) => b.start - a.start || b.end - a.end)) {
     if (edit.end > boundary) continue;
-    result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+    parts.push(source.slice(edit.end, boundary), edit.text);
     boundary = edit.start;
   }
 
-  return result;
+  parts.push(source.slice(0, boundary));
+
+  return parts.reverse().join("");
 }
 
 function json(value: unknown): string {
@@ -58,222 +63,46 @@ export function previewContentUrl(
     : href;
 }
 
-function bindingNames(pattern: Pattern): string[] {
-  if (pattern.type === "Identifier") return [pattern.name];
+const staticEdits = {
+  map: "globalThis.__OMNYO_PREVIEW__.map(",
+  end: ")",
+  location: "globalThis.__OMNYO_PREVIEW__.location",
+  shorthand: "location:globalThis.__OMNYO_PREVIEW__.location",
+};
 
-  if (pattern.type === "RestElement") return bindingNames(pattern.argument);
-
-  if (pattern.type === "AssignmentPattern") return bindingNames(pattern.left);
-
-  if (pattern.type === "ArrayPattern")
-    return pattern.elements.flatMap((value) =>
-      value === null ? [] : bindingNames(value),
-    );
-
-  if (pattern.type === "ObjectPattern")
-    return pattern.properties.flatMap((value) =>
-      bindingNames(value.type === "RestElement" ? value.argument : value.value),
-    );
-
-  return [];
+// INVARIANT: Preserve Acorn's normalized identifier spelling for escaped receivers.
+function receiverName(identifier: string) {
+  return identifier.replace(
+    /\\u(?:\{([a-fA-F0-9]+)\}|([a-fA-F0-9]{4}))/gu,
+    (_escape, point: string | undefined, unit: string) =>
+      String.fromCodePoint(Number.parseInt(point ?? unit, 16)),
+  );
 }
 
-function scopeNode(node: AnyNode): boolean {
-  return [
-    "Program",
-    "BlockStatement",
-    "FunctionDeclaration",
-    "FunctionExpression",
-    "ArrowFunctionExpression",
-    "CatchClause",
-  ].includes(node.type);
-}
-
+// SAFETY: Resolve every URL with the current request. A plan contains source offsets and operations, never a capability or executable replacement.
 export function rewritePreviewJavaScript(
   source: string,
   context: PreviewContentContext,
+  operations: PreviewOperation[] = analyzeJavaScript(source),
 ): string {
-  const ast = parse(source, {
-    ecmaVersion: "latest",
-    sourceType: "module",
-    allowReturnOutsideFunction: true,
-    allowAwaitOutsideFunction: true,
-  });
+  const edits: Edit[] = [];
 
-  const scopes = new Map<AnyNode, Set<string>>();
-  const edits = new Map<string, Edit>();
+  for (const [start, end, kind, value] of operations) {
+    let text: string;
 
-  function bind(
-    ancestors: AnyNode[],
-    names: string[],
-    functionOnly = false,
-  ): void {
-    const scope = [...ancestors]
-      .reverse()
-      .find(
-        (node) =>
-          scopeNode(node) &&
-          (!functionOnly ||
-            (node.type !== "BlockStatement" && node.type !== "CatchClause")),
-      );
+    if (kind === "module") {
+      const href = previewContentUrl(value, context);
 
-    if (!scope) return;
-    const namesInScope = scopes.get(scope) ?? new Set<string>();
-    names.forEach((name) => namesInScope.add(name));
-    scopes.set(scope, namesInScope);
+      if (href === value) continue;
+      text = json(href);
+    } else if (kind === "source") text = json(context.sourceUrl.href);
+    else if (kind === "target")
+      text = `(globalThis.__OMNYO_PREVIEW__.locationTarget(${receiverName(source.slice(start, end))}))`;
+    else text = staticEdits[kind];
+    edits.push({ start, end, text });
   }
 
-  fullAncestor(ast, (node, _state, ancestors) => {
-    if (node.type === "VariableDeclarator") {
-      const parent = ancestors[ancestors.length - 2];
-      bind(
-        ancestors.slice(0, -1),
-        bindingNames(node.id),
-        parent?.type === "VariableDeclaration" && parent.kind === "var",
-      );
-    }
-
-    if (
-      node.type === "FunctionDeclaration" ||
-      node.type === "FunctionExpression" ||
-      node.type === "ArrowFunctionExpression"
-    ) {
-      bind(ancestors, node.params.flatMap(bindingNames));
-
-      if (node.id)
-        bind(
-          node.type === "FunctionDeclaration"
-            ? ancestors.slice(0, -1)
-            : ancestors,
-          [node.id.name],
-        );
-    }
-
-    if (node.type === "CatchClause" && node.param)
-      bind(ancestors, bindingNames(node.param));
-
-    if (node.type === "ImportDeclaration")
-      bind(
-        ancestors,
-        node.specifiers.map((specifier) => specifier.local.name),
-      );
-
-    if (node.type === "ClassDeclaration" && node.id)
-      bind(ancestors.slice(0, -1), [node.id.name]);
-  });
-
-  function unbound(name: string, ancestors: AnyNode[]): boolean {
-    return !ancestors.some((node) => scopes.get(node)?.has(name));
-  }
-
-  function edit(node: AnyNode, text: string): void {
-    edits.set(`${node.start}:${node.end}`, {
-      start: node.start,
-      end: node.end,
-      text,
-    });
-  }
-
-  fullAncestor(ast, (node, _state, ancestors) => {
-    const parent = ancestors[ancestors.length - 2];
-
-    if (node.type === "ImportExpression") {
-      edits.set(`import-prefix:${node.source.start}`, {
-        start: node.source.start,
-        end: node.source.start,
-        text: "globalThis.__OMNYO_PREVIEW__.map(",
-      });
-      edits.set(`import-suffix:${node.source.end}`, {
-        start: node.source.end,
-        end: node.source.end,
-        text: ")",
-      });
-    }
-
-    if (node.type === "MemberExpression") {
-      const property = node.computed
-        ? node.property.type === "Literal"
-          ? node.property.value
-          : null
-        : node.property.type === "Identifier"
-          ? node.property.name
-          : null;
-
-      if (property === "location" && node.object.type === "Identifier") {
-        const receiver = node.object;
-        const global = unbound(receiver.name, ancestors);
-
-        if (
-          global &&
-          ["window", "self", "globalThis", "document"].includes(receiver.name)
-        )
-          edit(node, "globalThis.__OMNYO_PREVIEW__.location");
-        else if (receiver.name !== "location" || !global)
-          edit(
-            receiver,
-            `(globalThis.__OMNYO_PREVIEW__.locationTarget(${receiver.name}))`,
-          );
-      }
-
-      if (
-        property === "url" &&
-        node.object.type === "MetaProperty" &&
-        node.object.meta.name === "import"
-      )
-        edit(node, json(context.sourceUrl.href));
-    }
-
-    if (
-      node.type === "Identifier" &&
-      node.name === "location" &&
-      unbound("location", ancestors)
-    ) {
-      const isKey =
-        (parent?.type === "MemberExpression" &&
-          parent.property === node &&
-          !parent.computed) ||
-        (parent?.type === "Property" &&
-          parent.key === node &&
-          !parent.computed &&
-          !parent.shorthand) ||
-        (parent?.type === "MethodDefinition" &&
-          parent.key === node &&
-          !parent.computed);
-
-      const isDeclaration =
-        (parent?.type === "VariableDeclarator" && parent.id === node) ||
-        parent?.type === "FunctionDeclaration" ||
-        parent?.type === "FunctionExpression" ||
-        parent?.type === "ArrowFunctionExpression" ||
-        parent?.type === "LabeledStatement" ||
-        parent?.type === "BreakStatement" ||
-        parent?.type === "ContinueStatement";
-
-      if (!isKey && !isDeclaration)
-        edit(
-          node,
-          parent?.type === "Property" && parent.shorthand
-            ? "location:globalThis.__OMNYO_PREVIEW__.location"
-            : "globalThis.__OMNYO_PREVIEW__.location",
-        );
-    }
-
-    if (node.type === "Literal" && typeof node.value === "string") {
-      const modulePath =
-        parent?.type === "ImportDeclaration" ||
-        parent?.type === "ExportNamedDeclaration" ||
-        parent?.type === "ExportAllDeclaration" ||
-        (parent?.type === "ImportExpression" && parent.source === node);
-
-      if (modulePath) {
-        const href = previewContentUrl(node.value, context);
-
-        if (href !== node.value) edit(node, json(href));
-      }
-    }
-  });
-
-  return applyEdits(source, [...edits.values()]);
+  return applyEdits(source, edits);
 }
 
 export function rewritePreviewCss(

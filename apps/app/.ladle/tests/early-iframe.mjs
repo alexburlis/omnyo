@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright-core";
+import { build, preview } from "vite";
+import { createPlaygroundAnalysis } from "../../../host-daemon/src/previews/playground-analysis.ts";
+import { PreviewHostTransport } from "../../../host-daemon/src/previews/preview-transport.ts";
+import { registerPreviewTransport } from "../../../server/src/services/previews/preview-transport.ts";
+
+const { Hono } = createRequire(
+  new URL("../../../server/package.json", import.meta.url),
+)("hono");
+
+const origin = "http://127.0.0.1:38886";
+
+const prompt =
+  "Can we split the sidebar work so the team can review it in parallel?";
+
+const root = resolve(import.meta.dirname, "../playground");
+
+const outDir = resolve(root, "../../dist/playground-check");
+
+async function check(browser, server, analysis, mode) {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 910 },
+  });
+
+  page.setDefaultTimeout(15000);
+  const failures = [];
+  const scripts = new Set();
+  const full = new Map();
+  const gate = Promise.withResolvers();
+  let requests = 0;
+  let frames = 0;
+  let blocked = false;
+
+  const host = new PreviewHostTransport({
+    getTarget: async () => ({
+      protocol: "http:",
+      hostname: "127.0.0.1",
+      port: server.httpServer.address().port,
+    }),
+    validateRun: async () => {},
+    preparedJavaScript: (_id, _run, bytes) => analysis.lookup(bytes),
+  });
+
+  const app = new Hono();
+
+  const service = registerPreviewTransport(
+    app,
+    {
+      browserProblem: () => null,
+      resolveBinding: async (id) => ({
+        id,
+        hostId: "host",
+        sessionId: "session",
+        runId: "run",
+        localUrl: "http://127.0.0.1:61019/",
+      }),
+      validateBinding: async (binding) => assert.equal(binding.runId, "run"),
+      call: async (_binding, command) => {
+        requests++;
+
+        if (command.path.startsWith("/api/") || command.method !== "GET") {
+          failures.push("Non-fixture request");
+          throw new Error("Non-fixture request");
+        }
+
+        if (command.path === "/current.html") frames++;
+
+        if (mode === "held" && /^\/index-[\w-]+\.js$/u.test(command.path)) {
+          blocked = true;
+          await gate.promise;
+        }
+
+        await delay(80);
+        const result = await host.http(command);
+
+        if (result.status === 200 && /\.(css|js)$/u.test(command.path)) {
+          full.set(command.path, (full.get(command.path) ?? 0) + 1);
+
+          if (
+            command.path.endsWith(".js") &&
+            analysis.lookup(Buffer.from(result.bodyBase64, "base64"))
+          )
+            scripts.add(command.path);
+        }
+
+        return result;
+      },
+    },
+    () => async (_c, next) => next(),
+  );
+
+  page.on("pageerror", (error) => failures.push(error.name));
+
+  try {
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+
+      if (url.origin !== origin) {
+        failures.push("External request");
+
+        return route.abort();
+      }
+
+      const result = await app.request(url.href, {
+        method: request.method(),
+        headers: request.headers(),
+        body: request.postData() ?? undefined,
+      });
+
+      const headers = Object.fromEntries(result.headers);
+
+      if (
+        !result.ok ||
+        headers["cache-control"] !== "no-store" ||
+        Object.keys(headers).some((key) =>
+          key.startsWith("x-omnyo-preview-analysis"),
+        )
+      )
+        failures.push("Unexpected response " + result.status);
+
+      if (page.isClosed()) return;
+      await route.fulfill({
+        status: result.status,
+        headers,
+        body: Buffer.from(await result.arrayBuffer()),
+      });
+    });
+
+    await page.addInitScript(
+      ({ fallback, text }) => {
+        if (fallback)
+          Object.defineProperty(Element.prototype, "moveBefore", {
+            value: undefined,
+          });
+
+        if (window === window.top) {
+          window.addEventListener("message", (event) => {
+            if (event.data !== "test:first-message") return;
+
+            const visible = () => {
+              if (document.getElementById("state")?.hidden)
+                window.firstMessageMs ??= performance.now();
+              else requestAnimationFrame(visible);
+            };
+
+            requestAnimationFrame(visible);
+          });
+        } else if (location.pathname.endsWith("/current.html")) {
+          const observer = new MutationObserver(() => {
+            const first = Array.from(
+              document.querySelectorAll("[data-message-column]"),
+            ).find((node) => node.textContent.includes(text));
+
+            if (!first) return;
+            observer.disconnect();
+
+            const seen = new IntersectionObserver((entries) => {
+              if (entries.some((entry) => entry.intersectionRatio > 0)) {
+                seen.disconnect();
+                window.top.postMessage("test:first-message", "*");
+              }
+            });
+
+            seen.observe(first);
+          });
+
+          observer.observe(document, { subtree: true, childList: true });
+        }
+      },
+      { fallback: mode === "serial", text: prompt },
+    );
+    const editor = page.frameLocator("#preview");
+    const chat = editor.frameLocator('iframe[title="Omnyo preview"]');
+    const open = origin + "/preview/fixture/";
+    await page.goto(open + (mode === "prototype" ? "?view=prototype" : ""), {
+      waitUntil: "commit",
+    });
+
+    if (mode === "prototype") {
+      await chat.locator("[data-atlas-map]").waitFor();
+      assert.equal(frames, 0);
+      await editor
+        .getByRole("button", { name: "Current app", exact: true })
+        .click();
+    }
+
+    await page
+      .waitForFunction(() => window.firstMessageMs > 0)
+      .catch(async (error) => {
+        console.log({
+          mode,
+          requests,
+          frames,
+          blocked,
+          failures,
+          prepared: scripts.size,
+        });
+
+        for (const frame of page.frames()) {
+          console.log(
+            await frame.evaluate(
+              (text) => ({
+                prompt: document.body?.innerText.includes(text),
+                columns: document.querySelectorAll("[data-message-column]")
+                  .length,
+                overlay: document.getElementById("state")?.hidden,
+                ready: document.readyState,
+              }),
+              prompt,
+            ),
+          );
+        }
+
+        throw error;
+      });
+
+    const elapsed = await page.evaluate(() =>
+      Math.round(window.firstMessageMs),
+    );
+
+    const message = chat.getByText(prompt, { exact: true }).first();
+    assert(await message.isVisible());
+
+    if (mode === "held") {
+      assert(blocked);
+      assert.equal(await editor.locator(".lab").count(), 0);
+      await message.evaluate((node) => {
+        window.retainedMessage = node;
+
+        const sample = () => {
+          if (!node.isConnected || !node.getClientRects().length)
+            window.lostMessage = true;
+          else requestAnimationFrame(sample);
+        };
+
+        requestAnimationFrame(sample);
+      });
+      gate.resolve();
+      await editor.locator(".lab-frame #playground-sample").waitFor();
+      assert(
+        await message.evaluate(
+          (node) => window.retainedMessage === node && !window.lostMessage,
+        ),
+      );
+      await editor.getByRole("button", { name: "Phone", exact: true }).click();
+      await editor.locator('.lab-frame[data-device="phone"]').waitFor();
+      await editor
+        .getByRole("button", { name: "Desktop", exact: true })
+        .click();
+      await editor
+        .getByRole("button", { name: "Prototype", exact: true })
+        .click();
+      await chat.locator("[data-atlas-map]").waitFor();
+      await editor
+        .getByRole("button", { name: "Current app", exact: true })
+        .click();
+
+      await message.waitFor({ state: "visible" });
+      assert(
+        await message.evaluate(
+          (node) =>
+            window.retainedMessage?.ownerDocument === node.ownerDocument,
+        ),
+      );
+    }
+
+    assert.equal(frames, 1);
+    assert.deepEqual(failures, []);
+    const duplicates = [...full.values()].filter((count) => count > 1).length;
+    console.log(
+      JSON.stringify({
+        mode,
+        elapsed,
+        requests,
+        frames,
+        prepared: scripts.size,
+        duplicates,
+      }),
+    );
+    assert(scripts.size > 30);
+    assert.equal(
+      duplicates,
+      0,
+      [...full]
+        .filter(([, n]) => n > 1)
+        .map(([asset]) => asset)
+        .join(","),
+    );
+
+    return elapsed;
+  } finally {
+    gate.resolve();
+    await page.close();
+    host.dispose();
+    await service.dispose();
+  }
+}
+
+async function run() {
+  const analysis = await createPlaygroundAnalysis();
+  let server, browser;
+
+  try {
+    process.env.OMNYO_PLAYGROUND_ANALYSIS_PIPE = analysis.pipe;
+
+    const options = {
+      root,
+      configFile: resolve(root, "vite.config.ts"),
+      build: { outDir },
+      logLevel: "error",
+    };
+
+    await build(options);
+    server = await preview({
+      ...options,
+      configFile: false,
+      publicDir: false,
+      appType: "mpa",
+      preview: { host: "127.0.0.1", port: 0, strictPort: true, cors: false },
+    });
+    browser = await chromium.launch({
+      channel: "chrome",
+      chromiumSandbox: true,
+      headless: true,
+    });
+    console.log("Chromium", browser.version());
+    await check(browser, server, analysis, "held");
+    await check(browser, server, analysis, "prototype");
+    const times = { serial: [], early: [] };
+
+    for (let i = 0; i < 5; i++) {
+      for (const mode of i % 2 === 0
+        ? ["serial", "early"]
+        : ["early", "serial"]) {
+        times[mode].push(await check(browser, server, analysis, mode));
+      }
+    }
+
+    for (const [mode, values] of Object.entries(times))
+      console.log(mode, "median ms", values.sort((a, b) => a - b)[2]);
+  } finally {
+    await browser?.close();
+    server?.httpServer?.closeAllConnections?.();
+    await server?.close();
+    analysis.close();
+  }
+}
+
+run().then(
+  () => process.exit(0),
+  (error) => {
+    console.error(
+      error.name,
+      String(error.message)
+        .replace(/\/preview-content\/[^/\s]+\/[^/\s]+/gu, "[private]")
+        .slice(0, 600),
+      error.stack
+        ?.split("\n")
+        .filter((line) => line.includes("early-iframe.mjs:"))
+        .slice(0, 3),
+    );
+    process.exit(1);
+  },
+);

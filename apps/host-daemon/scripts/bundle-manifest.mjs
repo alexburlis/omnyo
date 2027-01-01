@@ -73,6 +73,17 @@ export const bundleTargets = [
   {
     banner: NODE_ESM_REQUIRE_BANNER,
     entryPoint: resolve(
+      packageRoot,
+      "src",
+      "previews",
+      "preview-analysis-worker.ts",
+    ),
+    label: "preview analysis worker",
+    outfile: resolve(packageRoot, "dist", "omnyo-preview-analysis-worker.mjs"),
+  },
+  {
+    banner: NODE_ESM_REQUIRE_BANNER,
+    entryPoint: resolve(
       workspaceRoot,
       "packages",
       "process-utils",

@@ -1,3 +1,8 @@
+import { PLAYGROUND_PORT } from "@omnyo/host-daemon-contract/preview-javascript";
+import {
+  createPlaygroundAnalysis,
+  type PlaygroundAnalysis,
+} from "./playground-analysis.js";
 import { randomUUID } from "node:crypto";
 import { get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
@@ -31,6 +36,7 @@ interface PreviewRun {
   failure: string | null;
   stopping: boolean;
   notifiedExit: boolean;
+  analysis: PlaygroundAnalysis | undefined;
 }
 
 interface ManagedPreviewManagerOptions {
@@ -258,6 +264,15 @@ export class ManagedPreviewManager {
     return operation;
   }
 
+  preparedJavaScript(previewId: string, runId: string, bytes: Buffer) {
+    const run = this.runs.get(previewId);
+
+    if (run?.runId === runId && !run.stopping && childIsRunning(run.child))
+      return run.analysis?.lookup(bytes);
+
+    return undefined;
+  }
+
   async resolveTarget(
     previewId: string,
     runId: string,
@@ -359,6 +374,8 @@ export class ManagedPreviewManager {
     await Promise.all(this.ports.values());
     await Promise.all(
       [...this.runs.values()].map(async (run) => {
+        run.analysis?.close();
+
         if (childIsRunning(run.child)) {
           run.stopping = true;
           const stopped = await createProcessStop(run.child)();
@@ -656,12 +673,27 @@ export class ManagedPreviewManager {
 
       let child: PreviewChild;
 
+      const playground =
+        preview.port === PLAYGROUND_PORT &&
+        preview.argv.some(
+          (arg) =>
+            arg === "design:play" ||
+            arg.endsWith(".ladle/playground/serve.mjs"),
+        );
+
+      const analysis = playground
+        ? await createPlaygroundAnalysis().catch(() => undefined)
+        : undefined;
+
       try {
         const env = operationEnvironment(
           contributedEnv,
           previewBaseEnvironment(this.options.shellEnv()),
         );
 
+        delete env.OMNYO_PLAYGROUND_ANALYSIS_PIPE;
+
+        if (analysis) env.OMNYO_PLAYGROUND_ANALYSIS_PIPE = analysis.pipe;
         child = spawnPortableOutputProcess({
           command,
           args,
@@ -670,6 +702,8 @@ export class ManagedPreviewManager {
           detached: process.platform !== "win32",
         });
       } catch {
+        analysis?.close();
+
         return status(
           "error",
           current,
@@ -685,6 +719,7 @@ export class ManagedPreviewManager {
         failure: null,
         stopping: false,
         notifiedExit: false,
+        analysis,
       };
 
       const notifyUnexpectedStop = (nextStatus: ManagedPreviewStatus): void => {
@@ -704,6 +739,8 @@ export class ManagedPreviewManager {
       child.stdout.resume();
       child.stderr.resume();
       child.once("error", () => {
+        analysis?.close();
+
         if (!run.stopping) {
           run.failure = "The registered preview command could not start.";
         }
@@ -712,6 +749,7 @@ export class ManagedPreviewManager {
         notifyUnexpectedStop(status("error", run, run.failure));
       });
       child.once("exit", (code) => {
+        analysis?.close();
         invalidatePreviewListenerSnapshot();
 
         if (!run.stopping && code !== 0 && code !== null)

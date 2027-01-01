@@ -109,6 +109,8 @@ const url = new URL(input);
 
 url.searchParams.delete("design");
 
+url.searchParams.set("view", "prototype");
+
 const browser = await chromium.launch({
   channel: "chrome",
   chromiumSandbox: true,

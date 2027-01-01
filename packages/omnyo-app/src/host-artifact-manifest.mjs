@@ -12,6 +12,10 @@ export const HOST_DAEMON_CHILD_BUNDLE_ENTRIES = Object.freeze([
     label: "file search worker",
   }),
   Object.freeze({
+    file: "omnyo-preview-analysis-worker.mjs",
+    label: "preview analysis worker",
+  }),
+  Object.freeze({
     file: "omnyo-process-launcher-worker.mjs",
     label: "process launcher worker",
   }),
