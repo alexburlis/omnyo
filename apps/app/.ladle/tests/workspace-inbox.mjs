@@ -6,6 +6,13 @@ const upload = 6;
 
 const question = "Omnyo Sentry Auto-Solve";
 
+const sentryPrompt = "Should I add a regression test and prepare a fix?";
+
+const followUp = "Should I include the edge cases in the next check?";
+
+const decision = (page) =>
+  page.getByRole("region", { name: "Needs you", exact: true });
+
 function inbox(page) {
   const list = page.locator("[data-flow-list]");
   const rows = list.locator("[data-sidebar-thread-id]");
@@ -23,7 +30,10 @@ function inbox(page) {
       .getByRole("button", { name, exact: true });
 
   const history = page.locator("[data-timeline-row-list='top-level']");
-  const editor = page.getByRole("textbox", { name: "Ask a follow-up" });
+
+  const editor = page.getByRole("textbox", {
+    name: /^(Your answer|Ask a follow-up)$/,
+  });
 
   const ids = async () => {
     const result = await rows.evaluateAll((items) =>
@@ -57,62 +67,91 @@ export async function checkWorkspaceInbox(run, expect) {
     );
   }
 
-  await check("I01", async ({ list, row, group, ids }) => {
-    const headings = list.locator("section > button[aria-expanded]");
-    await expect(headings).toHaveCount(6);
+  await check(
+    "I01",
+    async ({ list, row, group, ids, history, editor }, page) => {
+      const prompt = decision(page).getByRole("heading", {
+        name: sentryPrompt,
+      });
 
-    const names = [
-      "Needs you",
-      "Bots",
-      "Results",
-      "Working",
-      "Waiting",
-      "Shelf",
-    ];
-
-    for (const [index, name] of names.entries()) {
-      await expect(headings.nth(index)).toContainText(name);
-      await expect(headings.nth(index)).toHaveAttribute(
-        "aria-expanded",
-        String(index < 3),
+      await expect(prompt).toBeVisible();
+      await expect(prompt).toHaveCSS("font-size", "20px");
+      await expect(history).not.toContainText(sentryPrompt);
+      await expect(history).toContainText("I found 12 crashes");
+      await expect(editor).toHaveAccessibleName("Your answer");
+      await expect(group("Needs you").locator(".op-group-count")).toHaveText(
+        "3",
       );
-    }
+      await expect(
+        row(sentry).locator("[data-icon=CircleQuestion]"),
+      ).toBeVisible();
+      const headings = list.locator("section > button[aria-expanded]");
+      await expect(headings).toHaveCount(6);
 
-    await expect(group("Needs you").getByText(question)).toBeVisible();
-    await expect(row(sentry).getByText("BOT", { exact: true })).toBeVisible();
-    await expect(row(sentry).getByText("now", { exact: true })).toBeVisible();
-    await expect(row(upload)).toContainText(
-      "Should retries include large files?",
-    );
-    await expect(row(10)).toHaveAttribute("data-status", "Failed");
-    await expect(row(5)).toHaveAttribute("data-unread", "true");
-    assert.deepEqual((await ids()).slice(0, 3), [sentry, upload, 10]);
-  });
-  await check("I02", async ({ action, editor, history, row, group, list }) => {
-    const draft = "Keep this note for my next reply.";
-    await editor.fill(draft);
-    const timeline = await history.elementHandle();
-    const field = await editor.elementHandle();
-    await action("Yes, go ahead").click();
-    await expect(row(sentry)).toHaveAttribute("data-status", "Working");
-    await expect(group("Bots").getByText(question)).toBeVisible();
-    await expect(list).toHaveAttribute("data-flow-list", "Inbox");
-    await expect(row(sentry)).toHaveAttribute("aria-current", "page");
-    await expect(history).toContainText("Investigate the new crash");
-    await expect(history).toContainText("Yes, go ahead.");
-    await expect(editor).toHaveValue(draft);
-    assert(await timeline.evaluate((element) => element.isConnected));
-    assert(await field.evaluate((element) => element.isConnected));
-  });
-  await check("I03", async ({ row, group, action, history }) => {
+      const names = [
+        "Needs you",
+        "Bots",
+        "Results",
+        "Working",
+        "Waiting",
+        "Shelf",
+      ];
+
+      for (const [index, name] of names.entries()) {
+        await expect(headings.nth(index)).toContainText(name);
+        await expect(headings.nth(index)).toHaveAttribute(
+          "aria-expanded",
+          String(index < 3),
+        );
+      }
+
+      await expect(group("Needs you").getByText(question)).toBeVisible();
+      await expect(row(sentry).getByText("BOT", { exact: true })).toBeVisible();
+      await expect(row(sentry).getByText("now", { exact: true })).toBeVisible();
+      await expect(row(upload)).toContainText(
+        "Should retries include large files?",
+      );
+      await expect(row(10)).toHaveAttribute("data-status", "Failed");
+      await expect(row(5)).toHaveAttribute("data-unread", "true");
+      assert.deepEqual((await ids()).slice(0, 3), [sentry, upload, 10]);
+    },
+  );
+  await check(
+    "I02",
+    async ({ action, editor, history, row, group, list }, page) => {
+      const draft = "Keep this note for my next reply.";
+      await editor.fill(draft);
+      const timeline = await history.elementHandle();
+      const field = await editor.elementHandle();
+      await action("Yes, go ahead").click();
+      await expect(row(sentry)).toHaveAttribute("data-status", "Working");
+      await expect(group("Bots").getByText(question)).toBeVisible();
+      await expect(list).toHaveAttribute("data-flow-list", "Inbox");
+      await expect(row(sentry)).toHaveAttribute("aria-current", "page");
+      await expect(history).toContainText("Investigate the new crash");
+      await expect(history).toContainText("Yes, go ahead.");
+      await expect(history).toContainText(sentryPrompt);
+      await expect(decision(page)).toHaveCount(0);
+      await expect(group("Needs you").locator(".op-group-count")).toHaveText(
+        "2",
+      );
+      await expect(editor).toHaveValue(draft);
+      assert(await timeline.evaluate((element) => element.isConnected));
+      assert(await field.evaluate((element) => element.isConnected));
+    },
+  );
+  await check("I03", async ({ row, group, action, history }, page) => {
     await action("Yes, go ahead").click();
     await action("Ask again").click();
     await expect(group("Needs you").getByText(question)).toBeVisible();
-    await expect(history).toContainText("Should I include the edge cases");
+    await expect(decision(page)).toContainText(followUp);
+    await expect(history).not.toContainText(followUp);
     await action("No, leave it as is").click();
     await expect(row(sentry)).toHaveAttribute("data-status", "Results");
     await expect(group("Bots").getByText(question)).toBeVisible();
+    await expect(history).toContainText(followUp);
     await expect(history).toContainText("Left unchanged at your request.");
+    await expect(decision(page)).toHaveCount(0);
     await expect(action("Finish")).toHaveCount(0);
   });
   await check("I04", async ({ row, editor, group, history, action }) => {
@@ -260,5 +299,75 @@ export async function checkWorkspaceInbox(run, expect) {
     assert.deepEqual(await ids(), before);
     await expect(row(7)).toHaveAttribute("aria-current", "page");
     await expect(row(7)).toHaveAttribute("data-unread", "false");
+  });
+
+  for (const id of ["I11", "I12"]) {
+    await run(
+      id,
+      async (page) => {
+        const panel = decision(page);
+        const { action, editor } = inbox(page);
+        await expect(panel).toBeInViewport({ ratio: 0.99 });
+        await expect(panel.getByRole("heading")).toHaveText(sentryPrompt);
+        await expect(editor).toBeInViewport({ ratio: 0.99 });
+        await expect(
+          panel.getByRole("button", { name: "Open sidebar" }),
+        ).toBeInViewport();
+
+        for (const name of ["Yes, go ahead", "No, leave it as is"]) {
+          const answer = action(name);
+          await expect(answer).toBeInViewport({ ratio: 0.99 });
+          await answer.tap({ trial: true });
+          assert(
+            await answer.evaluate(
+              (el) =>
+                el.clientHeight >= 42 && el.scrollWidth <= el.clientWidth + 1,
+            ),
+          );
+        }
+
+        if (id === "I12") {
+          await action("Yes, go ahead").tap();
+          await expect(panel).toHaveCount(0);
+          await action("Ask again").tap();
+          await expect(panel).toContainText(followUp);
+          await expect(panel).toBeInViewport({ ratio: 0.99 });
+        }
+      },
+      "inbox",
+    );
+  }
+
+  await check("I13", async ({ action, editor, history, row }, page) => {
+    const draft = "Yes, go ahead.";
+    await editor.fill(draft);
+    await action("Yes, go ahead").focus();
+    await page.keyboard.press("Enter");
+    await expect(row(sentry)).toHaveAttribute("data-status", "Working");
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue(draft);
+    await expect(history).toContainText(draft);
+    await action("Fail").click();
+    await expect(decision(page)).toHaveCount(0);
+    await expect(action("Retry")).toBeInViewport();
+    await expect(editor).toHaveValue(draft);
+  });
+
+  await check("I14", async ({ row, action, editor, history }, page) => {
+    await row(upload).click();
+    const card = decision(page);
+    const prompt = "Should retries include large files?";
+    await expect(card).toContainText(prompt);
+    await expect(history).not.toContainText(prompt);
+    await editor.fill("Only over Wi-Fi.");
+    await page
+      .getByRole("button", { name: "Archive chat", exact: true })
+      .click();
+    await expect(card).toHaveCount(0);
+    await expect(history).toContainText(prompt);
+    await action("Restore").click();
+    await expect(card).toContainText(prompt);
+    await expect(history).not.toContainText(prompt);
+    await expect(editor).toHaveValue("Only over Wi-Fi.");
   });
 }

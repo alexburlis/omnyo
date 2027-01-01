@@ -27,7 +27,13 @@ describe("Inbox playground", () => {
     expect(placement(rows, bot.id)).toEqual(["Needs you"]);
     expect(advance(rows, bot.id, { send: "  " }, bot.id, 0)).toBe(rows);
     const working = advance(rows, bot.id, { send: "Yes" }, bot.id, 0);
-    expect(working[0]?.flow?.messages).toEqual([{ from: "user", text: "Yes" }]);
+    expect(working[0]?.flow?.messages).toEqual([
+      {
+        from: "assistant",
+        text: "Should I add a regression test and prepare a fix?",
+      },
+      { from: "user", text: "Yes" },
+    ]);
     expect(working[0]?.flow?.finishAt).toBe(8000);
     expect(placement(working, bot.id)).toEqual(["Bots"]);
 
@@ -54,6 +60,42 @@ describe("Inbox playground", () => {
 
     expect(declined[0]?.flow?.phase).toBe("Results");
     expect(declined[0]?.flow?.finishAt).toBeUndefined();
+  });
+  it("keeps a matching draft and files when answering with a button", () => {
+    const chat = inboxChats()[0]!;
+    chat.draft = "Yes, go ahead.";
+    chat.setup = {
+      project: chat.project,
+      machine: "Mac Pro",
+      branch: "main",
+      model: "Sample",
+      mode: "Chat",
+      fast: false,
+      permissions: "Ask",
+      files: ["frame.png"],
+    };
+
+    const answered = advance(
+      [chat],
+      chat.id,
+      { send: chat.draft, quickReply: true },
+      chat.id,
+      0,
+    )[0]!;
+
+    expect(answered.draft).toBe(chat.draft);
+    expect(answered.setup?.files).toEqual(["frame.png"]);
+
+    const typed = advance(
+      [chat],
+      chat.id,
+      { send: chat.draft },
+      chat.id,
+      0,
+    )[0]!;
+
+    expect(typed.draft).toBe("");
+    expect(typed.setup?.files).toEqual([]);
   });
   it("preserves chronology through reading, shelving and restoring", () => {
     const rows = inboxChats();

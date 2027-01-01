@@ -438,7 +438,19 @@ function Workspace({
     const chat = threads.find((row) => workspaceId(row) === id);
 
     if (!chat) return null;
-    const dispatch = (event: FlowEvent) => act(chat.id, event);
+
+    const dispatch = (event: FlowEvent) => {
+      if (
+        typeof event === "object" &&
+        event.quickReply &&
+        selected === chat.id &&
+        document.activeElement?.matches(":focus-visible")
+      ) {
+        editor.current?.focus({ preventScroll: true });
+      }
+
+      act(chat.id, event);
+    };
 
     return (
       <div className="op-reply-footer" data-workspace-footer="">
@@ -497,8 +509,11 @@ function Workspace({
           </div>
         )}
         <div className="flex items-center gap-1">
-          <MobileSidebar />
-          <FlowActions chat={chat} dispatch={dispatch} />
+          <FlowActions
+            chat={chat}
+            dispatch={dispatch}
+            sidebar={<MobileSidebar />}
+          />
         </div>
         {!chat.archived && (
           <Reply

@@ -136,6 +136,10 @@ const windows = {
   I08: [1354, 910],
   I09: [1354, 910],
   I10: [1354, 910],
+  I11: [320, 568],
+  I12: [390, 380],
+  I13: [1150, 720],
+  I14: [1240, 780],
 };
 
 export async function checkWorkspace(browser, url, expect) {

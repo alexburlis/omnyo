@@ -17,6 +17,12 @@ To check a change to an existing menu, open it in both views with defaults selec
 - **Bots** contains automation and plugin runs across projects. Bot questions and failures enter **Needs you** only. Non-actionable runs remain in the Inbox **Bots** group unless shelved or archived.
 - **Current app** uses the web routes and local shell fixtures. The focused component samples remain available under Studies. They exercise individual controls independently of the combined workspace.
 
+## When a run needs an answer
+
+[Open Inbox](http://127.0.0.1:61019/?composer=inbox) and select the Sentry question. A blocking question sits above the reply field with two choices. Type a different answer in the field or choose a button to keep your draft for later. The pending question appears once and joins the conversation history when you respond. The same interaction works in ordinary chats and Bots.
+
+The amber question mark indicates a decision even after the chat is read. A failed run has a red Retry action instead. Waiting for an external event and optional prompts keep their smaller controls.
+
 ## Coverage changes
 
 The earlier sidebar grouped pinned and dated rows. **S11** now checks that starting a chat places it first in a single ordinary list. **S01–S07** and **S12–S16** use the same parent and history in this list. **S08** uses an empty sample project. **S17** checks the details control with less available width. **S23** uses the fixed Archived toggle. **I06**, **I07** and **I10** check ordering after read, shelf and archive changes. The model tests additionally check restoration of an independently archived child.
@@ -162,3 +168,7 @@ The final column marks the 27 cases that required a design correction during the
 | I08 | Project switch while editing |
 | I09 | Ordinary reply, manual failure, retry and result |
 | I10 | Undo while preserving selection and order |
+| I11 | Blocking question and both choices fit a 320 px phone |
+| I12 | A second blocking question fits above the keyboard after a touch response |
+| I13 | Keyboard approval preserves a matching draft through failure and retry availability |
+| I14 | Archive and restore move the pending question between the transcript and reply area |

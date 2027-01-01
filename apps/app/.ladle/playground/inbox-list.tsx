@@ -1,4 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
+import { Alert } from "@omnyo/shared-ui/alert";
+import { QuestionPromptText } from "@omnyo/shared-ui/question-form";
+import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { ThreadActionsContextMenu } from "@/components/thread/ThreadActionsMenu";
 import { threadListEntryActionTarget } from "@/lib/thread-actions/thread-action-target";
 import { listEntry } from "./workspace-fixtures";
@@ -140,7 +143,11 @@ function Row({
 }) {
   const flow = chat.flow!;
   const unread = !!flow.unread;
-  const state = flow.shelf ? "Shelf" : flow.phase;
+
+  const state =
+    flow.shelf && flow.phase !== "Needs you" && flow.phase !== "Failed"
+      ? "Shelf"
+      : flow.phase;
 
   const relation =
     chat.parent !== undefined
@@ -234,15 +241,23 @@ function Row({
                   className="size-1.5 shrink-0 rounded-full bg-success-foreground"
                 />
               )}
-              {!chat.archived &&
+              {!chat.archived && flow.phase === "Needs you" ? (
+                <span className="op-question-mark">
+                  <ThreadStatusGlyph
+                    indicator="waiting-for-input"
+                    size="compact"
+                  />
+                </span>
+              ) : (
+                !chat.archived &&
                 flow.phase !== "Results" &&
-                !(unread && flow.phase === "Working") &&
-                !(view === "Inbox" && flow.phase === "Needs you") && (
+                !(unread && flow.phase === "Working") && (
                   <StatusDot
                     tone={tones[flow.phase]}
                     spin={flow.phase === "Working"}
                   />
-                )}
+                )
+              )}
               <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
                 {chat.time}
               </span>
@@ -447,6 +462,7 @@ export function InboxList({
                   <section key={label} className="mb-0.5">
                     <button
                       className="op-feed-heading"
+                      data-needs-you={label === "Needs you" || undefined}
                       type="button"
                       aria-expanded={open}
                       disabled={searching}
@@ -464,16 +480,12 @@ export function InboxList({
                         className={cn("size-3", open && "rotate-90")}
                       />
                       <span className="ml-auto inline-flex items-center gap-1.5">
-                        {label === "Needs you" ? (
-                          <span className="size-1.5 rounded-full bg-status-needs-you" />
-                        ) : (
-                          unread > 0 && (
-                            <span className="text-[11px] font-medium text-success-foreground">
-                              {unread} unread
-                            </span>
-                          )
+                        {unread > 0 && (
+                          <span className="text-[11px] font-medium text-success-foreground">
+                            {unread} unread
+                          </span>
                         )}
-                        {items.length}
+                        <span className="op-group-count">{items.length}</span>
                       </span>
                     </button>
                     {open && items.map((chat) => render(chat))}
@@ -485,22 +497,101 @@ export function InboxList({
   );
 }
 
-export function FlowActions({
-  chat,
-  dispatch,
-}: {
+type FlowActionProps = {
   chat: Chat;
   dispatch: (event: FlowEvent) => void;
-}) {
+  sidebar: React.ReactNode;
+};
+
+function BlockingQuestion({ chat, dispatch, sidebar }: FlowActionProps) {
   const flow = chat.flow!;
 
-  if (!chat.prompt && !flow.messages.length && !chat.archived) return null;
-  const running = flow.phase === "Working";
-  const failed = flow.phase === "Failed";
-  const needs = flow.phase === "Needs you";
+  return (
+    <Alert
+      data-flow-actions=""
+      data-blocking-question=""
+      className="op-question"
+      role="region"
+      aria-label="Needs you"
+      variant="warning"
+    >
+      <div className="op-question-heading">
+        {sidebar}
+        <Icon name="CircleQuestion" aria-hidden="true" />
+        Needs you
+        <span>{flow.bot ? "Bot paused" : "Chat paused"}</span>
+      </div>
+      <div className="op-question-text" aria-live="polite" aria-atomic="true">
+        <QuestionPromptText
+          size="comfortable"
+          as="h2"
+          question={{
+            id: String(chat.id),
+            prompt: flow.summary,
+            shortLabel: "Needs you",
+            multiSelect: false,
+            allowFreeText: true,
+            options: [],
+          }}
+        />
+      </div>
+      <div className="op-question-options">
+        <Button
+          type="button"
+          onClick={() => dispatch({ send: "Yes, go ahead.", quickReply: true })}
+        >
+          <Icon name="Check" aria-hidden="true" />
+          Yes, go ahead
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() =>
+            dispatch({
+              send: "No, leave it as is.",
+              decline: true,
+              quickReply: true,
+            })
+          }
+        >
+          No, leave it as is
+        </Button>
+      </div>
+    </Alert>
+  );
+}
+
+export function FlowActions(props: FlowActionProps) {
+  const { chat, dispatch, sidebar } = props;
+  const flow = chat.flow!;
+
+  if (!chat.archived && flow.phase === "Needs you")
+    return <BlockingQuestion {...props} />;
+
+  if (!chat.prompt && !flow.messages.length && !chat.archived) return sidebar;
 
   return (
-    <div className="flex flex-col gap-3" data-flow-actions="">
+    <>
+      {sidebar}
+      <FlowStatus chat={chat} dispatch={dispatch} />
+    </>
+  );
+}
+
+function FlowStatus({
+  chat,
+  dispatch,
+}: Pick<FlowActionProps, "chat" | "dispatch">) {
+  const flow = chat.flow!;
+  const running = flow.phase === "Working";
+  const failed = flow.phase === "Failed";
+
+  return (
+    <div
+      className="flex flex-col gap-3"
+      data-flow-actions=""
+      data-flow-status={chat.archived ? "Archived" : flow.phase}
+    >
       <div
         className={
           running && !chat.archived && !flow.shelf
@@ -515,7 +606,7 @@ export function FlowActions({
         />
         {chat.archived
           ? "Archived"
-          : flow.shelf
+          : flow.shelf && !failed
             ? "On the shelf"
             : flow.phase === "Results"
               ? "Completed"
@@ -535,25 +626,6 @@ export function FlowActions({
         </Button>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          {needs && (
-            <>
-              <Button
-                size="sm"
-                onClick={() => dispatch({ send: "Yes, go ahead." })}
-              >
-                Yes, go ahead
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  dispatch({ send: "No, leave it as is.", decline: true })
-                }
-              >
-                No, leave it as is
-              </Button>
-            </>
-          )}
           {(failed || flow.phase === "Waiting") && (
             <Button size="sm" onClick={() => dispatch("resume")}>
               {failed ? "Retry" : "Resume"}

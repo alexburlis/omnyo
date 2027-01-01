@@ -58,7 +58,12 @@ export const inboxProjects = [
 ];
 
 export function initialFlow(phase: Phase, summary: string): Flow {
-  return { phase, summary, messages: [] };
+  return {
+    phase,
+    summary,
+    messages:
+      phase === "Needs you" ? [{ from: "assistant", text: summary }] : [],
+  };
 }
 
 // INVARIANT: Fixtures start in activity order. Only conversation events move a row to the front.
@@ -72,7 +77,7 @@ export function inboxChats(): Chat[] {
     phase: Phase,
     summary: string,
     prompt: string,
-    options: Partial<Flow> = {},
+    { context, ...options }: Partial<Flow> & { context?: string } = {},
     archived = false,
   ) {
     rows.push({
@@ -81,7 +86,7 @@ export function inboxChats(): Chat[] {
       title,
       time,
       prompt,
-      reply: summary,
+      reply: phase === "Needs you" ? (context ?? "") : summary,
       draft: "",
       sent: [],
       tone: "neutral",
@@ -95,9 +100,13 @@ export function inboxChats(): Chat[] {
     "Omnyo Sentry Auto-Solve",
     "now",
     "Needs you",
-    "I found 12 crashes when reopening a draft. The editor tries to restore the cursor before the text loads.\n\nShould I add a regression test and prepare a fix?",
+    "Should I add a regression test and prepare a fix?",
     "Investigate the new crash in the draft editor.",
-    { bot: true },
+    {
+      bot: true,
+      context:
+        "I found 12 crashes when reopening a draft. The editor tries to restore the cursor before the text loads.",
+    },
   );
   add(
     "Omnyo",
@@ -141,6 +150,7 @@ export function inboxChats(): Chat[] {
     "Needs you",
     "Should retries include large files?",
     "Check retry behavior when the connection drops.",
+    { context: "The upload retry currently skips files over 100 MB." },
   );
   add(
     "Beacon",
@@ -355,7 +365,7 @@ export type FlowEvent =
   | "shelf"
   | "read"
   | "archive"
-  | { send: string; decline?: boolean };
+  | { send: string; decline?: boolean; quickReply?: boolean };
 
 const updates = {
   finish: ["Results", "Finished the checks. The result is ready to review."],
@@ -453,6 +463,11 @@ export function advance(
 
   if (typeof event === "object" && !message) return rows;
 
+  const sentDraft =
+    typeof event === "object" &&
+    !event.quickReply &&
+    message === chat.draft.trim();
+
   const declined = typeof event === "object" && event.decline;
 
   const [phase, summary] = declined
@@ -488,13 +503,11 @@ export function advance(
       draft:
         phase !== "Working" && chat.queue?.length
           ? [...chat.queue, chat.draft].filter(Boolean).join("\n\n")
-          : message && message === chat.draft.trim()
+          : sentDraft
             ? ""
             : chat.draft,
       setup:
-        message && message === chat.draft.trim() && chat.setup
-          ? { ...chat.setup, files: [] }
-          : chat.setup,
+        sentDraft && chat.setup ? { ...chat.setup, files: [] } : chat.setup,
     },
     ...rows.filter((row) => row.id !== id),
   ];

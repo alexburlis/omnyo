@@ -140,3 +140,27 @@
     inset-inline-start: 22px;
   }
 }
+
+[data-flow-list] .op-feed-heading[data-needs-you] {
+  color: var(--attention-text);
+  font-size: 14px;
+  font-weight: 650;
+  margin-block: 2px;
+}
+.op-feed-heading[data-needs-you] .op-group-count {
+  display: inline-grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--attention) 17%, transparent);
+  min-width: 21px;
+  height: 20px;
+  padding-inline: 5px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.op-question-mark {
+  display: inline-flex;
+  flex: none;
+}
+.op-question-mark [data-icon-root] {
+  color: var(--attention-text);
+}

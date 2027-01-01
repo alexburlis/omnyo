@@ -476,8 +476,18 @@ export function Reply(props: ReplyProps) {
             rows={2}
             ref={editor}
             spellCheck={false}
-            aria-label="Ask a follow-up"
-            placeholder={working ? "Queue a follow-up…" : "Ask a follow-up…"}
+            aria-label={
+              chat.flow?.phase === "Needs you"
+                ? "Your answer"
+                : "Ask a follow-up"
+            }
+            placeholder={
+              working
+                ? "Queue a follow-up…"
+                : chat.flow?.phase === "Needs you"
+                  ? "Or type your answer…"
+                  : "Ask a follow-up…"
+            }
             value={draft}
             onChange={(event) => update({ draft: event.currentTarget.value })}
             onKeyDown={(event) => {

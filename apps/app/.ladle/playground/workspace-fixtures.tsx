@@ -240,6 +240,7 @@ function timeline(chat: Chat) {
   }
 
   add("u-main", "user", chat.prompt, chat.attachments);
+
   add("a-main", "assistant", chat.reply);
 
   if (chat.flow && chat.id === 2 && !chat.attachments) {
@@ -257,9 +258,16 @@ function timeline(chat: Chat) {
   }
 
   chat.sent.forEach((text, index) => add("u-sent-" + index, "user", text));
-  chat.flow?.messages.forEach(({ from, text }, index) =>
-    add("run-" + index, from, text),
-  );
+  chat.flow?.messages.forEach(({ from, text }, index, messages) => {
+    if (
+      from === "assistant" &&
+      !chat.archived &&
+      chat.flow?.phase === "Needs you" &&
+      index === messages.length - 1
+    )
+      return;
+    add("run-" + index, from, text);
+  });
 
   return makeThreadTimelineResponse({
     rows,
@@ -403,6 +411,7 @@ function seed(
 
     if (
       !old ||
+      old.archived !== chat.archived ||
       old.prompt !== chat.prompt ||
       old.reply !== chat.reply ||
       old.attachments !== chat.attachments ||
