@@ -1,3 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import Markdown from "react-markdown";
+import { sampleMessages } from "./sample-messages.js";
 import { createConnection } from "node:net";
 import type { Plugin, Rollup } from "vite";
 import { staticClosure } from "../../vite-split-prefetch.js";
@@ -40,7 +44,7 @@ export function preloadSampleChat(): Plugin {
             staticClosure(bundle, chunk.fileName, files);
         }
 
-        return [...files]
+        const links = [...files]
           .filter(
             (file) =>
               /\.(?:js|css)$/u.test(file) && !html.includes(`"./${file}"`),
@@ -56,6 +60,45 @@ export function preloadSampleChat(): Plugin {
             },
             injectTo: "head" as const,
           }));
+
+        const transcript = sampleMessages.map((text, index) =>
+          createElement(
+            "article",
+            {
+              key: index,
+              "aria-label": index % 2 ? "Assistant" : "You",
+            },
+            createElement(Markdown, {
+              children: text,
+              allowedElements: ["p", "strong", "ul", "li"],
+              skipHtml: true,
+            }),
+          ),
+        );
+
+        return [
+          ...links,
+          {
+            tag: "section",
+            attrs: {
+              id: "sample-transcript",
+              "aria-label": "Sample conversation",
+            },
+            injectTo: "body-prepend" as const,
+            children: renderToStaticMarkup(
+              createElement(
+                "div",
+                null,
+                ...transcript,
+                createElement(
+                  "footer",
+                  { role: "status" },
+                  "Loading controls…",
+                ),
+              ),
+            ),
+          },
+        ];
       },
     },
   };

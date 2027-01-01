@@ -11,6 +11,7 @@
     "src/types/omnyo-desktop.d.ts",
     ".ladle/playground/vite.config.ts",
     ".ladle/playground/preload-sample-chat.ts",
+    ".ladle/playground/sample-messages.ts",
     "vite.config.ts",
     "vite.dev.config.ts",
     "vite-bundle-stats.ts",

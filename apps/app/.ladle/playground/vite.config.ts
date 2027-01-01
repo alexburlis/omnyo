@@ -48,10 +48,17 @@ export default defineConfig({
         strictExecutionOrder: true,
         codeSplitting: {
           groups: [
+            // INVARIANT: The sample's dynamic import must not pull the whole editor and its stylesheet into the entry.
+            {
+              name: "vite-preload-helper",
+              test: /vite\/preload-helper/,
+              priority: 5,
+            },
             { name: "editor", test: /playground\/main\.tsx$/, priority: 4 },
             {
               name: "prototype",
               test: /playground\/preview\.tsx$/,
+              includeDependenciesRecursively: false,
               priority: 3,
             },
             {

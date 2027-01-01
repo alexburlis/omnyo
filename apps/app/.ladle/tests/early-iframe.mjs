@@ -12,6 +12,8 @@ const { Hono } = createRequire(
   new URL("../../../server/package.json", import.meta.url),
 )("hono");
 
+const profile = process.argv.includes("--profile");
+
 const origin = "http://127.0.0.1:38886";
 
 const prompt =
@@ -23,7 +25,11 @@ const outDir = resolve(root, "../../dist/playground-check");
 
 async function check(browser, server, analysis, mode) {
   const page = await browser.newPage({
-    viewport: { width: 1440, height: 910 },
+    viewport:
+      mode === "phone"
+        ? { width: 390, height: 844 }
+        : { width: 1440, height: 910 },
+    colorScheme: mode === "phone" ? "dark" : "light",
   });
 
   page.setDefaultTimeout(15000);
@@ -31,6 +37,7 @@ async function check(browser, server, analysis, mode) {
   const scripts = new Set();
   const full = new Map();
   const gate = Promise.withResolvers();
+  let bytes = 0;
   let requests = 0;
   let frames = 0;
   let blocked = false;
@@ -69,7 +76,11 @@ async function check(browser, server, analysis, mode) {
 
         if (command.path === "/current.html") frames++;
 
-        if (mode === "held" && /^\/index-[\w-]+\.js$/u.test(command.path)) {
+        if (
+          (mode === "held" && /^\/index-[\w-]+\.js$/u.test(command.path)) ||
+          ((mode === "heldApp" || mode === "phone") &&
+            /^\/current-[\w-]+\.js$/u.test(command.path))
+        ) {
           blocked = true;
           await gate.promise;
         }
@@ -78,6 +89,7 @@ async function check(browser, server, analysis, mode) {
         const result = await host.http(command);
 
         if (result.status === 200 && /\.(css|js)$/u.test(command.path)) {
+          bytes += Buffer.byteLength(result.bodyBase64, "base64");
           full.set(command.path, (full.get(command.path) ?? 0) + 1);
 
           if (
@@ -103,6 +115,13 @@ async function check(browser, server, analysis, mode) {
       if (url.origin !== origin) {
         failures.push("External request");
 
+        return route.abort();
+      }
+
+      if (
+        mode === "failedImport" &&
+        /\/current-app-[\w-]+\.js$/u.test(url.pathname)
+      ) {
         return route.abort();
       }
 
@@ -140,33 +159,72 @@ async function check(browser, server, analysis, mode) {
 
         if (window === window.top) {
           window.addEventListener("message", (event) => {
-            if (event.data !== "test:first-message") return;
+            if (
+              event.data !== "test:first-message" &&
+              event.data !== "test:transcript"
+            )
+              return;
+
+            const key =
+              event.data === "test:first-message"
+                ? "firstMessageMs"
+                : "transcriptMs";
 
             const visible = () => {
               if (document.getElementById("state")?.hidden)
-                window.firstMessageMs ??= performance.now();
+                window[key] ??= performance.now();
               else requestAnimationFrame(visible);
             };
 
             requestAnimationFrame(visible);
           });
         } else if (location.pathname.endsWith("/current.html")) {
+          function observeMessage(node, label) {
+            const seen = new IntersectionObserver((entries) => {
+              if (
+                entries.some((entry) => entry.intersectionRatio > 0) &&
+                node.checkVisibility({ visibilityProperty: true })
+              ) {
+                seen.disconnect();
+                window.top.postMessage(label, "*");
+              }
+            });
+
+            seen.observe(node);
+          }
+
+          let transcript;
+
           const observer = new MutationObserver(() => {
+            if (!transcript) {
+              const first = document.querySelector(
+                "#sample-transcript article",
+              );
+
+              if (first?.textContent.includes(text)) {
+                transcript = first;
+                observeMessage(first, "test:transcript");
+              }
+            }
+
+            const root = document.getElementById("root");
+
+            if (
+              root &&
+              !root.querySelector(":scope > p[role=status]") &&
+              document.readyState !== "loading"
+            ) {
+              window.rootChanged ??= performance.now();
+            }
+
             const first = Array.from(
               document.querySelectorAll("[data-message-column]"),
             ).find((node) => node.textContent.includes(text));
 
             if (!first) return;
+            window.promptMounted = performance.now();
             observer.disconnect();
-
-            const seen = new IntersectionObserver((entries) => {
-              if (entries.some((entry) => entry.intersectionRatio > 0)) {
-                seen.disconnect();
-                window.top.postMessage("test:first-message", "*");
-              }
-            });
-
-            seen.observe(first);
+            observeMessage(first, "test:first-message");
           });
 
           observer.observe(document, { subtree: true, childList: true });
@@ -187,6 +245,82 @@ async function check(browser, server, analysis, mode) {
       await editor
         .getByRole("button", { name: "Current app", exact: true })
         .click();
+    }
+
+    const transcript = chat.locator("#sample-transcript");
+
+    if (mode === "failedImport") {
+      await transcript
+        .getByText("Couldn’t load the sample app. Reload to try again.")
+        .waitFor();
+      assert(await transcript.getByText(prompt, { exact: true }).isVisible());
+      assert.equal(frames, 1);
+      assert(failures.every((f) => f === "TypeError" || f === "Error"));
+      console.log(
+        "Import failure leaves a readable transcript and reload guidance",
+      );
+
+      return;
+    }
+
+    if (mode === "phone") {
+      await page.waitForFunction(() => window.transcriptMs > 0);
+      assert(
+        await transcript.evaluate(
+          (node) => node.scrollWidth <= node.clientWidth,
+        ),
+      );
+      await transcript.getByText(prompt, { exact: true }).waitFor();
+      gate.resolve();
+      await transcript.waitFor({ state: "detached" });
+      await chat.locator("#root [data-message-column]").first().waitFor();
+      assert.deepEqual(failures, []);
+      assert.equal(frames, 1);
+      console.log(
+        "Narrow dark sample painted and handed off without horizontal overflow",
+      );
+
+      return;
+    }
+
+    if (mode === "heldApp") {
+      await page.waitForFunction(() => window.transcriptMs > 0);
+      assert(blocked);
+      assert.equal(
+        await chat.locator("#root [data-message-column]").count(),
+        0,
+      );
+      assert.equal(await transcript.locator("article").count(), 4);
+      assert.equal(await transcript.locator("li").count(), 3);
+      assert(await transcript.getByText(prompt, { exact: true }).isVisible());
+      await transcript.evaluate((node, text) => {
+        window.transcriptText = Array.from(
+          node.querySelectorAll("article"),
+          (n) => n.textContent.replace(/\s/g, ""),
+        );
+        window.handoffFailures = [];
+
+        const check = () => {
+          const columns = [
+            ...document.querySelectorAll(
+              "#sample-transcript article, #root [data-message-column]",
+            ),
+          ];
+
+          const visible = columns.filter(
+            (c) =>
+              c.textContent.includes(text) &&
+              c.checkVisibility({ visibilityProperty: true }),
+          );
+
+          if (visible.length !== 1) window.handoffFailures.push(visible.length);
+
+          if (node.isConnected) requestAnimationFrame(check);
+        };
+
+        check();
+      }, prompt);
+      gate.resolve();
     }
 
     await page
@@ -219,12 +353,62 @@ async function check(browser, server, analysis, mode) {
         throw error;
       });
 
-    const elapsed = await page.evaluate(() =>
-      Math.round(window.firstMessageMs),
-    );
+    const { elapsed, readable } = await page.evaluate(() => ({
+      elapsed: Math.round(window.firstMessageMs),
+      readable: Math.round(window.transcriptMs ?? window.firstMessageMs),
+    }));
+
+    assert.equal(await transcript.count(), 0);
 
     const message = chat.getByText(prompt, { exact: true }).first();
     assert(await message.isVisible());
+
+    if (mode === "heldApp") {
+      assert(readable < elapsed);
+      await chat.locator("#root [data-message-column]").nth(3).waitFor();
+
+      const { failures, contentMatches } = await message.evaluate(async () => {
+        await new Promise(requestAnimationFrame);
+
+        const live = Array.from(
+          document.querySelectorAll("#root [data-message-column]"),
+          (n) => n.textContent.replace(/\s/g, ""),
+        );
+
+        return {
+          failures: window.handoffFailures,
+          contentMatches: window.transcriptText.map((text, i) =>
+            live[i]?.includes(text),
+          ),
+        };
+      });
+
+      assert.deepEqual(failures, []);
+      assert.deepEqual(contentMatches, [true, true, true, true]);
+    }
+
+    if (profile) {
+      const start = await page.evaluate(() => performance.timeOrigin);
+
+      const phases = await message.evaluate((_, origin) => {
+        const [nav] = performance.getEntriesByType("navigation");
+        const offset = performance.timeOrigin - origin;
+        const ms = (time) => Math.round(offset + time);
+
+        return {
+          start: ms(0),
+          html: ms(nav.responseEnd),
+          entry: ms(nav.domContentLoadedEventEnd),
+          root: ms(window.rootChanged),
+          prompt: ms(window.promptMounted),
+        };
+      }, start);
+
+      console.log(
+        "profile",
+        JSON.stringify({ bytes, ...phases, readable, elapsed }),
+      );
+    }
 
     if (mode === "held") {
       assert(blocked);
@@ -275,6 +459,7 @@ async function check(browser, server, analysis, mode) {
     console.log(
       JSON.stringify({
         mode,
+        readable,
         elapsed,
         requests,
         frames,
@@ -292,7 +477,7 @@ async function check(browser, server, analysis, mode) {
         .join(","),
     );
 
-    return elapsed;
+    return { readable, live: elapsed };
   } finally {
     gate.resolve();
     await page.close();
@@ -329,6 +514,17 @@ async function run() {
       headless: true,
     });
     console.log("Chromium", browser.version());
+
+    if (profile) {
+      for (let i = 0; i < 5; i++)
+        await check(browser, server, analysis, "early");
+
+      return;
+    }
+
+    await check(browser, server, analysis, "heldApp");
+    await check(browser, server, analysis, "failedImport");
+    await check(browser, server, analysis, "phone");
     await check(browser, server, analysis, "held");
     await check(browser, server, analysis, "prototype");
     const times = { serial: [], early: [] };
@@ -342,7 +538,13 @@ async function run() {
     }
 
     for (const [mode, values] of Object.entries(times))
-      console.log(mode, "median ms", values.sort((a, b) => a - b)[2]);
+      for (const field of ["readable", "live"])
+        console.log(
+          mode,
+          field,
+          "median ms",
+          values.map((v) => v[field]).sort((a, b) => a - b)[2],
+        );
   } finally {
     await browser?.close();
     server?.httpServer?.closeAllConnections?.();
