@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   getEnvironment,
   getLatestThreadSequence,
@@ -119,12 +120,21 @@ export function existingOrigin(deps: Deps, thread: Thread, target?: string) {
   return { environment, origin, route, provider };
 }
 
+// INVARIANT: Only the coordinator's current hook invocation can propose a transfer before a hold. A concurrent manual/API move still needs a real plugin wait.
+export const placementCheck = new AsyncLocalStorage<{
+  db: DbConnection;
+  threadId: string;
+  rowId: string;
+  isCurrent: () => boolean;
+}>();
+
 export function existingCandidate(
   deps: Deps,
   thread: Thread,
   target: string,
-  claimed = false,
+  mode: "held" | "claimed" | { placing: string } = "held",
 ) {
+  const claimed = mode === "claimed";
   const source = existingOrigin(deps, thread, target);
 
   if (!source || source.origin === target) return null;
@@ -153,8 +163,16 @@ export function existingCandidate(
     return null;
   const item = toThreadQueuedMessage(row);
 
+  const placing =
+    typeof mode === "object" &&
+    mode.placing === row.id &&
+    item.waitingOn?.kind === "thread-busy" &&
+    row.payloadKind === "inline" &&
+    row.sendAt === null;
+
   if (
     !claimed &&
+    !placing &&
     (item.waitingOn?.kind !== "plugin" ||
       item.waitingOn.pluginId !== OVERFLOW_PLUGIN_ID)
   )
@@ -262,7 +280,7 @@ export function takeExistingMove(
   )
     return null;
   const target = intent.machine.hostId;
-  const current = existingCandidate(deps, thread, target, true);
+  const current = existingCandidate(deps, thread, target, "claimed");
 
   if (
     !current ||
@@ -318,6 +336,7 @@ export function moveStillCurrent(
 
   return (
     !!thread &&
-    existingCandidate(deps, thread, move.target, true)?.key === move.source.key
+    existingCandidate(deps, thread, move.target, "claimed")?.key ===
+      move.source.key
   );
 }

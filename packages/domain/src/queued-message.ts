@@ -52,7 +52,11 @@ export const queuedMessageWaitingOnSchema = z.discriminatedUnion("kind", [
     reason: queuedMessageWaitReasonSchema,
   }),
   z.object({ kind: z.literal("time") }),
-  z.object({ kind: z.literal("thread-busy") }),
+  // INVARIANT: Only the immediate head of an idle queue can be starting. Persist this with the wait, so a reconnect sees the same decision until it is replaced.
+  z.object({
+    kind: z.literal("thread-busy"),
+    starting: z.boolean().optional(),
+  }),
   z.object({ kind: z.literal("stopping") }),
   z.object({ kind: z.literal("turn-starting") }),
   z.object({ kind: z.literal("provisioning") }),

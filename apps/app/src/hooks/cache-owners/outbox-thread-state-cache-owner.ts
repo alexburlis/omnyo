@@ -535,11 +535,11 @@ export async function invalidateThreadTimelineAfterDelivery(
   await Promise.all([
     queryClient.invalidateQueries(
       { queryKey: threadQueuedMessagesQueryKey(threadId) },
-      { throwOnError: true },
+      { throwOnError: true, cancelRefetch: false },
     ),
     queryClient.invalidateQueries(
       { queryKey: threadTimelineQueryKey(threadId) },
-      { throwOnError: true },
+      { throwOnError: true, cancelRefetch: false },
     ),
   ]);
 }

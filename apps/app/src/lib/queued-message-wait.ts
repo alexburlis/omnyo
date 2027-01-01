@@ -292,6 +292,9 @@ export function describeQueuedMessageWait(
     case "interaction":
       return "Waiting for your reply";
     case "plugin":
+      if (args.waitingOn.pluginId === "concurrency-limit")
+        return args.waitingOn.reason;
+
       return `Held by ${args.pluginDisplayName ?? args.waitingOn.pluginId} · ${args.waitingOn.reason}`;
   }
 }

@@ -118,7 +118,7 @@ describe("describeQueuedMessageWait", () => {
     ).toBe(true);
   });
 
-  it("attributes a plugin wait by display name, falling back to its id", () => {
+  it("shows the capacity reason without attributing routine waits to a plugin", () => {
     const waitingOn: QueuedMessageWaitingOn = {
       kind: "plugin",
       pluginId: "concurrency-limit",
@@ -127,10 +127,8 @@ describe("describeQueuedMessageWait", () => {
 
     expect(
       describeWait(waitingOn, { pluginDisplayName: "Concurrency Limit" }),
-    ).toBe("Held by Concurrency Limit · 4 of 4 running");
-    expect(describeWait(waitingOn)).toBe(
-      "Held by concurrency-limit · 4 of 4 running",
-    );
+    ).toBe("4 of 4 running");
+    expect(describeWait(waitingOn)).toBe("4 of 4 running");
   });
 
   it("carries the scheduled instant but never the countdown", () => {

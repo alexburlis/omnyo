@@ -31,6 +31,7 @@ import {
   existingCandidate,
   existingOrigin,
   offerExistingMove,
+  placementCheck,
   sourceReady,
   historyForMove,
   type ExistingCandidate,
@@ -278,11 +279,29 @@ function checkMovableThread(
     return refuse("thread_not_found", "This chat no longer exists.");
   }
 
+  const check = isAutomaticMove(args.initiator)
+    ? placementCheck.getStore()
+    : undefined;
+
+  if (
+    check &&
+    (check.db !== deps.db || check.threadId !== thread.id || !check.isCurrent())
+  )
+    return refuse(
+      "machine_changed",
+      "The placement request is no longer current.",
+    );
+
   if (
     (thread.status === "idle" || thread.status === "error") &&
     canRequestFollowUp(args.initiator)
   ) {
-    const existing = existingCandidate(deps, thread, args.hostId);
+    const existing = existingCandidate(
+      deps,
+      thread,
+      args.hostId,
+      check ? { placing: check.rowId } : "held",
+    );
 
     if (!existing || existing.origin !== args.expectedHostId)
       return refuse(
@@ -372,6 +391,12 @@ function checkMovableThread(
       "This chat has no waiting first message.",
     );
   }
+
+  if (check && check.rowId !== startRow.id)
+    return refuse(
+      "machine_changed",
+      "The first message changed during placement.",
+    );
 
   if (args.initiator.kind === "plugin" && (startRow.sendAt ?? 0) > Date.now()) {
     return refuse("not_waiting", "This chat is scheduled to start later.");
@@ -984,11 +1009,18 @@ export async function moveWaitingThreadStart(
       ["environment-changed", "queue-changed"],
       audienceForThread(deps.db, prepared.thread.id),
     );
-  requestQueuedMessageDispatch(deps, {
-    kind: "start-moved",
-    queuedMessageId: prepared.startRow.id,
-    threadId: prepared.thread.id,
-  });
+
+  // INVARIANT: An in-flight follow-up placement returns directly to the owning drain, which claims the exact proposal. A separate wake could race that claim.
+  if (
+    !prepared.existing ||
+    !isAutomaticMove(args.initiator) ||
+    placementCheck.getStore()?.rowId !== prepared.startRow.id
+  )
+    requestQueuedMessageDispatch(deps, {
+      kind: "start-moved",
+      queuedMessageId: prepared.startRow.id,
+      threadId: prepared.thread.id,
+    });
 
   return {
     kind: "moved",
