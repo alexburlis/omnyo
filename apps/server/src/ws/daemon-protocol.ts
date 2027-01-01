@@ -46,6 +46,7 @@ import {
 } from "../services/server-move/freeze-state.js";
 import { resumeEnvironmentProvisioningForHost } from "../services/environments/environment-engine.js";
 import { waitForEventsThrough } from "../services/hosts/event-receipt-watermarks.js";
+import { syncRetainedExplicitWaitTerminals } from "../services/terminals/terminal-retention.js";
 
 interface DaemonSocket {
   close(code?: number, reason?: string): void;
@@ -136,6 +137,7 @@ export function onDaemonSocketOpen(
   );
   handleDaemonSocketOpened(deps, { hostId: args.hostId });
   deps.sharedPorts.pushCurrentSharedPortsForHost(args.hostId);
+  syncRetainedExplicitWaitTerminals(deps, [args.hostId]);
 
   if (
     !isServerMoveSnapshotFenced(deps.db) &&
