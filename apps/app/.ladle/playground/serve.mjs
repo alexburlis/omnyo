@@ -84,6 +84,7 @@ for (const directory of [
   "apps/app/public",
   "packages",
   "plugins",
+  "standalone-plugins",
 ]) {
   watch(resolve(root, directory), { recursive: true }, (_, path) => {
     if (
