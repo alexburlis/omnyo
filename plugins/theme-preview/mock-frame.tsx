@@ -7,7 +7,8 @@ import {
 import { Icon, type IconName } from "@/components/ui/icon";
 import { PluginCompactIconMask } from "@/components/ui/plugin-icon";
 import { Switch as OmnyoSwitch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { MENU_CONTENT_BASE_CLASS } from "@/components/ui/menu-styles";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
 import {
   useEffect,
@@ -620,77 +621,47 @@ function ThreadTocFixture() {
         pointerEvents: "auto",
       }}
     >
-      <div
-        className="omnyo-glass-popover"
-        style={{
-          minWidth: 0,
-          flex: 1,
-          borderRadius: RADIUS_LG,
-          padding: 4,
-        }}
-      >
-        <Tabs
+      <div className={cn(MENU_CONTENT_BASE_CLASS, "min-w-0 flex-1")}>
+        <SegmentedControl
           value={tab}
+          size="sm"
+          fullWidth
+          ariaLabel="Messages"
+          options={[
+            { value: "agent", label: "Agent" },
+            { value: "you", label: "You" },
+          ]}
           onValueChange={(next) => {
-            if (next !== "agent" && next !== "you") return;
             setTab(next);
             setActive(0);
           }}
-        >
-          <TabsList
-            aria-label="Table of contents messages"
-            className="h-7 w-full justify-start p-0.5"
-          >
-            {(
-              [
-                ["agent", "Agent"],
-                ["you", "You"],
-              ] as const
-            ).map(([value, label]) => (
-              <TabsTrigger
-                key={value}
-                value={value}
-                className="h-6 flex-1 cursor-pointer px-2 text-xs"
+        />
+        <div className="mt-1 flex flex-col">
+          {messages.map((message, index) => (
+            <OmnyoButton
+              key={message}
+              variant="ghost"
+              size="sm"
+              aria-current={active === index ? "true" : undefined}
+              className={cn(
+                "h-auto min-h-7 w-full cursor-pointer justify-start whitespace-normal px-2 py-1 text-left text-xs font-normal leading-snug",
+                active === index && "bg-state-hover text-foreground",
+              )}
+              onClick={() => setActive(index)}
+            >
+              <span
+                style={{
+                  display: "-webkit-box",
+                  WebkitBoxOrient: "vertical",
+                  WebkitLineClamp: 2,
+                  overflow: "hidden",
+                }}
               >
-                {label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <TabsContent
-            value={tab}
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 1,
-              marginTop: 3,
-            }}
-          >
-            {messages.map((message, index) => (
-              <OmnyoButton
-                key={message}
-                variant="ghost"
-                size="sm"
-                aria-current={active === index ? "true" : undefined}
-                className={cn(
-                  "h-auto min-h-7 w-full cursor-pointer justify-start whitespace-normal px-2 py-1 text-left text-xs font-normal leading-snug",
-                  active === index && "bg-state-hover text-foreground",
-                )}
-                onClick={() => setActive(index)}
-              >
-                <span
-                  style={{
-                    display: "-webkit-box",
-                    WebkitBoxOrient: "vertical",
-                    WebkitLineClamp: 2,
-                    overflow: "hidden",
-                  }}
-                >
-                  {message}
-                </span>
-              </OmnyoButton>
-            ))}
-          </TabsContent>
-        </Tabs>
+                {message}
+              </span>
+            </OmnyoButton>
+          ))}
+        </div>
       </div>
       <div
         aria-hidden
@@ -1169,7 +1140,7 @@ function SettingsPage({
               fontWeight: 600,
             }}
           >
-            Appearance
+            Theme and window
           </h2>
           <div
             style={{

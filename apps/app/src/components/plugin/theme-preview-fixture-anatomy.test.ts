@@ -140,12 +140,13 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/components/thread/toc/ThreadTableOfContents.tsx",
       mustContain: [
         'aria-label="Thread table of contents"',
-        'label="Agent messages"',
-        'label="Your messages"',
-        "omnyo-glass-popover",
+        "<SegmentedControl",
+        'label: "Agent messages"',
+        'label: "Your messages"',
+        "className={cn(MENU_CONTENT_BASE_CLASS,",
       ],
       because:
-        "The held-open fixture keeps the real message-role tabs and popover surface.",
+        "The held-open fixture keeps the shared message selector and popover surface.",
     },
     {
       file: "apps/app/src/views/thread-detail/ThreadDetailView.tsx",
@@ -312,7 +313,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
     {
       file: "apps/app/src/components/settings/AppearanceSettingsPage.tsx",
       mustContain: [
-        '<SettingsSection title="Appearance">',
+        '<SettingsSection title="Theme and window">',
         'label="Theme"',
         'label="Palette"',
         "Palettes change Omnyo's colors, including syntax colors in diffs and file previews.",

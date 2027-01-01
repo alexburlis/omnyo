@@ -481,7 +481,12 @@ describe("ThreadTableOfContents", () => {
     openTocPanel();
     expect(lastOutlineOptions("assistant")).toEqual({ enabled: false });
 
-    fireEvent.click(screen.getByText("Agent messages"));
+    const user = screen.getByRole("radio", { name: "Your messages" });
+    const agent = screen.getByRole("radio", { name: "Agent messages" });
+    expect(user.getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(user, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(agent);
+    expect(agent.getAttribute("aria-checked")).toBe("true");
     expect(lastOutlineOptions("assistant")).toEqual({ enabled: true });
     expect(screen.getByText("Agent answer")).not.toBeNull();
   });

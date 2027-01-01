@@ -1,4 +1,11 @@
-import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
+import { Button } from "@omnyo/shared-ui/button";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import {
+  MENU_CONTENT_BASE_CLASS,
+  MENU_ITEM_BASE_CLASS,
+  MENU_LABEL_BASE_CLASS,
+} from "@omnyo/shared-ui/menu-styles";
+import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PromptTextMention } from "@omnyo/domain";
 import type {
@@ -30,7 +37,7 @@ import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   HOVER_DELAY_MS,
   FLOATING_POPOVER_MOTION,
-  LIST_HOVER_TRANSITION,
+  CONTROL_HOVER_TRANSITION,
   MOTION_DURATION_MS,
   TRANSITION_FALLBACK_SLACK_MS,
 } from "@omnyo/shared-ui/motion";
@@ -276,47 +283,6 @@ export function selectTocRailItems({
     .map((index) => items[index]);
 }
 
-function TocPanelTab({
-  label,
-  active,
-  hasSlidingIndicator,
-  onSelect,
-}: {
-  label: string;
-  active: boolean;
-  hasSlidingIndicator: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={active}
-      className={cn(
-        "flex h-7 flex-1 cursor-pointer items-center justify-center rounded-md text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        active
-          ? cn("text-foreground", !hasSlidingIndicator && "bg-state-hover")
-          : "text-muted-foreground hover:bg-state-hover",
-      )}
-    >
-      {label}
-    </button>
-  );
-}
-
-function TocPanelTabIndicator({ activeTab }: { activeTab: TocTab }) {
-  return (
-    <span
-      aria-hidden
-      data-toc-tab-indicator=""
-      className={cn(
-        "pointer-events-none absolute top-0 left-0 -z-10 h-7 w-[calc(50%-0.125rem)] rounded-md bg-state-hover transition-[translate] duration-(--motion-duration-base) ease-(--motion-ease-smooth) motion-reduce:transition-none",
-        activeTab === "user" && "translate-x-[calc(100%+0.25rem)]",
-      )}
-    />
-  );
-}
-
 function TocThreadMention({
   threadId,
   threadTitle,
@@ -344,11 +310,9 @@ function TocThreadMention({
 }
 
 function TocItemPreview({
-  lineClamp = "line-clamp-2",
   item,
   senderThreadMetadataById,
 }: {
-  lineClamp?: string;
   item: TocItem;
   senderThreadMetadataById: ReadonlyMap<string, { title: string | null }>;
 }) {
@@ -358,7 +322,7 @@ function TocItemPreview({
   if (source === null) {
     return (
       <CompactMessagePreview
-        className={lineClamp}
+        className="line-clamp-2"
         text={text}
         mentions={item.mentions}
       />
@@ -376,7 +340,7 @@ function TocItemPreview({
         }
       />
       <CompactMessagePreview
-        className={cn("min-w-0", lineClamp)}
+        className="line-clamp-2 min-w-0"
         text={body || "Message"}
         mentions={shiftMentionsToTextRange({
           mentions: item.mentions ?? [],
@@ -749,7 +713,7 @@ function TocPanelContents({
     if (!container || !el) return;
     const containerRect = container.getBoundingClientRect();
     const elRect = el.getBoundingClientRect();
-    const pad = 8;
+    const pad = 32;
 
     if (elRect.top < containerRect.top + pad) {
       container.scrollTo({
@@ -765,26 +729,23 @@ function TocPanelContents({
 
   return (
     <>
-      <div className="relative isolate flex items-center gap-1 pb-1">
-        {hasAgentMessages ? (
-          <>
-            <TocPanelTabIndicator activeTab={activeTab} />
-            <TocPanelTab
-              label="Agent messages"
-              active={activeTab === "agent"}
-              hasSlidingIndicator
-              onSelect={() => onSelectTab("agent")}
-            />
-          </>
-        ) : null}
-        <TocPanelTab
-          label="Your messages"
-          active={activeTab === "user"}
-          hasSlidingIndicator={hasAgentMessages}
-          onSelect={() => onSelectTab("user")}
+      {hasAgentMessages ? (
+        <SegmentedControl
+          size="sm"
+          fullWidth
+          ariaLabel="Messages"
+          value={activeTab}
+          options={[
+            { value: "agent", label: "Agent messages" },
+            { value: "user", label: "Your messages" },
+          ]}
+          onValueChange={onSelectTab}
+          className="mb-1 shrink-0"
         />
-      </div>
-      <div className="relative isolate">
+      ) : (
+        <div className={MENU_LABEL_BASE_CLASS}>Your messages</div>
+      )}
+      <div className="relative isolate flex min-h-0 flex-col">
         <div
           ref={scrollRef}
           className={cn(
@@ -813,14 +774,15 @@ function TocPanelContents({
                         aria-busy={pending}
                         onClick={() => onSelectItem(item.id)}
                         className={cn(
-                          "flex w-full cursor-pointer rounded-md px-2 py-1.5 text-left",
-                          LIST_HOVER_TRANSITION,
+                          MENU_ITEM_BASE_CLASS,
+                          INSET_FOCUS_RING_CLASS,
+                          "w-full cursor-pointer text-left",
                           active ? "bg-state-hover" : "hover:bg-state-hover",
                         )}
                       >
                         <span
                           className={cn(
-                            "text-xs leading-snug",
+                            "min-w-0 wrap-anywhere",
                             active
                               ? "text-foreground"
                               : "text-muted-foreground",
@@ -1381,28 +1343,26 @@ export function ThreadTableOfContents({
                       void handleSelect(item.id);
                     }}
                     className={cn(
-                      "group/marker flex w-8 shrink-0 cursor-pointer items-center justify-end rounded-md pr-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                      "h-8",
+                      "group/marker flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md",
+                      INSET_FOCUS_RING_CLASS,
                     )}
                   >
                     <span
                       aria-hidden
                       className={cn(
-                        "h-2.5 w-3.5 shrink-0 rounded-full transition-colors motion-reduce:transition-none group-hover/marker:bg-foreground/60 group-focus-visible/marker:bg-foreground/60",
-                        active ? "bg-foreground" : "bg-foreground/20",
+                        "h-0.75 shrink-0 rounded-full motion-reduce:transition-none",
+                        CONTROL_HOVER_TRANSITION,
+                        active
+                          ? "w-3.5 bg-foreground"
+                          : "w-2 bg-foreground/25 group-hover/marker:bg-muted-foreground group-focus-visible/marker:bg-muted-foreground",
                         item.id === pendingJumpId &&
                           "motion-safe:animate-pulse",
                       )}
                     />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent
-                  side="left"
-                  sideOffset={FLOATING_PLACEMENT.gap.detached}
-                  className="max-w-[min(24rem,var(--radix-tooltip-content-available-width))] py-2 text-sm leading-5 wrap-anywhere"
-                >
+                <TooltipContent side="left">
                   <TocItemPreview
-                    lineClamp="line-clamp-4"
                     item={item}
                     senderThreadMetadataById={senderThreadMetadataById}
                   />
@@ -1411,7 +1371,9 @@ export function ThreadTableOfContents({
             );
           })}
         </nav>
-        <button
+        <Button
+          variant="ghost"
+          size="icon"
           ref={outlineTriggerRef}
           type="button"
           aria-label="Thread table of contents"
@@ -1419,15 +1381,15 @@ export function ThreadTableOfContents({
           aria-controls={`thread-toc-panel-${threadId}`}
           onClick={() => setOpen((current) => !current)}
           className={cn(
-            "flex h-7 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[color,opacity] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            "mx-auto flex text-muted-foreground",
             !open && [
               "opacity-0 group-hover/toc:opacity-100 group-focus-within/toc:opacity-100",
               HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
             ],
           )}
         >
-          <Icon name="MoreHorizontal" className="size-4" aria-hidden />
-        </button>
+          <Icon name="MoreHorizontal" aria-hidden />
+        </Button>
 
         {open || panelClosing ? (
           <div
@@ -1435,11 +1397,15 @@ export function ThreadTableOfContents({
             data-state={open ? "open" : "closed"}
             data-side="left"
             className={cn(
-              "pointer-events-auto absolute right-full top-0 w-[18.25rem] max-w-[calc(100vw-3rem)] origin-top-right pr-1 data-[state=closed]:pointer-events-none",
+              "pointer-events-auto absolute right-full bottom-0 flex max-h-full w-[18.25rem] flex-col max-w-[calc(100vw-3rem)] origin-bottom-right pr-1 data-[state=closed]:pointer-events-none",
               FLOATING_POPOVER_MOTION,
             )}
           >
-            <div className="omnyo-glass-popover rounded-lg p-1">{panel}</div>
+            <div
+              className={cn(MENU_CONTENT_BASE_CLASS, "flex min-h-0 flex-col")}
+            >
+              {panel}
+            </div>
           </div>
         ) : null}
       </div>
