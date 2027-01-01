@@ -156,6 +156,18 @@ export const overlayRegistry = [
     trigger: '[aria-label="Execution machine: MacBook Pro"]',
   },
   {
+    id: "ServiceRestart",
+    kind: "surface",
+    sites: [
+      shared +
+        "/confirm-delete-dialog.tsx#WebConfirmDeleteDialog DialogContent",
+    ],
+    selector: '[role="dialog"]',
+    text: "Force restart on Mac Pro?",
+    minActions: 2,
+    trigger: '[aria-label="Force restart on Mac Pro"]',
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [

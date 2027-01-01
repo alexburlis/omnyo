@@ -21,25 +21,6 @@ export function isLaunchAgentRepairBusy(
   return repairPhase === "submitting" || repairPhase === "restarting";
 }
 
-export function launchAgentRepairMode(
-  repairPhase: LaunchAgentRepairPhase,
-): "now" | "auto" {
-  return repairPhase === "scheduled_when_idle" ? "now" : "auto";
-}
-
-export function launchAgentRepairLabel(args: {
-  repairPhase: LaunchAgentRepairPhase;
-  plistUpdatedPendingRestart: boolean;
-}): string {
-  if (isLaunchAgentRepairBusy(args.repairPhase)) return "Restarting…";
-
-  if (args.repairPhase === "scheduled_when_idle") return "Restart now";
-
-  return args.plistUpdatedPendingRestart
-    ? "Restart background service"
-    : "Fix background service";
-}
-
 export function attributionPresentation(
   attribution: LaunchAgentAttribution,
   hostName: string,

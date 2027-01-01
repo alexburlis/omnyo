@@ -66,6 +66,7 @@ import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machine
 import { FolderPicker } from "../../../standalone-plugins/self-improvement/folder-picker";
 import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
 import { PreviewMenu } from "../../../plugins/inline-vis/preview-menu";
+import { ServiceRestartActions } from "../src/components/permissions/ServiceRestartActions";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
   AutomationsStep,
@@ -987,6 +988,25 @@ export function MachineHistory() {
         <ThreadExecutionMachine threadId="history" hostId="laptop" />
       </div>
     </QueryClientProvider>
+  );
+}
+
+export function ServiceRestart() {
+  return (
+    <div style={strip}>
+      <ServiceRestartActions
+        inUpdates
+        hostName="Mac Pro"
+        permissions={{
+          launchAgentRepair: { pendingWhenIdle: true, activeThreadCount: 2 },
+          launchAgentAttribution: { plistUpdatedPendingRestart: true },
+        }}
+        repairPhase="scheduled_when_idle"
+        repairLaunchAgent={async () => {
+          throw new Error("Escape must not restart the service");
+        }}
+      />
+    </div>
   );
 }
 

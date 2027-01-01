@@ -185,12 +185,49 @@ describe("OnboardingPermissionsStep", () => {
     expect(screen.queryByText(/migrate-macos-coordinator-tcc/u)).toBeNull();
     expect(screen.queryByText(/Copy command/u)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Fix service" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Fix background service" }),
+    );
 
     await waitFor(() =>
       expect(repairMacosLaunchAgent).toHaveBeenCalledWith({
         hostId: "host_mac",
         mode: "auto",
+      }),
+    );
+  });
+
+  it("confirms a queued restart on this Mac", async () => {
+    const repairMacosLaunchAgent = vi
+      .fn()
+      .mockResolvedValue({ status: "restarting" });
+
+    render(
+      <OnboardingPermissionsStep
+        chrome={chrome}
+        hostId="host_mac"
+        permissions={makePermissions({
+          launchAgentAttribution: {
+            ...makePermissions().launchAgentAttribution,
+            canRepairInApp: true,
+            plistUpdatedPendingRestart: true,
+          },
+          launchAgentRepair: { pendingWhenIdle: true, activeThreadCount: 1 },
+        })}
+        checking={false}
+        onRecheck={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+        hostsApi={{ repairMacosLaunchAgent }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Force restart" }));
+    expect(repairMacosLaunchAgent).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+    await waitFor(() =>
+      expect(repairMacosLaunchAgent).toHaveBeenCalledWith({
+        hostId: "host_mac",
+        mode: "now",
       }),
     );
   });

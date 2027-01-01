@@ -590,7 +590,7 @@ export function useMacosPermissionsActions({
         );
         refreshHostPermissions();
       } catch (error) {
-        setRepairPhase("idle");
+        setRepairPhase(effectiveRepairPhase);
         setActionError(
           error instanceof Error
             ? error.message
@@ -598,7 +598,7 @@ export function useMacosPermissionsActions({
         );
       }
     },
-    [api, hostId, refreshHostPermissions],
+    [api, effectiveRepairPhase, hostId, refreshHostPermissions],
   );
 
   const canDismissCaughtIssue =

@@ -160,24 +160,26 @@ describe("DesktopUpdatePromptHost", () => {
     const api = window.omnyoDesktop!;
     renderWithToaster();
     await screen.findByRole("button", { name: "Install now" });
-    vi.useFakeTimers();
+    const timers = vi.spyOn(window, "setTimeout");
+    await act(async () => relaunchIntoDesktopUpdate(api));
+    expect(screen.queryByRole("button", { name: "Hide" })).toBeNull();
 
-    try {
-      await act(async () => relaunchIntoDesktopUpdate(api));
-      expect(screen.queryByRole("button", { name: "Hide" })).toBeNull();
-      act(() => {
-        vi.advanceTimersByTime(30_000);
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Hide" }));
-      expect(screen.queryByRole("dialog")).toBeNull();
-      act(() => relaunchIntoDesktopUpdate(api));
-      expect(
-        screen.getByRole("dialog", { name: "Restarting Omnyo" }),
-      ).toBeDefined();
-      expect(desktop.installUpdate).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
+    const delayed = timers.mock.calls.find(
+      ([, delay]) => delay === 30_000,
+    )?.[0];
+
+    if (typeof delayed !== "function")
+      throw new Error("Missing slow install timer");
+    act(() => {
+      delayed();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => relaunchIntoDesktopUpdate(api));
+    expect(
+      screen.getByRole("dialog", { name: "Restarting Omnyo" }),
+    ).toBeDefined();
+    expect(desktop.installUpdate).toHaveBeenCalledOnce();
   });
 
   it("shows why the desktop app refused to relaunch", async () => {

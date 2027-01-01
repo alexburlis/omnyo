@@ -22,6 +22,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
+import {
+  parseMachineStart,
+  TimelineMachineStart,
+} from "./TimelineMachineStart";
 import { TimelineImageGallery } from "./TimelineImageGallery";
 import { TimelineImagePriorityContext } from "./timeline-image-priority";
 import {
@@ -61,6 +65,7 @@ import {
 import {
   isActivityRow,
   minimalistActivityRows,
+  startupActivity,
   type ActivityRow,
 } from "./minimalist-activity";
 import {
@@ -2620,6 +2625,20 @@ function TimelineRowView({
     row.kind === "system" &&
     row.systemKind === "operation" &&
     row.operationKind === "generic" &&
+    row.status === "completed" &&
+    !row.detail &&
+    !row.activityRef &&
+    !row.contentDeferred
+  ) {
+    const start = parseMachineStart(row.title);
+
+    if (start) return <TimelineMachineStart {...start} />;
+  }
+
+  if (
+    row.kind === "system" &&
+    row.systemKind === "operation" &&
+    row.operationKind === "generic" &&
     row.speedChange
   ) {
     const changedAt = new Date(row.createdAt);
@@ -2771,7 +2790,14 @@ function TimelineRowView({
     reply.threadId === row.threadId &&
     reply.sourceSeqStart > row.sourceSeqEnd;
 
-  if (!recovered && !isRowExpandable(row) && pluginRendererSlot === null) {
+  const startup = insideActivity ? startupActivity(row) : null;
+
+  if (
+    !startup &&
+    !recovered &&
+    !isRowExpandable(row) &&
+    pluginRendererSlot === null
+  ) {
     const staticLeadingIcon = leadingIconForRow(row);
     const staticLeadingIconStyle = leadingIconStyleForRow(row);
 
@@ -2848,6 +2874,8 @@ function TimelineExpandableRowView({
 
   const searchExpandedRowIds = useContext(TimelineSearchExpansionContext);
 
+  const insideActivity = useContext(InsideActivityContext);
+  const startup = insideActivity ? startupActivity(row) : null;
   const leadingIcon = leadingIconForRow(row);
   const leadingIconUrl = useLeadingIconUrlForRow(row);
   const leadingIconStyle = leadingIconStyleForRow(row);
@@ -2864,7 +2892,7 @@ function TimelineExpandableRowView({
     row.kind === "bundle-summary" &&
     (row.liveRole !== undefined || row.liveStep !== undefined);
 
-  const ledgerRow = isTimelineLedgerRow(row);
+  const ledgerRow = startup !== null || isTimelineLedgerRow(row);
 
   const isSummary =
     row.kind === "step-summary" || row.kind === "bundle-summary";
@@ -2923,6 +2951,11 @@ function TimelineExpandableRowView({
             {row.title}
           </div>
         ) : null}
+        {startup === "features" && row.kind === "system" ? (
+          <p className="text-xs leading-5 text-muted-foreground wrap-anywhere">
+            {row.title}
+          </p>
+        ) : null}
         <TimelineExpandableBody
           activeLatestBundleId={activeLatestBundleId}
           scopeActive={scopeActive && row.status === "pending"}
@@ -2935,6 +2968,7 @@ function TimelineExpandableRowView({
     [
       compactSummary,
       recoveredError,
+      startup,
       activeLatestBundleId,
       compactActivityIntents,
       row,
@@ -3019,7 +3053,9 @@ function TimelineExpandableRowView({
             : row.id
       }
       title={displayTitle}
+      expandable={startup !== "setup" || isRowExpandable(row)}
       chevronAlwaysVisible={
+        insideActivity ||
         collapseDetails ||
         foldedTurn !== null ||
         (row.kind === "system" && row.systemKind === "error")
@@ -3030,6 +3066,12 @@ function TimelineExpandableRowView({
           <span className="text-sm text-muted-foreground">Recovered</span>
         ) : foldedTurn !== null ? (
           <TimelineTurnActivityLine row={foldedTurn} recovered={recovered} />
+        ) : startup !== null ? (
+          <span className="text-sm text-muted-foreground">
+            {startup === "setup"
+              ? "Chat setup complete"
+              : "Experimental features enabled"}
+          </span>
         ) : ledgerRow ? (
           <TimelineTitleView
             title={displayTitle}
@@ -3043,7 +3085,10 @@ function TimelineExpandableRowView({
         ledgerRow
           ? {
               glyph: renderLedgerRowGlyph(row, {
-                icon: ledgerLeadingIconForRow(row),
+                icon:
+                  startup === "features"
+                    ? "Info"
+                    : ledgerLeadingIconForRow(row),
                 fallback:
                   row.kind === "work"
                     ? workRowGlyph(row, noNeverGlyph)
