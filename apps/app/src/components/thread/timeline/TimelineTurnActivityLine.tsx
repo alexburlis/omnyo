@@ -119,8 +119,10 @@ function activitySummary(row: TimelineViewTurnRow) {
 
 export function TimelineTurnActivityLine({
   row,
+  recovered = false,
 }: {
   row: TimelineViewTurnRow;
+  recovered?: boolean;
 }) {
   const minimalist = useMinimalist();
   const changes = useInterfaceOption("changes");
@@ -130,8 +132,11 @@ export function TimelineTurnActivityLine({
   const { duration, failureCount, outcome, warningCount, diffStats } =
     buildTurnActivityLine(row);
 
-  const glyph = OUTCOME_GLYPH[outcome];
-  const note = outcomeNote(outcome, failureCount);
+  const glyph = OUTCOME_GLYPH[recovered ? "clean" : outcome];
+
+  const note = recovered
+    ? { text: "Recovered", className: "text-muted-foreground" }
+    : outcomeNote(outcome, failureCount);
 
   const summary =
     !minimalist && summarizeTurn && outcome === "clean" && warningCount === 0
@@ -174,7 +179,7 @@ export function TimelineTurnActivityLine({
     <span
       className="inline-flex min-w-0 max-w-full items-baseline gap-1.5 overflow-hidden whitespace-nowrap text-sm leading-5"
       data-timeline-turn-activity=""
-      data-turn-outcome={outcome}
+      data-turn-outcome={recovered ? "recovered" : outcome}
     >
       {minimalist && outcome === "clean" && warningCount === 0 ? null : (
         <Icon

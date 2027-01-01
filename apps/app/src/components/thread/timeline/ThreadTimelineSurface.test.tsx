@@ -18,7 +18,9 @@ import type { TimelineRow } from "@omnyo/server-contract";
 import {
   commandRow,
   conversationRow,
+  systemRow,
 } from "@/test/fixtures/thread-timeline-rows";
+import { suppressTrailingTerminalErrorRows } from "@/views/thread-detail/ThreadDetailView";
 import { ThreadTimelineSurface } from "./ThreadTimelineSurface";
 
 vi.mock("@/hooks/queries/system-queries", () => ({
@@ -85,6 +87,84 @@ describe("ThreadTimelineSurface load-older control", () => {
     ).not.toBeNull();
     await waitFor(() => expect(onLoadOlderRows).toHaveBeenCalledTimes(2));
   });
+});
+
+it("ignores partial replies when the recovery card owns the retry failure", () => {
+  const failure = systemRow({
+    id: "failure",
+    seq: 3,
+    turnId: "attempt",
+    systemKind: "error",
+    status: "error",
+    title: "Connection failed",
+  });
+
+  const partial = conversationRow({
+    id: "partial",
+    seq: 4,
+    turnId: "retry",
+    text: "Partial response",
+  });
+
+  if (partial.role !== "assistant")
+    throw new Error("Expected an assistant reply");
+
+  const retryFailure = systemRow({
+    id: "retry-failure",
+    seq: 5,
+    turnId: "retry",
+    systemKind: "error",
+    status: "error",
+    title: "Retry failed",
+  });
+
+  const rows: TimelineRow[] = [
+    systemRow({
+      id: "earlier-failure",
+      seq: 1,
+      turnId: "earlier",
+      systemKind: "error",
+      status: "error",
+      title: "Earlier failure",
+    }),
+    conversationRow({
+      id: "success",
+      seq: 2,
+      turnId: "success",
+      phase: "final_answer",
+      text: "Earlier answer",
+    }),
+    failure,
+    { ...partial, status: "completed" },
+    retryFailure,
+  ];
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <ThreadTimelineSurface
+          activeThinking={null}
+          contextBoundarySeq={null}
+          isThreadTimelinePending={false}
+          showOngoingIndicator={false}
+          threadId={failure.threadId}
+          threadRuntimeDisplayStatus="error"
+          timelineError={false}
+          {...suppressTrailingTerminalErrorRows(rows, true)}
+          workspaceRootPath={undefined}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+    { wrapper: TooltipProvider },
+  );
+  expect(screen.queryByText("Retry failed")).toBeNull();
+  expect(screen.getByText("Partial response")).toBeTruthy();
+  expect(screen.getAllByText("Recovered")).toHaveLength(1);
+  expect(
+    screen
+      .getByRole("button", { name: /Connection failed/ })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
 });
 
 it("switches from running a command to writing as the latest reply streams", () => {

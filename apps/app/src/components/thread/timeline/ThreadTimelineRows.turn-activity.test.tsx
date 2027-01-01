@@ -172,6 +172,23 @@ function rowWrapper(container: HTMLElement, rowId: string): HTMLElement {
 }
 
 describe("one quiet activity line per turn", () => {
+  it("keeps a recovered failure accessible in Minimalist mode", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    render(
+      <Provider>
+        {timeline([
+          finishedTurn({ status: "error", turnId: "failed" }),
+          answer(2_000),
+        ])}
+      </Provider>,
+    );
+    localStorage.removeItem("omnyo.interfaceDetail");
+    const line = screen.getByRole("button", { name: /Recovered/u });
+    expect(line.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(line);
+    expect(line.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("keeps Minimalist results compact with commands one disclosure away", async () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     render(<Provider>{timeline([finishedTurn(), answer(2_000)])}</Provider>);

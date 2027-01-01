@@ -4,6 +4,7 @@ import { checkBoardMove } from "../../../plugins/tasks/tests/board-stability";
 import { mountProjectBoard } from "../../../plugins/tasks/tests/project-board";
 import { mountWorkBoard } from "../../../plugins/tasks/tests/work-board";
 import { nextFrame } from "./overlay-interactions.mjs";
+import { checkTimelineRecovery } from "./timeline-recovery";
 
 /** A single bad frame must fail even when no React commit sees it. */
 async function proveDetector(style, reason) {
@@ -90,6 +91,7 @@ async function proveBoardDetector(reason) {
 
 export async function checkStability() {
   await document.fonts.ready;
+  await checkTimelineRecovery();
   await checkProjectRefresh(true);
 
   for (const mount of [mountProjectBoard, mountWorkBoard]) {

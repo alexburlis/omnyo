@@ -111,6 +111,7 @@ export interface ThreadTimelineSurfaceProps {
   stoppingAnchorAt?: number;
   timelineErrorClassName?: string;
   timelineRows: TimelineRow[];
+  recoverySourceRows?: readonly TimelineRow[];
   threadId: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
   readOnly?: boolean;
@@ -204,6 +205,7 @@ export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
   stoppingAnchorAt = 0,
   timelineErrorClassName = "mt-6 text-destructive-text",
   timelineRows,
+  recoverySourceRows = timelineRows,
   readOnly = false,
   onWorkingVisibilityChange,
   threadId,
@@ -413,6 +415,7 @@ export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
                       : undefined
                   }
                   timelineRows={timelineRowsWithPendingStop}
+                  recoverySourceRows={recoverySourceRows}
                   threadId={threadId}
                   threadRuntimeDisplayStatus={threadRuntimeDisplayStatus}
                   hasLiveProgressTail={
