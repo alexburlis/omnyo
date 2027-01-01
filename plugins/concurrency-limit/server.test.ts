@@ -2082,6 +2082,122 @@ describe("overflow", () => {
     }
   });
 
+  it.each([
+    { limit: "host", placements: ["movable", "movable"] },
+    { limit: "host", placements: ["movable", "pinned"] },
+    { limit: "host", placements: ["moved", "moved"] },
+    { limit: "global", placements: ["movable", "moved"] },
+    { limit: "global", placements: ["moved", "pinned"] },
+  ] as const)(
+    "admits one start at the last $limit slot for $placements",
+    async ({ limit, placements }) => {
+      vi.useFakeTimers();
+
+      const { hook, stop } = await nativeSetup({
+        configuration: overflowConfiguration({
+          overflow: explicit,
+          globalLimit: limit === "global" ? 1 : null,
+          hostOverrides: [
+            { hostId: "host-a", limit: 1 },
+            { hostId: "host-b", limit: 1 },
+          ],
+        }),
+        hostsHealth: async () => ({
+          hosts: [health("host-a"), health("host-b")],
+        }),
+      });
+
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+
+        const starts = placements.map((placement, i) =>
+          pending("Refactor the app", "start-" + i, placement),
+        );
+
+        const results = await Promise.all(starts.map((start) => hook(start)));
+        expect(results.map((result) => result.action).sort()).toEqual([
+          "proceed",
+          "wait",
+        ]);
+
+        const winner = results.findIndex(
+          (result) => result.action === "proceed",
+        );
+
+        await expect(hook(starts[winner]!)).resolves.toEqual({
+          action: "proceed",
+        });
+        await expect(hook(starts[1 - winner]!)).resolves.toMatchObject({
+          action: "wait",
+        });
+      } finally {
+        await stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("only moves the automatic chat when a destination frees up before the pinned machine", async () => {
+    vi.useFakeTimers();
+
+    const active = [
+      running({ id: "local" }),
+      running({ id: "remote", hostId: "host-b" }),
+    ];
+
+    const { hook, harness, moves, stop } = await nativeSetup({
+      configuration: overflowConfiguration({
+        overflow: explicit,
+        hostOverrides: [
+          { hostId: "host-a", limit: 1 },
+          { hostId: "host-b", limit: 1 },
+        ],
+      }),
+      running: active,
+      hostsHealth: async () => ({
+        hosts: [health("host-a"), health("host-b")],
+      }),
+    });
+
+    try {
+      const pinned = pending("Keep this local", "pinned-chat", "pinned");
+      const auto = pending("Refactor the app", "auto-chat");
+      await expect(hook(pinned)).resolves.toEqual({
+        action: "wait",
+        reason: "1 slot in use on Laptop · Limit 1",
+      });
+      await expect(hook(auto)).resolves.toEqual({
+        action: "wait",
+        reason: "Waiting for an eligible machine",
+      });
+      await queueWaitingChat(harness, pinned.thread.id, pinned.input.text);
+      await queueWaitingChat(harness, auto.thread.id, auto.input.text);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(moves).toHaveLength(0);
+
+      async function freeNext() {
+        const entry = active.pop()!;
+        await harness.behavior.emitThreadEvent("thread.idle", {
+          thread: makeThreadResponse({ id: entry.id, status: "idle" }),
+          lastAssistantText: null,
+        });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+
+      await freeNext();
+      expect(moves).toMatchObject([
+        { threadId: auto.thread.id, hostId: "host-b" },
+      ]);
+      await expect(hook(pinned)).resolves.toMatchObject({ action: "wait" });
+      await freeNext();
+      await expect(hook(pinned)).resolves.toEqual({ action: "proceed" });
+      expect(moves).toHaveLength(1);
+    } finally {
+      await stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("reports movable capacity across destinations, but names a pinned machine", async () => {
     const { hook, stop } = await nativeSetup({
       running: [running()],

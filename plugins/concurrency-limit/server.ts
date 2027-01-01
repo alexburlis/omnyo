@@ -2493,6 +2493,18 @@ export default async function concurrencyLimitPlugin(
       return { action: "proceed" };
     }
 
+    const placement = dispatch && dispatch.experimental_startPlacement;
+    const moved = placement === "moved";
+
+    if (
+      host &&
+      configuration.globalLimit !== 0 &&
+      (moved ||
+        (placement === "movable" &&
+          activeOrigin(configuration.overflow, host.id)))
+    )
+      await ensureFreshHealth({ staleWhileRevalidate: true });
+
     const running = await listCountedRunning();
     const threadId = context.thread.id;
 
@@ -2505,6 +2517,7 @@ export default async function concurrencyLimitPlugin(
       await hydrateCheckoutKeys(running, host.id, threadId);
     }
 
+    // INVARIANT: Count reservations and admit synchronously. An await here lets two starts take the same slot.
     const occupied = occupiedSlots(running, threadId);
     let canOverflow = false;
 
@@ -2515,8 +2528,6 @@ export default async function concurrencyLimitPlugin(
         occupied.length < configuration.globalLimit)
     ) {
       const { overflow } = configuration;
-      const placement = dispatch.experimental_startPlacement;
-      const moved = placement === "moved";
 
       const movable =
         placement === "movable" && activeOrigin(overflow, host.id);
@@ -2524,7 +2535,6 @@ export default async function concurrencyLimitPlugin(
       if (moved || movable) {
         const intent = executionIntent(dispatch.input.text);
         canOverflow = movable && !intent.keepLocal;
-        await ensureFreshHealth({ staleWhileRevalidate: true });
 
         const problem = placementProblem(
           host.id,

@@ -342,6 +342,41 @@ it("keeps a new chat in place through scheduling, transfer and workspace setup o
   ).toHaveLength(1);
 });
 
+it("keeps a starting message in the timeline through timed provider readiness checks", () => {
+  const starts = new Set(["sub_follow_up"]);
+
+  for (const origin of ["app", null] as const) {
+    const row = {
+      ...queuedFollowUp,
+      origin,
+      sendAt: Date.now() + 5_000,
+      waitingOn: { kind: "provisioning" } as const,
+    };
+
+    const result = projectThreadDelivery(
+      threadId,
+      "starting",
+      [],
+      [],
+      [row],
+      origin ? undefined : starts,
+    );
+
+    expect(
+      result.timeline.map((item) => item.row.turnRequest.submissionId),
+    ).toEqual(["sub_follow_up"]);
+    expect(result.queued).toEqual([]);
+    expect(queuedMessageShowsInChat(row, "idle", starts, true)).toBe(false);
+    expect(
+      queuedMessageShowsInChat(
+        { ...row, failureReason: "Installation failed" },
+        "idle",
+        starts,
+      ),
+    ).toBe(false);
+  }
+});
+
 it("shows only the authoritative blocker while the local send is still settling", () => {
   for (const change of [
     {
@@ -352,6 +387,18 @@ it("shows only the authoritative blocker while the local send is still settling"
       },
     },
     { waitingOn: { kind: "thread-busy", starting: false } },
+    { waitingOn: { kind: "time" }, sendAt: 12345 },
+    {
+      waitingOn: { kind: "time", reason: "High memory pressure" },
+      sendAt: 12345,
+    },
+    { waitingOn: { kind: "stopping" } },
+    { waitingOn: { kind: "interaction" } },
+    { waitingOn: { kind: "host-away", hostName: "Air" } },
+    { waitingOn: { kind: "host-offline", hostName: "Air" } },
+    { waitingOn: { kind: "server-update", serviceRestart: true } },
+    { waitingOn: { kind: "bot-policy", reason: "Approval required" } },
+    { waitingOn: { kind: "superseded" } },
     { sendAt: 12345 },
     { failureReason: "Could not start" },
   ] as const) {

@@ -346,6 +346,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "resource-reading-position",
+      "type": "registry:ui"
+    },
+    {
       "name": "resource-route-label",
       "type": "registry:ui"
     },

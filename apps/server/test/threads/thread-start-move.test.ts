@@ -8,6 +8,7 @@ import {
   createProjectSource,
   getThread,
   hosts,
+  releaseQueuedThreadMessageEditHold,
   queuedThreadMessages,
   listEvents,
   setPluginKvValue,
@@ -34,7 +35,10 @@ import {
 import { readPendingThreadStartContext } from "../../src/services/threads/dispatch-attempt.js";
 import { isDispatchRequeuedRecently } from "../../src/services/threads/dispatch-hooks.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
-import { sendQueuedMessageNow } from "../../src/services/threads/queued-messages.js";
+import {
+  holdQueuedMessageForEdit,
+  sendQueuedMessageNow,
+} from "../../src/services/threads/queued-messages.js";
 import { toThreadQueuedMessage } from "../../src/services/threads/thread-queued-messages.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
 import {
@@ -1361,6 +1365,48 @@ describe("moveWaitingThreadStart", () => {
       ).toMatchObject({ kind: "refused" });
     });
   });
+  it.each(["before", "during"])(
+    "keeps a follow-up editable when a hold begins %s the machine probe",
+    async (when) => {
+      await withTestHarness(async (h) => {
+        const { thread, row, args } = followUp(h);
+
+        const hold = () =>
+          holdQueuedMessageForEdit(h.deps, {
+            threadId: thread.id,
+            queuedMessageId: row.id,
+          });
+
+        if (when === "before") hold();
+
+        const probe = vi.fn(async () => {
+          if (when === "during") hold();
+
+          return true;
+        });
+
+        const result = await moveWaitingThreadStart(h.deps, args, {
+          ...readyProbe,
+          agentReady: probe,
+        });
+
+        expect(result.kind).toBe("refused");
+        expect(probe).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+        expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+          { id: row.id, content: row.content, claimedAt: null },
+        ]);
+        expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
+        expect(
+          releaseQueuedThreadMessageEditHold(h.db, {
+            threadId: thread.id,
+            id: row.id,
+          }),
+        ).toBe(true);
+        expect(existingCandidate(h.deps, thread, TARGET)?.row.id).toBe(row.id);
+      });
+    },
+  );
+
   it("keeps a follow-up on its machine if the history grant changes during probing", async () => {
     await withTestHarness(async (h) => {
       const { thread, args, row } = followUp(h);

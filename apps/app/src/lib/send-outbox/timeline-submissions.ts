@@ -57,7 +57,7 @@ export function queuedMessageShowsInChat(
 
   if (
     message.failureReason !== null ||
-    message.sendAt !== null ||
+    (message.sendAt !== null && message.waitingOn?.kind !== "provisioning") ||
     message.payload.kind !== "inline" ||
     message.initiator !== "user" ||
     message.senderThreadId !== null

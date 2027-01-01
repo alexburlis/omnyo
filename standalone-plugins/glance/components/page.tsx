@@ -1,9 +1,15 @@
-import { useState } from "react";
+import {
+  ReadingList,
+  isReadingPosition,
+  useListPreference,
+  type ReadingPosition,
+} from "@omnyo/shared-ui/resource-list";
 import { z } from "zod";
 import {
   experimental_Icon as Icon,
   experimental_ThreadActionsContextMenu as ThreadActionsContextMenu,
   experimental_usePluginId,
+  experimental_useViewStateSlot,
   experimental_useSidebarThreads,
   experimental_useAppNavigate,
   type PluginSidebarThread,
@@ -57,22 +63,28 @@ function useCollapsedGroups() {
   const pluginId = experimental_usePluginId();
   const key = `omnyo:${pluginId}:page-collapsed`;
 
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => {
-    try {
-      const parsed = collapsedSchema.safeParse(JSON.parse(localStorage.getItem(key) ?? "[]"));
+  const [collapsed, setCollapsed] = useListPreference<string[]>(
+    experimental_useViewStateSlot<string[]>(
+      "overview-collapsed",
+      (value): value is string[] => collapsedSchema.safeParse(value).success,
+    ),
+    () => {
+      try {
+        const parsed = collapsedSchema.safeParse(JSON.parse(localStorage.getItem(key) ?? "[]"));
 
-      return new Set(parsed.success ? parsed.data : []);
-    } catch {
-      return new Set();
-    }
-  });
+        return parsed.success ? parsed.data : [];
+      } catch {
+        return [];
+      }
+    },
+  );
 
   const toggle = (status: string, open: boolean) => {
     const next = new Set(collapsed);
 
     if (open) next.delete(status);
     else next.add(status);
-    setCollapsed(next);
+    setCollapsed([...next]);
     localStorage.setItem(key, JSON.stringify([...next]));
   };
 
@@ -96,7 +108,20 @@ export function GlancePage() {
   const sidebar = experimental_useSidebarThreads();
   const serverViews = useInboxStates();
   const navigate = experimental_useAppNavigate();
-  const [zoom, setZoom] = useState<"lines" | "cards">("lines");
+
+  const position = experimental_useViewStateSlot<ReadingPosition>(
+    "overview-position",
+    isReadingPosition,
+  );
+
+  const [zoom, setZoom] = useListPreference<"lines" | "cards">(
+    experimental_useViewStateSlot<"lines" | "cards">(
+      "overview-zoom",
+      (value): value is "lines" | "cards" => value === "lines" || value === "cards",
+    ),
+    "lines",
+  );
+
   const { collapsed, toggle } = useCollapsedGroups();
   const threads = new Map<string, PluginSidebarThread>();
 
@@ -114,7 +139,12 @@ export function GlancePage() {
   ).length;
 
   return (
-    <div className="h-full min-h-0 flex-1 overflow-y-auto">
+    <ReadingList
+      name="glance"
+      position={position}
+      pending={cards === null || sidebar.status === "loading"}
+      className="h-full min-h-0 flex-1 overflow-y-auto"
+    >
       <div className="mx-auto max-w-4xl space-y-5 px-4 py-5">
         <div className="flex items-end justify-between gap-4">
           <div className="min-w-0">
@@ -199,10 +229,10 @@ export function GlancePage() {
                   countLabel={`${entries.length} ${entries.length === 1 ? "chat" : "chats"}`}
                   description={groupDescriptions[status]}
                   leading={<StatusDot tone={statusTones[status]} />}
-                  open={!collapsed.has(status)}
+                  open={!collapsed.includes(status)}
                   onOpenChange={(open) => toggle(status, open)}
                 >
-                  <ul className="space-y-2 pt-1.5 pb-0.5">
+                  <ul data-reading-group={status} className="space-y-2 pt-1.5 pb-0.5">
                     {entries.map((card) => {
                       const thread = threads.get(card.threadId);
 
@@ -220,7 +250,7 @@ export function GlancePage() {
                       const ready = readiness === "ready";
 
                       return (
-                        <li key={card.threadId}>
+                        <li key={card.threadId} data-reading-row={card.threadId}>
                           <ThreadActionsContextMenu
                             thread={{
                               ...thread,
@@ -340,6 +370,6 @@ export function GlancePage() {
           </>
         )}
       </div>
-    </div>
+    </ReadingList>
   );
 }

@@ -213,6 +213,7 @@ export function PluginsOverview({
   ]);
 
   const installedList = useResourceInfiniteItems(visiblePlugins, {
+    historyId: "installed",
     pageSize: RESOURCE_GRID_PAGE_SIZE,
     resetKey: installedResetKey,
   });

@@ -1,3 +1,9 @@
+import { experimental_useViewStateSlot } from "@omnyo/plugin-sdk/app";
+import {
+  ReadingList,
+  isReadingPosition,
+  type ReadingPosition,
+} from "@omnyo/shared-ui/resource-list";
 import { CuaResources } from "./cua-resources";
 import { inspectionStatus, inspectionSummary } from "../lib/inspection";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -229,7 +235,10 @@ function ChatGroup({ thread, actions }: { thread: ThreadGroup; actions: RowActio
   const shared = sharedState(thread.processes);
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-card">
+    <div
+      data-reading-row={thread.threadId}
+      className="overflow-hidden rounded-lg border border-border bg-card"
+    >
       <div className="border-b border-border-seam px-3 py-2">
         <div className="flex min-h-6 min-w-0 items-center gap-2">
           {thread.state.kind === "deleted" ? (
@@ -272,7 +281,7 @@ function MachineSection({ host, actions }: { host: HostGroup; actions: RowAction
   if (host.status === "ok" && host.threads.length === 0 && host.failures.length === 0) return null;
 
   return (
-    <section aria-label={host.name} className="space-y-2.5">
+    <section data-reading-group={host.hostId} aria-label={host.name} className="space-y-2.5">
       <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
         <Icon name="Laptop" aria-hidden="true" className="size-4 text-subtle-foreground" />
         <h2 className="text-sm font-semibold text-foreground">{host.name}</h2>
@@ -548,8 +557,18 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
 
   const summary = list === null ? null : inspectionSummary(list);
 
+  const position = experimental_useViewStateSlot<ReadingPosition>(
+    "processes-position",
+    isReadingPosition,
+  );
+
   return (
-    <div className="h-full min-h-0 flex-1 overflow-y-auto">
+    <ReadingList
+      name="processes"
+      pending={list === null}
+      position={position}
+      className="h-full min-h-0 flex-1 overflow-y-auto"
+    >
       <div className="mx-auto max-w-3xl space-y-6 px-6 py-6">
         <header className="flex items-start justify-between gap-4">
           <div className="min-w-0 space-y-1.5">
@@ -697,6 +716,6 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
 
         <RecentStops entries={stops} />
       </div>
-    </div>
+    </ReadingList>
   );
 }

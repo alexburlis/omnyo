@@ -1,7 +1,27 @@
+import { describeBlockedPoint } from "../../../packages/plugin-sdk/src/testing/interaction.ts";
+import { markers } from "../../app/tests/overlay-registry.mjs";
+
+export function geometrySource() {
+  const sources = Object.fromEntries(
+    [...markers].map(([key, name]) => ["data-" + name, key]),
+  );
+
+  return (
+    "(() => {window.__overlaySites=" +
+    JSON.stringify(sources) +
+    "; const probe=(" +
+    describeBlockedPoint.toString() +
+    "); return (root,observe,viewport)=>(" +
+    inspectGeometry.toString() +
+    ")(root,observe,viewport,probe);})()"
+  );
+}
+
 export function inspectGeometry(
   root = document.body,
   observe = window.__overlayObserve,
   viewport = window.visualViewport,
+  probe = describeBlockedPoint,
 ) {
   const started = performance.now();
   const left = viewport?.offsetLeft ?? 0;
@@ -46,10 +66,26 @@ export function inspectGeometry(
     return path.reverse().join(">");
   }
 
-  function record(kind, node, rect, clip) {
+  function record(kind, node, rect, clip, point, cover) {
+    const element = node instanceof Element ? node : node.parentElement;
+
+    const evidence =
+      issues.length === 0 && !viewport?.deliberate
+        ? probe(
+            element,
+            ...(point ?? [
+              rect.left + rect.width / 2,
+              rect.top + rect.height / 2,
+            ]),
+            cover,
+            kind.startsWith("clipped-"),
+          )
+        : undefined;
+
     issues.push({
       kind,
-      path: pathFor(node instanceof Element ? node : node.parentElement),
+      path: pathFor(element),
+      evidence,
       excess: Math.max(
         0,
         clip.left - rect.left,
@@ -111,11 +147,14 @@ export function inspectGeometry(
 
     if (!points.length) return;
 
-    if (
+    const missed =
       interactive &&
-      points.some(([px, py]) => !el.contains(document.elementFromPoint(px, py)))
-    ) {
-      record(kind, el, rect, clip);
+      points.find(
+        ([px, py]) => !el.contains(document.elementFromPoint(px, py)),
+      );
+
+    if (missed) {
+      record(kind, el, rect, clip, missed);
 
       return;
     }
@@ -139,25 +178,30 @@ export function inspectGeometry(
     );
 
     // INVARIANT: Restore hit testing synchronously, before any application code can receive input.
+    const blocked = [];
     document.adoptedStyleSheets.push(sheet);
 
     try {
       for (const { kind, el, rect, clip, points } of paintSamples) {
-        const covered = points.some(([x, y]) => {
+        points.some(([x, y]) => {
           for (const hit of document.elementsFromPoint(x, y)) {
             if (el.contains(hit) || hit.contains(el)) break;
 
-            if (passiveCovers.has(hit)) return true;
+            if (passiveCovers.has(hit)) {
+              blocked.push([kind, el, rect, clip, [x, y], hit]);
+
+              return true;
+            }
           }
 
           return false;
         });
-
-        if (covered) record(kind, el, rect, clip);
       }
     } finally {
       document.adoptedStyleSheets.pop();
     }
+
+    for (const issue of blocked) record(...issue);
   }
 
   function visibleTextRect(el, style, rect, line) {
