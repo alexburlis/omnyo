@@ -3640,7 +3640,14 @@ export function createManagedHost(options: ManagedHostOptions) {
       if (manifest.phase.kind === "removed")
         return project(manifest, installation);
 
-      if (manifest.phase.kind.endsWith("-intent"))
+      const isOverride = input.override === true;
+
+      const resumingPartialPurge =
+        isOverride &&
+        input.action === "purge" &&
+        manifest.phase.kind === "purge-intent";
+
+      if (manifest.phase.kind.endsWith("-intent") && !resumingPartialPurge)
         throw new Error(
           "The interrupted physical transition must be reconciled; it cannot be replayed.",
         );
@@ -3649,9 +3656,39 @@ export function createManagedHost(options: ManagedHostOptions) {
       let savedTransitionIntent = false;
 
       try {
-        const isOverride = input.override === true;
         await validateParents(manifest, installation);
         const current = paths(manifest, installation);
+
+        if (
+          isOverride &&
+          input.action === "purge" &&
+          manifest.phase.kind === "purge-intent"
+        ) {
+          const payload = await statOrNull(current.payload);
+          const quarantined = await statOrNull(current.quarantine);
+
+          if (payload)
+            throw new Held(
+              "ambiguous-transition",
+              "The interrupted transition has ambiguous physical paths; no effect will be replayed.",
+            );
+
+          if (!quarantined) {
+            manifest.phase = {
+              kind: "removed",
+              removedLogicalBytes: manifest.phase.capture.snapshot.logicalBytes,
+              removedAt: now(),
+            };
+            manifest.revision++;
+            manifest.hold = platformHold();
+            manifest.reason =
+              "Interrupted permanent removal had no remaining bytes; finalized.";
+            await save(manifest);
+
+            return project(manifest, installation);
+          }
+        }
+
         const observed = await fresh(manifest, installation, signal);
         const compactObserved = toCompactCapture(observed);
 
@@ -3849,7 +3886,10 @@ export function createManagedHost(options: ManagedHostOptions) {
             };
             await assertIdle(current.quarantine, signal);
           } else {
-            if (manifest.phase.kind !== "quarantined")
+            if (
+              manifest.phase.kind !== "quarantined" &&
+              !(isOverride && manifest.phase.kind === "purge-intent")
+            )
               throw new Held(
                 "phase",
                 "Only a quarantined allocation can be permanently removed.",
@@ -4045,6 +4085,24 @@ export function createManagedHost(options: ManagedHostOptions) {
       const phase = manifest.phase;
 
       if (phase.kind === "purge-intent") {
+        const payload = await statOrNull(current.payload);
+        const quarantined = await statOrNull(current.quarantine);
+
+        if (!payload && !quarantined) {
+          manifest.phase = {
+            kind: "removed",
+            removedLogicalBytes: phase.capture.snapshot.logicalBytes,
+            removedAt: now(),
+          };
+          manifest.revision++;
+          manifest.hold = null;
+          manifest.reason =
+            "Interrupted permanent removal had no remaining bytes; finalized.";
+          await save(manifest);
+
+          return manifest;
+        }
+
         throw new Held(
           "partial-purge",
           "A permanent-removal intent was interrupted. Remaining bytes are held; deletion is never automatically replayed.",
