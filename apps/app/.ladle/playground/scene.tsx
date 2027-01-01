@@ -295,12 +295,25 @@ function placement(settings: Settings) {
 }
 
 export function Scene(props: SceneProps) {
+  const [sidebarWidths, setSidebarWidths] = useState<Record<string, number>>(
+    {},
+  );
+
+  const sample = props.example ?? "inbox";
+
+  const width =
+    props.composer === "inbox"
+      ? (sidebarWidths[sample] ?? (sample === "narrow" ? 280 : 320))
+      : 320;
+
+  const resize = (value: number) =>
+    setSidebarWidths((current) => ({
+      ...current,
+      [sample]: Math.min(420, Math.max(280, Math.round(value))),
+    }));
+
   return (
-    <SidebarProvider
-      framed
-      width={props.example === "narrow" ? "280px" : "320px"}
-      className="h-dvh"
-    >
+    <SidebarProvider framed width={width + "px"} className="h-dvh">
       <Workspace
         key={
           Object.hasOwn(STRESS_SAMPLES, props.composer)
@@ -308,12 +321,16 @@ export function Scene(props: SceneProps) {
             : "basic"
         }
         {...props}
+        sidebarWidth={width}
+        resize={resize}
       />
     </SidebarProvider>
   );
 }
 
 function Workspace({
+  sidebarWidth,
+  resize,
   example = "",
   composer,
   compactLayout,
@@ -321,7 +338,7 @@ function Workspace({
   replay,
   glanceToggle,
   sidebarToggle,
-}: SceneProps) {
+}: SceneProps & { sidebarWidth: number; resize: (value: number) => void }) {
   const compact = useIsSidebarCompactViewport();
   const showing = useIsSidebarShowing();
   const openMobile = useIsMobileSidebarOpen();
@@ -1238,6 +1255,33 @@ function Workspace({
             </div>
           )}
         </div>
+        {inbox && !compact && showing && !creating && (
+          <div
+            aria-label="Sidebar width"
+            role="separator"
+            aria-orientation="vertical"
+            aria-valuenow={sidebarWidth}
+            aria-valuemin={280}
+            aria-valuemax={420}
+            tabIndex={0}
+            className="absolute inset-y-0 right-0 w-1 cursor-col-resize touch-none hover:bg-border focus-visible:bg-ring"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                resize(sidebarWidth + (e.key === "ArrowLeft" ? -10 : 10));
+              }
+            }}
+            onDoubleClick={() => resize(320)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (e.currentTarget.hasPointerCapture(e.pointerId))
+                resize(e.clientX);
+            }}
+          />
+        )}
       </Sidebar>
       {inbox && (
         <NewChat

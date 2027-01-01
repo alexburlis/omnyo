@@ -91,6 +91,14 @@ export async function checkWorkspaceNavigation(run, expect) {
   });
   await run("S17", async (p) => {
     await btn(p, "Chat details").click();
+    const separator = p.getByRole("separator", { name: "Sidebar width" });
+    await separator.hover();
+    await p.mouse.down();
+    await p.mouse.move(420, 300, { steps: 5 });
+    await p.mouse.up();
+    await expect(separator).toHaveAttribute("aria-valuenow", "420");
+    await separator.press("ArrowLeft");
+    await expect(separator).toHaveAttribute("aria-valuenow", "410");
     await p.setViewportSize({ width: 955, height: 750 });
     await btn(p, "Close details").click();
     await expect(p.locator("[data-chat-details]")).toHaveCount(0);
