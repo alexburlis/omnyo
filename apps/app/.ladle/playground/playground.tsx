@@ -330,7 +330,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                 size="sm"
                 variant="outline"
                 aria-label="Toggle Glance"
-                disabled={composer === "empty"}
+                disabled={composer === "empty" || composer === "inbox"}
                 onClick={() => setGlanceToggle((v) => v + 1)}
               >
                 <Icon name="ListTodo" aria-hidden />

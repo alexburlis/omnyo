@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { checkInbox } from "./inbox.mjs";
 import { checkRowActions } from "./row-actions.mjs";
 
 /**
@@ -116,6 +117,7 @@ const browser = await chromium.launch({
 });
 
 try {
+  await checkInbox(browser, url, expect);
   await checkRowActions(browser, url, expect);
 
   const page = await browser.newPage({
@@ -684,6 +686,17 @@ try {
         return [transform, rotate];
       });
 
+    if (
+      await mark.evaluate(
+        () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+      )
+    ) {
+      await expect(mark).toHaveCSS("animation-name", "none");
+      await expect(mark).toHaveCSS("transform", "none");
+
+      return;
+    }
+
     const first = await angle();
     await expect.poll(angle).not.toEqual(first);
   }
@@ -1145,8 +1158,13 @@ try {
       await checkStrip();
       await archive.click();
     } else {
+      const compactBandHeight = (await band.boundingBox()).height;
       await original.click();
       await expect(preview.locator("[data-preview-archive-row]")).toBeVisible();
+      await expect
+        .poll(async () => (await band.boundingBox()).height)
+        .toBeGreaterThan(compactBandHeight);
+      await settled();
       const originalHeight = (await band.boundingBox()).height;
       await expect(dismiss).toHaveCount(0);
       await original.click();
