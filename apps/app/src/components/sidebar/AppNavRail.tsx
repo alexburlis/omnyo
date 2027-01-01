@@ -136,7 +136,10 @@ import { RailToolContextMenuItems } from "./rail-context-menus";
 import { hoveredRailSpaceAtom } from "./rail-hover-outline";
 import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { haveSameOrder } from "@/lib/stored-order";
-import { SidebarOverridesContext } from "./SidebarOverrides";
+import {
+  ConversationNavigationContext,
+  SidebarOverridesContext,
+} from "./SidebarOverrides";
 import { RailSpaceTile } from "./RailSpaceTile";
 import {
   aggregateRailBadges,
@@ -560,7 +563,8 @@ export function AppNavRail({
   settingsToggleRoutePath?: string;
   customize: NavRailCustomizeState;
 }) {
-  const overrides = useContext(SidebarOverridesContext);
+  const conversations = useContext(ConversationNavigationContext);
+  const overrides = useContext(SidebarOverridesContext) ?? conversations;
   const { items, activeItemId, actions } = useSidebarNavigation();
   const titleRef = useRef<HTMLButtonElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
@@ -701,6 +705,8 @@ export function AppNavRail({
       if (!isThreadListShowing) setSidebarOpen(true);
       overrides.openSpace(space);
 
+      if (conversations && routeSpace !== "agents") openSpace("agents");
+
       return;
     }
 
@@ -775,7 +781,11 @@ export function AppNavRail({
     setSidebarScope(scope);
     const activeSpace = sidebarSpaceForPath(currentPathname);
 
-    if (overrides && activeSpace === "agents") {
+    if (
+      overrides &&
+      activeSpace === "agents" &&
+      (!conversations || conversations.space !== "agents")
+    ) {
       overrides.onScopeChange();
 
       return;
@@ -851,7 +861,11 @@ export function AppNavRail({
     ).flatMap((space) => {
       const item = items.find((candidate) => candidate.id === space.key);
 
-      if (!item && !(overrides && space.id === "inbox")) return [];
+      if (
+        !item &&
+        !(overrides && (space.id === "inbox" || space.id === "bots"))
+      )
+        return [];
 
       if (
         isChatOnlyMember &&

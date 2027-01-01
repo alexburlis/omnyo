@@ -1,3 +1,4 @@
+import { useThreadAttentionFlags } from "@/hooks/queries/thread-attention";
 import { ComposerPanelsProvider } from "@/components/promptbox/ComposerPanels";
 import { pendingSideChatTab, usePendingSideChat } from "./usePendingSideChat";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
@@ -981,6 +982,12 @@ function ThreadDetailViewContent(
 
   const pendingInteractions = pendingInteractionsQuery.data ?? [];
   const hasPendingInteraction = pendingInteractions.some(blocksTurn);
+
+  const { hasRequiredNativeQuestion } = useThreadAttentionFlags(threadId, {
+    enabled: threadQueryState.status === "ready",
+  });
+
+  const composerBlocked = hasPendingInteraction || hasRequiredNativeQuestion;
 
   const unreadDividerState = useThreadUnreadDividerState({
     routeThreadId: threadId,
@@ -3450,7 +3457,7 @@ function ThreadDetailViewContent(
 
   const showOngoingIndicator =
     thread.status !== "stopping" &&
-    !hasPendingInteraction &&
+    !composerBlocked &&
     isRunningThreadRuntimeDisplayStatus(thread.runtime.displayStatus) &&
     !isThreadTimelinePending;
 
@@ -3463,7 +3470,8 @@ function ThreadDetailViewContent(
     ? resolveComposerWorkingState({
         activeThinking,
         rows: timelineRowProps.timelineRows,
-        pendingTodos: timelineTodos,
+        // INVARIANT: The composer owns its own checklist, including when a turn is paused.
+        pendingTodos: hasComposer ? null : timelineTodos,
       })
     : null;
 
@@ -3528,6 +3536,7 @@ function ThreadDetailViewContent(
         value={hasComposer ? chatDetails : null}
       >
         <ThreadDetailPromptArea
+          proseAsk={decisionProseAsk}
           loadingComposer={loadingComposer}
           goalBanner={null}
           activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
@@ -3747,10 +3756,9 @@ function ThreadDetailViewContent(
           <DecisionTimelineProvider value={decisionTimeline}>
             <ThreadDetailSecondaryContent
               footer={surface?.footer(thread.id) ?? composerFooter}
-              takeover={
+              decision={
                 <ThreadDecisionViewLayer
                   threadId={thread.id}
-                  threadTitle={threadTitle}
                   providerName={
                     threadProviderInfo?.displayName ?? thread.providerId
                   }
@@ -3994,6 +4002,7 @@ function ThreadDetailViewContent(
               <AttachmentOpenerContext.Provider value={openAttachment}>
                 <ComposerPanelsProvider
                   enabled={hasComposer}
+                  blocking={composerBlocked}
                   reservedHeight={
                     hasComposer &&
                     (!pluginFrontendsSettledOnce ||
@@ -4013,7 +4022,10 @@ function ThreadDetailViewContent(
                           }
 
                           return goal != null ||
-                            (hasThreadCompanions && thread.work != null)
+                            timelineTodos?.items.length ||
+                            (!composerBlocked &&
+                              hasThreadCompanions &&
+                              thread.work != null)
                             ? renderSecondaryPanelAsDrawer
                               ? 40
                               : 36

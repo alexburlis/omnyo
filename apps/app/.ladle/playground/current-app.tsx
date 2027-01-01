@@ -1,3 +1,4 @@
+import type { PendingInteraction, ThreadQuestion } from "@omnyo/domain";
 import { createRoot } from "react-dom/client";
 import { sampleMessages } from "./sample-messages";
 import { Provider } from "jotai";
@@ -22,6 +23,7 @@ import { QuickCreateProjectProvider } from "@/hooks/useQuickCreateProject";
 import { getThreadRoutePath } from "@/lib/route-paths";
 
 import {
+  threadPendingInteractionsQueryKey,
   threadDetailBootstrapQueryKey,
   threadQueryKey,
   threadTimelineQueryKey,
@@ -78,8 +80,48 @@ function SampleThreads({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const now = Date.now();
     const responses: Record<string, unknown> = {};
+    const decision = new URLSearchParams(location.search).get("decision");
+
+    const questions: ThreadQuestion[] =
+      decision === "question" || decision === "long"
+        ? [
+            {
+              id: "sample-layout",
+              threadId: SHELL_STORY_OPEN_THREAD_ID,
+              revision: 1,
+              state: "open",
+              answer: null,
+              queuedMessageId: null,
+              answeredBy: null,
+              createdAt: now,
+              updatedAt: now,
+              question: {
+                key: null,
+                prompt: "Which layout should the settings page use?",
+                context:
+                  decision === "long"
+                    ? "Keep the most recent section visible. ".repeat(18)
+                    : null,
+                shortLabel: "Layout",
+                mode: "required",
+                multiSelect: false,
+                allowFreeText: true,
+                additiveNotes: true,
+                delegable: false,
+                options: ["Tabs", "Sidebar"].map((label) => ({
+                  label,
+                  value: label.toLowerCase(),
+                  preview: null,
+                  description: null,
+                  recommended: false,
+                })),
+              },
+            },
+          ]
+        : [];
+
     client.setQueryData(threadAttentionQueryKey, {
-      questions: [],
+      questions,
       callbacks: [],
     });
 
@@ -113,6 +155,41 @@ function SampleThreads({ children }: { children: ReactNode }) {
           "prompt-history",
         ])
           responses[base + "/" + field] = [];
+
+        if (id === SHELL_STORY_OPEN_THREAD_ID && decision === "permission") {
+          const pending: PendingInteraction[] = [
+            {
+              id: "sample-approval",
+              threadId: id,
+              turnId: "sample-turn",
+              providerId: "codex",
+              providerThreadId: "sample-thread",
+              providerRequestId: "sample-permission",
+              status: "pending",
+              statusReason: null,
+              createdAt: now,
+              resolvedAt: null,
+              resolution: null,
+              payload: {
+                kind: "approval",
+                subject: {
+                  kind: "command",
+                  itemId: "sample-tests",
+                  command: "pnpm test captions.test.ts",
+                  cwd: "/project",
+                  actions: [],
+                  sessionGrant: null,
+                },
+                reason: "Verify the caption export before continuing.",
+                availableDecisions: ["allow_once", "deny"],
+              },
+            },
+          ];
+
+          responses[base + "/interactions"] = pending;
+          client.setQueryData(threadPendingInteractionsQueryKey(id), pending);
+        }
+
         client.setQueryData(threadQueryKey(id), thread);
         client.setQueryData(threadDetailBootstrapQueryKey(id), thread);
 

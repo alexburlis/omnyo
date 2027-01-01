@@ -257,6 +257,7 @@ interface NewThreadComposerPromptOptions {
   id?: string;
   placeholder?: string;
   autoFocus?: boolean;
+  focusOnTouch?: boolean;
   banner?: ReactNode;
   header?: ReactNode;
   blockedReason?: string;
@@ -2804,6 +2805,7 @@ export function NewThreadComposer({
           promptBoxRef={options.promptBoxRef}
           clearEditorRef={clearEditorRef}
           focusRequest={promptBoxFocusRequest}
+          focusOnTouch={options.focusOnTouch}
           onChange={promptDraft.setTextAndMentions}
           onSubmit={() => void handleSubmit(options.blockedReason ?? null)}
           isSubmitting={isSubmitting}

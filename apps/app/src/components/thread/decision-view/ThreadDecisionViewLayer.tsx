@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { PendingInteraction } from "@omnyo/domain";
 import { useChangedSinceMount } from "@omnyo/shared-ui/motion";
+import { useStickyFooterAvailableHeight } from "@/components/thread/user-questions/useStickyFooterAvailableHeight";
 import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body";
 import { revealTimelineRow } from "@/components/thread/timeline/reveal-timeline-row";
 import { ThreadQuestionFormHost } from "@/components/thread/user-questions/ThreadQuestionFormHost";
@@ -31,44 +32,8 @@ import {
 } from "./useThreadDecisionRequest";
 import { useReadOnlyViewerPermission } from "./use-read-only-viewer-permission";
 
-function findCoveredPaneElements(
-  root: HTMLElement | null,
-  bottomAnchorScrollElement: HTMLElement | null,
-): {
-  paneRoot: HTMLElement | null;
-  scrollElement: HTMLElement | null;
-  inertTargets: HTMLElement[];
-} {
-  const takeoverHost =
-    root?.closest<HTMLElement>(
-      "[data-pane-takeover], [data-scroll-takeover]",
-    ) ?? null;
-
-  const paneRoot = takeoverHost?.parentElement ?? null;
-
-  const scrollElement =
-    bottomAnchorScrollElement ??
-    paneRoot?.querySelector<HTMLElement>("[data-page-scroll-viewport]") ??
-    null;
-
-  const inertTargets: HTMLElement[] = [];
-
-  if (takeoverHost !== null && paneRoot !== null) {
-    for (const child of Array.from(paneRoot.children)) {
-      if (child instanceof HTMLElement && child !== takeoverHost) {
-        inertTargets.push(child);
-      }
-    }
-  } else if (scrollElement !== null) {
-    inertTargets.push(scrollElement);
-  }
-
-  return { paneRoot, scrollElement, inertTargets };
-}
-
 export function ThreadDecisionViewLayer({
   threadId,
-  threadTitle,
   providerName,
   pendingInteractions,
   proseAsk = null,
@@ -76,7 +41,6 @@ export function ThreadDecisionViewLayer({
   deleted = false,
 }: {
   threadId: string;
-  threadTitle?: string;
   providerName: string;
   pendingInteractions: readonly PendingInteraction[] | undefined;
   proseAsk?: DecisionSelectionOptions["proseAsk"];
@@ -133,7 +97,6 @@ export function ThreadDecisionViewLayer({
         key={request.key}
         request={request}
         threadId={threadId}
-        threadTitle={threadTitle}
         providerName={providerName}
         triage={triage}
         arriving={arriving}
@@ -146,7 +109,6 @@ export function ThreadDecisionViewLayer({
 function ExpandedDecisionView({
   request,
   threadId,
-  threadTitle,
   providerName,
   triage,
   arriving,
@@ -154,7 +116,6 @@ function ExpandedDecisionView({
 }: {
   request: DecisionRequest;
   threadId: string;
-  threadTitle?: string;
   providerName: string;
   triage: NeedsYouTriageController | null;
   arriving: boolean;
@@ -164,25 +125,7 @@ function ExpandedDecisionView({
   const rootRef = useRef<HTMLDivElement>(null);
   const isFocusedPane = useOptionalPaneContext()?.isFocused ?? true;
 
-  useLayoutEffect(() => {
-    const { inertTargets } = findCoveredPaneElements(
-      rootRef.current,
-      bottomAnchor?.getScrollElement() ?? null,
-    );
-
-    if (inertTargets.length === 0) return;
-
-    const previous = inertTargets.map((target) => ({
-      target,
-      wasInert: target.inert,
-    }));
-
-    for (const { target } of previous) target.inert = true;
-
-    return () => {
-      for (const { target, wasInert } of previous) target.inert = wasInert;
-    };
-  }, [bottomAnchor]);
+  const availableHeight = useStickyFooterAvailableHeight(rootRef);
 
   const isFocusedPaneRef = useLatestRef(isFocusedPane);
 
@@ -196,20 +139,10 @@ function ExpandedDecisionView({
       !rootRef.current?.contains(active) &&
       isEditableKeyboardTarget(active);
 
-    const { paneRoot } = findCoveredPaneElements(
-      rootRef.current,
-      bottomAnchor?.getScrollElement() ?? null,
-    );
-
-    const coveredComposer = typing && (paneRoot?.contains(active) ?? false);
-
-    if (typing && !coveredComposer) return;
+    if (typing) return;
 
     const layer = rootRef.current;
-
-    const form = coveredComposer
-      ? null
-      : layer?.querySelector<HTMLElement>("[data-question-form]");
+    const form = layer?.querySelector<HTMLElement>("[data-question-form]");
 
     const target =
       form ?? layer?.querySelector<HTMLElement>("[data-decision-view]");
@@ -219,12 +152,11 @@ function ExpandedDecisionView({
 
   const afterMinimize = useCallback(
     (action: (paneRoot: HTMLElement) => void) => {
-      const { paneRoot, scrollElement } = findCoveredPaneElements(
-        rootRef.current,
-        bottomAnchor?.getScrollElement() ?? null,
-      );
+      const container =
+        bottomAnchor?.getScrollElement() ??
+        rootRef.current?.closest<HTMLElement>("[data-scroll-footer]") ??
+        null;
 
-      const container = paneRoot ?? scrollElement;
       minimize();
 
       if (container === null) return;
@@ -255,6 +187,40 @@ function ExpandedDecisionView({
     [afterMinimize, bottomAnchor],
   );
 
+  // INVARIANT: The keyboard may resize the viewport after the composer receives focus.
+  useEffect(() => {
+    const footer = rootRef.current?.closest<HTMLElement>(
+      "[data-scroll-footer]",
+    );
+
+    if (!footer) return;
+    const viewport = window.visualViewport;
+
+    const foldForKeyboard = () => {
+      const active = document.activeElement;
+
+      if (
+        (viewport?.height ?? window.innerHeight) <= 550 &&
+        active instanceof HTMLElement &&
+        footer.contains(active) &&
+        !rootRef.current?.contains(active) &&
+        isEditableKeyboardTarget(active)
+      ) {
+        minimize();
+      }
+    };
+
+    footer.addEventListener("focusin", foldForKeyboard);
+    viewport?.addEventListener("resize", foldForKeyboard);
+    window.addEventListener("resize", foldForKeyboard);
+
+    return () => {
+      footer.removeEventListener("focusin", foldForKeyboard);
+      viewport?.removeEventListener("resize", foldForKeyboard);
+      window.removeEventListener("resize", foldForKeyboard);
+    };
+  }, [minimize]);
+
   const context = useDecisionContextSource(request, handleOpenInChat);
 
   const preDecisionAssistantId = findCurrentTurnPreDecisionAssistantId(
@@ -280,13 +246,19 @@ function ExpandedDecisionView({
     <div
       ref={rootRef}
       data-decision-layer={threadId}
-      data-omnyo-portaled-overlay=""
-      className="absolute inset-0"
+      className="thread-decision-dock"
+      style={
+        availableHeight === null
+          ? undefined
+          : {
+              // INVARIANT: Leave the most recent exchange visible when the keyboard or split changes.
+              maxHeight: Math.max(110, Math.floor(availableHeight * 0.72)),
+            }
+      }
     >
       <DecisionView
         request={request}
         threadId={threadId}
-        threadTitle={threadTitle}
         providerName={providerName}
         context={context}
         triage={triage}

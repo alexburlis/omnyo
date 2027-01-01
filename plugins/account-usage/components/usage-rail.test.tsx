@@ -500,7 +500,7 @@ describe("live usage in the app footer", () => {
       name: /claude.*25%.*claude 1 100% of the week left, serving now.*codex.*27%.*codex 4 10%/i,
     });
 
-    expect(rings(trigger)).toBe("25%≈27%");
+    expect(rings(trigger)).toBe("25%27%");
     expect(ring(trigger, "claude").getAttribute("title")).toMatch(
       /4 of 16 Pro weeks/i,
     );
@@ -857,7 +857,7 @@ describe("live usage in the app footer", () => {
       name: /claude 1 83% of the week left, serving now; claude 2 100% of the week left;/i,
     });
 
-    expect(rings(trigger)).toBe("≈47%");
+    expect(rings(trigger)).toBe("47%");
     expect(ring(trigger, "claude").getAttribute("title")).toMatch(
       /unweighted/i,
     );

@@ -232,9 +232,7 @@ function isOpenSwipeTarget(target: EventTarget | null): target is Element {
   if (
     ownerDocument.querySelector(
       '[data-persistent-drawer-content][data-state="open"]',
-    ) !== null ||
-    ownerDocument.querySelector("[data-pane-takeover] [data-decision-view]") !==
-      null
+    ) !== null
   ) {
     return false;
   }

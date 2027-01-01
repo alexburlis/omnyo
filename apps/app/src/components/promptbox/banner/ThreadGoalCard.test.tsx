@@ -166,7 +166,10 @@ describe("ThreadGoalCard", () => {
     );
 
     expect(container.querySelector("[data-panel-summary]")?.textContent).toBe(
-      "Running tests",
+      goal.objective,
+    );
+    expect(container.querySelector("[data-panel-status]")?.textContent).toBe(
+      "12m 30s",
     );
     fireEvent.click(
       screen.getByRole("button", {

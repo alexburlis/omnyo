@@ -363,7 +363,7 @@ export function WorkspaceDecision({
       ) : (
         <Alert
           data-blocking-question=""
-          className="op-question"
+          className="op-question decision-surface"
           role="region"
           aria-label="Needs you"
           variant="warning"

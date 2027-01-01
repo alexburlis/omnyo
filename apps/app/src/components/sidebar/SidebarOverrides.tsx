@@ -1,15 +1,22 @@
 import { createContext, type ReactNode } from "react";
 
-type ConversationSpace = "agents" | "inbox" | "bots";
+export type ConversationSpace = "agents" | "inbox" | "bots";
 
-export interface SidebarOverrides {
+export interface ConversationNavigation {
   space: ConversationSpace;
   openSpace: (space: ConversationSpace) => void;
   onScopeChange: () => void;
-  newChat: () => void;
   search: () => void;
+  manage?: () => void;
+}
+
+export interface SidebarOverrides extends ConversationNavigation {
+  newChat: () => void;
   list: ReactNode;
 }
+
+export const ConversationNavigationContext =
+  createContext<ConversationNavigation | null>(null);
 
 export const SidebarOverridesContext = createContext<SidebarOverrides | null>(
   null,

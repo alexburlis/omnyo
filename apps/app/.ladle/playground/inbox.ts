@@ -774,6 +774,9 @@ export function advance(
     next.messages.push({ from: "assistant", text: next.summary });
   }
 
+  // INVARIANT: A blocking request pauses the queue. Its answer must never contain a queued follow-up.
+  const keepQueue = next.phase === "Working" || next.phase === "Needs you";
+
   return [
     {
       ...chat,
@@ -783,9 +786,9 @@ export function advance(
         chat.title === "New chat" && message
           ? message.slice(0, 45)
           : chat.title,
-      queue: phase === "Working" ? chat.queue : [],
+      queue: keepQueue ? chat.queue : [],
       draft:
-        phase !== "Working" && chat.queue?.length
+        !keepQueue && chat.queue?.length
           ? [...chat.queue, chat.draft].filter(Boolean).join("\n\n")
           : sentDraft
             ? ""

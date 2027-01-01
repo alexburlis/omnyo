@@ -166,7 +166,6 @@ interface EmbeddedThreadChatHostedFooterProps {
   footer: ReactNode;
   topOverlay?: ReactNode;
   scrollOverlay?: ReactNode;
-  takeover?: ReactNode;
   surface: ThreadTimelineSurfaceProps;
   viewState?: TimelineScrollViewState | null;
   composer?: never;
@@ -188,7 +187,6 @@ function EmbeddedThreadChatHostedFooter({
   footer,
   topOverlay,
   scrollOverlay,
-  takeover,
   surface,
   viewState,
 }: EmbeddedThreadChatHostedFooterProps) {
@@ -215,7 +213,6 @@ function EmbeddedThreadChatHostedFooter({
           footer={footer}
           topOverlay={topOverlay}
           scrollOverlay={scrollOverlay}
-          takeover={takeover}
           viewState={viewState}
         >
           <ThreadTimelineSurface {...surface} />

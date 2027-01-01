@@ -144,13 +144,10 @@ async function chatLinks(page, url, expect, baseline) {
     await expect(app.locator('[data-flow-list="Chats"]')).toBeVisible();
     await expect(app.locator('[data-summary="Glance"]')).toBeVisible();
     const meter = await usageMeter(app, expect);
-    assert.deepEqual(
-      meter.readings,
-      baseline.readings.map((text) => text.replace("≈", "")),
-    );
+    assert.deepEqual(meter.readings, baseline.readings);
     assert(
       meter.fits &&
-        meter.width < baseline.width &&
+        meter.width <= baseline.width + 2 &&
         meter.height >= baseline.height,
     );
   }
@@ -165,7 +162,139 @@ async function chatLinks(page, url, expect, baseline) {
   await expect(app.locator('[data-flow-list="Chats"]')).toBeVisible();
 }
 
+async function productionLayouts(browser, url, expect) {
+  for (const [width, height, decision] of [
+    [1400, 900, "question"],
+    [390, 744, "question"],
+    [320, 568, "permission"],
+    [568, 330, "long"],
+  ]) {
+    const phone = width < 600;
+
+    const page = await browser.newPage({
+      viewport: { width, height },
+      hasTouch: phone,
+      reducedMotion: "reduce",
+    });
+
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+
+    try {
+      await page.goto(new URL("current.html?decision=" + decision, url).href);
+      const card = page.locator("[data-decision-view]");
+      const reader = card.locator("[data-decision-reading]");
+      const actions = card.locator("[data-decision-actions]");
+
+      const draft = page
+        .locator("[data-scroll-footer] [data-promptbox] [contenteditable=true]")
+        .last();
+
+      await expect(card).toBeVisible();
+      await expect(draft).toBeVisible();
+      await expect(actions).toBeInViewport({ ratio: 0.99 });
+      await expect(reader).toBeInViewport();
+      await expect(page.locator("[data-message-column]").first()).toBeVisible();
+
+      if (decision === "long" || decision === "permission") {
+        await card.getByRole("button", { name: "Jump to answer" }).click();
+      }
+
+      const option = card.getByRole("radio").first();
+      await expect(option).toBeInViewport();
+      await option.click();
+      await expect(actions).toBeInViewport({ ratio: 0.99 });
+      await expect(draft).toBeEmpty();
+
+      if (decision === "question") {
+        await draft.fill("Keep my draft");
+        await card.getByRole("button", { name: "Minimize request" }).click();
+        await expect(card).toHaveCount(0);
+        await page.getByRole("button", { name: "Review", exact: true }).click();
+        await expect(card).toBeVisible();
+        await expect(draft).toContainText("Keep my draft");
+        await expect(card.getByRole("radio").first()).toHaveAttribute(
+          "aria-checked",
+          "true",
+        );
+      }
+
+      if (!phone) {
+        const rows = page.locator("[data-sidebar-thread-id]");
+        await rows.nth(2).click({ modifiers: ["Meta"] });
+        await expect(page.locator("[data-thread-window]:visible")).toHaveCount(
+          2,
+        );
+        await expect(
+          page
+            .locator("[data-thread-window]:visible")
+            .last()
+            .locator("[data-promptbox]")
+            .last(),
+        ).toBeVisible();
+        await expect(actions).toBeInViewport({ ratio: 0.99 });
+        await expect(
+          page.locator("[data-thread-window]:visible").first(),
+        ).toContainText("Keep my draft");
+        await rows.nth(1).click({ modifiers: ["Shift"] });
+        await expect(
+          page.locator("[data-chat-selected]").first(),
+        ).toBeVisible();
+      }
+
+      assert(
+        await card.evaluate((node) =>
+          [
+            node,
+            ...node.querySelectorAll(
+              "[data-decision-actions],[data-decision-reading]",
+            ),
+          ].every((el) => el.scrollWidth <= el.clientWidth + 1),
+        ),
+        "Decision must fit " + width,
+      );
+
+      if (phone) {
+        await page.evaluate(() =>
+          window.postMessage("playground-sidebar", "*"),
+        );
+
+        const launch = page
+          .getByRole("button", { name: "New chat", exact: true })
+          .first();
+
+        await launch.tap();
+        const dialog = page.locator("[data-new-chat-launcher]");
+        const field = dialog.locator("[contenteditable=true]").first();
+        await expect(field).toBeFocused();
+        await page.keyboard.type("Draft");
+        await expect(field).toHaveText("Draft");
+
+        const last = dialog
+          .locator(".new-chat-lane")
+          .first()
+          .locator(".new-chat-choice")
+          .last();
+
+        await last.scrollIntoViewIfNeeded();
+        await expect(last).toBeInViewport({ ratio: 0.98 });
+        await expect(field).toHaveText("Draft");
+      }
+
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  }
+
+  console.log(
+    "PASS: real chat decisions, approval, draft, split, selection and touch launcher",
+  );
+}
+
 export async function checkParity(browser, url, expect) {
+  await productionLayouts(browser, url, expect);
+
   const page = await browser.newPage({
     viewport: { width: 1660, height: 1060 },
     reducedMotion: "reduce",
@@ -185,7 +314,8 @@ export async function checkParity(browser, url, expect) {
       expect,
     );
 
-    assert(usage.readings.some((text) => text.includes("≈")));
+    assert(usage.readings.every((text) => /^\d+%$/u.test(text)));
+    assert(usage.width <= 110 && usage.height >= 24 && usage.fits);
     await page.goto(new URL("?view=prototype", url).href);
     await expect(
       page.getByRole("button", { name: "Prototype" }),

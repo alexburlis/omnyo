@@ -15,17 +15,10 @@ function LauncherComposerPlaceholder({
       className="flex flex-col gap-3 p-4"
     >
       <Skeleton className="h-24 rounded-2xl" />
-      {[8, 3].map((count) => (
-        <div key={count} className="flex justify-center gap-1">
-          {Array.from({ length: count }, (_, index) => (
-            <Skeleton
-              key={index}
-              className="new-chat-tile aspect-square rounded-xl"
-            />
-          ))}
-        </div>
-      ))}
-      <Skeleton className="mx-auto h-7 w-48 rounded-lg" />
+      <div className="grid gap-3 md:grid-cols-2">
+        <Skeleton className="h-48 rounded-xl" />
+        <Skeleton className="hidden h-48 rounded-xl md:block" />
+      </div>
     </div>
   );
 }

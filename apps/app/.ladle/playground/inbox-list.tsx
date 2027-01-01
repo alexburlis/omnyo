@@ -5,7 +5,7 @@ import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { ThreadActionsContextMenu } from "@/components/thread/ThreadActionsMenu";
 import { threadListEntryActionTarget } from "@/lib/thread-actions/thread-action-target";
 import { listEntry } from "./workspace-fixtures";
-import "./inbox-list.css";
+import "../../../../standalone-plugins/chat-topics/components/conversation-list.css";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
@@ -90,27 +90,16 @@ export function InboxMark({
 }) {
   return (
     <span
-      className={cn(
-        "inline-flex shrink-0 items-center overflow-hidden rounded-[6px]",
-        bot ? "h-5 bg-[#c2c2ca] text-[#111115]" : "size-[18px] bg-[#f4f4f6]",
-      )}
+      className="ct-project-mark"
+      data-bot={bot || undefined}
       title={project}
     >
-      <span
-        className={cn(
-          "grid place-items-center [&>svg]:size-4",
-          bot
-            ? "h-5 w-[21px] border-r border-[#a0a0a9] bg-[#d7d7de]"
-            : "size-[18px]",
+      <span className="ct-project-icon grid place-items-center bg-(--material-knob) [&>svg]:size-4">
+        {marks[project] ?? (
+          <Icon name="Folder" className="text-muted-foreground" />
         )}
-      >
-        {marks[project] ?? <Icon name="Folder" className="text-[#48484d]" />}
       </span>
-      {bot && (
-        <span className="w-[33px] text-center text-[10px] leading-none font-extrabold tracking-[.045em]">
-          BOT
-        </span>
-      )}
+      {bot && <span>BOT</span>}
     </span>
   );
 }

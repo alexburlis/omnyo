@@ -9,7 +9,14 @@ import {
 import { useAtom, useStore } from "jotai";
 import { useLocation, type Location } from "react-router-dom";
 import type { KeyboardCommandId } from "@omnyo/domain";
-import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { OmnyoLogo } from "@/components/ui/omnyo-logo";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from "@omnyo/shared-ui/dialog";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   COMPOSER_SHORTCUT_COMMANDS,
@@ -97,6 +104,7 @@ function trapTabFocus(
   ).filter(
     (element) =>
       element.tabIndex >= 0 &&
+      element.checkVisibility?.({ visibilityProperty: true }) !== false &&
       element.closest("[hidden], [inert], [aria-hidden='true']") === null,
   );
 
@@ -131,16 +139,44 @@ export function NewChatLauncherOverlay() {
   const closeReason = useRef<LauncherCloseReason>("dismissed");
   const typedAhead = useRef("");
   const [exit, setExit] = useState<LauncherExit>("dismiss");
-  const open = launcher.open && !isCompact;
+  const open = launcher.open;
+  const content = useRef<HTMLDivElement>(null);
   const [hasOpened, setHasOpened] = useState(open);
 
   if (open && !hasOpened) {
     setHasOpened(true);
   }
 
+  // INVARIANT: The drawer receives hardware keys before the lazy editor mounts.
+  useEffect(() => {
+    if (!isCompact || !open) return;
+
+    function capture(event: KeyboardEvent) {
+      if (
+        !(event.target instanceof HTMLElement) ||
+        !event.target.matches(".omnyo-new-chat-sheet") ||
+        event.defaultPrevented ||
+        event.isComposing
+      )
+        return;
+      const next = nextTypedAhead(typedAhead.current, event);
+
+      if (next === null) return;
+      typedAhead.current = next;
+      event.preventDefault();
+    }
+
+    document.addEventListener("keydown", capture);
+
+    return () => document.removeEventListener("keydown", capture);
+  }, [open, isCompact]);
+
   const reopenOnNewThread = useCallback(
     (command: KeyboardCommandId) => {
       if (command !== "thread.new") return false;
+      content.current
+        ?.querySelector<HTMLButtonElement>("[data-end-destination-search]")
+        ?.click();
       setLauncher(openNewChatLauncher);
 
       return true;
@@ -211,7 +247,7 @@ export function NewChatLauncherOverlay() {
         if (!next) dismiss();
       }}
     >
-      {open ? (
+      {open && !isCompact ? (
         <div
           aria-hidden="true"
           data-state="open"
@@ -220,18 +256,71 @@ export function NewChatLauncherOverlay() {
         />
       ) : null}
       <DialogContent
+        ref={content}
         forceMount={hasOpened ? true : undefined}
         hideCloseButton
         aria-describedby={undefined}
         aria-hidden={!open || undefined}
         inert={!open}
         data-launcher-exit={exit}
-        className={`omnyo-spotlight omnyo-new-chat-launcher top-[clamp(0.75rem,calc(50dvh-14rem),16dvh)] max-h-none translate-y-0 gap-0 overflow-visible p-0 ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
+        className={`omnyo-new-chat-launcher min-w-0 gap-0 p-0 ${isCompact ? "overflow-y-auto" : "omnyo-spotlight translate-y-0 overflow-visible"} ${NEW_CHAT_LAUNCHER_WIDTH_CLASS} ${NEW_CHAT_LAUNCHER_PANEL_CLASS}`}
+        compactContentClassName="omnyo-new-chat-sheet mx-auto border-0 bg-transparent"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          const panel = content.current;
+
+          if (!panel || panel.contains(document.activeElement)) return;
+          (
+            panel.querySelector<HTMLElement>('[contenteditable="true"]') ??
+            panel
+          ).focus({ preventScroll: true });
+        }}
+        onEscapeKeyDown={(event) => {
+          if (event.isComposing || event.keyCode === 229) {
+            event.preventDefault();
+
+            return;
+          }
+
+          const done = content.current?.querySelector<HTMLButtonElement>(
+            "[data-end-destination-search]",
+          );
+
+          if (done) {
+            event.preventDefault();
+            done.click();
+          }
+        }}
         onKeyDownCapture={captureShortcut}
         onKeyDown={(event) => {
-          trapTabFocus(event.currentTarget, event);
+          if (
+            event.nativeEvent.isComposing ||
+            event.defaultPrevented ||
+            !(event.target instanceof Node) ||
+            !event.currentTarget.contains(event.target)
+          )
+            return;
 
-          if (event.defaultPrevented || event.target !== event.currentTarget) {
+          if (
+            (event.metaKey || event.ctrlKey) &&
+            event.key.toLowerCase() === "f"
+          ) {
+            const search = event.currentTarget.querySelector<HTMLButtonElement>(
+              "[data-find-destinations]",
+            );
+
+            if (search) {
+              event.preventDefault();
+              event.stopPropagation();
+              search.click();
+
+              return;
+            }
+          }
+
+          if (!isCompact) trapTabFocus(event.currentTarget, event);
+
+          if (event.target !== event.currentTarget) {
             return;
           }
 
@@ -258,7 +347,16 @@ export function NewChatLauncherOverlay() {
           if (closeReason.current === "opened") event.preventDefault();
         }}
       >
-        <DialogTitle className="sr-only">New chat</DialogTitle>
+        <header className="flex items-center gap-2 px-4 py-2">
+          <OmnyoLogo className="size-5" />
+          <DialogTitle className="text-[15px]">New chat</DialogTitle>
+          <DialogClose
+            aria-label="Close new chat"
+            className="ml-auto grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-10"
+          >
+            <Icon name="X" aria-hidden className="size-4" />
+          </DialogClose>
+        </header>
         {hasOpened ? (
           <Activity mode={open ? "visible" : "hidden"}>
             <LazyLauncherComposer

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { ThreadTimelinePendingTodos } from "@omnyo/domain";
 import { StoryCard, StoryRow } from "../../../../.ladle/story-card";
 import { ResponsiveStage } from "./banner-story-stages";
@@ -57,24 +56,6 @@ const pendingOnlyTodos: ThreadTimelinePendingTodos = {
   ],
 };
 
-function ToggleableTodoCard({
-  pendingTodos,
-  initiallyExpanded = false,
-}: {
-  pendingTodos: ThreadTimelinePendingTodos;
-  initiallyExpanded?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(initiallyExpanded);
-
-  return (
-    <ThreadTodoCard
-      pendingTodos={pendingTodos}
-      isExpanded={expanded}
-      onToggle={() => setExpanded((value) => !value)}
-    />
-  );
-}
-
 export function Overview() {
   return (
     <StoryCard>
@@ -83,23 +64,12 @@ export function Overview() {
         hint="collapsed header shows compact N/M progress; click to expand"
       >
         <ResponsiveStage>
-          <ToggleableTodoCard pendingTodos={mixedTodos} />
-        </ResponsiveStage>
-      </StoryRow>
-      <StoryRow
-        label="expanded"
-        hint="in-progress, pending, and completed items sorted by status"
-      >
-        <ResponsiveStage>
-          <ToggleableTodoCard pendingTodos={mixedTodos} initiallyExpanded />
+          <ThreadTodoCard pendingTodos={mixedTodos} />
         </ResponsiveStage>
       </StoryRow>
       <StoryRow label="pending only" hint="summary starts at 0/N complete">
         <ResponsiveStage>
-          <ToggleableTodoCard
-            pendingTodos={pendingOnlyTodos}
-            initiallyExpanded
-          />
+          <ThreadTodoCard pendingTodos={pendingOnlyTodos} />
         </ResponsiveStage>
       </StoryRow>
     </StoryCard>

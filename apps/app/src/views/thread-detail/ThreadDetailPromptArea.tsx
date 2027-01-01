@@ -107,6 +107,7 @@ import {
 import { DecisionMinimizedBar } from "@/components/thread/decision-view/DecisionMinimizedBar";
 import { useReadOnlyViewerPermission } from "@/components/thread/decision-view/use-read-only-viewer-permission";
 import {
+  type DecisionSelectionOptions,
   proseAskDecisionKey,
   useThreadDecisionSummary,
 } from "@/components/thread/decision-view/useThreadDecisionRequest";
@@ -330,6 +331,7 @@ export interface ThreadDetailPromptAreaProps {
   environmentGoneStatus: "destroyed" | MachineRemovalStatus | null;
   environmentHostId?: string;
   pendingInteractions: readonly PendingInteraction[];
+  proseAsk?: DecisionSelectionOptions["proseAsk"];
   queuedMessageCount: number;
   projectId: string;
   resolveMentionLink: PromptMentionLinkResolver;
@@ -405,6 +407,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   environmentGoneStatus,
   environmentHostId,
   pendingInteractions,
+  proseAsk,
   queuedMessageCount,
   projectId,
   resolveMentionLink,
@@ -595,7 +598,6 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   const [expandedBannerSection, setExpandedBannerSection] =
     useState<ThreadPromptContextBannerExpandedSection | null>(null);
 
-  const [isTodoExpanded, setIsTodoExpanded] = useState(false);
   const [isPromptModeExpanded, setIsPromptModeExpanded] = useState(false);
 
   const [expandedWorkflowIds, setExpandedWorkflowIds] = useState<
@@ -983,7 +985,8 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
       ?.displayName ?? thread.providerId;
 
   const decisionSummary = useThreadDecisionSummary(thread.id, {
-    includeOptional: false,
+    includeOptional: true,
+    proseAsk,
     pendingInteractions,
     enabled: !shouldHideComposer && readOnlyViewerPermission === null,
   });
@@ -993,7 +996,11 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     decisionSummary,
   );
 
-  const hostedDecision = decisionPresentation.hosted ? decisionSummary : null;
+  const hostedDecision =
+    decisionPresentation.hosted &&
+    (!decisionSummary?.optional || decisionPresentation.expanded)
+      ? decisionSummary
+      : null;
 
   const {
     processingQueuedMessage: displayedProcessingQueuedMessage,
@@ -1029,8 +1036,11 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     cancelThreadPlan.mutate(thread.id);
   }, [cancelThreadPlan, thread.id]);
 
+  const interactionBlocksTurn =
+    hasPendingInteraction || hasRequiredNativeQuestion;
+
   const submitMode = useMemo<FollowUpSubmitMode>(() => {
-    if (isHandoffSelection && !isStopRequested) {
+    if (isHandoffSelection && !isStopRequested && !interactionBlocksTurn) {
       if (effectiveSelectedModel.length > 0) {
         return { kind: "ready" };
       }
@@ -1042,7 +1052,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     }
 
     return buildFollowUpSubmitMode({
-      hasPendingInteraction: hasPendingInteraction || hasRequiredNativeQuestion,
+      hasPendingInteraction: interactionBlocksTurn,
       isDefaultExecutionOptionsLoading: false,
       isStopRequested,
       onStop: handleStopThread,
@@ -1051,8 +1061,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   }, [
     effectiveSelectedModel,
     handleStopThread,
-    hasPendingInteraction,
-    hasRequiredNativeQuestion,
+    interactionBlocksTurn,
     isHandoffSelection,
     modelLoadFailed,
     isStopRequested,
@@ -2566,8 +2575,6 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
               ? pendingTodos
               : null
           }
-          isExpanded={isTodoExpanded}
-          onToggle={() => setIsTodoExpanded((value) => !value)}
         />
         {environmentHostId &&
         thread.archivedAt === null &&
@@ -2623,7 +2630,6 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
       canRestoreEnvironment,
       environmentGoneStatus,
       activePromptModeCard,
-      isTodoExpanded,
       activeWorkflows,
       isWorkflowStackExpanded,
       expandedWorkflowIds,
@@ -2751,11 +2757,10 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     ],
   );
 
-  const showsPendingInteraction =
-    (hasPendingInteraction || hasRequiredNativeQuestion) && !shouldHideComposer;
+  const showsPendingInteraction = interactionBlocksTurn && !shouldHideComposer;
 
   const hostedDecisionKey = hostedDecision?.key ?? null;
-  const hostedDecisionKind = hostedDecision?.kind ?? null;
+
   const hostedDecisionLabel = hostedDecision?.label ?? "Needs your answer";
   const hostedDecisionPrompt = hostedDecision?.prompt ?? "";
   const hostedDecisionAskedAt = hostedDecision?.askedAt ?? 0;
@@ -2779,6 +2784,9 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
       : undefined;
 
     if (hostedDecisionKey !== null) {
+      // INVARIANT: The expanded decision is already in this pane's sticky footer.
+      if (decisionPresentation.expanded) return null;
+
       const otherBlockingInteractions = blockingPendingInteractions.filter(
         (interaction) =>
           interaction.id !== hostedInteractionId &&
@@ -2792,7 +2800,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
             key={hostedDecisionKey}
             threadId={thread.id}
             label={hostedDecisionLabel}
-            actionLabel={hostedDecisionKind === "question" ? "Answer" : "Open"}
+            actionLabel="Review"
             prompt={hostedDecisionPrompt}
             providerName={providerName}
             askedAt={hostedDecisionAskedAt}
@@ -2846,7 +2854,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
     hostedDecisionAskedAt,
     hostedDecisionHasError,
     hostedDecisionKey,
-    hostedDecisionKind,
+    decisionPresentation.expanded,
     hostedDecisionLabel,
     hostedDecisionPrompt,
     hostedInteractionId,
@@ -2872,6 +2880,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   const sessionOptionsControl =
     isHandoffSelection || placedSessionOptions.footer.length === 0 ? null : (
       <SessionOptionsMenu
+        disabled={interactionBlocksTurn}
         options={placedSessionOptions.footer}
         choices={sessionOptionChoices.choices}
         onChange={sessionOptionChoices.choose}
@@ -2962,6 +2971,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   const canActOnNeedsYou =
     !shouldHideComposer &&
     !isHandoffSelection &&
+    hostedDecisionKey === null &&
     pendingInteractionNode === null;
 
   const hasDirectNeedsYouAction =
@@ -2975,6 +2985,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
 
   const mobileNeedsYouKey =
     !isCompactViewport ||
+    hostedDecisionKey !== null ||
     shouldHideComposer ||
     readOnlyViewerPermission !== null
       ? null
@@ -2986,12 +2997,9 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
             ? null
             : `${needsYouKey}:${inboxReasonData.needsYou?.text ?? ""}`;
 
-  const openMobileDecision =
-    hostedDecisionKey !== null
-      ? expandDecision
-      : canOpenProseAskDecision
-        ? handleOpenProseAskDecision
-        : null;
+  const openMobileDecision = canOpenProseAskDecision
+    ? handleOpenProseAskDecision
+    : null;
 
   const mobileNeedsYou = useMobileNeedsYouPresentation(
     thread.id,
@@ -3003,19 +3011,18 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   const firstMobilePayload = firstMobileInteraction?.payload;
 
   const mobileNeedsYouText =
-    hostedDecisionKey !== null && hostedDecisionPrompt.trim().length > 0
-      ? hostedDecisionPrompt
-      : firstMobilePayload?.kind === "user_question"
-        ? (firstMobilePayload.questions[0]?.prompt ?? "Your answer is needed")
-        : firstMobileInteraction !== undefined
-          ? "Review the pending request"
-          : (mobileNativeQuestions[0]?.question.prompt ??
-            inboxReasonData.needsYou?.text ??
-            "Your answer is needed");
+    firstMobilePayload?.kind === "user_question"
+      ? (firstMobilePayload.questions[0]?.prompt ?? "Your answer is needed")
+      : firstMobileInteraction !== undefined
+        ? "Review the pending request"
+        : (mobileNativeQuestions[0]?.question.prompt ??
+          inboxReasonData.needsYou?.text ??
+          "Your answer is needed");
 
   const archiveReadinessRow = useMobileArchiveReadinessRow(
     thread,
     isCompactViewport &&
+      hostedDecisionKey === null &&
       !hasMobileNeedsYou &&
       !shouldHideComposer &&
       readOnlyViewerPermission === null &&
@@ -3156,6 +3163,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
         suppressSuggestion={hasDirectNeedsYouAction}
         mobileActionRow={mobileNeedsYouRow ?? archiveReadinessRow}
         mobileArchiveAction={
+          hostedDecisionKey === null &&
           isCompactViewport &&
           !shouldHideComposer &&
           readOnlyViewerPermission === null &&
@@ -3167,7 +3175,9 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
         composerLip={
           <>
             {goalBanner}
-            {shouldHideComposer || hasMobileNeedsYou ? null : (
+            {shouldHideComposer ||
+            hasMobileNeedsYou ||
+            hostedDecisionKey !== null ? null : (
               <ThreadInboxReason
                 section="needs-you"
                 layout="attached"
@@ -3224,6 +3234,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
               }
             />
             {hasNativeAttention &&
+            hostedDecisionKey === null &&
             !hasRequiredNativeQuestion &&
             !hasMobileNeedsYou &&
             !shouldHideComposer ? (
@@ -3255,6 +3266,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
             {!shouldHideComposer && thread.deletedAt === null ? (
               <AutomationApprovals surface="chat" threadId={thread.id} />
             ) : null}
+            {hostedDecisionKey !== null ? pendingInteractionNode : null}
             {childPendingInteractionBanners}
             {hasMobileNeedsYou ? null : pinnedPendingInteractionNode}
           </>
@@ -3262,7 +3274,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
         stack={pendingInteractionNode ? pendingInteractionStack : promptStack}
         inlineCompanion={<ThreadCompanionInlineSlot />}
         queue={
-          pendingInteractionNode ? null : (
+          pendingInteractionNode && hostedDecisionKey === null ? null : (
             <>
               <WaitingToSendCard
                 entries={waitingToSendEntries}
@@ -3274,10 +3286,20 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
             </>
           )
         }
-        queuedMessageCount={pendingInteractionNode ? 0 : visibleQueueCount}
-        pendingInteraction={hasMobileNeedsYou ? null : pendingInteractionNode}
+        queuedMessageCount={
+          pendingInteractionNode && hostedDecisionKey === null
+            ? 0
+            : visibleQueueCount
+        }
+        pendingInteraction={
+          hasMobileNeedsYou || hostedDecisionKey !== null
+            ? null
+            : pendingInteractionNode
+        }
         backgroundActivity={
-          hasChildActivity && !pendingInteractionNode
+          hasChildActivity &&
+          !pendingInteractionNode &&
+          hostedDecisionKey === null
             ? backgroundActivity
             : null
         }

@@ -781,8 +781,14 @@ function FollowUpPromptBoxWithComposer({
   const modifierSubmitHint = (action: "queue" | "steer"): string =>
     onModifierSubmit ? `, ${modifierSubmitShortcutLabel()} to ${action}` : "";
 
+  // INVARIANT: A hosted decision locks execution and permissions even when the editor stays visible.
+  const interactionLocksControls =
+    hasPendingInteraction ||
+    (submitMode.kind === "blocked" &&
+      submitMode.reason === "pending-interaction");
+
   const executionControlsDisabled =
-    (executionReadOnly ?? false) || hasPendingInteraction;
+    (executionReadOnly ?? false) || interactionLocksControls;
 
   const missingModels =
     isPrimaryComposer &&
@@ -834,7 +840,7 @@ function FollowUpPromptBoxWithComposer({
     });
 
   const permissionReadOnlyResolved =
-    (permissionReadOnly ?? false) || hasPendingInteraction;
+    (permissionReadOnly ?? false) || interactionLocksControls;
 
   const permissionPickerDisabled =
     permissionReadOnlyResolved || permissionPickerDisabledByPlanMode;

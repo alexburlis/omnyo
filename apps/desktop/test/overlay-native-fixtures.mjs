@@ -719,7 +719,12 @@ export async function DecisionBrowser({
     );
 
     assert.equal(await step(), "question");
-    await until(() => !view.getVisible(), "Needs you covering the native page");
+    assert.equal(
+      view.getVisible(),
+      true,
+      "Inline decisions must keep the native page visible",
+    );
+    assert.deepEqual(view.getBounds(), original);
     assert.equal(await step(), "escape");
     await until(() => view.getVisible(), "browser after Escape");
     assert.deepEqual(
@@ -731,9 +736,7 @@ export async function DecisionBrowser({
       await webContents.executeJavaScript("window.pageState"),
       "preserved",
     );
-    console.log(
-      "Needs you hid the tab strip and native page, Escape restored the same tab and document",
-    );
+    console.log("Needs you and Escape preserved the visible tab and document");
   } finally {
     await evaluate(
       "window.decision.return().then(() => { delete window.decision })",

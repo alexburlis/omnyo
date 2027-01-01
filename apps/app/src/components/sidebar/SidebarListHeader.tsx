@@ -1,5 +1,8 @@
 import { useContext } from "react";
-import { SidebarOverridesContext } from "./SidebarOverrides";
+import {
+  ConversationNavigationContext,
+  SidebarOverridesContext,
+} from "./SidebarOverrides";
 import { useLocation, useNavigate } from "react-router-dom";
 import { RAIL_JUMP_APP_COMMAND_IDS } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
@@ -89,7 +92,9 @@ export function SidebarListHeader({
   onNewChat?: () => void;
 }) {
   const overrides = useContext(SidebarOverridesContext);
+  const conversations = useContext(ConversationNavigationContext);
   const chat = app === "agents" ? overrides : null;
+  const conversation = app === "agents" ? conversations : null;
   const catalog = useProjectRailCatalog();
   const sidebarScope = useSidebarScope();
   const setSidebarScope = useSetSidebarScope();
@@ -116,8 +121,8 @@ export function SidebarListHeader({
   const selectScope = (nextScope: SidebarScope) => {
     setSidebarScope(nextScope);
 
-    if (chat) {
-      chat.onScopeChange();
+    if (chat || (conversation && conversation.space !== "agents")) {
+      (chat ?? conversation)?.onScopeChange();
 
       return;
     }
@@ -352,6 +357,24 @@ export function SidebarListHeader({
         </div>
       ) : null}
 
+      {conversation?.manage && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS}
+          aria-label={
+            conversation.space === "bots" ? "Manage bots" : "Review Inbox"
+          }
+          onClick={conversation.manage}
+        >
+          <Icon
+            name={conversation.space === "bots" ? "Settings" : "ListView"}
+            className="size-4"
+            aria-hidden
+          />
+        </Button>
+      )}
       {isCompactViewport ? (
         headerActions
       ) : (

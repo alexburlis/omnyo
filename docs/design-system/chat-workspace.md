@@ -2,7 +2,7 @@
 
 In **Prototype**, open [New chat](http://127.0.0.1:61019/?composer=inbox&case=new-chat) with the message field focused, [the chatbox and progress summaries](http://127.0.0.1:61019/?composer=inbox&case=pilot) or [the 280 px sidebar](http://127.0.0.1:61019/?composer=inbox&case=narrow). These three Chats examples are near the top of **Glass → Workspace state**.
 
-The compact footer shows both weekly percentages. Open the usage details to check which values are estimated. **Current app** retains the original footer.
+The compact footer shows both weekly percentages. Open the usage details to check which values are estimated. **Current app** and **Prototype** use the same compact usage component.
 
 Select **Inbox** and open the Omnyo Sentry question to exercise the other route through the same workspace. Sample actions live in memory. Selecting a different **Workspace state** resets the sample account. Clicking between **Current app** and **Prototype** keeps the two views mounted.
 
@@ -23,7 +23,7 @@ To check a change to an existing menu, open it in both views with defaults selec
 
 ## When a run needs an answer
 
-[Open Inbox](http://127.0.0.1:61019/?composer=inbox) and select the Sentry question. A blocking question sits above the reply field with two choices. Type a different answer in the field or choose a button to keep your draft for later. The pending question appears once and joins the conversation history when you respond. The same interaction works in ordinary chats and Bots.
+[Open Inbox](http://127.0.0.1:61019/?composer=inbox) and select the Sentry question. A blocking question sits above the reply field with two choices. In the prototype, type a different answer in the field or choose a button to keep your draft for later. On interruption, queued follow-ups stay separate from the draft. The production view keeps structured answers and approvals in the request itself so a pending draft cannot grant permission. The pending question appears once and joins the conversation history when you respond. The same interaction works in ordinary chats and Bots.
 
 The amber question mark indicates a decision even after the chat is read. A failed run has a red Retry action instead. Waiting for an external event and optional prompts keep their smaller controls.
 

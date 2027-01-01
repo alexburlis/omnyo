@@ -2249,6 +2249,15 @@ describe("PromptBoxInternal controlled value sync", () => {
       );
     }));
 
+  it("honors an explicit New chat focus request on a touch device", () =>
+    withPointerCoarse(true, async () => {
+      const promptBoxRef = createRef<PromptBoxHandle>();
+      renderBox({ autoFocus: false, promptBoxRef });
+      await waitFor(() => expect(promptBoxRef.current).not.toBeNull());
+      act(() => promptBoxRef.current?.focusEnd({ allowTouch: true }));
+      await waitForPromptFocus();
+    }));
+
   it("does not honor focus-end requests on coarse pointers", () =>
     withPointerCoarse(true, async () => {
       const promptBoxRef = createRef<PromptBoxHandle>();

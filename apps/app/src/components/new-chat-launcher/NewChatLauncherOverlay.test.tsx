@@ -177,6 +177,20 @@ describe("NewChatLauncherOverlay", () => {
     ).not.toBeNull();
   });
 
+  it("keeps the launcher open during composition and offers a visible close action", () => {
+    const { store } = renderOverlay();
+    fireEvent.keyDown(
+      screen.getByRole("textbox", { name: "Launcher editor" }),
+      {
+        key: "Escape",
+        isComposing: true,
+      },
+    );
+    expect(store.get(newChatLauncherAtom).open).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close new chat" }));
+    expect(store.get(newChatLauncherAtom).open).toBe(false);
+  });
+
   it("uses frosted glass styling without the SVG displacement lens", () => {
     renderOverlay();
     const dialog = screen.getByRole("dialog", { name: "New chat" });

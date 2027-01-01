@@ -15,12 +15,7 @@ import { whenToasterSettled } from "../src/components/ui/app-toast-runtime";
 import { BrowserTabDeck } from "../src/components/secondary-panel/BrowserTabDeck";
 import { SecondaryPanelLayout } from "../src/components/secondary-panel/SecondaryPanelLayout";
 import { ThreadSecondaryPanel } from "../src/components/secondary-panel/ThreadSecondaryPanel";
-import {
-  assertReachable,
-  assertHitAtPoint,
-  nextFrame,
-  settle,
-} from "./overlay-interactions.mjs";
+import { assertReachable, nextFrame, settle } from "./overlay-interactions.mjs";
 
 const threadId = "decision-fixture";
 
@@ -82,16 +77,21 @@ export async function* decisionBrowser() {
               open
               resetKey={threadId}
               mainPanelId="decision-main"
-              main="Chat"
+
               onClose={noop}
               onToggle={noop}
               renderPanel={panel}
-              mainTakeover={
-                <ThreadDecisionViewLayer
-                  threadId={threadId}
-                  providerName="Codex"
-                  pendingInteractions={[]}
-                />
+              main={
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end px-3">
+                  <button type="button" data-conversation="">
+                    Chat
+                  </button>
+                  <ThreadDecisionViewLayer
+                    threadId={threadId}
+                    providerName="Codex"
+                    pendingInteractions={[]}
+                  />
+                </div>
               }
             />
           </TooltipProvider>
@@ -285,8 +285,10 @@ export async function* decisionBrowser() {
     const view = question();
     const covered = stripTab.closest("[inert]");
 
-    if (!view || !covered)
-      throw new Error("Missing decision or active background tab");
+    if (!view || covered)
+      throw new Error("Decision must leave the side tab active");
+    assertReachable(stripTab);
+    assertReachable(node.querySelector("[data-conversation]"));
     const firstOption = view.querySelector('[role="radio"]');
     const actions = view.querySelector("[data-question-form-actions]");
     const brief = view.querySelector("[data-decision-context]");
@@ -337,20 +339,18 @@ export async function* decisionBrowser() {
     view.style.removeProperty("height");
     await settle();
 
-    const rect = stripTab.getBoundingClientRect();
-    covered.inert = false;
+    assertReachable(stripTab);
+    assertReachable(node.querySelector("[data-conversation]"));
+    const tabBounds = stripTab.getBoundingClientRect();
+    const cardBounds = view.getBoundingClientRect();
 
-    try {
-      assertHitAtPoint(
-        view,
-        rect.x + rect.width / 2,
-        rect.y + rect.height / 2,
-        "Side tab painted over Needs you",
-      );
-    } finally {
-      covered.inert = true;
-    }
-
+    if (
+      cardBounds.right > tabBounds.left &&
+      cardBounds.bottom > tabBounds.top &&
+      cardBounds.left < tabBounds.right &&
+      cardBounds.top < tabBounds.bottom
+    )
+      throw new Error("Decision crossed into the neighboring pane");
     yield "question";
 
     const form = view.querySelector("[data-question-form]");

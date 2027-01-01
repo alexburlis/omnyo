@@ -293,7 +293,7 @@ describe("NewChatDock", () => {
     expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
   });
 
-  it("keeps the machine tiles between the project tiles and branch controls", () => {
+  it("keeps the machine list between the project list and branch controls", () => {
     renderDock();
     const projects = screen.getByRole("group", { name: "Projects" });
     const machines = screen.getByRole("group", { name: "Machines" });
@@ -312,7 +312,45 @@ describe("NewChatDock", () => {
     ).toBeTruthy();
   });
 
-  it("pins the preferred machine without resetting the workspace when its tile is clicked", () => {
+  it("shows both destination names on narrow layouts and switches lanes without losing the draft", () => {
+    renderDock();
+    const editor = screen.getByRole("textbox", { name: "New prompt" });
+
+    const project = screen.getByRole("button", {
+      name: "Choose project: omnyo",
+    });
+
+    const machine = screen.getByRole("button", {
+      name: "Choose machine: Mac Pro",
+    });
+
+    const columns = document.querySelector(".new-chat-columns");
+    expect(project.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(machine);
+    expect(columns?.getAttribute("data-lane")).toBe("machine");
+    expect(machine.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(project);
+    expect(columns?.getAttribute("data-lane")).toBe("project");
+    expect(screen.getByRole("textbox", { name: "New prompt" })).toBe(editor);
+    expect((editor as HTMLTextAreaElement).value).toBe("Keep my draft");
+  });
+
+  it("returns from destination search to the original draft and ignores IME Escape", () => {
+    renderDock();
+    const editor = screen.getByRole("textbox", { name: "New prompt" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Search destinations" }),
+    );
+    const search = screen.getByLabelText("Search projects or machines");
+    expect(document.activeElement).toBe(search);
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+    expect(document.activeElement).toBe(search);
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(document.activeElement).toBe(editor);
+    expect((editor as HTMLTextAreaElement).value).toBe("Keep my draft");
+  });
+
+  it("pins the preferred machine without resetting the workspace when its row is clicked", () => {
     const onChange = vi.fn();
 
     const { select } = renderDock({
@@ -732,14 +770,14 @@ describe("NewChatDock", () => {
     ).toBeTruthy();
 
     const projectBtn = screen.getByRole("button", { name: "Stratoclash" });
-    expect(projectBtn.className).toContain("text-caption");
+    expect(projectBtn.className).toContain("new-chat-choice");
     fireEvent.click(projectBtn);
     expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
 
     await act(async () => {});
 
     const machineBtn = screen.getByRole("button", { name: "Machine: 3090" });
-    expect(machineBtn.className).toContain("new-chat-machine-chip");
+    expect(machineBtn.className).toContain("new-chat-choice");
     expect(
       machineBtn.querySelector('svg[data-platform="linux"] path'),
     ).not.toBeNull();

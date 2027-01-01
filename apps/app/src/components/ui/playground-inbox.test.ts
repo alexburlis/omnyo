@@ -236,7 +236,30 @@ describe("Inbox playground", () => {
       },
     });
 
-    for (const action of ["ask", "wait", "fail", "stop"] as const) {
+    const [paused] = advance([next!], pilot.id, "ask", pilot.id, 11);
+    expect(paused).toMatchObject({
+      draft: "typed",
+      queue: ["B", "C"],
+      flow: { phase: "Needs you" },
+    });
+    expect(paused?.flow?.finishAt).toBeUndefined();
+
+    const [resumed] = advance(
+      [paused!],
+      pilot.id,
+      { send: "Yes", quickReply: true },
+      pilot.id,
+      12,
+    );
+
+    expect(resumed).toMatchObject({
+      draft: "typed",
+      queue: ["B", "C"],
+      flow: { phase: "Working" },
+    });
+    expect(resumed?.flow?.messages.at(-1)?.text).toBe("Yes");
+
+    for (const action of ["wait", "fail", "stop"] as const) {
       const [stopped] = advance([next!], pilot.id, action, pilot.id, 11);
       expect(stopped).toMatchObject({ draft: "B\n\nC\n\ntyped", queue: [] });
       expect(stopped?.flow?.finishAt).toBeUndefined();

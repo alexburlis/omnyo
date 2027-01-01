@@ -70,7 +70,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-function useMinute() {
+export function useMinute() {
   return useSyncExternalStore(subscribe, () => now);
 }
 

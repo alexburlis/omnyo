@@ -1159,20 +1159,41 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function DecisionViewHost({ threadId }: { threadId: string }) {
+function DecisionViewHost({
+  threadId,
+  interactionId,
+}: {
+  threadId: string;
+  interactionId: string;
+}) {
   useRegisterDecisionViewHost(threadId, true);
 
-  return null;
+  const { minimize } = useDecisionViewPresentation(threadId, {
+    key: "pi:" + interactionId,
+    optional: false,
+  });
+
+  return (
+    <button type="button" onClick={minimize}>
+      Minimize probe
+    </button>
+  );
 }
 
-function renderHostedPromptArea(options: RenderPromptAreaOptions = {}) {
-  return renderWithProviders(
+function renderHostedPromptArea(options: RenderPromptAreaOptions) {
+  renderWithProviders(
     <>
-      <DecisionViewHost threadId={options.thread?.id ?? "thr_1"} />
+      <DecisionViewHost
+        threadId={options.thread?.id ?? "thr_1"}
+        interactionId={options.pendingInteractions![0]!.id}
+      />
       {buildPromptAreaElement(options)}
     </>,
     { queryClient: testQueryClient },
   );
+  expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+  expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Minimize probe" }));
 }
 
 describe("mobile Needs you", () => {
@@ -1255,9 +1276,9 @@ describe("Decision view hosting", () => {
 
     expect(within(bar).getByText("Continue?")).toBeTruthy();
     expect(bar.textContent).toContain("Codex is waiting");
-    expect(within(bar).getByRole("button", { name: "Answer" })).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: "Review" })).toBeTruthy();
     expect(screen.queryByText("Pending interaction")).toBeNull();
-    expect(screen.getByTestId("composer-hidden").textContent).toBe("true");
+    expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
   });
 
   it("keeps one minimized line in the composer when the Decision view owns a blocking approval ahead of a question", () => {
@@ -1299,12 +1320,12 @@ describe("Decision view hosting", () => {
 
     expect(within(bar).getByText("git push")).toBeTruthy();
     expect(bar.textContent).toContain("Codex is waiting");
-    expect(within(bar).getByRole("button", { name: "Open" })).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: "Review" })).toBeTruthy();
     expect(screen.queryByText("Pending interaction")).toBeNull();
-    expect(screen.getByTestId("composer-hidden").textContent).toBe("true");
+    expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
   });
 
-  it("re-expands the hosted Decision view from compact MobileNeedsYouRow and header button instead of opening legacy drawers", () => {
+  it("reopens the compact inline request without replacing the composer with a drawer", () => {
     mocks.compactViewport = true;
 
     const approval: PendingInteraction = {
@@ -1365,21 +1386,10 @@ describe("Decision view hosting", () => {
     fireEvent.click(screen.getByRole("button", { name: "Minimize probe" }));
     expect(screen.getByTestId("decision-expanded").textContent).toBe("false");
     expect(screen.getByText(/Review the plan before editing/u)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(screen.getByTestId("decision-expanded").textContent).toBe("true");
-    expect(mocks.pendingInteractionBanners).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Minimize probe" }));
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Dismiss request and return to chat",
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Needs you: reopen pending request" }),
-    );
-    expect(screen.getByTestId("decision-expanded").textContent).toBe("true");
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
     expect(mocks.pendingInteractionBanners).not.toHaveBeenCalled();
   });
 });
@@ -3578,6 +3588,26 @@ describe("ThreadDetailPromptArea", () => {
         }),
       ),
     );
+  });
+
+  it("blocks an in-progress handoff until the pending interaction clears", () => {
+    mocks.promptDraft.text = "Keep going";
+    const { rerender } = renderPromptArea();
+    fireEvent.click(screen.getByRole("button", { name: "Start handoff" }));
+    expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
+
+    rerender(
+      buildPromptAreaElement({
+        pendingInteractions: [makePendingInteraction()],
+      }),
+    );
+    expect(screen.getByTestId("submit-mode").textContent).toBe(
+      "blocked:pending-interaction",
+    );
+    rerender(buildPromptAreaElement());
+    expect(screen.getByTestId("submit-mode").textContent).toBe("ready:");
+    expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
+    expect(mocks.promptDraft.getCurrent().text).toBe("Keep going");
   });
 
   it("exits a same-provider handoff and preserves draft edits", () => {
