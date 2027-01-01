@@ -148,6 +148,7 @@ export function registerPreviewTransport(
 ): { dispose(): Promise<void> } {
   const grants = new Map<string, AccessGrant>();
   const assets = new PreviewAssets();
+  const loading = new Map<string, Promise<void>>();
 
   function revoke(token: string) {
     const grant = grants.get(token);
@@ -562,6 +563,7 @@ export function registerPreviewTransport(
     let phase = "content-access";
     const startedAt = performance.now();
     let previewId: string | null = null;
+    let finishLoad: (() => void) | undefined;
 
     try {
       const { grant, contentBase, path, token } = await access(context);
@@ -597,6 +599,32 @@ export function registerPreviewTransport(
       );
 
       const key = assetKey(grant.accessId, method, path, requestHeaders);
+      const localUrl = new URL(grant.binding.localUrl);
+
+      // INVARIANT: Concurrent frames may wait for an ETag within a grant. Each still needs its own host validation.
+      if (
+        key !== null &&
+        Number(localUrl.port) === PLAYGROUND_PORT &&
+        !assets.get(key)
+      ) {
+        const pending = loading.get(key);
+
+        if (pending) {
+          await pending;
+          await access(context);
+        } else if (loading.size < 128) {
+          loading.set(
+            key,
+            new Promise<void>((resolve) => {
+              finishLoad = () => {
+                loading.delete(key);
+                resolve();
+              };
+            }),
+          );
+        }
+      }
+
       const cached = assets.get(key);
 
       if (cached) requestHeaders.push(["if-none-match", cached.etag]);
@@ -651,7 +679,6 @@ export function registerPreviewTransport(
 
       for (const [name, value] of upstreamHeaders)
         if (CONTENT_HEADERS.has(name)) headers.set(name, value);
-      const localUrl = new URL(grant.binding.localUrl);
       const sourceUrl = new URL(path, localUrl);
       const rewriteContext = { contentBase, localUrl, sourceUrl };
       const location = upstreamHeaders.get("location");
@@ -758,6 +785,8 @@ export function registerPreviewTransport(
           error instanceof ApiError ? error.status : 502,
         );
       throw error;
+    } finally {
+      finishLoad?.();
     }
   });
 

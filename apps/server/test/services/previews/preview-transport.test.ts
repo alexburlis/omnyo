@@ -34,6 +34,7 @@ async function fixture(accessTtlMs = 30000, port = 4399) {
   };
 
   const calls: PreviewTransportCommand[] = [];
+  let hold: Promise<void> | undefined;
   let resolveBindingCalls = 0;
   let validateBindingCalls = 0;
   let resolveBindingError: Error | null = null;
@@ -83,8 +84,13 @@ async function fixture(accessTtlMs = 30000, port = 4399) {
       },
       call: async (_binding, command) => {
         calls.push(command);
+        const result = response;
+        const pending = hold;
+        hold = undefined;
 
-        return response;
+        if (pending) await pending;
+
+        return result;
       },
       browserProblem: (context) =>
         browserRequestProblem(
@@ -130,6 +136,14 @@ async function fixture(accessTtlMs = 30000, port = 4399) {
     },
     setValidateBindingError(error: Error | null) {
       validateBindingError = error;
+    },
+    holdNextCall() {
+      let release!: () => void;
+      hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      return release;
     },
     setResponse(value: typeof response) {
       response = value;
@@ -204,6 +218,62 @@ describe("private preview transport access", () => {
       parse.mockRestore();
     }
   });
+
+  it.each(["no-cache", "no-store", "replaced"])(
+    "keeps overlapping playground requests grant-bound and revalidates after a cold read (%s)",
+    async (mode) => {
+      const f = await fixture(30000, scripts.PLAYGROUND_PORT);
+      const path = "/editor-a0b1c2d3.js";
+      const read = () => f.app.request(f.contentBase + path);
+      f.setResponse({
+        status: 200,
+        headers: [
+          ["content-type", "text/javascript"],
+          ["etag", '"first"'],
+          ["cache-control", mode === "no-store" ? "no-store" : "no-cache"],
+        ],
+        bodyBase64: Buffer.from('import "./a.js"').toString("base64"),
+      });
+      const release = f.holdNextCall();
+      const first = read();
+      await vi.waitFor(() => expect(f.calls).toHaveLength(1));
+      const second = read();
+      const other = (await (await f.mint()).json()) as { contentBase: string };
+      const separate = await f.app.request(other.contentBase + path);
+
+      expect(await separate.text()).toContain(other.contentBase + "/a.js");
+      expect(f.getValidateBindingCalls()).toBe(3);
+      expect(f.calls).toHaveLength(2);
+
+      if (mode === "replaced") f.changeRun();
+      else if (mode === "no-cache")
+        f.setResponse({ status: 304, headers: [], bodyBase64: "" });
+      else
+        f.setResponse({
+          status: 200,
+          headers: [["content-type", "text/javascript"]],
+          bodyBase64: Buffer.from("updated()").toString("base64"),
+        });
+      release();
+      const initial = await (await first).text();
+      const next = await second;
+
+      if (mode === "replaced") {
+        expect(next.status).toBe(409);
+        expect(f.calls).toHaveLength(2);
+
+        return;
+      }
+
+      expect(f.calls).toHaveLength(3);
+      expect(f.calls[2]).toMatchObject({
+        headers: mode === "no-cache" ? [["if-none-match", '"first"']] : [],
+      });
+      expect(await next.text()).toBe(
+        mode === "no-cache" ? initial : "updated()",
+      );
+    },
+  );
 
   it("reuses rewritten bundles only after validation within one grant and run", async () => {
     const f = await fixture();
