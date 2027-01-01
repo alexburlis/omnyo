@@ -1,3 +1,4 @@
+import { ReadingList } from "@omnyo/shared-ui/resource-list";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   experimental_useAppNavigate,
@@ -255,7 +256,12 @@ export function ExternalChats({ subPath }: PluginNavPanelProps) {
   const back = () => navigate.toPluginPanel(CLI_PANEL);
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto">
+    <ReadingList
+      name="external-chats"
+      pending={feed.status === "loading"}
+      position={subPath ? null : undefined}
+      className="h-full min-h-0 overflow-y-auto"
+    >
       <div
         className={cn(
           "mx-auto max-w-3xl space-y-4 p-4 sm:p-6",
@@ -315,7 +321,7 @@ export function ExternalChats({ subPath }: PluginNavPanelProps) {
             </p>
             <ul className="divide-y divide-border">
               {chats.map((chat) => (
-                <li key={chat.id}>
+                <li key={chat.id} data-reading-row={chat.id}>
                   <button
                     type="button"
                     className="flex w-full items-center gap-3 rounded-md p-3 text-left hover:bg-state-hover"
@@ -349,6 +355,6 @@ export function ExternalChats({ subPath }: PluginNavPanelProps) {
           </>
         ) : null}
       </div>
-    </div>
+    </ReadingList>
   );
 }

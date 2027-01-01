@@ -639,7 +639,15 @@ async function createPendingThreadWithQueuedFirstPrompt(
       permissionMode: resolved.permissionMode,
       serviceTier: resolved.serviceTier,
       waitingOn:
-        args.sendAt === undefined ? { kind: "thread-busy" } : { kind: "time" },
+        args.sendAt === undefined
+          ? {
+              kind: "thread-busy",
+              ...(args.request.origin === "app" &&
+                args.request.input.some((part) => part.submissionId) && {
+                  starting: true as const,
+                }),
+            }
+          : { kind: "time" },
       sendAt: args.sendAt ?? null,
       payload: { kind: "inline" },
       systemNotice: null,
@@ -663,10 +671,6 @@ async function createPendingThreadWithQueuedFirstPrompt(
       requestQueuedMessageDispatch(deps, {
         kind: "thread-ready",
         threadId: accepted.threadId,
-        newChat:
-          args.request.origin === "app" &&
-          !args.request.originKind &&
-          !args.request.sourceThreadId,
       });
     } else {
       requestQueuedMessageDispatchAt(deps, args.sendAt);

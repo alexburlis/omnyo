@@ -1,3 +1,4 @@
+import { ReadingList } from "@omnyo/shared-ui/resource-list";
 import { ThreadCardsSkeleton } from "./load-state";
 import { LoadError } from "@omnyo/shared-ui/load-error";
 import { memo, useEffect } from "react";
@@ -54,7 +55,11 @@ export const ThreadsView = memo(function ThreadsView({
   );
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+    <ReadingList
+      name="team-threads"
+      pending={myThreads.loading}
+      className="min-h-0 flex-1 overflow-y-auto p-4"
+    >
       <div className="mx-auto max-w-3xl space-y-4">
         <div>
           <h1 className="text-base font-semibold">Threads</h1>
@@ -92,7 +97,9 @@ export const ThreadsView = memo(function ThreadsView({
                 <ResourceContextMenu
                   key={entry.rootMessage.id}
                   label="Thread actions"
-                  shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+                  shouldOpen={(event) =>
+                    isContainerContextMenuTarget(event.target)
+                  }
                   items={[
                     {
                       label: "Open thread",
@@ -116,89 +123,90 @@ export const ThreadsView = memo(function ThreadsView({
                   ]}
                 >
                   <div
+                    data-reading-row={entry.rootMessage.id}
                     role="button"
                     tabIndex={0}
-                  onMouseEnter={() =>
-                    store.prefetchThread(rpc, entry.rootMessage.id)
-                  }
-                  onPointerDown={() =>
-                    store.prefetchThread(rpc, entry.rootMessage.id)
-                  }
-                  onClick={() =>
-                    onOpenThread(entry.channelId, entry.rootMessage.id)
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onOpenThread(entry.channelId, entry.rootMessage.id);
+                    onMouseEnter={() =>
+                      store.prefetchThread(rpc, entry.rootMessage.id)
                     }
-                  }}
-                  className="cursor-pointer rounded-xl border border-border bg-card p-4 shadow-card transition-[box-shadow,border-color] duration-(--motion-duration-fast) hover:border-foreground/25 hover:shadow-card-hover"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span className="rounded-md bg-surface-recessed px-2 py-0.5 font-medium text-foreground">
-                        {channel
-                          ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
-                          : entry.channelKind === "dm"
-                            ? "Direct message"
-                            : `#${entry.channelName}`}
-                      </span>
-                      <span className="text-caption text-muted-foreground">
-                        {`${replyCount} ${replyCount === 1 ? "reply" : "replies"}`}
-                      </span>
-                      {entry.unreadCount > 0 ? (
-                        <span className="rounded-full bg-destructive px-1.5 py-0.5 text-2xs font-semibold text-destructive-foreground">
-                          {entry.unreadCount} new
-                        </span>
-                      ) : null}
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onPointerDown={() =>
-                        store.prefetchThread(rpc, entry.rootMessage.id)
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation();
+                    onPointerDown={() =>
+                      store.prefetchThread(rpc, entry.rootMessage.id)
+                    }
+                    onClick={() =>
+                      onOpenThread(entry.channelId, entry.rootMessage.id)
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
                         onOpenThread(entry.channelId, entry.rootMessage.id);
-                      }}
-                    >
-                      Open thread
-                    </Button>
-                  </div>
-                  <div className="mt-2.5 flex items-start gap-2.5">
-                    <ProfileAvatar profile={rootAuthor} size="sm" />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="text-xs font-medium text-foreground">
-                        {rootAuthor?.displayName ??
-                          entry.rootMessage.authorUserId}
-                      </p>
-                      {entry.rootMessage.deletedAt ? (
-                        <p className="text-sm italic text-muted-foreground">
-                          This message was deleted.
-                        </p>
-                      ) : (
-                        <div className="line-clamp-3">
-                          <ChatMarkdown
-                            content={entry.rootMessage.body}
-                            mentionHandles={mentionHandles}
-                            customEmojisByName={customEmojisByName}
-                          />
-                        </div>
-                      )}
-                      {latestReply ? (
-                        <p className="mt-2 rounded-lg bg-surface-recessed px-2.5 py-1.5 text-xs text-muted-foreground">
-                          Latest reply (
-                          {formatRelativeReply(latestReply.createdAt)}):{" "}
-                          {latestReply.deletedAt
-                            ? "deleted"
-                            : latestReply.body.slice(0, 100)}
-                        </p>
-                      ) : null}
+                      }
+                    }}
+                    className="cursor-pointer rounded-xl border border-border bg-card p-4 shadow-card transition-[box-shadow,border-color] duration-(--motion-duration-fast) hover:border-foreground/25 hover:shadow-card-hover"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <span className="rounded-md bg-surface-recessed px-2 py-0.5 font-medium text-foreground">
+                          {channel
+                            ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
+                            : entry.channelKind === "dm"
+                              ? "Direct message"
+                              : `#${entry.channelName}`}
+                        </span>
+                        <span className="text-caption text-muted-foreground">
+                          {`${replyCount} ${replyCount === 1 ? "reply" : "replies"}`}
+                        </span>
+                        {entry.unreadCount > 0 ? (
+                          <span className="rounded-full bg-destructive px-1.5 py-0.5 text-2xs font-semibold text-destructive-foreground">
+                            {entry.unreadCount} new
+                          </span>
+                        ) : null}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onPointerDown={() =>
+                          store.prefetchThread(rpc, entry.rootMessage.id)
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenThread(entry.channelId, entry.rootMessage.id);
+                        }}
+                      >
+                        Open thread
+                      </Button>
                     </div>
-                  </div>
+                    <div className="mt-2.5 flex items-start gap-2.5">
+                      <ProfileAvatar profile={rootAuthor} size="sm" />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="text-xs font-medium text-foreground">
+                          {rootAuthor?.displayName ??
+                            entry.rootMessage.authorUserId}
+                        </p>
+                        {entry.rootMessage.deletedAt ? (
+                          <p className="text-sm italic text-muted-foreground">
+                            This message was deleted.
+                          </p>
+                        ) : (
+                          <div className="line-clamp-3">
+                            <ChatMarkdown
+                              content={entry.rootMessage.body}
+                              mentionHandles={mentionHandles}
+                              customEmojisByName={customEmojisByName}
+                            />
+                          </div>
+                        )}
+                        {latestReply ? (
+                          <p className="mt-2 rounded-lg bg-surface-recessed px-2.5 py-1.5 text-xs text-muted-foreground">
+                            Latest reply (
+                            {formatRelativeReply(latestReply.createdAt)}):{" "}
+                            {latestReply.deletedAt
+                              ? "deleted"
+                              : latestReply.body.slice(0, 100)}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
                   </div>
                 </ResourceContextMenu>
               );
@@ -206,6 +214,6 @@ export const ThreadsView = memo(function ThreadsView({
           </div>
         )}
       </div>
-    </div>
+    </ReadingList>
   );
 });

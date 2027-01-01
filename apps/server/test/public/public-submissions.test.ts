@@ -632,7 +632,9 @@ describe("submission receipts", () => {
           if (outcome === "commit") {
             expect(observed).toHaveLength(2);
             expect(observed[1]).toEqual([]);
-            expect(userBubbles).toHaveLength(1);
+            expect(userBubbles).toMatchObject([
+              { turnRequest: { submissionId: SUBMISSION_A } },
+            ]);
           } else {
             expect(
               observed.flatMap((rows) => rows.map((row) => row.id)),
@@ -660,6 +662,15 @@ describe("submission receipts", () => {
         harness,
         messageSubmission({ storeId, submissionId: SUBMISSION_B, threadId }),
       );
+
+      const rows = listQueuedThreadMessages(harness.db, threadId);
+      expect(
+        rows.map((row) => JSON.parse(row.content)[0].submissionId),
+      ).toEqual([SUBMISSION_A, SUBMISSION_B]);
+      expect(rows.map((row) => JSON.parse(row.waitingOn ?? "null"))).toEqual([
+        { kind: "thread-busy", starting: false },
+        { kind: "thread-busy", starting: false },
+      ]);
 
       expect({
         distinctRows:

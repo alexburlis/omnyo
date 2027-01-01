@@ -245,6 +245,7 @@ export function ResourceActionButton({
 }
 
 export function ResourceRow({
+  readingId,
   leading,
   title,
   titleMeta,
@@ -263,6 +264,7 @@ export function ResourceRow({
   openLabel,
   onOpen,
 }: {
+  readingId?: string;
   leading?: ReactNode;
   title: ReactNode;
   titleMeta?: ReactNode;
@@ -312,6 +314,7 @@ export function ResourceRow({
   const row = (
     <div
       data-resource-row
+      data-reading-row={readingId}
       className={cn(
         "group group/action-row grid min-w-0 cursor-pointer items-center gap-3 bg-transparent py-3 text-left focus-visible:outline-none",
         hasLeading

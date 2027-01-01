@@ -201,7 +201,7 @@ Add it to `packages/shared-ui/src/components/ui/tooltip.tsx`, its catalog page `
 | `standalone-plugins/inline-ui/chart.tsx` (`role="tooltip"`) | A chart's data tooltip: the readout of the active point, placed at that point (`tooltipStyle`), inside a chart an agent wrote into the chat. |
 | `plugins/tasks/components/hint.tsx` | `Hint`, a thin wrapper over this Tooltip. |
 | `plugins/theme-preview/specimens.tsx` `useDelayedTooltip` | A specimen that drives a Tooltip's `open` to show it in the theme preview. |
-| `apps/app/src/components/thread/toc/ThreadTableOfContents.tsx` (`delayDuration={0}`) | The one sanctioned instant tooltip (`DESIGN.md`). |
+| `apps/app/src/components/thread/toc/ThreadTableOfContents.tsx` (`delayDuration={HOVER_DELAY_MS.immediate}`) | The chat scrubber uses an immediate preview anchored to the selected prompt. See [Chat navigation](../../../DESIGN.md#chat-navigation). |
 | `plugins/plugin-api-docs/src/wireframes.tsx`, `plugins/theme-preview/*` mocks | Drawings of the product. |
 
 ## Check your work

@@ -6,40 +6,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCachedQueryData } from "@/hooks/queries/useCachedQueryData";
-import {
-  threadQueryKey,
-  threadQueuedMessagesQueryKey,
-  threadTimelineQueryKey,
-} from "@/hooks/queries/query-keys";
+import { threadTimelineQueryKey } from "@/hooks/queries/query-keys";
 import { invalidateThreadTimelineAfterDelivery } from "@/hooks/cache-owners/outbox-thread-state-cache-owner";
 import {
   type PendingSentMessage,
   getPendingSentMessages,
   subscribePendingSentMessages,
 } from "@/hooks/cache-owners/pending-sent-messages";
-import type { ThreadQueuedMessage } from "@omnyo/domain";
-import type {
-  ThreadResponse,
-  ThreadTimelineResponse,
-} from "@omnyo/server-contract";
-import {
-  pendingTimelineSubmissions,
-  queuedSubmissionIds,
-} from "@/lib/send-outbox/timeline-submissions";
-import { wsManager } from "@/lib/ws";
-import {
-  readSendOutboxSnapshot,
-  subscribeSendOutbox,
-} from "@/lib/send-outbox/send-outbox";
-import {
-  readStagingFollowUps,
-  subscribeStagingFollowUps,
-} from "@/lib/send-outbox/staging-follow-ups";
-import {
-  readTurnStartSubmissions,
-  subscribeTurnStartSubmissions,
-} from "@/lib/send-outbox/turn-start-submissions";
+import type { ThreadTimelineResponse } from "@omnyo/server-contract";
+import { useThreadDelivery } from "@/hooks/useThreadDelivery";
 
 export function usePendingTimelineMessages(threadId: string) {
   const queryClient = useQueryClient();
@@ -53,56 +28,19 @@ export function usePendingTimelineMessages(threadId: string) {
     () => getPendingSentMessages(queryClient, threadId),
   );
 
-  const entries = useSyncExternalStore(
-    subscribeSendOutbox,
-    readSendOutboxSnapshot,
-  );
-
-  const turnStartSubmissionIds = useSyncExternalStore(
-    subscribeTurnStartSubmissions,
-    readTurnStartSubmissions,
-    readTurnStartSubmissions,
-  );
-
-  const queue = useCachedQueryData<ThreadQueuedMessage[]>(
-    threadQueuedMessagesQueryKey(threadId),
-  );
-
-  const thread = useCachedQueryData<ThreadResponse>(threadQueryKey(threadId));
-
-  const status = thread?.runtime.displayStatus;
-  const queuePaused = thread?.work?.primary.reason.code === "queue-paused";
-
-  const staging = useSyncExternalStore(
-    subscribeStagingFollowUps,
-    readStagingFollowUps,
-  );
-
-  const stagingRows = useMemo(
-    () =>
-      pendingTimelineSubmissions(
-        threadId,
-        status,
-        staging,
-        [],
-        [],
-        turnStartSubmissionIds,
-      ),
-    [threadId, status, staging, turnStartSubmissionIds],
-  );
+  const {
+    timeline,
+    ephemeral,
+    queuedIds: inQueue,
+    paused,
+  } = useThreadDelivery(threadId);
 
   const submissions = useMemo(
     () =>
-      pendingTimelineSubmissions(
-        threadId,
-        status,
-        [],
-        entries,
-        queue ?? [],
-        turnStartSubmissionIds,
-        queuePaused,
-      ),
-    [threadId, status, entries, queue, turnStartSubmissionIds, queuePaused],
+      ephemeral.size
+        ? timeline.filter((item) => !ephemeral.has(item.row.id))
+        : timeline,
+    [timeline, ephemeral],
   );
 
   const [retained, setRetained] =
@@ -114,6 +52,8 @@ export function usePendingTimelineMessages(threadId: string) {
     const missingEntries = retained.filter(
       (entry) =>
         entry.row.threadId === threadId &&
+        !inQueue.has(entry.row.turnRequest.submissionId ?? "") &&
+        !paused.has(entry.row.turnRequest.submissionId ?? "") &&
         !submissions.some((item) => item.row.id === entry.row.id),
     );
 
@@ -159,79 +99,29 @@ export function usePendingTimelineMessages(threadId: string) {
         );
     };
 
-    if (wsManager.getConnectionState() !== "connected") {
-      reconcile();
-
-      return () => {
-        current = false;
-      };
-    }
-
-    const timer = window.setTimeout(() => {
-      if (current) reconcile();
-    }, 400);
+    reconcile();
 
     return () => {
       current = false;
-      window.clearTimeout(timer);
     };
-  }, [queryClient, retained, submissions, threadId]);
-
-  const inQueue = useMemo(
-    () =>
-      queuedSubmissionIds(
-        threadId,
-        status,
-        staging,
-        entries,
-        queue ?? [],
-        turnStartSubmissionIds,
-        queuePaused,
-      ),
-    [
-      threadId,
-      status,
-      staging,
-      entries,
-      queue,
-      turnStartSubmissionIds,
-      queuePaused,
-    ],
-  );
+  }, [queryClient, retained, submissions, threadId, inQueue, paused]);
 
   return useMemo(() => {
-    if (!retained.length && !submissions.length && !stagingRows.length)
+    if (!retained.length && !timeline.length && !inQueue.size && !paused.size)
       return pendingSentMessages;
     const rows = new Map<string, PendingSentMessage>();
 
-    for (const item of [
-      ...retained,
-      ...pendingSentMessages,
-      ...stagingRows,
-      ...submissions,
-    ]) {
+    for (const item of [...retained, ...pendingSentMessages, ...timeline]) {
       const { submissionId } = item.row.turnRequest;
 
       if (
         item.row.threadId === threadId &&
         (submissionId == null || !inQueue.has(submissionId)) &&
-        !entries.some(
-          (entry) =>
-            entry.submissionId === item.row.turnRequest.submissionId &&
-            entry.state.kind === "paused",
-        )
+        !paused.has(submissionId ?? "")
       )
         rows.set(item.row.id, item);
     }
 
     return [...rows.values()].sort((a, b) => a.row.createdAt - b.row.createdAt);
-  }, [
-    entries,
-    inQueue,
-    pendingSentMessages,
-    retained,
-    stagingRows,
-    submissions,
-    threadId,
-  ]);
+  }, [paused, inQueue, pendingSentMessages, retained, timeline, threadId]);
 }

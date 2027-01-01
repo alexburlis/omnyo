@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCollectionPreference } from "./resource/reading-position";
 import { Button } from "./button";
 import { Icon } from "./icon";
 
@@ -7,6 +8,7 @@ export const RESOURCE_LIST_PAGE_SIZE = 10;
 export const RESOURCE_GRID_PAGE_SIZE = 12;
 
 interface ResourcePaginationOptions {
+  historyId?: string;
   pageSize?: number;
   resetKey?: string;
 }
@@ -193,7 +195,24 @@ export function useResourcePagination<Item>(
 
   const resetKey = options.resetKey ?? "";
   const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
-  const [anchor, setAnchor] = useState({ resetKey, page: 0, pageSize });
+
+  const [anchor, setAnchor] = useCollectionPreference(
+    "page:" + (options.historyId ?? "default"),
+    { resetKey, page: 0, pageSize },
+    (value): value is { resetKey: string; page: number; pageSize: number } =>
+      !!value &&
+      typeof value === "object" &&
+      "resetKey" in value &&
+      value.resetKey === resetKey &&
+      "page" in value &&
+      typeof value.page === "number" &&
+      Number.isSafeInteger(value.page) &&
+      value.page >= 0 &&
+      "pageSize" in value &&
+      typeof value.pageSize === "number" &&
+      Number.isSafeInteger(value.pageSize) &&
+      value.pageSize > 0,
+  );
 
   if (anchor.resetKey !== resetKey) {
     setAnchor({ resetKey, page: 0, pageSize });
@@ -216,7 +235,7 @@ export function useResourcePagination<Item>(
         pageSize,
       });
     },
-    [pageCount, pageSize, resetKey],
+    [pageCount, pageSize, resetKey, setAnchor],
   );
 
   const paginatedItems = useMemo(() => {
@@ -252,7 +271,20 @@ export function useResourceInfiniteItems<Item>(
   );
 
   const resetKey = options.resetKey ?? "";
-  const [anchor, setAnchor] = useState({ resetKey, loadedCount: 0 });
+
+  const [anchor, setAnchor] = useCollectionPreference(
+    "loaded:" + (options.historyId ?? "default"),
+    { resetKey, loadedCount: 0 },
+    (value): value is { resetKey: string; loadedCount: number } =>
+      !!value &&
+      typeof value === "object" &&
+      "resetKey" in value &&
+      value.resetKey === resetKey &&
+      "loadedCount" in value &&
+      typeof value.loadedCount === "number" &&
+      Number.isSafeInteger(value.loadedCount) &&
+      value.loadedCount >= 0,
+  );
 
   if (anchor.resetKey !== resetKey) {
     setAnchor({ resetKey, loadedCount: 0 });
@@ -276,7 +308,7 @@ export function useResourceInfiniteItems<Item>(
           ? Math.max(pageSize, current.loadedCount)
           : pageSize) + pageSize,
     }));
-  }, [pageSize, resetKey]);
+  }, [pageSize, resetKey, setAnchor]);
 
   return { items: visibleItems, total: items.length, hasMore, loadMore };
 }

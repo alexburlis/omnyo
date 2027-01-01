@@ -1,13 +1,11 @@
 import {
   useEffect,
   useEffectEvent,
-  useMemo,
   useRef,
   type ReactNode,
   type RefObject,
   useState,
 } from "react";
-import type { ThreadTimelineViewRow } from "@omnyo/thread-view";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   Collapsible,
@@ -67,7 +65,6 @@ import {
 } from "@/components/ui/sidebar";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { CompactScrollTitle } from "@/components/thread/CompactScrollTitle";
-import { StickyUserMessage } from "@/components/thread/timeline/StickyUserMessage";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { UserMessageBubble } from "@/components/thread/timeline/UserMessageBubble";
@@ -1029,63 +1026,13 @@ function Workspace({
   );
 }
 
-function sceneUserRow(id: string, text: string): ThreadTimelineViewRow {
-  return {
-    kind: "conversation",
-    id,
-    threadId: "playground",
-    turnId: id,
-    sourceSeqStart: 1,
-    sourceSeqEnd: 1,
-    startedAt: 0,
-    createdAt: 0,
-    messageSeq: 1,
-    role: "user",
-    text,
-    attachments: null,
-    initiator: "user",
-    senderThreadId: null,
-    systemMessageKind: "unlabeled",
-    systemMessageSubject: null,
-    turnRequest: {
-      clientRequestId: null,
-      isGrouped: false,
-      kind: "message",
-      status: "accepted",
-    },
-    mentions: [],
-  };
-}
-
-function sceneAssistantRow(id: string, text: string): ThreadTimelineViewRow {
-  return {
-    kind: "conversation",
-    id,
-    threadId: "playground",
-    turnId: id,
-    sourceSeqStart: 2,
-    sourceSeqEnd: 2,
-    startedAt: 0,
-    createdAt: 0,
-    messageSeq: 2,
-    role: "assistant",
-    text,
-    attachments: null,
-    status: "completed",
-    turnRequest: null,
-    turnGit: null,
-  };
-}
-
 function SceneTranscript({
   term,
   sent,
-  rows,
   children,
 }: {
   term: string;
   sent: number;
-  rows: readonly ThreadTimelineViewRow[];
   children: ReactNode;
 }) {
   const anchor = useBottomAnchoredScrollActions();
@@ -1118,16 +1065,13 @@ function SceneTranscript({
   }, [anchor, term, sent]);
 
   return (
-    <>
-      <StickyUserMessage rows={rows} />
-      <div
-        ref={transcript}
-        data-timeline-row-list="top-level"
-        className="flex min-w-0 flex-1 flex-col gap-4 text-prose wrap-anywhere"
-      >
-        {children}
-      </div>
-    </>
+    <div
+      ref={transcript}
+      data-timeline-row-list="top-level"
+      className="flex min-w-0 flex-1 flex-col gap-4 text-prose wrap-anywhere"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -1188,49 +1132,6 @@ function Conversation({
     setFind(null);
     editor.current?.focus();
   }
-
-  const timelineRows = useMemo<ThreadTimelineViewRow[]>(() => {
-    const items: ThreadTimelineViewRow[] = [];
-
-    if (profile.history) {
-      transcriptHistory.forEach(({ prompt, reply }, index) => {
-        items.push(
-          sceneUserRow("u" + index, prompt),
-          sceneAssistantRow("a" + index, reply),
-        );
-      });
-    } else if (chat.id === 0) {
-      items.push(
-        sceneUserRow("u0", "How does station search work today?"),
-        sceneAssistantRow(
-          "a0",
-          "It lives in the route planner and covers the map.",
-        ),
-        sceneUserRow(
-          "u1",
-          "What is the cleanest fix so search stays fast without losing map context?",
-        ),
-        sceneAssistantRow(
-          "a1",
-          "Keep the map visible and layer a lightweight search field over it.",
-        ),
-      );
-    }
-
-    if (chat.prompt) {
-      items.push(sceneUserRow("u-main", chat.prompt));
-    }
-
-    if (chat.reply) {
-      items.push(sceneAssistantRow("a-main", chat.reply));
-    }
-
-    chat.sent.forEach((text, index) => {
-      items.push(sceneUserRow(`u-sent-${index}`, text));
-    });
-
-    return items;
-  }, [chat.id, chat.prompt, chat.reply, chat.sent, profile.history]);
 
   const headerButton = cn(
     COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
@@ -1459,11 +1360,7 @@ function Conversation({
           </SceneComposer>
         }
       >
-        <SceneTranscript
-          term={term}
-          sent={chat.sent.length}
-          rows={timelineRows}
-        >
+        <SceneTranscript term={term} sent={chat.sent.length}>
           {profile.history
             ? transcriptHistory.map(({ prompt, reply }, index) => (
                 <div key={prompt} className="contents">

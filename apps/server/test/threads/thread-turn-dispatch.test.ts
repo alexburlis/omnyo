@@ -274,6 +274,85 @@ it.each(["pending", "idle"] as const)(
   },
 );
 
+it.each(["pending", "idle"] as const)(
+  "retries exactly once when the provider becomes ready for a chat in state %s",
+  async (status) => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-installing");
+      const now = Date.now();
+
+      const preflight = readiness.checkMachineReadinessForPreflight;
+      const check = vi.spyOn(readiness, "checkMachineReadinessForPreflight");
+
+      if (status === "pending") check.mockImplementationOnce(preflight);
+
+      check.mockResolvedValueOnce({
+        kind: "provisioning",
+        state: {
+          phase: "provisioning",
+          invalidationEpoch: 0,
+          startedAt: now,
+          expiresAt: now + 120_000,
+          reason: "Installing provider",
+          actionableNextStep: null,
+        },
+      });
+
+      let id: string;
+
+      if (status === "pending") {
+        const thread = await createThreadFromRequest(harness.deps, {
+          environment: { type: "reuse", environmentId: world.environmentId },
+          input: textInput("Wait for the provider"),
+          origin: "app",
+          projectId: world.projectId,
+          providerId: "codex",
+          startedOnBehalfOf: null,
+        });
+
+        id = thread.id;
+      } else {
+        id = seedChat(world).id;
+        await ownerSend(world, id, "Wait for the provider");
+      }
+
+      const queued = () =>
+        listQueuedThreadMessages(harness.db, id).map(toThreadQueuedMessage);
+
+      expect(queued()).toMatchObject([
+        { waitingOn: { kind: "provisioning" }, failureReason: null },
+      ]);
+      check.mockClear();
+      const first = queued()[0]!;
+      const due = first.sendAt!;
+      expect(due).toBeGreaterThan(now);
+      const before = requestCount(harness, id);
+      await runQueuedMessageDispatch(harness.deps, {
+        kind: "time-reached",
+        now: due - 1,
+      });
+      expect(check).not.toHaveBeenCalled();
+      expect(queued()[0]?.id).toBe(first.id);
+
+      const clock = vi.spyOn(Date, "now").mockReturnValue(due);
+
+      try {
+        const wake = { kind: "time-reached", now: due } as const;
+        await Promise.all([
+          runQueuedMessageDispatch(harness.deps, wake),
+          runQueuedMessageDispatch(harness.deps, wake),
+        ]);
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(queued()).toEqual([]);
+      expect(requestCount(harness, id)).toBe(before + 1);
+    });
+  },
+);
+
 it("admits a single explicit generation across concurrent readiness notifications", async () => {
   await withTestHarness(async (harness) => {
     const world = seedInboxWorld(harness, "host-resume-once");

@@ -182,7 +182,6 @@ taken on 17 Dec 2026.
 | `shadow-[inset_0_0_0_0.5px_var(--surface-selected-border)]` | 2 | Keep, or `border border-surface-selected-border` ([States](./states.md)) |
 | `shadow-[inset_0_1px_0_var(--border)]`, `shadow-[0_1px_0_var(--border)]` | 2 | `border-t border-border-seam` / `border-b` |
 | `shadow-[inset_0_1px_0_color-mix(in_oklab,var(--ink)_4%,transparent)]` | 1 ([`sidebar.tsx:153`](../../../apps/app/src/components/ui/sidebar.tsx)) | No token: keep (a top highlight like `--material-highlight`) |
-| `shadow-[0_8px_20px_-12px_var(--shadow-color)]`, `shadow-[0_6px_16px_-8px_var(--shadow-color)]` | 2 ([`StickyUserMessage.tsx:363`](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx), [`chat-notices.tsx:249`](../../../plugins/push-notifications/chat-notices.tsx)) | `shadow-(--material-shadow-raised)` |
 | `shadow-[0_14px_34px_-10px_var(--shadow-color),0_3px_8px_-2px_var(--shadow-color)]` | 1 ([`chat-notices.tsx:342`](../../../plugins/push-notifications/chat-notices.tsx)) | `shadow-(--material-shadow-float)` |
 | `shadow-[0_0_0_3px_color-mix(…var(--warning)_22%…)]`, `(…var(--success)_18%…)` | 2 ([`connect/app.tsx:282`, `:284`](../../../plugins/connect/app.tsx)) | A status halo. Use `StatusDot` ([Status tones](./status-tones.md)). |
 | `inset-shadow-[0_1px_2px_var(--shadow-color)]`, `inset-shadow-[0_0.5px_1px_var(--shadow-color)]` | 2 ([`team-chat/app/depth.ts`](../../../plugins/team-chat/app/depth.ts) lines 4 and 8), plus 1 in shared `search-field.tsx` | No token: keep (a sunken field) |

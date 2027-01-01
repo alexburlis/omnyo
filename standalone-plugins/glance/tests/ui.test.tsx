@@ -2084,6 +2084,13 @@ describe("Glance user journeys", () => {
     fireEvent.click(link);
     expect(slot.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_one" }]);
     expect(slot.inspection.composer.submits).toEqual([]);
+    const snapshots = Object.fromEntries(slot.inspection.experimental_viewState);
+    expect(snapshots["overview-zoom"]).toBe("cards");
+    slot.lifecycle.unmount();
+    renderOverview(rpc, thread("thr_one"), { experimental_viewState: snapshots });
+    expect(
+      (await screen.findByRole("button", { name: "Cards" })).getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 
   it("shows loading and failures instead of claiming an empty healthy index", async () => {
@@ -2755,7 +2762,9 @@ describe("Glance user journeys", () => {
     fireEvent.pointerDown(within(screen.getByRole("dialog")).getByText("Needs you"));
     expect(screen.getByRole("dialog")).toBeTruthy();
     fireEvent.pointerDown(document.body, { button: 0 });
-    fireEvent.click(document.body);
+    await act(async () => {
+      fireEvent.click(document.body);
+    });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(pill.getAttribute("aria-expanded")).toBe("false");
   });

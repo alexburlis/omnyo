@@ -545,7 +545,7 @@ export async function createThreadThroughOutbox(args: {
   onStaged: (() => void) | undefined;
   pendingChatId: string;
   thread: CreateThreadRequest;
-}): Promise<{ threadId: string } | null> {
+}): Promise<{ threadId: string; input: CreateThreadRequest["input"] } | null> {
   const resolvedStoreId = await resolveStoreId();
 
   if (resolvedStoreId === null) {
@@ -554,6 +554,7 @@ export async function createThreadThroughOutbox(args: {
 
   const { drainer, store } = ensureRuntime();
   const submissionId = createSubmissionId();
+  const input = args.thread.input.map((part) => ({ ...part, submissionId }));
 
   await store.stage({
     submissionId,
@@ -562,7 +563,7 @@ export async function createThreadThroughOutbox(args: {
     action: {
       kind: "new-thread",
       pendingChatId: args.pendingChatId,
-      thread: args.thread,
+      thread: { ...args.thread, input },
     },
     attachments: [],
   });
@@ -578,7 +579,7 @@ export async function createThreadThroughOutbox(args: {
   args.onStaged?.();
   drainer.wake();
 
-  return accepted;
+  return { ...(await accepted), input };
 }
 
 export async function readOutboxChatAlias(

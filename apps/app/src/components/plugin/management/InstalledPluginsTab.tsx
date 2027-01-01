@@ -180,7 +180,11 @@ export function InstalledPluginRow({
   ];
 
   return (
-    <div ref={rowRef} data-testid={`plugin-row-${plugin.id}`}>
+    <div
+      ref={rowRef}
+      data-reading-row={plugin.id}
+      data-testid={`plugin-row-${plugin.id}`}
+    >
       <PluginCard
         contextMenuLabel={plugin.name ?? plugin.id}
         contextMenuItems={contextMenuItems}

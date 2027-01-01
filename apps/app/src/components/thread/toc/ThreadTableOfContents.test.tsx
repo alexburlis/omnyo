@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ThreadListEntry, ThreadWithRuntime } from "@omnyo/domain";
 import { useSyncExternalStore } from "react";
@@ -42,10 +43,10 @@ import {
 } from "@/hooks/queries/query-keys";
 import {
   findActiveItemIds,
-  selectTocRailItems,
   ThreadTableOfContents,
   type TocItem,
 } from "./ThreadTableOfContents";
+import { REVEAL_LOCAL_TIMELINE_HISTORY } from "../timeline/useInitialTimelineWindow";
 import { requestThreadOutline } from "./thread-outline-request";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { makeThreadListEntry as makeThreadListEntryFixture } from "@omnyo/test-helpers/domain-fixtures";
@@ -315,12 +316,22 @@ const agentItems: TocItem[] = [
   { id: "agent-2", label: "Second response", role: "assistant" },
 ];
 
-function manyUserItems(count: number): TocItem[] {
-  return Array.from({ length: count }, (_, index) => ({
-    id: `user-${index + 1}`,
-    label: `Question ${index + 1}`,
-    role: "user",
-  }));
+function scrubber() {
+  return screen.getByRole("slider", { name: "Chat position" });
+}
+
+function prepareRail() {
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+    window.setTimeout(() => fn(performance.now()), 16),
+  );
+  vi.stubGlobal("cancelAnimationFrame", (id: number) =>
+    window.clearTimeout(id),
+  );
+  const rail = scrubber();
+  rail.getBoundingClientRect = () => rect({ top: 10, bottom: 310 });
+  rail.setPointerCapture = vi.fn();
+
+  return rail;
 }
 
 let scrollElement: HTMLElement;
@@ -379,33 +390,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
-});
-
-describe("selectTocRailItems", () => {
-  it("caps long thread rails to evenly sampled markers", () => {
-    const items = manyUserItems(50);
-
-    const railItems = selectTocRailItems({ activeId: null, items });
-
-    expect(railItems).toHaveLength(20);
-    expect(railItems.at(0)?.id).toBe("user-1");
-    expect(railItems.at(-1)?.id).toBe("user-50");
-    expect(railItems.map((item) => item.id)).not.toEqual(
-      items.slice(0, 20).map((item) => item.id),
-    );
-  });
-
-  it("keeps the active marker when the rail is capped", () => {
-    const items = manyUserItems(50);
-
-    const railItems = selectTocRailItems({
-      activeId: "user-20",
-      items,
-    });
-
-    expect(railItems).toHaveLength(20);
-    expect(railItems.map((item) => item.id)).toContain("user-20");
-  });
 });
 
 describe("ThreadTableOfContents", () => {
@@ -480,7 +464,12 @@ describe("ThreadTableOfContents", () => {
     openTocPanel();
     expect(lastOutlineOptions("assistant")).toEqual({ enabled: false });
 
-    fireEvent.click(screen.getByText("Agent messages"));
+    const user = screen.getByRole("radio", { name: "Your messages" });
+    const agent = screen.getByRole("radio", { name: "Agent messages" });
+    expect(user.getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(user, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(agent);
+    expect(agent.getAttribute("aria-checked")).toBe("true");
     expect(lastOutlineOptions("assistant")).toEqual({ enabled: true });
     expect(screen.getByText("Agent answer")).not.toBeNull();
   });
@@ -590,9 +579,7 @@ describe("ThreadTableOfContents", () => {
     expect(
       screen.queryByRole("button", { name: "Thread table of contents" }),
     ).toBeNull();
-    expect(
-      screen.queryByRole("navigation", { name: "Chat position" }),
-    ).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Chat position" })).toBeNull();
     expect(lastOutlineOptions("user")).toEqual({ enabled: false });
     expect(lastOutlineOptions("assistant")).toEqual({ enabled: false });
 
@@ -705,9 +692,7 @@ describe("ThreadTableOfContents", () => {
       />,
     );
 
-    expect(
-      screen.queryByRole("navigation", { name: "Chat position" }),
-    ).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Chat position" })).toBeNull();
 
     requestOutline("thr_toc_test");
 
@@ -897,29 +882,18 @@ describe("ThreadTableOfContents", () => {
       vi.runOnlyPendingTimers();
     });
 
-    const railMarkers = () =>
-      Array.from(
-        document.querySelectorAll<HTMLElement>(
-          '[aria-label="Chat position"] button',
-        ),
-      );
-
-    expect(railMarkers()[0]?.getAttribute("aria-current")).toBe("location");
-
+    expect(scrubber().getAttribute("aria-valuenow")).toBe("1");
     act(() => {
       positions[0] = { top: -30, bottom: -10 };
       positions[1] = { top: 0, bottom: 20 };
       fireEvent.scroll(scrollElement);
       vi.advanceTimersByTime(119);
     });
-    expect(railMarkers()[0]?.getAttribute("aria-current")).toBe("location");
-    expect(railMarkers()[1]?.getAttribute("aria-current")).toBeNull();
-
+    expect(scrubber().getAttribute("aria-valuenow")).toBe("1");
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(railMarkers()[0]?.getAttribute("aria-current")).toBeNull();
-    expect(railMarkers()[1]?.getAttribute("aria-current")).toBe("location");
+    expect(scrubber().getAttribute("aria-valuenow")).toBe("2");
   });
 
   it.each([false, true])(
@@ -976,54 +950,261 @@ describe("ThreadTableOfContents", () => {
         vi.runOnlyPendingTimers();
       });
 
-      expect(activeRailMarkerIndexes()).toEqual([0]);
+      expect(scrubber().getAttribute("aria-valuenow")).toBe("1");
     },
   );
 
-  it("previews a focused marker and dismisses its excerpt without opening the outline", async () => {
-    render(<TocHost timelineRows={[1, 2, 3].map(userConversationRow)} />);
-
-    const marker = screen.getByRole("button", {
-      name: "Go to message: Loaded after client-side navigation 2",
-    });
-
-    const outline = screen.getByRole("button", {
-      name: "Thread table of contents",
-    });
-
-    fireEvent.keyDown(document, { key: "Tab" });
-    act(() => marker.focus());
-
-    const excerpt = await screen.findByRole("tooltip");
-    expect(excerpt.textContent).toContain(
-      "Loaded after client-side navigation 2",
+  it("steps through every prompt, clamps at both ends and dismisses on Escape", async () => {
+    render(
+      <TocHost
+        timelineRows={Array.from({ length: 1001 }, (_, i) =>
+          userConversationRow(i + 1),
+        )}
+      />,
     );
-    expect(outline.getAttribute("aria-expanded")).toBe("false");
-
-    fireEvent.keyDown(marker, { key: "Escape" });
+    const rail = prepareRail();
+    act(() => rail.focus());
+    fireEvent.keyDown(rail, { key: "Home" });
+    fireEvent.keyDown(rail, { key: "ArrowUp" });
+    expect(rail.getAttribute("aria-valuenow")).toBe("1");
+    fireEvent.keyDown(rail, { key: "PageDown" });
+    fireEvent.keyDown(rail, { key: "ArrowRight" });
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      "Prompt 12 of 1001",
+    );
+    fireEvent.keyDown(rail, { key: "End" });
+    fireEvent.keyDown(rail, { key: "ArrowDown" });
+    expect(rail.getAttribute("aria-valuetext")).toContain("navigation 1001");
+    fireEvent.keyDown(rail, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
-    expect(document.activeElement).toBe(marker);
+    expect(document.activeElement).toBe(rail);
+    expect(scrollElementIntoView).not.toHaveBeenCalled();
   });
 
-  it("jumps directly to a marker without opening the full outline", () => {
-    const target = timelineRowElement("row_user_2");
-    scrollElement.append(target);
-    render(<TocHost timelineRows={[1, 2, 3].map(userConversationRow)} />);
-
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Go to message: Loaded after client-side navigation 2",
-      }),
+  it("previews by position and releases once after scrubbing beyond the bottom", async () => {
+    const rows = [1, 2, 3].map(userConversationRow);
+    const targets = rows.map((row) => timelineRowElement(row.id));
+    scrollElement.append(...targets);
+    render(<TocHost timelineRows={rows} />);
+    const rail = prepareRail();
+    const mouse = { pointerId: 5, pointerType: "mouse" };
+    fireEvent.pointerMove(rail, { ...mouse, clientY: 155 });
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      rows[1]!.text,
     );
-
-    expect(scrollElementIntoView).toHaveBeenCalledWith({
-      element: target,
+    fireEvent.pointerDown(rail, { ...mouse, clientY: 155 });
+    expect(rail.setPointerCapture).toHaveBeenCalledWith(5);
+    fireEvent.pointerMove(rail, { ...mouse, clientY: 510 });
+    expect(rail.getAttribute("aria-valuenow")).toBe("3");
+    expect(scrollElementIntoView).not.toHaveBeenCalled();
+    fireEvent.pointerUp(rail, { ...mouse, clientY: 510 });
+    expect(scrollElementIntoView).toHaveBeenCalledExactlyOnceWith({
+      element: targets[2],
       options: { block: "start", inline: "nearest" },
     });
     expect(screen.queryByText("Your messages")).toBeNull();
   });
 
-  it("fits a short chat pane while retaining the first, last and current markers", () => {
+  it("clicks the fine-tuned wheel preview and leaves zoom gestures alone", () => {
+    const target = timelineRowElement("row_user_3");
+    scrollElement.append(target);
+    render(<TocHost timelineRows={[1, 2, 3].map(userConversationRow)} />);
+    const rail = prepareRail();
+    const pointer = { pointerId: 5, pointerType: "mouse", clientY: 155 };
+    fireEvent.pointerMove(rail, pointer);
+    expect(fireEvent.wheel(rail, { deltaY: -1, ctrlKey: true })).toBe(true);
+    fireEvent.wheel(rail, { deltaY: 1 });
+    expect(rail.getAttribute("aria-valuenow")).toBe("3");
+    fireEvent.pointerDown(rail, pointer);
+    fireEvent.pointerUp(rail, pointer);
+    expect(scrollElementIntoView).toHaveBeenCalledExactlyOnceWith({
+      element: target,
+      options: { block: "start", inline: "nearest" },
+    });
+  });
+
+  it("ignores another pointer and never jumps after cancellation", () => {
+    render(<TocHost timelineRows={[1, 2, 3].map(userConversationRow)} />);
+    const rail = prepareRail();
+    fireEvent.pointerDown(rail, {
+      pointerId: 1,
+      pointerType: "touch",
+      clientY: 260,
+    });
+    fireEvent.pointerMove(rail, {
+      pointerId: 2,
+      pointerType: "touch",
+      clientY: 25,
+    });
+    expect(rail.getAttribute("aria-valuenow")).toBe("3");
+    fireEvent.pointerCancel(rail, { pointerId: 1 });
+    fireEvent.pointerUp(rail, { pointerId: 1 });
+    expect(rail.getAttribute("aria-busy")).toBe("false");
+    expect(scrollElementIntoView).not.toHaveBeenCalled();
+  });
+
+  it("keeps the previewed prompt when older history arrives during a drag", () => {
+    const rows = [3, 4, 5].map(userConversationRow);
+    const target = timelineRowElement("row_user_4");
+    scrollElement.append(target);
+    const view = render(<TocHost timelineRows={rows} />);
+    const rail = prepareRail();
+    fireEvent.pointerDown(rail, { pointerId: 4, clientY: 160 });
+    view.rerender(
+      <TocHost
+        timelineRows={[userConversationRow(1), userConversationRow(2), ...rows]}
+      />,
+    );
+    expect(rail.getAttribute("aria-valuenow")).toBe("4");
+    fireEvent.pointerUp(rail, { pointerId: 4, clientY: 160 });
+    expect(scrollElementIntoView).toHaveBeenCalledExactlyOnceWith({
+      element: target,
+      options: { block: "start", inline: "nearest" },
+    });
+  });
+
+  it("never lets delayed history override a later jump", async () => {
+    const older = createDeferredPromise<void>();
+    const latest = timelineRowElement("row_user_3");
+    scrollElement.append(latest);
+    setOutline([
+      { id: "old", role: "user", preview: "Older", attachmentSummary: null },
+    ]);
+    render(
+      <TocHost
+        timelineRows={[1, 2, 3].map(userConversationRow)}
+        hasOlderTimelineRows
+        loadOlderTimelineRows={() => older.promise}
+      />,
+    );
+    const rail = prepareRail();
+    fireEvent.keyDown(rail, { key: "Home" });
+    fireEvent.keyDown(rail, { key: "Enter" });
+    expect(rail.getAttribute("aria-busy")).toBe("true");
+    fireEvent.keyDown(rail, { key: "End" });
+    fireEvent.keyDown(rail, { key: " " });
+    await act(async () => {
+      scrollElement.append(timelineRowElement("old"));
+      older.resolve();
+      await older.promise;
+    });
+    expect(scrollElementIntoView).toHaveBeenCalledExactlyOnceWith({
+      element: latest,
+      options: { block: "start", inline: "nearest" },
+    });
+  });
+
+  it("drops a pending jump on thread change even if the old row eventually mounts", async () => {
+    const page = createDeferredPromise<void>();
+    setOutline([
+      { id: "old", role: "user", preview: "Older", attachmentSummary: null },
+    ]);
+    const rows = [1, 2, 3].map(userConversationRow);
+
+    const view = render(
+      <TocHost
+        timelineRows={rows}
+        hasOlderTimelineRows
+        loadOlderTimelineRows={() => page.promise}
+      />,
+    );
+
+    const rail = prepareRail();
+    fireEvent.keyDown(rail, { key: "Home" });
+    fireEvent.keyDown(rail, { key: "Enter" });
+    expect(rail.getAttribute("aria-busy")).toBe("true");
+    view.rerender(<TocHost threadId="other" timelineRows={rows} />);
+    await act(async () => {
+      scrollElement.append(timelineRowElement("old"));
+      page.resolve();
+      await page.promise;
+    });
+    expect(scrubber().getAttribute("aria-busy")).toBe("false");
+    expect(scrollElementIntoView).not.toHaveBeenCalled();
+  });
+
+  it("shows a readable fallback for a prompt containing only attachments", async () => {
+    const rows = [1, 2, 3].map(userConversationRow);
+    setOutline([
+      {
+        id: "picture",
+        role: "user",
+        preview: "",
+        attachmentSummary: { imageCount: 1, fileCount: 0 },
+      },
+    ]);
+    render(<TocHost timelineRows={rows} />);
+    const rail = prepareRail();
+    fireEvent.keyDown(rail, { key: "Home" });
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      "Image attachment",
+    );
+    expect(rail.getAttribute("aria-valuetext")).toBe(
+      "Prompt 1 of 4. Image attachment",
+    );
+  });
+
+  it("clears busy state on a failed page and permits another attempt", async () => {
+    setOutline([
+      { id: "old", role: "user", preview: "Older", attachmentSummary: null },
+    ]);
+
+    const load = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementationOnce(() => {
+        scrollElement.append(timelineRowElement("old"));
+      });
+
+    render(
+      <TocHost
+        timelineRows={[1, 2, 3].map(userConversationRow)}
+        hasOlderTimelineRows
+        loadOlderTimelineRows={load}
+      />,
+    );
+    const rail = prepareRail();
+
+    for (let i = 0; i < 2; i++) {
+      fireEvent.keyDown(rail, { key: "Home" });
+      fireEvent.keyDown(rail, { key: "Enter" });
+      await waitFor(() => expect(rail.getAttribute("aria-busy")).toBe("false"));
+    }
+
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(scrollElementIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it("reveals a deferred scrubber target before requesting older pages", async () => {
+    const target = timelineRowElement("row_user_1");
+    const list = document.createElement("div");
+    list.dataset.initialHistoryPending = "";
+    scrollElement.append(list);
+    scrollElement.addEventListener(REVEAL_LOCAL_TIMELINE_HISTORY, () => {
+      list.append(target);
+    });
+    const loadOlder = vi.fn();
+
+    render(
+      <TocHost
+        timelineRows={[1, 2, 3].map(userConversationRow)}
+        hasOlderTimelineRows
+        loadOlderTimelineRows={loadOlder}
+      />,
+    );
+    const rail = prepareRail();
+    fireEvent.keyDown(rail, { key: "Home" });
+    fireEvent.keyDown(rail, { key: "Enter" });
+    await waitFor(() =>
+      expect(scrollElementIntoView).toHaveBeenCalledWith({
+        element: target,
+        options: { block: "start", inline: "nearest" },
+      }),
+    );
+    expect(loadOlder).not.toHaveBeenCalled();
+  });
+
+  it("represents every prompt with one slider in a short pane", () => {
     vi.useFakeTimers();
     scrollElement = createScrollElement({
       clientHeight: 200,
@@ -1043,24 +1224,9 @@ describe("ThreadTableOfContents", () => {
       vi.runOnlyPendingTimers();
     });
 
-    const markers = Array.from(
-      document.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Chat position"] button',
-      ),
-    );
-
-    expect(markers).toHaveLength(4);
-    expect(markers[0]?.getAttribute("aria-label")).toBe(
-      "Go to message: Loaded after client-side navigation 1",
-    );
-    expect(markers.at(-1)?.getAttribute("aria-label")).toBe(
-      "Go to message: Loaded after client-side navigation 50",
-    );
-    expect(
-      markers
-        .find((marker) => marker.getAttribute("aria-current") === "location")
-        ?.getAttribute("aria-label"),
-    ).toBe("Go to message: Loaded after client-side navigation 20");
+    expect(scrubber().getAttribute("aria-valuenow")).toBe("20");
+    expect(scrubber().getAttribute("aria-valuemax")).toBe("50");
+    expect(screen.getAllByRole("slider")).toHaveLength(1);
   });
 
   it("opens consistently from pointer and keyboard activation and preserves focus", () => {
@@ -1519,15 +1685,16 @@ describe("ThreadTableOfContents", () => {
       ],
     });
 
+    document.body.append(scrollElement);
     scrollElement.style.paddingTop = "48px";
+    const active = findActiveItemIds({ agentItems, scrollElement, userItems });
+    scrollElement.remove();
 
-    expect(findActiveItemIds({ agentItems, scrollElement, userItems })).toEqual(
-      {
-        agent: "agent-2",
-        user: "user-2",
-        position: "user-2",
-      },
-    );
+    expect(active).toEqual({
+      agent: "agent-2",
+      user: "user-2",
+      position: "user-2",
+    });
   });
 
   it("ignores conversation items above the viewport", () => {
@@ -1672,16 +1839,6 @@ function placeRowElements(
   }
 }
 
-function activeRailMarkerIndexes(): number[] {
-  return Array.from(
-    document.querySelectorAll<HTMLElement>(
-      '[aria-label="Chat position"] button',
-    ),
-  ).flatMap((marker, index) =>
-    marker.getAttribute("aria-current") === "location" ? [index] : [],
-  );
-}
-
 describe("ThreadTableOfContents timeline item cache", () => {
   it("normalizes a message label again only when its row object changes", () => {
     let textReads = 0;
@@ -1785,7 +1942,7 @@ describe("ThreadTableOfContents timeline item cache", () => {
       vi.runOnlyPendingTimers();
     });
 
-    expect(activeRailMarkerIndexes()).toEqual([1]);
+    expect(scrubber().getAttribute("aria-valuenow")).toBe("2");
 
     placeRowElements(
       new Map([
@@ -1807,12 +1964,12 @@ describe("ThreadTableOfContents timeline item cache", () => {
       vi.advanceTimersByTime(119);
     });
 
-    expect(activeRailMarkerIndexes()).toEqual([1]);
+    expect(scrubber().getAttribute("aria-valuenow")).toBe("2");
 
     act(() => {
       vi.advanceTimersByTime(1);
     });
 
-    expect(activeRailMarkerIndexes()).toEqual([]);
+    expect(scrubber().getAttribute("aria-valuenow")).toBe("1");
   });
 });

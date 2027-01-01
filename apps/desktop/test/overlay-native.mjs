@@ -31,7 +31,8 @@ import {
   OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL,
 } from "../src/desktop-browser-ipc";
 import { OMNYO_DESKTOP_GET_INFO_CHANNEL } from "../src/desktop-update-ipc";
-import { inspectGeometry } from "./overlay-geometry.mjs";
+import { observeFailures, nativeLayers } from "./overlay-failure.mjs";
+import { geometrySource } from "./overlay-geometry.mjs";
 
 if (process.platform === "darwin") app.setActivationPolicy("prohibited");
 
@@ -98,6 +99,7 @@ async function run() {
     updateAvailable: false,
   }));
   const wc = host.webContents;
+  const failures = observeFailures(host, join(__dirname, ".."));
   const evaluate = (code) => wc.executeJavaScript(code);
   let booting = false;
   const fatalBootErrors = [];
@@ -333,8 +335,9 @@ async function run() {
 
     await evaluate("document.fonts.ready.then(() => true)");
     await evaluate(
-      "window.inspectGeometry = (" + inspectGeometry.toString() + "); void 0",
+      "window.inspectGeometry = (" + geometrySource() + "); void 0",
     );
+    await failures.reset();
     const page = await evaluate("inspectGeometry()");
     assert.ok(page.texts >= 2);
     console.log("App route", JSON.stringify(page));
@@ -347,6 +350,7 @@ async function run() {
 
   async function runNative(entry, viewport) {
     if (viewport) await setViewport(viewport);
+    await failures.reset();
     globalThis.__overlayHits = new Set();
     await evaluate("globalThis.__overlayHits = new Set(); void 0");
 
@@ -383,6 +387,13 @@ async function run() {
         "sites",
         viewport ?? "",
       );
+    } catch (error) {
+      console.error(
+        "Native fixture",
+        entry.id,
+        JSON.stringify(nativeLayers(host)),
+      );
+      throw error;
     } finally {
       delete globalThis.__overlayHits;
       await evaluate("delete globalThis.__overlayHits");
@@ -422,6 +433,8 @@ async function run() {
     // INVARIANT: Use a separate document. The plugin test SDK installs its own runtime.
     await host.loadURL(origin + "/tests/stability.html");
     await setViewport([1024, 600, 1]);
+
+    await failures.reset();
 
     const defects = await evaluate(
       'import(location.origin + "/tests/stability.js").then(m => m.checkStability())',
@@ -466,6 +479,8 @@ async function run() {
       await setViewport(run.viewport);
       console.log("Checking", run.id, width, height, zoom, run.placement);
 
+      await failures.reset();
+
       const samples = await evaluate(
         "window.runOverlay(" + JSON.stringify(run) + ")",
       );
@@ -497,7 +512,13 @@ async function run() {
       "renderer runs",
     );
 
-    const negative = await evaluate("window.checkDefects()");
+    await failures.reset();
+    const { negative, intercepted } = await evaluate("window.checkDefects()");
+    const proof = await failures.picture(intercepted);
+    assert.ok(
+      proof && proof.getSize().width === intercepted.viewport.width,
+      "Expected an annotated screenshot of the blocked fixture",
+    );
     console.log("Detected defects", negative);
 
     for (const kind of [
@@ -510,6 +531,15 @@ async function run() {
 
     assert.equal(host.isVisible(), false);
     await checkStability();
+  } catch (error) {
+    console.error(
+      "Native layers, back to front",
+      JSON.stringify(nativeLayers(host)),
+    );
+    await failures
+      .record()
+      .catch((reason) => console.error("Could not save screenshot", reason));
+    throw error;
   } finally {
     toastOverlay.destroyAll();
     find.destroyAll();

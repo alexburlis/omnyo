@@ -378,6 +378,7 @@ export function PluginMoreFromAuthorSection({
       <ResourceListPanel className="py-0">
         {moreEntries.map((candidate) => (
           <ResourceRow
+            readingId={catalogEntryDetailKey(candidate)}
             key={`${candidate.marketplace}/${candidate.entryId}`}
             leading={<CatalogEntryIconChip entry={candidate} />}
             title={candidate.displayName}

@@ -168,11 +168,11 @@ describe("ThreadTimelineRows row containment", () => {
       </MemoryRouter>
     );
 
-    const short = rows.slice(0, 40);
+    const short = rows.slice(0, 23);
     const view = render(tree(false, short));
     const row = rowWrapper(view.container, "old-20");
     expect(observe).not.toHaveBeenCalledWith(row);
-    view.rerender(tree(true, short));
+    view.rerender(tree(true, rows.slice(0, 24)));
     expect(observe).toHaveBeenCalledWith(row);
     view.rerender(tree(false));
     expect(rowWrapper(view.container, "old-20")).toBe(row);

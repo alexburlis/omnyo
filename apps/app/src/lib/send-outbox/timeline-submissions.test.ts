@@ -7,10 +7,8 @@ import type { OutboxEntry } from "./send-outbox-entry";
 import type { StagingFollowUp } from "./staging-follow-ups";
 import {
   outboxEntryPlacement,
-  pendingQueueFollowUps,
-  pendingTimelineSubmissions,
+  projectThreadDelivery,
   queuedMessageShowsInChat,
-  queuedSubmissionIds,
 } from "./timeline-submissions";
 
 const threadId = "thr_busy";
@@ -96,11 +94,13 @@ describe("follow-up placement", () => {
     "keeps a queued follow-up in the queue, not the chat, while the thread is %s",
     (status) => {
       expect(
-        pendingTimelineSubmissions(threadId, status, [], [], [queuedFollowUp]),
+        projectThreadDelivery(threadId, status, [], [], [queuedFollowUp])
+          .timeline,
       ).toEqual([]);
       expect(queuedMessageShowsInChat(queuedFollowUp, status)).toBe(false);
       expect([
-        ...queuedSubmissionIds(threadId, status, [], [], [queuedFollowUp]),
+        ...projectThreadDelivery(threadId, status, [], [], [queuedFollowUp])
+          .queuedIds,
       ]).toEqual(["sub_follow_up"]);
     },
   );
@@ -111,7 +111,7 @@ describe("follow-up placement", () => {
       queuedMessageShowsInChat(queuedFollowUp, "idle", submissions, true),
     ).toBe(false);
     expect(
-      pendingTimelineSubmissions(
+      projectThreadDelivery(
         threadId,
         "idle",
         [],
@@ -119,10 +119,10 @@ describe("follow-up placement", () => {
         [queuedFollowUp],
         submissions,
         true,
-      ),
+      ).timeline,
     ).toEqual([]);
     expect([
-      ...queuedSubmissionIds(
+      ...projectThreadDelivery(
         threadId,
         "idle",
         [],
@@ -130,23 +130,24 @@ describe("follow-up placement", () => {
         [queuedFollowUp],
         submissions,
         true,
-      ),
+      ).queuedIds,
     ]).toEqual(["sub_follow_up"]);
   });
 
   it("shows a queued follow-up in the chat, not the queue, once the thread is idle", () => {
-    const rows = pendingTimelineSubmissions(
+    const rows = projectThreadDelivery(
       threadId,
       "idle",
       [],
       [],
       [queuedFollowUp],
-    );
+    ).timeline;
 
     expect(rows.map((item) => item.row.text)).toEqual(["also explain this"]);
     expect(queuedMessageShowsInChat(queuedFollowUp, "idle")).toBe(true);
     expect(
-      queuedSubmissionIds(threadId, "idle", [], [], [queuedFollowUp]).size,
+      projectThreadDelivery(threadId, "idle", [], [], [queuedFollowUp])
+        .queuedIds.size,
     ).toBe(0);
   });
 
@@ -154,25 +155,25 @@ describe("follow-up placement", () => {
     "shows unsent follow-ups in the queue, not the chat or the waiting card, while the thread is %s",
     (status) => {
       expect(
-        pendingTimelineSubmissions(
+        projectThreadDelivery(
           threadId,
           status,
           [stagingFollowUp],
           [waitingOutboxEntry],
           [],
-        ),
+        ).timeline,
       ).toEqual([]);
       expect(outboxEntryPlacement(waitingOutboxEntry, threadId, status)).toBe(
         "queue",
       );
 
-      const queued = pendingQueueFollowUps(
+      const queued = projectThreadDelivery(
         threadId,
         status,
         [stagingFollowUp],
         [waitingOutboxEntry],
         [],
-      );
+      ).localQueue;
 
       expect(queued.map(textOf)).toEqual([
         "still in the outbox",
@@ -187,25 +188,25 @@ describe("follow-up placement", () => {
 
   it("shows unsent follow-ups in the chat, not the queue or the waiting card, while the thread is idle", () => {
     expect(
-      pendingTimelineSubmissions(
+      projectThreadDelivery(
         threadId,
         "idle",
         [stagingFollowUp],
         [waitingOutboxEntry],
         [],
-      ).map((item) => item.row.text),
+      ).timeline.map((item) => item.row.text),
     ).toEqual(["still in the outbox", "just clicked send"]);
     expect(outboxEntryPlacement(waitingOutboxEntry, threadId, "idle")).toBe(
       "chat",
     );
     expect(
-      pendingQueueFollowUps(
+      projectThreadDelivery(
         threadId,
         "idle",
         [stagingFollowUp],
         [waitingOutboxEntry],
         [],
-      ),
+      ).localQueue,
     ).toEqual([]);
   });
 
@@ -216,13 +217,13 @@ describe("follow-up placement", () => {
     } satisfies ThreadQueuedMessage;
 
     expect(
-      pendingQueueFollowUps(
+      projectThreadDelivery(
         threadId,
         "active",
         [],
         [waitingOutboxEntry],
         [delivered],
-      ),
+      ).localQueue,
     ).toEqual([]);
   });
 
@@ -234,11 +235,11 @@ describe("follow-up placement", () => {
 
     for (const status of ["idle", ...busyStatuses] as const) {
       expect(outboxEntryPlacement(paused, threadId, status)).toBe("card");
-      expect(pendingQueueFollowUps(threadId, status, [], [paused], [])).toEqual(
-        [],
-      );
       expect(
-        pendingTimelineSubmissions(threadId, status, [], [paused], []),
+        projectThreadDelivery(threadId, status, [], [paused], []).localQueue,
+      ).toEqual([]);
+      expect(
+        projectThreadDelivery(threadId, status, [], [paused], []).timeline,
       ).toEqual([]);
     }
   });
@@ -253,51 +254,176 @@ describe("follow-up placement", () => {
     };
 
     expect(
-      pendingTimelineSubmissions(
+      projectThreadDelivery(
         threadId,
         "active",
         [secondStaging],
         [waitingOutboxEntry],
         [],
         turnStarts,
-      ).map((item) => item.row.text),
+      ).timeline.map((item) => item.row.text),
     ).toEqual(["still in the outbox"]);
     expect(
       outboxEntryPlacement(waitingOutboxEntry, threadId, "active", turnStarts),
     ).toBe("chat");
     expect(
-      pendingQueueFollowUps(
+      projectThreadDelivery(
         threadId,
         "active",
         [secondStaging],
         [waitingOutboxEntry],
         [],
         turnStarts,
-      ).map(textOf),
+      ).localQueue.map(textOf),
     ).toEqual(["second message"]);
 
     expect(queuedMessageShowsInChat(queuedFollowUp, "active", turnStarts)).toBe(
       true,
     );
     expect(
-      pendingTimelineSubmissions(
+      projectThreadDelivery(
         threadId,
         "active",
         [],
         [],
         [queuedFollowUp],
         turnStarts,
-      ).map((item) => item.row.text),
+      ).timeline.map((item) => item.row.text),
     ).toEqual(["also explain this"]);
     expect(
-      queuedSubmissionIds(
+      projectThreadDelivery(
         threadId,
         "active",
         [secondStaging],
         [],
         [queuedFollowUp],
         turnStarts,
-      ),
+      ).queuedIds,
     ).toEqual(new Set(["sub_second"]));
   });
+});
+
+it("keeps a new chat in place through scheduling, transfer and workspace setup on reconnect", () => {
+  const first = { ...queuedFollowUp, origin: "app" as const };
+
+  for (const waitingOn of [
+    { kind: "thread-busy" },
+    null,
+    { kind: "provisioning" },
+    { kind: "turn-starting" },
+  ] as const) {
+    const result = projectThreadDelivery(
+      threadId,
+      "starting",
+      [],
+      [],
+      [{ ...first, waitingOn }],
+    );
+
+    expect(
+      result.timeline.map((item) => item.row.turnRequest.submissionId),
+    ).toEqual(["sub_follow_up"]);
+    expect(result.queued).toHaveLength(0);
+  }
+
+  expect(
+    projectThreadDelivery(
+      threadId,
+      "active",
+      [],
+      [],
+      [
+        {
+          ...queuedFollowUp,
+          waitingOn: { kind: "thread-busy", starting: true },
+        },
+      ],
+    ).timeline,
+  ).toHaveLength(1);
+});
+
+it("keeps a starting message in the timeline through timed provider readiness checks", () => {
+  const starts = new Set(["sub_follow_up"]);
+
+  for (const origin of ["app", null] as const) {
+    const row = {
+      ...queuedFollowUp,
+      origin,
+      sendAt: Date.now() + 5_000,
+      waitingOn: { kind: "provisioning" } as const,
+    };
+
+    const result = projectThreadDelivery(
+      threadId,
+      "starting",
+      [],
+      [],
+      [row],
+      origin ? undefined : starts,
+    );
+
+    expect(
+      result.timeline.map((item) => item.row.turnRequest.submissionId),
+    ).toEqual(["sub_follow_up"]);
+    expect(result.queued).toEqual([]);
+    expect(queuedMessageShowsInChat(row, "idle", starts, true)).toBe(false);
+    expect(
+      queuedMessageShowsInChat(
+        { ...row, failureReason: "Installation failed" },
+        "idle",
+        starts,
+      ),
+    ).toBe(false);
+  }
+});
+
+it("shows only the authoritative blocker while the local send is still settling", () => {
+  for (const change of [
+    {
+      waitingOn: {
+        kind: "plugin",
+        pluginId: "concurrency-limit",
+        reason: "All machines are busy",
+      },
+    },
+    { waitingOn: { kind: "thread-busy", starting: false } },
+    { waitingOn: { kind: "time" }, sendAt: 12345 },
+    {
+      waitingOn: { kind: "time", reason: "High memory pressure" },
+      sendAt: 12345,
+    },
+    { waitingOn: { kind: "stopping" } },
+    { waitingOn: { kind: "interaction" } },
+    { waitingOn: { kind: "host-away", hostName: "Air" } },
+    { waitingOn: { kind: "host-offline", hostName: "Air" } },
+    { waitingOn: { kind: "server-update", serviceRestart: true } },
+    { waitingOn: { kind: "bot-policy", reason: "Approval required" } },
+    { waitingOn: { kind: "superseded" } },
+    { sendAt: 12345 },
+    { failureReason: "Could not start" },
+  ] as const) {
+    const row = {
+      ...queuedFollowUp,
+      ...change,
+      content: [
+        {
+          ...queuedFollowUp.content[0]!,
+          submissionId: waitingOutboxEntry.submissionId,
+        },
+      ],
+    };
+
+    const result = projectThreadDelivery(
+      threadId,
+      "idle",
+      [],
+      [waitingOutboxEntry],
+      [row],
+      new Set([waitingOutboxEntry.submissionId]),
+    );
+
+    expect(result.timeline).toHaveLength(0);
+    expect(result.localQueue).toHaveLength(0);
+    expect(result.queued).toEqual([row]);
+  }
 });

@@ -2,6 +2,7 @@ import { checkLocalAuthRequired } from "../src/lib/local-auth-prompt";
 import {
   assertClipDetected,
   assertReachable,
+  assertHitAtPoint,
   nextFrame,
   settle,
 } from "./overlay-interactions.mjs";
@@ -64,13 +65,16 @@ export async function checkUnlock(compact) {
   await settle();
 
   checkGate("Escape");
-  const backdrop = document.elementFromPoint(2, 2);
 
-  if (
-    !backdrop?.matches("[data-omnyo-portaled-overlay]") ||
-    panel.contains(backdrop)
-  )
-    throw new Error("Missing unlock backdrop");
+  const backdrop = assertHitAtPoint(
+    panel.parentElement,
+    2,
+    2,
+    "Missing unlock backdrop",
+    (hit) =>
+      hit?.matches("[data-omnyo-portaled-overlay]") && !panel.contains(hit),
+  );
+
   backdrop.dispatchEvent(
     new PointerEvent("pointerdown", {
       bubbles: true,
