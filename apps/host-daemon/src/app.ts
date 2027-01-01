@@ -1481,6 +1481,8 @@ export async function createHostDaemonApp(
       sendServerMessage(response);
     },
     onCatalogRetain: (scopes) => commandMetadata.retain(scopes),
+    onTerminalRetain: (terminalIds) =>
+      terminalManager.setRetainedTerminals(terminalIds),
     onWatchSetReplace: async (message) => {
       if (sharedExecution?.hasProtectedWorkspaces)
         await Promise.all(

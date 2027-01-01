@@ -1116,6 +1116,12 @@ export class ServerConnection {
       return;
     }
 
+    if (message.data.type === "terminal.retain") {
+      this.options.onTerminalRetain?.(message.data.terminalIds);
+
+      return;
+    }
+
     if (message.data.type === "watch-set.replace") {
       const watchSetMessage = message.data;
       void Promise.resolve(

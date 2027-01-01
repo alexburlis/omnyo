@@ -51,6 +51,7 @@ export type CreateReconnectingWebSocket = (
 export type HostDaemonServerTerminalMessage = Exclude<
   HostDaemonServerWsMessage,
   | { type: "command-catalog-retain" }
+  | { type: "terminal.retain" }
   | { type: "machine.shutdown" }
   | { type: "interactive-requests.end" }
   | { type: "server.moved" }
@@ -113,6 +114,7 @@ export interface ServerConnectionOptions {
       { type: "command-catalog-retain" }
     >["scopes"],
   ) => Promise<void>;
+  onTerminalRetain?: (terminalIds: string[]) => void;
   onWatchSetReplace?: (
     message: HostDaemonWatchSetReplaceMessage,
   ) => void | Promise<void>;

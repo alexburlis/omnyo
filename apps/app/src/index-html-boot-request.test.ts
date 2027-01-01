@@ -76,6 +76,25 @@ describe("index.html startup read", () => {
     expect(inline).not.toHaveProperty("result");
   });
 
+  it.each([true, false])(
+    "checks local auth only for a non-gate challenge without consuming boot (gate %s)",
+    async (gate) => {
+      vi.stubGlobal("fetch", async () =>
+        Response.json(
+          { code: "local_auth_required" },
+          { status: 401, headers: gate ? { "x-omnyo-gate-reauth": "1" } : {} },
+        ),
+      );
+      new Function(bootScript())();
+      const inline = Reflect.get(window, "__omnyoBootV1");
+      expect(await inline.checkLocal).toBe(!gate);
+      expect(await takeInlinePageBoot(inline)?.outcome).toEqual({
+        kind: "signed-out",
+      });
+      expect(takeInlinePageBoot(inline)).toBeNull();
+    },
+  );
+
   it("preserves a signed-out answer until a delayed app claims it once", async () => {
     vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
     new Function(bootScript())();

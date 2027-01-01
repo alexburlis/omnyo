@@ -253,7 +253,11 @@ function closeWait(
       closedReason: reason,
       closedAt: now,
       ...(wait.explicitPhase
-        ? { explicitPhase: "closed", explicitDelivery: null }
+        ? {
+            explicitPhase: "closed",
+            explicitDelivery: null,
+            explicitWaitingOn: null,
+          }
         : {}),
     },
     now,

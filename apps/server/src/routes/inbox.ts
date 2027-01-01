@@ -22,6 +22,7 @@ import { audienceForThread } from "../ws/audience.js";
 import type { AppDeps } from "../types.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
 import { hasRemoteCommandAccess } from "../services/terminals/remote-command-grant.js";
+import { syncRetainedExplicitWaitTerminals } from "../services/terminals/terminal-retention.js";
 import { interactiveOnlyProviderError } from "../services/threads/interactive-only-provider.js";
 import { actOnInbox, undoInboxMove } from "../services/inbox/actions.js";
 import {
@@ -135,15 +136,17 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   post(routes.act, async (context, input) => {
     const ownerUserId = getRequestPrincipal(context).userId;
 
-    return context.json(
-      await actOnInbox(
-        deps,
-        input,
-        requestInboxActor(context),
-        Date.now(),
-        ownerUserId,
-      ),
+    const result = await actOnInbox(
+      deps,
+      input,
+      requestInboxActor(context),
+      Date.now(),
+      ownerUserId,
     );
+
+    syncRetainedExplicitWaitTerminals(deps);
+
+    return context.json(result);
   });
 
   get(routes.pendingEvents, (context, input) => {
@@ -469,6 +472,7 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
         "invalid_request",
         "This wait is no longer current.",
       );
+    syncRetainedExplicitWaitTerminals(deps);
     notifyRoot(deps, thread.id);
 
     return context.json({ cancelled });

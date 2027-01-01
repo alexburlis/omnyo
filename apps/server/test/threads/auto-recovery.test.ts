@@ -13,6 +13,7 @@ import {
 } from "../helpers/commands.js";
 import { seedSuspension } from "../inbox/explicit-driver.js";
 import {
+  answerRetryHealthChecks,
   endTurn,
   ownerSend,
   pendingSubmitCount,
@@ -171,6 +172,8 @@ describe("auto-recovery engine", () => {
           getThread(harness.db, nonTransientThread.id)!,
         ),
       ).toEqual({ kind: "skip", reason: "non-transient-failure" });
+
+      answerRetryHealthChecks({ harness });
 
       const recovered = await recoverHostReconnectThreads(
         harness.deps,
@@ -336,6 +339,7 @@ describe("auto-recovery engine", () => {
       });
 
       try {
+        answerRetryHealthChecks({ harness });
         const result = await recoverServerStartupThreads(harness.deps);
 
         expect(emitted).toContain(thread.id);

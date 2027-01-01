@@ -12,6 +12,7 @@ import {
 import {
   buildInboxSnapshot,
   delegatedActivity,
+  describeExplicitWaitDeferral,
   formatErrorWithCode,
   isGenericFailureReason,
   isChatStallReceipt,
@@ -170,6 +171,11 @@ function waitFacts(
     kind: wait.kind,
     status: wait.status === "closed" ? "dispatched" : wait.status,
     forText: wait.forText,
+    ...(wait.explicitPhase !== null &&
+    wait.explicitPhase !== "closed" &&
+    wait.explicitWaitingOn !== null
+      ? { deferralReason: describeExplicitWaitDeferral(wait.explicitWaitingOn) }
+      : {}),
     createdBy: wait.createdBy,
     ownerAccepted: wait.ownerAccepted,
     deadline: wait.deadline,
