@@ -72,7 +72,7 @@ function scheduleFooterCustomizePreload(): void {
       footerCustomizePreloadScheduled = false;
 
       if (!LazySidebarFooterCustomize.isLoaded()) {
-        void LazySidebarFooterCustomize.preload();
+        void LazySidebarFooterCustomize.preloadWhenIdle();
       }
     });
 }

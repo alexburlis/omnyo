@@ -351,7 +351,7 @@ function scheduleModelReasoningMenuPreload(): void {
       modelMenuPreloadScheduled = false;
 
       if (!ModelReasoningMenu.isLoaded()) {
-        void ModelReasoningMenu.preload();
+        void ModelReasoningMenu.preloadWhenIdle();
       }
     });
 }

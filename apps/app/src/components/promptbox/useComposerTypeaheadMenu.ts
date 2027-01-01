@@ -111,16 +111,7 @@ export interface TypeaheadConfig {
   command: TypeaheadCommandConfig;
 }
 
-export const INERT_TYPEAHEAD_COMMAND_CONFIG: TypeaheadCommandConfig = {
-  triggers: [],
-  suggestions: [],
-  isLoading: false,
-  isError: false,
-  hasMore: false,
-  isLoadingMore: false,
-  loadMore: () => {},
-  onQueryChange: () => {},
-};
+export { INERT_TYPEAHEAD_COMMAND_CONFIG } from "./inert-typeahead-command";
 
 const DEFAULT_TYPEAHEAD_MENTION_TRIGGERS = [
   DEFAULT_PLUGIN_MENTION_TRIGGER,

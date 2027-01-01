@@ -103,11 +103,11 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
         if (cancelled) return;
 
         if (!LazyCommandPaletteBody.isLoaded()) {
-          void LazyCommandPaletteBody.preload();
+          void LazyCommandPaletteBody.preloadWhenIdle();
         }
 
         if (!ThreadSearchPaletteMode.isLoaded()) {
-          void ThreadSearchPaletteMode.preload();
+          void ThreadSearchPaletteMode.preloadWhenIdle();
         }
       });
 

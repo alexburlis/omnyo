@@ -80,7 +80,7 @@ function scheduleVisibilityCustomizePreload(): void {
     visibilityCustomizePreloadScheduled = false;
 
     if (!SidebarVisibilityCustomize.isLoaded()) {
-      void SidebarVisibilityCustomize.preload();
+      void SidebarVisibilityCustomize.preloadWhenIdle();
     }
   });
 }
