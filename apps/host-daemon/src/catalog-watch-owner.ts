@@ -1,3 +1,6 @@
+import os from "node:os";
+import path from "node:path";
+import type { PathWatchMode } from "./watcher/host-watcher-types.js";
 import { isMissingWatchPath } from "./watcher/watch-error.js";
 import {
   catalogWatchTouches,
@@ -36,18 +39,39 @@ function scopeKey(scope: CatalogCacheScope): string {
   return JSON.stringify([scope.cwd, scope.providerId]);
 }
 
-function orderedWatches(watches: CatalogWatch[]): CatalogWatch[] {
+type SubscriptionSpec = Omit<CatalogWatch, "shallow"> & {
+  mode: PathWatchMode;
+};
+
+function orderedWatches(watches: CatalogWatch[]): SubscriptionSpec[] {
+  const home = path.resolve(os.homedir());
+
   return watches
-    .map((watch) => ({
-      rootPath: watch.rootPath,
-      ignoredPaths: [...watch.ignoredPaths].sort(),
-      ...(watch.shallow ? { shallow: true } : {}),
-      targets: [...watch.targets].sort((a, b) => a.path.localeCompare(b.path)),
-    }))
+    .flatMap((watch): SubscriptionSpec[] => {
+      if (watch.shallow && watch.rootPath === home) {
+        return watch.targets.map((target) => ({
+          rootPath: target.path,
+          mode: "exact",
+          ignoredPaths: [],
+          targets: [target],
+        }));
+      }
+
+      return [
+        {
+          rootPath: watch.rootPath,
+          ignoredPaths: [...watch.ignoredPaths].sort(),
+          mode: watch.shallow ? "shallow" : "recursive",
+          targets: [...watch.targets].sort((a, b) =>
+            a.path.localeCompare(b.path),
+          ),
+        },
+      ];
+    })
     .sort(
       (a, b) =>
         a.rootPath.localeCompare(b.rootPath) ||
-        Number(Boolean(a.shallow)) - Number(Boolean(b.shallow)) ||
+        a.mode.localeCompare(b.mode) ||
         JSON.stringify(a.ignoredPaths).localeCompare(
           JSON.stringify(b.ignoredPaths),
         ),
@@ -214,11 +238,11 @@ export class CatalogWatchOwner {
     await this.release(abandoned);
   }
 
-  private acquire(entry: Interest, watch: CatalogWatch): Lease {
+  private acquire(entry: Interest, watch: SubscriptionSpec): Lease {
     const key = JSON.stringify([
       watch.rootPath,
       watch.ignoredPaths,
-      watch.shallow === true,
+      watch.mode,
     ]);
 
     let subscription = this.subscriptions.get(key);
@@ -251,7 +275,7 @@ export class CatalogWatchOwner {
       state.stop = start.call(this.watcher, {
         rootPath: watch.rootPath,
         ignoredPaths: watch.ignoredPaths,
-        ...(watch.shallow ? { shallow: true } : {}),
+        mode: watch.mode,
         onReady: () => {
           const recovered = state.error !== null;
           state.error = null;

@@ -19,12 +19,14 @@ export function describeSubscribeFailure(message: string): string {
   return message;
 }
 
-/** Parcel on Linux can lose a child between enumeration and inotify registration. */
+/** A child may vanish between directory enumeration and native watch registration. */
 export function isMissingWatchPath(message: string): boolean {
   return (
     message.startsWith("Watched path does not exist yet: ") ||
     (message.includes("inotify_add_watch") &&
       /No such file or directory|\bENOENT\b/u.test(message)) ||
+    (message.startsWith("error watching ") &&
+      message.endsWith(": No such file or directory")) ||
     message.startsWith("ENOENT:")
   );
 }

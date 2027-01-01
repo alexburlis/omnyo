@@ -235,32 +235,35 @@ it.each([
   },
 );
 
-it("forwards shallow flag for path watches over observer IPC", async () => {
-  const manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
-  managers.push(manager);
+it.each(["shallow", "exact"] as const)(
+  "forwards %s path watches over observer IPC",
+  async (mode) => {
+    const manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
+    managers.push(manager);
 
-  manager.hostWatcher.watchPathRoot!({
-    rootPath: "/shallow-root",
-    ignoredPaths: ["**/node_modules/**"],
-    shallow: true,
-    onReady: vi.fn(),
-    onChange: vi.fn(),
-    onWatchError: vi.fn(),
-    onRescanRequired: vi.fn(),
-  });
+    manager.hostWatcher.watchPathRoot!({
+      rootPath: "/shallow-root",
+      ignoredPaths: ["**/node_modules/**"],
+      mode,
+      onReady: vi.fn(),
+      onChange: vi.fn(),
+      onWatchError: vi.fn(),
+      onRescanRequired: vi.fn(),
+    });
 
-  await vi.waitFor(() =>
+    await vi.waitFor(() =>
+      expect(
+        children[0]?.sent.filter((command) => command.kind === "watch"),
+      ).toHaveLength(1),
+    );
+
     expect(
-      children[0]?.sent.filter((command) => command.kind === "watch"),
-    ).toHaveLength(1),
-  );
-
-  expect(
-    children[0]?.sent.find((command) => command.kind === "watch")?.watch,
-  ).toEqual({
-    kind: "path",
-    rootPath: "/shallow-root",
-    ignoredPaths: ["**/node_modules/**"],
-    shallow: true,
-  });
-});
+      children[0]?.sent.find((command) => command.kind === "watch")?.watch,
+    ).toEqual({
+      kind: "path",
+      rootPath: "/shallow-root",
+      ignoredPaths: ["**/node_modules/**"],
+      mode,
+    });
+  },
+);

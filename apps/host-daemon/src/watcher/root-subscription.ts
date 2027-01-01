@@ -179,12 +179,17 @@ async function resolveShallowSubscribeOptions(
   baseOptions: ParcelWatcherSubscribeOptions | undefined,
   platform: NodeJS.Platform,
 ): Promise<ParcelWatcherSubscribeOptions> {
-  let childDirs: string[] = [];
+  let exclusions: string[] = [];
 
   try {
     const entries = await fs.readdir(rootPath, { withFileTypes: true });
-    childDirs = entries
-      .filter((entry) => entry.isDirectory())
+
+    // INVARIANT: kqueue follows links, so one dangling child can fail registration for the entire root.
+    exclusions = entries
+      .filter(
+        (entry) =>
+          entry.isDirectory() || (platform === "darwin" && !entry.isFile()),
+      )
       .map((entry) => path.join(rootPath, entry.name))
       .sort();
   } catch (error) {
@@ -199,7 +204,7 @@ async function resolveShallowSubscribeOptions(
   }
 
   const ignore = Array.from(
-    new Set([...(baseOptions?.ignore ?? []), "*/*", ...childDirs]),
+    new Set([...(baseOptions?.ignore ?? []), "*/*", ...exclusions]),
   );
 
   if (platform === "darwin") {

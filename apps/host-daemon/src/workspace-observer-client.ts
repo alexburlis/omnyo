@@ -1,4 +1,3 @@
-import { isMissingWatchPath } from "./watcher/watch-error.js";
 import type { ChildProcess } from "node:child_process";
 import {
   abandonManagedChild,
@@ -492,7 +491,7 @@ export function createIsolatedWatchManager(
             kind: "path",
             rootPath: watch.args.rootPath,
             ignoredPaths: [...watch.args.ignoredPaths],
-            ...(watch.args.shallow ? { shallow: true } : {}),
+            mode: watch.args.mode ?? "recursive",
           },
         };
       case "thread-storage":
@@ -528,12 +527,7 @@ export function createIsolatedWatchManager(
     try {
       await send(state, watchCommand(watchId, watch));
     } catch (error) {
-      if (
-        activeOwner() !== state ||
-        !(error instanceof Error) ||
-        !isMissingWatchPath(error.message)
-      )
-        throw error;
+      if (activeOwner() !== state || !(error instanceof Error)) throw error;
 
       if (rawWatches.has(watchId)) rawError(watch, error.message);
     }

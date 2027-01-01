@@ -89,7 +89,7 @@ it("cancels a watch before readiness without a later observer timeout", async ()
   const sibling = watch(healthy);
   await import("./workspace-observer-child.js");
   await vi.advanceTimersByTimeAsync(0);
-  expect(subscribe).toHaveBeenCalledWith(slow, expect.any(Function), undefined);
+  expect(subscribe.mock.calls[0]?.[0]).toBe(slow);
   await first.stop();
   const unsubscribe = vi.fn(async () => undefined);
   pending.resolve({ unsubscribe });
@@ -107,9 +107,13 @@ it("keeps live siblings during delayed readiness and reports only the slow watch
   const first = watch(slow);
   const sibling = watch(healthy);
   await import("./workspace-observer-child.js");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sibling.onReady).toHaveBeenCalledTimes(1);
+  const changes = [{ type: "update" as const, path: path.join(healthy, "a") }];
+  subscribe.mock.calls[1]![1](null, changes);
+  expect(sibling.onChange).toHaveBeenCalledExactlyOnceWith(changes);
   await vi.advanceTimersByTimeAsync(10_000);
   expect(sibling.onWatchError).not.toHaveBeenCalled();
-  expect(sibling.onReady).toHaveBeenCalledTimes(1);
   expect(first.onReady).not.toHaveBeenCalled();
   expect(first.onWatchError).toHaveBeenCalledExactlyOnceWith({
     rootPath: slow,
@@ -118,13 +122,13 @@ it("keeps live siblings during delayed readiness and reports only the slow watch
   pending.resolve({ unsubscribe: vi.fn(async () => undefined) });
   await vi.advanceTimersByTimeAsync(0);
   expect(first.onReady).toHaveBeenCalledTimes(1);
-  const changes = [{ type: "update" as const, path: path.join(healthy, "a") }];
-  subscribe.mock.calls[1]![1](null, changes);
-  expect(sibling.onChange).toHaveBeenCalledExactlyOnceWith(changes);
   expect(forkManagedIpcChild).toHaveBeenCalledTimes(1);
 });
 
-it.each(["No such file or directory", "Operation not permitted"])(
+it.each([
+  `error watching ${slow}: No such file or directory`,
+  `error watching ${slow}: Operation not permitted`,
+])(
   "isolates a native registration failure and retries the root once available (%s)",
   async (message) => {
     subscribe.mockRejectedValueOnce(new Error(message));

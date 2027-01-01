@@ -11,6 +11,8 @@ import {
 
 enableInheritedProcessGroup();
 
+const WATCH_READY_TIMEOUT_MS = 10_000;
+
 const hostWatcher = createHostWatcher();
 
 const rawWatches = new Map<number, () => void | Promise<void>>();
@@ -150,19 +152,17 @@ async function handle(input: unknown): Promise<void> {
         if (rawWatches.has(request.watchId))
           throw new Error("Workspace observer watch already exists");
         const { watchId, watch } = request;
-        let resolveReady: () => void = () => undefined;
-        let rejectReady: (error: Error) => void = () => undefined;
+        let awaitingReady = watch.kind === "path" || watch.kind === "workspace";
+        let readyTimer: NodeJS.Timeout | undefined;
 
-        const ready = new Promise<void>((resolve, reject) => {
-          resolveReady = resolve;
-          rejectReady = reject;
-        });
-
-        void ready.catch(() => undefined);
+        const settle = () => {
+          awaitingReady = false;
+          clearTimeout(readyTimer);
+        };
 
         const onReady = () => {
           send({ kind: "watch-ready", watchId });
-          resolveReady();
+          settle();
         };
 
         const onWatchError = (error: { rootPath: string; message: string }) => {
@@ -172,7 +172,7 @@ async function handle(input: unknown): Promise<void> {
             rootPath: error.rootPath,
             message: error.message,
           });
-          rejectReady(new Error(error.message));
+          settle();
         };
 
         let stop: () => void | Promise<void>;
@@ -203,7 +203,7 @@ async function handle(input: unknown): Promise<void> {
             stop = start({
               rootPath: watch.rootPath,
               ignoredPaths: watch.ignoredPaths,
-              ...(watch.shallow ? { shallow: true } : {}),
+              mode: watch.mode,
               onReady,
               onWatchError,
               onRescanRequired: () => send({ kind: "watch-rescan", watchId }),
@@ -248,9 +248,24 @@ async function handle(input: unknown): Promise<void> {
           }
         }
 
-        rawWatches.set(watchId, stop);
+        if (awaitingReady) {
+          readyTimer = setTimeout(
+            () =>
+              onWatchError({
+                rootPath: watch.rootPath,
+                message: `Workspace watch readiness timed out after ${WATCH_READY_TIMEOUT_MS}ms`,
+              }),
+            WATCH_READY_TIMEOUT_MS,
+          );
 
-        if (watch.kind === "path" || watch.kind === "workspace") await ready;
+          readyTimer.unref();
+        }
+
+        rawWatches.set(watchId, () => {
+          settle();
+
+          return stop();
+        });
         break;
       }
 
