@@ -95,10 +95,7 @@ afterEach(() => {
 });
 
 it("updates elapsed activity from the known start time", () => {
-  vi.useFakeTimers({
-    now: 100_000,
-    toFake: ["Date", "setInterval", "clearInterval"],
-  });
+  vi.useFakeTimers({ now: 100_000 });
   render(
     <TimelineWorkingIndicator label="Running command" startedAt={97_000} />,
   );
