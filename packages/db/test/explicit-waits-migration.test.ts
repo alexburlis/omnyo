@@ -70,6 +70,12 @@ it.each(["fresh", "upgrade"])(
           .get(),
       ).toEqual({ n: 3 });
 
+      const columns = sql
+        .prepare("SELECT name FROM pragma_table_info('thread_waits')")
+        .all() as Array<{ name: string }>;
+
+      expect(columns.map((c) => c.name)).toContain("explicit_waiting_on");
+
       const move = sql.prepare(
         "UPDATE thread_waits SET explicit_phase=?, owner_turn_id='t',yield_request_key=?, yield_call_id=? WHERE id=?",
       );

@@ -49,6 +49,7 @@ interface ConnectionFixtureArgs extends CreateServerClientFixtureArgs {
     message: HostDaemonOnlineRpcRequestMessage,
   ) => void | Promise<void>;
   onTerminalMessage?: ServerConnectionOptions["onTerminalMessage"];
+  onTerminalRetain?: ServerConnectionOptions["onTerminalRetain"];
   startupTimeoutMs?: number;
 }
 
@@ -225,6 +226,7 @@ function createConnectionFixture(args: ConnectionFixtureArgs = {}) {
     onMachineEnvironment: args.onMachineEnvironment,
     onHostRpcRequest: args.onHostRpcRequest,
     onTerminalMessage: args.onTerminalMessage,
+    onTerminalRetain: args.onTerminalRetain,
     startupTimeoutMs: args.startupTimeoutMs,
     setSession,
     createWebSocket: webSocket.createWebSocket,
@@ -259,6 +261,25 @@ describe("ServerConnection", () => {
         data: JSON.stringify({ type: "command-catalog-retain", scopes }),
       });
       expect(onCatalogRetain).toHaveBeenCalledWith(scopes);
+    } finally {
+      await connection.shutdown();
+    }
+  });
+
+  it("delivers the coordinator's retained terminal IDs to the terminal manager", async () => {
+    const onTerminalRetain = vi.fn();
+
+    const { connection, webSocket } = createConnectionFixture({
+      onTerminalRetain,
+    });
+
+    try {
+      await connection.start();
+      const terminalIds = ["term-1", "term-2"];
+      webSocket.sockets[0]?.onmessage?.({
+        data: JSON.stringify({ type: "terminal.retain", terminalIds }),
+      });
+      expect(onTerminalRetain).toHaveBeenCalledWith(terminalIds);
     } finally {
       await connection.shutdown();
     }

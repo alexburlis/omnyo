@@ -1,6 +1,11 @@
 import { formatErrorWithCode } from "./error-codes.js";
 import { z } from "zod";
 import {
+  queuedMessageWaitingOnSchema,
+  serverUpdateWaitCopy,
+  type QueuedMessageWaitingOn,
+} from "./queued-message.js";
+import {
   chatRequestHandleSchema,
   threadQuestionInputSchema,
 } from "./thread-attention.js";
@@ -583,6 +588,7 @@ export interface InboxWaitFacts {
   kind: InboxWaitKind;
   status: Exclude<InboxWaitStatus, "closed">;
   forText: string;
+  deferralReason?: string | null;
   createdBy: InboxWaitCreator;
   ownerAccepted: boolean;
   deadline: number | null;
@@ -1213,6 +1219,8 @@ function scheduledSends(facts: InboxFamilyFacts): InboxWaitFacts[] {
 }
 
 function waitingReason(wait: InboxWaitFacts): string {
+  if (wait.deferralReason) return wait.deferralReason;
+
   const [condition] = wait.conditions;
 
   if (
@@ -2583,6 +2591,39 @@ export type ExplicitPhase =
   | "quarantined"
   | "migrated";
 
+export function describeExplicitWaitDeferral(
+  waitingOn: QueuedMessageWaitingOn,
+): string {
+  switch (waitingOn.kind) {
+    case "plugin":
+      return waitingOn.pluginId === "concurrency-limit"
+        ? waitingOn.reason
+        : `Held by ${waitingOn.pluginId} · ${waitingOn.reason}`;
+    case "host-offline":
+      return `Waiting for ${waitingOn.hostName} to be ready`;
+    case "host-away":
+      return `Waiting while ${waitingOn.hostName} is Away`;
+    case "server-update":
+      return serverUpdateWaitCopy(waitingOn).status;
+    case "bot-policy":
+      return waitingOn.reason;
+    case "interaction":
+      return "Waiting for your reply";
+    case "stopping":
+      return "Waiting for the chat to stop";
+    case "provisioning":
+      return "Waiting for workspace";
+    case "turn-starting":
+      return "Waiting for turn to start";
+    case "thread-busy":
+      return "Waiting for the current turn";
+    case "time":
+      return waitingOn.reason ?? "Waiting to resume";
+    case "superseded":
+      return "Superseded";
+  }
+}
+
 export const explicitWaitStateSchema = z.object({
   version: z.literal(1),
   enabled: z.boolean(),
@@ -2592,6 +2633,7 @@ export const explicitWaitStateSchema = z.object({
       generation: z.number().int().positive(),
       phase: z.enum(["yielding", "waiting", "claimed", "uncertain"]),
       cancelled: z.boolean().optional(),
+      waitingOn: queuedMessageWaitingOnSchema.nullable().optional(),
       deadline: z.number().int(),
       nextStep: z.string(),
       met: z.number().int().nonnegative(),

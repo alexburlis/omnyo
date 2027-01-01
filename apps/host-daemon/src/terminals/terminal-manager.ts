@@ -127,6 +127,8 @@ export interface TerminalManagerOptions {
   logger: HostDaemonLogger;
   maxExitedScrollbackBytes?: number;
   maxExitedTerminals?: number;
+  maxRetainedExitedScrollbackBytes?: number;
+  maxRetainedExitedTerminals?: number;
   ptyAdapter?: TerminalPtyAdapter;
   resolveShell?: ResolveTerminalShell;
   runtimeManager: RuntimeManager;
@@ -643,6 +645,8 @@ export class TerminalManager {
   private readonly exitedRetentionMs: number;
   private readonly maxExitedScrollbackBytes: number;
   private readonly maxExitedTerminals: number;
+  private readonly maxRetainedExitedScrollbackBytes: number;
+  private readonly maxRetainedExitedTerminals: number;
   private readonly ptyAdapter: TerminalPtyAdapter;
   private readonly resolveShell: ResolveTerminalShell;
   getDirectAccessActivityCount(): number {
@@ -656,7 +660,7 @@ export class TerminalManager {
   private readonly openingTerminalIds = new Set<string>();
   private readonly sessions = new Map<string, TerminalSession>();
   private readonly exitedSessions = new Map<string, ExitedTerminalSession>();
-  private exitedScrollbackBytes = 0;
+  private readonly retainedTerminalIds = new Set<string>();
 
   constructor(private readonly options: TerminalManagerOptions) {
     this.closeGracePeriodMs =
@@ -667,6 +671,12 @@ export class TerminalManager {
       options.maxExitedScrollbackBytes ?? DEFAULT_MAX_EXITED_SCROLLBACK_BYTES;
     this.maxExitedTerminals =
       options.maxExitedTerminals ?? DEFAULT_MAX_EXITED_TERMINALS;
+    this.maxRetainedExitedScrollbackBytes =
+      options.maxRetainedExitedScrollbackBytes ??
+      Math.max(this.maxExitedScrollbackBytes * 4, 64 * 1024 * 1024);
+    this.maxRetainedExitedTerminals =
+      options.maxRetainedExitedTerminals ??
+      Math.max(this.maxExitedTerminals * 4, 128);
     this.ptyAdapter = options.ptyAdapter ?? nodePtyAdapter;
     this.resolveShell = options.resolveShell ?? resolveDefaultTerminalShell;
   }
@@ -677,6 +687,64 @@ export class TerminalManager {
     for (const terminalId of [...this.exitedSessions.keys()]) {
       this.forgetExitedSession(terminalId);
     }
+
+    this.retainedTerminalIds.clear();
+  }
+
+  setRetainedTerminals(terminalIds: readonly string[]): void {
+    const next = new Set(terminalIds);
+
+    for (const id of next) {
+      if (!this.retainedTerminalIds.has(id)) {
+        const exited = this.exitedSessions.get(id);
+
+        if (
+          exited?.expiryTimeout !== null &&
+          exited?.expiryTimeout !== undefined
+        ) {
+          clearTimeout(exited.expiryTimeout);
+          exited.expiryTimeout = null;
+        }
+      }
+    }
+
+    const removed: string[] = [];
+
+    for (const id of this.retainedTerminalIds) {
+      if (!next.has(id)) removed.push(id);
+    }
+
+    this.retainedTerminalIds.clear();
+
+    for (const id of next) this.retainedTerminalIds.add(id);
+
+    for (const id of removed) {
+      const exited = this.exitedSessions.get(id);
+
+      if (!exited) continue;
+
+      if (this.maxExitedTerminals < 1 || this.exitedRetentionMs <= 0) {
+        this.forgetExitedSession(id);
+        continue;
+      }
+
+      this.exitedSessions.delete(id);
+      this.exitedSessions.set(id, exited);
+
+      if (exited.expiryTimeout !== null) {
+        clearTimeout(exited.expiryTimeout);
+      }
+
+      const expiryTimeout = setTimeout(() => {
+        exited.expiryTimeout = null;
+        this.forgetExitedSession(exited.terminalId);
+      }, this.exitedRetentionMs);
+
+      expiryTimeout.unref();
+      exited.expiryTimeout = expiryTimeout;
+    }
+
+    this.evictExitedSessions();
   }
 
   releaseOutputStreams(): void {
@@ -1510,7 +1578,12 @@ export class TerminalManager {
   }
 
   private retainExitedSession(session: TerminalSession): void {
-    if (this.maxExitedTerminals < 1 || this.exitedRetentionMs <= 0) {
+    const retained = this.retainedTerminalIds.has(session.terminalId);
+
+    if (
+      !retained &&
+      (this.maxExitedTerminals < 1 || this.exitedRetentionMs <= 0)
+    ) {
       return;
     }
 
@@ -1524,31 +1597,77 @@ export class TerminalManager {
       terminalId: session.terminalId,
     };
 
-    const expiryTimeout = setTimeout(() => {
-      exited.expiryTimeout = null;
-      this.forgetExitedSession(exited.terminalId);
-    }, this.exitedRetentionMs);
+    if (!retained) {
+      const expiryTimeout = setTimeout(() => {
+        exited.expiryTimeout = null;
+        this.forgetExitedSession(exited.terminalId);
+      }, this.exitedRetentionMs);
 
-    expiryTimeout.unref();
-    exited.expiryTimeout = expiryTimeout;
+      expiryTimeout.unref();
+      exited.expiryTimeout = expiryTimeout;
+    }
+
     this.exitedSessions.set(exited.terminalId, exited);
-    this.exitedScrollbackBytes += exited.scrollbackBytes;
     this.evictExitedSessions();
   }
 
   private evictExitedSessions(): void {
-    while (
-      this.exitedSessions.size > this.maxExitedTerminals ||
-      (this.exitedSessions.size > 1 &&
-        this.exitedScrollbackBytes > this.maxExitedScrollbackBytes)
-    ) {
-      const oldest = this.exitedSessions.keys().next();
+    let unretainedCount = 0;
+    let unretainedBytes = 0;
+    let retainedCount = 0;
+    let retainedBytes = 0;
 
-      if (oldest.done) {
-        return;
+    for (const [id, exited] of this.exitedSessions) {
+      if (this.retainedTerminalIds.has(id)) {
+        retainedCount += 1;
+        retainedBytes += exited.scrollbackBytes;
+      } else {
+        unretainedCount += 1;
+        unretainedBytes += exited.scrollbackBytes;
       }
+    }
 
-      this.forgetExitedSession(oldest.value);
+    if (
+      unretainedCount > this.maxExitedTerminals ||
+      (unretainedCount > 1 && unretainedBytes > this.maxExitedScrollbackBytes)
+    ) {
+      for (const [id, exited] of [...this.exitedSessions]) {
+        if (this.retainedTerminalIds.has(id)) continue;
+
+        if (
+          unretainedCount <= this.maxExitedTerminals &&
+          (unretainedCount <= 1 ||
+            unretainedBytes <= this.maxExitedScrollbackBytes)
+        ) {
+          break;
+        }
+
+        unretainedCount -= 1;
+        unretainedBytes -= exited.scrollbackBytes;
+        this.forgetExitedSession(id);
+      }
+    }
+
+    if (
+      retainedCount > this.maxRetainedExitedTerminals ||
+      (retainedCount > 1 &&
+        retainedBytes > this.maxRetainedExitedScrollbackBytes)
+    ) {
+      for (const [id, exited] of [...this.exitedSessions]) {
+        if (!this.retainedTerminalIds.has(id)) continue;
+
+        if (
+          retainedCount <= this.maxRetainedExitedTerminals &&
+          (retainedCount <= 1 ||
+            retainedBytes <= this.maxRetainedExitedScrollbackBytes)
+        ) {
+          break;
+        }
+
+        retainedCount -= 1;
+        retainedBytes -= exited.scrollbackBytes;
+        this.forgetExitedSession(id);
+      }
     }
   }
 
@@ -1565,7 +1684,6 @@ export class TerminalManager {
     }
 
     this.exitedSessions.delete(terminalId);
-    this.exitedScrollbackBytes -= exited.scrollbackBytes;
   }
 
   private sendTerminalError(args: SendTerminalErrorArgs): void {

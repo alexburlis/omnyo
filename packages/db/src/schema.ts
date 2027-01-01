@@ -46,6 +46,7 @@ import type {
   ProjectSourceType,
   QueuedMessagePayloadKind,
   QueuedMessageWaitHolder,
+  QueuedMessageWaitingOn,
   ReasoningLevel,
   ServiceTier,
   TerminalSessionCloseReason,
@@ -1690,6 +1691,9 @@ export const threadWaits = sqliteTable(
     explicitDelivery: text("explicit_delivery", {
       mode: "json",
     }).$type<ExplicitDelivery>(),
+    explicitWaitingOn: text("explicit_waiting_on", {
+      mode: "json",
+    }).$type<QueuedMessageWaitingOn>(),
     migrationLink: text("migration_link"),
     kind: text("kind").$type<InboxWaitKind>().notNull(),
     status: text("status").$type<InboxWaitStatus>().notNull(),

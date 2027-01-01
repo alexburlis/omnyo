@@ -12,6 +12,7 @@ import {
   supersedeExplicitWaitForProviderTurnStart,
 } from "../inbox/explicit-dispatch.js";
 import { isUnmarkedProviderContinuationTurn } from "../inbox/yield-boundary.js";
+import { syncRetainedExplicitWaitTerminals } from "../terminals/terminal-retention.js";
 import { hasManagedContext } from "../projects/managed-context.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
@@ -1078,12 +1079,18 @@ function settleThreadCommandFailure(
       activeTurnId !== null &&
       isUnmarkedProviderContinuationTurn(args.deps.db, thread.id, activeTurnId)
     ) {
-      supersedeExplicitWaitForProviderTurnStart(args.deps.db, {
-        threadId: thread.id,
-        turnId: activeTurnId,
-        now: Date.now(),
-        allowAutomaticClaim: true,
-      });
+      if (
+        supersedeExplicitWaitForProviderTurnStart(args.deps.db, {
+          threadId: thread.id,
+          turnId: activeTurnId,
+          now: Date.now(),
+          allowAutomaticClaim: true,
+        })
+      ) {
+        postCommitActions.push({
+          run: (deps) => syncRetainedExplicitWaitTerminals(deps),
+        });
+      }
     }
 
     if (thread.status === "active" && activeTurnId === null) {
@@ -3163,7 +3170,11 @@ async function stopThreadExplicitly(
           { behavior: "immediate" },
         );
 
-  if (appended?.interrupted)
+  if (appended?.interrupted) {
+    if (interruptionReason === "manual-stop") {
+      syncRetainedExplicitWaitTerminals(deps);
+    }
+
     deps.hub.notifyThread(
       thread.id,
       ["events-appended"],
@@ -3175,6 +3186,7 @@ async function stopThreadExplicitly(
         eventTypes: ["system/thread/interrupted"],
       },
     );
+  }
 
   const continuationId = appended?.continuationId ?? null;
 

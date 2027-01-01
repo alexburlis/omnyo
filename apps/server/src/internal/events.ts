@@ -63,6 +63,7 @@ import {
 } from "../services/system/event-pruning.js";
 import { hasBoundChildRequest } from "../services/inbox/chat-requests.js";
 import { refreshExplicitWaits } from "../services/inbox/waits.js";
+import { syncRetainedExplicitWaitTerminals } from "../services/terminals/terminal-retention.js";
 import { getOpenTurnMark } from "../services/inbox/store.js";
 import {
   getExplicitClaim,
@@ -812,6 +813,7 @@ function applyEventEffects(
         );
 
         if (superseded) {
+          syncRetainedExplicitWaitTerminals(deps);
           deps.hub.notifyThread(
             entry.threadId,
             ["work-changed"],
@@ -852,11 +854,13 @@ function applyEventEffects(
           { behavior: "immediate" },
         );
 
-        if (claim?.requestId === event.clientRequestId)
+        if (claim?.requestId === event.clientRequestId) {
+          syncRetainedExplicitWaitTerminals(deps);
           followUps.push({
             kind: "queued-message-dispatch",
             wake: { kind: "turn-started", threadId: entry.threadId },
           });
+        }
       }
 
       continue;
