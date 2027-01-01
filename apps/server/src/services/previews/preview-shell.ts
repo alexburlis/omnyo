@@ -46,7 +46,8 @@ export function createPreviewShell(id: string): Response {
   const bootstrap = `(${String.raw`function(config){
   const frame=document.getElementById("preview"),layer=document.getElementById("state"),indicator=document.getElementById("indicator"),heading=document.getElementById("heading"),detail=document.getElementById("detail"),action=document.getElementById("action"),openOmnyo=document.getElementById("open-omnyo");
   const prefix="/preview/"+encodeURIComponent(config.id),api="/api/v1/previews/"+encodeURIComponent(config.id);
-  let record=null,state="opening",loaded=false,busy=false,focusAfter=false,poll=null,revealTimer=null;
+  let accessRun=null,expiresAt=0,opening=false,version=0;
+  let record=null,state="opening",busy=false,focusAfter=false,poll=null,revealTimer=null;
   const endpoint=()=>{try{return new URL(record.url).host;}catch{return "Preview";}};
   const path=()=>location.pathname.slice(prefix.length)||"/";
   const displayUrl=()=>endpoint()+path();
@@ -61,12 +62,53 @@ export function createPreviewShell(id: string): Response {
   }
   async function read(response){if([401,403,404].includes(response.status)){const error=new Error("Unavailable");error.unavailable=true;throw error;}if(!response.ok)throw new Error("Request failed");return response.json();}
   async function readRecord(){if(record?.hostName)return;record=await read(await fetch(api,{credentials:"same-origin"}));}
-  async function checkStatus(shouldOpen=true){clearTimeout(poll);try{const results=await Promise.all([fetch(api+"/status",{credentials:"same-origin"}).then(read),readRecord()]);const observed=results[0];if(observed.state==="online"){if(!loaded||!layer.hidden){if(shouldOpen)await open();else render("cant-open");}}else render(observed.state,observed.detail);}catch(error){render(error.unavailable?"unavailable":"cant-open");}}
-  function reveal(){if(state!=="opening")return;clearTimeout(revealTimer);layer.hidden=true;loaded=true;document.title=endpoint();frame.focus();}
-  async function open(){try{const access=await read(await fetch(prefix+"/access",{method:"POST",headers:{"content-type":"application/json"},body:"{}",credentials:"same-origin"}));if(access.hostPort)record={...(record||{}),url:"http://"+access.hostPort,hostName:record?.hostName};loaded=false;render("opening");frame.title="Preview of "+endpoint();frame.onload=reveal;frame.src=access.contentBase+path()+location.search+location.hash;clearTimeout(revealTimer);revealTimer=setTimeout(reveal,15000);}catch{await checkStatus(false);}}
+  async function checkStatus(shouldOpen=true){
+    if(opening)return;
+    const request=++version;
+    clearTimeout(poll);
+    try{
+      const [observed]=await Promise.all([fetch(api+"/status",{credentials:"same-origin"}).then(read),readRecord()]);
+      if(request!==version)return;
+      if(observed.state!=="online")return render(observed.state,observed.detail);
+      if(state==="opening"&&accessRun===observed.runId&&Date.now()<expiresAt)return;
+      if(shouldOpen)await open();else render("cant-open");
+    }catch(error){
+      if(request===version)render(error.unavailable?"unavailable":"cant-open");
+    }
+  }
+  function reveal(){
+    if(state!=="opening"||opening||Date.now()>=expiresAt)return;
+    clearTimeout(revealTimer);
+    layer.hidden=true;
+    document.title=endpoint();
+    if(document.visibilityState==="visible")frame.focus();
+  }
+  async function open(){
+    if(opening)return;
+    opening=true;
+    ++version;
+    clearTimeout(revealTimer);
+    frame.onload=null;
+    render("opening");
+    try{
+      const access=await read(await fetch(prefix+"/access",{method:"POST",headers:{"content-type":"application/json"},body:"{}",credentials:"same-origin"}));
+      accessRun=access.runId;
+      expiresAt=access.expiresAt;
+      if(access.hostPort)record={...(record||{}),url:"http://"+access.hostPort,hostName:record?.hostName};
+      frame.title="Preview of "+endpoint();
+      frame.onload=reveal;
+      frame.src=access.contentBase+path()+location.search+location.hash;
+      revealTimer=setTimeout(reveal,15000);
+    }catch{
+      expiresAt=0;
+      opening=false;
+      return checkStatus(false);
+    }
+    opening=false;
+  }
   action.addEventListener("click",async()=>{if(busy)return;busy=true;focusAfter=true;if(action.dataset.action==="restart"){render("starting");heading.focus();try{const requestId=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");const result=await read(await fetch(api+"/restart",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId}),credentials:"same-origin"}));if(result.state==="online")await open();else render(result.state,result.detail);}catch{await checkStatus();}}else{action.textContent="Checking…";action.setAttribute("aria-disabled","true");action.setAttribute("aria-busy","true");await checkStatus();}busy=false;});
   window.addEventListener("message",event=>{if(event.source!==frame.contentWindow||event.origin!=="null"||!event.data||event.data.type!=="omnyo-preview:navigate"||typeof event.data.path!=="string"||!event.data.path.startsWith("/")||event.data.path.startsWith("//")||/[\\\u0000-\u001f]/.test(event.data.path))return;history.replaceState(null,"",prefix+event.data.path);});
-  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void checkStatus();else clearTimeout(poll);});window.addEventListener("online",()=>void checkStatus());void open();
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){if(layer.hidden&&Date.now()>=expiresAt)render("opening");void checkStatus();}else clearTimeout(poll);});window.addEventListener("online",()=>void checkStatus());void open();
 }`})(${scriptJson({ id, spinner: SPINNER, restart: RESTART })});`;
 
   const theme = `try{const theme=localStorage.getItem("omnyo.theme");if(theme==="dark"||(theme!=="light"&&matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.classList.add("dark");}catch{}`;

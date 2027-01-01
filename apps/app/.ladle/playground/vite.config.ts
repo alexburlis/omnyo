@@ -1,3 +1,4 @@
+import { preloadSampleChat } from "./preload-sample-chat.js";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -60,7 +61,13 @@ export default defineConfig({
   base: "./",
   publicDir: false,
   cacheDir: resolve(app, "node_modules/.vite/playground"),
-  plugins: [sharedUiEnvSeam(), playgroundAppSeams(), react(), tailwindcss()],
+  plugins: [
+    preloadSampleChat(),
+    sharedUiEnvSeam(),
+    playgroundAppSeams(),
+    react(),
+    tailwindcss(),
+  ],
   resolve: {
     conditions: ["source", "module", "browser", "development|production"],
     dedupe: ["react", "react-dom"],

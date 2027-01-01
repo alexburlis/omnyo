@@ -140,6 +140,80 @@ async function fixture(accessTtlMs = 30000) {
 }
 
 describe("private preview transport access", () => {
+  it("reuses rewritten bundles only after validation within one grant and run", async () => {
+    const f = await fixture();
+    const path = "/editor-a0b1c2d3.css";
+    const read = () => f.app.request(f.contentBase + path);
+
+    const setCss = (version: string) =>
+      f.setResponse({
+        status: 200,
+        headers: [
+          ["content-type", "text/css"],
+          ["etag", `W/"${version}"`],
+          ["cache-control", "no-cache"],
+          ["vary", "Origin"],
+        ],
+        bodyBase64: Buffer.from(
+          `a{background:url("/${version}.png")}`,
+        ).toString("base64"),
+      });
+
+    setCss("first");
+    const initial = await (await read()).text();
+    expect(initial).toContain(f.contentBase + "/first.png");
+    f.setResponse({ status: 304, headers: [], bodyBase64: "" });
+    const cached = await read();
+    expect(f.calls.at(-1)).toMatchObject({
+      headers: [["if-none-match", 'W/"first"']],
+    });
+    expect(cached.status).toBe(200);
+    expect(cached.headers.get("cache-control")).toBe("no-store");
+    expect(cached.headers.get("content-type")).toBe("text/css");
+    expect(await cached.text()).toBe(initial);
+    setCss("second");
+    expect(await (await read()).text()).toContain("/second.png");
+
+    const next = (await (await f.mint()).json()) as {
+      contentBase: string;
+      runId: string;
+    };
+
+    expect(next.runId).toBe("run_owner");
+    const other = await f.app.request(next.contentBase + path);
+    expect(f.calls.at(-1)).toMatchObject({ headers: [] });
+    expect(await other.text()).toContain(next.contentBase + "/second.png");
+    await read();
+    expect(f.calls.at(-1)).toMatchObject({
+      headers: [["if-none-match", 'W/"second"']],
+    });
+    f.changeRun();
+    expect((await read()).status).toBe(409);
+    expect(f.calls).toHaveLength(5);
+    expect(f.getValidateBindingCalls()).toBe(6);
+  });
+
+  it.each([
+    ["/main.js", "no-cache"],
+    ["/app-a0b1c2d3.js?hot=1", "public"],
+    ["/app-a0b1c2d3.js", "private"],
+    ["/app-a0b1c2d3.js", "no-store"],
+  ])("bypasses conditional reuse for %s with %s", async (path, policy) => {
+    const f = await fixture();
+    f.setResponse({
+      status: 200,
+      headers: [
+        ["content-type", "text/javascript"],
+        ["cache-control", policy],
+        ["etag", '"v1"'],
+      ],
+      bodyBase64: "",
+    });
+    await f.app.request(f.contentBase + path);
+    await f.app.request(f.contentBase + path);
+    expect(f.calls.at(-1)).toMatchObject({ headers: [] });
+  });
+
   it("requires an Omnyo JSON origin for access and rejects launch data in that operation", async () => {
     const f = await fixture();
     expect((await f.mint("null")).status).toBe(403);

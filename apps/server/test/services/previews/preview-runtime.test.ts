@@ -290,6 +290,107 @@ describe("isolated preview runtime URLs", () => {
   });
 });
 
+describe("preview shell activation", () => {
+  it("keeps an in-flight or rendered preview and renews on restart and expiry", async () => {
+    const html = await createPreviewShell("test").text();
+
+    const script = [
+      ...html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/gu),
+    ].at(-1)?.[1];
+
+    if (!script) throw new Error("Missing preview shell script");
+    const layer = { hidden: false, classList: { toggle() {} } };
+    const frame = { src: "", onload: () => {}, focus() {} };
+
+    const element = {
+      addEventListener() {},
+      removeAttribute() {},
+      replaceChildren() {},
+      append() {},
+    };
+
+    let activate = () => {};
+
+    let runId = "one";
+    let now = 0;
+    let grants = 0;
+    let release = () => {};
+
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+    runInNewContext(
+      script,
+      {
+        Date: { now: () => now },
+        URL,
+        location: new URL("http://localhost/preview/test/"),
+        clearTimeout() {},
+        setTimeout() {},
+        window: element,
+        document: {
+          getElementById: (id: string) =>
+            id === "preview" ? frame : id === "state" ? layer : element,
+          addEventListener: (name: string, handler: () => void) => {
+            if (name === "visibilitychange") activate = handler;
+          },
+          visibilityState: "visible",
+        },
+        async fetch(path: string) {
+          if (path.endsWith("/access")) {
+            grants++;
+            await held;
+
+            return Response.json({
+              contentBase: "/" + grants,
+              runId,
+              expiresAt: now + 1000,
+              hostPort: "localhost:4399",
+            });
+          }
+
+          if (path.endsWith("/status"))
+            return Response.json({ state: "online", runId });
+
+          return Response.json({
+            url: "http://localhost:4399",
+            hostName: "Host",
+          });
+        },
+      },
+      { timeout: 1000 },
+    );
+    activate();
+    await settle();
+    expect(grants).toBe(1);
+    release();
+    await settle();
+    activate();
+    await settle();
+    expect(frame.src).toBe("/1/");
+    frame.onload();
+    activate();
+    await settle();
+    expect(layer.hidden).toBe(true);
+    expect(grants).toBe(1);
+    runId = "two";
+    activate();
+    await settle();
+    expect(frame.src).toBe("/2/");
+    expect(layer.hidden).toBe(false);
+    frame.onload();
+    now = 1001;
+    activate();
+    expect(layer.hidden).toBe(false);
+    await settle();
+    expect(frame.src).toBe("/3/");
+    frame.onload();
+    expect(layer.hidden).toBe(true);
+  });
+});
+
 describe("preview shell branding and theme", () => {
   it("keeps the shell and isolated error page aligned with both application palettes", async () => {
     const [theme, shell, failure] = await Promise.all([

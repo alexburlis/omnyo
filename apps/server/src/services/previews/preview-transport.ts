@@ -1,3 +1,4 @@
+import { PreviewAssets, assetKey } from "./preview-assets.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   createPreviewShell,
@@ -140,6 +141,15 @@ export function registerPreviewTransport(
   upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"],
 ): { dispose(): Promise<void> } {
   const grants = new Map<string, AccessGrant>();
+  const assets = new PreviewAssets();
+
+  function revoke(token: string) {
+    const grant = grants.get(token);
+
+    if (grant) assets.forget(grant.accessId);
+    grants.delete(token);
+  }
+
   const sockets = new Set<() => Promise<void>>();
   let disposed = false;
 
@@ -156,9 +166,12 @@ export function registerPreviewTransport(
       );
   }
 
-  async function access(
-    context: Context,
-  ): Promise<{ grant: AccessGrant; contentBase: string; path: string }> {
+  async function access(context: Context): Promise<{
+    grant: AccessGrant;
+    contentBase: string;
+    path: string;
+    token: string;
+  }> {
     const token = context.req.param("cap");
     const id = context.req.param("id");
 
@@ -177,7 +190,7 @@ export function registerPreviewTransport(
       grant.expiresAt <= Date.now() ||
       grant.binding.id !== id
     ) {
-      if (token) grants.delete(token);
+      if (token) revoke(token);
       throw new ApiError(
         403,
         "preview_access_expired",
@@ -191,13 +204,13 @@ export function registerPreviewTransport(
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.status === 404 || error.status === 409) {
-          grants.delete(token);
+          revoke(token);
         }
 
         throw error;
       }
 
-      grants.delete(token);
+      revoke(token);
       throw new ApiError(
         409,
         "preview_run_changed",
@@ -213,7 +226,7 @@ export function registerPreviewTransport(
       (url.pathname.slice(contentBase.length) || "/") + url.search,
     );
 
-    return { grant, contentBase, path };
+    return { grant, contentBase, path, token };
   }
 
   app.post("/preview/:id/access", async (context) => {
@@ -240,7 +253,7 @@ export function registerPreviewTransport(
       );
 
     for (const [token, grant] of grants)
-      if (grant.expiresAt <= Date.now()) grants.delete(token);
+      if (grant.expiresAt <= Date.now()) revoke(token);
 
     if (grants.size >= 256)
       throw new ApiError(
@@ -271,6 +284,7 @@ export function registerPreviewTransport(
       contentBase: `/preview-content/${encodeURIComponent(binding.id)}/${token}`,
       expiresAt,
       hostPort: new URL(binding.localUrl).host,
+      runId: binding.runId,
     });
   });
 
@@ -383,10 +397,7 @@ export function registerPreviewTransport(
                 }
 
                 phase = "binding";
-                await options.validateBinding(
-                  grant.binding,
-                  grant.ownerUserId,
-                );
+                await options.validateBinding(grant.binding, grant.ownerUserId);
 
                 phase = "read-rpc";
                 phaseStartedAt = performance.now();
@@ -547,7 +558,7 @@ export function registerPreviewTransport(
     let previewId: string | null = null;
 
     try {
-      const { grant, contentBase, path } = await access(context);
+      const { grant, contentBase, path, token } = await access(context);
       previewId = grant.binding.id;
       const method = context.req.method.toUpperCase();
 
@@ -575,6 +586,15 @@ export function registerPreviewTransport(
 
       const body = await readBody(context.req.raw);
 
+      const requestHeaders = [...context.req.raw.headers].filter(([name]) =>
+        REQUEST_HEADERS.has(name),
+      );
+
+      const key = assetKey(grant.accessId, method, path, requestHeaders);
+      const cached = assets.get(key);
+
+      if (cached) requestHeaders.push(["if-none-match", cached.etag]);
+
       phase = "http-rpc";
 
       const result = previewTransportResultSchemas["preview.http"].parse(
@@ -593,9 +613,7 @@ export function registerPreviewTransport(
               | "PUT"
               | "PATCH"
               | "DELETE",
-            headers: [...context.req.raw.headers].filter(([name]) =>
-              REQUEST_HEADERS.has(name),
-            ),
+            headers: requestHeaders,
             bodyBase64: body.toString("base64"),
           },
           25_000,
@@ -610,7 +628,12 @@ export function registerPreviewTransport(
         "content-security-policy": "sandbox allow-scripts allow-forms",
       });
 
-      const upstreamHeaders = new Headers(result.headers);
+      const validated = result.status === 304 ? cached : undefined;
+      const status = validated ? 200 : result.status;
+      const upstreamHeaders = new Headers(validated?.headers);
+
+      for (const [name, value] of new Headers(result.headers))
+        upstreamHeaders.set(name, value);
 
       for (const [name, value] of upstreamHeaders)
         if (CONTENT_HEADERS.has(name)) headers.set(name, value);
@@ -639,32 +662,43 @@ export function registerPreviewTransport(
         headers.set("location", previewContentUrl(target.href, rewriteContext));
       }
 
-      let bytes = decodeBody(
-        Buffer.from(result.bodyBase64, "base64"),
-        upstreamHeaders.get("content-encoding"),
-      );
-
-      const contentType = upstreamHeaders
-        .get("content-type")
-        ?.split(";", 1)[0]
-        ?.trim()
-        .toLowerCase();
-
-      if (contentType === "text/html")
-        bytes = Buffer.from(
-          rewritePreviewHtml(bytes.toString("utf8"), rewriteContext),
+      let bytes =
+        validated?.bytes ??
+        decodeBody(
+          Buffer.from(result.bodyBase64, "base64"),
+          upstreamHeaders.get("content-encoding"),
         );
-      else if (contentType === "text/css")
-        bytes = Buffer.from(
-          rewritePreviewCss(bytes.toString("utf8"), rewriteContext),
-        );
-      else if (
-        contentType === "text/javascript" ||
-        contentType === "application/javascript"
+
+      if (!validated) {
+        const contentType = upstreamHeaders
+          .get("content-type")
+          ?.split(";", 1)[0]
+          ?.trim()
+          .toLowerCase();
+
+        if (contentType === "text/html")
+          bytes = Buffer.from(
+            rewritePreviewHtml(bytes.toString("utf8"), rewriteContext),
+          );
+        else if (contentType === "text/css")
+          bytes = Buffer.from(
+            rewritePreviewCss(bytes.toString("utf8"), rewriteContext),
+          );
+        else if (
+          contentType === "text/javascript" ||
+          contentType === "application/javascript"
+        )
+          bytes = Buffer.from(
+            rewritePreviewJavaScript(bytes.toString("utf8"), rewriteContext),
+          );
+      }
+
+      if (
+        key !== null &&
+        grants.get(token) === grant &&
+        grant.expiresAt > Date.now()
       )
-        bytes = Buffer.from(
-          rewritePreviewJavaScript(bytes.toString("utf8"), rewriteContext),
-        );
+        assets.update(key, grant.accessId, status, upstreamHeaders, bytes);
       const upstreamCsp = upstreamHeaders.get("content-security-policy");
 
       if (upstreamCsp)
@@ -679,10 +713,10 @@ export function registerPreviewTransport(
         );
 
       return new Response(
-        method === "HEAD" || [204, 205, 304].includes(result.status)
+        method === "HEAD" || [204, 205, 304].includes(status)
           ? null
           : new Uint8Array(bytes),
-        { status: result.status, headers },
+        { status, headers },
       );
     } catch (error) {
       options.logger?.warn(
@@ -706,7 +740,8 @@ export function registerPreviewTransport(
   return {
     async dispose() {
       disposed = true;
-      grants.clear();
+
+      for (const token of grants.keys()) revoke(token);
       await Promise.all([...sockets].map((stop) => stop()));
     },
   };
