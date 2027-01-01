@@ -1,0 +1,1543 @@
+<!-- Navigating a long chat · Conversation navigation · Sample data · 1 Jan 2027 -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Navigating a long chat · Omnyo</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        --paper: oklch(0.997 0.002 268);
+        --ink: oklch(0.25 0.012 268);
+        --soft: oklch(0.48 0.01 268);
+        --rule: color-mix(in oklch, var(--ink) 14%, var(--paper));
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          15px/1.48 -apple-system,
+          BlinkMacSystemFont,
+          "SF Pro Text",
+          "Segoe UI Variable Text",
+          "Segoe UI",
+          system-ui,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      button {
+        background: none;
+        border: none;
+        padding: 0;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
+      main {
+        max-width: 1460px;
+        margin: auto;
+        padding: 32px clamp(20px, 4vw, 60px) 48px;
+      }
+      .meta,
+      .mast,
+      .label,
+      .title,
+      .controls {
+        display: flex;
+        align-items: center;
+      }
+      .meta,
+      .mast,
+      .title {
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .meta {
+        font-size: 12px;
+        color: var(--soft);
+        border-bottom: 1px solid var(--rule);
+        padding-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      .label {
+        gap: 10px;
+      }
+      .brand {
+        font-weight: 620;
+        font-size: 15px;
+        letter-spacing: -0.4px;
+        color: var(--ink);
+      }
+      .mast {
+        margin: 28px 0 34px;
+        flex-wrap: wrap;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(29px, 3.2vw, 42px);
+        line-height: 1.13;
+        letter-spacing: -0.048em;
+        font-weight: 625;
+      }
+      header p {
+        margin-top: 8px;
+        color: var(--soft);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 36px 26px;
+      }
+      .variant {
+        min-width: 0;
+      }
+      h2 {
+        font-size: 19px;
+        letter-spacing: -0.035em;
+        font-weight: 615;
+      }
+      .letter {
+        font-size: 13px;
+        font-weight: 620;
+        color: var(--paper);
+        background: var(--ink);
+        width: 25px;
+        height: 25px;
+        border-radius: 8px;
+        display: grid;
+        place-items: center;
+      }
+      .trade {
+        color: var(--soft);
+        font-size: 14px;
+        margin: 6px 0 14px;
+      }
+      .preview {
+        border-radius: 16px;
+        overflow: hidden;
+        position: relative;
+        background: #0e0e10;
+        color: #eaeaed;
+        isolation: isolate;
+      }
+      .analysis {
+        font-size: 13px;
+        color: var(--soft);
+        margin-top: 12px;
+        max-width: 72ch;
+      }
+      .decision {
+        border-top: 1px solid var(--rule);
+        margin-top: 36px;
+        padding: 24px 0 0;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 20px;
+        font-size: 14px;
+      }
+      .decision strong {
+        display: block;
+        margin-bottom: 4px;
+      }
+      .decision p {
+        color: var(--soft);
+      }
+      @media (max-width: 980px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .decision {
+          grid-template-columns: 1fr 1fr;
+        }
+        main {
+          max-width: 760px;
+        }
+      }
+      @media (max-width: 570px) {
+        main {
+          padding: 18px 14px 36px;
+        }
+        .meta {
+          gap: 6px;
+        }
+        .mast {
+          margin: 22px 0;
+        }
+        .trade {
+          font-size: 13px;
+        }
+        .grid {
+          gap: 30px;
+        }
+        .decision {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+          scroll-behavior: auto !important;
+        }
+      }
+      .controls {
+        gap: 10px;
+        flex-wrap: wrap;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .controls select {
+        appearance: none;
+        padding: 0 28px 0 11px;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        background: var(--paper);
+        height: 34px;
+      }
+      .pick {
+        position: relative;
+      }
+      .pick svg {
+        position: absolute;
+        right: 9px;
+        top: 10px;
+        pointer-events: none;
+      }
+      .segments {
+        padding: 3px;
+        display: flex;
+        gap: 2px;
+        background: #ededf0;
+        border-radius: 10px;
+      }
+      .segments button {
+        color: var(--soft);
+        padding: 4px 11px;
+        border-radius: 7px;
+        line-height: 20px;
+      }
+      .segments [aria-pressed="true"] {
+        color: var(--ink);
+        background: white;
+        box-shadow:
+          0 1px 3px #0001,
+          0 0 0 1px #00000008;
+      }
+      .enlarge {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--soft);
+        font-size: 12px;
+        padding: 4px 6px;
+        border-radius: 6px;
+      }
+      .enlarge:hover {
+        background: #eeeef0;
+        color: var(--ink);
+      }
+      svg {
+        vertical-align: middle;
+        flex-shrink: 0;
+      }
+      .grid:has(.wide) {
+        grid-template-columns: 1fr;
+      }
+      .grid:has(.wide) .variant:not(.wide) {
+        display: none;
+      }
+      .wide .preview {
+        height: min(68vh, 740px);
+        min-height: 400px;
+      }
+      .wide .analysis {
+        max-width: none;
+      }
+      .wide .trade {
+        font-size: 15px;
+      }
+      .preview {
+        --weak: #ababb3;
+        --line: #353539;
+        --fill: #202023;
+        --fg: #eaeaed;
+        --elevated: #252529;
+        --canvas: #0e0e10;
+        height: 368px;
+        font-size: 15px;
+        line-height: 1.55;
+        container-type: inline-size;
+        color: var(--fg);
+        background: var(--canvas);
+      }
+      .preview :focus-visible {
+        outline-offset: -2px;
+      }
+      .view {
+        height: 100%;
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+        scroll-padding-top: 0;
+        outline: none;
+      }
+      .turn {
+        padding: 22px 0 8px;
+        max-width: 736px;
+        margin: 0 auto;
+        width: calc(100% - 112px);
+      }
+      .turn:last-child {
+        min-height: 100%;
+      }
+      .question {
+        padding: 10px 15px;
+        max-width: 88%;
+        width: fit-content;
+        margin: 0 0 20px auto;
+        background: var(--fill);
+        box-shadow: inset 0 0 0 1px var(--line);
+        border-radius: 16px;
+        line-height: 1.48;
+      }
+      .answer {
+        position: relative;
+        padding-left: 17px;
+        text-wrap: pretty;
+      }
+      .answer:before {
+        content: "";
+        position: absolute;
+        width: 8px;
+        height: 8px;
+        left: 0;
+        top: 0.52em;
+        border-radius: 100%;
+        background: var(--weak);
+      }
+      .answer p + p,
+      .answer h3 {
+        margin: 11px 0 0;
+      }
+      .answer h3 {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .answer ul {
+        margin: 7px 0 0;
+        padding-left: 19px;
+      }
+      .answer li + li {
+        margin-top: 5px;
+      }
+      .answer code {
+        font:
+          13px ui-monospace,
+          Menlo,
+          Consolas,
+          monospace;
+        background: #252529;
+        padding: 1px 4px;
+        border-radius: 4px;
+        overflow-wrap: anywhere;
+      }
+      .preview:after {
+        content: "";
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        height: 22px;
+        pointer-events: none;
+        background: linear-gradient(transparent, var(--canvas));
+        z-index: 0;
+      }
+      .nav {
+        position: absolute;
+        z-index: 2;
+        color: var(--weak);
+        font-size: 13px;
+        line-height: 1.35;
+        font-variant-numeric: tabular-nums;
+        outline: none;
+      }
+      .nav button {
+        border-radius: 8px;
+      }
+      .nav button:hover,
+      .nav button:focus-visible {
+        color: var(--fg);
+        background: #ffffff10;
+      }
+      .float {
+        background: color-mix(in srgb, var(--elevated) 94%, transparent);
+        backdrop-filter: blur(22px);
+        box-shadow:
+          inset 0 0 0 1px #ffffff18,
+          0 8px 26px #0005,
+          0 2px 6px #0002;
+        border-radius: 12px;
+        color: var(--fg);
+      }
+      .nav:not(.open) .during,
+      .nav.open .idle {
+        display: none;
+      }
+      .position {
+        font-size: 11px;
+        color: var(--weak);
+        font-weight: 500;
+        line-height: 14px;
+      }
+      .foc {
+        color: var(--fg);
+      }
+      .trigger {
+        height: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      .trigger svg {
+        display: block;
+      }
+      .hidden {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+      }
+      .va-nav {
+        top: 18px;
+        bottom: 18px;
+        right: 0;
+        width: 36px;
+        border-radius: 8px;
+        cursor: ns-resize;
+        touch-action: none;
+      }
+      .va-track,
+      .va-thumb,
+      .va-pointer {
+        position: absolute;
+        right: 15px;
+        width: 3px;
+        border-radius: 99px;
+        background: #ffffff20;
+        top: 0;
+        bottom: 0;
+      }
+      .va-thumb {
+        height: 28px;
+        background: #ababb3;
+        top: var(--here);
+        bottom: auto;
+      }
+      .va-nav.open .va-track {
+        background: repeating-linear-gradient(
+          to bottom,
+          #ffffff3d 0 1px,
+          transparent 1px 8px
+        );
+        width: 7px;
+        border-radius: 0;
+        right: 13px;
+      }
+      .va-pointer {
+        height: 9px;
+        width: 9px;
+        right: 12px;
+        top: var(--there);
+        background: var(--fg);
+        box-shadow: 0 0 0 3px var(--canvas);
+      }
+      .va-tip {
+        width: max-content;
+        max-width: min(248px, 75cqw);
+        padding: 9px 12px;
+        position: absolute;
+        right: 34px;
+        pointer-events: none;
+        font-size: 13px;
+        line-height: 18px;
+        text-wrap: pretty;
+      }
+      .va-tip .position {
+        display: block;
+        margin-bottom: 4px;
+      }
+      .vb-nav {
+        right: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        max-width: calc(100% - 20px);
+      }
+      .vb-icon {
+        width: 32px;
+        flex-shrink: 0;
+      }
+      .vb-nav.open .vb-icon {
+        background: var(--fill);
+        color: var(--fg);
+      }
+      .vb-panel {
+        width: min(310px, calc(100cqw - 65px));
+        padding: 5px;
+      }
+      .vb-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 10px 10px;
+        font-weight: 560;
+      }
+      .vb-list {
+        overflow: auto;
+        max-height: 232px;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        scrollbar-color: #ffffff30 transparent;
+      }
+      .vb-row {
+        display: flex;
+        gap: 10px;
+        text-align: left;
+        width: 100%;
+        padding: 8px 9px;
+        line-height: 17px;
+        align-items: baseline;
+        color: #c1c1c7;
+      }
+      .vb-row b {
+        min-width: 2.1em;
+        font-size: 11px;
+        font-weight: 450;
+        color: var(--weak);
+        text-align: right;
+      }
+      .vb-row[aria-current="true"] b {
+        color: #fff;
+        font-weight: 700;
+      }
+      .vb-row[aria-current="true"] b:before {
+        content: "•";
+        margin-right: 4px;
+      }
+      .vb-row.chosen {
+        color: #fff;
+        background: #ffffff12;
+      }
+      .vb-row span {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .vb-row.chosen span,
+      .vb-row:focus-visible span {
+        white-space: normal;
+      }
+      .vc-nav {
+        right: 6px;
+        top: 18px;
+        bottom: 18px;
+        width: 49px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: stretch;
+      }
+      .vc-map {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        max-height: 100%;
+        gap: 2px;
+        touch-action: pan-y;
+      }
+      .vc-nav .vc-cell {
+        min-height: 30px;
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: flex-start;
+        gap: 3px;
+        padding: 4px 6px;
+        border-radius: 6px;
+      }
+      .vc-cell i {
+        display: block;
+        height: 2px;
+        background: #454549;
+        border-radius: 3px;
+        max-width: 100%;
+      }
+      .vc-cell i:first-child {
+        align-self: flex-end;
+        height: 4px;
+        background: #87878f;
+        margin-bottom: 1px;
+      }
+      .vc-cell[aria-current="true"] {
+        background: #ffffff12;
+      }
+      .vc-cell[aria-current="true"] i:first-child,
+      .vc-cell.chosen i:first-child {
+        background: var(--fg);
+      }
+      .vc-nav.open .chosen {
+        background: #353539;
+      }
+      .vc-nav.open .chosen i:not(:first-child) {
+        background: #888891;
+      }
+      .vc-tip {
+        position: absolute;
+        right: 56px;
+        width: max-content;
+        max-width: min(256px, 72cqw);
+        padding: 9px 12px;
+        pointer-events: none;
+      }
+      .vc-tip strong {
+        font-weight: 500;
+        display: block;
+        margin: 4px 0 0;
+      }
+      .vc-shift {
+        height: 23px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .vc-shift:disabled {
+        opacity: 0.25;
+        cursor: default;
+      }
+      .vd-nav {
+        right: 14px;
+        bottom: 14px;
+        display: flex;
+        gap: 6px;
+        align-items: flex-end;
+        flex-direction: column;
+      }
+      .vd-nav .vd-count {
+        padding: 0 11px;
+        border-radius: 99px;
+        background: var(--fill);
+        box-shadow: inset 0 0 0 1px #ffffff13;
+        color: var(--weak);
+        font-size: 12px;
+      }
+      .vd-count b {
+        font-weight: 550;
+        color: var(--fg);
+      }
+      .vd-panel {
+        width: min(254px, calc(100cqw - 28px));
+        padding: 7px;
+      }
+      .vd-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 2px 5px 9px;
+        font-weight: 550;
+      }
+      .vd-header div {
+        display: flex;
+      }
+      .vd-header button {
+        width: 28px;
+        height: 28px;
+        color: var(--weak);
+      }
+      .vd-header button:disabled {
+        opacity: 0.3;
+        cursor: default;
+      }
+      .vd-matrix {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 2px;
+      }
+      .vd-matrix button {
+        height: 31px;
+        color: #ceced3;
+        font-size: 12px;
+      }
+      .vd-matrix button[aria-current="true"] {
+        box-shadow: inset 0 0 0 1px #98989f;
+      }
+      .vd-matrix .chosen,
+      .vd-matrix .chosen:hover {
+        background: var(--fg);
+        color: var(--canvas);
+        font-weight: 600;
+      }
+      .vd-copy {
+        margin: 7px 4px 0;
+        padding: 9px 5px 5px;
+        border-top: 1px solid #ffffff1c;
+        min-height: 68px;
+        line-height: 18px;
+        text-wrap: pretty;
+      }
+      @container (max-width:520px) {
+        .turn {
+          width: calc(100% - 78px);
+          margin-left: 18px;
+          font-size: 14px;
+        }
+        .question {
+          max-width: 100%;
+        }
+        .answer {
+          padding-left: 14px;
+        }
+        .va-tip,
+        .vc-tip {
+          font-size: 12px;
+        }
+        .vb-panel {
+          font-size: 12px;
+        }
+        .vb-row {
+          gap: 7px;
+          padding: 8px 6px;
+        }
+      }
+      .vb-list {
+        position: relative;
+      }
+      .vb-row span {
+        white-space: normal;
+      }
+      .vc-shift[hidden] {
+        display: none;
+      }
+      .vb-nav:before,
+      .vd-nav:before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+      }
+      .nav button:focus-visible {
+        outline: 2px solid #eaeaed;
+      }
+      .va-nav:focus-visible {
+        outline: 1px solid #ababb3;
+      }
+      .vb-panel,
+      .vd-panel {
+        cursor: default;
+      }
+      .vb-icon svg {
+        width: 19px;
+        height: 19px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="meta">
+          <div class="label">
+            <span class="brand">Omnyo</span><span>/</span
+            ><span>Chat minimap</span>
+          </div>
+          <div class="label">
+            <span>Conversation navigation · Sample data</span><span>·</span
+            ><time>1 Jan 2027</time>
+          </div>
+        </div>
+        <div class="mast">
+          <div>
+            <h1>Navigating a long chat</h1>
+            <p>
+              Hover to preview a prompt, then click to jump. Expand any design
+              for a full-width view.
+            </p>
+          </div>
+          <div class="controls">
+            <div class="pick">
+              <select id="length" aria-label="Sample conversation">
+                <option value="100">100 prompts</option>
+                <option value="4">4 prompts</option></select
+              ><svg
+                width="14"
+                height="14"
+                stroke="currentColor"
+                stroke-width="1.5"
+                fill="none"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path d="m4 6 4 4 4-4" />
+              </svg>
+            </div>
+            <div class="segments" role="group" aria-label="Reset previews">
+              <button aria-pressed="false">At rest</button
+              ><button aria-pressed="true">Hover</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <div class="grid">
+        <article class="variant">
+          <div class="title">
+            <div class="label">
+              <span class="letter">A</span>
+              <h2>Edge scrubber</h2>
+            </div>
+            <button class="enlarge" aria-expanded="false">
+              <svg
+                width="14"
+                height="14"
+                stroke="currentColor"
+                stroke-width="1.5"
+                fill="none"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path d="M9 3h4v4M13 3 9 7M7 13H3V9m0 4 4-4" /></svg
+              ><span>Expand</span>
+            </button>
+          </div>
+          <p class="trade">
+            Keeps the conversation clear. Close targets need a steady hand.
+          </p>
+          <div class="preview" data-kind="a">
+            <div
+              class="view"
+              tabindex="0"
+              role="region"
+              aria-label="Sample conversation for Edge scrubber"
+            ></div>
+            <div
+              class="nav va-nav"
+              role="group"
+              aria-label="Edge scrubber"
+            ></div>
+            <span class="hidden" aria-live="polite"></span>
+          </div>
+          <p class="analysis">
+            Move along the right edge to read one prompt at a time. Use ↑ and ↓
+            for precision, then press Enter or click to jump.
+          </p>
+        </article>
+        <article class="variant">
+          <div class="title">
+            <div class="label">
+              <span class="letter">B</span>
+              <h2>Prompt list</h2>
+            </div>
+            <button class="enlarge" aria-expanded="false">
+              <svg
+                width="14"
+                height="14"
+                stroke="currentColor"
+                stroke-width="1.5"
+                fill="none"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path d="M9 3h4v4M13 3 9 7M7 13H3V9m0 4 4-4" /></svg
+              ><span>Expand</span>
+            </button>
+          </div>
+          <p class="trade">
+            Easiest to scan by wording. Covers part of the chat while open.
+          </p>
+          <div class="preview" data-kind="b">
+            <div
+              class="view"
+              tabindex="0"
+              role="region"
+              aria-label="Sample conversation for Prompt list"
+            ></div>
+            <div class="nav vb-nav" role="group" aria-label="Prompt list"></div>
+            <span class="hidden" aria-live="polite"></span>
+          </div>
+          <p class="analysis">
+            Hover over the list icon to open the index. Scroll through the
+            prompts and click a row to jump.
+          </p>
+        </article>
+        <article class="variant">
+          <div class="title">
+            <div class="label">
+              <span class="letter">C</span>
+              <h2>Miniature thread</h2>
+            </div>
+            <button class="enlarge" aria-expanded="false">
+              <svg
+                width="14"
+                height="14"
+                stroke="currentColor"
+                stroke-width="1.5"
+                fill="none"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path d="M9 3h4v4M13 3 9 7M7 13H3V9m0 4 4-4" /></svg
+              ><span>Expand</span>
+            </button>
+          </div>
+          <p class="trade">
+            Makes long replies easy to recognize. Needs a wider margin.
+          </p>
+          <div class="preview" data-kind="c">
+            <div
+              class="view"
+              tabindex="0"
+              role="region"
+              aria-label="Sample conversation for Miniature thread"
+            ></div>
+            <div
+              class="nav vc-nav"
+              role="group"
+              aria-label="Miniature thread"
+            ></div>
+            <span class="hidden" aria-live="polite"></span>
+          </div>
+          <p class="analysis">
+            Short bars show prompts. The lines below suggest reply length. Hover
+            to read a prompt, or scroll over the miniature to browse nearby
+            turns.
+          </p>
+        </article>
+        <article class="variant">
+          <div class="title">
+            <div class="label">
+              <span class="letter">D</span>
+              <h2>Message counter</h2>
+            </div>
+            <button class="enlarge" aria-expanded="false">
+              <svg
+                width="14"
+                height="14"
+                stroke="currentColor"
+                stroke-width="1.5"
+                fill="none"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path d="M9 3h4v4M13 3 9 7M7 13H3V9m0 4 4-4" /></svg
+              ><span>Expand</span>
+            </button>
+          </div>
+          <p class="trade">
+            Nearly invisible at rest. Finding a phrase takes more work.
+          </p>
+          <div class="preview" data-kind="d">
+            <div
+              class="view"
+              tabindex="0"
+              role="region"
+              aria-label="Sample conversation for Message counter"
+            ></div>
+            <div
+              class="nav vd-nav"
+              role="group"
+              aria-label="Message counter"
+            ></div>
+            <span class="hidden" aria-live="polite"></span>
+          </div>
+          <p class="analysis">
+            Hover over the counter to browse 20 positions at a time. Point to a
+            number to read its prompt, then click to jump.
+          </p>
+        </article>
+      </div>
+      <footer class="decision">
+        <div>
+          <strong>A · Jump by position</strong>
+          <p>For “it was about halfway up.”</p>
+        </div>
+        <div>
+          <strong>B · Find a phrase</strong>
+          <p>For “I asked about searches.”</p>
+        </div>
+        <div>
+          <strong>C · Recognize a reply</strong>
+          <p>For “just after the long answer.”</p>
+        </div>
+        <div>
+          <strong>D · Return by number</strong>
+          <p>For “take me back to 48.”</p>
+        </div>
+      </footer>
+    </main>
+    <script>
+      const shortData = [
+          [
+            "Can you help me find where we track command failures?",
+            "Sure — let me search the codebase.\n\nFound it in `services/commands/failure-tracker.ts`.\n\nThe module emits a `command_failure` system row whenever a host daemon reports a non-zero exit code. Each event carries the full command line, the exit code, the stderr tail (last 4KB), the elapsed wall time, and the originating turn's request id.\n\nDownstream that same record is consumed by both the retry-policy module and the observability sink — any change here needs to keep both contracts intact.",
+          ],
+          [
+            "Thanks. Can you also check the retry logic?",
+            "Looking at the retry policy now.\n\nRetries use exponential backoff (250ms → 500ms → 1s) capped at three attempts. After exhaustion the failure surfaces to the thread with a `command_failure_exhausted` system row and the turn ends.\n\nThere's a special case for `recoverable: false` errors — shell-not-found, executable-not-found, and permission-denied skip retries entirely and surface immediately.",
+          ],
+          [
+            "Where do we decide what counts as recoverable?",
+            "The classifier lives in `services/commands/recoverable.ts`.\n\nIt's a small lookup keyed on the daemon's structured error code. Most signal-driven exits (SIGTERM, SIGKILL) and timeout codes are flagged recoverable; cases where the OS reports the binary itself was missing or unauthorized are not.\n\nThe classifier returns `{ recoverable: boolean, surfaceMessage: string }` so the retry policy and the failure-tracker speak in the same shape.",
+          ],
+          [
+            "And what gets shown in the UI on the final attempt?",
+            "On the final attempt — recoverable or not — the timeline gets a single `command_failure_exhausted` system row. Its title is the `surfaceMessage` from the classifier and the detail is the joined stderr tails from each attempt.\n\nIn the row chrome, the exit code badge is highlighted and the retry count chip reads `3/3`. Hovering it reveals the per-attempt timings.\n\nIf the user later retries the turn manually, a fresh tracker is allocated; the old failure row stays in place as history.",
+          ],
+        ],
+        pairs = {
+          48: [
+            "How should station search work on a small screen?",
+            "Keep the map visible while the rider types. Show the closest three matches in a sheet at the bottom.\n\n### Choosing a station\n\n- **Tap a result** to center the map on the platform.\n- **Swipe down** to dismiss the results and keep the route in view.\n- **Clear the search** to restore the previous map position.",
+          ],
+          49: [
+            "What if two stations share a name?",
+            "Show the line and neighborhood beneath each name. For example, **Central · Blue Line** and **Central · Green Line** should be easy to tell apart before the rider taps.",
+          ],
+          50: [
+            "Can we keep the last few searches?",
+            "Yes. Save the five most recent stations on the device. When the search field is empty, list them in reverse chronological order.",
+          ],
+          51: [
+            "What about offline mode?",
+            "Keep the station index on the device so riders can search by name without a connection.",
+          ],
+          52: [
+            "Where should the clear button go?",
+            "Place it inside the search field at the trailing edge.",
+          ],
+          61: [
+            "How do we show a temporary closure?",
+            "Include its expected duration.",
+          ],
+          62: [
+            "Can riders filter for step-free access?",
+            "Yes, offer a filter.",
+          ],
+          63: ["Should we save the filter?", "Keep it for the next search."],
+          64: ["How do we show a transfer?", "Include both line names."],
+          65: [
+            "Where should we show service alerts?",
+            "Place alerts under the line name.",
+          ],
+          66: [
+            "Does the walking estimate include transfers?",
+            "Only include time spent walking to the station.",
+          ],
+          67: [
+            "What about stations with multiple exits?",
+            "Use the nearest accessible entrance for the estimate.",
+          ],
+          68: [
+            "How should we handle a closed entrance?",
+            "Use the next closest open entrance and update the estimated time.",
+          ],
+          69: [
+            "Can we show walking time next to each station and sort the results by distance?",
+            "Yes. Put the walking estimate on the right, and use distance as the default sort order.",
+          ],
+          70: [
+            "How precise should that estimate be?",
+            "Round to the nearest minute. Show **Under a minute** for the closest stations.",
+          ],
+          71: [
+            "What if location access is turned off?",
+            "Keep the station search available. Let riders enter their starting point manually.",
+          ],
+          72: [
+            "Can riders change the sort order?",
+            "Yes. Put a sort control beside the result count.",
+          ],
+          73: [
+            "Can we group results by line?",
+            "Group stations under each line name and list transfer stations in both groups.",
+          ],
+          74: [
+            "What goes in the empty state?",
+            "Show a short explanation and offer to clear the filters.",
+          ],
+        };
+      const longData = Array.from(
+        { length: 100 },
+        (_, i) =>
+          pairs[i + 1] || [
+            "Review the station map for stop " + (i + 1) + ".",
+            "The station name and line are visible at the default zoom level.",
+          ],
+      );
+      const $ = (s, el = document) => el.querySelector(s),
+        $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+      const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+      const svg = (p) =>
+        '<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 20 20" aria-hidden="true"><path d="' +
+        p +
+        '"/></svg>';
+      const prev = svg("M12 5 7 10l5 5"),
+        next = svg("m8 5 5 5-5 5");
+      const format = (s) =>
+        s
+          .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+          .replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>");
+      const renderText = (s) =>
+        s
+          .split("\n\n")
+          .map((p) =>
+            p.startsWith("### ")
+              ? "<h3>" + p.slice(4) + "</h3>"
+              : p.startsWith("- ")
+                ? "<ul>" +
+                  p
+                    .split("\n")
+                    .map((l) => "<li>" + format(l.slice(2)) + "</li>")
+                    .join("") +
+                  "</ul>"
+                : "<p>" + format(p) + "</p>",
+          )
+          .join("");
+      let data = longData,
+        demo = true,
+        instances = [];
+      function build(stage) {
+        const kind = stage.dataset.kind,
+          n = data.length,
+          at = (i) => data[i - 1][0],
+          answer = (i) => data[i - 1][1];
+        const nav = $(".nav", stage),
+          view = $(".view", stage),
+          live = $(".hidden", stage);
+        let now = n === 100 ? 48 : 2,
+          point = n === 100 ? 50 : 3,
+          start = 1,
+          count = 0,
+          open = false,
+          pinned = false,
+          held = false;
+        view.innerHTML = data
+          .map(
+            ([p, r], i) =>
+              '<section class="turn" data-turn="' +
+              (i + 1) +
+              '"><div class="question">' +
+              p +
+              '</div><div class="answer">' +
+              renderText(r) +
+              "</div></section>",
+          )
+          .join("");
+        const turns = $$(".turn", stage);
+        const rect = () => nav.getBoundingClientRect();
+        const num = (i) => "Prompt " + i + " of " + n;
+        const preview = (el, top) => {
+          el.style.top =
+            clamp(
+              top - el.offsetHeight / 2,
+              0,
+              nav.clientHeight - el.offsetHeight,
+            ) + "px";
+        };
+        const button = (name, body, cls) =>
+          '<button type="button" class="' +
+          cls +
+          '" aria-label="' +
+          name +
+          '">' +
+          body +
+          "</button>";
+        function refresh() {
+          nav.classList.toggle("open", open);
+          if (kind === "a") {
+            const h = nav.clientHeight,
+              y = ((point - 0.5) / n) * h;
+            nav.style.setProperty(
+              "--here",
+              clamp(((now - 0.5) / n) * h - 14, 0, h - 28) + "px",
+            );
+            nav.style.setProperty("--there", clamp(y - 4.5, 0, h - 9) + "px");
+            nav.setAttribute("aria-valuenow", point);
+            nav.setAttribute("aria-valuetext", num(point) + ". " + at(point));
+            let tip = $(".va-tip", nav);
+            tip.innerHTML =
+              '<span class="position">' + num(point) + "</span>" + at(point);
+            preview(tip, y);
+          } else if (kind === "b") {
+            $(".vb-icon", nav).setAttribute("aria-expanded", open);
+            $$(".vb-row", nav).forEach((b) => {
+              b.classList.toggle("chosen", +b.dataset.i === point);
+              b.setAttribute("aria-current", +b.dataset.i === now);
+            });
+          } else if (kind === "c") {
+            const map = $(".vc-map", nav);
+            const capacity = Math.max(
+              1,
+              Math.floor((nav.clientHeight - 46) / 36),
+            );
+            const size = Math.min(n, capacity);
+            if (
+              count !== size ||
+              point < start ||
+              point >= start + size ||
+              !map.children.length
+            ) {
+              count = size;
+              start = clamp(point - Math.floor(size / 2), 1, n - size + 1);
+              map.innerHTML = Array.from({ length: size }, (_, k) => {
+                const i = start + k,
+                  r = answer(i),
+                  bars = Math.min(4, Math.ceil(r.length / 85));
+                return (
+                  '<button class="vc-cell" data-i="' +
+                  i +
+                  '" aria-label="' +
+                  num(i) +
+                  ". " +
+                  at(i) +
+                  '"><i style="width:' +
+                  Math.min(34, Math.round(at(i).length * 0.42)) +
+                  'px"></i>' +
+                  Array.from(
+                    { length: bars },
+                    (_, j) =>
+                      '<i style="width:' +
+                      (j === bars - 1
+                        ? Math.round(11 + (r.length % 85) / 4)
+                        : 35) +
+                      'px"></i>',
+                  ).join("") +
+                  "</button>"
+                );
+              }).join("");
+            }
+            $(".vc-up", nav).disabled = start === 1;
+            $(".vc-down", nav).disabled = start + size > n;
+            $$(".vc-shift", nav).forEach((b) => (b.hidden = n === size));
+            let sel;
+            $$(".vc-cell", nav).forEach((b) => {
+              const pick = +b.dataset.i === point;
+              if (pick) sel = b;
+              b.classList.toggle("chosen", pick && open);
+              b.setAttribute("aria-current", +b.dataset.i === now);
+            });
+            const tip = $(".vc-tip", nav);
+            tip.innerHTML =
+              '<span class="position">' +
+              num(point) +
+              "</span><strong>" +
+              at(point) +
+              "</strong>";
+            if (sel) preview(tip, sel.offsetTop + sel.offsetHeight / 2);
+          } else {
+            const btn = $(".vd-count", nav);
+            btn.innerHTML =
+              "<b>" +
+              now +
+              "</b> / " +
+              n +
+              svg(open ? "m5 7 5 5 5-5" : "m5 13 5-5 5 5");
+            btn.setAttribute("aria-expanded", open);
+            const base = Math.floor((point - 1) / 20) * 20 + 1,
+              last = Math.min(base + 19, n);
+            const matrix = $(".vd-matrix", nav);
+            if (start !== base || !matrix.children.length) {
+              start = base;
+              matrix.innerHTML = Array.from(
+                { length: last - base + 1 },
+                (_, j) =>
+                  '<button data-i="' +
+                  (base + j) +
+                  '" aria-label="' +
+                  num(base + j) +
+                  ". " +
+                  at(base + j) +
+                  '">' +
+                  (base + j) +
+                  "</button>",
+              ).join("");
+            }
+            $(".vd-range", nav).textContent = "Prompts " + base + "–" + last;
+            $(".vd-prev", nav).disabled = base === 1;
+            $(".vd-next", nav).disabled = last === n;
+            $$("[data-i]", nav).forEach((b) => {
+              b.classList.toggle("chosen", +b.dataset.i === point);
+              b.setAttribute("aria-current", +b.dataset.i === now);
+            });
+            $(".vd-copy", nav).textContent = at(point);
+          }
+        }
+        function reveal(i) {
+          open = true;
+          point = clamp(i, 1, n);
+          refresh();
+          if (kind === "b") {
+            const l = $(".vb-list", nav),
+              b = $('[data-i="' + point + '"]', l);
+            l.scrollTop =
+              b.offsetTop - l.offsetTop - (l.clientHeight - b.offsetHeight) / 2;
+          }
+        }
+        function hide() {
+          pinned = false;
+          held = false;
+          open = false;
+          point = now;
+          refresh();
+        }
+        function jump(i) {
+          now = clamp(i, 1, n);
+          view.scrollTop = turns[now - 1].offsetTop;
+          live.textContent = num(now) + ". " + at(now);
+          hide();
+        }
+        if (kind === "a") {
+          nav.tabIndex = 0;
+          nav.setAttribute("role", "slider");
+          nav.setAttribute("aria-orientation", "vertical");
+          nav.setAttribute("aria-valuemin", 1);
+          nav.setAttribute("aria-valuemax", n);
+          nav.innerHTML =
+            '<div class="va-track"></div><div class="va-thumb"></div><div class="va-pointer during"></div><div class="va-tip float during"></div>';
+        } else if (kind === "b") {
+          nav.innerHTML =
+            '<div class="vb-panel float during"><div class="vb-head">Your messages<span class="position">' +
+            n +
+            '</span></div><div class="vb-list">' +
+            data
+              .map(
+                ([p], k) =>
+                  '<button class="vb-row" data-i="' +
+                  (k + 1) +
+                  '"><b>' +
+                  (k + 1) +
+                  "</b><span>" +
+                  p +
+                  "</span></button>",
+              )
+              .join("") +
+            "</div></div>" +
+            button(
+              "Browse prompts",
+              svg("M7 5h10M7 10h10M7 15h7M3 5h.2M3 10h.2M3 15h.2"),
+              "trigger vb-icon",
+            );
+        } else if (kind === "c") {
+          nav.innerHTML =
+            button("Earlier prompts", svg("m5 12 5-5 5 5"), "vc-shift vc-up") +
+            '<div class="vc-map"></div>' +
+            button("Later prompts", svg("m5 8 5 5 5-5"), "vc-shift vc-down") +
+            '<div class="vc-tip float during"></div>';
+        } else {
+          nav.innerHTML =
+            '<div class="vd-panel float during"><div class="vd-header"><span class="vd-range"></span><div>' +
+            button("Previous 20", prev, "vd-prev") +
+            button("Next 20", next, "vd-next") +
+            '</div></div><div class="vd-matrix"></div><div class="vd-copy"></div></div>' +
+            button("Browse by number", "", "trigger vd-count");
+        }
+        const pick = (e) =>
+          clamp(
+            1 + Math.floor((n * (e.clientY - rect().top)) / rect().height),
+            1,
+            n,
+          );
+        nav.onpointerenter = (e) => {
+          if (e.pointerType !== "touch" && !open)
+            reveal(kind === "a" ? pick(e) : now);
+        };
+        nav.onpointermove = (e) => {
+          if (e.pointerType === "touch" && !held) return;
+          const b = e.target.closest("[data-i]"),
+            i = kind === "a" ? pick(e) : b ? +b.dataset.i : null;
+          if (i && (!open || point !== i)) {
+            point = i;
+            open = true;
+            refresh();
+          } else if (!open && e.target.closest(".trigger")) reveal(now);
+        };
+        nav.onpointerleave = () => {
+          if (!pinned && !held && !nav.matches(":has(:focus-visible)")) hide();
+        };
+        nav.onpointerdown = (e) => {
+          if (kind === "a") {
+            held = true;
+            nav.setPointerCapture(e.pointerId);
+            reveal(pick(e));
+          }
+        };
+        nav.onpointerup = (e) => {
+          if (held) {
+            held = false;
+            jump(pick(e));
+          }
+        };
+        nav.onpointercancel = hide;
+        nav.onclick = (e) => {
+          const b = e.target.closest("button");
+          if (!b) return;
+          if (b.classList.contains("trigger")) {
+            if (pinned || (e.pointerType === "touch" && open)) {
+              hide();
+              return;
+            }
+            pinned = true;
+            reveal(open ? point : now);
+            if (!e.detail)
+              $('[data-i="' + point + '"]', nav)?.focus({
+                preventScroll: true,
+              });
+          } else if (b.dataset.i) {
+            jump(+b.dataset.i);
+            if (!e.detail)
+              ($(".trigger", nav) || view).focus({ preventScroll: true });
+          } else if (b.classList.contains("vd-prev")) reveal(start - 20);
+          else if (b.classList.contains("vd-next")) reveal(start + 20);
+          else if (b.classList.contains("vc-up")) reveal(start - 1);
+          else if (b.classList.contains("vc-down")) reveal(start + count);
+        };
+        nav.onkeydown = (e) => {
+          if (e.key === "Escape") {
+            hide();
+            ($(".trigger", nav) || view).focus({ preventScroll: true });
+            return;
+          }
+          if ((e.key === "Enter" || e.key === " ") && kind === "a") {
+            e.preventDefault();
+            jump(point);
+            return;
+          }
+          const inc = kind === "d" ? 5 : 1;
+          const moves = {
+            ArrowDown: inc,
+            ArrowUp: -inc,
+            ArrowLeft: -1,
+            ArrowRight: 1,
+            PageUp: -10,
+            PageDown: 10,
+            Home: 1 - point,
+            End: n - point,
+          };
+          if (!Object.hasOwn(moves, e.key)) return;
+          e.preventDefault();
+          reveal(point + moves[e.key]);
+          $('[data-i="' + point + '"]', nav)?.focus({ preventScroll: true });
+        };
+        nav.onfocusin = (e) => {
+          if (
+            e.target.matches("[data-i]") &&
+            e.target.matches(":focus-visible")
+          ) {
+            point = +e.target.dataset.i;
+            open = true;
+            refresh();
+          } else if (kind === "a" && nav.matches(":focus-visible"))
+            reveal(point);
+        };
+        nav.onfocusout = (e) => {
+          if (e.relatedTarget && !nav.contains(e.relatedTarget)) hide();
+        };
+        nav.onwheel = (e) => {
+          if (!["a", "c"].includes(kind)) return;
+          e.preventDefault();
+          const step = Math.sign(e.deltaY);
+          if (step) reveal(point + step);
+        };
+        view.onscroll = () => {
+          const top = view.scrollTop + 2;
+          let i = turns.findLastIndex((t) => t.offsetTop <= top) + 1;
+          if (i && now !== i) {
+            now = i;
+            if (!open) point = now;
+            refresh();
+          }
+        };
+        stage.onpointerdown = (e) => {
+          if (!nav.contains(e.target)) hide();
+        };
+        function reset(show) {
+          pinned = false;
+          now = n === 100 ? 48 : 2;
+          view.scrollTop = turns[now - 1].offsetTop;
+          if (show) reveal(n === 100 ? 50 : 3);
+          else hide();
+        }
+        function resize() {
+          if (stage.offsetWidth) {
+            view.scrollTop = turns[now - 1].offsetTop;
+            refresh();
+          }
+        }
+        reset(demo);
+        return { reset, resize, hide, stage };
+      }
+      function mount() {
+        instances = $$(".preview").map(build);
+      }
+      function state(show) {
+        demo = show;
+        $$(".segments button").forEach((b, i) =>
+          b.setAttribute("aria-pressed", i === Number(show)),
+        );
+        instances.forEach((t) => t.reset(show));
+      }
+      $$(".segments button").forEach(
+        (b, i) => (b.onclick = () => state(i === 1)),
+      );
+      $("#length").onchange = (e) => {
+        data = e.target.value === "4" ? shortData : longData;
+        mount();
+      };
+      function zoom(btn) {
+        const section = btn.closest(".variant");
+        const large = section.classList.toggle("wide");
+        btn.setAttribute("aria-expanded", large);
+        $("span", btn).textContent = large ? "Compare all" : "Expand";
+        instances.forEach((t) => t.resize());
+        section.scrollIntoView({ block: "nearest" });
+      }
+      $$(".enlarge").forEach((btn) => (btn.onclick = () => zoom(btn)));
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !e.target.closest(".nav")) {
+          const b = $(".wide .enlarge");
+          if (b) zoom(b);
+          else instances.forEach((t) => t.hide());
+        }
+      });
+      window.addEventListener("resize", () =>
+        instances.forEach((t) => t.resize()),
+      );
+      mount();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,40 @@
+<!-- {{TITLE}} · {{SOURCE}} · {{DATE}} -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{TITLE}} · Omnyo</title>
+    <style>
+*{box-sizing:border-box}body{--paper:oklch(.997 .002 268);--ink:oklch(.25 .012 268);--soft:oklch(.48 .01 268);--rule:color-mix(in oklch,var(--ink) 14%,var(--paper));margin:0;background:var(--paper);color:var(--ink);font:15px/1.48 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,select{font:inherit;color:inherit;cursor:pointer}button{background:none;border:none;padding:0}button:focus-visible,select:focus-visible{outline:2px solid currentColor;outline-offset:2px}main{max-width:1460px;margin:auto;padding:32px clamp(20px,4vw,60px) 48px}.meta,.mast,.label,.title,.controls{display:flex;align-items:center}.meta,.mast,.title{justify-content:space-between;gap:14px}.meta{font-size:12px;color:var(--soft);border-bottom:1px solid var(--rule);padding-bottom:16px;flex-wrap:wrap}.label{gap:10px}.brand{font-weight:620;font-size:15px;letter-spacing:-.4px;color:var(--ink)}.mast{margin:28px 0 34px;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:clamp(29px,3.2vw,42px);line-height:1.13;letter-spacing:-.048em;font-weight:625}header p{margin-top:8px;color:var(--soft)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 26px}.variant{min-width:0}h2{font-size:19px;letter-spacing:-.035em;font-weight:615}.letter{font-size:13px;font-weight:620;color:var(--paper);background:var(--ink);width:25px;height:25px;border-radius:8px;display:grid;place-items:center}.trade{color:var(--soft);font-size:14px;margin:6px 0 14px}.preview{border-radius:16px;overflow:hidden;position:relative;background:#0e0e10;color:#eaeaed;isolation:isolate}.analysis{font-size:13px;color:var(--soft);margin-top:12px;max-width:72ch}.decision{border-top:1px solid var(--rule);margin-top:36px;padding:24px 0 0;display:grid;grid-template-columns:repeat(4,1fr);gap:20px;font-size:14px}.decision strong{display:block;margin-bottom:4px}.decision p{color:var(--soft)}
+@media(max-width:980px){.grid{grid-template-columns:1fr}.decision{grid-template-columns:1fr 1fr}main{max-width:760px}}@media(max-width:570px){main{padding:18px 14px 36px}.meta{gap:6px}.mast{margin:22px 0}.trade{font-size:13px}.grid{gap:30px}.decision{grid-template-columns:1fr}}@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+{{EXTRA_CSS}}
+</style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="meta">
+          <div class="label">
+            <span class="brand">Omnyo</span><span>/</span
+            ><span>{{SURFACE}}</span>
+          </div>
+          <div class="label">
+            <span>{{SOURCE}}</span><span>·</span><time>{{DATE}}</time>
+          </div>
+        </div>
+        <div class="mast">
+          <div>
+            <h1>{{TITLE}}</h1>
+            <p>{{SUBTITLE}}</p>
+          </div>
+          <div class="controls">{{CONTROLS}}</div>
+        </div>
+      </header>
+      <div class="grid">{{VARIANTS}}</div>
+      <footer class="decision">{{DECISION}}</footer>
+    </main>
+    {{SCRIPT}}
+  </body>
+</html>
