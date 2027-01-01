@@ -2,6 +2,7 @@ import {
   PREVIEW_PLAN_HEADER,
   isPreviewScript,
 } from "@omnyo/host-daemon-contract/preview-javascript";
+import type { PreparedAsset } from "./playground-analysis.js";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { WebSocket, type RawData } from "ws";
@@ -20,11 +21,12 @@ interface PreviewTarget {
 }
 
 interface PreviewHostTransportOptions {
-  preparedJavaScript?(
+  preparedAsset?(
     previewId: string,
     runId: string,
     bytes: Buffer,
-  ): string | undefined;
+    kind: "js" | "css",
+  ): PreparedAsset | undefined;
   logger?: Pick<import("../logger.js").HostDaemonLogger, "info">;
   getTarget(previewId: string, runId: string): Promise<PreviewTarget>;
   validateRun(previewId: string, runId: string): Promise<void>;
@@ -195,27 +197,51 @@ export class PreviewHostTransport {
           }
 
           const bytes = Buffer.concat(chunks);
+          let compressed: string | undefined;
+
+          const script = isPreviewScript(input.path);
+
+          const style =
+            !input.path.includes("?") && /-[\w-]{8,64}\.css$/u.test(input.path);
 
           // SAFETY: Append private metadata after the upstream allowlist. Never relay an application's own analysis.
           if (
             input.method === "GET" &&
             response.statusCode === 200 &&
-            isPreviewScript(input.path) &&
+            (script || style) &&
             responseHeaders.length < 128
           ) {
-            const plan = this.options.preparedJavaScript?.(
+            const asset = this.options.preparedAsset?.(
               input.previewId,
               input.runId,
               bytes,
+              script ? "js" : "css",
             );
 
-            if (plan) responseHeaders.push([PREVIEW_PLAN_HEADER, plan]);
+            if (asset) {
+              if (script && asset.plan)
+                responseHeaders.push([PREVIEW_PLAN_HEADER, asset.plan]);
+
+              // SAFETY: Only a digest match in this run can supply a compressed body.
+              if (
+                asset.brotliBase64 &&
+                responseHeaders.length < 128 &&
+                response.headers["content-encoding"] === undefined &&
+                response.headers["content-range"] === undefined &&
+                !/\bno-transform\b/iu.test(
+                  response.headers["cache-control"] ?? "",
+                )
+              ) {
+                responseHeaders.push(["content-encoding", "br"]);
+                compressed = asset.brotliBase64;
+              }
+            }
           }
 
           resolve({
             status: response.statusCode ?? 502,
             headers: responseHeaders,
-            bodyBase64: bytes.toString("base64"),
+            bodyBase64: compressed ?? bytes.toString("base64"),
           });
         });
       });

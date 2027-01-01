@@ -46,16 +46,18 @@ import {
   type SidebarScope,
 } from "@/components/sidebar/sidebarScope";
 
-const [threadListApp, accountUsageApp] = await Promise.all([
-  loadPluginAppDefinition(
-    import.meta.glob<unknown>(
-      "../../../standalone-plugins/chat-topics/app.tsx",
+function loadShellPlugins() {
+  return Promise.all([
+    loadPluginAppDefinition(
+      import.meta.glob<unknown>(
+        "../../../standalone-plugins/chat-topics/app.tsx",
+      ),
     ),
-  ),
-  loadPluginAppDefinition(
-    import.meta.glob<unknown>("../../../plugins/account-usage/app.tsx"),
-  ),
-]);
+    loadPluginAppDefinition(
+      import.meta.glob<unknown>("../../../plugins/account-usage/app.tsx"),
+    ),
+  ]);
+}
 
 const PROJECT_ICON_CACHE_KEY_PREFIX = "omnyo.sidebar.project-icon:v2:";
 
@@ -67,10 +69,9 @@ function StoryPluginPage() {
   );
 }
 
-function shellPluginRegistrations(): ReadonlyMap<
-  string,
-  PluginRegistrationSet
-> {
+function shellPluginRegistrations([threadListApp, accountUsageApp]: Awaited<
+  ReturnType<typeof loadShellPlugins>
+>): ReadonlyMap<string, PluginRegistrationSet> {
   const threadList = collectPluginAppRegistrations(threadListApp);
   const accountUsage = collectPluginAppRegistrations(accountUsageApp);
   const navPanelPlugins = new Map<string, PluginRegistrationSet>();
@@ -113,8 +114,10 @@ function shellPluginRegistrations(): ReadonlyMap<
   ]);
 }
 
-function registerShellPlugins(): () => void {
-  const registrations = shellPluginRegistrations();
+function registerShellPlugins(
+  plugins: Awaited<ReturnType<typeof loadShellPlugins>>,
+): () => void {
+  const registrations = shellPluginRegistrations(plugins);
 
   for (const [pluginId, registration] of registrations) {
     setPluginSlotRegistrations(pluginId, registration);
@@ -159,12 +162,14 @@ function forgetFixtureProjectIcons(): void {
 interface ShellStoryFixturesProps {
   scope: SidebarScope;
   routePath: string;
+  loadPluginsAfter?: Promise<void>;
   children: ReactNode;
 }
 
 export function ShellStoryFixtures({
   scope,
   routePath,
+  loadPluginsAfter,
   children,
 }: ShellStoryFixturesProps) {
   const queryClient = useQueryClient();
@@ -172,6 +177,7 @@ export function ShellStoryFixtures({
   const navigate = useNavigate();
   const [ready, setReady] = useState(false);
   const routedRef = useRef(false);
+  const [failed, setFailed] = useState(false);
 
   useLayoutEffect(() => {
     queryClient.setQueryData(
@@ -192,7 +198,6 @@ export function ShellStoryFixtures({
       pageParams: [0],
     });
     forgetFixtureProjectIcons();
-    markPluginFrontendsSettled();
 
     const restores = [
       installStoryRealtimeConnected(),
@@ -203,16 +208,39 @@ export function ShellStoryFixtures({
       }),
       installStoryHostFiles(SHELL_STORY_HOST_FILES),
       installStoryProjectFileImages(SHELL_STORY_PROJECT_FILE_IMAGES),
-      registerShellPlugins(),
     ];
 
     store.set(sidebarScopeAtom, scope);
-    setReady(true);
+    // INVARIANT: Ordinary stories wait for registered slots. The sample mounts the sidebar frame first.
+    let active = true;
+
+    if (loadPluginsAfter) setReady(true);
+
+    async function install() {
+      if (loadPluginsAfter) await loadPluginsAfter;
+
+      if (!active) return;
+      const plugins = await loadShellPlugins();
+
+      if (!active) return;
+      restores.push(registerShellPlugins(plugins));
+      markPluginFrontendsSettled();
+      setReady(true);
+    }
+
+    void install().catch(() => {
+      if (!active) return;
+      markPluginFrontendsSettled();
+      setReady(true);
+      setFailed(true);
+    });
 
     return () => {
+      active = false;
+
       for (const restore of restores.reverse()) restore();
     };
-  }, [queryClient, scope, store]);
+  }, [loadPluginsAfter, queryClient, scope, store]);
 
   useEffect(() => {
     if (routedRef.current) return;
@@ -220,5 +248,14 @@ export function ShellStoryFixtures({
     void navigate(routePath, { replace: true });
   }, [navigate, routePath]);
 
-  return ready ? children : null;
+  return ready ? (
+    <>
+      {failed && (
+        <div role="alert">
+          Sidebar controls failed to load. Reload to try again.
+        </div>
+      )}
+      {children}
+    </>
+  ) : null;
 }

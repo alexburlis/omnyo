@@ -1,4 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { SheetDurationContext } from "@omnyo/shared-ui/responsive-overlay";
 import { GlassLens } from "@/components/ui/glass-lens";
 import { ComposerTimingContext } from "@/components/promptbox/ComposerBannerStack";
@@ -79,6 +80,15 @@ const bindings: Partial<Record<SettingKey, string>> = {
   rowPadding: "--op-row-padding",
   panelPadding: "--op-panel-padding",
 };
+
+// INVARIANT: Only the prototype uses app tooltips. Keep the portal runtime out of the editor entry.
+export function StandalonePreview() {
+  return (
+    <TooltipProvider>
+      <Preview standalone />
+    </TooltipProvider>
+  );
+}
 
 export function Preview({ standalone = false }: { standalone?: boolean }) {
   const snapshot = useSyncExternalStore(subscribe, readFrame);

@@ -960,7 +960,10 @@ describe("CommandPalette", () => {
         message.parentElement?.querySelector('[data-icon="MessageSquare"]'),
       ).not.toBeNull();
       const palette = screen.getByTestId("command-palette");
-      expect(within(palette).queryByText("New chat")).toBeNull();
+      // INVARIANT: Activity keeps the inactive command list in the DOM. Thread search must expose no New chat button or option.
+      expect(
+        within(palette).queryByRole("button", { name: "New chat" }),
+      ).toBeNull();
       expect(screen.queryByRole("option")).toBeNull();
       const results = screen.getByRole("listbox", { name: "Threads" });
       expect(within(results).queryAllByRole("group")).toHaveLength(0);

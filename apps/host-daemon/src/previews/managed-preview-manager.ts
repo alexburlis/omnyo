@@ -264,11 +264,16 @@ export class ManagedPreviewManager {
     return operation;
   }
 
-  preparedJavaScript(previewId: string, runId: string, bytes: Buffer) {
+  preparedAsset(
+    previewId: string,
+    runId: string,
+    bytes: Buffer,
+    kind: "js" | "css",
+  ) {
     const run = this.runs.get(previewId);
 
     if (run?.runId === runId && !run.stopping && childIsRunning(run.child))
-      return run.analysis?.lookup(bytes);
+      return run.analysis?.lookup(bytes, kind);
 
     return undefined;
   }
