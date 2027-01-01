@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { checkInbox } from "./inbox.mjs";
 import { checkRowActions } from "./row-actions.mjs";
 
 /**
@@ -116,6 +117,7 @@ const browser = await chromium.launch({
 });
 
 try {
+  await checkInbox(browser, url, expect);
   await checkRowActions(browser, url, expect);
 
   const page = await browser.newPage({
@@ -427,6 +429,35 @@ try {
   const search = preview.getByLabel("Search chats");
   const rows = preview.locator("[data-sidebar-thread-id]");
   await expect(rows).toHaveCount(8);
+  const headings = preview.locator(".ctf-heading button[aria-expanded]");
+  await expect(headings).toHaveCount(5);
+
+  for (const header of await headings.all()) {
+    const [label, arrow, count] = await header.evaluate((button) =>
+      Array.from(button.children, (node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+
+        return { x, right: x + width, center: y + height / 2 };
+      }),
+    );
+
+    assert(Math.abs(label.center - arrow.center) < 1);
+    assert(Math.abs(label.center - count.center) < 1);
+    assert(label.right <= arrow.x && arrow.right < count.x);
+  }
+
+  const working = headings.filter({ hasText: "Working" });
+  const activeRow = rows.filter({ hasText: "Offline map tiles" });
+  const mark = activeRow.locator('[data-tone="active"]');
+  await expect(mark).toBeVisible();
+  const badgeBox = await activeRow.locator(".ctf-row-project").boundingBox();
+  assert(badgeBox.x + badgeBox.width < (await mark.boundingBox()).x);
+  await working.click();
+  await expect(working).toHaveAttribute("aria-expanded", "false");
+  await expect(activeRow).toBeHidden();
+  await working.press("Enter");
+  await expect(activeRow).toBeVisible();
+
   await search.fill("offline");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("Offline map tiles");
@@ -660,6 +691,17 @@ try {
 
         return [transform, rotate];
       });
+
+    if (
+      await mark.evaluate(
+        () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+      )
+    ) {
+      await expect(mark).toHaveCSS("animation-name", "none");
+      await expect(mark).toHaveCSS("transform", "none");
+
+      return;
+    }
 
     const first = await angle();
     await expect.poll(angle).not.toEqual(first);
@@ -1122,8 +1164,13 @@ try {
       await checkStrip();
       await archive.click();
     } else {
+      const compactBandHeight = (await band.boundingBox()).height;
       await original.click();
       await expect(preview.locator("[data-preview-archive-row]")).toBeVisible();
+      await expect
+        .poll(async () => (await band.boundingBox()).height)
+        .toBeGreaterThan(compactBandHeight);
+      await settled();
       const originalHeight = (await band.boundingBox()).height;
       await expect(dismiss).toHaveCount(0);
       await original.click();

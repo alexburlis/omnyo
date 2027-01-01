@@ -25,7 +25,7 @@ async function assertBackdrop(page, controls) {
   );
 
   const empty = await capture(
-    "[data-queued-message-actions] { opacity: 0 !important }",
+    "[data-queued-message-actions] { visibility: hidden !important }",
   );
 
   assert(!withIcons.equals(visible), "Missing action icons");

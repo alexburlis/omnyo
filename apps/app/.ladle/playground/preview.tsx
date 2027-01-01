@@ -126,7 +126,9 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
       {settings.refraction === 1 && <GlassLens />}
       <ComposerTimingContext.Provider value={settings}>
         <Scene
-          composer={composerSample(composer)}
+          composer={composerSample(
+            composer || new URLSearchParams(location.search).get("composer"),
+          )}
           compactLayout={layout === "compact"}
           settings={settings}
           replay={Number(replay) || 0}
