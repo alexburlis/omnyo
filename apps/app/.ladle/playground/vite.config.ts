@@ -11,7 +11,19 @@ export default defineConfig({
   base: "./",
   publicDir: false,
   cacheDir: resolve(app, "node_modules/.vite/playground"),
-  plugins: [sharedUiEnvSeam(), react(), tailwindcss()],
+  plugins: [
+    sharedUiEnvSeam(),
+    react(),
+    tailwindcss(),
+    {
+      name: "omnyo-playground-connection",
+      configureServer(server) {
+        server.ws.on("playground:check", (_data, client) =>
+          client.send("playground:ready"),
+        );
+      },
+    },
+  ],
   resolve: {
     conditions: ["source", "module", "browser", "development|production"],
     dedupe: ["react", "react-dom"],

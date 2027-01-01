@@ -19,7 +19,9 @@ detail behind them. When the two disagree, the code is right; fix the page.
 
 Run `pnpm design:play` from the repository root and open
 [the playground](http://127.0.0.1:61019/). This starts a loopback-only Vite
-server with hot reload. Leave it running while editing the checkout.
+server with hot reload. **Live** means the editor has heard back from the
+local Vite server. **Disconnected** means the connection dropped. A
+**Static build** only contains the files from the time of the build.
 
 - **Current app** opens by default. It mounts the app's route tree, styles,
   sidebar plugins, timeline and composer against local sample data. Select

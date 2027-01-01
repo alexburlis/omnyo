@@ -447,3 +447,32 @@
     font-size: 11px;
   }
 }
+
+.lab-connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.lab-connection::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.lab-connection[data-state="Live"]::before {
+  background: var(--success-foreground);
+}
+.lab-connection[data-state="Disconnected"] {
+  color: var(--attention);
+}
+@media (max-width: 380px) {
+  .lab-source-note {
+    max-width: 116px;
+    text-align: end;
+  }
+}

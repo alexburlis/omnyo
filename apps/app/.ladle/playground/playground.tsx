@@ -178,6 +178,50 @@ type CopyStatus =
   | { kind: "copied"; action: CopyAction }
   | { kind: "manual"; text: string };
 
+function ConnectionStatus() {
+  const [status, setStatus] = useState(
+    import.meta.hot ? "Connecting" : "Static build",
+  );
+
+  useEffect(() => {
+    const hot = import.meta.hot;
+
+    if (!hot) return;
+    const offline = () => setStatus("Disconnected");
+    const timeout = window.setTimeout(offline, 5000);
+
+    const ready = () => {
+      window.clearTimeout(timeout);
+      setStatus("Live");
+    };
+
+    hot.on("playground:ready", ready);
+    hot.on("vite:ws:disconnect", offline);
+    hot.send("playground:check");
+
+    return () => {
+      window.clearTimeout(timeout);
+      hot.off("playground:ready", ready);
+      hot.off("vite:ws:disconnect", offline);
+    };
+  }, []);
+
+  return (
+    <span
+      className="lab-connection"
+      role="status"
+      data-state={status}
+      title={
+        status === "Live"
+          ? "Following the local checkout"
+          : "Live updates are unavailable"
+      }
+    >
+      {status}
+    </span>
+  );
+}
+
 export function Playground({ standalone = false }: { standalone?: boolean }) {
   const [switched, setSwitched] = useState(false);
 
@@ -266,6 +310,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
             <Icon name="SlidersHorizontal" aria-hidden />
           </span>
           Design playground
+          {standalone && <ConnectionStatus />}
         </h1>
         {standalone && (
           <div className="lab-devices lab-views" role="group" aria-label="View">
@@ -359,7 +404,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
             {current ? (
               <div className="lab-actions">
                 <span className="lab-source-note">
-                  Local source · Sample data
+                  Local checkout · Sample data
                 </span>
                 {device === "phone" && (
                   <Button
