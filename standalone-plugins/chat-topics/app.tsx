@@ -1408,6 +1408,7 @@ function ChatList(props: PluginThreadListProps) {
     now,
   ]);
 
+  const foldState = useMemo(() => ({ folds, expanded }), [folds, expanded]);
   const motionOrder = useMemo(() => items.map((item) => item.key).join("\n"), [items]);
 
   useEffect(() => {
@@ -1744,6 +1745,7 @@ function ChatList(props: PluginThreadListProps) {
               <ListMotion
                 scopeKey={scopeKey}
                 activeId={effectiveActiveThreadId}
+                foldState={foldState}
                 motionOrder={motionOrder}
                 orderFrozen={orderFreeze.frozen}
                 className="ct-space"

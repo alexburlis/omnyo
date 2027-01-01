@@ -1517,7 +1517,25 @@ try {
       }),
     );
     const feed = page.locator("[data-feed]");
+
+    const checkCounts = async (headers) => {
+      const first = headers.first();
+      const counts = headers.locator(".ct-count");
+      await page.mouse.move(900, 760);
+      assert.ok((await counts.count()) > 1);
+      assert.equal(await headers.locator(".ct-count:visible").count(), 0);
+      assert.match(await first.getAttribute("aria-label"), /\d+ chats?/);
+      const before = await first.locator(".ct-section-name").boundingBox();
+      await first.hover();
+      assert.equal(await headers.locator(".ct-count:visible").count(), 1);
+      assert.equal(await first.locator(".ct-count").isVisible(), true);
+      assert.deepEqual(await first.locator(".ct-section-name").boundingBox(), before);
+      await page.mouse.move(900, 760);
+      assert.equal(await headers.locator(".ct-count:visible").count(), 0);
+    };
+
     const headers = feed.locator(".ct-section");
+    await checkCounts(headers);
     const waiting = headers.filter({ hasText: "Waiting" });
     const hint = waiting.locator(".ctf-wait-whisper");
 
@@ -1618,7 +1636,8 @@ try {
           machines: measure(".ct-remote-machine", "right"),
           times: measure(".ct-age, .ctf-wait-time", "right"),
           labels: measure(".ct-section-name", "left"),
-          titles: measure(".ctf-title", "left"),
+          titles: measure(".ctf-row-main:not(:has(> .ct-kids)) .ctf-title", "left"),
+          parentTitles: measure(".ctf-row-main:has(> .ct-kids) .ctf-title", "left"),
           childTitles: measure(".ctf-kid-title", "left"),
           headings: measure(".ct-section"),
           rows: measure(".ctf-row-surface"),
@@ -1632,7 +1651,8 @@ try {
           machines: [16, 16, 16, 16],
           times: [16, 16, 16, 16],
           labels: [16, 16, 16, 16],
-          titles: [53, 53, 53, 53, 53, 53],
+          titles: [43, 43, 43, 43, 43],
+          parentTitles: [53],
           childTitles: [79, 79],
           headings: [28, 28, 28, 28],
           rows: [34, 34, 34, 34, 34, 34],
@@ -1737,6 +1757,20 @@ try {
     const project = page.locator('[data-sidebar-thread-id="active"]');
 
     await project.locator(".ct-remote-machine").waitFor();
+    await checkCounts(page.locator(".ct-section"));
+
+    const titleInset = (id) =>
+      page
+        .locator(`[data-sidebar-thread-id="${id}"] .ct-row-title`)
+        .evaluate(
+          (title) =>
+            title.getBoundingClientRect().left -
+            title.closest(".ct-list").getBoundingClientRect().left,
+        );
+
+    assert.equal(await titleInset("extra-0"), 34);
+    assert.equal(await titleInset("human"), 16);
+    checks.push("Only the hovered category shows a count, and plain chats align with the heading");
 
     const inset = (item) =>
       item.evaluate(
@@ -3169,7 +3203,7 @@ try {
 
       assert.equal(rest.moving, !rest.reduce, label + " respects motion preference");
       assert.equal(rest.running, !rest.reduce, label + " only runs with motion");
-      assert.equal(rest.opacity, "1", label + " working opacity");
+      assert.equal(rest.opacity, "0.5", label + " working opacity");
       assert.equal(await current.locator(".ct-age").count(), 0, label + " spinner replaces age");
       assert.ok(rest.left < rest.title, label + " spinner leads the title");
       await current.hover({ position: { x: 30, y: 10 } });
@@ -3366,6 +3400,7 @@ try {
           arc: Boolean(rim.querySelector(".ctf-orbit-svg path")),
           timing: getComputedStyle(rim).animationTimingFunction,
           thickness: rim.querySelector(".ctf-orbit-svg path").getAttribute("stroke-width"),
+          surface: getComputedStyle(rim.closest(".ctf-row-surface")).opacity,
           opacity: getComputedStyle(rim).opacity,
           icon: getComputedStyle(icon).opacity,
           title: getComputedStyle(title).opacity,
@@ -3383,7 +3418,8 @@ try {
       arc: true,
       timing: "linear",
       thickness: "1.25",
-      opacity: "0.85",
+      surface: "0.5",
+      opacity: "1",
       icon: "1",
       title: "1",
       moving: true,
@@ -3472,6 +3508,13 @@ try {
     );
     const completed = page.locator('[data-feed-row="active"] .ctf-orbit-done');
     await completed.waitFor();
+    assert.equal(
+      await completed.evaluate(
+        (mark) => getComputedStyle(mark.closest(".ctf-row-surface")).opacity,
+      ),
+      "1",
+      "The whole row returns to full opacity on completion",
+    );
     assert.equal(await orbit.count(), 0, "The spinner stops on completion");
     await completed.waitFor({ state: "detached" });
     assert.equal(
@@ -5139,9 +5182,44 @@ try {
       "Project Working starts expanded",
     );
     await row("active").waitFor({ state: "visible" });
+    // Supply host motion tokens so an accidental chevron transition runs in the fixture.
+    await page.addStyleTag({
+      content: ":root { --motion-duration-fast: 150ms; --motion-ease-smooth: ease; }",
+    });
+
+    const checkInstantFold = async (toggle) => {
+      const frames = await toggle.evaluate(async (button) => {
+        const samples = [];
+
+        for (let i = 0; i < 4; i++) {
+          button.click();
+          await new Promise(requestAnimationFrame);
+          const list = button.closest(".ct-list");
+          samples.push({
+            expanded: button.getAttribute("aria-expanded"),
+            active: Boolean(list.querySelector('[data-sidebar-thread-id="active"]')),
+            layers: list.querySelectorAll(".ct-departure, .ct-highlight").length,
+            moving: list
+              .getAnimations({ subtree: true })
+              .filter((animation) =>
+                animation.effect.target.matches(".ct-section-fold, .ctf-row, .ctf-group, .ct-row"),
+              ).length,
+          });
+        }
+
+        return samples;
+      });
+
+      for (const [index, frame] of frames.entries()) {
+        const open = index % 2 === 1;
+        assert.deepEqual(frame, { expanded: String(open), active: open, layers: 0, moving: 0 });
+      }
+    };
+
+    await checkInstantFold(page.locator('.ct-section[data-section="run"]'));
     const runningIds = ["active", ...Array.from({ length: 6 }, (_, index) => `extra-${index}`)];
     await page.evaluate(() => globalThis.__rowInteractions.append(6));
-    await setScope({ kind: "inbox" }, null);
+    await setScope({ kind: "inbox" }, "active");
     await supplyInbox(
       fixtureInbox({
         running: runningIds.map((id) => inboxEntry(id, { title: id, view: "running", card: null })),
@@ -5171,6 +5249,11 @@ try {
     await assertAllRunning();
     assert.equal(await regular.isVisible(), true, "Working opens alongside the other groups");
     await page.locator('[data-feed-section="inbox"] [data-feed-row="human"]').waitFor();
+
+    await checkInstantFold(running);
+    checks.push(
+      "Project and Inbox folds settle on the first frame without selection or row motion",
+    );
 
     const motionKeys = await page
       .locator("[data-feed] [data-chat-motion-key]")

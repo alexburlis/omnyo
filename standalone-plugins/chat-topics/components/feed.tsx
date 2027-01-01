@@ -246,8 +246,6 @@ const FEED_SECTION: Readonly<Record<InboxSectionKey, string>> = {
 
 const EVENT_MAX = 60;
 
-const ARRIVE_MS = 600;
-
 function formatFailedOutcomeNotice(
   outcome: Extract<InboxOutcome, { kind: "failed" }> | undefined,
 ): string {
@@ -2487,20 +2485,10 @@ export function InboxFeed({
   );
 
   const groupDrag = useSectionDrag<InboxGroupKey>(!touch, moveGroup);
-  const [arriving, setArriving] = useState<InboxGroupKey | InboxSectionKey | null>(null);
-
   const glance = useGlanceCards();
-
-  useEffect(() => {
-    if (arriving === null) return;
-    const timer = setTimeout(() => setArriving(null), ARRIVE_MS);
-
-    return () => clearTimeout(timer);
-  }, [arriving]);
 
   const toggleSection = (key: InboxFoldKey, open: boolean) => {
     orderFreeze.flushForUserAction();
-    setArriving(open ? null : key);
 
     if (key === "waiting" && open) setPeekedWaitKey(null);
 
@@ -4160,6 +4148,11 @@ export function InboxFeed({
     return entries;
   }, [rowsBySection.waiting, mixedWaits, estimateRowHeight, isRowPinned]);
 
+  const foldState = useMemo(
+    () => ({ isSectionFolded, runningExpanded, expanded }),
+    [isSectionFolded, runningExpanded, expanded],
+  );
+
   const motionOrder = useMemo(() => {
     const sectionEntries: Record<InboxSectionKey, readonly VirtualSectionEntry[]> = {
       need: needEntries,
@@ -4243,8 +4236,6 @@ export function InboxFeed({
     busyFamilies,
   );
 
-  const arrive = (key: InboxGroupKey | InboxSectionKey) => (arriving === key ? "" : undefined);
-
   const toolbar = (
     <>
       {notice === null ? null : (
@@ -4316,23 +4307,13 @@ export function InboxFeed({
   };
 
   const needsList = (): ReactNode => (
-    <div
-      ref={sectionContainersRef.current.need}
-      className="ctf-section"
-      data-open
-      data-arrive={arrive("need")}
-    >
+    <div ref={sectionContainersRef.current.need} className="ctf-section" data-open>
       {renderSection("need", needEntries, renderMemberEntry)}
     </div>
   );
 
   const failedList = (): ReactNode => (
-    <div
-      ref={sectionContainersRef.current.failed}
-      className="ctf-section"
-      data-open
-      data-arrive={arrive("failed")}
-    >
+    <div ref={sectionContainersRef.current.failed} className="ctf-section" data-open>
       {renderSection("failed", failedEntries, renderMemberEntry)}
     </div>
   );
@@ -4388,7 +4369,6 @@ export function InboxFeed({
         className="ctf-section"
         data-feed-section={FEED_SECTION[key]}
         data-open={open}
-        data-arrive={arrive(key) ?? arrive(inboxGroupOf(key))}
         aria-label={`${INBOX_SECTION_LABEL[key]}, ${counts[key]}`}
       >
         {heading && (
@@ -4480,6 +4460,7 @@ export function InboxFeed({
       <ListMotion
         scopeKey="inbox"
         activeId={effectiveActiveThreadId}
+        foldState={foldState}
         motionOrder={motionOrder}
         orderFrozen={orderFreeze.frozen}
         className="ctf"
