@@ -1,3 +1,5 @@
+import { ThreadSurfaceOverridesContext } from "@/lib/thread-actions/thread-surface-overrides";
+import { useContext } from "react";
 import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import {
   useDefaultMachineId,
@@ -753,6 +755,7 @@ function ThreadArchiveHeaderButton({
 }) {
   const { data: thread } = useThread(threadId);
   const { requestArchive, unarchiveThread } = useThreadActions();
+  const archiveIcon = useContext(ThreadSurfaceOverridesContext)?.archiveIcon;
   const shortcut = useAppCommandShortcut("thread.archive");
 
   if (!thread || thread.deletedAt != null) return null;
@@ -784,11 +787,15 @@ function ThreadArchiveHeaderButton({
         }
       }}
     >
-      <Icon
-        name={isArchived ? "ArchiveRestore" : "Archive"}
-        className={COARSE_POINTER_ICON_SIZE_CLASS}
-        aria-hidden="true"
-      />
+      {!isArchived && archiveIcon ? (
+        archiveIcon
+      ) : (
+        <Icon
+          name={isArchived ? "ArchiveRestore" : "Archive"}
+          className={COARSE_POINTER_ICON_SIZE_CLASS}
+          aria-hidden="true"
+        />
+      )}
     </Button>
   );
 

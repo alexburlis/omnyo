@@ -240,7 +240,7 @@ async function check(browser, server, analysis, mode) {
     });
 
     if (mode === "prototype") {
-      await chat.locator("[data-atlas-map]").waitFor();
+      await chat.locator("[data-flow-list=Inbox]").waitFor();
       assert.equal(frames, 0);
       await editor
         .getByRole("button", { name: "Current app", exact: true })
@@ -439,7 +439,7 @@ async function check(browser, server, analysis, mode) {
       await editor
         .getByRole("button", { name: "Prototype", exact: true })
         .click();
-      await chat.locator("[data-atlas-map]").waitFor();
+      await chat.locator("[data-flow-list=Inbox]").waitFor();
       await editor
         .getByRole("button", { name: "Current app", exact: true })
         .click();

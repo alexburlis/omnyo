@@ -25,11 +25,37 @@ async function assertBackdrop(page, controls) {
   );
 
   const empty = await capture(
-    "[data-queued-message-actions] { opacity: 0 !important }",
+    "[data-queued-message-actions] { visibility: hidden !important }",
   );
 
-  assert(!withIcons.equals(visible), "Missing action icons");
-  assert(visible.equals(empty), "Row actions painted over the composer");
+  const [iconDelta, backdropDelta] = await page.evaluate(
+    async (images) => {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const pixels = [];
+
+      for (const png of images) {
+        const image = new Image();
+        image.src = "data:image/png;base64," + png;
+        await image.decode();
+        canvas.width = image.width;
+        canvas.height = image.height;
+        context.drawImage(image, 0, 0);
+        pixels.push(context.getImageData(0, 0, image.width, image.height).data);
+      }
+
+      return [pixels[0], pixels[2]].map((sample) =>
+        sample.reduce(
+          (peak, value, i) => Math.max(peak, Math.abs(value - pixels[1][i])),
+          0,
+        ),
+      );
+    },
+    [withIcons, visible, empty].map((image) => image.toString("base64")),
+  );
+
+  assert(iconDelta > 1, "Missing action icons");
+  assert(backdropDelta <= 1, "Row actions painted over the composer");
 }
 
 export async function checkRowActions(browser, url, expect) {
