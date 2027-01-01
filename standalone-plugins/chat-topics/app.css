@@ -387,23 +387,29 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   @media (pointer: coarse) {
     min-height: 40px;
   }
-  padding-inline-start: var(--ct-leading);
-  --ct-title-gap: 8px;
+  padding-inline-start: var(--ct-text);
+  --ct-title-gap: 9px;
   gap: var(--ct-title-gap);
+}
+.ct-item[data-kind="chat"] .ct-row-link:has(> .ct-dot, > .ctf-parent-clock) {
+  padding-inline-start: var(--ct-leading);
+}
+.ct-item[data-kind="chat"] .ct-row-link > :is(.ct-dot, .ctf-parent-clock) {
+  width: 18px;
 }
 .ct-item[data-kind="chat"] .ct-row:not(:has(> .ct-kids)) {
   --ct-leading: var(--ct-edge);
-}
-.ct-item[data-kind="chat"]
-  .ct-row:has(> .ct-kids)
-  > .ct-row-link:not(:has(> .ct-dot, > .ctf-parent-clock)) {
-  padding-inline-start: var(--ct-text);
-}
-.ct-item[data-kind="chat"] .ct-row-link > .ct-dot[data-dot="run"]:not([data-agents]) {
-  width: 10px;
-}
-.ct-item[data-kind="chat"] .ct-row-link > .ct-dot[data-dot="idle"] {
-  display: none;
+  --ct-text: var(--ct-edge);
+
+  > .ct-row-link {
+    --ct-title-gap: 8px;
+  }
+  > .ct-row-link > .ct-dot[data-dot="run"]:not([data-agents]) {
+    width: 10px;
+  }
+  > .ct-row-link > .ct-dot[data-dot="idle"] {
+    display: none;
+  }
 }
 .ct-item[data-kind="group"] {
   padding-block: calc(var(--spacing) * 0.25);
