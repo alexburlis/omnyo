@@ -505,6 +505,11 @@ describe("UpdatesSettingsSection", () => {
     expect(dialog.textContent).toContain("1 active chat");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(sdk.hosts.repairMacosLaunchAgent).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(force("MacBook")).toBeTruthy();
+    expect(
+      card.getByText("Restart queued. Waiting for 1 active chat to finish."),
+    ).toBeTruthy();
     fireEvent.click(
       card.getByRole("button", {
         name: "Restart background service on Mac Pro",
