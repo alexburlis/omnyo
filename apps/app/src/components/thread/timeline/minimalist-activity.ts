@@ -68,6 +68,25 @@ function routineMessage(row: Message): boolean {
   }
 }
 
+export function startupActivity(row: Row) {
+  if (
+    row.kind !== "system" ||
+    row.systemKind !== "operation" ||
+    row.status !== "completed"
+  )
+    return null;
+
+  if (row.operationKind === "thread-provisioning") return "setup";
+
+  if (
+    row.operationKind === "warning" &&
+    row.title.startsWith("Under-development features enabled:")
+  )
+    return "features";
+
+  return null;
+}
+
 function routine(row: Row): boolean {
   switch (row.kind) {
     case "conversation":
@@ -75,16 +94,19 @@ function routine(row: Row): boolean {
     case "turn":
       return row.status === "completed";
     case "system":
+      if (row.systemKind !== "operation") return false;
+
+      if (row.operationKind === "reasoning")
+        return row.status !== "error" && row.status !== "interrupted";
+
+      if (row.status !== "completed") return false;
+
       return (
-        row.systemKind === "operation" &&
-        row.status !== "error" &&
-        row.status !== "interrupted" &&
-        (row.operationKind === "reasoning" ||
-          (row.status === "completed" &&
-            (row.operationKind === "compaction" ||
-              (row.operationKind === "generic" &&
-                row.activityRef?.kind === "child" &&
-                row.activityRef.state === "finished"))))
+        startupActivity(row) !== null ||
+        row.operationKind === "compaction" ||
+        (row.operationKind === "generic" &&
+          row.activityRef?.kind === "child" &&
+          row.activityRef.state === "finished")
       );
     case "work":
       return (
