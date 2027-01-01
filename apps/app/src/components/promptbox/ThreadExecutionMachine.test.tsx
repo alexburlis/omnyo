@@ -14,19 +14,28 @@ const idle = vi.hoisted(() => ({
   error: null as null | { status: number; message: string },
 }));
 
+const listingState = vi.hoisted(() => ({
+  isError: false,
+  refetch: vi.fn(),
+}));
+
 vi.mock("@/hooks/queries/thread-start-machine-queries", () => ({
   useMoveThreadStart: () => ({ mutate: move }),
   useIdleMachines: () => ({ data: idle.data, error: idle.error }),
   useMachineMoves: () => ({ data: idle.history }),
   useIdleMove: () => ({ mutate: idle.move }),
   useThreadStartMachines: () => ({
-    data: {
-      originHostId: "mac",
-      machines: [
-        { hostId: "linux", name: "3090 Fedora", eligible: true },
-        { hostId: "win", name: "5080", eligible: false, reason: "Offline" },
-      ],
-    },
+    isError: listingState.isError,
+    refetch: listingState.refetch,
+    data: listingState.isError
+      ? undefined
+      : {
+          originHostId: "mac",
+          machines: [
+            { hostId: "linux", name: "3090 Fedora", eligible: true },
+            { hostId: "win", name: "5080", eligible: false, reason: "Offline" },
+          ],
+        },
   }),
 }));
 
@@ -59,6 +68,8 @@ afterEach(() => {
   idle.data = null;
   idle.history = [];
   idle.error = null;
+  listingState.isError = false;
+  listingState.refetch.mockReset();
   cleanup();
 });
 
@@ -75,6 +86,7 @@ it("shows completed moves when the current temporary copy cannot move again", ()
   render(<ThreadExecutionMachine hostId="mac" threadId="chat" />);
   fireEvent.click(screen.getByRole("button", { name: /Execution machine/ }));
   expect(screen.getByText(/Temporary copies cannot move/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   const history = screen.getByRole("region", { name: "Move history" });
   expect(history.querySelector("time")?.dateTime).toBe(
     new Date(1798704451198).toISOString(),
@@ -196,4 +208,16 @@ it("shows OS marks and submits the bound origin and selected destination in one 
     expectedHostId: "mac",
     hostId: "linux",
   });
+});
+
+it("shows Retry and calls listing refetch when checking machines fails", () => {
+  listingState.isError = true;
+  render(<ThreadExecutionMachine hostId="mac" threadId="chat" />);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Execution machine: Mac Studio M4" }),
+  );
+  expect(screen.getByText("Couldn’t check machines.")).toBeTruthy();
+  const retry = screen.getByRole("button", { name: "Retry" });
+  fireEvent.click(retry);
+  expect(listingState.refetch).toHaveBeenCalledTimes(1);
 });

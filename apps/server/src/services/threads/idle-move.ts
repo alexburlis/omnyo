@@ -42,6 +42,8 @@ import {
   cancelProviderEnvironmentCreation,
   markProviderEnvironmentAttached,
   prepareDetachedWorkspace,
+  requestEnvironmentRemoval,
+  sweepProviderEnvironment,
 } from "../environments/environment-engine.js";
 import { getExplicitClaim } from "../inbox/explicit-dispatch.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
@@ -92,11 +94,20 @@ import {
   hasLiveThreadStopInFlight,
 } from "./thread-lifecycle.js";
 import { resolvePendingThreadSessionOptions } from "./thread-session-options.js";
+import { clearThreadPluginInstructionSnapshots } from "./thread-runtime-config.js";
 import {
   hostRpcTargetProbe,
   routeWaitingStartMove,
+  type MoveRoute,
   type StartMoveTargetProbe,
 } from "./thread-start-move.js";
+
+type ReturnOrigin = {
+  hostId: string;
+  sourcePath: string;
+  sourceId: string;
+  isAgentWorkspace: boolean;
+};
 
 type Choice = Extract<IdleMoveRequest, { kind: "move" }>;
 
@@ -188,7 +199,61 @@ function source(deps: AppDeps, owner: Owner) {
     environment.hostId,
   );
 
-  if (
+  let returnOrigin: ReturnOrigin | null = null;
+
+  if (provider === TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID) {
+    const inputs = environment.environmentProviderSelection?.inputs;
+
+    const originHostId =
+      inputs &&
+      typeof inputs === "object" &&
+      !Array.isArray(inputs) &&
+      typeof inputs.sourceHostId === "string"
+        ? inputs.sourceHostId
+        : null;
+
+    const sourcePath =
+      inputs &&
+      typeof inputs === "object" &&
+      !Array.isArray(inputs) &&
+      typeof inputs.sourcePath === "string"
+        ? inputs.sourcePath
+        : null;
+
+    const folderSourceId =
+      inputs &&
+      typeof inputs === "object" &&
+      !Array.isArray(inputs) &&
+      inputs.folderSourceId !== undefined
+        ? inputs.folderSourceId
+        : undefined;
+
+    const originRegistered =
+      originHostId !== null
+        ? getProjectSourceByHost(db, thread.projectId, originHostId)
+        : null;
+
+    if (
+      environment.environmentProviderPluginId !==
+        "environment-temporary-copy" ||
+      !originHostId ||
+      !sourcePath ||
+      originHostId === environment.hostId ||
+      !originRegistered ||
+      originRegistered.path !== sourcePath ||
+      (folderSourceId !== undefined && folderSourceId !== originRegistered.id)
+    )
+      idleConflict(
+        "The original checkout changed, so this temporary copy cannot return.",
+      );
+
+    returnOrigin = {
+      hostId: originHostId,
+      sourcePath,
+      sourceId: originRegistered.id,
+      isAgentWorkspace: folderSourceId !== undefined,
+    };
+  } else if (
     provider !== providers.personalWorkspace &&
     (provider !== providers.projectCheckout ||
       environment.path !== registered?.path ||
@@ -197,9 +262,7 @@ function source(deps: AppDeps, owner: Owner) {
         registered.path,
       ))
   )
-    idleConflict(
-      "Use a personal workspace or the project’s default checkout. Temporary copies cannot move again.",
-    );
+    idleConflict("This workspace cannot move to another machine.");
   assertHostAllowsExecutionForUser(deps, {
     hostId: environment.hostId,
     ownerUserId: owner.ownerUserId,
@@ -212,6 +275,7 @@ function source(deps: AppDeps, owner: Owner) {
     environment,
     registered,
     provider,
+    returnOrigin,
     sequence,
     pin: pin.metadata.machinePinned,
   };
@@ -223,7 +287,7 @@ function target(
   hostId: string,
   includeLocalEdits: boolean,
 ) {
-  const { thread, environment, provider, registered } = current;
+  const { thread, environment, provider, registered, returnOrigin } = current;
   const origin = environment.hostId;
 
   if (
@@ -252,6 +316,28 @@ function target(
     getNonDestroyedHostWithStatus(deps, hostId)?.status !== "connected"
   )
     idleConflict("Choose an available, connected machine.");
+
+  if (returnOrigin !== null) {
+    if (hostId !== returnOrigin.hostId) {
+      const originName =
+        getHost(deps.db, returnOrigin.hostId)?.name || "its original machine";
+
+      idleConflict(`Temporary copies can only return to ${originName}.`);
+    }
+
+    if (
+      environment.isGitRepo &&
+      getNonDestroyedHostWithStatus(deps, origin)?.status !== "connected"
+    )
+      idleConflict(
+        "Reconnect this machine to verify the temporary copy before returning.",
+      );
+
+    if (includeLocalEdits)
+      idleConflict(
+        "Commit or discard local edits in the temporary copy before returning.",
+      );
+  }
 
   if (
     provider === providers.projectCheckout &&
@@ -293,23 +379,29 @@ function target(
   )
     idleConflict("The machine’s permission ceiling is too low.");
 
-  const route = routeWaitingStartMove(provider, {
-    inputs: null,
-    originHostId: origin,
-    originSourcePath: registered?.path ?? null,
-    ...(provider === providers.projectCheckout
+  const route: MoveRoute | ReturnType<typeof routeWaitingStartMove> =
+    returnOrigin !== null
       ? {
-          includeLocalEdits,
-          ...(!environment.isGitRepo && registered
-            ? { folderSourceId: registered.id }
-            : {}),
+          environmentProviderId: providers.projectCheckout,
+          inputs: { path: returnOrigin.sourcePath },
         }
-      : {}),
-    targetHasCheckout: false,
-    temporaryCopyAvailable:
-      getEnvironmentProvider(TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID) !==
-      undefined,
-  });
+      : routeWaitingStartMove(provider, {
+          inputs: null,
+          originHostId: origin,
+          originSourcePath: registered?.path ?? null,
+          ...(provider === providers.projectCheckout
+            ? {
+                includeLocalEdits,
+                ...(!environment.isGitRepo && registered
+                  ? { folderSourceId: registered.id }
+                  : {}),
+              }
+            : {}),
+          targetHasCheckout: false,
+          temporaryCopyAvailable:
+            getEnvironmentProvider(TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID) !==
+            undefined,
+        });
 
   if ("kind" in route) idleConflict(route.message);
   const record = getEnvironmentProvider(route.environmentProviderId);
@@ -331,6 +423,7 @@ function target(
       getThreadHistoryEpoch(deps.db, thread.id),
       record.pluginId,
       registered?.id,
+      returnOrigin,
       environment.path,
       execution,
       selections,
@@ -364,11 +457,20 @@ export async function listIdleMachines(
   idleHistory(deps.db, thread, sequence);
   const project = provider === providers.projectCheckout;
 
-  const notice = project
-    ? environment.isGitRepo
-      ? "Temporary copy. Setup hooks may run. This copy cannot move again."
-      : "Agent workspace only. Project files stay here. This copy cannot move again."
-    : "Personal workspace. Only portable attachments follow.";
+  const originName = current.returnOrigin
+    ? getHost(deps.db, current.returnOrigin.hostId)?.name ||
+      "its original machine"
+    : null;
+
+  const notice = current.returnOrigin
+    ? current.returnOrigin.isAgentWorkspace
+      ? `Return to the original folder on ${originName}.`
+      : `Return to the original checkout on ${originName}. Commits copy back.`
+    : project
+      ? environment.isGitRepo
+        ? "Temporary copy. Setup hooks may run."
+        : "Agent workspace only. Project files stay here."
+      : "Personal workspace. Only portable attachments follow.";
 
   const machines = await Promise.all(
     listPublicHosts(deps.db, { ownerUserId: owner.ownerUserId })
@@ -435,12 +537,18 @@ async function prepareAndCommit(
   const checkCheckout = async () => {
     if (
       !(await sourceReady(deps, {
-        ...initial,
+        environment: initial.environment,
+        provider:
+          initial.provider === TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID
+            ? providers.projectCheckout
+            : initial.provider,
         route: { includeLocalEdits: args.includeLocalEdits },
       }))
     )
       idleConflict(
-        "Check the original workspace for local edits or choose Include local edits.",
+        initial.returnOrigin !== null
+          ? "Commit or discard local edits in the temporary copy before returning."
+          : "Check the original workspace for local edits or choose Include local edits.",
       );
   };
 
@@ -602,11 +710,27 @@ async function prepareAndCommit(
     },
     { behavior: "immediate" },
   );
+  clearThreadPluginInstructionSnapshots(threadId);
   deps.hub.notifyThread(
     threadId,
     ["events-appended", "environment-changed"],
     audienceForThread(deps.db, threadId),
   );
+
+  if (initial.returnOrigin !== null) {
+    requestEnvironmentRemoval(deps, initial.environment.id);
+    await sweepProviderEnvironment(deps, initial.environment.id).catch(
+      (error) =>
+        deps.logger.warn(
+          {
+            threadId,
+            environmentId: initial.environment.id,
+            error: error instanceof Error ? error.message : String(error),
+          },
+          "Temporary copy cleanup after return will retry",
+        ),
+    );
+  }
 }
 
 function outcome(row: typeof threadIdleMoves.$inferSelect): IdleMoveResult {

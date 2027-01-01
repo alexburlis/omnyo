@@ -72,4 +72,44 @@ describe("thread-runtime-config plugin instruction contributions", () => {
 
     expect(newThread.map((entry) => entry.pluginId)).toEqual(["oversized"]);
   });
+
+  it("skips stale temporary-copy instructions outside temporary-copy environments and re-resolves after clearing snapshots", () => {
+    const logger = { warn: vi.fn() };
+
+    const providers = [
+      {
+        pluginId: "environment-temporary-copy",
+        provider: () => "This chat runs in a temporary copy.",
+      },
+      {
+        pluginId: "connect",
+        provider: () => "Use managed previews for loopback URLs.",
+      },
+    ];
+
+    const onCopy = resolveThreadPluginInstructionContributions({
+      threadId: "thr_copy",
+      projectId: "proj_1",
+      environmentProviderPluginId: "environment-temporary-copy",
+      logger,
+      providers,
+    });
+
+    expect(onCopy.map((entry) => entry.pluginId)).toEqual([
+      "environment-temporary-copy",
+      "connect",
+    ]);
+
+    clearThreadPluginInstructionSnapshots("thr_copy");
+
+    const onCheckout = resolveThreadPluginInstructionContributions({
+      threadId: "thr_copy",
+      projectId: "proj_1",
+      environmentProviderPluginId: "environment-project-checkout",
+      logger,
+      providers,
+    });
+
+    expect(onCheckout.map((entry) => entry.pluginId)).toEqual(["connect"]);
+  });
 });
