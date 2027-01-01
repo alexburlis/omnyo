@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+import { createIsolatedWatchManager } from "./workspace-observer-client.js";
 import { createHostWatcher, type WatchPathRootArgs } from "./watcher/index.js";
 import {
   EMPTY_PROVIDER_NATIVE_ROOTS,
@@ -12,6 +13,97 @@ import {
   CommandMetadataCatalog,
   WatchedCommandMetadataCatalog,
 } from "./command-metadata.js";
+
+it("keeps plugin skills available when the home directory cannot be watched", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-skill-home-")),
+  );
+
+  const home = vi.spyOn(os, "homedir").mockReturnValue(root);
+  const changed = vi.fn();
+  const observer = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
+  const watcher = observer.hostWatcher;
+
+  const catalog = new WatchedCommandMetadataCatalog(
+    {
+      ...watcher,
+      watchPathRoot(args) {
+        if (args.rootPath === root) {
+          queueMicrotask(() =>
+            args.onWatchError({
+              rootPath: root,
+              message: "Operation not permitted",
+            }),
+          );
+
+          return () => undefined;
+        }
+
+        return watcher.watchPathRoot!(args);
+      },
+    },
+    changed,
+  );
+
+  const skills = path.join(root, ".codex", "skills");
+  const mode = path.join(skills, "poteto-mode");
+  const lock = path.join(root, "skills-lock.json");
+
+  const command = {
+    type: "host.list_command_metadata",
+    providerId: "codex",
+    cwd: null,
+    nativeRoots: {
+      skills: {
+        user: [
+          {
+            path: skills,
+            recursive: false,
+            ancestors: false,
+            namePrefix: "pstack:",
+          },
+        ],
+        project: [],
+      },
+      commands: EMPTY_PROVIDER_NATIVE_ROOTS,
+      resolved: EMPTY_PROVIDER_RESOLVED_NATIVE_ROOTS,
+    },
+    sharedSkillRoots: EMPTY_PROVIDER_NATIVE_ROOTS,
+    projectSkillRead: { limit: 1000, maxFileBytes: 1024, excludeNames: [] },
+  } satisfies Parameters<CommandMetadataCatalog["list"]>[0];
+
+  const names = async () =>
+    (await catalog.list(command)).commands.map((c) => c.name);
+
+  try {
+    await fs.mkdir(mode, { recursive: true });
+    await fs.writeFile(
+      path.join(mode, "SKILL.md"),
+      "---\nname: poteto-mode\ndescription: Code review\n---\n",
+    );
+    expect(await names()).toEqual(["pstack:poteto-mode"]);
+
+    const updateLock = async (contents: string | null, expected: string[]) => {
+      changed.mockClear();
+
+      if (contents === null) await fs.unlink(lock);
+      else await fs.writeFile(lock, contents);
+      await expect
+        .poll(() => changed.mock.calls.length, { timeout: 5000 })
+        .toBeGreaterThan(0);
+      expect(await names()).toEqual(expected);
+    };
+
+    await updateLock(JSON.stringify({ skills: { "poteto-mode": {} } }), []);
+    await updateLock(JSON.stringify({ skills: {} }), ["pstack:poteto-mode"]);
+    await updateLock(null, ["pstack:poteto-mode"]);
+  } finally {
+    await catalog.dispose();
+    await observer.shutdown();
+    home.mockRestore();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
 
 it("discovers and refreshes skills while unrelated provider state keeps changing", async () => {
   const root = await fs.realpath(

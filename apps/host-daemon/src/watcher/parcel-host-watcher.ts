@@ -1,3 +1,4 @@
+import { unwatchFile, watchFile, type Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isPathWithinDirectory } from "@omnyo/process-utils";
@@ -127,14 +128,26 @@ function watchDataDirSkillsRoot(
   });
 }
 
-function watchPathRoot(args: WatchPathRootArgs): () => Promise<void> {
+function watchPathRoot(args: WatchPathRootArgs): () => void | Promise<void> {
+  if (args.mode === "exact") {
+    const onStat = (current: Stats, previous: Stats) => {
+      if (current.nlink === 0 && previous.nlink === 0) return;
+      args.onRescanRequired();
+    };
+
+    watchFile(args.rootPath, { persistent: false, interval: 500 }, onStat);
+    args.onReady();
+
+    return () => unwatchFile(args.rootPath, onStat);
+  }
+
   const subscription = acquireSharedRootSubscription({
     rootPath: path.resolve(args.rootPath),
     subscribeOptions:
       args.ignoredPaths.length === 0
         ? undefined
         : { ignore: [...args.ignoredPaths] },
-    shallow: args.shallow,
+    shallow: args.mode === "shallow",
     retryDelayMs: 250,
     maxRetryDelayMs: 30_000,
     onEvents: (events) => {

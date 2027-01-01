@@ -1,6 +1,7 @@
 import { discoveredWorkspacePropertiesSchema } from "@omnyo/domain";
 import { workspaceContextSchema } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
+import { pathWatchModes } from "./watcher/host-watcher-types.js";
 
 const watchSetSchema = z.object({
   generation: z.number().int().nonnegative(),
@@ -25,7 +26,7 @@ const rawWatchSchema = z.discriminatedUnion("kind", [
     kind: z.literal("path"),
     rootPath: z.string(),
     ignoredPaths: z.array(z.string()),
-    shallow: z.boolean().optional(),
+    mode: z.enum(pathWatchModes),
   }),
   z.object({ kind: z.literal("thread-storage"), rootPath: z.string() }),
   z.object({ kind: z.literal("skills"), rootPath: z.string() }),

@@ -203,7 +203,7 @@ async function handle(input: unknown): Promise<void> {
             stop = start({
               rootPath: watch.rootPath,
               ignoredPaths: watch.ignoredPaths,
-              ...(watch.shallow ? { shallow: true } : {}),
+              mode: watch.mode,
               onReady,
               onWatchError,
               onRescanRequired: () => send({ kind: "watch-rescan", watchId }),
