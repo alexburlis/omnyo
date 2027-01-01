@@ -791,6 +791,8 @@ function Workspace({
     <>
       <Sidebar>
         <div
+          inert={creating}
+          aria-hidden={creating || undefined}
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)",
             !compact && "omnyo-lit-sidebar",
@@ -1249,7 +1251,11 @@ function Workspace({
             requestAnimationFrame(() => {
               const origin = previousFocus.current;
 
-              if (origin?.isConnected && origin !== document.body)
+              if (
+                origin?.isConnected &&
+                origin !== document.body &&
+                !origin.closest("[inert]")
+              )
                 origin.focus();
               else editor.current?.focus();
             });
@@ -1259,6 +1265,8 @@ function Workspace({
       <SidebarInset>
         <div
           data-app-content-shell=""
+          inert={creating || (compact && openMobile)}
+          aria-hidden={creating || (compact && openMobile) || undefined}
           data-compact-chat-chromeless={compact && !inbox ? "" : undefined}
           className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >

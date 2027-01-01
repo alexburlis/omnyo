@@ -107,6 +107,15 @@ export async function checkManagedPreview(browser, localUrl, expect) {
         .locator("[data-flow-list]")
         .getByRole("button", { name: /^Omnyo Sentry/ }),
     ).toHaveAttribute("data-status", "Working");
+    await page.goto(shell.href + "?composer=inbox&case=pilot");
+    await expect(frame.locator("[data-recording-example]")).toBeVisible();
+    await frame.getByRole("button", { name: "New chat", exact: true }).click();
+    const message = frame.getByLabel("New chat message", { exact: true });
+    await expect(message).toBeFocused();
+    await page.keyboard.type("Keep my first character");
+    await expect(message).toHaveValue("Keep my first character");
+    await page.keyboard.press("Escape");
+    await expect(frame.locator("[data-recording-example]")).toBeVisible();
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

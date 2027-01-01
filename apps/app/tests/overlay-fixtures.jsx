@@ -134,7 +134,15 @@ export async function ChartHint() {
   }
 }
 
+export async function ShortWorkspace() {
+  return workspaceLayers(true);
+}
+
 export async function WorkspaceOverlays() {
+  return workspaceLayers(false);
+}
+
+async function workspaceLayers(short) {
   const { Scene } = await import("../.ladle/playground/scene");
   const { DEFAULTS } = await import("../.ladle/playground/settings");
   const host = document.body.appendChild(document.createElement("div"));
@@ -193,6 +201,16 @@ export async function WorkspaceOverlays() {
       </TooltipProvider>,
     );
     await settle();
+
+    if (short) {
+      open('[data-summary="Goal"]');
+      const surface = await panel('[role="dialog"]');
+      assertReachable(surface.querySelector("button"));
+      await dismiss(surface);
+
+      return samples;
+    }
+
     const row = host.querySelector('[data-sidebar-thread-id="2"]');
     assertReachable(row);
     const { x, y } = row.getBoundingClientRect();
