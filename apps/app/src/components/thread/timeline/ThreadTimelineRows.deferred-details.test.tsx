@@ -20,6 +20,8 @@ import {
 } from "@/test/fixtures/thread-timeline-rows";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { HEAVY_PAYLOAD_GC_TIME_MS } from "@/hooks/queries/query-policies";
+import { threadTimelineTurnSummaryDetailsQueryKeyPrefix } from "@/hooks/queries/query-keys";
+import { THREAD_OPEN_CACHE_GC_MS } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { sdk } from "@/lib/sdk";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
@@ -72,7 +74,7 @@ afterEach(() => {
 });
 
 describe("deferred timeline details", () => {
-  it("reuses a small completed detail after the normal heavy-payload minute", async () => {
+  it("reuses a small completed detail after query eviction until the thread cache expires", async () => {
     timelineTurnSummaryDetails.mockResolvedValue({
       olderCursor: null,
       rows: [
@@ -96,17 +98,34 @@ describe("deferred timeline details", () => {
     expect(
       await screen.findByText("A retained completed answer."),
     ).toBeTruthy();
-    vi.useFakeTimers();
     first.unmount();
-    await act(async () =>
-      vi.advanceTimersByTimeAsync(HEAVY_PAYLOAD_GC_TIME_MS + 5_000),
-    );
+
+    const queryKey = threadTimelineTurnSummaryDetailsQueryKeyPrefix("thr_main");
+    harness.queryClient.removeQueries({ queryKey });
 
     const returned = renderExpandedRow(deferredTurn, harness);
     expect(screen.getByText("A retained completed answer.")).toBeTruthy();
     expect(timelineTurnSummaryDetails).toHaveBeenCalledTimes(1);
     returned.unmount();
+    harness.queryClient.removeQueries({ queryKey });
+    timelineTurnSummaryDetails.mockResolvedValue({
+      olderCursor: null,
+      rows: [
+        conversationRow({
+          text: "Fresh details.",
+          threadId: "thr_main",
+          turnId: "turn_1",
+        }),
+      ],
+    });
+    vi.useFakeTimers({
+      now: Date.now() + THREAD_OPEN_CACHE_GC_MS + 1,
+      toFake: ["Date"],
+    });
+    renderExpandedRow(deferredTurn, harness);
     vi.useRealTimers();
+    expect(await screen.findByText("Fresh details.")).toBeTruthy();
+    expect(timelineTurnSummaryDetails).toHaveBeenCalledTimes(2);
   });
 
   it("refetches an oversized completed detail after the heavy-payload GC window", async () => {
