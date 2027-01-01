@@ -12,6 +12,8 @@ const { Hono } = createRequire(
   new URL("../../../server/package.json", import.meta.url),
 )("hono");
 
+const profile = process.argv.includes("--profile");
+
 const origin = "http://127.0.0.1:38886";
 
 const prompt =
@@ -31,6 +33,7 @@ async function check(browser, server, analysis, mode) {
   const scripts = new Set();
   const full = new Map();
   const gate = Promise.withResolvers();
+  let bytes = 0;
   let requests = 0;
   let frames = 0;
   let blocked = false;
@@ -78,6 +81,7 @@ async function check(browser, server, analysis, mode) {
         const result = await host.http(command);
 
         if (result.status === 200 && /\.(css|js)$/u.test(command.path)) {
+          bytes += Buffer.byteLength(result.bodyBase64, "base64");
           full.set(command.path, (full.get(command.path) ?? 0) + 1);
 
           if (
@@ -152,11 +156,22 @@ async function check(browser, server, analysis, mode) {
           });
         } else if (location.pathname.endsWith("/current.html")) {
           const observer = new MutationObserver(() => {
+            const root = document.getElementById("root");
+
+            if (
+              root &&
+              !root.querySelector(":scope > p[role=status]") &&
+              document.readyState !== "loading"
+            ) {
+              window.rootChanged ??= performance.now();
+            }
+
             const first = Array.from(
               document.querySelectorAll("[data-message-column]"),
             ).find((node) => node.textContent.includes(text));
 
             if (!first) return;
+            window.promptMounted = performance.now();
             observer.disconnect();
 
             const seen = new IntersectionObserver((entries) => {
@@ -225,6 +240,40 @@ async function check(browser, server, analysis, mode) {
 
     const message = chat.getByText(prompt, { exact: true }).first();
     assert(await message.isVisible());
+
+    if (profile) {
+      const start = await page.evaluate(() => performance.timeOrigin);
+
+      const phases = await message.evaluate((_, origin) => {
+        const [nav] = performance.getEntriesByType("navigation");
+        const offset = performance.timeOrigin - origin;
+        const ms = (time) => Math.round(offset + time);
+
+        const resources = performance
+          .getEntriesByType("resource")
+          .filter((entry) => /\.(js|css)$/.test(entry.name));
+
+        const latest = resources
+          .sort((a, b) => b.responseEnd - a.responseEnd)
+          .slice(0, 5);
+
+        return {
+          start: ms(0),
+          html: ms(nav.responseEnd),
+          entry: ms(nav.domContentLoadedEventEnd),
+          bundleEnd: ms(latest[0]?.responseEnd ?? 0),
+          root: ms(window.rootChanged),
+          prompt: ms(window.promptMounted),
+          last: latest.map((r) => [
+            r.name.split("/").pop(),
+            ms(r.startTime),
+            ms(r.responseEnd),
+          ]),
+        };
+      }, start);
+
+      console.log("profile", JSON.stringify({ bytes, ...phases, elapsed }));
+    }
 
     if (mode === "held") {
       assert(blocked);
@@ -329,6 +378,14 @@ async function run() {
       headless: true,
     });
     console.log("Chromium", browser.version());
+
+    if (profile) {
+      for (let i = 0; i < 5; i++)
+        await check(browser, server, analysis, "early");
+
+      return;
+    }
+
     await check(browser, server, analysis, "held");
     await check(browser, server, analysis, "prototype");
     const times = { serial: [], early: [] };
