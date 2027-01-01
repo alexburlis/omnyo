@@ -7,7 +7,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useMacosPermissionsActions } from "@/hooks/queries/macos-permissions-queries";
-import { isLaunchAgentRepairBusy } from "@/components/permissions/macos-permissions-presentation";
+import { ServiceRestartActions } from "@/components/permissions/ServiceRestartActions";
 import { getMacosPermissionsRoutePath } from "@/lib/route-paths";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
@@ -564,7 +564,7 @@ export function OmnyoAppUpdateRows({
             actionLabel="Relaunch Omnyo Desktop to finish updating"
             onClick={() => onRelaunchDesktop?.()}
           />
-          {desktopRelaunchError !== null && onForceRelaunchDesktop !== null ? (
+          {onForceRelaunchDesktop !== null ? (
             <RowStateControl
               state="restart-required"
               buttonLabel="Force relaunch"
@@ -1723,7 +1723,7 @@ function ServiceRestartRow({ host, permissions }: ServiceRestart) {
     });
 
   const queued = repairPhase === "scheduled_when_idle";
-  const busy = isLaunchAgentRepairBusy(repairPhase);
+  const count = permissions.launchAgentRepair.activeThreadCount;
 
   return (
     <UpdatesRow
@@ -1735,19 +1735,14 @@ function ServiceRestartRow({ host, permissions }: ServiceRestart) {
         />
       }
       actions={
-        queued ? (
-          <RowStateCaption state="in-progress">Restart queued</RowStateCaption>
-        ) : canRepairLaunchAgent && !permissions.workerSetup ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            aria-label={`Restart background service on ${host.name}`}
-            onClick={() => void repairLaunchAgent("auto")}
-          >
-            {busy ? "Restarting…" : "Restart service"}
-          </Button>
+        canRepairLaunchAgent && !permissions.workerSetup ? (
+          <ServiceRestartActions
+            inUpdates
+            hostName={host.name}
+            permissions={permissions}
+            repairPhase={repairPhase}
+            repairLaunchAgent={repairLaunchAgent}
+          />
         ) : (
           <Button asChild size="sm" variant="outline">
             <Link to={getMacosPermissionsRoutePath(host.id)}>Review setup</Link>
@@ -1759,7 +1754,9 @@ function ServiceRestartRow({ host, permissions }: ServiceRestart) {
         <span className="block truncate font-medium">{host.name}</span>
         <span className="block text-xs text-muted-foreground">
           {queued
-            ? "The Omnyo service will restart when chats finish."
+            ? count > 0
+              ? `Restart queued. Waiting for ${count} active chat${count === 1 ? "" : "s"} to finish.`
+              : "Restart queued. The service will restart when idle."
             : "Restart the background service to finish updating Omnyo."}
         </span>
         {actionError ? (
@@ -2147,7 +2144,7 @@ export function UpdatesSettingsSection() {
   >(null);
 
   const [confirmingForceDesktopRelaunch, setConfirmingForceDesktopRelaunch] =
-    useState<{ runningThreads: number } | null>(null);
+    useState<{ runningThreads: number | null } | null>(null);
 
   function startAppUpdate(intent: AppUpdateIntent): void {
     const runningThreadCount = appUpdate?.runningThreadCount ?? 0;
@@ -2281,8 +2278,10 @@ export function UpdatesSettingsSection() {
           });
         };
 
-  const forceRelaunchDesktop =
-    relaunchDesktop === null ? null : () => relaunchDesktop(true);
+  const requestForceRelaunch =
+    relaunchDesktop === null
+      ? null
+      : () => setConfirmingForceDesktopRelaunch({ runningThreads: null });
 
   const retryDesktop =
     desktopApi === null || showFallbackOmnyoStatus
@@ -2294,27 +2293,6 @@ export function UpdatesSettingsSection() {
             });
           });
         };
-
-  const appRow = (
-    <OmnyoAppUpdateRows
-      name={isDesktop ? "Desktop" : "Server"}
-      systemVersion={inventory.systemVersion}
-      appUpdate={desktopInfo === null ? appUpdate : undefined}
-      applyPending={applyAppUpdate.isPending}
-      desktopInfo={desktopInfo}
-      desktopRelaunchError={desktopRelaunchError}
-      isDesktop={isDesktop}
-      isChecking={isChecking}
-      onApplyAppUpdate={startAppUpdate}
-      onCancelAppUpdate={() => cancelAppUpdate.mutate()}
-      cancelPending={cancelAppUpdate.isPending}
-      onRetryAppCheck={handleCheckForUpdates}
-      onShowAppUpdateResult={openAppUpdateResultDetails}
-      onRelaunchDesktop={relaunchDesktop}
-      onForceRelaunchDesktop={forceRelaunchDesktop}
-      onRetryDesktop={retryDesktop}
-    />
-  );
 
   const serverAppRow = (
     <OmnyoAppUpdateRows
@@ -2345,7 +2323,7 @@ export function UpdatesSettingsSection() {
       isChecking={isChecking}
       onRetryAppCheck={handleCheckForUpdates}
       onRelaunchDesktop={relaunchDesktop}
-      onForceRelaunchDesktop={forceRelaunchDesktop}
+      onForceRelaunchDesktop={requestForceRelaunch}
       onRetryDesktop={retryDesktop}
     />
   );
@@ -2385,10 +2363,12 @@ export function UpdatesSettingsSection() {
   return (
     <div className="space-y-6">
       <OmnyoUpdatesCard headerAction={checkForUpdatesButton}>
-        <MobileUpdateLogin needsUpdateAccess={appUpdateVisible}>
-          {serverRunsSeparately ? serverAppRow : appRow}
-        </MobileUpdateLogin>
-        {serverRunsSeparately ? desktopClientRow : null}
+        {!isDesktop || serverRunsSeparately ? (
+          <MobileUpdateLogin needsUpdateAccess={appUpdateVisible}>
+            {serverAppRow}
+          </MobileUpdateLogin>
+        ) : null}
+        {isDesktop ? desktopClientRow : null}
         {inventory.serviceRestarts.map((restart) => (
           <ServiceRestartRow key={restart.host.id} {...restart} />
         ))}
@@ -2477,10 +2457,12 @@ export function UpdatesSettingsSection() {
         }}
       >
         <ConfirmDeleteDialogContent
-          title="Pause chats to relaunch Desktop?"
+          title="Force relaunch Desktop?"
           description={
-            confirmingForceDesktopRelaunch === null
-              ? ""
+            !confirmingForceDesktopRelaunch?.runningThreads
+              ? desktopInfo?.updateImpact === "desktop-only"
+                ? "Desktop will restart now. Chats on your remote server will keep running."
+                : "Desktop will restart now. Chats on the built-in server may pause during the restart."
               : `${String(confirmingForceDesktopRelaunch.runningThreads)} running chat${
                   confirmingForceDesktopRelaunch.runningThreads === 1
                     ? " is"
@@ -2496,7 +2478,7 @@ export function UpdatesSettingsSection() {
           onCancel={() => setConfirmingForceDesktopRelaunch(null)}
           onConfirm={() => {
             setConfirmingForceDesktopRelaunch(null);
-            forceRelaunchDesktop?.();
+            relaunchDesktop?.(true);
           }}
         />
       </ConfirmDeleteDialog>
