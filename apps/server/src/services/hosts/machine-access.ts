@@ -986,6 +986,40 @@ export async function approveChildLaunch(
 }
 
 /** Worker handoffs must never turn a missing grant into a permission prompt. */
+export function resolveInteractiveCommandSubject(
+  context: Pick<Context<{}>, "get" | "req">,
+  deps: AppDeps,
+  targetHostId: string,
+) {
+  const subject = resolveSubject(context, deps, targetHostId, "command");
+
+  if (subject?.kind !== "interactive") return null;
+
+  return {
+    threadId: subject.threadId,
+    ownerId: subject.ownerId,
+    projectId: subject.projectId,
+    sourceHostId: subject.sourceHostId,
+    targetHostId: subject.targetHostId,
+  };
+}
+
+export function isInteractiveCommandTargetEligible(
+  deps: Pick<AppDeps, "db" | "hub">,
+  ids: {
+    ownerId: string;
+    projectId: string;
+    sourceHostId: string;
+    targetHostId: string;
+  },
+  threadId: string,
+): boolean {
+  return (
+    Boolean(eligibleTarget(deps, ids)) &&
+    activeAgentAutomation(deps, threadId) === null
+  );
+}
+
 export function existingMachineCommand(
   context: Pick<Context<{}>, "get" | "req">,
   deps: AppDeps,

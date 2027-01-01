@@ -1166,6 +1166,16 @@ export interface PluginCliContext {
         | { mode: "argv"; argv: string[] },
     ): Promise<{ id: string }>;
   };
+  /** Internal to the built-in temporary copy. Returns the chat to its original machine. */
+  readonly experimental_returnTemporaryCopy?: (input: {
+    threadId: string;
+    continuePrompt?: string;
+  }) => Promise<{
+    status: "returned" | "scheduled";
+    originHostId: string;
+    originHostName: string;
+    queuedMessageId?: string;
+  }>;
   readonly callerSurface?: ExperimentalPluginCallerSurface;
   readonly experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
   cwd?: string;

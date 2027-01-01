@@ -211,6 +211,7 @@ function copyInstructions(target: string, origin: string): string {
     `Run portable searches, checks and tests here on the exact inputs, preserving build queues. Batch related origin-only reads. For steps requiring ${origin}, such as an authorized push or a device only available there, run \`omnyo temporary-copy run "$OMNYO_THREAD_ID" -- <command>\`.`,
     `It sends your commits and uncommitted changes, runs the command on ${origin} in a checkout of this chat's branch, prints the output and brings back commits the command made.`,
     `For a job longer than about ten minutes add \`--detach\`, follow it with \`omnyo terminal output <terminal-id>\`, then run \`omnyo temporary-copy pull "$OMNYO_THREAD_ID"\`.`,
+    `To move this chat back to ${origin} once your changes are committed, run \`omnyo temporary-copy return "$OMNYO_THREAD_ID"\` (optionally with \`--continue "<next step>"\`) and end your turn.`,
   ].join(" ");
 }
 
@@ -2049,6 +2050,64 @@ export default async function temporaryCopyPlugin(
                 ? JSON.stringify(result)
                 : (describePull(result, machineName(record.sourceHostId)) ??
                   "Nothing new to bring back."),
+            };
+          },
+        }),
+        return: cliCommand({
+          summary: "Return this temporary-copy chat to its original machine",
+          description:
+            "Moves this chat back to its original checkout on the origin machine. If a turn is running, schedules the return as soon as the turn finishes. Optionally queues a follow-up prompt to run automatically on the original machine.",
+          positionals: [
+            {
+              name: "thread-id",
+              description:
+                'The chat running in a temporary copy, for example "$OMNYO_THREAD_ID"',
+              required: true,
+            },
+          ],
+          options: {
+            continue: {
+              type: "string",
+              description:
+                "Optional prompt to run automatically on the original machine after returning",
+            },
+            json: JSON_OPTION,
+          },
+          async run(input, ctx) {
+            const threadId = input.positionals["thread-id"];
+            const returnCopy = ctx.experimental_returnTemporaryCopy;
+
+            if (!returnCopy) {
+              throw new PluginCliError(
+                "This Omnyo coordinator does not support returning temporary copies yet.",
+                { code: "unsupported" },
+              );
+            }
+
+            if (
+              ctx.experimental_callerUser?.role !== "owner" ||
+              (ctx.threadId !== undefined && ctx.threadId !== threadId)
+            ) {
+              throw new PluginCliError(
+                "Only the owner or this temporary-copy chat can return it.",
+                { code: "forbidden" },
+              );
+            }
+
+            const continuePrompt = input.options.continue;
+
+            const result = await returnCopy({
+              threadId,
+              ...(continuePrompt === undefined ? {} : { continuePrompt }),
+            });
+
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify(result)
+                : result.status === "returned"
+                  ? `Returned to ${result.originHostName}.`
+                  : `Scheduled return to ${result.originHostName} as soon as this turn finishes. End your turn now.`,
             };
           },
         }),

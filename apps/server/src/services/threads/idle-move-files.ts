@@ -13,10 +13,7 @@ import {
   type Thread,
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
-import type {
-  AppDeps,
-  LoggedPendingInteractionWorkSessionDeps,
-} from "../../types.js";
+import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { activeManagedFiles } from "../projects/managed-context.js";
 import {
   stageOnMachine,
@@ -34,7 +31,7 @@ function unavailable() {
 }
 
 export async function idleMoveFilePreview(
-  deps: AppDeps,
+  deps: LoggedPendingInteractionWorkSessionDeps,
   thread: Thread,
   hostId: string,
 ): Promise<string | null> {
@@ -97,7 +94,7 @@ export async function prepareInParallel<A, B>(
 }
 
 export async function prepareIdleMoveFiles(
-  deps: AppDeps,
+  deps: LoggedPendingInteractionWorkSessionDeps,
   args: Destination & { moveId: string; signal: AbortSignal },
 ): Promise<(tx: DbTransaction) => void> {
   const { thread, hostId, signal } = args;

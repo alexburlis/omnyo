@@ -1,0 +1,514 @@
+import {
+  getQueuedThreadMessage,
+  getThread,
+  getThreadPluginMetadata,
+  listEvents,
+  listQueuedThreadMessages,
+  LOCAL_OWNER_USER_ID,
+  patchThreadPluginMetadata,
+  threadIdleMoves,
+  threads,
+} from "@omnyo/db";
+import type { JsonValue, MachineMetrics } from "@omnyo/domain";
+import { validatePluginEnvironmentProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
+import { eq } from "drizzle-orm";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { z } from "zod";
+import {
+  invokePluginInline,
+  setPluginEnvironmentProviderBridge,
+  type PluginEnvironmentProviderRecord,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
+import {
+  executePendingTemporaryCopyReturnIfPresent,
+  isOriginHealthyForAutoReturn,
+  maybeAutoReturnOverflowCopy,
+  requestTemporaryCopyReturn,
+  runAutoReturnOverflowCopiesSweep,
+} from "../../src/services/threads/temporary-copy-return.js";
+import { clearThreadPluginInstructionSnapshots } from "../../src/services/threads/thread-runtime-config.js";
+import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
+import {
+  reportQueuedCommandSuccess,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
+import { providerOperations } from "../helpers/provider-decisions.js";
+import {
+  seedEnvironment,
+  seedHostSession,
+  seedProjectWithSource,
+  seedThread,
+  seedThreadIdentity,
+} from "../helpers/seed.js";
+import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+import { seedTimelineTurns } from "../helpers/timeline-scenario.js";
+
+const ready = { agentReady: async () => true, modelOffered: async () => true };
+
+const ORIGIN = "host-origin";
+
+const WORKER = "host-worker";
+
+function metrics(overrides: Partial<MachineMetrics> = {}): MachineMetrics {
+  return {
+    cpuPercent: 12,
+    gpuPercent: null,
+    vramUsedBytes: null,
+    vramTotalBytes: null,
+    memoryUsedBytes: 2_000_000_000,
+    memoryTotalBytes: 16_000_000_000,
+    memoryPressurePercent: 15,
+    memoryPressureLevel: "normal",
+    swapUsedBytes: 0,
+    swapTotalBytes: 0,
+    diskBusyPercent: 5,
+    diskLatencyMs: 2,
+    diskFreeBytes: 100_000_000_000,
+    diskTotalBytes: 500_000_000_000,
+    ...overrides,
+  };
+}
+
+function setupTemporaryCopy(
+  h: TestAppHarness,
+  options: {
+    status?: "idle" | "active";
+    includeLocalEdits?: boolean;
+    machinePinned?: boolean;
+    originMetrics?: Partial<MachineMetrics>;
+  } = {},
+) {
+  seedHostSession(h.deps, { id: ORIGIN, name: "Origin" });
+  seedHostSession(h.deps, { id: WORKER, name: "Worker" });
+  h.hub.machineHealth.ping(ORIGIN, metrics(options.originMetrics));
+
+  const { project, source } = seedProjectWithSource(h.deps, { hostId: ORIGIN });
+
+  const originEnvironment = seedEnvironment(h.deps, {
+    hostId: ORIGIN,
+    projectId: project.id,
+    path: source.path,
+    isGitRepo: true,
+    environmentProviderId: "project-checkout",
+    environmentProviderPluginId: "environment-project-checkout",
+  });
+
+  const inputs: Record<string, JsonValue> = {
+    sourceHostId: ORIGIN,
+    sourcePath: source.path,
+    ...(options.includeLocalEdits === undefined
+      ? {}
+      : { includeLocalEdits: options.includeLocalEdits }),
+  };
+
+  const copyEnvironment = seedEnvironment(h.deps, {
+    hostId: WORKER,
+    projectId: project.id,
+    path: "/tmp/git-copy",
+    isGitRepo: true,
+    providerOwnsPath: true,
+    environmentProviderId: "temporary-copy",
+    environmentProviderPluginId: "environment-temporary-copy",
+    environmentProviderSelection: {
+      machine: { type: "existing", hostId: WORKER },
+      inputs,
+    },
+  });
+
+  const thread = seedThread(h.deps, {
+    projectId: project.id,
+    environmentId: copyEnvironment.id,
+    status: options.status ?? "idle",
+  });
+
+  seedTimelineTurns(h.db, thread, {
+    itemsPerTurn: [0],
+    completeLastTurn: true,
+  });
+  seedThreadIdentity(h.deps, {
+    threadId: thread.id,
+    environmentId: copyEnvironment.id,
+    providerThreadId: "worker-session",
+  });
+
+  if (options.machinePinned !== undefined) {
+    patchThreadPluginMetadata(h.db, {
+      threadId: thread.id,
+      pluginId: "concurrency-limit",
+      set: { machinePinned: options.machinePinned },
+      remove: [],
+    });
+  }
+
+  const removeCopy = vi.fn();
+
+  const copyRecord: PluginEnvironmentProviderRecord = {
+    pluginId: "environment-temporary-copy",
+    provider: validatePluginEnvironmentProviderDeclaration({
+      id: "temporary-copy",
+      displayName: "Copy",
+      description: "Prepare a temporary copy.",
+      icon: "Copy",
+      requires: {
+        projectCheckout: false,
+        gitCheckout: false,
+        gitRemote: false,
+        projectless: false,
+      },
+      inputs: z.object({}).passthrough(),
+      ...providerOperations(() => ({
+        action: "ready",
+        environment: {
+          type: "host",
+          hostId: WORKER,
+          path: "/tmp/git-copy",
+          ownsPath: true,
+        },
+      })),
+      remove: async () => {
+        removeCopy();
+
+        return { status: "removed" as const };
+      },
+    }),
+  };
+
+  const checkoutRecord: PluginEnvironmentProviderRecord = {
+    pluginId: "environment-project-checkout",
+    provider: validatePluginEnvironmentProviderDeclaration({
+      id: "project-checkout",
+      displayName: "Project checkout",
+      description: "Use the original checkout.",
+      icon: "Folder",
+      requires: { projectCheckout: true },
+      inputs: z.object({}).passthrough(),
+      ...providerOperations(() => ({
+        action: "ready",
+        environment: {
+          type: "host",
+          hostId: ORIGIN,
+          path: source.path,
+          ownsPath: false,
+        },
+      })),
+    }),
+  };
+
+  const records = [copyRecord, checkoutRecord];
+  setPluginEnvironmentProviderBridge({
+    listEnvironmentProviders: () => records,
+    getEnvironmentProvider: (id) =>
+      records.find((record) => record.provider.id === id),
+    invokeProvider: (_pluginId, _label, run) => invokePluginInline(run),
+    decisionTimeoutMs: 10_000,
+  });
+  onTestFinished(() => {
+    clearAllThreadProvisionSchedules();
+    clearThreadPluginInstructionSnapshots();
+    setPluginEnvironmentProviderBridge(undefined);
+  });
+
+  const respondWorkspaceStatus = async (dirty: boolean) => {
+    const status = await waitForQueuedCommand(
+      h,
+      (q) => q.command.type === "workspace.status",
+      4000,
+    );
+
+    await reportQueuedCommandSuccess(h, status, {
+      outcome: "available",
+      workspaceStatus: {
+        workingTree: {
+          insertions: 0,
+          deletions: 0,
+          lineStatsComplete: true,
+          fileCount: 0,
+          files: [],
+          hasUncommittedChanges: dirty,
+          state: dirty ? "dirty_uncommitted" : "clean",
+        },
+        branch: { currentBranch: "main", defaultBranch: "main" },
+        checkout: { kind: "branch", branchName: "main", headSha: null },
+        mergeBase: null,
+      },
+    });
+  };
+
+  return {
+    thread,
+    originEnvironment,
+    copyEnvironment,
+    removeCopy,
+    respondWorkspaceStatus,
+  };
+}
+
+it("auto-returns an idle, clean, unpinned overflowed temporary copy when origin is healthy without pinning it", async () => {
+  await withTestHarness(async (h) => {
+    const f = setupTemporaryCopy(h, { includeLocalEdits: false });
+
+    expect(isOriginHealthyForAutoReturn(h.deps, ORIGIN, WORKER)).toBe(true);
+    const sweep = runAutoReturnOverflowCopiesSweep(h.deps, ready);
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    await sweep;
+
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
+    expect(
+      getThreadPluginMetadata(h.db, f.thread.id, "concurrency-limit").metadata
+        .machinePinned,
+    ).toBeUndefined();
+    expect(f.removeCopy).toHaveBeenCalledTimes(1);
+
+    const ops = listEvents(h.db, { threadId: f.thread.id }).filter(
+      (event) => event.type === "system/operation",
+    );
+
+    expect(ops.at(-1)?.data).toContain(
+      "Returned to Origin after overflow cleared.",
+    );
+  });
+});
+
+it("keeps dirty, pinned, or unhealthy-origin overflow copies on the worker without recording failed moves", async () => {
+  await withTestHarness(async (h) => {
+    const dirty = setupTemporaryCopy(h, { includeLocalEdits: false });
+
+    const dirtyAttempt = maybeAutoReturnOverflowCopy(
+      h.deps,
+      dirty.thread.id,
+      ready,
+    );
+
+    await dirty.respondWorkspaceStatus(true);
+    expect(await dirtyAttempt).toBe(false);
+    expect(getThread(h.db, dirty.thread.id)?.environmentId).toBe(
+      dirty.copyEnvironment.id,
+    );
+    expect(h.db.select().from(threadIdleMoves).all()).toHaveLength(0);
+    expect(
+      await maybeAutoReturnOverflowCopy(h.deps, dirty.thread.id, ready),
+    ).toBe(false);
+    expect(dirty.removeCopy).not.toHaveBeenCalled();
+
+    patchThreadPluginMetadata(h.db, {
+      threadId: dirty.thread.id,
+      pluginId: "concurrency-limit",
+      set: { machinePinned: true },
+      remove: [],
+    });
+    expect(
+      await maybeAutoReturnOverflowCopy(h.deps, dirty.thread.id, ready),
+    ).toBe(false);
+
+    patchThreadPluginMetadata(h.db, {
+      threadId: dirty.thread.id,
+      pluginId: "concurrency-limit",
+      set: { machinePinned: false },
+      remove: [],
+    });
+    h.hub.machineHealth.ping(
+      ORIGIN,
+      metrics({ memoryPressureLevel: "warning" }),
+    );
+    expect(
+      await maybeAutoReturnOverflowCopy(h.deps, dirty.thread.id, ready),
+    ).toBe(false);
+  });
+});
+
+it("schedules return on an active chat, executes on idle with continuation, and handles idle immediate return", async () => {
+  await withTestHarness(async (h) => {
+    const f = setupTemporaryCopy(h, {
+      status: "active",
+      includeLocalEdits: false,
+    });
+
+    const dirtyReq = requestTemporaryCopyReturn(
+      h.deps,
+      {
+        threadId: f.thread.id,
+        ownerUserId: LOCAL_OWNER_USER_ID,
+        continuePrompt: "Run checks on origin",
+      },
+      ready,
+    );
+
+    const dirtyAssertion = expect(dirtyReq).rejects.toThrow(
+      /Commit or discard local edits/u,
+    );
+
+    await f.respondWorkspaceStatus(true);
+    await dirtyAssertion;
+
+    const scheduleReq = requestTemporaryCopyReturn(
+      h.deps,
+      {
+        threadId: f.thread.id,
+        ownerUserId: LOCAL_OWNER_USER_ID,
+        continuePrompt: "Run checks on origin",
+      },
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(false);
+    expect(await scheduleReq).toEqual({
+      status: "scheduled",
+      originHostId: ORIGIN,
+      originHostName: "Origin",
+    });
+
+    expect(
+      await executePendingTemporaryCopyReturnIfPresent(
+        h.deps,
+        f.thread.id,
+        ready,
+      ),
+    ).toBe(false);
+
+    h.db
+      .update(threads)
+      .set({ status: "idle" })
+      .where(eq(threads.id, f.thread.id))
+      .run();
+
+    const executing = executePendingTemporaryCopyReturnIfPresent(
+      h.deps,
+      f.thread.id,
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    expect(await executing).toBe(true);
+
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
+    expect(
+      getThreadPluginMetadata(h.db, f.thread.id, "environment-temporary-copy")
+        .metadata.pendingReturn,
+    ).toBeUndefined();
+    expect(
+      getThreadPluginMetadata(h.db, f.thread.id, "concurrency-limit").metadata
+        .machinePinned,
+    ).toBeUndefined();
+
+    const queued = listQueuedThreadMessages(h.db, f.thread.id);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.content).toContain("Run checks on origin");
+    expect(
+      getThreadPluginMetadata(h.db, f.thread.id, "concurrency-limit").metadata
+        .returnedMessageId,
+    ).toBe(queued[0]?.id);
+  });
+});
+
+it("immediately returns an idle temporary copy and enqueues its optional continuation", async () => {
+  await withTestHarness(async (h) => {
+    const f = setupTemporaryCopy(h, {
+      status: "idle",
+      includeLocalEdits: false,
+    });
+
+    const req = requestTemporaryCopyReturn(
+      h.deps,
+      {
+        threadId: f.thread.id,
+        ownerUserId: LOCAL_OWNER_USER_ID,
+        continuePrompt: "Resume on origin",
+      },
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    const result = await req;
+
+    expect(result).toMatchObject({
+      status: "returned",
+      originHostId: ORIGIN,
+      originHostName: "Origin",
+      queuedMessageId: expect.any(String),
+    });
+
+    if (result.status !== "returned" || !result.queuedMessageId) {
+      throw new Error("Expected returned status with queuedMessageId");
+    }
+
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
+    expect(
+      getThreadPluginMetadata(h.db, f.thread.id, "concurrency-limit").metadata
+        .machinePinned,
+    ).toBeUndefined();
+    const queuedRow = getQueuedThreadMessage(h.db, result.queuedMessageId);
+
+    const dispatchedTurn = listEvents(h.db, { threadId: f.thread.id }).find(
+      (event) =>
+        event.type === "client/turn/requested" &&
+        event.environmentId === f.originEnvironment.id &&
+        event.data.includes("Resume on origin"),
+    );
+
+    expect(
+      queuedRow?.content.includes("Resume on origin") === true ||
+        dispatchedTurn !== undefined,
+    ).toBe(true);
+    expect(
+      getThreadPluginMetadata(h.db, f.thread.id, "concurrency-limit").metadata
+        .returnedMessageId,
+    ).toBe(result.queuedMessageId);
+  });
+});
+
+it("clears pendingReturn and records a failed operation event if the copy turns dirty before idle", async () => {
+  await withTestHarness(async (h) => {
+    const f = setupTemporaryCopy(h, {
+      status: "active",
+      includeLocalEdits: false,
+    });
+
+    const scheduleReq = requestTemporaryCopyReturn(
+      h.deps,
+      { threadId: f.thread.id, ownerUserId: LOCAL_OWNER_USER_ID },
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(false);
+    expect(await scheduleReq).toMatchObject({ status: "scheduled" });
+
+    h.db
+      .update(threads)
+      .set({ status: "idle" })
+      .where(eq(threads.id, f.thread.id))
+      .run();
+
+    const executing = executePendingTemporaryCopyReturnIfPresent(
+      h.deps,
+      f.thread.id,
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(true);
+    expect(await executing).toBe(false);
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.copyEnvironment.id,
+    );
+    expect(
+      getThreadPluginMetadata(h.db, f.thread.id, "environment-temporary-copy")
+        .metadata.pendingReturn,
+    ).toBeUndefined();
+
+    const ops = listEvents(h.db, { threadId: f.thread.id }).filter(
+      (event) => event.type === "system/operation",
+    );
+
+    expect(ops.at(-1)?.data).toContain("Could not return to Origin");
+  });
+});
