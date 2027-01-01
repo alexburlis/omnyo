@@ -409,8 +409,12 @@ pnpm release:hot --prepare --base "$BASE" --commit "$COMMIT" --out "$OUTPUT"
 
 Review `manifest.json` and the printed approval digest. Each release lists all
 active payloads for the compiled base so a coordinator can skip intermediate
-updates. Only changed payloads need a build. Get explicit permission for the
-exact base, candidate, digest and public channel. Use the existing protected
+updates. Only changed payloads need a build. Verify the compiled base, exact candidate, prepared digest and public channel.
+An explicit request to ship those changes to those destinations covers the
+matching payload without repeat approval. Otherwise obtain explicit approval
+for that exact release before publishing. A changed base, head, main SHA,
+payload, digest or destination invalidates the match. Stop on drift or failed
+checks. Verify the digest again on readback. Use the existing protected
 host signing overlay outside the checkout for the isolated signer.
 
 ```sh

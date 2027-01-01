@@ -1,5 +1,17 @@
 # Development checks and build queue rules
 
+## Queue entry points
+
+All heavy commands in this repository share `<gitCommonDir>/omnyo-cache/build-queue`.
+This includes `pnpm install`, `turbo`, `xcodebuild`, `pod install` and `electron-builder`.
+Use the root wrappers for `pnpm build`, `pnpm test`, `pnpm typecheck`,
+`pnpm run test:integration` and `pnpm run queue:run -- <cmd>`.
+If a custom test needs upstream `^build` or `build:types` (for example
+`@omnyo/plugin-sdk` or `@omnyo/plugin-build`), run them in the same ticket.
+Keep dependencies for lint, Vitest, generated inputs and builds.
+See [Sharing the Mac](#sharing-the-mac) for priority and
+[Measuring model round trips](#measuring-model-round-trips) for comparisons.
+
 `pnpm run queue:status` shows the owner and the waiting list across worktrees.
 Submit related files from one checkout together. For example,
 

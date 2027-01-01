@@ -551,6 +551,24 @@ artifact. Private GitHub rejection remains. The website may link the versioned Z
 stable `Omnyo-macOS.zip` alias. Verify the rendered links against the approved
 release. The stable alias must contain the same bytes as the versioned ZIP.
 
+### Public installation and local exceptions
+
+Keep `/Applications/Omnyo.app` on `dev.omnyo.beta` and `~/.omnyo` in public
+mode using `~/.omnyo/public-server-update.json`. Both consume only
+`public-beta-mac.yml` for compiled releases. Use packaged UI and plugins or
+signed public updates verified for that build. Keep official plugins on
+`builtin:<name>`.
+
+Only an explicit request for the task can authorize a local exception.
+Private coordinator changes require an explicit request in this turn.
+Examples of local exceptions include `dev.omnyo.private`, `~/.omnyo/private-server-update/`,
+private offers, `private-ship.mjs`, `pnpm private:web`, `install-runtime.mjs`,
+private-only builds against the live stack, `omnyo plugin install path:...`
+for bundled plugins and `omnyo plugin update --directory ...`.
+For strictly read-only visibility use `pnpm release:coordinator status --json`.
+`tick` writes only local SQLite observations, leaving Git, GitHub and release services unchanged. `pnpm release:coordinator hint --pr <N> --note "<one line>"`
+writes untrusted display context only. Neither grants authority.
+
 ### Independent releases
 
 Run `pnpm release:plan --summary` before changing versions. By default the
