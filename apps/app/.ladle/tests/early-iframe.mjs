@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { brotliDecompressSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,6 +12,12 @@ import { registerPreviewTransport } from "../../../server/src/services/previews/
 const { Hono } = createRequire(
   new URL("../../../server/package.json", import.meta.url),
 )("hono");
+
+const controls = new Set();
+
+const diffViewers = new Set();
+
+const sidebarPlugins = new Set();
 
 const profile = process.argv.includes("--profile");
 
@@ -37,7 +44,9 @@ async function check(browser, server, analysis, mode) {
   const scripts = new Set();
   const full = new Map();
   const gate = Promise.withResolvers();
-  let bytes = 0;
+  const assets = [];
+  let rpcBytes = 0;
+  let diffLoaded = false;
   let requests = 0;
   let frames = 0;
   let blocked = false;
@@ -77,6 +86,7 @@ async function check(browser, server, analysis, mode) {
         if (command.path === "/current.html") frames++;
 
         if (
+          (mode === "controls" && controls.has(command.path)) ||
           (mode === "held" && /^\/index-[\w-]+\.js$/u.test(command.path)) ||
           ((mode === "heldApp" || mode === "phone") &&
             /^\/current-[\w-]+\.js$/u.test(command.path))
@@ -89,12 +99,14 @@ async function check(browser, server, analysis, mode) {
         const result = await host.http(command);
 
         if (result.status === 200 && /\.(css|js)$/u.test(command.path)) {
-          bytes += Buffer.byteLength(result.bodyBase64, "base64");
+          rpcBytes += Buffer.byteLength(JSON.stringify(result));
+
+          if (diffViewers.has(command.path)) diffLoaded = true;
           full.set(command.path, (full.get(command.path) ?? 0) + 1);
 
           if (
             command.path.endsWith(".js") &&
-            analysis.lookup(Buffer.from(result.bodyBase64, "base64"))
+            new Headers(result.headers).has("x-omnyo-preview-analysis-v1")
           )
             scripts.add(command.path);
         }
@@ -119,15 +131,17 @@ async function check(browser, server, analysis, mode) {
       }
 
       if (
-        mode === "failedImport" &&
-        /\/current-app-[\w-]+\.js$/u.test(url.pathname)
+        (mode === "failedImport" &&
+          /\/current-app-[\w-]+\.js$/u.test(url.pathname)) ||
+        (mode === "failedSidebar" &&
+          sidebarPlugins.has("/" + url.pathname.split("/").at(-1)))
       ) {
         return route.abort();
       }
 
       const result = await app.request(url.href, {
         method: request.method(),
-        headers: request.headers(),
+        headers: { ...request.headers(), "accept-encoding": "br" },
         body: request.postData() ?? undefined,
       });
 
@@ -143,11 +157,18 @@ async function check(browser, server, analysis, mode) {
         failures.push("Unexpected response " + result.status);
 
       if (page.isClosed()) return;
-      await route.fulfill({
-        status: result.status,
-        headers,
-        body: Buffer.from(await result.arrayBuffer()),
-      });
+      const payload = Buffer.from(await result.arrayBuffer());
+      const encoded = headers["content-encoding"] === "br";
+      const body = encoded ? brotliDecompressSync(payload) : payload;
+
+      if (/\.(css|js)$/u.test(url.pathname))
+        assets.push({
+          at: Date.now(),
+          relay: payload.length,
+          decoded: body.length,
+        });
+      delete headers["content-encoding"];
+      await route.fulfill({ status: result.status, headers, body });
     });
 
     await page.addInitScript(
@@ -387,6 +408,101 @@ async function check(browser, server, analysis, mode) {
       assert.deepEqual(contentMatches, [true, true, true, true]);
     }
 
+    if (mode === "failedSidebar") {
+      await chat
+        .getByText("Sidebar controls failed to load. Reload to try again.")
+        .waitFor();
+      await chat
+        .locator(".ProseMirror[contenteditable=true]")
+        .first()
+        .waitFor();
+      assert(await message.isVisible());
+      assert.deepEqual(failures, []);
+      console.log(
+        "The live chat and reply editor survive sidebar load failure",
+      );
+
+      return;
+    }
+
+    if (mode === "controls") {
+      const composer = chat
+        .locator(".ProseMirror[contenteditable=true]")
+        .first();
+
+      const sidebar = chat.locator("[data-sidebar-thread-id]").first();
+      assert.equal(
+        await chat.locator("#root [data-message-column]").count(),
+        4,
+      );
+      assert.equal(await composer.count(), 0);
+      assert.equal(await sidebar.count(), 0);
+      await message.evaluate((node) => {
+        const { x, width } = node.getBoundingClientRect();
+        window.unstable = false;
+
+        const check = () => {
+          const box = node.getBoundingClientRect();
+
+          if (
+            !node.isConnected ||
+            !node.checkVisibility({ visibilityProperty: true }) ||
+            Math.abs(x - box.x) > 1 ||
+            Math.abs(width - box.width) > 1
+          )
+            window.unstable = true;
+        };
+
+        const observer = new MutationObserver(check);
+        observer.observe(document.getElementById("root"), {
+          childList: true,
+          subtree: true,
+          attributes: true,
+        });
+
+        const frame = () => {
+          check();
+
+          if (!window.finished) requestAnimationFrame(frame);
+          else observer.disconnect();
+        };
+
+        frame();
+      });
+      gate.resolve();
+      await composer.waitFor();
+      await sidebar.waitFor();
+      await chat.locator("[data-usage-ring]").first().waitFor();
+      assert(blocked);
+      assert(!diffLoaded);
+      assert(
+        await message.evaluate(async () => {
+          const diff =
+            window.__omnyoPluginRuntime.pluginSdkApp.experimental_Diff;
+
+          if (diff.isLoaded()) return false;
+          await diff.preload();
+
+          return diff.isLoaded();
+        }),
+      );
+      assert.equal(
+        await message.evaluate(async () => {
+          window.finished = true;
+          await new Promise(requestAnimationFrame);
+
+          return window.unstable;
+        }),
+        false,
+      );
+      await composer.fill("Draft after handoff");
+      assert(
+        await composer.evaluate((node) =>
+          node.textContent.includes("Draft after handoff"),
+        ),
+      );
+    }
+
     if (profile) {
       const start = await page.evaluate(() => performance.timeOrigin);
 
@@ -404,9 +520,26 @@ async function check(browser, server, analysis, mode) {
         };
       }, start);
 
+      await chat
+        .locator(".ProseMirror[contenteditable=true]")
+        .first()
+        .waitFor();
+      await chat.locator("[data-sidebar-thread-id]").first().waitFor();
+      await chat.locator("[data-usage-ring]").first().waitFor();
+      const initial = assets.filter((a) => a.at <= start + elapsed);
+      const sum = (rows, key) => rows.reduce((n, a) => n + a[key], 0);
       console.log(
         "profile",
-        JSON.stringify({ bytes, ...phases, readable, elapsed }),
+        JSON.stringify({
+          rpcBytes,
+          relayBytes: sum(assets, "relay"),
+          decodedBytes: sum(assets, "decoded"),
+          initialRelay: sum(initial, "relay"),
+          initialDecoded: sum(initial, "decoded"),
+          ...phases,
+          readable,
+          elapsed,
+        }),
       );
     }
 
@@ -467,7 +600,20 @@ async function check(browser, server, analysis, mode) {
         duplicates,
       }),
     );
+
+    if (mode !== "controls" && !profile)
+      await chat
+        .locator(".ProseMirror[contenteditable=true]")
+        .first()
+        .waitFor();
     assert(scripts.size > 30);
+
+    if (mode === "controls") {
+      const relay = assets.reduce((n, a) => n + a.relay, 0);
+      const decoded = assets.reduce((n, a) => n + a.decoded, 0);
+      assert(relay < decoded / 2);
+    }
+
     assert.equal(
       duplicates,
       0,
@@ -500,7 +646,34 @@ async function run() {
       logLevel: "error",
     };
 
-    await build(options);
+    const { output } = await build(options);
+
+    for (const chunk of output) {
+      if (chunk.type !== "chunk") continue;
+
+      if (chunk.facadeModuleId?.endsWith("/chat-topics/app.tsx"))
+        sidebarPlugins.add("/" + chunk.fileName);
+
+      if (
+        chunk.moduleIds.some((id) =>
+          /\/(?:thread-detail\/ThreadDetailPromptArea\.tsx|editor\/prompt-editor-pool\.ts|promptbox\/PromptBoxInternal\.tsx|chat-topics\/app\.tsx|account-usage\/app\.tsx)$/u.test(
+            id,
+          ),
+        )
+      )
+        controls.add("/" + chunk.fileName);
+
+      if (
+        chunk.moduleIds.some(
+          (id) =>
+            id.endsWith("/components/CodeView.js") &&
+            id.includes("@pierre/diffs"),
+        )
+      )
+        diffViewers.add("/" + chunk.fileName);
+    }
+
+    assert(controls.size >= 3 && diffViewers.size > 0);
     server = await preview({
       ...options,
       configFile: false,
@@ -522,6 +695,8 @@ async function run() {
       return;
     }
 
+    await check(browser, server, analysis, "controls");
+    await check(browser, server, analysis, "failedSidebar");
     await check(browser, server, analysis, "heldApp");
     await check(browser, server, analysis, "failedImport");
     await check(browser, server, analysis, "phone");

@@ -94,7 +94,6 @@ import {
   useMarkThreadRead,
   useUpdateThread,
 } from "../../hooks/mutations/thread-state-mutations";
-import { hasWarmPromptEditor } from "@/components/promptbox/editor/prompt-editor-pool";
 import {
   useCreateThreadQueuedMessage,
   useEditThreadMessage,
@@ -129,7 +128,10 @@ import {
   THREAD_TIMELINE_SHELL_PROPS,
   threadPageFrameClassName,
 } from "@/components/ui/page-shell.js";
-import { ThreadDetailPromptArea } from "./LazyThreadDetailPromptArea";
+import {
+  hasWarmPromptEditor,
+  ThreadDetailPromptArea,
+} from "./LazyThreadDetailPromptArea";
 import { ThreadComposerPlaceholder } from "./ThreadComposerPlaceholder";
 import { seedMarkdownImageBoxes } from "@/components/ui/markdown-image-box-memory";
 import {

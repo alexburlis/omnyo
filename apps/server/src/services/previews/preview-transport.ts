@@ -10,6 +10,7 @@ import {
   createPreviewShell,
   createPreviewFrameFailure,
 } from "./preview-shell.js";
+import { encodePreviewAsset } from "./preview-encoding.js";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import type { createNodeWebSocket } from "@hono/node-ws";
 import type { Context, Hono } from "hono";
@@ -761,6 +762,22 @@ export function registerPreviewTransport(
               (directive) => !/^\s*frame-ancestors(?:\s|$)/iu.test(directive),
             )
             .join(";"),
+        );
+
+      // INVARIANT: Cache decoded, grant-specific bytes. Negotiate each delivery after rewriting, including validated hits.
+      if (
+        Number(localUrl.port) === PLAYGROUND_PORT &&
+        status === 200 &&
+        method === "GET" &&
+        !path.includes("?") &&
+        /-[\w-]{8,64}\.(?:js|css)$/u.test(path) &&
+        !context.req.header("range")
+      )
+        bytes = await encodePreviewAsset(
+          bytes,
+          context.req.header("accept-encoding"),
+          upstreamHeaders,
+          headers,
         );
 
       return new Response(
