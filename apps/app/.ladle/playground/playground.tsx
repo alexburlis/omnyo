@@ -205,7 +205,7 @@ type CopyStatus =
   | { kind: "copied"; action: CopyAction }
   | { kind: "manual"; text: string };
 
-const revision = import.meta.env.VITE_PLAYGROUND_REVISION;
+const revision = import.meta.env["VITE_PLAYGROUND_REVISION"];
 
 function ConnectionStatus() {
   const [status, setStatus] = useState(
@@ -282,8 +282,10 @@ function ConnectionStatus() {
       data-state={status}
       title={
         status === "Live"
-          ? "Following the local checkout"
-          : "Live updates are unavailable"
+          ? "Automatically reloads after local edits"
+          : status === "Updating"
+            ? "Rebuilding the local preview"
+            : "Live updates are unavailable"
       }
     >
       {status}

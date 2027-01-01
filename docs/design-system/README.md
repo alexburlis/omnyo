@@ -19,9 +19,15 @@ detail behind them. When the two disagree, the code is right; fix the page.
 
 Run `pnpm design:play` from the repository root and open
 [the playground](http://127.0.0.1:61019/). This starts a loopback-only Vite
-server with hot reload. **Live** means the editor has heard back from the
-local Vite server. **Disconnected** means the connection dropped. A
-**Static build** only contains the files from the time of the build.
+server that bundles the UI for local and managed previews. Saving a source
+change queues a rebuild. The editor reloads automatically when it succeeds.
+The selected design and device stay in the URL. Sample conversations reset.
+
+**Live** means the page matches the latest successful build. **Updating**
+keeps the previous preview available while the build waits or runs.
+**Build failed** leaves that preview open until the next successful edit.
+**Disconnected** means the connection dropped. A **Static build** is a
+snapshot without automatic updates.
 
 - **Current app** opens by default. It mounts the app's route tree, styles,
   sidebar plugins, timeline and composer against local sample data. Select
