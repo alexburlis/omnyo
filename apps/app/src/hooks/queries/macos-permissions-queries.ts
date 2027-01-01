@@ -78,6 +78,7 @@ export interface MacosPermissionsActionClient {
 export type MacosLaunchAgentRepairPhase =
   | "idle"
   | "submitting"
+  | "updating_queue"
   | "restarting"
   | "scheduled_when_idle";
 
@@ -230,6 +231,7 @@ export function hostMacosPermissionsQueryOptions(
     staleTime: MACOS_PERMISSIONS_STALE_TIME_MS,
     refetchInterval: canQuery
       ? (query) => {
+          if (query.state.data?.launchAgentRepair?.pendingWhenIdle) return 5000;
           const phase = query.state.data?.workerSetup;
 
           return phase && workerSetupProgress(phase, "").busy
@@ -367,7 +369,9 @@ export function useMacosPermissionsActions({
 
   const effectiveRepairPhase: MacosLaunchAgentRepairPhase = serviceCurrent
     ? "idle"
-    : repairPhase === "submitting" || repairPhase === "restarting"
+    : repairPhase === "submitting" ||
+        repairPhase === "restarting" ||
+        repairPhase === "updating_queue"
       ? repairPhase
       : pendingWhenIdle || repairPhase === "scheduled_when_idle"
         ? "scheduled_when_idle"
@@ -569,7 +573,9 @@ export function useMacosPermissionsActions({
     typeof api?.repairMacosLaunchAgent === "function";
 
   const repairLaunchAgent = useCallback(
-    async (mode: "auto" | "now" = "auto"): Promise<void> => {
+    async (
+      mode: HostMacosLaunchAgentRepairArgs["mode"] = "auto",
+    ): Promise<void> => {
       if (
         hostId === null ||
         typeof api?.repairMacosLaunchAgent !== "function"
@@ -578,16 +584,33 @@ export function useMacosPermissionsActions({
       }
 
       setActionError(null);
-      setRepairPhase("submitting");
+      setRepairPhase(
+        mode === "drain" || mode === "cancel" ? "updating_queue" : "submitting",
+      );
 
       try {
         const result = await api.repairMacosLaunchAgent({ hostId, mode });
 
-        setRepairPhase(
-          result.status === "scheduled_when_idle"
-            ? "scheduled_when_idle"
-            : "restarting",
-        );
+        switch (result.status) {
+          case "scheduled_when_idle":
+            setRepairPhase("scheduled_when_idle");
+            break;
+          case "draining":
+          case "cancelled":
+            queryClient?.setQueryData<HostMacosPermissionsResponse | null>(
+              hostMacosPermissionsQueryKey(hostId),
+              (previous) =>
+                previous
+                  ? { ...previous, launchAgentRepair: result.launchAgentRepair }
+                  : previous,
+            );
+            setRepairPhase("idle");
+            break;
+          case "restarting":
+          case "already_configured":
+            setRepairPhase("restarting");
+        }
+
         refreshHostPermissions();
       } catch (error) {
         setRepairPhase(effectiveRepairPhase);
@@ -598,7 +621,7 @@ export function useMacosPermissionsActions({
         );
       }
     },
-    [api, effectiveRepairPhase, hostId, refreshHostPermissions],
+    [api, effectiveRepairPhase, hostId, queryClient, refreshHostPermissions],
   );
 
   const canDismissCaughtIssue =

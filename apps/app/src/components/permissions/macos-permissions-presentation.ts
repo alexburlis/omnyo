@@ -15,10 +15,20 @@ export function usesWorkerBundle(attribution: LaunchAgentAttribution): boolean {
   );
 }
 
+export function isLaunchAgentRepairQueued(
+  phase: LaunchAgentRepairPhase,
+): boolean {
+  return phase === "scheduled_when_idle" || phase === "updating_queue";
+}
+
 export function isLaunchAgentRepairBusy(
   repairPhase: LaunchAgentRepairPhase,
 ): boolean {
-  return repairPhase === "submitting" || repairPhase === "restarting";
+  return (
+    repairPhase === "submitting" ||
+    repairPhase === "restarting" ||
+    repairPhase === "updating_queue"
+  );
 }
 
 export function attributionPresentation(
@@ -57,7 +67,7 @@ export function attributionPresentation(
         };
       }
 
-      if (repairPhase === "scheduled_when_idle") {
+      if (isLaunchAgentRepairQueued(repairPhase)) {
         return {
           tone: "pending",
           statusLabel: "Queued for idle",

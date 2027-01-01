@@ -530,6 +530,51 @@ describe("UpdatesSettingsSection", () => {
     expect(force("MacBook")).toBeTruthy();
   });
 
+  it("keeps the queued row while pausing new turns and supports cancellation", async () => {
+    const restart = makeServiceRestart("Mac Pro", true);
+    const repair = restart.permissions.launchAgentRepair;
+    repair.queue = { scope: "coordinator", paused: false };
+    setInventory({ serviceRestarts: [restart] });
+
+    const pause =
+      createDeferredPromise<
+        Awaited<ReturnType<typeof sdk.hosts.repairMacosLaunchAgent>>
+      >();
+
+    const request = vi.mocked(sdk.hosts.repairMacosLaunchAgent);
+    request.mockReturnValueOnce(pause.promise).mockResolvedValueOnce({
+      status: "cancelled",
+      launchAgentRepair: { activeThreadCount: 1, pendingWhenIdle: false },
+    });
+    renderSection();
+    const row = screen.getByText(/1 active chat across all machines/);
+    const button = screen.getByRole("button", { name: "Pause all new turns" });
+    fireEvent.click(button);
+    expect(request).toHaveBeenLastCalledWith({
+      hostId: restart.host.id,
+      mode: "drain",
+    });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(row.isConnected).toBe(true);
+    repair.queue.paused = true;
+    await act(async () =>
+      pause.resolve({ status: "draining", launchAgentRepair: repair }),
+    );
+    expect(screen.getByText("New turns paused on all machines")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Force restart on Mac Pro" }),
+    ).toBeTruthy();
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Cancel restart on Mac Pro" }),
+      ),
+    );
+    expect(request).toHaveBeenLastCalledWith({
+      hostId: restart.host.id,
+      mode: "cancel",
+    });
+  });
+
   it("offers an immediate restart before queueing and disables repeat clicks while pending", async () => {
     const restart = makeServiceRestart();
     restart.permissions.launchAgentRepair.activeThreadCount = 2;

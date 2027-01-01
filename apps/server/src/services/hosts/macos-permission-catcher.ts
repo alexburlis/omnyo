@@ -1,9 +1,4 @@
-import { and, eq } from "drizzle-orm";
-import {
-  appSettingsValues,
-  listRunningThreads,
-  type DbConnection,
-} from "@omnyo/db";
+import type { DbConnection } from "@omnyo/db";
 import type { ThreadEvent } from "@omnyo/domain";
 import type {
   HostDaemonEventEnvelope,
@@ -13,25 +8,10 @@ import type {
   MacosPermissionKind,
   MacosPermissionsStatus,
 } from "@omnyo/host-daemon-contract";
-import type { HostMacosLaunchAgentRepairResponse } from "@omnyo/server-contract";
-import { COMMAND_TIMEOUT_MS } from "../../constants.js";
-import { ApiError } from "../../errors.js";
-import type { AppDeps, ServerAppDeps, WorkSessionDeps } from "../../types.js";
+import type { AppDeps } from "../../types.js";
 import { audienceForHost } from "../../ws/audience.js";
-import { intendedThreadHostId } from "../threads/dispatch-attempt.js";
-import { filterRunningThreadsByHost } from "../threads/thread-runtime-display.js";
-import { callHostOnlineRpcForWork } from "./online-rpc.js";
-import { isServerMachineHost, resolvePrimaryHostId } from "./primary-host.js";
 
 const CAUGHT_ISSUE_TTL_MS = 24 * 60 * 60 * 1000;
-
-const IDLE_REPAIR_POLL_MS = 5_000;
-
-const DETACHED_RESTART_EXIT_TIMEOUT_MS = 60_000;
-
-const PENDING_COORDINATOR_REPAIR = "macos.pendingCoordinatorRepair";
-
-type RepairDeps = WorkSessionDeps & Pick<ServerAppDeps, "appUpdate">;
 
 const MAX_TARGET_PATH_LENGTH = 120;
 
@@ -93,9 +73,6 @@ interface MacosPermissionCatcherState {
     string,
     Map<MacosPermissionKind, MacosPermissionCaughtIssue>
   >;
-  pendingRepairHosts: Set<string>;
-  repairingHosts: Set<string>;
-  pendingRepairTimer: ReturnType<typeof setInterval> | null;
 }
 
 const stateByDb = new WeakMap<DbConnection, MacosPermissionCatcherState>();
@@ -106,9 +83,6 @@ function getCatcherState(db: DbConnection): MacosPermissionCatcherState {
   if (state === undefined) {
     state = {
       caughtByHost: new Map(),
-      pendingRepairHosts: new Set(),
-      repairingHosts: new Set(),
-      pendingRepairTimer: null,
     };
     stateByDb.set(db, state);
   }
@@ -629,238 +603,4 @@ export function dismissCaughtMacosPermission(
   }
 
   return dismissed;
-}
-
-export function countBlockingActiveThreadsForMacosRepair(
-  deps: Pick<AppDeps, "config" | "db" | "hub">,
-  hostId: string,
-): number {
-  const rows = listRunningThreads(deps.db);
-
-  if (isServerMachineHost(deps, hostId)) {
-    return filterRunningThreadsByHost(deps, rows).length;
-  }
-
-  return rows.filter(
-    (row) => (row.hostId ?? intendedThreadHostId(deps, row.id)) === hostId,
-  ).length;
-}
-
-export function isMacosLaunchAgentRepairPending(
-  db: DbConnection,
-  hostId: string,
-): boolean {
-  return getCatcherState(db).pendingRepairHosts.has(hostId);
-}
-
-function maybeStopIdleRepairTimer(state: MacosPermissionCatcherState): void {
-  if (
-    state.pendingRepairHosts.size === 0 &&
-    state.pendingRepairTimer !== null
-  ) {
-    clearInterval(state.pendingRepairTimer);
-    state.pendingRepairTimer = null;
-  }
-}
-
-export function clearPendingMacosLaunchAgentRepair(
-  db: DbConnection,
-  hostId: string,
-): void {
-  const state = getCatcherState(db);
-
-  if (!state.pendingRepairHosts.has(hostId)) return;
-  db.delete(appSettingsValues)
-    .where(
-      and(
-        eq(appSettingsValues.key, PENDING_COORDINATOR_REPAIR),
-        eq(appSettingsValues.value, hostId),
-      ),
-    )
-    .run();
-  state.pendingRepairHosts.delete(hostId);
-  maybeStopIdleRepairTimer(state);
-}
-
-export function resumeMacosLaunchAgentRepair(deps: RepairDeps): void {
-  const request = deps.db
-    .select()
-    .from(appSettingsValues)
-    .where(eq(appSettingsValues.key, PENDING_COORDINATOR_REPAIR))
-    .get();
-
-  if (request && request.value === resolvePrimaryHostId(deps))
-    watchPendingRepair(deps, request.value);
-}
-
-export function stopMacosLaunchAgentRepairs(db: DbConnection): void {
-  const state = getCatcherState(db);
-  state.pendingRepairHosts.clear();
-  maybeStopIdleRepairTimer(state);
-}
-
-export function scheduleMacosLaunchAgentRepairWhenIdle(
-  deps: RepairDeps,
-  hostId: string,
-): void {
-  if (isServerMachineHost(deps, hostId)) {
-    const row = {
-      key: PENDING_COORDINATOR_REPAIR,
-      value: hostId,
-      updatedAt: Date.now(),
-    };
-
-    deps.db
-      .insert(appSettingsValues)
-      .values(row)
-      .onConflictDoUpdate({ target: appSettingsValues.key, set: row })
-      .run();
-  }
-
-  watchPendingRepair(deps, hostId);
-}
-
-function watchPendingRepair(deps: RepairDeps, hostId: string): void {
-  const state = getCatcherState(deps.db);
-  state.pendingRepairHosts.add(hostId);
-
-  if (state.pendingRepairTimer === null) {
-    state.pendingRepairTimer = setInterval(() => {
-      for (const pendingHostId of state.pendingRepairHosts) {
-        void maybeRunPendingMacosLaunchAgentRepair(deps, pendingHostId);
-      }
-    }, IDLE_REPAIR_POLL_MS);
-    state.pendingRepairTimer.unref();
-  }
-
-  deps.hub.notifyHost(
-    hostId,
-    ["macos-permissions-changed"],
-    audienceForHost(deps.db, hostId),
-  );
-}
-
-export async function requestMacosLaunchAgentRepair(
-  deps: RepairDeps,
-  hostId: string,
-  mode: "auto" | "now" | "pending",
-): Promise<HostMacosLaunchAgentRepairResponse | null> {
-  const state = getCatcherState(deps.db);
-
-  if (state.repairingHosts.has(hostId)) {
-    if (mode === "pending") return null;
-    throw new ApiError(
-      409,
-      "macos_repair_in_progress",
-      "This machine is already repairing its background service.",
-    );
-  }
-
-  state.repairingHosts.add(hostId);
-  let releaseRestart: (() => void) | undefined;
-
-  try {
-    const reservation = isServerMachineHost(deps, hostId)
-      ? await deps.appUpdate.tryReserveServiceRestart()
-      : null;
-
-    if (reservation?.kind === "restarting") return null;
-
-    if (reservation?.kind === "updating" && mode === "now") return null;
-
-    if (reservation?.kind === "reserved") releaseRestart = reservation.release;
-
-    const activeThreadCount = countBlockingActiveThreadsForMacosRepair(
-      deps,
-      hostId,
-    );
-
-    const restart =
-      mode === "now" ||
-      (activeThreadCount === 0 && reservation?.kind !== "updating");
-
-    if (
-      mode === "pending" &&
-      (!restart || !state.pendingRepairHosts.has(hostId))
-    )
-      return null;
-
-    if (!restart) {
-      releaseRestart?.();
-      releaseRestart = undefined;
-    }
-
-    const result = await callHostOnlineRpcForWork(deps, {
-      hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: { type: "host.macos_permissions.repair_launch_agent", restart },
-    });
-
-    if (result.status === "restarting" && releaseRestart) {
-      setTimeout(releaseRestart, DETACHED_RESTART_EXIT_TIMEOUT_MS).unref();
-      releaseRestart = undefined;
-    }
-
-    if (result.status === "plist_updated") {
-      scheduleMacosLaunchAgentRepairWhenIdle(deps, hostId);
-    } else {
-      clearPendingMacosLaunchAgentRepair(deps.db, hostId);
-      deps.hub.notifyHost(
-        hostId,
-        ["macos-permissions-changed"],
-        audienceForHost(deps.db, hostId),
-      );
-    }
-
-    return {
-      status:
-        result.status === "plist_updated"
-          ? "scheduled_when_idle"
-          : result.status,
-      activeThreadCount,
-      plistPath: result.plistPath,
-      label: result.label,
-      appBundlePath: result.appBundlePath,
-    };
-  } finally {
-    releaseRestart?.();
-    state.repairingHosts.delete(hostId);
-  }
-}
-
-export async function maybeRunPendingMacosLaunchAgentRepair(
-  deps: RepairDeps,
-  hostId: string,
-): Promise<boolean> {
-  if (
-    !isMacosLaunchAgentRepairPending(deps.db, hostId) ||
-    !deps.hub.hasDaemonForHost(hostId)
-  )
-    return false;
-
-  try {
-    const result = await requestMacosLaunchAgentRepair(deps, hostId, "pending");
-
-    return result !== null;
-  } catch (error) {
-    if (
-      error instanceof ApiError &&
-      error.body.code === "runtime_update_held"
-    ) {
-      return false;
-    }
-
-    clearPendingMacosLaunchAgentRepair(deps.db, hostId);
-    deps.logger.error(
-      { err: error, hostId },
-      "Scheduled macOS LaunchAgent TCC repair failed",
-    );
-    deps.hub.notifyHost(
-      hostId,
-      ["macos-permissions-changed"],
-      audienceForHost(deps.db, hostId),
-    );
-
-    return false;
-  }
 }

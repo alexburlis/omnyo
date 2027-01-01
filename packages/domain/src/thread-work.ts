@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  SERVER_UPDATE_WAIT_COPY,
+  serverUpdateWaitCopy,
   type QueuedMessageWaitingOn,
 } from "./queued-message.js";
 import type { ThreadRuntimeState } from "./thread.js";
@@ -429,11 +429,17 @@ export function queuedMessageWork(
       kind: "wait",
       wait: {
         id: message.id,
-        reason: "Waiting for the scheduled message time.",
+        reason:
+          waiting?.kind === "time" && waiting.reason
+            ? waiting.reason
+            : "Waiting for the scheduled message time.",
         actor: {
           kind: "external",
           id: message.id,
-          label: "Scheduled dispatch",
+          label:
+            waiting?.kind === "time" && waiting.reason
+              ? "Machine capacity"
+              : "Scheduled dispatch",
         },
       },
     };
@@ -453,11 +459,11 @@ export function queuedMessageWork(
       kind: "wait",
       wait: {
         id: message.id,
-        reason: SERVER_UPDATE_WAIT_COPY.status,
+        reason: serverUpdateWaitCopy(waiting).status,
         actor: {
           kind: "external",
           id: null,
-          label: SERVER_UPDATE_WAIT_COPY.actor,
+          label: serverUpdateWaitCopy(waiting).actor,
         },
       },
     };

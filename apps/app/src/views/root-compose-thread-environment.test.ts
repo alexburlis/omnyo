@@ -107,7 +107,7 @@ describe("resolveRootComposeThreadEnvironment", () => {
     });
   });
 
-  it("sends a picked machine without a default mark, so the chat stays pinned", () => {
+  it("marks a picked machine explicitly so the chat queues there", () => {
     expect(
       resolveRootComposeThreadEnvironment({
         environmentValue: "provider:hosted",
@@ -120,6 +120,7 @@ describe("resolveRootComposeThreadEnvironment", () => {
       type: "provider",
       environmentProviderId: "hosted",
       machine: { type: "existing", hostId: "host_123" },
+      machineChoice: "explicit",
       inputs: null,
     });
   });
