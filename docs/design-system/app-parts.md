@@ -477,7 +477,7 @@ stop), `plugins/workflows/src/app.tsx:286` and `:293` (24 px),
 `standalone-plugins/workspace-github/components/inspector.tsx:327` (64 px).
 App: `TimelineDetailScroll.tsx:91` and `:98` (24 px), and three 32 px fades
 into `popover/90` with a `via-popover/60` stop that no tone covers
-(`ThreadTableOfContents.tsx:860` and `:866`, `PluginBrowseControls.tsx:598`).
+(`ThreadTableOfContents.tsx:770` and `:776`, `PluginBrowseControls.tsx:598`).
 The 64 and 80 px plugin fades fall between `size` steps; pick `lg` (96 px) or
 `default` (24 px).
 

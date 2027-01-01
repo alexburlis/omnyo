@@ -346,7 +346,6 @@ Do not keep the hand-made box. Add the size or variant to `packages/shared-ui/sr
 | Buttons sized with a shared constant: `COARSE_POINTER_HEADER_ICON_BUTTON_CLASS`, `COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS`, `COARSE_POINTER_CHILD_ICON_BUTTON_CLASS`, `HEADER_PANE_ACTION_ICON_BUTTON_CLASS`, and `HEADER_ICON_BUTTON_CLASS` (`AppPageHeader.tsx:38`, the same header size), on a `Button` | Documented header and toolbar sizes in [Touch](../foundations/touch.md); [touch-targets](touch-targets.md) decides them. A raw `<button>` with one of these constants is not left: it moves to a ghost `size="icon"` Button that keeps the constant (see Map the rest, counted by the `raw-header-size` rule). Agent Annotations' corner count there is [count-badges](count-badges.md)', its `disabled:opacity-40` [disabled-opacity](disabled-opacity.md)'s and its `title`s [tooltips](tooltips.md)'. |
 | Drag handles: `SidebarFooterSettings.tsx`, `sortable-settings-rows.tsx`, `plugins/account-pool/app.tsx` `AccountRow` reorder, `QueuedMessagesList.tsx` handle (1367), `NewTabActions.tsx` reorder handle (311, `NEW_TAB_ACTION_DRAG_HANDLE_CLASS`) | `touch-none`, grab cursors and dnd-kit listeners (`ref={setActivatorNodeRef}`, `{...listeners}`); a handle is dragged, not pressed. The square rule skips `touch-none`; the `drag-handles` rule below counts the raw ones. |
 | `apps/app/src/components/native-shell/NativeShellChatsPage.tsx:40` New chat | A 44 px round button in the iPhone shell's glass navigation bar, on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` in `NativeShellPage.tsx:60`. The shell uses native iOS metrics on purpose (`NativeShellPage.tsx:7`), and Button's icon sizes stop at 28 and 36 px, as with the window chrome above. |
-| `apps/app/src/components/thread/toc/ThreadTableOfContents.tsx:1337` rail markers | A marker in the collapsed table-of-contents rail (`nav` "Chat position"): a 32 px hit area whose content is an 8 × 3 px bar that widens to 14 px at `aria-current="location"`, pulsing while a jump is pending. It holds no icon, and a ghost hover fill would paint over the rail. |
 | `standalone-plugins/canvas/components/node.tsx:376` `.cnv-resize-handle` | A resize grip, not a pressable action: pointer capture drives the module width, ArrowLeft and ArrowRight resize by 40 px (`aria-keyshortcuts`), and it sits on the module's corner with a CSS grip. Button would add press feedback and a hover fill to a drag handle. |
 | [`packages/shared-ui/src/components/ui/image-lightbox.tsx`](../../../packages/shared-ui/src/components/ui/image-lightbox.tsx) previous, next, close | 44 px round controls on a photo, `bg-black/45 text-white`. Button has no on-media variant ([scrims](scrims.md)). |
 | `apps/app/src/components/ui/copy-button.tsx`, `ThreadDetailHeader.tsx` copy, `glance/components/dev-servers.tsx` copy, the State Machines `IconButton icon="Copy"` in `run/ActiveWork.tsx:336` | [copy-buttons](copy-buttons.md). Excluded. `ChannelTimeline.tsx`'s copy-link button (Variant B) has the same class as its neighbours, so the padded rule counts it here too; move it with copy-buttons. |
@@ -521,7 +520,6 @@ move.
     { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-project-new (450), .cg-row-menu in the box list (1011), the hover list (2212, 2213)", "note": "Delete these entries with the buttons. Keep the reveal, rail and coarse-pointer rules (184, 190, 252, 288–322, 462, 1107–1108) that use the classes as hooks." },
     { "file": "standalone-plugins/chat-topics/components/task-overview.tsx", "symbol": "Task Manager overview close", "lines": [220], "note": "A raw X button with no class, sized 28 px by `.ct-task-overview-title button` (`task-manager.css:79`) → `variant=\"ghost\" size=\"icon\"` with `<Icon name=\"X\" aria-hidden />`; keep `aria-label=\"Close task overview\"`. Delete the CSS rule with it." },
     { "file": "apps/app/src/components/native-shell/NativeShellChatsPage.tsx", "symbol": "New chat nav-bar button", "lines": [40], "leave": true, "note": "Left alone: a 44 px round button in the iPhone shell's glass navigation bar on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` (`NativeShellPage.tsx:60`). The shell keeps native iOS metrics on purpose (`NativeShellPage.tsx:7`) and Button has no 44 px size, as with the window chrome buttons." },
-    { "file": "apps/app/src/components/thread/toc/ThreadTableOfContents.tsx", "symbol": "collapsed rail marker", "lines": [1337], "leave": true, "note": "Left alone: a position marker in the collapsed table-of-contents rail. Its content is a drawn bar that turns solid at `aria-current=\"location\"` and pulses while a jump is pending; it holds no icon, and a ghost hover fill would paint over the rail." },
     { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "cnv-resize-handle", "lines": [411], "leave": true, "note": "Left alone: a resize grip on the module's corner. Pointer capture drives the width and ArrowLeft and ArrowRight resize by 40 px; Button would add press feedback and a hover fill to a drag handle." },
     {"file": "apps/app/src/components/sidebar/AppNavRail.tsx", "symbol": "Unpin app", "lines": [350], "note": "Use the shared icon buttons pattern."},
     {"file": "plugins/push-notifications/chat-notices.tsx", "symbol": "Dismiss countdown", "lines": [438], "note": "Use the shared icon buttons pattern."},
@@ -535,7 +533,7 @@ move.
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**244 matching lines in 86 files** (app 41 · plugins 54 · standalone plugins 149), plus 50 listed by hand.
+**242 matching lines in 86 files** (app 41 · plugins 54 · standalone plugins 147), plus 50 listed by hand.
 
 ### `raw-square` — 47 lines in 33 files
 
@@ -605,7 +603,7 @@ A raw icon-only button or link whose box `raw-square` cannot see on one line: it
 | [apps/app/src/components/promptbox/ComposerSuggestion.tsx](../../../apps/app/src/components/promptbox/ComposerSuggestion.tsx) | 244 |
 | [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | 402, 444 |
 | [apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx](../../../apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx) | 273, 283 |
-| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 333 |
+| [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 334 |
 | [apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx](../../../apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx) | 168, 415 |
 | [apps/app/src/components/thread/timeline/MessageActionBar.tsx](../../../apps/app/src/components/thread/timeline/MessageActionBar.tsx) | 186, 565 |
 | [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 196 |
@@ -625,7 +623,7 @@ A square button whose glyph is a character (Team Chat's Bold, Italic and Striket
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1049, 1058, 1067 |
 | [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1381 |
 
-### `plugin-icon-class` — 63 lines in 27 files
+### `plugin-icon-class` — 61 lines in 27 files
 
 A raw button drawn as an icon button by plugin CSS. Replace with `Button variant="ghost"` at the matching icon size. The board toolbar in `canvas/components/panel.tsx` is listed by hand, because its workbench toggles belong to [Segmented controls](segmented-controls.md).
 
@@ -649,7 +647,7 @@ A raw button drawn as an icon button by plugin CSS. Replace with `Button variant
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 185, 194, 203 |
 | [standalone-plugins/chat-topics/components/task-manager.tsx](../../../standalone-plugins/chat-topics/components/task-manager.tsx) | 197 |
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 233, 319, 458 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1553, 1654, 1720, 1795, 1976, 2318 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1461, 1629, 1887, 2229 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 942 |
 | [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1702, 1711, 1723, 1732, 1744, 1773, 1784, 1985 |
 | [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 376 |
@@ -673,7 +671,7 @@ The plugin CSS behind those classes. Delete with the last user. `:focus-visible`
 | [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 326, 337, 1118, 1129, 1184, 1206, 2435, 2436 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 1, 15, 246 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 38, 134, 137, 205, 219, 366, 393 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 129, 149, 166, 170, 318, 324, 334, 338, 1164, 1169, 1174, 1210 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 127, 147, 164, 168, 290, 296, 306, 310, 1115, 1120, 1125, 1143 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 161, 179, 188 |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 257, 274, 279, 291 |
 | [standalone-plugins/state-machines/src/styles/forms.css](../../../standalone-plugins/state-machines/src/styles/forms.css) | 142, 159, 169, 179, 353, 430, 435 |
@@ -748,7 +746,7 @@ A raw button sized by a shared header constant (`COARSE_POINTER_HEADER_ICON_BUTT
 
 ## Left alone on purpose
 
-5 more sites match this family but stay as they are, for the reason in each rule, plus 3 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+5 more sites match this family but stay as they are, for the reason in each rule, plus 2 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `drag-handles` — 2 elements in 2 files
 
@@ -773,7 +771,6 @@ Left alone: a cell in Team Chat's emoji picker grid (an emoji or a custom-emoji 
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/native-shell/NativeShellChatsPage.tsx](../../../apps/app/src/components/native-shell/NativeShellChatsPage.tsx) | `New chat nav-bar button`, lines 40 | Left alone: a 44 px round button in the iPhone shell's glass navigation bar on `NATIVE_SHELL_NAV_BUTTON_CLASS`, shared with the Settings `RouteAnchor` (`NativeShellPage.tsx:60`). The shell keeps native iOS metrics on purpose (`NativeShellPage.tsx:7`) and Button has no 44 px size, as with the window chrome buttons. |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | `collapsed rail marker`, lines 1337 | Left alone: a position marker in the collapsed table-of-contents rail. Its content is a drawn bar that turns solid at `aria-current="location"` and pulses while a jump is pending; it holds no icon, and a ghost hover fill would paint over the rail. |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `cnv-resize-handle`, lines 411 | Left alone: a resize grip on the module's corner. Pointer capture drives the width and ArrowLeft and ArrowRight resize by 40 px; Button would add press feedback and a hover fill to a drag handle. |
 
 <!-- inventory:end -->
