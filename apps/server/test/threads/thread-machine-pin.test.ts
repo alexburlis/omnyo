@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CreateThreadEnvironmentArgs } from "@omnyo/server-contract";
 import { pendingThreadStartContextSchema } from "../../src/services/threads/dispatch-attempt.js";
-import { machineCameFromDefault } from "../../src/services/threads/thread-create-request.js";
+import { requestedMachineChoice } from "../../src/services/threads/thread-create-request.js";
 
 const managedWorkspace = {
   type: "managed-worktree",
@@ -11,12 +11,12 @@ const managedWorkspace = {
 const cases: readonly {
   name: string;
   environment: CreateThreadEnvironmentArgs;
-  fromDefault: boolean;
+  choice: ReturnType<typeof requestedMachineChoice>;
 }[] = [
   {
     name: "project default",
     environment: { type: "project-default" },
-    fromDefault: true,
+    choice: "default",
   },
   {
     name: "host named without a choice",
@@ -25,7 +25,7 @@ const cases: readonly {
       hostId: "host_a",
       workspace: managedWorkspace,
     },
-    fromDefault: false,
+    choice: "fixed",
   },
   {
     name: "host named as the composer default",
@@ -35,7 +35,7 @@ const cases: readonly {
       workspace: managedWorkspace,
       machineChoice: "default",
     },
-    fromDefault: true,
+    choice: "default",
   },
   {
     name: "host chosen explicitly",
@@ -45,12 +45,12 @@ const cases: readonly {
       workspace: managedWorkspace,
       machineChoice: "explicit",
     },
-    fromDefault: false,
+    choice: "explicit",
   },
   {
     name: "personal workspace without a host",
     environment: { type: "host", workspace: { type: "personal" } },
-    fromDefault: true,
+    choice: "default",
   },
   {
     name: "provider on a named machine",
@@ -60,7 +60,7 @@ const cases: readonly {
       machine: { type: "existing", hostId: "host_a" },
       inputs: null,
     },
-    fromDefault: false,
+    choice: "fixed",
   },
   {
     name: "provider on the default machine",
@@ -71,7 +71,7 @@ const cases: readonly {
       inputs: null,
       machineChoice: "default",
     },
-    fromDefault: true,
+    choice: "default",
   },
   {
     name: "provider without a machine",
@@ -80,18 +80,40 @@ const cases: readonly {
       environmentProviderId: "git-worktree",
       inputs: null,
     },
-    fromDefault: true,
+    choice: "default",
+  },
+  {
+    name: "provider on an explicitly selected machine",
+    environment: {
+      type: "provider",
+      environmentProviderId: "git-worktree",
+      machine: { type: "existing", hostId: "host_a" },
+      machineChoice: "explicit",
+      inputs: null,
+    },
+    choice: "explicit",
+  },
+  {
+    name: "provisioning a new machine",
+    environment: {
+      type: "provider",
+      environmentProviderId: "git-worktree",
+      machine: { type: "new", machineProviderId: "test", inputs: null },
+      machineChoice: "explicit",
+      inputs: null,
+    },
+    choice: "fixed",
   },
   {
     name: "reused environment",
     environment: { type: "reuse", environmentId: "env_a" },
-    fromDefault: false,
+    choice: "fixed",
   },
 ];
 
-describe("machineCameFromDefault", () => {
-  it.each(cases)("$name", ({ environment, fromDefault }) => {
-    expect(machineCameFromDefault(environment)).toBe(fromDefault);
+describe("requestedMachineChoice", () => {
+  it.each(cases)("$name", ({ environment, choice }) => {
+    expect(requestedMachineChoice(environment)).toBe(choice);
   });
 });
 

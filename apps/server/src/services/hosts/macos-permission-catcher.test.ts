@@ -15,14 +15,16 @@ import {
   type TestAppHarness,
 } from "../../../test/helpers/test-app.js";
 import {
-  classifyMacosPermissionFailure,
   clearPendingMacosLaunchAgentRepair,
   maybeRunPendingMacosLaunchAgentRepair,
+  scheduleMacosLaunchAgentRepairWhenIdle,
+} from "./macos-launch-agent-repair.js";
+import {
+  classifyMacosPermissionFailure,
   normalizeMacosTargetPath,
   observeDaemonEventsForMacosPermissions,
   observeHostRpcErrorForMacosPermissions,
   reconcileCaughtMacosPermissions,
-  scheduleMacosLaunchAgentRepairWhenIdle,
 } from "./macos-permission-catcher.js";
 import { callHostOnlineRpcForWork } from "./online-rpc.js";
 
@@ -457,7 +459,7 @@ describe("macos permission catcher runtime & routes", () => {
       screenRecordingStatus = status;
 
       const response = await harness.app.request(
-        `/api/v1/hosts/${host.id}/macos-permissions`,
+        `/api/v1/hosts/${host.id}/macos-permissions?refresh=true`,
       );
 
       expect(response.status).toBe(200);
@@ -472,7 +474,7 @@ describe("macos permission catcher runtime & routes", () => {
     screenRecordingStatus = "granted";
 
     const grantedResponse = await harness.app.request(
-      `/api/v1/hosts/${host.id}/macos-permissions`,
+      `/api/v1/hosts/${host.id}/macos-permissions?refresh=true`,
     );
 
     expect(grantedResponse.status).toBe(200);

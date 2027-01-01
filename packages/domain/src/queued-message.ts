@@ -37,6 +37,22 @@ export const SERVER_UPDATE_WAIT_COPY = {
   continuationDetail: "Omnyo continues this turn when the update finishes",
 } as const;
 
+const SERVICE_RESTART_WAIT_COPY = {
+  status: "Waiting for the service to restart",
+  actor: "Service restart",
+  queuedDetail: "Sending after the service restarts",
+  continuationTitle: "Resume after restart",
+  continuationDetail: "Omnyo continues this turn when the service restarts",
+} as const;
+
+export function serverUpdateWaitCopy(
+  wait: Extract<QueuedMessageWaitingOn, { kind: "server-update" }>,
+) {
+  return wait.serviceRestart
+    ? SERVICE_RESTART_WAIT_COPY
+    : SERVER_UPDATE_WAIT_COPY;
+}
+
 export const queuedMessageWaitHostNameSchema = z.string().min(1).max(200);
 
 export const QUEUED_MESSAGE_WAIT_REASON_MAX_LENGTH = 200;
@@ -51,7 +67,10 @@ export const queuedMessageWaitingOnSchema = z.discriminatedUnion("kind", [
     kind: z.literal("bot-policy"),
     reason: queuedMessageWaitReasonSchema,
   }),
-  z.object({ kind: z.literal("time") }),
+  z.object({
+    kind: z.literal("time"),
+    reason: queuedMessageWaitReasonSchema.optional(),
+  }),
   z.object({ kind: z.literal("thread-busy") }),
   z.object({ kind: z.literal("stopping") }),
   z.object({ kind: z.literal("turn-starting") }),
@@ -65,7 +84,10 @@ export const queuedMessageWaitingOnSchema = z.discriminatedUnion("kind", [
     hostName: queuedMessageWaitHostNameSchema,
   }),
   z.object({ kind: z.literal("interaction") }),
-  z.object({ kind: z.literal("server-update") }),
+  z.object({
+    kind: z.literal("server-update"),
+    serviceRestart: z.literal(true).optional(),
+  }),
   z.object({ kind: z.literal("superseded") }),
   z.object({
     kind: z.literal("plugin"),

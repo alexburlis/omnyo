@@ -11,8 +11,14 @@ import {
 } from "@omnyo/db";
 import { getExplicitClaim } from "../../src/services/inbox/explicit-dispatch.js";
 import { getOpenTurnMark, getWait } from "../../src/services/inbox/store.js";
-import { reserveServerUpdateDrain } from "../../src/services/system/server-update-drain.js";
+import * as readiness from "../../src/services/system/machine-readiness.js";
+import {
+  reserveServerUpdateDrain,
+  reserveServiceRestartDrain,
+} from "../../src/services/system/server-update-drain.js";
 import { dispatchExplicitResume } from "../../src/services/threads/dispatch-attempt.js";
+import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
+import { toThreadQueuedMessage } from "../../src/services/threads/thread-queued-messages.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { stopThreadForCurrentState } from "../../src/services/threads/thread-lifecycle.js";
 import {
@@ -188,6 +194,85 @@ function requestCount(harness: TestAppHarness, threadId: string) {
     (event) => event.type === "client/turn/requested",
   ).length;
 }
+
+it.each(["pending", "idle"] as const)(
+  "holds a %s chat when a service restart begins during preflight",
+  async (status) => {
+    await withTestHarness(async (harness) => {
+      const hostId = "host-preflight";
+      const world = seedInboxWorld(harness, hostId);
+      const releaseUpdate = reserveServerUpdateDrain(harness.db);
+      let id: string;
+
+      try {
+        if (status === "pending") {
+          const thread = await createThreadFromRequest(harness.deps, {
+            environment: { type: "reuse", environmentId: world.environmentId },
+            input: textInput("Wait for the restart"),
+            origin: "app",
+            projectId: world.projectId,
+            providerId: "codex",
+            startedOnBehalfOf: null,
+          });
+
+          id = thread.id;
+        } else {
+          id = seedChat(world).id;
+          await ownerSend(world, id, "Wait for the restart");
+        }
+      } finally {
+        releaseUpdate();
+      }
+
+      const queued = () =>
+        listQueuedThreadMessages(harness.db, id).map(toThreadQueuedMessage);
+
+      const original = queued()[0]!;
+      expect(original.waitingOn).toEqual({ kind: "server-update" });
+      const before = requestCount(harness, id);
+      const check = readiness.checkMachineReadinessForPreflight;
+      let releaseRestart: (() => void) | undefined;
+      vi.spyOn(
+        readiness,
+        "checkMachineReadinessForPreflight",
+      ).mockImplementationOnce(async (...args) => {
+        const result = await check(...args);
+        releaseRestart = reserveServiceRestartDrain(
+          harness.db,
+          status === "pending" ? hostId : null,
+        );
+
+        return result;
+      });
+
+      try {
+        await runQueuedMessageDispatch(harness.deps, {
+          kind: "thread-ready",
+          threadId: id,
+        });
+        expect(queued()).toMatchObject([
+          {
+            id: original.id,
+            failureReason: null,
+            waitingOn: { kind: "server-update", serviceRestart: true },
+          },
+        ]);
+        expect(getThread(harness.db, id)?.status).toBe(status);
+        expect(requestCount(harness, id)).toBe(before);
+        expect(pendingSubmitCount(world, id)).toBe(0);
+      } finally {
+        releaseRestart?.();
+      }
+
+      await runQueuedMessageDispatch(harness.deps, {
+        kind: "idle-recovery",
+        now: Date.now(),
+      });
+      expect(queued()).toEqual([]);
+      expect(requestCount(harness, id)).toBe(before + 1);
+    });
+  },
+);
 
 it("admits a single explicit generation across concurrent readiness notifications", async () => {
   await withTestHarness(async (harness) => {

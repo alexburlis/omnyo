@@ -18,7 +18,7 @@ import {
 import {
   scheduleMacosLaunchAgentRepairWhenIdle,
   stopMacosLaunchAgentRepairs,
-} from "./macos-permission-catcher.js";
+} from "./macos-launch-agent-repair.js";
 import { isServerRestartDraining } from "../system/server-update-drain.js";
 import {
   isMaintenanceFrozen,

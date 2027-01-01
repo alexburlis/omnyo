@@ -13,7 +13,11 @@ import {
   setPluginKvValue,
   LOCAL_OWNER_USER_ID,
 } from "@omnyo/db";
-import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
+import {
+  MACHINE_PING_MS,
+  PERSONAL_PROJECT_ID,
+  type MachineMetrics,
+} from "@omnyo/domain";
 import * as pluginEvents from "../../src/services/plugins/plugin-thread-events.js";
 import {
   submissionContractSchema,
@@ -30,6 +34,8 @@ import {
 import { readPendingThreadStartContext } from "../../src/services/threads/dispatch-attempt.js";
 import { isDispatchRequeuedRecently } from "../../src/services/threads/dispatch-hooks.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
+import { sendQueuedMessageNow } from "../../src/services/threads/queued-messages.js";
+import { toThreadQueuedMessage } from "../../src/services/threads/thread-queued-messages.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
 import {
   hostRpcTargetProbe,
@@ -63,6 +69,7 @@ import {
 import {
   seedHost,
   seedHostSession,
+  seedSession,
   seedProjectWithSource,
   seedEnvironment,
   seedThread,
@@ -214,12 +221,27 @@ const idle = {
   diskTotalBytes: null,
 };
 
+function saturateOrigin(
+  harness: TestAppHarness,
+  load: Partial<MachineMetrics> = { cpuPercent: 100 },
+) {
+  const now = Date.now() - 1;
+
+  for (const delta of [2, 1, 0])
+    harness.hub.machineHealth.ping(
+      ORIGIN,
+      { ...idle, ...load },
+      now - delta * MACHINE_PING_MS,
+    );
+}
+
 describe("automatic placement", () => {
   it.each([
     ["remote", ["moved", "admit:host-target", "dispatched"]],
     ["unhealthy", ["target_unavailable", "admit:host-origin", "held"]],
     ["local", ["stay", "admit:host-origin", "dispatched"]],
     ["pinned", ["admit:host-origin", "held"]],
+    ["pinned-busy", ["admit:host-origin", "queued"]],
     ["pinned-remote", ["admit:host-target", "dispatched"]],
     ["disabled", ["admit:host-origin", "held"]],
     ["failure", ["error", "admit:host-origin", "held"]],
@@ -228,6 +250,8 @@ describe("automatic placement", () => {
       seedMachines(harness);
       installFakePersonalWorkspaceProvider();
       configureOverflow(harness, scenario !== "disabled");
+
+      if (scenario === "pinned-busy") saturateOrigin(harness);
 
       if (scenario !== "unhealthy")
         harness.hub.machineHealth.ping(TARGET, idle);
@@ -253,7 +277,9 @@ describe("automatic placement", () => {
       const handler: PluginHookHandler<"message.dispatch"> = (context) => {
         events.push("admit:" + context.host?.id);
 
-        return scenario !== "local" && context.host?.id === ORIGIN
+        return scenario !== "local" &&
+          scenario !== "pinned-busy" &&
+          context.host?.id === ORIGIN
           ? { action: "wait", reason: "Origin is full" }
           : { action: "proceed" };
       };
@@ -313,12 +339,21 @@ describe("automatic placement", () => {
             action: {
               kind: "new-thread",
               thread: {
-                environment: {
-                  type: "host",
-                  hostId: scenario === "pinned-remote" ? TARGET : ORIGIN,
-                  workspace: { type: "personal" },
-                  machineChoice,
-                },
+                environment:
+                  scenario === "pinned-busy"
+                    ? {
+                        type: "provider",
+                        environmentProviderId: "personal-workspace",
+                        machine: { type: "existing", hostId: ORIGIN },
+                        inputs: null,
+                        machineChoice,
+                      }
+                    : {
+                        type: "host",
+                        hostId: scenario === "pinned-remote" ? TARGET : ORIGIN,
+                        workspace: { type: "personal" },
+                        machineChoice,
+                      },
                 input: textInput("Plan the week"),
                 origin: "app",
                 projectId: PERSONAL_PROJECT_ID,
@@ -347,6 +382,30 @@ describe("automatic placement", () => {
             threadId,
           });
         expect(events).toEqual(expected);
+
+        if (scenario === "pinned-busy") {
+          expect(queued.mock.calls[0]?.[0].waitingOn).toMatchObject({
+            kind: "time",
+            reason: expect.stringContaining(
+              "Sustained CPU saturation on Origin",
+            ),
+          });
+          expect(
+            await sendQueuedMessageNow(harness.deps, {
+              mode: "auto",
+              queuedMessageId,
+              threadId,
+              overrideFailures: false,
+            }),
+          ).toEqual({ delivery: "sent" });
+          expect(
+            readThreadProvisionContext(harness.db, threadId)?.request
+              .environmentIntent,
+          ).toMatchObject({
+            machine: { hostId: ORIGIN },
+          });
+        }
+
         expect((dispatched.mock.calls[0] ?? queued.mock.calls[0])?.[0].id).toBe(
           queuedMessageId,
         );
@@ -439,26 +498,130 @@ describe("automatic placement", () => {
       ).rejects.toThrow(/Temporary copies require/);
     });
   });
-  it("defers sustained load only for a movable start with an enabled origin and live hook", async () => {
+  it.each([
+    [{ cpuPercent: 100 }, "Sustained CPU saturation"],
+    [{ memoryPressurePercent: 96 }, "High memory pressure"],
+    [{ diskBusyPercent: 100, diskLatencyMs: 100 }, "Sustained disk congestion"],
+  ] as const)(
+    "keeps a pinned start queued through %s and resumes once on its machine",
+    async (load, reason) => {
+      await withTestHarness(async (harness) => {
+        seedMachines(harness);
+        const provider = installFakePersonalWorkspaceProvider();
+        saturateOrigin(harness, load);
+        const thread = await createPersonalChat(harness, "explicit");
+
+        const queued = () =>
+          listQueuedThreadMessages(harness.db, thread.id, {
+            includeClaimed: true,
+          }).map(toThreadQueuedMessage);
+
+        const first = queued()[0]!;
+        expect(first.waitingOn).toEqual({
+          kind: "time",
+          reason: reason + " on Origin · Retrying automatically",
+        });
+        expect(first.sendAt).toBeGreaterThan(Date.now());
+        configureOverflow(harness);
+        harness.hub.machineHealth.ping(TARGET, idle);
+        holdStartsOn(TARGET);
+        expect(
+          await moveWaitingThreadStart(
+            harness.deps,
+            {
+              threadId: thread.id,
+              hostId: TARGET,
+              expectedHostId: ORIGIN,
+              initiator: PLUGIN,
+            },
+            readyProbe,
+          ),
+        ).toMatchObject({ kind: "refused", code: "pinned" });
+
+        await runQueuedMessageDispatch(harness.deps, {
+          kind: "time-reached",
+          now: first.sendAt!,
+        });
+        expect(queued()).toMatchObject([
+          { id: first.id, failureReason: null, waitingOn: first.waitingOn },
+        ]);
+        expect(getThread(harness.db, thread.id)?.status).toBe("pending");
+        expect(provider.contexts).toHaveLength(0);
+
+        harness.hub.machineHealth.ping(ORIGIN, idle);
+        harness.hub.unregisterDaemon(
+          harness.hub.getDaemonSessionIdForHost(ORIGIN)!,
+        );
+        await runQueuedMessageDispatch(harness.deps, {
+          kind: "time-reached",
+          now: queued()[0]!.sendAt!,
+        });
+        expect(queued()).toMatchObject([
+          {
+            id: first.id,
+            waitingOn: { reason: "Waiting for Origin to reconnect" },
+          },
+        ]);
+        expect(provider.contexts).toHaveLength(0);
+        seedSession(harness.deps, ORIGIN);
+
+        const due = {
+          kind: "time-reached",
+          now: queued()[0]!.sendAt!,
+        } as const;
+
+        await runQueuedMessageDispatch(harness.deps, due);
+        await runQueuedMessageDispatch(harness.deps, due);
+        expect(await provider.waitForProvision()).toMatchObject({
+          host: { id: ORIGIN },
+        });
+        expect(provider.contexts).toHaveLength(1);
+        expect(queued()).toHaveLength(0);
+      });
+    },
+  );
+
+  it("keeps a pressure retry from starting after execution permission is revoked", async () => {
+    await withTestHarness(async (harness) => {
+      seedMachines(harness);
+      const provider = installFakePersonalWorkspaceProvider();
+      saturateOrigin(harness);
+      const thread = await createPersonalChat(harness, "explicit");
+      const [row] = listQueuedThreadMessages(harness.db, thread.id);
+      harness.db
+        .update(hosts)
+        .set({ executionEnabled: 0 })
+        .where(eq(hosts.id, ORIGIN))
+        .run();
+      harness.hub.machineHealth.ping(ORIGIN, idle);
+      await runQueuedMessageDispatch(harness.deps, {
+        kind: "time-reached",
+        now: row!.sendAt!,
+      });
+      expect(listQueuedThreadMessages(harness.db, thread.id)).toMatchObject([
+        { id: row!.id, failureReason: expect.stringContaining("not enabled") },
+      ]);
+      expect(getThread(harness.db, thread.id)?.status).toBe("pending");
+      expect(provider.contexts).toHaveLength(0);
+    });
+  });
+
+  it("only defers default placement under load with an enabled origin and a live hook", async () => {
     await withTestHarness(async (harness) => {
       seedMachines(harness);
       installFakePersonalWorkspaceProvider();
       configureOverflow(harness);
-      const now = Date.now();
-
-      for (const delta of [10000, 5000, 0])
-        harness.hub.machineHealth.ping(
-          ORIGIN,
-          { ...idle, cpuPercent: 100 },
-          now - delta,
-        );
+      saturateOrigin(harness);
       await expect(
         createPersonalChat(harness, "default"),
       ).rejects.toMatchObject({ status: 503 });
       holdStartsOn(ORIGIN, TARGET);
-      await expect(
-        createPersonalChat(harness, "explicit"),
-      ).rejects.toMatchObject({ status: 503 });
+      const pinned = await createPersonalChat(harness, "explicit");
+      expect(
+        listQueuedThreadMessages(harness.db, pinned.id).map(
+          toThreadQueuedMessage,
+        ),
+      ).toMatchObject([{ waitingOn: { ...PLUGIN, reason: "Origin is full" } }]);
       const thread = await createPersonalChat(harness, "default");
 
       const move = {

@@ -71,6 +71,28 @@ function renderMachineMenu(overrides?: {
 }
 
 describe("MachinePickerUI", () => {
+  it("shows an explicit choice and lets a projectless chat return to automatic", () => {
+    const onChange = vi.fn();
+    renderPicker(
+      <MachinePickerUI
+        hosts={[thisMachine, studio]}
+        localDaemonHostId={thisMachine.id}
+        primaryHostId={thisMachine.id}
+        selectedHostId={studio.id}
+        onChange={vi.fn()}
+        machineRouting={{ choice: "explicit", hostName: studio.name, onChange }}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Machine" });
+    expect(trigger.textContent).toContain("only");
+    fireEvent.click(trigger);
+    expect(
+      screen.getByRole("radio", { name: "Mac Studio only", checked: true }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Automatic" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("default");
+  });
+
   it("keeps the page interactive and closes when focus leaves", async () => {
     renderPicker(
       <MachinePickerUI

@@ -16,6 +16,7 @@ import type { SystemEnvironmentProvider } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EnvironmentPickerUI,
+  type EnvironmentPickerUIProps,
   PROVIDER_INPUTS_CONTROL_MISSING_REASON,
 } from "./EnvironmentPicker";
 
@@ -715,6 +716,7 @@ describe("EnvironmentPickerUI multi-machine menu", () => {
   function renderMachineMenu(overrides?: {
     hosts?: readonly Host[];
     host?: Host;
+    machineRouting?: EnvironmentPickerUIProps["machineRouting"];
     value?: string;
     selectedProviderHostId?: string | null;
     providers?: readonly SystemEnvironmentProvider[];
@@ -729,6 +731,7 @@ describe("EnvironmentPickerUI multi-machine menu", () => {
         value={overrides?.value ?? "provider:project-checkout"}
         sources={machineSources}
         host={overrides?.host ?? thisMachine}
+        machineRouting={overrides?.machineRouting}
         isLocal
         machines={{
           hosts: overrides?.hosts ?? [thisMachine, studio, devVm],
@@ -750,6 +753,22 @@ describe("EnvironmentPickerUI multi-machine menu", () => {
       button: 0,
     });
   }
+
+  it("shows the automatic preference and pins the same machine from the environment picker", () => {
+    const onChange = vi.fn();
+    renderMachineMenu({
+      machineRouting: {
+        choice: "default",
+        hostName: thisMachine.name,
+        onChange,
+      },
+    });
+    expect(
+      screen.getByRole("button", { name: "Environment" }).textContent,
+    ).toContain("Automatic");
+    fireEvent.click(screen.getByRole("radio", { name: "MacBook Pro only" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("explicit");
+  });
 
   it("shows search starting at three machines", () => {
     const result = render(

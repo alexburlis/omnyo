@@ -211,11 +211,14 @@ export class MachineHealthStore {
     };
   }
 
-  assertCanStart(hostId: string, now = Date.now()) {
+  startPressure(hostId: string, now = Date.now()): string | null {
     const row = this.rows.get(hostId);
 
-    if (!row) return;
-    const reason = pressure(row, now);
+    return row ? pressure(row, now) : null;
+  }
+
+  assertCanStart(hostId: string, now = Date.now()) {
+    const reason = this.startPressure(hostId, now);
 
     if (reason)
       throw new ApiError(
