@@ -66,6 +66,9 @@
         Opening Playground…
       </p>
     </div>
-    <script type="module" src="./main.tsx"></script>
+    <!-- Keep the editor's large dependencies behind the small entry request so the transcript can arrive first. -->
+    <script type="module">
+      await import("./main.tsx");
+    </script>
   </body>
 </html>

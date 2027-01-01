@@ -10,6 +10,7 @@ import {
   createPreviewShell,
   createPreviewFrameFailure,
 } from "./preview-shell.js";
+import { encodePreviewAsset } from "./preview-encoding.js";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import type { createNodeWebSocket } from "@hono/node-ws";
 import type { Context, Hono } from "hono";
@@ -750,6 +751,10 @@ export function registerPreviewTransport(
         grant.expiresAt > Date.now()
       )
         assets.update(key, grant.accessId, status, upstreamHeaders, bytes);
+      // INVARIANT: Once the ETag is available the other frame can validate it in parallel with compression.
+      finishLoad?.();
+      finishLoad = undefined;
+
       const upstreamCsp = upstreamHeaders.get("content-security-policy");
 
       if (upstreamCsp)
@@ -762,6 +767,29 @@ export function registerPreviewTransport(
             )
             .join(";"),
         );
+
+      // INVARIANT: Cache decoded, grant-specific bytes. Negotiate each delivery after rewriting, including validated hits.
+      if (
+        Number(localUrl.port) === PLAYGROUND_PORT &&
+        status === 200 &&
+        method === "GET" &&
+        !path.includes("?") &&
+        /-[\w-]{8,64}\.(?:js|css)$/u.test(path) &&
+        !context.req.header("range")
+      ) {
+        const original = bytes;
+        bytes = await encodePreviewAsset(
+          original,
+          context.req.header("accept-encoding"),
+          upstreamHeaders,
+          headers,
+          validated?.encoded,
+        );
+        const encoding = headers.get("content-encoding");
+
+        if (key !== null && encoding && bytes !== validated?.encoded?.bytes)
+          assets.rememberEncoding(key, original, { encoding, bytes });
+      }
 
       return new Response(
         method === "HEAD" || [204, 205, 304].includes(status)

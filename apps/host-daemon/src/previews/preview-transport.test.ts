@@ -1,4 +1,5 @@
 import { PREVIEW_PLAN_HEADER } from "@omnyo/host-daemon-contract/preview-javascript";
+import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type RawData } from "ws";
@@ -11,7 +12,13 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function fixture(preparedJavaScript?: () => string) {
+async function fixture(
+  preparedAsset?: (
+    previewId: string,
+    runId: string,
+    bytes: Buffer,
+  ) => { plan: string; brotliBase64?: string },
+) {
   const received: Record<string, string | undefined>[] = [];
 
   const server = createServer((request, response) => {
@@ -23,6 +30,9 @@ async function fixture(preparedJavaScript?: () => string) {
       segment: request.headers["next-router-segment-prefetch"]?.toString(),
       origin: request.headers.origin,
     });
+
+    if (request.url?.startsWith("/private-12345678."))
+      response.setHeader("cache-control", "no-transform");
 
     if (request.url === "/cookie")
       response.setHeader("Set-Cookie", "preview=owned; Path=/; HttpOnly");
@@ -55,7 +65,7 @@ async function fixture(preparedJavaScript?: () => string) {
   let running = true;
 
   const transport = new PreviewHostTransport({
-    ...(preparedJavaScript ? { preparedJavaScript } : {}),
+    ...(preparedAsset ? { preparedAsset } : {}),
     validateRun: async (id, runId) => {
       if (id !== "prv_test" || runId !== "run_test" || !running)
         throw new Error("Stale run");
@@ -109,6 +119,49 @@ async function fixture(preparedJavaScript?: () => string) {
 }
 
 describe("registered preview host transport", () => {
+  it("only sends precompressed bytes for eligible scripts and styles", async () => {
+    const f = await fixture((_id, _run, bytes) => ({
+      plan: "plan",
+      brotliBase64: brotliCompressSync(bytes).toString("base64"),
+    }));
+
+    const path = "/editor-12345678.js";
+    const read = (path: string) => f.transport.http({ ...f.command, path });
+    const encoded = await read(path);
+    expect(new Headers(encoded.headers).get("content-encoding")).toBe("br");
+    expect(
+      JSON.parse(
+        brotliDecompressSync(
+          Buffer.from(encoded.bodyBase64, "base64"),
+        ).toString(),
+      ),
+    ).toMatchObject({ path });
+
+    const css = await read("/editor-12345678.css");
+    expect(new Headers(css.headers).has(PREVIEW_PLAN_HEADER)).toBe(false);
+    expect(new Headers(css.headers).get("content-encoding")).toBe("br");
+    expect(
+      JSON.parse(
+        brotliDecompressSync(Buffer.from(css.bodyBase64, "base64")).toString(),
+      ),
+    ).toMatchObject({ path: "/editor-12345678.css" });
+
+    for (const plain of [
+      "/private-12345678.js",
+      path + "?x=1",
+      "/editor.js",
+      "/private-12345678.css",
+      "/editor-12345678.css?v=1",
+      "/editor.css",
+    ]) {
+      const res = await read(plain);
+      expect(new Headers(res.headers).has("content-encoding")).toBe(false);
+      expect(
+        JSON.parse(Buffer.from(res.bodyBase64, "base64").toString()),
+      ).toMatchObject({ path: plain });
+    }
+  });
+
   it("forwards only to the saved loopback server and keeps cookies isolated by preview access", async () => {
     const f = await fixture();
     const first = await f.transport.http(f.command);
@@ -263,7 +316,7 @@ it("never forwards upstream analysis and only attaches daemon metadata to eligib
   const path = "/assets/editor-abcdef01.js";
   const first = await plain.transport.http({ ...plain.command, path });
   expect(new Headers(first.headers).has(PREVIEW_PLAN_HEADER)).toBe(false);
-  const trusted = await fixture(() => "trusted");
+  const trusted = await fixture(() => ({ plan: "trusted" }));
 
   const read = (suffix: string) =>
     trusted.transport.http({ ...trusted.command, path: path + suffix });
