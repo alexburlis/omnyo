@@ -1,6 +1,10 @@
 # Chat workspace scenarios
 
-[Open the recording review](http://127.0.0.1:61019/?composer=inbox&case=pilot) in **Prototype**. Select **Inbox** and open the Omnyo Sentry question to exercise the other route through the same workspace. Sample actions live in memory. Selecting a different **Workspace state** resets the sample account. Clicking between **Current app** and **Prototype** keeps the two views mounted.
+In **Prototype**, open [New chat](http://127.0.0.1:61019/?composer=inbox&case=new-chat) with the message field focused, [the chatbox and progress summaries](http://127.0.0.1:61019/?composer=inbox&case=pilot) or [the 280 px sidebar](http://127.0.0.1:61019/?composer=inbox&case=narrow). These three Chats examples are near the top of **Glass → Workspace state**.
+
+The compact footer shows both weekly percentages. Open the usage details to check which values are estimated. **Current app** retains the original footer.
+
+Select **Inbox** and open the Omnyo Sentry question to exercise the other route through the same workspace. Sample actions live in memory. Selecting a different **Workspace state** resets the sample account. Clicking between **Current app** and **Prototype** keeps the two views mounted.
 
 ## Shared app surfaces
 

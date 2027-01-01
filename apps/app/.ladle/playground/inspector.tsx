@@ -400,7 +400,9 @@ export function Inspector({
                 )}
                 {Object.hasOwn(SCENARIO_NOTES, composer) ? (
                   <p className="lab-note">
-                    {SCENARIO_NOTES[composer as keyof typeof SCENARIO_NOTES]}
+                    {composer === "inbox" && example
+                      ? "Use the Chats examples at the top of the list to open New chat, see the chatbox or try the narrow sidebar."
+                      : SCENARIO_NOTES[composer as keyof typeof SCENARIO_NOTES]}
                   </p>
                 ) : (
                   composer !== "chat" && (
@@ -413,7 +415,7 @@ export function Inspector({
             )}
             <p className="lab-note">
               {composer === "inbox" && section === "Glass"
-                ? "Press N in the preview to write a message. Open Knock Twice pilot for the recording review. Changing workspace state resets sample data."
+                ? "Press N in the preview to start a chat. Changing workspace state resets sample data."
                 : notes[section]}
             </p>
             {section === "Motion" && (

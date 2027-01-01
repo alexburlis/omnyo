@@ -223,7 +223,7 @@ function Workspace({
     }
   }
 
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(example === "new-chat");
   const previousFocus = useRef<HTMLElement | null>(null);
 
   const [notice, setNotice] = useState<{

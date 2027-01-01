@@ -113,6 +113,58 @@ async function menus(page, expect) {
   return results;
 }
 
+async function usageMeter(app, expect) {
+  const meter = app
+    .getByTestId("sidebar-footer-bar")
+    .locator('[data-usage-layout="rings"]');
+
+  await expect(meter.locator("[data-usage-ring]")).toHaveCount(2);
+
+  return meter.evaluate(async (row) => {
+    await document.fonts.ready;
+    const trigger = row.closest("button");
+    const viewport = trigger.closest(".overflow-x-auto");
+
+    return {
+      readings: Array.from(row.children, (item) =>
+        item.innerText.replace(/\s/g, ""),
+      ),
+      width: trigger.offsetWidth,
+      height: trigger.offsetHeight,
+      fits: !viewport || viewport.scrollWidth <= viewport.clientWidth + 1,
+    };
+  });
+}
+
+async function chatLinks(page, url, expect, baseline) {
+  const app = page.frameLocator('iframe[title="Omnyo preview"]');
+
+  for (const name of ["pilot", "narrow"]) {
+    await page.goto(new URL("?composer=inbox&case=" + name, url).href);
+    await expect(app.locator('[data-flow-list="Chats"]')).toBeVisible();
+    await expect(app.locator('[data-summary="Glance"]')).toBeVisible();
+    const meter = await usageMeter(app, expect);
+    assert.deepEqual(
+      meter.readings,
+      baseline.readings.map((text) => text.replace("≈", "")),
+    );
+    assert(
+      meter.fits &&
+        meter.width < baseline.width &&
+        meter.height >= baseline.height,
+    );
+  }
+
+  await page.goto(new URL("?composer=inbox&case=new-chat", url).href);
+  const input = app.getByLabel("New chat message", { exact: true });
+  await expect(input).toBeFocused();
+  await page.keyboard.type("Draft");
+  await expect(input).toHaveValue("Draft");
+  await page.keyboard.press("Escape");
+  await expect(input).not.toBeVisible();
+  await expect(app.locator('[data-flow-list="Chats"]')).toBeVisible();
+}
+
 export async function checkParity(browser, url, expect) {
   const page = await browser.newPage({
     viewport: { width: 1660, height: 1060 },
@@ -127,6 +179,13 @@ export async function checkParity(browser, url, expect) {
       page.getByRole("button", { name: "Current app" }),
     ).toHaveAttribute("aria-pressed", "true");
     const baseline = await menus(page, expect);
+
+    const usage = await usageMeter(
+      page.frameLocator('iframe[title="Omnyo preview"]'),
+      expect,
+    );
+
+    assert(usage.readings.some((text) => text.includes("≈")));
     await page.goto(new URL("?view=prototype", url).href);
     await expect(
       page.getByRole("button", { name: "Prototype" }),
@@ -141,6 +200,8 @@ export async function checkParity(browser, url, expect) {
       );
     }
 
+    await chatLinks(page, url, expect, usage);
+    console.log("PASS: chat links, first keystroke and compact weekly usage");
     console.log(
       "PASS: app picker, project, account, thread and sidebar menus match",
     );

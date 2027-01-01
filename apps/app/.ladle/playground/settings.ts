@@ -14,11 +14,12 @@ import { decisionExamples, requestStates } from "./decision-examples";
 
 export const workspaceExamples = {
   "": "Inbox · Sentry question",
+  "new-chat": "Chats · New chat",
+  pilot: "Chats · Chatbox and progress",
+  narrow: "Chats · 280 px sidebar",
+  working: "Working + queue",
   ...decisionExamples,
   ...requestStates,
-  pilot: "Chats · Recording review",
-  narrow: "280 px sidebar",
-  working: "Working + queue",
   slow: "Slow chat switch",
   "load-error": "Failed chat switch",
   loading: "Destinations loading",

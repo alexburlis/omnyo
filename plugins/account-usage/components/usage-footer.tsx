@@ -447,9 +447,12 @@ function RingValueText({
   return (
     <span className="flex items-center gap-1">
       <span className={FOOTER_VALUE_TONE[tone]}>
-        {value.estimated ? "≈" : null}
+        {value.estimated ? <span data-usage-estimate="">≈</span> : null}
         {value.percent}
-        <span className="text-subtle-foreground @max-[17rem]/app-footer:hidden">
+        <span
+          data-usage-unit=""
+          className="text-subtle-foreground @max-[17rem]/app-footer:hidden"
+        >
           %
         </span>
       </span>

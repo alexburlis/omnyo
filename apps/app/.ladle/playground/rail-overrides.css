@@ -5,9 +5,34 @@
     color-mix(in oklab, var(--ink) 7%, transparent);
 }
 
-[data-sidebar-overrides] .sidebar-tray [data-usage-ring] {
-  font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
+[data-sidebar-overrides] .sidebar-tray {
+  button:has(> [data-usage-layout="rings"]) {
+    padding-inline: 3px;
+  }
+
+  [data-usage-layout="rings"] {
+    gap: 7px;
+  }
+
+  [data-usage-ring] {
+    gap: 3px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground);
+  }
+
+  [data-usage-ring] > [aria-hidden="true"] {
+    width: 16px;
+    height: 16px;
+  }
+
+  [data-usage-estimate] {
+    display: none;
+  }
+
+  [data-usage-unit] {
+    display: inline;
+    font-size: 10px;
+  }
 }
 
 [data-sidebar-overrides]
