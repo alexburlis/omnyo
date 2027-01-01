@@ -2358,6 +2358,21 @@ describe("codex error and warning translation", () => {
       ),
     ).toEqual([]);
   });
+
+  it("ignores item/reasoning/summaryPartAdded notifications", () => {
+    const h = createHarness();
+
+    expect(
+      h.translate(
+        rpc("item/reasoning/summaryPartAdded", {
+          threadId: "thr_1",
+          turnId: "turn_1",
+          itemId: "rs_1",
+          summaryIndex: 0,
+        }),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("codex account rate-limit translation", () => {

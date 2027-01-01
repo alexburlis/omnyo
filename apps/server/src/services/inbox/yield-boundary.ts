@@ -349,7 +349,8 @@ export function hasConfirmedYield(
 
         if (
           data?.providerId === "codex" &&
-          data?.rawType === "thread/readState/changed" &&
+          (data?.rawType === "thread/readState/changed" ||
+            data?.rawType === "item/reasoning/summaryPartAdded") &&
           (data.providerThreadId === undefined ||
             data.providerThreadId === evidence.origin.providerThreadId)
         )
