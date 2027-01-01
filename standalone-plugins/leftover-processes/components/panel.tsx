@@ -561,6 +561,7 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
     "processes-position",
     isReadingPosition,
   );
+
   return (
     <ReadingList
       name="processes"

@@ -403,6 +403,7 @@ function TidyPage() {
     "tidy-position",
     isReadingPosition,
   );
+
   return (
     <ReadingList
       name="tidy"

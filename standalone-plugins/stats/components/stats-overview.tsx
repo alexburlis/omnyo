@@ -42,6 +42,7 @@ export function StatsOverview({
 }: StatsOverviewProps) {
   const name = "stats-groups-" + groupBy + "-" + offset;
   const position = experimental_useViewStateSlot<ReadingPosition>(name, isReadingPosition);
+
   return (
     <div className="flex flex-col gap-5">
       <div data-testid="stats-range-totals" className="stats-range-totals stats-surface">
