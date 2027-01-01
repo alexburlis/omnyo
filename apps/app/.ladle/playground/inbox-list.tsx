@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { Alert } from "@omnyo/shared-ui/alert";
-import { QuestionPromptText } from "@omnyo/shared-ui/question-form";
+import { WorkspaceDecision, type DecisionProps } from "./workspace-decision";
 import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { ThreadActionsContextMenu } from "@/components/thread/ThreadActionsMenu";
 import { threadListEntryActionTarget } from "@/lib/thread-actions/thread-action-target";
@@ -16,7 +15,6 @@ import {
   type Chat,
   type Flow,
   type InboxView,
-  type FlowEvent,
   type Group,
 } from "./inbox";
 
@@ -264,6 +262,7 @@ function Row({
             </span>
             {summary && (
               <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                {flow.request === "optional" ? "Optional · " : ""}
                 {flow.summary}
               </span>
             )}
@@ -497,76 +496,15 @@ export function InboxList({
   );
 }
 
-type FlowActionProps = {
-  chat: Chat;
-  dispatch: (event: FlowEvent) => void;
-  sidebar: React.ReactNode;
-};
-
-function BlockingQuestion({ chat, dispatch, sidebar }: FlowActionProps) {
-  const flow = chat.flow!;
-
-  return (
-    <Alert
-      data-flow-actions=""
-      data-blocking-question=""
-      className="op-question"
-      role="region"
-      aria-label="Needs you"
-      variant="warning"
-    >
-      <div className="op-question-heading">
-        {sidebar}
-        <Icon name="CircleQuestion" aria-hidden="true" />
-        Needs you
-        <span>{flow.bot ? "Bot paused" : "Chat paused"}</span>
-      </div>
-      <div className="op-question-text" aria-live="polite" aria-atomic="true">
-        <QuestionPromptText
-          size="comfortable"
-          as="h2"
-          question={{
-            id: String(chat.id),
-            prompt: flow.summary,
-            shortLabel: "Needs you",
-            multiSelect: false,
-            allowFreeText: true,
-            options: [],
-          }}
-        />
-      </div>
-      <div className="op-question-options">
-        <Button
-          type="button"
-          onClick={() => dispatch({ send: "Yes, go ahead.", quickReply: true })}
-        >
-          <Icon name="Check" aria-hidden="true" />
-          Yes, go ahead
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() =>
-            dispatch({
-              send: "No, leave it as is.",
-              decline: true,
-              quickReply: true,
-            })
-          }
-        >
-          No, leave it as is
-        </Button>
-      </div>
-    </Alert>
-  );
-}
-
-export function FlowActions(props: FlowActionProps) {
+export function FlowActions(props: DecisionProps) {
   const { chat, dispatch, sidebar } = props;
   const flow = chat.flow!;
 
-  if (!chat.archived && flow.phase === "Needs you")
-    return <BlockingQuestion {...props} />;
+  if (
+    !chat.archived &&
+    (flow.phase === "Needs you" || flow.request === "optional")
+  )
+    return <WorkspaceDecision {...props} />;
 
   if (!chat.prompt && !flow.messages.length && !chat.archived) return sidebar;
 
@@ -581,7 +519,7 @@ export function FlowActions(props: FlowActionProps) {
 function FlowStatus({
   chat,
   dispatch,
-}: Pick<FlowActionProps, "chat" | "dispatch">) {
+}: Pick<DecisionProps, "chat" | "dispatch">) {
   const flow = chat.flow!;
   const running = flow.phase === "Working";
   const failed = flow.phase === "Failed";

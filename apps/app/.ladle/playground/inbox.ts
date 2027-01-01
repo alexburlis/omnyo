@@ -1,9 +1,19 @@
 import type { StatusTone } from "@omnyo/shared-ui/status-dot";
 
+import {
+  decisionExamples,
+  settingsQuestions,
+  checkCommand,
+  recoveryPlan,
+  type RequestKind,
+} from "./decision-examples";
+
 export type Phase = "Needs you" | "Failed" | "Working" | "Waiting" | "Results";
 
 export type Flow = {
   phase: Phase;
+  request?: RequestKind;
+  folded?: boolean;
   bot?: boolean;
   unread?: boolean;
   shelf?: boolean;
@@ -280,9 +290,112 @@ export function workspaceChats(example: string): Chat[] {
     });
   }
 
+  if (Object.hasOwn(decisionExamples, example)) {
+    const requests: Chat[] = [];
+
+    function request(
+      kind: RequestKind,
+      project: string,
+      title: string,
+      prompt: string,
+      context: string,
+      followUp: string,
+      reply: string,
+      summary: string,
+      record = summary,
+    ) {
+      const flow = initialFlow(
+        kind === "optional" ? "Working" : "Needs you",
+        summary,
+      );
+
+      requests.push({
+        id: rows.length + requests.length + 1,
+        project,
+        title,
+        prompt,
+        reply: context,
+        time: "now",
+        tone: "neutral",
+        draft: "",
+        sent: [],
+        flow: {
+          ...flow,
+          request: kind,
+          messages: [
+            { from: "user", text: followUp },
+            { from: "assistant", text: reply },
+            { from: "assistant", text: record },
+          ],
+        },
+      });
+    }
+
+    request(
+      "permission",
+      "Beacon",
+      "Caption export tests",
+      "Find out why the last caption disappears on export.",
+      "The final segment has no end time. The exporter treats that as an empty line and drops it.",
+      "Can we reproduce it without touching the original recording?",
+      "I prepared a small fixture with three captions. The test only reads the fixture and writes to a temporary directory.",
+      "Run the caption tests on Mac Pro?",
+      "Run the caption tests on Mac Pro?\n\n`" + checkCommand + "`",
+    );
+    request(
+      "choices",
+      "Omnyo",
+      "Settings navigation",
+      "Can we make settings easier to navigate?",
+      "There are nine sections now. At laptop width the last three tabs move into an overflow menu.",
+      "Keep the most common settings one click away. What would work?",
+      "The sidebar has room for every section. On phones it can fold into a list, so the detail view keeps the full width.",
+      settingsQuestions[0]!.prompt,
+      settingsQuestions.map((q) => q.prompt).join("\n\n"),
+    );
+    request(
+      "plan",
+      "Atlas",
+      "Resume interrupted uploads",
+      "Make long uploads survive a network drop.",
+      "A 600 MB upload currently restarts from zero when the network changes. The server already tracks which chunks it received.",
+      "Keep it off cellular unless I explicitly agree.",
+      "I’ll leave cellular off by default. This can ship entirely in the client and reuse the existing upload endpoint.",
+      "Approve the recovery plan?",
+      [
+        "Approve the recovery plan?",
+        ...recoveryPlan.map(
+          (step, i) => i + 1 + ". " + step.label + " — " + step.detail,
+        ),
+      ].join("\n\n"),
+    );
+    request(
+      "optional",
+      "Studio",
+      "Mobile screenshots",
+      "Compare the phone and desktop layouts.",
+      "I captured the first three screens at both sizes. All three fit without horizontal scrolling.",
+      "Make sure the keyboard doesn’t cover the reply field.",
+      "I’m checking the remaining screens with the keyboard open. I can finish the report either way.",
+      "Include dark mode screenshots?",
+    );
+
+    return [...requests, ...rows];
+  }
+
   return example === "empty-archive"
     ? rows.filter((row) => !row.archived)
     : rows;
+}
+
+export function initialWorkspaceChat(rows: Chat[], example: string) {
+  if (example === "retry")
+    return rows.find((row) => row.flow?.phase === "Failed");
+
+  if (Object.hasOwn(decisionExamples, example))
+    return rows.find((row) => row.flow?.request === example);
+
+  return rows.find((row) => row.id === (example ? 2 : 1));
 }
 
 export const sampleRunMs = 8000;
@@ -329,7 +442,9 @@ export const groups = [
 
 export type Group = (typeof groups)[number];
 
-function groupOf({ phase, bot, shelf }: Flow): Group {
+function groupOf({ phase, bot, shelf, request }: Flow): Group {
+  if (request === "optional" && !shelf) return "Needs you";
+
   if (phase === "Needs you" || phase === "Failed") return "Needs you";
 
   if (shelf) return "Shelf";
@@ -356,6 +471,7 @@ export function inboxGroups(rows: Chat[]) {
 }
 
 export type FlowEvent =
+  | "fold"
   | "stop"
   | "finish"
   | "ask"
@@ -430,6 +546,12 @@ export function advance(
 
   if (chat.archived) return rows;
 
+  if (event === "fold")
+    return replace({
+      expanded: false,
+      flow: { ...flow, folded: !flow.folded },
+    });
+
   if (event === "stop") {
     return replace({
       draft: [...(chat.queue ?? []), chat.draft].filter(Boolean).join("\n\n"),
@@ -437,6 +559,7 @@ export function advance(
       flow: {
         ...flow,
         phase: "Results",
+        request: undefined,
         finishAt: undefined,
         summary: "Stopped. Unsent replies are back in the editor.",
       },
@@ -468,6 +591,27 @@ export function advance(
     !event.quickReply &&
     message === chat.draft.trim();
 
+  // SAFETY: A chat message about the command is never consent to run it.
+  if (
+    flow.request === "permission" &&
+    typeof event === "object" &&
+    !event.quickReply
+  ) {
+    return replace({
+      draft: sentDraft ? "" : chat.draft,
+      setup:
+        sentDraft && chat.setup ? { ...chat.setup, files: [] } : chat.setup,
+      flow: {
+        ...flow,
+        messages: [
+          ...flow.messages.slice(0, -1),
+          { from: "user", text: message },
+          ...flow.messages.slice(-1),
+        ],
+      },
+    });
+  }
+
   const declined = typeof event === "object" && event.decline;
 
   const [phase, summary] = declined
@@ -476,6 +620,8 @@ export function advance(
 
   const next: Flow = {
     ...flow,
+    folded: undefined,
+    request: undefined,
     phase,
     summary,
     shelf: false,

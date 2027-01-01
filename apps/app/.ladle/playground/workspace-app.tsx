@@ -43,9 +43,11 @@ import {
   type Setup,
   workspaceChats,
   inboxProjects,
+  initialWorkspaceChat,
   startConversation,
   advance,
 } from "./inbox";
+import { useSettingsQuestions } from "./workspace-decision";
 import { InboxList, FlowActions } from "./inbox-list";
 import { NewChat } from "./new-chat";
 import { Reply } from "./reply";
@@ -67,7 +69,7 @@ type ExampleProps = {
 
 export default function WorkspaceApp(props: ExampleProps) {
   const [rows] = useState(() => workspaceChats(props.example));
-  const first = rows.find((row) => row.id === (props.example ? 2 : 1));
+  const first = initialWorkspaceChat(rows, props.example);
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.classList.add("omnyo-app-shell-root");
@@ -150,11 +152,16 @@ function Workspace({
   const setScope = useSetSidebarScope();
   const [archiveView, setArchiveView] = useState<string | null>(null);
   const [query, search] = useState<string | null>(null);
-  const [space, setSpace] = useState<Space>(example ? "agents" : "inbox");
+  const first = initialWorkspaceChat(initial, example);
+
+  const [space, setSpace] = useState<Space>(
+    first?.id === 2 || !first ? "agents" : "inbox",
+  );
+
   const feed = spaces[space];
   const active = threads.find((row) => workspaceId(row) === threadId);
   const selected = active?.id ?? -1;
-  const last = useRef(initial.find((row) => row.id === (example ? 2 : 1))?.id);
+  const last = useRef(first?.id);
   const editor = useRef<HTMLTextAreaElement>(null);
   const currentProject = scope === all ? (active?.project ?? "Omnyo") : scope;
 
@@ -434,6 +441,17 @@ function Workspace({
     ),
   };
 
+  const settings = threads.find((row) => row.flow?.request === "choices");
+
+  const questions = useSettingsQuestions(
+    settings === active ? settings : undefined,
+    (text) => {
+      if (!settings) return;
+      editor.current?.focus({ preventScroll: true });
+      act(settings.id, { send: text, quickReply: true });
+    },
+  );
+
   const footer = (id: string) => {
     const chat = threads.find((row) => workspaceId(row) === id);
 
@@ -510,7 +528,9 @@ function Workspace({
         )}
         <div className="flex items-center gap-1">
           <FlowActions
+            key={chat.id}
             chat={chat}
+            questions={questions}
             dispatch={dispatch}
             sidebar={<MobileSidebar />}
           />

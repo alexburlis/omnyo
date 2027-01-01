@@ -125,6 +125,7 @@ function inboxSnapshot(threads: Chat[]): InboxSnapshot {
     if (!flow || chat.archived) continue;
     const threadId = workspaceId(chat);
     const failed = flow.phase === "Failed";
+    const optional = flow.request === "optional";
     const question = flow.phase === "Needs you";
 
     const view =
@@ -162,7 +163,9 @@ function inboxSnapshot(threads: Chat[]): InboxSnapshot {
       },
       recap: flow.summary,
       archiveReady: false,
-      optionalQuestion: null,
+      optionalQuestion: optional
+        ? { id: "screenshots", label: flow.summary, threadId }
+        : null,
       pendingResults: 0,
       card: null,
       waiting: null,
@@ -177,7 +180,8 @@ function inboxSnapshot(threads: Chat[]): InboxSnapshot {
 
     if (!shelved) snapshot.counts[view]++;
 
-    if (question || failed) snapshot.counts.needsYou++;
+    if (question || failed || (optional && !shelved))
+      snapshot.counts.needsYou++;
 
     if (question) snapshot.counts.questions++;
   }
@@ -262,7 +266,7 @@ function timeline(chat: Chat) {
     if (
       from === "assistant" &&
       !chat.archived &&
-      chat.flow?.phase === "Needs you" &&
+      (chat.flow?.phase === "Needs you" || chat.flow?.request === "optional") &&
       index === messages.length - 1
     )
       return;

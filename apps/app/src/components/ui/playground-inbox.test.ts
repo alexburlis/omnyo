@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   advance,
   inboxChats,
+  initialWorkspaceChat,
   workspaceChats,
   startConversation,
   inboxGroups,
@@ -16,6 +17,77 @@ function placement(rows: Chat[], id: number) {
 }
 
 describe("Inbox playground", () => {
+  it("keeps optional input distinct from blocked work", () => {
+    const rows = workspaceChats("optional");
+    const optional = initialWorkspaceChat(rows, "optional")!;
+    expect(optional.flow?.phase).toBe("Working");
+    expect(placement(rows, optional.id)).toEqual(["Needs you"]);
+
+    const next = advance(
+      rows,
+      optional.id,
+      { send: "Skip dark mode.", quickReply: true },
+      optional.id,
+      12,
+    );
+
+    expect(placement(next, optional.id)).toEqual(["Working"]);
+    expect(next[0]?.flow?.request).toBeUndefined();
+    expect(next[0]?.flow?.finishAt).toBe(8012);
+    expect(
+      advance(rows, optional.id, "stop", optional.id, 11).find(
+        (row) => row.id === optional.id,
+      )!.flow?.request,
+    ).toBeUndefined();
+  });
+
+  it("keeps chat input separate from explicit command approval", () => {
+    const rows = workspaceChats("permission");
+    const chat = initialWorkspaceChat(rows, "permission")!;
+    chat.draft = "Why do you need this?";
+    const pending = advance(rows, chat.id, { send: chat.draft }, chat.id, 10);
+    const current = pending.find((r) => r.id === chat.id)!;
+    expect(current.draft).toBe("");
+    expect(current.flow?.messages.at(-2)?.text).toBe(chat.draft);
+    expect(current.flow).toMatchObject({
+      phase: "Needs you",
+      request: "permission",
+    });
+    expect(current.flow?.finishAt).toBeUndefined();
+
+    const denied = advance(
+      pending,
+      chat.id,
+      { send: "Deny.", quickReply: true, decline: true },
+      chat.id,
+      12,
+    );
+
+    expect(denied[0]?.flow?.phase).toBe("Results");
+    expect(denied[0]?.flow?.request).toBeUndefined();
+    expect(denied[0]?.flow?.finishAt).toBeUndefined();
+  });
+
+  it("does not reorder rows or resolve questions on minimize", () => {
+    const rows = workspaceChats("plan");
+    const plan = initialWorkspaceChat(rows, "plan")!;
+    const folded = advance(rows, plan.id, "fold", plan.id, 10);
+    expect(folded.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+    expect(initialWorkspaceChat(folded, "plan")?.flow).toMatchObject({
+      folded: true,
+      phase: "Needs you",
+    });
+    expect(
+      advance(
+        folded,
+        plan.id,
+        { send: "Please adjust the last step." },
+        plan.id,
+        11,
+      )[0]?.flow?.folded,
+    ).toBeUndefined();
+  });
+
   it("routes each request once and returns its answer to the same bot", () => {
     const rows = inboxChats();
     expect(

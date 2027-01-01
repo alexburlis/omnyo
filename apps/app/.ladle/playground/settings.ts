@@ -10,8 +10,11 @@ import {
 import { DEFAULT_TOAST_DURATION } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 
+import { decisionExamples } from "./decision-examples";
+
 export const workspaceExamples = {
   "": "Inbox · Sentry question",
+  ...decisionExamples,
   pilot: "Chats · Recording review",
   narrow: "280 px sidebar",
   working: "Working + queue",

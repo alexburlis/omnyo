@@ -140,6 +140,18 @@ const windows = {
   I12: [390, 380],
   I13: [1150, 720],
   I14: [1240, 780],
+  I15: [1270, 810],
+  I16: [1270, 810],
+  I17: [1270, 810],
+  I18: [1270, 810],
+  I19: [1270, 810],
+  I20: [1270, 810],
+  I21: [1270, 810],
+  I22: [390, 844],
+  I23: [320, 568],
+  I24: [390, 380],
+  I25: [568, 320],
+  I26: [1170, 740],
 };
 
 export async function checkWorkspace(browser, url, expect) {
@@ -162,7 +174,7 @@ export async function checkWorkspace(browser, url, expect) {
 
     const page = await browser.newPage({
       viewport: { width, height },
-      hasTouch: width < 500,
+      hasTouch: width < 500 || id === "I25",
       colorScheme: "dark",
       reducedMotion: "reduce",
     });

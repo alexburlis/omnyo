@@ -53,6 +53,8 @@ function inbox(page) {
 }
 
 export async function checkWorkspaceInbox(run, expect) {
+  await adaptiveCases(run, expect);
+
   async function check(id, test) {
     await run(
       id,
@@ -369,5 +371,157 @@ export async function checkWorkspaceInbox(run, expect) {
     await expect(card).toContainText(prompt);
     await expect(history).not.toContainText(prompt);
     await expect(editor).toHaveValue("Only over Wi-Fi.");
+  });
+}
+
+async function adaptiveCases(run, expect) {
+  function sample(id, scenario, check) {
+    return run(
+      id,
+      async (page) => {
+        const view = inbox(page);
+        const panel = page.locator("[data-flow-actions]").first();
+        await expect(panel).toBeInViewport({ ratio: 0.99 });
+        await expect(view.history).toBeVisible();
+
+        const bounds = await panel.evaluate((el) => {
+          const top = el
+            .closest("[data-scroll-footer]")
+            .getBoundingClientRect().top;
+
+          const messages = [
+            ...document.querySelectorAll("[data-message-column]"),
+          ];
+
+          return {
+            height: el.offsetHeight,
+            chat: top / innerHeight,
+            visible: messages.some((item) => {
+              const rect = item.getBoundingClientRect();
+
+              return rect.bottom > 12 && rect.top < top - 12;
+            }),
+          };
+        });
+
+        assert(
+          bounds.chat >= 0.25 && bounds.visible,
+          "Chat context should remain visible " + JSON.stringify(bounds),
+        );
+        await check({ ...view, page, panel, height: bounds.height });
+      },
+      scenario,
+    );
+  }
+
+  await sample("I15", "optional", async ({ height, panel, page }) => {
+    assert(height < 58);
+    await expect(panel).toContainText("Optional");
+    await expect(
+      page.getByRole("button", { name: "Queue message in mockup" }),
+    ).toBeVisible();
+  });
+  await sample("I16", "permission", async ({ page, action, history }) => {
+    await page
+      .getByRole("textbox", { name: "Ask about this command" })
+      .fill("Is this a local test?");
+    await page.keyboard.press("Enter");
+    await expect(history).toContainText("Is this a local test?");
+    await expect(action("Allow once")).toBeEnabled();
+    await expect(decision(page)).toContainText("captions.test.ts");
+  });
+  await sample("I17", "choices", async ({ page, action }) => {
+    await expect(decision(page).getByRole("radio")).toHaveCount(3);
+    await expect(action("Next")).toBeDisabled();
+  });
+  await sample("I18", "choices", async ({ page, action, row, editor }) => {
+    await editor.fill("Keep search visible.");
+    const choice = decision(page).getByRole("radio", { name: /Sidebar/ });
+    await choice.click();
+    await action("Next").click();
+    await action("Models").click();
+    await action("Machines").click();
+    await row(1).click();
+    await row(20).click();
+    await expect(action("Models")).toHaveAttribute("aria-pressed", "true");
+    await action("Back").click();
+    await expect(choice).toHaveAttribute("aria-checked", "true");
+    await action("Next").click();
+    await expect(action("Machines")).toHaveAttribute("aria-pressed", "true");
+    await expect(editor).toHaveValue("Keep search visible.");
+  });
+  await sample("I19", "plan", async ({ panel, height, action }) => {
+    assert(height > 200);
+    await expect(panel.getByRole("listitem")).toHaveCount(3);
+    await expect(action("Approve plan")).toBeInViewport();
+  });
+  await sample(
+    "I20",
+    "plan",
+    async ({ page, panel, editor, action, history }) => {
+      const transcript = await history.elementHandle();
+      await editor.fill("Only over Wi-Fi.");
+      await action("Minimize request").focus();
+      await page.keyboard.press("Escape");
+      await expect(action("Review")).toBeFocused();
+      assert(await panel.evaluate((el) => el.offsetHeight < 68));
+      await action("Review").click();
+      await expect(action("Minimize request")).toBeFocused();
+      await expect(editor).toHaveValue("Only over Wi-Fi.");
+      await action("Minimize request").click();
+      assert(await transcript.evaluate((el) => el.isConnected));
+    },
+  );
+  await sample("I21", "choices", async ({ page, action, editor, history }) => {
+    await editor.fill("Separate draft");
+    await decision(page).getByRole("radio", { name: "One page" }).click();
+    await action("Next").click();
+    await action("Keyboard shortcuts").click();
+    await action("Send answers").click();
+    await expect(history).toContainText("Layout — One page");
+    await expect(history).toContainText("Quick access — Keyboard shortcuts");
+    await expect(editor).toHaveValue("Separate draft");
+    await expect(action("Finish")).toBeVisible();
+  });
+  await sample("I22", "choices", async ({ page, action }) => {
+    const choice = decision(page).getByRole("radio", { name: "Top tabs" });
+    await choice.tap();
+    await action("Next").tap();
+    await action("Back").tap();
+    await expect(choice).toHaveAttribute("aria-checked", "true");
+  });
+  await sample("I23", "plan", async ({ page, panel, action }) => {
+    await panel.getByText("Resume on Wi-Fi").tap();
+    await expect(panel.getByText(/Check the file fingerprint/)).toBeVisible();
+    await expect(panel.locator("details[open]")).toBeInViewport({
+      ratio: 0.99,
+    });
+    await expect(action("Approve plan")).toBeInViewport();
+    await expect(decision(page)).toBeInViewport({ ratio: 0.99 });
+  });
+  await sample("I24", "permission", async ({ page, panel, action }) => {
+    const code = panel.locator("code");
+    await expect(code).toBeInViewport({ ratio: 0.99 });
+    await page.getByRole("textbox", { name: "Ask about this command" }).tap();
+    await expect(action("Review")).toBeInViewport();
+    await expect(
+      page.getByRole("group", { name: "Reply controls" }),
+    ).toBeVisible();
+    await action("Review").tap();
+    await expect(action("Deny")).toBeInViewport();
+    await expect(code).toBeInViewport({ ratio: 0.99 });
+  });
+  await sample("I25", "choices", async ({ page, action }) => {
+    await decision(page).getByRole("radio", { name: "One page" }).tap();
+    await action("Next").tap();
+    await action("Models").tap();
+    await expect(action("Send answers")).toBeInViewport();
+  });
+  await sample("I26", "retry", async ({ action, page, history }) => {
+    await expect(page.locator('[data-flow-status="Failed"]')).toBeInViewport();
+    await expect(history).toContainText("timed out");
+    await action("Retry").click();
+    await action("Fail").click();
+    await expect(action("Retry")).toBeInViewport();
   });
 }

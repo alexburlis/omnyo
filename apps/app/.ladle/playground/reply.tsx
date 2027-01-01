@@ -161,7 +161,9 @@ function Summaries({ chat, update, scenario, dispatch }: ReplyProps) {
   const status = working
     ? review
       ? "Checking the preview"
-      : chat.flow?.summary || "Working"
+      : chat.flow?.request === "optional"
+        ? "Checking mobile layouts"
+        : chat.flow?.summary || "Working"
     : "Ready for review";
 
   return (
@@ -332,6 +334,7 @@ export function Reply(props: ReplyProps) {
   const localEditor = useRef<HTMLTextAreaElement>(null);
   const editor = props.editor ?? localEditor;
   const queueView = useRef<HTMLDivElement>(null);
+  const shortWindow = useMediaQuery("(max-height: 550px)");
   const working = chat.flow?.phase === "Working";
   const setup = chat.setup ?? { ...defaults, project: chat.project };
   const { files } = setup;
@@ -411,6 +414,8 @@ export function Reply(props: ReplyProps) {
   }
 
   const resize = () => {
+    if (!chat.expanded && chat.flow?.phase === "Needs you" && !chat.flow.folded)
+      dispatch("fold");
     update({ expanded: !chat.expanded });
     focusEditor();
   };
@@ -476,17 +481,31 @@ export function Reply(props: ReplyProps) {
             rows={2}
             ref={editor}
             spellCheck={false}
+            onFocus={() => {
+              if (
+                shortWindow &&
+                chat.flow?.phase === "Needs you" &&
+                !chat.flow.folded
+              )
+                dispatch("fold");
+            }}
             aria-label={
-              chat.flow?.phase === "Needs you"
-                ? "Your answer"
-                : "Ask a follow-up"
+              chat.flow?.request === "permission"
+                ? "Ask about this command"
+                : chat.flow?.phase === "Needs you"
+                  ? "Your answer"
+                  : "Ask a follow-up"
             }
             placeholder={
               working
                 ? "Queue a follow-up…"
-                : chat.flow?.phase === "Needs you"
-                  ? "Or type your answer…"
-                  : "Ask a follow-up…"
+                : chat.flow?.request === "permission"
+                  ? "Ask about this command…"
+                  : chat.flow?.request === "plan"
+                    ? "Or describe what to change…"
+                    : chat.flow?.phase === "Needs you"
+                      ? "Or type your answer…"
+                      : "Ask a follow-up…"
             }
             value={draft}
             onChange={(event) => update({ draft: event.currentTarget.value })}

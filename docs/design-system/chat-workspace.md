@@ -23,6 +23,18 @@ To check a change to an existing menu, open it in both views with defaults selec
 
 The amber question mark indicates a decision even after the chat is read. A failed run has a red Retry action instead. Waiting for an external event and optional prompts keep their smaller controls.
 
+[Open all Needs you examples](http://127.0.0.1:61019/?composer=inbox&case=choices). The examples share one Inbox. Switch rows to keep your selections and drafts. The links below reset the fixtures and select a specific conversation.
+
+| Sample | What to try |
+|---|---|
+| [Mobile screenshots](http://127.0.0.1:61019/?composer=inbox&case=optional) | Include or skip a screenshot while work continues. |
+| [Caption export tests](http://127.0.0.1:61019/?composer=inbox&case=permission) | Ask about a command. Only **Allow once** grants simulated permission. The sample never executes a command. |
+| [Settings navigation](http://127.0.0.1:61019/?composer=inbox&case=choices) | Compare three layouts, pick shortcuts and go back to revise a choice. |
+| [Resume interrupted uploads](http://127.0.0.1:61019/?composer=inbox&case=plan) | Review the steps, minimize the plan and reopen it. Small screens show expandable step summaries. |
+| [CI failure triage](http://127.0.0.1:61019/?composer=inbox&case=retry) | Review the error in the timeline and retry. |
+
+Use the down arrow or press Escape inside a blocking request to minimize it. **Review** restores the pending decision. In a short window, focusing the answer field folds the request so that the full toolbar and recent messages stay visible.
+
 ## Coverage changes
 
 The earlier sidebar grouped pinned and dated rows. **S11** now checks that starting a chat places it first in a single ordinary list. **S01–S07** and **S12–S16** use the same parent and history in this list. **S08** uses an empty sample project. **S17** checks the details control with less available width. **S23** uses the fixed Archived toggle. **I06**, **I07** and **I10** check ordering after read, shelf and archive changes. The model tests additionally check restoration of an independently archived child.
@@ -172,3 +184,15 @@ The final column marks the 27 cases that required a design correction during the
 | I12 | A second blocking question fits above the keyboard after a touch response |
 | I13 | Keyboard approval preserves a matching draft through failure and retry availability |
 | I14 | Archive and restore move the pending question between the transcript and reply area |
+| I15 | Optional input while work continues. A small row offers dark mode screenshots. The chat still accepts queued messages. |
+| I16 | Ask about a command. The exact command stays above the editor until the user explicitly allows or denies it. |
+| I17 | Compare described choices. Three layouts share a row on desktop. The recommendation leaves the choice to the user. |
+| I18 | Return to a multi-select answer. Switching chats and going back one question preserves both selections and the draft. |
+| I19 | Review the recovery plan. Desktop shows the full three-step plan with the latest exchange still visible. |
+| I20 | Minimize a request. Escape moves focus to Review. Reopening retains the draft and the same conversation. |
+| I21 | Send two answers together. The two answers join the original conversation. An independent draft remains in the editor. |
+| I22 | Choose a layout on a phone. The three options stack. Returning from the second question keeps the first choice. |
+| I23 | Inspect a step on a small phone. Tapping a step reveals the details inside the plan while keeping approval actions visible. |
+| I24 | Ask a question with the keyboard open. The command fits above the answer field. Focusing the field restores the toolbar and minimizes the request. |
+| I25 | Answer in landscape. Touch controls remain reachable with a short viewport and the conversation still visible. |
+| I26 | Retry a failed run. Retry resumes the same chat. A repeat failure brings back the compact error and Retry action. |
