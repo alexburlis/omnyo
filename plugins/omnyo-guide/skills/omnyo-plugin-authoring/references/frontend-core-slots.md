@@ -488,12 +488,20 @@ interface PluginThreadListProps {
   /** The navigation rail's selection. Absent on hosts without a project
       rail; treat absence like the inbox. */
   experimental_scope?: PluginSidebarScope;
+  /** Selected list, independent of the project and the open chat. */
+  experimental_conversationSpace?: "agents" | "inbox" | "bots";
+  /** Inline filter text, empty when the user has no active filter. */
+  searchQuery: string;
   /** Local daemon on the viewing device, if known. */
   experimental_localHostId?: string | null;
   /** Closes the mobile drawer. Always call it after opening a thread. */
   onNavigate: () => void;
 }
 ```
+
+`experimental_conversationSpace` selects Chats (`agents`), Inbox (`inbox`)
+or bot runs (`bots`). Keep the current chat open when changing lists.
+If the host omits the field, keep the provider's default list.
 
 `experimental_scope` follows the rail. With `inbox`, list chats from every
 project. With `project`, list only the chats of `projectId` and start new

@@ -288,11 +288,12 @@ export async function* decisionBrowser() {
       throw new Error("Decision must leave the side tab active");
     assertReachable(stripTab);
     assertReachable(node.querySelector("[data-conversation]"));
-    const firstOption = view.querySelector('[role="radio"]');
+    const [firstOption, secondOption] = view.querySelectorAll('[role="radio"]');
     const actions = view.querySelector("[data-question-form-actions]");
     const brief = view.querySelector("[data-decision-context]");
     const prompt = view.querySelector("[data-question-form-prompt]");
     assertReachable(firstOption);
+    assertReachable(secondOption);
     firstOption.click();
     await settle();
     const submit = actions.querySelector("button:last-child");
@@ -301,6 +302,7 @@ export async function* decisionBrowser() {
     const title = prompt.getBoundingClientRect();
     const context = brief.getBoundingClientRect();
     const choice = firstOption.getBoundingClientRect();
+    const lastChoice = secondOption.getBoundingClientRect();
     const footer = actions.getBoundingClientRect();
 
     if (
@@ -308,7 +310,9 @@ export async function* decisionBrowser() {
       context.bottom > choice.top ||
       Math.abs(context.left - choice.left) > 1 ||
       Math.abs(choice.left - footer.left) > 1 ||
-      Math.abs(choice.right - footer.right) > 1
+      Math.abs(choice.top - lastChoice.top) > 1 ||
+      choice.right > lastChoice.left ||
+      Math.abs(lastChoice.right - footer.right) > 1
     )
       throw new Error(
         "Decision content and actions must share one reading column",
@@ -327,6 +331,7 @@ export async function* decisionBrowser() {
     jump.click();
     await settle();
     assertReachable(firstOption);
+    assertReachable(secondOption);
     assertReachable(submit);
 
     if (
