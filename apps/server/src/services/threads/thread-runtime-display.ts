@@ -413,6 +413,14 @@ function getThreadPromptBannerActivityState(
   thread: Thread,
   events: readonly ThreadEventWithMeta[],
 ): PromptBannerActivityState {
+  if (thread.archivedAt !== null || thread.deletedAt !== null) {
+    return {
+      activeGoalCount: 0,
+      activePlanModeCount: 0,
+      activePlanTurnId: null,
+    };
+  }
+
   const activePlanTurn = extractThreadTimelineActivePlanTurn({
     events,
     planCommand: resolveProviderPlanCommand(
@@ -447,10 +455,18 @@ function listPromptBannerActivityCandidateRows(
   deps: ThreadPromptBannerDeps,
   threads: readonly Thread[],
 ): StoredEventRow[] {
+  const liveThreads = threads.filter(
+    (thread) => thread.archivedAt === null && thread.deletedAt === null,
+  );
+
+  if (liveThreads.length === 0) {
+    return [];
+  }
+
   const codexThreadIds: string[] = [];
   const claudeThreadIds: string[] = [];
 
-  for (const thread of threads) {
+  for (const thread of liveThreads) {
     if (thread.providerId === "claude-code") {
       claudeThreadIds.push(thread.id);
     } else {
@@ -474,7 +490,7 @@ function listPromptBannerActivityCandidateRows(
   ];
 
   const openAcceptedRows = listOpenTurnInputAcceptedRowsByThreadIds(deps.db, {
-    threadIds: threads
+    threadIds: liveThreads
       .filter((thread) => canThreadShowActivePlanMode(deps, thread))
       .map((thread) => thread.id),
   });

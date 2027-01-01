@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
   appendStoredThreadEvent,
+  archiveThread,
   closeSession,
   createConnection,
   createEnvironment,
@@ -16,11 +17,13 @@ import {
   noopNotifier,
   openSession,
   setQueuedThreadMessageFailureReason,
+  unarchiveThread,
   upsertHost,
   type DbConnection,
   type ThreadWithPendingInteractionState,
 } from "@omnyo/db";
 import {
+  LEGACY_CODEX_GOAL_EXTENSION_KIND,
   formatClientTurnRequestIdSuffix,
   threadScope,
   turnScope,
@@ -33,6 +36,7 @@ import type {
 } from "@omnyo/domain";
 import { HOST_RECONNECT_GRACE_MS } from "../../../src/constants.js";
 import {
+  getThreadPromptBannerActivity,
   resolveThreadRuntimeState,
   toThreadListEntryResponses,
   toThreadResponseFromThread,
@@ -939,6 +943,79 @@ describe("thread runtime display", () => {
     expect(activityByThreadId.get(claudePlan.thread.id)).toMatchObject({
       activePlanModeCount: 1,
       activeGoalCount: 0,
+    });
+  });
+
+  it("hides active goal and plan banner activity while a thread is archived and restores it on unarchive", () => {
+    const { db, hostId, hub } = setup();
+    const { thread } = createThreadWithEnvironment({ db, hostId });
+
+    appendStoredThreadEvent(db, noopNotifier, {
+      threadId: thread.id,
+      scope: threadScope(),
+      providerThreadId: "provider-archived-goal",
+      type: "thread/extensionState/updated",
+      data: {
+        providerThreadId: "provider-archived-goal",
+        kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
+        payload: {
+          objective: "Keep goal state suppressed while archived",
+          status: "active",
+          tokenBudget: null,
+          tokensUsed: 128,
+          timeUsedSeconds: 12,
+        },
+      },
+    });
+
+    const archived = archiveThread(db, hub, thread.id)!;
+    expect(archived.archivedAt).not.toBeNull();
+    expect(
+      getThreadPromptBannerActivity({ db, hub, providerRegistry }, archived),
+    ).toMatchObject({
+      activeGoalCount: 0,
+      activePlanModeCount: 0,
+    });
+    expect(
+      toThreadListEntryResponses(
+        { db, hub, providerRegistry },
+        {
+          threads: [
+            createThreadListEntry({
+              environmentHostId: hostId,
+              thread: archived,
+            }),
+          ],
+        },
+      )[0]?.activity,
+    ).toMatchObject({
+      activeGoalCount: 0,
+      activePlanModeCount: 0,
+    });
+
+    const restored = unarchiveThread(db, hub, thread.id)!;
+    expect(restored.archivedAt).toBeNull();
+    expect(
+      getThreadPromptBannerActivity({ db, hub, providerRegistry }, restored),
+    ).toMatchObject({
+      activeGoalCount: 1,
+      activePlanModeCount: 0,
+    });
+    expect(
+      toThreadListEntryResponses(
+        { db, hub, providerRegistry },
+        {
+          threads: [
+            createThreadListEntry({
+              environmentHostId: hostId,
+              thread: restored,
+            }),
+          ],
+        },
+      )[0]?.activity,
+    ).toMatchObject({
+      activeGoalCount: 1,
+      activePlanModeCount: 0,
     });
   });
 });
