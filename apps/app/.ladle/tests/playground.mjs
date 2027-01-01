@@ -108,7 +108,7 @@ assert.match(input, /^http:\/\/127\.0\.0\.1:\d+\//);
 
 const url = new URL(input);
 
-url.searchParams.delete("design");
+url.search = "";
 
 const browser = await chromium.launch({
   channel: "chrome",
@@ -181,6 +181,32 @@ try {
     "href",
     /^data:image\/png/,
   );
+  await expect(button("Current app")).toHaveAttribute("aria-pressed", "true");
+  await expect(preview.getByTestId("sidebar-footer-bar")).toBeVisible({
+    timeout: 30000,
+  });
+  await expect(
+    preview.getByText("What should we check on a smaller screen?"),
+  ).toBeVisible();
+  await expect(preview.locator("body")).not.toContainText("1970");
+  await expect(preview.locator("body")).not.toContainText("Couldn’t sync tabs");
+  await preview
+    .locator('[data-sidebar-thread-id="thr_atlas_testflight"]')
+    .first()
+    .click();
+  const sample = preview.getByText(/This is a sample conversation/);
+  await expect(sample).toBeVisible();
+  await button("Phone").click();
+  await button("Sidebar").click();
+  await expect(
+    preview.locator('[data-sidebar-thread-id="thr_op_permission"]').first(),
+  ).toBeInViewport();
+  await button("Desktop").click();
+  await button("Prototype").click();
+  await expect(preview.locator("[data-atlas-map]")).toBeVisible();
+  await button("Current app").click();
+  await expect(sample).toBeVisible();
+  await button("Prototype").click();
   await defaults();
   const composer = preview.locator("[data-follow-up-composer-anchor]");
   const editor = composer.locator("[data-promptbox]");

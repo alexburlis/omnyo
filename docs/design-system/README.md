@@ -19,10 +19,25 @@ detail behind them. When the two disagree, the code is right; fix the page.
 
 Run `pnpm design:play` from the repository root and open
 [the playground](http://127.0.0.1:61019/). This starts a loopback-only Vite
-server with hot reload. The same editor is in **Start here → Playground**
-in the [component catalog](../../apps/app/.ladle/catalog/README.md).
+server with hot reload. Leave it running while editing the checkout.
 
-1. A fresh preview opens with the Onyx glass composer over a transit map.
+- **Current app** opens by default. It mounts the app's route tree, styles,
+  sidebar plugins, timeline and composer against local sample data. Select
+  a chat, change device size or open Settings to inspect the UI. The
+  preview follows this checkout, including uncommitted changes saved to disk.
+  It never updates Git or connects to a coordinator. Actions that need a
+  real server and native desktop integrations are unavailable.
+- **[Prototype](http://127.0.0.1:61019/?view=prototype)** keeps the experimental
+  icon rail, usage footer and design controls. Switch between views to compare
+  them. The controls below apply to this view. Saved scenario links still
+  open here. The same editor is in **Start here → Playground** in the
+  [component catalog](../../apps/app/.ladle/catalog/README.md).
+
+For changes to the current app, edit production components. Keep sample
+responses in the shared story fixtures. Use a prototype only for deliberate
+design variations.
+
+1. A fresh prototype opens with the Onyx glass composer over a transit map.
    Scroll the chat to see the colours change beneath the composer or select
    **Latest** to reach the last message. Adjust composer blur, opacity and
    reflection, header blur, and the opacity and blur of menus and toasts.

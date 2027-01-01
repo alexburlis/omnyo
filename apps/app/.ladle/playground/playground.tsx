@@ -33,10 +33,13 @@ function designURL(
   device: Device,
   demo: NotificationDemo,
   composer: ComposerSample,
+  current: boolean,
 ) {
   const url = new URL(location.href);
   const design = encodeSettings(settings);
 
+  if (current) url.searchParams.set("view", "current");
+  else url.searchParams.delete("view");
   url.searchParams.set("design", design || "v1");
 
   if (composer === "chat") url.searchParams.delete("composer");
@@ -79,6 +82,8 @@ function previewSize(
 }
 
 function Viewport({
+  switched,
+  current,
   standalone,
   device,
   composer,
@@ -89,6 +94,8 @@ function Viewport({
   glanceToggle,
   sidebarToggle,
 }: {
+  current: boolean;
+  switched: boolean;
   standalone: boolean;
   device: Device;
   composer: ComposerSample;
@@ -100,6 +107,7 @@ function Viewport({
   sidebarToggle: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+
   const [bounds, resize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const box = ref.current;
@@ -129,25 +137,36 @@ function Viewport({
           data-device={device}
           style={{ width: width * scale, height: height * scale }}
         >
-          <iframe
-            title="Omnyo preview"
-            src={
-              standalone
-                ? "?scene=1"
-                : "?story=start-here--sandbox&theme=dark&mode=preview&frame=playground"
-            }
-            data-design={[
-              encodeSettings(settings),
-              replay,
-              toast.demo,
-              toast.replay,
-              glanceToggle,
-              sidebarToggle,
-              composer,
-              compactLayout ? "compact" : "original",
-            ].join(":")}
-            style={{ width, height, transform: "scale(" + scale + ")" }}
-          />
+          {(current || switched) && (
+            <iframe
+              hidden={!current}
+              title={current ? "Omnyo preview" : "Current app"}
+              src="./current.html"
+              style={{ width, height, transform: "scale(" + scale + ")" }}
+            />
+          )}
+          {(!current || switched) && (
+            <iframe
+              hidden={current}
+              title={current ? "Prototype" : "Omnyo preview"}
+              src={
+                standalone
+                  ? "?scene=1"
+                  : "?story=start-here--sandbox&theme=dark&mode=preview&frame=playground"
+              }
+              data-design={[
+                encodeSettings(settings),
+                replay,
+                toast.demo,
+                toast.replay,
+                glanceToggle,
+                sidebarToggle,
+                composer,
+                compactLayout ? "compact" : "original",
+              ].join(":")}
+              style={{ width, height, transform: "scale(" + scale + ")" }}
+            />
+          )}
         </div>
       )}
     </div>
@@ -160,6 +179,18 @@ type CopyStatus =
   | { kind: "manual"; text: string };
 
 export function Playground({ standalone = false }: { standalone?: boolean }) {
+  const [switched, setSwitched] = useState(false);
+
+  const [current, setCurrent] = useState(() => {
+    const params = new URLSearchParams(location.search);
+
+    return (
+      standalone &&
+      (params.get("view") === "current" ||
+        !["view", "design", "composer", "toast"].some((key) => params.has(key)))
+    );
+  });
+
   const [settings, setSettings] = useState(() =>
     decodeSettings(new URLSearchParams(location.search).get("design")),
   );
@@ -194,9 +225,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
       history.replaceState(
         history.state,
         "",
-        designURL(settings, device, toast.demo, composer),
+        designURL(settings, device, toast.demo, composer, current),
       );
-  }, [standalone, settings, device, toast.demo, composer]);
+  }, [standalone, settings, device, toast.demo, composer, current]);
 
   useEffect(() => {
     if (status.kind !== "copied") return;
@@ -215,7 +246,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
     const text =
       action === "agent"
         ? handoff(settings)
-        : designURL(settings, device, toast.demo, composer);
+        : designURL(settings, device, toast.demo, composer, current);
 
     try {
       await navigator.clipboard.writeText(text);
@@ -228,7 +259,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
   const copied = status.kind === "copied" ? status.action : null;
 
   return (
-    <main className="lab">
+    <main className="lab" data-current={current || undefined}>
       <header className="lab-top">
         <h1>
           <span className="lab-logo">
@@ -236,6 +267,25 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
           </span>
           Design playground
         </h1>
+        {standalone && (
+          <div className="lab-devices lab-views" role="group" aria-label="View">
+            {[true, false].map((live) => (
+              <Button
+                key={String(live)}
+                variant="ghost"
+                size="sm"
+                aria-pressed={current === live}
+                onClick={() => {
+                  if (live !== current) setSwitched(true);
+                  setCurrent(live);
+                  notify({ kind: "idle" });
+                }}
+              >
+                {live ? "Current app" : "Prototype"}
+              </Button>
+            ))}
+          </div>
+        )}
         <div className="lab-actions" aria-live="polite">
           <Button
             variant="ghost"
@@ -247,14 +297,16 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
               {copied === "link" ? "Copied" : "Copy link"}
             </span>
           </Button>
-          <Button
-            onClick={() => void copy("agent")}
-            aria-label="Copy for agent"
-            disabled={!edited}
-          >
-            <Icon name={copied === "agent" ? "Check" : "Copy"} aria-hidden />
-            {copied === "agent" ? "Copied" : "Copy for agent"}
-          </Button>
+          {!current && (
+            <Button
+              onClick={() => void copy("agent")}
+              aria-label="Copy for agent"
+              disabled={!edited}
+            >
+              <Icon name={copied === "agent" ? "Check" : "Copy"} aria-hidden />
+              {copied === "agent" ? "Copied" : "Copy for agent"}
+            </Button>
+          )}
         </div>
       </header>
       {status.kind === "manual" && (
@@ -304,50 +356,78 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                 </Button>
               ))}
             </div>
-            <div className="lab-actions">
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Original"
-                aria-pressed={original}
-                disabled={!edited && composer === "chat"}
-                onClick={() => compare(!original)}
-              >
-                {original ? "Showing original" : "Original"}
-              </Button>
-              {device === "phone" && (
+            {current ? (
+              <div className="lab-actions">
+                <span className="lab-source-note">
+                  Local source · Sample data
+                </span>
+                {device === "phone" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="Sidebar"
+                    onClick={() =>
+                      document
+                        .querySelector<HTMLIFrameElement>(
+                          'iframe[title="Omnyo preview"]',
+                        )
+                        ?.contentWindow?.dispatchEvent(
+                          new Event("playground-sidebar"),
+                        )
+                    }
+                  >
+                    <Icon name="PanelLeft" aria-hidden />
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="lab-actions">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Original"
+                  aria-pressed={original}
+                  disabled={!edited && composer === "chat"}
+                  onClick={() => compare(!original)}
+                >
+                  {original ? "Showing original" : "Original"}
+                </Button>
+                {device === "phone" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="Sidebar"
+                    onClick={() => setSidebarToggle((v) => v + 1)}
+                  >
+                    <Icon name="PanelLeft" aria-hidden />
+                    <span>Sidebar</span>
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="outline"
-                  aria-label="Sidebar"
-                  onClick={() => setSidebarToggle((v) => v + 1)}
+                  aria-label="Toggle Glance"
+                  disabled={composer === "empty" || composer === "inbox"}
+                  onClick={() => setGlanceToggle((v) => v + 1)}
                 >
-                  <Icon name="PanelLeft" aria-hidden />
-                  <span>Sidebar</span>
+                  <Icon name="ListTodo" aria-hidden />
+                  <span>Toggle Glance</span>
                 </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label="Toggle Glance"
-                disabled={composer === "empty" || composer === "inbox"}
-                onClick={() => setGlanceToggle((v) => v + 1)}
-              >
-                <Icon name="ListTodo" aria-hidden />
-                <span>Toggle Glance</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label="Replay menu"
-                onClick={() => play((v) => v + 1)}
-              >
-                <Icon name="Play" aria-hidden />
-                <span>Replay menu</span>
-              </Button>
-            </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label="Replay menu"
+                  onClick={() => play((v) => v + 1)}
+                >
+                  <Icon name="Play" aria-hidden />
+                  <span>Replay menu</span>
+                </Button>
+              </div>
+            )}
           </div>
           <Viewport
+            switched={switched}
+            current={current}
             standalone={standalone}
             device={device}
             composer={composer}
@@ -359,25 +439,27 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
             sidebarToggle={sidebarToggle}
           />
         </div>
-        <Inspector
-          settings={settings}
-          update={update}
-          composer={composer}
-          onComposer={(next) => {
-            play(0);
-            setGlanceToggle(0);
-            setSidebarToggle(0);
-            setComposer(next);
-            compare(false);
-            notify({ kind: "idle" });
-          }}
-          sample={toast.demo}
-          onToggleGlance={() => setGlanceToggle((v) => v + 1)}
-          onToast={(demo) => {
-            showToast((previous) => ({ demo, replay: previous.replay + 1 }));
-            notify({ kind: "idle" });
-          }}
-        />
+        {!current && (
+          <Inspector
+            settings={settings}
+            update={update}
+            composer={composer}
+            onComposer={(next) => {
+              play(0);
+              setGlanceToggle(0);
+              setSidebarToggle(0);
+              setComposer(next);
+              compare(false);
+              notify({ kind: "idle" });
+            }}
+            sample={toast.demo}
+            onToggleGlance={() => setGlanceToggle((v) => v + 1)}
+            onToast={(demo) => {
+              showToast((previous) => ({ demo, replay: previous.replay + 1 }));
+              notify({ kind: "idle" });
+            }}
+          />
+        )}
       </div>
     </main>
   );
