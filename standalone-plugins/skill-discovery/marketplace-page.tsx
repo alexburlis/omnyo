@@ -1,3 +1,7 @@
+import { Card } from "@omnyo/shared-ui/card";
+import { Button } from "@omnyo/shared-ui/button";
+import { SearchField } from "@omnyo/shared-ui/search-field";
+import { SELECT_TRIGGER_CLASS } from "@omnyo/shared-ui/control-styles";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
   experimental_copyToClipboard,
@@ -39,11 +43,13 @@ function Item({
   const configure = item.kind === "connector" && plugin?.enabled && plugin.hasSettings;
   const detailUrl = `${marketplaceOrigin}${item.detailPath}`;
 
+  const reviewLabel = reviewedId ? "Review package" : "Review Markdown";
+
   const menuItems: ResourceOverflowMenuItem[] = [
     ...(item.kind === "skill"
       ? [
           {
-            label: reviewedId ? "Review package" : "Review Markdown",
+            label: reviewLabel,
             icon: "FileText" as const,
             onSelect: () => review(item.slug, item.sha256),
           },
@@ -93,54 +99,54 @@ function Item({
       items={menuItems}
       shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
     >
-      <article className="sd-marketplace-card">
-        <p className="sd-marketplace-meta">
-          {item.kind === "skill" ? "Skill" : item.kind === "workflow" ? "Workflow" : "Connector"} ·{" "}
-          {item.category}
-        </p>
-        <h2>
-          <UrlLink href={detailUrl}>{item.title}</UrlLink>
-        </h2>
-        {item.summary && <p>{item.summary}</p>}
-        <p className="sd-marketplace-meta">{item.publisher}</p>
-        {item.kind !== "skill" && <p>{item.requirements}</p>}
-        {item.kind === "connector" && (
+      <Card asChild variant="flat">
+        <article className="sd-marketplace-card">
           <p className="sd-marketplace-meta">
-            {item.availability}
-            {plugin ? ` · ${plugin.enabled ? "Installed" : "Disabled"}` : ""}
+            {item.kind === "skill" ? "Skill" : item.kind === "workflow" ? "Workflow" : "Connector"}{" "}
+            · {item.category}
           </p>
-        )}
-        <div className="sd-marketplace-actions">
-          {item.kind === "skill" ? (
-            <>
-              <button
-                className="sd-button sd-primary"
-                type="button"
-                onClick={() => review(item.slug, item.sha256)}
-              >
-                {reviewedId ? "Install package" : "Install"}
-              </button>
-              {item.setupUrl ? (
-                <UrlLink className="sd-button" href={item.setupUrl}>
-                  Full plugin docs
-                </UrlLink>
-              ) : null}
-            </>
-          ) : item.kind === "workflow" ? (
-            <UrlLink className="sd-button sd-primary" href={workflowImportPath(item)}>
-              {item.stateMachineTemplate ? "Configure workflow" : "Review workflow"}
-            </UrlLink>
-          ) : configure ? (
-            <UrlLink className="sd-button sd-primary" href={`/settings/plugins/${item.pluginId}`}>
-              Configure
-            </UrlLink>
-          ) : (
-            <UrlLink className="sd-button" href={detailUrl}>
-              View connector
-            </UrlLink>
+          <h2>
+            <UrlLink href={detailUrl}>{item.title}</UrlLink>
+          </h2>
+          {item.summary && <p>{item.summary}</p>}
+          <p className="sd-marketplace-meta">{item.publisher}</p>
+          {item.kind !== "skill" && <p>{item.requirements}</p>}
+          {item.kind === "connector" && (
+            <p className="sd-marketplace-meta">
+              {item.availability}
+              {plugin ? ` · ${plugin.enabled ? "Installed" : "Disabled"}` : ""}
+            </p>
           )}
-        </div>
-      </article>
+          <div className="sd-marketplace-actions">
+            {item.kind === "skill" ? (
+              <>
+                <Button variant="soft" type="button" onClick={() => review(item.slug, item.sha256)}>
+                  {reviewLabel}
+                </Button>
+                {item.setupUrl ? (
+                  <Button asChild variant="outline">
+                    <UrlLink href={item.setupUrl}>Full plugin docs</UrlLink>
+                  </Button>
+                ) : null}
+              </>
+            ) : item.kind === "workflow" ? (
+              <Button asChild variant="soft">
+                <UrlLink href={workflowImportPath(item)}>
+                  {item.stateMachineTemplate ? "Configure workflow" : "Review workflow"}
+                </UrlLink>
+              </Button>
+            ) : configure ? (
+              <Button asChild variant="soft">
+                <UrlLink href={`/settings/plugins/${item.pluginId}`}>Configure</UrlLink>
+              </Button>
+            ) : (
+              <Button asChild variant="outline">
+                <UrlLink href={detailUrl}>View connector</UrlLink>
+              </Button>
+            )}
+          </div>
+        </article>
+      </Card>
     </ResourceContextMenu>
   );
 }
@@ -245,28 +251,33 @@ export function MarketplacePage({
           Marketplace
         </h2>
         <div className="sd-actions">
-          <UrlLink className="sd-button" href={`${marketplaceOrigin}/explore?type=skill`}>
-            Open web marketplace
-          </UrlLink>
-          <button className="sd-button" type="button" onClick={openCurated}>
+          <Button asChild variant="outline">
+            <UrlLink href={`${marketplaceOrigin}/explore?type=skill`}>Open web marketplace</UrlLink>
+          </Button>
+          <Button variant="outline" type="button" onClick={openCurated}>
             Curated skills
-          </button>
+          </Button>
         </div>
       </header>
       <div className="sd-marketplace-filters">
-        <label className="sd-marketplace-search">
-          Search
-          <input
-            type="search"
+        <div className="sd-marketplace-search">
+          <span>Search</span>
+          <SearchField
+            aria-label="Search"
+            clearOnEscape
             maxLength={80}
             value={filters.query}
-            onChange={(event) => filter("query", event.target.value)}
+            onValueChange={(value) => filter("query", value)}
             placeholder={filters.kind === "skill" ? "Find a skill" : "Search marketplace"}
           />
-        </label>
+        </div>
         <label>
           Type
-          <select value={filters.kind} onChange={(event) => filter("kind", event.target.value)}>
+          <select
+            className={SELECT_TRIGGER_CLASS.default}
+            value={filters.kind}
+            onChange={(event) => filter("kind", event.target.value)}
+          >
             <option value="">All types</option>
             <option value="skill">Skills</option>
             <option value="workflow">Workflows</option>
@@ -276,6 +287,7 @@ export function MarketplacePage({
         <label>
           Category
           <select
+            className={SELECT_TRIGGER_CLASS.default}
             value={filters.category}
             onChange={(event) => filter("category", event.target.value)}
           >
@@ -288,6 +300,7 @@ export function MarketplacePage({
         <label>
           Publisher
           <select
+            className={SELECT_TRIGGER_CLASS.default}
             value={filters.publisher}
             onChange={(event) => filter("publisher", event.target.value)}
           >
@@ -303,13 +316,13 @@ export function MarketplacePage({
       ) : load.kind === "error" ? (
         <div role="alert">
           <p>The marketplace could not load.</p>
-          <button
-            className="sd-button"
+          <Button
+            variant="outline"
             type="button"
             onClick={() => setCatalogReload((value) => value + 1)}
           >
             Retry
-          </button>
+          </Button>
         </div>
       ) : (
         <>
@@ -319,13 +332,13 @@ export function MarketplacePage({
           {pluginLoad.kind === "error" && (!filters.kind || filters.kind === "connector") && (
             <p className="sd-marketplace-meta">
               Installed connector status is unavailable.{" "}
-              <button
-                className="sd-button"
+              <Button
+                variant="outline"
                 type="button"
                 onClick={() => setPluginReload((value) => value + 1)}
               >
                 Retry
-              </button>
+              </Button>
             </p>
           )}
           {matches.length === 0 ? (
@@ -348,13 +361,14 @@ export function MarketplacePage({
             </div>
           )}
           {visible < matches.length && (
-            <button
+            <Button
               type="button"
-              className="sd-button"
+              className="shrink-0 self-center"
+              variant="outline"
               onClick={() => setVisible((current) => current + 36)}
             >
               Show more
-            </button>
+            </Button>
           )}
         </>
       )}
