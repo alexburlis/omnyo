@@ -799,15 +799,30 @@ export function isCachedThreadListPlacementCurrent(
   );
 }
 
+export function patchThreadDetailFromListEntry(
+  queryClient: QueryClient,
+  entry: ThreadListEntry,
+): void {
+  updateCachedThread(queryClient, entry.id, (thread) => {
+    if (entry.updatedAt < thread.updatedAt) return thread;
+
+    if (entry.environmentId === thread.environmentId)
+      return { ...thread, work: entry.work };
+
+    return {
+      ...thread,
+      environmentId: entry.environmentId,
+      updatedAt: entry.updatedAt,
+      work: entry.work,
+    };
+  });
+}
+
 export function replaceCachedThreadListEntry(
   queryClient: QueryClient,
   entry: ThreadListEntry,
 ): void {
-  updateCachedThread(queryClient, entry.id, (thread) =>
-    entry.updatedAt < thread.updatedAt
-      ? thread
-      : { ...thread, work: entry.work },
-  );
+  patchThreadDetailFromListEntry(queryClient, entry);
 
   const placementCurrent = isCachedThreadListPlacementCurrent(
     queryClient,
@@ -989,7 +1004,17 @@ export async function readThreadState<
     hasPendingComposerThreadState(queryClient, threadId);
 
   if (stale && current !== undefined) {
-    return applyOptimisticReadFloor(queryClient, { ...response, ...current });
+    const merged = { ...response, ...current };
+
+    if (
+      response.environmentId !== current.environmentId &&
+      response.updatedAt > current.updatedAt
+    ) {
+      merged.environmentId = response.environmentId;
+      merged.updatedAt = response.updatedAt;
+    }
+
+    return applyOptimisticReadFloor(queryClient, merged);
   }
 
   return applyOptimisticReadFloor(

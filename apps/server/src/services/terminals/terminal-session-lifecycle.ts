@@ -1684,7 +1684,7 @@ export class TerminalSessionLifecycle {
         { terminalId: reconnected.id, sessionId: args.daemonSessionId },
         "Terminal session reattached to reconnected daemon",
       );
-      this.notifyTerminalSessionChanged(reconnected);
+      this.notifyTerminalSessionChanged(reconnected, reconnected.singleCommand);
       this.options.hub.sendTerminalClientMessage(reconnected.id, {
         type: "session-updated",
         session: toTerminalSession(reconnected),
@@ -2289,7 +2289,7 @@ export class TerminalSessionLifecycle {
   ): void {
     this.forwardedNextSeqByTerminalId.delete(args.session.id);
     this.outputFlow.forgetTerminal(args.session.id);
-    this.notifyTerminalSessionChanged(args.session);
+    this.notifyTerminalSessionChanged(args.session, args.session.singleCommand);
     this.notifyCommandExit(args.session);
     this.options.hub.sendTerminalClientMessage(args.session.id, {
       type: "exited",
@@ -2509,7 +2509,7 @@ export class TerminalSessionLifecycle {
         { terminalId: session.id, sessionId: args.daemonSessionId },
         "Terminal session disconnected with daemon session",
       );
-      this.notifyTerminalSessionChanged(session);
+      this.notifyTerminalSessionChanged(session, session.singleCommand);
       this.options.hub.sendTerminalClientMessage(session.id, {
         type: "session-updated",
         session: toTerminalSession(session),
@@ -2755,11 +2755,14 @@ export class TerminalSessionLifecycle {
 
   private notifyTerminalSessionChanged(
     session: Pick<TerminalSessionRow, "threadId">,
+    commandStateChanged = false,
   ): void {
     if (session.threadId !== null) {
       this.options.hub.notifyThread(
         session.threadId,
-        ["terminals-changed"],
+        commandStateChanged
+          ? ["terminals-changed", "work-changed"]
+          : ["terminals-changed"],
         audienceForThread(this.options.db, session.threadId),
       );
     }
