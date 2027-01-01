@@ -33,6 +33,7 @@ import {
 import { OMNYO_DESKTOP_GET_INFO_CHANNEL } from "../src/desktop-update-ipc";
 import { observeFailures, nativeLayers } from "./overlay-failure.mjs";
 import { geometrySource } from "./overlay-geometry.mjs";
+import { rendererRunsByViewport } from "./overlay-viewport.mjs";
 
 if (process.platform === "darwin") app.setActivationPolicy("prohibited");
 
@@ -211,15 +212,31 @@ async function run() {
   ipcMain.handle(OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL, () => null);
   ipcMain.handle(OMNYO_DESKTOP_BROWSER_GET_CONTROL_CHANNEL, () => null);
 
-  async function setViewport([width, height, zoom]) {
+  function viewportBounds([width, height, zoom]) {
+    return `[innerWidth, visualViewport.width].every(w => Math.abs(w - ${width / zoom}) <= 1)
+              && [innerHeight, visualViewport.height].every(h => Math.abs(h - ${height / zoom}) <= 1)`;
+  }
+
+  function matchesViewport(viewport) {
+    const [width, height] = host.getContentSize();
+
+    return (
+      width === viewport[0] &&
+      height === viewport[1] &&
+      Math.abs(wc.getZoomFactor() - viewport[2]) < 1e-6 &&
+      evaluate(viewportBounds(viewport))
+    );
+  }
+
+  async function setViewport(viewport) {
+    const [width, height, zoom] = viewport;
     host.setContentSize(width, height);
     wc.setZoomFactor(zoom);
     await until(
       () =>
         evaluate(
           `(async () => {
-            const matches = () => [innerWidth, visualViewport.width].every(w => Math.abs(w - ${width / zoom}) <= 1)
-              && [innerHeight, visualViewport.height].every(h => Math.abs(h - ${height / zoom}) <= 1);
+            const matches = () => ${viewportBounds(viewport)};
             if (!matches()) return false;
             // Deliver resize and scroll events before mounting menus that dismiss on either.
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -472,11 +489,12 @@ async function run() {
       await runNative(entry, viewport);
 
     const runs = overlayRuns();
+    const rendererStart = performance.now();
+    const ordered = rendererRunsByViewport(runs, setViewport, matchesViewport);
 
-    for (const run of runs) {
+    for await (const run of ordered) {
       const entry = overlayRegistry.find((item) => item.id === run.id);
       const [width, height, zoom] = run.viewport;
-      await setViewport(run.viewport);
       console.log("Checking", run.id, width, height, zoom, run.placement);
 
       await failures.reset();
@@ -510,6 +528,8 @@ async function run() {
       "native runs",
       runs.length,
       "renderer runs",
+      Math.round(performance.now() - rendererStart),
+      "ms in renderer fixtures",
     );
 
     await failures.reset();
