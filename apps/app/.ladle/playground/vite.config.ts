@@ -30,7 +30,14 @@ export default defineConfig({
     conditions: ["source", "module", "browser", "development|production"],
     dedupe: ["react", "react-dom"],
     alias: {
-      "@omnyo/plugin-sdk/app": resolve(app, ".ladle/plugin-sdk-app.ts"),
+      "@omnyo/plugin-sdk/app": resolve(
+        import.meta.dirname,
+        "plugin-sdk-app.ts",
+      ),
+      "@/components/plugin/PluginDiff": resolve(
+        import.meta.dirname,
+        "lazy-plugin-diff.tsx",
+      ),
       "@": resolve(app, "src"),
     },
   },
@@ -68,7 +75,7 @@ export default defineConfig({
             },
             {
               name: "conversation",
-              test: /\/(ThreadDetailView|ThreadDetailPromptArea)\.tsx$/,
+              test: /\/ThreadDetailView\.tsx$/,
               priority: 1,
             },
           ],

@@ -46,6 +46,23 @@ import "@/platform-behavior.css";
 
 initializePreferredTheme();
 
+const root = document.getElementById("root")!;
+
+const afterMessage = new Promise<void>((resolve) => {
+  // INVARIANT: Reveal live messages or split errors before requesting sidebar plugins.
+  const observer = new MutationObserver(() => {
+    if (
+      !root.querySelector('[data-message-column], [role="alert"]:not(:empty)')
+    )
+      return;
+    observer.disconnect();
+    document.getElementById("sample-transcript")?.remove();
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+
+  observer.observe(root, { subtree: true, childList: true });
+});
+
 // INVARIANT: The sample uses a memory router, so the browser URL cannot trigger App's initial thread route preload.
 void SplitWorkspaceRoute.preload();
 
@@ -155,11 +172,15 @@ function SampleThreads({ children }: { children: ReactNode }) {
   return ready ? children : null;
 }
 
-createRoot(document.getElementById("root")!).render(
+createRoot(root).render(
   <MemoryRouter initialEntries={[entry]}>
     <Provider>
       <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
-        <ShellStoryFixtures scope={INBOX_SIDEBAR_SCOPE} routePath={entry}>
+        <ShellStoryFixtures
+          loadPluginsAfter={afterMessage}
+          scope={INBOX_SIDEBAR_SCOPE}
+          routePath={entry}
+        >
           <SampleThreads>
             <QuickCreateProjectProvider>
               <TooltipProvider>

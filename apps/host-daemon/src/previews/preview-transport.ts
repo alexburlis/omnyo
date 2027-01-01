@@ -2,6 +2,7 @@ import {
   PREVIEW_PLAN_HEADER,
   isPreviewScript,
 } from "@omnyo/host-daemon-contract/preview-javascript";
+import type { PreparedScript } from "./playground-analysis.js";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { WebSocket, type RawData } from "ws";
@@ -24,7 +25,7 @@ interface PreviewHostTransportOptions {
     previewId: string,
     runId: string,
     bytes: Buffer,
-  ): string | undefined;
+  ): PreparedScript | undefined;
   logger?: Pick<import("../logger.js").HostDaemonLogger, "info">;
   getTarget(previewId: string, runId: string): Promise<PreviewTarget>;
   validateRun(previewId: string, runId: string): Promise<void>;
@@ -195,6 +196,7 @@ export class PreviewHostTransport {
           }
 
           const bytes = Buffer.concat(chunks);
+          let compressed: string | undefined;
 
           // SAFETY: Append private metadata after the upstream allowlist. Never relay an application's own analysis.
           if (
@@ -203,19 +205,35 @@ export class PreviewHostTransport {
             isPreviewScript(input.path) &&
             responseHeaders.length < 128
           ) {
-            const plan = this.options.preparedJavaScript?.(
+            const script = this.options.preparedJavaScript?.(
               input.previewId,
               input.runId,
               bytes,
             );
 
-            if (plan) responseHeaders.push([PREVIEW_PLAN_HEADER, plan]);
+            if (script) {
+              responseHeaders.push([PREVIEW_PLAN_HEADER, script.plan]);
+
+              // SAFETY: Only a digest match in this run can supply a compressed body.
+              if (
+                script.brotliBase64 &&
+                responseHeaders.length < 128 &&
+                response.headers["content-encoding"] === undefined &&
+                response.headers["content-range"] === undefined &&
+                !/\bno-transform\b/iu.test(
+                  response.headers["cache-control"] ?? "",
+                )
+              ) {
+                responseHeaders.push(["content-encoding", "br"]);
+                compressed = script.brotliBase64;
+              }
+            }
           }
 
           resolve({
             status: response.statusCode ?? 502,
             headers: responseHeaders,
-            bodyBase64: bytes.toString("base64"),
+            bodyBase64: compressed ?? bytes.toString("base64"),
           });
         });
       });

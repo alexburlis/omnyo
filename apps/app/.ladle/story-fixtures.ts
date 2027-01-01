@@ -35,8 +35,8 @@ import type { ModelPickerOption } from "../src/components/pickers/model-picker-o
 import type { ProjectSelectorOption } from "../src/components/pickers/ProjectSelector";
 import type { ReuseThreadOption } from "../src/components/pickers/ReuseEnvironmentPicker";
 import type { ExecutionControlsProps } from "../src/components/promptbox/ExecutionControls";
+import { INERT_TYPEAHEAD_COMMAND_CONFIG } from "../src/components/promptbox/inert-typeahead-command";
 import {
-  INERT_TYPEAHEAD_COMMAND_CONFIG,
   type AttachmentsConfig,
   type TypeaheadCommandConfig,
   type TypeaheadConfig,

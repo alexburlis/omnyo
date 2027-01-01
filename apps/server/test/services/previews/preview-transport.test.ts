@@ -1,3 +1,8 @@
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  gunzipSync,
+} from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as scripts from "@omnyo/host-daemon-contract/preview-javascript";
 import { Hono } from "hono";
@@ -155,6 +160,94 @@ async function fixture(accessTtlMs = 30000, port = 4399) {
 }
 
 describe("private preview transport access", () => {
+  it("negotiates rewritten bytes for each playground request, including validated hits", async () => {
+    const f = await fixture(30000, scripts.PLAYGROUND_PORT);
+    const path = "/editor-12345678.js";
+    const source = 'import "./next.js";\n' + "console.log(42);".repeat(300);
+    const prepared = scripts.prepareJavaScript(source)!;
+
+    const upstream = {
+      status: 200,
+      headers: [
+        ["content-type", "text/javascript"],
+        ["content-encoding", "br"],
+        ["etag", '"v1"'],
+        [scripts.PREVIEW_PLAN_HEADER, prepared.encoded],
+      ],
+      bodyBase64: brotliCompressSync(source).toString("base64"),
+    };
+
+    f.setResponse(upstream);
+
+    const read = (accept: string, base = f.contentBase) =>
+      f.app.request(base + path, { headers: { "accept-encoding": accept } });
+
+    const compressed = await read("br, gzip");
+    expect(compressed.headers.get("content-encoding")).toBe("br");
+    expect(compressed.headers.get("vary")).toContain("Accept-Encoding");
+    expect(compressed.headers.get("cache-control")).toBe("no-store");
+    expect(compressed.headers.has(scripts.PREVIEW_PLAN_HEADER)).toBe(false);
+
+    const first = brotliDecompressSync(
+      await compressed.arrayBuffer(),
+    ).toString();
+
+    expect(first).toContain(f.contentBase + "/next.js");
+    f.setResponse({ status: 304, headers: [], bodyBase64: "" });
+    const gzip = await read("br;q=0.1, gzip");
+    expect(gzip.headers.get("content-encoding")).toBe("gzip");
+    expect(gunzipSync(await gzip.arrayBuffer()).toString()).toBe(first);
+    const plain = await read("br;q=0, gzip;q=0");
+    expect(plain.headers.has("content-encoding")).toBe(false);
+    expect(await plain.text()).toBe(first);
+    expect(f.calls[2]).toMatchObject({ headers: [["if-none-match", '"v1"']] });
+    f.setResponse(upstream);
+    const other = (await (await f.mint()).json()) as { contentBase: string };
+
+    const next = brotliDecompressSync(
+      await (await read("br", other.contentBase)).arrayBuffer(),
+    ).toString();
+
+    expect(next).toContain(other.contentBase + "/next.js");
+    expect(next).not.toContain(f.contentBase);
+  });
+
+  it("leaves non-static, partial and no-transform responses alone", async () => {
+    const f = await fixture(30000, scripts.PLAYGROUND_PORT);
+    const css = "body{color:black}".repeat(200);
+
+    const source = {
+      status: 200,
+      headers: [["content-type", "text/css"]],
+      bodyBase64: Buffer.from(css).toString("base64"),
+    };
+
+    const path = "/editor-12345678.css";
+
+    const read = (suffix = "", headers = {}) =>
+      f.app.request(f.contentBase + path + suffix, {
+        headers: { "accept-encoding": "br", ...headers },
+      });
+
+    f.setResponse(source);
+    expect((await read()).headers.get("content-encoding")).toBe("br");
+    expect((await read("?v=1")).headers.has("content-encoding")).toBe(false);
+    expect(
+      (await read("", { range: "bytes=0-1000" })).headers.has(
+        "content-encoding",
+      ),
+    ).toBe(false);
+    f.setResponse({
+      ...source,
+      headers: [...source.headers, ["cache-control", "no-transform"]],
+    });
+    const unchanged = await read();
+    expect(unchanged.headers.has("content-encoding")).toBe(false);
+    expect(await unchanged.text()).toBe(css);
+    f.setResponse({ ...source, status: 206 });
+    expect((await read()).headers.has("content-encoding")).toBe(false);
+  });
+
   it("uses only current matching host analysis and keeps it private across grants", async () => {
     const f = await fixture(30000, scripts.PLAYGROUND_PORT);
     const path = "/editor-a0b1c2d3.js";

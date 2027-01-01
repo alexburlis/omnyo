@@ -11,7 +11,15 @@ import { resolveSiblingEntryPath } from "../lib/managed-child-ipc.js";
 
 const MAX_BUILD_BYTES = 16 * 1024 * 1024;
 
-function analyze(payload: Buffer, previous: ReadonlyMap<string, string>) {
+export interface PreparedScript {
+  plan: string;
+  brotliBase64?: string;
+}
+
+function analyze(
+  payload: Buffer,
+  previous: ReadonlyMap<string, PreparedScript>,
+) {
   const entry = resolveSiblingEntryPath(import.meta.url, [
     "./omnyo-preview-analysis-worker.mjs",
     "./preview-analysis-worker.js",
@@ -41,7 +49,7 @@ export async function createPlaygroundAnalysis() {
       ? "\\\\.\\pipe\\omnyo-js-" + randomUUID()
       : join(directory, "build");
 
-  let plans = new Map<string, string>();
+  let plans = new Map<string, PreparedScript>();
   let active: Socket | undefined;
   let closed = false;
 
@@ -80,7 +88,7 @@ export async function createPlaygroundAnalysis() {
       try {
         worker = analyze(Buffer.concat(chunks), plans);
         worker.on("error", () => client.destroy());
-        worker.once("message", (result: Map<string, string>) => {
+        worker.once("message", (result: Map<string, PreparedScript>) => {
           if (closed || client.destroyed) return;
           plans = result;
           client.end("ok");

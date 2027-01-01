@@ -10,6 +10,9 @@ const startupModules = [
   "/playground/current-app.tsx",
   "/views/SplitWorkspaceRoute.tsx",
   "/thread-detail/ThreadDetailView.tsx",
+];
+
+const deferredModules = [
   "/thread-detail/ThreadDetailPromptArea.tsx",
   "/standalone-plugins/chat-topics/app.tsx",
   "/plugins/account-usage/app.tsx",
@@ -124,6 +127,23 @@ async function prepareStartupScripts(
 
       if (chunk && chunk.type === "chunk") sources.add(chunk.code);
     }
+  }
+
+  // INVARIANT: Prepare the second wave too, without making the browser fetch it early.
+  const deferred = new Set<string>();
+
+  for (const chunk of Object.values(bundle)) {
+    if (
+      chunk.type === "chunk" &&
+      deferredModules.some((path) => chunk.facadeModuleId?.endsWith(path))
+    )
+      staticClosure(bundle, chunk.fileName, deferred);
+  }
+
+  for (const name of deferred) {
+    const chunk = bundle[name];
+
+    if (chunk?.type === "chunk" && sources.size < 128) sources.add(chunk.code);
   }
 
   if (!sources.size || sources.size > 128) return;
