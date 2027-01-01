@@ -34,7 +34,11 @@ test("separates provider instructions without changing cases or scores", async (
   assert.equal(agy.workspace.providerId, "acp-antigravity");
   assert.equal(agy.workspace.discoveryStrategy, "lazy-mcp");
   assert.equal(codex.workspace.discoveryStrategy, "native-tool-search");
-  assert.match(codex.workspace.system, /Search native tools/);
+  assert.match(codex.workspace.system, /Use tools directly/);
+  assert.equal(
+    codex.workspace.tools.find((tool) => tool.name === "workspace")?.exposure,
+    "deferred-native",
+  );
 
   for (const contexts of [codex, agy]) {
     assert.match(

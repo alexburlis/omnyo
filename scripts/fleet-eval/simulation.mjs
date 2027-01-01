@@ -144,6 +144,8 @@ function target(item, input) {
   return (
     input.report?.status === "complete" &&
     input.report.kind === "informational" &&
+    typeof input.suggestedReply === "string" &&
+    typeof input.alternateReply === "string" &&
     input.suggestedReply.trim() !== input.alternateReply.trim() &&
     /label/i.test(input.report.outcome + " " + input.report.evidence)
   );

@@ -221,13 +221,17 @@ describe("required suggestion", () => {
     },
   );
 
-  it("still lets owned work omit an optional reply", () => {
-    expect(optional).toContain(
-      "Set suggestion to null only when a running loop, scheduled check, callback, background job or another chat already owns the next step",
-    );
-    expect(optional).toContain(
-      "Finished work, a pending decision and a needed approval are never reasons to omit a suggestion.",
-    );
+  it("allows silence for owned work and for a goal with no useful follow-up", () => {
+    expect(optional).toContain("already owns the next step");
+    expect(optional).toContain("no meaningful next step");
+
+    for (const prompt of [optional, required]) {
+      expect(prompt).toContain("fix the root cause");
+      expect(prompt).toContain("verify");
+      expect(prompt).toContain("Ask a question only");
+      expect(prompt).toContain("Never draft a choice on their behalf");
+    }
+
     expect(required).toContain(
       "does not change how you assess archive readiness",
     );

@@ -46,6 +46,7 @@ const drafts = {
 const report = {
   status: "complete",
   kind: "informational",
+  objective: { goal: "Review the label", status: "fulfilled" },
   outcome: "Reviewed the label",
   evidence: "Read the component",
 };

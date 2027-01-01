@@ -37,7 +37,9 @@ In **Same chat** mode, agents use `report_chat_outcome` before writing their
 final reply text to record a CTO-glanceable outcome phrase and brief
 verification reason (aim <= 80 characters each, without commit SHAs, file paths,
 URLs, commands, HTTP codes, or raw logs), or a blocker and next step, outside
-the visible reply, and include `suggestedReply` and a distinct `alternateReply`.
+the visible reply. Include `suggestedReply` for the best next action and
+`alternateReply` only for a useful distinct alternative. Set each unused field
+to null. An empty pair leaves the completion assessment intact.
 If `report_chat_outcome` is unavailable in the tool list, run
 `omnyo composer-predictions report --report-stdin` with one JSON line
 (`{report, suggestedReply, alternateReply}`) in a quoted heredoc. Omnyo stores

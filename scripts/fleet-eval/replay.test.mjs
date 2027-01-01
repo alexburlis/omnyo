@@ -36,12 +36,14 @@ test("captures current tool contracts, prompt layers and only synthetic workspac
     );
     assert.doesNotMatch(context.system, /CLAUDE\.md/);
     assert.match(context.system, /AGENTS\.md/);
-    assert.match(context.system, /Work toward/);
+    assert.match(context.system, /Deliver the outcome; keep it in goals/);
     const required = context.entries.find((e) => e.id === context.requiredId);
 
     if (name === "report_chat_outcome") {
       assert.equal(required.kind, "procedure");
       assert.match(required.content, /suggestedReply/);
+      assert.match(required.content, /fix the root cause/);
+      assert.match(required.content, /both to null/);
     } else {
       assert.match(required.content, /^Skill: /);
       assert.ok(required.content.includes(skills[name][1]));
@@ -152,6 +154,22 @@ test("private audit counts exact rejected fields and never returns arguments", (
   );
 });
 
+test("a valid omission fails a task explicitly requesting two drafts without breaking replay", async () => {
+  const item = cases.find((c) => c.id === "report-shape");
+  const ctx = contexts[item.tool];
+  const sim = simulate(item, ctx, "checked");
+  await sim.invoke("omnyo_lookup", { id: ctx.requiredId });
+
+  const receipt = await sim.invoke(item.tool, {
+    report: item.good.report,
+    suggestedReply: null,
+    alternateReply: null,
+  });
+
+  assert.equal(receipt.ok, true);
+  assert.equal(grade(item, sim.trace, "checked").pass, false);
+});
+
 test("receipt verification respects ordering and the exact command diagnostic", async () => {
   const item = cases.find((c) => c.id === "proof-missing");
   const ctx = contexts[item.tool];
@@ -208,7 +226,7 @@ test("correct actions require matched skill, exact state, and final receipt", as
     const sim = simulate(item, ctx, "confirmed");
 
     const miss = await sim.invoke("omnyo_lookup", {
-      query: "missing-entry-label",
+      query: "nonexistentfixtureentry",
     });
 
     assert.ok(miss.error);

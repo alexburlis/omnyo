@@ -109,9 +109,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         /Check Tidy obligations.*After checks, batch glance_set .* and report_chat_outcome .* with unrelated final reads.*Then reply with results or blockers\./s,
       );
       expect(manual.instructions).toContain("status, phase, headline");
-      expect(manual.instructions).toContain(
-        "two distinct user-voice next-message drafts",
-      );
+      expect(manual.instructions).toContain("drafts may be null");
       expect(manual.instructions).toContain(
         "Verify results. Retry failures if safe.",
       );

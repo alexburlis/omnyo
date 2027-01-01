@@ -1,5 +1,5 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
-import type { PredictionSkipReason, PredictionState } from "./contract";
+import type { PredictionSkipReason } from "./contract";
 
 export const READ_TIMEOUT_MS = 10_000;
 
@@ -56,18 +56,6 @@ type WorkOwners = {
 
 export function ownsNextStep(work: WorkOwners): boolean {
   return (work?.activity.length ?? 0) > 0 || (work?.waits.length ?? 0) > 0;
-}
-
-export function omitsRequiredReply(
-  state: Pick<PredictionState, "status" | "text" | "sameChat">,
-  work: WorkOwners,
-): boolean {
-  return (
-    state.sameChat !== true &&
-    state.status === "ready" &&
-    state.text === null &&
-    !ownsNextStep(work)
-  );
 }
 
 function suggestionBlocker(
