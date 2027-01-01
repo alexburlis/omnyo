@@ -5,6 +5,7 @@ import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -135,6 +136,7 @@ import { RailToolContextMenuItems } from "./rail-context-menus";
 import { hoveredRailSpaceAtom } from "./rail-hover-outline";
 import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { haveSameOrder } from "@/lib/stored-order";
+import { SidebarOverridesContext } from "./SidebarOverrides";
 import { RailSpaceTile } from "./RailSpaceTile";
 import {
   aggregateRailBadges,
@@ -558,6 +560,7 @@ export function AppNavRail({
   settingsToggleRoutePath?: string;
   customize: NavRailCustomizeState;
 }) {
+  const overrides = useContext(SidebarOverridesContext);
   const { items, activeItemId, actions } = useSidebarNavigation();
   const titleRef = useRef<HTMLButtonElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
@@ -689,6 +692,18 @@ export function AppNavRail({
   };
 
   const handleOpenSpace = (space: SidebarSpace) => {
+    if (
+      overrides &&
+      (space === "agents" || space === "inbox" || space === "bots")
+    ) {
+      if (browsing) closeBrowser();
+
+      if (!isThreadListShowing) setSidebarOpen(true);
+      overrides.openSpace(space);
+
+      return;
+    }
+
     const layout = store.get(splitLayoutAtom);
 
     const matchesSpace = (content: PaneContent) =>
@@ -760,6 +775,12 @@ export function AppNavRail({
     setSidebarScope(scope);
     const activeSpace = sidebarSpaceForPath(currentPathname);
 
+    if (overrides && activeSpace === "agents") {
+      overrides.onScopeChange();
+
+      return;
+    }
+
     if (!isOpenProject && activeSpace !== null && activeSpace !== "agents") {
       openSpace(activeSpace, scope);
 
@@ -830,7 +851,7 @@ export function AppNavRail({
     ).flatMap((space) => {
       const item = items.find((candidate) => candidate.id === space.key);
 
-      if (!item) return [];
+      if (!item && !(overrides && space.id === "inbox")) return [];
 
       if (
         isChatOnlyMember &&
@@ -953,7 +974,9 @@ export function AppNavRail({
       ? null
       : sidebarSpaceForPaneContent(focusedPaneContent);
 
-  const resolvedSpace = focusedPaneSpace ?? routeSpace;
+  const activeSpace = focusedPaneSpace ?? routeSpace;
+  const overrideSpace = activeSpace === "agents" ? overrides?.space : undefined;
+  const resolvedSpace = overrideSpace ?? activeSpace;
 
   const [lastShownSpace, setLastShownSpace] = useState<SidebarSpace>(
     () => resolvedSpace ?? (isChatOnlyMember ? "team" : "agents"),
@@ -1111,6 +1134,7 @@ export function AppNavRail({
       label={space.label}
       item={space.item}
       agentsActive={isHomeActive}
+      currentSpace={overrideSpace}
       isShowing={isAppMode && raisedSpace === space.id}
       openInPaneNumbers={openInPaneNumbersBySpace.get(space.id) ?? []}
       badge={
